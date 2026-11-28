@@ -38,7 +38,7 @@ pub(in crate::vulkan) use concinnity_engine::render::uniforms::TransparentView;
 // view builder can keep naming it through this module.
 use concinnity_engine::render::environment::atmosphere::AtmosphereParams;
 use concinnity_engine::render::transparent::producer::{
-    self, TransparentProducers, WaterParamsSink,
+    self, TraceBuild, TransparentProducers, WaterParamsSink,
 };
 use concinnity_engine::render::transparent::{SeeThroughMesh, TransparentFramePlan};
 use concinnity_engine::render::uniforms::{GlassMeshParams, WaterParams};
@@ -49,6 +49,7 @@ use super::context::{HDR_FORMAT, VkContext};
 use super::decal::upload_static_buffer;
 use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::{Blend, Depth, GraphicsPipelineDesc};
+use super::pipeline_env::VkPipelineEnv;
 use super::reactive_mask;
 use super::rendering::{
     Attachment, ColorAttachments, ImageUse, PassFormats, RenderTargets, Transition,
@@ -116,6 +117,38 @@ pub(in crate::vulkan) type TransparentRecord = producer::TransparentRecord<Recor
 pub(in crate::vulkan) type TransparentProducer =
     producer::TransparentProducer<OwnedPipeline, RecordBuffers>;
 pub(in crate::vulkan) type ShapePipelines = producer::ShapePipelines<OwnedPipeline>;
+pub(in crate::vulkan) type ProducerPipelines = producer::ProducerPipelines<OwnedPipeline>;
+
+// What the producers' pipelines build over: the pass's layout, and the trace
+// layouts when the device traces. The textured one exists only when the
+// bindless pool is live and the device could spare a fifth descriptor set.
+#[derive(Clone, Copy)]
+pub(in crate::vulkan) struct TransparentLayouts {
+    pub layout: vk::PipelineLayout,
+    pub rt_flat: Option<vk::PipelineLayout>,
+    pub rt_textured: Option<vk::PipelineLayout>,
+}
+
+// The layouts the producers build over: the pass's own, and `rt`'s trace pair.
+fn transparent_layouts(
+    layout: &OwnedPipelineLayout,
+    rt: Option<&TransparentRt>,
+) -> TransparentLayouts {
+    TransparentLayouts {
+        layout: layout.handle(),
+        rt_flat: rt.map(|r| r.layout_flat.handle()),
+        rt_textured: rt
+            .and_then(|r| r.layout_textured.as_ref())
+            .map(OwnedPipelineLayout::handle),
+    }
+}
+
+// Every producer's pipelines, rebuilt together on a shader reload.
+pub(in crate::vulkan) struct TransparentPipelines {
+    glass: Option<ProducerPipelines>,
+    water: Option<ProducerPipelines>,
+    glass_mesh: Option<TracedGlassPipelines>,
+}
 
 // The geometry, uniform payload and per-record state one producer hands over for
 // a `TransparentRecord`. Keeps the buffer uploads and the descriptor write in
@@ -214,12 +247,9 @@ pub(in crate::vulkan) fn upload_record(
 // buffers with per-frame LOD and params, so the encoder rebuilds the list and
 // writes each mesh's params into this frame's slice of the ring every frame.
 pub(in crate::vulkan) struct GlassMeshProducer {
-    pipeline_flat: OwnedPipeline,
-    // `Some` only when the bindless pool is live, matching the other producers.
-    pipeline_textured: Option<OwnedPipeline>,
-    // The glass reflection pre-pass pair, gated the same way.
-    reflection_flat: OwnedPipeline,
-    reflection_textured: Option<OwnedPipeline>,
+    // The textured pair is `Some` only when the bindless pool is live, matching
+    // the other producers.
+    pipelines: TracedGlassPipelines,
     // Indices into `VkContext::draw.objects` of every see-through mesh,
     // precomputed at init. The objects stay IN `draw.objects` -- a slot is a key
     // into the cull / prev-model / RT parallel arrays -- this only marks which to
@@ -255,7 +285,7 @@ impl GlassMeshProducer {
         pipelines: TracedGlassPipelines,
         object_indices: Vec<usize>,
     ) -> RenderResult<Self> {
-        let device = ctx.device;
+        let device = &ctx.env.device;
         let count = object_indices.len();
         let frames = ctx.frames;
         let params_stride = align_up(
@@ -302,17 +332,8 @@ impl GlassMeshProducer {
             }
         }
 
-        let TracedGlassPipelines {
-            shade_flat: pipeline_flat,
-            shade_textured: pipeline_textured,
-            reflection_flat,
-            reflection_textured,
-        } = pipelines;
         Ok(Self {
-            pipeline_flat,
-            pipeline_textured,
-            reflection_flat,
-            reflection_textured,
+            pipelines,
             object_indices,
             params_buffers,
             params_stride,
@@ -326,22 +347,24 @@ impl GlassMeshProducer {
     // this is never asked for one it lacks.
     fn pipeline(&self, textured: bool) -> &OwnedPipeline {
         if textured {
-            self.pipeline_textured
+            self.pipelines
+                .shade_textured
                 .as_ref()
                 .expect("rt_textured_ready gated the frame on every producer's textured pipeline")
         } else {
-            &self.pipeline_flat
+            &self.pipelines.shade_flat
         }
     }
 
     // The reflection pre-pass pipeline, under the same gate as `pipeline`.
     fn reflection_pipeline(&self, textured: bool) -> &OwnedPipeline {
         if textured {
-            self.reflection_textured
+            self.pipelines
+                .reflection_textured
                 .as_ref()
                 .expect("rt_textured_ready gated the frame on every producer's textured pipeline")
         } else {
-            &self.reflection_flat
+            &self.pipelines.reflection_flat
         }
     }
 }
@@ -1047,7 +1070,6 @@ pub(in crate::vulkan) struct TransparentRtSetup {
     pub index_buffer: vk::Buffer,
     pub rt_inputs: Option<TransparentRtInputs>,
     pub bindless_set_layout: Option<vk::DescriptorSetLayout>,
-    pub bindless_pool_size: usize,
 }
 
 // The shared static geometry the trace reads plus the initial acceleration-
@@ -1066,10 +1088,8 @@ struct TransparentRtGeometry {
 #[derive(Clone, Copy)]
 pub(in crate::vulkan) struct ProducerCtx<'a> {
     pub alloc: &'a DeviceAllocator,
-    pub device: &'a VkDevice,
-    pub layout: vk::PipelineLayout,
-    pub rt_layout_flat: Option<vk::PipelineLayout>,
-    pub rt_layout_textured: Option<vk::PipelineLayout>,
+    pub env: &'a VkPipelineEnv,
+    pub layouts: TransparentLayouts,
     pub pool: vk::DescriptorPool,
     pub params_set_layout: vk::DescriptorSetLayout,
     // The resolution-independent 1x1 image a params set's planar binding holds
@@ -1083,9 +1103,7 @@ pub(in crate::vulkan) struct ProducerCtx<'a> {
     // Where records stage their static geometry.
     pub command_pool: vk::CommandPool,
     pub queue: vk::Queue,
-    pub msaa: bool,
     pub hot_reload: bool,
-    pub bindless_pool_size: usize,
     // Ring depth, for the per-frame params copies of every record and of the
     // mesh producer.
     pub frames: usize,
@@ -1099,7 +1117,7 @@ impl<'a> ProducerCtx<'a> {
     pub(in crate::vulkan) fn gpu(&self) -> GpuUploadContext<'a> {
         GpuUploadContext {
             alloc: self.alloc,
-            device: self.device,
+            device: &self.env.device,
             command_pool: self.command_pool,
             queue: self.queue,
         }
@@ -1112,7 +1130,7 @@ impl<'a> ProducerCtx<'a> {
         planar_slot: Option<usize>,
     ) -> RecordDescriptors<'a> {
         RecordDescriptors {
-            device: self.device,
+            device: &self.env.device,
             frames: self.frames,
             pool: self.pool,
             params_set_layout: self.params_set_layout,
@@ -1185,9 +1203,7 @@ impl TransparentResources {
             index_buffer,
             rt_inputs,
             bindless_set_layout,
-            bindless_pool_size,
         } = rt_setup;
-        let msaa = msaa_samples != vk::SampleCountFlags::TYPE_1;
         let view_set_layout = create_descriptor_set_layout(device, &view_set_bindings())?;
         let params_set_layout = create_descriptor_set_layout(device, &params_set_bindings())?;
         let set_layouts = [
@@ -1283,15 +1299,11 @@ impl TransparentResources {
             .block
             .write_val(0, &<AtmosphereParams as bytemuck::Zeroable>::zeroed());
 
+        let env = VkPipelineEnv::new(device, msaa_samples);
         let producer_ctx = ProducerCtx {
             alloc,
-            device,
-            layout: pipeline_layout.handle(),
-            rt_layout_flat: rt.as_ref().map(|r| r.layout_flat.handle()),
-            rt_layout_textured: rt
-                .as_ref()
-                .and_then(|r| r.layout_textured.as_ref())
-                .map(OwnedPipelineLayout::handle),
+            env: &env,
+            layouts: transparent_layouts(&pipeline_layout, rt.as_ref()),
             pool: descriptor_pool.handle(),
             params_set_layout: params_set_layout.handle(),
             stand_in_view: empty_layer.view,
@@ -1300,9 +1312,7 @@ impl TransparentResources {
             ocean: content.ocean,
             command_pool,
             queue,
-            msaa,
             hot_reload,
-            bindless_pool_size,
             frames,
             // SAFETY: a property query on a live handle; it only reads.
             ubo_offset_alignment: unsafe {
@@ -1334,7 +1344,7 @@ impl TransparentResources {
         // layouts exist. A compile failure is logged and the meshes stay opaque.
         let glass_mesh = match (
             content.seethrough_mesh_indices.is_empty(),
-            producer_ctx.rt_layout_flat,
+            producer_ctx.layouts.rt_flat,
         ) {
             (false, Some(flat_layout)) => match super::glass::build_glass_mesh_producer(
                 producer_ctx,
@@ -1428,7 +1438,7 @@ impl TransparentResources {
             .producers
             .glass
             .as_ref()
-            .is_some_and(|p| p.reflection_flat.is_some())
+            .is_some_and(|p| p.pipelines.reflection_flat.is_some())
             || self.glass_mesh.is_some();
         if divisor <= 1 || !traced {
             return Ok(None);
@@ -1512,6 +1522,67 @@ impl TransparentResources {
         self.glass_mesh.is_some()
     }
 
+    // Every producer's pipelines from the sources `hot_reload` selects, each
+    // with exactly the trace variants it has live, so a reload never changes
+    // which variants the pass can pick.
+    pub(in crate::vulkan) fn build_pipelines(
+        &self,
+        env: &VkPipelineEnv,
+        hot_reload: bool,
+    ) -> RenderResult<TransparentPipelines> {
+        let layouts = transparent_layouts(&self.pipeline_layout, self.rt.as_ref());
+        let glass = self
+            .producers
+            .glass
+            .as_ref()
+            .map(|p| {
+                let trace = TraceBuild::matching(p.pipelines.shape.flat_rt.is_some());
+                super::glass::build_glass_pipelines(env, layouts, trace, hot_reload)
+            })
+            .transpose()?;
+        let water = self
+            .producers
+            .water
+            .as_ref()
+            .map(|p| {
+                let traces = super::water::WaterTraces::matching(&p.pipelines);
+                super::water::build_water_pipelines(env, layouts, traces, hot_reload)
+            })
+            .transpose()?;
+        let glass_mesh = match (&self.glass_mesh, layouts.rt_flat) {
+            (Some(_), Some(flat)) => Some(super::glass::build_glass_mesh_pipelines(
+                env,
+                flat,
+                layouts.rt_textured,
+                hot_reload,
+            )?),
+            _ => None,
+        };
+        Ok(TransparentPipelines {
+            glass,
+            water,
+            glass_mesh,
+        })
+    }
+
+    // Install pipelines `build_pipelines` made.
+    pub(in crate::vulkan) fn swap_pipelines(&mut self, built: TransparentPipelines) {
+        let TransparentPipelines {
+            glass,
+            water,
+            glass_mesh,
+        } = built;
+        if let (Some(live), Some(p)) = (self.producers.glass.as_mut(), glass) {
+            live.pipelines = p;
+        }
+        if let (Some(live), Some(p)) = (self.producers.water.as_mut(), water) {
+            live.pipelines = p;
+        }
+        if let (Some(live), Some(p)) = (self.glass_mesh.as_mut(), glass_mesh) {
+            live.pipelines = p;
+        }
+    }
+
     // True when every live producer built its textured pipeline. All or nothing:
     // the encoder binds one pipeline layout for the whole pass.
     fn rt_textured_ready(&self) -> bool {
@@ -1522,7 +1593,7 @@ impl TransparentResources {
             && self
                 .glass_mesh
                 .as_ref()
-                .is_none_or(|p| p.pipeline_textured.is_some())
+                .is_none_or(|p| p.pipelines.shade_textured.is_some())
     }
 
     // Re-point this frame's transparent RT descriptor set at the live TLAS +

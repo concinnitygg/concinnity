@@ -44,7 +44,7 @@ use super::owned::{
 use super::pipeline_desc::{Blend, GraphicsPipelineDesc, compute_pipeline};
 use super::pipeline_env::VkPipelineEnv;
 use super::probe_prefilter::{
-    CaptureFaces, PrefilterGpu, PrefilterTarget, ProbePrefilterPipelines,
+    CaptureFaces, PrefilterGpu, PrefilterKernels, PrefilterTarget, ProbePrefilterPipelines,
 };
 use super::probe_set::{self, CubeImage};
 use super::record::Recorder;
@@ -110,6 +110,14 @@ pub(in crate::vulkan) struct AtmospherePipelines {
     kernels: [OwnedPipeline; KERNELS],
     sky: OwnedPipeline,
     aerial: OwnedPipeline,
+}
+
+// The atmosphere's pipelines rebuilt on a shader reload: its own, the kernels
+// its sky cube convolves with, and its clouds'.
+pub(in crate::vulkan) struct AtmosphereRebuild {
+    air: AtmospherePipelines,
+    sky_prefilter: PrefilterKernels,
+    clouds: Option<CloudPipelines>,
 }
 
 pub(in crate::vulkan) struct AtmosphereState {
@@ -715,23 +723,36 @@ impl AtmosphereState {
         &self,
         env: &VkPipelineEnv,
         hot_reload: bool,
-    ) -> RenderResult<(AtmospherePipelines, Option<CloudPipelines>)> {
+    ) -> RenderResult<AtmosphereRebuild> {
         let air = build_atmosphere_pipelines(env, &self.layouts, hot_reload)?;
+        let sky_prefilter = self
+            .sky_cube
+            .prefilter
+            .build_kernels(&env.device, hot_reload)?;
         let clouds = self
             .clouds
             .as_ref()
             .map(|c| build_cloud_pipelines(env, &c.layouts, hot_reload))
             .transpose()?;
-        Ok((air, clouds))
+        Ok(AtmosphereRebuild {
+            air,
+            sky_prefilter,
+            clouds,
+        })
     }
 
     // Install rebuilt pipelines; the tables and the sky cube are rebuilt with
     // the new kernels.
     pub(in crate::vulkan) fn swap_pipelines(
         &mut self,
-        (air, clouds): (AtmospherePipelines, Option<CloudPipelines>),
+        AtmosphereRebuild {
+            air,
+            sky_prefilter,
+            clouds,
+        }: AtmosphereRebuild,
     ) {
         self.pipelines = air;
+        self.sky_cube.prefilter.kernels = sky_prefilter;
         if let (Some(state), Some(pipelines)) = (self.clouds.as_mut(), clouds) {
             state.swap_pipelines(pipelines);
         }

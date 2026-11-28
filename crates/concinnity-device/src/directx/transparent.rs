@@ -114,6 +114,7 @@ pub(in crate::directx) type TransparentRecord = producer::TransparentRecord<Reco
 pub(in crate::directx) type TransparentProducer =
     producer::TransparentProducer<ID3D12PipelineState, RecordBuffers>;
 pub(in crate::directx) type ShapePsos = producer::ShapePipelines<ID3D12PipelineState>;
+pub(in crate::directx) type ProducerPipelines = producer::ProducerPipelines<ID3D12PipelineState>;
 
 // Upload one record's static geometry and its params into every frame slot's
 // block of its CBV buffer, which stays persistently mapped for the producers
@@ -1113,7 +1114,7 @@ impl TransparentResources {
             .producers
             .glass
             .as_ref()
-            .is_some_and(|p| p.reflection_flat.is_some())
+            .is_some_and(|p| p.pipelines.reflection_flat.is_some())
             || self.glass_mesh.is_some();
         let layers = if divisor > 1 && traced {
             let extent = ((width / divisor).max(1), (height / divisor).max(1));
@@ -1146,10 +1147,10 @@ impl TransparentResources {
         water_pso: Option<ID3D12PipelineState>,
     ) {
         if let (Some(pso), Some(p)) = (glass_pso, self.producers.glass.as_mut()) {
-            p.shape.base = pso;
+            p.pipelines.shape.base = pso;
         }
         if let (Some(pso), Some(p)) = (water_pso, self.producers.water.as_mut()) {
-            p.shape.base = pso;
+            p.pipelines.shape.base = pso;
         }
     }
 

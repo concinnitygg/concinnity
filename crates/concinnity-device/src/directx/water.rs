@@ -23,8 +23,8 @@ use crate::directx::builtin_shaders;
 use crate::directx::builtin_shaders::CompileProgram;
 use crate::directx::context::{DxContext, dump_on_err};
 use crate::directx::transparent::{
-    RecordUpload, ShapePsos, TransparentProducer, TransparentResources, create_transparent_pso,
-    upload_record,
+    ProducerPipelines, RecordUpload, ShapePsos, TransparentProducer, TransparentResources,
+    create_transparent_pso, upload_record,
 };
 use concinnity_engine::render::shader::programs::ShaderProgram;
 
@@ -166,10 +166,12 @@ pub(in crate::directx) fn build_water_producer(
     }
 
     Ok(TransparentProducer {
-        shape: rectangle,
-        reflection_flat: None,
-        reflection_textured: None,
-        sea,
+        pipelines: ProducerPipelines {
+            shape: rectangle,
+            reflection_flat: None,
+            reflection_textured: None,
+            sea,
+        },
         records,
         water,
     })

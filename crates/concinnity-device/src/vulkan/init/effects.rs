@@ -594,7 +594,6 @@ pub(super) fn build_world_effects(
                     .bindless_set_layout
                     .as_ref()
                     .map(super::super::owned::OwnedSetLayout::handle),
-                bindless_pool_size: cull.bindless_pool_size,
             },
         )?)
     };

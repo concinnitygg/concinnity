@@ -27,6 +27,7 @@ use ash::vk;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::probe::capture::PrefilterPlan;
+use concinnity_engine::render::shader::programs::ShaderProgram;
 use concinnity_engine::render::shader::programs::abi::probe::PREFILTER_GROUP;
 use concinnity_engine::render::uniforms::ProbePrefilterParams;
 
@@ -146,18 +147,23 @@ pub(super) struct ProbePrefilterPipelines {
     ggx_set_layout: OwnedSetLayout,
     mip_pipeline_layout: OwnedPipelineLayout,
     ggx_pipeline_layout: OwnedPipelineLayout,
-    mip0: OwnedPipeline,
-    downsample: OwnedPipeline,
-    ggx: OwnedPipeline,
+    pub(super) kernels: PrefilterKernels,
     // Linear-clamp mipmapped sampler the GGX kernel taps the pyramid with. The
     // solid-angle lod it computes is fractional, so the trilinear filter is what
     // makes the level selection continuous.
     sampler: OwnedSampler,
 }
 
+// The kernels a bake dispatches: the mirror-mip copy, the pyramid reduction and
+// the GGX convolution.
+pub(super) struct PrefilterKernels {
+    mip0: OwnedPipeline,
+    downsample: OwnedPipeline,
+    ggx: OwnedPipeline,
+}
+
 impl ProbePrefilterPipelines {
     pub(super) fn new(device: &VkDevice, hot_reload: bool) -> RenderResult<Self> {
-        use super::builtin_shaders::CompileProgram;
         let mip_set_layout = create_descriptor_set_layout(device, &mip_set())?;
         let ggx_set_layout = create_descriptor_set_layout(device, &ggx_set())?;
         let push = vk::PushConstantRange::default()
@@ -167,23 +173,11 @@ impl ProbePrefilterPipelines {
         let mip_pipeline_layout = create_pipeline_layout(device, mip_set_layout.handle(), push)?;
         let ggx_pipeline_layout = create_pipeline_layout(device, ggx_set_layout.handle(), push)?;
 
-        let mip0 = compute_pipeline(
+        let kernels = build_prefilter_kernels(
             device,
-            mip_pipeline_layout.handle(),
-            &super::builtin_shaders::PROBE_MIP0.compile(hot_reload)?,
-            "probe_mip0",
-        )?;
-        let downsample = compute_pipeline(
-            device,
-            mip_pipeline_layout.handle(),
-            &super::builtin_shaders::PROBE_DOWNSAMPLE.compile(hot_reload)?,
-            "probe_downsample",
-        )?;
-        let ggx = compute_pipeline(
-            device,
-            ggx_pipeline_layout.handle(),
-            &super::builtin_shaders::PROBE_GGX.compile(hot_reload)?,
-            "probe_ggx",
+            &mip_pipeline_layout,
+            &ggx_pipeline_layout,
+            hot_reload,
         )?;
         let sampler = super::texture::create_sampler_cube_linear(device)?;
         Ok(Self {
@@ -191,12 +185,57 @@ impl ProbePrefilterPipelines {
             ggx_set_layout,
             mip_pipeline_layout,
             ggx_pipeline_layout,
-            mip0,
-            downsample,
-            ggx,
+            kernels,
             sampler,
         })
     }
+
+    // The kernels over this set's layouts, from the sources `hot_reload`
+    // selects.
+    pub(super) fn build_kernels(
+        &self,
+        device: &VkDevice,
+        hot_reload: bool,
+    ) -> RenderResult<PrefilterKernels> {
+        build_prefilter_kernels(
+            device,
+            &self.mip_pipeline_layout,
+            &self.ggx_pipeline_layout,
+            hot_reload,
+        )
+    }
+}
+
+// The three kernels over the mip and GGX layouts, from the sources
+// `hot_reload` selects. Init and a shader reload both build through it.
+fn build_prefilter_kernels(
+    device: &VkDevice,
+    mip_layout: &OwnedPipelineLayout,
+    ggx_layout: &OwnedPipelineLayout,
+    hot_reload: bool,
+) -> RenderResult<PrefilterKernels> {
+    use super::builtin_shaders::CompileProgram;
+    let kernel = |layout: &OwnedPipelineLayout, program: &ShaderProgram, label| {
+        compute_pipeline(
+            device,
+            layout.handle(),
+            &program.compile(hot_reload)?,
+            label,
+        )
+    };
+    Ok(PrefilterKernels {
+        mip0: kernel(
+            mip_layout,
+            &super::builtin_shaders::PROBE_MIP0,
+            "probe_mip0",
+        )?,
+        downsample: kernel(
+            mip_layout,
+            &super::builtin_shaders::PROBE_DOWNSAMPLE,
+            "probe_downsample",
+        )?,
+        ggx: kernel(ggx_layout, &super::builtin_shaders::PROBE_GGX, "probe_ggx")?,
+    })
 }
 
 /// The capture image one bake convolves from, the cube of the probe cube array
@@ -448,7 +487,7 @@ impl super::context::VkContext {
         Self::dispatch_prefilter(
             rec,
             &pipelines.mip_pipeline_layout,
-            &pipelines.mip0,
+            &pipelines.kernels.mip0,
             gpu.mip0_set,
             &plan.mip0_params(),
             plan.face_size(),
@@ -460,7 +499,7 @@ impl super::context::VkContext {
             Self::dispatch_prefilter(
                 rec,
                 &pipelines.mip_pipeline_layout,
-                &pipelines.downsample,
+                &pipelines.kernels.downsample,
                 set,
                 &plan.downsample_params(dst),
                 plan.mip_face_size(dst),
@@ -483,7 +522,7 @@ impl super::context::VkContext {
         Self::dispatch_prefilter(
             rec,
             &pipelines.ggx_pipeline_layout,
-            &pipelines.ggx,
+            &pipelines.kernels.ggx,
             set,
             &plan.ggx_params(dst_mip),
             plan.mip_face_size(dst_mip),

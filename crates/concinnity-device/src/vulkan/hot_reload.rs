@@ -19,9 +19,8 @@ use concinnity_engine::render::shader::world_pipelines::{
     BucketSource, check_rebuild, replace_bucket,
 };
 
-use super::atmosphere::AtmospherePipelines;
+use super::atmosphere::AtmosphereRebuild;
 use super::auto_exposure::{ExposureLayouts, ExposurePipelines};
-use super::clouds::CloudPipelines;
 use super::context::VkContext;
 use super::cull::{CullLayouts, CullPipelines};
 use super::fog::{FogLayouts, FogPipelines};
@@ -35,7 +34,9 @@ use super::pipeline::{
 };
 use super::post::post_device::{PostPipeline, VkPostDevice};
 use super::post::rt_reflections::{RtLayouts, RtPipelines};
+use super::probe_prefilter::{PrefilterKernels, ProbePrefilterPipelines};
 use super::shadow_receivers::{ReceiverLayouts, ReceiverPipelines};
+use super::transparent::TransparentPipelines;
 
 // Every feature's pipeline set, in the order a reload builds them.
 const PIPELINE_SETS: &[&dyn PipelineSet<VkContext>] = &[
@@ -54,6 +55,8 @@ const PIPELINE_SETS: &[&dyn PipelineSet<VkContext>] = &[
     &LINES,
     &FOG,
     &ATMOSPHERE,
+    &TRANSPARENT,
+    &PROBE_PREFILTER,
     &RT_REFLECTIONS,
     &PARTICLES,
     &GRASS,
@@ -205,9 +208,10 @@ const FOG: Feature<VkContext, FogLayouts, FogPipelines> = Feature {
     build: super::fog::build_fog_pipelines,
 };
 
-// The air's pipelines and the clouds'. Installing them rebuilds the tables and
-// the sky cube, so it stays a set of its own rather than a two-phase feature.
-const ATMOSPHERE: Pipelines<VkContext, (AtmospherePipelines, Option<CloudPipelines>)> = Pipelines {
+// The air's pipelines, its sky cube's prefilter kernels and the clouds'.
+// Installing them rebuilds the tables and the sky cube, so it stays a set of
+// its own rather than a two-phase feature.
+const ATMOSPHERE: Pipelines<VkContext, AtmosphereRebuild> = Pipelines {
     build: |c, hr| {
         c.atmosphere
             .as_ref()
@@ -218,6 +222,28 @@ const ATMOSPHERE: Pipelines<VkContext, (AtmospherePipelines, Option<CloudPipelin
             atmosphere.swap_pipelines(p);
         }
     },
+};
+
+// Every glass, see-through mesh and water pipeline, each producer with
+// exactly the trace variants it has live.
+const TRANSPARENT: Pipelines<VkContext, TransparentPipelines> = Pipelines {
+    build: |c, hr| {
+        c.transparent
+            .as_ref()
+            .map(|t| t.build_pipelines(&c.pipeline_env(), hr))
+    },
+    install: |c, p| {
+        if let Some(t) = c.transparent.as_mut() {
+            t.swap_pipelines(p);
+        }
+    },
+};
+
+// The reflection-probe bake's kernels; the layouts and sampler are kept.
+const PROBE_PREFILTER: Feature<VkContext, ProbePrefilterPipelines, PrefilterKernels> = Feature {
+    state: |c| c.probe.prefilter.as_ref(),
+    pipelines: |c| c.probe.prefilter.as_mut().map(|p| &mut p.kernels),
+    build: |env, p, hr| p.build_kernels(&env.device, hr),
 };
 
 const RT_REFLECTIONS: Feature<VkContext, RtLayouts, RtPipelines> = Feature {

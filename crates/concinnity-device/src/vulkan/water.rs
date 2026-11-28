@@ -11,20 +11,21 @@
 //! Same uniform layouts, back-to-front ordering and manual depth-occlusion test
 //! as the DirectX and Metal hosts.
 
-use ash::vk;
 use concinnity_engine::environment::planet::Rebase;
 use concinnity_engine::environment::water::WaterBody;
 use concinnity_engine::render::backend::PlanetReshape;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::environment::water::frame::WaterMotion;
-
 use concinnity_engine::render::shader::programs::ShaderProgram;
+use concinnity_engine::render::transparent::producer::TraceBuild;
 
 use crate::vulkan::builtin_shaders::CompileProgram;
 use crate::vulkan::context::VkContext;
+use crate::vulkan::pipeline_env::VkPipelineEnv;
 use crate::vulkan::transparent::{
-    ProducerCtx, RecordUpload, ShapePipelines, TransparentProducer, TransparentRecord,
-    TransparentResources, TransparentVertexInput, create_transparent_pipeline, upload_record,
+    ProducerCtx, ProducerPipelines, RecordUpload, ShapePipelines, TransparentLayouts,
+    TransparentProducer, TransparentRecord, TransparentResources, TransparentVertexInput,
+    create_transparent_pipeline, upload_record,
 };
 
 // The programs one water shape draws with: a rectangle's, or a planet sea's.
@@ -80,18 +81,18 @@ struct WaterRtShaders {
 }
 
 // Compile a shape's vertex shader + its ray-traced fragment (flat, plus the
-// textured variant when `pool_size > 0`). dxc emits `SPV_KHR_ray_query` for
-// the traversal, which the device already advertises wherever these pipelines
-// are built.
+// textured variant when `textured`). dxc emits `SPV_KHR_ray_query` for the
+// traversal, which the device already advertises wherever these pipelines are
+// built.
 fn compile_water_rt_shaders(
     programs: &WaterPrograms,
     hot_reload: bool,
     msaa: bool,
-    pool_size: usize,
+    textured: bool,
 ) -> RenderResult<WaterRtShaders> {
     let vs = programs.vert.compile(hot_reload)?;
     let flat_fs = programs.frag_rt.at(msaa).compile(hot_reload)?;
-    let textured_fs = if pool_size > 0 {
+    let textured_fs = if textured {
         Some(programs.frag_rt_textured.at(msaa).compile(hot_reload)?)
     } else {
         None
@@ -128,6 +129,25 @@ fn build_surface_record(
     Ok((record, motion))
 }
 
+// How each water shape's trace variants build: the rectangle's, and a planet
+// sea's pair when a surface is one.
+#[derive(Clone, Copy)]
+pub(in crate::vulkan) struct WaterTraces {
+    rectangle: TraceBuild,
+    sea: Option<[TraceBuild; 2]>,
+}
+
+impl WaterTraces {
+    // Exactly the variants `live` built.
+    pub(in crate::vulkan) fn matching(live: &ProducerPipelines) -> Self {
+        let traced = |shape: &ShapePipelines| TraceBuild::matching(shape.flat_rt.is_some());
+        Self {
+            rectangle: traced(&live.shape),
+            sea: live.sea.as_ref().map(|pair| pair.each_ref().map(traced)),
+        }
+    }
+}
+
 // Build the water pipelines and one record per surface. The RT pair is built
 // whenever RT layouts exist, so a live toggle needs no rebuild.
 pub(in crate::vulkan) fn build_water_producer(
@@ -137,17 +157,19 @@ pub(in crate::vulkan) fn build_water_producer(
     // keep the probe/sky reflection. From `assign_planar_slots`.
     planar_slots: &[Option<usize>],
 ) -> RenderResult<TransparentProducer> {
-    let rectangle = build_water_pipelines(&ctx, &RECTANGLE)?;
-    let sea = surfaces
-        .iter()
-        .any(|b| b.sea.is_some())
-        .then(|| -> RenderResult<_> {
-            Ok([
-                build_water_pipelines(&ctx, &SEA)?,
-                build_water_pipelines(&ctx, &SEA_DAYLIGHT)?,
-            ])
-        })
-        .transpose()?;
+    let trace = if ctx.layouts.rt_flat.is_some() {
+        TraceBuild::Try
+    } else {
+        TraceBuild::Skip
+    };
+    let traces = WaterTraces {
+        rectangle: trace,
+        sea: surfaces
+            .iter()
+            .any(|b| b.sea.is_some())
+            .then_some([trace; 2]),
+    };
+    let pipelines = build_water_pipelines(ctx.env, ctx.layouts, traces, ctx.hot_reload)?;
 
     let mut records = Vec::with_capacity(surfaces.len());
     let mut water = Vec::with_capacity(surfaces.len());
@@ -159,82 +181,93 @@ pub(in crate::vulkan) fn build_water_producer(
     }
 
     Ok(TransparentProducer {
-        shape: rectangle,
-        reflection_flat: None,
-        reflection_textured: None,
-        sea,
+        pipelines,
         records,
         water,
     })
 }
 
-// A shape's water pipelines. The RT pair is built whenever the pass has RT
-// pipeline layouts; a compile failure leaves it absent and the base probe /
-// planar path runs.
-fn build_water_pipelines(
-    ctx: &ProducerCtx<'_>,
+// The water pipelines over the pass's layouts: the rectangle's, and a planet
+// sea's pair when `traces` asks for it, each traced as `traces` says, from
+// the sources `hot_reload` selects. Init and a shader reload both build
+// through it.
+pub(in crate::vulkan) fn build_water_pipelines(
+    env: &VkPipelineEnv,
+    layouts: TransparentLayouts,
+    traces: WaterTraces,
+    hot_reload: bool,
+) -> RenderResult<ProducerPipelines> {
+    let shape = |programs, trace| build_shape_pipelines(env, layouts, programs, trace, hot_reload);
+    Ok(ProducerPipelines {
+        shape: shape(&RECTANGLE, traces.rectangle)?,
+        reflection_flat: None,
+        reflection_textured: None,
+        sea: traces
+            .sea
+            .map(|[lean, daylight]| -> RenderResult<_> {
+                Ok([shape(&SEA, lean)?, shape(&SEA_DAYLIGHT, daylight)?])
+            })
+            .transpose()?,
+    })
+}
+
+// One shape's pipelines: the base, and the RT pair as `trace` asks when the
+// pass has RT layouts. The textured trace is built only with the textured
+// layout.
+fn build_shape_pipelines(
+    env: &VkPipelineEnv,
+    layouts: TransparentLayouts,
     programs: &WaterPrograms,
+    trace: TraceBuild,
+    hot_reload: bool,
 ) -> RenderResult<ShapePipelines> {
-    let (vert_spv, frag_spv) = compile_water_shaders(programs, ctx.hot_reload, ctx.msaa)?;
-    let pipeline = create_transparent_pipeline(
-        ctx.device,
-        ctx.layout,
+    let device = &env.device;
+    let (vert_spv, frag_spv) = compile_water_shaders(programs, hot_reload, env.msaa())?;
+    let base = create_transparent_pipeline(
+        device,
+        layouts.layout,
         &vert_spv,
         &frag_spv,
         TransparentVertexInput::Position,
     )?;
-    let (flat_rt_pso, textured_rt_pso) = match ctx.rt_layout_flat {
-        Some(flat_layout) => match build_water_rt_pipelines(ctx, programs, flat_layout) {
-            Ok(pair) => pair,
-            Err(e) => {
-                tracing::warn!(
-                    "water RT pipelines failed to build ({e}); using the probe / planar water path"
-                );
-                (None, None)
-            }
-        },
+    let traced = match layouts.rt_flat {
+        Some(flat_layout) => trace.run("water RT pipelines", || {
+            let shaders = compile_water_rt_shaders(
+                programs,
+                hot_reload,
+                env.msaa(),
+                layouts.rt_textured.is_some(),
+            )?;
+            let flat = create_transparent_pipeline(
+                device,
+                flat_layout,
+                &shaders.vs,
+                &shaders.flat_fs,
+                TransparentVertexInput::Position,
+            )?;
+            let textured = match (layouts.rt_textured, &shaders.textured_fs) {
+                (Some(layout), Some(fs)) => Some(create_transparent_pipeline(
+                    device,
+                    layout,
+                    &shaders.vs,
+                    fs,
+                    TransparentVertexInput::Position,
+                )?),
+                _ => None,
+            };
+            Ok((flat, textured))
+        })?,
+        None => None,
+    };
+    let (flat_rt, textured_rt) = match traced {
+        Some((flat, textured)) => (Some(flat), textured),
         None => (None, None),
     };
     Ok(ShapePipelines {
-        base: pipeline,
-        flat_rt: flat_rt_pso,
-        textured_rt: textured_rt_pso,
+        base,
+        flat_rt,
+        textured_rt,
     })
-}
-
-// The flat + textured RT water pipelines. The textured one is skipped when the
-// bindless pool is absent or the device could not spare a fifth descriptor set,
-// leaving the flat trace.
-type WaterRtPipelines = (
-    Option<super::owned::OwnedPipeline>,
-    Option<super::owned::OwnedPipeline>,
-);
-
-fn build_water_rt_pipelines(
-    ctx: &ProducerCtx<'_>,
-    programs: &WaterPrograms,
-    flat_layout: vk::PipelineLayout,
-) -> RenderResult<WaterRtPipelines> {
-    let shaders =
-        compile_water_rt_shaders(programs, ctx.hot_reload, ctx.msaa, ctx.bindless_pool_size)?;
-    let flat = create_transparent_pipeline(
-        ctx.device,
-        flat_layout,
-        &shaders.vs,
-        &shaders.flat_fs,
-        TransparentVertexInput::Position,
-    )?;
-    let textured = match (ctx.rt_layout_textured, &shaders.textured_fs) {
-        (Some(layout), Some(fs)) => Some(create_transparent_pipeline(
-            ctx.device,
-            layout,
-            &shaders.vs,
-            fs,
-            TransparentVertexInput::Position,
-        )?),
-        _ => None,
-    };
-    Ok((Some(flat), textured))
 }
 
 impl VkContext {
@@ -365,17 +398,17 @@ mod tests {
             (&super::SEA_DAYLIGHT, true),
             (&super::SEA_DAYLIGHT, false),
         ] {
-            let shaders = super::compile_water_rt_shaders(programs, false, msaa, 4)
+            let shaders = super::compile_water_rt_shaders(programs, false, msaa, true)
                 .expect("water rt shaders compile");
             assert!(crate::vulkan::pipeline::is_spirv(&shaders.vs));
             assert!(crate::vulkan::pipeline::is_spirv(&shaders.flat_fs));
             assert!(
                 shaders.textured_fs.is_some(),
-                "pool_size>0 builds the textured variant"
+                "a textured layout builds the textured variant"
             );
         }
-        // pool_size 0 builds only the flat variant.
-        let flat_only = super::compile_water_rt_shaders(&super::RECTANGLE, false, false, 0)
+        // Without one, only the flat variant builds.
+        let flat_only = super::compile_water_rt_shaders(&super::RECTANGLE, false, false, false)
             .expect("water rt flat compiles");
         assert!(flat_only.textured_fs.is_none());
     }
