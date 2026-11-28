@@ -25,6 +25,7 @@ use concinnity_engine::gfx::render_types::{
     GpuCompactParams, MAX_SHADOWED_SPOTS, StreamLayout, culled_records,
 };
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::shader::programs::ShaderProgram;
 use concinnity_engine::render::shader::programs::abi::cull::CULL_GROUP;
 use concinnity_engine::render::shadow::far::far_caster_radius;
 use concinnity_engine::render::temporal::model_history::HistoryMode;
@@ -32,11 +33,13 @@ use concinnity_engine::render::uniforms::cull::{CullHiz, CullParams, CullView, S
 use windows::Win32::Graphics::Direct3D12::*;
 
 use crate::directx::allocator::PooledBuffer;
+use crate::directx::builtin_shaders::{CULL_EARLY, CULL_LATE, CompileProgram as _};
 use crate::directx::com;
 use crate::directx::compact::{CompactPass, DrawLists, UavSpan};
 use crate::directx::context::DxContext;
 use crate::directx::descriptor_slot::{DescriptorTables, SrvSlot};
 use crate::directx::error::map_hresult;
+use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::pso::compute_pso;
 use crate::directx::root_constants::RootConstants;
 use crate::directx::root_sig::{RootSig, Visibility};
@@ -46,8 +49,33 @@ use crate::directx::texture::transition_barrier;
 // late kernel over the same signature (`None` when two-pass is off).
 pub(in crate::directx) struct CullKernels {
     pub root_sig: ID3D12RootSignature,
-    pub pso: ID3D12PipelineState,
-    pub pso_late: Option<ID3D12PipelineState>,
+    // Whether the world runs two-pass occlusion, which builds the late kernel.
+    pub two_pass: bool,
+    pub pipelines: CullPipelines,
+}
+
+// The early cull kernel, and the late one for two-pass occlusion.
+pub(in crate::directx) struct CullPipelines {
+    pub early: ID3D12PipelineState,
+    pub late: Option<ID3D12PipelineState>,
+}
+
+// The cull kernels over `root_sig`, the late one only for `two_pass`, from the
+// sources `hot_reload` selects. Init and a shader reload both build through it.
+pub(in crate::directx) fn build_cull_pipelines(
+    env: &DxPipelineEnv,
+    root_sig: &ID3D12RootSignature,
+    two_pass: bool,
+    hot_reload: bool,
+) -> RenderResult<CullPipelines> {
+    let create = |program: &ShaderProgram| {
+        let cs = program.compile(hot_reload)?;
+        env.checked(create_cull_pso(&env.device, root_sig, &cs))
+    };
+    Ok(CullPipelines {
+        early: create(&CULL_EARLY)?,
+        late: two_pass.then(|| create(&CULL_LATE)).transpose()?,
+    })
 }
 
 // GPU-driven cull + main pass. A compute kernel frustum/distance-tests every
@@ -562,7 +590,7 @@ impl DxContext {
         let Some(kernels) = self.cull.cull_kernels.as_ref() else {
             return;
         };
-        let (cull_pso, cull_root) = (&kernels.pso, &kernels.root_sig);
+        let (cull_pso, cull_root) = (&kernels.pipelines.early, &kernels.root_sig);
         let indirect = &self.cull.indirect_cmd_buffers[frame_idx];
         let object_gva = com::gpu_va(&self.cull.object_buffer_resources[frame_idx]);
         let draw_args_gva = com::gpu_va(&self.cull.draw_args_buffer_resources[frame_idx]);
@@ -718,7 +746,7 @@ impl DxContext {
         let Some(kernels) = self.cull.cull_kernels.as_ref() else {
             return;
         };
-        let (cull_pso, cull_root) = (&kernels.pso, &kernels.root_sig);
+        let (cull_pso, cull_root) = (&kernels.pipelines.early, &kernels.root_sig);
         let indirect = &self.cull.indirect_cmd_buffers[slot];
         let object_gva = com::gpu_va(&self.cull.object_buffer_resources[slot]);
         let draw_args_gva = com::gpu_va(&self.cull.draw_args_buffer_resources[slot]);
@@ -952,7 +980,7 @@ impl DxContext {
         region_count: usize,
         packing: RegionPacking<'_>,
     ) {
-        let Some(pso) = self.cull.cull_kernels.as_ref().map(|k| &k.pso) else {
+        let Some(pso) = self.cull.cull_kernels.as_ref().map(|k| &k.pipelines.early) else {
             return;
         };
         self.encode_region_culls(
@@ -1161,7 +1189,7 @@ impl DxContext {
         ) else {
             return;
         };
-        let Some(cull_pso_late) = kernels.pso_late.as_ref() else {
+        let Some(cull_pso_late) = kernels.pipelines.late.as_ref() else {
             return;
         };
         let cull_root = &kernels.root_sig;
@@ -1246,7 +1274,7 @@ impl DxContext {
                 .cull
                 .cull_kernels
                 .as_ref()
-                .is_some_and(|k| k.pso_late.is_some())
+                .is_some_and(|k| k.pipelines.late.is_some())
             && self.cull.hiz.is_some()
             && self.cull.main_bindless_pso.is_some()
     }

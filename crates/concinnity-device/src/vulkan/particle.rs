@@ -30,6 +30,7 @@ use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::backend::{EmitterPass, RenderBackend};
 use concinnity_engine::render::particles::burst::PARTICLE_FRAME_ROWS;
 use concinnity_engine::render::particles::{EmitterGpu, ParticleEmitterRecord, ParticleFrame};
+use concinnity_engine::render::shader::pipeline_set::PipelineHost as _;
 use concinnity_engine::render::shader::programs::abi::particle::SIMULATE_GROUP;
 use concinnity_engine::render::temporal::reactive_mask::ReactiveWrite;
 use concinnity_engine::render::uniforms::{GpuParticle, ParticleView};
@@ -38,6 +39,7 @@ use super::allocator::PooledBuffer;
 use super::context::{HDR_FORMAT, VkContext};
 use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::{GraphicsPipelineDesc, compute_pipeline};
+use super::pipeline_env::VkPipelineEnv;
 use super::reactive_mask;
 use super::rendering::ImageUse;
 use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
@@ -95,6 +97,12 @@ pub(in crate::vulkan) struct ParticleStage {
 }
 
 // The particle pipelines a hot reload rebuilds.
+// The simulation's and the billboards' pipeline layouts.
+pub(in crate::vulkan) struct ParticleLayouts {
+    pub(in crate::vulkan) compute: OwnedPipelineLayout,
+    pub(in crate::vulkan) render: OwnedPipelineLayout,
+}
+
 pub(in crate::vulkan) struct ParticlePipelines {
     compute: OwnedPipeline,
     render: OwnedPipeline,
@@ -148,9 +156,10 @@ pub(in crate::vulkan) struct ParticleState {
 // either at init (when the world declares ≥1 emitter) or on the first
 // runtime `add_emitter`.
 pub(in crate::vulkan) struct ParticleResources {
-    // Compute pass: particle_simulate.hlsl.
-    pub(in crate::vulkan) compute_pipeline: OwnedPipeline,
-    pub(in crate::vulkan) compute_pipeline_layout: OwnedPipelineLayout,
+    // The simulation (particle_simulate.hlsl) and the particle.hlsl
+    // billboard pairs over the scene and the reactive mask, unlit and lit.
+    pub(in crate::vulkan) layouts: ParticleLayouts,
+    pub(in crate::vulkan) pipelines: ParticlePipelines,
     // set 0: the pool SSBO per emitter.
     pub(in crate::vulkan) compute_set_layout: OwnedSetLayout,
     // set 1: the frame's rows, one buffer and set per frame slot.
@@ -158,11 +167,6 @@ pub(in crate::vulkan) struct ParticleResources {
     rows: Vec<PooledBuffer>,
     rows_sets: Vec<vk::DescriptorSet>,
 
-    // The particle.hlsl billboard pair over the scene and the reactive mask.
-    pub(in crate::vulkan) render_pipeline: OwnedPipeline,
-    // The same pair for a lit emitter.
-    pub(in crate::vulkan) render_pipeline_lit: OwnedPipeline,
-    pub(in crate::vulkan) render_pipeline_layout: OwnedPipelineLayout,
     // set 0: per-frame (ParticleView UBO, main depth).
     pub(in crate::vulkan) _view_set_layout: OwnedSetLayout,
     // set 1: per-emitter (pool SSBO, albedo, the albedo's sampler). Allocated for each
@@ -184,9 +188,6 @@ pub(in crate::vulkan) struct ParticleResources {
 
     // Linear-clamp sampler shared by every emitter's albedo binding.
     pub(in crate::vulkan) sampler: OwnedSampler,
-
-    // Whether the main depth is multisampled; picks the fragment variant.
-    msaa: bool,
 }
 
 // Render-target inputs the particle pass samples from: the per-frame main
@@ -203,7 +204,7 @@ impl ParticleResources {
         gpu: &GpuUploadContext<'_>,
         frames: usize,
         targets: ParticlePassTargets<'_>,
-        msaa: bool,
+        env: &VkPipelineEnv,
         hot_reload: bool,
     ) -> RenderResult<Self> {
         let &GpuUploadContext { alloc, device, .. } = gpu;
@@ -212,29 +213,19 @@ impl ParticleResources {
         let rows_set_layout = create_descriptor_set_layout(device, &rows_set_bindings())?;
         let view_set_layout = create_descriptor_set_layout(device, &view_set_bindings())?;
         let emitter_set_layout = create_descriptor_set_layout(device, &emitter_set_bindings())?;
-        let compute_pipeline_layout = create_compute_pipeline_layout(
-            device,
-            compute_set_layout.handle(),
-            rows_set_layout.handle(),
-        )?;
-        let render_pipeline_layout = create_render_pipeline_layout(
-            device,
-            view_set_layout.handle(),
-            emitter_set_layout.handle(),
-        )?;
-
-        let spirv = compile_particle_shaders(hot_reload, msaa)?;
-        let compute_pipeline = compute_pipeline(
-            device,
-            compute_pipeline_layout.handle(),
-            &spirv.simulate,
-            "particle compute",
-        )?;
-        let render = |vertex: &[u8], fragment: &[u8]| {
-            create_render_pipeline(device, render_pipeline_layout.handle(), vertex, fragment)
+        let layouts = ParticleLayouts {
+            compute: create_compute_pipeline_layout(
+                device,
+                compute_set_layout.handle(),
+                rows_set_layout.handle(),
+            )?,
+            render: create_render_pipeline_layout(
+                device,
+                view_set_layout.handle(),
+                emitter_set_layout.handle(),
+            )?,
         };
-        let render_pipeline = render(&spirv.vertex, &spirv.fragment)?;
-        let render_pipeline_lit = render(&spirv.lit_vertex, &spirv.lit_fragment)?;
+        let pipelines = build_particle_pipelines(env, &layouts, hot_reload)?;
 
         // Per-frame ParticleView UBOs (HOST_VISIBLE | HOST_COHERENT,
         // persistently mapped).
@@ -283,15 +274,12 @@ impl ParticleResources {
         }
 
         Ok(Self {
-            compute_pipeline,
-            compute_pipeline_layout,
+            layouts,
+            pipelines,
             compute_set_layout,
             _rows_set_layout: rows_set_layout,
             rows,
             rows_sets,
-            render_pipeline,
-            render_pipeline_lit,
-            render_pipeline_layout,
             _view_set_layout: view_set_layout,
             emitter_set_layout,
             descriptor_pool,
@@ -299,7 +287,6 @@ impl ParticleResources {
             view_ubos,
             view_sets,
             sampler,
-            msaa,
         })
     }
 
@@ -316,43 +303,6 @@ impl ParticleResources {
                 .sampled_image(1, frame_view(targets.depth_views, i))
                 .apply(device);
         }
-    }
-
-    // Construct the compute + render pipelines against the existing
-    // layouts. Used by the shader hot-reload pass.
-    pub(in crate::vulkan) fn rebuild_pipelines(
-        &self,
-        device: &VkDevice,
-        hot_reload: bool,
-    ) -> RenderResult<ParticlePipelines> {
-        let spirv = compile_particle_shaders(hot_reload, self.msaa)?;
-        let compute = compute_pipeline(
-            device,
-            self.compute_pipeline_layout.handle(),
-            &spirv.simulate,
-            "particle compute",
-        )?;
-        let render = |vertex: &[u8], fragment: &[u8]| {
-            create_render_pipeline(
-                device,
-                self.render_pipeline_layout.handle(),
-                vertex,
-                fragment,
-            )
-        };
-        Ok(ParticlePipelines {
-            compute,
-            render: render(&spirv.vertex, &spirv.fragment)?,
-            render_lit: render(&spirv.lit_vertex, &spirv.lit_fragment)?,
-        })
-    }
-
-    // Swap the freshly-built pipelines in. The caller has already
-    // `device_wait_idle`'d so the old pipelines are not in flight.
-    pub(in crate::vulkan) fn swap_pipelines(&mut self, pipelines: ParticlePipelines) {
-        self.compute_pipeline = pipelines.compute;
-        self.render_pipeline = pipelines.render;
-        self.render_pipeline_lit = pipelines.render_lit;
     }
 
     // Free every owned handle. Called from `Drop for VkContext` after
@@ -500,6 +450,30 @@ fn emitter_set_bindings() -> [Binding; 3] {
 const PARTICLE_PUSH_BYTES: u32 = saturating_u32(size_of::<ParticleParams>());
 // 128 bytes is the `maxPushConstantsSize` every Vulkan device offers.
 const _: () = assert!(PARTICLE_PUSH_BYTES <= 128);
+
+// The simulation and both billboard pairs over `layouts`, from the sources
+// `hot_reload` selects. Init and a shader reload both build through it.
+pub(in crate::vulkan) fn build_particle_pipelines(
+    env: &VkPipelineEnv,
+    layouts: &ParticleLayouts,
+    hot_reload: bool,
+) -> RenderResult<ParticlePipelines> {
+    let spirv = compile_particle_shaders(hot_reload, env.msaa())?;
+    let device = &env.device;
+    let render = |vertex: &[u8], fragment: &[u8]| {
+        create_render_pipeline(device, layouts.render.handle(), vertex, fragment)
+    };
+    Ok(ParticlePipelines {
+        compute: compute_pipeline(
+            device,
+            layouts.compute.handle(),
+            &spirv.simulate,
+            "particle compute",
+        )?,
+        render: render(&spirv.vertex, &spirv.fragment)?,
+        render_lit: render(&spirv.lit_vertex, &spirv.lit_fragment)?,
+    })
+}
 
 fn create_compute_pipeline_layout(
     device: &VkDevice,
@@ -670,13 +644,13 @@ impl VkContext {
 
         // One dispatch per live emitter; resources are disjoint between
         // emitters so no inter-dispatch barrier is needed.
-        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &resources.compute_pipeline);
+        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &resources.pipelines.compute);
         let Some(&rows_set) = resources.rows_sets.get(frame_idx) else {
             return;
         };
         rec.bind_descriptor_sets(
             vk::PipelineBindPoint::COMPUTE,
-            &resources.compute_pipeline_layout,
+            &resources.layouts.compute,
             1,
             std::slice::from_ref(&rows_set),
             &[],
@@ -688,13 +662,13 @@ impl VkContext {
             let (record, params) = (emitter.record, &emitter.params);
             rec.bind_descriptor_sets(
                 vk::PipelineBindPoint::COMPUTE,
-                &resources.compute_pipeline_layout,
+                &resources.layouts.compute,
                 0,
                 std::slice::from_ref(&gpu.compute_set),
                 &[],
             );
             rec.push_constants(
-                &resources.compute_pipeline_layout,
+                &resources.layouts.compute,
                 vk::ShaderStageFlags::COMPUTE,
                 0,
                 params,
@@ -760,10 +734,10 @@ impl VkContext {
         self.hw.device.writer_targets().render(rec, pass, |rec| {
             rec.set_viewport(&viewport);
             rec.set_scissor(&scissor);
-            rec.bind_pipeline(vk::PipelineBindPoint::GRAPHICS, &resources.render_pipeline);
+            rec.bind_pipeline(vk::PipelineBindPoint::GRAPHICS, &resources.pipelines.render);
             rec.bind_descriptor_sets(
                 vk::PipelineBindPoint::GRAPHICS,
-                &resources.render_pipeline_layout,
+                &resources.layouts.render,
                 0,
                 std::slice::from_ref(&resources.view_sets[frame_idx]),
                 &[],
@@ -778,21 +752,21 @@ impl VkContext {
                 if record.lit != lit {
                     lit = record.lit;
                     let pipeline = if lit {
-                        &resources.render_pipeline_lit
+                        &resources.pipelines.render_lit
                     } else {
-                        &resources.render_pipeline
+                        &resources.pipelines.render
                     };
                     rec.bind_pipeline(vk::PipelineBindPoint::GRAPHICS, pipeline);
                 }
                 rec.bind_descriptor_sets(
                     vk::PipelineBindPoint::GRAPHICS,
-                    &resources.render_pipeline_layout,
+                    &resources.layouts.render,
                     1,
                     std::slice::from_ref(&gpu.render_set),
                     &[],
                 );
                 rec.push_constants(
-                    &resources.render_pipeline_layout,
+                    &resources.layouts.render,
                     vk::ShaderStageFlags::VERTEX,
                     0,
                     params,
@@ -894,7 +868,7 @@ impl EmitterPass for VkContext {
                 ParticlePassTargets {
                     depth_views: &depth_views,
                 },
-                self.targets.msaa_samples != vk::SampleCountFlags::TYPE_1,
+                &self.pipeline_env(),
                 self.hot_reload.enabled,
             )?;
             self.particle.resources = Some(resources);

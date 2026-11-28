@@ -35,12 +35,13 @@ use super::builtin_shaders::{
     ATMOSPHERE_SKY_CUBE, ATMOSPHERE_SKY_VIEW, ATMOSPHERE_TRANSMITTANCE, SKY_ATMOSPHERE_FRAG,
     compute_pipeline,
 };
-use super::clouds::CloudState;
+use super::clouds::{CloudPipelines, CloudState, build_cloud_pipelines};
 use super::context::MtlContext;
 use super::descriptors::TextureDesc;
 use super::dispatch::{dispatch_groups, dispatch_threads};
 use super::encode::{ComputeEncode, RenderEncode};
 use super::error::allocation_failed;
+use super::pipeline_env::MtlPipelineEnv;
 use super::post::fullscreen::{
     FullscreenBlend, build_fullscreen_pipeline, set_fragment_sampler_range,
 };
@@ -74,9 +75,7 @@ pub(super) struct AtmosphereState {
     // The environment's irradiance cube seen as six array slices, for the
     // kernel to write.
     irradiance_slices: Texture,
-    kernels: Kernels,
-    pub(super) sky_pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
-    aerial_pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    pub(super) pipelines: AtmospherePipelines,
     sky_cube: SkyCube,
     // The ground the tables that depend on the air alone were built over.
     air_tables: AirTables,
@@ -87,8 +86,6 @@ pub(super) struct AtmosphereState {
 // The sky drawn into a capture cube and convolved by the reflection-probe
 // kernels into the environment's prefiltered cube, whenever the sky moves.
 struct SkyCube {
-    kernel: Kernel,
-    prefilter: ProbePrefilterPipelines,
     gpu: PrefilterGpu,
     schedule: SkyCubeSchedule,
     // Whether this frame redraws the cube, planned when its constants are.
@@ -108,17 +105,61 @@ struct Kernels {
     sky_view: Kernel,
     aerial: Kernel,
     irradiance: Kernel,
+    sky_cube: Kernel,
+}
+
+// The table kernels, the sky drawn behind the scene, the aerial perspective
+// over it, and the convolution of the sky cube.
+pub(super) struct AtmospherePipelines {
+    kernels: Kernels,
+    pub(super) sky: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    aerial: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    prefilter: ProbePrefilterPipelines,
+}
+
+// The atmosphere's pipelines from the sources `hot_reload` selects. Init and a
+// shader reload both build through it.
+fn build_atmosphere_pipelines(
+    env: &MtlPipelineEnv,
+    hot_reload: bool,
+) -> RenderResult<AtmospherePipelines> {
+    let device = &*env.device;
+    Ok(AtmospherePipelines {
+        kernels: Kernels {
+            transmittance: compute_pipeline(device, &ATMOSPHERE_TRANSMITTANCE, hot_reload)?,
+            multiscatter: compute_pipeline(device, &ATMOSPHERE_MULTISCATTER, hot_reload)?,
+            sky_view: compute_pipeline(device, &ATMOSPHERE_SKY_VIEW, hot_reload)?,
+            aerial: compute_pipeline(device, &ATMOSPHERE_AERIAL, hot_reload)?,
+            irradiance: compute_pipeline(device, &ATMOSPHERE_IRRADIANCE, hot_reload)?,
+            sky_cube: compute_pipeline(device, &ATMOSPHERE_SKY_CUBE, hot_reload)?,
+        },
+        sky: super::sky::build_sky_pipeline(
+            device,
+            &SKY_ATMOSPHERE_FRAG,
+            env.sample_count,
+            hot_reload,
+        )?,
+        // `(in-scatter, 1 - T)` over the scene -> `scene * T + in-scatter`.
+        aerial: build_fullscreen_pipeline(
+            device,
+            &AERIAL_PERSPECTIVE_FRAG,
+            MTLPixelFormat::RGBA16Float,
+            FullscreenBlend::PremultipliedOver,
+            hot_reload,
+        )?,
+        prefilter: ProbePrefilterPipelines::new(device, hot_reload)?,
+    })
 }
 
 impl AtmosphereState {
     // The tables, the pipelines, and the cubes the atmosphere writes.
     pub(super) fn build(
-        device: &ProtocolObject<dyn MTLDevice>,
+        env: &MtlPipelineEnv,
         allocator: &DeviceAllocator,
         settings: &AtmosphereSettings,
-        hdr_samples: u32,
         hot_reload: bool,
     ) -> RenderResult<(Self, AtmosphereCubes)> {
+        let device = &*env.device;
         let table = |kind, width: u32, height: u32, depth: u32, label: &str| {
             let desc = TextureDesc {
                 kind,
@@ -197,8 +238,6 @@ impl AtmosphereState {
             .build(),
         )?;
         let sky_cube = SkyCube {
-            kernel: compute_pipeline(device, &ATMOSPHERE_SKY_CUBE, hot_reload)?,
-            prefilter: ProbePrefilterPipelines::new(device, hot_reload)?,
             gpu: PrefilterGpu::new(
                 create_capture_cube(device, &SKY_CUBE_PLAN)?,
                 &prefilter,
@@ -208,23 +247,6 @@ impl AtmosphereState {
             schedule: SkyCubeSchedule::default(),
             redraw: false,
         };
-        let kernels = Kernels {
-            transmittance: compute_pipeline(device, &ATMOSPHERE_TRANSMITTANCE, hot_reload)?,
-            multiscatter: compute_pipeline(device, &ATMOSPHERE_MULTISCATTER, hot_reload)?,
-            sky_view: compute_pipeline(device, &ATMOSPHERE_SKY_VIEW, hot_reload)?,
-            aerial: compute_pipeline(device, &ATMOSPHERE_AERIAL, hot_reload)?,
-            irradiance: compute_pipeline(device, &ATMOSPHERE_IRRADIANCE, hot_reload)?,
-        };
-        let sky_pipeline =
-            super::sky::build_sky_pipeline(device, &SKY_ATMOSPHERE_FRAG, hdr_samples, hot_reload)?;
-        // `(in-scatter, 1 - T)` over the scene -> `scene * T + in-scatter`.
-        let aerial_pipeline = build_fullscreen_pipeline(
-            device,
-            &AERIAL_PERSPECTIVE_FRAG,
-            MTLPixelFormat::RGBA16Float,
-            FullscreenBlend::PremultipliedOver,
-            hot_reload,
-        )?;
         let clouds = settings
             .clouds
             .is_some()
@@ -239,9 +261,7 @@ impl AtmosphereState {
             aerial,
             clouds,
             irradiance_slices,
-            kernels,
-            sky_pipeline,
-            aerial_pipeline,
+            pipelines: build_atmosphere_pipelines(env, hot_reload)?,
             sky_cube,
             air_tables: AirTables::default(),
             readiness: TableReadiness::default(),
@@ -257,6 +277,35 @@ impl AtmosphereState {
 }
 
 impl AtmosphereState {
+    // The atmosphere's pipelines and its clouds', from the sources
+    // `hot_reload` selects.
+    pub(super) fn build_pipelines(
+        &self,
+        env: &MtlPipelineEnv,
+        hot_reload: bool,
+    ) -> RenderResult<(AtmospherePipelines, Option<CloudPipelines>)> {
+        let clouds = self
+            .clouds
+            .as_ref()
+            .map(|_| build_cloud_pipelines(&env.device, hot_reload))
+            .transpose()?;
+        Ok((build_atmosphere_pipelines(env, hot_reload)?, clouds))
+    }
+
+    // Install rebuilt pipelines; the tables and the sky cube are rebuilt with
+    // the new kernels.
+    pub(super) fn swap_pipelines(
+        &mut self,
+        (air, clouds): (AtmospherePipelines, Option<CloudPipelines>),
+    ) {
+        self.pipelines = air;
+        if let (Some(state), Some(pipelines)) = (self.clouds.as_mut(), clouds) {
+            state.swap_pipelines(pipelines);
+        }
+        self.air_tables.invalidate();
+        self.sky_cube.schedule.reset();
+    }
+
     // The tables the clouds' march hazes them with.
     pub(super) fn aerial(&self) -> &ProtocolObject<dyn MTLTexture> {
         &self.aerial
@@ -301,14 +350,14 @@ impl MtlContext {
         enc.set_sampler(&self.composite.sampler, kernel::LUT_SAMPLER.index);
         atmo.readiness.note_recorded();
         if atmo.air_tables.take_rebuild(params.radii[0]) {
-            enc.set_pipeline(&atmo.kernels.transmittance);
+            enc.set_pipeline(&atmo.pipelines.kernels.transmittance);
             enc.set_texture(&atmo.transmittance, kernel::OUTPUT.index);
             dispatch_threads(
                 &enc,
                 [TRANSMITTANCE_WIDTH, TRANSMITTANCE_HEIGHT, 1],
                 TRANSMITTANCE_GROUP,
             );
-            enc.set_pipeline(&atmo.kernels.multiscatter);
+            enc.set_pipeline(&atmo.pipelines.kernels.multiscatter);
             enc.set_texture(&atmo.transmittance, kernel::TRANSMITTANCE.index);
             enc.set_texture(&atmo.multiscatter, kernel::OUTPUT.index);
             dispatch_groups(
@@ -319,10 +368,10 @@ impl MtlContext {
         }
         enc.set_texture(&atmo.transmittance, kernel::TRANSMITTANCE.index);
         enc.set_texture(&atmo.multiscatter, kernel::MULTISCATTER.index);
-        enc.set_pipeline(&atmo.kernels.sky_view);
+        enc.set_pipeline(&atmo.pipelines.kernels.sky_view);
         enc.set_texture(&atmo.sky_view, kernel::OUTPUT.index);
         dispatch_threads(&enc, [SKY_VIEW_WIDTH, SKY_VIEW_HEIGHT, 1], SKY_VIEW_GROUP);
-        enc.set_pipeline(&atmo.kernels.aerial);
+        enc.set_pipeline(&atmo.pipelines.kernels.aerial);
         enc.set_texture(&atmo.aerial, kernel::OUTPUT.index);
         dispatch_threads(&enc, [AERIAL_SIZE, AERIAL_SIZE, 1], AERIAL_GROUP);
         // The clouds' maps read the tables at the haze pass's indices; the
@@ -342,20 +391,20 @@ impl MtlContext {
             None => &atmo.sky_view,
         };
         enc.set_texture(panorama, kernel::CLOUD_PANORAMA.index);
-        enc.set_pipeline(&atmo.kernels.irradiance);
+        enc.set_pipeline(&atmo.pipelines.kernels.irradiance);
         enc.set_texture(&atmo.sky_view, kernel::SKY_VIEW.index);
         enc.set_texture(&atmo.irradiance_slices, kernel::OUTPUT.index);
         dispatch_groups(&enc, [1, 1, 1], IRRADIANCE_GROUP);
         let cube = &atmo.sky_cube;
         if cube.redraw {
-            enc.set_pipeline(&cube.kernel);
+            enc.set_pipeline(&atmo.pipelines.kernels.sky_cube);
             enc.set_texture(cube.gpu.capture_top(), kernel::OUTPUT.index);
             dispatch_threads(&enc, [SKY_CUBE_FACE, SKY_CUBE_FACE, 6], SKY_CUBE_GROUP);
-            encode_pyramid(&enc, &cube.prefilter, &cube.gpu, &SKY_CUBE_PLAN);
+            encode_pyramid(&enc, &atmo.pipelines.prefilter, &cube.gpu, &SKY_CUBE_PLAN);
             for mip in 1..SKY_CUBE_PLAN.mips() {
                 encode_ggx_mip(
                     &enc,
-                    &cube.prefilter,
+                    &atmo.pipelines.prefilter,
                     &self.scene.cube_sampler,
                     &cube.gpu,
                     &SKY_CUBE_PLAN,
@@ -397,7 +446,7 @@ impl MtlContext {
                 })?,
             ns_string!("aerial perspective"),
         );
-        enc.set_pipeline(&atmo.aerial_pipeline);
+        enc.set_pipeline(&atmo.pipelines.aerial);
         enc.set_fragment_value(params, aerial::ATMOSPHERE.index);
         enc.set_fragment_texture(
             self.targets.hdr.depth_resolve.as_ref(),

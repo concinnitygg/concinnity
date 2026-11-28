@@ -46,6 +46,7 @@ mod pipeline;
 mod pipeline_builder;
 mod pipeline_cache;
 mod pipeline_desc;
+mod pipeline_env;
 mod planar;
 mod post;
 mod probe;

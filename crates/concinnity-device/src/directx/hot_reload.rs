@@ -10,36 +10,38 @@
 use concinnity_engine::render::backend::RenderBackend;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::post::reload::{self, PostPipelines};
-use concinnity_engine::render::shader::pipeline_set::{self, Gated, PipelineSet, Pipelines};
+use concinnity_engine::render::shader::pipeline_set::{
+    self, Feature, Gated, PipelineHost as _, PipelineSet, Pipelines,
+};
 use concinnity_engine::render::shader::programs::surface::SurfaceVariant;
 use concinnity_engine::render::shader::world_pipelines::{
     BucketSource, check_rebuild, replace_bucket,
 };
-use windows::Win32::Graphics::Direct3D12::{ID3D12PipelineState, ID3D12RootSignature};
+use windows::Win32::Graphics::Direct3D12::ID3D12PipelineState;
 
 use super::atmosphere::{AtmospherePipelines, AtmosphereState};
-use super::auto_exposure::AutoExposureResources;
-use super::context::{DxContext, dump_on_err};
-use super::cull::CullKernels;
-use super::decal::DecalResources;
-use super::fog::FogResources;
+use super::auto_exposure::{AutoExposureResources, ExposurePipelines, build_exposure_pipelines};
+use super::builtin_shaders::SKY_FRAG;
+use super::context::DxContext;
+use super::cull::{CullKernels, CullPipelines, build_cull_pipelines};
+use super::decal::{DecalResources, build_decal_pso};
+use super::fog::{FogPipelines, FogResources, build_fog_pipelines};
 use super::grass::GrassPipelines;
-use super::hiz::HiZResources;
+use super::hiz::{HiZResources, HizPipelines, build_hiz_pipelines};
 use super::init::pipelines::{
     BindlessMainShaders, BucketPipelineTargets, BucketPsos, build_bucket_pipeline,
 };
-use super::line::LineResources;
+use super::line::{LineResources, build_line_pso};
+use super::particle::{ParticlePipelines, ParticleResources, build_particle_pipelines};
+use super::pipeline::{build_composite_pso, build_text_pso};
 use super::post::gbuffer::GbufferResources;
+use super::post::gbuffer_sky::build_gbuffer_sky_pso;
 use super::post::post_device::{DxPostDevice, PostPipeline};
-use super::post::rt_reflections::{
-    RebuiltRtPipelines, RtReflectionsResources, rebuild_rt_reflections_pipelines,
-    swap_rt_reflections_pipelines,
-};
-use super::pso::compute_pso;
-use super::shadow_receivers::ShadowReceiversGpu;
+use super::post::rt_reflections::{RtPipelines, RtReflectionsResources, build_rt_pipelines};
+use super::shadow_receivers::{ReceiverPipelines, ShadowReceiversGpu, build_receiver_pipelines};
+use super::sky::{SkyState, build_sky_pso};
 use super::transparent::TransparentResources;
-use super::view_samples::ViewSamplesGpu;
-use crate::directx::builtin_shaders::{CULL_EARLY, CULL_LATE, CompileProgram as _};
+use super::view_samples::{ViewSamplesGpu, build_view_samples_pso};
 
 type Pso = ID3D12PipelineState;
 
@@ -62,45 +64,28 @@ const PIPELINE_SETS: &[&dyn PipelineSet<DxContext>] = &[
     &LINES,
     &TRANSPARENT,
     &FOG,
+    &PARTICLES,
     &RT_REFLECTIONS,
 ];
 
 const COMPOSITE: Pipelines<DxContext, Pso> = Pipelines {
     build: |c, hr| {
-        Some(
-            super::pipeline::compile_composite_shaders(hr).and_then(|(vs, ps)| {
-                dump_on_err(
-                    c.hw.info_queue.as_ref(),
-                    super::pipeline::create_composite_pso(
-                        &c.hw.device,
-                        &c.composite.root_sig,
-                        &vs,
-                        &ps,
-                        c.swapchain.format,
-                    ),
-                )
-            }),
-        )
+        Some(build_composite_pso(
+            &c.pipeline_env(),
+            &c.composite.root_sig,
+            c.swapchain.format,
+            hr,
+        ))
     },
     install: |c, p| c.composite.pso = p,
 };
 
 const TEXT: Pipelines<DxContext, Pso> = Pipelines {
     build: |c, hr| {
-        c.text.pso.is_some().then(|| {
-            let (vs, ps) = super::pipeline::compile_text_shaders(hr)?;
-            dump_on_err(
-                c.hw.info_queue.as_ref(),
-                super::pipeline::create_text_pso(
-                    &c.hw.device,
-                    &c.text.root_sig,
-                    &vs,
-                    &ps,
-                    c.swapchain.format,
-                    1,
-                ),
-            )
-        })
+        c.text
+            .pso
+            .is_some()
+            .then(|| build_text_pso(&c.pipeline_env(), &c.text.root_sig, c.swapchain.format, hr))
     },
     install: |c, p| c.text.pso = Some(p),
 };
@@ -144,132 +129,67 @@ const MAIN: Pipelines<DxContext, MainPsos> = Pipelines {
     },
 };
 
-// A compute PSO from `cs` against `root_sig`, its failures dumped from the
-// info queue.
-fn compute(
-    c: &DxContext,
-    root_sig: &ID3D12RootSignature,
-    cs: &[u8],
-    label: &str,
-) -> RenderResult<Pso> {
-    dump_on_err(
-        c.hw.info_queue.as_ref(),
-        compute_pso(&c.hw.device, root_sig, cs, label),
-    )
-}
-
-// The cull PSO, and its late twin (two-pass occlusion) when built, both
-// against the shared root signature.
-const CULL: Gated<DxContext, CullKernels, (Pso, Option<Pso>)> = Gated {
+// The early cull kernel, and its late twin for two-pass occlusion.
+const CULL: Feature<DxContext, CullKernels, CullPipelines> = Feature {
     state: |c| c.cull.cull_kernels.as_ref(),
-    state_mut: |c| c.cull.cull_kernels.as_mut(),
-    build: |c, kernels, hr| {
-        let create = |cs: &[u8]| {
-            dump_on_err(
-                c.hw.info_queue.as_ref(),
-                super::cull::create_cull_pso(&c.hw.device, &kernels.root_sig, cs),
-            )
-        };
-        let pso = create(&CULL_EARLY.compile(hr)?)?;
-        let late = kernels
-            .pso_late
-            .as_ref()
-            .map(|_| create(&CULL_LATE.compile(hr)?))
-            .transpose()?;
-        Ok((pso, late))
-    },
-    install: |kernels, (pso, late)| {
-        kernels.pso = pso;
-        kernels.pso_late = late;
-    },
+    pipelines: |c| c.cull.cull_kernels.as_mut().map(|k| &mut k.pipelines),
+    build: |env, k, hr| build_cull_pipelines(env, &k.root_sig, k.two_pass, hr),
 };
 
 // The three SPD kernels, against the existing root signatures so the live
-// cull root binding stays valid. The tail takes the signature without the
-// depth SRV table.
-const HIZ: Gated<DxContext, HiZResources, (Pso, Pso, Pso)> = Gated {
+// cull root binding stays valid.
+const HIZ: Feature<DxContext, HiZResources, HizPipelines> = Feature {
     state: |c| c.cull.hiz.as_ref(),
-    state_mut: |c| c.cull.hiz.as_mut(),
-    build: |c, hiz, hr| {
-        let (single, msaa, tail) = super::hiz::compile_hiz_shaders(hr)?;
-        Ok((
-            compute(c, &hiz.root_sig, &single, "hiz spd_single")?,
-            compute(c, &hiz.root_sig, &msaa, "hiz spd_msaa")?,
-            compute(c, &hiz.tail_root_sig, &tail, "hiz spd_tail")?,
-        ))
-    },
-    install: |hiz, (single, msaa, tail)| hiz.swap_pipelines(single, msaa, tail),
+    pipelines: |c| c.cull.hiz.as_mut().map(|hiz| &mut hiz.pipelines),
+    build: |env, hiz, hr| build_hiz_pipelines(env, &hiz.root_sig, &hiz.tail_root_sig, hr),
 };
 
-const AUTO_EXPOSURE: Gated<DxContext, AutoExposureResources, (Pso, Pso)> = Gated {
+const AUTO_EXPOSURE: Feature<DxContext, AutoExposureResources, ExposurePipelines> = Feature {
     state: |c| c.auto_exposure.resources.as_ref(),
-    state_mut: |c| c.auto_exposure.resources.as_mut(),
-    build: |c, ae, hr| {
-        let (build, average) = super::auto_exposure::compile_auto_exposure_shaders(hr)?;
-        Ok((
-            compute(c, ae.build_root_sig(), &build, "auto-exposure build")?,
-            compute(c, ae.average_root_sig(), &average, "auto-exposure average")?,
-        ))
+    pipelines: |c| {
+        c.auto_exposure
+            .resources
+            .as_mut()
+            .map(|ae| &mut ae.pipelines)
     },
-    install: |ae, (build, average)| ae.swap_pipelines(build, average),
+    build: |env, ae, hr| {
+        build_exposure_pipelines(env, &ae.build_root_sig, &ae.average_root_sig, hr)
+    },
 };
 
-const SHADOW_RECEIVERS: Gated<DxContext, ShadowReceiversGpu, (Pso, Pso)> = Gated {
+const SHADOW_RECEIVERS: Feature<DxContext, ShadowReceiversGpu, ReceiverPipelines> = Feature {
     state: |c| c.shadow_receivers.as_ref(),
-    state_mut: |c| c.shadow_receivers.as_mut(),
-    build: |c, r, hr| {
-        dump_on_err(
-            c.hw.info_queue.as_ref(),
-            r.rebuild_pipelines(&c.hw.device, hr),
-        )
-    },
-    install: |r, p| r.swap_pipelines(p),
+    pipelines: |c| c.shadow_receivers.as_mut().map(|r| &mut r.pipelines),
+    build: |env, r, hr| build_receiver_pipelines(env, &r.reduce_root_sig, &r.merge_root_sig, hr),
 };
 
-const VIEW_SAMPLES: Gated<DxContext, ViewSamplesGpu, Pso> = Gated {
+const VIEW_SAMPLES: Feature<DxContext, ViewSamplesGpu, Pso> = Feature {
     state: |c| c.view_samples.as_ref(),
-    state_mut: |c| c.view_samples.as_mut(),
-    build: |c, v, hr| {
-        dump_on_err(
-            c.hw.info_queue.as_ref(),
-            v.rebuild_pipeline(&c.hw.device, hr),
-        )
-    },
-    install: |v, p| v.swap_pipeline(p),
+    pipelines: |c| c.view_samples.as_mut().map(|v| &mut v.pso),
+    build: |env, v, hr| build_view_samples_pso(env, &v.root_sig, hr),
 };
 
-const SKY: Pipelines<DxContext, Pso> = Pipelines {
-    build: |c, hr| {
-        Some(dump_on_err(
-            c.hw.info_queue.as_ref(),
-            super::sky::build_sky_pso(
-                &c.hw.device,
-                &super::builtin_shaders::SKY_FRAG,
-                c.sky.root_sig(),
-                c.targets.hdr.msaa_samples,
-                hr,
-            ),
-        ))
-    },
-    install: |c, p| c.sky.swap_pso(p),
+const SKY: Feature<DxContext, SkyState, Pso> = Feature {
+    state: |c| Some(&c.sky),
+    pipelines: |c| Some(&mut c.sky.pso),
+    build: |env, sky, hr| build_sky_pso(env, &SKY_FRAG, sky.root_sig(), hr),
 };
 
 const ATMOSPHERE: Gated<DxContext, AtmosphereState, AtmospherePipelines> = Gated {
     state: |c| c.atmosphere.as_ref(),
     state_mut: |c| c.atmosphere.as_mut(),
-    build: |c, a, hr| a.build_pipelines(&c.hw.device, c.targets.hdr.msaa_samples, hr),
+    build: |c, a, hr| {
+        let env = c.pipeline_env();
+        env.checked(a.build_pipelines(&env, hr))
+    },
     install: AtmosphereState::swap_pipelines,
 };
 
 // The sky's motion behind the G-buffer pre-pass.
-const GBUFFER_SKY: Gated<DxContext, GbufferResources, Pso> = Gated {
+const GBUFFER_SKY: Feature<DxContext, GbufferResources, Pso> = Feature {
     state: |c| c.gbuffer.as_ref(),
-    state_mut: |c| c.gbuffer.as_mut(),
-    build: |c, gb, hr| {
-        gb.sky
-            .rebuild_pso(&c.hw.device, c.hw.info_queue.as_ref(), hr)
-    },
-    install: |gb, p| gb.sky.swap_pso(p),
+    pipelines: |c| c.gbuffer.as_mut().map(|gb| &mut gb.sky.pso),
+    build: |env, gb, hr| build_gbuffer_sky_pso(env, &gb.sky.root_sig, hr),
 };
 
 const GRASS: Pipelines<DxContext, GrassPipelines> = Pipelines {
@@ -278,15 +198,11 @@ const GRASS: Pipelines<DxContext, GrassPipelines> = Pipelines {
         c.cull.main_bindless_root_sig.as_ref(),
         c.cull.prepass_root_sig.as_ref(),
     ) {
-        (Some(_), Some(main), Some(prepass)) => Some(dump_on_err(
-            c.hw.info_queue.as_ref(),
-            GrassPipelines::build(
-                &c.hw.device,
-                super::grass::GrassRootSigs { main, prepass },
-                c.targets.hdr.msaa_samples,
-                hr,
-            ),
-        )),
+        (Some(_), Some(main), Some(prepass)) => {
+            let env = c.pipeline_env();
+            let roots = super::grass::GrassRootSigs { main, prepass };
+            Some(env.checked(GrassPipelines::build(&env, roots, hr)))
+        }
         _ => None,
     },
     install: |c, p| {
@@ -296,35 +212,17 @@ const GRASS: Pipelines<DxContext, GrassPipelines> = Pipelines {
     },
 };
 
-const DECAL: Gated<DxContext, DecalResources, Pso> = Gated {
+const DECAL: Feature<DxContext, DecalResources, Pso> = Feature {
     state: |c| c.decal.state.as_ref(),
-    state_mut: |c| c.decal.state.as_mut(),
-    build: |c, decals, hr| {
-        super::decal::rebuild_decal_pso(
-            &c.hw.device,
-            &decals.root_sig,
-            c.targets.hdr.msaa_samples,
-            hr,
-            c.hw.info_queue.as_ref(),
-        )
-    },
-    install: |decals, p| decals.pso = p,
+    pipelines: |c| c.decal.state.as_mut().map(|d| &mut d.pso),
+    build: |env, d, hr| build_decal_pso(env, &d.root_sig, hr),
 };
 
 // Built once a frame published lines.
-const LINES: Gated<DxContext, LineResources, Pso> = Gated {
+const LINES: Feature<DxContext, LineResources, Pso> = Feature {
     state: |c| c.lines.resources.as_ref(),
-    state_mut: |c| c.lines.resources.as_mut(),
-    build: |c, lines, hr| {
-        super::line::rebuild_line_pso(
-            &c.hw.device,
-            lines,
-            c.targets.hdr.msaa_samples,
-            hr,
-            c.hw.info_queue.as_ref(),
-        )
-    },
-    install: |lines, p| lines.pso = p,
+    pipelines: |c| c.lines.resources.as_mut().map(|l| &mut l.pso),
+    build: |env, l, hr| build_line_pso(env, &l.root_sig, hr),
 };
 
 // The transparent pass's two producers, each only when the world declared its
@@ -349,32 +247,25 @@ const TRANSPARENT: Gated<DxContext, TransparentResources, (Option<Pso>, Option<P
 };
 
 // The fullscreen fog draw and the froxel-volume kernel.
-const FOG: Gated<DxContext, FogResources, (Pso, Pso)> = Gated {
+const FOG: Feature<DxContext, FogResources, FogPipelines> = Feature {
     state: |c| c.fog.resources.as_ref(),
-    state_mut: |c| c.fog.resources.as_mut(),
-    build: |c, fog, hr| {
-        let (device, info_queue) = (&c.hw.device, c.hw.info_queue.as_ref());
-        let samples = c.targets.hdr.msaa_samples;
-        let render = super::fog::rebuild_fog_pso(device, &fog.root_sig, samples, hr, info_queue)?;
-        let froxel =
-            super::fog::rebuild_fog_froxel_pso(device, &fog.froxel_root_sig, hr, info_queue)?;
-        Ok((render, froxel))
-    },
-    install: |fog, (render, froxel)| {
-        fog.pso = render;
-        fog.froxel_pso = froxel;
-    },
+    pipelines: |c| c.fog.resources.as_mut().map(|f| &mut f.pipelines),
+    build: |env, f, hr| build_fog_pipelines(env, &f.root_sig, &f.froxel_root_sig, hr),
+};
+
+// Built on the first emitter.
+const PARTICLES: Feature<DxContext, ParticleResources, ParticlePipelines> = Feature {
+    state: |c| c.particle.resources.as_ref(),
+    pipelines: |c| c.particle.resources.as_mut().map(|p| &mut p.pipelines),
+    build: |env, p, hr| build_particle_pipelines(env, &p.simulate_root_sig, &p.render_root_sig, hr),
 };
 
 // Live only when DXR, the DXC compile and the acceleration build all
 // succeeded at init.
-const RT_REFLECTIONS: Gated<DxContext, RtReflectionsResources, RebuiltRtPipelines> = Gated {
+const RT_REFLECTIONS: Feature<DxContext, RtReflectionsResources, RtPipelines> = Feature {
     state: |c| c.rt_reflections.as_ref(),
-    state_mut: |c| c.rt_reflections.as_mut(),
-    build: |c, rt, hr| {
-        rebuild_rt_reflections_pipelines(&c.hw.device, rt, hr, c.hw.info_queue.as_ref())
-    },
-    install: |rt, p| swap_rt_reflections_pipelines(rt, p),
+    pipelines: |c| c.rt_reflections.as_mut().map(|rt| &mut rt.pipelines),
+    build: |env, rt, hr| build_rt_pipelines(env, &rt.root_sig, hr),
 };
 
 impl DxContext {

@@ -30,6 +30,7 @@ use concinnity_engine::render::environment::grass::{
     GrassFrameState, GrassPass, GrassView,
 };
 use concinnity_engine::render::render_graph::GpuSpan;
+use concinnity_engine::render::shader::pipeline_set::PipelineHost as _;
 use concinnity_engine::render::uniforms::grass::{
     GRASS_ARGS_BYTES, GRASS_ARGS_STRIDE, GpuGrassBlade, GrassBendParams, GrassCascadeGpu,
     GrassParams, GrassTileGpu, PlanetGrassTileGpu, grass_args_offset,
@@ -46,6 +47,7 @@ use super::owned::{
 use super::pipeline_desc::{
     Blend, Depth, DepthBias, GraphicsPipelineDesc, Raster, compute_pipeline,
 };
+use super::pipeline_env::VkPipelineEnv;
 use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
 use super::set_writes::{BufferRange, SetWrites};
 use super::texture::GpuUploadContext;
@@ -136,14 +138,6 @@ pub(in crate::vulkan) struct GrassPassLayouts<'a> {
     pub hiz_read: vk::DescriptorSetLayout,
 }
 
-// What a grass draw pipeline renders into.
-#[derive(Clone, Copy)]
-pub(in crate::vulkan) struct GrassTargets {
-    pub msaa_samples: vk::SampleCountFlags,
-    // The device's depth-bias clamp, as the shadow casters use it.
-    pub shadow_bias_clamp: f32,
-}
-
 // The kernels, the lit draws and the cascade draw, rebuilt as a set on a
 // shader reload. The pre-pass draws are built apart, once the G-buffer they
 // render into exists.
@@ -162,12 +156,11 @@ pub(in crate::vulkan) struct GrassDrawPipelines {
 }
 
 impl GrassPipelines {
-    fn build(
-        device: &VkDevice,
-        layouts: &GrassLayouts,
-        targets: GrassTargets,
-        hot_reload: bool,
-    ) -> RenderResult<Self> {
+    // The kernels, the lit draws at the main pass's sample count and the
+    // cascade draw over `layouts`, from the sources `hot_reload` selects. Init
+    // and a shader reload both build through it.
+    fn build(env: &VkPipelineEnv, layouts: &GrassLayouts, hot_reload: bool) -> RenderResult<Self> {
+        let device = &env.device;
         let cs = builtin_shaders::GRASS_GENERATE.compile(hot_reload)?;
         let generate = compute_pipeline(device, layouts.kernel.handle(), &cs, "grass generate")?;
         let cs = builtin_shaders::GRASS_BEND.compile(hot_reload)?;
@@ -181,7 +174,7 @@ impl GrassPipelines {
             raster: Raster {
                 bias: Some(DepthBias {
                     constant: bias::RASTER_CONSTANT,
-                    clamp: targets.shadow_bias_clamp,
+                    clamp: device.depth_bias_clamp(bias::RASTER_CLAMP),
                     slope: bias::RASTER_SLOPE,
                 }),
                 ..Raster::default()
@@ -200,7 +193,7 @@ impl GrassPipelines {
             GraphicsPipelineDesc {
                 depth: Depth::write(),
                 topology: vk::PrimitiveTopology::TRIANGLE_STRIP,
-                samples: targets.msaa_samples,
+                samples: env.msaa_samples,
                 ..GraphicsPipelineDesc::fullscreen(
                     &vs,
                     fs,
@@ -384,7 +377,7 @@ impl GrassResources {
         gpu: GpuUploadContext<'_>,
         field: GrassField,
         passes: GrassPassLayouts<'_>,
-        targets: GrassTargets,
+        env: &VkPipelineEnv,
         frames: usize,
         vertices: BufferRange,
         hot_reload: bool,
@@ -424,7 +417,7 @@ impl GrassResources {
             prepass,
             shadow,
         };
-        let pipelines = GrassPipelines::build(device, &layouts, targets, hot_reload)?;
+        let pipelines = GrassPipelines::build(env, &layouts, hot_reload)?;
 
         let blade_bytes = blades_bytes(field.capacity().total());
         let blades = blade_buffer(alloc, blade_bytes)?;
@@ -639,14 +632,14 @@ impl GrassResources {
         }
     }
 
-    // Rebuild the kernel and the lit draw from the current shader sources.
+    // The kernels and draws over the live layouts, from the sources
+    // `hot_reload` selects.
     pub(in crate::vulkan) fn rebuild_pipelines(
         &self,
-        device: &VkDevice,
-        targets: GrassTargets,
+        env: &VkPipelineEnv,
         hot_reload: bool,
     ) -> RenderResult<GrassPipelines> {
-        GrassPipelines::build(device, &self.layouts, targets, hot_reload)
+        GrassPipelines::build(env, &self.layouts, hot_reload)
     }
 
     pub(in crate::vulkan) fn swap_pipelines(&mut self, pipelines: GrassPipelines) {
@@ -658,14 +651,14 @@ impl GrassResources {
     // leaves the blades out of the G-buffer, never out of the lit scene.
     pub(in crate::vulkan) fn sync_prepass(
         &mut self,
-        device: &VkDevice,
+        env: &VkPipelineEnv,
         rebuild: bool,
         hot_reload: bool,
     ) {
         if self.prepass.is_some() && !rebuild {
             return;
         }
-        match self.build_prepass(device, hot_reload) {
+        match self.build_prepass(env, hot_reload) {
             Ok(pipelines) => self.prepass = Some(pipelines),
             Err(e) => tracing::warn!("grass: the G-buffer pre-pass draw failed to build: {e}"),
         }
@@ -674,10 +667,10 @@ impl GrassResources {
     // The G-buffer pre-pass draws, built from the sources `hot_reload` selects.
     pub(in crate::vulkan) fn build_prepass(
         &self,
-        device: &VkDevice,
+        env: &VkPipelineEnv,
         hot_reload: bool,
     ) -> RenderResult<GrassDrawPipelines> {
-        build_prepass_pipelines(device, self.layouts.prepass.handle(), hot_reload)
+        build_prepass_pipelines(&env.device, self.layouts.prepass.handle(), hot_reload)
     }
 
     pub(in crate::vulkan) fn swap_prepass(&mut self, pipelines: GrassDrawPipelines) {
@@ -753,16 +746,9 @@ impl VkContext {
             return;
         }
         let hot_reload = self.hot_reload.enabled;
+        let env = self.pipeline_env();
         if let Some(grass) = self.grass.as_mut() {
-            grass.sync_prepass(&self.hw.device, rebuild, hot_reload);
-        }
-    }
-
-    // The targets the lit grass draw and the cascade draw render into.
-    pub(in crate::vulkan) fn grass_targets(&self) -> GrassTargets {
-        GrassTargets {
-            msaa_samples: self.targets.msaa_samples,
-            shadow_bias_clamp: self.hw.device.depth_bias_clamp(bias::RASTER_CLAMP),
+            grass.sync_prepass(&env, rebuild, hot_reload);
         }
     }
 

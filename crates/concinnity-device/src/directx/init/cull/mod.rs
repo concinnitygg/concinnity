@@ -9,7 +9,7 @@ use concinnity_engine::render::material_params::MaterialParamTable;
 
 use super::InitGpu;
 use crate::directx::context::{Descriptors, Targets};
-use crate::directx::cull::{CullKernels, CullState};
+use crate::directx::cull::CullState;
 use crate::directx::probe_prefilter::ProbePrefilterPipelines;
 use bindless::BindlessPass;
 use compute::ComputeCull;
@@ -88,6 +88,7 @@ pub(super) fn build_cull(gpu: &InitGpu<'_>, inputs: CullInputs<'_>) -> RenderRes
             plan,
             descriptors,
             targets,
+            two_pass: occlusion_two_pass,
         },
     )?;
     let two_pass = two_pass::build_two_pass_cull(gpu, &bindless, &compute, occlusion_two_pass)?;
@@ -126,10 +127,7 @@ pub(super) fn build_cull(gpu: &InitGpu<'_>, inputs: CullInputs<'_>) -> RenderRes
         object_buffer_ptrs: bindless.object_ptrs,
         material_params: bindless.material_params,
         bindless_pool_gpu,
-        cull_kernels: compute.kernels.map(|kernels| CullKernels {
-            pso_late: two_pass.pso,
-            ..kernels
-        }),
+        cull_kernels: compute.kernels,
         cull_command_signature: compute.command_signature,
         draw_args_buffer_resources: compute.draw_args_buffers,
         draw_args_buffer_ptrs: compute.draw_args_ptrs,

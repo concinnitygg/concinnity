@@ -1,7 +1,10 @@
-//! The pipelines a backend rebuilds when its shader sources change, one set
-//! per feature: how the set is built from the current sources and where it is
-//! installed. A rebuild builds every live set before installing any, so a
-//! failed build leaves every running pipeline in place.
+//! A backend's pipelines, one set per feature: how the set is built and where
+//! it is installed. A rebuild builds every live set before installing any, so
+//! a failed build leaves every running pipeline in place.
+//!
+//! A two-phase feature ([`Feature`]) builds its pipelines from the state that
+//! makes it live, so the one build function makes the first pipelines at init,
+//! before the context exists, and every later set when shaders reload.
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -86,6 +89,50 @@ impl<C: 'static, S: 'static, P: 'static> PipelineSet<C> for Gated<C, S, P> {
     }
 }
 
+/// A backend context whose two-phase features build their pipelines in a
+/// shared environment: the device and the settings every build reads. The
+/// environment is owned, so init can make one before the context exists.
+pub trait PipelineHost {
+    /// What every build reads besides the feature's own state.
+    type Env;
+
+    /// The environment as the context holds it now.
+    fn pipeline_env(&self) -> Self::Env;
+}
+
+/// A two-phase feature: state `S` held in the context, live while it exists
+/// and read by the build, and the pipelines `P` built from it. On a backend
+/// without pipeline layouts, `S` may hold the pipelines themselves.
+pub struct Feature<C: PipelineHost, S, P> {
+    /// The feature's state, or `None` when it is not live.
+    pub state: fn(&C) -> Option<&S>,
+    /// Where the feature's pipelines live.
+    pub pipelines: fn(&mut C) -> Option<&mut P>,
+    /// The pipelines built from `S` and the sources `hot_reload` selects. Init
+    /// calls it with an environment of its own.
+    pub build: fn(&C::Env, &S, bool) -> RenderResult<P>,
+}
+
+impl<C, S, P> PipelineSet<C> for Feature<C, S, P>
+where
+    C: PipelineHost + 'static,
+    S: 'static,
+    P: 'static,
+{
+    fn stage(&self, ctx: &C, hot_reload: bool) -> RenderResult<Option<Staged<C>>> {
+        let Some(state) = (self.state)(ctx) else {
+            return Ok(None);
+        };
+        let built = (self.build)(&ctx.pipeline_env(), state, hot_reload)?;
+        let slot = self.pipelines;
+        Ok(Some(Staged::new(move |ctx| {
+            if let Some(pipelines) = slot(ctx) {
+                *pipelines = built;
+            }
+        })))
+    }
+}
+
 /// Rebuild every live set in `sets`, in order, from the sources `hot_reload`
 /// selects, installing them only once every one has built.
 ///
@@ -137,6 +184,54 @@ mod tests {
         build: |ctx, _, hr| compile(ctx, "b", hr).map(|p| p + 100),
         install: |b, p| *b = p,
     };
+
+    // A two-phase feature `c`: its state is the offset its build adds to the
+    // environment's base, and its pipelines live beside it.
+    struct Two {
+        offset: u32,
+        pipelines: u32,
+    }
+
+    struct Host {
+        base: u32,
+        c: Option<Two>,
+    }
+
+    impl PipelineHost for Host {
+        type Env = u32;
+
+        fn pipeline_env(&self) -> u32 {
+            self.base
+        }
+    }
+
+    const C: Feature<Host, u32, u32> = Feature {
+        state: |h| h.c.as_ref().map(|c| &c.offset),
+        pipelines: |h| h.c.as_mut().map(|c| &mut c.pipelines),
+        build: |base, offset, hr| Ok(base + offset + u32::from(hr)),
+    };
+
+    #[test]
+    fn a_feature_builds_the_same_way_at_init_and_on_a_rebuild() {
+        let first = (C.build)(&10, &5, false).expect("builds");
+        let mut host = Host {
+            base: 20,
+            c: Some(Two {
+                offset: 5,
+                pipelines: first,
+            }),
+        };
+        assert_eq!(first, 15);
+        rebuild(&mut host, &[&C], true).expect("builds");
+        assert_eq!(host.c.map(|c| c.pipelines), Some(26));
+    }
+
+    #[test]
+    fn a_feature_without_state_is_not_built() {
+        let mut host = Host { base: 20, c: None };
+        rebuild(&mut host, &[&C], true).expect("builds");
+        assert!(host.c.is_none());
+    }
 
     fn ctx(b: Option<u32>) -> Ctx {
         Ctx {

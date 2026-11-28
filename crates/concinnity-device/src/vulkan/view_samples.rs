@@ -13,6 +13,7 @@ use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::context::VkContext;
 use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::compute_pipeline;
+use super::pipeline_env::VkPipelineEnv;
 use super::readback_ring::ReadbackRing;
 use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
 use super::set_writes::SetWrites;
@@ -28,8 +29,8 @@ const CELLS_BYTES: vk::DeviceSize =
 // The sampling's pipeline, its set, the device-local cells and the readback
 // ring.
 pub(in crate::vulkan) struct ViewSamplesGpu {
-    pipeline: OwnedPipeline,
-    layout: OwnedPipelineLayout,
+    pub(in crate::vulkan) pipeline: OwnedPipeline,
+    pub(in crate::vulkan) layout: OwnedPipelineLayout,
     _set_layout: OwnedSetLayout,
     // The pyramid's sampled view and the cells.
     set: vk::DescriptorSet,
@@ -46,11 +47,12 @@ impl ViewSamplesGpu {
     // `pyramid_view`, with a readback slot per frame in flight.
     pub(in crate::vulkan) fn new(
         alloc: &DeviceAllocator,
-        device: &VkDevice,
+        env: &VkPipelineEnv,
         pyramid_view: vk::ImageView,
         frames: usize,
         hot_reload: bool,
     ) -> RenderResult<Self> {
+        let device = &env.device;
         let set_layout = create_descriptor_set_layout(device, &bindings())?;
         let push = vk::PushConstantRange::default()
             .stage_flags(vk::ShaderStageFlags::COMPUTE)
@@ -64,7 +66,7 @@ impl ViewSamplesGpu {
                     .push_constant_ranges(std::slice::from_ref(&push)),
             )
             .map_err(|e| super::error::map_vk_result(e, "view samples layout"))?;
-        let pipeline = create_pipeline(device, layout.handle(), hot_reload)?;
+        let pipeline = build_view_samples_pipeline(env, &layout, hot_reload)?;
 
         let pool_sizes = PoolSizes::default().sets(&bindings(), 1).build();
         let descriptor_pool = device
@@ -99,20 +101,6 @@ impl ViewSamplesGpu {
     // Re-point the sampling at a rebuilt pyramid. Called with the device idle.
     pub(in crate::vulkan) fn resize(&self, device: &VkDevice, pyramid_view: vk::ImageView) {
         self.write_set(device, pyramid_view);
-    }
-
-    // Recompile the kernel against the existing layout, for hot reload.
-    pub(in crate::vulkan) fn rebuild_pipeline(
-        &self,
-        device: &VkDevice,
-        hot_reload: bool,
-    ) -> RenderResult<OwnedPipeline> {
-        create_pipeline(device, self.layout.handle(), hot_reload)
-    }
-
-    // Swap a rebuilt pipeline in. The caller has idled the device.
-    pub(in crate::vulkan) fn swap_pipeline(&mut self, pipeline: OwnedPipeline) {
-        self.pipeline = pipeline;
     }
 
     // The cells frame slot `frame_idx`'s readback holds, once the fence has
@@ -164,13 +152,15 @@ fn bindings() -> [Binding; 2] {
     ]
 }
 
-fn create_pipeline(
-    device: &VkDevice,
-    layout: vk::PipelineLayout,
+// The sampling kernel over `layout`, from the sources `hot_reload` selects.
+// Init and a shader reload both build through it.
+pub(in crate::vulkan) fn build_view_samples_pipeline(
+    env: &VkPipelineEnv,
+    layout: &OwnedPipelineLayout,
     hot_reload: bool,
 ) -> RenderResult<OwnedPipeline> {
     let program = super::builtin_shaders::VIEW_SAMPLES.compile(hot_reload)?;
-    compute_pipeline(device, layout, &program, "view samples")
+    compute_pipeline(&env.device, layout.handle(), &program, "view samples")
 }
 
 impl VkContext {

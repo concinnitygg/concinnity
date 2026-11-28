@@ -12,9 +12,10 @@ use crate::vulkan::allocator::PooledBuffer;
 use crate::vulkan::builtin_shaders::{self, CompileProgram};
 use crate::vulkan::descriptor_layout::{Binding, PoolSizes};
 use crate::vulkan::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice,
+    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout,
 };
 use crate::vulkan::pipeline_desc::{Depth, GraphicsPipelineDesc};
+use crate::vulkan::pipeline_env::VkPipelineEnv;
 use crate::vulkan::record::Recorder;
 use crate::vulkan::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
 use crate::vulkan::set_writes::SetWrites;
@@ -29,19 +30,43 @@ pub(in crate::vulkan) struct GbufferSky {
     // Owners only: the sets are written once at build.
     _pool: OwnedDescriptorPool,
     _set_layout: OwnedSetLayout,
-    layout: OwnedPipelineLayout,
-    pipeline: OwnedPipeline,
+    pub(in crate::vulkan) layout: OwnedPipelineLayout,
+    pub(in crate::vulkan) pipeline: OwnedPipeline,
     sets: Vec<vk::DescriptorSet>,
+}
+
+// The sky's motion over `layout`, behind the geometry: the inclusive read-only
+// depth test passes only where the pre-pass depth still holds the clear. Init
+// and a shader reload both build through it.
+pub(in crate::vulkan) fn build_gbuffer_sky_pipeline(
+    env: &VkPipelineEnv,
+    layout: &OwnedPipelineLayout,
+    hot_reload: bool,
+) -> RenderResult<OwnedPipeline> {
+    let vs = builtin_shaders::GBUFFER_SKY_VERT.compile(hot_reload)?;
+    let fs = builtin_shaders::GBUFFER_SKY_FRAG.compile(hot_reload)?;
+    GraphicsPipelineDesc {
+        depth: Depth::read_only(),
+        ..GraphicsPipelineDesc::fullscreen(
+            &vs,
+            &fs,
+            layout.handle(),
+            PREPASS_FORMATS,
+            &PREPASS_TARGETS,
+        )
+    }
+    .build(&env.device, "gbuffer sky")
 }
 
 impl GbufferSky {
     // One set per frame over that frame's view UBO, and the pipeline into the
     // pre-pass targets.
     pub(in crate::vulkan) fn build(
-        device: &VkDevice,
+        env: &VkPipelineEnv,
         view_ubos: &[PooledBuffer],
         hot_reload: bool,
     ) -> RenderResult<Self> {
+        let device = &env.device;
         let frames = u32::saturating_from(view_ubos.len());
         let sizes = PoolSizes::default().sets(&VIEW_SET, frames).build();
         let pool = device
@@ -63,7 +88,7 @@ impl GbufferSky {
                 .uniform_buffer(0, ubo.buffer(), GBUFFER_VIEW_UBO_SIZE)
                 .apply(device);
         }
-        let pipeline = Self::build_pipeline(device, layout.handle(), hot_reload)?;
+        let pipeline = build_gbuffer_sky_pipeline(env, &layout, hot_reload)?;
         Ok(Self {
             _pool: pool,
             _set_layout: set_layout,
@@ -71,35 +96,6 @@ impl GbufferSky {
             pipeline,
             sets,
         })
-    }
-
-    // Behind the geometry: the inclusive read-only depth test passes only
-    // where the pre-pass depth still holds the clear.
-    fn build_pipeline(
-        device: &VkDevice,
-        layout: vk::PipelineLayout,
-        hot_reload: bool,
-    ) -> RenderResult<OwnedPipeline> {
-        let vs = builtin_shaders::GBUFFER_SKY_VERT.compile(hot_reload)?;
-        let fs = builtin_shaders::GBUFFER_SKY_FRAG.compile(hot_reload)?;
-        GraphicsPipelineDesc {
-            depth: Depth::read_only(),
-            ..GraphicsPipelineDesc::fullscreen(&vs, &fs, layout, PREPASS_FORMATS, &PREPASS_TARGETS)
-        }
-        .build(device, "gbuffer sky")
-    }
-
-    // A pipeline rebuilt from the shader sources `hot_reload` selects.
-    pub(in crate::vulkan) fn rebuild_pipeline(
-        &self,
-        device: &VkDevice,
-        hot_reload: bool,
-    ) -> RenderResult<OwnedPipeline> {
-        Self::build_pipeline(device, self.layout.handle(), hot_reload)
-    }
-
-    pub(in crate::vulkan) fn swap_pipeline(&mut self, pipeline: OwnedPipeline) {
-        self.pipeline = pipeline;
     }
 
     // Draw the sky's motion inside the open pre-pass scope.

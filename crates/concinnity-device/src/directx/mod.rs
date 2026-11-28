@@ -37,6 +37,7 @@ mod parallel_encoder;
 mod particle;
 mod pipeline;
 mod pipeline_builder;
+mod pipeline_env;
 mod planar;
 mod post;
 mod probe;

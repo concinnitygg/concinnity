@@ -400,7 +400,6 @@ impl VkContext {
                 },
                 &depth_views,
                 render_ext,
-                self.targets.msaa_samples != vk::SampleCountFlags::TYPE_1,
             )?;
             self.atmosphere = Some(atmosphere);
         }

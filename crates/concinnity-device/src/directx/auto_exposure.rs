@@ -22,6 +22,7 @@ use crate::directx::builtin_shaders::CompileProgram;
 use crate::directx::context::DxContext;
 use crate::directx::descriptor_slot::DescriptorTables;
 use crate::directx::error::map_hresult;
+use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::pso::compute_pso;
 use crate::directx::root_constants::RootConstants;
 use crate::directx::root_sig::{RootSig, Visibility};
@@ -35,29 +36,51 @@ pub(in crate::directx) struct AutoExposureState {
     pub last_elapsed: f32,
 }
 
-// Compile the auto-exposure `build` + `average` compute kernels. Used at
-// init and by shader hot-reload to rebuild the two compute PSOs.
-pub(in crate::directx) fn compile_auto_exposure_shaders(
+// The histogram build kernel, one thread per metered pixel, and the average
+// kernel that reduces and clears the histogram.
+pub(in crate::directx) struct ExposurePipelines {
+    build: ID3D12PipelineState,
+    average: ID3D12PipelineState,
+}
+
+// Both kernels over their root signatures, from the sources `hot_reload`
+// selects. Init and a shader reload both build through it.
+pub(in crate::directx) fn build_exposure_pipelines(
+    env: &DxPipelineEnv,
+    build_root_sig: &ID3D12RootSignature,
+    average_root_sig: &ID3D12RootSignature,
     hot_reload: bool,
-) -> RenderResult<(Vec<u8>, Vec<u8>)> {
+) -> RenderResult<ExposurePipelines> {
     let build_cs = builtin_shaders::AUTO_EXPOSURE_BUILD.compile(hot_reload)?;
     let average_cs = builtin_shaders::AUTO_EXPOSURE_AVERAGE.compile(hot_reload)?;
-    Ok((build_cs, average_cs))
+    let device = &env.device;
+    Ok(ExposurePipelines {
+        build: env.checked(compute_pso(
+            device,
+            build_root_sig,
+            &build_cs,
+            "auto-exposure build",
+        ))?,
+        average: env.checked(compute_pso(
+            device,
+            average_root_sig,
+            &average_cs,
+            "auto-exposure average",
+        ))?,
+    })
 }
 
 // Pair of compute pipelines + GPU buffers + per-frame readback driving the
 // auto-exposure histogram path. Built only when the world's
 // `Exposure` opts in; the encoder is a no-op otherwise.
 pub(super) struct AutoExposureResources {
-    // Build kernel: one thread per metered pixel; produces the 256-bin
-    // log-luminance histogram in the global UAV.
-    build_pso: ID3D12PipelineState,
-    build_root_sig: ID3D12RootSignature,
-    // Average kernel: one threadgroup of `HISTOGRAM_BINS` threads that reduces
-    // the histogram, clears it, and writes the weighted-average log-luminance
-    // to the output UAV.
-    average_pso: ID3D12PipelineState,
-    average_root_sig: ID3D12RootSignature,
+    // The build kernel produces the 256-bin log-luminance histogram in the
+    // global UAV; the average kernel, one threadgroup of `HISTOGRAM_BINS`
+    // threads, reduces it, clears it, and writes the weighted-average
+    // log-luminance to the output UAV.
+    pub(in crate::directx) build_root_sig: ID3D12RootSignature,
+    pub(in crate::directx) average_root_sig: ID3D12RootSignature,
+    pub(in crate::directx) pipelines: ExposurePipelines,
 
     // 256-bin u32 histogram (UNORDERED_ACCESS, DEFAULT heap). The build kernel
     // `InterlockedAdd`s into it; the average kernel reads and clears each bin.
@@ -73,44 +96,18 @@ pub(super) struct AutoExposureResources {
 }
 
 impl AutoExposureResources {
-    // Root signature for the build kernel. Exposed so the DirectX shader
-    // hot-reload pass can rebuild the `build_pso` against the same root sig.
-    pub(in crate::directx) fn build_root_sig(&self) -> &ID3D12RootSignature {
-        &self.build_root_sig
-    }
-    // Root signature for the average kernel. Same purpose as
-    // [`Self::build_root_sig`].
-    pub(in crate::directx) fn average_root_sig(&self) -> &ID3D12RootSignature {
-        &self.average_root_sig
-    }
-    // Swap the freshly-built build + average PSOs into the live resources.
-    // Driven by the DirectX shader hot-reload pass after every replacement
-    // successfully compiled.
-    pub(in crate::directx) fn swap_pipelines(
-        &mut self,
-        build_pso: ID3D12PipelineState,
-        average_pso: ID3D12PipelineState,
-    ) {
-        self.build_pso = build_pso;
-        self.average_pso = average_pso;
-    }
-
     // Build all auto-exposure resources. Called from `DxContext::new` only
     // when `Exposure.auto` is enabled.
-    pub(super) fn new(alloc: &DeviceAllocator, hot_reload: bool) -> RenderResult<Self> {
+    pub(super) fn new(
+        alloc: &DeviceAllocator,
+        env: &DxPipelineEnv,
+        hot_reload: bool,
+    ) -> RenderResult<Self> {
         let device = alloc.device();
-        let (build_cs, average_cs) = compile_auto_exposure_shaders(hot_reload)?;
-
         let build_root_sig = create_build_root_signature(device)?;
-        let build_pso = compute_pso(device, &build_root_sig, &build_cs, "auto-exposure build")?;
-
         let average_root_sig = create_average_root_signature(device)?;
-        let average_pso = compute_pso(
-            device,
-            &average_root_sig,
-            &average_cs,
-            "auto-exposure average",
-        )?;
+        let pipelines =
+            build_exposure_pipelines(env, &build_root_sig, &average_root_sig, hot_reload)?;
 
         // Histogram: 256 * 4 bytes UAV, cleared by the average kernel each
         // frame. Created in COMMON; a one-shot transition before the first
@@ -143,10 +140,9 @@ impl AutoExposureResources {
         }
 
         Ok(Self {
-            build_pso,
             build_root_sig,
-            average_pso,
             average_root_sig,
+            pipelines,
             histogram,
             output_buf,
             readback_bufs,
@@ -230,7 +226,7 @@ impl DxContext {
         // `resources`.
         unsafe { cmd.SetComputeRootSignature(&resources.build_root_sig) };
         // SAFETY: the build PSO is owned by `resources` and matches the root signature above.
-        unsafe { cmd.SetPipelineState(&resources.build_pso) };
+        unsafe { cmd.SetPipelineState(&resources.pipelines.build) };
         // SAFETY: the descriptor heap is owned by `self.descriptors` and outlives the frame.
         unsafe { cmd.SetDescriptorHeaps(&[Some(self.descriptors.srv_heap.clone())]) };
         // SAFETY: parameter 0 of the build root signature holds `params`-sized root constants.
@@ -260,7 +256,7 @@ impl DxContext {
         // `resources`.
         unsafe { cmd.SetComputeRootSignature(&resources.average_root_sig) };
         // SAFETY: the average PSO is owned by `resources` and matches the root signature above.
-        unsafe { cmd.SetPipelineState(&resources.average_pso) };
+        unsafe { cmd.SetPipelineState(&resources.pipelines.average) };
         // SAFETY: parameter 0 of the average root signature holds `params`-sized root constants.
         unsafe { cmd.set_compute_root_constants(0, &params) };
         // SAFETY: the histogram is live and its build writes are ordered by the UAV barrier above.

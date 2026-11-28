@@ -14,9 +14,10 @@ use super::ray_tracing::RtResources;
 use super::{Features, InitGpu};
 use crate::vulkan::context::{
     AutoExposureState, CompositeState, CullState, DecalState, Descriptors, FogState, Geometry,
-    HDR_FORMAT, SceneAssets, Targets,
+    SceneAssets, Targets,
 };
 use crate::vulkan::global_set::GlobalBindings;
+use crate::vulkan::pipeline_env::VkPipelineEnv;
 use crate::vulkan::planar::PlanarReflectionSet;
 use crate::vulkan::post::PostSupport;
 use crate::vulkan::post::bloom::composite_bloom_view;
@@ -199,6 +200,7 @@ pub(super) fn build_screen_space(
                 frames,
             },
             &targets.transient_pool.gbuffer_pooled(frames),
+            &gpu.pipeline_env(targets.msaa_samples),
             hot_reload,
         )?)
     } else {
@@ -358,6 +360,7 @@ pub(super) fn build_world_effects(
         ..
     } = *bindings;
     let (render_extent, msaa_samples) = (targets.render_extent, targets.msaa_samples);
+    let pipeline_env = VkPipelineEnv::new(device, msaa_samples);
     // Pipeline + per-frame uniforms + per-decal albedo sets are always
     // built so runtime `add_decal` works from a world that started
     // with none. The encoder simply skips when every slot is `None`
@@ -376,12 +379,11 @@ pub(super) fn build_world_effects(
             queue: graphics_queue,
         },
         crate::vulkan::decal::DecalPassTargets {
-            hdr_format: HDR_FORMAT,
             depth_views: &depth_views,
             sampler: scene.linear_sampler.handle(),
         },
         frames,
-        msaa_samples != vk::SampleCountFlags::TYPE_1,
+        &pipeline_env,
         hot_reload,
     )?);
 
@@ -398,8 +400,6 @@ pub(super) fn build_world_effects(
             },
             crate::vulkan::fog::FogFrameTargets {
                 frames,
-                msaa: msaa_samples != vk::SampleCountFlags::TYPE_1,
-                hdr_format: HDR_FORMAT,
                 depth_views: &depth_views,
             },
             crate::vulkan::fog::FogShadowResources {
@@ -408,6 +408,7 @@ pub(super) fn build_world_effects(
                 far_view: shadow.far_view(),
                 sampler: shadow.sampler.handle(),
             },
+            &pipeline_env,
             hot_reload,
         )?)
     } else {
@@ -603,7 +604,7 @@ pub(super) fn build_world_effects(
     let (auto_exposure, adaptation) = if let Some(settings) = graphics.auto_exposure().as_ref() {
         let resources = crate::vulkan::auto_exposure::AutoExposureResources::new(
             alloc,
-            device,
+            &pipeline_env,
             frames,
             &hdr_resolve_views,
             hot_reload,

@@ -11,27 +11,35 @@
 
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::post::reload::{self, PostPipelines};
-use concinnity_engine::render::shader::pipeline_set::{self, Gated, PipelineSet, Pipelines};
+use concinnity_engine::render::shader::pipeline_set::{
+    self, Feature, PipelineHost as _, PipelineSet, Pipelines,
+};
 use concinnity_engine::render::shader::programs::surface::SurfaceVariant;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{MTLBuffer, MTLComputePipelineState, MTLPixelFormat, MTLRenderPipelineState};
 
+use super::atmosphere::AtmospherePipelines;
 use super::auto_exposure::{AutoExposurePipelines, build_auto_exposure_pipelines};
+use super::clouds::CloudPipelines;
 use super::context::MtlContext;
 use super::cull::{CullPipeline, ShadowViewIcb, build_cull_pipeline, build_shadow_cull_pipeline};
 use super::decal::build_decal_pipeline;
-use super::fog::build_fog_pipeline;
+use super::fog::{FogPipelines, FogState, build_fog_pipelines};
 use super::grass::{GrassPipelines, GrassState};
 use super::hiz::{HiZResources, HizPipelines, build_hiz_pipelines};
 use super::init::pipelines::{
     BucketBuild, BucketPipelines, build_bindless_sampler_args, build_shadow_bindless_pipeline,
     make_vertex_descriptor, replacement,
 };
+use super::line::build_line_pipeline;
+use super::particle::{ParticlePass, ParticlePipelines, build_particle_pipelines};
 use super::pipeline::{build_post_pipeline, build_text_pipeline};
+use super::pipeline_env::MtlPipelineEnv;
 use super::post::RtReflectionPipelines;
 use super::post::post_device::PostPipeline;
 use super::shadow_receivers::{ReceiverPipelines, ShadowReceiversGpu};
+use super::sky::{SkyPipelines, SkyState, build_sky_pipelines};
 use super::view_samples::ViewSamplesGpu;
 
 type RenderState = Retained<ProtocolObject<dyn MTLRenderPipelineState>>;
@@ -50,7 +58,10 @@ const PIPELINE_SETS: &[&dyn PipelineSet<MtlContext>] = &[
     &AUTO_EXPOSURE,
     &DECAL,
     &FOG,
+    &LINES,
+    &PARTICLES,
     &SKY,
+    &ATMOSPHERE,
     &GRASS,
     &RT_REFLECTIONS,
     &SHADOW_CULL,
@@ -170,136 +181,120 @@ const WORLD_BUCKETS: Pipelines<MtlContext, Vec<(usize, BucketPipelines)>> = Pipe
 };
 
 // The Hi-Z build kernels; the pyramid and its views are kept.
-const HIZ: Gated<MtlContext, HiZResources, HizPipelines> = Gated {
+const HIZ: Feature<MtlContext, HiZResources, HizPipelines> = Feature {
     state: |c| c.cull.hiz.as_ref(),
-    state_mut: |c| c.cull.hiz.as_mut(),
-    build: |c, _, hr| build_hiz_pipelines(&c.hw.device, hr, c.targets.hdr.sample_count),
-    install: |hiz, (init, downsample)| hiz.swap_pipelines(init, downsample),
+    pipelines: |c| c.cull.hiz.as_mut().map(|hiz| &mut hiz.pipelines),
+    build: |env, _, hr| build_hiz_pipelines(env, hr),
 };
 
-const SHADOW_RECEIVERS: Gated<MtlContext, ShadowReceiversGpu, ReceiverPipelines> = Gated {
+const SHADOW_RECEIVERS: Feature<MtlContext, ShadowReceiversGpu, ReceiverPipelines> = Feature {
     state: |c| c.shadow_receivers.as_ref(),
-    state_mut: |c| c.shadow_receivers.as_mut(),
-    build: |c, _, hr| ReceiverPipelines::build(&c.hw.device, hr),
-    install: |r, p| r.pipelines = p,
+    pipelines: |c| c.shadow_receivers.as_mut().map(|r| &mut r.pipelines),
+    build: |env, _, hr| ReceiverPipelines::build(&env.device, hr),
 };
 
-const VIEW_SAMPLES: Gated<MtlContext, ViewSamplesGpu, ComputeState> = Gated {
+const VIEW_SAMPLES: Feature<MtlContext, ViewSamplesGpu, ComputeState> = Feature {
     state: |c| c.view_samples.as_ref(),
-    state_mut: |c| c.view_samples.as_mut(),
-    build: |c, _, hr| ViewSamplesGpu::build_pipeline(&c.hw.device, hr),
-    install: |v, p| v.pipeline = p,
+    pipelines: |c| c.view_samples.as_mut().map(|v| &mut v.pipeline),
+    build: |env, _, hr| ViewSamplesGpu::build_pipeline(&env.device, hr),
 };
 
-const AUTO_EXPOSURE: Pipelines<MtlContext, AutoExposurePipelines> = Pipelines {
-    build: |c, hr| {
-        c.auto_exposure
-            .pipelines
-            .is_some()
-            .then(|| build_auto_exposure_pipelines(&c.hw.device, hr))
-    },
-    install: |c, p| c.auto_exposure.pipelines = Some(p),
+const AUTO_EXPOSURE: Feature<MtlContext, AutoExposurePipelines, AutoExposurePipelines> = Feature {
+    state: |c| c.auto_exposure.pipelines.as_ref(),
+    pipelines: |c| c.auto_exposure.pipelines.as_mut(),
+    build: |env, _, hr| build_auto_exposure_pipelines(&env.device, hr),
 };
 
-const DECAL: Pipelines<MtlContext, RenderState> = Pipelines {
-    build: |c, hr| {
-        c.decal
-            .pipeline
-            .is_some()
-            .then(|| build_decal_pipeline(&c.hw.device, hr))
-    },
-    install: |c, p| c.decal.pipeline = Some(p),
+const DECAL: Feature<MtlContext, RenderState, RenderState> = Feature {
+    state: |c| c.decal.pipeline.as_ref(),
+    pipelines: |c| c.decal.pipeline.as_mut(),
+    build: |env, _, hr| build_decal_pipeline(&env.device, hr),
 };
 
-const FOG: Pipelines<MtlContext, RenderState> = Pipelines {
-    build: |c, hr| {
-        c.fog
-            .pipeline
-            .is_some()
-            .then(|| build_fog_pipeline(&c.hw.device, hr))
-    },
-    install: |c, p| c.fog.pipeline = Some(p),
+const FOG: Feature<MtlContext, FogState, FogPipelines> = Feature {
+    state: |c| c.fog.as_ref(),
+    pipelines: |c| c.fog.as_mut().map(|f| &mut f.pipelines),
+    build: |env, _, hr| build_fog_pipelines(&env.device, hr),
+};
+
+// Built on the first frame that draws lines.
+const LINES: Feature<MtlContext, RenderState, RenderState> = Feature {
+    state: |c| c.lines.pipeline.as_ref(),
+    pipelines: |c| c.lines.pipeline.as_mut(),
+    build: |env, _, hr| build_line_pipeline(&env.device, hr),
+};
+
+// Built on the first emitter.
+const PARTICLES: Feature<MtlContext, ParticlePass, ParticlePipelines> = Feature {
+    state: |c| c.particle.pass.as_ref(),
+    pipelines: |c| c.particle.pass.as_mut().map(|p| &mut p.pipelines),
+    build: |env, _, hr| build_particle_pipelines(&env.device, hr),
 };
 
 // The background sky and its motion behind the G-buffer pre-pass.
-const SKY: Pipelines<MtlContext, (RenderState, RenderState)> = Pipelines {
-    build: |c, hr| Some(sky_pipelines(c, hr)),
-    install: |c, (sky, velocity)| {
-        c.sky.pipeline = sky;
-        c.sky.velocity_pipeline = velocity;
-    },
+const SKY: Feature<MtlContext, SkyState, SkyPipelines> = Feature {
+    state: |c| Some(&c.sky),
+    pipelines: |c| Some(&mut c.sky.pipelines),
+    build: |env, _, hr| build_sky_pipelines(env, hr),
 };
 
-fn sky_pipelines(c: &MtlContext, hot_reload: bool) -> RenderResult<(RenderState, RenderState)> {
-    let device = &c.hw.device;
-    let sky = super::sky::build_sky_pipeline(
-        device,
-        &super::builtin_shaders::SKY_FRAG,
-        c.targets.hdr.sample_count,
-        hot_reload,
-    )?;
-    let velocity = super::sky::build_sky_velocity_pipeline(device, hot_reload)?;
-    Ok((sky, velocity))
-}
+// The atmosphere and its clouds; their tables, sky cube and noise volume are
+// redrawn with the new kernels.
+const ATMOSPHERE: Pipelines<MtlContext, (AtmospherePipelines, Option<CloudPipelines>)> =
+    Pipelines {
+        build: |c, hr| {
+            c.atmosphere
+                .as_ref()
+                .map(|atmosphere| atmosphere.build_pipelines(&c.pipeline_env(), hr))
+        },
+        install: |c, p| {
+            if let Some(atmosphere) = c.atmosphere.as_mut() {
+                atmosphere.swap_pipelines(p);
+            }
+        },
+    };
 
-const GRASS: Gated<MtlContext, GrassState, GrassPipelines> = Gated {
+const GRASS: Feature<MtlContext, GrassState, GrassPipelines> = Feature {
     state: |c| c.grass.as_ref(),
-    state_mut: |c| c.grass.as_mut(),
-    build: |c, _, hr| GrassPipelines::build(&c.hw.device, c.targets.hdr.sample_count, hr),
-    install: |grass, p| grass.pipelines = p,
+    pipelines: |c| c.grass.as_mut().map(|g| &mut g.pipelines),
+    build: |env, _, hr| GrassPipelines::build(env, hr),
 };
 
-const RT_REFLECTIONS: Pipelines<MtlContext, RtReflectionPipelines> = Pipelines {
-    build: |c, hr| {
-        c.rt.pipelines
-            .reflections
-            .is_some()
-            .then(|| RtReflectionPipelines::new(&c.hw.device, hr))
-    },
-    install: |c, p| c.rt.pipelines.reflections = Some(p),
+const RT_REFLECTIONS: Feature<MtlContext, RtReflectionPipelines, RtReflectionPipelines> = Feature {
+    state: |c| c.rt.pipelines.reflections.as_ref(),
+    pipelines: |c| c.rt.pipelines.reflections.as_mut(),
+    build: |env, _, hr| RtReflectionPipelines::new(&env.device, hr),
 };
 
 // The GPU-driven shadow path: the frustum-only decision kernel and the
 // depth-only bindless draw, for the cascades and the far map.
-const SHADOW_CULL: Pipelines<MtlContext, ComputeState> = Pipelines {
-    build: |c, hr| {
-        c.cull
-            .shadow_pipeline
-            .is_some()
-            .then(|| build_shadow_cull_pipeline(&c.hw.device, hr))
-    },
-    install: |c, p| c.cull.shadow_pipeline = Some(p),
+const SHADOW_CULL: Feature<MtlContext, ComputeState, ComputeState> = Feature {
+    state: |c| c.cull.shadow_pipeline.as_ref(),
+    pipelines: |c| c.cull.shadow_pipeline.as_mut(),
+    build: |env, _, hr| build_shadow_cull_pipeline(&env.device, hr),
 };
 
-const SHADOW_BINDLESS: Pipelines<MtlContext, RenderState> = Pipelines {
-    build: |c, hr| {
-        c.cull
-            .shadow_bindless_pipeline
-            .is_some()
-            .then(|| shadow_bindless(c, MTLPixelFormat::Depth32Float, hr))
-    },
-    install: |c, p| c.cull.shadow_bindless_pipeline = Some(p),
+const SHADOW_BINDLESS: Feature<MtlContext, RenderState, RenderState> = Feature {
+    state: |c| c.cull.shadow_bindless_pipeline.as_ref(),
+    pipelines: |c| c.cull.shadow_bindless_pipeline.as_mut(),
+    build: |env, _, hr| shadow_bindless(env, MTLPixelFormat::Depth32Float, hr),
 };
 
-const FAR_SHADOW_BINDLESS: Pipelines<MtlContext, RenderState> = Pipelines {
-    build: |c, hr| {
-        c.cull
-            .far_shadow_bindless_pipeline
-            .is_some()
-            .then(|| shadow_bindless(c, MTLPixelFormat::Depth16Unorm, hr))
-    },
-    install: |c, p| c.cull.far_shadow_bindless_pipeline = Some(p),
+const FAR_SHADOW_BINDLESS: Feature<MtlContext, RenderState, RenderState> = Feature {
+    state: |c| c.cull.far_shadow_bindless_pipeline.as_ref(),
+    pipelines: |c| c.cull.far_shadow_bindless_pipeline.as_mut(),
+    build: |env, _, hr| shadow_bindless(env, MTLPixelFormat::Depth16Unorm, hr),
 };
 
 // The depth-only bindless shadow draw into `depth_format`, over the static
 // vertex layout.
 fn shadow_bindless(
-    c: &MtlContext,
+    env: &MtlPipelineEnv,
     depth_format: MTLPixelFormat,
     hot_reload: bool,
 ) -> RenderResult<RenderState> {
     build_shadow_bindless_pipeline(
-        &c.hw.device,
+        &env.device,
         &make_vertex_descriptor(),
         depth_format,
         hot_reload,

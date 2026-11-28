@@ -307,9 +307,8 @@ impl InstancedState {
 // The compute cull kernel and its layouts, plus two-pass occlusion's late
 // kernel over the same layout (`None` when two-pass is off).
 pub(super) struct CullKernels {
-    pub(super) pipeline: OwnedPipeline,
-    pub(super) pipeline_late: Option<OwnedPipeline>,
-    pub(super) pipeline_layout: OwnedPipelineLayout,
+    pub(super) layouts: super::cull::CullLayouts,
+    pub(super) pipelines: super::cull::CullPipelines,
     pub(super) set_layout: OwnedSetLayout,
 }
 
@@ -396,7 +395,7 @@ pub(super) struct CullState {
     // records the world's request; the live resources below are `Some` /
     // non-empty only when it AND the bindless cull path are active.
     pub(super) occlusion_two_pass: bool,
-    // Late cull sets (the pipeline is `CullKernels::pipeline_late`),
+    // Late cull sets (the pipeline is `CullKernels::pipelines.late`),
     // allocated from `two_pass_pool`.
     pub(super) cull_sets_late: Vec<vk::DescriptorSet>,
     pub(super) _two_pass_pool: Option<OwnedDescriptorPool>,

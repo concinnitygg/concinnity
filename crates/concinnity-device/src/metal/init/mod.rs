@@ -46,6 +46,7 @@ use self::effects::EffectSettings;
 use super::context::{MtlContext, MtlHardware};
 use super::frame_pacing::FrameInFlight;
 use super::line::LineState;
+use super::pipeline_env::MtlPipelineEnv;
 use super::post::UpscaleState;
 use super::resources::skinning::SkinnedState;
 
@@ -73,6 +74,13 @@ struct InitGpu<'a> {
     hw: &'a MtlHardware,
     hot_reload: bool,
     frames_in_flight: usize,
+}
+
+impl InitGpu<'_> {
+    // The pipeline environment for a main pass at `sample_count`.
+    fn pipeline_env(&self, sample_count: u32) -> MtlPipelineEnv {
+        MtlPipelineEnv::new(&self.hw.device, sample_count)
+    }
 }
 
 // The feature gates every stage agrees on, resolved once from the world's post
@@ -231,10 +239,9 @@ impl MtlContext {
         let atmosphere = match fx.atmosphere {
             Some(settings) => {
                 let (state, cubes) = super::atmosphere::AtmosphereState::build(
-                    &hw.device,
+                    &gpu.pipeline_env(features.hdr_samples),
                     &hw.allocator,
                     &settings,
-                    features.hdr_samples,
                     hot_reload,
                 )?;
                 scene.env_map.irradiance = cubes.irradiance;
@@ -330,17 +337,15 @@ impl MtlContext {
             .grass
             .map(|field| {
                 super::grass::GrassState::build(
-                    &hw.device,
+                    &gpu.pipeline_env(features.hdr_samples),
                     field,
-                    features.hdr_samples,
                     frames_in_flight,
                     hot_reload,
                 )
             })
             .transpose()?;
         let sky = super::sky::SkyState::build(
-            &hw.device,
-            features.hdr_samples,
+            &gpu.pipeline_env(features.hdr_samples),
             media.env_map_background,
             hot_reload,
         )?;

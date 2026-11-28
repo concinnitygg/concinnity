@@ -24,9 +24,7 @@ use objc2_metal::{
 use crate::metal::context::{GlassState, RaymarchState, WaterState};
 use crate::metal::decal::{DecalState, build_decal_pipeline};
 use crate::metal::error::allocation_failed;
-use crate::metal::fog::{
-    FogState, build_fog_froxel_pipeline, build_fog_froxel_volume, build_fog_pipeline,
-};
+use crate::metal::fog::{FogState, build_fog_froxel_volume, build_fog_pipelines};
 use crate::metal::init::{Features, InitGpu};
 use crate::metal::planar::PlanarReflectionSet;
 use crate::metal::{glass, raymarch, raytrace, water};
@@ -113,27 +111,21 @@ pub(in crate::metal) fn build_decal_resources_for_runtime(
     Ok((ps, vbuf, ibuf, samp))
 }
 
-// Volumetric-fog pipelines and froxel volume. Built only when the world
-// declares a `VolumetricFog`; with none, the pipeline stays `None` and the fog
-// pass is skipped by `draw_frame`.
+// The volumetric fog, built only when the world declares a `VolumetricFog`;
+// without one the fog passes are skipped.
 pub(in crate::metal::init) fn build_fog(
     gpu: &InitGpu<'_>,
     settings: Option<FogSettings>,
-) -> RenderResult<FogState> {
+) -> RenderResult<Option<FogState>> {
     let device = &*gpu.hw.device;
-    let (pipeline, froxel_pipeline, froxel_volume) = if settings.is_some() {
-        let render_ps = build_fog_pipeline(device, gpu.hot_reload)?;
-        let compute_ps = build_fog_froxel_pipeline(device, gpu.hot_reload)?;
-        let volume = build_fog_froxel_volume(device)?;
-        (Some(render_ps), Some(compute_ps), Some(volume))
-    } else {
-        (None, None, None)
-    };
-    Ok(FogState {
-        pipeline,
-        froxel_pipeline,
-        froxel_volume,
-    })
+    settings
+        .map(|_| {
+            Ok(FogState {
+                volume: build_fog_froxel_volume(device)?,
+                pipelines: build_fog_pipelines(device, gpu.hot_reload)?,
+            })
+        })
+        .transpose()
 }
 
 // Water surfaces, built only with a `WaterSurface`: one tessellated grid per

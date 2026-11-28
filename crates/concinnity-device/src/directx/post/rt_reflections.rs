@@ -30,9 +30,10 @@ use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_R16G16_FLO
 
 use crate::directx::allocator::{DeviceAllocator, PooledBuffer};
 use crate::directx::builtin_shaders::CompileProgram;
-use crate::directx::context::{DxContext, align256, dump_on_err};
+use crate::directx::context::{DxContext, align256};
 use crate::directx::descriptor_slot::{DescriptorTables, SrvSlot};
 use crate::directx::error::map_hresult;
+use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::post::descriptors::{PostDescriptors, PostSrvRun};
 use crate::directx::post::post_device::PostTarget;
 use crate::directx::post::reflection_composite::DxReflectionCompositePass;
@@ -147,16 +148,23 @@ fn create_rt_root_signature(device: &ID3D12Device) -> RenderResult<ID3D12RootSig
         .build(device, "rt reflections root sig")
 }
 
-// The classify and trace PSOs over the shared root signature.
-fn create_rt_psos(
-    device: &ID3D12Device,
-    info_queue: Option<&ID3D12InfoQueue>,
+// The classify, and the flat-tint and textured (bindless) traces.
+pub(in crate::directx) struct RtPipelines {
+    classify: ID3D12PipelineState,
+    flat: ID3D12PipelineState,
+    textured: ID3D12PipelineState,
+}
+
+// The classify and trace PSOs over the shared root signature, from the sources
+// `hot_reload` selects. Init and a shader reload both build through it.
+pub(in crate::directx) fn build_rt_pipelines(
+    env: &DxPipelineEnv,
     root_sig: &ID3D12RootSignature,
-    shaders: &RtShaders,
-) -> RenderResult<RebuiltRtPipelines> {
-    let pso =
-        |cs: &[u8], label: &str| dump_on_err(info_queue, compute_pso(device, root_sig, cs, label));
-    Ok(RebuiltRtPipelines {
+    hot_reload: bool,
+) -> RenderResult<RtPipelines> {
+    let shaders = compile_rt_shaders(hot_reload)?;
+    let pso = |cs: &[u8], label: &str| env.checked(compute_pso(&env.device, root_sig, cs, label));
+    Ok(RtPipelines {
         classify: pso(&shaders.classify, "rt reflections classify")?,
         flat: pso(&shaders.flat, "rt reflections trace")?,
         textured: pso(&shaders.textured, "rt reflections trace textured")?,
@@ -285,15 +293,13 @@ pub(in crate::directx) struct RtReflectionsResources {
 
     // One root signature shared by every PSO; the classify, and the flat-tint
     // and textured (bindless) traces.
-    root_sig: ID3D12RootSignature,
+    pub(in crate::directx) root_sig: ID3D12RootSignature,
     dispatch_signature: ID3D12CommandSignature,
-    classify_pso: ID3D12PipelineState,
+    pub(in crate::directx) pipelines: RtPipelines,
     // A null slope array the trace binds in a world without water, whose
     // waves are off so it never samples it.
     _wave_stand_in: PostSrvRun,
     wave_stand_in_srv: SrvSlot,
-    flat_pso: ID3D12PipelineState,
-    textured_pso: ID3D12PipelineState,
 }
 
 // Device + render extent for building the RT-reflection resources; the output
@@ -305,10 +311,10 @@ pub(in crate::directx) struct RtBuildContext<'a> {
     pub height: u32,
 }
 
-// Optional debug info queue plus the shader hot-reload toggle for the build.
+// The pipeline environment plus the shader hot-reload toggle for the build.
 #[derive(Clone, Copy)]
 pub(in crate::directx) struct RtBuildInit<'a> {
-    pub info_queue: Option<&'a ID3D12InfoQueue>,
+    pub env: &'a DxPipelineEnv,
     pub hot_reload: bool,
 }
 
@@ -343,10 +349,7 @@ impl RtReflectionsResources {
             height,
         } = ctx;
         let device = alloc.device();
-        let RtBuildInit {
-            info_queue,
-            hot_reload,
-        } = init;
+        let RtBuildInit { env, hot_reload } = init;
         let extent = settings.trace_extent(width, height);
         let targets = RtTargets::new(device, post, extent)?;
 
@@ -383,14 +386,9 @@ impl RtReflectionsResources {
         }
         let miss_args = create_uav_buffer(device, RAY_ARGS_BYTES)?;
 
-        let shaders = compile_rt_shaders(hot_reload)?;
-        let root_sig = dump_on_err(info_queue, create_rt_root_signature(device))?;
+        let root_sig = env.checked(create_rt_root_signature(device))?;
         let dispatch_signature = create_dispatch_signature(device)?;
-        let RebuiltRtPipelines {
-            classify: classify_pso,
-            flat: flat_pso,
-            textured: textured_pso,
-        } = create_rt_psos(device, info_queue, &root_sig, &shaders)?;
+        let pipelines = build_rt_pipelines(env, &root_sig, hot_reload)?;
         let wave_stand_in = post.allocate_srv_run(1)?;
         let (Some(stand_in_cpu), Some(wave_stand_in_srv)) =
             (wave_stand_in.cpu(0), wave_stand_in.gpu(0))
@@ -413,11 +411,9 @@ impl RtReflectionsResources {
             params_ubo_ptrs,
             root_sig,
             dispatch_signature,
-            classify_pso,
+            pipelines,
             _wave_stand_in: wave_stand_in,
             wave_stand_in_srv,
-            flat_pso,
-            textured_pso,
         })
     }
 
@@ -458,41 +454,6 @@ impl RtReflectionsResources {
             _targets: std::mem::replace(&mut self.targets, targets),
         }))
     }
-}
-
-// Replacement RT PSOs returned by [`rebuild_rt_reflections_pipelines`]. The
-// caller swaps them into the live resources only if every build succeeded.
-pub(in crate::directx) struct RebuiltRtPipelines {
-    pub classify: ID3D12PipelineState,
-    pub flat: ID3D12PipelineState,
-    pub textured: ID3D12PipelineState,
-}
-
-// Rebuild every RT PSO against fresh shader source, reusing the existing root
-// signature. Returns the new PSOs for the caller to swap into the live
-// `RtReflectionsResources`.
-pub(in crate::directx) fn rebuild_rt_reflections_pipelines(
-    device: &ID3D12Device,
-    rt: &RtReflectionsResources,
-    hot_reload: bool,
-    info_queue: Option<&ID3D12InfoQueue>,
-) -> RenderResult<RebuiltRtPipelines> {
-    create_rt_psos(
-        device,
-        info_queue,
-        &rt.root_sig,
-        &compile_rt_shaders(hot_reload)?,
-    )
-}
-
-// Swap freshly compiled RT PSOs into the live resources after a hot-reload.
-pub(in crate::directx) fn swap_rt_reflections_pipelines(
-    rt: &mut RtReflectionsResources,
-    rebuilt: RebuiltRtPipelines,
-) {
-    rt.classify_pso = rebuilt.classify;
-    rt.flat_pso = rebuilt.flat;
-    rt.textured_pso = rebuilt.textured;
 }
 
 // Encoder
@@ -633,7 +594,7 @@ impl DxContext {
         // SAFETY: the list is recording, and the arguments were moved to UNORDERED_ACCESS above.
         unsafe { cmd.SetComputeRootUnorderedAccessView(ROOT_RAY_ARGS_UAV, args_gva) };
         // SAFETY: the list is recording, and the classify PSO is owned by `rt`.
-        unsafe { cmd.SetPipelineState(&rt.classify_pso) };
+        unsafe { cmd.SetPipelineState(&rt.pipelines.classify) };
         let (groups_x, groups_y) = classify_groups(rt.extent.0, rt.extent.1);
         // SAFETY: the pipeline and every root binding the classify reads are set above.
         unsafe { cmd.Dispatch(groups_x, groups_y, 1) };
@@ -713,9 +674,9 @@ impl DxContext {
         // SAFETY: the list is recording, and both trace PSOs are owned by `rt`.
         unsafe {
             cmd.SetPipelineState(if textured {
-                &rt.textured_pso
+                &rt.pipelines.textured
             } else {
-                &rt.flat_pso
+                &rt.pipelines.flat
             });
         }
         // SAFETY: the pipeline and every root binding the trace reads are set above, and the

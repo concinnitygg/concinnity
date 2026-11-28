@@ -33,9 +33,9 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 
 use crate::directx::builtin_shaders;
 use crate::directx::builtin_shaders::CompileProgram;
-use crate::directx::context::dump_on_err;
 use crate::directx::descriptor_slot::{DescriptorTables, SrvSlot};
 use crate::directx::error::map_hresult;
+use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::pso::compute_pso;
 use crate::directx::root_constants::RootConstants;
 use crate::directx::root_sig::{RootSig, Visibility};
@@ -53,9 +53,7 @@ pub(super) struct HiZResources {
     // signature carries; a shader that never reads t0 would leave the table
     // unbound and the two cannot share one signature.
     pub(super) tail_root_sig: ID3D12RootSignature,
-    pub(super) spd_single_pso: ID3D12PipelineState,
-    pub(super) spd_msaa_pso: ID3D12PipelineState,
-    pub(super) spd_tail_pso: ID3D12PipelineState,
+    pub(super) pipelines: HizPipelines,
 
     // R32_FLOAT 2D texture with a full mip chain. UAV-writable; the cull
     // kernel reads it via `Texture2D<float>.Load(int3(x, y, mip))`. Held
@@ -83,14 +81,30 @@ pub(super) struct HiZResources {
     pub(super) mip_uav_gpus: Vec<SrvSlot>,
 }
 
-// Compiled Hi-Z kernels: spd_single, spd_msaa, spd_tail bytecode.
-type HizShaders = (Vec<u8>, Vec<u8>, Vec<u8>);
+// The three SPD kernels.
+pub(in crate::directx) struct HizPipelines {
+    single: ID3D12PipelineState,
+    msaa: ID3D12PipelineState,
+    tail: ID3D12PipelineState,
+}
 
-pub(in crate::directx) fn compile_hiz_shaders(hot_reload: bool) -> RenderResult<HizShaders> {
+// The SPD kernels over their root signatures, from the sources `hot_reload`
+// selects. Init and a shader reload both build through it.
+pub(in crate::directx) fn build_hiz_pipelines(
+    env: &DxPipelineEnv,
+    root_sig: &ID3D12RootSignature,
+    tail_root_sig: &ID3D12RootSignature,
+    hot_reload: bool,
+) -> RenderResult<HizPipelines> {
     let single = builtin_shaders::HIZ_SPD_SINGLE.compile(hot_reload)?;
     let msaa = builtin_shaders::HIZ_SPD_MSAA.compile(hot_reload)?;
     let tail = builtin_shaders::HIZ_SPD_TAIL.compile(hot_reload)?;
-    Ok((single, msaa, tail))
+    let device = &env.device;
+    Ok(HizPipelines {
+        single: env.checked(compute_pso(device, root_sig, &single, "hiz spd_single"))?,
+        msaa: env.checked(compute_pso(device, root_sig, &msaa, "hiz spd_msaa"))?,
+        tail: env.checked(compute_pso(device, tail_root_sig, &tail, "hiz spd_tail"))?,
+    })
 }
 
 pub(in crate::directx) fn create_hiz_root_signature(
@@ -234,15 +248,6 @@ pub(in crate::directx) fn write_hiz_mip_uav(
     unsafe { device.CreateUnorderedAccessView(tex, None, Some(&raw const desc), uav_cpu) };
 }
 
-// Device handles the Hi-Z builder submits against, plus the shader hot-reload
-// toggle. They always travel together through `new`.
-#[derive(Clone, Copy)]
-pub(super) struct HiZDeviceCtx<'a> {
-    pub device: &'a ID3D12Device,
-    pub info_queue: Option<&'a ID3D12InfoQueue>,
-    pub hot_reload: bool,
-}
-
 // The Hi-Z render target: its dimensions plus every descriptor handle the
 // downsample + cull kernels bind. The all-mips SRV has a (CPU, GPU) pair;
 // the per-mip UAVs have one pair per mip.
@@ -261,12 +266,12 @@ impl HiZResources {
     // the bindless static pass + cull pipeline are active. Each of the
     // supplied descriptor handles points at a pre-reserved slot in the
     // SRV heap; the resource owns the descriptors but not the heap.
-    pub(super) fn new(ctx: HiZDeviceCtx<'_>, target: HiZTarget) -> RenderResult<Self> {
-        let HiZDeviceCtx {
-            device,
-            info_queue,
-            hot_reload,
-        } = ctx;
+    pub(super) fn new(
+        env: &DxPipelineEnv,
+        target: HiZTarget,
+        hot_reload: bool,
+    ) -> RenderResult<Self> {
+        let device = &env.device;
         let HiZTarget {
             width,
             height,
@@ -280,21 +285,9 @@ impl HiZResources {
         if mip_count == 0 {
             return Err(RenderError::Other("hiz: zero mip count".to_string()));
         }
-        let (spd_single_cs, spd_msaa_cs, spd_tail_cs) = compile_hiz_shaders(hot_reload)?;
-        let root_sig = dump_on_err(info_queue, create_hiz_root_signature(device))?;
-        let tail_root_sig = dump_on_err(info_queue, create_hiz_tail_root_signature(device))?;
-        let spd_single_pso = dump_on_err(
-            info_queue,
-            compute_pso(device, &root_sig, &spd_single_cs, "hiz spd_single"),
-        )?;
-        let spd_msaa_pso = dump_on_err(
-            info_queue,
-            compute_pso(device, &root_sig, &spd_msaa_cs, "hiz spd_msaa"),
-        )?;
-        let spd_tail_pso = dump_on_err(
-            info_queue,
-            compute_pso(device, &tail_root_sig, &spd_tail_cs, "hiz spd_tail"),
-        )?;
+        let root_sig = env.checked(create_hiz_root_signature(device))?;
+        let tail_root_sig = env.checked(create_hiz_tail_root_signature(device))?;
+        let pipelines = build_hiz_pipelines(env, &root_sig, &tail_root_sig, hot_reload)?;
 
         let texture = create_hiz_texture(device, width, height, mip_count)?;
         write_hiz_srv(device, &texture, mip_count, srv_cpu);
@@ -302,9 +295,7 @@ impl HiZResources {
         Ok(Self {
             root_sig,
             tail_root_sig,
-            spd_single_pso,
-            spd_msaa_pso,
-            spd_tail_pso,
+            pipelines,
             texture,
             width,
             height,
@@ -338,19 +329,6 @@ impl HiZResources {
         self.rest_state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         Ok(())
     }
-
-    // Swap the freshly-rebuilt PSOs into the live resources. Used by the
-    // shader hot-reload pass.
-    pub(super) fn swap_pipelines(
-        &mut self,
-        spd_single_pso: ID3D12PipelineState,
-        spd_msaa_pso: ID3D12PipelineState,
-        spd_tail_pso: ID3D12PipelineState,
-    ) {
-        self.spd_single_pso = spd_single_pso;
-        self.spd_msaa_pso = spd_msaa_pso;
-        self.spd_tail_pso = spd_tail_pso;
-    }
 }
 
 impl crate::directx::context::DxContext {
@@ -365,9 +343,9 @@ impl crate::directx::context::DxContext {
 
         // Phase 1: main depth into mips 0..6. The UAV table starts at mip 0.
         let pso = if self.targets.hdr.msaa_samples > 1 {
-            &hiz.spd_msaa_pso
+            &hiz.pipelines.msaa
         } else {
-            &hiz.spd_single_pso
+            &hiz.pipelines.single
         };
         // SAFETY: the command list is recording, and the phase-1 root signature is owned by `hiz`.
         unsafe { cmd.SetComputeRootSignature(&hiz.root_sig) };
@@ -396,7 +374,7 @@ impl crate::directx::context::DxContext {
         // SAFETY: the tail root signature is owned by `hiz`.
         unsafe { cmd.SetComputeRootSignature(&hiz.tail_root_sig) };
         // SAFETY: the tail PSO is owned by `hiz` and matches the root signature above.
-        unsafe { cmd.SetPipelineState(&hiz.spd_tail_pso) };
+        unsafe { cmd.SetPipelineState(&hiz.pipelines.tail) };
         // SAFETY: parameter 0 of the tail root signature holds the tail's root constants.
         unsafe { cmd.set_compute_root_constants(0, &tail.params) };
         // SAFETY: the tail's base mip UAV lives in the heap set for phase 1, and the barrier above

@@ -198,8 +198,8 @@ impl MtlContext {
             upscaler: self.upscale.scaler.as_ref().map(|s| ResidentUpscaler {
                 reads_reactive: ReactiveReader::MetalFx.reads() && s.reactive,
             }),
-            particles: self.particle.pipelines.is_some(),
-            fog: self.fog.pipeline.is_some(),
+            particles: self.particle.pass.is_some(),
+            fog: self.fog.is_some(),
             decals: self.decal.pipeline.is_some(),
             lines: self.lines.pipeline.is_some(),
             atmosphere: self.atmosphere.is_some(),

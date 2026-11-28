@@ -51,11 +51,11 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use super::context::{
-    CompositeState, CullState, Descriptors, Geometry, HDR_FORMAT, InstancedState, ProbeState,
-    SceneAssets, SkinnedState, StreamState, SwapchainState, Targets, TextState, VkContext,
-    VkHardware,
+    CompositeState, CullState, Descriptors, Geometry, InstancedState, ProbeState, SceneAssets,
+    SkinnedState, StreamState, SwapchainState, Targets, TextState, VkContext, VkHardware,
 };
 use super::geometry_upload::GeometryUploads;
+use super::pipeline_env::VkPipelineEnv;
 use super::texture::GpuUploadContext;
 use crate::vulkan::descriptor_layout::SCREEN_INDIRECT_BINDING;
 use crate::vulkan::global_set::GlobalBindings;
@@ -86,6 +86,12 @@ struct InitGpu<'a> {
 }
 
 impl InitGpu<'_> {
+    // The environment init's pipeline builds read, over a main pass of
+    // `msaa_samples`.
+    fn pipeline_env(&self, msaa_samples: vk::SampleCountFlags) -> VkPipelineEnv {
+        VkPipelineEnv::new(&self.hw.device, msaa_samples)
+    }
+
     // The one-shot upload context most resource helpers take.
     fn upload(&self) -> GpuUploadContext<'_> {
         GpuUploadContext {
@@ -376,19 +382,14 @@ impl VkContext {
         )?;
 
         let extent = targets.render_extent;
+        let env = gpu.pipeline_env(targets.msaa_samples);
         let shadow_receivers =
-            ShadowReceiversGpu::beside(&hw, &cull, &shadow, extent, frames, hot_reload)?;
+            ShadowReceiversGpu::beside(&hw, &cull, &shadow, extent, frames, &env, hot_reload)?;
         let view_samples = cull
             .hiz
             .as_ref()
             .map(|hiz| {
-                ViewSamplesGpu::new(
-                    &hw.alloc,
-                    &hw.device,
-                    hiz.read_set_view(),
-                    frames,
-                    hot_reload,
-                )
+                ViewSamplesGpu::new(&hw.alloc, &env, hiz.read_set_view(), frames, hot_reload)
             })
             .transpose()?;
         let mut me = Self {
@@ -603,12 +604,10 @@ fn build_sky(
         crate::vulkan::atmosphere::AtmosphereTargets {
             depth_views: &depth_views,
             extent: render_extent,
-            msaa: targets.msaa_samples != vk::SampleCountFlags::TYPE_1,
-            hdr_format: HDR_FORMAT,
+            env: &gpu.pipeline_env(targets.msaa_samples),
         },
         crate::vulkan::atmosphere::AtmosphereSky {
             global_set_layout: descriptors.global_set_layout.handle(),
-            samples: targets.msaa_samples,
         },
         gpu.hot_reload,
     )?;
@@ -731,13 +730,7 @@ fn build_grass(
             prepass: &prepass,
             hiz_read: hiz.read_set_layout.handle(),
         },
-        super::grass::GrassTargets {
-            msaa_samples: targets.msaa_samples,
-            shadow_bias_clamp: gpu
-                .hw
-                .device
-                .depth_bias_clamp(concinnity_engine::render::shadow::bias::RASTER_CLAMP),
-        },
+        &gpu.pipeline_env(targets.msaa_samples),
         gpu.frames,
         geometry.vertex_range(),
         gpu.hot_reload,

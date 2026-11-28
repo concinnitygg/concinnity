@@ -48,11 +48,10 @@ pub(super) fn build_compute_cull(
     // resize. The cull kernel projects each AABB through the previous frame's
     // depth pyramid and culls fully-occluded objects.
     let hiz = HiZResources::new(
-        device,
+        &gpu.pipeline_env(features.hdr_samples),
         features.render.0,
         features.render.1,
         gpu.hot_reload,
-        features.hdr_samples,
     )?;
 
     Ok(ComputeCull {

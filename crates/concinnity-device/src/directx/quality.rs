@@ -33,6 +33,7 @@ use concinnity_engine::render::post::reflection_denoise::ReflectionDenoiser;
 use concinnity_engine::render::post::reflection_path::ReflectionPath;
 use concinnity_engine::render::post::rt_reflections;
 use concinnity_engine::render::render_graph::{BackendTraits, BuildStatus};
+use concinnity_engine::render::shader::pipeline_set::PipelineHost as _;
 
 use super::auto_exposure::AutoExposureResources;
 use super::context::DxContext;
@@ -108,7 +109,7 @@ impl DxContext {
             let gbuffer = super::post::gbuffer::GbufferResources::new(
                 super::post::gbuffer::GbufferDeviceCtx {
                     alloc: &self.hw.alloc,
-                    info_queue: self.hw.info_queue.as_ref(),
+                    env: &self.pipeline_env(),
                     hot_reload: self.hot_reload.enabled,
                 },
                 super::post::gbuffer::GbufferExtent { width, height },
@@ -302,8 +303,11 @@ impl DxContext {
     fn rebuild_auto_exposure(&mut self, g: &ResolvedGraphics, wanted: bool) -> RenderResult<()> {
         match FeatureChange::of(wanted, self.auto_exposure.resources.is_some()) {
             FeatureChange::Build => {
-                let resources =
-                    AutoExposureResources::new(&self.hw.alloc, self.hot_reload.enabled)?;
+                let resources = AutoExposureResources::new(
+                    &self.hw.alloc,
+                    &self.pipeline_env(),
+                    self.hot_reload.enabled,
+                )?;
                 self.auto_exposure.resources = Some(resources);
                 self.auto_exposure.adaptation = g.auto_exposure().map(|settings| {
                     auto_exposure::ExposureAdaptation::new(settings, g.auto_exposure_bias_ev())
@@ -347,7 +351,7 @@ impl DxContext {
             settings,
             &self.post,
             super::post::rt_reflections::RtBuildInit {
-                info_queue: self.hw.info_queue.as_ref(),
+                env: &self.pipeline_env(),
                 hot_reload,
             },
         ) {

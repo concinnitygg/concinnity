@@ -13,29 +13,28 @@ use concinnity_engine::render::render_graph::GpuSpan;
 use concinnity_engine::render::{backend::pass_timing, environment::sky};
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_QUERY_TYPE_TIMESTAMP, ID3D12Device, ID3D12GraphicsCommandList, ID3D12PipelineState,
-    ID3D12RootSignature,
+    D3D12_QUERY_TYPE_TIMESTAMP, ID3D12GraphicsCommandList, ID3D12PipelineState, ID3D12RootSignature,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_D32_FLOAT;
 
 use super::builtin_shaders::{self, CompileProgram};
 use super::context::DxContext;
 use super::descriptor_slot::DescriptorTables;
+use super::pipeline_env::DxPipelineEnv;
 use super::pso::{Blend, Depth, GraphicsPso, Raster};
 use super::root_sig::{RootSig, SamplerState, Visibility};
 use super::texture::HDR_FORMAT;
 
 pub(in crate::directx) struct SkyState {
     root_sig: ID3D12RootSignature,
-    pso: ID3D12PipelineState,
+    pub(in crate::directx) pso: ID3D12PipelineState,
     // The world draws its environment map as the background.
     background: bool,
 }
 
 impl SkyState {
     pub(in crate::directx) fn build(
-        device: &ID3D12Device,
-        msaa_samples: u32,
+        env: &DxPipelineEnv,
         background: bool,
         hot_reload: bool,
     ) -> RenderResult<Self> {
@@ -48,14 +47,8 @@ impl SkyState {
                 sky::CUBE_SAMPLER,
                 Visibility::Pixel,
             )
-            .build(device, "sky root sig")?;
-        let pso = build_sky_pso(
-            device,
-            &builtin_shaders::SKY_FRAG,
-            &root_sig,
-            msaa_samples,
-            hot_reload,
-        )?;
+            .build(&env.device, "sky root sig")?;
+        let pso = build_sky_pso(env, &builtin_shaders::SKY_FRAG, &root_sig, hot_reload)?;
         Ok(Self {
             root_sig,
             pso,
@@ -66,32 +59,30 @@ impl SkyState {
     pub(in crate::directx) fn root_sig(&self) -> &ID3D12RootSignature {
         &self.root_sig
     }
-
-    pub(in crate::directx) fn swap_pso(&mut self, pso: ID3D12PipelineState) {
-        self.pso = pso;
-    }
 }
 
 // The sky over the HDR color and the main depth, at the main pass's sample
 // count: no blending, no input layout, and the inclusive read-only depth test
-// that passes only where the depth still holds the clear.
+// that passes only where the depth still holds the clear. Init and a shader
+// reload both build through it.
 pub(in crate::directx) fn build_sky_pso(
-    device: &ID3D12Device,
+    env: &DxPipelineEnv,
     fragment: &concinnity_engine::render::shader::programs::ShaderProgram,
     root_sig: &ID3D12RootSignature,
-    msaa_samples: u32,
     hot_reload: bool,
 ) -> RenderResult<ID3D12PipelineState> {
     let vs = builtin_shaders::SKY_VERT.compile(hot_reload)?;
     let ps = fragment.compile(hot_reload)?;
-    GraphicsPso::fullscreen(root_sig, &vs, &ps, HDR_FORMAT, Blend::Opaque)
-        .depth(DXGI_FORMAT_D32_FLOAT, Depth::read_only())
-        .samples(msaa_samples.max(1))
-        .raster(Raster {
-            multisample: msaa_samples > 1,
-            ..Raster::default()
-        })
-        .build(device, "sky")
+    env.checked(
+        GraphicsPso::fullscreen(root_sig, &vs, &ps, HDR_FORMAT, Blend::Opaque)
+            .depth(DXGI_FORMAT_D32_FLOAT, Depth::read_only())
+            .samples(env.msaa_samples.max(1))
+            .raster(Raster {
+                multisample: env.msaa(),
+                ..Raster::default()
+            })
+            .build(&env.device, "sky"),
+    )
 }
 
 impl DxContext {

@@ -26,6 +26,8 @@ use concinnity_engine::render::backend::EmitterPass;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::particles::burst::PARTICLE_FRAME_ROWS;
 use concinnity_engine::render::particles::{EmitterGpu, ParticleEmitterRecord, ParticleFrame};
+use concinnity_engine::render::shader::pipeline_set::PipelineHost as _;
+use concinnity_engine::render::shader::programs::ShaderProgram;
 use concinnity_engine::render::shader::programs::abi::particle::SIMULATE_GROUP;
 use concinnity_engine::render::temporal::reactive_mask::ReactiveWrite;
 use windows::Win32::Foundation::RECT;
@@ -34,9 +36,10 @@ use windows::Win32::Graphics::Direct3D12::*;
 use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::mapped_blocks::MappedBlocks;
 use crate::directx::builtin_shaders::CompileProgram;
-use crate::directx::context::{DxContext, align256, dump_on_err};
+use crate::directx::context::{DxContext, align256};
 use crate::directx::descriptor_slot::{DescriptorTables, SrvSlot};
 use crate::directx::error::map_hresult;
+use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::pso::{Blend, GraphicsPso, Raster, compute_pso};
 use crate::directx::reactive_mask::mask_target;
 use crate::directx::root_sig::{RootSig, SamplerState, Visibility};
@@ -77,31 +80,46 @@ pub(in crate::directx) const MAX_EMITTERS: usize =
 // unchanged.
 pub(in crate::directx) use concinnity_engine::render::uniforms::{GpuParticle, ParticleView};
 
-// Compiled particle bytecode: the simulation, and the billboard pair for
-// unlit and for lit emitters.
-struct ParticleShaders {
-    simulate: Vec<u8>,
-    vertex: Vec<u8>,
-    pixel: Vec<u8>,
-    lit_vertex: Vec<u8>,
-    lit_pixel: Vec<u8>,
+// The simulation kernel, and the billboard draw for unlit and for lit
+// emitters.
+pub(in crate::directx) struct ParticlePipelines {
+    simulate: ID3D12PipelineState,
+    render: ID3D12PipelineState,
+    render_lit: ID3D12PipelineState,
 }
 
-// Compile the particle shaders; the MSAA variant keeps the fragment's depth
-// SRV declaration in sync with the resource's sample count. Used by
-// [`ParticleResources::new`].
-fn compile_particle_shaders(msaa_samples: u32, hot_reload: bool) -> RenderResult<ParticleShaders> {
-    let msaa = msaa_samples > 1;
-    Ok(ParticleShaders {
-        simulate: builtin_shaders::PARTICLE_SIMULATE.compile(hot_reload)?,
-        vertex: builtin_shaders::PARTICLE_VERT.compile(hot_reload)?,
-        pixel: builtin_shaders::PARTICLE_FRAG
-            .at(msaa)
-            .compile(hot_reload)?,
-        lit_vertex: builtin_shaders::PARTICLE_LIT_VERT.compile(hot_reload)?,
-        lit_pixel: builtin_shaders::PARTICLE_LIT_FRAG
-            .at(msaa)
-            .compile(hot_reload)?,
+// The particle PSOs over their root signatures, from the sources `hot_reload`
+// selects; the MSAA variant keeps the fragment's depth SRV declaration in sync
+// with the resource's sample count. The first emitter's build and a shader
+// reload both build through it.
+pub(in crate::directx) fn build_particle_pipelines(
+    env: &DxPipelineEnv,
+    simulate_root_sig: &ID3D12RootSignature,
+    render_root_sig: &ID3D12RootSignature,
+    hot_reload: bool,
+) -> RenderResult<ParticlePipelines> {
+    let device = &env.device;
+    let render = |vs: &ShaderProgram, ps: &ShaderProgram| {
+        let vs = vs.compile(hot_reload)?;
+        let ps = ps.at(env.msaa()).compile(hot_reload)?;
+        env.checked(create_render_pso(device, render_root_sig, &vs, &ps))
+    };
+    let cs = builtin_shaders::PARTICLE_SIMULATE.compile(hot_reload)?;
+    Ok(ParticlePipelines {
+        simulate: env.checked(compute_pso(
+            device,
+            simulate_root_sig,
+            &cs,
+            "particle simulate",
+        ))?,
+        render: render(
+            &builtin_shaders::PARTICLE_VERT,
+            &builtin_shaders::PARTICLE_FRAG,
+        )?,
+        render_lit: render(
+            &builtin_shaders::PARTICLE_LIT_VERT,
+            &builtin_shaders::PARTICLE_LIT_FRAG,
+        )?,
     })
 }
 
@@ -161,14 +179,6 @@ fn create_render_root_signature(device: &ID3D12Device) -> RenderResult<ID3D12Roo
         .build(device, "particle render root sig")
 }
 
-fn create_simulate_pso(
-    device: &ID3D12Device,
-    root_sig: &ID3D12RootSignature,
-    cs: &[u8],
-) -> RenderResult<ID3D12PipelineState> {
-    compute_pso(device, root_sig, cs, "particle simulate")
-}
-
 // No input layout; the vertex shader reads the pool by SV_InstanceID and
 // synthesizes the quad corner from SV_VertexID.
 fn create_render_pso(
@@ -190,11 +200,8 @@ fn create_render_pso(
 // declares ≥1 emitter) or on the first runtime `add_emitter`.
 pub(in crate::directx) struct ParticleResources {
     pub(in crate::directx) simulate_root_sig: ID3D12RootSignature,
-    pub(in crate::directx) simulate_pso: ID3D12PipelineState,
     pub(in crate::directx) render_root_sig: ID3D12RootSignature,
-    pub(in crate::directx) render_pso: ID3D12PipelineState,
-    // The same pair for a lit emitter.
-    pub(in crate::directx) render_lit_pso: ID3D12PipelineState,
+    pub(in crate::directx) pipelines: ParticlePipelines,
 
     // Per-frame view UBO (one `ParticleView`), persistently mapped.
     pub(in crate::directx) view_ubo_resources: Vec<PooledBuffer>,
@@ -225,33 +232,15 @@ impl ParticleResources {
     pub(in crate::directx) fn new(
         alloc: &DeviceAllocator,
         emitter_srv_base_slot: usize,
-        msaa_samples: u32,
+        env: &DxPipelineEnv,
         depth_srv_gpu: SrvSlot,
-        info_queue: Option<&ID3D12InfoQueue>,
         hot_reload: bool,
     ) -> RenderResult<Self> {
         let device = alloc.device();
-        let shaders = compile_particle_shaders(msaa_samples, hot_reload)?;
-
-        let simulate_root_sig = dump_on_err(info_queue, create_simulate_root_signature(device))?;
-        let simulate_pso = dump_on_err(
-            info_queue,
-            create_simulate_pso(device, &simulate_root_sig, &shaders.simulate),
-        )?;
-        let render_root_sig = dump_on_err(info_queue, create_render_root_signature(device))?;
-        let render_pso = dump_on_err(
-            info_queue,
-            create_render_pso(device, &render_root_sig, &shaders.vertex, &shaders.pixel),
-        )?;
-        let render_lit_pso = dump_on_err(
-            info_queue,
-            create_render_pso(
-                device,
-                &render_root_sig,
-                &shaders.lit_vertex,
-                &shaders.lit_pixel,
-            ),
-        )?;
+        let simulate_root_sig = env.checked(create_simulate_root_signature(device))?;
+        let render_root_sig = env.checked(create_render_root_signature(device))?;
+        let pipelines =
+            build_particle_pipelines(env, &simulate_root_sig, &render_root_sig, hot_reload)?;
 
         // Per-frame view UBO.
         let view_size = align256(size_of::<ParticleView>() as u64);
@@ -296,10 +285,8 @@ impl ParticleResources {
 
         Ok(Self {
             simulate_root_sig,
-            simulate_pso,
             render_root_sig,
-            render_pso,
-            render_lit_pso,
+            pipelines,
             view_ubo_resources,
             view_ubo_ptrs,
             params_ubo_resources,
@@ -535,7 +522,7 @@ impl DxContext {
         // `resources`.
         unsafe { cmd.SetComputeRootSignature(&resources.simulate_root_sig) };
         // SAFETY: the simulate PSO is owned by `resources` and matches the root signature above.
-        unsafe { cmd.SetPipelineState(&resources.simulate_pso) };
+        unsafe { cmd.SetPipelineState(&resources.pipelines.simulate) };
         // SAFETY: the signature declares the rows' SRV here, and this frame's block is live.
         unsafe { cmd.SetComputeRootShaderResourceView(2, rows_gva) };
         for emitter in self.state.particles.emitters(&frame) {
@@ -620,7 +607,7 @@ impl DxContext {
                 );
             }
             // SAFETY: the render PSO is owned by `resources` and outlives the recording.
-            unsafe { cmd.SetPipelineState(&resources.render_pso) };
+            unsafe { cmd.SetPipelineState(&resources.pipelines.render) };
             // SAFETY: the render root signature is owned by `resources` and matches the PSO above.
             unsafe { cmd.SetGraphicsRootSignature(&resources.render_root_sig) };
             // SAFETY: the descriptor heap is owned by `self.descriptors` and outlives the frame.
@@ -637,9 +624,9 @@ impl DxContext {
                 if emitter.record.lit != lit {
                     lit = emitter.record.lit;
                     let pso = if lit {
-                        &resources.render_lit_pso
+                        &resources.pipelines.render_lit
                     } else {
-                        &resources.render_pso
+                        &resources.pipelines.render
                     };
                     // SAFETY: both render PSOs are owned by `resources`, built against the one
                     // render root signature bound above.
@@ -681,9 +668,8 @@ impl EmitterPass for DxContext {
             let resources = ParticleResources::new(
                 &self.hw.alloc,
                 self.particle.srv_base_slot,
-                self.targets.hdr.msaa_samples,
+                &self.pipeline_env(),
                 self.targets.main_depth_srv_gpu,
-                self.hw.info_queue.as_ref(),
                 self.hot_reload.enabled,
             )?;
             self.particle.resources = Some(resources);

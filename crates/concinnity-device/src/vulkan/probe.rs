@@ -458,7 +458,7 @@ impl VkContext {
         let Some(kernels) = self.cull.cull_kernels.as_ref() else {
             return;
         };
-        let (pipeline, layout) = (&kernels.pipeline, &kernels.pipeline_layout);
+        let (pipeline, layout) = (&kernels.pipelines.early, &kernels.layouts.kernels);
         let records = packing.culled(self.state.draw.record_count());
         let skinned_base = u32::saturating_from(self.state.draw.skinned_record_base());
         let params = capture_cull_params(view, records, skinned_base);

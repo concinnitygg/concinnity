@@ -17,6 +17,7 @@ use crate::directx::builtin_shaders;
 use crate::directx::builtin_shaders::CompileProgram;
 use crate::directx::context::DxContext;
 use crate::directx::descriptor_slot::{DescriptorTables, SrvSlot};
+use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::pso::compute_pso;
 use crate::directx::root_constants::RootConstants;
 use crate::directx::root_sig::{RootSig, Visibility};
@@ -26,8 +27,8 @@ const CELLS_BYTES: u64 = (VIEW_SAMPLE_CELLS * size_of::<ViewSampleCell>()) as u6
 
 // The sampling's pipeline, its output and the readback ring.
 pub(in crate::directx) struct ViewSamplesGpu {
-    root_sig: ID3D12RootSignature,
-    pso: ID3D12PipelineState,
+    pub(in crate::directx) root_sig: ID3D12RootSignature,
+    pub(in crate::directx) pso: ID3D12PipelineState,
     // The pass's output (DEFAULT heap, UAV), copied into this frame's
     // readback.
     cells: ID3D12Resource,
@@ -40,24 +41,29 @@ impl ViewSamplesGpu {
     // The sampling beside `cull`'s Hi-Z pyramid, `None` without one.
     pub(in crate::directx) fn beside(
         alloc: &DeviceAllocator,
+        env: &DxPipelineEnv,
         cull: &CullState,
         hot_reload: bool,
     ) -> RenderResult<Option<Self>> {
         cull.hiz
             .as_ref()
-            .map(|_| Self::new(alloc, hot_reload))
+            .map(|_| Self::new(alloc, env, hot_reload))
             .transpose()
     }
 
     // The sampling with a readback slot per frame in flight.
-    pub(in crate::directx) fn new(alloc: &DeviceAllocator, hot_reload: bool) -> RenderResult<Self> {
+    pub(in crate::directx) fn new(
+        alloc: &DeviceAllocator,
+        env: &DxPipelineEnv,
+        hot_reload: bool,
+    ) -> RenderResult<Self> {
         let device = alloc.device();
         let root_sig = RootSig::new()
             .constants::<ViewSampleParams>(PARAMS, Visibility::All) // [0]
             .srv_table(DEPTH, 1, Visibility::All) // [1]
             .uav(CELLS, Visibility::All) // [2]
             .build(device, "view samples root sig")?;
-        let pso = create_pipeline(device, &root_sig, hot_reload)?;
+        let pso = build_view_samples_pso(env, &root_sig, hot_reload)?;
         let cells = create_uav_buffer(device, CELLS_BYTES)?;
 
         let readbacks = ReadbackRing::new(alloc, VIEW_SAMPLE_CELLS, "view samples readback map")?;
@@ -68,21 +74,6 @@ impl ViewSamplesGpu {
             cells,
             readbacks,
         })
-    }
-
-    // Recompile the kernel against the existing root signature, for hot
-    // reload.
-    pub(in crate::directx) fn rebuild_pipeline(
-        &self,
-        device: &ID3D12Device,
-        hot_reload: bool,
-    ) -> RenderResult<ID3D12PipelineState> {
-        create_pipeline(device, &self.root_sig, hot_reload)
-    }
-
-    // Swap a rebuilt pipeline in.
-    pub(in crate::directx) fn swap_pipeline(&mut self, pso: ID3D12PipelineState) {
-        self.pso = pso;
     }
 
     // The cells frame slot `frame_idx`'s readback holds, once the fence has
@@ -122,13 +113,15 @@ impl ViewSamplesGpu {
     }
 }
 
-fn create_pipeline(
-    device: &ID3D12Device,
+// The kernel over `root_sig`, from the sources `hot_reload` selects. Init and a
+// shader reload both build through it.
+pub(in crate::directx) fn build_view_samples_pso(
+    env: &DxPipelineEnv,
     root_sig: &ID3D12RootSignature,
     hot_reload: bool,
 ) -> RenderResult<ID3D12PipelineState> {
     let program = builtin_shaders::VIEW_SAMPLES.compile(hot_reload)?;
-    compute_pso(device, root_sig, &program, "view samples")
+    env.checked(compute_pso(&env.device, root_sig, &program, "view samples"))
 }
 
 impl DxContext {

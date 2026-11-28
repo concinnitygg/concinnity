@@ -24,28 +24,43 @@ use super::builtin_shaders::{
 };
 use super::context::MtlContext;
 use super::encode::RenderEncode;
+use super::pipeline_env::MtlPipelineEnv;
 
 pub(super) struct SkyState {
-    // Draws the environment behind the opaque scene, at the main pass's sample
-    // count, which the probe faces and mirrors share.
-    pub(super) pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
-    // Writes the sky's motion behind the pre-pass geometry, into the pre-pass's
-    // three targets.
-    pub(super) velocity_pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    pub(super) pipelines: SkyPipelines,
     // The world draws its environment map as the background.
     pub(super) background: bool,
 }
 
+pub(super) struct SkyPipelines {
+    // Draws the environment behind the opaque scene, at the main pass's sample
+    // count, which the probe faces and mirrors share.
+    background: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    // Writes the sky's motion behind the pre-pass geometry, into the pre-pass's
+    // three targets.
+    velocity: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+}
+
+// The sky's pipelines from the sources `hot_reload` selects. Init and a shader
+// reload both build through it.
+pub(super) fn build_sky_pipelines(
+    env: &MtlPipelineEnv,
+    hot_reload: bool,
+) -> RenderResult<SkyPipelines> {
+    Ok(SkyPipelines {
+        background: build_sky_pipeline(&env.device, &SKY_FRAG, env.sample_count, hot_reload)?,
+        velocity: build_sky_velocity_pipeline(&env.device, hot_reload)?,
+    })
+}
+
 impl SkyState {
     pub(super) fn build(
-        device: &ProtocolObject<dyn MTLDevice>,
-        sample_count: u32,
+        env: &MtlPipelineEnv,
         background: bool,
         hot_reload: bool,
     ) -> RenderResult<Self> {
         Ok(Self {
-            pipeline: build_sky_pipeline(device, &SKY_FRAG, sample_count, hot_reload)?,
-            velocity_pipeline: build_sky_velocity_pipeline(device, hot_reload)?,
+            pipelines: build_sky_pipelines(env, hot_reload)?,
             background,
         })
     }
@@ -81,7 +96,7 @@ pub(super) fn build_sky_pipeline(
 
 // The sky's motion into the pre-pass's normal + depth, roughness and velocity
 // targets.
-pub(super) fn build_sky_velocity_pipeline(
+fn build_sky_velocity_pipeline(
     device: &ProtocolObject<dyn MTLDevice>,
     hot_reload: bool,
 ) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
@@ -136,12 +151,12 @@ impl MtlContext {
             .as_ref()
             .and_then(|a| Some((a, a.params.as_ref()?)))
         {
-            enc.set_pipeline(&atmo.sky_pipeline);
+            enc.set_pipeline(&atmo.pipelines.sky);
             enc.set_fragment_value(params, atmo_sky::ATMOSPHERE.index);
             enc.set_fragment_texture(&atmo.sky_view, atmo_sky::SKY_VIEW.index);
             enc.set_fragment_sampler(&self.composite.sampler, atmo_sky::LUT_SAMPLER.index);
         } else {
-            enc.set_pipeline(&self.sky.pipeline);
+            enc.set_pipeline(&self.sky.pipelines.background);
             enc.set_fragment_texture(&self.scene.env_map.prefilter, slots::PREFILTER_CUBE.index);
             enc.set_fragment_sampler(&self.scene.cube_sampler, slots::CUBE_SAMPLER.index);
         }
@@ -160,7 +175,7 @@ impl MtlContext {
         enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
         view: &GBufferView,
     ) {
-        enc.set_pipeline(&self.sky.velocity_pipeline);
+        enc.set_pipeline(&self.sky.pipelines.velocity);
         enc.set_depth_stencil(&self.targets.depth_state_read_only);
         enc.set_vertex_value(view, gbuffer_sky::GBUFFER_VIEW.index);
         // SAFETY: the vertex stage generates all three vertices, so the draw reads no bound vertex

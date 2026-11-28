@@ -39,6 +39,7 @@ use super::owned::{
     OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice,
 };
 use super::pipeline_desc::{Blend, GraphicsPipelineDesc, compute_pipeline};
+use super::pipeline_env::VkPipelineEnv;
 use super::record::Recorder;
 use super::rendering::PassFormats;
 use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
@@ -256,13 +257,18 @@ pub(in crate::vulkan) struct CloudInputs<'a> {
     pub(in crate::vulkan) multiscatter: vk::ImageView,
     pub(in crate::vulkan) sky_view: vk::ImageView,
     pub(in crate::vulkan) table_sampler: vk::Sampler,
-    pub(in crate::vulkan) scene_format: vk::Format,
     pub(in crate::vulkan) depth_views: &'a [vk::ImageView],
     pub(in crate::vulkan) extent: vk::Extent2D,
-    pub(in crate::vulkan) msaa: bool,
 }
 
-// The clouds' kernels and composite, rebuilt together.
+// The noise kernel's, the march kernels' and the composite's pipeline layouts.
+pub(in crate::vulkan) struct CloudLayouts {
+    noise: OwnedPipelineLayout,
+    march: OwnedPipelineLayout,
+    composite: OwnedPipelineLayout,
+}
+
+// The clouds' kernels and composite, built together.
 pub(in crate::vulkan) struct CloudPipelines {
     noise: OwnedPipeline,
     march: OwnedPipeline,
@@ -292,31 +298,22 @@ pub(in crate::vulkan) struct CloudState {
     ubos: Vec<PooledBuffer>,
     _pool: OwnedDescriptorPool,
     sampler: OwnedSampler,
+    pub(in crate::vulkan) layouts: CloudLayouts,
+    pub(in crate::vulkan) pipelines: CloudPipelines,
     _noise_set_layout: OwnedSetLayout,
-    noise_layout: OwnedPipelineLayout,
-    noise_kernel: OwnedPipeline,
     noise_set: vk::DescriptorSet,
     _march_set_layout: OwnedSetLayout,
-    march_layout: OwnedPipelineLayout,
-    march_kernel: OwnedPipeline,
     march_sets: Vec<vk::DescriptorSet>,
-    reconstruct_kernel: OwnedPipeline,
     // Per frame slot, the reconstruction's set writing each of `targets`.
     reconstruct_sets: Vec<[vk::DescriptorSet; 2]>,
-    shadow_kernel: OwnedPipeline,
-    panorama_kernel: OwnedPipeline,
-    weather_kernel: OwnedPipeline,
     // Per frame slot, the march's set writing the shadow map, the panorama
     // and the weather map.
     map_sets: Vec<[vk::DescriptorSet; 3]>,
-    reflect_kernel: OwnedPipeline,
     // Per frame slot, the march's set the reflected sky adds into the
     // reflection output through, and what it last pointed it at.
     reflect_sets: Vec<vk::DescriptorSet>,
     reflect_wired: RefCell<WireCache<ReflectedSkyTargets>>,
     _composite_set_layout: OwnedSetLayout,
-    composite_layout: OwnedPipelineLayout,
-    composite_pipeline: OwnedPipeline,
     // Per frame slot, the composite's set reading each of `targets`.
     composite_sets: Vec<[vk::DescriptorSet; 2]>,
 }
@@ -327,6 +324,7 @@ impl CloudState {
     pub(in crate::vulkan) fn new(
         gpu: &GpuUploadContext<'_>,
         inputs: CloudInputs<'_>,
+        env: &VkPipelineEnv,
         hot_reload: bool,
     ) -> RenderResult<Self> {
         let device = gpu.device;
@@ -387,14 +385,16 @@ impl CloudState {
             )
             .map_err(|e| super::error::map_vk_result(e, "cloud descriptor pool"))?;
 
-        let noise_layout =
-            pipeline_layout(device, noise_set_layout.handle(), "cloud noise layout")?;
-        let noise_kernel = compute_pipeline(
-            device,
-            noise_layout.handle(),
-            &CLOUD_NOISE.compile(hot_reload)?,
-            CLOUD_NOISE.label,
-        )?;
+        let layouts = CloudLayouts {
+            noise: pipeline_layout(device, noise_set_layout.handle(), "cloud noise layout")?,
+            march: pipeline_layout(device, march_set_layout.handle(), "cloud march layout")?,
+            composite: pipeline_layout(
+                device,
+                composite_set_layout.handle(),
+                "cloud composite layout",
+            )?,
+        };
+        let pipelines = build_cloud_pipelines(env, &layouts, hot_reload)?;
         let noise_set = alloc_descriptor_sets(device, pool.handle(), &[noise_set_layout.handle()])?
             .first()
             .copied()
@@ -407,36 +407,16 @@ impl CloudState {
             .storage_image(0, noise.view)
             .apply(device);
 
-        let march_layout =
-            pipeline_layout(device, march_set_layout.handle(), "cloud march layout")?;
-        let march_kernel = depth_kernel(
-            device,
-            march_layout.handle(),
-            &CLOUD_MARCH,
-            inputs.msaa,
-            hot_reload,
-        )?;
         let march_sets = alloc_descriptor_sets(
             device,
             pool.handle(),
             &vec![march_set_layout.handle(); frames],
-        )?;
-        let reconstruct_kernel = depth_kernel(
-            device,
-            march_layout.handle(),
-            &CLOUD_RECONSTRUCT,
-            inputs.msaa,
-            hot_reload,
         )?;
         let reconstruct_sets = pairs(&alloc_descriptor_sets(
             device,
             pool.handle(),
             &vec![march_set_layout.handle(); 2 * frames],
         )?);
-        let shadow_kernel = map_kernel(device, march_layout.handle(), &CLOUD_SHADOW, hot_reload)?;
-        let panorama_kernel =
-            map_kernel(device, march_layout.handle(), &CLOUD_PANORAMA, hot_reload)?;
-        let weather_kernel = map_kernel(device, march_layout.handle(), &CLOUD_WEATHER, hot_reload)?;
         let map_sets = alloc_descriptor_sets(
             device,
             pool.handle(),
@@ -447,25 +427,12 @@ impl CloudState {
         .iter()
         .map(|three| [three[0], three[1], three[2]])
         .collect();
-        let reflect_kernel = map_kernel(device, march_layout.handle(), &CLOUD_REFLECT, hot_reload)?;
         let reflect_sets = alloc_descriptor_sets(
             device,
             pool.handle(),
             &vec![march_set_layout.handle(); frames],
         )?;
 
-        let composite_layout = pipeline_layout(
-            device,
-            composite_set_layout.handle(),
-            "cloud composite layout",
-        )?;
-        let composite_pipeline = build_composite_pipeline(
-            device,
-            composite_layout.handle(),
-            inputs.scene_format,
-            inputs.msaa,
-            hot_reload,
-        )?;
         let composite_sets = pairs(&alloc_descriptor_sets(
             device,
             pool.handle(),
@@ -485,26 +452,17 @@ impl CloudState {
             ubos,
             _pool: pool,
             sampler,
+            layouts,
+            pipelines,
             _noise_set_layout: noise_set_layout,
-            noise_layout,
-            noise_kernel,
             noise_set,
             _march_set_layout: march_set_layout,
-            march_layout,
-            march_kernel,
             march_sets,
-            reconstruct_kernel,
             reconstruct_sets,
-            shadow_kernel,
-            panorama_kernel,
-            weather_kernel,
             map_sets,
-            reflect_kernel,
             reflect_sets,
             reflect_wired: RefCell::new(WireCache::new(frames)),
             _composite_set_layout: composite_set_layout,
-            composite_layout,
-            composite_pipeline,
             composite_sets,
         };
         clouds.write_sets(device, &inputs);
@@ -600,50 +558,10 @@ impl CloudState {
         Ok(())
     }
 
-    // The clouds' kernels and composite, rebuilt from the sources `hot_reload`
-    // selects over the live layouts.
-    pub(in crate::vulkan) fn build_pipelines(
-        &self,
-        device: &VkDevice,
-        scene_format: vk::Format,
-        msaa: bool,
-        hot_reload: bool,
-    ) -> RenderResult<CloudPipelines> {
-        let march_layout = self.march_layout.handle();
-        Ok(CloudPipelines {
-            noise: compute_pipeline(
-                device,
-                self.noise_layout.handle(),
-                &CLOUD_NOISE.compile(hot_reload)?,
-                CLOUD_NOISE.label,
-            )?,
-            march: depth_kernel(device, march_layout, &CLOUD_MARCH, msaa, hot_reload)?,
-            reconstruct: depth_kernel(device, march_layout, &CLOUD_RECONSTRUCT, msaa, hot_reload)?,
-            shadow: map_kernel(device, march_layout, &CLOUD_SHADOW, hot_reload)?,
-            panorama: map_kernel(device, march_layout, &CLOUD_PANORAMA, hot_reload)?,
-            weather: map_kernel(device, march_layout, &CLOUD_WEATHER, hot_reload)?,
-            reflect: map_kernel(device, march_layout, &CLOUD_REFLECT, hot_reload)?,
-            composite: build_composite_pipeline(
-                device,
-                self.composite_layout.handle(),
-                scene_format,
-                msaa,
-                hot_reload,
-            )?,
-        })
-    }
-
     // Install rebuilt pipelines; the noise volume is rebuilt with the new
     // kernel.
-    pub(in crate::vulkan) fn swap_pipelines(&mut self, p: CloudPipelines) {
-        self.noise_kernel = p.noise;
-        self.march_kernel = p.march;
-        self.reconstruct_kernel = p.reconstruct;
-        self.shadow_kernel = p.shadow;
-        self.panorama_kernel = p.panorama;
-        self.weather_kernel = p.weather;
-        self.reflect_kernel = p.reflect;
-        self.composite_pipeline = p.composite;
+    pub(in crate::vulkan) fn swap_pipelines(&mut self, pipelines: CloudPipelines) {
+        self.pipelines = pipelines;
         self.schedule.rebuild_noise();
     }
 
@@ -699,10 +617,10 @@ impl CloudState {
         }
         let threads = self.schedule.dispatch();
         if self.schedule.take_noise_build() {
-            rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &self.noise_kernel);
+            rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &self.pipelines.noise);
             rec.bind_descriptor_sets(
                 vk::PipelineBindPoint::COMPUTE,
-                &self.noise_layout,
+                &self.layouts.noise,
                 0,
                 std::slice::from_ref(&self.noise_set),
                 &[],
@@ -722,7 +640,7 @@ impl CloudState {
             written();
             self.dispatch(
                 rec,
-                &self.weather_kernel,
+                &self.pipelines.weather,
                 sets[2],
                 threads.weather,
                 WEATHER_GROUP,
@@ -768,7 +686,7 @@ impl CloudState {
         );
         self.dispatch(
             rec,
-            &self.shadow_kernel,
+            &self.pipelines.shadow,
             sets[0],
             threads.shadow,
             SHADOW_GROUP,
@@ -785,7 +703,7 @@ impl CloudState {
         );
         self.dispatch(
             rec,
-            &self.panorama_kernel,
+            &self.pipelines.panorama,
             sets[1],
             threads.panorama,
             PANORAMA_GROUP,
@@ -814,10 +732,10 @@ impl CloudState {
                 .storage_buffer(14, targets.miss_args, vk::WHOLE_SIZE)
                 .apply(device);
         }
-        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &self.reflect_kernel);
+        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &self.pipelines.reflect);
         rec.bind_descriptor_sets(
             vk::PipelineBindPoint::COMPUTE,
-            &self.march_layout,
+            &self.layouts.march,
             0,
             std::slice::from_ref(&set),
             &[],
@@ -836,7 +754,7 @@ impl CloudState {
         rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, kernel);
         rec.bind_descriptor_sets(
             vk::PipelineBindPoint::COMPUTE,
-            &self.march_layout,
+            &self.layouts.march,
             0,
             std::slice::from_ref(&set),
             &[],
@@ -874,10 +792,10 @@ impl CloudState {
             &[],
             &[],
         );
-        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &self.march_kernel);
+        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &self.pipelines.march);
         rec.bind_descriptor_sets(
             vk::PipelineBindPoint::COMPUTE,
-            &self.march_layout,
+            &self.layouts.march,
             0,
             std::slice::from_ref(set),
             &[],
@@ -895,7 +813,7 @@ impl CloudState {
         );
         self.dispatch(
             rec,
-            &self.reconstruct_kernel,
+            &self.pipelines.reconstruct,
             rebuilt[self.schedule.write()],
             threads.reconstruct,
             RECONSTRUCT_GROUP,
@@ -937,10 +855,10 @@ impl CloudState {
                 max_depth: 1.0,
             });
             rec.set_scissor(&vk::Rect2D::default().extent(extent));
-            rec.bind_pipeline(vk::PipelineBindPoint::GRAPHICS, &self.composite_pipeline);
+            rec.bind_pipeline(vk::PipelineBindPoint::GRAPHICS, &self.pipelines.composite);
             rec.bind_descriptor_sets(
                 vk::PipelineBindPoint::GRAPHICS,
-                &self.composite_layout,
+                &self.layouts.composite,
                 0,
                 std::slice::from_ref(set),
                 &[],
@@ -982,6 +900,38 @@ fn depth_kernel(
         &program.at(msaa).compile(hot_reload)?,
         program.label,
     )
+}
+
+// The clouds' kernels and composite over `layouts`, from the sources
+// `hot_reload` selects. Init and a shader reload both build through it.
+pub(in crate::vulkan) fn build_cloud_pipelines(
+    env: &VkPipelineEnv,
+    layouts: &CloudLayouts,
+    hot_reload: bool,
+) -> RenderResult<CloudPipelines> {
+    let (device, msaa) = (&env.device, env.msaa());
+    let march = layouts.march.handle();
+    Ok(CloudPipelines {
+        noise: compute_pipeline(
+            device,
+            layouts.noise.handle(),
+            &CLOUD_NOISE.compile(hot_reload)?,
+            CLOUD_NOISE.label,
+        )?,
+        march: depth_kernel(device, march, &CLOUD_MARCH, msaa, hot_reload)?,
+        reconstruct: depth_kernel(device, march, &CLOUD_RECONSTRUCT, msaa, hot_reload)?,
+        shadow: map_kernel(device, march, &CLOUD_SHADOW, hot_reload)?,
+        panorama: map_kernel(device, march, &CLOUD_PANORAMA, hot_reload)?,
+        weather: map_kernel(device, march, &CLOUD_WEATHER, hot_reload)?,
+        reflect: map_kernel(device, march, &CLOUD_REFLECT, hot_reload)?,
+        composite: build_composite_pipeline(
+            device,
+            layouts.composite.handle(),
+            super::context::HDR_FORMAT,
+            msaa,
+            hot_reload,
+        )?,
+    })
 }
 
 // `(light, 1 - T)` over the hazed scene -> `scene * T + light`.

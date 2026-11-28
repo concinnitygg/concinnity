@@ -51,6 +51,7 @@ use super::dispatch::dispatch_groups;
 use super::encode::{ComputeEncode, RenderEncode};
 use super::error::allocation_failed;
 use super::pass_timing::PassId;
+use super::pipeline_env::MtlPipelineEnv;
 use super::scoped_encoder::ScopedEncoder;
 use concinnity_engine::render::shader::programs::ShaderProgram;
 
@@ -97,11 +98,8 @@ pub(super) struct GrassDrawPipelines {
 }
 
 impl GrassPipelines {
-    pub(super) fn build(
-        device: &ProtocolObject<dyn MTLDevice>,
-        sample_count: u32,
-        hot_reload: bool,
-    ) -> RenderResult<Self> {
+    pub(super) fn build(env: &MtlPipelineEnv, hot_reload: bool) -> RenderResult<Self> {
+        let (device, sample_count) = (&*env.device, env.sample_count);
         Ok(Self {
             generate: builtin_shaders::compute_pipeline(device, &GRASS_GENERATE, hot_reload)?,
             bend: builtin_shaders::compute_pipeline(device, &GRASS_BEND, hot_reload)?,
@@ -238,12 +236,12 @@ impl GrassState {
     }
 
     pub(super) fn build(
-        device: &ProtocolObject<dyn MTLDevice>,
+        env: &MtlPipelineEnv,
         field: GrassField,
-        sample_count: u32,
         frames_in_flight: usize,
         hot_reload: bool,
     ) -> RenderResult<Self> {
+        let device = &*env.device;
         let blades = blade_buffer(device, field.capacity().total(), "grass blade buffer")?;
         let records = vec![PlanetGrassTileGpu::default(); FRAME_PLANET_TILE_RECORDS];
         let planet_tiles = (0..frames_in_flight.max(1))
@@ -272,7 +270,7 @@ impl GrassState {
         let masks = buffer_with(device, field.buffers.bound_mask_words(), "grass masks")?;
         Ok(Self {
             field,
-            pipelines: GrassPipelines::build(device, sample_count, hot_reload)?,
+            pipelines: GrassPipelines::build(env, hot_reload)?,
             blades,
             args,
             shadow_blades,

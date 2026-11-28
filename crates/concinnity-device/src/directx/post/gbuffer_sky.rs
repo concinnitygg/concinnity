@@ -7,71 +7,50 @@
 
 use concinnity_engine::render::backend::error::RenderResult;
 use windows::Win32::Graphics::Direct3D12::{
-    ID3D12Device, ID3D12GraphicsCommandList, ID3D12InfoQueue, ID3D12PipelineState,
-    ID3D12RootSignature,
+    ID3D12GraphicsCommandList, ID3D12PipelineState, ID3D12RootSignature,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_D32_FLOAT;
 
 use super::gbuffer::gbuffer_targets;
 use crate::directx::builtin_shaders::{self, CompileProgram};
-use crate::directx::context::dump_on_err;
+use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::pso::{Depth, GraphicsPso};
 use crate::directx::root_sig::{RootSig, Visibility};
 
 pub(in crate::directx) struct GbufferSky {
-    root_sig: ID3D12RootSignature,
-    pso: ID3D12PipelineState,
+    pub(in crate::directx) root_sig: ID3D12RootSignature,
+    pub(in crate::directx) pso: ID3D12PipelineState,
+}
+
+// Into the pre-pass's three targets, tested inclusively against its depth
+// without writing it, so it lands only where no geometry did. Init and a shader
+// reload both build through it.
+pub(in crate::directx) fn build_gbuffer_sky_pso(
+    env: &DxPipelineEnv,
+    root_sig: &ID3D12RootSignature,
+    hot_reload: bool,
+) -> RenderResult<ID3D12PipelineState> {
+    let vs = builtin_shaders::GBUFFER_SKY_VERT.compile(hot_reload)?;
+    let ps = builtin_shaders::GBUFFER_SKY_FRAG.compile(hot_reload)?;
+    env.checked(
+        gbuffer_targets(GraphicsPso::new(root_sig, &vs, &ps))
+            .depth(DXGI_FORMAT_D32_FLOAT, Depth::read_only())
+            .build(&env.device, "gbuffer sky"),
+    )
 }
 
 impl GbufferSky {
-    pub(in crate::directx) fn build(
-        device: &ID3D12Device,
-        info_queue: Option<&ID3D12InfoQueue>,
-        hot_reload: bool,
-    ) -> RenderResult<Self> {
-        let root_sig = dump_on_err(
-            info_queue,
+    pub(in crate::directx) fn build(env: &DxPipelineEnv, hot_reload: bool) -> RenderResult<Self> {
+        let root_sig = env.checked(
             RootSig::new()
                 .cbv(
                     concinnity_engine::render::shader::programs::abi::gbuffer_sky::dx::GBUFFER_VIEW,
                     Visibility::Vertex,
                 )
-                .build(device, "gbuffer sky root sig"),
+                .build(&env.device, "gbuffer sky root sig"),
         )?;
-        let pso = Self::build_pso(device, &root_sig, info_queue, hot_reload)?;
+        let pso = build_gbuffer_sky_pso(env, &root_sig, hot_reload)?;
         Ok(Self { root_sig, pso })
-    }
-
-    // Into the pre-pass's three targets, tested inclusively against its depth
-    // without writing it, so it lands only where no geometry did.
-    fn build_pso(
-        device: &ID3D12Device,
-        root_sig: &ID3D12RootSignature,
-        info_queue: Option<&ID3D12InfoQueue>,
-        hot_reload: bool,
-    ) -> RenderResult<ID3D12PipelineState> {
-        let vs = builtin_shaders::GBUFFER_SKY_VERT.compile(hot_reload)?;
-        let ps = builtin_shaders::GBUFFER_SKY_FRAG.compile(hot_reload)?;
-        dump_on_err(
-            info_queue,
-            gbuffer_targets(GraphicsPso::new(root_sig, &vs, &ps))
-                .depth(DXGI_FORMAT_D32_FLOAT, Depth::read_only())
-                .build(device, "gbuffer sky"),
-        )
-    }
-
-    // A pipeline state rebuilt from the shader sources `hot_reload` selects.
-    pub(in crate::directx) fn rebuild_pso(
-        &self,
-        device: &ID3D12Device,
-        info_queue: Option<&ID3D12InfoQueue>,
-        hot_reload: bool,
-    ) -> RenderResult<ID3D12PipelineState> {
-        Self::build_pso(device, &self.root_sig, info_queue, hot_reload)
-    }
-
-    pub(in crate::directx) fn swap_pso(&mut self, pso: ID3D12PipelineState) {
-        self.pso = pso;
     }
 
     // Draw the sky's motion over the bound pre-pass targets, reading the view

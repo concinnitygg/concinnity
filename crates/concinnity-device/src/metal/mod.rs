@@ -49,6 +49,7 @@ mod particle;
 mod pass_timing;
 mod pipeline;
 mod pipeline_builder;
+mod pipeline_env;
 mod planar;
 mod post;
 mod probe;

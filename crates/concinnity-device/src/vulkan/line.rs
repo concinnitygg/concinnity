@@ -16,11 +16,13 @@ use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::render_types::LineVertex;
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::buffers::growth::grow_capacity;
+use concinnity_engine::render::shader::pipeline_set::PipelineHost as _;
 
 use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::context::VkContext;
 use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::{Blend, GraphicsPipelineDesc};
+use super::pipeline_env::VkPipelineEnv;
 use super::rendering::PassFormats;
 use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
 use super::set_writes::SetWrites;
@@ -74,7 +76,7 @@ struct VertexSlot {
 // (0) and the main depth (1).
 pub(in crate::vulkan) struct LineResources {
     pub(in crate::vulkan) pipeline: OwnedPipeline,
-    pipeline_layout: OwnedPipelineLayout,
+    pub(in crate::vulkan) pipeline_layout: OwnedPipelineLayout,
     _view_set_layout: OwnedSetLayout,
     _descriptor_pool: OwnedDescriptorPool,
 
@@ -96,11 +98,9 @@ pub(in crate::vulkan) struct LineDeviceContext<'a> {
     pub(in crate::vulkan) device: &'a VkDevice,
 }
 
-// Render-target inputs the line pass writes into / samples from: the resolved
-// HDR color format and the main depth views.
+// The main depth views the line pass tests against.
 #[derive(Clone, Copy)]
 pub(in crate::vulkan) struct LinePassTargets<'a> {
-    pub(in crate::vulkan) hdr_format: vk::Format,
     pub(in crate::vulkan) depth_views: &'a [vk::ImageView],
 }
 
@@ -109,25 +109,15 @@ impl LineResources {
         ctx: LineDeviceContext<'_>,
         targets: LinePassTargets<'_>,
         frames: usize,
-        msaa: bool,
+        env: &VkPipelineEnv,
         hot_reload: bool,
     ) -> RenderResult<Self> {
         let LineDeviceContext { alloc, device } = ctx;
-        let LinePassTargets {
-            hdr_format,
-            depth_views,
-        } = targets;
+        let LinePassTargets { depth_views } = targets;
         let view_set_layout = create_descriptor_set_layout(device, &view_set_bindings())?;
         let pipeline_layout = create_line_pipeline_layout(device, view_set_layout.handle())?;
 
-        let (vert_spv, frag_spv) = compile_line_shaders(hot_reload, msaa)?;
-        let pipeline = create_line_pipeline(
-            device,
-            hdr_format,
-            pipeline_layout.handle(),
-            &vert_spv,
-            &frag_spv,
-        )?;
+        let pipeline = build_line_pipeline(env, &pipeline_layout, hot_reload)?;
 
         let view_size = size_of::<LineView>() as u64;
         let mut view_ubos = Vec::with_capacity(frames);
@@ -242,30 +232,21 @@ fn compile_line_shaders(hot_reload: bool, msaa: bool) -> RenderResult<(Vec<u8>, 
     Ok((vert, frag))
 }
 
-// Rebuild the line graphics pipeline against the existing layout.
-// Used by the Vulkan shader hot-reload path. The caller destroys the previous
-// pipeline only after this call succeeds.
-pub(in crate::vulkan) fn rebuild_line_pipeline(
-    device: &VkDevice,
-    lines: &LineResources,
-    msaa: bool,
+// The line draw over `layout`, from the sources `hot_reload` selects. Init
+// and a shader reload both build through it.
+pub(in crate::vulkan) fn build_line_pipeline(
+    env: &VkPipelineEnv,
+    layout: &OwnedPipelineLayout,
     hot_reload: bool,
 ) -> RenderResult<OwnedPipeline> {
-    let (vert_spv, frag_spv) = compile_line_shaders(hot_reload, msaa)?;
-    create_line_pipeline(
-        device,
-        super::context::HDR_FORMAT,
-        lines.pipeline_layout.handle(),
-        &vert_spv,
-        &frag_spv,
-    )
+    let (vert_spv, frag_spv) = compile_line_shaders(hot_reload, env.msaa())?;
+    create_line_pipeline(&env.device, layout.handle(), &vert_spv, &frag_spv)
 }
 
 // Alpha-blended ribbons into the SINGLE-SAMPLE resolved HDR. No culling: a
 // ribbon faces the camera, but its winding depends on which way the line runs.
 fn create_line_pipeline(
     device: &VkDevice,
-    hdr_format: vk::Format,
     layout: vk::PipelineLayout,
     vert_spv: &[u8],
     frag_spv: &[u8],
@@ -300,7 +281,7 @@ fn create_line_pipeline(
             vert_spv,
             frag_spv,
             layout,
-            PassFormats::color(hdr_format),
+            PassFormats::color(super::context::HDR_FORMAT),
             &[Blend::AlphaOver],
         )
     }
@@ -334,11 +315,10 @@ impl VkContext {
                     device: &self.hw.device,
                 },
                 LinePassTargets {
-                    hdr_format: super::context::HDR_FORMAT,
                     depth_views: &depth_views,
                 },
                 self.frames_in_flight,
-                self.targets.msaa_samples != vk::SampleCountFlags::TYPE_1,
+                &self.pipeline_env(),
                 self.hot_reload.enabled,
             );
             match built {

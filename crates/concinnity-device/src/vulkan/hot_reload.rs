@@ -11,35 +11,31 @@
 use concinnity_engine::render::backend::RenderBackend;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::post::reload::{self, PostPipelines};
-use concinnity_engine::render::shader::pipeline_set::{self, Gated, PipelineSet, Pipelines};
+use concinnity_engine::render::shader::pipeline_set::{
+    self, Feature, Gated, PipelineHost, PipelineSet, Pipelines,
+};
 use concinnity_engine::render::shader::programs::surface::SurfaceVariant;
 use concinnity_engine::render::shader::world_pipelines::{
     BucketSource, check_rebuild, replace_bucket,
 };
 
-use super::atmosphere::{AtmospherePipelines, AtmosphereSky, AtmosphereState};
-use super::auto_exposure::AutoExposureResources;
-use super::context::{CullKernels, VkContext};
-use super::decal::DecalResources;
-use super::fog::FogResources;
+use super::atmosphere::AtmospherePipelines;
+use super::auto_exposure::{ExposureLayouts, ExposurePipelines};
+use super::clouds::CloudPipelines;
+use super::context::VkContext;
+use super::cull::{CullLayouts, CullPipelines};
+use super::fog::{FogLayouts, FogPipelines};
 use super::grass::{GrassDrawPipelines, GrassPipelines, GrassResources};
-use super::hiz::HiZResources;
-use super::line::LineResources;
-use super::owned::OwnedPipeline;
-use super::particle::{ParticlePipelines, ParticleResources};
+use super::hiz::{HizLayouts, HizPipelines};
+use super::owned::{OwnedPipeline, OwnedPipelineLayout};
+use super::particle::{ParticleLayouts, ParticlePipelines};
 use super::pipeline::{
     BindlessSpv, BucketPipelineTargets, BucketPipelines, build_bucket_pipeline,
-    compile_bindless_shaders, compile_composite_shaders, compile_text_shaders,
-    create_composite_pipeline, create_text_pipeline,
+    build_composite_pipeline, build_text_pipeline, compile_bindless_shaders,
 };
-use super::pipeline_desc::compute_pipeline;
-use super::post::GbufferResources;
-use super::post::RtReflectionsResources;
 use super::post::post_device::{PostPipeline, VkPostDevice};
-use super::post::rt_reflections::{RebuiltRtPipelines, rebuild_rt_pipelines};
-use super::shadow_receivers::ShadowReceiversGpu;
-use super::view_samples::ViewSamplesGpu;
-use crate::vulkan::builtin_shaders::{CULL_EARLY, CULL_LATE, CompileProgram as _};
+use super::post::rt_reflections::{RtLayouts, RtPipelines};
+use super::shadow_receivers::{ReceiverLayouts, ReceiverPipelines};
 
 // Every feature's pipeline set, in the order a reload builds them.
 const PIPELINE_SETS: &[&dyn PipelineSet<VkContext>] = &[
@@ -65,15 +61,12 @@ const PIPELINE_SETS: &[&dyn PipelineSet<VkContext>] = &[
 
 const COMPOSITE: Pipelines<VkContext, OwnedPipeline> = Pipelines {
     build: |c, hr| {
-        Some(compile_composite_shaders(hr).and_then(|(vs, ps)| {
-            create_composite_pipeline(
-                &c.hw.device,
-                c.composite.formats,
-                c.composite.pipeline_layout.handle(),
-                &vs,
-                &ps,
-            )
-        }))
+        Some(build_composite_pipeline(
+            &c.hw.device,
+            c.composite.formats,
+            c.composite.pipeline_layout.handle(),
+            hr,
+        ))
     },
     install: |c, p| c.composite.pipeline = p,
 };
@@ -81,14 +74,11 @@ const COMPOSITE: Pipelines<VkContext, OwnedPipeline> = Pipelines {
 const TEXT: Pipelines<VkContext, OwnedPipeline> = Pipelines {
     build: |c, hr| {
         c.text.pipeline.is_some().then(|| {
-            let (vs, fs) = compile_text_shaders(hr)?;
-            create_text_pipeline(
+            build_text_pipeline(
                 &c.hw.device,
                 c.composite.formats,
                 c.text.pipeline_layout.handle(),
-                &vs,
-                &fs,
-                ash::vk::SampleCountFlags::TYPE_1,
+                hr,
             )
         })
     },
@@ -154,124 +144,92 @@ const SKY: Pipelines<VkContext, OwnedPipeline> = Pipelines {
 };
 
 // The sky's motion behind the G-buffer pre-pass.
-const GBUFFER_SKY: Gated<VkContext, GbufferResources, OwnedPipeline> = Gated {
-    state: |c| c.gbuffer.as_ref(),
-    state_mut: |c| c.gbuffer.as_mut(),
-    build: |c, gb, hr| gb.sky.rebuild_pipeline(&c.hw.device, hr),
-    install: |gb, p| gb.sky.swap_pipeline(p),
+const GBUFFER_SKY: Feature<VkContext, OwnedPipelineLayout, OwnedPipeline> = Feature {
+    state: |c| c.gbuffer.as_ref().map(|gb| &gb.sky.layout),
+    pipelines: |c| c.gbuffer.as_mut().map(|gb| &mut gb.sky.pipeline),
+    build: super::post::gbuffer_sky::build_gbuffer_sky_pipeline,
 };
 
-// The cull kernel, and its late twin (two-pass occlusion) when built: the
-// same source with the `CULL_LATE` define, over the shared layout.
-const CULL: Gated<VkContext, CullKernels, (OwnedPipeline, Option<OwnedPipeline>)> = Gated {
-    state: |c| c.cull.cull_kernels.as_ref(),
-    state_mut: |c| c.cull.cull_kernels.as_mut(),
-    build: |c, kernels, hr| {
-        let (device, layout) = (&c.hw.device, kernels.pipeline_layout.handle());
-        let pipeline = compute_pipeline(device, layout, &CULL_EARLY.compile(hr)?, "cull")?;
-        let late = kernels
-            .pipeline_late
-            .as_ref()
-            .map(|_| compute_pipeline(device, layout, &CULL_LATE.compile(hr)?, "cull"))
-            .transpose()?;
-        Ok((pipeline, late))
+const CULL: Feature<VkContext, CullLayouts, CullPipelines> = Feature {
+    state: |c| c.cull.cull_kernels.as_ref().map(|k| &k.layouts),
+    pipelines: |c| c.cull.cull_kernels.as_mut().map(|k| &mut k.pipelines),
+    build: super::cull::build_cull_pipelines,
+};
+
+const HIZ: Feature<VkContext, HizLayouts, HizPipelines> = Feature {
+    state: |c| c.cull.hiz.as_ref().map(|hiz| &hiz.layouts),
+    pipelines: |c| c.cull.hiz.as_mut().map(|hiz| &mut hiz.pipelines),
+    build: super::hiz::build_hiz_pipelines,
+};
+
+const AUTO_EXPOSURE: Feature<VkContext, ExposureLayouts, ExposurePipelines> = Feature {
+    state: |c| c.auto_exposure.resources.as_ref().map(|ae| &ae.layouts),
+    pipelines: |c| {
+        c.auto_exposure
+            .resources
+            .as_mut()
+            .map(|ae| &mut ae.pipelines)
     },
-    install: |kernels, (pipeline, late)| {
-        kernels.pipeline = pipeline;
-        kernels.pipeline_late = late;
-    },
+    build: super::auto_exposure::build_exposure_pipelines,
 };
 
-const HIZ: Gated<VkContext, HiZResources, (OwnedPipeline, OwnedPipeline)> = Gated {
-    state: |c| c.cull.hiz.as_ref(),
-    state_mut: |c| c.cull.hiz.as_mut(),
-    build: |c, hiz, hr| hiz.recompile_pipelines(&c.hw.device, hr),
-    install: |hiz, (spd, tail)| hiz.swap_pipelines(spd, tail),
+const SHADOW_RECEIVERS: Feature<VkContext, ReceiverLayouts, ReceiverPipelines> = Feature {
+    state: |c| c.shadow_receivers.as_ref().map(|r| &r.layouts),
+    pipelines: |c| c.shadow_receivers.as_mut().map(|r| &mut r.pipelines),
+    build: super::shadow_receivers::build_receiver_pipelines,
 };
 
-const AUTO_EXPOSURE: Gated<VkContext, AutoExposureResources, (OwnedPipeline, OwnedPipeline)> =
-    Gated {
-        state: |c| c.auto_exposure.resources.as_ref(),
-        state_mut: |c| c.auto_exposure.resources.as_mut(),
-        build: |c, ae, hr| ae.rebuild_pipelines(&c.hw.device, hr),
-        install: |ae, (build, average)| ae.swap_pipelines(build, average),
-    };
-
-const SHADOW_RECEIVERS: Gated<VkContext, ShadowReceiversGpu, (OwnedPipeline, OwnedPipeline)> =
-    Gated {
-        state: |c| c.shadow_receivers.as_ref(),
-        state_mut: |c| c.shadow_receivers.as_mut(),
-        build: |c, r, hr| r.rebuild_pipelines(&c.hw.device, hr),
-        install: |r, p| r.swap_pipelines(p),
-    };
-
-const VIEW_SAMPLES: Gated<VkContext, ViewSamplesGpu, OwnedPipeline> = Gated {
-    state: |c| c.view_samples.as_ref(),
-    state_mut: |c| c.view_samples.as_mut(),
-    build: |c, v, hr| v.rebuild_pipeline(&c.hw.device, hr),
-    install: |v, p| v.swap_pipeline(p),
+const VIEW_SAMPLES: Feature<VkContext, OwnedPipelineLayout, OwnedPipeline> = Feature {
+    state: |c| c.view_samples.as_ref().map(|v| &v.layout),
+    pipelines: |c| c.view_samples.as_mut().map(|v| &mut v.pipeline),
+    build: super::view_samples::build_view_samples_pipeline,
 };
 
-const DECAL: Gated<VkContext, DecalResources, OwnedPipeline> = Gated {
-    state: |c| c.decal.resources.as_ref(),
-    state_mut: |c| c.decal.resources.as_mut(),
-    build: |c, decals, hr| {
-        super::decal::rebuild_decal_pipeline(&c.hw.device, decals, c.main_msaa(), hr)
-    },
-    install: |decals, p| decals.pipeline = p,
+const DECAL: Feature<VkContext, OwnedPipelineLayout, OwnedPipeline> = Feature {
+    state: |c| c.decal.resources.as_ref().map(|d| &d.pipeline_layout),
+    pipelines: |c| c.decal.resources.as_mut().map(|d| &mut d.pipeline),
+    build: super::decal::build_decal_pipeline,
 };
 
 // Built once a frame published lines.
-const LINES: Gated<VkContext, LineResources, OwnedPipeline> = Gated {
-    state: |c| c.lines.resources.as_ref(),
-    state_mut: |c| c.lines.resources.as_mut(),
-    build: |c, lines, hr| {
-        super::line::rebuild_line_pipeline(&c.hw.device, lines, c.main_msaa(), hr)
-    },
-    install: |lines, p| lines.pipeline = p,
+const LINES: Feature<VkContext, OwnedPipelineLayout, OwnedPipeline> = Feature {
+    state: |c| c.lines.resources.as_ref().map(|l| &l.pipeline_layout),
+    pipelines: |c| c.lines.resources.as_mut().map(|l| &mut l.pipeline),
+    build: super::line::build_line_pipeline,
 };
 
 // The fullscreen fog draw and the froxel-volume kernel.
-const FOG: Gated<VkContext, FogResources, (OwnedPipeline, OwnedPipeline)> = Gated {
-    state: |c| c.fog.resources.as_ref(),
-    state_mut: |c| c.fog.resources.as_mut(),
-    build: |c, fog, hr| {
-        let device = &c.hw.device;
-        let render = super::fog::rebuild_fog_pipeline(device, fog, c.main_msaa(), hr)?;
-        let froxel = super::fog::rebuild_fog_froxel_pipeline(device, fog, hr)?;
-        Ok((render, froxel))
+const FOG: Feature<VkContext, FogLayouts, FogPipelines> = Feature {
+    state: |c| c.fog.resources.as_ref().map(|f| &f.layouts),
+    pipelines: |c| c.fog.resources.as_mut().map(|f| &mut f.pipelines),
+    build: super::fog::build_fog_pipelines,
+};
+
+// The air's pipelines and the clouds'. Installing them rebuilds the tables and
+// the sky cube, so it stays a set of its own rather than a two-phase feature.
+const ATMOSPHERE: Pipelines<VkContext, (AtmospherePipelines, Option<CloudPipelines>)> = Pipelines {
+    build: |c, hr| {
+        c.atmosphere
+            .as_ref()
+            .map(|atmosphere| atmosphere.build_pipelines(&c.pipeline_env(), hr))
     },
-    install: |fog, (render, froxel)| {
-        fog.pipeline = render;
-        fog.froxel_pipeline = froxel;
+    install: |c, p| {
+        if let Some(atmosphere) = c.atmosphere.as_mut() {
+            atmosphere.swap_pipelines(p);
+        }
     },
 };
 
-const ATMOSPHERE: Gated<VkContext, AtmosphereState, AtmospherePipelines> = Gated {
-    state: |c| c.atmosphere.as_ref(),
-    state_mut: |c| c.atmosphere.as_mut(),
-    build: |c, atmosphere, hr| {
-        let sky = AtmosphereSky {
-            global_set_layout: c.descriptors.global_set_layout.handle(),
-            samples: c.targets.msaa_samples,
-        };
-        atmosphere.build_pipelines(&c.hw.device, sky, c.main_msaa(), hr)
-    },
-    install: AtmosphereState::swap_pipelines,
+const RT_REFLECTIONS: Feature<VkContext, RtLayouts, RtPipelines> = Feature {
+    state: |c| c.rt_reflections.as_ref().map(|rt| &rt.layouts),
+    pipelines: |c| c.rt_reflections.as_mut().map(|rt| &mut rt.pipelines),
+    build: super::post::rt_reflections::build_rt_pipelines,
 };
 
-const RT_REFLECTIONS: Gated<VkContext, RtReflectionsResources, RebuiltRtPipelines> = Gated {
-    state: |c| c.rt_reflections.as_ref(),
-    state_mut: |c| c.rt_reflections.as_mut(),
-    build: |c, rt, hr| rebuild_rt_pipelines(&c.hw.device, rt, hr),
-    install: RtReflectionsResources::swap_pipelines,
-};
-
-const PARTICLES: Gated<VkContext, ParticleResources, ParticlePipelines> = Gated {
-    state: |c| c.particle.resources.as_ref(),
-    state_mut: |c| c.particle.resources.as_mut(),
-    build: |c, particles, hr| particles.rebuild_pipelines(&c.hw.device, hr),
-    install: ParticleResources::swap_pipelines,
+const PARTICLES: Feature<VkContext, ParticleLayouts, ParticlePipelines> = Feature {
+    state: |c| c.particle.resources.as_ref().map(|p| &p.layouts),
+    pipelines: |c| c.particle.resources.as_mut().map(|p| &mut p.pipelines),
+    build: super::particle::build_particle_pipelines,
 };
 
 // The blade kernels and draws, and the G-buffer pre-pass draws when the world
@@ -281,12 +239,12 @@ const GRASS: Gated<VkContext, GrassResources, GrassBuild> = Gated {
     state: |c| c.grass.as_ref(),
     state_mut: |c| c.grass.as_mut(),
     build: |c, grass, hr| {
-        let device = &c.hw.device;
-        let pipelines = grass.rebuild_pipelines(device, c.grass_targets(), hr)?;
+        let env = c.pipeline_env();
+        let pipelines = grass.rebuild_pipelines(&env, hr)?;
         let prepass = c
             .gbuffer
             .is_some()
-            .then(|| grass.build_prepass(device, hr))
+            .then(|| grass.build_prepass(&env, hr))
             .transpose()?;
         Ok((pipelines, prepass))
     },

@@ -47,6 +47,7 @@ use super::context::DxContext;
 use super::descriptor_slot::DescriptorTables;
 use super::error::map_hresult;
 use super::mapped_blocks::MappedBlocks;
+use super::pipeline_env::DxPipelineEnv;
 use super::pso::{Blend, Depth, DepthBias, GraphicsPso, Raster, compute_pso};
 use super::root_constants::RootConstants;
 use super::root_sig::{RootSig, Visibility};
@@ -178,11 +179,11 @@ pub(in crate::directx) struct GrassDrawPipelines {
 
 impl GrassPipelines {
     pub(in crate::directx) fn build(
-        device: &ID3D12Device,
+        env: &DxPipelineEnv,
         roots: GrassRootSigs<'_>,
-        msaa_samples: u32,
         hot_reload: bool,
     ) -> RenderResult<Self> {
+        let (device, msaa_samples) = (&env.device, env.msaa_samples);
         let generate_root_sig = create_generate_root_signature(device)?;
         let cs = builtin_shaders::GRASS_GENERATE.compile(hot_reload)?;
         let generate = compute_pso(device, &generate_root_sig, &cs, "grass generate")?;
@@ -310,9 +311,9 @@ impl GrassResources {
     // signatures they draw under; `None` without a field or the pass.
     pub(in crate::directx) fn beside(
         alloc: &DeviceAllocator,
+        env: &DxPipelineEnv,
         field: Option<GrassField>,
         cull: &super::cull::CullState,
-        msaa_samples: u32,
         hot_reload: bool,
     ) -> RenderResult<Option<Self>> {
         match (
@@ -322,9 +323,9 @@ impl GrassResources {
         ) {
             (Some(field), Some(main), Some(prepass)) => Self::build(
                 alloc,
+                env,
                 field,
                 GrassRootSigs { main, prepass },
-                msaa_samples,
                 hot_reload,
             )
             .map(Some),
@@ -340,13 +341,13 @@ impl GrassResources {
 
     pub(in crate::directx) fn build(
         alloc: &DeviceAllocator,
+        env: &DxPipelineEnv,
         field: GrassField,
         roots: GrassRootSigs<'_>,
-        msaa_samples: u32,
         hot_reload: bool,
     ) -> RenderResult<Self> {
         let device = alloc.device();
-        let pipelines = GrassPipelines::build(device, roots, msaa_samples, hot_reload)?;
+        let pipelines = env.checked(GrassPipelines::build(env, roots, hot_reload))?;
         let draw_signature = create_draw_signature(device)?;
         let blades = blade_buffer(alloc, field.capacity().total())?;
         let args = create_uav_buffer(device, GRASS_ARGS_BYTES as u64)?;

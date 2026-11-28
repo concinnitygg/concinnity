@@ -633,10 +633,9 @@ pub(crate) struct MtlContext {
     // built lazily at init (≥1 declared decal) or on the first runtime
     // `RenderBackend::add_decal`.
     pub(super) decal: DecalState,
-    // Volumetric-fog feature state: resolved tunables, the ray-march
-    // pipeline, and the froxel-volume compute pipeline + 3D output volume.
-    // See [`FogState`].
-    pub(super) fog: FogState,
+    // The volumetric fog's froxel volume and its pipelines, `None` without a
+    // `VolumetricFog`. See [`FogState`].
+    pub(super) fog: Option<FogState>,
     // Clustered-lighting state: the binning compute pipeline + the per-cluster
     // light-index buffer. See [`LightCullState`].
     pub(super) light_cull: super::light_cull::LightCullState,

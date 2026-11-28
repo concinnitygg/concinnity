@@ -29,6 +29,7 @@ use crate::directx::builtin_shaders::CompileProgram;
 use crate::directx::context::{DxContext, align256, dump_on_err};
 use crate::directx::descriptor_slot::{DescriptorTables, SrvSlot};
 use crate::directx::error::map_hresult;
+use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::pso::{Blend, Depth, GraphicsPso, compute_pso};
 use crate::directx::root_constants::RootConstants;
 use crate::directx::root_sig::{Range, RootSig, Visibility};
@@ -240,7 +241,7 @@ pub(in crate::directx) struct GbufferResources {
 #[derive(Clone, Copy)]
 pub(in crate::directx) struct GbufferDeviceCtx<'a> {
     pub alloc: &'a DeviceAllocator,
-    pub info_queue: Option<&'a ID3D12InfoQueue>,
+    pub env: &'a DxPipelineEnv,
     pub hot_reload: bool,
 }
 
@@ -309,7 +310,7 @@ impl GbufferResources {
     ) -> RenderResult<Self> {
         let GbufferDeviceCtx {
             alloc,
-            info_queue,
+            env,
             hot_reload,
         } = ctx;
         let device = alloc.device();
@@ -348,7 +349,7 @@ impl GbufferResources {
             view_ubo_resources.push(buf);
         }
 
-        let sky = GbufferSky::build(device, info_queue, hot_reload)?;
+        let sky = GbufferSky::build(env, hot_reload)?;
 
         Ok(Self {
             normal_depth,

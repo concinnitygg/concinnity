@@ -9,7 +9,7 @@ use concinnity_engine::render::backend::error::RenderResult;
 use super::InitGpu;
 use crate::vulkan::context::{CompositeState, Descriptors, SceneAssets, SwapchainState, Targets};
 use crate::vulkan::owned::OwnedSampler;
-use crate::vulkan::pipeline::{compile_composite_shaders, create_composite_pipeline};
+use crate::vulkan::pipeline::build_composite_pipeline;
 use crate::vulkan::post::bloom::composite_bloom_view;
 use crate::vulkan::post::reflection_composite::VkReflectionCompositePass;
 use crate::vulkan::rendering::PassFormats;
@@ -69,10 +69,7 @@ pub(super) fn build_composite(
                 .push_constant_ranges(std::slice::from_ref(&composite_pc_range)),
         )
         .map_err(|e| crate::vulkan::error::map_vk_result(e, "composite pipeline layout"))?;
-    let pipeline = {
-        let (cv, cf) = compile_composite_shaders(hot_reload)?;
-        create_composite_pipeline(device, formats, pipeline_layout.handle(), &cv, &cf)?
-    };
+    let pipeline = build_composite_pipeline(device, formats, pipeline_layout.handle(), hot_reload)?;
 
     // One composite set per frame in flight; TAA later re-points binding 0.
     let composite_layouts: Vec<_> = (0..frames).map(|_| set_layout.handle()).collect();

@@ -54,27 +54,31 @@ pub(super) struct ParticleEmitterGpuState {
     pub pool: Retained<ProtocolObject<dyn MTLBuffer>>,
 }
 
-// Pair of pipelines driving the particle system: the compute kernel that
-// ages + integrates + respawns the pool, and the render pipeline that draws
-// each live particle as a camera-facing billboard quad. Built only when the
-// world declared at least one `ParticleEmitter`.
+// The compute kernel that ages + integrates + respawns the pool, and the
+// render pipelines that draw each live particle as a camera-facing billboard
+// quad.
 pub(super) struct ParticlePipelines {
-    pub simulate: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
-    pub render: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    simulate: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
+    render: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     // The same for a lit emitter.
-    pub render_lit: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
-    pub sampler: Retained<ProtocolObject<dyn MTLSamplerState>>,
-    // The frame's rows every simulation reads, one buffer per ring slot.
-    pub rows: Vec<Retained<ProtocolObject<dyn MTLBuffer>>>,
+    render_lit: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+}
+
+// What every emitter shares: the pipelines, the albedo sampler, and the
+// frame's rows every simulation reads, one buffer per ring slot.
+pub(super) struct ParticlePass {
+    pub(super) pipelines: ParticlePipelines,
+    sampler: Retained<ProtocolObject<dyn MTLSamplerState>>,
+    rows: Vec<Retained<ProtocolObject<dyn MTLBuffer>>>,
 }
 
 // Each emitter's GPU pool, by the id the scene's particle system hands out,
-// and the shared compute + render pipelines, built on the first
-// `RenderBackend::add_emitter`, authored emitters included.
+// and the shared pass, built on the first `RenderBackend::add_emitter`,
+// authored emitters included.
 #[derive(Default)]
 pub(crate) struct ParticleState {
     pub gpu: EmitterGpu<ParticleEmitterGpuState>,
-    pub pipelines: Option<ParticlePipelines>,
+    pub pass: Option<ParticlePass>,
     // The ring slot this frame's rows went to.
     pub rows_slot: usize,
 }
@@ -89,11 +93,11 @@ impl MtlContext {
         bursts: &[ParticleBurst],
         ring_slot: usize,
     ) -> Option<ParticleFrame> {
-        let pipelines = self.particle.pipelines.as_ref()?;
+        let pass = self.particle.pass.as_ref()?;
         let frame = self.state.particles.prepare(elapsed, bursts)?;
-        let slot = ring_slot % pipelines.rows.len().max(1);
+        let slot = ring_slot % pass.rows.len().max(1);
         let rows = self.state.particles.rows();
-        if let Some(buffer) = pipelines.rows.get(slot) {
+        if let Some(buffer) = pass.rows.get(slot) {
             let bytes = bytemuck::cast_slice::<[f32; 4], u8>(rows);
             // SAFETY: the buffer is shared storage sized for `PARTICLE_FRAME_ROWS` rows, which
             // the rows never outgrow, and this ring slot's last reader retired before the frame
@@ -118,7 +122,7 @@ impl MtlContext {
         cmd_buf: &ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
         frame: ParticleFrame,
     ) -> RenderResult<()> {
-        let Some(pipelines) = self.particle.pipelines.as_ref() else {
+        let Some(pass) = self.particle.pass.as_ref() else {
             return Ok(());
         };
         if self.state.particles.is_empty() {
@@ -136,8 +140,8 @@ impl MtlContext {
                 })?,
             ns_string!("particles: simulate"),
         );
-        enc.set_pipeline(&pipelines.simulate);
-        if let Some(rows) = pipelines.rows.get(self.particle.rows_slot) {
+        enc.set_pipeline(&pass.pipelines.simulate);
+        if let Some(rows) = pass.rows.get(self.particle.rows_slot) {
             enc.set_buffer(rows, 0, simulate::FRAME_ROWS.index);
         }
         // Every live pool ticks, visible or not, so an off-screen emitter stays
@@ -168,7 +172,7 @@ impl MtlContext {
         reactive: ReactiveWrite,
         late: Option<&ProtocolObject<dyn objc2_metal::MTLTexture>>,
     ) -> RenderResult<u32> {
-        let Some(pipelines) = self.particle.pipelines.as_ref() else {
+        let Some(pass) = self.particle.pass.as_ref() else {
             return Ok(0);
         };
         let last_tex = self.scene.textures.len().saturating_sub(1);
@@ -226,9 +230,9 @@ impl MtlContext {
             ns_string!("particles: draw"),
         );
         let mut lit = false;
-        enc.set_pipeline(&pipelines.render);
+        enc.set_pipeline(&pass.pipelines.render);
         enc.set_vertex_value(&view, draw::VIEW.index);
-        enc.set_fragment_sampler(&pipelines.sampler, draw::ALBEDO_SAMPLER.index);
+        enc.set_fragment_sampler(&pass.sampler, draw::ALBEDO_SAMPLER.index);
         // Resolved scene depth at texture(2) for the manual depth test.
         enc.set_fragment_texture(
             self.targets.hdr.depth_resolve.as_ref(),
@@ -245,9 +249,9 @@ impl MtlContext {
             if rec.lit != lit {
                 lit = rec.lit;
                 enc.set_pipeline(if lit {
-                    &pipelines.render_lit
+                    &pass.pipelines.render_lit
                 } else {
-                    &pipelines.render
+                    &pass.pipelines.render
                 });
             }
             let slot = rec.texture_slot.min(last_tex);
@@ -270,62 +274,72 @@ impl MtlContext {
     }
 }
 
-// Build the particle compute + render pipelines plus the shared sampler.
-// Returned only when the world declares at least one `ParticleEmitter`.
+// The particle compute + render pipelines from the sources `hot_reload`
+// selects. Init and a shader reload both build through it.
 pub(super) fn build_particle_pipelines(
     device: &ProtocolObject<dyn objc2_metal::MTLDevice>,
     hot_reload: bool,
-    ring_slots: usize,
 ) -> RenderResult<ParticlePipelines> {
     // Compute kernel, from `particle_simulate.hlsl`. The render pair below
     // splices the same `{PARTICLE_TYPES}` fragment, so both halves stride one
     // declaration of the pool record and the per-emitter uniform.
-    let simulate = compute_pipeline(
-        device,
-        &super::builtin_shaders::PARTICLE_SIMULATE,
-        hot_reload,
-    )?;
-
-    let render = render_pipeline(
-        device,
-        &super::builtin_shaders::PARTICLE_VERT,
-        &super::builtin_shaders::PARTICLE_FRAG,
-        hot_reload,
-    )?;
-    let render_lit = render_pipeline(
-        device,
-        &super::builtin_shaders::PARTICLE_LIT_VERT,
-        &super::builtin_shaders::PARTICLE_LIT_FRAG,
-        hot_reload,
-    )?;
-
-    // Sampler: linear-clamp, same envelope the decal pass uses.
-    let sampler = {
-        let sdesc = MTLSamplerDescriptor::new();
-        sdesc.setMinFilter(MTLSamplerMinMagFilter::Linear);
-        sdesc.setMagFilter(MTLSamplerMinMagFilter::Linear);
-        sdesc.setSAddressMode(MTLSamplerAddressMode::ClampToEdge);
-        sdesc.setTAddressMode(MTLSamplerAddressMode::ClampToEdge);
-        device
-            .newSamplerStateWithDescriptor(&sdesc)
-            .ok_or_else(|| RenderError::Other("failed to create particle sampler state".into()))?
-    };
-
-    let row_bytes = PARTICLE_FRAME_ROWS * size_of::<[f32; 4]>();
-    let rows = (0..ring_slots.max(1))
-        .map(|_| {
-            device
-                .newBufferWithLength_options(row_bytes, MTLResourceOptions::StorageModeShared)
-                .ok_or_else(|| allocation_failed("the particle frame rows"))
-        })
-        .collect::<RenderResult<_>>()?;
     Ok(ParticlePipelines {
-        simulate,
-        render,
-        render_lit,
-        sampler,
-        rows,
+        simulate: compute_pipeline(
+            device,
+            &super::builtin_shaders::PARTICLE_SIMULATE,
+            hot_reload,
+        )?,
+        render: render_pipeline(
+            device,
+            &super::builtin_shaders::PARTICLE_VERT,
+            &super::builtin_shaders::PARTICLE_FRAG,
+            hot_reload,
+        )?,
+        render_lit: render_pipeline(
+            device,
+            &super::builtin_shaders::PARTICLE_LIT_VERT,
+            &super::builtin_shaders::PARTICLE_LIT_FRAG,
+            hot_reload,
+        )?,
     })
+}
+
+impl ParticlePass {
+    // The pipelines, the sampler and `ring_slots` row buffers. Built only when
+    // the world has at least one `ParticleEmitter`.
+    fn new(
+        device: &ProtocolObject<dyn objc2_metal::MTLDevice>,
+        hot_reload: bool,
+        ring_slots: usize,
+    ) -> RenderResult<Self> {
+        // Sampler: linear-clamp, same envelope the decal pass uses.
+        let sampler = {
+            let sdesc = MTLSamplerDescriptor::new();
+            sdesc.setMinFilter(MTLSamplerMinMagFilter::Linear);
+            sdesc.setMagFilter(MTLSamplerMinMagFilter::Linear);
+            sdesc.setSAddressMode(MTLSamplerAddressMode::ClampToEdge);
+            sdesc.setTAddressMode(MTLSamplerAddressMode::ClampToEdge);
+            device
+                .newSamplerStateWithDescriptor(&sdesc)
+                .ok_or_else(|| {
+                    RenderError::Other("failed to create particle sampler state".into())
+                })?
+        };
+
+        let row_bytes = PARTICLE_FRAME_ROWS * size_of::<[f32; 4]>();
+        let rows = (0..ring_slots.max(1))
+            .map(|_| {
+                device
+                    .newBufferWithLength_options(row_bytes, MTLResourceOptions::StorageModeShared)
+                    .ok_or_else(|| allocation_failed("the particle frame rows"))
+            })
+            .collect::<RenderResult<_>>()?;
+        Ok(Self {
+            pipelines: build_particle_pipelines(device, hot_reload)?,
+            sampler,
+            rows,
+        })
+    }
 }
 
 // The `vert` and `frag` pipeline, with no vertex descriptor since the vertex
@@ -385,13 +399,13 @@ impl EmitterPass for MtlContext {
     // Build the compute + render pipelines on first use, so a world that never
     // had an emitter pays no pipeline cost until the first add.
     fn ensure_emitter_pass(&mut self) -> RenderResult<()> {
-        if self.particle.pipelines.is_none() {
-            let pipelines = build_particle_pipelines(
+        if self.particle.pass.is_none() {
+            let pass = ParticlePass::new(
                 &self.hw.device,
                 self.hot_reload.enabled,
                 self.frames_in_flight + 1,
             )?;
-            self.particle.pipelines = Some(pipelines);
+            self.particle.pass = Some(pass);
         }
         Ok(())
     }

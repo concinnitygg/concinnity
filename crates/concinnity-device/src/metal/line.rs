@@ -167,8 +167,9 @@ impl MtlContext {
 // Build the line pipeline: world-space ribbon corners transformed by the
 // camera VP and alpha-blended into the resolved HDR target. No depth
 // attachment; the fragment shader tests the resolved depth itself so an
-// occluded line can fade instead of vanishing.
-fn build_line_pipeline(
+// occluded line can fade instead of vanishing. The lazy first build and a
+// shader reload both build through it.
+pub(super) fn build_line_pipeline(
     device: &ProtocolObject<dyn objc2_metal::MTLDevice>,
     hot_reload: bool,
 ) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {

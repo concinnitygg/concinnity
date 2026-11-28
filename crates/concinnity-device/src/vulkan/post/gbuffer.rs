@@ -41,6 +41,7 @@ use super::gbuffer_scope::GbufferOpen;
 use super::gbuffer_sky::GbufferSky;
 use crate::vulkan::builtin_shaders::CompileProgram;
 use crate::vulkan::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice};
+use crate::vulkan::pipeline_env::VkPipelineEnv;
 use crate::vulkan::record::Recorder;
 use crate::vulkan::rendering::PassFormats;
 
@@ -465,9 +466,10 @@ impl GbufferResources {
         queue: GbufferQueueCtx,
         extent: GbufferExtent,
         pooled: &GbufferPooled,
+        env: &VkPipelineEnv,
         hot_reload: bool,
     ) -> RenderResult<Self> {
-        let GbufferDeviceCtx { alloc, device } = ctx;
+        let GbufferDeviceCtx { alloc, .. } = ctx;
         // Only the frame count is needed here (for the view-UBO ring); the
         // sized targets are built by `build_targets`, which takes the full
         // `extent` below and reads width/height itself.
@@ -483,7 +485,7 @@ impl GbufferResources {
             )?;
             view_ubo_buffers.push(buf);
         }
-        let sky = GbufferSky::build(device, &view_ubo_buffers, hot_reload)?;
+        let sky = GbufferSky::build(env, &view_ubo_buffers, hot_reload)?;
 
         let mut me = Self {
             view_ubo_buffers,

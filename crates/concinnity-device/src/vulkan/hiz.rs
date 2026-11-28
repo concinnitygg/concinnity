@@ -45,6 +45,7 @@ use concinnity_engine::render::backend::error::RenderResult;
 use super::allocator::{DeviceAllocator, PooledBuffer, PooledImage};
 use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::compute_pipeline;
+use super::pipeline_env::VkPipelineEnv;
 use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
 use super::set_writes::SetWrites;
 use super::texture::{
@@ -67,10 +68,8 @@ use concinnity_engine::render::uniforms::cull::CullHiz;
 pub(super) struct HiZResources {
     // Build pipelines + their layouts (the phase-1 SPD and tail kernels bind
     // different set layouts, so each needs its own pipeline layout).
-    spd_pipeline: OwnedPipeline,
-    spd_tail_pipeline: OwnedPipeline,
-    spd_pipeline_layout: OwnedPipelineLayout,
-    spd_tail_pipeline_layout: OwnedPipelineLayout,
+    pub(in crate::vulkan) layouts: HizLayouts,
+    pub(in crate::vulkan) pipelines: HizPipelines,
     spd_set_layout: OwnedSetLayout,
     spd_tail_set_layout: OwnedSetLayout,
 
@@ -166,28 +165,41 @@ fn create_hiz_view(
         .map_err(|e| super::error::map_vk_result(e, "hiz view"))
 }
 
-// Build the phase-1 SPD and tail pipelines for the given MSAA mode. Returns the
-// two pipelines; the layouts are created by the caller and outlive a hot-reload.
-fn build_hiz_pipelines(
-    device: &VkDevice,
-    spd_layout: vk::PipelineLayout,
-    spd_tail_layout: vk::PipelineLayout,
-    sample_count: u32,
+// The phase-1 SPD kernel's and the tail's pipeline layouts.
+pub(in crate::vulkan) struct HizLayouts {
+    spd: OwnedPipelineLayout,
+    tail: OwnedPipelineLayout,
+}
+
+// The phase-1 SPD kernel and the tail.
+pub(in crate::vulkan) struct HizPipelines {
+    spd: OwnedPipeline,
+    tail: OwnedPipeline,
+}
+
+// The phase-1 SPD and tail kernels over `layouts` for the main pass's MSAA
+// mode, from the sources `hot_reload` selects. Init and a shader reload both
+// build through it.
+pub(in crate::vulkan) fn build_hiz_pipelines(
+    env: &VkPipelineEnv,
+    layouts: &HizLayouts,
     hot_reload: bool,
-) -> RenderResult<(OwnedPipeline, OwnedPipeline)> {
+) -> RenderResult<HizPipelines> {
     // Phase 1 is a per-variant compile of the single-source `hiz_build.hlsl`:
     // the depth resource is a `Texture2DMS` when multisampled, a `Texture2D`
     // otherwise (a sampled image either way; the kernel reads texels by
     // coordinate, so no sampler is bound).
-    let phase1_spv = if sample_count > 1 {
+    let phase1_spv = if env.msaa() {
         super::builtin_shaders::HIZ_SPD_MSAA.compile(hot_reload)?
     } else {
         super::builtin_shaders::HIZ_SPD_SINGLE.compile(hot_reload)?
     };
     let tail_spv = super::builtin_shaders::HIZ_SPD_TAIL.compile(hot_reload)?;
-    let phase1 = compute_pipeline(device, spd_layout, &phase1_spv, "hiz")?;
-    let tail = compute_pipeline(device, spd_tail_layout, &tail_spv, "hiz")?;
-    Ok((phase1, tail))
+    let device = &env.device;
+    Ok(HizPipelines {
+        spd: compute_pipeline(device, layouts.spd.handle(), &phase1_spv, "hiz")?,
+        tail: compute_pipeline(device, layouts.tail.handle(), &tail_spv, "hiz")?,
+    })
 }
 
 // Vulkan device + one-shot submission context threaded into the Hi-Z resource
@@ -223,7 +235,7 @@ impl HiZResources {
     pub(super) fn new(
         ctx: HiZDeviceCtx<'_>,
         target: HiZTarget<'_>,
-        sample_count: u32,
+        env: &VkPipelineEnv,
         frames: usize,
         // When set, allocate the phase-2 cull-read sets + UBOs for two-pass
         // occlusion (`CullLate`). Gated on the world's `occlusion_two_pass`.
@@ -257,18 +269,12 @@ impl HiZResources {
             .stage_flags(vk::ShaderStageFlags::COMPUTE)
             .offset(0)
             .size(u32::saturating_from(size_of::<HizSpdParams>()));
-        let spd_pipeline_layout =
-            create_pipeline_layout(device, spd_set_layout.handle(), push_range)?;
-        let spd_tail_pipeline_layout =
-            create_pipeline_layout(device, spd_tail_set_layout.handle(), push_range)?;
-
-        let (spd_pipeline, spd_tail_pipeline) = build_hiz_pipelines(
-            device,
-            spd_pipeline_layout.handle(),
-            spd_tail_pipeline_layout.handle(),
-            sample_count,
-            hot_reload,
-        )?;
+        let layouts = HizLayouts {
+            spd: create_pipeline_layout(device, spd_set_layout.handle(), push_range)?,
+            tail: create_pipeline_layout(device, spd_tail_set_layout.handle(), push_range)?,
+        };
+        let pipelines = build_hiz_pipelines(env, &layouts, hot_reload)?;
+        let sample_count = env.msaa_samples.as_raw();
 
         // Dedicated descriptor pool, sized for the worst-case mip count.
         let descriptor_pool = create_pool(device, frames, two_pass)?;
@@ -292,10 +298,8 @@ impl HiZResources {
         let cull_ubos_late = alloc_ubo_ring(if two_pass { frames } else { 0 })?;
 
         let mut res = Self {
-            spd_pipeline,
-            spd_tail_pipeline,
-            spd_pipeline_layout,
-            spd_tail_pipeline_layout,
+            layouts,
+            pipelines,
             spd_set_layout,
             spd_tail_set_layout,
             read_set_layout,
@@ -462,29 +466,6 @@ impl HiZResources {
         self.create_image_and_sets(ctx, target)
     }
 
-    // Swap freshly-rebuilt pipelines into the live resource. Used by the shader
-    // hot-reload pass; the image, views, sets, and layouts are kept.
-    pub(super) fn swap_pipelines(&mut self, spd: OwnedPipeline, tail: OwnedPipeline) {
-        self.spd_pipeline = spd;
-        self.spd_tail_pipeline = tail;
-    }
-
-    // Recompile the build pipelines from disk-resident source (hot-reload).
-    // The MSAA mode is fixed at init, so it is reused here.
-    pub(super) fn recompile_pipelines(
-        &self,
-        device: &VkDevice,
-        hot_reload: bool,
-    ) -> RenderResult<(OwnedPipeline, OwnedPipeline)> {
-        build_hiz_pipelines(
-            device,
-            self.spd_pipeline_layout.handle(),
-            self.spd_tail_pipeline_layout.handle(),
-            self.sample_count,
-            hot_reload,
-        )
-    }
-
     // Destroy every non-pooled GPU resource and drop the pooled ones (the
     // pyramid + its views and the cull UBO rings retire through the allocator).
     pub(super) fn destroy(&mut self, _device: &VkDevice) {
@@ -515,16 +496,16 @@ impl crate::vulkan::context::VkContext {
 
         // Phase 1: main depth into mips 0..6.
         let spd_set = hiz.spd_sets[frame_idx.min(hiz.spd_sets.len().saturating_sub(1))];
-        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &hiz.spd_pipeline);
+        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &hiz.pipelines.spd);
         rec.bind_descriptor_sets(
             vk::PipelineBindPoint::COMPUTE,
-            &hiz.spd_pipeline_layout,
+            &hiz.layouts.spd,
             0,
             std::slice::from_ref(&spd_set),
             &[],
         );
         rec.push_constants(
-            &hiz.spd_pipeline_layout,
+            &hiz.layouts.spd,
             vk::ShaderStageFlags::COMPUTE,
             0,
             &plan.phase1.params,
@@ -547,16 +528,16 @@ impl crate::vulkan::context::VkContext {
             &[],
             &[],
         );
-        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &hiz.spd_tail_pipeline);
+        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &hiz.pipelines.tail);
         rec.bind_descriptor_sets(
             vk::PipelineBindPoint::COMPUTE,
-            &hiz.spd_tail_pipeline_layout,
+            &hiz.layouts.tail,
             0,
             std::slice::from_ref(&tail_set),
             &[],
         );
         rec.push_constants(
-            &hiz.spd_tail_pipeline_layout,
+            &hiz.layouts.tail,
             vk::ShaderStageFlags::COMPUTE,
             0,
             &tail.params,

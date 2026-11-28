@@ -28,6 +28,7 @@ use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::context::VkContext;
 use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::{Blend, GraphicsPipelineDesc, Raster};
+use super::pipeline_env::VkPipelineEnv;
 use super::rendering::PassFormats;
 use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout, source_set_bindings};
 use super::set_writes::SetWrites;
@@ -95,11 +96,10 @@ pub(in crate::vulkan) struct DecalDeviceContext<'a> {
     pub(in crate::vulkan) queue: vk::Queue,
 }
 
-// Render-target inputs the decal pass writes into / samples from: the
-// resolved HDR color format, the main depth views and the albedo sampler.
+// Inputs the decal pass samples from: the main depth views and the albedo
+// sampler.
 #[derive(Clone, Copy)]
 pub(in crate::vulkan) struct DecalPassTargets<'a> {
-    pub(in crate::vulkan) hdr_format: vk::Format,
     pub(in crate::vulkan) depth_views: &'a [vk::ImageView],
     pub(in crate::vulkan) sampler: vk::Sampler,
 }
@@ -113,7 +113,7 @@ impl DecalResources {
         ctx: DecalDeviceContext<'_>,
         targets: DecalPassTargets<'_>,
         frames: usize,
-        msaa: bool,
+        env: &VkPipelineEnv,
         hot_reload: bool,
     ) -> RenderResult<Self> {
         let DecalDeviceContext {
@@ -123,7 +123,6 @@ impl DecalResources {
             queue,
         } = ctx;
         let DecalPassTargets {
-            hdr_format,
             depth_views,
             sampler,
         } = targets;
@@ -135,14 +134,7 @@ impl DecalResources {
             albedo_set_layout.handle(),
         )?;
 
-        let (vert_spv, frag_spv) = compile_decal_shaders(hot_reload, msaa)?;
-        let pipeline = create_decal_pipeline(
-            device,
-            hdr_format,
-            pipeline_layout.handle(),
-            &vert_spv,
-            &frag_spv,
-        )?;
+        let pipeline = build_decal_pipeline(env, &pipeline_layout, hot_reload)?;
 
         // Unit-cube vertex + index buffers (single device-local upload).
         let vertex_buffer = upload_static_buffer(
@@ -309,23 +301,15 @@ fn compile_decal_shaders(hot_reload: bool, msaa: bool) -> RenderResult<(Vec<u8>,
     Ok((vert, frag))
 }
 
-// Rebuild the decal graphics pipeline against the existing layout. Used by the
-// Vulkan shader hot-reload path. The caller is responsible for destroying the
-// previous pipeline only after this call succeeds.
-pub(in crate::vulkan) fn rebuild_decal_pipeline(
-    device: &VkDevice,
-    decals: &DecalResources,
-    msaa: bool,
+// The decal draw over `layout`, from the sources `hot_reload` selects. Init
+// and a shader reload both build through it.
+pub(in crate::vulkan) fn build_decal_pipeline(
+    env: &VkPipelineEnv,
+    layout: &OwnedPipelineLayout,
     hot_reload: bool,
 ) -> RenderResult<OwnedPipeline> {
-    let (vert_spv, frag_spv) = compile_decal_shaders(hot_reload, msaa)?;
-    create_decal_pipeline(
-        device,
-        super::context::HDR_FORMAT,
-        decals.pipeline_layout.handle(),
-        &vert_spv,
-        &frag_spv,
-    )
+    let (vert_spv, frag_spv) = compile_decal_shaders(hot_reload, env.msaa())?;
+    create_decal_pipeline(&env.device, layout.handle(), &vert_spv, &frag_spv)
 }
 
 // A unit cube with front faces culled, so the back faces still rasterize when
@@ -333,7 +317,6 @@ pub(in crate::vulkan) fn rebuild_decal_pipeline(
 // resolved HDR regardless of the main pass's MSAA.
 fn create_decal_pipeline(
     device: &VkDevice,
-    hdr_format: vk::Format,
     layout: vk::PipelineLayout,
     vert_spv: &[u8],
     frag_spv: &[u8],
@@ -358,7 +341,7 @@ fn create_decal_pipeline(
             vert_spv,
             frag_spv,
             layout,
-            PassFormats::color(hdr_format),
+            PassFormats::color(super::context::HDR_FORMAT),
             &[Blend::AlphaOver],
         )
     }

@@ -29,6 +29,7 @@ use super::allocator::{DeviceAllocator, PooledBuffer, PooledImage};
 use super::context::VkContext;
 use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::{Blend, GraphicsPipelineDesc, compute_pipeline};
+use super::pipeline_env::VkPipelineEnv;
 use super::rendering::PassFormats;
 use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
 use super::set_writes::SetWrites;
@@ -50,8 +51,8 @@ const VOLUME_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 // uniform rings + the shared 3D froxel volume the kernel writes and the
 // fragment shader samples.
 pub(in crate::vulkan) struct FogResources {
-    pub(in crate::vulkan) pipeline: OwnedPipeline,
-    pub(in crate::vulkan) pipeline_layout: OwnedPipelineLayout,
+    pub(in crate::vulkan) layouts: FogLayouts,
+    pub(in crate::vulkan) pipelines: FogPipelines,
     pub(in crate::vulkan) _view_set_layout: OwnedSetLayout,
     pub(in crate::vulkan) _descriptor_pool: OwnedDescriptorPool,
 
@@ -66,11 +67,9 @@ pub(in crate::vulkan) struct FogResources {
     // FogFroxelParams, 3 volume, 4 the volume's sampler).
     pub(in crate::vulkan) view_sets: Vec<vk::DescriptorSet>,
 
-    // Froxel compute pipeline + its per-frame sets (binding 0 FogParams, 1
+    // The froxel kernel's per-frame sets (binding 0 FogParams, 1
     // FogFroxelParams, 2 ShadowUniforms, 3 shadow_map, 4 volume image3D, 5 the
     // shadow map's compare sampler).
-    pub(in crate::vulkan) froxel_pipeline: OwnedPipeline,
-    pub(in crate::vulkan) froxel_pipeline_layout: OwnedPipelineLayout,
     pub(in crate::vulkan) _froxel_set_layout: OwnedSetLayout,
     pub(in crate::vulkan) froxel_sets: Vec<vk::DescriptorSet>,
 
@@ -93,13 +92,22 @@ pub(in crate::vulkan) struct FogDeviceContext<'a> {
     pub(in crate::vulkan) queue: vk::Queue,
 }
 
-// The per-frame render targets + config the fog pipeline binds against: the
-// scene depth views, and the frame count / MSAA / resolved HDR format.
+// The fog draw's and the froxel kernel's pipeline layouts.
+pub(in crate::vulkan) struct FogLayouts {
+    pub(in crate::vulkan) render: OwnedPipelineLayout,
+    pub(in crate::vulkan) froxel: OwnedPipelineLayout,
+}
+
+// The fullscreen fog draw and the froxel-volume kernel.
+pub(in crate::vulkan) struct FogPipelines {
+    pub(in crate::vulkan) render: OwnedPipeline,
+    pub(in crate::vulkan) froxel: OwnedPipeline,
+}
+
+// The scene depth views and frame count the fog pass binds against.
 #[derive(Clone, Copy)]
 pub(in crate::vulkan) struct FogFrameTargets<'a> {
     pub(in crate::vulkan) frames: usize,
-    pub(in crate::vulkan) msaa: bool,
-    pub(in crate::vulkan) hdr_format: vk::Format,
     pub(in crate::vulkan) depth_views: &'a [vk::ImageView],
 }
 
@@ -122,6 +130,7 @@ impl FogResources {
         ctx: FogDeviceContext<'_>,
         targets: FogFrameTargets<'_>,
         shadow: FogShadowResources<'_>,
+        env: &VkPipelineEnv,
         hot_reload: bool,
     ) -> RenderResult<Self> {
         let FogDeviceContext {
@@ -132,8 +141,6 @@ impl FogResources {
         } = ctx;
         let FogFrameTargets {
             frames,
-            msaa,
-            hdr_format,
             depth_views,
         } = targets;
         let FogShadowResources {
@@ -143,28 +150,12 @@ impl FogResources {
             sampler: shadow_sampler,
         } = shadow;
         let view_set_layout = create_descriptor_set_layout(device, &fog_set_bindings())?;
-        let pipeline_layout = create_fog_pipeline_layout(device, view_set_layout.handle())?;
-
-        let (vert_spv, frag_spv) = compile_fog_shaders(hot_reload, msaa)?;
-        let pipeline = create_fog_pipeline(
-            device,
-            hdr_format,
-            pipeline_layout.handle(),
-            &vert_spv,
-            &frag_spv,
-        )?;
-
-        // Froxel compute pipeline.
         let froxel_set_layout = create_descriptor_set_layout(device, &froxel_set_bindings())?;
-        let froxel_pipeline_layout =
-            create_froxel_pipeline_layout(device, froxel_set_layout.handle())?;
-        let froxel_spv = FOG_FROXEL.compile(hot_reload)?;
-        let froxel_pipeline = compute_pipeline(
-            device,
-            froxel_pipeline_layout.handle(),
-            &froxel_spv,
-            "fog froxel",
-        )?;
+        let layouts = FogLayouts {
+            render: create_fog_pipeline_layout(device, view_set_layout.handle())?,
+            froxel: create_froxel_pipeline_layout(device, froxel_set_layout.handle())?,
+        };
+        let pipelines = build_fog_pipelines(env, &layouts, hot_reload)?;
 
         // The shared 3D volume + its storage (compute write) + sampled
         // (fragment read) views. Rest it in SHADER_READ_ONLY so the first
@@ -235,15 +226,13 @@ impl FogResources {
         }
 
         Ok(Self {
-            pipeline,
-            pipeline_layout,
+            layouts,
+            pipelines,
             _view_set_layout: view_set_layout,
             _descriptor_pool: descriptor_pool,
             params_ubos,
             froxel_ubos,
             view_sets,
-            froxel_pipeline,
-            froxel_pipeline_layout,
             _froxel_set_layout: froxel_set_layout,
             froxel_sets,
             volume,
@@ -490,45 +479,28 @@ fn compile_fog_shaders(hot_reload: bool, msaa: bool) -> RenderResult<(Vec<u8>, V
     Ok((vert, frag))
 }
 
-// Rebuild the fog graphics pipeline against the existing layout. Used by the
-// Vulkan shader hot-reload path. The caller is responsible for destroying the
-// previous pipeline only after this call succeeds.
-pub(in crate::vulkan) fn rebuild_fog_pipeline(
-    device: &VkDevice,
-    fog: &FogResources,
-    msaa: bool,
+// The fog draw and the froxel kernel over `layouts`, from the sources
+// `hot_reload` selects. Init and a shader reload both build through it.
+pub(in crate::vulkan) fn build_fog_pipelines(
+    env: &VkPipelineEnv,
+    layouts: &FogLayouts,
     hot_reload: bool,
-) -> RenderResult<OwnedPipeline> {
-    let (vert_spv, frag_spv) = compile_fog_shaders(hot_reload, msaa)?;
-    create_fog_pipeline(
-        device,
-        super::context::HDR_FORMAT,
-        fog.pipeline_layout.handle(),
-        &vert_spv,
-        &frag_spv,
-    )
-}
-
-// Rebuild the froxel compute pipeline against the existing layout. Hot-reload.
-pub(in crate::vulkan) fn rebuild_fog_froxel_pipeline(
-    device: &VkDevice,
-    fog: &FogResources,
-    hot_reload: bool,
-) -> RenderResult<OwnedPipeline> {
-    let spv = FOG_FROXEL.compile(hot_reload)?;
-    compute_pipeline(
-        device,
-        fog.froxel_pipeline_layout.handle(),
-        &spv,
+) -> RenderResult<FogPipelines> {
+    let (vert_spv, frag_spv) = compile_fog_shaders(hot_reload, env.msaa())?;
+    let render = create_fog_pipeline(&env.device, layouts.render.handle(), &vert_spv, &frag_spv)?;
+    let froxel = compute_pipeline(
+        &env.device,
+        layouts.froxel.handle(),
+        &FOG_FROXEL.compile(hot_reload)?,
         "fog froxel",
-    )
+    )?;
+    Ok(FogPipelines { render, froxel })
 }
 
 // The fog pass composites `(scattered, 1 - T)` over the SINGLE-SAMPLE resolved
 // HDR target (`final = scattered + transmittance * scene`) regardless of MSAA.
 fn create_fog_pipeline(
     device: &VkDevice,
-    hdr_format: vk::Format,
     layout: vk::PipelineLayout,
     vert_spv: &[u8],
     frag_spv: &[u8],
@@ -538,7 +510,7 @@ fn create_fog_pipeline(
             vert_spv,
             frag_spv,
             layout,
-            PassFormats::color(hdr_format),
+            PassFormats::color(super::context::HDR_FORMAT),
             &[Blend::PremultipliedOver],
         )
     }
@@ -564,10 +536,10 @@ impl VkContext {
 
         // Both transitions are graph-driven, including the order after last frame's
         // fog read; the shadow map's compute tap is a declared read.
-        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &fog.froxel_pipeline);
+        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &fog.pipelines.froxel);
         rec.bind_descriptor_sets(
             vk::PipelineBindPoint::COMPUTE,
-            &fog.froxel_pipeline_layout,
+            &fog.layouts.froxel,
             0,
             std::slice::from_ref(&fog.froxel_sets[frame_idx]),
             &[],
@@ -610,10 +582,10 @@ impl VkContext {
         rec.render_over_sampled(&self.targets.hdr_resolve_images[frame_idx], extent, |rec| {
             rec.set_viewport(&vp_state);
             rec.set_scissor(&scissor);
-            rec.bind_pipeline(vk::PipelineBindPoint::GRAPHICS, &fog.pipeline);
+            rec.bind_pipeline(vk::PipelineBindPoint::GRAPHICS, &fog.pipelines.render);
             rec.bind_descriptor_sets(
                 vk::PipelineBindPoint::GRAPHICS,
-                &fog.pipeline_layout,
+                &fog.layouts.render,
                 0,
                 std::slice::from_ref(&fog.view_sets[frame_idx]),
                 &[],

@@ -157,13 +157,13 @@ pub(super) fn world_entry(
         .map(std::borrow::Cow::into_owned)
 }
 
-pub(super) fn compile_text_shaders(hot_reload: bool) -> RenderResult<(Vec<u8>, Vec<u8>)> {
+fn compile_text_shaders(hot_reload: bool) -> RenderResult<(Vec<u8>, Vec<u8>)> {
     let vert = super::builtin_shaders::TEXT_VERT.compile(hot_reload)?;
     let frag = super::builtin_shaders::TEXT_FRAG.compile(hot_reload)?;
     Ok((vert, frag))
 }
 
-pub(super) fn compile_composite_shaders(hot_reload: bool) -> RenderResult<(Vec<u8>, Vec<u8>)> {
+fn compile_composite_shaders(hot_reload: bool) -> RenderResult<(Vec<u8>, Vec<u8>)> {
     let vert = super::builtin_shaders::FULLSCREEN_VERT.compile(hot_reload)?;
     let frag = super::builtin_shaders::COMPOSITE_FRAG.compile(hot_reload)?;
     Ok((vert, frag))
@@ -478,20 +478,27 @@ pub(super) fn create_shadow_pipeline(
     .build(device, "shadow")
 }
 
-pub(super) fn create_text_pipeline(
+// The text overlay over `layout`, single-sample into the composite's
+// `formats`, from the sources `hot_reload` selects. Init and a shader reload
+// both build through it.
+pub(super) fn build_text_pipeline(
     device: &VkDevice,
     formats: PassFormats,
     layout: vk::PipelineLayout,
-    vert_spv: &[u8],
-    frag_spv: &[u8],
-    msaa: vk::SampleCountFlags,
+    hot_reload: bool,
 ) -> RenderResult<OwnedPipeline> {
+    let (vert_spv, frag_spv) = compile_text_shaders(hot_reload)?;
     // No depth test: the text overlay always draws on top.
     GraphicsPipelineDesc {
-        samples: msaa,
         vertex_bindings: &TEXT_VERTEX_BINDING,
         vertex_attributes: &TEXT_VERTEX_ATTRS,
-        ..GraphicsPipelineDesc::fullscreen(vert_spv, frag_spv, layout, formats, &[Blend::AlphaOver])
+        ..GraphicsPipelineDesc::fullscreen(
+            &vert_spv,
+            &frag_spv,
+            layout,
+            formats,
+            &[Blend::AlphaOver],
+        )
     }
     .build(device, "text")
 }
@@ -499,14 +506,14 @@ pub(super) fn create_text_pipeline(
 // Build the composite (post-process) pipeline: a vertex-buffer-less fullscreen
 // triangle that samples the resolved HDR target and applies ACES + gamma +
 // FXAA. Targets the single-sample swapchain backbuffer; no depth attachment.
-pub(super) fn create_composite_pipeline(
+pub(super) fn build_composite_pipeline(
     device: &VkDevice,
     formats: PassFormats,
     layout: vk::PipelineLayout,
-    vert_spv: &[u8],
-    frag_spv: &[u8],
+    hot_reload: bool,
 ) -> RenderResult<OwnedPipeline> {
-    GraphicsPipelineDesc::fullscreen(vert_spv, frag_spv, layout, formats, &[Blend::Opaque])
+    let (vert_spv, frag_spv) = compile_composite_shaders(hot_reload)?;
+    GraphicsPipelineDesc::fullscreen(&vert_spv, &frag_spv, layout, formats, &[Blend::Opaque])
         .build(device, "composite")
 }
 

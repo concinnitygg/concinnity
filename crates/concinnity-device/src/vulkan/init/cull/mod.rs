@@ -10,9 +10,7 @@ use concinnity_engine::render::backend::init::{SceneData, WorldShader};
 use concinnity_engine::render::material_params::MaterialParamTable;
 
 use super::InitGpu;
-use crate::vulkan::context::{
-    CullKernels, CullState, Descriptors, SceneAssets, ShadowState, Targets,
-};
+use crate::vulkan::context::{CullState, Descriptors, SceneAssets, ShadowState, Targets};
 use crate::vulkan::post::gbuffer::GbufferResources;
 use crate::vulkan::probe_prefilter::ProbePrefilterPipelines;
 
@@ -186,10 +184,7 @@ pub(super) fn build_cull(
         indirect_commands,
         occlusion_two_pass,
     )?;
-    let cull_kernels = compute.kernels.map(|kernels| CullKernels {
-        pipeline_late: two_pass.pipeline,
-        ..kernels
-    });
+    let cull_kernels = compute.kernels;
     let cull = CullState {
         packer: crate::record_pack::RecordPacker::default(),
         bindless_pipeline: bindless.pipeline,

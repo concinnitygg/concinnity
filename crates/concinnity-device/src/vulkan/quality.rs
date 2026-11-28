@@ -36,6 +36,7 @@ use concinnity_engine::render::config::apply::{
 use concinnity_engine::render::post::disocclusion::DisocclusionPass;
 use concinnity_engine::render::post::rt_reflections;
 use concinnity_engine::render::render_graph::{BackendTraits, BuildStatus};
+use concinnity_engine::render::shader::pipeline_set::PipelineHost as _;
 
 use super::context::VkContext;
 use super::post::SsaoResources;
@@ -67,6 +68,7 @@ impl VkContext {
                     frames: self.frames_in_flight,
                 },
                 &pooled,
+                &self.pipeline_env(),
                 self.hot_reload.enabled,
             )?;
             self.gbuffer = Some(gb);
@@ -196,7 +198,7 @@ impl VkContext {
                 .collect();
             let resources = crate::vulkan::auto_exposure::AutoExposureResources::new(
                 &self.hw.alloc,
-                &self.hw.device,
+                &self.pipeline_env(),
                 self.frames_in_flight,
                 &hdr_views,
                 self.hot_reload.enabled,
@@ -274,6 +276,7 @@ impl VkContext {
                     .map(super::owned::OwnedSetLayout::handle),
                 global_set_layout: self.descriptors.global_set_layout.handle(),
                 pool_size: bindless_pool_size,
+                env: &self.pipeline_env(),
                 hot_reload: self.hot_reload.enabled,
             },
         ) {
