@@ -52,7 +52,8 @@ pub(in crate::metal) struct ProbePrefilterPipelines {
 impl ProbePrefilterPipelines {
     // Build all three kernels. Called from init under the same gate the bake
     // itself needs (the bindless cull pipeline), so a probe never discovers a
-    // missing pipeline mid-capture.
+    // missing pipeline mid-capture. Init and a shader reload both build
+    // through it.
     pub(in crate::metal) fn new(
         device: &ProtocolObject<dyn MTLDevice>,
         hot_reload: bool,

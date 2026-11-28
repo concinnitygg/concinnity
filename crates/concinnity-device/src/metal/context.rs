@@ -208,11 +208,7 @@ pub(super) struct FrameRings {
 pub(super) struct WaterState {
     // `Some` only when the world declared >=1 `WaterSurface`; the transparent
     // pass executor short-circuits otherwise.
-    pub pipeline: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
-    pub pipeline_rt: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
-    pub pipeline_rt_textured: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
-    // The same three for a planet sea, `Some` only when the world has one.
-    pub sea: Option<super::water::SeaPipelines>,
+    pub pipelines: Option<super::water::WaterPipelines>,
     // One GPU record per `WaterSurface` asset: tessellated VB+IB plus the
     // per-surface fragment / vertex uniforms, built once at init from the
     // asset.
@@ -227,17 +223,14 @@ pub(super) struct WaterState {
 // Transparent glass: the `GlassPanel` producer and the see-through mesh path.
 // The panel RT variants follow the same flat / textured split as [`WaterState`].
 pub(super) struct GlassState {
-    // Shared pipeline for the `GlassPanel` transparent producer. `Some` only
+    // Shared pipelines for the `GlassPanel` transparent producer. `Some` only
     // when the world declared >=1 `GlassPanel`.
-    pub pipeline: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
-    pub pipeline_rt: Option<super::glass::TracedGlassPipelines>,
-    pub pipeline_rt_textured: Option<super::glass::TracedGlassPipelines>,
+    pub pipelines: Option<super::glass::GlassPipelines>,
     // Ray-traced see-through glass mesh pipelines, built on any RT-capable
     // device so a live toggle has them ready. While `Some` and RT is on,
     // transparent meshes skip the opaque pass and the BLAS and draw here;
     // otherwise they render opaque.
-    pub mesh_pipeline_rt: Option<super::glass::TracedGlassPipelines>,
-    pub mesh_pipeline_rt_textured: Option<super::glass::TracedGlassPipelines>,
+    pub mesh_pipelines: Option<super::glass::GlassMeshPipelines>,
     // Indices into `draw.objects` of the see-through glass meshes (materials
     // with `transparent` and `see_through`), precomputed at init. The objects
     // stay in `draw.objects`; this only marks which to reroute. See-through is

@@ -224,9 +224,9 @@ impl MtlContext {
             late_emitters: self.state.particles.draws_after_transparent(),
             fog: self.state.fog.settings().is_some_and(|s| s.contributes()),
             decals: !self.state.decals.is_empty(),
-            visible_surfaces: (self.water.pipeline.is_some()
+            visible_surfaces: (self.water.pipelines.is_some()
                 && self.water.surfaces.iter().any(|s| s.visible))
-                || (self.glass.pipeline.is_some() && self.glass.panels.iter().any(|p| p.visible)),
+                || (self.glass.pipelines.is_some() && self.glass.panels.iter().any(|p| p.visible)),
             visible_see_through: self.see_through_mesh_visible(),
             planar_targets: self
                 .planar_reflection

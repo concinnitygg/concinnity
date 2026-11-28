@@ -26,6 +26,9 @@ use super::context::MtlContext;
 use super::cull::{CullPipeline, ShadowViewIcb, build_cull_pipeline, build_shadow_cull_pipeline};
 use super::decal::build_decal_pipeline;
 use super::fog::{FogPipelines, FogState, build_fog_pipelines};
+use super::glass::{
+    GlassMeshPipelines, GlassPipelines, build_glass_mesh_pipelines, build_glass_pipelines,
+};
 use super::grass::{GrassPipelines, GrassState};
 use super::hiz::{HiZResources, HizPipelines, build_hiz_pipelines};
 use super::init::pipelines::{
@@ -38,9 +41,11 @@ use super::pipeline::{build_post_pipeline, build_text_pipeline};
 use super::pipeline_env::MtlPipelineEnv;
 use super::post::RtReflectionPipelines;
 use super::post::post_device::PostPipeline;
+use super::probe_prefilter::ProbePrefilterPipelines;
 use super::shadow_receivers::{ReceiverPipelines, ShadowReceiversGpu};
 use super::sky::{SkyPipelines, SkyState, build_sky_pipelines};
 use super::view_samples::ViewSamplesGpu;
+use super::water::{WaterPipelines, build_water_pipelines};
 
 type RenderState = Retained<ProtocolObject<dyn MTLRenderPipelineState>>;
 type ComputeState = Retained<ProtocolObject<dyn MTLComputePipelineState>>;
@@ -62,6 +67,10 @@ const PIPELINE_SETS: &[&dyn PipelineSet<MtlContext>] = &[
     &PARTICLES,
     &SKY,
     &ATMOSPHERE,
+    &GLASS,
+    &GLASS_MESH,
+    &WATER,
+    &PROBE_PREFILTER,
     &GRASS,
     &RT_REFLECTIONS,
     &SHADOW_CULL,
@@ -252,6 +261,36 @@ const ATMOSPHERE: Pipelines<MtlContext, (AtmospherePipelines, Option<CloudPipeli
                 atmosphere.swap_pipelines(p);
             }
         },
+    };
+
+// The pane pipelines, the traced pairs rebuilt only where they were built.
+const GLASS: Feature<MtlContext, GlassPipelines, GlassPipelines> = Feature {
+    state: |c| c.glass.pipelines.as_ref(),
+    pipelines: |c| c.glass.pipelines.as_mut(),
+    build: |env, live, hr| build_glass_pipelines(&env.device, live.traces(), hr),
+};
+
+// Built on any RT-capable device.
+const GLASS_MESH: Feature<MtlContext, GlassMeshPipelines, GlassMeshPipelines> = Feature {
+    state: |c| c.glass.mesh_pipelines.as_ref(),
+    pipelines: |c| c.glass.mesh_pipelines.as_mut(),
+    build: |env, _, hr| build_glass_mesh_pipelines(&env.device, hr),
+};
+
+// The water pipelines, the traced and sea variants rebuilt only where they
+// were built.
+const WATER: Feature<MtlContext, WaterPipelines, WaterPipelines> = Feature {
+    state: |c| c.water.pipelines.as_ref(),
+    pipelines: |c| c.water.pipelines.as_mut(),
+    build: |env, live, hr| build_water_pipelines(&env.device, live.traces(), live.has_sea(), hr),
+};
+
+// The reflection-probe bake's kernels.
+const PROBE_PREFILTER: Feature<MtlContext, ProbePrefilterPipelines, ProbePrefilterPipelines> =
+    Feature {
+        state: |c| c.probe.prefilter.as_ref(),
+        pipelines: |c| c.probe.prefilter.as_mut(),
+        build: |env, _, hr| ProbePrefilterPipelines::new(&env.device, hr),
     };
 
 const GRASS: Feature<MtlContext, GrassState, GrassPipelines> = Feature {
