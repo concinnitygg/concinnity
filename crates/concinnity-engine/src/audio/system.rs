@@ -124,7 +124,9 @@ impl AudioSystem {
                 .next()
                 .is_some_and(Story::plays_audio)
             || world.query::<Behavior>().any(Behavior::plays_sound)
-            || world.query::<PropBody>().any(|b| b.impact_clip.is_some());
+            || world
+                .query::<PropBody>()
+                .any(|b| b.dynamics.impact_clip.is_some());
         needs.then(|| Self::new(open))
     }
 

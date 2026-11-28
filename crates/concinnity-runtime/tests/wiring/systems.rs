@@ -2,7 +2,8 @@
 
 use concinnity_engine::audio::system::AudioSystem;
 use concinnity_engine::components::{
-    AudioCue, AudioEmitter, EngineDefaults, FpsCounter, PhysicsConfig, PropBody, Screen, Story,
+    AudioCue, AudioEmitter, BodyDynamics, EngineDefaults, FpsCounter, PhysicsConfig, PropBody,
+    Screen, Story,
 };
 use concinnity_engine::ecs::asset_id::AssetId;
 use concinnity_engine::ecs::{AudioClipHandle, ComponentAsset, Ref, World};
@@ -69,7 +70,10 @@ fn an_impact_sound_gates_the_audio_system() {
 
     let mut world = World::new();
     world.add_component(PropBody {
-        impact_clip: Some(AudioClipHandle::new(0)),
+        dynamics: BodyDynamics {
+            impact_clip: Some(AudioClipHandle::new(0)),
+            ..Default::default()
+        },
         ..Default::default()
     });
     assert!(world.system_manifest(SYSTEMS).contains(&"AudioSystem"));
