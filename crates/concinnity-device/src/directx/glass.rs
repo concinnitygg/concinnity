@@ -19,13 +19,14 @@ use concinnity_engine::components::GlassPanel;
 use concinnity_engine::geometry::glass_quad::build_glass_quad;
 use concinnity_engine::gfx::mesh_payload::Vertex;
 use concinnity_engine::render::backend::error::RenderResult;
+use concinnity_engine::render::transparent::producer::TraceBuild;
 use concinnity_engine::render::uniforms::GlassParams;
 use windows::Win32::Graphics::Direct3D12::*;
 
 use super::allocator::DeviceAllocator;
 use crate::directx::builtin_shaders;
 use crate::directx::builtin_shaders::CompileProgram;
-use crate::directx::context::dump_on_err;
+use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::transparent::{
     GlassMeshProducer, ProducerPipelines, RecordUpload, ShapePsos, TracedGlassPsos,
     TransparentProducer, create_glass_reflection_pso, create_transparent_pso, upload_record,
@@ -44,22 +45,6 @@ pub(in crate::directx) fn compile_glass_shaders(
         .at(msaa_samples > 1)
         .compile(hot_reload)?;
     Ok((vs, ps))
-}
-
-// Rebuild the glass PSO against fresh shader source. Called from the DirectX
-// shader hot-reload pass; the root signature is reused.
-pub(in crate::directx) fn rebuild_glass_pso(
-    device: &ID3D12Device,
-    root_sig: &ID3D12RootSignature,
-    msaa_samples: u32,
-    hot_reload: bool,
-    info_queue: Option<&ID3D12InfoQueue>,
-) -> RenderResult<ID3D12PipelineState> {
-    let (vs, ps) = compile_glass_shaders(msaa_samples, hot_reload)?;
-    dump_on_err(
-        info_queue,
-        create_transparent_pso(device, root_sig, &vs, &ps),
-    )
 }
 
 // DXIL for the two RT glass fragments, plus the vertex stage they share with the
@@ -91,16 +76,15 @@ fn compile_glass_rt_shaders(msaa_samples: u32, hot_reload: bool) -> RenderResult
 }
 
 // What building the glass producer needs from the pass that owns it: the
-// allocator, the two shared root signatures (the RT one is `None` on a
-// non-DXR GPU), and the render-state / hot-reload toggles.
+// allocator, the pipeline environment, the two shared root signatures (the RT
+// one is `None` on a non-DXR GPU), and the hot-reload toggle.
 #[derive(Clone, Copy)]
 pub(in crate::directx) struct GlassBuild<'a> {
     pub alloc: &'a DeviceAllocator,
+    pub env: &'a DxPipelineEnv,
     pub root_sig: &'a ID3D12RootSignature,
     pub rt_root_sig: Option<&'a ID3D12RootSignature>,
-    pub msaa_samples: u32,
     pub hot_reload: bool,
-    pub info_queue: Option<&'a ID3D12InfoQueue>,
 }
 
 // Build the glass pipelines and one record per panel. The RT pair builds
@@ -114,34 +98,17 @@ pub(in crate::directx) fn build_glass_producer(
 ) -> RenderResult<TransparentProducer> {
     let GlassBuild {
         alloc,
+        env,
         root_sig,
         rt_root_sig,
-        msaa_samples,
         hot_reload,
-        info_queue,
     } = build;
-    let device = alloc.device();
-    let (vs, ps) = compile_glass_shaders(msaa_samples, hot_reload)?;
-    let pso = dump_on_err(
-        info_queue,
-        create_transparent_pso(device, root_sig, &vs, &ps),
-    )?;
-
-    let traced = match rt_root_sig {
-        Some(sig) => {
-            match build_glass_rt_pipelines(device, sig, msaa_samples, hot_reload, info_queue) {
-                Ok(psos) => Some(psos),
-                Err(e) => {
-                    tracing::warn!(
-                        "glass RT reflection pipeline build failed ({e}); \
-                     using the probe/planar glass path"
-                    );
-                    None
-                }
-            }
-        }
-        None => None,
+    let trace = if rt_root_sig.is_some() {
+        TraceBuild::Try
+    } else {
+        TraceBuild::Skip
     };
+    let pipelines = build_glass_pipelines(env, root_sig, rt_root_sig, trace, hot_reload)?;
 
     let mut records = Vec::with_capacity(panels.len());
     for (i, panel) in panels.iter().enumerate() {
@@ -178,8 +145,33 @@ pub(in crate::directx) fn build_glass_producer(
         )?);
     }
 
-    let (flat_rt_pso, textured_rt_pso, reflection_flat_pso, reflection_textured_pso) = match traced
-    {
+    Ok(TransparentProducer {
+        pipelines,
+        records,
+        water: Vec::new(),
+    })
+}
+
+// The pane PSOs over the pass's root signatures, the traced pairs as `trace`
+// asks when the RT signature exists, from the sources `hot_reload` selects.
+// Init and a shader reload both build through it.
+pub(in crate::directx) fn build_glass_pipelines(
+    env: &DxPipelineEnv,
+    root_sig: &ID3D12RootSignature,
+    rt_root_sig: Option<&ID3D12RootSignature>,
+    trace: TraceBuild,
+    hot_reload: bool,
+) -> RenderResult<ProducerPipelines> {
+    let (vs, ps) = compile_glass_shaders(env.msaa_samples, hot_reload)?;
+    let base = env.checked(create_transparent_pso(&env.device, root_sig, &vs, &ps))?;
+    let traced = match rt_root_sig {
+        Some(sig) => trace.run("glass RT pipelines", || {
+            let shaders = compile_glass_rt_shaders(env.msaa_samples, hot_reload)?;
+            build_traced_psos(env, sig, &shaders)
+        })?,
+        None => None,
+    };
+    let (flat_rt, textured_rt, reflection_flat, reflection_textured) = match traced {
         Some(p) => (
             Some(p.shade_flat),
             Some(p.shade_textured),
@@ -188,54 +180,40 @@ pub(in crate::directx) fn build_glass_producer(
         ),
         None => (None, None, None, None),
     };
-    Ok(TransparentProducer {
-        pipelines: ProducerPipelines {
-            shape: ShapePsos {
-                base: pso,
-                flat_rt: flat_rt_pso,
-                textured_rt: textured_rt_pso,
-            },
-            reflection_flat: reflection_flat_pso,
-            reflection_textured: reflection_textured_pso,
-            sea: None,
+    Ok(ProducerPipelines {
+        shape: ShapePsos {
+            base,
+            flat_rt,
+            textured_rt,
         },
-        records,
-        water: Vec::new(),
+        reflection_flat,
+        reflection_textured,
+        sea: None,
     })
 }
 
-// Compile and build the traced RT glass PSOs against the pass's RT root
-// signature: the shading pair with the base PSO's render state, and the
-// reflection pre-pass pair.
-fn build_glass_rt_pipelines(
-    device: &ID3D12Device,
-    rt_root_sig: &ID3D12RootSignature,
-    msaa_samples: u32,
-    hot_reload: bool,
-    info_queue: Option<&ID3D12InfoQueue>,
-) -> RenderResult<TracedGlassPsos> {
-    let shaders = compile_glass_rt_shaders(msaa_samples, hot_reload)?;
-    build_traced_psos(device, rt_root_sig, &shaders, info_queue)
-}
-
-// Both traced pairs over one vertex stage.
+// Both traced pairs over one vertex stage: the shading pair with the base
+// PSO's render state, and the reflection pre-pass pair.
 fn build_traced_psos(
-    device: &ID3D12Device,
+    env: &DxPipelineEnv,
     rt_root_sig: &ID3D12RootSignature,
     shaders: &GlassRtShaders,
-    info_queue: Option<&ID3D12InfoQueue>,
 ) -> RenderResult<TracedGlassPsos> {
     let shade = |ps: &[u8]| {
-        dump_on_err(
-            info_queue,
-            create_transparent_pso(device, rt_root_sig, &shaders.vs, ps),
-        )
+        env.checked(create_transparent_pso(
+            &env.device,
+            rt_root_sig,
+            &shaders.vs,
+            ps,
+        ))
     };
     let reflection = |ps: &[u8]| {
-        dump_on_err(
-            info_queue,
-            create_glass_reflection_pso(device, rt_root_sig, &shaders.vs, ps),
-        )
+        env.checked(create_glass_reflection_pso(
+            &env.device,
+            rt_root_sig,
+            &shaders.vs,
+            ps,
+        ))
     };
     Ok(TracedGlassPsos {
         shade_flat: shade(&shaders.flat_ps)?,
@@ -251,10 +229,9 @@ fn build_traced_psos(
 #[derive(Clone, Copy)]
 pub(in crate::directx) struct GlassMeshBuild<'a> {
     pub alloc: &'a DeviceAllocator,
+    pub env: &'a DxPipelineEnv,
     pub rt_root_sig: &'a ID3D12RootSignature,
-    pub msaa_samples: u32,
     pub hot_reload: bool,
-    pub info_queue: Option<&'a ID3D12InfoQueue>,
 }
 
 // Compile the flat + textured see-through mesh fragments (SM 6.5, for the inline
@@ -288,15 +265,23 @@ pub(in crate::directx) fn build_glass_mesh_producer(
 ) -> RenderResult<GlassMeshProducer> {
     let GlassMeshBuild {
         alloc,
+        env,
         rt_root_sig,
-        msaa_samples,
         hot_reload,
-        info_queue,
     } = build;
-    let device = alloc.device();
-    let shaders = compile_glass_mesh_shaders(msaa_samples, hot_reload)?;
-    let psos = build_traced_psos(device, rt_root_sig, &shaders, info_queue)?;
+    let psos = build_glass_mesh_pipelines(env, rt_root_sig, hot_reload)?;
     GlassMeshProducer::new(alloc, psos, object_indices.to_vec())
+}
+
+// The see-through mesh's traced pairs over the RT root signature, from the
+// sources `hot_reload` selects. Init and a shader reload both build through it.
+pub(in crate::directx) fn build_glass_mesh_pipelines(
+    env: &DxPipelineEnv,
+    rt_root_sig: &ID3D12RootSignature,
+    hot_reload: bool,
+) -> RenderResult<TracedGlassPsos> {
+    let shaders = compile_glass_mesh_shaders(env.msaa_samples, hot_reload)?;
+    build_traced_psos(env, rt_root_sig, &shaders)
 }
 
 #[cfg(test)]

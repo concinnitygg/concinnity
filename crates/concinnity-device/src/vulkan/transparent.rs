@@ -1354,7 +1354,8 @@ impl TransparentResources {
                 Ok(p) => Some(p),
                 Err(e) => {
                     tracing::warn!(
-                        "see-through glass mesh pipeline build failed ({e});                          those meshes render opaque"
+                        "see-through glass mesh pipeline build failed ({e}); \
+                             those meshes render opaque"
                     );
                     None
                 }

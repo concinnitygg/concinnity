@@ -38,9 +38,10 @@ use super::post::gbuffer::GbufferResources;
 use super::post::gbuffer_sky::build_gbuffer_sky_pso;
 use super::post::post_device::{DxPostDevice, PostPipeline};
 use super::post::rt_reflections::{RtPipelines, RtReflectionsResources, build_rt_pipelines};
+use super::probe_prefilter::{PrefilterKernels, ProbePrefilterPipelines};
 use super::shadow_receivers::{ReceiverPipelines, ShadowReceiversGpu, build_receiver_pipelines};
 use super::sky::{SkyState, build_sky_pso};
-use super::transparent::TransparentResources;
+use super::transparent::TransparentPipelines;
 use super::view_samples::{ViewSamplesGpu, build_view_samples_pso};
 
 type Pso = ID3D12PipelineState;
@@ -65,6 +66,7 @@ const PIPELINE_SETS: &[&dyn PipelineSet<DxContext>] = &[
     &TRANSPARENT,
     &FOG,
     &PARTICLES,
+    &PROBE_PREFILTER,
     &RT_REFLECTIONS,
 ];
 
@@ -225,25 +227,19 @@ const LINES: Feature<DxContext, LineResources, Pso> = Feature {
     build: |env, l, hr| build_line_pso(env, &l.root_sig, hr),
 };
 
-// The transparent pass's two producers, each only when the world declared its
-// asset, against the pass's shared root signature.
-const TRANSPARENT: Gated<DxContext, TransparentResources, (Option<Pso>, Option<Pso>)> = Gated {
-    state: |c| c.transparent.as_ref(),
-    state_mut: |c| c.transparent.as_mut(),
-    build: |c, t, hr| {
-        let device = &c.hw.device;
-        let (samples, info_queue) = (c.targets.hdr.msaa_samples, c.hw.info_queue.as_ref());
-        let glass = t
-            .has_glass()
-            .then(|| super::glass::rebuild_glass_pso(device, t.root_sig(), samples, hr, info_queue))
-            .transpose()?;
-        let water = t
-            .has_water()
-            .then(|| super::water::rebuild_water_pso(device, t.root_sig(), samples, hr, info_queue))
-            .transpose()?;
-        Ok((glass, water))
+// Every glass, see-through mesh and water PSO, each producer with exactly
+// the trace variants it has live.
+const TRANSPARENT: Pipelines<DxContext, TransparentPipelines> = Pipelines {
+    build: |c, hr| {
+        c.transparent
+            .as_ref()
+            .map(|t| t.build_pipelines(&c.pipeline_env(), hr))
     },
-    install: |t, (glass, water)| t.swap_pipelines(glass, water),
+    install: |c, p| {
+        if let Some(t) = c.transparent.as_mut() {
+            t.swap_pipelines(p);
+        }
+    },
 };
 
 // The fullscreen fog draw and the froxel-volume kernel.
@@ -258,6 +254,13 @@ const PARTICLES: Feature<DxContext, ParticleResources, ParticlePipelines> = Feat
     state: |c| c.particle.resources.as_ref(),
     pipelines: |c| c.particle.resources.as_mut().map(|p| &mut p.pipelines),
     build: |env, p, hr| build_particle_pipelines(env, &p.simulate_root_sig, &p.render_root_sig, hr),
+};
+
+// The reflection-probe bake's kernels; the root signatures are kept.
+const PROBE_PREFILTER: Feature<DxContext, ProbePrefilterPipelines, PrefilterKernels> = Feature {
+    state: |c| c.probe.prefilter.as_ref(),
+    pipelines: |c| c.probe.prefilter.as_mut().map(|p| &mut p.kernels),
+    build: |env, p, hr| env.checked(p.build_kernels(&env.device, hr)),
 };
 
 // Live only when DXR, the DXC compile and the acceleration build all

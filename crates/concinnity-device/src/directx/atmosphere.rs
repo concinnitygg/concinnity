@@ -45,8 +45,8 @@ use super::descriptor_slot::{DescriptorTables, SrvSlot};
 use super::error::map_hresult;
 use super::pipeline_env::DxPipelineEnv;
 use super::probe_prefilter::{
-    PrefilterSlots, ProbePrefilterPipelines, typed_uav_load_supported, uav_barrier,
-    write_cube_srv as write_mips_cube_srv, write_prefilter_views,
+    PrefilterKernels, PrefilterSlots, ProbePrefilterPipelines, typed_uav_load_supported,
+    uav_barrier, write_cube_srv as write_mips_cube_srv, write_prefilter_views,
 };
 use super::probe_set::{CubeResource, create_cube_resource, write_cube_mip_uav};
 use super::pso::{Blend, GraphicsPso, Raster, compute_pso};
@@ -85,7 +85,8 @@ pub(in crate::directx) struct AtmosphereSlots {
 // The air's pipelines, rebuilt together.
 pub(in crate::directx) struct AtmospherePipelines {
     air: AirPipelines,
-    sky_cube: Option<ID3D12PipelineState>,
+    // The sky cube's kernel and the kernels it convolves with.
+    sky_cube: Option<(ID3D12PipelineState, PrefilterKernels)>,
     clouds: Option<super::clouds::CloudPipelines>,
 }
 
@@ -620,8 +621,9 @@ impl AtmosphereState {
         }
     }
 
-    // The air's kernels, sky and aerial pipelines and the clouds', rebuilt from
-    // the current sources over the live root signatures.
+    // The air's kernels, sky and aerial pipelines, the sky cube's kernels and
+    // the clouds', rebuilt from the current sources over the live root
+    // signatures.
     pub(in crate::directx) fn build_pipelines(
         &self,
         env: &DxPipelineEnv,
@@ -638,13 +640,16 @@ impl AtmosphereState {
             sky_cube: self
                 .sky_cube
                 .as_ref()
-                .map(|_| {
-                    kernel(
-                        &env.device,
-                        &self.kernel_root_sig,
-                        &ATMOSPHERE_SKY_CUBE,
-                        hot_reload,
-                    )
+                .map(|cube| -> RenderResult<_> {
+                    Ok((
+                        kernel(
+                            &env.device,
+                            &self.kernel_root_sig,
+                            &ATMOSPHERE_SKY_CUBE,
+                            hot_reload,
+                        )?,
+                        cube.prefilter.build_kernels(&env.device, hot_reload)?,
+                    ))
                 })
                 .transpose()?,
             clouds: self
@@ -659,8 +664,9 @@ impl AtmosphereState {
     // the new kernels.
     pub(in crate::directx) fn swap_pipelines(&mut self, p: AtmospherePipelines) {
         self.air = p.air;
-        if let (Some(cube), Some(kernel)) = (self.sky_cube.as_mut(), p.sky_cube) {
+        if let (Some(cube), Some((kernel, prefilter))) = (self.sky_cube.as_mut(), p.sky_cube) {
             cube.kernel = kernel;
+            cube.prefilter.kernels = prefilter;
             cube.schedule.get_mut().reset();
         }
         if let (Some(clouds), Some(pipelines)) = (self.clouds.as_mut(), p.clouds) {

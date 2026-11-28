@@ -54,6 +54,7 @@ use crate::directx::context::{DxContext, align256, dump_on_err};
 use crate::directx::descriptor_slot::{DescriptorTables, SrvSlot};
 use crate::directx::error::map_hresult;
 use crate::directx::pipeline::main_input_layout;
+use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::post::descriptors::{PostDescriptors, PostSrvRun};
 use crate::directx::pso::{Blend, Depth, GraphicsPso, Raster};
 use crate::directx::root_sig::{Range, RootSig, SamplerState, Visibility};
@@ -69,7 +70,7 @@ const RT_PARAMS_UBO_SIZE: u64 = size_of::<RtParams>() as u64;
 // that lives in `core::render`; re-export it so the encode path and the
 // graph's view builder can keep naming it through this module.
 use concinnity_engine::render::transparent::producer::{
-    self, TransparentProducers, WaterParamsSink,
+    self, TraceBuild, TransparentProducers, WaterParamsSink,
 };
 use concinnity_engine::render::transparent::{SeeThroughMesh, TransparentFramePlan};
 pub(in crate::directx) use concinnity_engine::render::uniforms::TransparentView;
@@ -225,6 +226,13 @@ impl WaterParamsSink for RecordBuffers {
     }
 }
 
+// Every producer's PSOs, rebuilt together on a shader reload.
+pub(in crate::directx) struct TransparentPipelines {
+    glass: Option<ProducerPipelines>,
+    water: Option<ProducerPipelines>,
+    glass_mesh: Option<TracedGlassPsos>,
+}
+
 // A traced glass producer's PSOs: the shading pair and the reflection
 // pre-pass pair.
 pub(in crate::directx) struct TracedGlassPsos {
@@ -238,12 +246,8 @@ pub(in crate::directx) struct TracedGlassPsos {
 // off. Its meshes draw from the shared scene buffers with per-frame offsets and
 // params, so `collect_mesh_draws` rebuilds the list every frame.
 pub(in crate::directx) struct GlassMeshProducer {
-    flat_rt_pso: ID3D12PipelineState,
-    // `Some` only when the bindless pool exists, matching the other producers.
-    textured_rt_pso: Option<ID3D12PipelineState>,
-    // The glass reflection pre-pass pair.
-    reflection_flat_pso: ID3D12PipelineState,
-    reflection_textured_pso: ID3D12PipelineState,
+    // The shading and reflection pre-pass pairs, flat and textured.
+    psos: TracedGlassPsos,
     // Indices into `DxContext::draw.objects` of every see-through mesh,
     // precomputed at init so the per-frame collect does not rescan all objects.
     // The objects stay IN `draw.objects` -- a slot is a key into the cull /
@@ -295,35 +299,28 @@ impl GlassMeshProducer {
             params_ring.push(buf);
         }
         Ok(Self {
-            flat_rt_pso: psos.shade_flat,
-            textured_rt_pso: Some(psos.shade_textured),
-            reflection_flat_pso: psos.reflection_flat,
-            reflection_textured_pso: psos.reflection_textured,
+            psos,
             object_indices,
             params_ring,
             params_ptrs,
         })
     }
 
-    // Pick the frame's pipeline. Same all-or-nothing gate as the other
-    // producers: `rt_textured_ready` requires every live producer's textured
-    // pipeline, so this is never asked for one it lacks.
+    // Pick the frame's pipeline; the mesh producer always holds both variants.
     fn pipeline(&self, textured: bool) -> &ID3D12PipelineState {
         if textured {
-            self.textured_rt_pso
-                .as_ref()
-                .expect("rt_textured_ready gated the frame on every producer's textured PSO")
+            &self.psos.shade_textured
         } else {
-            &self.flat_rt_pso
+            &self.psos.shade_flat
         }
     }
 
     // The reflection pre-pass PSO, under the same gate as `pipeline`.
     fn reflection_pipeline(&self, textured: bool) -> &ID3D12PipelineState {
         if textured {
-            &self.reflection_textured_pso
+            &self.psos.reflection_textured
         } else {
-            &self.reflection_flat_pso
+            &self.psos.reflection_flat
         }
     }
 }
@@ -855,11 +852,10 @@ pub(in crate::directx) struct TransparentDeviceCtx<'a> {
     pub post: &'a PostDescriptors,
 }
 
-// Render-target build config: MSAA sample count, render dimensions, and the
-// shader hot-reload toggle.
+// Render-target build config: render dimensions and the shader hot-reload
+// toggle.
 #[derive(Clone, Copy)]
 pub(in crate::directx) struct TransparentBuildConfig {
-    pub msaa_samples: u32,
     pub width: u32,
     pub height: u32,
     pub hot_reload: bool,
@@ -913,12 +909,12 @@ impl TransparentResources {
         config: TransparentBuildConfig,
         scene: TransparentSceneTargets,
         content: TransparentContent<'_>,
-        info_queue: Option<&ID3D12InfoQueue>,
+        env: &DxPipelineEnv,
     ) -> RenderResult<Self> {
+        let info_queue = env.info_queue.as_ref();
         let TransparentDeviceCtx { alloc, post } = device_ctx;
         let device = alloc.device();
         let TransparentBuildConfig {
-            msaa_samples,
             width,
             height,
             hot_reload,
@@ -962,11 +958,10 @@ impl TransparentResources {
             Some(super::glass::build_glass_producer(
                 super::glass::GlassBuild {
                     alloc,
+                    env,
                     root_sig: &root_sig,
                     rt_root_sig: rt_root_sig.as_ref(),
-                    msaa_samples,
                     hot_reload,
-                    info_queue,
                 },
                 content.glass_panels,
                 content.glass_planar_slots,
@@ -978,11 +973,10 @@ impl TransparentResources {
             Some(super::water::build_water_producer(
                 super::water::WaterBuild {
                     alloc,
+                    env,
                     root_sig: &root_sig,
                     rt_root_sig: rt_root_sig.as_ref(),
-                    msaa_samples,
                     hot_reload,
-                    info_queue,
                 },
                 content.water_surfaces,
                 content.water_planar_slots,
@@ -999,17 +993,17 @@ impl TransparentResources {
                 match super::glass::build_glass_mesh_producer(
                     super::glass::GlassMeshBuild {
                         alloc,
+                        env,
                         rt_root_sig: sig,
-                        msaa_samples,
                         hot_reload,
-                        info_queue,
                     },
                     content.seethrough_mesh_indices,
                 ) {
                     Ok(p) => Some(p),
                     Err(e) => {
                         tracing::warn!(
-                            "see-through glass mesh pipeline build failed ({e});                              those meshes render opaque"
+                            "see-through glass mesh pipeline build failed ({e}); \
+                             those meshes render opaque"
                         );
                         None
                     }
@@ -1132,34 +1126,74 @@ impl TransparentResources {
         Ok(std::mem::replace(&mut self.reflection, layers))
     }
 
-    // The shared root signature every base-path PSO is built against, for the
-    // shader hot-reload rebuild.
-    pub(in crate::directx) fn root_sig(&self) -> &ID3D12RootSignature {
-        &self.root_sig
+    // Every producer's PSOs from the sources `hot_reload` selects, each with
+    // exactly the trace variants it has live, so a reload never changes which
+    // variants the pass can pick.
+    pub(in crate::directx) fn build_pipelines(
+        &self,
+        env: &DxPipelineEnv,
+        hot_reload: bool,
+    ) -> RenderResult<TransparentPipelines> {
+        let rt_root_sig = self.rt_root_sig.as_ref();
+        let glass = self
+            .producers
+            .glass
+            .as_ref()
+            .map(|p| {
+                let trace = TraceBuild::matching(p.pipelines.shape.flat_rt.is_some());
+                super::glass::build_glass_pipelines(
+                    env,
+                    &self.root_sig,
+                    rt_root_sig,
+                    trace,
+                    hot_reload,
+                )
+            })
+            .transpose()?;
+        let water = self
+            .producers
+            .water
+            .as_ref()
+            .map(|p| {
+                let traces = super::water::WaterTraces::matching(&p.pipelines);
+                super::water::build_water_pipelines(
+                    env,
+                    &self.root_sig,
+                    rt_root_sig,
+                    traces,
+                    hot_reload,
+                )
+            })
+            .transpose()?;
+        let glass_mesh = match (&self.glass_mesh, rt_root_sig) {
+            (Some(_), Some(sig)) => Some(super::glass::build_glass_mesh_pipelines(
+                env, sig, hot_reload,
+            )?),
+            _ => None,
+        };
+        Ok(TransparentPipelines {
+            glass,
+            water,
+            glass_mesh,
+        })
     }
 
-    // Swap in freshly compiled base-path PSOs after a shader hot-reload. Either
-    // producer may be absent; a `None` argument leaves that producer's pipeline
-    // alone.
-    pub(in crate::directx) fn swap_pipelines(
-        &mut self,
-        glass_pso: Option<ID3D12PipelineState>,
-        water_pso: Option<ID3D12PipelineState>,
-    ) {
-        if let (Some(pso), Some(p)) = (glass_pso, self.producers.glass.as_mut()) {
-            p.pipelines.shape.base = pso;
+    // Install PSOs `build_pipelines` made.
+    pub(in crate::directx) fn swap_pipelines(&mut self, built: TransparentPipelines) {
+        let TransparentPipelines {
+            glass,
+            water,
+            glass_mesh,
+        } = built;
+        if let (Some(live), Some(p)) = (self.producers.glass.as_mut(), glass) {
+            live.pipelines = p;
         }
-        if let (Some(pso), Some(p)) = (water_pso, self.producers.water.as_mut()) {
-            p.pipelines.shape.base = pso;
+        if let (Some(live), Some(p)) = (self.producers.water.as_mut(), water) {
+            live.pipelines = p;
         }
-    }
-
-    pub(in crate::directx) fn has_glass(&self) -> bool {
-        self.producers.glass.is_some()
-    }
-
-    pub(in crate::directx) fn has_water(&self) -> bool {
-        self.producers.water.is_some()
+        if let (Some(live), Some(p)) = (self.glass_mesh.as_mut(), glass_mesh) {
+            live.psos = p;
+        }
     }
 
     // True when the per-pixel RT pipelines are built (DXR-capable GPU + the DXC
@@ -1180,10 +1214,6 @@ impl TransparentResources {
     // the encoder's bind sequence does not match.
     pub(in crate::directx) fn rt_textured_ready(&self) -> bool {
         self.producers.traces(true)
-            && self
-                .glass_mesh
-                .as_ref()
-                .is_none_or(|p| p.textured_rt_pso.is_some())
     }
 
     // Recreate the scene snapshot and the glass reflection layers at new

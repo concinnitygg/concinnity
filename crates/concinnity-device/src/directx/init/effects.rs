@@ -668,7 +668,6 @@ pub(super) fn build_transparent(
                     post,
                 },
                 crate::directx::transparent::TransparentBuildConfig {
-                    msaa_samples: targets.hdr.msaa_samples,
                     width: targets.extent.render_width,
                     height: targets.extent.render_height,
                     hot_reload: gpu.hot_reload,
@@ -687,7 +686,7 @@ pub(super) fn build_transparent(
                     water_planar_slots,
                     seethrough_mesh_indices: &seethrough_mesh_indices,
                 },
-                hw.info_queue.as_ref(),
+                &gpu.pipeline_env(targets.hdr.msaa_samples),
             )?)
         };
     Ok(transparent)
