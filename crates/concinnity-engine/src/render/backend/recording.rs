@@ -202,8 +202,8 @@ pub enum Call {
         prepared: Option<String>,
     },
     EvictWorldShader(u32),
-    /// The presented frame saved to this path.
-    Screenshot(String),
+    /// A capture of the next frame asked to this path.
+    RequestCapture(String),
 }
 
 /// Shared mutable state behind the backend: the ordered call log, the captured
@@ -778,9 +778,9 @@ impl WorldReload for RecordingBackend {
 }
 
 impl FrameCapture for RecordingBackend {
-    fn screenshot(&mut self, path: &str) -> RenderResult<String> {
-        self.record(Call::Screenshot(path.to_string()));
-        Ok(path.to_string())
+    fn request_capture(&mut self, path: &str) -> RenderResult<()> {
+        self.record(Call::RequestCapture(path.to_string()));
+        Ok(())
     }
 
     fn finish_captures(&mut self) {

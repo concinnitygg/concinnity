@@ -40,11 +40,12 @@ enum Reason {
     // Resource creation, staging upload, and resize transitions. Outside any
     // frame's command stream.
     Upload,
-    // GPU work that is not a graph pass: reflection-probe bake, screenshot
-    // readback, acceleration-structure builds.
+    // GPU work that is not a graph pass: reflection-probe bake and
+    // acceleration-structure builds.
     OutOfFrame,
-    // The swapchain image's render-target/present pair, owned by the presentation
-    // path rather than by a graph resource.
+    // The swapchain image's render-target/present pair and the frame capture's
+    // copy out of it before present, owned by the presentation path rather than
+    // by a graph resource.
     Present,
     // A frame-path transition on a resource the graph does not model at all: the
     // per-cascade and per-plane cull's own indirect buffers, the auto-exposure
@@ -182,12 +183,7 @@ const AUDITS: &[BackendAudit] = &[
                 3,
                 Reason::OutOfFrame,
             ),
-            (
-                "screenshot.rs",
-                "rec.pipeline_barrier(",
-                2,
-                Reason::OutOfFrame,
-            ),
+            ("screenshot.rs", "rec.pipeline_barrier(", 2, Reason::Present),
             (
                 "auto_exposure.rs",
                 "rec.pipeline_barrier(",
@@ -415,7 +411,7 @@ const AUDITS: &[BackendAudit] = &[
                 Reason::OutOfFrame,
             ),
             ("raytrace.rs", ".ResourceBarrier(", 11, Reason::OutOfFrame),
-            ("screenshot.rs", ".ResourceBarrier(", 2, Reason::OutOfFrame),
+            ("screenshot.rs", ".ResourceBarrier(", 2, Reason::Present),
             ("draw/composite.rs", ".ResourceBarrier(", 2, Reason::Present),
             (
                 "auto_exposure.rs",

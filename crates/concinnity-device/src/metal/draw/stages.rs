@@ -327,13 +327,6 @@ impl MtlContext {
         self.record_frame_capture(&cmd_buf, &texture);
         cmd_buf.presentDrawable(ProtocolObject::from_ref(&*drawable));
 
-        // Retain the drawable's texture under `hot_reload` so `screenshot` can
-        // read the last presented frame. Queue order guarantees it is fully
-        // rendered by the next frame.
-        if self.capture {
-            self.last_present_texture = Some(texture);
-        }
-
         // The presenting buffer's handler reports faults and the whole-frame GPU
         // span, then arrives at the frame's completion join, whose last arrival
         // resolves timing and releases the slot.

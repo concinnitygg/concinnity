@@ -372,10 +372,9 @@ pub(super) struct SwapchainState {
     // Signaled while DXGI may queue another present; the frame start waits on
     // it. Owned here and closed in `DxContext::drop`.
     pub frame_latency: windows::Win32::Foundation::HANDLE,
-    // The back buffer most recently presented, `None` before the first present;
-    // `screenshot` copies it. Recorded at present, since the current index has
-    // already moved on.
-    pub last_present_index: Option<usize>,
+    // False until a frame presents into the current back buffers, so an early
+    // cull readback is a clean error.
+    pub presented: bool,
 }
 
 // The two resolutions: `render_*` for the scene and its screen-space targets,
@@ -1163,9 +1162,9 @@ impl FrameDevice for DxContext {
         let waited_before_submit = gpu_wait.micros();
         let started = std::time::Instant::now();
         let mut pass_lists = recorded.pass_cmd_lists;
-        let submitted = self.close_end_list(frame).and_then(|()| {
-            self.submit_and_present(&start_cmd, &pass_lists, back_idx, frame, gpu_wait)
-        });
+        let submitted = self
+            .close_end_list(frame)
+            .and_then(|()| self.submit_and_present(&start_cmd, &pass_lists, frame, gpu_wait));
         // The lists stay alive in their pool; only this frame's references drop.
         pass_lists.clear();
         self.pass_lists.set(pass_lists);

@@ -2,26 +2,27 @@
 //! and the GPU-driven cull's per-object decisions.
 
 use crate::render::backend::error::{RenderError, RenderResult};
-use alloc::string::String;
 use alloc::vec::Vec;
 
 /// Saving presented frames to disk.
 ///
 /// Defaulted: a backend without capture reports
-/// [`RenderError::Unsupported`] for a screenshot and has no capture to wait
-/// for.
+/// [`RenderError::Unsupported`] for a requested capture and has no capture to
+/// wait for.
 pub trait FrameCapture {
-    /// Capture the last presented frame to a PNG at `path` and return the saved
-    /// path. Driven by the `screenshot` debug tool call for headless
-    /// on-GPU render verification.
+    /// Capture the next frame drawn without a capture of its own to a PNG at
+    /// `path`, as a frame's own capture is taken: copied before it presents
+    /// and written once it retires. [`Self::finish_captures`] after that frame
+    /// waits for the file.
     ///
     /// # Errors
     ///
-    /// Returns [`RenderError::Unsupported`] on a backend without capture, or an
-    /// error if no frame was presented or the PNG cannot be written.
-    fn screenshot(&mut self, path: &str) -> RenderResult<String> {
+    /// Returns [`RenderError::Unsupported`] on a backend without capture.
+    fn request_capture(&mut self, path: &str) -> RenderResult<()> {
         let _ = path;
-        Err(RenderError::Unsupported { op: "screenshot" })
+        Err(RenderError::Unsupported {
+            op: "request_capture",
+        })
     }
 
     /// Block until every frame capture asked of

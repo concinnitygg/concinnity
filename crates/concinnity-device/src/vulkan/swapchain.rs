@@ -88,9 +88,9 @@ impl VkContext {
         }
         self.wait_idle();
         let _idle = self.hw.alloc.idle_scope();
-        // The previous swapchain's images are about to be destroyed; invalidate
-        // the screenshot read-back index until the next present repopulates it.
-        self.swapchain.last_present_index = None;
+        // The previous swapchain's images are about to be destroyed; nothing
+        // has presented into the new ones yet.
+        self.swapchain.presented = false;
         self.destroy_swapchain_resources();
 
         let (width, height) = self.platform_window().framebuffer_size();
@@ -798,8 +798,8 @@ pub(super) fn create_swapchain_inner(
         .image_color_space(surface_format.color_space)
         .image_extent(extent)
         .image_array_layers(1)
-        // TRANSFER_SRC so the `screenshot` debug command can copy the presented
-        // image back to a host buffer (see vulkan/screenshot.rs).
+        // TRANSFER_SRC so a frame capture can copy the image into a host buffer
+        // before it presents (see vulkan/screenshot.rs).
         .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC)
         .image_sharing_mode(sharing)
         .queue_family_indices(families)

@@ -334,9 +334,7 @@ impl VkContext {
             self.rebuild_swapchain()?;
         } else {
             present_result.map_err(|e| map_vk_result(e, "present"))?;
-            // Record which swapchain image now holds a complete, presented frame
-            // so the `screenshot` debug command can read it back.
-            self.swapchain.last_present_index = Some(image_index);
+            self.swapchain.presented = true;
         }
 
         self.current_frame = (self.current_frame + 1) % self.frames_in_flight;

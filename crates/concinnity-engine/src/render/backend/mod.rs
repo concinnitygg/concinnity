@@ -751,7 +751,7 @@ mod tests {
                 "reload_world",
                 op(backend.reload_world(empty_backend_init(&window))),
             ),
-            ("screenshot", op(backend.screenshot("unused.png"))),
+            ("request_capture", op(backend.request_capture("unused.png"))),
             ("read_cull_status", op(backend.read_cull_status())),
             (
                 "clone_static_draw_object",

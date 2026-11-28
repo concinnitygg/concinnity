@@ -1,7 +1,8 @@
 //! Built-in shader hot reload as a backend tracks it: whether built-in shader
 //! sources resolve disk-first, the flag a reload request raises, and the
 //! template generation that keeps a pipeline built from older templates from
-//! being installed after a reload.
+//! being installed after a reload, and lets a failed lazy build retry once a
+//! reload offers new sources.
 
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -49,9 +50,38 @@ impl ShaderReload {
     }
 }
 
+/// A lazily built pass's failed build, held so a broken build is reported once
+/// rather than every frame, until the next shader reload.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct FailedBuild(Option<u64>);
+
+impl FailedBuild {
+    /// True when a build already failed at reload `generation`, so it is not
+    /// retried before the next reload.
+    pub fn blocks(&self, generation: u64) -> bool {
+        self.0 == Some(generation)
+    }
+
+    /// Record a build that failed at reload `generation`.
+    pub fn fail(&mut self, generation: u64) {
+        self.0 = Some(generation);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_build_blocks_until_the_next_reload() {
+        let mut failed = FailedBuild::default();
+        assert!(!failed.blocks(0));
+        failed.fail(0);
+        assert!(failed.blocks(0));
+        assert!(!failed.blocks(1));
+        failed.fail(1);
+        assert!(failed.blocks(1));
+    }
 
     #[test]
     fn a_disabled_reload_has_no_flag_and_never_fires() {

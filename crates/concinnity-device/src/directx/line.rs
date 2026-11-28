@@ -16,6 +16,7 @@ use concinnity_engine::gfx::render_types::LineVertex;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::buffers::align_up;
 use concinnity_engine::render::shader::pipeline_set::PipelineHost as _;
+use concinnity_engine::render::shader::reload::FailedBuild;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -44,17 +45,18 @@ pub(in crate::directx) use concinnity_engine::render::uniforms::LineView;
 
 // Line-pass state on the context: the resources, built on the first frame that
 // submits lines so a world that never draws any pays nothing, plus the
-// build-failure latch that keeps a broken build from re-reporting every frame.
+// build-failure latch that keeps a broken build from re-reporting every frame
+// until a shader reload.
 pub(in crate::directx) struct LineState {
     pub resources: Option<LineResources>,
-    pub build_failed: bool,
+    pub failed: FailedBuild,
 }
 
 impl LineState {
     pub(in crate::directx) fn empty() -> Self {
         Self {
             resources: None,
-            build_failed: false,
+            failed: FailedBuild::default(),
         }
     }
 }
@@ -246,10 +248,13 @@ impl LineUpload {
 
 impl DxContext {
     // Build the line resources if this frame has lines to draw and they are
-    // not built yet. A failed build latches, so the error is reported once and
-    // the pass stays skipped for the rest of the run.
+    // not built yet. A failed build latches until a shader reload, so the
+    // error is reported once and the pass stays skipped meanwhile.
     pub(in crate::directx) fn ensure_line_pipeline(&mut self, has_lines: bool) {
-        if !has_lines || self.lines.resources.is_some() || self.lines.build_failed {
+        if !has_lines
+            || self.lines.resources.is_some()
+            || self.lines.failed.blocks(self.hot_reload.generation)
+        {
             return;
         }
         match LineResources::new(
@@ -260,7 +265,7 @@ impl DxContext {
         ) {
             Ok(r) => self.lines.resources = Some(r),
             Err(e) => {
-                self.lines.build_failed = true;
+                self.lines.failed.fail(self.hot_reload.generation);
                 tracing::error!("line pipeline: {}", e);
             }
         }

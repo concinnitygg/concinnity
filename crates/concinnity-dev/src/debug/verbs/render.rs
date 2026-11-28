@@ -139,7 +139,7 @@ pub(in crate::debug) const VERBS: &[Verb] = &[
     },
     Verb {
         name: "screenshot",
-        description: "Capture the last presented frame to a PNG file.",
+        description: "Capture the next frame drawn to a PNG file, the same frame on every graphics API.",
         access: Access::Mutating,
         params: &[required(
             "path",
@@ -150,7 +150,7 @@ pub(in crate::debug) const VERBS: &[Verb] = &[
     },
     Verb {
         name: "screenshot-burst",
-        description: "Capture consecutive presented frames, one per frame with none skipped, to numbered PNG files and return each file with its frame index.",
+        description: "Capture consecutive frames, one per frame with none skipped, to numbered PNG files and return each file with the frame index it was asked on.",
         access: Access::Mutating,
         params: &[
             required(
@@ -286,9 +286,7 @@ fn emitter_remove(call: &Call<'_>, args: Args) -> Reply {
     Ok(json!({ "removed": true }))
 }
 
-// The capture idles the GPU, copies the swapchain image back, and encodes the
-// PNG on the render thread, so it gets the readback wait. The path is checked
-// and written as the same trimmed value.
+// The path is checked and written as the same trimmed value.
 fn screenshot(call: &Call<'_>, args: Args) -> Reply {
     let path = args.parse::<Screenshot>()?.path.trim().to_string();
     let is_png = std::path::Path::new(&path)
@@ -297,26 +295,60 @@ fn screenshot(call: &Call<'_>, args: Args) -> Reply {
     if !is_png {
         return Err("screenshot: 'path' must end in .png".to_string());
     }
-    let saved = call.on_backend(READBACK_TIMEOUT, move |backend, _| {
-        backend.screenshot(&path).map_err(|e| e.to_string())
-    })?;
+    let shot = capture_frames(call, vec![path])?;
+    let saved = shot.into_iter().next().map(|(_, path)| path);
     Ok(json!({ "path": saved }))
 }
 
-// One capture per frame, each re-queued for the next frame by the one before,
-// so the files cover every jitter phase in order. The frame index is the
-// counter `state` reports.
+// One capture per frame, so the files cover every jitter phase in order. The
+// frame index is the counter `state` reports when the capture was asked for.
 fn screenshot_burst(call: &Call<'_>, args: Args) -> Reply {
     let burst: ScreenshotBurst = args.parse()?;
-    let paths = burst_paths(&burst)?;
-    let shots = call.on_backend_frames(paths.len(), READBACK_TIMEOUT, move |backend, index| {
-        backend.screenshot(&paths[index]).map_err(|e| e.to_string())
-    })?;
+    let shots = capture_frames(call, burst_paths(&burst)?)?;
     let frames: Vec<Value> = shots
         .into_iter()
         .map(|(frame, path)| json!({ "frame": frame, "path": path }))
         .collect();
     Ok(json!({ "frames": frames }))
+}
+
+// Ask one frame after another to capture to `paths` in order, each taken by
+// the next frame drawn as a frame's own capture is, then wait on the frame
+// after the last for every file. Each entry is the frame a capture was asked
+// on and its path.
+fn capture_frames(call: &Call<'_>, paths: Vec<String>) -> Result<Vec<(u64, String)>, String> {
+    // A file left by an earlier capture would pass for this one.
+    for path in &paths {
+        if let Err(e) = std::fs::remove_file(path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("screenshot: cannot replace {path}: {e}"));
+        }
+    }
+    let count = paths.len();
+    let mut asked =
+        call.on_backend_frames(count + 1, READBACK_TIMEOUT, move |backend, index| {
+            let Some(path) = paths.get(index) else {
+                backend.finish_captures();
+                return Ok(None);
+            };
+            backend
+                .request_capture(path)
+                .map(|()| Some(path.clone()))
+                .map_err(|e| e.to_string())
+        })?;
+    asked.pop();
+    asked
+        .into_iter()
+        .filter_map(|(frame, path)| path.map(|path| (frame, path)))
+        .map(|(frame, path)| {
+            if std::path::Path::new(&path).is_file() {
+                Ok((frame, path))
+            } else {
+                Err(format!("screenshot: {path} was not written (see the log)"))
+            }
+        })
+        .collect()
 }
 
 fn burst_paths(burst: &ScreenshotBurst) -> Result<Vec<String>, String> {
@@ -473,12 +505,12 @@ mod tests {
             (
                 "screenshot",
                 json!({ "path": "shot.png" }),
-                "screenshot: not supported",
+                "request_capture: not supported",
             ),
             (
                 "screenshot-burst",
                 json!({ "dir": "shots", "count": 2 }),
-                "screenshot: not supported",
+                "request_capture: not supported",
             ),
             ("cull-status", json!({}), "read_cull_status: not supported"),
             ("passes", json!({}), "passes: the backend plans no frames"),

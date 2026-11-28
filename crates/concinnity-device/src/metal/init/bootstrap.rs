@@ -309,7 +309,7 @@ fn configure_mtk_view(mtk_view: &MTKView, hdr_mode: HdrOutputMode, capture_enabl
     mtk_view.setColorPixelFormat(swap_fmt);
     mtk_view.setDepthStencilPixelFormat(MTLPixelFormat::Invalid);
     mtk_view.setSampleCount(1);
-    // `screenshot` blits the drawable, so capture runs turn off
+    // A frame capture blits the drawable, so capture runs turn off
     // `framebufferOnly`.
     if capture_enabled {
         mtk_view.setFramebufferOnly(false);

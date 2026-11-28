@@ -29,7 +29,7 @@ impl CullReadback for DxContext {
                 "cull-status: this world does not run the GPU-driven cull".into(),
             ));
         }
-        if self.swapchain.last_present_index.is_none() {
+        if !self.swapchain.presented {
             return Err(RenderError::Other(
                 "cull-status: no frame has been submitted yet".into(),
             ));

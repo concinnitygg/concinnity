@@ -17,6 +17,7 @@ use concinnity_engine::gfx::render_types::LineVertex;
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::buffers::growth::grow_capacity;
 use concinnity_engine::render::shader::pipeline_set::PipelineHost as _;
+use concinnity_engine::render::shader::reload::FailedBuild;
 
 use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::context::VkContext;
@@ -47,17 +48,18 @@ pub(in crate::vulkan) use concinnity_engine::render::uniforms::LineView;
 
 // Line-pass state on the context: the resources, built on the first frame that
 // submits lines so a world that never draws any pays nothing, plus the
-// build-failure latch that keeps a broken build from re-reporting every frame.
+// build-failure latch that keeps a broken build from re-reporting every frame
+// until a shader reload.
 pub(in crate::vulkan) struct LineState {
     pub resources: Option<LineResources>,
-    pub build_failed: bool,
+    pub failed: FailedBuild,
 }
 
 impl LineState {
     pub(in crate::vulkan) fn empty() -> Self {
         Self {
             resources: None,
-            build_failed: false,
+            failed: FailedBuild::default(),
         }
     }
 }
@@ -293,13 +295,13 @@ fn create_line_pipeline(
 impl VkContext {
     // Build the line resources the first frame with lines and size this slot's
     // vertex buffer; the frame fence already freed it. A failed build latches and
-    // the pass stays skipped.
+    // the pass stays skipped until a shader reload.
     pub(in crate::vulkan) fn ensure_line_pipeline(
         &mut self,
         frame_idx: usize,
         vertices: &[LineVertex],
     ) {
-        if vertices.is_empty() || self.lines.build_failed {
+        if vertices.is_empty() || self.lines.failed.blocks(self.hot_reload.generation) {
             return;
         }
         if self.lines.resources.is_none() {
@@ -324,14 +326,14 @@ impl VkContext {
             match built {
                 Ok(r) => self.lines.resources = Some(r),
                 Err(e) => {
-                    self.lines.build_failed = true;
+                    self.lines.failed.fail(self.hot_reload.generation);
                     tracing::error!("line pipeline: {}", e);
                     return;
                 }
             }
         }
         if let Err(e) = self.grow_line_vertex_slot(frame_idx, size_of_val(vertices) as u64) {
-            self.lines.build_failed = true;
+            self.lines.failed.fail(self.hot_reload.generation);
             tracing::error!("line vertex buffer: {}", e);
         }
     }

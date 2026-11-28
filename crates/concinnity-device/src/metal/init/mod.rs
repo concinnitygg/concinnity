@@ -371,7 +371,6 @@ impl MtlContext {
         let n_instances = instanced.clusters.iter().map(|c| c.instances.len()).sum();
 
         let mut ctx = Self {
-            last_present_texture: None,
             frame_capture: crate::frame_capture::FrameCaptures::new(capture),
             cull,
             arg_buffers,
@@ -419,7 +418,6 @@ impl MtlContext {
             view_samples,
             hot_reload: ShaderReload::new(hot_reload),
             world_shader: world_shaders[0].programs.cloned(),
-            capture,
             skinned: SkinnedState::new(),
             diagnostics,
             frame_pacing: FrameInFlight::new(frames_in_flight),

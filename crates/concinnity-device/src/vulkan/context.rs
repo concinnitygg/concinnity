@@ -683,8 +683,9 @@ impl StreamState {
     }
 }
 
-// The swapchain and per-image state. `last_present_index` is `None` before the
-// first present so an early `screenshot` is a clean error.
+// The swapchain and per-image state. `presented` is false until a frame
+// presents into the current images, so an early cull readback is a clean
+// error.
 pub(super) struct SwapchainState {
     pub loader: ash::khr::swapchain::Device,
     pub handle: vk::SwapchainKHR,
@@ -692,7 +693,7 @@ pub(super) struct SwapchainState {
     pub image_views: Vec<vk::ImageView>,
     pub format: vk::Format,
     pub extent: vk::Extent2D,
-    pub last_present_index: Option<u32>,
+    pub presented: bool,
 }
 
 impl SwapchainState {
@@ -706,7 +707,7 @@ impl SwapchainState {
             image_views: Vec::new(),
             format: self.format,
             extent: self.extent,
-            last_present_index: None,
+            presented: false,
         }
     }
 }

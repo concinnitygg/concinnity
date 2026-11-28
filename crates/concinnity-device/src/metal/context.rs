@@ -536,10 +536,6 @@ pub(super) struct CompositeState {
 // Metal rendering context. Owns all GPU resources and the window.
 // Only ever accessed from the main thread.
 pub(crate) struct MtlContext {
-    // The last presented drawable's color texture, retained under `hot_reload`
-    // so `screenshot` can read it back; `None` otherwise or before the first
-    // present.
-    pub(super) last_present_texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
     // Frame captures asked of `draw_frame`: their read-back buffers and the
     // writer they are handed to once their command buffer completes.
     pub(super) frame_capture: super::screenshot::FrameCaptures,
@@ -662,11 +658,6 @@ pub(crate) struct MtlContext {
     // own. Kept past init for the skinned pipeline built at upload and for the
     // hot-reload rebuild.
     pub(super) world_shader: Option<concinnity_engine::components::ShaderPrograms>,
-    // Keep each presented drawable's texture retained so `screenshot` can
-    // blit it back (the view is blit-readable under the same flag). On under
-    // the dev loop and for a run that takes screenshots; false in plain
-    // production.
-    pub(super) capture: bool,
     // Skinned-mesh rendering feature state: the shared skinned vertex / index
     // buffers, the pre-skin pipeline and its deformed buffers, and the morph
     // bindings. See [`SkinnedState`].

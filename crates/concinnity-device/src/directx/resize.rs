@@ -154,10 +154,8 @@ impl DxContext {
             return Err(map_hresult(e.code(), "ResizeBuffers"));
         }
         self.populate_back_buffers()?;
-        // The recreated back buffers invalidate any previously captured present
-        // index; a `screenshot` before the next present then returns a clean
-        // error instead of reading a stale buffer.
-        self.swapchain.last_present_index = None;
+        // Nothing has presented into the recreated back buffers yet.
+        self.swapchain.presented = false;
 
         // The HDR color, resolve and depth; their SRVs are rewritten in place.
         self.targets.hdr.color = create_hdr_color_target(

@@ -347,7 +347,6 @@ impl DxContext {
         &mut self,
         start_cmd: &ID3D12GraphicsCommandList,
         pass_cmd_lists: &[ID3D12GraphicsCommandList],
-        back_idx: usize,
         frame: usize,
         mut gpu_wait: GpuWait,
     ) -> RenderResult<()> {
@@ -414,10 +413,7 @@ impl DxContext {
                 reason.err().map_or(windows::core::HRESULT(0), |r| r.code()),
             ));
         }
-        // Record the buffer just shown so a headless `screenshot` captures the
-        // on-screen image (the next `GetCurrentBackBufferIndex` already advanced
-        // past it).
-        self.swapchain.last_present_index = Some(back_idx);
+        self.swapchain.presented = true;
 
         // Advance fence. The signaled value must be globally unique across
         // slots so each slot's wait-before-reuse only observes completion of

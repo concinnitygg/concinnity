@@ -9,7 +9,7 @@ mod image;
 mod readback;
 mod writer;
 
-pub(crate) use image::{CaptureImage, save_png};
+pub(crate) use image::CaptureImage;
 pub(crate) use readback::Mapped;
 pub(crate) use writer::{PendingCapture, RetiredCapture};
 
@@ -25,6 +25,8 @@ pub(crate) struct FrameCaptures<B, T> {
     enabled: bool,
     // The capture asked of the frame being drawn, until its copy is recorded.
     armed: Option<String>,
+    // A capture asked of the next frame that does not ask for one itself.
+    requested: Option<String>,
     // Declared ahead of the writer and the pool so a teardown abandons these
     // first, then lets the writer finish, and only then frees the buffers.
     in_flight: Vec<(T, PendingCapture)>,
@@ -43,6 +45,7 @@ impl<B, T> FrameCaptures<B, T> {
         Self {
             enabled,
             armed: None,
+            requested: None,
             in_flight: Vec::new(),
             writer,
             pool: ReadbackPool::default(),
@@ -57,13 +60,24 @@ impl<B: Clone, T> FrameCaptures<B, T> {
         self.enabled
     }
 
-    /// Start a frame, asked to capture to `path` or not. A capture the last
-    /// frame was asked for but never recorded is reported missed.
+    /// Start a frame, asked to capture to `path` or not; a frame asked for
+    /// nothing takes the request. A capture the last frame was asked for but
+    /// never recorded is reported missed.
     pub(crate) fn arm(&mut self, path: Option<&str>) {
         if let Some(missed) = self.armed.take() {
             tracing::warn!("frame capture {missed} skipped: its frame presented nothing");
         }
-        self.armed = path.map(str::to_string);
+        self.armed = match path {
+            Some(path) => Some(path.to_string()),
+            None => self.requested.take(),
+        };
+    }
+
+    /// Capture the next frame that asks for no capture of its own to `path`.
+    pub(crate) fn request(&mut self, path: &str) {
+        if let Some(replaced) = self.requested.replace(path.to_string()) {
+            tracing::warn!("frame capture {replaced} skipped: no frame took it before {path}");
+        }
     }
 
     /// The capture this frame should record, taken so it is recorded once.
@@ -143,8 +157,11 @@ impl<B: Clone, T> FrameCaptures<B, T> {
     ///
     /// The GPU must be idle: every parked capture is handed to the writer.
     pub(crate) unsafe fn finish(&mut self) {
-        if let Some(missed) = self.armed.take() {
-            tracing::warn!("frame capture {missed} skipped: the run ended before its frame");
+        for missed in [self.armed.take(), self.requested.take()]
+            .into_iter()
+            .flatten()
+        {
+            tracing::warn!("frame capture {missed} skipped: no frame took it");
         }
         // SAFETY: the caller vouches the GPU is idle.
         unsafe { self.retire(|_| true) };
@@ -204,6 +221,18 @@ mod tests {
         let mut captures = FrameCaptures::<(), u64>::new(true);
         captures.arm(Some("a.png"));
         assert_eq!(captures.take_armed().as_deref(), Some("a.png"));
+        assert_eq!(captures.take_armed(), None);
+    }
+
+    #[test]
+    fn a_request_waits_for_a_frame_that_asks_for_no_capture() {
+        let mut captures = FrameCaptures::<(), u64>::new(false);
+        captures.request("shot.png");
+        captures.arm(Some("own.png"));
+        assert_eq!(captures.take_armed().as_deref(), Some("own.png"));
+        captures.arm(None);
+        assert_eq!(captures.take_armed().as_deref(), Some("shot.png"));
+        captures.arm(None);
         assert_eq!(captures.take_armed(), None);
     }
 

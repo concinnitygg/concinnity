@@ -405,7 +405,7 @@ pub(super) fn acquire_hardware(
             image_views: swapchain_image_views,
             format: swapchain_format,
             extent: swapchain_extent,
-            last_present_index: None,
+            presented: false,
         },
     ))
 }
