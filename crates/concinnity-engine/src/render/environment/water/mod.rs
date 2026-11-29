@@ -3,6 +3,7 @@
 //! GPU's water to the host's.
 
 pub mod frame;
+pub mod host;
 pub mod motion;
 pub mod sea;
 pub mod wake;

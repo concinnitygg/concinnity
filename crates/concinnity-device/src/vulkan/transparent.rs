@@ -114,6 +114,7 @@ impl WaterParamsSink for RecordBuffers {
 }
 
 pub(in crate::vulkan) type TransparentRecord = producer::TransparentRecord<RecordBuffers>;
+pub(in crate::vulkan) type Producers = TransparentProducers<OwnedPipeline, RecordBuffers>;
 pub(in crate::vulkan) type TransparentProducer =
     producer::TransparentProducer<OwnedPipeline, RecordBuffers>;
 pub(in crate::vulkan) type ShapePipelines = producer::ShapePipelines<OwnedPipeline>;
@@ -1156,14 +1157,15 @@ pub(in crate::vulkan) struct TransparentRebuildTargets<'a> {
 }
 
 impl TransparentResources {
-    // The water producer, when the world has a visible water surface.
-    pub(in crate::vulkan) fn water(&self) -> Option<&TransparentProducer> {
-        self.producers.water.as_ref()
+    // The record-holding producers, for the water hooks.
+    pub(in crate::vulkan) fn producers(&self) -> &Producers {
+        &self.producers
     }
 
-    // The water producer, mutably, for the hooks that rebase or reshape it.
-    pub(in crate::vulkan) fn water_mut(&mut self) -> Option<&mut TransparentProducer> {
-        self.producers.water.as_mut()
+    // The record-holding producers, mutably, for the hooks that rebase or
+    // reshape the water.
+    pub(in crate::vulkan) fn producers_mut(&mut self) -> &mut Producers {
+        &mut self.producers
     }
 
     // Build the shared layouts, each live producer's pipelines + records, the

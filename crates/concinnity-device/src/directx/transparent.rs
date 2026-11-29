@@ -112,6 +112,7 @@ pub(in crate::directx) struct RecordBuffers {
 }
 
 pub(in crate::directx) type TransparentRecord = producer::TransparentRecord<RecordBuffers>;
+pub(in crate::directx) type Producers = TransparentProducers<ID3D12PipelineState, RecordBuffers>;
 pub(in crate::directx) type TransparentProducer =
     producer::TransparentProducer<ID3D12PipelineState, RecordBuffers>;
 pub(in crate::directx) type ShapePsos = producer::ShapePipelines<ID3D12PipelineState>;
@@ -891,14 +892,15 @@ pub(in crate::directx) struct TransparentContent<'a> {
 }
 
 impl TransparentResources {
-    // The water producer, when the world has a visible water surface.
-    pub(in crate::directx) fn water(&self) -> Option<&TransparentProducer> {
-        self.producers.water.as_ref()
+    // The record-holding producers, for the water hooks.
+    pub(in crate::directx) fn producers(&self) -> &Producers {
+        &self.producers
     }
 
-    // The water producer, mutably, for the hooks that rebase or reshape it.
-    pub(in crate::directx) fn water_mut(&mut self) -> Option<&mut TransparentProducer> {
-        self.producers.water.as_mut()
+    // The record-holding producers, mutably, for the hooks that rebase or
+    // reshape the water.
+    pub(in crate::directx) fn producers_mut(&mut self) -> &mut Producers {
+        &mut self.producers
     }
 
     // Build the shared root signatures, each live producer's pipelines + records,

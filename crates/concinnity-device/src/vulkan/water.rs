@@ -11,11 +11,12 @@
 //! Same uniform layouts, back-to-front ordering and manual depth-occlusion test
 //! as the DirectX and Metal hosts.
 
-use concinnity_engine::environment::planet::Rebase;
 use concinnity_engine::environment::water::WaterBody;
 use concinnity_engine::render::backend::PlanetReshape;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::environment::water::frame::WaterMotion;
+use concinnity_engine::render::environment::water::host::{OceanFacts, WaterHost};
+use concinnity_engine::render::environment::water::wake::WakeHistory;
 use concinnity_engine::render::shader::programs::ShaderProgram;
 use concinnity_engine::render::transparent::producer::TraceBuild;
 
@@ -271,43 +272,6 @@ fn build_shape_pipelines(
 }
 
 impl VkContext {
-    // Carry the water surfaces and the wake into the frame the world moved
-    // to.
-    pub(in crate::vulkan) fn rebase_transparent_water(&mut self, rebase: &Rebase) {
-        if let Some(water) = self
-            .transparent
-            .as_mut()
-            .and_then(TransparentResources::water_mut)
-        {
-            water.rebase_water(rebase);
-        }
-        self.wake.rebase(rebase);
-    }
-
-    // Advance the wake to this frame when a sea runs one and the `WaterSim`
-    // node runs this frame (`simulated`), so the node and the draws read the
-    // same frame of it; otherwise the draws read no wake.
-    pub(in crate::vulkan) fn prepare_water_wake(
-        &mut self,
-        camera: [f32; 3],
-        time: f64,
-        simulated: bool,
-        stirs: &[concinnity_engine::environment::water::stir::WaterStir],
-    ) {
-        let wakes = simulated
-            && self
-                .water_sim
-                .as_ref()
-                .is_some_and(super::water_sim::OceanSim::wakes);
-        let sea = self
-            .transparent
-            .as_ref()
-            .and_then(TransparentResources::water)
-            .and_then(|w| w.sea_datum(camera));
-        self.wake
-            .prepare(sea.filter(|_| wakes), camera, time, stirs);
-    }
-
     // Write each visible water surface's params, advanced to `time` seconds
     // into the world, into frame slot `frame_idx`'s copy, ahead of this frame's
     // `encode_transparent`.
@@ -317,32 +281,46 @@ impl VkContext {
         time: f64,
         camera: [f32; 3],
     ) {
-        if let Some(water) = self
-            .transparent
-            .as_ref()
-            .and_then(TransparentResources::water)
-        {
-            let wake = self.wake.draw();
+        if let Some(t) = &self.transparent {
             let trace = self
                 .rt_reflections
                 .as_ref()
                 .is_some_and(|rt| rt.settings.water_trace);
-            water.advance_water(frame_idx, time, camera, &wake, trace);
+            t.producers()
+                .advance_water(frame_idx, time, camera, &self.wake.draw(), trace);
         }
     }
+}
 
-    // The longest simulated wave when a visible surface samples a simulated
-    // ocean, so `WaterSim` has a reader this frame.
-    pub(in crate::vulkan) fn water_sim_wave(&self) -> Option<f32> {
-        self.water_sim
-            .as_ref()
-            .and_then(super::water_sim::OceanSim::longest_wave)
-            .filter(|_| {
-                self.transparent
-                    .as_ref()
-                    .and_then(TransparentResources::water)
-                    .is_some_and(TransparentProducer::samples_ocean)
-            })
+// Every water surface's motion in `transparent`, to move.
+fn water_motions(
+    transparent: &mut Option<TransparentResources>,
+) -> impl Iterator<Item = &mut WaterMotion> {
+    transparent
+        .iter_mut()
+        .flat_map(|t| t.producers_mut().water_motions_mut())
+}
+
+impl WaterHost for VkContext {
+    fn water_surfaces(&self) -> impl Iterator<Item = (&WaterMotion, bool)> {
+        self.transparent
+            .iter()
+            .flat_map(|t| t.producers().water_surfaces())
+    }
+
+    fn water_motions_mut(&mut self) -> impl Iterator<Item = &mut WaterMotion> {
+        water_motions(&mut self.transparent)
+    }
+
+    fn ocean_facts(&self) -> Option<OceanFacts> {
+        self.water_sim.as_ref().map(|o| OceanFacts {
+            wakes: o.wakes(),
+            longest_wave: o.longest_wave(),
+        })
+    }
+
+    fn wake_mut(&mut self) -> &mut WakeHistory {
+        &mut self.wake
     }
 }
 
@@ -350,16 +328,9 @@ impl PlanetReshape for VkContext {
     // Bring the planet's sea, grass and ground's far field to its reshaped
     // `shape`.
     fn reshape_planet(&mut self, shape: &concinnity_engine::environment::planet::PlanetShape) {
-        let water = self
-            .transparent
-            .as_mut()
-            .and_then(TransparentResources::water_mut)
-            .map(|w| w.water.iter_mut())
-            .into_iter()
-            .flatten();
         concinnity_engine::render::environment::reshape::reshape_planet(
             shape,
-            water,
+            water_motions(&mut self.transparent),
             self.grass.as_mut().map(|g| &mut g.field),
             self.canopy_field.as_mut(),
         );

@@ -11,6 +11,7 @@ use concinnity_engine::gfx::render_types::{
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::backend::{BackendProbe, FrameParams, RenderBackend, WindowControl};
 use concinnity_engine::render::buffers::retire_pool::RetirePool;
+use concinnity_engine::render::environment::water::host::WaterHost as _;
 use concinnity_engine::render::frame::plan::{FrameDevice, FramePlan};
 use concinnity_engine::render::post::reflection_path::ReflectionPath;
 use concinnity_engine::render::scene_state::SceneState;
@@ -998,7 +999,7 @@ impl FrameDevice for DxContext {
         if let Some(rebase) = &params.rebase {
             self.state.decals.rebase(rebase);
             self.rebase_grass(rebase);
-            self.rebase_transparent_water(rebase);
+            self.rebase_water(rebase);
             self.state.particles.rebase(rebase);
         }
         Ok(())

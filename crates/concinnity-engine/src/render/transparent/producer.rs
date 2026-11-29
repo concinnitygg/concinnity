@@ -6,7 +6,6 @@
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use crate::environment::planet::Rebase;
 use crate::render::backend::error::RenderResult;
 use crate::render::environment::water::frame::WaterMotion;
 use crate::render::transparent::Producer;
@@ -243,12 +242,12 @@ impl<P, R> TransparentProducer<P, R> {
         self.records.iter().any(|r| r.visible)
     }
 
-    /// Whether a visible record samples a simulated ocean.
-    pub fn samples_ocean(&self) -> bool {
+    /// Each water record's motion and whether it draws.
+    pub fn surfaces(&self) -> impl Iterator<Item = (&WaterMotion, bool)> {
         self.records
             .iter()
             .zip(&self.water)
-            .any(|(r, w)| r.visible && w.body().ocean.is_some())
+            .map(|(r, w)| (w, r.visible))
     }
 
     /// Whether a visible record holds a planar slot.
@@ -256,19 +255,6 @@ impl<P, R> TransparentProducer<P, R> {
         self.records
             .iter()
             .any(|r| r.visible && r.planar_slot.is_some())
-    }
-
-    /// The height in the simulated frame of the first planet sea's resting
-    /// surface under a camera at `camera`, which the wake lies on.
-    pub fn sea_datum(&self, camera: [f32; 3]) -> Option<f32> {
-        self.water.iter().find_map(|w| w.sea_datum(camera))
-    }
-
-    /// Carry every water surface into the frame the world moved to.
-    pub fn rebase_water(&mut self, rebase: &Rebase) {
-        for motion in &mut self.water {
-            motion.rebase(rebase);
-        }
     }
 }
 
@@ -303,6 +289,23 @@ pub struct TransparentProducers<P, R> {
     pub water: Option<TransparentProducer<P, R>>,
 }
 
+impl<P, R: WaterParamsSink> TransparentProducers<P, R> {
+    /// The water producer's [`TransparentProducer::advance_water`], when the
+    /// world has water.
+    pub fn advance_water(
+        &self,
+        frame_idx: usize,
+        time: f64,
+        camera: [f32; 3],
+        wake: &WaterWakeGpu,
+        trace: bool,
+    ) {
+        if let Some(water) = &self.water {
+            water.advance_water(frame_idx, time, camera, wake, trace);
+        }
+    }
+}
+
 impl<P, R> TransparentProducers<P, R> {
     /// Whether every live producer built the trace variant `textured` names.
     /// All-or-nothing, so the RT choice is per frame rather than per producer.
@@ -320,6 +323,16 @@ impl<P, R> TransparentProducers<P, R> {
                 .water
                 .as_ref()
                 .is_some_and(TransparentProducer::any_visible)
+    }
+
+    /// Each water surface's motion and whether it draws.
+    pub fn water_surfaces(&self) -> impl Iterator<Item = (&WaterMotion, bool)> {
+        self.water.iter().flat_map(TransparentProducer::surfaces)
+    }
+
+    /// Each water surface's motion, to move.
+    pub fn water_motions_mut(&mut self) -> impl Iterator<Item = &mut WaterMotion> {
+        self.water.iter_mut().flat_map(|w| w.water.iter_mut())
     }
 
     /// Whether a visible water surface holds a planar slot, so the mirror
@@ -518,6 +531,39 @@ mod tests {
         p.advance_water(1, 0.5, [0.0; 3], &WaterWakeGpu::default(), true);
         assert_eq!(p.records[0].gpu.get(), 101);
         assert_eq!(p.records[1].gpu.get(), 0);
+    }
+
+    // The set-level water walks and advance reach only the water producer's
+    // records, each motion paired with its own record's visibility.
+    #[test]
+    fn the_set_walks_and_advances_only_the_water() {
+        let mut water = producer(
+            shape(0, None, None),
+            alloc::vec![record(true, None), record(false, None)],
+        );
+        water.water = alloc::vec![
+            WaterMotion::new(&body(), false),
+            WaterMotion::new(&body(), false)
+        ];
+        let mut set = TransparentProducers {
+            glass: Some(producer(shape(0, None, None), vec_of(1))),
+            water: Some(water),
+        };
+        let visible: Vec<bool> = set.water_surfaces().map(|(_, v)| v).collect();
+        assert_eq!(visible, [true, false]);
+        assert_eq!(set.water_motions_mut().count(), 2);
+
+        set.advance_water(1, 0.5, [0.0; 3], &WaterWakeGpu::default(), true);
+        let water = set.water.as_ref().expect("water");
+        assert_eq!(water.records[0].gpu.get(), 101);
+        assert_eq!(water.records[1].gpu.get(), 0);
+        let glass = set.glass.as_ref().expect("glass");
+        assert_eq!(glass.records[0].gpu.get(), 0);
+
+        set.water = None;
+        set.advance_water(1, 0.5, [0.0; 3], &WaterWakeGpu::default(), true);
+        assert_eq!(set.water_surfaces().count(), 0);
+        assert_eq!(set.glass.as_ref().expect("glass").records[0].gpu.get(), 0);
     }
 
     #[test]

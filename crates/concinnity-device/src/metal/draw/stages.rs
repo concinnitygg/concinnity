@@ -7,6 +7,7 @@ use concinnity_engine::profile;
 use concinnity_engine::profile::FrameSpans;
 use concinnity_engine::render::backend::{FrameParams, error};
 use concinnity_engine::render::config::apply::SettingsTarget as _;
+use concinnity_engine::render::environment::water::host::WaterHost as _;
 use concinnity_engine::render::frame::plan::{
     EffectInputs, FramePlan, PlanInputs, SurfaceInputs, camera_inputs,
 };

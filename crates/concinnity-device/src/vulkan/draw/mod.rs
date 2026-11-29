@@ -18,6 +18,7 @@ use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::backend::pass_timing;
 use concinnity_engine::render::backend::{FrameParams, RenderBackend, WindowControl};
 use concinnity_engine::render::config::apply::SettingsTarget as _;
+use concinnity_engine::render::environment::water::host::WaterHost as _;
 use concinnity_engine::render::frame::plan::drive_frame;
 use concinnity_engine::render::frame::plan::{
     EffectInputs, FrameDevice, FramePlan, PlanInputs, SurfaceInputs, camera_inputs,
@@ -469,7 +470,7 @@ impl FrameDevice for VkContext {
         if let Some(rebase) = &params.rebase {
             self.state.decals.rebase(rebase);
             self.rebase_grass(rebase);
-            self.rebase_transparent_water(rebase);
+            self.rebase_water(rebase);
             self.state.particles.rebase(rebase);
         }
         Ok(())

@@ -30,14 +30,14 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use concinnity_core::math::SaturatingFrom;
-use concinnity_engine::environment::planet::Rebase;
 use concinnity_engine::environment::water::WaterBody;
-use concinnity_engine::environment::water::stir::WaterStir;
 use concinnity_engine::gfx::mesh_payload::Vertex;
 use concinnity_engine::render::backend::PlanetReshape;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::environment::water::frame::WaterMotion;
+use concinnity_engine::render::environment::water::host::{OceanFacts, WaterHost};
 use concinnity_engine::render::environment::water::sea::sky_split;
+use concinnity_engine::render::environment::water::wake::WakeHistory;
 use concinnity_engine::render::planar_reflection::PlanarFramePlan;
 use concinnity_engine::render::transparent;
 use concinnity_engine::render::uniforms::{TransparentView, WaterParams};
@@ -249,56 +249,6 @@ impl MtlContext {
             .any(|s| s.visible && s.planar_slot.is_some())
     }
 
-    // Carry the water surfaces and the wake into the frame the world moved
-    // to.
-    pub(in crate::metal) fn rebase_water(&mut self, rebase: &Rebase) {
-        for surface in &mut self.water.surfaces {
-            surface.motion.rebase(rebase);
-        }
-        self.water.wake.rebase(rebase);
-    }
-
-    // Advance the wake to this frame when a sea runs one and the `WaterSim`
-    // node runs this frame (`simulated`), so the node and the draws read the
-    // same frame of it; otherwise the draws read no wake.
-    pub(in crate::metal) fn prepare_water_wake(
-        &mut self,
-        camera: [f32; 3],
-        time: f64,
-        simulated: bool,
-        stirs: &[WaterStir],
-    ) {
-        let wakes = simulated
-            && self
-                .water
-                .ocean
-                .as_ref()
-                .is_some_and(super::water_sim::OceanSim::wakes);
-        let sea = self
-            .water
-            .surfaces
-            .iter()
-            .find_map(|s| s.motion.sea_datum(camera));
-        self.water
-            .wake
-            .prepare(sea.filter(|_| wakes), camera, time, stirs);
-    }
-
-    // The longest simulated wave when a visible surface samples a simulated
-    // ocean, so `WaterSim` has a reader this frame.
-    pub(in crate::metal) fn water_sim_wave(&self) -> Option<f32> {
-        self.water
-            .ocean
-            .as_ref()
-            .and_then(super::water_sim::OceanSim::longest_wave)
-            .filter(|_| {
-                self.water
-                    .surfaces
-                    .iter()
-                    .any(|s| s.visible && s.motion.body().ocean.is_some())
-            })
-    }
-
     // One `TransparentDraw` per visible water surface, binding the scene
     // snapshot at texture(0) and depth at texture(1), so water renders with SSR
     // off.
@@ -433,6 +383,27 @@ fn build_water_pipeline_with(
     let vert_fn = builtin_shaders::entry_function(device, vertex, hot_reload)?;
     let frag_fn = builtin_shaders::entry_function(device, fragment, hot_reload)?;
     build_transparent_pipeline_stages(device, &vert_fn, &frag_fn)
+}
+
+impl WaterHost for MtlContext {
+    fn water_surfaces(&self) -> impl Iterator<Item = (&WaterMotion, bool)> {
+        self.water.surfaces.iter().map(|s| (&s.motion, s.visible))
+    }
+
+    fn water_motions_mut(&mut self) -> impl Iterator<Item = &mut WaterMotion> {
+        self.water.surfaces.iter_mut().map(|s| &mut s.motion)
+    }
+
+    fn ocean_facts(&self) -> Option<OceanFacts> {
+        self.water.ocean.as_ref().map(|o| OceanFacts {
+            wakes: o.wakes(),
+            longest_wave: o.longest_wave(),
+        })
+    }
+
+    fn wake_mut(&mut self) -> &mut WakeHistory {
+        &mut self.water.wake
+    }
 }
 
 impl PlanetReshape for MtlContext {
