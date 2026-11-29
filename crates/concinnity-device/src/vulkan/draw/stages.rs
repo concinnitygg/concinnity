@@ -4,8 +4,8 @@
 use ash::vk;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::profile;
-use concinnity_engine::render::backend::RenderBackend;
 use concinnity_engine::render::backend::error::RenderResult;
+use concinnity_engine::render::shader::reload::ShaderReloadHost as _;
 use concinnity_engine::render::{backend::pass_timing, output::hdr};
 
 use crate::gpu_wait::GpuWait;
@@ -18,19 +18,7 @@ impl VkContext {
         // Vulkan polygon mode is pipeline state, so the wireframe view needs its
         // own main-pass pipelines; built here on the first wireframe frame.
         self.ensure_wireframe_pipelines();
-        // Shader hot reload: once the GPU drains, rebuild every built-in pipeline from
-        // source. The flag clears either way and a failed rebuild keeps the old
-        // pipelines; only a device failure propagates.
-        if self.hot_reload.requested() {
-            self.hot_reload.clear();
-            self.wait_idle();
-            match self.reload_shaders() {
-                Ok(()) => tracing::info!("hot-reload: shader pipelines rebuilt"),
-                Err(e) if e.is_device_failure() => return Err(e),
-                Err(e) => tracing::error!("hot-reload: shader rebuild failed: {}", e),
-            }
-        }
-        Ok(())
+        self.apply_shader_reload()
     }
 
     // Blocks on this frame slot's previous submission, then runs the ticks it gates.

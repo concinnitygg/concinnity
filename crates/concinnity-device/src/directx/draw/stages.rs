@@ -4,9 +4,9 @@
 use concinnity_core::math::{SaturatingFrom, narrow_f32};
 use concinnity_engine::gfx::jitter;
 use concinnity_engine::profile;
+use concinnity_engine::render::backend::FrameParams;
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::backend::pass_timing;
-use concinnity_engine::render::backend::{FrameParams, RenderBackend};
 use concinnity_engine::render::config::apply::SettingsTarget as _;
 use concinnity_engine::render::environment::water::host::WaterHost as _;
 use concinnity_engine::render::frame::plan::{
@@ -14,6 +14,7 @@ use concinnity_engine::render::frame::plan::{
 };
 use concinnity_engine::render::probe::prop_schedule::PropProbeHost as _;
 use concinnity_engine::render::render_graph::{FrameContent, ResidentFeatures, ResidentUpscaler};
+use concinnity_engine::render::shader::reload::ShaderReloadHost as _;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::Threading::WaitForSingleObject;
@@ -33,18 +34,7 @@ impl DxContext {
         // main-pass PSOs; built here on the first wireframe frame so the `&self`
         // pass encoders can just read them.
         self.ensure_wireframe_pipelines();
-        // Shader hot reload: once the GPU drains, rebuild every built-in PSO from
-        // source. The flag clears either way and a failed rebuild keeps the old PSOs;
-        // only a device failure propagates.
-        if self.hot_reload.requested() {
-            self.hot_reload.clear();
-            self.wait_idle();
-            match self.reload_shaders() {
-                Ok(()) => tracing::info!("hot-reload: shader pipelines rebuilt"),
-                Err(e) if e.is_device_failure() => return Err(e),
-                Err(e) => tracing::error!("hot-reload: shader rebuild failed: {}", e),
-            }
-        }
+        self.apply_shader_reload()?;
 
         // Resize the size-dependent resources when the window changed; a minimized
         // window skips the frame. Non-device failures are logged and retried.

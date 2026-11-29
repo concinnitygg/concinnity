@@ -1,7 +1,7 @@
-//! D3D12 shader hot-reload: `DxContext::reload_shaders` rebuilds every live
-//! built-in PSO from the checkout's shader sources. The `reload-shaders` debug
-//! command sets the shared flag, and the main thread polls it at the top of
-//! `draw_frame`.
+//! D3D12 shader hot-reload: the sets of built-in PSOs that
+//! `ShaderReloadHost::apply_shader_reload` rebuilds from the checkout's shader
+//! sources. The `reload-shaders` debug command sets the shared flag, and the
+//! main thread polls it at the top of `draw_frame`.
 //!
 //! Each feature's PSOs are one set below: how they are built from the current
 //! sources and where they are installed. A reload builds every live set before
@@ -10,10 +10,12 @@
 use concinnity_engine::render::backend::RenderBackend;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::post::reload::{self, PostPipelines};
+use concinnity_engine::render::probe::book::ProbeBook;
 use concinnity_engine::render::shader::pipeline_set::{
-    self, Feature, Gated, PipelineHost as _, PipelineSet, Pipelines,
+    Feature, Gated, PipelineHost as _, PipelineSet, Pipelines,
 };
 use concinnity_engine::render::shader::programs::surface::SurfaceVariant;
+use concinnity_engine::render::shader::reload::{ShaderReload, ShaderReloadHost};
 use concinnity_engine::render::shader::world_pipelines::{
     BucketSource, check_rebuild, replace_bucket,
 };
@@ -271,17 +273,6 @@ const RT_REFLECTIONS: Feature<DxContext, RtReflectionsResources, RtPipelines> = 
     build: |env, rt, hr| build_rt_pipelines(env, &rt.root_sig, hr),
 };
 
-impl DxContext {
-    // Rebuild every live PSO set from the current shader sources.
-    pub(super) fn reload_shaders(&mut self) -> RenderResult<()> {
-        if !self.hot_reload.enabled {
-            return Ok(());
-        }
-        self.hot_reload.generation += 1;
-        pipeline_set::rebuild(self, PIPELINE_SETS, true)
-    }
-}
-
 // World-Shader runtime hot-swap (RenderBackend::update_world_shader)
 
 // cn-debug-only runtime-mutation surface; dead from the FFI lib crate's roots,
@@ -350,5 +341,21 @@ impl DxContext {
             psos.prepass.is_some(),
         )?;
         Ok(psos)
+    }
+}
+
+impl ShaderReloadHost for DxContext {
+    const PIPELINE_SETS: &'static [&'static dyn PipelineSet<Self>] = PIPELINE_SETS;
+
+    fn shader_reload(&mut self) -> &mut ShaderReload {
+        &mut self.hot_reload
+    }
+
+    fn drain_for_reload(&mut self) {
+        self.wait_idle();
+    }
+
+    fn probe_book(&mut self) -> &mut ProbeBook {
+        &mut self.state.probes
     }
 }

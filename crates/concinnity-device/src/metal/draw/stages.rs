@@ -155,23 +155,6 @@ impl MtlContext {
         })
     }
 
-    // Rebuilds requested since last frame: hot-reloaded shaders.
-    pub(super) fn apply_pending_rebuilds(&mut self) -> error::RenderResult<()> {
-        // Shader hot reload: rebuild every built-in pipeline from source. The
-        // flag clears either way and a failed rebuild keeps the old pipelines;
-        // only a device failure propagates. In-flight buffers retain their
-        // pipelines, so no drain.
-        if self.hot_reload.requested() {
-            self.hot_reload.clear();
-            match self.reload_shaders() {
-                Ok(()) => tracing::info!("hot-reload: shader pipelines rebuilt"),
-                Err(e) if e.is_device_failure() => return Err(e),
-                Err(e) => tracing::error!("hot-reload: shader rebuild failed: {}", e),
-            }
-        }
-        Ok(())
-    }
-
     pub(super) fn service_background_work(&mut self, elapsed: f32, ring_slot: usize) {
         // Step auto-exposure before anything reads the exposure.
         self.update_auto_exposure(elapsed, ring_slot);

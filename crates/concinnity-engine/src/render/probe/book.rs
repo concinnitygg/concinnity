@@ -77,6 +77,15 @@ impl ProbeBook {
         self.requested = Some((placements, prop_probe));
     }
 
+    /// Bake every placement again, for cubes shaded by shaders a reload has
+    /// since replaced. The probes reflect the sky until they rebake. A request
+    /// already waiting is kept, and a book without placements asks for nothing.
+    pub fn rebake(&mut self) {
+        if self.requested.is_none() && !self.placements.is_empty() {
+            self.requested = Some((self.placements.clone(), self.prop_probe));
+        }
+    }
+
     /// The placements [`Self::request`] asked for and the bake has not placed.
     pub fn take_request(&mut self) -> Option<(Vec<ProbePlacement>, bool)> {
         self.requested.take()
@@ -439,5 +448,31 @@ mod tests {
         );
         book.abort();
         assert_eq!(book.revision(), installed, "an abort keeps every record");
+    }
+
+    // A rebake asks for the same placements and prop probe again, keeps a
+    // request already waiting, and asks for nothing without placements.
+    #[test]
+    fn a_rebake_requests_the_placements_again() {
+        let mut book = placed(2);
+        bake_all(&mut book);
+        book.rebake();
+        let (again, prop) = book.take_request().expect("a rebake request");
+        assert_eq!(
+            (again.len(), again[1].uniforms().probe_pos[0], prop),
+            (2, 1.0, false)
+        );
+        book.reset(alloc::vec![placement(0.0)], true);
+        book.rebake();
+        assert_eq!(
+            book.take_request().map(|(p, prop)| (p.len(), prop)),
+            Some((1, true))
+        );
+        book.request(alloc::vec![placement(5.0); 3], false);
+        book.rebake();
+        assert_eq!(book.take_request().map(|(p, _)| p.len()), Some(3));
+        let mut empty = ProbeBook::new();
+        empty.rebake();
+        assert!(empty.take_request().is_none());
     }
 }

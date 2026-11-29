@@ -33,6 +33,7 @@ use concinnity_engine::render::post::device::PostExtent;
 use concinnity_engine::render::probe::prop_schedule::PropProbeHost as _;
 use concinnity_engine::render::rt_accel::RtUpdate;
 use concinnity_engine::render::scene_state::SceneState;
+use concinnity_engine::render::shader::reload::ShaderReloadHost as _;
 use concinnity_engine::render::{backend::error, render_graph};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -108,7 +109,7 @@ impl FrameDevice for MtlContext {
 
     fn prepare(&mut self, params: &FrameParams<'_>) -> error::RenderResult<()> {
         self.frame_capture.arm(params.capture);
-        self.apply_pending_rebuilds()?;
+        self.apply_shader_reload()?;
         // A moved world's decals and grass move with it whatever happens to
         // history.
         if let Some(rebase) = &params.rebase {
