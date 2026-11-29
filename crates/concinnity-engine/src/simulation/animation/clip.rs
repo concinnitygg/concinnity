@@ -7,66 +7,13 @@ use crate::simulation::animation::skeleton::{self as skinning, JointPose};
 /// One keyframe in an animation track: a joint pose sampled at `time` seconds.
 /// The pose fields (`translation`, `rotation_deg`, `scale`) are given directly
 /// on the keyframe, each defaulting to the identity transform when omitted.
-// The `flatten` states the authored shape the hand-written serde impls below
-// read, for the derived schema.
-#[derive(Debug, Clone, crate::ecs::AssetFields)]
+#[derive(Debug, Clone, crate::ecs::AssetFields, crate::ecs::ReadableSerde)]
 pub struct Keyframe {
     /// Time of this keyframe in seconds from the clip start.
     pub time: f32,
     /// The joint's transform at this keyframe.
     #[serde(flatten)]
     pub pose: JointPose,
-}
-
-// The JSON form flattens the pose onto the keyframe, which postcard cannot
-// read, so binary nests it as a plain field.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct KeyframeFlat {
-    time: f32,
-    #[serde(flatten)]
-    pose: JointPose,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct KeyframePlain {
-    time: f32,
-    pose: JointPose,
-}
-
-impl serde::Serialize for Keyframe {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        if s.is_human_readable() {
-            KeyframeFlat {
-                time: self.time,
-                pose: self.pose,
-            }
-            .serialize(s)
-        } else {
-            KeyframePlain {
-                time: self.time,
-                pose: self.pose,
-            }
-            .serialize(s)
-        }
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for Keyframe {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        if d.is_human_readable() {
-            let k = KeyframeFlat::deserialize(d)?;
-            Ok(Self {
-                time: k.time,
-                pose: k.pose,
-            })
-        } else {
-            let k = KeyframePlain::deserialize(d)?;
-            Ok(Self {
-                time: k.time,
-                pose: k.pose,
-            })
-        }
-    }
 }
 
 /// An animation channel: a time-ordered list of keyframes for one joint.
@@ -232,6 +179,28 @@ mod tests {
         let key = &a.tracks[0].keyframes[0];
         assert_eq!(key.time, 0.5);
         assert_eq!(key.pose.rotation_deg, [0.0, 30.0, 0.0]);
+    }
+
+    // The authored JSON writes the pose beside `time`; the binary form nests
+    // it after `time`, and both read back.
+    #[test]
+    fn a_keyframe_is_flat_in_json_and_nested_in_binary() {
+        let key = Keyframe {
+            time: 0.5,
+            pose: JointPose {
+                translation: [1.0, 2.0, 3.0],
+                ..JointPose::default()
+            },
+        };
+        let json = serde_json::to_value(&key).unwrap();
+        assert_eq!(json["translation"], serde_json::json!([1.0, 2.0, 3.0]));
+        let back: Keyframe = serde_json::from_value(json).unwrap();
+        assert_eq!(back.pose, key.pose);
+
+        let bytes = postcard::to_allocvec(&key).unwrap();
+        assert_eq!(bytes, postcard::to_allocvec(&(key.time, key.pose)).unwrap());
+        let back: Keyframe = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!((back.time, back.pose), (key.time, key.pose));
     }
 
     #[test]

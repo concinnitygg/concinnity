@@ -12,6 +12,7 @@ mod asset_default;
 mod asset_fields;
 mod docs;
 mod documented;
+mod readable_serde;
 mod schema;
 mod section;
 mod serde_attrs;
@@ -82,6 +83,26 @@ pub fn derive_documented(input: TokenStream) -> TokenStream {
 pub fn derive_vocabulary(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
     vocabulary::expand(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Generate `serde::Serialize` and `serde::Deserialize` that honor the type's
+/// serde attributes only in a human-readable format. The authored JSON reads
+/// and writes the attributed shape (a `flatten`ed field, an internally tagged
+/// enum), which a binary format such as postcard cannot read; there the type
+/// encodes its plain shape, field by field in declaration order. Serde's
+/// messages name the type itself. The type must not be generic, and no field
+/// may name `Self`.
+///
+/// Only serde keys that shape the readable form are accepted (`flatten`,
+/// `tag`, `content`, `untagged`, `rename`, `rename_all`, `alias`, `default`,
+/// `skip_serializing_if`, `deny_unknown_fields`, `expecting`); any other key
+/// is refused, since dropping it could change the binary form.
+#[proc_macro_derive(ReadableSerde, attributes(serde))]
+pub fn derive_readable_serde(input: TokenStream) -> TokenStream {
+    let input = syn::parse_macro_input!(input as syn::DeriveInput);
+    readable_serde::expand(&input)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

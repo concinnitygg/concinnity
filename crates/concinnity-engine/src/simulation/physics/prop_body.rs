@@ -13,9 +13,9 @@ use crate::ecs::Ref;
 /// ```json
 /// ["PropBody", { "prop_name": "crate_a", "mass": 4.0, "friction": 0.6 }]
 /// ```
-// The `flatten` states the authored shape the hand-written serde impls below
-// read, for the derived schema.
-#[derive(Debug, Clone, crate::ecs::AssetFields, crate::ecs::AssetDefault)]
+#[derive(
+    Debug, Clone, crate::ecs::AssetFields, crate::ecs::AssetDefault, crate::ecs::ReadableSerde,
+)]
 pub struct PropBody {
     /// The [Prop](#prop) this body drives. Must match a Prop declared in the
     /// same world.
@@ -23,58 +23,6 @@ pub struct PropBody {
     /// The body's physical parameters, authored beside `prop_name`.
     #[serde(flatten)]
     pub dynamics: BodyDynamics,
-}
-
-// The JSON form flattens the dynamics onto the body, which postcard cannot
-// read, so binary nests them as a plain field.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct PropBodyFlat {
-    prop_name: Option<Ref<Prop>>,
-    #[serde(flatten)]
-    dynamics: BodyDynamics,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct PropBodyPlain {
-    prop_name: Option<Ref<Prop>>,
-    dynamics: BodyDynamics,
-}
-
-impl serde::Serialize for PropBody {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let (prop_name, dynamics) = (self.prop_name, self.dynamics);
-        if s.is_human_readable() {
-            PropBodyFlat {
-                prop_name,
-                dynamics,
-            }
-            .serialize(s)
-        } else {
-            PropBodyPlain {
-                prop_name,
-                dynamics,
-            }
-            .serialize(s)
-        }
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for PropBody {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        if d.is_human_readable() {
-            let b = PropBodyFlat::deserialize(d)?;
-            Ok(Self {
-                prop_name: b.prop_name,
-                dynamics: b.dynamics,
-            })
-        } else {
-            let b = PropBodyPlain::deserialize(d)?;
-            Ok(Self {
-                prop_name: b.prop_name,
-                dynamics: b.dynamics,
-            })
-        }
-    }
 }
 
 #[cfg(test)]
@@ -127,6 +75,14 @@ mod tests {
         let bytes = postcard::to_allocvec(&authored()).expect("serialize");
         let back: PropBody = postcard::from_bytes(&bytes).expect("deserialize");
         assert_eq!(format!("{back:?}"), format!("{:?}", authored()));
+    }
+
+    // The binary form is the plain fields in declaration order.
+    #[test]
+    fn binary_nests_the_dynamics_after_the_prop_name() {
+        let body = authored();
+        let plain = postcard::to_allocvec(&(body.prop_name, body.dynamics)).expect("serialize");
+        assert_eq!(postcard::to_allocvec(&body).expect("serialize"), plain);
     }
 
     // A body authored with no dynamics keys takes BodyDynamics' own defaults.

@@ -40,7 +40,8 @@ pub struct AnimationBlendPoint {
 /// and a run cycle stay foot-aligned while the blend moves between them, so
 /// speed changes do not slide the feet. Leave it false for members that are
 /// not cyclic gaits.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, crate::ecs::ReadableSerde)]
+#[serde(tag = "kind", rename_all = "lowercase")]
 pub enum AnimationBlend {
     /// Clips along one parameter. The parameter picks the two neighboring
     /// `points` (by ascending `value`) and blends them; outside the range
@@ -51,6 +52,7 @@ pub enum AnimationBlend {
         /// Members in ascending `value` order.
         points: Vec<AnimationBlendPoint>,
         /// Phase-sync the members (see above).
+        #[serde(default)]
         sync: bool,
     },
     /// Clips on a regular grid over two parameters, blended bilinearly
@@ -69,101 +71,9 @@ pub enum AnimationBlend {
         /// entry, each row holding one clip per `x_values` entry.
         rows: Vec<Vec<Ref<Animation>>>,
         /// Phase-sync the members (see above).
-        sync: bool,
-    },
-}
-
-// The JSON form is internally tagged, which postcard cannot read, so the serde
-// impls branch on format through two derived mirrors.
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-enum GraphBlendTagged {
-    Blend1d {
-        parameter: String,
-        points: Vec<AnimationBlendPoint>,
         #[serde(default)]
         sync: bool,
     },
-    Blend2d {
-        parameter_x: String,
-        parameter_y: String,
-        x_values: Vec<f32>,
-        y_values: Vec<f32>,
-        rows: Vec<Vec<Ref<Animation>>>,
-        #[serde(default)]
-        sync: bool,
-    },
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-enum GraphBlendPlain {
-    Blend1d {
-        parameter: String,
-        points: Vec<AnimationBlendPoint>,
-        sync: bool,
-    },
-    Blend2d {
-        parameter_x: String,
-        parameter_y: String,
-        x_values: Vec<f32>,
-        y_values: Vec<f32>,
-        rows: Vec<Vec<Ref<Animation>>>,
-        sync: bool,
-    },
-}
-
-macro_rules! graph_blend_from {
-    ($src:ident, $dst:ident, $value:expr) => {
-        match $value {
-            $src::Blend1d {
-                parameter,
-                points,
-                sync,
-            } => $dst::Blend1d {
-                parameter,
-                points,
-                sync,
-            },
-            $src::Blend2d {
-                parameter_x,
-                parameter_y,
-                x_values,
-                y_values,
-                rows,
-                sync,
-            } => $dst::Blend2d {
-                parameter_x,
-                parameter_y,
-                x_values,
-                y_values,
-                rows,
-                sync,
-            },
-        }
-    };
-}
-
-impl serde::Serialize for AnimationBlend {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let cloned = self.clone();
-        if s.is_human_readable() {
-            graph_blend_from!(AnimationBlend, GraphBlendTagged, cloned).serialize(s)
-        } else {
-            graph_blend_from!(AnimationBlend, GraphBlendPlain, cloned).serialize(s)
-        }
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for AnimationBlend {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        if d.is_human_readable() {
-            let b = GraphBlendTagged::deserialize(d)?;
-            Ok(graph_blend_from!(GraphBlendTagged, AnimationBlend, b))
-        } else {
-            let b = GraphBlendPlain::deserialize(d)?;
-            Ok(graph_blend_from!(GraphBlendPlain, AnimationBlend, b))
-        }
-    }
 }
 
 /// One state of the graph: while active it plays either a single
@@ -683,6 +593,21 @@ mod tests {
         assert_eq!(parameter, "speed");
         assert_eq!(points.len(), 3);
         assert!(sync);
+
+        // The binary form is the variant index, then the fields in order.
+        let blend = back.states[0].blend.clone().unwrap();
+        let AnimationBlend::Blend1d {
+            parameter,
+            points,
+            sync,
+        } = blend.clone()
+        else {
+            panic!("expected a 1D blendspace");
+        };
+        assert_eq!(
+            postcard::to_allocvec(&blend).unwrap(),
+            postcard::to_allocvec(&(0u32, parameter, points, sync)).unwrap()
+        );
 
         let g2: AnimationGraph = serde_json::from_value(blend2d_graph_json()).unwrap();
         let bytes = postcard::to_allocvec(&g2).unwrap();
