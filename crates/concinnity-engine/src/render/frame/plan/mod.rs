@@ -264,6 +264,14 @@ impl FramePlanner {
         &self.temporal
     }
 
+    /// Whether a frame has been planned and executed: from then on the shadow
+    /// block comes from a planned frame rather than the empty set, and
+    /// whatever that frame's shadow pass drew is queued ahead of work recorded
+    /// after it, such as a probe face.
+    pub fn frame_finished(&self) -> bool {
+        self.passes.is_some()
+    }
+
     /// Which passes the last finished frame ran, and why; `None` before one
     /// finishes.
     pub fn passes(&self) -> Option<&PassDecisions> {

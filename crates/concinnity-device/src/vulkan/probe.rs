@@ -32,9 +32,9 @@ use concinnity_engine::gfx::render_types::{self, GpuCompactParams, StreamLayout}
 use concinnity_engine::render::backend::RenderBackend;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::probe::bake::{self as bake, CAPTURE_FACES, ProbeBakeDevice};
-use concinnity_engine::render::probe::book::ProbeBook;
 use concinnity_engine::render::probe::capture::{self, PrefilterPlan, ProbePlacement};
 use concinnity_engine::render::probe::radiance::{FaceBackground, FaceStorage};
+use concinnity_engine::render::scene_state::SceneState;
 use concinnity_engine::render::shader::programs::abi::cull::CULL_GROUP;
 
 use super::allocator::PooledBuffer;
@@ -574,8 +574,8 @@ impl ProbeBakeDevice for VkContext {
     // animates its faces at.
     type Frame<'f> = f32;
 
-    fn book(&mut self) -> &mut ProbeBook {
-        &mut self.state.probes
+    fn scene_state(&mut self) -> &mut SceneState {
+        &mut self.state
     }
 
     fn probe_bake_mut(&mut self) -> &mut ProbeBake {

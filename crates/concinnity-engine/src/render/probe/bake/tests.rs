@@ -29,7 +29,7 @@ enum Fault {
     reason = "independent backend behaviors the tests toggle"
 )]
 struct Mock {
-    book: ProbeBook,
+    scene: SceneState,
     events: Vec<Event>,
     supported: bool,
     ready: bool,
@@ -45,9 +45,17 @@ struct Mock {
 }
 
 impl Mock {
+    // A device past its first frame, so captures may start.
     fn new() -> Self {
+        let mut mock = Self::unfinished();
+        crate::test_support::finish_a_frame(&mut mock.scene);
+        mock
+    }
+
+    // A device before any frame has finished.
+    fn unfinished() -> Self {
         Self {
-            book: ProbeBook::new(),
+            scene: crate::test_support::empty_scene(),
             events: Vec::new(),
             supported: true,
             ready: true,
@@ -80,8 +88,8 @@ impl ProbeBakeDevice for Mock {
     type Prefilter = usize;
     type Frame<'f> = ();
 
-    fn book(&mut self) -> &mut ProbeBook {
-        &mut self.book
+    fn scene_state(&mut self) -> &mut SceneState {
+        &mut self.scene
     }
 
     fn probe_bake_mut(&mut self) -> &mut Bake {
@@ -175,7 +183,7 @@ fn step(bake: &mut Bake, mock: &mut Mock) {
 fn run_to_idle(bake: &mut Bake, mock: &mut Mock) -> Vec<BakeReport> {
     let mut reports = Vec::new();
     for _ in 0..1000 {
-        if !mock.book.pending() && bake.capture().is_none() && bake.prefilter().is_none() {
+        if !mock.scene.probes.pending() && bake.capture().is_none() && bake.prefilter().is_none() {
             return reports;
         }
         reports.push(bake.advance(mock, &()));
@@ -197,7 +205,7 @@ fn one_probe_renders_every_face_then_convolves_every_mip_then_installs() {
     let (mut bake, mut mock) = placed(1);
     let reports = run_to_idle(&mut bake, &mut mock);
     assert_eq!(mock.drain(), one_probe_events(0));
-    assert_eq!(mock.book.count(), 1);
+    assert_eq!(mock.scene.probes.count(), 1);
     let installs: Vec<ProbeProgress> = reports.iter().filter_map(|r| r.installed).collect();
     assert_eq!(
         installs,
@@ -229,7 +237,7 @@ fn each_frame_submits_at_most_one_face_and_one_mip() {
             .count();
         assert!(faces <= 1 && mips <= 1 && starts <= 1, "{events:?}");
     }
-    assert_eq!(mock.book.count(), 3);
+    assert_eq!(mock.scene.probes.count(), 3);
 }
 
 // The first frame only builds the capture; mip 0 rides the frame that hands
@@ -250,7 +258,7 @@ fn the_next_capture_overlaps_the_previous_convolution() {
     let second_start = events.iter().position(|e| *e == Event::Start(1)).unwrap();
     let first_finish = events.iter().position(|e| *e == Event::Finish(0)).unwrap();
     assert!(second_start < first_finish, "{events:?}");
-    assert_eq!(mock.book.count(), 2);
+    assert_eq!(mock.scene.probes.count(), 2);
 }
 
 #[test]
@@ -277,7 +285,7 @@ fn installs_follow_placement_order() {
         })
         .collect();
     assert_eq!(finished, [0, 1, 2, 3]);
-    for (i, record) in mock.book.records().iter().enumerate() {
+    for (i, record) in mock.scene.probes.records().iter().enumerate() {
         assert_eq!(record.probe_pos[0], i as f32);
     }
 }
@@ -303,7 +311,7 @@ fn the_install_waits_for_the_convolution_to_retire() {
     for _ in 0..50 {
         step(&mut bake, &mut mock);
     }
-    assert_eq!(mock.book.count(), 0);
+    assert_eq!(mock.scene.probes.count(), 0);
     assert!(bake.prefilter().is_some());
     mock.mips_retire = true;
     let report = bake.advance(&mut mock, &());
@@ -337,16 +345,16 @@ fn a_scene_that_is_not_ready_keeps_the_queue() {
         step(&mut bake, &mut mock);
     }
     assert!(mock.drain().is_empty());
-    assert!(mock.book.pending());
+    assert!(mock.scene.probes.pending());
     mock.ready = true;
     run_to_idle(&mut bake, &mut mock);
-    assert_eq!(mock.book.count(), 2);
+    assert_eq!(mock.scene.probes.count(), 2);
 }
 
 #[test]
 fn an_unsupported_device_abandons_the_queue_and_keeps_what_installed() {
     let (mut bake, mut mock) = placed(3);
-    while mock.book.count() < 1 {
+    while mock.scene.probes.count() < 1 {
         step(&mut bake, &mut mock);
     }
     // The install frame handed probe 1 to the convolution; the next one starts
@@ -363,8 +371,8 @@ fn an_unsupported_device_abandons_the_queue_and_keeps_what_installed() {
             prefilter: Some(1)
         }]
     );
-    assert!(!mock.book.pending());
-    assert_eq!(mock.book.count(), 1);
+    assert!(!mock.scene.probes.pending());
+    assert_eq!(mock.scene.probes.count(), 1);
     assert!(bake.capture().is_none() && bake.prefilter().is_none());
 }
 
@@ -379,7 +387,7 @@ fn an_idle_bake_asks_the_device_nothing() {
 fn fail_at(fault: Fault) -> (Bake, Mock, Vec<BakeReport>) {
     let (mut bake, mut mock) = placed(3);
     // Let the first probe install so the failure has something to keep.
-    while mock.book.count() < 1 {
+    while mock.scene.probes.count() < 1 {
         step(&mut bake, &mut mock);
     }
     mock.fault = Some(fault);
@@ -400,10 +408,10 @@ fn a_failed_step_abandons_both_slots_and_the_queue() {
         let failures: Vec<&BakeFailure> =
             reports.iter().filter_map(|r| r.failed.as_ref()).collect();
         assert_eq!(failures.len(), 1);
-        assert_eq!(failures[0].kept, mock.book.count());
-        assert!(!mock.book.pending());
+        assert_eq!(failures[0].kept, mock.scene.probes.count());
+        assert!(!mock.scene.probes.pending());
         assert!(bake.capture().is_none() && bake.prefilter().is_none());
-        assert!(mock.book.count() >= 1);
+        assert!(mock.scene.probes.count() >= 1);
     }
 }
 
@@ -424,7 +432,7 @@ fn a_failed_face_releases_the_capture_through_the_device() {
             },
         ]
     );
-    assert_eq!(mock.book.count(), 0);
+    assert_eq!(mock.scene.probes.count(), 0);
 }
 
 #[test]
@@ -458,7 +466,7 @@ fn placing_again_abandons_the_bake_in_flight_and_requeues() {
     );
     run_to_idle(&mut bake, &mut mock);
     assert_eq!(mock.drain(), one_probe_events(0));
-    assert_eq!(mock.book.count(), 1);
+    assert_eq!(mock.scene.probes.count(), 1);
 }
 
 #[test]
@@ -467,8 +475,8 @@ fn a_cube_array_that_cannot_grow_keeps_the_sky() {
     let mut mock = Mock::new();
     mock.reserve_fails = true;
     assert!(bake.place(&mut mock, placements(3), false).is_err());
-    assert!(!mock.book.pending());
-    assert_eq!(mock.book.header().count, 0);
+    assert!(!mock.scene.probes.pending());
+    assert_eq!(mock.scene.probes.header().count, 0);
 }
 
 #[test]
@@ -477,10 +485,10 @@ fn a_prop_probe_reserves_its_cube_after_the_placements() {
     let mut mock = Mock::new();
     bake.place(&mut mock, placements(2), true).unwrap();
     assert_eq!(mock.reserved, 3);
-    assert_eq!(mock.book.prop_cube(), Some(2));
+    assert_eq!(mock.scene.probes.prop_cube(), Some(2));
     mock.reserve_fails = true;
     assert!(bake.place(&mut mock, placements(2), true).is_err());
-    assert_eq!(mock.book.prop_cube(), None, "no room keeps the sky");
+    assert_eq!(mock.scene.probes.prop_cube(), None, "no room keeps the sky");
 }
 
 #[test]
@@ -659,15 +667,15 @@ fn bake_action_never_starts_a_second_bake_while_one_is_in_flight() {
 fn a_request_is_placed_on_the_next_step() {
     let mut bake = Bake::default();
     let mut mock = Mock::new();
-    mock.book.request(placements(2), true);
-    assert!(!mock.book.pending());
+    mock.scene.probes.request(placements(2), true);
+    assert!(!mock.scene.probes.pending());
     assert_eq!(mock.reserved, 0);
     let report = bake.advance(&mut mock, &());
     assert!(report.dropped.is_none());
     assert_eq!(mock.reserved, 3);
-    assert!(mock.book.take_request().is_none());
+    assert!(mock.scene.probes.take_request().is_none());
     run_to_idle(&mut bake, &mut mock);
-    assert_eq!(mock.book.count(), 2);
+    assert_eq!(mock.scene.probes.count(), 2);
 }
 
 // A request the cube array cannot hold is dropped, and the step says why.
@@ -676,11 +684,11 @@ fn a_request_the_cube_array_cannot_hold_is_dropped() {
     let mut bake = Bake::default();
     let mut mock = Mock::new();
     mock.reserve_fails = true;
-    mock.book.request(placements(3), false);
+    mock.scene.probes.request(placements(3), false);
     let report = bake.advance_prefilter(&mut mock);
     assert!(report.dropped.is_some());
-    assert!(!mock.book.pending());
-    assert_eq!(mock.book.header().count, 0);
+    assert!(!mock.scene.probes.pending());
+    assert_eq!(mock.scene.probes.header().count, 0);
 }
 
 // The device reads its slots as empty while it is lent the bake, and gets the
@@ -695,4 +703,20 @@ fn a_lent_bake_returns_to_the_device() {
     });
     assert!(report.failed.is_none(), "{:?}", report.failed);
     assert!(mock.bake.capture().is_some());
+}
+
+// A queued probe waits for a finished frame, whose shadows its faces shade
+// with, and starts on the step after one.
+#[test]
+fn a_queued_capture_waits_for_a_finished_frame() {
+    let mut bake = Bake::default();
+    let mut mock = Mock::unfinished();
+    bake.place(&mut mock, placements(1), false).unwrap();
+    step(&mut bake, &mut mock);
+    assert!(bake.capture().is_none());
+    assert!(!mock.drain().contains(&Event::Start(0)));
+    crate::test_support::finish_a_frame(&mut mock.scene);
+    step(&mut bake, &mut mock);
+    assert!(bake.capture().is_some());
+    assert!(mock.drain().contains(&Event::Start(0)));
 }

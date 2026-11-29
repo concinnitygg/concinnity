@@ -60,9 +60,9 @@ use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::probe::bake::{
     self as bake, CAPTURE_FACES, ProbeBakeDevice, capture_ring_slot,
 };
-use concinnity_engine::render::probe::book::ProbeBook;
 use concinnity_engine::render::probe::capture::{self, PrefilterPlan, ProbePlacement};
 use concinnity_engine::render::probe::radiance::FaceStorage;
+use concinnity_engine::render::scene_state::SceneState;
 use concinnity_engine::render::uniforms::DaylightBlock;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -387,8 +387,8 @@ impl ProbeBakeDevice for MtlContext {
     type Prefilter = PrefilteringBake;
     type Frame<'f> = ProbeFrame<'f>;
 
-    fn book(&mut self) -> &mut ProbeBook {
-        &mut self.state.probes
+    fn scene_state(&mut self) -> &mut SceneState {
+        &mut self.state
     }
 
     fn probe_bake_mut(&mut self) -> &mut ProbeBake {

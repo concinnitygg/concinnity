@@ -35,8 +35,7 @@
 //! Known V1 simplifications (documented intentionally; mirror Metal where noted):
 //!   * Static + instanced geometry only -- skinned meshes are not captured into the
 //!     probe (no per-bake deformed buffer yet). They still receive probe reflections.
-//!   * Single bounce + cold-first-frame lighting (the shadow map may be unpopulated when
-//!     a probe bakes on an early frame), exactly like Metal.
+//!   * Single bounce, exactly like Metal.
 
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::render_types;
@@ -47,9 +46,9 @@ use concinnity_engine::render::planar_reflection::PixelRect;
 use concinnity_engine::render::probe::bake::{
     self as bake, CAPTURE_FACES, ProbeBakeDevice, capture_ring_slot,
 };
-use concinnity_engine::render::probe::book::ProbeBook;
 use concinnity_engine::render::probe::capture::{self, PrefilterPlan, ProbePlacement};
 use concinnity_engine::render::probe::radiance::{FaceBackground, FaceStorage};
+use concinnity_engine::render::scene_state::SceneState;
 use concinnity_engine::render::uniforms::DaylightBlock;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D12::*;
@@ -866,8 +865,8 @@ impl ProbeBakeDevice for DxContext {
     // animates its faces at.
     type Frame<'f> = f32;
 
-    fn book(&mut self) -> &mut ProbeBook {
-        &mut self.state.probes
+    fn scene_state(&mut self) -> &mut SceneState {
+        &mut self.state
     }
 
     fn probe_bake_mut(&mut self) -> &mut ProbeBake {

@@ -192,10 +192,12 @@ fn a_finished_frame_leaves_its_pass_decisions() {
     assert!(planner.passes().is_none());
     let plan = planner.plan(&view, &inputs(&lights, resident())).unwrap();
     assert!(planner.passes().is_none(), "planning alone keeps nothing");
+    assert!(!planner.frame_finished(), "no frame has finished yet");
     let decisions = plan.passes;
     assert!(decisions.get(PassId::Main).runs);
     planner.finish(plan);
     assert_eq!(planner.passes(), Some(&decisions));
+    assert!(planner.frame_finished());
 }
 
 #[test]
