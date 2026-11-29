@@ -1,4 +1,4 @@
-use super::super::scan::{defines_helper, identifiers, strip_comments, struct_fields};
+use super::super::scan::{defines_helper, strip_comments, struct_fields};
 use super::*;
 use crate::render::shader::programs::raymarch::{self, Family};
 use crate::render::shader::source::SourceFile;
@@ -131,6 +131,7 @@ fn every_field_of_a_returned_struct_is_listed() {
 
 #[cfg(feature = "schema")]
 mod rustdoc {
+    use super::super::super::scan::identifiers;
     use super::*;
     use crate::components::SdfVolume;
     use crate::ecs::schema::Schema;

@@ -18,6 +18,7 @@ use concinnity_engine::gfx::render_types::{
     NUM_SHADOW_CASCADES, SKINNED_STREAM, ShadowPassPush, ShadowUniforms,
 };
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::environment::grass::frame::GrassPasses;
 use concinnity_engine::render::shader::programs::abi::shadow::metal as shadow;
 use concinnity_engine::render::shadow::bias;
 use concinnity_engine::render::uniforms::grass::GrassCascadeGpu;
@@ -82,7 +83,7 @@ impl MtlContext {
         raymarch_view: Option<&crate::metal::raymarch::RaymarchView>,
         // This frame's grass, whose casting blades draw into each cascade it
         // casts into after that cascade's rasterized casters.
-        grass: Option<&crate::metal::grass::GrassFrame>,
+        grass: Option<&GrassPasses>,
     ) -> RenderResult<u32> {
         // Without a cascade array there is nothing to render into.
         if !self.shadow.enabled {

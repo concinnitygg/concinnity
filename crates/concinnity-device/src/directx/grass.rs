@@ -21,17 +21,17 @@ use std::cell::RefCell;
 use concinnity_engine::environment::planet::Rebase;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::environment::grass::bend::GRASS_BEND_WORDS;
-use concinnity_engine::render::environment::grass::lod::{
-    GRASS_BAND_REGION, GRASS_LOD_COUNT, GRASS_LOD_VERTEX_STRIDE, GRASS_REGION_COUNT,
+use concinnity_engine::render::environment::grass::frame::{
+    GrassPasses, GrassPyramid, GrassRequest,
 };
+use concinnity_engine::render::environment::grass::lod::GRASS_REGION_COUNT;
 use concinnity_engine::render::environment::grass::{
-    FRAME_PLANET_TILE_RECORDS, FRAME_TILE_RECORDS, GrassBender, GrassCamera, GrassField,
-    GrassFrameState, GrassPass, GrassView,
+    FRAME_PLANET_TILE_RECORDS, FRAME_TILE_RECORDS, GrassField, GrassFrameState, GrassPass,
 };
 use concinnity_engine::render::render_graph::GpuSpan;
 use concinnity_engine::render::uniforms::grass::{
     GRASS_ARGS_BYTES, GRASS_ARGS_STRIDE, GpuGrassBlade, GrassBendParams, GrassCascadeGpu,
-    GrassParams, GrassTileGpu, PlanetGrassTileGpu, grass_args_offset,
+    GrassParams, GrassTileGpu, PlanetGrassTileGpu,
 };
 use concinnity_engine::render::{backend::pass_timing, shadow::bias};
 use windows::Win32::Graphics::Direct3D::{
@@ -404,47 +404,28 @@ impl GrassResources {
     }
 }
 
-// One run of the blade kernel, as the frame's passes read it.
-#[derive(Clone, Copy)]
-pub(in crate::directx) struct GrassPlacement {
-    params_gva: u64,
-    args_offset: u64,
-    dispatch: [u32; 3],
-}
-
-impl GrassPlacement {
-    fn of(params_gva: u64, pass: &GrassPass) -> Self {
-        Self {
-            params_gva,
-            args_offset: grass_args_offset(pass.params.args_slot) as u64,
-            dispatch: pass.dispatch,
-        }
-    }
-}
-
-// One frame's grass inputs, prepared before the fan-out so every pass that
-// draws or dispatches grass reads the same blocks.
+// One frame's grass runs and where their blocks and records live this frame,
+// prepared before the fan-out so every pass that draws or dispatches grass
+// reads the same blocks.
 pub(in crate::directx) struct GrassFrame {
-    view: GrassPlacement,
-    // The cascade's run, when the grass casts this frame.
-    shadow: Option<GrassPlacement>,
+    passes: GrassPasses,
+    view_gva: u64,
+    // The cascade's block, when the grass casts this frame.
+    shadow_gva: Option<u64>,
     bend_gva: u64,
-    bend_dispatch: [u32; 3],
     planet_tiles_gva: u64,
     tiles_gva: u64,
 }
 
-// What a frame's grass is prepared from.
-#[derive(Clone, Copy)]
-pub(in crate::directx) struct GrassRequest<'a> {
-    pub frame_idx: usize,
-    pub cam_pos: [f32; 3],
-    // The unjittered view-projection.
-    pub vp: [[f32; 4]; 4],
-    pub elapsed: f32,
-    // The grass casts into the shadow cascades this frame.
-    pub cast: bool,
-    pub benders: &'a [GrassBender],
+impl GrassFrame {
+    // The view's run, or the cascades' when `cast`, with its block's address.
+    fn run(&self, cast: bool) -> Option<(&GrassPass, u64)> {
+        if cast {
+            self.passes.shadow.as_ref().zip(self.shadow_gva)
+        } else {
+            Some((&self.passes.view, self.view_gva))
+        }
+    }
 }
 
 impl DxContext {
@@ -479,62 +460,30 @@ impl DxContext {
         }
     }
 
-    // Write this frame's grass blocks for `request`, advancing the field's
-    // history. `None` when the world grows no grass.
+    // Write this frame's grass blocks for `request` into frame `frame_idx`,
+    // advancing the field's history. `None` when the world grows no grass.
     pub(in crate::directx) fn prepare_grass_frame(
         &self,
-        request: GrassRequest<'_>,
+        frame_idx: usize,
+        request: &GrassRequest<'_>,
     ) -> Option<GrassFrame> {
         let grass = self.grass.as_ref()?;
-        let GrassRequest {
-            frame_idx,
-            cam_pos,
-            vp,
-            elapsed,
-            cast,
-            benders,
-        } = request;
-        // The pyramid holds last frame's depth once one has been built, tested
-        // through the view-projection the draw cull tests through.
-        let hiz = self.cull.hiz.as_ref().and_then(|h| {
-            self.state
-                .planner
-                .temporal()
-                .occlusion()
-                .grass_hiz([h.width as f32, h.height as f32], h.mip_count)
+        let pyramid = self.cull.hiz.as_ref().map(|h| GrassPyramid {
+            size: [h.width, h.height],
+            mip_count: h.mip_count,
         });
-        let view = GrassView {
-            camera: GrassCamera {
-                position: cam_pos,
-                vp,
-                focal: self.grass_lod.get().map_or(1.0, |l| l.focal),
-                hiz,
-            },
-            elapsed,
-            shadow: cast
-                .then(|| {
-                    let to_light = self.state.lights.sun().direction;
-                    let tallest = grass.field.blade_height;
-                    self.state.planner.shadow.grass_view(to_light, tallest)
-                })
-                .flatten(),
-            benders,
-        };
+        let lod = self.grass_lod.get();
         let mut state = grass.state.borrow_mut();
-        let frame = state.frame(&grass.field, &self.state, &view);
-        let view_gva = grass.params.write(frame_idx, &frame.view.params)?;
-        let shadow = match frame.shadow {
-            Some(pass) => Some(GrassPlacement::of(
-                grass.shadow_params.write(frame_idx, &pass.params)?,
-                &pass,
-            )),
+        let frame = state.prepare(&grass.field, &self.state, request, pyramid, lod);
+        let shadow_gva = match &frame.shadow {
+            Some(pass) => Some(grass.shadow_params.write(frame_idx, &pass.params)?),
             None => None,
         };
         Some(GrassFrame {
-            view: GrassPlacement::of(view_gva, &frame.view),
-            shadow,
+            passes: frame.passes(),
+            view_gva: grass.params.write(frame_idx, &frame.view.params)?,
+            shadow_gva,
             bend_gva: grass.bend_params.write(frame_idx, &frame.bend.params)?,
-            bend_dispatch: frame.bend.dispatch,
             planet_tiles_gva: grass
                 .planet_tiles
                 .write_bytes(frame_idx, bytemuck::cast_slice(frame.planet_tile_records()))?,
@@ -554,7 +503,7 @@ impl DxContext {
         let Some(grass) = &self.grass else {
             return;
         };
-        let [x, y, z] = frame.bend_dispatch;
+        let [x, y, z] = frame.passes.bend.dispatch;
         // SAFETY: the command list is recording, and the bend root signature is owned by `grass`.
         unsafe { cmd.SetComputeRootSignature(&grass.pipelines.bend_root_sig) };
         // SAFETY: the bend PSO is owned by `grass` and matches the root signature above.
@@ -575,17 +524,9 @@ impl DxContext {
         cmd: &ID3D12GraphicsCommandList,
         frame: &GrassFrame,
     ) {
-        let (Some(grass), Some(shadow)) = (&self.grass, frame.shadow.as_ref()) else {
-            return;
-        };
-        self.place_blades(
-            cmd,
-            grass,
-            frame,
-            shadow,
-            &grass.shadow_blades,
-            &grass.shadow_args,
-        );
+        if let Some(grass) = &self.grass {
+            self.place_blades(cmd, grass, frame, true);
+        }
     }
 
     // Draw the casting blades into each cascade in `cascades` (one bit each),
@@ -598,18 +539,18 @@ impl DxContext {
         frame: &GrassFrame,
         cascades: GrassShadowCascades<'_>,
     ) {
-        let (Some(grass), Some(shadow)) = (&self.grass, frame.shadow.as_ref()) else {
+        let (Some(grass), Some((shadow, shadow_gva))) = (&self.grass, frame.run(true)) else {
             return;
         };
-        let coarsest = shadow.args_offset + ((GRASS_LOD_COUNT - 1) * GRASS_ARGS_STRIDE) as u64;
+        let coarsest = shadow.coarsest_args_offset() as u64;
         let mut draws = 0;
         self.timed(cmd, frame_idx, GpuSpan::GrassShadowDraw, || {
             // SAFETY: the shadow root signature is owned by `grass`.
             unsafe { cmd.SetGraphicsRootSignature(&grass.pipelines.shadow_root_sig) };
             // SAFETY: the shadow PSO is owned by `grass` and matches the root signature above.
             unsafe { cmd.SetPipelineState(&grass.pipelines.shadow) };
-            // SAFETY: `shadow.params_gva` addresses the casting blades' live placement constants.
-            unsafe { cmd.SetGraphicsRootConstantBufferView(0, shadow.params_gva) };
+            // SAFETY: `shadow_gva` addresses the casting blades' live placement constants.
+            unsafe { cmd.SetGraphicsRootConstantBufferView(0, shadow_gva) };
             let blades_gva = com::gpu_va(&grass.shadow_blades);
             // SAFETY: the shadow blade buffer is owned by `grass` and was filled by its placement.
             unsafe { cmd.SetGraphicsRootShaderResourceView(1, blades_gva) };
@@ -657,33 +598,40 @@ impl DxContext {
         let Some(grass) = &self.grass else {
             return;
         };
-        self.place_blades(cmd, grass, frame, &frame.view, &grass.blades, &grass.args);
+        self.place_blades(cmd, grass, frame, false);
     }
 
-    // One run of the blade kernel for `placement`, reading `frame`'s planet
-    // tile and tile records, appending to `blades` and filling `args`.
+    // One run of the blade kernel for the view, or the cascades when `cast`,
+    // reading `frame`'s planet tile and tile records, appending to the run's
+    // blades and filling its draw arguments.
     fn place_blades(
         &self,
         cmd: &ID3D12GraphicsCommandList,
         grass: &GrassResources,
         frame: &GrassFrame,
-        placement: &GrassPlacement,
-        blades: &ID3D12Resource,
-        args: &ID3D12Resource,
+        cast: bool,
     ) {
-        let [x, y, z] = placement.dispatch;
+        let Some((pass, params_gva)) = frame.run(cast) else {
+            return;
+        };
+        let (blades, args) = if cast {
+            (&grass.shadow_blades, &grass.shadow_args)
+        } else {
+            (&grass.blades, &grass.args)
+        };
+        let [x, y, z] = pass.dispatch;
         // SAFETY: the command list is recording, and the generate root signature is owned by
         // `grass`.
         unsafe { cmd.SetComputeRootSignature(&grass.pipelines.generate_root_sig) };
         // SAFETY: the generate PSO is owned by `grass` and matches the root signature above.
         unsafe { cmd.SetPipelineState(&grass.pipelines.generate) };
-        // SAFETY: `placement.params_gva` addresses this placement's live constants.
-        unsafe { cmd.SetComputeRootConstantBufferView(0, placement.params_gva) };
+        // SAFETY: `params_gva` addresses this run's live constants.
+        unsafe { cmd.SetComputeRootConstantBufferView(0, params_gva) };
         let blades_gva = com::gpu_va(blades);
-        // SAFETY: the caller's blade buffer is owned by `grass` and outlives the dispatch.
+        // SAFETY: the run's blade buffer is owned by `grass` and outlives the dispatch.
         unsafe { cmd.SetComputeRootUnorderedAccessView(1, blades_gva) };
         let args_gva = com::gpu_va(args);
-        // SAFETY: the caller's args buffer is owned by `grass` and outlives the dispatch.
+        // SAFETY: the run's args buffer is owned by `grass` and outlives the dispatch.
         unsafe { cmd.SetComputeRootUnorderedAccessView(2, args_gva) };
         let heights_gva = com::gpu_va(&grass.heights);
         // SAFETY: the height field is owned by `grass`.
@@ -739,7 +687,7 @@ impl DxContext {
             unsafe { cmd.SetGraphicsRootConstantBufferView(1, main_view_gva) };
             // SAFETY: `gb_view_gva` is the caller's live pre-pass view block.
             unsafe { cmd.SetGraphicsRootConstantBufferView(2, gb_view_gva) };
-            let params_gva = frame.view.params_gva;
+            let params_gva = frame.view_gva;
             // SAFETY: the root signature declares the grass params CBV, and the block is live.
             unsafe {
                 cmd.SetGraphicsRootConstantBufferView(PREPASS_GRASS_PARAMS_PARAM, params_gva);
@@ -765,7 +713,7 @@ impl DxContext {
             return;
         };
         self.timed(cmd, frame_idx, GpuSpan::GrassDraw, || {
-            let params_gva = frame.view.params_gva;
+            let params_gva = frame.view_gva;
             // SAFETY: the main pass is recording on `cmd`, and its bound root signature declares
             // the grass params CBV.
             unsafe { cmd.SetGraphicsRootConstantBufferView(MAIN_GRASS_PARAMS_PARAM, params_gva) };
@@ -789,15 +737,13 @@ impl DxContext {
         unsafe { cmd.SetPipelineState(&pipelines.levels) };
         // SAFETY: setting the topology only needs a recording command list.
         unsafe { cmd.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP) };
-        for region in 0..GRASS_REGION_COUNT {
-            if region == GRASS_BAND_REGION {
+        for draw in frame.passes.view.region_draws() {
+            if draw.band_starts {
                 // SAFETY: the band PSO is owned by `grass` and shares the levels' root signature.
                 unsafe { cmd.SetPipelineState(&pipelines.band) };
             }
-            let first_vertex = u32::saturating_from(region) * GRASS_LOD_VERTEX_STRIDE;
             // SAFETY: parameter 0 of the bound root signature is one root-constant DWORD.
-            unsafe { cmd.set_graphics_root_constants(FIRST_VERTEX_PARAM, &first_vertex) };
-            let args_offset = frame.view.args_offset + (region * GRASS_ARGS_STRIDE) as u64;
+            unsafe { cmd.set_graphics_root_constants(FIRST_VERTEX_PARAM, &draw.first_vertex) };
             // SAFETY: the args buffer is in INDIRECT_ARGUMENT for this pass, and `args_offset`
             // names one whole record of it.
             unsafe {
@@ -805,7 +751,7 @@ impl DxContext {
                     &grass.draw_signature,
                     1,
                     &grass.args,
-                    args_offset,
+                    draw.args_offset as u64,
                     None::<&ID3D12Resource>,
                     0,
                 );

@@ -26,6 +26,7 @@ use concinnity_engine::gfx::projection::focal_px;
 use concinnity_engine::gfx::render_types::ReceiverBounds;
 use concinnity_engine::profile::FrameSpans;
 use concinnity_engine::render::backend::{FrameParams, RenderBackend, WindowControl};
+use concinnity_engine::render::environment::grass::frame::GrassRequest;
 use concinnity_engine::render::environment::water::host::WaterHost as _;
 use concinnity_engine::render::frame::plan::{FrameDevice, FramePlan, drive_frame};
 use concinnity_engine::render::post::device::PostExtent;
@@ -310,18 +311,8 @@ impl FrameDevice for MtlContext {
         // The grass kernel's inputs, advanced only on a frame whose graph runs it,
         // so the draw-argument slot it fills alternates frame to frame.
         let grass_started = std::time::Instant::now();
-        let grass_frame = (plan.inputs.grass_enabled && !plan.inputs.world_hidden)
-            .then(|| {
-                self.prepare_grass_frame(crate::metal::grass::GrassRequest {
-                    cam_pos,
-                    vp: plan.camera.cur_vp,
-                    elapsed,
-                    cast: plan.inputs.grass_shadow_enabled,
-                    benders: grass_benders,
-                    ring_slot,
-                })
-            })
-            .flatten();
+        let grass_frame = GrassRequest::of(plan, grass_benders)
+            .and_then(|request| self.prepare_grass_frame(ring_slot, &request));
         self.state.spans.set(FrameSpans {
             grass_us: concinnity_host::clock::micros_since(grass_started),
             ..self.state.spans.get()

@@ -25,6 +25,7 @@ use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::frustum::Frustum;
 use concinnity_engine::gfx::render_types::{GpuDrawArgs, GpuObjectData};
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::environment::grass::frame::GrassPasses;
 use concinnity_engine::render::shader::programs::abi::history::SNAPSHOT_GROUP;
 use concinnity_engine::render::uniforms::{GBufferView, ModelHistoryParams};
 
@@ -704,7 +705,7 @@ impl VkContext {
         // The frame's planned view block, collapsed onto this frame's own camera
         // when no pass reads motion.
         block: &GBufferView,
-        grass: Option<&crate::vulkan::grass::GrassFrame>,
+        grass: Option<&GrassPasses>,
     ) {
         if gb.frame(frame_idx).is_none() {
             return;

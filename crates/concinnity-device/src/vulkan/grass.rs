@@ -22,18 +22,18 @@ use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::environment::planet::Rebase;
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::environment::grass::bend::GRASS_BEND_WORDS;
-use concinnity_engine::render::environment::grass::lod::{
-    GRASS_BAND_REGION, GRASS_LOD_COUNT, GRASS_REGION_COUNT,
+use concinnity_engine::render::environment::grass::frame::{
+    GrassPasses, GrassPyramid, GrassRequest,
 };
+use concinnity_engine::render::environment::grass::lod::GRASS_REGION_COUNT;
 use concinnity_engine::render::environment::grass::{
-    FRAME_PLANET_TILE_RECORDS, FRAME_TILE_RECORDS, GrassBender, GrassCamera, GrassField,
-    GrassFrameState, GrassPass, GrassView,
+    FRAME_PLANET_TILE_RECORDS, FRAME_TILE_RECORDS, GrassField, GrassFrameState, GrassPass,
 };
 use concinnity_engine::render::render_graph::GpuSpan;
 use concinnity_engine::render::shader::pipeline_set::PipelineHost as _;
 use concinnity_engine::render::uniforms::grass::{
-    GRASS_ARGS_BYTES, GRASS_ARGS_STRIDE, GpuGrassBlade, GrassBendParams, GrassCascadeGpu,
-    GrassParams, GrassTileGpu, PlanetGrassTileGpu, grass_args_offset,
+    GRASS_ARGS_BYTES, GpuGrassBlade, GrassBendParams, GrassCascadeGpu, GrassParams, GrassTileGpu,
+    PlanetGrassTileGpu,
 };
 use concinnity_engine::render::{backend::pass_timing, shadow::bias};
 
@@ -678,43 +678,6 @@ impl GrassResources {
     }
 }
 
-// One run of the blade kernel, as the frame's passes read it.
-#[derive(Clone, Copy)]
-struct GrassPlacement {
-    args_offset: u64,
-    dispatch: [u32; 3],
-}
-
-impl GrassPlacement {
-    fn of(pass: &GrassPass) -> Self {
-        Self {
-            args_offset: grass_args_offset(pass.params.args_slot) as u64,
-            dispatch: pass.dispatch,
-        }
-    }
-}
-
-// One frame's grass inputs, prepared before the fan-out.
-pub(in crate::vulkan) struct GrassFrame {
-    view: GrassPlacement,
-    // The cascade's run, when the grass casts this frame.
-    shadow: Option<GrassPlacement>,
-    bend_dispatch: [u32; 3],
-}
-
-// What a frame's grass is prepared from.
-#[derive(Clone, Copy)]
-pub(in crate::vulkan) struct GrassRequest<'a> {
-    pub frame_idx: usize,
-    pub cam_pos: [f32; 3],
-    // The unjittered view-projection.
-    pub vp: [[f32; 4]; 4],
-    pub elapsed: f32,
-    // The grass casts into the shadow cascades this frame.
-    pub cast: bool,
-    pub benders: &'a [GrassBender],
-}
-
 impl VkContext {
     // Size the grass's visible-blade buffers for render targets `size` pixels
     // across and down, and point frame `frame_idx`'s sets at them. Called
@@ -752,63 +715,28 @@ impl VkContext {
         }
     }
 
-    // Write this frame's grass blocks for `request`, advancing the field's
-    // history. `None` when the world grows no grass.
+    // Write this frame's grass blocks for `request` into frame `frame_idx`,
+    // advancing the field's history. `None` when the world grows no grass.
     pub(in crate::vulkan) fn prepare_grass_frame(
         &self,
-        request: GrassRequest<'_>,
-    ) -> Option<GrassFrame> {
+        frame_idx: usize,
+        request: &GrassRequest<'_>,
+    ) -> Option<GrassPasses> {
         let grass = self.grass.as_ref()?;
-        let GrassRequest {
-            frame_idx,
-            cam_pos,
-            vp,
-            elapsed,
-            cast,
-            benders,
-        } = request;
-        // The pyramid holds last frame's depth once a pyramid at this
-        // resolution has been built, tested through the view-projection the
-        // draw cull tests through.
-        let hiz = self.cull.hiz.as_ref().and_then(|h| {
-            self.state
-                .planner
-                .temporal()
-                .occlusion()
-                .grass_hiz([h.width as f32, h.height as f32], h.mip_count)
+        let pyramid = self.cull.hiz.as_ref().map(|h| GrassPyramid {
+            size: [h.width, h.height],
+            mip_count: h.mip_count,
         });
-        let view = GrassView {
-            camera: GrassCamera {
-                position: cam_pos,
-                vp,
-                focal: self.grass_lod.map_or(1.0, |l| l.focal),
-                hiz,
-            },
-            elapsed,
-            shadow: cast
-                .then(|| {
-                    let to_light = self.state.lights.sun().direction;
-                    let tallest = grass.field.blade_height;
-                    self.state.planner.shadow.grass_view(to_light, tallest)
-                })
-                .flatten(),
-            benders,
-        };
         let mut state = grass.state.borrow_mut();
-        let frame = state.frame(&grass.field, &self.state, &view);
+        let frame = state.prepare(&grass.field, &self.state, request, pyramid, self.grass_lod);
         grass.params[frame_idx].write_val(0, &frame.view.params);
         grass.bend_params[frame_idx].write_val(0, &frame.bend.params);
         grass.planet_tiles[frame_idx].write_slice(0, frame.planet_tile_records());
         grass.tiles[frame_idx].write_slice(0, frame.tile_records());
-        let shadow = frame.shadow.map(|pass| {
+        if let Some(pass) = &frame.shadow {
             grass.shadow_params[frame_idx].write_val(0, &pass.params);
-            GrassPlacement::of(&pass)
-        });
-        Some(GrassFrame {
-            view: GrassPlacement::of(&frame.view),
-            shadow,
-            bend_dispatch: frame.bend.dispatch,
-        })
+        }
+        Some(frame.passes())
     }
 
     // Encode the `GrassBend` node: relax the bend field and stamp this frame's
@@ -817,12 +745,12 @@ impl VkContext {
         &self,
         rec: &Recorder<'_>,
         frame_idx: usize,
-        frame: &GrassFrame,
+        frame: &GrassPasses,
     ) {
         let Some(grass) = &self.grass else {
             return;
         };
-        let [x, y, z] = frame.bend_dispatch;
+        let [x, y, z] = frame.bend.dispatch;
         rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &grass.pipelines.bend);
         rec.bind_descriptor_sets(
             vk::PipelineBindPoint::COMPUTE,
@@ -840,7 +768,7 @@ impl VkContext {
         &self,
         rec: &Recorder<'_>,
         frame_idx: usize,
-        frame: &GrassFrame,
+        frame: &GrassPasses,
     ) {
         let (Some(grass), Some(shadow)) = (&self.grass, frame.shadow.as_ref()) else {
             return;
@@ -862,14 +790,14 @@ impl VkContext {
         &self,
         rec: &Recorder<'_>,
         frame_idx: usize,
-        frame: &GrassFrame,
+        frame: &GrassPasses,
         cascade: &GrassCascadeGpu,
         timed: bool,
     ) {
         let (Some(grass), Some(shadow)) = (&self.grass, frame.shadow.as_ref()) else {
             return;
         };
-        let coarsest = shadow.args_offset + ((GRASS_LOD_COUNT - 1) * GRASS_ARGS_STRIDE) as u64;
+        let coarsest = shadow.coarsest_args_offset() as u64;
         let draw = || {
             rec.bind_pipeline(vk::PipelineBindPoint::GRAPHICS, &grass.pipelines.shadow);
             rec.bind_descriptor_sets(
@@ -901,7 +829,7 @@ impl VkContext {
         &self,
         rec: &Recorder<'_>,
         frame_idx: usize,
-        frame: &GrassFrame,
+        frame: &GrassPasses,
     ) {
         let Some(grass) = &self.grass else {
             return;
@@ -915,13 +843,13 @@ impl VkContext {
         );
     }
 
-    // One run of the blade kernel for `placement` over `kernel_set`.
+    // One run of the blade kernel for `pass` over `kernel_set`.
     fn place_blades(
         &self,
         rec: &Recorder<'_>,
         frame_idx: usize,
         grass: &GrassResources,
-        placement: &GrassPlacement,
+        pass: &GrassPass,
         kernel_set: vk::DescriptorSet,
     ) {
         // The kernel's layout takes the Hi-Z read set, which exists whenever
@@ -929,7 +857,7 @@ impl VkContext {
         let Some(hiz) = &self.cull.hiz else {
             return;
         };
-        let [x, y, z] = placement.dispatch;
+        let [x, y, z] = pass.dispatch;
         rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &grass.pipelines.generate);
         rec.bind_descriptor_sets(
             vk::PipelineBindPoint::COMPUTE,
@@ -948,7 +876,7 @@ impl VkContext {
         &self,
         rec: &Recorder<'_>,
         frame_idx: usize,
-        frame: &GrassFrame,
+        frame: &GrassPasses,
     ) {
         let (Some(grass), Some(&gbuffer_set)) =
             (&self.grass, self.cull.gbuffer_sets.get(frame_idx))
@@ -981,7 +909,7 @@ impl VkContext {
         &self,
         rec: &Recorder<'_>,
         frame_idx: usize,
-        frame: &GrassFrame,
+        frame: &GrassPasses,
     ) {
         let Some(grass) = &self.grass else {
             return;
@@ -1008,7 +936,7 @@ impl VkContext {
         &self,
         rec: &Recorder<'_>,
         grass: &GrassResources,
-        frame: &GrassFrame,
+        frame: &GrassPasses,
         pipelines: &GrassDrawPipelines,
         layout: &OwnedPipelineLayout,
         sets: &[vk::DescriptorSet],
@@ -1016,15 +944,14 @@ impl VkContext {
         rec.bind_pipeline(vk::PipelineBindPoint::GRAPHICS, &pipelines.levels);
         // The caller passes sets built against `layout`.
         rec.bind_descriptor_sets(vk::PipelineBindPoint::GRAPHICS, layout, 0, sets, &[]);
-        for region in 0..GRASS_REGION_COUNT {
-            if region == GRASS_BAND_REGION {
+        for draw in frame.view.region_draws() {
+            if draw.band_starts {
                 // The band pipeline shares the level pipeline's layout and formats, so
                 // the sets bound above stay valid under it.
                 rec.bind_pipeline(vk::PipelineBindPoint::GRAPHICS, &pipelines.band);
             }
-            let offset = frame.view.args_offset + (region * GRASS_ARGS_STRIDE) as u64;
-            // `offset` names one whole record of the args buffer.
-            rec.draw_indirect(grass.args.buffer(), offset, 1, 0);
+            // `args_offset` names one whole record of the args buffer.
+            rec.draw_indirect(grass.args.buffer(), draw.args_offset as u64, 1, 0);
         }
         self.inc_draw_calls(u32::saturating_from(GRASS_REGION_COUNT));
     }

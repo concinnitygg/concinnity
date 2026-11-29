@@ -11,6 +11,7 @@ use crate::metal::depth::CLEAR_DEPTH;
 use crate::metal::error::allocation_failed;
 use concinnity_engine::gfx::mesh_payload::Vertex;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::environment::grass::frame::GrassPasses;
 use concinnity_engine::render::shader::programs::abi::main::metal as main;
 use concinnity_engine::render::uniforms::{GBufferView, ViewUniforms};
 use objc2::rc::Retained;
@@ -184,7 +185,7 @@ pub(in crate::metal) struct GbufferGpuBuffers<'a> {
     pub deformed_current: Option<&'a Retained<ProtocolObject<dyn objc2_metal::MTLBuffer>>>,
     pub deformed_prev: Option<&'a Retained<ProtocolObject<dyn objc2_metal::MTLBuffer>>>,
     // This frame's grass inputs, when the grass kernel ran.
-    pub grass: Option<&'a crate::metal::grass::GrassFrame>,
+    pub grass: Option<&'a GrassPasses>,
 }
 
 // Whether a G-buffer pass starts the G-buffer afresh or draws over what the

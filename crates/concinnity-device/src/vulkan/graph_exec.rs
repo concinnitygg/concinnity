@@ -33,6 +33,7 @@ use concinnity_core::math::{SaturatingFrom, narrow_f32};
 use concinnity_engine::profile::FrameSpans;
 use concinnity_engine::render::backend::FrameParams;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::environment::grass::frame::{GrassPasses, GrassRequest};
 use concinnity_engine::render::frame::plan::FramePlan;
 use concinnity_engine::render::particles::ParticleFrame;
 use concinnity_engine::render::planar_reflection::PlanarFramePlan;
@@ -105,7 +106,7 @@ struct VkPassRecorder<'a, 'p> {
     device: &'a Device,
     params: &'a GraphFrameParams<'p>,
     particle: Option<&'a ParticleFrame>,
-    grass: Option<&'a super::grass::GrassFrame>,
+    grass: Option<&'a GrassPasses>,
     registry: &'a BarrierRegistry,
     alias: &'a AliasRows<vk::Image>,
 }
@@ -413,20 +414,8 @@ impl VkContext {
         // only on a frame whose graph runs the kernel, so the draw-argument
         // slot it fills alternates frame to frame.
         let grass_started = std::time::Instant::now();
-        let grass_frame = graph
-            .pass(PassId::Grass)
-            .is_some()
-            .then(|| {
-                self.prepare_grass_frame(super::grass::GrassRequest {
-                    frame_idx: params.frame_idx,
-                    cam_pos: params.plan.cam_pos,
-                    vp: params.plan.camera.cur_vp,
-                    elapsed: narrow_f32(params.frame.elapsed),
-                    cast: graph.pass(PassId::GrassShadow).is_some(),
-                    benders: params.frame.grass_benders,
-                })
-            })
-            .flatten();
+        let grass_frame = GrassRequest::of(params.plan, params.frame.grass_benders)
+            .and_then(|request| self.prepare_grass_frame(params.frame_idx, &request));
         self.state.spans.set(FrameSpans {
             grass_us: concinnity_host::clock::micros_since(grass_started),
             ..self.state.spans.get()
@@ -718,7 +707,7 @@ impl VkContext {
         rec: &Recorder<'_>,
         params: &GraphFrameParams<'_>,
         particle_frame: Option<&ParticleFrame>,
-        grass_frame: Option<&super::grass::GrassFrame>,
+        grass_frame: Option<&GrassPasses>,
     ) -> RenderResult<()> {
         match pass_id {
             PassId::Cull => {

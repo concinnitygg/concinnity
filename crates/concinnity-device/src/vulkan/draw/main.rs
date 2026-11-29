@@ -14,6 +14,7 @@
 
 use ash::vk;
 use concinnity_engine::gfx::render_types::SKINNED_STREAM;
+use concinnity_engine::render::environment::grass::frame::GrassPasses;
 
 use super::super::context::VkContext;
 use crate::vulkan::graph_exec::GraphFrameParams;
@@ -28,7 +29,7 @@ impl VkContext {
         &self,
         rec: &Recorder<'_>,
         params: &GraphFrameParams<'_>,
-        grass: Option<&crate::vulkan::grass::GrassFrame>,
+        grass: Option<&GrassPasses>,
     ) {
         let (frame_idx, world_hidden) = (params.frame_idx, params.frame.world_hidden);
         let extent = self.targets.render_extent;

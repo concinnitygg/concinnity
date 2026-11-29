@@ -15,20 +15,19 @@ use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::environment::planet::Rebase;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::environment::grass::bend::GRASS_BEND_WORDS;
-use concinnity_engine::render::environment::grass::lod::{
-    GRASS_BAND_REGION, GRASS_LOD_COUNT, GRASS_REGION_COUNT,
+use concinnity_engine::render::environment::grass::frame::{
+    GrassPasses, GrassPyramid, GrassRequest,
 };
+use concinnity_engine::render::environment::grass::lod::GRASS_REGION_COUNT;
 use concinnity_engine::render::environment::grass::{
-    FRAME_PLANET_TILE_RECORDS, FRAME_TILE_RECORDS, GrassBendPass, GrassBender, GrassCamera,
-    GrassField, GrassFrameState, GrassPass, GrassView,
+    FRAME_PLANET_TILE_RECORDS, FRAME_TILE_RECORDS, GrassField, GrassFrameState, GrassPass,
 };
 use concinnity_engine::render::shader::programs::abi::grass::metal as grass;
 use concinnity_engine::render::shader::programs::abi::grass::{BEND_GROUP, GENERATE_GROUP};
 use concinnity_engine::render::shader::programs::abi::main::metal as slots;
 use concinnity_engine::render::shadow::bias;
 use concinnity_engine::render::uniforms::grass::{
-    GRASS_ARGS_BYTES, GRASS_ARGS_STRIDE, GpuGrassBlade, GrassCascadeGpu, GrassTileGpu,
-    PlanetGrassTileGpu, grass_args_offset,
+    GRASS_ARGS_BYTES, GpuGrassBlade, GrassCascadeGpu, GrassTileGpu, PlanetGrassTileGpu,
 };
 use concinnity_engine::render::uniforms::{GBufferView, ViewUniforms};
 use objc2::rc::Retained;
@@ -114,14 +113,6 @@ impl GrassPipelines {
             shadow: build_shadow_pipeline(device, hot_reload)?,
         })
     }
-}
-
-// One frame's grass runs, as the frame's passes read them.
-pub(in crate::metal) struct GrassFrame {
-    view: GrassPass,
-    // The cascade's run, when the grass casts this frame.
-    shadow: Option<GrassPass>,
-    bend: GrassBendPass,
 }
 
 // The grass field and what draws it: built once at init when the world grows
@@ -351,20 +342,6 @@ fn build_shadow_pipeline(
         .map_err(|e| RenderError::ShaderCompile(format!("grass shadow pipeline state: {e:?}")))
 }
 
-// What a frame's grass is prepared from.
-#[derive(Clone, Copy)]
-pub(in crate::metal) struct GrassRequest<'a> {
-    pub cam_pos: [f32; 3],
-    // The unjittered view-projection.
-    pub vp: [[f32; 4]; 4],
-    pub elapsed: f32,
-    // The grass casts into the shadow cascades this frame.
-    pub cast: bool,
-    pub benders: &'a [GrassBender],
-    // The frame-in-flight slot this frame writes, past its fence.
-    pub ring_slot: usize,
-}
-
 impl MtlContext {
     // Carry the grass into the frame the world moved to.
     pub(in crate::metal) fn rebase_grass(&mut self, rebase: &Rebase) {
@@ -373,51 +350,24 @@ impl MtlContext {
         }
     }
 
-    // This frame's grass work for `request`, advancing the field's history, with
-    // its tile and planet tile records written into the ring slot's buffers.
+    // This frame's grass work for `request`, advancing the field's history,
+    // with its tile and planet tile records written into ring slot
+    // `ring_slot`'s buffers, which the frame that last used it has released.
     // `None` when the world grows no grass.
     pub(in crate::metal) fn prepare_grass_frame(
         &mut self,
-        request: GrassRequest<'_>,
-    ) -> Option<GrassFrame> {
-        let GrassRequest {
-            cam_pos,
-            vp,
-            elapsed,
-            cast,
-            benders,
-            ring_slot,
-        } = request;
-        let tallest = self.grass.as_ref().map_or(0.0, |g| g.field.blade_height);
-        let shadow = cast
-            .then(|| {
-                let to_light = self.state.lights.sun().direction;
-                self.state.planner.shadow.grass_view(to_light, tallest)
-            })
-            .flatten();
-        // The pyramid holds last frame's depth once the cull has seen a frame
-        // through, and is tested through last frame's view-projection.
-        let hiz = self.cull.hiz.as_ref().and_then(|h| {
-            self.state
-                .planner
-                .temporal()
-                .occlusion()
-                .grass_hiz([h.width as f32, h.height as f32], h.mip_count)
+        ring_slot: usize,
+        request: &GrassRequest<'_>,
+    ) -> Option<GrassPasses> {
+        let pyramid = self.cull.hiz.as_ref().map(|h| GrassPyramid {
+            size: [h.width, h.height],
+            mip_count: h.mip_count,
         });
         let grass = self.grass.as_mut()?;
-        let camera = GrassCamera {
-            position: cam_pos,
-            vp,
-            focal: self.grass_lod.map_or(1.0, |l| l.focal),
-            hiz,
-        };
-        let view = GrassView {
-            camera,
-            elapsed,
-            shadow,
-            benders,
-        };
-        let frame = grass.state.frame(&grass.field, &self.state, &view);
+        let frame =
+            grass
+                .state
+                .prepare(&grass.field, &self.state, request, pyramid, self.grass_lod);
         grass.slot = ring_slot % grass.planet_tiles.len();
         let records = frame.planet_tile_records();
         let dst = &grass.planet_tiles[grass.slot];
@@ -441,11 +391,7 @@ impl MtlContext {
                 tiles.len(),
             );
         }
-        Some(GrassFrame {
-            view: frame.view,
-            shadow: frame.shadow,
-            bend: frame.bend,
-        })
+        Some(frame.passes())
     }
 
     // A compute encoder timed as `pass`.
@@ -476,7 +422,7 @@ impl MtlContext {
     pub(in crate::metal) fn encode_grass_bend(
         &self,
         cmd_buf: &ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
-        frame: &GrassFrame,
+        frame: &GrassPasses,
     ) -> RenderResult<()> {
         let Some(grass) = &self.grass else {
             return Ok(());
@@ -493,7 +439,7 @@ impl MtlContext {
     pub(in crate::metal) fn encode_grass(
         &self,
         cmd_buf: &ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
-        frame: &GrassFrame,
+        frame: &GrassPasses,
     ) -> RenderResult<()> {
         let Some(grass) = &self.grass else {
             return Ok(());
@@ -508,7 +454,7 @@ impl MtlContext {
     pub(in crate::metal) fn encode_grass_shadow(
         &self,
         cmd_buf: &ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
-        frame: &GrassFrame,
+        frame: &GrassPasses,
     ) -> RenderResult<()> {
         let (Some(grass), Some(pass)) = (&self.grass, frame.shadow.as_ref()) else {
             return Ok(());
@@ -555,7 +501,7 @@ impl MtlContext {
     pub(in crate::metal) fn encode_grass_shadow_draw(
         &self,
         enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
-        frame: &GrassFrame,
+        frame: &GrassPasses,
         cascade: &GrassCascadeGpu,
     ) -> u32 {
         let (Some(grass), Some(pass)) = (&self.grass, frame.shadow.as_ref()) else {
@@ -573,8 +519,7 @@ impl MtlContext {
         enc.set_vertex_value(&pass.params, SHADOW_PARAMS_INDEX);
         enc.set_vertex_buffer(&grass.shadow_blades, 0, SHADOW_BLADES_INDEX);
         enc.set_vertex_value(cascade, SHADOW_CASCADE_INDEX);
-        let coarsest =
-            grass_args_offset(pass.params.args_slot) + (GRASS_LOD_COUNT - 1) * GRASS_ARGS_STRIDE;
+        let coarsest = pass.coarsest_args_offset();
         // SAFETY: the args buffer holds GRASS_ARGS_SLOTS whole slots of
         // GRASS_LOD_COUNT draw-argument records and the offset names the
         // coarsest record of one; the kernel that filled it was committed ahead
@@ -595,7 +540,7 @@ impl MtlContext {
     pub(in crate::metal) fn encode_grass_prepass(
         &self,
         enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
-        frame: &GrassFrame,
+        frame: &GrassPasses,
         main: &ViewUniforms,
         gbuffer: &GBufferView,
     ) -> u32 {
@@ -618,7 +563,7 @@ impl MtlContext {
     pub(in crate::metal) fn encode_grass_main(
         &self,
         enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
-        frame: &GrassFrame,
+        frame: &GrassPasses,
         view: &ViewUniforms,
     ) -> u32 {
         let Some(grass) = &self.grass else {
@@ -639,15 +584,14 @@ impl MtlContext {
         enc: &ProtocolObject<dyn MTLRenderCommandEncoder>,
         grass: &GrassState,
         pipelines: &GrassDrawPipelines,
-        frame: &GrassFrame,
+        frame: &GrassPasses,
     ) {
         enc.set_pipeline(&pipelines.levels);
         enc.setCullMode(MTLCullMode::None);
         enc.set_vertex_value(&frame.view.params, PARAMS_INDEX);
         enc.set_vertex_buffer(&grass.blades, 0, BLADES_INDEX);
-        let slot = grass_args_offset(frame.view.params.args_slot);
-        for region in 0..GRASS_REGION_COUNT {
-            if region == GRASS_BAND_REGION {
+        for draw in frame.view.region_draws() {
+            if draw.band_starts {
                 enc.set_pipeline(&pipelines.band);
             }
             // SAFETY: the args buffer holds GRASS_ARGS_SLOTS whole slots of
@@ -658,7 +602,7 @@ impl MtlContext {
                 enc.drawPrimitives_indirectBuffer_indirectBufferOffset(
                     MTLPrimitiveType::TriangleStrip,
                     &grass.args,
-                    slot + region * GRASS_ARGS_STRIDE,
+                    draw.args_offset,
                 );
             }
         }

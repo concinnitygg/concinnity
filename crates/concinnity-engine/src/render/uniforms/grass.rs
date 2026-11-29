@@ -102,7 +102,7 @@ pub struct GrassLayerGpu {
 /// detail levels, and the layers in reach. Every member a `float4` row, a run
 /// of four scalars, or a whole layer, so the constant-buffer and storage
 /// layouts agree on every target.
-#[derive(Copy, Clone, Debug, PartialEq, bytemuck::NoUninit)]
+#[derive(Copy, Clone, Debug, PartialEq, bytemuck::NoUninit, bytemuck::Zeroable)]
 #[repr(C)]
 pub struct GrassParams {
     /// Camera position the kernel measures distance from.

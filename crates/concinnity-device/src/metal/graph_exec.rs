@@ -77,6 +77,7 @@ use concinnity_core::fanout::FanOut as _;
 use concinnity_core::math::narrow_f32;
 use concinnity_engine::render::backend::FrameParams;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::environment::grass::frame::GrassPasses;
 use concinnity_engine::render::frame::plan::FramePlan;
 use concinnity_engine::render::particles::ParticleFrame;
 use concinnity_engine::render::planar_reflection::PlanarFramePlan;
@@ -157,7 +158,7 @@ pub(in crate::metal) struct GraphFrameParams<'a> {
     pub draw_args_buffer: Option<&'a Retained<ProtocolObject<dyn MTLBuffer>>>,
     // This frame's grass inputs. `Some` only when the `Grass` pass is in the
     // graph this frame (matches `FrameGraphInputs::grass_enabled`).
-    pub grass: Option<&'a super::grass::GrassFrame>,
+    pub grass: Option<&'a GrassPasses>,
     // Pre-TAA scene texture that `TaaResolve` reads (the SSR resolve
     // output when SSR is on, otherwise the raw `hdr_resolve`). `Some`
     // only when the `TaaResolve` pass is in the graph this frame.

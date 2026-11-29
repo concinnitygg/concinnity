@@ -18,6 +18,7 @@
 //! combo.
 use concinnity_engine::gfx::render_types;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::environment::grass::frame::GrassPasses;
 use concinnity_engine::render::planar_reflection::PixelRect;
 use concinnity_engine::render::post::reflection_path::ReflectionPath;
 use concinnity_engine::render::probe::radiance::{FaceBackground, FaceStorage};
@@ -69,7 +70,7 @@ pub(in crate::metal) struct GpuFrameBuffers<'a> {
 #[derive(Clone, Copy)]
 pub(in crate::metal) struct MainPassExtras<'a> {
     pub world_hidden: bool,
-    pub grass: Option<&'a crate::metal::grass::GrassFrame>,
+    pub grass: Option<&'a GrassPasses>,
 }
 
 // Off-screen attachments `encode_main_into_face` renders into. At one sample

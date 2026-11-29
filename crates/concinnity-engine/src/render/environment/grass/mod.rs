@@ -30,6 +30,7 @@ pub mod bend;
 pub mod canopy;
 pub mod canopy_table;
 pub mod clumping;
+pub mod frame;
 mod ground;
 pub mod litter;
 pub mod lod;

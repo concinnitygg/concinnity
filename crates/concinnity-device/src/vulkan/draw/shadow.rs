@@ -23,6 +23,7 @@
 use ash::vk;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::render_types::{self, SKINNED_STREAM, ShadowPassPush};
+use concinnity_engine::render::environment::grass::frame::GrassPasses;
 use concinnity_engine::render::uniforms::grass::GrassCascadeGpu;
 
 use super::super::context::VkContext;
@@ -54,7 +55,7 @@ impl VkContext {
         elapsed: f32,
         // This frame's grass, whose cascade blades draw into the nearest
         // cascade after its rasterized casters, when it casts this frame.
-        grass: Option<&crate::vulkan::grass::GrassFrame>,
+        grass: Option<&GrassPasses>,
     ) {
         if !self.shadow.enabled() {
             return;
