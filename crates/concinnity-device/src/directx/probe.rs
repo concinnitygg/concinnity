@@ -50,6 +50,7 @@ use concinnity_engine::render::probe::bake::{
 use concinnity_engine::render::probe::book::ProbeBook;
 use concinnity_engine::render::probe::capture::{self, PrefilterPlan, ProbePlacement};
 use concinnity_engine::render::probe::radiance::{FaceBackground, FaceStorage};
+use concinnity_engine::render::uniforms::DaylightBlock;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -204,15 +205,6 @@ impl DxContext {
         crate::probe_report::report_probe_bake(report);
     }
 
-    // Run `f` over the bake with this context as its device. The slots are lent
-    // to `f`, so the context reads them as empty for the call.
-    fn with_probe_bake<R>(&mut self, f: impl FnOnce(&mut ProbeBake, &mut Self) -> R) -> R {
-        let mut bake = std::mem::take(&mut self.probe.bake);
-        let out = f(&mut bake, self);
-        self.probe.bake = bake;
-        out
-    }
-
     // Whether the GPU has finished everything submitted up to `fence_value`.
     fn fence_reached(&self, fence_value: u64) -> bool {
         // SAFETY: the fence was created from this device; the query only reads.
@@ -306,25 +298,11 @@ impl DxContext {
         // Per-face ViewUniforms CBVs, the only per-face binding.
         // The capture renders with the real env IBL (so the scene carries ambient
         // lighting), exactly like the main pass minus the SSR/RT resolve.
-        let prefilter_mip_count = self.scene.env_map.prefilter_mip_count as f32;
+        let shading = self.face_shading(elapsed, FaceStorage::PROBE, &DaylightBlock::OFF);
         let mut view_cbvs = Vec::with_capacity(CAPTURE_FACES);
         let mut view_gvas = Vec::with_capacity(CAPTURE_FACES);
         for face in 0..CAPTURE_FACES {
-            let vp = capture::face_view_projection(eye, face);
-            let view_mat = capture::face_view_matrix(eye, face);
-            let view =
-                super::draw::ViewUniforms::face(concinnity_engine::render::uniforms::FaceCamera {
-                    vp,
-                    view: view_mat,
-                    cam_pos: eye,
-                    elapsed,
-                    prefilter_mip_count,
-                    sky_rot: self.state.view.sky_rot,
-                    irradiance: self.irradiance_lane(),
-                    pre_exposure: FaceStorage::PROBE.scale(),
-                    daylight: concinnity_engine::render::uniforms::DaylightBlock::OFF,
-                    tile_morph: self.state.tile_morph_view(),
-                });
+            let view = super::draw::ViewUniforms::face(&shading.probe_face(eye, face));
             let cbv = alloc.alloc_buffer(
                 VIEW_CBV_BYTES,
                 D3D12_HEAP_TYPE_UPLOAD,
@@ -890,6 +868,10 @@ impl ProbeBakeDevice for DxContext {
 
     fn book(&mut self) -> &mut ProbeBook {
         &mut self.state.probes
+    }
+
+    fn probe_bake_mut(&mut self) -> &mut ProbeBake {
+        &mut self.probe.bake
     }
 
     // The capture renders through the bindless GPU cull into the reserved ring

@@ -28,7 +28,6 @@ use ash::vk;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::frustum::Frustum;
 use concinnity_engine::gfx::render_types::CaptureTiles;
-use concinnity_engine::gfx::render_types::TileMorphView;
 use concinnity_engine::gfx::render_types::{self, GpuCompactParams, StreamLayout};
 use concinnity_engine::render::backend::RenderBackend;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
@@ -54,7 +53,7 @@ use crate::vulkan::owned::{OwnedDescriptorPool, VkDevice};
 use crate::vulkan::record::Recorder;
 use crate::vulkan::rendering::ImageUse;
 use concinnity_engine::render::uniforms::cull::CullView;
-use concinnity_engine::render::uniforms::{DaylightBlock, FaceCamera};
+use concinnity_engine::render::uniforms::{DaylightBlock, FaceShading};
 
 // What a runtime capture bakes: face size, mip count, GGX sample count and firefly
 // clamp, shared with the DirectX and Metal backends (and with the build-time CPU
@@ -142,26 +141,16 @@ impl VkContext {
         crate::probe_report::report_probe_bake(report);
     }
 
-    // Run `f` over the bake with this context as its device. The slots are lent
-    // to `f`, so the context reads them as empty for the call.
-    fn with_probe_bake<R>(&mut self, f: impl FnOnce(&mut ProbeBake, &mut Self) -> R) -> R {
-        let mut bake = std::mem::take(&mut self.probe.bake);
-        let out = f(&mut bake, self);
-        self.probe.bake = bake;
-        out
-    }
-
     // Rewrite the in-flight capture's face view uniforms from the live scene,
     // after an environment reload changed the prefilter mip count they carry. The
     // caller has idled the device.
     pub(super) fn rewrite_probe_capture_views(&self) {
         if let Some(rendering) = self.probe.bake.capture() {
-            rendering.write_face_views(
-                self.scene.prefilter_mip_count,
-                self.irradiance_lane(),
-                self.state.view.sky_rot,
-                self.state.tile_morph_view(),
-            );
+            rendering.write_face_views(&self.face_shading(
+                rendering.elapsed,
+                FaceStorage::PROBE,
+                &DaylightBlock::OFF,
+            ));
         }
     }
 
@@ -589,6 +578,10 @@ impl ProbeBakeDevice for VkContext {
         &mut self.state.probes
     }
 
+    fn probe_bake_mut(&mut self) -> &mut ProbeBake {
+        &mut self.probe.bake
+    }
+
     // The capture renders through the bindless GPU cull, which never comes or
     // goes after init.
     fn capture_supported(&self) -> bool {
@@ -673,12 +666,11 @@ impl ProbeBakeDevice for VkContext {
             face_cmds: Vec::with_capacity(CAPTURE_FACES),
             face_fences: Vec::with_capacity(CAPTURE_FACES),
         };
-        rendering.write_face_views(
-            self.scene.prefilter_mip_count,
-            self.irradiance_lane(),
-            self.state.view.sky_rot,
-            self.state.tile_morph_view(),
-        );
+        rendering.write_face_views(&self.face_shading(
+            rendering.elapsed,
+            FaceStorage::PROBE,
+            &DaylightBlock::OFF,
+        ));
         Ok(rendering)
     }
 
@@ -809,28 +801,9 @@ impl RenderingBake {
     // the sky the capture lights with. The reflection scope stays empty: no resolve
     // runs over a probe face, so the bake captures the full forward probe
     // specular -- here the sky, since the bake binds an EMPTY ProbeSet.
-    fn write_face_views(
-        &self,
-        prefilter_mip_count: u32,
-        irradiance: f32,
-        sky_rot: [[f32; 4]; 3],
-        tile_morph: TileMorphView,
-    ) {
-        let eye = self.eye;
+    fn write_face_views(&self, shading: &FaceShading) {
         for (face, buf) in self.bake.view_bufs.iter().enumerate() {
-            let view = ViewUniforms::face(FaceCamera {
-                vp: capture::face_view_projection(eye, face),
-                view: capture::face_view_matrix(eye, face),
-                cam_pos: eye,
-                elapsed: self.elapsed,
-                prefilter_mip_count: prefilter_mip_count as f32,
-                sky_rot,
-                irradiance,
-                pre_exposure: FaceStorage::PROBE.scale(),
-                daylight: DaylightBlock::OFF,
-                tile_morph,
-            });
-            buf.write_val(0, &view);
+            buf.write_val(0, &ViewUniforms::face(&shading.probe_face(self.eye, face)));
         }
     }
 

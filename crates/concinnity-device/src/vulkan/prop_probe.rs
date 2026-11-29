@@ -16,11 +16,11 @@ use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::render_types::{GpuDrawArgs, GpuObjectData};
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::probe::bake::CAPTURE_FACES;
+use concinnity_engine::render::probe::book::ProbeBook;
 use concinnity_engine::render::probe::capture::{self, PrefilterPlan};
-use concinnity_engine::render::probe::prop::{PropProbeFrame, prop_probe_plan};
-use concinnity_engine::render::probe::prop_schedule::PropProbeSchedule;
+use concinnity_engine::render::probe::prop::prop_probe_plan;
+use concinnity_engine::render::probe::prop_schedule::{PropProbeHost, PropProbeSchedule};
 use concinnity_engine::render::probe::radiance::{FaceBackground, FaceStorage};
-use concinnity_engine::render::uniforms::FaceCamera;
 
 use super::allocator::PooledBuffer;
 use super::compact::{CompactBuffers, DrawLists};
@@ -162,11 +162,11 @@ impl PropProbe {
     }
 }
 
-impl VkContext {
+impl PropProbeHost for VkContext {
     // Whether this backend can capture the world's prop probe: the bindless
     // cull and packing it draws through, the convolution kernels, and a cube
     // for it.
-    pub(in crate::vulkan) fn prop_probe_supported(&self) -> bool {
+    fn prop_probe_supported(&self) -> bool {
         self.cull.cull_kernels.is_some()
             && self.cull.compact.is_some()
             && self.cull.bindless_pipeline_layout.is_some()
@@ -175,27 +175,32 @@ impl VkContext {
             && self.probe.prop.schedule.available(&self.state.probes)
     }
 
-    // This frame's prop probe, ahead of the probe records and the graph: where
-    // the `PropProbe` node captures, and the probe's record, which the shaders
-    // read after the node has filled the cube. A frame whose graph does not
-    // run the node withdraws the record.
-    pub(in crate::vulkan) fn prepare_prop_probe(
-        &mut self,
-        frame: Option<PropProbeFrame>,
-        enabled: bool,
-    ) {
-        let ready = enabled && self.prop_probe_supported();
-        let schedule = &mut self.probe.prop.schedule;
-        let Some(frame) = schedule.admit(&mut self.state.probes, frame, ready) else {
-            return;
-        };
-        let built = self.ensure_prop_capture(frame.resolution);
-        let schedule = &mut self.probe.prop.schedule;
-        if !schedule.settle(&mut self.state.probes, frame, built) {
-            self.probe.prop.gpu = None;
-        }
+    fn prop_probe_schedule(&mut self) -> (&mut PropProbeSchedule, &mut ProbeBook) {
+        (&mut self.probe.prop.schedule, &mut self.state.probes)
     }
 
+    // Build the capture for faces of `resolution` texels, unless the one held
+    // already matches. The replaced capture's resources retire through the
+    // allocator and the device's retire queue, after the frames still reading
+    // them.
+    fn ensure_prop_capture(&mut self, resolution: u32) -> RenderResult<()> {
+        let key = self
+            .prop_capture_key(resolution)
+            .ok_or_else(|| RenderError::Other("probe: no cube array for the prop probe".into()))?;
+        if self.probe.prop.gpu.as_ref().is_some_and(|g| g.key == key) {
+            return Ok(());
+        }
+        self.probe.prop.gpu = None;
+        self.probe.prop.gpu = Some(PropProbeGpu::new(self, key)?);
+        Ok(())
+    }
+
+    fn drop_prop_capture(&mut self) {
+        self.probe.prop.gpu = None;
+    }
+}
+
+impl VkContext {
     // What a capture of `resolution`-texel faces is built against this frame.
     fn prop_capture_key(&self, resolution: u32) -> Option<CaptureKey> {
         let cubes = self.probe.gpu.cubes.as_ref()?;
@@ -211,22 +216,6 @@ impl VkContext {
                 .as_ref()
                 .map(super::hiz::HiZResources::read_set_view),
         })
-    }
-
-    // Build the capture for faces of `resolution` texels, unless the one held
-    // already matches. The replaced
-    // capture's resources retire through the allocator and the device's
-    // retire queue, after the frames still reading them.
-    fn ensure_prop_capture(&mut self, resolution: u32) -> RenderResult<()> {
-        let key = self
-            .prop_capture_key(resolution)
-            .ok_or_else(|| RenderError::Other("probe: no cube array for the prop probe".into()))?;
-        if self.probe.prop.gpu.as_ref().is_some_and(|g| g.key == key) {
-            return Ok(());
-        }
-        self.probe.prop.gpu = None;
-        self.probe.prop.gpu = Some(PropProbeGpu::new(self, key)?);
-        Ok(())
     }
 
     // The `PropProbe` node: the prop probe's six faces, each culled against
@@ -254,18 +243,11 @@ impl VkContext {
             width: size,
             height: size,
         };
-        let shading = FaceCamera {
-            vp: [[0.0; 4]; 4],
-            view: [[0.0; 4]; 4],
-            cam_pos: eye,
-            elapsed: concinnity_core::math::narrow_f32(params.frame.elapsed),
-            prefilter_mip_count: self.scene.prefilter_mip_count as f32,
-            sky_rot: self.state.view.sky_rot,
-            irradiance: self.irradiance_lane(),
-            pre_exposure: FaceStorage::PROBE.scale(),
-            daylight: self.state.view.daylight,
-            tile_morph: self.state.tile_morph_view(),
-        };
+        let shading = self.face_shading(
+            concinnity_core::math::narrow_f32(params.frame.elapsed),
+            FaceStorage::PROBE,
+            &self.state.view.daylight,
+        );
         let packing = FacePacking {
             set: gpu.compact_sets[f],
             lists: DrawLists {
@@ -276,12 +258,8 @@ impl VkContext {
         };
         for face in 0..CAPTURE_FACES {
             let ring = face * gpu.frames + f;
-            let view = ViewUniforms::face(FaceCamera {
-                vp: capture::face_view_projection(eye, face),
-                view: capture::face_view_matrix(eye, face),
-                ..shading
-            })
-            .with_stand_ins(frame.stand_ins());
+            let view = ViewUniforms::face(&shading.probe_face(eye, face))
+                .with_stand_ins(frame.stand_ins());
             gpu.view_bufs[ring].write_val(0, &view);
             if face > 0 {
                 Self::order_prop_face_cull(rec);

@@ -23,6 +23,7 @@ use concinnity_engine::render::frame::plan::drive_frame;
 use concinnity_engine::render::frame::plan::{
     EffectInputs, FrameDevice, FramePlan, PlanInputs, SurfaceInputs, camera_inputs,
 };
+use concinnity_engine::render::probe::prop_schedule::PropProbeHost as _;
 use concinnity_engine::render::render_graph::{
     FrameContent, PassId, ResidentFeatures, ResidentUpscaler,
 };

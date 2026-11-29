@@ -30,6 +30,7 @@ use concinnity_engine::render::environment::grass::frame::GrassRequest;
 use concinnity_engine::render::environment::water::host::WaterHost as _;
 use concinnity_engine::render::frame::plan::{FrameDevice, FramePlan, drive_frame};
 use concinnity_engine::render::post::device::PostExtent;
+use concinnity_engine::render::probe::prop_schedule::PropProbeHost as _;
 use concinnity_engine::render::rt_accel::RtUpdate;
 use concinnity_engine::render::scene_state::SceneState;
 use concinnity_engine::render::{backend::error, render_graph};

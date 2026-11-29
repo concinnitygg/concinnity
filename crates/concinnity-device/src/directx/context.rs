@@ -14,6 +14,7 @@ use concinnity_engine::render::buffers::retire_pool::RetirePool;
 use concinnity_engine::render::environment::water::host::WaterHost as _;
 use concinnity_engine::render::frame::plan::{FrameDevice, FramePlan};
 use concinnity_engine::render::post::reflection_path::ReflectionPath;
+use concinnity_engine::render::probe::prop_schedule::PropProbeHost as _;
 use concinnity_engine::render::scene_state::SceneState;
 use concinnity_engine::render::shader::reload::ShaderReload;
 use concinnity_engine::render::{

@@ -116,6 +116,24 @@ pub trait ProbeBakeDevice {
 
     /// Release bake resources the GPU may still be reading.
     fn abandon(&mut self, capture: Option<Self::Capture>, prefilter: Option<Self::Prefilter>);
+
+    /// The bake this device records.
+    fn probe_bake_mut(&mut self) -> &mut ProbeBake<Self::Capture, Self::Prefilter>;
+
+    /// Run `f` over the bake with this device lent to it. The slots are lent
+    /// to `f`, so the device reads them as empty for the call.
+    fn with_probe_bake<R>(
+        &mut self,
+        f: impl FnOnce(&mut ProbeBake<Self::Capture, Self::Prefilter>, &mut Self) -> R,
+    ) -> R
+    where
+        Self: Sized,
+    {
+        let mut bake = core::mem::take(self.probe_bake_mut());
+        let out = f(&mut bake, self);
+        *self.probe_bake_mut() = bake;
+        out
+    }
 }
 
 /// What one advance of the bake did that the renderer reports.

@@ -21,9 +21,9 @@ use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::environment::grass::frame::GrassPasses;
 use concinnity_engine::render::planar_reflection::PixelRect;
 use concinnity_engine::render::post::reflection_path::ReflectionPath;
-use concinnity_engine::render::probe::radiance::{FaceBackground, FaceStorage};
+use concinnity_engine::render::probe::radiance::FaceBackground;
 use concinnity_engine::render::shadow::probe::FaceShadow;
-use concinnity_engine::render::uniforms::{DaylightBlock, FaceCamera, StandIns, ViewUniforms};
+use concinnity_engine::render::uniforms::{FaceCamera, StandIns, ViewUniforms};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::ns_string;
@@ -39,15 +39,11 @@ use crate::metal::pass_timing::PassTimer;
 use crate::metal::scoped_encoder::ScopedEncoder;
 use concinnity_engine::render::shader::programs::abi::main::metal as main;
 
-// Camera state a main-pass encode builds its ViewUniforms from. `view` is
-// `self.view_matrix` for the on-screen main pass (and its late sibling) but
-// the caller's face view matrix for a reflection-probe face capture, so it
-// travels with the rest of the camera state rather than being read off `self`.
+// Camera state the on-screen main pass builds its ViewUniforms from.
 #[derive(Clone, Copy)]
 pub(in crate::metal) struct MainPassCamera {
     pub elapsed: f32,
     pub vp: [[f32; 4]; 4],
-    pub view: [[f32; 4]; 4],
     pub cam_pos: [f32; 3],
 }
 
@@ -103,10 +99,6 @@ pub(in crate::metal) struct FacePass<'a> {
     pub scissor: Option<PixelRect>,
     pub clusters: Option<ClusterGrid<'a>>,
     pub timer: PassTimer,
-    // The scale the face's radiance is stored at.
-    pub storage: FaceStorage,
-    // The per-point sky the face shades by.
-    pub daylight: &'a DaylightBlock,
     // What the face's ground stands in for that the face does not draw.
     pub stand_ins: StandIns,
     // What the face shows behind its geometry.
@@ -116,15 +108,13 @@ pub(in crate::metal) struct FacePass<'a> {
 }
 
 impl FacePass<'_> {
-    // The whole target through the main cull ICB, unclustered and untimed, at
-    // the probes' storage scale: the probe capture.
+    // The whole target through the main cull ICB, unclustered and untimed:
+    // the probe capture.
     pub(in crate::metal) const PROBE: FacePass<'static> = FacePass {
         icb_override: None,
         scissor: None,
         clusters: None,
         timer: PassTimer::None,
-        storage: FaceStorage::PROBE,
-        daylight: &DaylightBlock::OFF,
         stand_ins: StandIns::None,
         background: FaceBackground::Sky,
         shadow: FaceShadow::Frame,
@@ -272,14 +262,13 @@ impl MtlContext {
         Ok(draw_calls)
     }
 
-    // Render the main pass into one probe cube face or mirror target with the
-    // caller's matrices, leaving the frame's camera state alone. Depth is
-    // discarded.
+    // Render the main pass into one probe cube face or mirror target through
+    // `camera`, leaving the frame's camera state alone. Depth is discarded.
     pub(in crate::metal) fn encode_main_into_face(
         &self,
         cmd_buf: &ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
         face_targets: FaceTargets<'_>,
-        camera: MainPassCamera,
+        camera: &FaceCamera,
         gpu: GpuFrameBuffers<'_>,
         pass: FacePass<'_>,
     ) -> RenderResult<u32> {
@@ -289,16 +278,10 @@ impl MtlContext {
             resolve: face_resolve,
             resolve_slice,
         } = face_targets;
-        let MainPassCamera {
-            elapsed,
-            vp,
-            view,
-            cam_pos,
-        } = camera;
         let desc = MTLRenderPassDescriptor::new();
         let [r, g, b, a] = pass
             .background
-            .clear_color(pass.storage, self.state.view.clear_color);
+            .clear_color(camera.shading.storage, self.state.view.clear_color);
         // SAFETY: plain descriptor property setters; the subscripted slots are ones this descriptor
         // declares.
         unsafe {
@@ -348,19 +331,7 @@ impl MtlContext {
             });
         }
 
-        let view_uniforms = ViewUniforms::face(FaceCamera {
-            vp,
-            view,
-            cam_pos,
-            elapsed,
-            prefilter_mip_count: self.scene.env_map.prefilter_mip_count as f32,
-            sky_rot: self.state.view.sky_rot,
-            irradiance: self.irradiance_lane(),
-            pre_exposure: pass.storage.scale(),
-            daylight: *pass.daylight,
-            tile_morph: self.state.tile_morph_view(),
-        })
-        .with_stand_ins(pass.stand_ins);
+        let view_uniforms = ViewUniforms::face(camera).with_stand_ins(pass.stand_ins);
 
         self.bind_clusters(&encoder, pass.clusters);
         let draw_calls = self.encode_main_geometry_into(

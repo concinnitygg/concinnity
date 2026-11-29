@@ -31,8 +31,7 @@ use concinnity_core::math::{SaturatingFrom, narrow_f32};
 use concinnity_engine::gfx::render_types::ClusterParams;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::planar_reflection::{
-    self, MirrorFrame, MirrorShading, MirrorView, PLANAR_CROP_MARGIN, PixelRect, PlanarFramePlan,
-    PlanarReflectors,
+    self, MirrorFrame, MirrorView, PLANAR_CROP_MARGIN, PixelRect, PlanarFramePlan, PlanarReflectors,
 };
 use concinnity_engine::render::probe::radiance::{FaceBackground, FaceStorage};
 use windows::Win32::Graphics::Direct3D12::*;
@@ -523,15 +522,11 @@ impl DxContext {
             (set.width, set.height),
         );
         let storage = FaceStorage::mirror(&self.pre_exposure);
-        let shading = MirrorShading {
-            elapsed: narrow_f32(params.frame.elapsed),
-            prefilter_mip_count: self.scene.env_map.prefilter_mip_count as f32,
-            sky_rot: self.state.view.sky_rot,
-            irradiance: self.irradiance_lane(),
-            pre_exposure: storage.scale(),
-            daylight: self.state.view.daylight,
-            tile_morph: self.state.tile_morph_view(),
-        };
+        let shading = self.face_shading(
+            narrow_f32(params.frame.elapsed),
+            storage,
+            &self.state.view.daylight,
+        );
 
         // Per kept plane: compute the reflected matrices, write the reflected
         // view CBV, and collect the cropped reflected frustum + eye for the
@@ -542,7 +537,7 @@ impl DxContext {
         for &(slot, crop) in crops {
             let mirror = MirrorView::new(&frame, set.layout.planes()[slot], crop);
             let m = mirror.matrices;
-            let view = ViewUniforms::face(mirror.face_camera(shading));
+            let view = ViewUniforms::face(&mirror.face_camera(&shading));
             let ring = set.ring_index(slot, params.frame_idx);
             // SAFETY: `ring < planes.len() * frames`; the entry holds a
             // `ViewUniforms` before `MIRROR_CLUSTER_OFFSET`. The slot is this

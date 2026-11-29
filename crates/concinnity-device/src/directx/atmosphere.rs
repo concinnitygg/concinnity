@@ -14,9 +14,11 @@
 //! Mirrors src/metal/atmosphere.rs and src/vulkan/atmosphere.rs.
 
 use concinnity_core::math::SaturatingFrom;
+use concinnity_engine::render::probe::radiance::FaceStorage;
 use concinnity_engine::render::shader::programs::abi::atmosphere::{
     AERIAL_GROUP, SKY_CUBE_GROUP, SKY_VIEW_GROUP, TRANSMITTANCE_GROUP,
 };
+use concinnity_engine::render::uniforms::{DaylightBlock, FaceShading};
 use std::cell::Cell;
 
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
@@ -999,6 +1001,23 @@ impl DxContext {
         concinnity_engine::render::environment::sky::irradiance_lane(
             self.scene.env_map.prefilter_mip_count > 0,
             self.atmosphere.is_some(),
+        )
+    }
+
+    // How a probe face or mirror is shaded at `elapsed` seconds under the
+    // bound IBL, written at `storage`'s scale and lit by `daylight`.
+    pub(in crate::directx) fn face_shading(
+        &self,
+        elapsed: f32,
+        storage: FaceStorage,
+        daylight: &DaylightBlock,
+    ) -> FaceShading {
+        self.state.view.face_shading(
+            elapsed,
+            self.scene.env_map.prefilter_mip_count,
+            self.irradiance_lane(),
+            storage,
+            daylight,
         )
     }
 

@@ -14,12 +14,14 @@ use concinnity_engine::render::environment::atmosphere::{
     SKY_VIEW_WIDTH, SkyCubeKey, SkyCubeSchedule, TRANSMITTANCE_HEIGHT, TRANSMITTANCE_WIDTH,
     TableReadiness,
 };
+use concinnity_engine::render::probe::radiance::FaceStorage;
 use concinnity_engine::render::shader::programs::abi::atmosphere::metal::{aerial, kernel};
 use concinnity_engine::render::shader::programs::abi::atmosphere::{
     AERIAL_GROUP, IRRADIANCE_GROUP, MULTISCATTER_GROUP, SKY_CUBE_GROUP, SKY_VIEW_GROUP,
     TRANSMITTANCE_GROUP,
 };
 use concinnity_engine::render::shader::programs::abi::clouds::metal::march;
+use concinnity_engine::render::uniforms::{DaylightBlock, FaceShading};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::{NSRange, ns_string};
@@ -495,6 +497,23 @@ impl MtlContext {
         concinnity_engine::render::environment::sky::irradiance_lane(
             self.scene.env_map.prefilter_mip_count > 0,
             self.atmosphere.is_some(),
+        )
+    }
+
+    // How a probe face or mirror is shaded at `elapsed` seconds under the
+    // bound IBL, written at `storage`'s scale and lit by `daylight`.
+    pub(super) fn face_shading(
+        &self,
+        elapsed: f32,
+        storage: FaceStorage,
+        daylight: &DaylightBlock,
+    ) -> FaceShading {
+        self.state.view.face_shading(
+            elapsed,
+            self.scene.env_map.prefilter_mip_count,
+            self.irradiance_lane(),
+            storage,
+            daylight,
         )
     }
 

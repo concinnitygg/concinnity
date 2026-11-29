@@ -16,11 +16,11 @@ use concinnity_core::math::{SaturatingFrom, narrow_f32, saturating_u32};
 use concinnity_engine::render::backend::RenderBackend;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::probe::bake::CAPTURE_FACES;
+use concinnity_engine::render::probe::book::ProbeBook;
 use concinnity_engine::render::probe::capture::{self, PrefilterPlan};
-use concinnity_engine::render::probe::prop::{PropProbeFrame, prop_probe_plan};
-use concinnity_engine::render::probe::prop_schedule::PropProbeSchedule;
+use concinnity_engine::render::probe::prop::prop_probe_plan;
+use concinnity_engine::render::probe::prop_schedule::{PropProbeHost, PropProbeSchedule};
 use concinnity_engine::render::probe::radiance::{FaceBackground, FaceStorage};
-use concinnity_engine::render::uniforms::FaceCamera;
 use windows::Win32::Graphics::Direct3D12::*;
 
 use super::allocator::PooledBuffer;
@@ -127,10 +127,10 @@ fn status_stride(records: usize) -> u64 {
     align256((records * size_of::<u32>()) as u64).max(256)
 }
 
-impl DxContext {
+impl PropProbeHost for DxContext {
     // Whether this backend can capture the world's prop probe: the bindless
     // cull it draws through, the convolution kernels, and a cube for it.
-    pub(in crate::directx) fn prop_probe_supported(&self) -> bool {
+    fn prop_probe_supported(&self) -> bool {
         self.cull.main_bindless_pso.is_some()
             && self.cull.cull_kernels.is_some()
             && self.probe.prefilter.is_some()
@@ -138,30 +138,13 @@ impl DxContext {
             && self.probe.prop.schedule.available(&self.state.probes)
     }
 
-    // This frame's prop probe, ahead of the probe records and the graph: where
-    // the `PropProbe` node captures, and the probe's record, which the shaders
-    // read after the node has filled the cube. A frame whose graph does not
-    // run the node withdraws the record.
-    pub(in crate::directx) fn prepare_prop_probe(
-        &mut self,
-        frame: Option<PropProbeFrame>,
-        enabled: bool,
-    ) {
-        let ready = enabled && self.prop_probe_supported();
-        let schedule = &mut self.probe.prop.schedule;
-        let Some(frame) = schedule.admit(&mut self.state.probes, frame, ready) else {
-            return;
-        };
-        let built = self.ensure_prop_capture(frame.resolution);
-        let schedule = &mut self.probe.prop.schedule;
-        if !schedule.settle(&mut self.state.probes, frame, built) {
-            self.probe.prop.gpu = None;
-        }
+    fn prop_probe_schedule(&mut self) -> (&mut PropProbeSchedule, &mut ProbeBook) {
+        (&mut self.probe.prop.schedule, &mut self.state.probes)
     }
 
     // Build the capture for faces of `resolution` texels, unless the one held
-    // already matches. Replacing one idles the GPU first, since a command list does not keep the
-    // resources it recorded alive.
+    // already matches. Replacing one idles the GPU first, since a command list
+    // does not keep the resources it recorded alive.
     fn ensure_prop_capture(&mut self, resolution: u32) -> RenderResult<()> {
         let cubes =
             self.probe.gpu.cubes.as_ref().ok_or_else(|| {
@@ -183,6 +166,12 @@ impl DxContext {
         Ok(())
     }
 
+    fn drop_prop_capture(&mut self) {
+        self.probe.prop.gpu = None;
+    }
+}
+
+impl DxContext {
     // The `PropProbe` node: the culls of the six faces, each against its
     // face's frustum with the prop left out, into the face's region; then each
     // face drawn from its region into its layer of the capture; then the
@@ -201,26 +190,15 @@ impl DxContext {
         let f = params.frame_idx % gpu.frames;
         let eye = frame.eye();
         let size = gpu.plan.face_size();
-        let camera = FaceCamera {
-            vp: [[0.0; 4]; 4],
-            view: [[0.0; 4]; 4],
-            cam_pos: eye,
-            elapsed: narrow_f32(params.frame.elapsed),
-            prefilter_mip_count: self.scene.env_map.prefilter_mip_count as f32,
-            sky_rot: self.state.view.sky_rot,
-            irradiance: self.irradiance_lane(),
-            pre_exposure: FaceStorage::PROBE.scale(),
-            daylight: self.state.view.daylight,
-            tile_morph: self.state.tile_morph_view(),
-        };
+        let shading = self.face_shading(
+            narrow_f32(params.frame.elapsed),
+            FaceStorage::PROBE,
+            &self.state.view.daylight,
+        );
         let mut culls = [RegionCull::EMPTY; CAPTURE_FACES];
         for (face, cull) in culls.iter_mut().enumerate() {
-            let view = ViewUniforms::face(FaceCamera {
-                vp: capture::face_view_projection(eye, face),
-                view: capture::face_view_matrix(eye, face),
-                ..camera
-            })
-            .with_stand_ins(frame.stand_ins());
+            let view = ViewUniforms::face(&shading.probe_face(eye, face))
+                .with_stand_ins(frame.stand_ins());
             // SAFETY: the entry is this frame's own, sized for a `ViewUniforms`, and
             // written before the GPU reads it later on this list.
             unsafe {

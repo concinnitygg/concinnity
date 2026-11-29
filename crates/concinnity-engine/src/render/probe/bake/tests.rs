@@ -40,6 +40,8 @@ struct Mock {
     reserve_fails: bool,
     reserved: usize,
     fault: Option<Fault>,
+    // The bake `with_probe_bake` lends out.
+    bake: Bake,
 }
 
 impl Mock {
@@ -55,6 +57,7 @@ impl Mock {
             reserve_fails: false,
             reserved: 0,
             fault: None,
+            bake: Bake::default(),
         }
     }
 
@@ -79,6 +82,10 @@ impl ProbeBakeDevice for Mock {
 
     fn book(&mut self) -> &mut ProbeBook {
         &mut self.book
+    }
+
+    fn probe_bake_mut(&mut self) -> &mut Bake {
+        &mut self.bake
     }
 
     fn capture_supported(&self) -> bool {
@@ -674,4 +681,18 @@ fn a_request_the_cube_array_cannot_hold_is_dropped() {
     assert!(report.dropped.is_some());
     assert!(!mock.book.pending());
     assert_eq!(mock.book.header().count, 0);
+}
+
+// The device reads its slots as empty while it is lent the bake, and gets the
+// bake back after.
+#[test]
+fn a_lent_bake_returns_to_the_device() {
+    let (bake, mut mock) = placed(2);
+    mock.bake = bake;
+    let report = mock.with_probe_bake(|bake, mock| {
+        assert!(mock.bake.capture().is_none());
+        bake.advance(mock, &())
+    });
+    assert!(report.failed.is_none(), "{:?}", report.failed);
+    assert!(mock.bake.capture().is_some());
 }

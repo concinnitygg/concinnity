@@ -24,10 +24,12 @@ use concinnity_engine::render::environment::atmosphere::{
     SKY_VIEW_WIDTH, SkyCubeKey, SkyCubeSchedule, TRANSMITTANCE_HEIGHT, TRANSMITTANCE_WIDTH,
     TableReadiness,
 };
+use concinnity_engine::render::probe::radiance::FaceStorage;
 use concinnity_engine::render::shader::programs::ShaderProgram;
 use concinnity_engine::render::shader::programs::abi::atmosphere::{
     AERIAL_GROUP, SKY_CUBE_GROUP, SKY_VIEW_GROUP, TRANSMITTANCE_GROUP,
 };
+use concinnity_engine::render::uniforms::{DaylightBlock, FaceShading};
 
 use super::allocator::{PooledBuffer, PooledImage};
 use super::builtin_shaders::{
@@ -1117,6 +1119,23 @@ impl VkContext {
         concinnity_engine::render::environment::sky::irradiance_lane(
             self.scene.prefilter_mip_count > 0,
             self.atmosphere.is_some(),
+        )
+    }
+
+    // How a probe face or mirror is shaded at `elapsed` seconds under the
+    // bound IBL, written at `storage`'s scale and lit by `daylight`.
+    pub(in crate::vulkan) fn face_shading(
+        &self,
+        elapsed: f32,
+        storage: FaceStorage,
+        daylight: &DaylightBlock,
+    ) -> FaceShading {
+        self.state.view.face_shading(
+            elapsed,
+            self.scene.prefilter_mip_count,
+            self.irradiance_lane(),
+            storage,
+            daylight,
         )
     }
 

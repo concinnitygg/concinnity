@@ -502,7 +502,6 @@ impl MtlContext {
         let main_view = self.main_view_uniforms(&crate::metal::draw::main::MainPassCamera {
             elapsed: narrow_f32(params.frame.elapsed),
             vp: params.plan.camera.vp,
-            view: self.state.view.matrix,
             cam_pos: params.plan.cam_pos,
         });
         let raymarch_view = super::raymarch::RaymarchView::for_gbuffer(
@@ -575,7 +574,6 @@ impl MtlContext {
                 crate::metal::draw::main::MainPassCamera {
                     elapsed: narrow_f32(params.frame.elapsed),
                     vp: params.plan.camera.vp,
-                    view: self.state.view.matrix,
                     cam_pos: params.plan.cam_pos,
                 },
                 crate::metal::draw::main::GpuFrameBuffers {
@@ -616,7 +614,6 @@ impl MtlContext {
                 crate::metal::draw::main::MainPassCamera {
                     elapsed: narrow_f32(params.frame.elapsed),
                     vp: params.plan.camera.vp,
-                    view: self.state.view.matrix,
                     cam_pos: params.plan.cam_pos,
                 },
                 crate::metal::draw::main::GpuFrameBuffers {

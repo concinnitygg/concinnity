@@ -363,6 +363,28 @@ impl SceneView {
         self.tile_morph.map_or_default(|m| m.view())
     }
 
+    /// How a probe face or a mirror of this view is shaded at `elapsed`
+    /// seconds: under the bound IBL's `prefilter_mip_count` and `irradiance`
+    /// lane, written at `storage`'s scale and lit by `daylight`.
+    pub fn face_shading(
+        &self,
+        elapsed: f32,
+        prefilter_mip_count: u32,
+        irradiance: f32,
+        storage: crate::render::probe::radiance::FaceStorage,
+        daylight: &crate::render::uniforms::DaylightBlock,
+    ) -> crate::render::uniforms::FaceShading {
+        crate::render::uniforms::FaceShading {
+            elapsed,
+            prefilter_mip_count,
+            sky_rot: self.sky_rot,
+            irradiance,
+            storage,
+            daylight: *daylight,
+            tile_morph: self.tile_morph_view(),
+        }
+    }
+
     /// An identity view with no fade, cleared to `clear_color`.
     pub fn new(clear_color: [f32; 4]) -> Self {
         Self {

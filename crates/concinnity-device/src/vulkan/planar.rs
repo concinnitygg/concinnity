@@ -27,7 +27,7 @@ use concinnity_core::math::{SaturatingFrom, narrow_f32};
 use concinnity_engine::gfx::render_types::ClusterParams;
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::planar_reflection::{
-    MirrorFrame, MirrorShading, MirrorView, PLANAR_CROP_MARGIN, PlanarFramePlan, PlanarReflectors,
+    MirrorFrame, MirrorView, PLANAR_CROP_MARGIN, PlanarFramePlan, PlanarReflectors,
 };
 use concinnity_engine::render::probe::radiance::{FaceBackground, FaceStorage};
 
@@ -706,15 +706,11 @@ impl VkContext {
             (set.width, set.height),
         );
         let storage = FaceStorage::mirror(&self.pre_exposure);
-        let shading = MirrorShading {
-            elapsed: narrow_f32(params.frame.elapsed),
-            prefilter_mip_count: self.scene.prefilter_mip_count as f32,
-            sky_rot: self.state.view.sky_rot,
-            irradiance: self.irradiance_lane(),
-            pre_exposure: storage.scale(),
-            daylight: self.state.view.daylight,
-            tile_morph: self.state.tile_morph_view(),
-        };
+        let shading = self.face_shading(
+            narrow_f32(params.frame.elapsed),
+            storage,
+            &self.state.view.daylight,
+        );
         let extent = vk::Extent2D {
             width: set.width,
             height: set.height,
@@ -723,7 +719,7 @@ impl VkContext {
         for &(slot, crop) in crops {
             let mirror = MirrorView::new(&frame, set.layout.planes()[slot], crop);
             let m = mirror.matrices;
-            let view = ViewUniforms::face(mirror.face_camera(shading));
+            let view = ViewUniforms::face(&mirror.face_camera(&shading));
             let ring = slot * set.frames + params.frame_idx;
             set.view_bufs[ring].write_val(0, &view);
             // Cull the frame's camera-independent object set against the reflected
