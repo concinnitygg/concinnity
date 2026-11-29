@@ -7,17 +7,16 @@
 //! one's through `graph_events::plan_frame`.
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::environment::water::ocean::OceanPlan;
-use concinnity_engine::environment::water::ocean::foam::FoamClock;
 use concinnity_engine::environment::water::ocean::initial::initial_spectrum;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::environment::water::ocean_steps::{
+    OceanArrayShape, OceanKernel, OceanSchedule, OceanStep,
+};
 use concinnity_engine::render::render_graph::PassId;
+use concinnity_engine::render::shader::programs::abi::group::ThreadGroup;
 use concinnity_engine::render::shader::programs::abi::ocean::metal as ocean;
 use concinnity_engine::render::shader::programs::abi::ocean::{FFT_GROUP, MIP_GROUP};
-use concinnity_engine::render::uniforms::ocean::{
-    OceanFftParams, ocean_mip_groups, ocean_mip_levels,
-};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::{NSRange, ns_string};
@@ -27,7 +26,6 @@ use objc2_metal::{
     MTLSamplerMinMagFilter, MTLSamplerMipFilter, MTLSamplerState, MTLStorageMode, MTLTexture,
     MTLTextureType, MTLTextureUsage,
 };
-use std::cell::Cell;
 
 use super::builtin_shaders::{
     WATER_FFT_COLUMNS, WATER_FFT_COLUMNS_FOAM, WATER_FFT_ROWS, WATER_MIP, compute_pipeline,
@@ -75,7 +73,7 @@ pub(in crate::metal) struct OceanSim {
 }
 
 struct OceanKernels {
-    plan: OceanPlan,
+    schedule: OceanSchedule,
     rows: Kernel,
     columns: Kernel,
     // The columns kernel that also steps the foam, for a whitecapping sea.
@@ -87,10 +85,21 @@ struct OceanKernels {
     row_data: Buffer,
     // Every layer's foam, one float per texel, kept across frames.
     foam: Buffer,
-    foam_clock: Cell<FoamClock>,
     // One view per mip level of each array, every layer.
     displacement_mips: Vec<Texture>,
     slope_mips: Vec<Texture>,
+}
+
+impl OceanKernels {
+    // The pipeline that runs `kernel`, and its group.
+    fn pipeline(&self, kernel: OceanKernel) -> (&Kernel, ThreadGroup) {
+        match kernel {
+            OceanKernel::Rows => (&self.rows, FFT_GROUP),
+            OceanKernel::Columns => (&self.columns, FFT_GROUP),
+            OceanKernel::ColumnsFoam => (&self.columns_foam, FFT_GROUP),
+            OceanKernel::Mip => (&self.mip, MIP_GROUP),
+        }
+    }
 }
 
 impl OceanSim {
@@ -100,8 +109,8 @@ impl OceanSim {
     pub(in crate::metal) fn stand_in(device: &ProtocolObject<dyn MTLDevice>) -> RenderResult<Self> {
         Ok(Self {
             arrays: OceanArrays {
-                displacement: cascade_array(device, 1, 1, 1)?,
-                slopes: cascade_array(device, 1, 1, 1)?,
+                displacement: cascade_array(device, OceanArrayShape::STAND_IN)?,
+                slopes: cascade_array(device, OceanArrayShape::STAND_IN)?,
                 wake: stand_in_field(device)?,
                 sampler: build_sampler(device)?,
             },
@@ -127,16 +136,14 @@ impl OceanSim {
             Some(w) => w.field().clone(),
             None => stand_in_field(device)?,
         };
-        let size = plan.quality.size;
-        let layers = plan.layer_count();
-        let mips = ocean_mip_levels(size);
-        let displacement = cascade_array(device, size, layers, mips)?;
-        let slopes = cascade_array(device, size, layers, mips)?;
-        let displacement_mips = (0..mips)
-            .map(|m| mip_view(&displacement, m, layers))
+        let shape = OceanArrayShape::of(plan);
+        let displacement = cascade_array(device, shape)?;
+        let slopes = cascade_array(device, shape)?;
+        let displacement_mips = (0..shape.mips)
+            .map(|m| mip_view(&displacement, m, shape.layers))
             .collect::<RenderResult<_>>()?;
-        let slope_mips = (0..mips)
-            .map(|m| mip_view(&slopes, m, layers))
+        let slope_mips = (0..shape.mips)
+            .map(|m| mip_view(&slopes, m, shape.layers))
             .collect::<RenderResult<_>>()?;
         let texels: Vec<[f32; 4]> = plan
             .simulations
@@ -166,7 +173,7 @@ impl OceanSim {
             },
             wake,
             kernels: Some(OceanKernels {
-                plan: plan.clone(),
+                schedule: OceanSchedule::new(plan.clone()),
                 rows: compute_pipeline(device, &WATER_FFT_ROWS, hot_reload)?,
                 columns: compute_pipeline(device, &WATER_FFT_COLUMNS, hot_reload)?,
                 columns_foam: compute_pipeline(device, &WATER_FFT_COLUMNS_FOAM, hot_reload)?,
@@ -174,7 +181,6 @@ impl OceanSim {
                 spectrum,
                 row_data,
                 foam,
-                foam_clock: Cell::new(FoamClock::default()),
                 displacement_mips,
                 slope_mips,
             }),
@@ -184,7 +190,9 @@ impl OceanSim {
     // The longest wave the simulations hold, in meters; `None` when no body
     // simulates an ocean, which keeps `WaterSim` out of the graph.
     pub(in crate::metal) fn longest_wave(&self) -> Option<f32> {
-        self.kernels.as_ref().and_then(|k| k.plan.longest_wave())
+        self.kernels
+            .as_ref()
+            .and_then(|k| k.schedule.plan().longest_wave())
     }
 
     // Whether a planet sea runs a wake.
@@ -196,9 +204,7 @@ impl OceanSim {
 // A `layers`-deep array of `size`-square cascades with `mips` levels.
 fn cascade_array(
     device: &ProtocolObject<dyn MTLDevice>,
-    size: u32,
-    layers: u32,
-    mips: u32,
+    OceanArrayShape { size, layers, mips }: OceanArrayShape,
 ) -> RenderResult<Texture> {
     let desc = TextureDesc {
         kind: MTLTextureType::Type2DArray,
@@ -292,33 +298,31 @@ impl MtlContext {
         enc.set_buffer(&k.spectrum, 0, SPECTRUM_INDEX);
         enc.set_buffer(&k.row_data, 0, ROWS_INDEX);
         enc.set_buffer(&k.foam, 0, FOAM_INDEX);
-        let mut clock = k.foam_clock.get();
-        let keep = clock.advance(time);
-        k.foam_clock.set(clock);
-        for sim in &k.plan.simulations {
-            let params = OceanFftParams::simulate(sim, time, keep);
-            let [size, _, _, cascades] = params.grid;
-            enc.set_value(&params, PARAMS_INDEX);
-            enc.set_pipeline(&k.rows);
-            dispatch_groups(&enc, [size, cascades, 1], FFT_GROUP);
-            enc.set_pipeline(if sim.foam.is_some() {
-                &k.columns_foam
-            } else {
-                &k.columns
-            });
-            enc.set_texture(&k.displacement_mips[0], DST_DISPLACEMENT_INDEX);
-            enc.set_texture(&k.slope_mips[0], DST_SLOPES_INDEX);
-            dispatch_groups(&enc, [size, cascades, 1], FFT_GROUP);
-            enc.set_pipeline(&k.mip);
-            for level in 1..k.displacement_mips.len() {
-                let reduce = params.reduce(u32::saturating_from(level));
-                let groups = ocean_mip_groups(reduce.mip_size);
-                enc.set_value(&reduce, PARAMS_INDEX);
-                enc.set_texture(&k.displacement_mips[level - 1], SRC_DISPLACEMENT_INDEX);
-                enc.set_texture(&k.slope_mips[level - 1], SRC_SLOPES_INDEX);
-                enc.set_texture(&k.displacement_mips[level], DST_DISPLACEMENT_INDEX);
-                enc.set_texture(&k.slope_mips[level], DST_SLOPES_INDEX);
-                dispatch_groups(&enc, [groups, groups, cascades], MIP_GROUP);
+        let mut group = FFT_GROUP;
+        for step in k.schedule.steps(time) {
+            match step {
+                OceanStep::Rows(params) => enc.set_value(&params, PARAMS_INDEX),
+                OceanStep::Columns { .. } => {
+                    enc.set_texture(&k.displacement_mips[0], DST_DISPLACEMENT_INDEX);
+                    enc.set_texture(&k.slope_mips[0], DST_SLOPES_INDEX);
+                }
+                OceanStep::Reduce { level, params } => {
+                    let level = level as usize;
+                    enc.set_value(&params, PARAMS_INDEX);
+                    enc.set_texture(&k.displacement_mips[level - 1], SRC_DISPLACEMENT_INDEX);
+                    enc.set_texture(&k.slope_mips[level - 1], SRC_SLOPES_INDEX);
+                    enc.set_texture(&k.displacement_mips[level], DST_DISPLACEMENT_INDEX);
+                    enc.set_texture(&k.slope_mips[level], DST_SLOPES_INDEX);
+                }
+                OceanStep::Finished { .. } => {}
+            }
+            if let Some(kernel) = step.kernel_to_bind() {
+                let (pipeline, kernel_group) = k.pipeline(kernel);
+                enc.set_pipeline(pipeline);
+                group = kernel_group;
+            }
+            if let Some(groups) = step.groups() {
+                dispatch_groups(&enc, groups, group);
             }
         }
         let ocean = self.water.ocean.as_ref();

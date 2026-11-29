@@ -13,14 +13,13 @@
 //! access and is bound as a root UAV.
 
 use concinnity_core::math::SaturatingFrom;
-use concinnity_engine::environment::water::ocean::foam::FoamClock;
 use concinnity_engine::environment::water::ocean::initial::initial_spectrum;
 use concinnity_engine::environment::water::ocean::{MAX_OCEAN_CASCADES, OceanPlan, OceanQuality};
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
-use concinnity_engine::render::uniforms::ocean::{
-    OceanFftParams, ocean_mip_groups, ocean_mip_levels,
+use concinnity_engine::render::environment::water::ocean_steps::{
+    OceanArrayShape, OceanKernel, OceanSchedule, OceanStep,
 };
-use std::cell::Cell;
+use concinnity_engine::render::uniforms::ocean::OceanFftParams;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
@@ -86,7 +85,7 @@ pub(in crate::directx) struct OceanSim {
 }
 
 struct OceanKernels {
-    plan: OceanPlan,
+    schedule: OceanSchedule,
     root_sig: ID3D12RootSignature,
     rows: ID3D12PipelineState,
     columns: ID3D12PipelineState,
@@ -97,11 +96,8 @@ struct OceanKernels {
     row_data: ID3D12Resource,
     // Every layer's foam, one float per texel, kept across frames.
     foam: ID3D12Resource,
-    foam_clock: Cell<FoamClock>,
     // Each mip level's table: two source SRVs, two destination UAVs.
     mip_tables: Vec<SrvSlot>,
-    // Mip levels per array.
-    mips: u32,
 }
 
 impl OceanSim {
@@ -112,12 +108,7 @@ impl OceanSim {
         hot_reload: bool,
     ) -> RenderResult<Self> {
         let device = alloc.device();
-        let (size, layers, mips) = if plan.is_empty() {
-            (1, 1, 1)
-        } else {
-            let size = plan.quality.size;
-            (size, plan.layer_count(), ocean_mip_levels(size))
-        };
+        let OceanArrayShape { size, layers, mips } = OceanArrayShape::of(plan);
         let displacement = cascade_array(device, size, layers, mips, "ocean displacement")?;
         let slopes = cascade_array(device, size, layers, mips, "ocean slopes")?;
         for (i, array) in [&displacement, &slopes].into_iter().enumerate() {
@@ -138,9 +129,7 @@ impl OceanSim {
         let kernels = if plan.is_empty() {
             None
         } else {
-            Some(OceanKernels::new(
-                alloc, plan, mip_tables, mips, hot_reload,
-            )?)
+            Some(OceanKernels::new(alloc, plan, mip_tables, hot_reload)?)
         };
         let wake = if plan.wake && kernels.is_some() {
             Some(WakeSim::new(
@@ -187,16 +176,26 @@ impl OceanSim {
     // The longest wave the simulations hold, in meters; `None` when no body
     // simulates an ocean, which keeps `WaterSim` out of the graph.
     pub(in crate::directx) fn longest_wave(&self) -> Option<f32> {
-        self.kernels.as_ref().and_then(|k| k.plan.longest_wave())
+        self.kernels
+            .as_ref()
+            .and_then(|k| k.schedule.plan().longest_wave())
     }
 }
 
 impl OceanKernels {
+    fn pipeline(&self, kernel: OceanKernel) -> &ID3D12PipelineState {
+        match kernel {
+            OceanKernel::Rows => &self.rows,
+            OceanKernel::Columns => &self.columns,
+            OceanKernel::ColumnsFoam => &self.columns_foam,
+            OceanKernel::Mip => &self.mip,
+        }
+    }
+
     fn new(
         alloc: &DeviceAllocator,
         plan: &OceanPlan,
         mip_tables: Vec<SrvSlot>,
-        mips: u32,
         hot_reload: bool,
     ) -> RenderResult<Self> {
         let device = alloc.device();
@@ -232,7 +231,7 @@ impl OceanKernels {
             compute_pso(device, &root_sig, &program.compile(hot_reload)?, label)
         };
         Ok(Self {
-            plan: plan.clone(),
+            schedule: OceanSchedule::new(plan.clone()),
             rows: kernel(&WATER_FFT_ROWS, "ocean rows")?,
             columns: kernel(&WATER_FFT_COLUMNS, "ocean columns")?,
             columns_foam: kernel(&WATER_FFT_COLUMNS_FOAM, "ocean columns with foam")?,
@@ -241,9 +240,7 @@ impl OceanKernels {
             spectrum,
             row_data,
             foam,
-            foam_clock: Cell::new(FoamClock::default()),
             mip_tables,
-            mips,
         })
     }
 }
@@ -413,9 +410,7 @@ impl DxContext {
             return;
         };
         let arrays = [&ocean.displacement, &ocean.slopes];
-        let mut clock = k.foam_clock.get();
-        let keep = clock.advance(time);
-        k.foam_clock.set(clock);
+        let mips = k.schedule.array_shape().mips;
         // Mip `level` of `cascades` layers from `first`, written, made readable:
         // the barriers and how many of them are filled.
         let written = |level: u32, first: u32, cascades: u32| {
@@ -423,7 +418,7 @@ impl DxContext {
                 (first..first + cascades).map(move |layer| {
                     subresource_transition_barrier(
                         a,
-                        level + layer * k.mips,
+                        level + layer * mips,
                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                         RESTING,
                     )
@@ -457,50 +452,45 @@ impl DxContext {
         let foam_gva = com::gpu_va(&k.foam);
         // SAFETY: the signature declares the foam UAV here, and `k` owns the buffer.
         unsafe { cmd.SetComputeRootUnorderedAccessView(FOAM_ROOT, foam_gva) };
-        for sim in &k.plan.simulations {
-            let params = OceanFftParams::simulate(sim, time, keep);
-            let [size, _, first, cascades] = params.grid;
-            // SAFETY: the signature's root constants at `PARAMS_ROOT` are sized for
-            // `OceanFftParams`.
-            unsafe { cmd.set_compute_root_constants(PARAMS_ROOT, &params) };
-            // SAFETY: the SRV heap is set above, and the mip 0 table `k` reserved is live.
-            unsafe { cmd.set_compute_srv_table(MIPS_ROOT, k.mip_tables[0]) };
-            // SAFETY: the list is recording, and the row pass PSO is owned by `k`.
-            unsafe { cmd.SetPipelineState(&k.rows) };
-            // SAFETY: the row pass PSO and every binding it reads are set above.
-            unsafe { cmd.Dispatch(size, cascades, 1) };
-            uav_barrier(cmd, &k.row_data);
-            let columns = if sim.foam.is_some() {
-                &k.columns_foam
-            } else {
-                &k.columns
-            };
-            // SAFETY: the list is recording, and both column PSOs are owned by `k`.
-            unsafe { cmd.SetPipelineState(columns) };
-            // SAFETY: the column pass reads the rows the UAV barrier above made visible.
-            unsafe { cmd.Dispatch(size, cascades, 1) };
-            // SAFETY: the list is recording, and the mip reduction PSO is owned by `k`.
-            unsafe { cmd.SetPipelineState(&k.mip) };
-            for level in 1..k.mips {
-                let (barriers, filled) = written(level - 1, first, cascades);
-                // SAFETY: each barrier's before-state is the UNORDERED_ACCESS the arrays were
-                // moved to above, and both arrays are owned by `ocean`.
-                unsafe { cmd.ResourceBarrier(&barriers[..filled]) };
-                let reduce = params.reduce(level);
-                let groups = ocean_mip_groups(reduce.mip_size);
-                // SAFETY: the reduction parameters are an `OceanFftParams`, the type the root
-                // constants at `PARAMS_ROOT` are sized for.
-                unsafe { cmd.set_compute_root_constants(PARAMS_ROOT, &reduce) };
-                // SAFETY: the SRV heap is set above, and this level's mip table is live.
-                unsafe { cmd.set_compute_srv_table(MIPS_ROOT, k.mip_tables[level as usize]) };
-                // SAFETY: the reduction PSO and this level's bindings are set above.
-                unsafe { cmd.Dispatch(groups, groups, cascades) };
+        for step in k.schedule.steps(time) {
+            let [_, _, first, cascades] = step.params().grid;
+            match step {
+                OceanStep::Rows(params) => {
+                    // SAFETY: the signature's root constants at `PARAMS_ROOT` are sized for
+                    // `OceanFftParams`.
+                    unsafe { cmd.set_compute_root_constants(PARAMS_ROOT, &params) };
+                    // SAFETY: the SRV heap is set above, and the mip 0 table `k` reserved is live.
+                    unsafe { cmd.set_compute_srv_table(MIPS_ROOT, k.mip_tables[0]) };
+                }
+                OceanStep::Columns { .. } => uav_barrier(cmd, &k.row_data),
+                OceanStep::Reduce { level, params } => {
+                    let (barriers, filled) = written(level - 1, first, cascades);
+                    // SAFETY: each barrier's before-state is the UNORDERED_ACCESS the arrays were
+                    // moved to above, and both arrays are owned by `ocean`.
+                    unsafe { cmd.ResourceBarrier(&barriers[..filled]) };
+                    // SAFETY: the reduction parameters are an `OceanFftParams`, the type the root
+                    // constants at `PARAMS_ROOT` are sized for.
+                    unsafe { cmd.set_compute_root_constants(PARAMS_ROOT, &params) };
+                    // SAFETY: the SRV heap is set above, and this level's mip table is live.
+                    unsafe { cmd.set_compute_srv_table(MIPS_ROOT, k.mip_tables[level as usize]) };
+                }
+                OceanStep::Finished { last_mip, .. } => {
+                    let (barriers, filled) = written(last_mip, first, cascades);
+                    // SAFETY: the last mip's subresources are still in UNORDERED_ACCESS from the
+                    // barrier at the top, and both arrays are owned by `ocean`.
+                    unsafe { cmd.ResourceBarrier(&barriers[..filled]) };
+                    uav_barrier(cmd, &k.row_data);
+                }
             }
-            let (barriers, filled) = written(k.mips - 1, first, cascades);
-            // SAFETY: the last mip's subresources are still in UNORDERED_ACCESS from the barrier
-            // at the top, and both arrays are owned by `ocean`.
-            unsafe { cmd.ResourceBarrier(&barriers[..filled]) };
-            uav_barrier(cmd, &k.row_data);
+            if let Some(kernel) = step.kernel_to_bind() {
+                // SAFETY: the list is recording, and every FFT PSO is owned by `k`.
+                unsafe { cmd.SetPipelineState(k.pipeline(kernel)) };
+            }
+            if let Some([x, y, z]) = step.groups() {
+                // SAFETY: the step's PSO and every binding it reads are set above, and the column
+                // pass reads the rows its UAV barrier made visible.
+                unsafe { cmd.Dispatch(x, y, z) };
+            }
         }
         uav_barrier(cmd, &k.foam);
         if let (Some(wake), Some(frame)) = (&ocean.wake, self.wake.frame())
