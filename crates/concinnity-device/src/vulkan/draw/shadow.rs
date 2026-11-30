@@ -22,7 +22,7 @@
 
 use ash::vk;
 use concinnity_core::math::SaturatingFrom;
-use concinnity_engine::gfx::render_types::{self, SKINNED_STREAM, ShadowPassPush};
+use concinnity_engine::gfx::render_types::{SKINNED_STREAM, ShadowPassPush};
 use concinnity_engine::render::environment::grass::frame::GrassPasses;
 use concinnity_engine::render::uniforms::grass::GrassCascadeGpu;
 
@@ -66,14 +66,8 @@ impl VkContext {
         // SDF march lines up with the lit-side surface.
         self.upload_raymarch_shadow_view(frame_idx, elapsed);
 
-        // Cascades to re-render this frame; a skipped one keeps its depth and VP. The 0
-        // sentinel means all.
-        let all_cascades = (1u32 << render_types::NUM_SHADOW_CASCADES) - 1;
-        let render_mask = if self.state.planner.shadow.cascade_mask == 0 {
-            all_cascades
-        } else {
-            self.state.planner.shadow.cascade_mask
-        };
+        // Cascades to re-render this frame; a skipped one keeps its depth and VP.
+        let render_mask = self.state.planner.shadow.cascade_mask;
 
         // Nothing to cull means nothing to draw: the scopes below still
         // run, so every re-rendered cascade is cleared for the raymarched

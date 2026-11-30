@@ -441,3 +441,39 @@ fn a_hidden_world_or_no_cull_asks_for_no_grass() {
     };
     assert!(grass_request(unculled, false).is_none());
 }
+
+// A world shown after a frame behind a menu backdrop, whose graph drew no
+// shadows, renders every cascade before the main view samples one.
+#[test]
+fn shadows_scheduled_behind_a_hidden_world_render_once_it_shows() {
+    let lights = lights();
+    let all = |planner: &FramePlanner| {
+        let cascades = planner.shadow.cadence.cascades;
+        (1u32 << cascades) - 1
+    };
+    let frame = |planner: &mut FramePlanner, hidden: bool| {
+        let view = SceneView::new([0.0; 4]);
+        let mut inputs = inputs(&lights, resident());
+        inputs.content.world_hidden = hidden;
+        let plan = planner.plan(&view, &inputs).unwrap();
+        let mask = planner.shadow.cascade_mask;
+        planner.finish(plan);
+        mask
+    };
+    let mut planner = FramePlanner::new(ShadowCadence {
+        update: crate::components::ShadowUpdate::Hybrid,
+        ..ResolvedGraphics::default().shadow_cadence()
+    });
+    assert_eq!(frame(&mut planner, false), all(&planner));
+    assert_ne!(
+        frame(&mut planner, false),
+        all(&planner),
+        "a drawn schedule rotates"
+    );
+    assert_eq!(
+        frame(&mut planner, true),
+        0,
+        "a hidden world draws no shadows"
+    );
+    assert_eq!(frame(&mut planner, false), all(&planner));
+}

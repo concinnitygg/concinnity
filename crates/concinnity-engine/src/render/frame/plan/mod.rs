@@ -17,6 +17,7 @@ pub use camera::{CameraInputs, FrameCamera, Jitter};
 use concinnity_core::math::SaturatingFrom;
 pub use drive::{FrameDevice, camera_inputs, drive_frame};
 pub use screen::{ScreenBlend, ScreenReads};
+use shadow::ShadowDraws;
 pub use shadow::{ShadowFrame, ShadowPlan};
 pub use temporal::TemporalState;
 use view::ViewInputs;
@@ -380,6 +381,11 @@ impl FramePlanner {
             relevant,
         };
         let passes = PassDecisions::select(&selection);
+        self.shadow.settle(ShadowDraws {
+            cascades: passes.get(PassId::Shadow).runs,
+            far: passes.get(PassId::FarShadow).runs,
+            spots: passes.get(PassId::SpotShadow).runs,
+        });
         let graph_inputs = passes.graph_inputs(&selection);
         self.shadow.set_probe(
             c.prop_probe

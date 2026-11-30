@@ -103,6 +103,18 @@ pub struct ShadowPlan {
     cascades: ShadowCascadeScheduler,
     far: FarShadowScheduler,
     spots: SpotShadowScheduler,
+    // The cascade projections and far lanes before this frame's refresh,
+    // which a frame that does not draw them goes back to.
+    held_vps: [[[f32; 4]; 4]; NUM_SHADOW_CASCADES],
+    held_far: FarShadowLanes,
+}
+
+// Which of the shadow passes a planned frame runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ShadowDraws {
+    pub(super) cascades: bool,
+    pub(super) far: bool,
+    pub(super) spots: bool,
 }
 
 impl ShadowPlan {
@@ -127,6 +139,8 @@ impl ShadowPlan {
             cascades: ShadowCascadeScheduler::default(),
             far: FarShadowScheduler::default(),
             spots: SpotShadowScheduler::default(),
+            held_vps: empty_shadow_uniforms().light_vps,
+            held_far: FarShadowLanes::OFF,
         }
     }
 
@@ -272,6 +286,8 @@ impl ShadowPlan {
     /// Advance one frame: the cascades and the far view of the shadow maps the
     /// renderer built, and the shadowed spots.
     pub fn refresh(&mut self, frame: ShadowFrame) {
+        self.held_vps = self.uniforms.light_vps;
+        self.held_far = self.uniforms.far;
         let reader = frame.camera.reader();
         self.receivers = None;
         if frame.maps.cascades == 0 || !frame.cascades {
@@ -331,6 +347,30 @@ impl ShadowPlan {
         self.refresh_far(&frame);
         let every_frame = matches!(self.cadence.update, ShadowUpdate::EveryFrame);
         self.spot_mask = self.spots.next_mask(every_frame, frame.spots as usize);
+    }
+
+    // Take back what `refresh` scheduled that the frame's passes do not draw,
+    // as behind a menu backdrop or with shadows hidden: the cascades, the far
+    // view or the spot slices left undrawn keep sampling what they last drew
+    // and render afresh on the next frame that draws them, so none is sampled
+    // before it holds depth.
+    pub(super) fn settle(&mut self, drawn: ShadowDraws) {
+        if !drawn.cascades && self.cascade_mask != 0 {
+            self.cascades.reprime();
+            self.uniforms.light_vps = self.held_vps;
+            self.cascade_mask = 0;
+            self.grass_mask = 0;
+            self.every_frame = 0;
+        }
+        if !drawn.far && self.far_draw {
+            self.far.reprime();
+            self.uniforms.far = self.held_far;
+            self.far_draw = false;
+        }
+        if !drawn.spots && self.spot_mask != 0 {
+            self.reset_spots();
+            self.spot_mask = 0;
+        }
     }
 
     /// The frustum cascade `cascade`'s casters are culled against this frame.
@@ -844,6 +884,104 @@ mod tests {
         plan.rebase(&rebase);
         plan.refresh(frame(CASCADES, TO_LIGHT, after, 0));
         assert_eq!(plan.cascade_mask & 0b11, 0b11, "{:#b}", plan.cascade_mask);
+    }
+
+    const ALL_DRAWN: ShadowDraws = ShadowDraws {
+        cascades: true,
+        far: true,
+        spots: true,
+    };
+
+    const NONE_DRAWN: ShadowDraws = ShadowDraws {
+        cascades: false,
+        far: false,
+        spots: false,
+    };
+
+    // A frame whose cascade pass does not run, as behind a menu backdrop,
+    // takes back what it scheduled: the slices keep the projections they were
+    // drawn with, and every cascade renders on the next frame that draws.
+    #[test]
+    fn an_undrawn_frame_leaves_its_cascades_to_the_next_drawn_one() {
+        let mut plan = ShadowPlan::new(hybrid());
+        let lit = |camera| frame(CASCADES, [0.3, 1.0, 0.2], camera, 0);
+        for _ in 0..2 {
+            plan.refresh(lit(camera()));
+            plan.settle(ALL_DRAWN);
+        }
+        assert_eq!(
+            plan.cascade_mask.count_ones(),
+            2,
+            "a primed schedule rotates"
+        );
+        let drawn = plan.uniforms.light_vps;
+        let moved = looking([5.0, 2.0, 5.0], [9.0, 0.0, 0.0]);
+        plan.refresh(lit(moved));
+        assert_ne!(plan.cascade_mask, 0);
+        plan.settle(NONE_DRAWN);
+        assert_eq!((plan.cascade_mask, plan.grass_mask), (0, 0));
+        assert_eq!(plan.uniforms.light_vps, drawn);
+        plan.refresh(lit(moved));
+        assert_eq!(plan.cascade_mask, 0b1111);
+    }
+
+    // The far view and the spot slices a frame does not draw prime on the next
+    // frame that does, where a drawn frame would have kept them.
+    #[test]
+    fn an_undrawn_frame_leaves_its_far_view_and_spots_to_the_next_drawn_one() {
+        let lit = || frame(WITH_FAR, [0.3, 1.0, 0.2], camera(), 2);
+        let second = |first: ShadowDraws| {
+            let mut plan = ShadowPlan::new(far_cadence());
+            plan.refresh(lit());
+            assert!(plan.far_draw);
+            assert_eq!(plan.spot_mask, 0b11);
+            plan.settle(first);
+            if first == NONE_DRAWN {
+                assert_eq!(plan.uniforms.far, FarShadowLanes::OFF);
+            }
+            plan.refresh(lit());
+            (plan.far_draw, plan.spot_mask)
+        };
+        let (far, spots) = second(ALL_DRAWN);
+        assert!(!far, "a still camera keeps a drawn far view");
+        assert_ne!(spots, 0b11, "drawn slices rotate");
+        assert_eq!(second(NONE_DRAWN), (true, 0b11));
+    }
+
+    // With shadows hidden by the show flags only the far view still draws:
+    // its schedule and lanes carry on, while the cascades and spots re-prime.
+    #[test]
+    fn hidden_shadows_keep_the_far_view_and_re_prime_the_rest() {
+        let lit = || frame(WITH_FAR, [0.3, 1.0, 0.2], camera(), 2);
+        let mut plan = ShadowPlan::new(far_cadence());
+        plan.refresh(lit());
+        assert!(plan.far_draw);
+        let far_lanes = plan.uniforms.far;
+        assert_ne!(far_lanes, FarShadowLanes::OFF);
+        plan.settle(ShadowDraws {
+            far: true,
+            ..NONE_DRAWN
+        });
+        assert!(plan.far_draw);
+        assert_eq!(plan.uniforms.far, far_lanes);
+        assert_eq!((plan.cascade_mask, plan.spot_mask), (0, 0));
+        plan.refresh(lit());
+        assert!(!plan.far_draw, "the drawn far view is kept");
+        assert_eq!(plan.uniforms.far, far_lanes);
+        assert_eq!(plan.cascade_mask, 0b1111);
+        assert_eq!(plan.spot_mask, 0b11);
+    }
+
+    // A frame that draws what it scheduled keeps the schedule as it was.
+    #[test]
+    fn a_drawn_frame_keeps_its_schedule() {
+        let mut plan = ShadowPlan::new(hybrid());
+        plan.refresh(frame(CASCADES, [0.0, 1.0, 0.0], camera(), 0));
+        plan.settle(ALL_DRAWN);
+        assert_eq!(plan.cascade_mask, 0b1111);
+        plan.refresh(frame(CASCADES, [0.0, 1.0, 0.0], camera(), 0));
+        plan.settle(ALL_DRAWN);
+        assert_eq!(plan.cascade_mask.count_ones(), 2);
     }
 
     #[test]

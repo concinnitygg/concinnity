@@ -890,11 +890,7 @@ impl MtlContext {
         // Only cast into cascades the rasterized shadow pass re-rendered this
         // frame: a skipped cascade's slice must stay exactly as it was last
         // fully rendered (raster + SDF), so we neither clear nor add to it.
-        let render_mask = if self.state.planner.shadow.cascade_mask == 0 {
-            (1u32 << NUM_SHADOW_CASCADES) - 1
-        } else {
-            self.state.planner.shadow.cascade_mask
-        };
+        let render_mask = self.state.planner.shadow.cascade_mask;
         for cascade_idx in 0..NUM_SHADOW_CASCADES {
             if render_mask & (1u32 << cascade_idx) == 0 {
                 continue;
