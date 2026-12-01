@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Concinnity</title>
+</head>
+<body>
+<p id="status">Loading...</p>
+<script type="module">
+import { run } from './player.js';
+
+const status = document.getElementById('status');
+const report = (what, error) => {
+  status.textContent = `${what}: ${error.message ?? error}`;
+  console.error(error);
+};
+let stopped;
+try {
+  ({ stopped } = await run());
+  status.textContent = 'Running.';
+} catch (error) {
+  report('This application could not start', error);
+}
+if (stopped) {
+  try {
+    await stopped;
+    status.textContent = 'Finished.';
+  } catch (error) {
+    report('This application stopped with an error', error);
+  }
+}
+</script>
+</body>
+</html>

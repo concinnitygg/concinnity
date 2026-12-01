@@ -114,6 +114,14 @@ pub fn per_user_base() -> Option<PathBuf> {
         .or_else(|| non_empty_env("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))
 }
 
+/// The platform base for per-user application state. A target that is neither
+/// Unix nor Windows (such as `wasm32-unknown-unknown` or WASI) has none, so the
+/// writable state stays beside the data.
+#[cfg(not(any(windows, unix)))]
+pub fn per_user_base() -> Option<PathBuf> {
+    None
+}
+
 // An environment variable's value when set and non-empty, so a base is never
 // rooted at "" (which would place per-user state at the filesystem root).
 #[expect(

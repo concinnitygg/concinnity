@@ -1,9 +1,9 @@
 //! The backend factory: route the assembled inputs to the backend the run
 //! renders with. A build compiles in the target's native backend and, with the
 //! `vulkan` feature, Vulkan beside it; a platform the build did not compile in,
-//! and every platform on a build with no backend, reports `Unsupported`. This is the single construction choke point - the
-//! client holds only a `Box<dyn RenderBackend>` and never names a concrete
-//! backend context.
+//! and every platform on a build with no backend, reports `Unsupported`. This
+//! is the single construction choke point - the client holds only a
+//! `Box<dyn RenderBackend>` and never names a concrete backend context.
 
 use concinnity_core::platform::Platform;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
@@ -72,6 +72,13 @@ pub fn probe_display() -> Option<DisplayProbe> {
 ///
 /// Returns an error if this build has no backend for the platform, or that
 /// backend fails to initialize.
+#[cfg_attr(
+    not(any(backend_metal, backend_dx, backend_vk)),
+    expect(
+        clippy::needless_pass_by_value,
+        reason = "a build with no backend has nothing to hand the inputs to"
+    )
+)]
 pub fn init_backend(init: init::BackendInit<'_>) -> RenderResult<Box<dyn backend::RenderBackend>> {
     match init.platform {
         #[cfg(backend_dx)]
@@ -108,6 +115,21 @@ mod tests {
         for platform in Platform::ALL {
             if !COMPILED_PLATFORMS.contains(&platform) {
                 assert!(probe_device(platform).is_none(), "{platform:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_platform_the_build_left_out_reports_unsupported() {
+        let window = concinnity_engine::components::Window::default();
+        for platform in Platform::ALL {
+            if !COMPILED_PLATFORMS.contains(&platform) {
+                let init = init::BackendInit::minimal(platform, &window, Vec::new());
+                assert_eq!(
+                    init_backend(init).err(),
+                    Some(RenderError::Unsupported { op: "init_backend" }),
+                    "{platform:?}"
+                );
             }
         }
     }

@@ -11,8 +11,12 @@
 //! worker runs as a [`ThreadRole::FrameWorker`] thread at the pool's
 //! [`FramePriority`]. It is process-wide and built once, by `configure` at
 //! runtime start; a use before that builds it at the defaults and is reported.
+//!
+//! On a target that cannot start threads (browser WebAssembly, or WASI and
+//! emscripten without shared memory), the pool has no workers and runs each
+//! job on the calling thread, one after another.
 
-use concinnity_core::fanout::FanOut;
+use concinnity_core::fanout::{FanOut, Inline};
 use concinnity_engine::components::FramePriority;
 use concinnity_engine::protocol::ScheduleMode;
 use rayon::prelude::*;
@@ -20,9 +24,11 @@ use std::sync::OnceLock;
 
 use super::role::{ThreadRole, set_current_thread_role};
 
-/// A dedicated thread pool for per-frame data-parallel work.
+/// A dedicated thread pool for per-frame data-parallel work, or the calling
+/// thread alone where threads cannot start.
 pub struct JobPool {
-    pool: rayon::ThreadPool,
+    // `None` runs every job on the calling thread.
+    pool: Option<rayon::ThreadPool>,
     priority: FramePriority,
 }
 
@@ -35,6 +41,9 @@ impl JobPool {
     ///
     /// Panics if the operating system refuses to start the worker threads.
     pub fn new(threads: usize, priority: FramePriority) -> Self {
+        if !super::CAN_SPAWN {
+            return Self::inline(priority);
+        }
         let threads = threads.max(1);
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
@@ -43,7 +52,19 @@ impl JobPool {
             .build()
             .expect("failed to build job thread pool");
         tracing::info!("JobPool: {threads} worker thread(s), priority {priority:?}");
-        Self { pool, priority }
+        Self {
+            pool: Some(pool),
+            priority,
+        }
+    }
+
+    // A pool with no workers, running each job on the calling thread.
+    fn inline(priority: FramePriority) -> Self {
+        tracing::info!("JobPool: no worker threads on this target; jobs run on the calling thread");
+        Self {
+            pool: None,
+            priority,
+        }
     }
 
     /// The priority setting the workers were started with.
@@ -56,17 +77,24 @@ impl JobPool {
 /// bake rows and render-graph recording.
 impl FanOut for JobPool {
     fn workers(&self) -> usize {
-        self.pool.current_num_threads()
+        match &self.pool {
+            Some(pool) => pool.current_num_threads(),
+            None => Inline.workers(),
+        }
     }
 
     // Nested rayon calls inside dispatch to this pool's bounded workers
-    // instead of rayon's global pool.
+    // instead of rayon's global pool. With no workers they run on the calling
+    // thread, as rayon's global pool does where threads cannot start.
     fn scope<R, F>(&self, work: F) -> R
     where
         F: FnOnce() -> R + Send,
         R: Send,
     {
-        self.pool.install(work)
+        match &self.pool {
+            Some(pool) => pool.install(work),
+            None => Inline.scope(work),
+        }
     }
 
     // Fewer than two items skip the pool and run on the calling thread.
@@ -75,11 +103,12 @@ impl FanOut for JobPool {
         T: Send,
         F: Fn(&mut T) + Send + Sync,
     {
-        if items.len() < 2 {
-            items.iter_mut().for_each(body);
-            return;
+        match &self.pool {
+            Some(pool) if items.len() >= 2 => {
+                pool.install(|| items.par_iter_mut().for_each(body));
+            }
+            _ => Inline.for_each(items, body),
         }
-        self.pool.install(|| items.par_iter_mut().for_each(body));
     }
 
     // Split down to one item per job, so each starts as soon as a worker is
@@ -90,8 +119,10 @@ impl FanOut for JobPool {
         T: Send,
         F: Fn(&mut T) + Send + Sync,
     {
-        self.pool
-            .install(|| items.par_iter_mut().with_max_len(1).for_each(body));
+        match &self.pool {
+            Some(pool) => pool.install(|| items.par_iter_mut().with_max_len(1).for_each(body)),
+            None => Inline.spawn_each(items, body),
+        }
     }
 
     fn clock_ns(&self) -> u64 {
@@ -164,6 +195,25 @@ fn serial_pool() -> &'static JobPool {
 mod tests {
     use super::*;
     use concinnity_core::math::SaturatingFrom;
+
+    #[test]
+    fn a_pool_without_workers_runs_every_job_on_the_calling_thread() {
+        let pool = JobPool::inline(FramePriority::AllThreads);
+        assert_eq!(pool.workers(), 1);
+        assert_eq!(pool.priority(), FramePriority::AllThreads);
+        let caller = std::thread::current().id();
+        let mut items = [1, 2, 3];
+        pool.for_each(&mut items, |n| {
+            assert_eq!(std::thread::current().id(), caller);
+            *n *= 2;
+        });
+        pool.spawn_each(&mut items, |n| {
+            assert_eq!(std::thread::current().id(), caller);
+            *n += 1;
+        });
+        assert_eq!(items, [3, 5, 7]);
+        assert_eq!(pool.scope(|| std::thread::current().id()), caller);
+    }
 
     #[test]
     fn pool_is_a_singleton() {

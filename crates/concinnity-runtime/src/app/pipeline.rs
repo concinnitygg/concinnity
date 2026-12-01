@@ -24,10 +24,10 @@ use concinnity_engine::ecs::StepResult;
 use concinnity_engine::render::backend::RenderBackend;
 use concinnity_engine::render::frame::feedback::FrameFeedback;
 use concinnity_engine::render::frame::snapshot::RenderSnapshot;
+use concinnity_host::clock::Instant;
 use concinnity_host::thread::set_current_thread_role;
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread::JoinHandle;
-use std::time::Instant;
 
 use crate::app::budget::main_thread_role;
 use crate::app::frame_gate::FrameGo;

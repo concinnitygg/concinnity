@@ -1,9 +1,13 @@
 //! Background threads that answer requests off the frame thread: a request
 //! channel per thread, handed work round robin, and one channel the answers come
-//! back on. A load that panics is answered with its request's key, so whoever
-//! queued it can retire it rather than wait forever. Drop cancels what is still
-//! queued, hangs up and joins, so a world rebuild never leaks a thread or waits
-//! out a backlog.
+//! back on. A load that panics is answered with its request's key, where a panic
+//! can unwind, so whoever queued it can retire it rather than wait forever. Drop
+//! cancels what is still queued, hangs up and joins, so a world rebuild never
+//! leaks a thread or waits out a backlog.
+//!
+//! On a target that cannot start threads (browser WebAssembly, or WASI and
+//! emscripten without shared memory), a worker has none and answers each
+//! request as it is sent, on the caller's thread.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -21,20 +25,36 @@ struct Thread<Req> {
     handle: Option<JoinHandle<()>>,
 }
 
-/// Threads answering `Req` with `Res`; a request that panicked comes back as
-/// its key `K`.
+// Who answers the requests: threads of their own, or the caller, as it sends.
+enum Answerers<Req, Res, K> {
+    Threads {
+        threads: Vec<Thread<Req>>,
+        cancel: Arc<AtomicBool>,
+        next: usize,
+    },
+    Inline {
+        load: Box<dyn Fn(Req) -> Res + Send + Sync>,
+        key: fn(&Req) -> K,
+        answers: Sender<Answer<Res, K>>,
+    },
+}
+
+/// Answers `Req` with `Res` off the frame thread where threads can start; a
+/// request whose load panicked comes back as its key `K` where the panic can
+/// unwind.
 pub struct Worker<Req, Res, K = Req> {
-    threads: Vec<Thread<Req>>,
+    answerers: Answerers<Req, Res, K>,
     answers: Receiver<Answer<Res, K>>,
-    cancel: Arc<AtomicBool>,
-    next: usize,
 }
 
 impl<Req, Res, K> std::fmt::Debug for Worker<Req, Res, K> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Worker")
-            .field("threads", &self.threads.len())
-            .finish_non_exhaustive()
+        let mut debug = f.debug_struct("Worker");
+        match &self.answerers {
+            Answerers::Threads { threads, .. } => debug.field("threads", &threads.len()),
+            Answerers::Inline { .. } => debug.field("threads", &"none, answers inline"),
+        };
+        debug.finish_non_exhaustive()
     }
 }
 
@@ -76,16 +96,14 @@ where
         key: fn(&Req) -> K,
         load: impl Fn(Req) -> Res + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
+        if !super::CAN_SPAWN {
+            return Ok(Self::inline(key, load));
+        }
         let load = Arc::new(load);
         let cancel = Arc::new(AtomicBool::new(false));
         let (answer_tx, answers) = std::sync::mpsc::channel();
         let count = threads.max(1);
-        let mut worker = Self {
-            threads: Vec::with_capacity(count),
-            answers,
-            cancel,
-            next: 0,
-        };
+        let mut spawned = Vec::with_capacity(count);
         for i in 0..count {
             let thread_name = if count == 1 {
                 name.to_string()
@@ -93,44 +111,73 @@ where
                 format!("{name}-{i}")
             };
             let (request_tx, requests) = std::sync::mpsc::channel::<Req>();
-            let (load, answers, cancel) = (
-                Arc::clone(&load),
-                answer_tx.clone(),
-                Arc::clone(&worker.cancel),
-            );
+            let (load, answers, cancel) =
+                (Arc::clone(&load), answer_tx.clone(), Arc::clone(&cancel));
             let handle = std::thread::Builder::new()
                 .name(thread_name)
                 .spawn(move || {
                     set_current_thread_role(ThreadRole::Background);
                     answer_each(&requests, &answers, &cancel, key, &*load);
                 })?;
-            worker.threads.push(Thread {
+            spawned.push(Thread {
                 requests: Some(request_tx),
                 handle: Some(handle),
             });
         }
-        Ok(worker)
+        Ok(Self {
+            answerers: Answerers::Threads {
+                threads: spawned,
+                cancel,
+                next: 0,
+            },
+            answers,
+        })
+    }
+
+    // A worker with no threads, answering each request as it is sent.
+    fn inline(key: fn(&Req) -> K, load: impl Fn(Req) -> Res + Send + Sync + 'static) -> Self {
+        let (answer_tx, answers) = std::sync::mpsc::channel();
+        Self {
+            answerers: Answerers::Inline {
+                load: Box::new(load),
+                key,
+                answers: answer_tx,
+            },
+            answers,
+        }
     }
 
     /// Queue one request on the next live thread, handing it back when every
-    /// thread is gone.
+    /// thread is gone. A worker with no threads answers it before returning.
     ///
     /// # Errors
     ///
     /// Hands `request` back if every thread is gone.
     pub fn send(&mut self, request: Req) -> Result<(), Req> {
-        let mut request = request;
-        for _ in 0..self.threads.len() {
-            let thread = &self.threads[self.next % self.threads.len()];
-            self.next = self.next.wrapping_add(1);
-            if let Some(tx) = &thread.requests {
-                match tx.send(request) {
-                    Ok(()) => return Ok(()),
-                    Err(refused) => request = refused.0,
+        match &mut self.answerers {
+            Answerers::Inline { load, key, answers } => {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "the receiver is this worker's own field, so the send cannot fail"
+                )]
+                let _ = answers.send(answer_one(request, *key, &**load));
+                Ok(())
+            }
+            Answerers::Threads { threads, next, .. } => {
+                let mut request = request;
+                for _ in 0..threads.len() {
+                    let thread = &threads[*next % threads.len()];
+                    *next = next.wrapping_add(1);
+                    if let Some(tx) = &thread.requests {
+                        match tx.send(request) {
+                            Ok(()) => return Ok(()),
+                            Err(refused) => request = refused.0,
+                        }
+                    }
                 }
+                Err(request)
             }
         }
-        Err(request)
     }
 
     /// One finished answer, if any is waiting. Never blocks.
@@ -141,11 +188,17 @@ where
 
 impl<Req, Res, K> Drop for Worker<Req, Res, K> {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
-        for thread in &mut self.threads {
+        let Answerers::Threads {
+            threads, cancel, ..
+        } = &mut self.answerers
+        else {
+            return;
+        };
+        cancel.store(true, Ordering::Relaxed);
+        for thread in threads.iter_mut() {
             thread.requests = None;
         }
-        for thread in &mut self.threads {
+        for thread in threads.iter_mut() {
             if let Some(handle) = thread.handle.take()
                 && handle.join().is_err()
             {
@@ -168,15 +221,24 @@ fn answer_each<Req, Res, K>(
         if cancel.load(Ordering::Relaxed) {
             continue;
         }
-        let key = key(&request);
-        let answer = catch_unwind(AssertUnwindSafe(|| load(request))).map_err(|_| {
-            tracing::warn!("a background load panicked; its request is answered as failed");
-            key
-        });
-        if answers.send(answer).is_err() {
+        if answers.send(answer_one(request, key, load)).is_err() {
             break;
         }
     }
+}
+
+// One request's answer: its result, or its key when the load panicked and the
+// panic could unwind.
+fn answer_one<Req, Res, K>(
+    request: Req,
+    key: fn(&Req) -> K,
+    load: &dyn Fn(Req) -> Res,
+) -> Answer<Res, K> {
+    let key = key(&request);
+    catch_unwind(AssertUnwindSafe(|| load(request))).map_err(|_| {
+        tracing::warn!("a background load panicked; its request is answered as failed");
+        key
+    })
 }
 
 #[cfg(test)]
@@ -223,8 +285,29 @@ mod tests {
     #[test]
     fn a_request_with_no_live_thread_is_handed_back() {
         let mut worker = Worker::spawn("test-refuse", 1, |n: usize| n).expect("thread");
-        worker.threads[0].requests = None;
+        let Answerers::Threads { threads, .. } = &mut worker.answerers else {
+            panic!("expected a threaded worker");
+        };
+        threads[0].requests = None;
         assert_eq!(worker.send(3), Err(3));
+    }
+
+    // A worker with no threads answers each request before `send` returns, a
+    // panic that unwinds included.
+    #[test]
+    fn a_worker_without_threads_answers_as_it_is_sent() {
+        let mut worker: Worker<usize, usize> = Worker::inline(
+            |n| *n,
+            |n: usize| {
+                assert!(n != 7, "a load that cannot finish");
+                n * 10
+            },
+        );
+        assert!(worker.send(2).is_ok());
+        assert_eq!(worker.try_recv(), Some(Ok(20)));
+        assert!(worker.send(7).is_ok());
+        assert_eq!(worker.try_recv(), Some(Err(7)));
+        assert_eq!(worker.try_recv(), None);
     }
 
     // Dropping the worker skips what is still queued rather than loading it.

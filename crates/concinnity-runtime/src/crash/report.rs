@@ -3,9 +3,9 @@
 //! flushes between them, so a partial report still leads with what matters.
 
 use concinnity_core::utc::UtcTime;
+use concinnity_host::clock::{SystemTime, UNIX_EPOCH};
 use concinnity_host::store::blob::SCHEMA_VERSION;
 use std::fmt;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::memory::MemorySnapshot;
 

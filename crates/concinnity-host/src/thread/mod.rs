@@ -2,7 +2,7 @@
 //! vocabulary and compute layer below them (`concinnity-engine`) so that layer
 //! needs no operating system.
 //!
-//! Six of them, sharing nothing but a need for real threads:
+//! Six of them, sharing nothing but that they are about threads:
 //!
 //!   - [`jobs`]: the process-wide worker pool a single system fans its own
 //!     data-parallel work across (pose sampling, particle update, the
@@ -31,3 +31,12 @@ pub mod worker;
 
 pub use bound::ThreadBound;
 pub use role::{ThreadRole, set_current_thread_role};
+
+// Whether this target can start a std thread. Browser WebAssembly cannot at
+// all, and WASI or emscripten only with shared memory, so there the job pool and
+// the workers run what they are handed on the calling thread instead.
+const CAN_SPAWN: bool = !cfg!(target_family = "wasm")
+    || cfg!(all(
+        target_feature = "atomics",
+        any(target_os = "wasi", target_os = "emscripten")
+    ));

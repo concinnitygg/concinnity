@@ -1,0 +1,30 @@
+[package]
+name = "concinnity-web"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "The player that runs a Concinnity application in a web browser"
+readme = "README.md"
+keywords = ["gamedev", "engine", "webassembly", "concinnity"]
+categories = ["game-engines", "wasm"]
+publish = false
+include = [
+    "/README.md",
+    "/src",
+    "/web",
+]
+
+[dependencies]
+concinnity-engine = { workspace = true }
+concinnity-runtime = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+concinnity-host = { workspace = true }
+wasm-bindgen = { workspace = true }
+
+[lints]
+workspace = true

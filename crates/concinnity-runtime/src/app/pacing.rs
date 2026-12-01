@@ -9,7 +9,7 @@ use concinnity_engine::ecs::World;
 use concinnity_engine::launch::frame_cap;
 use concinnity_engine::protocol::WindowMinimized;
 use concinnity_engine::render::frame::submit::{FramePace, PaceWait};
-use std::time::Instant;
+use concinnity_host::clock::Instant;
 
 // Holds each frame's start to the deadline the engine's `FramePace` plans: sleeps to
 // its margin before the deadline, then spins the rest. One per `Runtime`,
@@ -30,8 +30,13 @@ impl Default for FramePacer {
 }
 
 impl FramePacer {
-    // Pace the upcoming world step from the world's published pacing state.
+    // Pace the upcoming world step from the world's published pacing state. In a
+    // browser the thread may not block, so no cap is applied here: the page's
+    // animation frames pace the loop.
     pub(crate) fn pace(&mut self, world: &World) {
+        if cfg!(all(target_family = "wasm", target_os = "unknown")) {
+            return;
+        }
         let minimized = world.resource::<WindowMinimized>().is_some_and(|m| m.0);
         let Some(wait_until) = self
             .pace

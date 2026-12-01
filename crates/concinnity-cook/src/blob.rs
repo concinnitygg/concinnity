@@ -224,8 +224,8 @@ pub(crate) fn write_blobs(
     };
 
     // The manifest is derived from the very streams it summarizes, so the
-    // shipped copy is consistent by construction; the runtime re-derives it and
-    // debug-asserts it matches.
+    // shipped copy is consistent by construction; the runtime re-derives it on
+    // load and refuses a blob whose manifest does not match.
     let primary_meta = || BlobMeta {
         defs: streams.defs.to_vec(),
         resources: streams.resources.to_vec(),

@@ -34,4 +34,8 @@ pub enum BlobError {
     /// metadata could not be serialized
     #[error("the metadata could not be serialized")]
     Encode,
+    /// the manifest does not summarize the record streams it was written with,
+    /// so the blob is corrupt or was edited after it was built
+    #[error("the manifest does not match the records it summarizes")]
+    ManifestMismatch,
 }

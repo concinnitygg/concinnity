@@ -58,14 +58,24 @@ fn vulkan_from_cargo() -> bool {
     std::env::var("CARGO_FEATURE_VULKAN").is_ok()
 }
 
-// Resolve the backends from the target OS: the one each target renders with,
-// native first, plus Vulkan beside it when asked for. Linux renders with Vulkan
-// alone. iOS and Android have no window layer yet, so they build no backend and
-// run headless. macOS Vulkan runs over MoltenVK and exists for cross-backend
-// testing, not for shipping.
-pub(crate) fn resolve_backends(target_os: &str, vulkan: bool) -> Vec<Backend> {
+// Resolve the backends from the target OS, family and vendor: the one each target
+// renders with, native first, plus Vulkan beside it when asked for. Linux
+// renders with Vulkan alone. Android, WebAssembly and every Apple target but
+// macOS have no window layer yet, so they build no backend and run headless.
+// macOS Vulkan runs over MoltenVK and exists for cross-backend testing, not for
+// shipping.
+pub(crate) fn resolve_backends(
+    target_os: &str,
+    target_family: &str,
+    target_vendor: &str,
+    vulkan: bool,
+) -> Vec<Backend> {
+    let wasm = target_family.split(',').any(|family| family == "wasm");
+    let apple_besides_macos = target_vendor == "apple" && target_os != "macos";
+    if wasm || apple_besides_macos || target_os == "android" {
+        return Vec::new();
+    }
     let native = match target_os {
-        "ios" | "android" => return Vec::new(),
         "macos" => Some(Backend::Metal),
         "windows" => Some(Backend::Dx),
         _ => None,
@@ -90,7 +100,9 @@ fn emit_check_cfgs() {
 fn setup_for(vulkan: bool) -> Vec<Backend> {
     emit_check_cfgs();
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    let backends = resolve_backends(&target_os, vulkan);
+    let target_family = std::env::var("CARGO_CFG_TARGET_FAMILY").unwrap_or_default();
+    let target_vendor = std::env::var("CARGO_CFG_TARGET_VENDOR").unwrap_or_default();
+    let backends = resolve_backends(&target_os, &target_family, &target_vendor, vulkan);
     for &backend in &backends {
         println!("cargo::rustc-cfg={}", backend.cfg_name());
     }
@@ -108,9 +120,10 @@ fn setup_for(vulkan: bool) -> Vec<Backend> {
 /// feature of its own, since a build script only sees the features of the
 /// package it belongs to.
 ///
-/// An empty list is a target with no window layer yet (iOS, Android), which
-/// builds no GPU backend. That emits no backend cfg, and the check-cfg list
-/// still declares all three, so the source gating on them compiles.
+/// An empty list is a target with no window layer yet (Apple targets other than
+/// macOS, Android, WebAssembly), which builds no GPU backend. That emits no backend cfg, and
+/// the check-cfg list still declares all three, so the source gating on them
+/// compiles.
 ///
 /// ```no_run
 /// concinnity_toolchain::setup_graphics_backends();
@@ -159,29 +172,53 @@ mod tests {
 
     #[test]
     fn each_desktop_target_resolves_to_what_it_renders_with() {
-        assert_eq!(resolve_backends("macos", false), [Backend::Metal]);
-        assert_eq!(resolve_backends("windows", false), [Backend::Dx]);
-        assert_eq!(resolve_backends("linux", false), [Backend::Vk]);
+        assert_eq!(
+            resolve_backends("macos", "unix", "apple", false),
+            [Backend::Metal]
+        );
+        assert_eq!(
+            resolve_backends("windows", "windows", "pc", false),
+            [Backend::Dx]
+        );
+        assert_eq!(
+            resolve_backends("linux", "unix", "unknown", false),
+            [Backend::Vk]
+        );
     }
 
     #[test]
     fn vulkan_joins_the_native_backend_after_it() {
         assert_eq!(
-            resolve_backends("macos", true),
+            resolve_backends("macos", "unix", "apple", true),
             [Backend::Metal, Backend::Vk]
         );
         assert_eq!(
-            resolve_backends("windows", true),
+            resolve_backends("windows", "windows", "pc", true),
             [Backend::Dx, Backend::Vk]
         );
-        assert_eq!(resolve_backends("linux", true), [Backend::Vk]);
+        assert_eq!(
+            resolve_backends("linux", "unix", "unknown", true),
+            [Backend::Vk]
+        );
     }
 
     #[test]
     fn targets_without_a_window_layer_build_no_backend() {
-        for target_os in ["ios", "android"] {
-            assert!(resolve_backends(target_os, false).is_empty());
-            assert!(resolve_backends(target_os, true).is_empty());
+        for (target_os, target_family, target_vendor) in [
+            ("ios", "unix", "apple"),
+            ("tvos", "unix", "apple"),
+            ("watchos", "unix", "apple"),
+            ("visionos", "unix", "apple"),
+            ("a-future-apple-os", "unix", "apple"),
+            ("android", "unix", "unknown"),
+            ("unknown", "wasm", "unknown"),
+            ("wasi", "wasm", "unknown"),
+            ("emscripten", "unix,wasm", "unknown"),
+        ] {
+            let resolve =
+                |vulkan| resolve_backends(target_os, target_family, target_vendor, vulkan);
+            assert!(resolve(false).is_empty(), "{target_os}");
+            assert!(resolve(true).is_empty(), "{target_os}");
         }
     }
 
@@ -207,10 +244,12 @@ mod tests {
     #[test]
     fn the_setup_returns_the_backends_it_resolved() {
         let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+        let target_family = std::env::var("CARGO_CFG_TARGET_FAMILY").unwrap_or_default();
+        let target_vendor = std::env::var("CARGO_CFG_TARGET_VENDOR").unwrap_or_default();
         for vulkan in [false, true] {
             assert_eq!(
                 setup_for(vulkan),
-                resolve_backends(&target_os, vulkan),
+                resolve_backends(&target_os, &target_family, &target_vendor, vulkan),
                 "vulkan: {vulkan}"
             );
         }

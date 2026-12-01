@@ -4,8 +4,8 @@
 
 use concinnity_engine::TickAccumulator;
 use concinnity_engine::ecs::World;
+use concinnity_host::clock::Instant;
 use std::num::NonZeroU32;
-use std::time::Instant;
 
 // One per `Runtime`, advanced once per world step.
 #[derive(Debug, Default)]

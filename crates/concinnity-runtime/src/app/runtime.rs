@@ -7,11 +7,11 @@ use concinnity_engine::budget::{MemoryBudget, ThreadBudget};
 use concinnity_engine::components::AppConfig;
 use concinnity_engine::ecs::{StepResult, World};
 use concinnity_engine::error::WorldError;
+use concinnity_host::clock::Instant;
 use concinnity_host::store::paths::StateTree;
 use concinnity_host::sys::{cpu, memory};
 use concinnity_host::thread::jobs::{self, configure, pool};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use crate::ActiveRenderBackend;
 use crate::app::blob;
@@ -139,6 +139,22 @@ impl Runtime {
         let mut runtime = Self::new();
         runtime.load_blob_from(path)?;
         runtime.state = StateTree::for_blob(path);
+        Ok(runtime)
+    }
+
+    /// A runtime holding the world compiled into blob files already in memory:
+    /// `blobs[0]` is the primary blob and each further entry the overflow blob
+    /// of that index, as a page holds the files it fetched. The runtime has no
+    /// state tree, so it reads and writes no disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a blob does not decode, or the world needs an
+    /// overflow blob `blobs` does not hold.
+    pub fn from_blob_bytes(blobs: Vec<Vec<u8>>) -> Result<Self, StartupError> {
+        let loaded = blob::load_bytes(blobs).map_err(StartupError::from_blob_bytes_failure)?;
+        let mut runtime = Self::new();
+        runtime.install(loaded);
         Ok(runtime)
     }
 

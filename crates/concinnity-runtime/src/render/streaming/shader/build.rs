@@ -6,10 +6,10 @@
 use concinnity_engine::components::ShaderPrograms;
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::backend::{PipelineBuilder, PreparedPipelines, RenderBackend};
+use concinnity_host::clock::Instant;
 use concinnity_host::thread::{ThreadRole, set_current_thread_role};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
-use std::time::Instant;
 
 use crate::live_edit::shader_overrides::ShaderOverrides;
 

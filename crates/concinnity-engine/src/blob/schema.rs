@@ -1,6 +1,7 @@
 // The blob record schema: the component defs and resource records serialized
 // as `BlobMeta`. Interpreting them belongs to the runtime registry.
 
+use crate::blob::BlobError;
 use crate::ecs::asset_id::AssetId;
 use crate::ecs::{ComponentAsset, PayloadLocator, ResourceKind};
 use crate::error::AssetError;
@@ -67,8 +68,8 @@ impl ResourceRecord {
 
 /// A verified summary of the blob's shape, produced by cook from the final
 /// record streams and carried alongside them in the metadata block. The runtime
-/// trusts it (debug builds re-derive and assert it matches): the per-type
-/// counts pre-size the ECS columns before the bulk component load, and
+/// re-derives it on load and refuses a blob whose manifest does not match: the
+/// per-type counts pre-size the ECS columns before the bulk component load, and
 /// `max_blob_index` names the overflow files without scanning either stream.
 /// Anything further (type presence, feature flags) is deliberately not
 /// duplicated here: it is a counts lookup away.
@@ -83,8 +84,8 @@ pub struct WorldManifest {
 impl WorldManifest {
     /// Derive the manifest from the final record streams. Cook builds the
     /// shipped manifest with this (so it is consistent by construction); the
-    /// runtime re-derives it in debug builds to assert the shipped copy
-    /// matches.
+    /// runtime re-derives it on load and refuses a shipped copy that does not
+    /// match.
     pub fn from_records(defs: &[BlobAssetDef], resources: &[ResourceRecord]) -> Self {
         let mut counts = [0u32; 256];
         for def in defs {
@@ -132,6 +133,24 @@ pub struct BlobMeta {
     pub mesh_bounds: Vec<MeshBoundsRecord>,
     /// The world's physics reservation, or `None` when it declares no physics.
     pub physics_budget: Option<PhysicsBudgetRecord>,
+}
+
+impl BlobMeta {
+    /// Check that the manifest summarizes the record streams it was written
+    /// with, which every count a loader sizes by depends on.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlobError::ManifestMismatch`]
+    /// when it does not, which means the blob is corrupt or was edited after it
+    /// was built.
+    pub fn verify_manifest(&self) -> Result<(), BlobError> {
+        if self.manifest == WorldManifest::from_records(&self.defs, &self.resources) {
+            Ok(())
+        } else {
+            Err(BlobError::ManifestMismatch)
+        }
+    }
 }
 
 /// The bodies a world's physics reserves, counted by cook from the authored
@@ -197,6 +216,14 @@ pub struct SceneGroup {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    #[test]
+    fn a_manifest_verifies_only_against_the_records_it_summarizes() {
+        let mut meta = BlobMeta::default();
+        assert_eq!(meta.verify_manifest(), Ok(()));
+        meta.manifest.max_blob_index = 2;
+        assert_eq!(meta.verify_manifest(), Err(BlobError::ManifestMismatch));
+    }
 
     fn sample_meta() -> BlobMeta {
         let defs = vec![BlobAssetDef {

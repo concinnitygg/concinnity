@@ -24,6 +24,10 @@ rayon = { workspace = true }
 serde = { workspace = true, features = ["std"] }
 thiserror = { workspace = true }
 tracing = { workspace = true, features = ["std"] }
+web-time = { workspace = true }
+
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+web-sys = { workspace = true, features = ["console"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

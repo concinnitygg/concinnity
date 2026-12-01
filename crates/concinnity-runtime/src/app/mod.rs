@@ -7,6 +7,9 @@ pub(crate) mod blob;
 pub(crate) mod budget;
 // Fixed-timestep accumulator advanced before each world step.
 pub(crate) mod clock;
+// Log output for a browser, which has no stdout.
+#[cfg(any(test, all(target_family = "wasm", target_os = "unknown")))]
+pub(crate) mod console_log;
 pub(crate) mod frame_gate;
 pub(crate) mod launch;
 pub(crate) mod loop_choice;

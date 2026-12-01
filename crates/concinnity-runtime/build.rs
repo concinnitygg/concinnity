@@ -1,14 +1,7 @@
-//! The runtime crate (rlib). Resolves the rendering backends through the shared
-//! `concinnity-toolchain` helper's `setup_graphics_backends`, exposing one cfg
-//! per backend the crate gates on (`backend_metal` / `backend_dx` /
-//! `backend_vk`).
-
-// Also bake the bundled face into an SDF atlas the crate embeds, so text can draw
-//    with no compiled world data behind it: the startup error screen, which runs
-//    when loading that data is what failed, and any TextLabel or TextField naming
-//    no Font.
-
-use concinnity_toolchain::setup_graphics_backends;
+//! The runtime crate (rlib). Bakes the bundled face into an SDF atlas the crate
+//! embeds, so text can draw with no compiled world data behind it: the startup
+//! error screen, which runs when loading that data is what failed, and any
+//! `TextLabel` or `TextField` naming no `Font`.
 
 // Native size of the built-in face: what text naming no Font lays out at before
 // its own `scale`. The field is signed-distance and the atlas supersamples, so
@@ -17,7 +10,6 @@ use concinnity_toolchain::setup_graphics_backends;
 const BUILTIN_FONT_PX: u32 = 24;
 
 fn main() {
-    setup_graphics_backends();
     bake_builtin_font();
 }
 

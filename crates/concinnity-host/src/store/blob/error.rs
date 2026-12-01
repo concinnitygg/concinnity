@@ -34,6 +34,23 @@ pub enum BlobLoadError {
         #[source]
         source: BlobError,
     },
+
+    /// A blob handed over in memory is not usable world data.
+    #[error("blob {index} is not usable world data: {source}")]
+    FormatInMemory {
+        /// Which blob, by index.
+        index: u32,
+        /// What the format rejected.
+        #[source]
+        source: BlobError,
+    },
+
+    /// The world needs a blob that was not handed over.
+    #[error("the world needs blob {index}, which was not supplied")]
+    MissingBlob {
+        /// Which blob, by index.
+        index: u32,
+    },
 }
 
 impl BlobLoadError {

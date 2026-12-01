@@ -23,6 +23,8 @@ pub(crate) fn install() {
         let prev = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             if !IN_HOOK.swap(true, Ordering::SeqCst) {
+                #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+                report_to_console(info);
                 let body = std::panic::AssertUnwindSafe(|| report_panic(info));
                 let _ = std::panic::catch_unwind(body);
                 IN_HOOK.store(false, Ordering::SeqCst);
@@ -30,6 +32,18 @@ pub(crate) fn install() {
             prev(info);
         }));
     });
+}
+
+// The standard hook writes to stderr, which a browser does not show, so the
+// panic goes to the console before the crash report, which may fail.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+fn report_to_console(info: &PanicHookInfo<'_>) {
+    let message = payload_message(info);
+    let line = match info.location() {
+        Some(at) => format!("panicked at {at}: {message}"),
+        None => format!("panicked: {message}"),
+    };
+    concinnity_host::console::write(concinnity_host::console::Level::Error, &line);
 }
 
 fn report_panic(info: &PanicHookInfo<'_>) {

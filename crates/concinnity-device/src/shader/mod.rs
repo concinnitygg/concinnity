@@ -27,6 +27,8 @@ pub(crate) mod compile;
 // The engine shader artifacts an export ships, and compiling them.
 #[cfg(any(backend_dx, backend_vk, backend_metal))]
 pub(crate) mod shipped;
+#[cfg(not(any(backend_dx, backend_vk, backend_metal)))]
+pub(crate) mod unshipped;
 
 // The shipped-else-cached-else-compiled fetch every backend's built-in
 // programs go through.

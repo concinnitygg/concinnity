@@ -25,20 +25,21 @@ enum BlobSlot {
 
 /// Holds the raw payload sections of each blob file.
 ///
-/// Indexed by `PayloadLocator::blob_index`. Blob 0's payload section is loaded
-/// eagerly by [`super::load_raw_at`] -- it carries the defs and the primary payloads and
-/// is needed immediately. Overflow blobs (1, 2, ...) start `Unloaded` and are
-/// read from disk on demand the first time a locator references them, so a
-/// large world does not pay the RAM (or I/O) cost of every overflow blob at
-/// startup.
+/// Indexed by `PayloadLocator::blob_index`. From files, blob 0's payload
+/// section is loaded eagerly by [`super::load_raw_at`] -- it carries the defs
+/// and the primary payloads and is needed immediately -- and overflow blobs
+/// (1, 2, ...) start `Unloaded` and are read from disk on demand the first time
+/// a locator references them, so a large world does not pay the RAM (or I/O)
+/// cost of every overflow blob at startup. From blobs already in memory
+/// ([`super::load_raw_in_memory`]), every section is resident from the start.
 ///
 /// Systems call `release(blob_index)` after consuming a blob's payloads (e.g.
 /// after uploading SPIR-V to the GPU) so the memory is freed promptly.
 pub struct BlobData {
     // slots[i] is the payload state of blob i
     slots: Vec<BlobSlot>,
-    // True when the payloads came from blob files on disk (the `cn run` path).
-    // False for in-memory builds (`cn run -f`) and empty stores. The
+    // True when the payloads came from blob files on disk. False for payloads
+    // compiled or handed over in memory, and for empty stores. The
     // asset-streaming subsystem reads this to decide whether a streamed
     // payload can be re-read from its blob file on demand instead of held
     // RAM-resident.
@@ -46,10 +47,9 @@ pub struct BlobData {
 }
 
 impl BlobData {
-    /// Build an in-memory store where every section is already resident. Used
-    /// by the `cn run -f` path, which compiles payloads in memory with no blob
-    /// files, so there is nothing to lazily load. A `None` section is treated
-    /// as already released.
+    /// Build an in-memory store where every section is already resident, for
+    /// payloads with no blob file to read back from, so there is nothing to
+    /// lazily load. A `None` section is treated as already released.
     pub fn new(payload_sections: Vec<Option<Vec<u8>>>) -> Self {
         let slots = payload_sections
             .into_iter()

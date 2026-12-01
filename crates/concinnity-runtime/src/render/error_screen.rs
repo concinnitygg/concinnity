@@ -65,7 +65,7 @@ pub(crate) fn show(title: &str, message: &str) -> bool {
 // Draw until the user dismisses the screen: a click on Quit, Escape, Return, or
 // closing the window.
 fn run_loop(backend: &mut dyn RenderBackend, message: &str, fonts: &FontSet) {
-    let started = std::time::Instant::now();
+    let started = concinnity_host::clock::Instant::now();
     // Hover is resolved against the rect the previous frame laid out, since the
     // cursor position arriving now was sampled against what the user last saw.
     let mut hovered = false;

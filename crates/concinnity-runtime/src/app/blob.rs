@@ -41,9 +41,10 @@ pub fn world_from(blob: BlobData) -> World {
 // per-type counts).
 //
 // Each component that has a compiled payload carries its `PayloadLocator`
-// injected into it (see `ComponentAsset::inject_locator`). Only blob 0's payload
-// section is read into memory by `load_raw_at`; overflow blobs are read from disk
-// lazily on first access.
+// injected into it (see `ComponentAsset::inject_locator`). From files, only blob
+// 0's payload section is read into memory by `load_raw_at` and overflow blobs are
+// read from disk lazily on first access; blobs handed over in memory are all
+// resident.
 // A loaded component paired with its def's name id, so the caller can index
 // the entity it mints for it (the world's name -> entity map).
 type NamedComponent = (Option<AssetId>, ComponentAsset);
@@ -65,6 +66,12 @@ pub(crate) struct LoadedBlob {
 // state root's `data/` layout. Overflow blobs are its siblings by index.
 pub(crate) fn load_at(primary: &Path) -> Result<LoadedBlob, WorldLoadError> {
     resolve(concinnity_host::store::blob::load_raw_at(primary)?)
+}
+
+// `load` against blob files already in memory: blob 0 first, then each
+// overflow blob by index.
+pub(crate) fn load_bytes(blobs: Vec<Vec<u8>>) -> Result<LoadedBlob, WorldLoadError> {
+    resolve(concinnity_host::store::blob::load_raw_in_memory(blobs)?)
 }
 
 fn resolve((meta, blob_data): (BlobMeta, BlobData)) -> Result<LoadedBlob, WorldLoadError> {

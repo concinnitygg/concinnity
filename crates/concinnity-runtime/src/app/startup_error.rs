@@ -4,6 +4,7 @@
 //! known, and carries the load failure itself as its cause.
 
 use crate::app::blob::WorldLoadError;
+use concinnity_host::store::blob::BlobLoadError;
 use std::fmt;
 use std::path::PathBuf;
 
@@ -36,6 +37,14 @@ pub enum StartupError {
     },
     /// Nothing anchored the state tree, so there is nowhere to look for data.
     NoStateRoot,
+    /// Blob files handed over in memory did not load: a truncated download or
+    /// a schema the binary no longer understands.
+    UnreadableBlobs(WorldLoadError),
+    /// The world spans a blob that was not handed over in memory.
+    MissingBlob {
+        /// Which blob, by index.
+        index: u32,
+    },
 }
 
 impl StartupError {
@@ -50,13 +59,26 @@ impl StartupError {
         }
     }
 
+    /// Classify a failure to load blobs handed over in memory, separating a
+    /// blob that was never handed over from one that was and does not load.
+    pub(crate) fn from_blob_bytes_failure(cause: WorldLoadError) -> Self {
+        match cause {
+            WorldLoadError::Blob(BlobLoadError::MissingBlob { index }) => {
+                Self::MissingBlob { index }
+            }
+            cause => Self::UnreadableBlobs(cause),
+        }
+    }
+
     // How the failure surfaces to the process's exit status.
     pub(crate) fn io_kind(&self) -> std::io::ErrorKind {
         match self {
-            Self::MissingData { .. } | Self::NoStateRoot => std::io::ErrorKind::NotFound,
-            Self::UnreadableData { .. } | Self::OverflowUnsupported { .. } => {
-                std::io::ErrorKind::InvalidData
+            Self::MissingData { .. } | Self::NoStateRoot | Self::MissingBlob { .. } => {
+                std::io::ErrorKind::NotFound
             }
+            Self::UnreadableData { .. }
+            | Self::OverflowUnsupported { .. }
+            | Self::UnreadableBlobs(_) => std::io::ErrorKind::InvalidData,
         }
     }
 
@@ -74,6 +96,8 @@ impl StartupError {
                 format!("This app's data is incomplete:\n{}", blob.display())
             }
             Self::NoStateRoot => "Failed to find this app's data.".to_string(),
+            Self::UnreadableBlobs(_) => "Failed to read this app's data.".to_string(),
+            Self::MissingBlob { .. } => "This app's data is incomplete.".to_string(),
         }
     }
 }
@@ -102,6 +126,12 @@ impl fmt::Display for StartupError {
             Self::NoStateRoot => f.write_str(
                 "no state directory was installed, so there is nowhere to read world data from",
             ),
+            Self::UnreadableBlobs(cause) => {
+                write!(f, "cooked data held in memory failed to load: {cause}")
+            }
+            Self::MissingBlob { index } => {
+                write!(f, "the world spans blob {index}, which was not handed over")
+            }
         }
     }
 }
@@ -111,8 +141,11 @@ impl fmt::Display for StartupError {
 impl std::error::Error for StartupError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::UnreadableData { cause, .. } => Some(cause),
-            Self::MissingData { .. } | Self::OverflowUnsupported { .. } | Self::NoStateRoot => None,
+            Self::UnreadableData { cause, .. } | Self::UnreadableBlobs(cause) => Some(cause),
+            Self::MissingData { .. }
+            | Self::OverflowUnsupported { .. }
+            | Self::NoStateRoot
+            | Self::MissingBlob { .. } => None,
         }
     }
 }
@@ -161,6 +194,33 @@ mod tests {
         // and stays reachable as a source.
         assert!(err.to_string().contains(&cause().to_string()));
         assert!(std::error::Error::source(&err).is_some());
+    }
+
+    #[test]
+    fn a_blob_never_handed_over_classifies_as_missing() {
+        let missing = WorldLoadError::Blob(BlobLoadError::MissingBlob { index: 2 });
+        let err = StartupError::from_blob_bytes_failure(missing);
+        assert!(
+            matches!(err, StartupError::MissingBlob { index: 2 }),
+            "{err:?}"
+        );
+        assert_eq!(err.io_kind(), std::io::ErrorKind::NotFound);
+        assert!(err.user_message().contains("incomplete"));
+        assert!(err.to_string().contains("blob 2"));
+
+        let err = StartupError::from_blob_bytes_failure(cause());
+        assert!(matches!(err, StartupError::UnreadableBlobs(_)), "{err:?}");
+    }
+
+    // Blobs held in memory have no path to name, so the user message stays
+    // general while the log line and the source keep the cause.
+    #[test]
+    fn unreadable_blobs_in_memory_keep_their_cause() {
+        let err = StartupError::UnreadableBlobs(cause());
+        assert_eq!(err.user_message(), "Failed to read this app's data.");
+        assert!(err.to_string().contains(&cause().to_string()));
+        assert!(std::error::Error::source(&err).is_some());
+        assert_eq!(err.io_kind(), std::io::ErrorKind::InvalidData);
     }
 
     // Both messages name the path, which is the part the reader can act on.

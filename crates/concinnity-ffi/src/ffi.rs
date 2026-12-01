@@ -192,9 +192,11 @@ enum OpenError {
 fn code_for(e: &OpenError) -> CnResult {
     match e {
         OpenError::NotADirectory(_) => CnResult::CN_ERROR_INVALID_ARGUMENT,
-        OpenError::Load(StartupError::MissingData { .. } | StartupError::NoStateRoot) => {
-            CnResult::CN_ERROR_NO_WORLD_DATA
-        }
+        OpenError::Load(
+            StartupError::MissingData { .. }
+            | StartupError::NoStateRoot
+            | StartupError::MissingBlob { .. },
+        ) => CnResult::CN_ERROR_NO_WORLD_DATA,
         OpenError::Load(_) => CnResult::CN_ERROR_UNREADABLE_WORLD_DATA,
         OpenError::Start(_) => CnResult::CN_ERROR_START_FAILED,
     }
@@ -387,6 +389,18 @@ mod tests {
         );
         assert_eq!(
             code_for(&OpenError::Load(unreadable)),
+            CnResult::CN_ERROR_UNREADABLE_WORLD_DATA
+        );
+        assert_eq!(
+            code_for(&OpenError::Load(StartupError::MissingBlob { index: 1 })),
+            CnResult::CN_ERROR_NO_WORLD_DATA
+        );
+        assert_eq!(
+            code_for(&OpenError::Load(StartupError::UnreadableBlobs(
+                concinnity_runtime::WorldLoadError::Asset(
+                    concinnity_engine::error::AssetError::UnknownComponent { discriminant: 9 },
+                ),
+            ))),
             CnResult::CN_ERROR_UNREADABLE_WORLD_DATA
         );
         assert_eq!(
