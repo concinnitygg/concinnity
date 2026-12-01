@@ -76,18 +76,16 @@ pub fn probe_display() -> Option<DisplayProbe> {
 ///
 /// # Errors
 ///
-/// Returns an error if this build has no backend for the platform, the
-/// platform draws no scene and the world has one, or that backend fails to
-/// initialize.
+/// Returns an error if this build has no backend for the platform, or that
+/// backend fails to initialize.
 #[cfg_attr(
-    not(any(backend_metal, backend_dx, backend_vk)),
+    not(any(backend_metal, backend_dx, backend_vk, backend_webgpu)),
     expect(
         clippy::needless_pass_by_value,
         reason = "a build without a native backend only reads the inputs, if it has a backend at all"
     )
 )]
 pub fn init_backend(init: init::BackendInit<'_>) -> RenderResult<Box<dyn backend::RenderBackend>> {
-    check_scene(init.platform, init.requirements)?;
     match init.platform {
         #[cfg(backend_dx)]
         Platform::DirectX => crate::directx::DxContext::new(init)
@@ -99,41 +97,15 @@ pub fn init_backend(init: init::BackendInit<'_>) -> RenderResult<Box<dyn backend
         Platform::Metal => crate::metal::MtlContext::new(init)
             .map(|mtl| Box::new(mtl) as Box<dyn backend::RenderBackend>),
         #[cfg(backend_webgpu)]
-        Platform::WebGpu => crate::webgpu::WebGpuContext::new(&init)
+        Platform::WebGpu => crate::webgpu::WebGpuContext::new(init)
             .map(|webgpu| Box::new(webgpu) as Box<dyn backend::RenderBackend>),
         _ => Err(RenderError::Unsupported { op: "init_backend" }),
     }
 }
 
-// A world with a scene needs a backend that draws one.
-fn check_scene(platform: Platform, requirements: init::RenderRequirements) -> RenderResult<()> {
-    if requirements.scene && !platform.draws_scenes() {
-        return Err(RenderError::Other(format!(
-            "the {} backend draws no scene, and this application has one",
-            platform.label()
-        )));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_a_backend_that_draws_scenes_takes_a_world_with_one() {
-        let scene = init::RenderRequirements { scene: true };
-        let no_scene = init::RenderRequirements { scene: false };
-        assert!(check_scene(Platform::Vulkan, scene).is_ok());
-        assert!(check_scene(Platform::WebGpu, no_scene).is_ok());
-        let refused = check_scene(Platform::WebGpu, scene).unwrap_err();
-        assert!(
-            refused
-                .to_string()
-                .contains("WebGPU backend draws no scene"),
-            "{refused}"
-        );
-    }
 
     #[test]
     fn the_native_backend_is_listed_first() {

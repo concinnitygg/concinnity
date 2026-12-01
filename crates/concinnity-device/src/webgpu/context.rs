@@ -1,6 +1,8 @@
-//! The WebGPU backend as the engine drives it: a frame without a scene,
-//! presented to the page's canvas.
+//! The WebGPU backend as the engine drives it: the world's scene, where it has
+//! one, planned by the engine's shared frame planner, composited with the text
+//! and UI over it and presented to the page's canvas.
 
+use concinnity_core::math::narrow_f32;
 use concinnity_core::platform::Platform;
 use concinnity_engine::bake::texture::TextureImage;
 use concinnity_engine::gfx::mesh_payload::SkinnedVertex;
@@ -17,13 +19,18 @@ use concinnity_engine::render::backend::{
     TextureUploads, WindowControl, WorldReload, WorldShaders,
 };
 use concinnity_engine::render::config::apply::SettingsTarget;
+use concinnity_engine::render::frame::plan::{FrameDevice, FramePlan, camera_inputs, drive_frame};
+use concinnity_engine::render::light::lights::LightData;
 use concinnity_engine::render::output::hdr::HdrOutputMode;
 use concinnity_engine::render::scene_state::SceneState;
 
-use super::frame::{Frame, Overlay};
+use super::frame::{Frame, Overlay, SCENE_FORMAT, SceneDraw};
 use super::gpu::{CAPABILITIES, DeviceFault};
 use super::present::{self, Acquired};
 use super::programs::Programs;
+use super::scene::{
+    SceneInit, ScenePlan, ScenePrograms, SceneRenderer, draw_path_for, undrawn_content,
+};
 use super::window::Canvas;
 use super::{Gpu, handoff};
 
@@ -41,6 +48,8 @@ pub(crate) struct WebGpuContext {
     profile: GpuProfile,
     frame: Frame,
     post: PostProcessParams,
+    // The world's scene, where it has one.
+    scene: Option<SceneRenderer>,
 }
 
 impl WebGpuContext {
@@ -51,7 +60,7 @@ impl WebGpuContext {
     /// Returns an error if no device was handed over, the canvas cannot
     /// present this device or offers no format to present in, or a program
     /// was not shipped.
-    pub(crate) fn new(init: &BackendInit<'_>) -> RenderResult<Self> {
+    pub(crate) fn new(mut init: BackendInit<'_>) -> RenderResult<Self> {
         let gpu = handoff::take()
             .ok_or_else(|| RenderError::Other("no WebGPU device was handed over".into()))?;
         let profile = gpu.probe().profile;
@@ -72,11 +81,38 @@ impl WebGpuContext {
         config.format = present::output_format(&formats)
             .ok_or_else(|| RenderError::Other("the canvas offers no format".into()))?;
 
-        let programs = Programs::load(
-            &device,
-            |name| crate::shader::shipped::lookup(Platform::WebGpu, name),
-            crate::shader::shipped::refusal(),
-        )?;
+        let artifact = |name: &str| crate::shader::shipped::lookup(Platform::WebGpu, name);
+        let refusal = crate::shader::shipped::refusal();
+        let programs = Programs::load(&device, artifact, refusal)?;
+        let scene = if init.requirements.scene {
+            let programs = ScenePrograms::load(&device, artifact, refusal)?;
+            let path = draw_path_for(&canvas.user_agent());
+            let undrawn = undrawn_content(
+                &init.fx,
+                init.media.env_map_background,
+                init.scene.n_skinned,
+                init.shaders.len(),
+            );
+            let init = SceneInit {
+                scene: &mut init.scene,
+                textures: init.media.textures,
+                light_uniforms: init.light_uniforms,
+                local_lights: &init.local_lights,
+                spot_shadows: &init.spot_shadows,
+                area_lights: &init.area_lights,
+                background: init.graphics.background.color,
+                undrawn,
+            };
+            Some(SceneRenderer::new(
+                &device,
+                &queue,
+                init,
+                &programs,
+                (SCENE_FORMAT, path),
+            )?)
+        } else {
+            None
+        };
         let frame = Frame::new(
             &device,
             &queue,
@@ -96,6 +132,7 @@ impl WebGpuContext {
             profile,
             frame,
             post: HdrOutputMode::Sdr.post_process_params(init.graphics.post_process()),
+            scene,
         })
     }
 
@@ -110,6 +147,9 @@ impl WebGpuContext {
             self.config.height = size.1;
             self.canvas.surface.configure(&self.device, &self.config);
             self.frame.resize(&self.device, size);
+            if let Some(scene) = self.scene.as_mut() {
+                scene.resize(&self.device, size);
+            }
             self.configured = Some(size);
         }
         true
@@ -135,15 +175,36 @@ impl RenderBackend for WebGpuContext {
         if !self.fit_to_canvas() {
             return Ok(());
         }
-        let texture = match present::acquired(self.canvas.surface.get_current_texture())? {
-            Acquired::Frame(texture) => texture,
-            Acquired::Skip => return Ok(()),
-            Acquired::Reconfigure => {
-                self.canvas.surface.configure(&self.device, &self.config);
-                return Err(RenderError::SwapchainOutOfDate);
-            }
+        // The scene leaves the context for the frame, so the planner can hold
+        // its state while the context records.
+        let Some(mut scene) = self.scene.take() else {
+            return match self.acquire()? {
+                Some(texture) => self.present(texture, &params, None),
+                None => Ok(()),
+            };
         };
+        let drawn = drive_frame(
+            &mut ScenedFrame {
+                context: self,
+                scene: &mut scene,
+            },
+            params,
+            concinnity_host::clock::monotonic_micros,
+        );
+        self.scene = Some(scene);
+        drawn
+    }
+}
 
+impl WebGpuContext {
+    // Record, submit and present a frame into `texture`, with `scene` drawn
+    // where there is one.
+    fn present(
+        &mut self,
+        texture: wgpu::SurfaceTexture,
+        params: &FrameParams<'_>,
+        scene: Option<SceneDraw<'_>>,
+    ) -> RenderResult<()> {
         let composite = CompositeParams::plain(
             self.post,
             CompositeView {
@@ -163,20 +224,85 @@ impl RenderBackend for WebGpuContext {
             &texture.texture,
             &composite,
             overlay,
+            scene,
         )?;
         self.queue.submit([commands]);
         self.queue.present(texture);
         Ok(())
     }
+
+    // The surface's next texture, or `None` for a frame with nothing to draw on.
+    fn acquire(&self) -> RenderResult<Option<wgpu::SurfaceTexture>> {
+        match present::acquired(self.canvas.surface.get_current_texture())? {
+            Acquired::Frame(texture) => Ok(Some(texture)),
+            Acquired::Skip => Ok(None),
+            Acquired::Reconfigure => {
+                self.canvas.surface.configure(&self.device, &self.config);
+                Err(RenderError::SwapchainOutOfDate)
+            }
+        }
+    }
 }
 
-// The backend draws no scene, so it hosts none.
+// A frame of a world with a scene, the scene held apart from the context.
+struct ScenedFrame<'a> {
+    context: &'a mut WebGpuContext,
+    scene: &'a mut SceneRenderer,
+}
+
+impl FrameDevice for ScenedFrame<'_> {
+    type Frame = wgpu::SurfaceTexture;
+
+    fn frame_scene(&mut self) -> &mut SceneState {
+        self.scene.state_mut()
+    }
+
+    fn draws_atmosphere(&self) -> bool {
+        false
+    }
+
+    fn prepare(&mut self, _: &FrameParams<'_>) -> RenderResult<()> {
+        Ok(())
+    }
+
+    fn reset_history(&mut self) {}
+
+    fn begin(&mut self, _: &FrameParams<'_>) -> RenderResult<Option<Self::Frame>> {
+        self.context.acquire()
+    }
+
+    fn plan(&mut self, _: &Self::Frame, params: &FrameParams<'_>) -> RenderResult<FramePlan> {
+        let camera = camera_inputs(self.scene.state(), params);
+        self.scene.plan(&ScenePlan {
+            camera,
+            elapsed: narrow_f32(params.elapsed),
+            size: [self.context.config.width, self.context.config.height],
+            world_hidden: params.world_hidden,
+        })
+    }
+
+    fn execute(
+        &mut self,
+        frame: Self::Frame,
+        plan: &FramePlan,
+        params: &FrameParams<'_>,
+    ) -> RenderResult<()> {
+        let scene = SceneDraw {
+            renderer: self.scene,
+            plan,
+        };
+        self.context.present(frame, params, Some(scene))
+    }
+
+    fn finish(&mut self, _: &FramePlan) {}
+}
+
 impl SceneHost for WebGpuContext {
     fn scene(&self) -> Option<&SceneState> {
-        None
+        self.scene.as_ref().map(SceneRenderer::state)
     }
     fn scene_mut(&mut self) -> Option<&mut SceneState> {
-        None
+        self.scene.as_mut().map(SceneRenderer::state_mut)
     }
     fn edit_geometry(&mut self, _edit: GeometryEdit<'_>) -> Option<RenderResult<()>> {
         None
@@ -247,7 +373,17 @@ impl SettingsTarget for WebGpuContext {
 }
 impl DecalPass for WebGpuContext {}
 impl EmitterPass for WebGpuContext {}
-impl LightTables for WebGpuContext {}
+impl LightTables for WebGpuContext {
+    fn spot_slice_count(&self) -> usize {
+        self.scene.as_ref().map_or(0, SceneRenderer::spot_count)
+    }
+
+    fn rewrite_light_tables(&mut self, data: &LightData) -> RenderResult<()> {
+        self.scene
+            .as_ref()
+            .map_or(Ok(()), |scene| scene.rewrite_lights(&self.queue, data))
+    }
+}
 impl SdfVolumeShaders for WebGpuContext {}
 impl WorldReload for WebGpuContext {}
 impl WorldShaders for WebGpuContext {}

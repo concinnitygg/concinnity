@@ -6,14 +6,16 @@ use std::cell::RefCell;
 
 use concinnity_engine::gfx::render_types::{CompositeParams, TextDrawCall};
 use concinnity_engine::render::backend::error::RenderResult;
+use concinnity_engine::render::frame::plan::FramePlan;
 use concinnity_engine::render::fullscreen::{self, CompositeEncoder, TextBindCache};
 
 use super::composite::CompositePass;
 use super::programs::Programs;
+use super::scene::SceneRenderer;
 use super::text::{Target, TextPass};
 
-// The format of the HDR scene target the composite reads.
-const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// The format of the HDR scene target the composite reads.
+pub(super) const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 // The HDR target a frame's scene lands in, at the output's size.
 struct SceneTarget {
@@ -89,7 +91,9 @@ impl Frame {
         self.composite.set_scene(device, &self.scene.view);
     }
 
-    /// Record a frame onto `output` under `params`, with `overlay` over it.
+    /// Record a frame onto `output` under `params`, with `overlay` over it:
+    /// `scene` drawn into the scene target where there is one, else the
+    /// background.
     ///
     /// # Errors
     ///
@@ -101,28 +105,18 @@ impl Frame {
         output: &wgpu::Texture,
         params: &CompositeParams,
         overlay: Overlay<'_>,
+        scene: Option<SceneDraw<'_>>,
     ) -> RenderResult<wgpu::CommandBuffer> {
         let target = output.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("frame"),
         });
-        let [r, g, b, a] = self.background.map(f64::from);
-        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("scene clear"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &self.scene.view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a }),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
+        match scene {
+            Some(SceneDraw { renderer, plan }) => {
+                renderer.record(queue, &mut encoder, &self.scene.view, plan);
+            }
+            None => self.clear_scene(&mut encoder),
+        }
         self.composite.prepare(queue, params);
         self.text
             .prepare(device, queue, overlay.calls, overlay.logical);
@@ -156,6 +150,35 @@ impl Frame {
         recorded?;
         Ok(encoder.finish())
     }
+}
+
+impl Frame {
+    // Clear the scene target to the world's background.
+    fn clear_scene(&self, encoder: &mut wgpu::CommandEncoder) {
+        let [r, g, b, a] = self.background.map(f64::from);
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("scene clear"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &self.scene.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+    }
+}
+
+/// A scene a frame draws, and the plan it draws it under.
+pub(super) struct SceneDraw<'a> {
+    pub(super) renderer: &'a mut SceneRenderer,
+    pub(super) plan: &'a FramePlan,
 }
 
 // The composite and the overlay over it, in the one pass the shared chain
@@ -302,7 +325,7 @@ mod tests {
                 logical: (SIDE, SIDE),
             };
             let commands = frame
-                .record(device, queue, &self.output, &params, overlay)
+                .record(device, queue, &self.output, &params, overlay, None)
                 .expect("the frame records");
             queue.submit([commands]);
             let encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());

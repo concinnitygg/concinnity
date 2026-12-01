@@ -13,7 +13,7 @@ mod rotation;
 mod scalar;
 pub mod vec3;
 
-pub use cast::{SaturatingFrom, narrow_f32, saturating_u32};
+pub use cast::{SaturatingFrom, f16_bits, narrow_f32, saturating_u32};
 
 pub use interp::{lerp, lerp_array, smoothstep};
 

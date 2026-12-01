@@ -57,6 +57,14 @@ impl Canvas {
         }
     }
 
+    /// The browser's user agent, or nothing outside a window.
+    pub(super) fn user_agent(&self) -> String {
+        self.window
+            .as_ref()
+            .and_then(|window| window.navigator().user_agent().ok())
+            .unwrap_or_default()
+    }
+
     // Change the input's state, unless a listener is changing it right now.
     fn with_input<T>(&self, change: impl FnOnce(&mut WebInput) -> T) -> Option<T> {
         self.input

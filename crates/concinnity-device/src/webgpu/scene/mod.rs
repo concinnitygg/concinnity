@@ -5,13 +5,29 @@
 //! WebGPU has no indirect count, so a pass draws every slot of a list each
 //! frame, the slots past what the cull kept zeroed to draw nothing.
 
+mod bind;
 mod buffers;
 mod cull;
+mod fallbacks;
 mod indirect;
+mod lights;
+mod main_pass;
+mod renderer;
 
-pub(super) use buffers::{RecordFrame, SceneBuffers};
-pub(super) use cull::{CullFrame, CullPass, CullPrograms};
-pub(super) use indirect::draw_slots;
+pub(super) use renderer::SceneRenderer;
+#[cfg(backend_webgpu)]
+pub(super) use renderer::{SceneInit, ScenePlan, ScenePrograms, draw_path_for, undrawn_content};
+
+// A depth comparison as WebGPU spells it.
+fn scene_compare(compare: concinnity_engine::render::depth::DepthCompare) -> wgpu::CompareFunction {
+    use concinnity_engine::render::depth::DepthCompare;
+    match compare {
+        DepthCompare::Less => wgpu::CompareFunction::Less,
+        DepthCompare::LessEqual => wgpu::CompareFunction::LessEqual,
+        DepthCompare::Greater => wgpu::CompareFunction::Greater,
+        DepthCompare::GreaterEqual => wgpu::CompareFunction::GreaterEqual,
+    }
+}
 
 // The usage that lets the tests read a buffer back.
 #[cfg(test)]

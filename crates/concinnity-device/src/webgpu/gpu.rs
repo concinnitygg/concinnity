@@ -167,8 +167,8 @@ const OPTIONAL_FEATURES: wgpu::Features =
 // A device held to WebGPU's default limits, whatever the adapter offers, so a
 // native device refuses what a browser would, except for the texture sizes,
 // which follow the adapter so a large canvas draws at its full resolution, and
-// the array layers, so a world with many textures of one class fits where the
-// adapter allows.
+// the array layers and storage sizes, so a world with many textures of one
+// class or a large scene fits where the adapter allows.
 async fn request_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), String> {
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
@@ -176,6 +176,8 @@ async fn request_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::
             required_features: adapter.features() & OPTIONAL_FEATURES,
             required_limits: wgpu::Limits {
                 max_texture_array_layers: adapter.limits().max_texture_array_layers,
+                max_storage_buffer_binding_size: adapter.limits().max_storage_buffer_binding_size,
+                max_buffer_size: adapter.limits().max_buffer_size,
                 ..wgpu::Limits::default().using_resolution(adapter.limits())
             },
             ..Default::default()

@@ -129,6 +129,8 @@ mod tests {
                 "cull_early.hlsl",
                 "cull_scan.hlsl",
                 "cull_scatter.hlsl",
+                "main_bindless_vert.hlsl",
+                "main_bindless_frag.hlsl",
             ]
         );
         assert!(

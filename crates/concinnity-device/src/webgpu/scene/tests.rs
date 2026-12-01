@@ -1,16 +1,19 @@
-use super::cull::COMMAND_BYTES;
-use super::*;
+use super::buffers::{RecordFrame, SceneBuffers};
+use super::cull::{COMMAND_BYTES, CullFrame, CullPass, CullPrograms};
+use super::indirect::draw_slots;
+use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::frustum::Frustum;
 use concinnity_engine::gfx::mesh_payload::Vertex;
 use concinnity_engine::gfx::projection::look_at;
 use concinnity_engine::gfx::render_types::{
-    DrawObject, FarFieldTint, GpuCullVariants, GpuMaterialParams, LightUniforms, MaterialUniforms,
-    StreamLayout, region_commands,
+    DrawObject, FarFieldTint, GpuCullVariants, GpuLight, GpuMaterialParams, LightUniforms,
+    MaterialUniforms, StreamLayout, region_commands,
 };
 use concinnity_engine::render::backend::init::SceneData;
 use concinnity_engine::render::decal::DecalSet;
 use concinnity_engine::render::depth::camera_projection;
 use concinnity_engine::render::environment::volumetric_fog::SceneFog;
+use concinnity_engine::render::light::lights::LightData;
 use concinnity_engine::render::light::state::LightState;
 use concinnity_engine::render::material_params::MaterialParamTable;
 use concinnity_engine::render::scene_state::{DrawList, SceneState};
@@ -502,4 +505,285 @@ fn an_upload_writes_what_changes_and_keeps_the_instance_tail() {
     assert_eq!(kept[runtime][0], 6, "the clone in the reserve");
     let picked = args_after(&mut buffers, Some(&scene.instanced_clusters));
     assert_eq!(picked[tail][..2], [3, 60], "the far LOD slice");
+}
+
+// A square two units across facing the camera, untextured.
+fn square() -> (Vec<Vertex>, Vec<u32>, DrawObject) {
+    use concinnity_engine::gfx::render_types::{NO_ALBEDO_SLOT, NO_NORMAL_MAP_SLOT};
+    let vertices = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]
+        .map(|[x, y]| Vertex {
+            pos: [x, y, 0.0],
+            ..vertex()
+        })
+        .to_vec();
+    let mut draw = object(0.0, true);
+    draw.vertex_count = 4;
+    draw.index_count = 6;
+    draw.texture_slot = NO_ALBEDO_SLOT;
+    draw.normal_map_slot = NO_NORMAL_MAP_SLOT;
+    draw.bb_min = [-1.0, -1.0, -0.1];
+    draw.bb_max = [1.0, 1.0, 0.1];
+    (vertices, vec![0, 1, 2, 0, 2, 3], draw)
+}
+
+// The side of the target the square is drawn into.
+const SIDE: u32 = 16;
+
+// The square at `z`, glowing `emissive`.
+fn square_at(z: f32, emissive: [f32; 3]) -> DrawObject {
+    let mut draw = square().2;
+    draw.model[3][2] = z;
+    draw.bb_min[2] += z;
+    draw.bb_max[2] += z;
+    draw.material.emissive = emissive;
+    draw
+}
+
+// What a test scene draws: the square's draws, lit by `lights`.
+struct Shot {
+    draws: Vec<DrawObject>,
+    lights: Vec<GpuLight>,
+    moved: Option<Vec<GpuLight>>,
+    path: super::renderer::DrawPath,
+    world_hidden: bool,
+}
+
+impl Shot {
+    // `draws`, bundled, unhidden and with no local lights.
+    fn of(draws: Vec<DrawObject>) -> Self {
+        Self {
+            draws,
+            lights: Vec::new(),
+            moved: None,
+            path: super::renderer::DrawPath::Bundle,
+            world_hidden: false,
+        }
+    }
+}
+
+// `shot` drawn through the scene renderer into a `SIDE` square target, its
+// lights rewritten to `moved` first if given, read back row by row, or `None`
+// without the compilers or a GPU. The renderer's
+// depth starts a texel across, so each render also draws after a resize.
+fn render(shot: Shot) -> Option<Vec<u8>> {
+    use super::renderer::{SceneInit, ScenePlan, ScenePrograms, SceneRenderer};
+    use concinnity_engine::render::frame::plan::CameraInputs;
+    if !crate::webgpu::compilers_or_skip() {
+        return None;
+    }
+    let gpu = crate::webgpu::headless_or_skip()?;
+    let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let (vertices, indices, _) = square();
+    let mut scene = SceneData {
+        vertices: &vertices,
+        indices: &indices,
+        draw_objects: shot.draws,
+        instanced_clusters: Vec::new(),
+        n_skinned: 0,
+        n_chunk_max: 0,
+        material_params: vec![GpuMaterialParams::default()],
+    };
+    let format = crate::webgpu::frame::SCENE_FORMAT;
+    let programs = ScenePrograms::load(&gpu.device, crate::webgpu::shipped_artifact, None)
+        .expect("the scene programs were shipped");
+    let mut renderer = SceneRenderer::new(
+        &gpu.device,
+        &gpu.queue,
+        SceneInit {
+            scene: &mut scene,
+            textures: &[],
+            light_uniforms: LightUniforms {
+                num_local_lights: i32::saturating_from(shot.lights.len()),
+                ..LightUniforms::DEFAULT
+            },
+            local_lights: &shot.lights,
+            spot_shadows: &[],
+            area_lights: &[],
+            background: [0.0, 0.0, 0.0, 1.0],
+            undrawn: Vec::new(),
+        },
+        &programs,
+        (format, shot.path),
+    )
+    .expect("the scene");
+    renderer.resize(&gpu.device, (SIDE, SIDE));
+    if let Some(lights) = shot.moved {
+        let data = LightData {
+            lights,
+            spot_shadows: Vec::new(),
+            area_lights: Vec::new(),
+        };
+        renderer
+            .rewrite_lights(&gpu.queue, &data)
+            .expect("the same lights");
+    }
+    let plan = renderer
+        .plan(&ScenePlan {
+            camera: CameraInputs {
+                view: look_at([0.0, 0.0, 5.0], [0.0; 3], [0.0, 1.0, 0.0]),
+                position: [0.0, 0.0, 5.0],
+                fov_y_radians: 1.0,
+                near: 0.1,
+                view_distance: None,
+                ground: None,
+            },
+            elapsed: 0.0,
+            size: [SIDE, SIDE],
+            world_hidden: shot.world_hidden,
+        })
+        .expect("the plan");
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("scene"),
+        size: wgpu::Extent3d {
+            width: SIDE,
+            height: SIDE,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    renderer.record(&gpu.queue, &mut encoder, &view, &plan);
+    let texels = crate::webgpu::read_back(
+        &gpu,
+        encoder,
+        |encoder, readback| {
+            encoder.copy_texture_to_buffer(
+                target.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(ROW),
+                        rows_per_image: Some(SIDE),
+                    },
+                },
+                target.size(),
+            );
+        },
+        u64::from(ROW * SIDE),
+    );
+    let error = pollster::block_on(scope.pop());
+    assert!(error.is_none(), "{error:?}");
+    Some(texels)
+}
+
+// The Rgba16Float texel at `x`, `y` of a target `render` read back.
+fn texel(texels: &[u8], x: u32, y: u32) -> &[u8] {
+    let at = (y * ROW + x * 8) as usize;
+    &texels[at..at + 8]
+}
+
+// The square shades the middle of the view and leaves the corners to the
+// background, the same whether its draws are bundled or issued directly.
+#[test]
+fn the_scene_draws_the_square_bundled_or_direct() {
+    use super::renderer::DrawPath;
+    let (Some(bundled), Some(direct)) = (
+        render(Shot::of(vec![square().2])),
+        render(Shot {
+            path: DrawPath::Direct,
+            ..Shot::of(vec![square().2])
+        }),
+    ) else {
+        return;
+    };
+    assert_eq!(bundled, direct);
+    let background = texel(&bundled, 0, 0);
+    assert_eq!(background, texel(&bundled, SIDE - 1, SIDE - 1));
+    assert_ne!(
+        texel(&bundled, SIDE / 2, SIDE / 2),
+        background,
+        "the square is drawn"
+    );
+}
+
+// The nearer of two squares covers the farther, whichever draws first.
+#[test]
+fn the_nearer_square_wins_in_either_order() {
+    let near = || square_at(1.0, [1.0, 0.0, 0.0]);
+    let far = || square_at(-1.0, [0.0, 1.0, 0.0]);
+    let middle = |draws| render(Shot::of(draws)).map(|t| texel(&t, SIDE / 2, SIDE / 2).to_vec());
+    let (Some(near_alone), Some(far_alone), Some(near_first), Some(far_first)) = (
+        middle(vec![near()]),
+        middle(vec![far()]),
+        middle(vec![near(), far()]),
+        middle(vec![far(), near()]),
+    ) else {
+        return;
+    };
+    assert_ne!(near_alone, far_alone);
+    assert_eq!(near_first, near_alone);
+    assert_eq!(far_first, near_alone);
+}
+
+// A hidden world draws nothing over the background.
+#[test]
+fn a_hidden_world_leaves_the_background() {
+    let Some(texels) = render(Shot {
+        world_hidden: true,
+        ..Shot::of(vec![square().2])
+    }) else {
+        return;
+    };
+    let background = texel(&texels, 0, 0);
+    assert_eq!(texel(&texels, SIDE / 2, SIDE / 2), background);
+}
+
+// A local light in front of the square brightens its middle, and lights it
+// the same when moved there from out of reach.
+#[test]
+fn a_local_light_lights_the_square() {
+    let lamp = GpuLight {
+        position: [0.0, 0.0, 1.0],
+        range: 4.0,
+        color: [1.0, 0.0, 0.0],
+        intensity: 50.0,
+        ..GpuLight::ZERO
+    };
+    let away = GpuLight {
+        position: [0.0, 0.0, 50.0],
+        ..lamp
+    };
+    let middle = |lights, moved| {
+        render(Shot {
+            lights,
+            moved,
+            ..Shot::of(vec![square().2])
+        })
+        .map(|t| texel(&t, SIDE / 2, SIDE / 2).to_vec())
+    };
+    let (Some(dark), Some(lit), Some(out_of_reach), Some(moved)) = (
+        middle(Vec::new(), None),
+        middle(vec![lamp], None),
+        middle(vec![away], None),
+        middle(vec![away], Some(vec![lamp])),
+    ) else {
+        return;
+    };
+    assert_ne!(dark, lit);
+    assert_eq!(out_of_reach, dark);
+    assert_eq!(moved, lit);
+}
+
+// Each comparison maps to its own, and the scene writes reversed depth.
+#[test]
+fn each_depth_compare_maps_to_its_function() {
+    use concinnity_engine::render::depth::{DEPTH_WRITE_COMPARE, DepthCompare};
+    use wgpu::CompareFunction as F;
+    assert_eq!(super::scene_compare(DepthCompare::Less), F::Less);
+    assert_eq!(super::scene_compare(DepthCompare::LessEqual), F::LessEqual);
+    assert_eq!(super::scene_compare(DepthCompare::Greater), F::Greater);
+    assert_eq!(
+        super::scene_compare(DepthCompare::GreaterEqual),
+        F::GreaterEqual
+    );
+    assert_eq!(super::scene_compare(DEPTH_WRITE_COMPARE), F::Greater);
 }

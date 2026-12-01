@@ -53,15 +53,6 @@ impl Platform {
         }
     }
 
-    /// Whether this backend draws a world's scene. WebGPU draws only what has
-    /// no scene: text, UI and the composite.
-    pub fn draws_scenes(self) -> bool {
-        match self {
-            Self::Metal | Self::DirectX | Self::Vulkan => true,
-            Self::WebGpu => false,
-        }
-    }
-
     /// Whether this backend takes a world's textures in a few arrays of one
     /// size and format each rather than one by one, so the cook reshapes every
     /// texture to fit one. WebGPU can index no array of textures.
@@ -171,12 +162,10 @@ mod tests {
         assert_eq!(Platform::WebGpu.label(), "WebGPU");
     }
 
-    // WebGPU is neither a native API nor one that draws a scene.
+    // WebGPU is a browser API, not a native one.
     #[test]
-    fn webgpu_is_neither_native_nor_drawing_scenes() {
+    fn webgpu_is_not_native() {
         assert!(!Platform::NATIVE.contains(&Platform::WebGpu));
-        assert!(!Platform::WebGpu.draws_scenes());
-        assert!(Platform::NATIVE.iter().all(|p| p.draws_scenes()));
     }
 
     // Only WebGPU takes textures in classes.

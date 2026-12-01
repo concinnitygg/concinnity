@@ -14,23 +14,9 @@ mod handoff;
 mod input;
 mod present;
 mod programs;
-// Drop the expectation once the frame draws the scene.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        unused_imports,
-        reason = "nothing draws the scene until its passes exist"
-    )
-)]
 mod scene;
 mod text;
 mod texture;
-// Drop the expectation once the scene's main pass binds the pool.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "nothing binds the pool until the scene draws")
-)]
 mod texture_pool;
 mod uniform;
 

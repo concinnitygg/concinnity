@@ -19,9 +19,11 @@ use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::shader::programs::abi::cull::{CULL_GROUP, SCATTER_GROUP};
 use concinnity_engine::render::shader::programs::{ShaderProgram, commands, shared};
 use concinnity_engine::render::uniforms::cull::{CullHiz, CullView};
+use wgpu::BufferBindingType::Storage;
 
 use super::super::programs::shipped_module;
 use super::READ_BACK;
+use super::bind::{Entry, group};
 use super::buffers::SceneBuffers;
 use crate::shader::shipped::Shipped;
 
@@ -143,35 +145,40 @@ impl CullPass {
             })
             .create_view(&wgpu::TextureViewDescriptor::default());
 
-        let commands_range = wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-            buffer: &lists,
-            offset: 0,
-            size: wgpu::BufferSize::new(command_bytes),
-        });
-        let counts_range = wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-            buffer: &lists,
-            offset: count_slot_offset(command_bytes),
-            size: wgpu::BufferSize::new(COUNT_SLOT_BYTES),
-        });
+        let read = |buffer| Entry::buffer(Storage { read_only: true }, buffer);
+        let write = |buffer| Entry::buffer(Storage { read_only: false }, buffer);
+        let range = |offset, size| {
+            Entry::Buffer(
+                Storage { read_only: false },
+                wgpu::BufferBinding {
+                    buffer: &lists,
+                    offset,
+                    size: wgpu::BufferSize::new(size),
+                },
+            )
+        };
         let cull = Kernel::new(
             device,
             &programs.cull,
             "cull",
-            &[
+            [
                 vec![
-                    (0, Access::Read, whole(&scene.objects)),
-                    (1, Access::Read, whole(&scene.draw_args)),
-                    (2, Access::Write, whole(&group_counts)),
-                    (3, Access::Write, whole(&status)),
-                    (4, Access::Read, whole(&scene.variants)),
+                    (0, read(&scene.objects)),
+                    (1, read(&scene.draw_args)),
+                    (2, write(&group_counts)),
+                    (3, write(&status)),
+                    (4, read(&scene.variants)),
                 ],
                 vec![
                     (
                         0,
-                        Access::Texture,
-                        wgpu::BindingResource::TextureView(&pyramid),
+                        Entry::Texture(
+                            wgpu::TextureSampleType::Float { filterable: false },
+                            wgpu::TextureViewDimension::D2,
+                            &pyramid,
+                        ),
                     ),
-                    (1, Access::Uniform, whole(&hiz)),
+                    (1, Entry::buffer(wgpu::BufferBindingType::Uniform, &hiz)),
                 ],
                 Vec::new(),
             ],
@@ -181,11 +188,11 @@ impl CullPass {
             device,
             &programs.scan,
             "cull scan",
-            &[
+            [
                 vec![
-                    (0, Access::Read, whole(&scene.variants)),
-                    (2, Access::Write, whole(&group_counts)),
-                    (5, Access::Write, counts_range),
+                    (0, read(&scene.variants)),
+                    (2, write(&group_counts)),
+                    (5, range(count_slot_offset(command_bytes), COUNT_SLOT_BYTES)),
                 ],
                 Vec::new(),
                 Vec::new(),
@@ -196,13 +203,13 @@ impl CullPass {
             device,
             &programs.scatter,
             "cull scatter",
-            &[
+            [
                 vec![
-                    (0, Access::Read, whole(&scene.variants)),
-                    (1, Access::Read, whole(&scene.draw_args)),
-                    (2, Access::Write, whole(&group_counts)),
-                    (3, Access::Write, whole(&status)),
-                    (4, Access::Write, commands_range),
+                    (0, read(&scene.variants)),
+                    (1, read(&scene.draw_args)),
+                    (2, write(&group_counts)),
+                    (3, write(&status)),
+                    (4, range(0, command_bytes)),
                 ],
                 Vec::new(),
                 Vec::new(),
@@ -279,46 +286,8 @@ pub(in crate::webgpu) struct CullFrame {
     pub(in crate::webgpu) skinned_base: u32,
 }
 
-// How a kernel reads a binding.
-#[derive(Clone, Copy)]
-enum Access {
-    Read,
-    Write,
-    Uniform,
-    Texture,
-}
-
-impl Access {
-    fn ty(self) -> wgpu::BindingType {
-        let storage = |read_only| wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        };
-        match self {
-            Self::Read => storage(true),
-            Self::Write => storage(false),
-            Self::Uniform => wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            Self::Texture => wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-        }
-    }
-}
-
-// The whole of `buffer`, as a binding.
-fn whole(buffer: &wgpu::Buffer) -> wgpu::BindingResource<'_> {
-    buffer.as_entire_binding()
-}
-
-// One binding: its number, how the kernel reads it, and what it reads.
-type Binding<'a> = (u32, Access, wgpu::BindingResource<'a>);
+// One binding of a kernel: its number and what it holds.
+type Binding<'a> = (u32, Entry<'a>);
 
 impl Kernel {
     // The kernel `module` declares, binding `own` as its groups before the
@@ -327,29 +296,21 @@ impl Kernel {
         device: &wgpu::Device,
         module: &wgpu::ShaderModule,
         label: &str,
-        own: &[Vec<Binding<'_>>; GROUPS - 1],
+        own: [Vec<Binding<'_>>; GROUPS - 1],
         push: &wgpu::Buffer,
     ) -> Self {
-        let mut groups = own.to_vec();
-        groups.push(vec![(0, Access::Uniform, whole(push))]);
-        let layouts: Vec<wgpu::BindGroupLayout> = groups
-            .iter()
+        let push = vec![(0, Entry::buffer(wgpu::BufferBindingType::Uniform, push))];
+        let (layouts, groups): (Vec<_>, Vec<_>) = own
+            .into_iter()
+            .chain([push])
             .map(|entries| {
-                let entries: Vec<wgpu::BindGroupLayoutEntry> = entries
-                    .iter()
-                    .map(|(binding, access, _)| wgpu::BindGroupLayoutEntry {
-                        binding: *binding,
-                        visibility: wgpu::ShaderStages::COMPUTE,
-                        ty: access.ty(),
-                        count: None,
-                    })
+                let entries: Vec<_> = entries
+                    .into_iter()
+                    .map(|(binding, entry)| (binding, wgpu::ShaderStages::COMPUTE, entry))
                     .collect();
-                device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                    label: Some(label),
-                    entries: &entries,
-                })
+                group(device, label, &entries)
             })
-            .collect();
+            .unzip();
         let layout_refs: Vec<Option<&wgpu::BindGroupLayout>> = layouts.iter().map(Some).collect();
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(label),
@@ -364,24 +325,6 @@ impl Kernel {
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
-        let groups = groups
-            .iter()
-            .zip(&layouts)
-            .map(|(entries, layout)| {
-                let entries: Vec<wgpu::BindGroupEntry<'_>> = entries
-                    .iter()
-                    .map(|(binding, _, resource)| wgpu::BindGroupEntry {
-                        binding: *binding,
-                        resource: resource.clone(),
-                    })
-                    .collect();
-                device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some(label),
-                    layout,
-                    entries: &entries,
-                })
-            })
-            .collect();
         Self { pipeline, groups }
     }
 

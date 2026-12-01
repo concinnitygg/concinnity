@@ -3,7 +3,6 @@
 //! block. The records are packed each frame into memory kept across frames and
 //! written through the queue, which orders the write before the frame's work.
 
-use concinnity_core::fanout::FanOutTiming;
 use concinnity_engine::gfx::render_types::{
     GpuCullVariants, GpuDrawArgs, GpuObjectData, InstancedCluster, instance_draw_args,
     instance_object_records,
@@ -109,12 +108,7 @@ impl SceneBuffers {
     }
 
     /// Pack `frame`'s records and queue their writes, with its variant block.
-    /// Returns the static draws' packing time.
-    pub(in crate::webgpu) fn upload(
-        &mut self,
-        queue: &wgpu::Queue,
-        frame: &RecordFrame<'_>,
-    ) -> FanOutTiming {
+    pub(in crate::webgpu) fn upload(&mut self, queue: &wgpu::Queue, frame: &RecordFrame<'_>) {
         let source = RecordSource {
             state: frame.state,
             packer: &self.packer,
@@ -124,7 +118,7 @@ impl SceneBuffers {
             // which the web has none of.
             mesh_glass_active: false,
         };
-        let packing = pack_scene_records(
+        pack_scene_records(
             &source,
             &mut self.records,
             &mut self.args,
@@ -145,7 +139,6 @@ impl SceneBuffers {
             write_range(queue, &self.draw_args, &self.args, instances);
         }
         queue.write_buffer(&self.variants, 0, bytemuck::bytes_of(frame.variants));
-        packing
     }
 
     /// The records as packed, objects then draw args.

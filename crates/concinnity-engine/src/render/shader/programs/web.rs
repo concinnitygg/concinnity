@@ -1,6 +1,7 @@
 //! The engine programs as WGSL. [`TABLE`] is what the WebGPU backend compiles
 //! and an export ships: the programs a frame with no scene draws, the text
-//! overlay and the composite onto the canvas, and the scene's GPU cull.
+//! overlay and the composite onto the canvas, and the scene's GPU cull and main
+//! pass.
 //! [`SCENE`] is the scene programs that compile to WGSL a browser accepts.
 //!
 //! The backend's programs compile ahead of time through the shipped shader
@@ -21,6 +22,8 @@ static PROGRAMS: &[&ShaderProgram] = &[
     &shared::CULL_EARLY,
     &shared::CULL_SCAN,
     &commands::CULL_SCATTER,
+    &shared::MAIN_BINDLESS_VERT,
+    &shared::MAIN_BINDLESS_FRAG,
 ];
 
 /// Everything the WebGPU backend compiles.
@@ -32,8 +35,6 @@ pub static TABLE: Table = Table {
 // The scene programs that compile to WGSL a browser accepts: every engine
 // program but those the tests list as not compiling to it.
 static SCENE_PROGRAMS: &[&ShaderProgram] = &[
-    &shared::MAIN_BINDLESS_VERT,
-    &shared::MAIN_BINDLESS_FRAG,
     &shared::MAIN_BINDLESS_CANOPY_FRAG,
     &shared::MAIN_BINDLESS_CANOPY_DAYLIGHT_FRAG,
     &shared::MAIN_BINDLESS_GROUND_FRAG,
