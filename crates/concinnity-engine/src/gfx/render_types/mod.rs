@@ -17,8 +17,8 @@ pub use draw::{
     MAX_CLONE_DRAWS, MAX_JOINTS, MAX_SHADER_BUCKETS, PlanetTileDraw, SkinnedDrawObject,
     SkinnedIndex, TextureSlot, TileMorphView, TileSeams, clone_reserve, draw_args_bucket_bits,
     draw_args_flags, draw_args_no_history, draw_args_planet_tile, draw_args_route_bits,
-    draw_args_shadow_only, instance_object_records, pack_instance_record, pack_object_record,
-    pack_skinned_record, runtime_reserve_full,
+    draw_args_shadow_only, instance_draw_args, instance_object_records, pack_instance_record,
+    pack_object_record, pack_skinned_record, runtime_reserve_full,
 };
 pub use light::{
     AreaLightData, CLUSTER_COUNT, CLUSTER_LIST_LEN, ClusterCamera, ClusterParams,
@@ -48,7 +48,7 @@ pub use streams::{
     COUNT_SLOT_ALIGN, COUNT_SLOT_BYTES, CULL_GROUP_RECORDS, CaptureTiles, DRAW_STREAMS,
     GpuCompactParams, GpuExecutionRange, SKINNED_STREAM, StreamLayout, StreamSlots, compact,
     count_slot_offset, cull_groups, culled_records, group_count_index, group_count_words,
-    group_counts, scan_group_counts,
+    group_counts, scan_group_counts, scan_groups,
 };
 pub use variants::{
     BucketSpans, DAYLIGHT_COS_MARGIN, GpuBucketRegion, GpuCullVariants, GpuVariantRoute,

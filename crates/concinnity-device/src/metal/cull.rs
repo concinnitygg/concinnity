@@ -941,7 +941,11 @@ impl MtlContext {
             },
             CULL_COMPACT_PARAMS_INDEX,
         );
-        dispatch_groups(enc, [bucket_count.min(64) + 1, 1, 1], SCAN_GROUP);
+        dispatch_groups(
+            enc,
+            [render_types::scan_groups(bucket_count), 1, 1],
+            SCAN_GROUP,
+        );
         enc.set_pipeline(scatter);
         enc.set_value(
             &ScatterParams {

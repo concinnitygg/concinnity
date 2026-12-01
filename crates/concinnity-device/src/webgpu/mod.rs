@@ -14,6 +14,16 @@ mod handoff;
 mod input;
 mod present;
 mod programs;
+// Drop the expectation once the frame draws the scene.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        unused_imports,
+        reason = "nothing draws the scene until its passes exist"
+    )
+)]
+mod scene;
 mod text;
 mod texture;
 // Drop the expectation once the scene's main pass binds the pool.
@@ -94,4 +104,66 @@ fn headless_or_skip() -> Option<TestGpu> {
         gpu,
         _serial: serial,
     })
+}
+
+/// Whether this host has the compilers that make the shipped WGSL, said on
+/// stderr when it does not.
+#[cfg(test)]
+fn compilers_or_skip() -> bool {
+    let present = concinnity_shader::dxc_available() && concinnity_shader::tint_available();
+    if !present {
+        eprintln!("skipped: no dxc or Tint to compile the shipped WGSL");
+    }
+    present
+}
+
+/// The program the WebGPU plan ships as `name`, compiled once per test binary.
+#[cfg(test)]
+fn shipped_artifact(name: &str) -> Option<crate::shader::shipped::Shipped<'static>> {
+    use concinnity_core::platform::Platform;
+    use concinnity_engine::render::shader::source::source_digest;
+    static SHIPPED: std::sync::OnceLock<Vec<(String, u64, Vec<u8>)>> = std::sync::OnceLock::new();
+    let shipped = SHIPPED.get_or_init(|| {
+        crate::shader::shipped::plan(Platform::WebGpu)
+            .expect("the web plan")
+            .into_iter()
+            .map(|planned| {
+                let wgsl = planned.compile().expect("the program compiles for WebGPU");
+                (planned.name, source_digest(&planned.source), wgsl)
+            })
+            .collect()
+    });
+    shipped
+        .iter()
+        .find(|(shipped, ..)| shipped == name)
+        .map(|(_, digest, wgsl)| (*digest, wgsl.as_slice()))
+}
+
+/// `size` bytes `copy` writes into a readback buffer after `encoder`'s work.
+#[cfg(test)]
+fn read_back(
+    gpu: &Gpu,
+    mut encoder: wgpu::CommandEncoder,
+    copy: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::Buffer),
+    size: u64,
+) -> Vec<u8> {
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("readback"),
+        size,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    copy(&mut encoder, &buffer);
+    gpu.queue.submit([encoder.finish()]);
+    buffer.slice(..).map_async(wgpu::MapMode::Read, |result| {
+        result.expect("the readback maps");
+    });
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("the work finishes");
+    buffer
+        .slice(..)
+        .get_mapped_range()
+        .expect("the readback is mapped")
+        .to_vec()
 }

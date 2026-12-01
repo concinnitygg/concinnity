@@ -30,13 +30,7 @@ impl Programs {
         artifact: impl Fn(&str) -> Option<Shipped<'a>>,
         refusal: Option<&str>,
     ) -> RenderResult<Self> {
-        let module = |program: &ShaderProgram| -> RenderResult<wgpu::ShaderModule> {
-            let wgsl = shipped_wgsl(program, &artifact, refusal)?;
-            Ok(device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(program.label),
-                source: wgpu::ShaderSource::Wgsl(wgsl.into()),
-            }))
-        };
+        let module = |program| shipped_module(device, program, &artifact, refusal);
         Ok(Self {
             fullscreen_vert: module(&shared::FULLSCREEN_VERT)?,
             composite_frag: module(&shared::COMPOSITE_FRAG)?,
@@ -44,6 +38,26 @@ impl Programs {
             text_frag: module(&shared::TEXT_FRAG)?,
         })
     }
+}
+
+/// The shader module of the WGSL `artifact` finds for `program`, as
+/// [`Programs::load`] makes its own.
+///
+/// # Errors
+///
+/// Returns an error if the program was not shipped, was compiled from other
+/// source than this build assembles, or is not text.
+pub(super) fn shipped_module<'a>(
+    device: &wgpu::Device,
+    program: &ShaderProgram,
+    artifact: &impl Fn(&str) -> Option<Shipped<'a>>,
+    refusal: Option<&str>,
+) -> RenderResult<wgpu::ShaderModule> {
+    let wgsl = shipped_wgsl(program, artifact, refusal)?;
+    Ok(device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(program.label),
+        source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+    }))
 }
 
 // The WGSL shipped for `program`, refused when it was compiled from other

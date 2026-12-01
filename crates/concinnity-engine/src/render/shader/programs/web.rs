@@ -1,7 +1,7 @@
 //! The engine programs as WGSL. [`TABLE`] is what the WebGPU backend compiles
 //! and an export ships: the programs a frame with no scene draws, the text
-//! overlay and the composite onto the canvas. [`SCENE`] is the scene programs
-//! that compile to WGSL a browser accepts, which nothing ships yet.
+//! overlay and the composite onto the canvas, and the scene's GPU cull.
+//! [`SCENE`] is the scene programs that compile to WGSL a browser accepts.
 //!
 //! The backend's programs compile ahead of time through the shipped shader
 //! plan, since a browser compiles only WGSL. The sources' default branches are the ones WebGPU takes:
@@ -18,6 +18,9 @@ static PROGRAMS: &[&ShaderProgram] = &[
     &shared::COMPOSITE_FRAG,
     &shared::TEXT_VERT,
     &shared::TEXT_FRAG,
+    &shared::CULL_EARLY,
+    &shared::CULL_SCAN,
+    &commands::CULL_SCATTER,
 ];
 
 /// Everything the WebGPU backend compiles.
@@ -37,10 +40,8 @@ static SCENE_PROGRAMS: &[&ShaderProgram] = &[
     &shared::MAIN_BINDLESS_GROUND_DAYLIGHT_FRAG,
     &shared::MAIN_PREPASS_VERT,
     &shared::MAIN_PREPASS_FRAG,
-    &shared::CULL_EARLY,
     &shared::CULL_LATE,
     &shared::CULL_SHADOW,
-    &shared::CULL_SCAN,
     &shared::MODEL_HISTORY,
     &shared::LIGHT_CULL,
     &shared::RT_SKIN,
@@ -122,7 +123,6 @@ static SCENE_PROGRAMS: &[&ShaderProgram] = &[
     &shared::WATER_WAKE_INVERSE,
     &shared::WATER_WAKE_SHADE,
     &shared::WATER_WAKE_MIP,
-    &commands::CULL_SCATTER,
 ];
 
 /// The scene programs that compile to WGSL, at both main-pass sample counts.

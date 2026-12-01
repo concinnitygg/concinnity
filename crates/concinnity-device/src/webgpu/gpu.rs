@@ -159,8 +159,10 @@ fn instance_descriptor(backends: wgpu::Backends) -> wgpu::InstanceDescriptor {
 }
 
 // The optional features the backend takes where the adapter offers them: BC
-// compression keeps BC7 textures compressed on the GPU.
-const OPTIONAL_FEATURES: wgpu::Features = wgpu::Features::TEXTURE_COMPRESSION_BC;
+// compression keeps BC7 textures compressed on the GPU, and a nonzero first
+// instance in an indirect draw carries each scene draw's record.
+const OPTIONAL_FEATURES: wgpu::Features =
+    wgpu::Features::TEXTURE_COMPRESSION_BC.union(wgpu::Features::INDIRECT_FIRST_INSTANCE);
 
 // A device held to WebGPU's default limits, whatever the adapter offers, so a
 // native device refuses what a browser would, except for the texture sizes,

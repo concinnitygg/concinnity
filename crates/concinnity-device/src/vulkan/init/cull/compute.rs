@@ -293,25 +293,13 @@ pub(super) fn build_compute_cull(
     // fill writes only `[0, n_objects)`.
     if n_instances > 0 && !object_buffers.is_empty() {
         use concinnity_engine::gfx::render_types::{
-            GpuDrawArgs, GpuObjectData, draw_args_flags, instance_object_records,
+            GpuDrawArgs, GpuObjectData, instance_draw_args, instance_object_records,
         };
         let records = instance_object_records(
             &world.instanced_clusters,
             u32::saturating_from(scene.textures.len()),
         );
-        // The cluster's base LOD slice, patched per frame where alternates exist. Every
-        // instance is cullable by its own world AABB.
-        let mut draw_args: Vec<GpuDrawArgs> = Vec::with_capacity(records.len());
-        for cluster in &world.instanced_clusters {
-            for _ in &cluster.instances {
-                draw_args.push(GpuDrawArgs {
-                    index_count: u32::saturating_from(cluster.index_count),
-                    index_offset: u32::saturating_from(cluster.index_offset),
-                    base_vertex: 0,
-                    flags: draw_args_flags(true, true, true),
-                });
-            }
-        }
+        let draw_args = instance_draw_args(&world.instanced_clusters);
         let n_objects = world.draw_objects.len();
         let obj_stride = size_of::<GpuObjectData>();
         let da_stride = size_of::<GpuDrawArgs>();

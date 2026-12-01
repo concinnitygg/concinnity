@@ -8,6 +8,7 @@ use ash::vk;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::render_types::{
     COUNT_SLOT_BYTES, GpuCompactParams, StreamSlots, count_slot_offset, group_count_words,
+    scan_groups,
 };
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::shader::programs::abi::cull::SCATTER_GROUP;
@@ -212,7 +213,7 @@ impl VkContext {
         rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &kernels.scan);
         for pass in passes {
             bind(pass);
-            rec.dispatch(pass.params.bucket_count.clamp(1, 64) + 1, 1, 1);
+            rec.dispatch(scan_groups(pass.params.bucket_count), 1, 1);
         }
         compute_barrier(rec);
         // The scatter pipeline shares the scan's layout, so each pass's set and

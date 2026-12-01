@@ -187,7 +187,7 @@ fn write_instance_records(
     compute: &ComputeCull,
 ) {
     use concinnity_engine::gfx::render_types::{
-        GpuDrawArgs, GpuObjectData, draw_args_flags, instance_object_records,
+        GpuDrawArgs, GpuObjectData, instance_draw_args, instance_object_records,
     };
     if plan.n_instances == 0 || bindless.object_ptrs.is_empty() {
         return;
@@ -197,19 +197,7 @@ fn write_instance_records(
         &world.instanced_clusters,
         u32::saturating_from(albedo_count),
     );
-    // The cluster's base index range, patched per frame where alternates exist.
-    // Every instance is cullable by its own world AABB.
-    let mut draw_args: Vec<GpuDrawArgs> = Vec::with_capacity(records.len());
-    for cluster in &world.instanced_clusters {
-        for _ in &cluster.instances {
-            draw_args.push(GpuDrawArgs {
-                index_count: u32::saturating_from(cluster.index_count),
-                index_offset: u32::saturating_from(cluster.index_offset),
-                base_vertex: 0,
-                flags: draw_args_flags(true, true, true),
-            });
-        }
-    }
+    let draw_args = instance_draw_args(&world.instanced_clusters);
     let obj_stride = size_of::<GpuObjectData>();
     let da_stride = size_of::<GpuDrawArgs>();
     for (obj_ptr, da_ptr) in bindless

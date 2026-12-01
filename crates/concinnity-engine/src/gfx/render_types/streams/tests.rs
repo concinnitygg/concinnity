@@ -326,3 +326,14 @@ fn a_pack_draws_planet_tiles_coarse_only_when_given_a_grid() {
     );
     assert_eq!(coarse.object_count, 4);
 }
+
+// The scan takes a group per bucket stream, at least the default's, and one
+// for the skinned tail.
+#[test]
+fn the_scan_walks_every_bucket_stream_and_the_skinned_tail() {
+    assert_eq!(scan_groups(0), 2);
+    assert_eq!(scan_groups(1), 2);
+    assert_eq!(scan_groups(5), 6);
+    assert_eq!(scan_groups(1000), SKINNED_STREAM + 1);
+    assert_eq!(scan_groups(SKINNED_STREAM) as usize, DRAW_STREAMS);
+}

@@ -125,7 +125,10 @@ mod tests {
                 "fullscreen_vert.hlsl",
                 "composite_frag.hlsl",
                 "text_vert.hlsl",
-                "text_frag.hlsl"
+                "text_frag.hlsl",
+                "cull_early.hlsl",
+                "cull_scan.hlsl",
+                "cull_scatter.hlsl",
             ]
         );
         assert!(

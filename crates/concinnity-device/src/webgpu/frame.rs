@@ -201,13 +201,10 @@ impl<'a> CompositeEncoder for OverlaidComposite<'a> {
 mod tests {
     use super::*;
     use crate::webgpu::TestGpu;
-    use concinnity_core::platform::Platform;
     use concinnity_engine::gfx::render_types::{
         CompositeView, PostProcessParams, PostProcessTunables, TextVertex,
     };
     use concinnity_engine::render::output::hdr::HdrOutputMode;
-    use concinnity_engine::render::shader::source::source_digest;
-    use std::sync::OnceLock;
 
     const OUTPUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
     const SIZE: u32 = 64;
@@ -233,22 +230,6 @@ mod tests {
         })
     }
 
-    // Every web program as an export ships it, by artifact name, compiled
-    // once for every test.
-    fn shipped() -> &'static [(String, u64, Vec<u8>)] {
-        static SHIPPED: OnceLock<Vec<(String, u64, Vec<u8>)>> = OnceLock::new();
-        SHIPPED.get_or_init(|| {
-            crate::shader::shipped::plan(Platform::WebGpu)
-                .expect("the web plan")
-                .into_iter()
-                .map(|planned| {
-                    let wgsl = planned.compile().expect("the program compiles for WebGPU");
-                    (planned.name, source_digest(&planned.source), wgsl)
-                })
-                .collect()
-        })
-    }
-
     // A device, the shipped programs and a `SIZE` square output, with an
     // error scope open over everything the test does with them.
     struct Fixture {
@@ -261,22 +242,13 @@ mod tests {
     impl Fixture {
         // `None` on a host without Tint or a GPU.
         fn new() -> Option<Self> {
-            if !concinnity_shader::dxc_available() || !concinnity_shader::tint_available() {
+            if !crate::webgpu::compilers_or_skip() {
                 return None;
             }
             let gpu = crate::webgpu::headless_or_skip()?;
             let errors = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let programs = Programs::load(
-                &gpu.device,
-                |name| {
-                    shipped()
-                        .iter()
-                        .find(|(shipped, ..)| shipped == name)
-                        .map(|(_, digest, wgsl)| (*digest, wgsl.as_slice()))
-                },
-                None,
-            )
-            .expect("every program was shipped");
+            let programs = Programs::load(&gpu.device, crate::webgpu::shipped_artifact, None)
+                .expect("every program was shipped");
             let output = gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("output"),
                 size: wgpu::Extent3d {
@@ -332,38 +304,27 @@ mod tests {
             let commands = frame
                 .record(device, queue, &self.output, &params, overlay)
                 .expect("the frame records");
-            let readback = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("readback"),
-                size: u64::from(ROW * SIZE),
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            });
-            let mut encoder =
-                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-            encoder.copy_texture_to_buffer(
-                self.output.as_image_copy(),
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &readback,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(ROW),
-                        rows_per_image: Some(SIZE),
-                    },
+            queue.submit([commands]);
+            let encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            crate::webgpu::read_back(
+                &self.gpu,
+                encoder,
+                |encoder, readback| {
+                    encoder.copy_texture_to_buffer(
+                        self.output.as_image_copy(),
+                        wgpu::TexelCopyBufferInfo {
+                            buffer: readback,
+                            layout: wgpu::TexelCopyBufferLayout {
+                                offset: 0,
+                                bytes_per_row: Some(ROW),
+                                rows_per_image: Some(SIZE),
+                            },
+                        },
+                        self.output.size(),
+                    );
                 },
-                self.output.size(),
-            );
-            queue.submit([commands, encoder.finish()]);
-            readback.slice(..).map_async(wgpu::MapMode::Read, |result| {
-                result.expect("the readback maps");
-            });
-            device
-                .poll(wgpu::PollType::wait_indefinitely())
-                .expect("the frame finishes");
-            readback
-                .slice(..)
-                .get_mapped_range()
-                .expect("the readback is mapped")
-                .to_vec()
+                u64::from(ROW * SIZE),
+            )
         }
 
         // Close the error scope and assert nothing went wrong in it.

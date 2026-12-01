@@ -851,6 +851,27 @@ fn active_lod_returns_lod0_when_no_alternates() {
 }
 
 #[test]
+fn instance_draw_args_follow_the_records_instance_by_instance() {
+    let mut a = sample_cluster(vec![crate::transform::IDENTITY; 2], Vec::new());
+    a.index_offset = 30;
+    let mut b = sample_cluster(vec![crate::transform::IDENTITY], Vec::new());
+    b.index_count = 9;
+    let clusters = [a, b];
+    let args = instance_draw_args(&clusters);
+    assert_eq!(args.len(), instance_object_records(&clusters, 4).len());
+    assert_eq!(
+        args.iter()
+            .map(|d| (d.index_offset, d.index_count))
+            .collect::<Vec<_>>(),
+        [(30, 60), (30, 60), (0, 9)]
+    );
+    assert!(
+        args.iter()
+            .all(|d| d.flags == draw_args_flags(true, true, true))
+    );
+}
+
+#[test]
 fn instance_object_records_expand_clamp_and_transform_bounds() {
     use crate::gfx::frustum::transform_aabb;
     let translate = |x: f32| {

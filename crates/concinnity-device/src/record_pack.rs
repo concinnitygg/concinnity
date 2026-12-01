@@ -13,11 +13,14 @@ use concinnity_engine::render::record_pack::{
 };
 use concinnity_host::thread::jobs::pool;
 
-// The whole frame's records, on the backends whose record layout it follows.
-#[cfg(any(backend_dx, backend_vk))]
+// The whole frame's records, on the backends whose record layout it follows
+// (and WebGPU's tests, which run beside any native backend).
+#[cfg(any(backend_dx, backend_vk, backend_webgpu, test))]
 mod scene;
 #[cfg(any(backend_dx, backend_vk))]
-pub(crate) use scene::{InstancedState, RecordSource, pack_scene_records};
+pub(crate) use scene::InstancedState;
+#[cfg(any(backend_dx, backend_vk, backend_webgpu, test))]
+pub(crate) use scene::{RecordSource, pack_scene_records};
 
 // Below this much inline packing a split is never tried. Measured on a 12-core
 // Mac with the workers asleep between packs: at ~0.3 ms (4k records) a split is

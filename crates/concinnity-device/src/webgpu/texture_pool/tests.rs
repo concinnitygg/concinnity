@@ -80,8 +80,7 @@ fn a_class_past_the_array_limit_is_refused() {
 
 // The pool's arrays and table, read back.
 struct Readback<'a> {
-    device: &'a wgpu::Device,
-    queue: &'a wgpu::Queue,
+    gpu: &'a crate::webgpu::Gpu,
 }
 
 impl Readback<'_> {
@@ -90,28 +89,11 @@ impl Readback<'_> {
         encode: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::Buffer),
         size: u64,
     ) -> Vec<u8> {
-        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("readback"),
-            size,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = self
+        let encoder = self
+            .gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        encode(&mut encoder, &buffer);
-        self.queue.submit([encoder.finish()]);
-        buffer.slice(..).map_async(wgpu::MapMode::Read, |result| {
-            result.expect("the readback maps");
-        });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("the copy finishes");
-        buffer
-            .slice(..)
-            .get_mapped_range()
-            .expect("the readback is mapped")
-            .to_vec()
+        crate::webgpu::read_back(self.gpu, encoder, encode, size)
     }
 
     // The base level of `layer` in `view`'s array, `row` bytes to a row.
@@ -201,10 +183,7 @@ fn pool_reads_back(compressed: bool) {
     let error = pollster::block_on(scope.pop());
     assert!(error.is_none(), "{error:?}");
 
-    let read = Readback {
-        device: &gpu.device,
-        queue: &gpu.queue,
-    };
+    let read = Readback { gpu: &gpu };
     let table = read.bytes(
         |encoder, buffer| encoder.copy_buffer_to_buffer(&pool.layers, 0, buffer, 0, 20),
         20,

@@ -19,6 +19,7 @@ use super::RecordPacker;
 
 /// Instanced-prop clusters. Every instance folds into the GPU-driven cull
 /// records, so no pass walks the instances on the CPU.
+#[cfg(any(backend_dx, backend_vk, test))]
 pub(crate) struct InstancedState {
     /// The declared clusters, each with its per-instance transforms.
     pub(crate) clusters: Vec<InstancedCluster>,
@@ -28,6 +29,7 @@ pub(crate) struct InstancedState {
     any_lod: bool,
 }
 
+#[cfg(any(backend_dx, backend_vk, test))]
 impl InstancedState {
     /// The state for `clusters`.
     pub(crate) fn new(clusters: Vec<InstancedCluster>) -> Self {
