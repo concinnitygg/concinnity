@@ -2,7 +2,6 @@
 
 use std::fmt;
 
-use concinnity_core::platform::Platform;
 use concinnity_shader::diagnostics::{self, Diagnostic, Severity};
 use thiserror::Error;
 
@@ -23,19 +22,6 @@ pub enum ProgramError {
     /// The compiler rejected one or more entries.
     #[error(transparent)]
     Compile(#[from] CompileFailure),
-
-    /// The backend draws no scene, so a scene's programs have nothing to
-    /// compile for.
-    #[error(
-        "{owner}: the {} backend draws no scene, so it cannot compile a scene's shaders",
-        platform.label()
-    )]
-    NoScene {
-        /// The asset, as a message names it.
-        owner: String,
-        /// The backend.
-        platform: Platform,
-    },
 }
 
 impl From<ProgramError> for std::io::Error {
@@ -43,7 +29,6 @@ impl From<ProgramError> for std::io::Error {
         let kind = match &e {
             ProgramError::Scratch { source, .. } => source.kind(),
             ProgramError::Compile(_) => std::io::ErrorKind::InvalidData,
-            ProgramError::NoScene { .. } => std::io::ErrorKind::Unsupported,
         };
         Self::new(kind, e)
     }

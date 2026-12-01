@@ -5,6 +5,7 @@ use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::blob::{BlobAssetDef, ResourceRecord};
 use concinnity_engine::blob::{MeshBoundsRecord, SceneGroup};
 use concinnity_engine::components::FileKind;
+use concinnity_engine::resource::TextureRole;
 use concinnity_host::thread::asset_id;
 use rayon::prelude::*;
 use std::path::Path;
@@ -70,12 +71,7 @@ pub(in crate::pipeline) fn probe_mesh_payload_cache(
             RegisteredType::Mesh | RegisteredType::SkinnedMesh => asset.asset_type,
             _ => continue,
         };
-        let ctx = crate::asset::BuildCtx {
-            name: asset.id.as_str(),
-            targets,
-            root,
-            all_assets: &empty,
-        };
+        let ctx = crate::asset::BuildCtx::new(asset.id.as_str(), targets, root, &empty);
         let discriminant = RESOURCE_CACHE_DISC_BASE + job_resource_kind(rt) as u8;
         let Some(build) = rt.build_asset() else {
             continue;
@@ -243,7 +239,7 @@ pub(in crate::pipeline) fn compile_and_pack_payloads(
         BuildStage::Compile,
         u32::saturating_from(jobs.len() + resource_jobs.len()),
     );
-    let cook_only_textures = super::cook_only::cook_only_textures(assets);
+    let texture_roles = super::texture_roles::texture_roles(assets);
     let shared = CompileShared {
         assets,
         named_src,
@@ -252,7 +248,7 @@ pub(in crate::pipeline) fn compile_and_pack_payloads(
         mesh_cache,
         stage: &stage,
         cache_hits: &cache_hits,
-        cook_only_textures: &cook_only_textures,
+        texture_roles: &texture_roles,
     };
     let (pending, resource_pending) = super::build_pool::build_pool()?.install(|| {
         rayon::join(
@@ -426,8 +422,8 @@ struct CompileShared<'a> {
     mesh_cache: &'a std::collections::HashMap<String, MeshCacheEntry>,
     stage: &'a StageProgress<'a>,
     cache_hits: &'a AtomicUsize,
-    // Textures only the cook reads (see `cook_only`).
-    cook_only_textures: &'a std::collections::HashSet<String>,
+    // Every texture that is not a scene texture, by role (see `texture_roles`).
+    texture_roles: &'a std::collections::HashMap<String, TextureRole>,
 }
 
 // Compile one component payload, or serve it from the probe or the payload
@@ -444,12 +440,8 @@ fn compile_component(
     // partitioned out).
     let asset_args = &shared.assets[shared.named_src[*idx]].args;
 
-    let ctx = crate::asset::BuildCtx {
-        name: name.as_str(),
-        targets: shared.targets,
-        root: shared.root,
-        all_assets: shared.assets,
-    };
+    let ctx =
+        crate::asset::BuildCtx::new(name.as_str(), shared.targets, shared.root, shared.assets);
     let build = ct.build_asset().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -499,11 +491,14 @@ fn compile_resource(
 ) -> std::io::Result<PendingResource> {
     let asset = &shared.assets[*asset_idx];
     shared.stage.begin(&asset.id);
+    let texture_role = shared
+        .texture_roles
+        .get(&asset.id)
+        .copied()
+        .unwrap_or_default();
     let ctx = crate::asset::BuildCtx {
-        name: asset.id.as_str(),
-        targets: shared.targets,
-        root: shared.root,
-        all_assets: shared.assets,
+        texture_role,
+        ..crate::asset::BuildCtx::new(&asset.id, shared.targets, shared.root, shared.assets)
     };
     let build = rt.build_asset().ok_or_else(|| {
         std::io::Error::new(
@@ -531,8 +526,8 @@ fn compile_resource(
             (compiled, false)
         }
     } else {
-        // Every resource asset compiles identically on every backend, so its
-        // entry is shared across a DirectX and a Vulkan cook.
+        // A resource keys on its target only where `target_key` says its payload
+        // differs, so most entries are shared across a DirectX and a Vulkan cook.
         let inputs = (build.cache_inputs)(&asset.args, &ctx);
         let key = crate::cache::payload_key(
             RESOURCE_CACHE_DISC_BASE + job_resource_kind(*rt) as u8,
@@ -552,7 +547,7 @@ fn compile_resource(
         shared.cache_hits.fetch_add(1, Ordering::Relaxed);
     }
     let extra_data = if *rt == RegisteredType::Texture {
-        texture_record(shared.cook_only_textures.contains(&asset.id), &bytes)
+        texture_record(texture_role, &bytes)
     } else {
         extra_data
     };
@@ -566,14 +561,13 @@ fn compile_resource(
     })
 }
 
-// A texture's runtime record: whether only the cook reads it, and the mean
-// color of its compiled `payload` where its texels are readable. Empty when
-// it holds neither.
-fn texture_record(cook_only: bool, payload: &[u8]) -> Vec<u8> {
+// A texture's runtime record: its role, and the mean color of its compiled
+// `payload`. Empty when it holds only the defaults.
+fn texture_record(role: TextureRole, payload: &[u8]) -> Vec<u8> {
     let mean = concinnity_engine::bake::texture::deserialize(payload)
         .ok()
-        .and_then(|image| image.mean_rgb());
-    let record = concinnity_engine::resource::TextureRecord { cook_only, mean };
+        .and_then(|image| crate::compile::texture::mean_rgb(&image));
+    let record = concinnity_engine::resource::TextureRecord { role, mean };
     if record == concinnity_engine::resource::TextureRecord::default() {
         Vec::new()
     } else {
@@ -924,6 +918,58 @@ mod tests {
         );
     }
 
+    // Compile the resources at `jobs` (indices into `assets`) for `target`
+    // through the build's own handle tables, returning the jobs and the output.
+    fn compile_resources(
+        assets: &[WorldJsonlAsset],
+        jobs: impl IntoIterator<Item = usize>,
+        target: concinnity_core::platform::Platform,
+    ) -> (Vec<ResourceJob>, CompiledOutput) {
+        use concinnity_engine::ecs::asset_id::AssetId;
+        use concinnity_host::thread::asset_id;
+
+        let names: Vec<&str> = assets.iter().map(|a| a.id.as_str()).collect();
+        asset_id::begin_build();
+        asset_id::intern_all(&names);
+        let handles = concinnity_engine::resource::ResourceHandles::from_assets(
+            assets.iter().enumerate().filter_map(|(i, a)| {
+                a.asset_type
+                    .resource_kind()
+                    .map(|kind| (AssetId(u32::saturating_from(i)), kind))
+            }),
+        );
+        asset_id::set_resource_handles(handles.clone());
+        let resource_jobs: Vec<ResourceJob> = jobs
+            .into_iter()
+            .map(|i| {
+                let rt = assets[i].asset_type;
+                let kind = rt.resource_kind().unwrap();
+                (
+                    i,
+                    rt,
+                    handles.get(kind, AssetId(u32::saturating_from(i))).unwrap(),
+                )
+            })
+            .collect();
+        let out = compile_and_pack_payloads(
+            &mut [],
+            &[],
+            PackContext {
+                targets: concinnity_core::platform::PlatformSet::single(target),
+                assets,
+                resource_jobs: &resource_jobs,
+                partition: &crate::compile::scene_partition::partition_scenes(assets),
+                mesh_source_handles: &handles,
+                max_blob_bytes: 1 << 24,
+                root: None,
+                mesh_cache: &HashMap::default(),
+                progress: Progress::none(),
+            },
+        )
+        .expect("resources compile");
+        (resource_jobs, out)
+    }
+
     // Resource payloads compile in parallel, but the records come back in job
     // order with the bytes a serial compile on the calling thread produces.
     // Materials resolve texture names through the build's handle map and a
@@ -931,9 +977,6 @@ mod tests {
     // thread's tables would bake different bytes.
     #[test]
     fn parallel_resource_compile_matches_a_serial_compile_in_job_order() {
-        use concinnity_engine::ecs::asset_id::AssetId;
-        use concinnity_host::thread::asset_id;
-
         let tri = serde_json::json!({
             "vertices": [{"pos": [0.0, 0.0, 0.0]}, {"pos": [1.0, 0.0, 0.0]}, {"pos": [0.0, 1.0, 0.0]}],
             "indices": [0, 1, 2],
@@ -969,47 +1012,11 @@ mod tests {
             ),
         ];
 
-        let names: Vec<&str> = assets.iter().map(|a| a.id.as_str()).collect();
-        asset_id::begin_build();
-        asset_id::intern_all(&names);
-        let handles = concinnity_engine::resource::ResourceHandles::from_assets(
-            assets.iter().enumerate().filter_map(|(i, a)| {
-                a.asset_type
-                    .resource_kind()
-                    .map(|kind| (AssetId(u32::saturating_from(i)), kind))
-            }),
+        let (resource_jobs, out) = compile_resources(
+            &assets,
+            2..assets.len(),
+            concinnity_core::platform::Platform::Metal,
         );
-        asset_id::set_resource_handles(handles.clone());
-        let resource_jobs: Vec<ResourceJob> = (2..assets.len())
-            .map(|i| {
-                let rt = assets[i].asset_type;
-                let kind = rt.resource_kind().unwrap();
-                (
-                    i,
-                    rt,
-                    handles.get(kind, AssetId(u32::saturating_from(i))).unwrap(),
-                )
-            })
-            .collect();
-
-        let out = compile_and_pack_payloads(
-            &mut [],
-            &[],
-            PackContext {
-                targets: concinnity_core::platform::PlatformSet::single(
-                    concinnity_core::platform::Platform::Metal,
-                ),
-                assets: &assets,
-                resource_jobs: &resource_jobs,
-                partition: &crate::compile::scene_partition::partition_scenes(&assets),
-                mesh_source_handles: &handles,
-                max_blob_bytes: 1 << 20,
-                root: None,
-                mesh_cache: &HashMap::default(),
-                progress: Progress::none(),
-            },
-        )
-        .expect("inline resources compile");
         assert_eq!((out.cache_hits, out.cache_misses), (0, resource_jobs.len()));
         assert_eq!(out.resources.len(), resource_jobs.len());
 
@@ -1051,25 +1058,67 @@ mod tests {
     }
 
     #[test]
-    fn a_textures_record_carries_its_flag_and_mean() {
+    fn a_textures_record_carries_its_role_and_mean() {
         use concinnity_engine::bake::texture::{TextureImage, serialize};
         use concinnity_engine::resource::TextureRecord;
-        assert!(texture_record(false, &[]).is_empty());
-        assert_eq!(
-            TextureRecord::from_bytes(&texture_record(true, &[])),
-            Ok(TextureRecord {
-                cook_only: true,
-                mean: None
-            })
-        );
+        assert!(texture_record(TextureRole::Scene, &[]).is_empty());
+        for role in [TextureRole::CookOnly, TextureRole::Flat] {
+            assert_eq!(
+                TextureRecord::from_bytes(&texture_record(role, &[])),
+                Ok(TextureRecord { role, mean: None })
+            );
+        }
         let image = TextureImage::rgba8(2, 1, vec![255, 0, 51, 255, 255, 0, 51, 255]);
-        let record = TextureRecord::from_bytes(&texture_record(false, &serialize(&image)));
+        let record =
+            TextureRecord::from_bytes(&texture_record(TextureRole::Scene, &serialize(&image)));
         assert_eq!(
             record,
             Ok(TextureRecord {
-                cook_only: false,
+                role: TextureRole::Scene,
                 mean: Some([1.0, 0.0, 0.2])
             })
+        );
+    }
+
+    // On a web cook a texture only a Sprite draws keeps its native shape and
+    // says so in its record, while a texture a Material samples takes a class.
+    #[test]
+    fn a_web_cook_shapes_only_scene_textures() {
+        use concinnity_engine::bake::texture::deserialize;
+        use concinnity_engine::bake::texture_class::class_of;
+        use concinnity_engine::resource::TextureRecord;
+
+        let checker = serde_json::json!({"generator": "checker", "resolution": 64});
+        let assets = vec![
+            wja(
+                "badge",
+                RegisteredType::Sprite,
+                serde_json::json!({"texture": "logo"}),
+            ),
+            wja("logo", RegisteredType::Texture, checker.clone()),
+            wja("brick", RegisteredType::Texture, checker),
+        ];
+        let (_, out) =
+            compile_resources(&assets, 1..3, concinnity_core::platform::Platform::WebGpu);
+        let image = |record: &ResourceRecord| {
+            let loc = record.payload.as_ref().expect("payload locator");
+            let start = usize::saturating_from(loc.offset);
+            deserialize(
+                &out.blobs[loc.blob_index as usize][start..start + usize::saturating_from(loc.len)],
+            )
+            .expect("texture payload")
+        };
+        let (logo, brick) = (&out.resources[0], &out.resources[1]);
+        assert_eq!(image(logo).mips[0].width, 64);
+        assert_eq!(class_of(&image(logo)), None);
+        assert_eq!(
+            TextureRecord::from_bytes(&logo.data_bytes).map(|r| r.role),
+            Ok(TextureRole::Flat)
+        );
+        assert!(class_of(&image(brick)).is_some());
+        assert_eq!(
+            TextureRecord::from_bytes(&brick.data_bytes).map(|r| r.role),
+            Ok(TextureRole::Scene)
         );
     }
 

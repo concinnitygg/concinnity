@@ -188,8 +188,13 @@ struct RaymarchVertexOut
     // A pixel shader that writes a conservative depth without running at sample
     // frequency must declare its position input centroid; DXIL validation
     // rejects the plain one. The position is already non-perspective, so
-    // `centroid` alone is what validates.
+    // `centroid` alone is what validates. WGSL takes no interpolation on a
+    // built-in.
+#ifdef CN_BACKEND_WEBGPU
+    float4 sv_pos : SV_Position;
+#else
     centroid float4 sv_pos : SV_Position;
+#endif
     float3 world_pos : WORLDPOS;
 };
 

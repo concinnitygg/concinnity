@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use super::TextureTable;
 use super::ground_look::{DirtLook, GroundMap, SandLook};
 use crate::codec::{FrameError, decode_exact};
+use crate::components::Vocabulary;
 use crate::ecs::PayloadLocator;
 use alloc::string::String;
 
@@ -14,15 +15,28 @@ use alloc::string::String;
 /// image, which the cook decides from how the world uses the texture.
 #[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TextureRecord {
-    /// The world reads the texture only at cook time, decoded into another
-    /// asset's payload (a terrain's heightmap or a grass layer's density
-    /// mask), so nothing samples it on the GPU and the renderer keeps it out of
-    /// its texture pool.
-    pub cook_only: bool,
+    /// How the world uses the texture.
+    pub role: TextureRole,
     /// The mean of the image's RGB channels in [0, 1], where the cook could
     /// read its texels: what the texture looks like from far enough away that
     /// it covers a fraction of a pixel.
     pub mean: Option<[f32; 3]>,
+}
+
+/// How a world uses a texture, as the cook finds from what names it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum TextureRole {
+    /// Sampled by the scene, or named somewhere the cook cannot place.
+    #[default]
+    Scene,
+    /// Read only at cook time, decoded into another asset's payload (a
+    /// terrain's heightmap or a grass layer's density mask), so nothing samples
+    /// it on the GPU and the renderer keeps it out of its texture pool.
+    CookOnly,
+    /// Drawn only as a flat image (a Sprite or a Story stage image), so it
+    /// keeps its own size and format wherever the scene's textures take a
+    /// fixed few.
+    Flat,
 }
 
 impl TextureRecord {
@@ -57,7 +71,7 @@ impl TextureTable {
     pub(crate) fn cook_only_slots(&self) -> Result<BTreeSet<usize>, FrameError> {
         let mut slots = BTreeSet::new();
         for (slot, entry) in self.0.iter().enumerate() {
-            if TextureRecord::from_bytes(&entry.data_bytes)?.cook_only {
+            if TextureRecord::from_bytes(&entry.data_bytes)?.role == TextureRole::CookOnly {
                 slots.insert(slot);
             }
         }
@@ -107,11 +121,12 @@ pub struct Texture {
     /// 512. Ignored for file-backed textures.
     #[asset(default = 512)]
     pub resolution: u32,
-    /// Optional ceiling on the longest edge of a file-backed image, in pixels.
-    /// `0` (the default) keeps the source resolution. When set and the source is
-    /// larger, the image is box-filtered down so its longest edge is at most this
-    /// value. Useful to keep very large source maps (4K+) from bloating the
-    /// compiled scene, which stores uncompressed pixels.
+    /// Optional ceiling on the longest edge of the image, in pixels. `0` (the
+    /// default) sets none. A file-backed image larger than this is box-filtered
+    /// down so its longest edge is at most this value, which keeps very large
+    /// source maps (4K+) from bloating the compiled scene. Where textures come
+    /// in a few fixed sizes (`compression`), the texture takes the largest size
+    /// no larger than this, or the smallest size where none is.
     pub max_size: u32,
     /// A sand surface the cook draws `ground_map` of, in place of `generator`
     /// and `source`. A [Sand](#sand) asset writes these for its material.
@@ -121,9 +136,33 @@ pub struct Texture {
     pub dirt: Option<DirtLook>,
     /// Which map of `sand` or `dirt` the texture holds. Ignored otherwise.
     pub ground_map: GroundMap,
+    /// How the texture is stored for a platform that keeps the scene's
+    /// textures in a few arrays of one size and format each (WebGPU), which
+    /// takes every scene texture at one of those sizes. A texture only Sprites
+    /// and Story stages draw keeps its own size and format, and other platforms
+    /// ignore it.
+    pub compression: TextureCompression,
     /// Injected at load time from the compiled blob payload.
     #[serde(skip)]
     pub locator: Option<PayloadLocator>,
+}
+
+/// How a [Texture](#texture) is stored where the platform takes it in a fixed
+/// set of sizes and formats.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, Vocabulary,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum TextureCompression {
+    /// Block-compressed (BC7) at a quarter of the memory, with a loss of
+    /// detail most textures do not show.
+    #[default]
+    #[vocab("compressed")]
+    Compressed,
+    /// Uncompressed, four bytes a texel, for a texture whose every texel has to
+    /// survive as authored.
+    #[vocab("lossless")]
+    Lossless,
 }
 
 #[cfg(test)]
@@ -141,34 +180,39 @@ mod tests {
 
     #[test]
     fn a_record_round_trips_through_its_bytes() {
-        for cook_only in [true, false] {
+        for role in [TextureRole::Scene, TextureRole::CookOnly, TextureRole::Flat] {
             let record = TextureRecord {
-                cook_only,
+                role,
                 mean: Some([0.25, 0.5, 1.0]),
             };
             assert_eq!(TextureRecord::from_bytes(&record.to_bytes()), Ok(record));
         }
     }
 
-    // A texture compiled before the record existed, or one the cook found a
-    // GPU use for, carries no bytes and stays in the pool.
+    // A texture the cook found a scene use for carries no bytes and stays in
+    // the pool.
     #[test]
-    fn an_empty_record_is_sampled_on_the_gpu() {
+    fn an_empty_record_is_a_scene_texture() {
         assert_eq!(TextureRecord::from_bytes(&[]), Ok(TextureRecord::default()));
-        assert!(!TextureRecord::default().cook_only);
+        assert_eq!(TextureRecord::default().role, TextureRole::Scene);
     }
 
     #[test]
     fn the_table_lists_its_cook_only_slots() {
         let cook_only = TextureRecord {
-            cook_only: true,
+            role: TextureRole::CookOnly,
+            mean: None,
+        }
+        .to_bytes();
+        let flat = TextureRecord {
+            role: TextureRole::Flat,
             mean: None,
         }
         .to_bytes();
         let table = TextureTable(vec![
             entry(Vec::new()),
             entry(cook_only.clone()),
-            entry(TextureRecord::default().to_bytes()),
+            entry(flat),
             entry(cook_only),
         ]);
         assert_eq!(table.cook_only_slots(), Ok(BTreeSet::from([1, 3])));
@@ -177,7 +221,7 @@ mod tests {
     #[test]
     fn the_table_reads_a_textures_mean() {
         let record = TextureRecord {
-            cook_only: false,
+            role: TextureRole::Scene,
             mean: Some([0.1, 0.2, 0.3]),
         };
         let table = TextureTable(vec![entry(Vec::new()), entry(record.to_bytes())]);

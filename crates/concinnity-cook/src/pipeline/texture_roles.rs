@@ -1,35 +1,50 @@
-// Textures a world reads only at cook time. A terrain's heightmap and its
-// layers' density masks are decoded into the terrain's own payload, so a
-// texture nothing else names never needs a GPU copy; its resource record says
-// so, and the renderer keeps it out of the texture pool.
+// How a world uses each texture, from what names it. A terrain decodes its
+// heightmap and its layers' density masks into its own payload, so a texture
+// only terrains name never needs a GPU copy. A Sprite or a Story stage draws
+// its image flat, so a texture only those name keeps its own shape where the
+// scene's textures take a fixed few. Anything else that names a texture
+// samples it in the scene.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+use concinnity_engine::resource::TextureRole;
 
 use crate::authoring::registry::RegisteredType;
 use crate::authoring::world::WorldJsonlAsset;
 
-// The ids of every Texture some Terrain names and no other asset does. Any
-// string in another asset's args equal to a texture's id counts as a use, so
-// a reference the scan cannot place keeps the texture on the GPU.
-pub(in crate::pipeline) fn cook_only_textures(assets: &[WorldJsonlAsset]) -> HashSet<String> {
+// The role of every Texture that is not a scene texture. Any string in an
+// asset's args equal to a texture's id counts as a use, so a reference the
+// scan cannot place keeps the texture in the scene.
+pub(in crate::pipeline) fn texture_roles(
+    assets: &[WorldJsonlAsset],
+) -> HashMap<String, TextureRole> {
     let textures: HashSet<&str> = assets
         .iter()
         .filter(|a| a.asset_type == RegisteredType::Texture)
         .map(|a| a.id.as_str())
         .collect();
     let mut cooked = HashSet::new();
+    let mut flat = HashSet::new();
     let mut sampled = HashSet::new();
     for asset in assets {
-        let into = if asset.asset_type == RegisteredType::Terrain {
-            &mut cooked
-        } else {
-            &mut sampled
+        let into = match asset.asset_type {
+            RegisteredType::Terrain => &mut cooked,
+            RegisteredType::Sprite | RegisteredType::Story => &mut flat,
+            _ => &mut sampled,
         };
         collect_names(&asset.args, &textures, into);
     }
+    let role = |name: &str| {
+        if flat.contains(name) {
+            TextureRole::Flat
+        } else {
+            TextureRole::CookOnly
+        }
+    };
     cooked
-        .difference(&sampled)
-        .map(ToString::to_string)
+        .union(&flat)
+        .filter(|name| !sampled.contains(*name))
+        .map(|name| (name.to_string(), role(name)))
         .collect()
 }
 
@@ -94,10 +109,12 @@ mod tests {
                 json!({ "albedo": "dirt" }),
             ),
         ];
-        let cook_only = cook_only_textures(&assets);
         assert_eq!(
-            cook_only,
-            HashSet::from(["hills".to_string(), "patches".to_string()])
+            texture_roles(&assets),
+            HashMap::from([
+                ("hills".to_string(), TextureRole::CookOnly),
+                ("patches".to_string(), TextureRole::CookOnly),
+            ])
         );
     }
 
@@ -120,7 +137,7 @@ mod tests {
                 json!({ "nested": [{ "deep": "hills" }] }),
             ),
         ];
-        assert!(cook_only_textures(&assets).is_empty());
+        assert!(texture_roles(&assets).is_empty());
     }
 
     // Only a Texture can be cook-only: a terrain naming its Grass or Material
@@ -132,6 +149,52 @@ mod tests {
             terrain("missing", "also_missing"),
             wja("meadow", RegisteredType::Grass, json!({})),
         ];
-        assert!(cook_only_textures(&assets).is_empty());
+        assert!(texture_roles(&assets).is_empty());
+    }
+
+    // A texture only a Sprite or a Story stage draws is flat, even where a
+    // terrain also reads it; a scene use anywhere keeps it in the scene.
+    #[test]
+    fn a_texture_only_flat_images_draw_is_flat() {
+        let assets = vec![
+            texture("logo"),
+            texture("backdrop"),
+            texture("shared"),
+            texture("hills"),
+            terrain("hills", "missing"),
+            wja(
+                "badge",
+                RegisteredType::Sprite,
+                json!({ "texture": "logo" }),
+            ),
+            wja(
+                "tale",
+                RegisteredType::Story,
+                json!({ "nodes": [{ "bg": "backdrop" }] }),
+            ),
+            wja(
+                "hud",
+                RegisteredType::Sprite,
+                json!({ "texture": "shared" }),
+            ),
+            wja(
+                "hud_hills",
+                RegisteredType::Sprite,
+                json!({ "texture": "hills" }),
+            ),
+            wja(
+                "tile",
+                RegisteredType::Material,
+                json!({ "albedo": "shared" }),
+            ),
+        ];
+        assert_eq!(
+            texture_roles(&assets),
+            HashMap::from([
+                ("logo".to_string(), TextureRole::Flat),
+                ("backdrop".to_string(), TextureRole::Flat),
+                ("hills".to_string(), TextureRole::Flat),
+            ])
+        );
     }
 }

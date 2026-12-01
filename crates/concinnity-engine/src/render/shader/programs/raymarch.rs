@@ -415,7 +415,7 @@ mod tests {
     #[test]
     fn every_program_is_sound_on_every_host() {
         let map = "float map(float3 p, SdfParams q, float t) { return 1.0; }";
-        for platform in Platform::scene_drawing() {
+        for platform in Platform::ALL {
             let rows: Vec<Row> = ALL
                 .iter()
                 .map(|p| Row {
@@ -470,7 +470,7 @@ mod tests {
     fn the_field_is_spliced_and_the_hosts_assemble_differently() {
         let map = "float map(float3 p, SdfParams q, float t) { return 1.0; }";
         let mut seen = Vec::new();
-        for platform in Platform::scene_drawing() {
+        for platform in Platform::ALL {
             let src = source(Family::Surface, platform, field(map));
             assert!(src.contains(map), "{platform:?} lost the field");
             assert!(!src.contains(BODY_MARKER), "{platform:?} left the marker");
@@ -480,7 +480,7 @@ mod tests {
         seen.dedup();
         assert_eq!(
             seen.len(),
-            Platform::scene_drawing().count(),
+            Platform::ALL.len(),
             "two hosts assemble identical source"
         );
     }

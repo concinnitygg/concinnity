@@ -165,6 +165,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "bcdec_rs"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d521509f38a9ab0fce76656a0416161ee5d42c1eab6672b958391e2ac7a0e31"
+
+[[package]]
 name = "bit-set"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -425,6 +431,7 @@ name = "concinnity-cook"
 version = "0.20.0"
 dependencies = [
  "basisu",
+ "bcdec_rs",
  "bytemuck",
  "concinnity-core",
  "concinnity-engine",
@@ -447,6 +454,7 @@ dependencies = [
  "serde_path_to_error",
  "sha2",
  "tempfile",
+ "texture-compressor",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -2993,6 +3001,16 @@ checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
 dependencies = [
  "rustix",
  "windows-sys",
+]
+
+[[package]]
+name = "texture-compressor"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd995ac5e81d8ccf08cc8ac9fe0982f7c603b1619d732ab37fbf594a1ec67653"
+dependencies = [
+ "libm",
+ "rayon",
 ]
 
 [[package]]

@@ -299,14 +299,14 @@ mod tests {
     // The payload's cache key, as the resource pack derives it.
     fn payload_key(args: &serde_json::Value) -> String {
         let rt = crate::authoring::registry::RegisteredType::EnvironmentMap;
-        let ctx = crate::asset::BuildCtx {
-            name: "env",
-            targets: concinnity_core::platform::PlatformSet::single(
+        let ctx = crate::asset::BuildCtx::new(
+            "env",
+            concinnity_core::platform::PlatformSet::single(
                 concinnity_core::platform::Platform::Metal,
             ),
-            root: None,
-            all_assets: &[],
-        };
+            None,
+            &[],
+        );
         crate::cache::payload_key(
             1,
             &rt.payload_key_args(args),

@@ -44,7 +44,7 @@ fn templates() -> impl Iterator<Item = (Platform, Family, String)> {
         path: "field.hlsl",
         text: "",
     };
-    Platform::scene_drawing().flat_map(move |p| {
+    Platform::ALL.into_iter().flat_map(move |p| {
         [
             Family::Surface,
             Family::Volumetric,

@@ -16,7 +16,6 @@
 //! callers that only want the checks.
 
 mod build_pool;
-mod cook_only;
 mod desugar;
 #[cfg(test)]
 mod dispatch;
@@ -27,6 +26,7 @@ mod pack;
 mod partition;
 mod progress;
 mod result;
+mod texture_roles;
 mod validate;
 
 #[cfg(test)]

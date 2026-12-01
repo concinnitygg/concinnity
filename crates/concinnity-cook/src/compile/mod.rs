@@ -36,6 +36,8 @@ pub mod shader;
 pub(crate) mod spawn_population;
 pub(crate) mod terrain;
 pub mod texture;
+// A texture reshaped to a size class, for a platform that takes textures so.
+pub(crate) mod texture_class;
 pub(crate) mod thumbnail;
 
 pub use error::CompileError;

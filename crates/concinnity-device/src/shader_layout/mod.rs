@@ -110,14 +110,15 @@ fn check(program: &Program, cases: &[Case]) {
 fn webgpu_checks_exactly_the_programs_its_table_compiles() {
     assert!(compiles_for(&programs::TEXT_VERT, Platform::WebGpu));
     assert!(compiles_for(&programs::COMPOSITE_FRAG, Platform::WebGpu));
-    assert!(!compiles_for(
+    assert!(compiles_for(
         &programs::MAIN_BINDLESS_FRAG,
         Platform::WebGpu
     ));
-    assert!(compiles_for(
-        &programs::MAIN_BINDLESS_FRAG,
-        Platform::Vulkan
+    assert!(!compiles_for(
+        &programs::GRASS_SHADOW_VERT,
+        Platform::WebGpu
     ));
+    assert!(compiles_for(&programs::GRASS_SHADOW_VERT, Platform::Vulkan));
 }
 
 // The object record has one declaration, `object_common.hlsl`, spliced into

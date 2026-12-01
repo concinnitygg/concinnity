@@ -31,6 +31,8 @@ include!(concat!(env!("OUT_DIR"), "/source_hash.rs"));
 
 pub mod declarations;
 pub mod diagnostics;
+// What a browser refuses in WGSL.
+mod browser;
 mod dxc;
 #[cfg(feature = "spirv-cross")]
 pub mod layout;
@@ -222,6 +224,15 @@ pub fn dxc_path() -> Option<&'static Path> {
 #[must_use]
 pub fn dxc_available() -> bool {
     dxc_path().is_some()
+}
+
+/// The targets this host has the compilers for: dxc for every target, and
+/// Tint as well for WebGPU. For tests that compile for each.
+#[doc(hidden)]
+pub fn compilable_platforms() -> impl Iterator<Item = Platform> {
+    Platform::ALL
+        .into_iter()
+        .filter(|&platform| dxc_available() && (platform != Platform::WebGpu || tint_available()))
 }
 
 /// Return from the enclosing function when no dxc resolves, so a test that
@@ -456,6 +467,12 @@ fn produce(
         HlslTarget::Wgsl => {
             let (wgsl, tint_printed) = tint::to_wgsl(scratch, &artifact, job.file_name)?;
             fold_printed(&mut printed, "tint", &tint_printed, warnings, job.file_name)?;
+            if let Some(why) = browser::refusal(&String::from_utf8_lossy(&wgsl)) {
+                return Err(format!(
+                    "hlsl: {} ({}): its WGSL needs {why}",
+                    job.file_name, job.entry
+                ));
+            }
             wgsl
         }
     };

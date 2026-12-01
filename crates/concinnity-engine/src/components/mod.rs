@@ -141,7 +141,7 @@ pub use crate::resource::mesh::{Mesh, VertexData};
 pub use crate::resource::skinned_mesh::{
     CharacterCapsule, MorphDelta, SkeletonJoint, SkinnedMesh, SkinnedVertexData,
 };
-pub use crate::resource::texture::Texture;
+pub use crate::resource::texture::{Texture, TextureCompression};
 pub use crate::settings::command::{SettingCommand, SettingOp};
 pub use crate::simulation::animation::character_rig::CharacterRig;
 pub use crate::simulation::animation::character_shape::{

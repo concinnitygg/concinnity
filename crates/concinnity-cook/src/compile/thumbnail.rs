@@ -12,7 +12,7 @@
 
 use concinnity_core::math::{SaturatingFrom, narrow_f32};
 use concinnity_engine::bake::texture as texture_payload;
-use concinnity_engine::bake::texture::{TextureFormat, downscale_rgba};
+use concinnity_engine::bake::texture::downscale_rgba;
 use concinnity_engine::blob::{PayloadLocator, ResourceRecord};
 use concinnity_engine::components::{Material, Model};
 use concinnity_engine::ecs::ResourceKind;
@@ -321,12 +321,9 @@ fn texture_preview(payload: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         .iter()
         .rfind(|m| m.width >= THUMB_SIZE || m.height >= THUMB_SIZE)
         .or_else(|| image.mips.first())?;
-    let rgba = match image.format {
-        TextureFormat::Rgba8 => mip.data.clone(),
-        // No CPU decoder for BC7; the browser shows a typed icon instead.
-        TextureFormat::Bc7 => return None,
-        other => crate::codec::bcn::decode(other, &mip.data, mip.width, mip.height).ok()?,
-    };
+    let rgba = crate::codec::bcn::texels(image.format, mip)
+        .ok()?
+        .into_owned();
     Some(downscale_rgba(mip.width, mip.height, rgba, THUMB_SIZE))
 }
 

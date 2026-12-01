@@ -11,7 +11,7 @@
 //! leg (see `CN_PUSH_CONSTANT`), since a browser accepts immediates only behind a
 //! feature.
 
-use super::{ShaderProgram, Table, commands, shared, spd};
+use super::{ShaderProgram, Table, commands, shared};
 
 static PROGRAMS: &[&ShaderProgram] = &[
     &shared::FULLSCREEN_VERT,
@@ -29,6 +29,14 @@ pub static TABLE: Table = Table {
 // The scene programs that compile to WGSL a browser accepts: every engine
 // program but those the tests list as not compiling to it.
 static SCENE_PROGRAMS: &[&ShaderProgram] = &[
+    &shared::MAIN_BINDLESS_VERT,
+    &shared::MAIN_BINDLESS_FRAG,
+    &shared::MAIN_BINDLESS_CANOPY_FRAG,
+    &shared::MAIN_BINDLESS_CANOPY_DAYLIGHT_FRAG,
+    &shared::MAIN_BINDLESS_GROUND_FRAG,
+    &shared::MAIN_BINDLESS_GROUND_DAYLIGHT_FRAG,
+    &shared::MAIN_PREPASS_VERT,
+    &shared::MAIN_PREPASS_FRAG,
     &shared::CULL_EARLY,
     &shared::CULL_LATE,
     &shared::CULL_SHADOW,
@@ -115,9 +123,6 @@ static SCENE_PROGRAMS: &[&ShaderProgram] = &[
     &shared::WATER_WAKE_SHADE,
     &shared::WATER_WAKE_MIP,
     &commands::CULL_SCATTER,
-    &spd::HIZ_SPD_MSAA,
-    &spd::HIZ_SPD_SINGLE,
-    &spd::HIZ_SPD_TAIL,
 ];
 
 /// The scene programs that compile to WGSL, at both main-pass sample counts.
@@ -128,14 +133,17 @@ pub static SCENE: Table = Table {
 
 #[cfg(test)]
 mod tests {
-    use super::super::ENGINE;
+    use super::super::{ENGINE, spd};
     use super::*;
 
     // The engine programs that do not compile to WGSL: those that trace rays,
-    // which the web has no ray queries for; those that index the bindless
-    // texture pool, which WGSL cannot express; and the grass, whose shadow
-    // stage Tint cannot translate and which the web does not draw.
+    // which the web has no ray queries for, the single-dispatch Hi-Z builds,
+    // which write more storage textures than a stage may bind, and the grass,
+    // whose shadow stage Tint cannot translate and which the web does not draw.
     static WITHOUT_WGSL: &[&ShaderProgram] = &[
+        &spd::HIZ_SPD_MSAA,
+        &spd::HIZ_SPD_SINGLE,
+        &spd::HIZ_SPD_TAIL,
         &shared::RT_REFLECTIONS_TRACE,
         &shared::RT_REFLECTIONS_TRACE_TEXTURED,
         &shared::GLASS_FRAG_RT,
@@ -152,14 +160,6 @@ mod tests {
         &shared::WATER_SEA_DAYLIGHT_FRAG_RT,
         &shared::WATER_SEA_FRAG_RT_TEXTURED,
         &shared::WATER_SEA_DAYLIGHT_FRAG_RT_TEXTURED,
-        &shared::MAIN_BINDLESS_VERT,
-        &shared::MAIN_BINDLESS_FRAG,
-        &shared::MAIN_BINDLESS_CANOPY_FRAG,
-        &shared::MAIN_BINDLESS_CANOPY_DAYLIGHT_FRAG,
-        &shared::MAIN_BINDLESS_GROUND_FRAG,
-        &shared::MAIN_BINDLESS_GROUND_DAYLIGHT_FRAG,
-        &shared::MAIN_PREPASS_VERT,
-        &shared::MAIN_PREPASS_FRAG,
         &shared::GRASS_GENERATE,
         &shared::GRASS_BEND,
         &shared::GRASS_SHADOW_VERT,

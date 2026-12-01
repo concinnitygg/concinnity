@@ -12,3 +12,4 @@ pub mod font;
 pub mod mesh;
 pub mod payload;
 pub mod texture;
+pub mod texture_class;

@@ -33,7 +33,7 @@ pub use sources::{
     ColorLutSources, EnvironmentMapSourceInfo, EnvironmentMapSources, MaterialNames, MeshSource,
     MeshSources, TextureSource, TextureSources,
 };
-pub use texture::TextureRecord;
+pub use texture::{TextureRecord, TextureRole};
 
 use alloc::collections::BTreeSet;
 use alloc::vec;

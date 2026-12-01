@@ -38,11 +38,13 @@ jpeg-decoder = { workspace = true }
 kira = { workspace = true }
 ktx2 = { workspace = true }
 basisu = { workspace = true }
+bcdec_rs = { workspace = true }
 ruzstd = { workspace = true, features = ["std"] }
 png = { workspace = true }
 pulldown-cmark = { workspace = true }
 rayon = { workspace = true }
 sha2 = { workspace = true }
+texture-compressor = { workspace = true }
 
 [dev-dependencies]
 concinnity-core = { workspace = true, features = ["test-support"] }

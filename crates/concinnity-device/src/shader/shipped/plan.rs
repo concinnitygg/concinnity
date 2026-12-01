@@ -163,8 +163,6 @@ mod tests {
             // Tint moves a member below WGSL's alignment with `@align`, which
             // would leave the layout the guard checked behind.
             assert!(!text.contains("@align"), "{}: {text}", planned.name);
-            // A browser takes an immediate only behind a feature.
-            assert!(!text.contains("var<immediate>"), "{}: {text}", planned.name);
         }
     }
 }

@@ -53,9 +53,8 @@ impl Platform {
         }
     }
 
-    /// Whether this backend draws a world's scene, which a world `Shader` and
-    /// an `SdfVolume` compile for. WebGPU draws only what has no scene: text,
-    /// UI and the composite.
+    /// Whether this backend draws a world's scene. WebGPU draws only what has
+    /// no scene: text, UI and the composite.
     pub fn draws_scenes(self) -> bool {
         match self {
             Self::Metal | Self::DirectX | Self::Vulkan => true,
@@ -63,9 +62,14 @@ impl Platform {
         }
     }
 
-    /// Every platform that [draws scenes](Self::draws_scenes), in [`Self::ALL`] order.
-    pub fn scene_drawing() -> impl Iterator<Item = Self> {
-        Self::ALL.into_iter().filter(|p| p.draws_scenes())
+    /// Whether this backend takes a world's textures in a few arrays of one
+    /// size and format each rather than one by one, so the cook reshapes every
+    /// texture to fit one. WebGPU can index no array of textures.
+    pub fn takes_texture_classes(self) -> bool {
+        match self {
+            Self::Metal | Self::DirectX | Self::Vulkan => false,
+            Self::WebGpu => true,
+        }
     }
 
     /// The platform `key` names, if any.
@@ -169,13 +173,17 @@ mod tests {
 
     // WebGPU is neither a native API nor one that draws a scene.
     #[test]
-    fn webgpu_is_outside_the_native_and_scene_drawing_sets() {
+    fn webgpu_is_neither_native_nor_drawing_scenes() {
         assert!(!Platform::NATIVE.contains(&Platform::WebGpu));
         assert!(!Platform::WebGpu.draws_scenes());
-        assert_eq!(
-            Platform::scene_drawing().collect::<Vec<_>>(),
-            [Platform::Metal, Platform::DirectX, Platform::Vulkan]
-        );
+        assert!(Platform::NATIVE.iter().all(|p| p.draws_scenes()));
+    }
+
+    // Only WebGPU takes textures in classes.
+    #[test]
+    fn only_webgpu_takes_texture_classes() {
+        assert!(Platform::WebGpu.takes_texture_classes());
+        assert!(!Platform::NATIVE.iter().any(|p| p.takes_texture_classes()));
     }
 
     // The persisted settings store a platform under the same name a cache key

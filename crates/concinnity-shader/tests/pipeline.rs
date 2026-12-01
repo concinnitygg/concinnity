@@ -1,5 +1,6 @@
 //! The toolchain against a real dxc: one shader of the shape every engine
-//! `.hlsl` has -- a push constant, a texture and its sampler, and a
+//! `.hlsl` has -- a push constant (declared through `CN_PUSH_CONSTANT`), a
+//! texture and its sampler, and a
 //! vertex/fragment pair -- compiled through each leg.
 //!
 //! The source is built here rather than read from the shader tree: these check
@@ -12,7 +13,7 @@ use concinnity_shader::{HlslJob, HlslTarget};
 // second varying is one the fragment never reads.
 const SOURCE: &str = r#"
 struct Uniforms { float width; float height; float _pad0; float _pad1; };
-[[vk::push_constant]] ConstantBuffer<Uniforms> uni : register(b1);
+CN_PUSH_CONSTANT ConstantBuffer<Uniforms> uni : register(b1);
 
 [[vk::binding(0, 0)]] Texture2D<float4> atlas : register(t2);
 [[vk::binding(1, 0)]] SamplerState atlas_sampler : register(s3);
@@ -45,7 +46,7 @@ float4 probe_fragment(VertexOut i) : SV_Target
 // Metal argument buffer, a set no `register()` can name.
 const ARGUMENT_BUFFER_SOURCE: &str = r#"
 struct Uniforms { float width; float height; float _pad0; float _pad1; };
-[[vk::push_constant]] ConstantBuffer<Uniforms> uni : register(b1);
+CN_PUSH_CONSTANT ConstantBuffer<Uniforms> uni : register(b1);
 
 [[vk::binding(0, 0)]] Texture2D<float4> atlas : register(t2);
 [[vk::binding(2, 0)]] SamplerState atlas_sampler : register(s3);
@@ -432,7 +433,7 @@ struct Packed { float a; float3 b; float2 c; float d[2]; float4x4 m; };
 [shader("pixel")]
 float4 packed_fragment() : SV_Target
 {
-    return float4(packed.b, packed.a + packed.c.x + packed.d[1]) + packed.m[0];
+    return float4(packed.b, packed.a + packed.c.x + packed.d[1]) + packed.m._m00_m01_m02_m03;
 }
 "#;
 
@@ -464,6 +465,47 @@ float4 packed_fragment() : SV_Target
         let wgsl = text(PACKED_SOURCE, "packed_fragment");
         assert!(wgsl.contains("b : vec3<f32>"), "{wgsl}");
         assert!(!wgsl.contains("@align"), "{wgsl}");
+    }
+
+    // A push-constant block declared as one rather than through
+    // `CN_PUSH_CONSTANT` stays an immediate, which the WGSL leg refuses, as it
+    // refuses whatever else a browser would.
+    #[test]
+    fn wgsl_a_browser_refuses_fails_the_compile() {
+        concinnity_shader::require_tint!();
+        let pushed = SOURCE.replace("CN_PUSH_CONSTANT", "[[vk::push_constant]]");
+        let work = concinnity_testing::TempTree::new();
+        let job = job_from(&pushed, "probe_vertex", HlslTarget::Wgsl);
+        let err = concinnity_shader::compile(&job, work.path()).expect_err("refused");
+        assert!(
+            err.contains("probe_vertex") && err.contains("immediate"),
+            "{err}"
+        );
+    }
+
+    // The browser check reads each binding as `@group(g) @binding(b) var`, the
+    // order and form Tint writes them in.
+    #[test]
+    fn wgsl_declares_each_binding_group_first() {
+        concinnity_shader::require_tint!();
+        let wgsl = text(SOURCE, "probe_fragment");
+        assert!(wgsl.contains("@group(0u) @binding(0u) var atlas"), "{wgsl}");
+        assert!(
+            wgsl.contains("@group(0u) @binding(1u) var atlas_sampler"),
+            "{wgsl}"
+        );
+    }
+
+    // The browser check reads a compute entry's workgroup in the form Tint
+    // writes it.
+    #[test]
+    fn wgsl_writes_the_workgroup_size_as_literals() {
+        concinnity_shader::require_tint!();
+        let source = "RWStructuredBuffer<uint> o : register(u0);\n\
+            [shader(\"compute\")] [numthreads(8, 4, 1)]\n\
+            void fill(uint3 id : SV_DispatchThreadID) { o[id.x] = id.y; }\n";
+        let wgsl = text(source, "fill");
+        assert!(wgsl.contains("@workgroup_size(8u, 4u, 1u)"), "{wgsl}");
     }
 
     #[test]

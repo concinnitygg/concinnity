@@ -37,14 +37,12 @@ fn voxel_chunk_payload_compiles_end_to_end() {
 }
 
 fn ctx() -> BuildCtx<'static> {
-    BuildCtx {
-        targets: concinnity_core::platform::PlatformSet::single(
-            concinnity_core::platform::Platform::Metal,
-        ),
-        name: "test",
-        root: None,
-        all_assets: &[],
-    }
+    BuildCtx::new(
+        "test",
+        concinnity_core::platform::PlatformSet::single(concinnity_core::platform::Platform::Metal),
+        None,
+        &[],
+    )
 }
 
 fn ct(name: &str) -> RegisteredType {
@@ -91,7 +89,7 @@ fn resource_cache_inputs_are_shared_across_backends() {
             .unwrap_or_else(|| panic!("{rt:?} has no entry"));
         let inputs = (entry.cache_inputs)(&serde_json::json!({}), &ctx());
         assert!(matches!(inputs.sources, SourceFiles::Extra(_)), "{rt:?}");
-        assert!(!inputs.target_dependent, "{rt:?} is target-dependent");
+        assert!(inputs.target.is_none(), "{rt:?} is target-dependent");
         assert!(inputs.dependencies.is_empty(), "{rt:?} reads other assets");
     }
 }
@@ -110,7 +108,7 @@ fn cache_inputs_entry_covers_the_args_walk_arms() {
             "{name} must not narrow the generic args walk"
         );
         assert!(
-            !inputs.target_dependent,
+            inputs.target.is_none(),
             "{name} compiles the same everywhere"
         );
     }
@@ -367,14 +365,12 @@ fn compile_entry_voxel_chunk_resolves_palette_from_ctx() {
             serde_json::json!({"uv_min": [0, 0], "uv_max": [1, 1]}),
         ),
     ];
-    let vctx = BuildCtx {
-        targets: concinnity_core::platform::PlatformSet::single(
-            concinnity_core::platform::Platform::Metal,
-        ),
-        name: "chunk",
-        root: None,
-        all_assets: &blocks,
-    };
+    let vctx = BuildCtx::new(
+        "chunk",
+        concinnity_core::platform::PlatformSet::single(concinnity_core::platform::Platform::Metal),
+        None,
+        &blocks,
+    );
     let args = serde_json::json!({
         "palette": ["air", "stone"],
         "dim": [2, 1, 1],
@@ -467,7 +463,7 @@ fn cache_inputs_entry_covers_the_overriding_wrappers() {
     let sdf_args = serde_json::json!({ "fragment_shader": path });
     let sdf = (entry("SdfVolume").cache_inputs)(&sdf_args, &ctx());
     assert_eq!(sdf.sources, SourceFiles::Only(vec![shader.clone()]));
-    assert!(sdf.target_dependent);
+    assert!(sdf.target.is_some());
     assert_eq!(
         (entry("SdfVolume").cache_inputs)(&serde_json::json!({}), &ctx()).sources,
         SourceFiles::Only(Vec::new())
@@ -476,5 +472,5 @@ fn cache_inputs_entry_covers_the_overriding_wrappers() {
     // Shader compiles its files per backend, so the target is an input.
     let no_source = (entry("Shader").cache_inputs)(&serde_json::json!({}), &ctx());
     assert_eq!(no_source.sources, SourceFiles::Only(Vec::new()));
-    assert!(no_source.target_dependent);
+    assert!(no_source.target.is_some());
 }

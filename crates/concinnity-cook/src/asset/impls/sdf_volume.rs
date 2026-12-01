@@ -89,7 +89,9 @@ impl crate::asset::BuildAsset for SdfVolume {
     // The compile emits SPIR-V on one backend, a DXIL container on another and
     // MSL text on the third, so one field's bytes produce three different
     // payloads and the target belongs in the cache key.
-    const TARGET_DEPENDENT: bool = true;
+    fn target_key(ctx: &BuildCtx<'_>) -> Option<String> {
+        Some(ctx.targets.key())
+    }
 
     // Only the declared field is read, when it is there.
     fn source_files(args: &serde_json::Value, ctx: &BuildCtx<'_>) -> crate::asset::SourceFiles {
@@ -112,12 +114,7 @@ mod tests {
     }
 
     fn ctx(root: Option<&std::path::Path>) -> BuildCtx<'_> {
-        BuildCtx {
-            name: "blob",
-            targets: PlatformSet::single(Platform::Metal),
-            root,
-            all_assets: &[],
-        }
+        BuildCtx::new("blob", PlatformSet::single(Platform::Metal), root, &[])
     }
 
     // A minimal surface field: enough for the compiler to accept it, so a compile
@@ -235,6 +232,10 @@ SdfSurface shade(float3 p, float3 n, SdfParams params, float time, float2 uv) {
         );
         // The field compiles to a different artifact per backend, so two
         // backends must not share one cache entry for it.
-        const { assert!(SdfVolume::TARGET_DEPENDENT) };
+        let metal = PlatformSet::single(Platform::Metal);
+        assert_eq!(
+            SdfVolume::target_key(&BuildCtx::new("test", metal, None, &[])),
+            Some(metal.key())
+        );
     }
 }

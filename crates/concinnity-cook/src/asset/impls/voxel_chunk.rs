@@ -39,14 +39,14 @@ mod tests {
     #[test]
     fn the_palette_resolves_against_sibling_block_type_assets() {
         let assets = [block_type("stone")];
-        let ctx = BuildCtx {
-            name: "chunk",
-            targets: concinnity_core::platform::PlatformSet::single(
+        let ctx = BuildCtx::new(
+            "chunk",
+            concinnity_core::platform::PlatformSet::single(
                 concinnity_core::platform::Platform::Metal,
             ),
-            root: None,
-            all_assets: &assets,
-        };
+            None,
+            &assets,
+        );
         let payload = VoxelChunk::compile_payload(&args(), &ctx).expect("chunk compiles");
         let expected = crate::compile::geometry::compile_voxel_chunk_payload(&args(), |_| {
             Some(serde_json::json!({"solid": true}))
@@ -58,14 +58,14 @@ mod tests {
     #[test]
     fn a_block_type_with_another_name_does_not_satisfy_the_palette() {
         let assets = [block_type("dirt")];
-        let ctx = BuildCtx {
-            name: "chunk",
-            targets: concinnity_core::platform::PlatformSet::single(
+        let ctx = BuildCtx::new(
+            "chunk",
+            concinnity_core::platform::PlatformSet::single(
                 concinnity_core::platform::Platform::Metal,
             ),
-            root: None,
-            all_assets: &assets,
-        };
+            None,
+            &assets,
+        );
         let err = VoxelChunk::compile_payload(&args(), &ctx).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
         assert!(
@@ -77,14 +77,14 @@ mod tests {
 
     #[test]
     fn a_compile_error_is_reported_as_invalid_data() {
-        let ctx = BuildCtx {
-            name: "chunk",
-            targets: concinnity_core::platform::PlatformSet::single(
+        let ctx = BuildCtx::new(
+            "chunk",
+            concinnity_core::platform::PlatformSet::single(
                 concinnity_core::platform::Platform::Metal,
             ),
-            root: None,
-            all_assets: &[],
-        };
+            None,
+            &[],
+        );
         let err = VoxelChunk::compile_payload(&serde_json::json!({}), &ctx).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
         assert!(err.to_string().contains("dim"), "got: {err}");

@@ -1,3 +1,4 @@
+use concinnity_core::platform::PlatformSet;
 use concinnity_engine::components::{Shader, ShaderPrograms, ShaderStage};
 use concinnity_engine::render::shader::programs::surface::Sources;
 use concinnity_engine::render::shader::source::SourceFile;
@@ -26,7 +27,7 @@ fn declared_path(args: &serde_json::Value, stage: ShaderStage) -> Option<String>
 fn world_shader_programs(
     name: &str,
     sources: &Sources<'_>,
-    targets: concinnity_core::platform::PlatformSet,
+    targets: PlatformSet,
     have_compiler: bool,
 ) -> std::io::Result<ShaderPrograms> {
     let owner = format!("Shader '{name}'");
@@ -84,7 +85,9 @@ impl crate::asset::BuildAsset for Shader {
 
     // The same files compile to SPIR-V on one backend, a DXIL container on
     // another and MSL text on the third, so the target belongs in the cache key.
-    const TARGET_DEPENDENT: bool = true;
+    fn target_key(ctx: &BuildCtx<'_>) -> Option<String> {
+        Some(ctx.targets.key())
+    }
 
     // Only the declared files are read, each under the build's root.
     fn source_files(args: &serde_json::Value, ctx: &BuildCtx<'_>) -> crate::asset::SourceFiles {
@@ -107,20 +110,14 @@ impl crate::asset::BuildAsset for Shader {
 mod tests {
     use super::*;
     use crate::asset::{BuildAsset, SourceFiles};
+    use concinnity_core::platform::Platform;
 
     fn ctx() -> BuildCtx<'static> {
         with_root(None)
     }
 
     fn with_root(root: Option<&std::path::Path>) -> BuildCtx<'_> {
-        BuildCtx {
-            name: "s",
-            targets: concinnity_core::platform::PlatformSet::single(
-                concinnity_core::platform::Platform::Metal,
-            ),
-            root,
-            all_assets: &[],
-        }
+        BuildCtx::new("s", PlatformSet::single(Platform::Metal), root, &[])
     }
 
     fn args(fragment: &str) -> serde_json::Value {
@@ -142,13 +139,8 @@ mod tests {
                 text: "float4 shade() { return float4(1.0); }",
             },
         };
-        let err = world_shader_programs(
-            "wall",
-            &sources,
-            concinnity_core::platform::Platform::Metal.into(),
-            false,
-        )
-        .expect_err("no compiler is an error");
+        let err = world_shader_programs("wall", &sources, Platform::Metal.into(), false)
+            .expect_err("no compiler is an error");
 
         assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
         let message = err.to_string();
@@ -272,6 +264,10 @@ mod tests {
             SourceFiles::Only(Vec::new())
         );
         // The same files compile to different artifacts per backend.
-        const { assert!(Shader::TARGET_DEPENDENT) };
+        let metal = PlatformSet::single(Platform::Metal);
+        assert_eq!(
+            Shader::target_key(&BuildCtx::new("test", metal, None, &[])),
+            Some(metal.key())
+        );
     }
 }

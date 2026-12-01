@@ -25,15 +25,6 @@ fn failure(err: ProgramError) -> CompileFailure {
     }
 }
 
-// A backend that draws no scene has nothing to compile a volume for.
-#[test]
-fn a_volume_is_refused_where_no_scene_is_drawn() {
-    let err =
-        compile_sdf_field("blob", field(&surface()), Platform::WebGpu, false, true).unwrap_err();
-    assert!(matches!(err, ProgramError::NoScene { .. }), "{err}");
-    assert!(err.to_string().starts_with("SdfVolume 'blob': "), "{err}");
-}
-
 // A casting surface field compiles every one of its entries on every host, each
 // findable under the digest the renderer computes from the payload's own
 // field. Metal's artifact is MSL text, emitted on every host: a world cooked
@@ -42,7 +33,7 @@ fn a_volume_is_refused_where_no_scene_is_drawn() {
 fn every_host_cooks_one_artifact_per_entry_for_every_target() {
     concinnity_shader::require_dxc!();
     let text = surface();
-    for platform in Platform::scene_drawing() {
+    for platform in concinnity_shader::compilable_platforms() {
         let compiled = compile_sdf_field("blob", field(&text), platform, false, true)
             .unwrap_or_else(|e| panic!("{platform:?}: {e}"));
         assert!(compiled.warnings.is_empty(), "{platform:?}");
@@ -106,7 +97,7 @@ fn the_path_does_not_reach_the_artifact() {
         path: r"C:\worlds\lake\shaders\blob.hlsl",
         text: &text,
     };
-    for platform in Platform::scene_drawing() {
+    for platform in concinnity_shader::compilable_platforms() {
         let artifacts = |file: SourceFile<'_>| -> Vec<Vec<u8>> {
             compile_sdf_field("blob", file, platform, false, true)
                 .unwrap_or_else(|e| panic!("{platform:?}: {e}"))
@@ -208,7 +199,7 @@ fn a_template_error_notes_the_authors_line() {
 #[test]
 fn a_missing_function_fails_naming_what_the_field_must_define() {
     concinnity_shader::require_dxc!();
-    for platform in Platform::scene_drawing() {
+    for platform in concinnity_shader::compilable_platforms() {
         let err = compile_sdf_field("blob", field(MAP), platform, false, false).unwrap_err();
         let message = err.to_string();
         assert!(

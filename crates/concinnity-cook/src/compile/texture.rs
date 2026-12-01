@@ -43,34 +43,67 @@ pub(crate) fn validate_texture_generator(args: &serde_json::Value) -> Result<(),
 }
 
 // Compile a Texture component's JSON args into the tagged texture payload,
-// with the mip chain an RGBA8 image minifies through.
+// with the mip chain an RGBA8 image minifies through, or for a target that
+// takes textures in size classes (`classes`), reshaped to its class.
 pub(crate) fn compile_texture_payload(
     args: &serde_json::Value,
     root: Option<&Path>,
+    classes: bool,
 ) -> Result<Vec<u8>, CompileError> {
-    Ok(serialize(&texture_image(args, root)?.with_mip_chain()))
+    let tex = texture_args(args)?;
+    let image = if classes {
+        let source = texture_image(&tex, root, 0)?;
+        super::texture_class::shape(&source, tex.compression, tex.max_size)?
+    } else {
+        texture_image(&tex, root, tex.max_size)?.with_mip_chain()
+    };
+    Ok(serialize(&image))
 }
 
 // A Texture's args decoded to RGBA8 pixels: (width, height, pixels). For the
 // assets that read a texture's texels at build time rather than sampling it on
-// the GPU; a block-compressed source has none to read and is refused.
+// the GPU, which take an RGBA8 source only.
 pub(crate) fn texture_rgba8(
     args: &serde_json::Value,
     root: Option<&Path>,
 ) -> Result<(u32, u32, Vec<u8>), CompileError> {
-    texture_image(args, root)?
+    let tex = texture_args(args)?;
+    texture_image(&tex, root, tex.max_size)?
         .into_rgba8()
         .map_err(CompileError::from)
 }
 
-// The image a Texture's args describe, before it is tagged into a payload.
-fn texture_image(
-    args: &serde_json::Value,
-    root: Option<&Path>,
-) -> Result<TextureImage, CompileError> {
-    let tex: Texture = Deserialize::deserialize(args)
-        .map_err(|e| CompileError::Invalid(format!("Texture: invalid args: {e}")))?;
+/// The mean of `image`'s RGB channels in [0, 1], read from its smallest level,
+/// which is decoded first where it is block compressed.
+pub(crate) fn mean_rgb(image: &TextureImage) -> Option<[f32; 3]> {
+    let texels = crate::codec::bcn::texels(image.format, image.mips.last()?).ok()?;
+    let (texels, _) = texels.as_chunks::<4>();
+    if texels.is_empty() {
+        return None;
+    }
+    let sum = texels.iter().fold([0.0_f32; 3], |acc, t| {
+        [
+            acc[0] + f32::from(t[0]),
+            acc[1] + f32::from(t[1]),
+            acc[2] + f32::from(t[2]),
+        ]
+    });
+    Some(sum.map(|c| c / (texels.len() as f32 * 255.0)))
+}
 
+// A Texture's args.
+fn texture_args(args: &serde_json::Value) -> Result<Texture, CompileError> {
+    Deserialize::deserialize(args)
+        .map_err(|e| CompileError::Invalid(format!("Texture: invalid args: {e}")))
+}
+
+// The image a Texture describes, before it is tagged into a payload, a file's
+// longest edge capped at `max_size` where it is not 0.
+fn texture_image(
+    tex: &Texture,
+    root: Option<&Path>,
+    max_size: u32,
+) -> Result<TextureImage, CompileError> {
     if let Some(sand) = &tex.sand {
         return Ok(rgba8_image(ground_surface::sand_texture(
             sand,
@@ -104,7 +137,7 @@ fn texture_image(
                     "file-backed Texture requires a `source` path".to_string(),
                 ));
             }
-            compile_image_source(&tex.source, tex.image_index, tex.max_size, root)?
+            compile_image_source(&tex.source, tex.image_index, max_size, root)?
         }
         other => {
             return Err(CompileError::Invalid(format!(
@@ -981,6 +1014,73 @@ mod tests {
 
     use concinnity_testing::fixtures::png::encode as encode_png;
 
+    // The payload for a target that takes each texture as it is.
+    fn compile_unclassed(
+        args: &serde_json::Value,
+        root: Option<&Path>,
+    ) -> Result<Vec<u8>, CompileError> {
+        compile_texture_payload(args, root, false)
+    }
+
+    // For a target that takes textures in size classes, a generated texture
+    // comes out square at its class, BC7 unless it asks to stay lossless.
+    #[test]
+    fn a_texture_for_a_class_taking_target_is_reshaped_to_its_class() {
+        use concinnity_engine::bake::texture_class::class_of;
+        let compressed = concinnity_engine::bake::texture::deserialize(
+            &compile_texture_payload(
+                &serde_json::json!({"generator": "checker", "resolution": 64}),
+                None,
+                true,
+            )
+            .expect("compile"),
+        )
+        .expect("payload");
+        assert_eq!(compressed.format, TextureFormat::Bc7);
+        assert_eq!(compressed.mips[0].width, 512);
+        assert!(class_of(&compressed).is_some());
+
+        let lossless = concinnity_engine::bake::texture::deserialize(
+            &compile_texture_payload(
+                &serde_json::json!({"generator": "checker", "resolution": 64, "compression": "lossless"}),
+                None,
+                true,
+            )
+            .expect("compile"),
+        )
+        .expect("payload");
+        assert_eq!(lossless.format, TextureFormat::Rgba8);
+        assert!(class_of(&lossless).is_some());
+    }
+
+    #[test]
+    fn the_mean_color_reads_the_smallest_level() {
+        let flat = TextureImage::rgba8(2, 2, [255u8, 51, 0, 9].repeat(4)).with_mip_chain();
+        assert_eq!(mean_rgb(&flat), Some([1.0, 0.2, 0.0]));
+        let empty = TextureImage::rgba8(0, 0, Vec::new());
+        assert_eq!(mean_rgb(&empty), None);
+    }
+
+    // A BC7 texture's mean color matches the uncompressed one's, so a web cook
+    // keeps the color a texture shows from afar.
+    #[test]
+    fn a_compressed_texture_keeps_its_mean_color() {
+        let checker = generate_checker(64);
+        let rgba = rgba8_image(checker).with_mip_chain();
+        let expected = mean_rgb(&rgba).expect("rgba8 mean");
+        let shaped = crate::compile::texture_class::shape(
+            &rgba,
+            concinnity_engine::components::TextureCompression::Compressed,
+            0,
+        )
+        .expect("shape");
+        assert_eq!(shaped.format, TextureFormat::Bc7);
+        let mean = mean_rgb(&shaped).expect("bc7 mean");
+        for (got, want) in mean.iter().zip(expected) {
+            assert!((got - want).abs() < 0.02, "{mean:?} vs {expected:?}");
+        }
+    }
+
     fn write_file(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> String {
         concinnity_testing::utf8(&concinnity_testing::write_into(dir.path(), name, bytes))
     }
@@ -1371,8 +1471,7 @@ mod tests {
             "t.png",
             &encode_png(2, 1, png::ColorType::Rgba, &data),
         );
-        let payload =
-            compile_texture_payload(&serde_json::json!({"source": src}), None).expect("ok");
+        let payload = compile_unclassed(&serde_json::json!({"source": src}), None).expect("ok");
         let image = deserialize(&payload);
         assert_eq!(image.format, TextureFormat::Rgba8);
         assert_eq!((image.width(), image.height()), (2, 1));
@@ -1395,12 +1494,48 @@ mod tests {
             "t.png",
             &encode_png(4, 4, png::ColorType::Rgba, &data),
         );
-        let payload =
-            compile_texture_payload(&serde_json::json!({"source": src, "max_size": 2}), None)
-                .expect("ok");
+        let payload = compile_unclassed(&serde_json::json!({"source": src, "max_size": 2}), None)
+            .expect("ok");
         let image = deserialize(&payload);
         assert_eq!((image.width(), image.height()), (2, 2));
         assert_eq!(image.mips[0].data.len(), 2 * 2 * 4);
+    }
+
+    // A class applies `max_size` to the source itself: a 1024 source of 4-texel
+    // stripes capped at 300 lands at 512 straight from 1024, keeping stripes a
+    // cap to 300 first would blur away.
+    #[test]
+    fn a_class_texture_is_shaped_from_the_uncapped_source() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let data: Vec<u8> = (0..1024 * 1024)
+            .flat_map(|i| {
+                if i % 8 < 4 {
+                    [255u8; 4]
+                } else {
+                    [0, 0, 0, 255]
+                }
+            })
+            .collect();
+        let src = write_file(
+            &dir,
+            "stripes.png",
+            &encode_png(1024, 1024, png::ColorType::Rgba, &data),
+        );
+        let payload = compile_texture_payload(
+            &serde_json::json!({"source": src, "max_size": 300, "compression": "lossless"}),
+            None,
+            true,
+        )
+        .expect("compile");
+        let image = deserialize(&payload);
+        assert_eq!(image.width(), 512);
+        let row: Vec<u8> = image.mips[0].data[..512 * 4]
+            .iter()
+            .step_by(4)
+            .copied()
+            .collect();
+        let (low, high) = (row.iter().min().unwrap(), row.iter().max().unwrap());
+        assert!(high - low > 150, "stripes blurred to {low}..{high}");
     }
 
     #[test]
@@ -1412,9 +1547,8 @@ mod tests {
             "t.png",
             &encode_png(2, 1, png::ColorType::Rgba, &data),
         );
-        let payload =
-            compile_texture_payload(&serde_json::json!({"source": src, "max_size": 64}), None)
-                .expect("ok");
+        let payload = compile_unclassed(&serde_json::json!({"source": src, "max_size": 64}), None)
+            .expect("ok");
         let image = deserialize(&payload);
         assert_eq!((image.width(), image.height()), (2, 1));
         assert_eq!(image.mips[0].data, data);
@@ -1431,7 +1565,7 @@ mod tests {
             &crate::codec::ktx2::test_fixtures::bc1_mip_chain_ktx2(),
         );
         let payload =
-            compile_texture_payload(&serde_json::json!({"source": src}), None).expect("compile");
+            compile_unclassed(&serde_json::json!({"source": src}), None).expect("compile");
         let image = deserialize(&payload);
         assert_eq!(image.format, TextureFormat::Bc1);
         assert_eq!(image.mips.len(), 2);
@@ -1448,9 +1582,8 @@ mod tests {
             "t.ktx2",
             &crate::codec::ktx2::test_fixtures::bc1_mip_chain_ktx2(),
         );
-        let payload =
-            compile_texture_payload(&serde_json::json!({"source": src, "max_size": 2}), None)
-                .expect("compile");
+        let payload = compile_unclassed(&serde_json::json!({"source": src, "max_size": 2}), None)
+            .expect("compile");
         let image = deserialize(&payload);
         assert_eq!(image.format, TextureFormat::Bc1);
         assert_eq!((image.width(), image.height()), (2, 2));
@@ -1461,7 +1594,7 @@ mod tests {
     fn compile_texture_payload_surfaces_a_corrupt_ktx2() {
         let dir = tempfile::tempdir().expect("tempdir");
         let src = write_file(&dir, "t.ktx2", b"not a ktx2 container");
-        let err = compile_texture_payload(&serde_json::json!({"source": src}), None).unwrap_err();
+        let err = compile_unclassed(&serde_json::json!({"source": src}), None).unwrap_err();
         assert!(
             err.to_string().contains("not a valid KTX2 container"),
             "got: {err}"
@@ -1475,7 +1608,7 @@ mod tests {
     #[test]
     fn compile_texture_payload_surfaces_a_missing_ktx2() {
         let args = serde_json::json!({"source": "zzz_missing_texture.ktx2"});
-        let err = compile_texture_payload(&args, None).unwrap_err();
+        let err = compile_unclassed(&args, None).unwrap_err();
         assert!(
             err.to_string().contains("failed to open KTX2 texture"),
             "got: {err}"
@@ -1521,7 +1654,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let src = write_file(&dir, "t.dds", &bc1_dds(8, 8, 4));
         let payload =
-            compile_texture_payload(&serde_json::json!({"source": src}), None).expect("compile");
+            compile_unclassed(&serde_json::json!({"source": src}), None).expect("compile");
         let image = deserialize(&payload);
         assert_eq!(image.format, TextureFormat::Bc1);
         assert_eq!(image.mips.len(), 4);
@@ -1535,9 +1668,8 @@ mod tests {
     fn compile_texture_payload_caps_a_dds_chain_by_dropping_mips() {
         let dir = tempfile::tempdir().expect("tempdir");
         let src = write_file(&dir, "t.dds", &bc1_dds(8, 8, 4));
-        let payload =
-            compile_texture_payload(&serde_json::json!({"source": src, "max_size": 2}), None)
-                .expect("compile");
+        let payload = compile_unclassed(&serde_json::json!({"source": src, "max_size": 2}), None)
+            .expect("compile");
         let image = deserialize(&payload);
         assert_eq!(image.format, TextureFormat::Bc1);
         assert_eq!((image.width(), image.height()), (2, 2));
@@ -1556,7 +1688,7 @@ mod tests {
         let src = write_file(&dir, "n.dds", &dds);
 
         let payload =
-            compile_texture_payload(&serde_json::json!({"source": src}), None).expect("compile");
+            compile_unclassed(&serde_json::json!({"source": src}), None).expect("compile");
         let image = deserialize(&payload);
 
         assert_eq!(image.format, TextureFormat::Bc5);
@@ -1572,7 +1704,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let src = write_file(&dir, "t.dds", &bc1_dds(4, 4, 1));
         let payload =
-            compile_texture_payload(&serde_json::json!({"source": src}), None).expect("compile");
+            compile_unclassed(&serde_json::json!({"source": src}), None).expect("compile");
         let image = deserialize(&payload);
         assert_eq!(image.format, TextureFormat::Rgba8);
         assert_eq!((image.width(), image.height()), (4, 4));
@@ -1590,7 +1722,7 @@ mod tests {
     fn compile_texture_payload_surfaces_a_corrupt_dds() {
         let dir = tempfile::tempdir().expect("tempdir");
         let src = write_file(&dir, "t.dds", b"nope");
-        let err = compile_texture_payload(&serde_json::json!({"source": src}), None).unwrap_err();
+        let err = compile_unclassed(&serde_json::json!({"source": src}), None).unwrap_err();
         assert!(err.to_string().contains("DDS too short"), "got: {err}");
         assert!(
             err.to_string().contains("t.dds"),
@@ -1601,7 +1733,7 @@ mod tests {
     #[test]
     fn compile_texture_payload_surfaces_a_missing_dds() {
         let args = serde_json::json!({"source": "zzz_missing_texture.dds"});
-        let err = compile_texture_payload(&args, None).unwrap_err();
+        let err = compile_unclassed(&args, None).unwrap_err();
         assert!(
             err.to_string().contains("failed to open DDS texture"),
             "got: {err}"
@@ -1611,7 +1743,7 @@ mod tests {
     #[test]
     fn compile_texture_payload_surfaces_a_missing_png() {
         let args = serde_json::json!({"source": "zzz_missing_texture.png"});
-        let err = compile_texture_payload(&args, None).unwrap_err();
+        let err = compile_unclassed(&args, None).unwrap_err();
         assert!(
             err.to_string().contains("failed to open texture source"),
             "got: {err}"
@@ -1663,7 +1795,7 @@ mod tests {
 
     #[test]
     fn compile_texture_payload_requires_a_source_when_no_generator() {
-        let err = compile_texture_payload(&serde_json::json!({}), None).unwrap_err();
+        let err = compile_unclassed(&serde_json::json!({}), None).unwrap_err();
         assert!(
             err.to_string().contains("requires a `source` path"),
             "got: {err}"
@@ -1672,13 +1804,13 @@ mod tests {
 
     #[test]
     fn compile_texture_payload_rejects_mistyped_args() {
-        let err = compile_texture_payload(&serde_json::json!({"generator": 5}), None).unwrap_err();
+        let err = compile_unclassed(&serde_json::json!({"generator": 5}), None).unwrap_err();
         assert!(err.to_string().contains("invalid args"), "got: {err}");
     }
 
     #[test]
     fn compile_texture_payload_sky_is_a_narrow_vertical_gradient() {
-        let payload = compile_texture_payload(
+        let payload = compile_unclassed(
             &serde_json::json!({"generator": "sky", "resolution": 64}),
             None,
         )
@@ -1753,7 +1885,7 @@ mod tests {
     #[test]
     fn compile_texture_payload_checker_succeeds() {
         let args = serde_json::json!({"generator": "checker", "resolution": 64});
-        assert!(compile_texture_payload(&args, None).is_ok());
+        assert!(compile_unclassed(&args, None).is_ok());
     }
 
     #[test]
@@ -1762,38 +1894,38 @@ mod tests {
         let (w, h, px) = texture_rgba8(&args, None).unwrap();
         assert_eq!((w, h, px.len()), (16, 16, 16 * 16 * 4));
         let tagged = serialize(&TextureImage::rgba8(w, h, px).with_mip_chain());
-        assert_eq!(tagged, compile_texture_payload(&args, None).unwrap());
+        assert_eq!(tagged, compile_unclassed(&args, None).unwrap());
         assert!(texture_rgba8(&serde_json::json!({}), None).is_err());
     }
 
     #[test]
     fn compile_texture_payload_wood_succeeds() {
         let args = serde_json::json!({"generator": "wood", "resolution": 64});
-        assert!(compile_texture_payload(&args, None).is_ok());
+        assert!(compile_unclassed(&args, None).is_ok());
     }
 
     #[test]
     fn compile_texture_payload_tile_succeeds() {
         let args = serde_json::json!({"generator": "tile", "resolution": 64});
-        assert!(compile_texture_payload(&args, None).is_ok());
+        assert!(compile_unclassed(&args, None).is_ok());
     }
 
     #[test]
     fn compile_texture_payload_metal_succeeds() {
         let args = serde_json::json!({"generator": "metal", "resolution": 64});
-        assert!(compile_texture_payload(&args, None).is_ok());
+        assert!(compile_unclassed(&args, None).is_ok());
     }
 
     #[test]
     fn compile_texture_payload_terrain_succeeds() {
         let args = serde_json::json!({"generator": "terrain", "resolution": 64});
-        assert!(compile_texture_payload(&args, None).is_ok());
+        assert!(compile_unclassed(&args, None).is_ok());
     }
 
     #[test]
     fn compile_texture_payload_unknown_generator_errors() {
         let args = serde_json::json!({"generator": "nonexistent"});
-        assert!(compile_texture_payload(&args, None).is_err());
+        assert!(compile_unclassed(&args, None).is_err());
     }
 
     #[test]
@@ -1855,13 +1987,13 @@ mod tests {
     #[test]
     fn compile_texture_payload_stone_succeeds() {
         let args = serde_json::json!({"generator": "stone", "resolution": 64});
-        assert!(compile_texture_payload(&args, None).is_ok());
+        assert!(compile_unclassed(&args, None).is_ok());
     }
 
     #[test]
     fn compile_texture_payload_plaster_succeeds() {
         let args = serde_json::json!({"generator": "plaster", "resolution": 64});
-        assert!(compile_texture_payload(&args, None).is_ok());
+        assert!(compile_unclassed(&args, None).is_ok());
     }
 
     #[test]
@@ -1902,7 +2034,7 @@ mod tests {
         let res = 64u32;
         for generator in ["grass", "brick", "concrete"] {
             let args = serde_json::json!({"generator": generator, "resolution": res});
-            let payload = compile_texture_payload(&args, None)
+            let payload = compile_unclassed(&args, None)
                 .unwrap_or_else(|e| panic!("{generator} should compile: {e}"));
             let image = deserialize(&payload);
             assert_eq!(

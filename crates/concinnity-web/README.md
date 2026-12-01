@@ -46,6 +46,12 @@ the canvas. A gamepad appears once one of its buttons is pressed.
 Sound plays through Web Audio. A browser holds a page's audio until the page
 has had a click, key press or tap, so a world is silent until the first one.
 
+A web export stores every texture the scene samples square at 512, 1024 or
+2048 texels, in BC7 unless the Texture sets `compression: "lossless"`, since a
+browser takes a world's scene textures in a few arrays of one size and format
+each. A texture only Sprites and Story stages draw keeps its own size and
+format.
+
 Settings and saves go to the page's local storage, under keys that start with
 `concinnity:` and the page's directory, so applications served from one site
 keep apart. Local storage holds a few megabytes per site, and a record is
