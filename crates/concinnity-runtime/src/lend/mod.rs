@@ -33,6 +33,7 @@ use concinnity_engine::story::StoryStore;
 use concinnity_host::store::paths::StateTree;
 use concinnity_host::thread::jobs::{self, JobPool};
 
+use crate::persist::place::Place;
 use crate::render::system::GraphicsSystem;
 
 #[cfg(debug_assertions)]
@@ -54,8 +55,8 @@ impl SystemHost for Host {
     const GROUND: StartBuilder = ground::start_ground_worker;
 
     fn behavior_store(world: &World) -> Option<Box<dyn BehaviorStore>> {
-        let tree = world.resource::<StateTree>()?;
-        Some(Box::new(crate::persist::behavior::FileStore::new(tree)))
+        let place = Place::of(world.resource::<StateTree>())?;
+        Some(Box::new(crate::persist::behavior::ShelfStore::new(&place)))
     }
 
     fn audio_out() -> Option<Box<dyn AudioOut>> {
@@ -67,14 +68,14 @@ impl SystemHost for Host {
     }
 
     fn settings_store(world: &World) -> Option<Box<dyn SettingsStore>> {
-        let tree = world.resource::<StateTree>()?;
-        Some(Box::new(crate::persist::settings::FileStore::new(tree)))
+        let place = Place::of(world.resource::<StateTree>())?;
+        Some(Box::new(crate::persist::settings::ShelfStore::new(&place)))
     }
 
     fn story_store(world: &World) -> Option<Box<dyn StoryStore>> {
-        let tree = world.resource::<StateTree>()?;
+        let place = Place::of(world.resource::<StateTree>())?;
         let transient = world.resource::<TransientSaves>().is_some_and(|t| t.0);
-        Some(crate::persist::story::for_session(tree, transient))
+        Some(crate::persist::story::for_session(&place, transient))
     }
 
     fn report(text: &str) {

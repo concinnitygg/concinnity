@@ -40,24 +40,7 @@ static CN_RUNTIME_PLATFORM: &[u8] =
 // compiled by a `cn` built from other shader sources or flags is refused before
 // it ships rather than when the player cannot find a compiler.
 #[used]
-static CN_SHADER_STAMP: [u8; 33] = shader_stamp(player::SHIPPED_SHADER_STAMP);
-
-const fn shader_stamp(stamp: u64) -> [u8; 33] {
-    const MARKER: &[u8; 16] = b"cn-shader-stamp:";
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = [0u8; 33];
-    let mut i = 0;
-    while i < MARKER.len() {
-        out[i] = MARKER[i];
-        i += 1;
-    }
-    let mut digit = 0;
-    while digit < 16 {
-        out[MARKER.len() + digit] = HEX[((stamp >> (60 - 4 * digit)) & 0xf) as usize];
-        digit += 1;
-    }
-    out
-}
+static CN_SHADER_STAMP: [u8; 33] = player::embedded_shader_stamp(player::SHIPPED_SHADER_STAMP);
 
 fn main() -> std::io::Result<()> {
     // Keep the stamps in the linked binary (their bytes are what `cn export`
@@ -93,13 +76,6 @@ fn main() -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn the_shader_stamp_is_the_marker_then_hex_digits() {
-        let stamp = super::shader_stamp(0x0123_4567_89ab_cdef);
-        assert_eq!(&stamp[..32], b"cn-shader-stamp:0123456789abcdef");
-        assert_eq!(stamp[32], 0);
-    }
-
     // The shipped player counts its own heap through the library's
     // counting allocator. Without it the player would run correctly
     // while reporting no memory at all, and crash reports would ship without

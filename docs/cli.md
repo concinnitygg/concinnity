@@ -317,11 +317,14 @@ Usage: `concinnity docs [OPTIONS]`
 Package an application for distribution
 
 Cooks the application and bundles it with the player. A project with
-several applications exports one at a time, picked with `--app`.
+several applications exports one at a time, picked with `--app`. A web
+export is a folder for any static web server: the page, its player and
+the application's data.
 
 ```sh
 concinnity export
 concinnity export --app Arena --version 1.2.0 --format dir --out build
+concinnity export --platform web --format dir
 ```
 
 Usage: `concinnity export [OPTIONS]`
@@ -330,10 +333,27 @@ Usage: `concinnity export [OPTIONS]`
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
 - `-n, --name <NAME>`: Override the application name.
 - `--version <VERSION>`: Override the application version.
-- `--platform <PLATFORM>`: Target platform, which must be this machine's (`macos`, `windows` or `linux`).
+- `--platform <PLATFORM>`: Target platform: this machine's (`macos`, `windows` or `linux`), or `web` for web browsers.
 - `--out <OUT>`: Output directory for the exported app. Defaults to `dist`.
 - `--format <FORMAT>`: Output format. One of `zip`, `dir`. Defaults to `zip`.
 - `--dmg`: Also produce a .dmg wrapping the .app (macOS-only).
+
+## `concinnity serve`
+
+Serve a folder to a web browser on this machine
+
+Serves a web export, or any folder, at `http://127.0.0.1:<port>/` until
+stopped, with the headers a threaded web build needs.
+
+```sh
+concinnity serve dist/Arena-web
+concinnity serve --port 9000
+```
+
+Usage: `concinnity serve [OPTIONS] [DIR]`
+
+- `<DIR>`: The folder to serve, the current one by default.
+- `--port <PORT>`: The port to serve on. Defaults to `8000`.
 
 ## `concinnity mcp`
 

@@ -105,19 +105,24 @@ fn normalize_platform_accepts_aliases() {
     assert_eq!(normalize_platform("Darwin"), "macos");
     assert_eq!(normalize_platform("win"), "windows");
     assert_eq!(normalize_platform("Linux"), "linux");
+    assert_eq!(normalize_platform("browser"), "web");
     assert_eq!(normalize_platform("solaris"), "");
 }
 
 #[test]
-fn host_platform_is_accepted_and_others_rejected() {
-    check_target_platform(None).unwrap();
-    check_target_platform(Some(std::env::consts::OS)).unwrap();
+fn the_host_and_the_web_are_accepted_and_others_rejected() {
+    assert_eq!(export_destination(None).unwrap(), Destination::Host);
+    assert_eq!(
+        export_destination(Some(std::env::consts::OS)).unwrap(),
+        Destination::Host
+    );
+    assert_eq!(export_destination(Some("Web")).unwrap(), Destination::Web);
     let foreign = if std::env::consts::OS == "windows" {
         "linux"
     } else {
         "windows"
     };
-    assert!(check_target_platform(Some(foreign)).is_err());
+    assert!(export_destination(Some(foreign)).is_err());
 }
 
 #[test]
@@ -307,13 +312,14 @@ fn the_shader_stamp_is_read_and_checked() {
     player.extend_from_slice(b"cn-shader-stamp:00000000000000ff\0tail");
     assert_eq!(find_shader_stamp(&player), Some(0xff));
     let path = Path::new("concinnity-player");
-    assert!(verify_runtime_shader_stamp(&player, path, 0xff).is_ok());
-    let refused = verify_runtime_shader_stamp(&player, path, 0xfe).unwrap_err();
+    assert!(verify_runtime_shader_stamp(&player, path, 0xff, "rebuild").is_ok());
+    let refused = verify_runtime_shader_stamp(&player, path, 0xfe, "rebuild").unwrap_err();
     assert!(
         refused.to_string().contains("00000000000000ff"),
         "{refused}"
     );
-    assert!(verify_runtime_shader_stamp(b"no stamp", path, 0xff).is_err());
+    assert!(refused.to_string().ends_with("rebuild"), "{refused}");
+    assert!(verify_runtime_shader_stamp(b"no stamp", path, 0xff, "rebuild").is_err());
     assert_eq!(find_shader_stamp(b"cn-shader-stamp:00ff"), None);
     assert_eq!(find_shader_stamp(b"cn-shader-stamp:0000000000000XYZ"), None);
 }
@@ -559,7 +565,7 @@ fn zip_tree_archives_under_a_top_folder() {
     fs::write(bundle.join("data").join("0"), b"blob").unwrap();
 
     let zip_path = tmp.path().join("My-Game-1.0.0-mac.zip");
-    zip_tree(&bundle, "My-Game", "My-Game", &zip_path).unwrap();
+    zip_tree(&bundle, "My-Game", Some("My-Game"), &zip_path).unwrap();
 
     let file = fs::File::open(&zip_path).unwrap();
     let mut archive = zip::ZipArchive::new(file).unwrap();
@@ -647,22 +653,8 @@ fn export_portable_assembles_folder_and_zip() {
     let out = tmp.path().join("out");
     fs::create_dir_all(&out).unwrap();
 
-    let meta = AppMeta {
-        display_name: "My Game".to_string(),
-        identifier: "gg.studio.mg".to_string(),
-        version: "1.0.0".to_string(),
-        icon: None,
-    };
-    export_portable(
-        &meta,
-        &runtime,
-        Some(Platform::Metal.into()),
-        &out,
-        &data,
-        b"shaders",
-        true,
-    )
-    .unwrap();
+    let built = built_my_game(data);
+    export_portable(&built, &runtime, Some(Platform::Metal.into()), &out, true).unwrap();
 
     let bundle = out.join("My-Game");
     let exe = bundle.join(exe_file_name("My-Game"));
@@ -678,8 +670,22 @@ fn export_portable_assembles_folder_and_zip() {
     );
 
     // The versioned archive was written beside the folder.
-    let stem = artifact_stem(&meta, platform_tag(std::env::consts::OS));
+    let stem = artifact_stem(&built.meta, platform_tag(std::env::consts::OS));
     assert!(out.join(format!("{stem}.zip")).exists(), "zip missing");
+}
+
+// "My Game" built into `data`, with "shaders" as its compiled shaders.
+pub(super) fn built_my_game(data_dir: PathBuf) -> Built {
+    Built {
+        meta: AppMeta {
+            display_name: "My Game".to_string(),
+            identifier: "gg.studio.mg".to_string(),
+            version: "1.0.0".to_string(),
+            icon: None,
+        },
+        data_dir,
+        shaders: b"shaders".to_vec(),
+    }
 }
 
 // The full `.app` assembly, including the bundled default `.icns` icon
@@ -699,15 +705,10 @@ fn export_macos_builds_app_bundle_with_default_icon() {
     let out = tmp.path().join("out");
     fs::create_dir_all(&out).unwrap();
 
-    let meta = AppMeta {
-        display_name: "My Game".to_string(),
-        identifier: "gg.studio.mg".to_string(),
-        version: "1.0.0".to_string(),
-        icon: None,
-    };
     // No AppConfig icon -> the bundled default flows through the icon
     // pipeline. make_zip on, make_dmg off (dmg needs a slow hdiutil).
-    export_macos(&meta, &runtime, &out, &data, b"shaders", true, false).unwrap();
+    let built = built_my_game(data);
+    export_macos(&built, &runtime, &out, true, false).unwrap();
 
     let app = out.join("My-Game.app");
     assert!(app.join("Contents/MacOS/My-Game").exists(), "exe missing");
@@ -724,7 +725,7 @@ fn export_macos_builds_app_bundle_with_default_icon() {
     assert!(plist.contains("<string>My-Game.icns</string>"));
     assert!(plist.contains("gg.studio.mg"));
 
-    let stem = artifact_stem(&meta, platform_tag(std::env::consts::OS));
+    let stem = artifact_stem(&built.meta, platform_tag(std::env::consts::OS));
     assert!(out.join(format!("{stem}.zip")).exists(), "zip missing");
 }
 

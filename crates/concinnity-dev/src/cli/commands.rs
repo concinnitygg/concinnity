@@ -185,14 +185,29 @@ pub(crate) enum Commands {
     /// Package an application for distribution
     ///
     /// Cooks the application and bundles it with the player. A project with
-    /// several applications exports one at a time, picked with `--app`.
+    /// several applications exports one at a time, picked with `--app`. A web
+    /// export is a folder for any static web server: the page, its player and
+    /// the application's data.
     ///
     /// ```sh
     /// concinnity export
     /// concinnity export --app Arena --version 1.2.0 --format dir --out build
+    /// concinnity export --platform web --format dir
     /// ```
     #[command(name = "export", verbatim_doc_comment)]
     Export(ExportArgs),
+
+    /// Serve a folder to a web browser on this machine
+    ///
+    /// Serves a web export, or any folder, at `http://127.0.0.1:<port>/` until
+    /// stopped, with the headers a threaded web build needs.
+    ///
+    /// ```sh
+    /// concinnity serve dist/Arena-web
+    /// concinnity serve --port 9000
+    /// ```
+    #[command(name = "serve", verbatim_doc_comment)]
+    Serve(ServeArgs),
 
     /// Serve the debug protocol to an MCP client over stdio
     ///
@@ -428,6 +443,17 @@ pub(crate) struct VendorArgs {
 }
 
 #[derive(Debug, clap::Args)]
+pub(crate) struct ServeArgs {
+    /// The folder to serve, the current one by default
+    #[arg(default_value = ".")]
+    pub(crate) dir: std::path::PathBuf,
+
+    /// The port to serve on
+    #[arg(long, default_value_t = 8000)]
+    pub(crate) port: u16,
+}
+
+#[derive(Debug, clap::Args)]
 pub(crate) struct ExportArgs {
     #[command(flatten)]
     pub(crate) target: TargetArg,
@@ -440,8 +466,8 @@ pub(crate) struct ExportArgs {
     #[arg(long)]
     pub(crate) version: Option<String>,
 
-    /// Target platform, which must be this machine's (`macos`, `windows` or
-    /// `linux`)
+    /// Target platform: this machine's (`macos`, `windows` or `linux`), or
+    /// `web` for web browsers
     #[arg(long)]
     pub(crate) platform: Option<String>,
 

@@ -36,7 +36,25 @@ rayon = { workspace = true }
 sha2 = { workspace = true }
 
 [target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
-web-sys = { workspace = true, features = ["CssStyleDeclaration", "Element", "HtmlCanvasElement", "Window"] }
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = [
+    "AddEventListenerOptions",
+    "CssStyleDeclaration",
+    "Document",
+    "Element",
+    "Event",
+    "EventTarget",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "KeyboardEvent",
+    "MouseEvent",
+    "Navigator",
+    "Node",
+    "PointerEvent",
+    "WheelEvent",
+    "Window",
+] }
 wgpu = { workspace = true, features = ["std", "webgpu", "wgsl"] }
 
 [target.'cfg(not(any(target_vendor = "apple", target_os = "windows", target_os = "android", target_family = "wasm")))'.dependencies]

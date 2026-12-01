@@ -86,7 +86,7 @@ pub const AGILITY_SDK_VERSION: u32 = 619;
 pub use shader::shipped::precompile_shipped_shaders;
 #[cfg(any(backend_metal, backend_dx, backend_vk, backend_webgpu))]
 pub use shader::shipped::{use_shipped_shader_bytes, use_shipped_shaders};
-pub use shader::stamp::SHIPPED_SHADER_STAMP;
+pub use shader::stamp::{SHADER_STAMP_MARKER, SHIPPED_SHADER_STAMP, embedded_shader_stamp};
 #[cfg(not(any(backend_metal, backend_dx, backend_vk)))]
 pub use shader::uncompiled::precompile_shipped_shaders;
 #[cfg(not(any(backend_metal, backend_dx, backend_vk, backend_webgpu)))]

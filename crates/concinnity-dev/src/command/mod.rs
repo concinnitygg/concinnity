@@ -17,6 +17,7 @@ pub(crate) mod export;
 mod list;
 mod new;
 mod rm;
+mod serve;
 mod target;
 mod version;
 
@@ -28,5 +29,6 @@ pub(crate) use explain::explain;
 pub(crate) use list::{list, provenance};
 pub(crate) use new::{init, new};
 pub(crate) use rm::rm;
+pub(crate) use serve::serve;
 pub(crate) use target::Target;
 pub(crate) use version::{version, version_details};

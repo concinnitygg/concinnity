@@ -73,15 +73,6 @@ impl FileWriter {
         self.queue(FileOp::Write(path, bytes));
     }
 
-    /// Queue `value`, encoded as CBOR, to replace the contents of `path`. An
-    /// encoding failure is logged naming `what`.
-    pub fn write_cbor<T: serde::Serialize>(&self, path: PathBuf, value: &T, what: &str) {
-        match super::cbor::encode(value) {
-            Ok(bytes) => self.write(path, bytes),
-            Err(e) => tracing::warn!("{what} save failed: {e}"),
-        }
-    }
-
     /// Queue the removal of `path`; a missing file is not an error.
     pub fn remove(&self, path: PathBuf) {
         self.queue(FileOp::Remove(path));

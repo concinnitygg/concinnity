@@ -6,25 +6,34 @@ use std::{fs, io};
 
 use super::files::copy_tree;
 
-// Reject a target that is not the platform this `cn` was built for. Cross-
-// platform export is not supported yet: the runtime player is a single compiled
-// binary and cooked blobs embed platform-native shaders, so a bundle can only
-// target the host.
-pub(super) fn check_target_platform(platform: Option<&str>) -> io::Result<()> {
+/// Where an export runs: on this machine, or in a web browser.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Destination {
+    Host,
+    Web,
+}
+
+// The destination `platform` names, or this machine when none is named. A
+// native bundle can only target the host: the runtime player is a single
+// compiled binary and cooked blobs embed platform-native shaders. A web export
+// runs in any browser, so any host exports it.
+pub(super) fn export_destination(platform: Option<&str>) -> io::Result<Destination> {
     let Some(requested) = platform else {
-        return Ok(());
+        return Ok(Destination::Host);
     };
     let host = std::env::consts::OS;
-    if normalize_platform(requested) == host {
-        return Ok(());
+    match normalize_platform(requested) {
+        "web" => Ok(Destination::Web),
+        named if named == host => Ok(Destination::Host),
+        _ => Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "cross-platform export is not supported yet: this `concinnity` targets '{host}' \
+                 and the web. Run `concinnity export` on a {requested} machine to produce a \
+                 {requested} build."
+            ),
+        )),
     }
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        format!(
-            "cross-platform export is not supported yet: this `concinnity` targets '{host}'. \
-             Run `concinnity export` on a {requested} machine to produce a {requested} build."
-        ),
-    ))
 }
 
 pub(super) fn normalize_platform(p: &str) -> &str {
@@ -32,6 +41,7 @@ pub(super) fn normalize_platform(p: &str) -> &str {
         "mac" | "macos" | "osx" | "darwin" => "macos",
         "win" | "windows" => "windows",
         "linux" => "linux",
+        "web" | "browser" | "webgpu" => "web",
         // Unknown values fall through and simply won't match the host.
         _ => "",
     }
@@ -150,17 +160,18 @@ pub(super) fn find_platform_stamp(bytes: &[u8]) -> Option<String> {
     }
 }
 
-// The fixed prefix of the shader stamp baked into `concinnity-player`; the
-// stamp follows as 16 lowercase hex digits.
-pub(super) const RUNTIME_SHADER_STAMP_MARKER: &[u8] = b"cn-shader-stamp:";
+/// How to rebuild the native player to match this `concinnity`.
+pub(super) const REBUILD_NATIVE_PLAYER: &str =
+    "Build `concinnity` and `concinnity-player` from the same source (`cargo build`).";
 
 // Refuse a player whose shader stamp is not `ours`: the shaders this `cn`
 // compiles for the bundle would be refused by it, and it carries no compiler to
-// fall back on.
+// fall back on. `rebuild` says how to rebuild the player to match.
 pub(super) fn verify_runtime_shader_stamp(
     bytes: &[u8],
     runtime: &Path,
     ours: u64,
+    rebuild: &str,
 ) -> io::Result<()> {
     let found = find_shader_stamp(bytes);
     if found == Some(ours) {
@@ -174,8 +185,7 @@ pub(super) fn verify_runtime_shader_stamp(
         io::ErrorKind::InvalidData,
         format!(
             "runtime/export shader mismatch: {} carries {theirs}, but this `concinnity` compiles \
-             shaders stamped {ours:016x}. Build `concinnity` and `concinnity-player` from the same \
-             source (`cargo build`).",
+             shaders stamped {ours:016x}. {rebuild}",
             runtime.display()
         ),
     ))
@@ -184,8 +194,8 @@ pub(super) fn verify_runtime_shader_stamp(
 // The shader stamp after the marker, or None when the marker or its 16 hex
 // digits are absent.
 pub(super) fn find_shader_stamp(bytes: &[u8]) -> Option<u64> {
-    let start =
-        find_subslice(bytes, RUNTIME_SHADER_STAMP_MARKER)? + RUNTIME_SHADER_STAMP_MARKER.len();
+    let start = find_subslice(bytes, concinnity_runtime::SHADER_STAMP_MARKER)?
+        + concinnity_runtime::SHADER_STAMP_MARKER.len();
     let digits = bytes.get(start..start + 16)?;
     if !digits
         .iter()

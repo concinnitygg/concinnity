@@ -15,13 +15,16 @@ pub fn assets_dir_of(content: &Path) -> PathBuf {
 
 // The tree's layout, spelled once. Private: a caller asks the tree for a path
 // rather than for a segment's name, so nothing outside this module has to know
-// that a build's cache is `cache/1`.
+// that a build's cache is `cache/1`. The settings file and saves directory are
+// the exceptions, since a browser keeps the same records without a tree.
 const ASSETS_DIR: &str = "assets";
 const DATA_DIR: &str = "data";
 const COOK_LOCK_FILE: &str = "cook-lock.json";
 const SHIPPED_SHADERS_FILE: &str = "shaders";
-const SAVES_DIR: &str = "saves";
-const SETTINGS_FILE: &str = "settings";
+/// The directory, under the writable root, that holds the saves.
+pub const SAVES_DIR: &str = "saves";
+/// The settings record's name, a file in the writable root.
+pub const SETTINGS_FILE: &str = "settings";
 const CRASH_LOG_FILE: &str = "crash.log";
 const EDITOR_SESSION_FILE: &str = "editor";
 const CACHE_DIR: &str = "cache";

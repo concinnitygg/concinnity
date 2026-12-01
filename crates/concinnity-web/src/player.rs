@@ -31,8 +31,8 @@ pub struct Player {
 
 impl Player {
     /// Load the world in `blobs` (blob 0 first, then each overflow blob by
-    /// index) and start its systems. The world has no state tree, so it reads
-    /// and writes no disk.
+    /// index) and start its systems. The world has no state tree: its settings
+    /// and saves live in the page's local storage.
     ///
     /// # Errors
     ///

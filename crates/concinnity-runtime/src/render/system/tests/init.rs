@@ -13,8 +13,10 @@ fn a_first_launch_persists_the_auto_preset_into_the_state_tree() {
     world.insert_resource(tree.clone());
     let mut gs = GraphicsSystem::new(Some(&tree));
     gs.test_hooks = Some(hooks);
-    let mut settings = concinnity_engine::settings::system::SettingsSystem::new()
-        .with_store(Box::new(crate::persist::settings::FileStore::new(&tree)));
+    let mut settings =
+        concinnity_engine::settings::system::SettingsSystem::new().with_store(Box::new(
+            crate::persist::settings::ShelfStore::new(&crate::persist::place::Place::Files(&tree)),
+        ));
     {
         let mut ctx = world.context();
         concinnity_engine::ecs::decompose::run(&mut ctx);

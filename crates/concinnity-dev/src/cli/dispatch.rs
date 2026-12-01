@@ -73,6 +73,7 @@ pub(super) fn dispatch(cli: &Cli, tree: &StateTree) -> std::io::Result<()> {
             format: args.format.into(),
             dmg: args.dmg,
         }),
+        Commands::Serve(args) => command::serve(&args.dir, args.port),
         Commands::Mcp(args) => crate::run_mcp(args.debug_port),
         Commands::Vendor(args) => crate::vendor::vendor(&crate::vendor::VendorRequest {
             components: &args.components,

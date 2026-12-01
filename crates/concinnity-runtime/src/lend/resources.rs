@@ -1,5 +1,5 @@
 // The resources core systems read that only this host can produce: what the
-// OS reports, what the build compiled in, and what the settings file holds.
+// OS reports, what the build compiled in, and the stored settings.
 // Published at world start, before any system's init reads them. A value an
 // embedder already inserted is kept.
 
@@ -21,7 +21,8 @@ pub(crate) fn publish(ctx: &mut PipelineContext<'_>) {
     insert_absent(ctx, crate::platform::api_status);
     insert_absent(ctx, crate::platform::key_convention);
     if ctx.resource::<StoredSettings>().is_none() {
-        let stored = crate::persist::settings::load(ctx.resource::<StateTree>());
+        let place = crate::persist::place::Place::of(ctx.resource::<StateTree>());
+        let stored = crate::persist::settings::load_at(place.as_ref());
         ctx.insert_resource(stored);
     }
     insert_absent(ctx, SettingsRevision::default);

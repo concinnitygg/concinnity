@@ -1,14 +1,20 @@
 //! The canvas a page draws into: the surface a frame presents to, and the
-//! engine's window, whose logical units are the canvas's CSS pixels.
+//! engine's window, whose logical units are the canvas's CSS pixels. Its
+//! input comes from the canvas's DOM events, and fullscreen is the canvas
+//! filling the screen.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use concinnity_core::math::narrow_f32;
+use concinnity_engine::components::WindowMode;
 use concinnity_engine::input::snapshot::InputSnapshot;
 use concinnity_engine::render::backend::WindowControl;
 use web_sys::HtmlCanvasElement;
 
 use super::canvas_layout;
+use super::events::{self, Listeners};
+use super::input::{self, WebInput};
 
 /// A canvas and the surface on it.
 pub(super) struct Canvas {
@@ -22,17 +28,41 @@ pub(super) struct Canvas {
     // new client size, which measures the canvas again, so a steady frame reads
     // no style.
     measured: Cell<Option<(i32, i32)>>,
+    input: Rc<RefCell<WebInput>>,
+    ui_cursor_hidden: bool,
+    // Taken off the page with the canvas.
+    _listeners: Listeners,
 }
 
 impl Canvas {
     pub(super) fn new(element: HtmlCanvasElement, surface: wgpu::Surface<'static>) -> Self {
+        let window = web_sys::window();
+        let platform = window
+            .as_ref()
+            .and_then(|window| window.navigator().platform().ok())
+            .unwrap_or_default();
+        let input = Rc::new(RefCell::new(WebInput::new(input::meta_is_command(
+            &platform,
+        ))));
+        let listeners = events::listen(&element, &input);
         Self {
             element,
             surface,
-            window: web_sys::window(),
+            window,
             content: Cell::new((0.0, 0.0)),
             measured: Cell::new(None),
+            input,
+            ui_cursor_hidden: false,
+            _listeners: listeners,
         }
+    }
+
+    // Change the input's state, unless a listener is changing it right now.
+    fn with_input<T>(&self, change: impl FnOnce(&mut WebInput) -> T) -> Option<T> {
+        self.input
+            .try_borrow_mut()
+            .ok()
+            .map(|mut input| change(&mut input))
     }
 
     fn client_size(&self) -> (i32, i32) {
@@ -47,10 +77,11 @@ impl Canvas {
             .and_then(|window| window.get_computed_style(&self.element).ok().flatten())
     }
 
-    // The content box as the layout resolved it, to the fraction of a pixel.
-    fn measure_content(&self) -> (f64, f64) {
+    // The content box as the layout resolved it, to the fraction of a pixel,
+    // and where it starts inside the padding edge.
+    fn measure_content(&self) -> ((f64, f64), (f64, f64)) {
         let Some(style) = self.computed_style() else {
-            return (0.0, 0.0);
+            return ((0.0, 0.0), (0.0, 0.0));
         };
         let length = |property: &str| {
             style
@@ -70,7 +101,9 @@ impl Canvas {
                 + length("border-top-width")
                 + length("border-bottom-width"),
         );
-        canvas_layout::content_box((length("width"), length("height")), border_box, insets)
+        let size =
+            canvas_layout::content_box((length("width"), length("height")), border_box, insets);
+        ((length("padding-left"), length("padding-top")), size)
     }
 
     // The content box in CSS pixels, measured again when the layout changed,
@@ -83,8 +116,14 @@ impl Canvas {
         }
         if self.measured.get() != Some(client) {
             self.pin_unsized();
-            self.content.set(self.measure_content());
-            self.measured.set(Some(self.client_size()));
+            let (origin, content) = self.measure_content();
+            self.content.set(content);
+            if self
+                .with_input(|input| input.set_content(origin, content.1))
+                .is_some()
+            {
+                self.measured.set(Some(self.client_size()));
+            }
         }
         let content = self.content.get();
         (content.0 > 0.0 && content.1 > 0.0).then_some(content)
@@ -138,15 +177,60 @@ impl Canvas {
 }
 
 impl WindowControl for Canvas {
+    // A page is closed by leaving it, which ends the run with it. Each frame
+    // asks the page for the pointer lock the engine wants.
     fn window_closed(&mut self) -> bool {
+        if let Some(request) = self.with_input(WebInput::frame_request).flatten() {
+            events::request_lock(&self.element, &self.input, request);
+        }
         false
     }
 
     fn take_input(&mut self) -> InputSnapshot {
-        InputSnapshot::default()
+        self.with_input(WebInput::take).unwrap_or_default()
     }
 
-    fn request_cursor_capture(&mut self) {}
+    fn request_cursor_capture(&mut self) {
+        self.with_input(WebInput::request_capture);
+    }
+
+    fn set_menu_mode(&mut self, on: bool) {
+        self.with_input(|input| input.set_menu_mode(on));
+    }
+
+    fn set_camera_capture(&mut self, capture: bool) {
+        self.with_input(|input| input.set_camera_capture(capture));
+    }
+
+    fn set_ui_cursor_hidden(&mut self, hidden: bool) {
+        if hidden == self.ui_cursor_hidden {
+            return;
+        }
+        self.ui_cursor_hidden = hidden;
+        let cursor = if hidden { "none" } else { "" };
+        if let Err(e) = self.element.style().set_property("cursor", cursor) {
+            tracing::warn!("WebGPU: could not set the canvas's cursor: {e:?}");
+        }
+    }
+
+    fn cursor_outside_window(&self) -> bool {
+        self.input
+            .try_borrow()
+            .is_ok_and(|input| input.cursor_outside())
+    }
+
+    // Fullscreen and borderless both fill the screen with the canvas. The
+    // browser allows it only shortly after a user gesture, such as the click
+    // that chose the mode; one it refuses waits for the next click or key.
+    fn set_window_mode(&mut self, mode: WindowMode) {
+        let wanted = !matches!(mode, WindowMode::Windowed);
+        if let Some(request) = self
+            .with_input(|input| input.set_fullscreen(wanted))
+            .flatten()
+        {
+            events::change_fullscreen(&self.element, request);
+        }
+    }
 
     fn logical_size(&self) -> (f32, f32) {
         self.content().map_or((0.0, 0.0), |(width, height)| {

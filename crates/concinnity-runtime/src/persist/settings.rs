@@ -1,62 +1,57 @@
-//! The settings-menu choices on disk: the engine's `StoredSettings` at the state
-//! root's `settings`, the mutable sibling of the build-regenerated `data`.
+//! The settings-menu choices: the engine's `StoredSettings` as the `settings`
+//! record on the place's settings shelf, beside the build-regenerated `data`.
 //! Stored as CBOR, binary like the data blobs but self-describing; bincode,
 //! which the data blobs use, is positional and safe only for files regenerated
-//! each build. The engine's `SettingsSystem` writes through [`FileStore`] on a
-//! background thread whenever its revision moves.
+//! each build. The engine's `SettingsSystem` writes through [`ShelfStore`]
+//! whenever its revision moves.
 
 use concinnity_engine::settings::StoredSettings;
 use concinnity_engine::settings::system::SettingsStore;
 use concinnity_host::store::paths::StateTree;
-use concinnity_host::store::writer::FileWriter;
-use std::path::{Path, PathBuf};
+
+use super::place::Place;
+use super::shelf::{self, Shelf};
+
+const RECORD: &str = concinnity_host::store::paths::SETTINGS_FILE;
+const WHAT: &str = "settings store";
 
 #[derive(Debug)]
-pub(crate) struct FileStore {
-    path: PathBuf,
-    // Its thread starts on the first change, so an unchanged session never
-    // starts one. A burst of changes coalesces to the newest.
-    writer: FileWriter,
-}
+pub(crate) struct ShelfStore(Box<dyn Shelf>);
 
-impl FileStore {
-    // The store at `tree`'s settings file.
-    pub(crate) fn new(tree: &StateTree) -> Self {
-        Self {
-            path: tree.settings_path(),
-            writer: FileWriter::new("cn-settings-writer"),
-        }
+impl ShelfStore {
+    // The store on `place`'s settings shelf.
+    pub(crate) fn new(place: &Place<'_>) -> Self {
+        Self(place.settings())
     }
 }
 
-impl SettingsStore for FileStore {
+impl SettingsStore for ShelfStore {
     fn write(&self, stored: &StoredSettings) {
-        self.writer
-            .write_cbor(self.path.clone(), stored, "settings");
+        shelf::store(&*self.0, RECORD, stored, WHAT);
     }
 }
 
-// Load from `tree`'s `settings` file. Returns defaults when nothing is stored or
-// the file is unreadable.
-pub(crate) fn load(tree: Option<&StateTree>) -> StoredSettings {
-    tree.map_or_default(|tree| load_from(&tree.settings_path()))
+// What `place` holds, or defaults when nothing is stored, it does not read, or
+// there is no place to keep settings.
+pub(crate) fn load_at(place: Option<&Place<'_>>) -> StoredSettings {
+    place
+        .and_then(|place| shelf::load(&*place.settings(), RECORD, WHAT))
+        .unwrap_or_default()
 }
 
-// Persist to `tree`'s `settings` file, creating the directory as needed. An app
-// with no state tree has nowhere to persist to, which is not an error: the
+// Load from `tree`'s settings file.
+pub(crate) fn load(tree: Option<&StateTree>) -> StoredSettings {
+    load_at(tree.map(Place::Files).as_ref())
+}
+
+// Persist to `tree`'s settings file now, creating the directory as needed. An
+// app with no state tree has nowhere to persist to, which is not an error: the
 // choices apply for the rest of the run.
 pub(crate) fn save(settings: &StoredSettings, tree: Option<&StateTree>) -> std::io::Result<()> {
     match tree {
         Some(tree) => concinnity_host::store::cbor::write(&tree.settings_path(), settings),
         None => Ok(()),
     }
-}
-
-// Read settings from `path`. Split from `load` so the read path can be tested
-// against a sandbox file, never the developer's real one. No file yet, or a
-// truncated / incompatible one, starts from defaults.
-fn load_from(path: &Path) -> StoredSettings {
-    concinnity_host::store::cbor::read(path, "settings store").unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -87,7 +82,7 @@ mod tests {
 
         save(&s, Some(&tree)).unwrap();
         assert!(tree.settings_path().exists());
-        assert_eq!(load_from(&tree.settings_path()), s);
+        assert_eq!(load(Some(&tree)), s);
     }
 
     // Settings load and save against the tree they are handed, and an app with
@@ -117,7 +112,7 @@ mod tests {
     fn a_write_reaches_the_settings_file() {
         let dir = concinnity_testing::TempTree::new();
         let tree = StateTree::at(dir.path());
-        let store = FileStore::new(&tree);
+        let store = ShelfStore::new(&Place::Files(&tree));
         let mut stored = StoredSettings::default();
         stored.graphics.vsync = Some(true);
         store.write(&stored);
@@ -155,7 +150,7 @@ mod tests {
         world.add_system(
             Phase::PreRender,
             "SettingsSystem",
-            SettingsSystem::new().with_store(Box::new(FileStore::new(&tree))),
+            SettingsSystem::new().with_store(Box::new(ShelfStore::new(&Place::Files(&tree)))),
         );
         world.add_system(Phase::PreRender, "Stop", Stop);
         world.start(&SystemTable::EMPTY).unwrap();

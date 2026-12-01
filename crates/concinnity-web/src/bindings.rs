@@ -4,10 +4,18 @@ use wasm_bindgen::prelude::*;
 
 use crate::player::Player;
 
+// Shader stamp read back by `cn export` from the module's bytes, as the native
+// player carries it, so an export whose shaders this player would refuse fails
+// before it ships.
+#[used]
+static CN_SHADER_STAMP: [u8; 33] =
+    concinnity_runtime::embedded_shader_stamp(concinnity_runtime::SHIPPED_SHADER_STAMP);
+
 // Route logs and panics to the browser console as soon as the module loads,
-// before anything can fail.
+// before anything can fail. The stamp's address is taken so no linker strips it.
 #[wasm_bindgen(start)]
 fn init() {
+    std::hint::black_box(&CN_SHADER_STAMP);
     concinnity_runtime::install_logging(false);
     concinnity_runtime::crash::install(None);
 }

@@ -25,3 +25,35 @@ pub const SHIPPED_SHADER_STAMP: u64 = {
     hash.write(&SOURCES_HASH.to_le_bytes());
     hash.finish()
 };
+
+/// The marker a player carries before its shader stamp, for `cn export` to
+/// find in the player's bytes.
+pub const SHADER_STAMP_MARKER: &[u8; 16] = b"cn-shader-stamp:";
+
+/// `stamp` as a player embeds it: the marker, 16 lowercase hex digits, and a
+/// terminating zero.
+pub const fn embedded_shader_stamp(stamp: u64) -> [u8; 33] {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = [0u8; 33];
+    let mut i = 0;
+    while i < SHADER_STAMP_MARKER.len() {
+        out[i] = SHADER_STAMP_MARKER[i];
+        i += 1;
+    }
+    let mut digit = 0;
+    while digit < 16 {
+        out[SHADER_STAMP_MARKER.len() + digit] = HEX[((stamp >> (60 - 4 * digit)) & 0xf) as usize];
+        digit += 1;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_embedded_stamp_is_the_marker_then_hex_digits() {
+        let stamp = super::embedded_shader_stamp(0x0123_4567_89ab_cdef);
+        assert_eq!(&stamp[..32], b"cn-shader-stamp:0123456789abcdef");
+        assert_eq!(stamp[32], 0);
+    }
+}

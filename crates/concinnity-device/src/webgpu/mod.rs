@@ -8,8 +8,10 @@
 mod canvas_layout;
 mod composite;
 mod frame;
+mod fullscreen;
 mod gpu;
 mod handoff;
+mod input;
 mod present;
 mod programs;
 mod text;
@@ -18,6 +20,8 @@ mod uniform;
 
 #[cfg(backend_webgpu)]
 mod context;
+#[cfg(backend_webgpu)]
+mod events;
 #[cfg(backend_webgpu)]
 mod window;
 

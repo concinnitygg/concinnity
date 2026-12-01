@@ -11,5 +11,11 @@ mod decode;
 mod out;
 // Authored attenuation mapped onto kira's spatial parameters.
 mod rolloff;
+// The page events that are user gestures, which resume the browser's output.
+#[cfg(any(test, all(target_family = "wasm", target_os = "unknown")))]
+mod gesture;
+// The browser's output, resumed by a user gesture.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+mod web;
 
 pub(crate) use out::open;

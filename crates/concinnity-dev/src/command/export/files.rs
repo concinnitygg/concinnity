@@ -95,7 +95,7 @@ pub(super) fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
 pub(super) fn zip_tree(
     src_dir: &Path,
     top: &str,
-    exe_rel: &str,
+    exe_rel: Option<&str>,
     zip_path: &Path,
 ) -> io::Result<()> {
     use std::io::Write;
@@ -113,7 +113,11 @@ pub(super) fn zip_tree(
             .map_err(io::Error::other)?
             .to_string_lossy()
             .replace('\\', "/");
-        let mode = if rel == exe_rel { 0o755 } else { 0o644 };
+        let mode = if exe_rel == Some(rel.as_str()) {
+            0o755
+        } else {
+            0o644
+        };
         // Marked as made on Unix: zip defaults to DOS on a Windows host, and
         // unzip ignores the mode bits of a DOS entry, which would drop the
         // executable bit.

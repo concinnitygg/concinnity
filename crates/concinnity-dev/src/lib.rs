@@ -38,6 +38,7 @@ mod build_status;
 mod debug;
 mod editor;
 mod frame_hook;
+mod http;
 mod mcp;
 mod run;
 mod vendor;

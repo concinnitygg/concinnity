@@ -30,6 +30,7 @@ bytemuck = { version = "1", default-features = false }
 cbindgen = "0.29"
 ciborium = "0.2"
 clap = "4"
+cpal = "0.18.2"
 crash-handler = "0.8"
 ctrlc = "3.5.2"
 dispatch2 = "0.3.1"
@@ -43,6 +44,7 @@ gltf = { version = "1", default-features = false }
 hashbrown = "0.17.1"
 hex = "0.4.3"
 jpeg-decoder = "0.3"
+js-sys = "0.3.106"
 kira = { version = "0.12", default-features = false, features = ["mp3", "ogg", "vorbis", "flac", "wav", "pcm"] }
 ktx2 = "0.5"
 libc = "0.2"
