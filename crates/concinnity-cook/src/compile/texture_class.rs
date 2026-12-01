@@ -6,6 +6,7 @@
 use std::borrow::Cow;
 
 use concinnity_core::math::{SaturatingFrom, narrow_f32};
+use concinnity_engine::bake::block_decode;
 use concinnity_engine::bake::texture::{TextureFormat, TextureImage, TextureMip};
 use concinnity_engine::bake::texture_class::{CLASS_EDGES, class_edge};
 use concinnity_engine::components::TextureCompression;
@@ -46,7 +47,7 @@ pub(crate) fn shape(
     }
     let edge = class_edge(base.width.max(base.height), max_size);
     let level = source_level(image, edge);
-    let mut pixels = crate::codec::bcn::texels(image.format, level)
+    let mut pixels = block_decode::texels(image.format, level)
         .map_err(|e| CompileError::Invalid(format!("texture: {e}")))?;
     let (mut width, mut height) = (level.width, level.height);
     while width >= edge * 2 {

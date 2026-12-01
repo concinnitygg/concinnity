@@ -25,6 +25,7 @@ use super::ground_surface;
 use crate::compile::CompileError;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_core::math::noise::{lattice_hash, lattice_value, lcg_hash};
+use concinnity_engine::bake::block_decode;
 use concinnity_engine::bake::texture::{
     TextureFormat, TextureImage, TextureMip, downscale_rgba, serialize,
 };
@@ -76,7 +77,7 @@ pub(crate) fn texture_rgba8(
 /// The mean of `image`'s RGB channels in [0, 1], read from its smallest level,
 /// which is decoded first where it is block compressed.
 pub(crate) fn mean_rgb(image: &TextureImage) -> Option<[f32; 3]> {
-    let texels = crate::codec::bcn::texels(image.format, image.mips.last()?).ok()?;
+    let texels = block_decode::texels(image.format, image.mips.last()?).ok()?;
     let (texels, _) = texels.as_chunks::<4>();
     if texels.is_empty() {
         return None;

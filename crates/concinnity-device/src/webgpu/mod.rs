@@ -16,6 +16,12 @@ mod present;
 mod programs;
 mod text;
 mod texture;
+// Drop the expectation once the scene's main pass binds the pool.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "nothing binds the pool until the scene draws")
+)]
+mod texture_pool;
 mod uniform;
 
 #[cfg(backend_webgpu)]

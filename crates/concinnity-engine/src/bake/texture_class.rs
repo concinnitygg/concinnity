@@ -9,9 +9,12 @@ use super::texture::{TextureFormat, TextureImage};
 /// The square edges, in texels, a class texture takes, smallest first.
 pub const CLASS_EDGES: [u32; 3] = [512, 1024, 2048];
 
+/// The encodings a class texture takes, in class order.
+pub const CLASS_FORMATS: [TextureFormat; 2] = [TextureFormat::Bc7, TextureFormat::Rgba8];
+
 /// How many classes there are: every edge in each encoding. Mirrored by
 /// `POOL_CLASSES` in `main_resources.hlsl`.
-pub const POOL_CLASSES: usize = CLASS_EDGES.len() * 2;
+pub const POOL_CLASSES: usize = CLASS_EDGES.len() * CLASS_FORMATS.len();
 
 /// The edge a texture whose longest edge is `longest` takes: the smallest
 /// class that holds it whole, the largest when none does, and no larger than
@@ -36,18 +39,25 @@ pub fn class_edge(longest: u32, max_size: u32) -> u32 {
 }
 
 /// The class `image` sits in, or `None` when it is not a class texture: square,
-/// at a class edge, BC7 or RGBA8, with its whole mip chain.
+/// at a class edge, in a class encoding, with its whole mip chain.
 pub fn class_of(image: &TextureImage) -> Option<usize> {
     let base = image.mips.first()?;
     let size = CLASS_EDGES.iter().position(|&edge| edge == base.width)?;
-    let encoding = match image.format {
-        TextureFormat::Bc7 => 0,
-        TextureFormat::Rgba8 => 1,
-        TextureFormat::Bc1 | TextureFormat::Bc3 | TextureFormat::Bc5 => return None,
-    };
-    let full_chain = base.width.ilog2() as usize + 1;
-    (base.height == base.width && image.mips.len() == full_chain)
-        .then_some(encoding * CLASS_EDGES.len() + size)
+    let encoding = CLASS_FORMATS.iter().position(|&f| f == image.format)?;
+    let edge = base.width;
+    let full_chain = edge.ilog2() as usize + 1;
+    let levels_halve = (0..).zip(&image.mips).all(|(level, mip): (u32, _)| {
+        let side = (edge >> level).max(1);
+        mip.width == side && mip.height == side
+    });
+    (image.mips.len() == full_chain && levels_halve).then_some(encoding * CLASS_EDGES.len() + size)
+}
+
+/// The encoding and edge of `class`, as [`class_of`] numbers it, or `None`
+/// past the last class.
+pub fn class_shape(class: usize) -> Option<(TextureFormat, u32)> {
+    let format = *CLASS_FORMATS.get(class / CLASS_EDGES.len())?;
+    Some((format, CLASS_EDGES[class % CLASS_EDGES.len()]))
 }
 
 #[cfg(test)]
@@ -101,6 +111,16 @@ mod tests {
     }
 
     #[test]
+    fn a_class_shape_is_the_class_it_names() {
+        for class in 0..POOL_CLASSES {
+            let (format, edge) = class_shape(class).expect("a class");
+            let full = edge.ilog2() as usize + 1;
+            assert_eq!(class_of(&image(format, edge, full)), Some(class));
+        }
+        assert_eq!(class_shape(POOL_CLASSES), None);
+    }
+
+    #[test]
     fn what_is_not_a_class_texture_has_none() {
         assert_eq!(class_of(&image(TextureFormat::Bc7, 256, 9)), None, "edge");
         assert_eq!(
@@ -112,6 +132,9 @@ mod tests {
         let mut wide = image(TextureFormat::Rgba8, 512, 10);
         wide.mips[0].height = 256;
         assert_eq!(class_of(&wide), None, "square");
+        let mut skewed = image(TextureFormat::Rgba8, 512, 10);
+        skewed.mips[1].width = 300;
+        assert_eq!(class_of(&skewed), None, "a level that does not halve");
         assert_eq!(
             class_of(&TextureImage {
                 format: TextureFormat::Bc7,

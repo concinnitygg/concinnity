@@ -27,6 +27,7 @@ test-support = []
 
 [dependencies]
 
+bcdec_rs = { workspace = true }
 bytemuck = { workspace = true, features = ["derive"] }
 concinnity-core = { workspace = true }
 concinnity-derive = { workspace = true }

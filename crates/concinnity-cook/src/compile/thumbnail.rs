@@ -11,6 +11,7 @@
 //! (`crate::cache::thumbnails`).
 
 use concinnity_core::math::{SaturatingFrom, narrow_f32};
+use concinnity_engine::bake::block_decode;
 use concinnity_engine::bake::texture as texture_payload;
 use concinnity_engine::bake::texture::downscale_rgba;
 use concinnity_engine::blob::{PayloadLocator, ResourceRecord};
@@ -321,9 +322,7 @@ fn texture_preview(payload: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         .iter()
         .rfind(|m| m.width >= THUMB_SIZE || m.height >= THUMB_SIZE)
         .or_else(|| image.mips.first())?;
-    let rgba = crate::codec::bcn::texels(image.format, mip)
-        .ok()?
-        .into_owned();
+    let rgba = block_decode::texels(image.format, mip).ok()?.into_owned();
     Some(downscale_rgba(mip.width, mip.height, rgba, THUMB_SIZE))
 }
 

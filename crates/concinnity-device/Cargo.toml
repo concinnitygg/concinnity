@@ -89,6 +89,7 @@ objc2-core-foundation = { workspace = true }
 objc2-core-graphics = { workspace = true }
 
 [dev-dependencies]
+concinnity-engine = { workspace = true, features = ["test-support"] }
 # The layout guard reads a compiled module's decorations, on every backend.
 concinnity-shader = { workspace = true, features = ["spirv-cross"] }
 concinnity-testing = { workspace = true }

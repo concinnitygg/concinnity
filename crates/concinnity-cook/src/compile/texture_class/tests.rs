@@ -56,8 +56,7 @@ fn a_compressed_texture_is_bc7_close_to_the_lossless_one() {
         (1, 1, 16),
         "one block"
     );
-    let decoded =
-        crate::codec::bcn::texels(TextureFormat::Bc7, &compressed.mips[0]).expect("decode");
+    let decoded = block_decode::texels(TextureFormat::Bc7, &compressed.mips[0]).expect("decode");
     let error = mean_error(&decoded, &lossless.mips[0].data);
     assert!(error < 2.0, "mean error {error}");
 }

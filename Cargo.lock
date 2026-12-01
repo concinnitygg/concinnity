@@ -431,7 +431,6 @@ name = "concinnity-cook"
 version = "0.20.0"
 dependencies = [
  "basisu",
- "bcdec_rs",
  "bytemuck",
  "concinnity-core",
  "concinnity-engine",
@@ -555,6 +554,7 @@ dependencies = [
 name = "concinnity-engine"
 version = "0.20.0"
 dependencies = [
+ "bcdec_rs",
  "bytemuck",
  "ciborium",
  "concinnity-core",

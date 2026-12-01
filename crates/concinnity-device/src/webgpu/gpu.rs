@@ -158,14 +158,24 @@ fn instance_descriptor(backends: wgpu::Backends) -> wgpu::InstanceDescriptor {
     descriptor
 }
 
+// The optional features the backend takes where the adapter offers them: BC
+// compression keeps BC7 textures compressed on the GPU.
+const OPTIONAL_FEATURES: wgpu::Features = wgpu::Features::TEXTURE_COMPRESSION_BC;
+
 // A device held to WebGPU's default limits, whatever the adapter offers, so a
 // native device refuses what a browser would, except for the texture sizes,
-// which follow the adapter so a large canvas draws at its full resolution.
+// which follow the adapter so a large canvas draws at its full resolution, and
+// the array layers, so a world with many textures of one class fits where the
+// adapter allows.
 async fn request_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), String> {
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("concinnity"),
-            required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+            required_features: adapter.features() & OPTIONAL_FEATURES,
+            required_limits: wgpu::Limits {
+                max_texture_array_layers: adapter.limits().max_texture_array_layers,
+                ..wgpu::Limits::default().using_resolution(adapter.limits())
+            },
             ..Default::default()
         })
         .await

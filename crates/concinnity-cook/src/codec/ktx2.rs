@@ -19,6 +19,7 @@
 
 use basisu::{DecodeFlags, SourceFormat, TargetFormat, Transcoder};
 use concinnity_core::math::SaturatingFrom;
+use concinnity_engine::bake::block_decode;
 use concinnity_engine::bake::texture::{TextureFormat, TextureImage, TextureMip};
 use ktx2::{Format, Reader, SupercompressionScheme};
 
@@ -112,7 +113,7 @@ fn compile_block_format(
     // A chainless source needs the cooked RGBA8 mip chain to stay sharp at
     // distance, so it decodes to RGBA8.
     if level_blocks.len() == 1 {
-        let rgba = crate::codec::bcn::decode(tex_format, &level_blocks[0], width, height)?;
+        let rgba = block_decode::decode(tex_format, &level_blocks[0], width, height)?;
         tracing::info!(
             "KTX2 {:?} texture decoded to RGBA8 ({} stored level(s))",
             tex_format,
@@ -232,7 +233,7 @@ pub(crate) fn decode_ktx2_rgba8(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), Str
         return image.into_rgba8();
     }
     let base = image.mips.first().ok_or("KTX2 has no level")?;
-    let rgba = crate::codec::bcn::decode(image.format, &base.data, base.width, base.height)?;
+    let rgba = block_decode::decode(image.format, &base.data, base.width, base.height)?;
     Ok((base.width, base.height, rgba))
 }
 

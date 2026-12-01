@@ -1,22 +1,32 @@
-// Block-compressed texture levels decoded to tightly packed RGBA8, row-major,
-// top row first: BC1 (DXT1), BC3 (DXT5), BC5 (ATI2, two-channel) and BC7.
-//
-// BC5 holds only red and green. It is used for tangent-space normal maps, so
-// the blue channel is reconstructed as the unit-length Z and written back in
-// [0, 1] encoding, matching the RGB normal maps the shader already reads.
+//! Block-compressed texture levels decoded to tightly packed RGBA8, row-major,
+//! top row first: BC1 (DXT1), BC3 (DXT5), BC5 (ATI2, two-channel) and BC7.
+//!
+//! BC5 holds only red and green. It is used for tangent-space normal maps, so
+//! the blue channel is reconstructed as the unit-length Z and written back in
+//! [0, 1] encoding, matching the RGB normal maps the shader already reads.
 
-use std::borrow::Cow;
+use alloc::borrow::Cow;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec;
+use alloc::vec::Vec;
 
-use concinnity_core::math::SaturatingFrom;
-use concinnity_engine::bake::texture::{TextureFormat, TextureMip};
-use concinnity_engine::codec::checked_product;
+use concinnity_core::math::{SaturatingFrom, round, sqrt};
+
+use crate::bake::texture::{TextureFormat, TextureMip};
+use crate::codec::checked_product;
 
 // Decodes one 4x4 block into RGBA8 texels at a row pitch in bytes.
 type DecodeBlock = fn(&[u8], &mut [u8], usize);
 
-// Decode a block-compressed level to RGBA8, selecting the decoder from the
-// format tag.
-pub(crate) fn decode(
+/// Decode a block-compressed level `width` x `height` to RGBA8, selecting the
+/// decoder from the format tag.
+///
+/// # Errors
+///
+/// Returns an error if `format` is RGBA8, or `blocks` is shorter than the
+/// level's size says.
+pub fn decode(
     format: TextureFormat,
     blocks: &[u8],
     width: u32,
@@ -62,9 +72,13 @@ pub(crate) fn decode(
     Ok(out)
 }
 
-// The RGBA8 texels of `level`, which holds `format`: borrowed where it is
-// already RGBA8, decoded otherwise.
-pub(crate) fn texels(format: TextureFormat, level: &TextureMip) -> Result<Cow<'_, [u8]>, String> {
+/// The RGBA8 texels of `level`, which holds `format`: borrowed where it is
+/// already RGBA8, decoded otherwise.
+///
+/// # Errors
+///
+/// Returns an error if a block-compressed level is shorter than its size says.
+pub fn texels(format: TextureFormat, level: &TextureMip) -> Result<Cow<'_, [u8]>, String> {
     match format {
         TextureFormat::Rgba8 => Ok(Cow::Borrowed(&level.data)),
         _ => decode(format, &level.data, level.width, level.height).map(Cow::Owned),
@@ -80,12 +94,19 @@ fn decode_bc5_block(block: &[u8], out: &mut [u8], pitch: usize) {
             let [r, g] = [rg[(y * 4 + x) * 2], rg[(y * 4 + x) * 2 + 1]];
             let nx = f32::from(r) / 255.0 * 2.0 - 1.0;
             let ny = f32::from(g) / 255.0 * 2.0 - 1.0;
-            let nz = (1.0 - nx * nx - ny * ny).max(0.0).sqrt();
-            let blue = u8::saturating_from(((nz * 0.5 + 0.5) * 255.0).round());
+            let nz = sqrt((1.0 - nx * nx - ny * ny).max(0.0));
+            let blue = u8::saturating_from(round((nz * 0.5 + 0.5) * 255.0));
             out[y * pitch + x * 4..][..4].copy_from_slice(&[r, g, blue, u8::MAX]);
         }
     }
 }
+
+/// A BC7 block whose every texel decodes to (255, 1, 1, 255): mode 6, then
+/// each RGBA endpoint channel in 7 bits and a p-bit per endpoint, red and alpha
+/// 127 with both p-bits set, every index 0.
+#[cfg(any(test, feature = "test-support"))]
+pub const BC7_RED_BLOCK: [u8; 16] =
+    (0x40u128 | 0x7F << 7 | 0x7F << 14 | 0x7F << 49 | 0x7F << 56 | 1 << 63 | 1 << 64).to_le_bytes();
 
 #[cfg(test)]
 mod tests {
@@ -148,19 +169,7 @@ mod tests {
 
     #[test]
     fn bc7_decodes() {
-        // Mode 6 (bit 6 set), then each RGBA endpoint channel in 7 bits and a
-        // p-bit per endpoint: red and alpha 127, both p-bits 1, so the color
-        // is (255, 1, 1, 255); every index 0.
-        let mut block = [0u8; 16];
-        let mut bits: u128 = 0x40;
-        bits |= 0x7F << 7;
-        bits |= 0x7F << 14;
-        bits |= 0x7F << 49;
-        bits |= 0x7F << 56;
-        bits |= 1 << 63;
-        bits |= 1 << 64;
-        block.copy_from_slice(&bits.to_le_bytes());
-        let px = decode(TextureFormat::Bc7, &block, 4, 4).unwrap();
+        let px = decode(TextureFormat::Bc7, &BC7_RED_BLOCK, 4, 4).unwrap();
         for chunk in px.chunks(4) {
             assert_eq!(chunk, &[255, 1, 1, 255]);
         }
