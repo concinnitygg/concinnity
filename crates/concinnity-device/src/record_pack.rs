@@ -1,6 +1,7 @@
-//! Packing the static draws' cull records on the job pool, shared by the three
-//! backends: in one chunk on the render thread unless measuring both ways says
-//! a chunk per worker pays.
+//! Packing a frame's cull records, shared by the backends: the static draws on
+//! the job pool (in one chunk on the render thread unless measuring both ways
+//! says a chunk per worker pays), then the runtime reserve, the skinned tail
+//! and the instances' LOD slices.
 
 use std::cell::Cell;
 
@@ -11,6 +12,12 @@ use concinnity_engine::render::record_pack::{
     MAX_PACK_CHUNKS, PackChunk, PackView, StaticPack, chunk_count,
 };
 use concinnity_host::thread::jobs::pool;
+
+// The whole frame's records, on the backends whose record layout it follows.
+#[cfg(any(backend_dx, backend_vk))]
+mod scene;
+#[cfg(any(backend_dx, backend_vk))]
+pub(crate) use scene::{InstancedState, RecordSource, pack_scene_records};
 
 // Below this much inline packing a split is never tried. Measured on a 12-core
 // Mac with the workers asleep between packs: at ~0.3 ms (4k records) a split is
@@ -61,7 +68,7 @@ mod tests {
     use concinnity_engine::render::record_pack::{MIN_CHUNK_RECORDS, pool_object_record};
     use concinnity_engine::render::temporal::model_history::{HistoryMode, ModelHistory};
 
-    fn object(i: usize) -> DrawObject {
+    pub(super) fn object(i: usize) -> DrawObject {
         let x = i as f32;
         DrawObject {
             vertex_offset: 0,

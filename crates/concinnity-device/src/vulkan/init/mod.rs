@@ -51,8 +51,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use super::context::{
-    CompositeState, CullState, Descriptors, Geometry, InstancedState, ProbeState, SceneAssets,
-    SkinnedState, StreamState, SwapchainState, Targets, TextState, VkContext, VkHardware,
+    CompositeState, CullState, Descriptors, Geometry, ProbeState, SceneAssets, SkinnedState,
+    StreamState, SwapchainState, Targets, TextState, VkContext, VkHardware,
 };
 use super::geometry_upload::GeometryUploads;
 use super::pipeline_env::VkPipelineEnv;
@@ -442,7 +442,7 @@ impl VkContext {
             frame_stats: Cell::default(),
             draw_calls_accum: std::sync::atomic::AtomicU32::default(),
             descriptors,
-            instanced: InstancedState::new(world.instanced_clusters),
+            instanced: crate::record_pack::InstancedState::new(world.instanced_clusters),
             geometry,
             geometry_uploads: core::cell::RefCell::new(GeometryUploads::new(frames)),
             skinned: SkinnedState::new(),

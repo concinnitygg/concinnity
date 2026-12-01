@@ -5,9 +5,7 @@
 use crate::gpu_wait::GpuWait;
 use crate::held_window::{HeldWindow, WindowLoan};
 use concinnity_core::math::{SaturatingFrom, narrow_f32};
-use concinnity_engine::gfx::render_types::{
-    InstancedCluster, PostProcessParams, ReceiverBounds, ShadowUniforms,
-};
+use concinnity_engine::gfx::render_types::{PostProcessParams, ReceiverBounds, ShadowUniforms};
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::backend::{BackendProbe, FrameParams, RenderBackend, WindowControl};
 use concinnity_engine::render::buffers::retire_pool::RetirePool;
@@ -249,26 +247,6 @@ pub(super) struct Geometry {
     pub index_buffer: PooledBuffer,
     pub vertex_buffer_view: D3D12_VERTEX_BUFFER_VIEW,
     pub index_buffer_view: D3D12_INDEX_BUFFER_VIEW,
-}
-
-// Instanced-prop clusters, grouped off the flat `DxContext`. Every instance
-// folds into the GPU-driven cull records, so no pass walks the instances on the
-// CPU.
-pub(super) struct InstancedState {
-    pub clusters: Vec<InstancedCluster>,
-    // Whether any cluster declares LOD alternates. False skips the per-frame
-    // per-instance LOD patch: without alternates the base slice written into
-    // every frame's draw-args buffer at init is right for the world's life.
-    pub any_lod: bool,
-}
-
-impl InstancedState {
-    pub(super) fn new(clusters: Vec<InstancedCluster>) -> Self {
-        Self {
-            any_lod: concinnity_engine::gfx::lod::any_cluster_has_lod(&clusters),
-            clusters,
-        }
-    }
 }
 
 // The shader-visible descriptor heaps and the static sampler handles, grouped
@@ -771,7 +749,7 @@ pub(crate) struct DxContext {
     pub(super) stream: StreamState,
 
     // Instanced-prop per-frame upload buffers + LOD buckets. See `InstancedState`.
-    pub(super) instanced: InstancedState,
+    pub(super) instanced: crate::record_pack::InstancedState,
     // Lazily-built wireframe twin of the main-pass pipeline; empty until the
     // first Wireframe frame. See [`super::wireframe`].
     pub(super) wireframe: super::wireframe::Wireframe,

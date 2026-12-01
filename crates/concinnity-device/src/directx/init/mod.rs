@@ -39,7 +39,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use self::heap_layout::{RtvHeapLayout, SrvHeapParams};
-use super::context::{DxContext, DxHardware, InstancedState, ProbeState, StreamState};
+use super::context::{DxContext, DxHardware, ProbeState, StreamState};
 use super::geometry_upload::GeometryUploads;
 use super::particle::ParticleState;
 use super::pipeline_env::DxPipelineEnv;
@@ -453,7 +453,7 @@ impl DxContext {
             graph_scratch: std::cell::Cell::default(),
             pass_lists: std::cell::Cell::default(),
             submission: Vec::new(),
-            instanced: InstancedState::new(world.instanced_clusters),
+            instanced: crate::record_pack::InstancedState::new(world.instanced_clusters),
             wireframe: crate::directx::wireframe::Wireframe::default(),
             diagnostics: crate::directx::context::Diagnostics::default(),
             timestamps,

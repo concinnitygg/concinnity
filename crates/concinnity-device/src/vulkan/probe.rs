@@ -631,6 +631,7 @@ impl ProbeBakeDevice for VkContext {
             &bake.draw_args_buf,
             eye,
             concinnity_engine::render::temporal::model_history::HistoryMode::Untracked,
+            None,
         );
 
         // The capture cube each face copies into, and the probe cube the

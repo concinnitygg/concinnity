@@ -19,7 +19,6 @@ use concinnity_core::fanout::FanOutTiming;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::cull_status::CullStatus;
 use concinnity_engine::gfx::frustum::{Frustum, Plane};
-use concinnity_engine::gfx::lod;
 use concinnity_engine::gfx::render_types::CaptureTiles;
 use concinnity_engine::gfx::render_types::{
     GpuCompactParams, MAX_SHADOWED_SPOTS, StreamLayout, culled_records,
@@ -411,11 +410,7 @@ impl DxContext {
         cam_pos: [f32; 3],
         history: HistoryMode,
     ) -> FanOutTiming {
-        use concinnity_engine::gfx::render_types::{
-            GpuDrawArgs, GpuObjectData, albedo_pool_index, draw_args_flags, normal_pool_index,
-            pack_skinned_record,
-        };
-        use concinnity_engine::render::record_pack::{PackView, StaticPack, pool_object_record};
+        use concinnity_engine::gfx::render_types::{GpuDrawArgs, GpuObjectData};
         let (Some(&objects), Some(&args)) = (
             self.cull.object_buffer_ptrs.get(slot),
             self.cull.draw_args_buffer_ptrs.get(slot),
@@ -435,145 +430,23 @@ impl DxContext {
             tracing::error!("directx: cull record buffers are not mapped for {n_cull} records");
             return FanOutTiming::default();
         };
-        // Shared handle-indexed pool indices, identical to Vulkan/Metal: albedo =
-        // texture_slot, normal = the normal map's own handle (or the flat-normal
-        // fallback slot for a normal-less draw). The bindless main pass + RT hit
-        // shader bind the pool base, so a shared texture resolves to one descriptor.
-        let texture_count = u32::saturating_from(self.scene.textures.len());
-        // Main thread only, ahead of the encode fan-out: no worker borrows the tracker.
-        let mut model_history = self.state.model_history.borrow_mut();
-        model_history.begin(history, n_cull);
-        // A see-through glass mesh (Layer 2) is disabled in the opaque pass when
-        // the RT path is live: it draws in the transparent pass instead.
-        let mesh_glass_active = self.mesh_glass_active();
-        let view = PackView {
-            cam_pos,
-            mesh_glass_active,
-            horizon: self
-                .state
-                .horizon_occluder
-                .and_then(|o| o.seen_from(cam_pos)),
+        let source = crate::record_pack::RecordSource {
+            state: &self.state,
+            packer: &self.cull.packer,
             routes: self.cull.world_pipelines.routes(),
+            texture_count: u32::saturating_from(self.scene.textures.len()),
+            mesh_glass_active: self.mesh_glass_active(),
         };
-
-        let n_static = self
-            .state
-            .draw
-            .n_objects
-            .min(self.state.draw.objects.len())
-            .min(n_cull);
-        let (static_records, _) = records.split_at_mut(n_static);
-        let (static_args, _) = draw_args.split_at_mut(n_static);
-        let packing = self.cull.packer.pack(
-            StaticPack {
-                objects: &self.state.draw.objects[..n_static],
-                records: static_records,
-                args: static_args,
-                history: model_history.window(),
-            },
-            &view,
-            &|obj| pool_object_record(obj, texture_count),
+        let lod_clusters = self.instanced.lod_clusters();
+        let packing = crate::record_pack::pack_scene_records(
+            &source,
+            records,
+            draw_args,
+            cam_pos,
+            history,
+            lod_clusters,
         );
-
-        // Runtime objects (streamed chunks, spawned clones), one record each in the
-        // reserved region, drawn with the static prefix. They are not cullable (NaN
-        // AABB), so a resident one always draws and a freed slot is disabled.
-        let runtime_base = self.state.draw.runtime_record_base();
-        let routes = self.cull.world_pipelines.routes();
-        let n_resident_runtime = self.state.draw.for_each_runtime_record(|k, i, obj| {
-            let Some((rec, arg)) = records
-                .get_mut(runtime_base + k)
-                .zip(draw_args.get_mut(runtime_base + k))
-            else {
-                return;
-            };
-            *rec = pool_object_record(obj, texture_count);
-            rec.tile_morph = concinnity_engine::render::record_pack::object_tile_morph(obj);
-            // `camera_distance` falls back to the model translation for a
-            // non-cullable object, so the LOD pick works off a NaN AABB. Chunks
-            // carry no alternates and land on LOD0 either way; a clone inherits
-            // its template's.
-            let d = lod::camera_distance(obj, cam_pos);
-            let (index_offset, index_count) = obj.active_lod(d);
-            // A clone copies its template's material, so a see-through one
-            // leaves the opaque pass the way a static one does.
-            let opaque_visible =
-                obj.visible && !(mesh_glass_active && obj.material.see_through != 0);
-            *arg = GpuDrawArgs {
-                index_count: u32::saturating_from(index_count),
-                index_offset: u32::saturating_from(index_offset),
-                base_vertex: obj.base_vertex.cast_unsigned(),
-                flags: draw_args_flags(opaque_visible, obj.resident, obj.cullable())
-                    | routes.draw_bits(obj)
-                    | model_history.draw_flags(runtime_base + k, i),
-            };
-        });
-        // Disable the unused reserve tail so vacated / never-used slots draw
-        // nothing (ENABLED clear -> the cull kernel emits a no-op and never reads
-        // its stale object record).
-        let disabled = GpuDrawArgs {
-            index_count: 0,
-            index_offset: 0,
-            base_vertex: 0,
-            flags: 0,
-        };
-        let reserve_end = (runtime_base + self.state.draw.n_runtime).min(draw_args.len());
         self.write_cull_variants(slot);
-        for arg in draw_args
-            .get_mut(runtime_base + n_resident_runtime..reserve_end)
-            .unwrap_or_default()
-        {
-            *arg = disabled;
-        }
-
-        // Skinned objects in the reserved tail: cullable by a padded bind-pose AABB,
-        // drawn by the second `ExecuteIndirect` over the deformed buffer, so
-        // `base_vertex = 0`.
-        let skinned_base = self.state.draw.skinned_record_base();
-        let skinned = self
-            .state
-            .skinned
-            .draw_objects
-            .iter()
-            .take(self.state.draw.n_skinned);
-        let skinned_records = records.get_mut(skinned_base..).unwrap_or_default();
-        let skinned_args = draw_args.get_mut(skinned_base..).unwrap_or_default();
-        for (k, (obj, (rec, arg))) in skinned
-            .zip(skinned_records.iter_mut().zip(skinned_args.iter_mut()))
-            .enumerate()
-        {
-            let albedo = albedo_pool_index(obj.texture_slot, texture_count);
-            let normal = normal_pool_index(obj.normal_map_slot, texture_count);
-            *rec = pack_skinned_record(obj, albedo, normal);
-            let d = lod::skinned_camera_distance(obj, cam_pos);
-            let (index_offset, index_count) = obj.active_lod(d);
-            *arg = GpuDrawArgs {
-                index_count: u32::saturating_from(index_count),
-                index_offset: u32::saturating_from(index_offset),
-                base_vertex: 0,
-                flags: draw_args_flags(obj.visible, true, true)
-                    | model_history.skinned_flags(skinned_base + k, k),
-            };
-        }
-
-        // Patch each instance's active LOD slice, for clusters that declare alternates.
-        if self.instanced.any_lod {
-            let instance_base = self.state.draw.n_objects;
-            lod::for_each_instance_lod(
-                &self.instanced.clusters,
-                cam_pos,
-                |record, index_offset, index_count| {
-                    if let Some(arg) = draw_args.get_mut(instance_base + record) {
-                        *arg = GpuDrawArgs {
-                            index_count: u32::saturating_from(index_count),
-                            index_offset: u32::saturating_from(index_offset),
-                            base_vertex: 0,
-                            flags: draw_args_flags(true, true, true),
-                        };
-                    }
-                },
-            );
-        }
         packing
     }
 

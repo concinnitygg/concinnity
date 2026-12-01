@@ -7,7 +7,7 @@ use ash::vk;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::auto_exposure;
 use concinnity_engine::gfx::frustum::Frustum;
-use concinnity_engine::gfx::render_types::{InstancedCluster, PostProcessParams};
+use concinnity_engine::gfx::render_types::PostProcessParams;
 use concinnity_engine::render::backend::init::ShadowMapSizes;
 use concinnity_engine::render::backend::{BackendProbe, RenderBackend};
 use concinnity_engine::render::buffers::retire_pool::RetirePool;
@@ -281,27 +281,6 @@ pub(super) struct Descriptors {
     // The cascade shadow pass's set 0 per frame, over `ShadowState`'s layout and
     // uniform ring.
     pub(super) shadow_global_sets: Vec<vk::DescriptorSet>,
-}
-
-// Instanced-prop clusters. Every instance folds into the GPU-driven cull
-// records, so no pass walks the instances on the CPU. Empty when the world
-// declares no `InstancedProp` clusters. `clusters` holds the declared clusters
-// (each with its per-instance transforms).
-pub(super) struct InstancedState {
-    pub(super) clusters: Vec<InstancedCluster>,
-    // Whether any cluster declares LOD alternates. False skips the per-frame
-    // per-instance LOD patch: without alternates the base slice written into
-    // every frame's draw-args buffer at init is right for the world's life.
-    pub(super) any_lod: bool,
-}
-
-impl InstancedState {
-    pub(super) fn new(clusters: Vec<InstancedCluster>) -> Self {
-        Self {
-            any_lod: concinnity_engine::gfx::lod::any_cluster_has_lod(&clusters),
-            clusters,
-        }
-    }
 }
 
 // The compute cull kernel and its layouts, plus two-pass occlusion's late
@@ -1079,7 +1058,7 @@ pub(crate) struct VkContext {
     pub(super) descriptors: Descriptors,
     // Instanced-prop pipeline, per-cluster material sets, per-frame instance
     // buffers + sets, and the cluster list. See `InstancedState`.
-    pub(super) instanced: InstancedState,
+    pub(super) instanced: crate::record_pack::InstancedState,
 
     // Shared static vertex/index buffers. See `Geometry`.
     pub(super) geometry: Geometry,
