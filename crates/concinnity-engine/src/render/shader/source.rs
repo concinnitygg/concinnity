@@ -191,6 +191,7 @@ fn backend_define(platform: Platform) -> &'static str {
         Platform::Metal => "CN_BACKEND_METAL",
         Platform::DirectX => "CN_BACKEND_DIRECTX",
         Platform::Vulkan => "CN_BACKEND_VULKAN",
+        Platform::WebGpu => "CN_BACKEND_WEBGPU",
     }
 }
 

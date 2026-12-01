@@ -206,11 +206,12 @@ pub(super) fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 // A human-facing label for a shader-platform key.
 pub(super) fn backend_label(platform_key: &str) -> &str {
-    match platform_key {
-        "metal" => "Metal (MSL)",
-        "directx" => "DirectX (DXIL)",
-        "vulkan" => "Vulkan (SPIR-V)",
-        other => other,
+    match Platform::from_key(platform_key) {
+        Some(Platform::Metal) => "Metal (MSL)",
+        Some(Platform::DirectX) => "DirectX (DXIL)",
+        Some(Platform::Vulkan) => "Vulkan (SPIR-V)",
+        Some(Platform::WebGpu) => "WebGPU (WGSL)",
+        None => platform_key,
     }
 }
 

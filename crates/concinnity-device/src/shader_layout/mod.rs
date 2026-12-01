@@ -11,12 +11,13 @@
 //! direction that actually broke things during the single-source migration --
 //! slides straight past it.
 //!
-//! The reflection is taken per target because the three do not agree. MSL sizes
-//! a `float3` at 16 bytes -- in a structured buffer as much as in a constant
-//! buffer -- where SPIR-V and DXIL pack a scalar after it at 12, and SPIR-V
-//! aligns a following `float2` to 16 where neither of the others does. The
-//! engine's shader sources avoid both shapes on purpose (`float4` lanes
-//! instead of `float3` + scalar), so today the three agree on every mirrored
+//! The reflection is taken per target because the targets do not agree. MSL
+//! sizes a `float3` at 16 bytes -- in a structured buffer as much as in a
+//! constant buffer -- where SPIR-V and DXIL pack a scalar after it at 12, and
+//! SPIR-V aligns a following `float2` to 16 where neither of the others does.
+//! WebGPU follows WGSL's rules, which align a `float3` itself to 16. The
+//! engine's shader sources avoid these shapes on purpose (`float4` lanes
+//! instead of `float3` + scalar), so today the targets agree on every mirrored
 //! struct -- which is itself worth asserting rather than assuming. The block
 //! sizes already differ: DirectX reports a 276-byte `ShadowUniforms` block where
 //! Metal and SPIR-V round it to 288.
@@ -43,17 +44,29 @@ use concinnity_core::platform::Platform;
 use mirror::Case;
 use programs::Program;
 
+// WebGPU compiles only the programs its own table lists, so only those have a
+// WebGPU layout to hold a mirror to.
+fn compiles_for(program: &Program, target: Platform) -> bool {
+    target != Platform::WebGpu
+        || concinnity_engine::render::shader::programs::web::TABLE
+            .programs()
+            .any(|row| core::ptr::eq(row, program.row))
+}
+
 // Reflect `program` on every target its mirrors name and compare each against
 // what that target's layout rules produced. Skipped when dxc is absent.
 //
 // A target no mirror names is not compiled at all. That is how a program opts
 // out of a target it cannot build on, which is otherwise indistinguishable from
-// a layout failure.
+// a layout failure. WebGPU is also skipped for a program it does not compile
+// (`compiles_for`).
 fn check(program: &Program, cases: &[Case]) {
     concinnity_shader::require_dxc!();
     let mut drift = Vec::new();
     for target in Platform::ALL {
-        if !cases.iter().any(|case| case.targets.contains(&target)) {
+        if !cases.iter().any(|case| case.targets.contains(&target))
+            || !compiles_for(program, target)
+        {
             continue;
         }
         let layouts = match programs::layouts(program, target) {
@@ -88,6 +101,21 @@ fn check(program: &Program, cases: &[Case]) {
         program.row.entry,
         drift.join("\n  "),
     );
+}
+
+// The match against the web table holds, so the WebGPU checks cannot go quiet.
+#[test]
+fn webgpu_checks_exactly_the_programs_its_table_compiles() {
+    assert!(compiles_for(&programs::TEXT_VERT, Platform::WebGpu));
+    assert!(compiles_for(&programs::COMPOSITE_FRAG, Platform::WebGpu));
+    assert!(!compiles_for(
+        &programs::MAIN_BINDLESS_FRAG,
+        Platform::WebGpu
+    ));
+    assert!(compiles_for(
+        &programs::MAIN_BINDLESS_FRAG,
+        Platform::Vulkan
+    ));
 }
 
 // The object record has one declaration, `object_common.hlsl`, spliced into

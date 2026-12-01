@@ -1,87 +1,129 @@
-//! Where to look for `dxc`, in order.
+//! Where to look for the shader tools, `dxc` and `tint`, in order.
 //!
-//! `dxc/` beside the running executable, then the releases vendored in the
-//! directory the dev CLI named, then those under the checkout's `vendor/`, then
-//! PATH, then `$VULKAN_SDK/bin`. `concinnity vendor` pins one release, so a
-//! given revision compiles its shaders with a given compiler rather than with
-//! whatever a machine installed. Each beats PATH, because each is the answer
-//! nearest to the thing being run.
+//! The tool's directory beside the running executable, then the releases
+//! vendored in the directory the dev CLI named, then those under the checkout's
+//! `vendor/`, then PATH; dxc tries `$VULKAN_SDK/bin` last. `concinnity vendor`
+//! pins one dxc release, so a given revision compiles its shaders with a given
+//! compiler rather than with whatever a machine installed. Each beats PATH,
+//! because each is the answer nearest to the thing being run.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// The dxc file name on this platform.
-pub(crate) const EXE: &str = if cfg!(windows) { "dxc.exe" } else { "dxc" };
+/// A shader tool and where its releases keep it.
+pub(crate) struct Tool {
+    /// The directory a release stages the tool in beside the binaries, and the
+    /// name a vendored release directory starts with, before `-<version>-<slug>`.
+    name: &'static str,
+    /// The tool's file name on this platform.
+    pub(crate) exe: &'static str,
+    /// Where a vendored release for the host `slug` keeps the executable.
+    vendored_exe: fn(release: &Path, slug: &str, exe: &str) -> PathBuf,
+}
+
+/// The DirectX Shader Compiler.
+pub(crate) const DXC: Tool = Tool {
+    name: "dxc",
+    exe: if cfg!(windows) { "dxc.exe" } else { "dxc" },
+    vendored_exe: dxc_vendored_exe,
+};
+
+/// Tint, Dawn's shader compiler.
+pub(crate) const TINT: Tool = Tool {
+    name: "tint",
+    exe: if cfg!(windows) { "tint.exe" } else { "tint" },
+    vendored_exe: |release, _, exe| release.join("bin").join(exe),
+};
 
 // WORKSPACE_ROOT: the engine checkout this crate was built from, and `None` for
 // a registry copy.
 include!(concat!(env!("OUT_DIR"), "/workspace_root.rs"));
 
-/// The directory a release stages its dxc in, beside the binaries.
-const BUNDLED_DIR: &str = "dxc";
-
-/// The name `concinnity vendor` gives a dxc release directory, before `-<version>-<slug>`.
-const VENDORED_NAME: &str = "dxc";
-
 static VENDOR_DIR: OnceLock<PathBuf> = OnceLock::new();
 
-/// Look for dxc among the releases vendored in `vendor` before any other
-/// vendored release, for the life of the process. Call it before the first
-/// compile; only the first call counts.
+/// Look for the shader tools among the releases vendored in `vendor` before
+/// any other vendored release, for the life of the process. Call it before the
+/// first compile; only the first call counts.
 pub fn use_vendor_dir(vendor: &Path) {
     let _first = VENDOR_DIR.set(vendor.to_path_buf());
 }
 
 /// Every vendored dxc for this machine under `vendor`, newest first.
 pub fn vendored_dxc(vendor: &Path) -> Vec<PathBuf> {
-    host_slug().map_or_else(Vec::new, |slug| vendored_in(vendor, slug))
+    DXC.vendored(vendor)
 }
 
 /// Every dxc to try, in resolution order.
-///
-/// Resolution runs on the machine doing the compile, which
-/// `std::env::consts` names.
 #[expect(
     clippy::disallowed_methods,
     reason = "the Vulkan SDK installer publishes its location only as VULKAN_SDK"
 )]
 pub(crate) fn dxc_candidates() -> Vec<PathBuf> {
-    let named = VENDOR_DIR.get().map(PathBuf::as_path);
-    let workspace = WORKSPACE_ROOT.map(|root| Path::new(root).join("vendor"));
-    let mut vendored = named.map_or_else(Vec::new, vendored_dxc);
-    if workspace.as_deref() != named {
-        vendored.extend(workspace.as_deref().map_or_else(Vec::new, vendored_dxc));
-    }
-    candidates(
-        exe_dir().as_deref(),
-        vendored,
+    dxc_ordered(
+        DXC.candidates(),
         std::env::var("VULKAN_SDK").ok().as_deref(),
     )
 }
 
-// Split from `dxc_candidates` so the order is testable without reading the
-// process environment, the running machine's `vendor/`, or where the test
-// binary happens to sit.
-fn candidates(
-    exe_dir: Option<&Path>,
-    vendored: Vec<PathBuf>,
-    vulkan_sdk: Option<&str>,
-) -> Vec<PathBuf> {
-    let bin = |root: &Path| root.join("bin").join(EXE);
-    let mut found = Vec::new();
-    found.extend(exe_dir.map(|dir| bin(&dir.join(BUNDLED_DIR))));
-    found.extend(vendored);
-    found.push(PathBuf::from(EXE));
+// dxc's own candidates, then the one a named Vulkan SDK install carries. Split
+// from `dxc_candidates` so the order is testable without the environment.
+fn dxc_ordered(mut found: Vec<PathBuf>, vulkan_sdk: Option<&str>) -> Vec<PathBuf> {
     found.extend(
         vulkan_sdk
             .filter(|s| !s.is_empty())
-            .map(|s| bin(Path::new(s))),
+            .map(|s| Path::new(s).join("bin").join(DXC.exe)),
     );
     found
 }
 
+impl Tool {
+    /// Every copy of the tool to try, in resolution order.
+    ///
+    /// Resolution runs on the machine doing the compile, which
+    /// `std::env::consts` names.
+    pub(crate) fn candidates(&self) -> Vec<PathBuf> {
+        let named = VENDOR_DIR.get().map(PathBuf::as_path);
+        let workspace = WORKSPACE_ROOT.map(|root| Path::new(root).join("vendor"));
+        let mut vendored = named.map_or_else(Vec::new, |dir| self.vendored(dir));
+        if workspace.as_deref() != named {
+            vendored.extend(
+                workspace
+                    .as_deref()
+                    .map_or_else(Vec::new, |dir| self.vendored(dir)),
+            );
+        }
+        self.ordered(exe_dir().as_deref(), vendored)
+    }
+
+    // Every vendored release for this machine under `vendor`, newest first.
+    fn vendored(&self, vendor: &Path) -> Vec<PathBuf> {
+        host_slug().map_or_else(Vec::new, |slug| self.vendored_in(vendor, slug))
+    }
+
+    // Split from `candidates` so the order is testable without the running
+    // machine's `vendor/` or where the test binary happens to sit.
+    fn ordered(&self, exe_dir: Option<&Path>, vendored: Vec<PathBuf>) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        found.extend(exe_dir.map(|dir| dir.join(self.name).join("bin").join(self.exe)));
+        found.extend(vendored);
+        found.push(PathBuf::from(self.exe));
+        found
+    }
+
+    // Every vendored release's executable for `slug`, newest first. Split out
+    // so the scan is testable against a synthetic tree rather than whatever the
+    // running machine happens to vendor.
+    fn vendored_in(&self, vendor: &Path, slug: &str) -> Vec<PathBuf> {
+        crate::vendored_releases(vendor, self.name, slug)
+            .into_iter()
+            .map(|release| (self.vendored_exe)(&release, slug, self.exe))
+            .filter(|exe| exe.is_file())
+            .collect()
+    }
+}
+
 // The directory holding the running executable. A test binary's directory
-// under `target/` carries no `dxc/`, so the candidate costs a failed probe there
+// under `target/` carries no tools, so the candidate costs a failed probe there
 // and nothing more.
 fn exe_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
@@ -89,7 +131,7 @@ fn exe_dir() -> Option<PathBuf> {
 }
 
 // The `<os>-<arch>` half of a release directory name. `None` on a platform
-// `concinnity vendor` vendors no dxc for.
+// no tool is vendored for.
 fn host_slug() -> Option<&'static str> {
     Some(match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => "macos-aarch64",
@@ -99,26 +141,16 @@ fn host_slug() -> Option<&'static str> {
     })
 }
 
-// Where a vendored release keeps its executable: Microsoft's Windows archive
-// ships one per architecture under `bin/<arch>/`, every other layout `bin/`.
-fn vendored_exe(release: &Path, slug: &str) -> PathBuf {
+// Where a vendored dxc release keeps its executable: Microsoft's Windows
+// archive ships one per architecture under `bin/<arch>/`, every other layout
+// `bin/`.
+fn dxc_vendored_exe(release: &Path, slug: &str, exe: &str) -> PathBuf {
     let bin = release.join("bin");
     if slug.starts_with("windows") {
-        bin.join("x64").join(EXE)
+        bin.join("x64").join(exe)
     } else {
-        bin.join(EXE)
+        bin.join(exe)
     }
-}
-
-// Every vendored release's executable for `slug`, newest first. Split out so
-// the scan is testable against a synthetic tree rather than whatever the
-// running machine happens to vendor.
-fn vendored_in(vendor: &Path, slug: &str) -> Vec<PathBuf> {
-    crate::vendored_releases(vendor, VENDORED_NAME, slug)
-        .into_iter()
-        .map(|release| vendored_exe(&release, slug))
-        .filter(|exe| exe.is_file())
-        .collect()
 }
 
 #[cfg(test)]
@@ -126,8 +158,10 @@ mod tests {
     use super::*;
     use concinnity_testing::TempTree;
 
+    const EXE: &str = DXC.exe;
+
     fn release(tree: &TempTree, name: &str, slug: &str) {
-        let exe = vendored_exe(Path::new(name), slug);
+        let exe = dxc_vendored_exe(Path::new(name), slug, EXE);
         tree.write(&exe.to_string_lossy().replace('\\', "/"), b"");
     }
 
@@ -135,22 +169,55 @@ mod tests {
     fn what_sits_beside_the_binaries_leads_then_vendor_then_path_then_the_vulkan_sdk() {
         let exe = PathBuf::from("/apps/game");
         let vendored = PathBuf::from("/checkout/vendor/dxc-1.9.2607-linux-x86_64/bin").join(EXE);
-        let found = candidates(Some(&exe), vec![vendored.clone()], Some("/sdk/vulkan"));
+        let found = dxc_ordered(
+            DXC.ordered(Some(&exe), vec![vendored.clone()]),
+            Some("/sdk/vulkan"),
+        );
         assert_eq!(
             found,
             [
-                exe.join(BUNDLED_DIR).join("bin").join(EXE),
+                exe.join("dxc").join("bin").join(EXE),
                 vendored,
                 PathBuf::from(EXE),
                 Path::new("/sdk/vulkan").join("bin").join(EXE),
             ]
         );
+        assert_eq!(DXC.ordered(None, Vec::new()), [PathBuf::from(EXE)]);
     }
 
     #[test]
     fn an_absent_or_empty_vulkan_sdk_contributes_no_candidate() {
-        assert_eq!(candidates(None, Vec::new(), None), [PathBuf::from(EXE)]);
-        assert_eq!(candidates(None, Vec::new(), Some("")), [PathBuf::from(EXE)]);
+        let path = vec![PathBuf::from(EXE)];
+        assert_eq!(dxc_ordered(path.clone(), None), path);
+        assert_eq!(dxc_ordered(path.clone(), Some("")), path);
+    }
+
+    // Tint resolves the way dxc does, from its own directories, and every
+    // release keeps it under `bin/`.
+    #[test]
+    fn tint_resolves_from_its_own_directories() {
+        let exe = PathBuf::from("/apps/game");
+        let vendored = PathBuf::from("/checkout/vendor/tint-1.0-linux-x86_64/bin").join(TINT.exe);
+        assert_eq!(
+            TINT.ordered(Some(&exe), vec![vendored.clone()]),
+            [
+                exe.join("tint").join("bin").join(TINT.exe),
+                vendored,
+                PathBuf::from(TINT.exe),
+            ]
+        );
+
+        let tree = TempTree::new();
+        tree.write(&format!("tint-1.2-windows-x86_64/bin/{}", TINT.exe), b"");
+        tree.write(&format!("dxc-1.2-windows-x86_64/bin/{}", TINT.exe), b"");
+        assert_eq!(
+            TINT.vendored_in(tree.path(), "windows-x86_64"),
+            [tree
+                .path()
+                .join("tint-1.2-windows-x86_64")
+                .join("bin")
+                .join(TINT.exe)]
+        );
     }
 
     // Running another host's binary fails in a way the version probe cannot
@@ -161,7 +228,7 @@ mod tests {
         release(&tree, "dxc-1.9.2607-macos-aarch64", "macos-aarch64");
         release(&tree, "dxc-1.9.2607-windows-x86_64", "windows-x86_64");
 
-        let found = vendored_in(tree.path(), "macos-aarch64");
+        let found = DXC.vendored_in(tree.path(), "macos-aarch64");
         assert_eq!(found.len(), 1);
         assert!(found[0].starts_with(tree.path().join("dxc-1.9.2607-macos-aarch64")));
     }
@@ -172,7 +239,7 @@ mod tests {
     fn a_windows_release_resolves_its_x64_executable() {
         let tree = TempTree::new();
         release(&tree, "dxc-1.9.2607-windows-x86_64", "windows-x86_64");
-        let found = vendored_in(tree.path(), "windows-x86_64");
+        let found = DXC.vendored_in(tree.path(), "windows-x86_64");
         assert_eq!(
             found,
             [tree
@@ -195,6 +262,6 @@ mod tests {
         tree.dir(".build/dxc-1.9.2607");
         release(&tree, "dxcx-1.9.2607-linux-x86_64", "linux-x86_64");
 
-        assert!(vendored_in(tree.path(), "linux-x86_64").is_empty());
+        assert!(DXC.vendored_in(tree.path(), "linux-x86_64").is_empty());
     }
 }

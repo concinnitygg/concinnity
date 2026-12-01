@@ -13,7 +13,6 @@
 
 use ash::vk;
 use concinnity_core::math::SaturatingFrom;
-use concinnity_engine::gfx::auto_exposure;
 use concinnity_engine::gfx::render_types::{CompositeParams, TextDrawCall, TextUniforms};
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::fullscreen;
@@ -93,28 +92,23 @@ impl<'a> fullscreen::CompositeEncoder for CompositePass<'a> {
         );
         // Post-process tunables plus the scene-transition fade. The depth range is
         // nonzero only for the G-buffer view modes.
-        let (depth_near, depth_far) =
-            CompositeParams::depth_view_range(self.state.view.near, self.state.view.view_distance);
         let composite = CompositeParams {
-            post: self.pre_exposure.post_params(&self.post_process),
             fade: self.state.view.scene_fade,
             view_mode: if self.state.view.mode.is_gbuffer_channel() {
                 self.state.view.mode as u32
             } else {
                 0
             },
-            depth_near,
-            depth_far,
             reactive_valid: if args.reactive_valid { 1.0 } else { 0.0 },
             night_vision: self
                 .auto_exposure
                 .adaptation
                 .as_ref()
                 .map_or(0.0, |a| a.night_vision(self.state.view.sunlight)),
-            night_nits: auto_exposure::nits_per_exposed(
-                self.state.view.sunlight,
-                self.post_process.exposure,
-            ),
+            ..CompositeParams::plain(
+                self.pre_exposure.post_params(&self.post_process),
+                self.state.view.composite_view(self.post_process.exposure),
+            )
         };
         rec.push_constants(
             &self.composite.pipeline_layout,
@@ -164,30 +158,28 @@ impl<'a> fullscreen::CompositeEncoder for CompositePass<'a> {
         call: &TextDrawCall,
         binds: &mut TextBindCache,
     ) -> RenderResult<()> {
-        if call.vertices.is_empty() || self.text.atlas_sets.is_empty() {
-            return Ok(());
-        }
         let extent = self.swapchain.extent;
         // The text vertices are in overlay units (mapped to NDC by the shader's
         // divide by win_width/height); the scissor is in attachment pixels, so a
         // per-call clip rect scales between the two.
         let ui = self.platform_window().control().logical_size();
-
-        // Scissor a clipped (scrollable-panel) call to its band, restoring the
-        // full-window scissor for an unclipped call so chrome is never cropped.
         // Resolved first so a fully-scrolled-out row skips before it takes any
         // room in the frame's upload buffer.
-        let scissor = match call.clip_rect {
-            Some(clip) => {
-                match fullscreen::clip_rect_to_scissor(clip, ui, (extent.width, extent.height)) {
-                    None => return Ok(()),
-                    Some(rect) => rect,
-                }
-            }
-            None => (0, 0, extent.width, extent.height),
+        let Some(fullscreen::TextCallBinds {
+            scissor,
+            atlas: atlas_idx,
+        }) = fullscreen::text_call_binds(
+            call,
+            ui,
+            (extent.width, extent.height),
+            self.text.atlas_sets.len(),
+        )
+        else {
+            return Ok(());
         };
-
-        let atlas_idx = call.atlas_slot.min(self.text.atlas_sets.len() - 1);
+        let Some(&atlas_set) = self.text.atlas_sets.get(atlas_idx) else {
+            return Ok(());
+        };
 
         // Append this label's vertex + index geometry into the frame slot's
         // persistent upload buffer (sized up front by `reserve` in
@@ -206,7 +198,7 @@ impl<'a> fullscreen::CompositeEncoder for CompositePass<'a> {
                 vk::PipelineBindPoint::GRAPHICS,
                 &self.text.pipeline_layout,
                 0,
-                std::slice::from_ref(&self.text.atlas_sets[atlas_idx]),
+                std::slice::from_ref(&atlas_set),
                 &[],
             );
         }

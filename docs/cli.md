@@ -352,6 +352,34 @@ Usage: `concinnity mcp [OPTIONS]`
 
 - `--debug-port <DEBUG_PORT>`: Port the runtime debug server is listening on. Defaults to `8777`.
 
+## `concinnity vendor`
+
+Fetch the shader compiler and the runtime SDKs an application loads
+
+Downloads the pinned dxc release (built from source on macOS, which
+needs git, cmake and ninja) and the Agility, FidelityFX, XeSS and
+Streamline releases (Windows only) into the workspace's `vendor/`
+directory, or a per-user one outside a workspace. dxc compiles the
+engine's shaders on first use and for `export`; the SDKs' libraries are
+staged into the runtime directory that `run`, `bench` and `edit` load
+from and `export` bundles. A component whose terms are an agreement asks
+for them to be accepted first; `--accept-licenses` accepts them without
+asking.
+
+```sh
+concinnity vendor
+concinnity vendor dxc
+concinnity vendor streamline xess
+concinnity vendor --status
+```
+
+Usage: `concinnity vendor [OPTIONS] [COMPONENTS]...`
+
+- `<COMPONENTS>`: The components to fetch, every one when none is named. One of `dxc`, `agility`, `fidelityfx`, `xess`, `streamline`.
+- `--force`: Re-download or rebuild over an existing copy.
+- `--accept-licenses`: Accept the components' terms without asking.
+- `--status`: Report what is vendored and staged instead of fetching.
+
 ## `concinnity version`
 
 Print the version

@@ -332,6 +332,7 @@ fn backend_label_covers_each_platform() {
     assert_eq!(backend_label("metal"), "Metal (MSL)");
     assert_eq!(backend_label("directx"), "DirectX (DXIL)");
     assert_eq!(backend_label("vulkan"), "Vulkan (SPIR-V)");
+    assert_eq!(backend_label("webgpu"), "WebGPU (WGSL)");
 }
 
 #[test]

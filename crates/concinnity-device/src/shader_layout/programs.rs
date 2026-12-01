@@ -29,11 +29,14 @@ use concinnity_shader::layout::StructLayout;
 // spirv-cross pads the MSL it emits to the offsets the module declares, so the
 // two cannot differ -- and the DirectX leg one compiled under DirectX packing
 // rules, which is what `-fvk-use-dx-layout` is for. Nothing on a non-Windows
-// host can read a DXIL container's own reflection.
+// host can read a DXIL container's own reflection. The WebGPU leg compiles
+// under WGSL's own layout rules, which align a `float3` to 16 bytes, and is
+// read back under the same.
 fn layout_target(platform: Platform) -> concinnity_shader::HlslTarget {
     match platform {
         Platform::Metal | Platform::Vulkan => concinnity_shader::HlslTarget::SpirvWithVulkanLayout,
         Platform::DirectX => concinnity_shader::HlslTarget::SpirvWithDxLayout,
+        Platform::WebGpu => concinnity_shader::HlslTarget::SpirvWithWgslLayout,
     }
 }
 

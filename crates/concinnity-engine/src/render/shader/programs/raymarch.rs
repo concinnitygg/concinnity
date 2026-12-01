@@ -415,7 +415,7 @@ mod tests {
     #[test]
     fn every_program_is_sound_on_every_host() {
         let map = "float map(float3 p, SdfParams q, float t) { return 1.0; }";
-        for platform in Platform::ALL {
+        for platform in Platform::scene_drawing() {
             let rows: Vec<Row> = ALL
                 .iter()
                 .map(|p| Row {
@@ -470,7 +470,7 @@ mod tests {
     fn the_field_is_spliced_and_the_hosts_assemble_differently() {
         let map = "float map(float3 p, SdfParams q, float t) { return 1.0; }";
         let mut seen = Vec::new();
-        for platform in Platform::ALL {
+        for platform in Platform::scene_drawing() {
             let src = source(Family::Surface, platform, field(map));
             assert!(src.contains(map), "{platform:?} lost the field");
             assert!(!src.contains(BODY_MARKER), "{platform:?} left the marker");
@@ -478,7 +478,11 @@ mod tests {
             seen.push(source::source_digest(&src));
         }
         seen.dedup();
-        assert_eq!(seen.len(), 3, "two hosts assemble identical source");
+        assert_eq!(
+            seen.len(),
+            Platform::scene_drawing().count(),
+            "two hosts assemble identical source"
+        );
     }
 
     // Two fields are two sources, which is what keeps the content-addressed

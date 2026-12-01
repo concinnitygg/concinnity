@@ -105,6 +105,18 @@ pub(crate) struct Compiled {
     pub warnings: Vec<Diagnostic>,
 }
 
+/// Refuse `owner`'s scene programs on a backend that draws no scene, before
+/// any source is assembled for it.
+pub(crate) fn require_scene(owner: &str, platform: Platform) -> Result<(), ProgramError> {
+    if platform.draws_scenes() {
+        return Ok(());
+    }
+    Err(ProgramError::NoScene {
+        owner: owner.to_string(),
+        platform,
+    })
+}
+
 /// Compile every job for `platform` side by side, in a scratch directory named
 /// `scratch`.
 ///
@@ -331,6 +343,22 @@ mod tests {
             "{message}"
         );
         assert!(message.ends_with("\nhint"), "{message}");
+    }
+
+    // A backend that draws no scene refuses a scene's programs, naming the
+    // asset and the backend.
+    #[test]
+    fn a_backend_without_scenes_refuses_scene_programs() {
+        assert!(require_scene("Shader 'x'", Platform::Vulkan).is_ok());
+        let err = require_scene("Shader 'x'", Platform::WebGpu).unwrap_err();
+        assert!(matches!(err, ProgramError::NoScene { .. }), "{err}");
+        let message = err.to_string();
+        assert!(message.starts_with("Shader 'x': "), "{message}");
+        assert!(message.contains("WebGPU"), "{message}");
+        assert_eq!(
+            std::io::Error::from(err).kind(),
+            std::io::ErrorKind::Unsupported
+        );
     }
 
     // A warning every entry printed comes back once, and the programs keep job

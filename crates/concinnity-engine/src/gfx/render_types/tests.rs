@@ -185,6 +185,38 @@ fn the_depth_view_spans_near_to_the_view_distance() {
     );
 }
 
+// The plain parameters show the scene untouched, with the depth range and
+// the night-vision luminance the inputs give.
+#[test]
+fn plain_composite_params_show_the_scene_as_it_is() {
+    let post = PostProcessParams {
+        bloom_intensity: 0.0,
+        bloom_threshold: 1.0,
+        bloom_knee: 0.5,
+        exposure: 0.25,
+        vignette: 0.0,
+        lut_strength: 0.0,
+        hdr_output: 0.0,
+        pq_output: 0.0,
+        fxaa: 0.0,
+    };
+    let view = CompositeView {
+        near: 0.05,
+        view_distance: Some(400.0),
+        sunlight: 2.0,
+        exposure: 0.5,
+    };
+    let params = CompositeParams::plain(post, view);
+    assert_eq!(params.post.exposure, 0.25);
+    assert_eq!((params.fade, params.view_mode), (0.0, 0));
+    assert_eq!((params.reactive_valid, params.night_vision), (0.0, 0.0));
+    assert_eq!((params.depth_near, params.depth_far), (0.05, 400.0));
+    assert_eq!(
+        params.night_nits,
+        crate::gfx::auto_exposure::nits_per_exposed(2.0, 0.5)
+    );
+}
+
 // Every (vec3, scalar) pair shares one 16-byte lane, as the shader's float4
 // spelling does.
 #[test]

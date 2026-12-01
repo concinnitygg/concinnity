@@ -16,7 +16,6 @@
 use concinnity_core::math::{SaturatingFrom, narrow_f32};
 use std::cell::Cell;
 
-use concinnity_engine::gfx::auto_exposure;
 use concinnity_engine::gfx::render_types;
 use concinnity_engine::gfx::render_types::TextDrawCall;
 use concinnity_engine::render::backend::error::RenderError;
@@ -107,27 +106,21 @@ impl fullscreen::CompositeEncoder for CompositePass<'_> {
         );
         // Post-process tunables (bloom intensity) plus the scene-transition
         // fade at buffer(0).
-        let (depth_near, depth_far) = render_types::CompositeParams::depth_view_range(
-            self.ctx.state.view.near,
-            self.ctx.state.view.view_distance,
-        );
+        let view = &self.ctx.state.view;
         let composite = render_types::CompositeParams {
-            post: self.ctx.pre_exposure.post_params(&self.ctx.post_process),
-            fade: self.ctx.state.view.scene_fade,
+            fade: view.scene_fade,
             view_mode: self.channel_view,
-            depth_near,
-            depth_far,
             reactive_valid: if self.reactive_valid { 1.0 } else { 0.0 },
             night_vision: self
                 .ctx
                 .auto_exposure
                 .adaptation
                 .as_ref()
-                .map_or(0.0, |a| a.night_vision(self.ctx.state.view.sunlight)),
-            night_nits: auto_exposure::nits_per_exposed(
-                self.ctx.state.view.sunlight,
-                self.ctx.post_process.exposure,
-            ),
+                .map_or(0.0, |a| a.night_vision(view.sunlight)),
+            ..render_types::CompositeParams::plain(
+                self.ctx.pre_exposure.post_params(&self.ctx.post_process),
+                view.composite_view(self.ctx.post_process.exposure),
+            )
         };
         enc.set_fragment_value(&composite, slots::PARAMS.index);
         // Fullscreen triangle: 3 vertices, no vertex buffer (the shared
@@ -170,9 +163,20 @@ impl fullscreen::CompositeEncoder for CompositePass<'_> {
         call: &TextDrawCall,
         binds: &mut TextBindCache,
     ) -> concinnity_engine::render::backend::error::RenderResult<()> {
-        if call.vertices.is_empty() {
+        // Clip this call to its band (scrollable panel content) or reset to
+        // the full drawable (chrome / HUD); a band scrolled fully out skips.
+        let Some(fullscreen::TextCallBinds {
+            scissor,
+            atlas: atlas_idx,
+        }) = fullscreen::text_call_binds(
+            call,
+            self.logical,
+            self.framebuffer,
+            self.ctx.text.atlas_textures.len(),
+        )
+        else {
             return Ok(());
-        }
+        };
         // This frame's geometry was uploaded before the graph ran, one range per
         // call in list order, so the driver's index is what addresses it. A list
         // longer than the ranges uploaded for it draws only what was uploaded.
@@ -181,23 +185,6 @@ impl fullscreen::CompositeEncoder for CompositePass<'_> {
         };
         let Some(range) = ranges.get(idx) else {
             return Ok(());
-        };
-        let (win_w, win_h) = self.logical;
-        let (fb_w, fb_h) = self.framebuffer;
-        // Clip this call to its band (scrollable panel content) or reset
-        // to the full drawable (chrome / HUD). A clip rect that scales to
-        // an empty rectangle means the element scrolled fully out of its
-        // band: skip the draw entirely.
-        let scissor = match call.clip_rect {
-            Some(clip) => {
-                let Some(rect) =
-                    fullscreen::clip_rect_to_scissor(clip, (win_w, win_h), (fb_w, fb_h))
-                else {
-                    return Ok(());
-                };
-                rect
-            }
-            None => (0, 0, fb_w, fb_h),
         };
         if binds.scissor_changed(scissor) {
             let (x, y, w, h) = scissor;
@@ -208,12 +195,11 @@ impl fullscreen::CompositeEncoder for CompositePass<'_> {
                 height: h as usize,
             });
         }
-        let atlas_idx = call.atlas_slot.min(self.ctx.text.atlas_textures.len() - 1);
+        let Some(atlas) = self.ctx.text.atlas_textures.get(atlas_idx) else {
+            return Ok(());
+        };
         if binds.atlas_changed(atlas_idx) {
-            enc.set_fragment_texture(
-                self.ctx.text.atlas_textures[atlas_idx].as_ref(),
-                text::ATLAS.index,
-            );
+            enc.set_fragment_texture(atlas.as_ref(), text::ATLAS.index);
         }
 
         enc.set_vertex_buffer(text_buffer, range.vertex_offset, 1);

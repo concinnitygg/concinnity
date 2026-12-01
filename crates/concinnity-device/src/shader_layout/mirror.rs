@@ -224,8 +224,8 @@ fn check_size(mirror: &Mirror, shader: &StructLayout, out: &mut Vec<String>) {
     }
 }
 
-// One mirror and the targets whose reflection declares its shader struct. All
-// three unless the declaration sits behind one backend's host-shape gate: the
+// One mirror and the targets whose reflection declares its shader struct. Every
+// target unless the declaration sits behind one backend's host-shape gate: the
 // G-buffer model pair is a constant buffer on Metal and DirectX and a push
 // constant on Vulkan, so each leg mirrors a different struct.
 pub(super) struct Case {
@@ -233,7 +233,8 @@ pub(super) struct Case {
     pub targets: &'static [Platform],
 }
 
-// A mirror every backend declares.
+// A mirror every backend declares. WebGPU checks it only for the programs its
+// own table compiles (`compiles_for`).
 pub(super) fn everywhere(mirror: Mirror) -> Case {
     Case {
         mirror,

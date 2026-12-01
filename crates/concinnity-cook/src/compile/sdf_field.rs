@@ -44,7 +44,8 @@ pub struct CompiledField {
 /// and the entries and carries the compiler's own diagnostics: a field with a
 /// syntax error, or one missing a function the template calls, has to fail the
 /// build here, where the message can point at it, rather than at a renderer's
-/// init on someone else's machine.
+/// init on someone else's machine. A `platform` that draws no scene refuses
+/// with [`ProgramError::NoScene`].
 pub fn compile_sdf_field(
     name: &str,
     field: SourceFile<'_>,
@@ -52,6 +53,8 @@ pub fn compile_sdf_field(
     volumetric: bool,
     cast_shadows: bool,
 ) -> Result<CompiledField, ProgramError> {
+    let owner = format!("SdfVolume '{name}'");
+    program::require_scene(&owner, platform)?;
     let sources: Vec<(Family, String)> = raymarch::families(volumetric, cast_shadows)
         .map(|family| (family, raymarch::source(family, platform, field)))
         .collect();
@@ -68,13 +71,8 @@ pub fn compile_sdf_field(
                 })
         })
         .collect();
-    let compiled = program::compile_all(
-        &format!("SdfVolume '{name}'"),
-        &format!("sdf-{name}"),
-        &jobs,
-        platform,
-        field_hint,
-    )?;
+    let compiled =
+        program::compile_all(&owner, &format!("sdf-{name}"), &jobs, platform, field_hint)?;
     Ok(CompiledField {
         programs: SdfPrograms {
             field: ShaderSource {

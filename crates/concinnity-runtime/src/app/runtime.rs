@@ -272,6 +272,12 @@ impl Runtime {
             .render_resolution()
             .startable()
             .map_err(WorldError::RenderUnavailable)?;
+        // A page hands its GPU device over before it knows whether the world
+        // draws; one that runs headless lets the device go.
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        if !mode.renders() {
+            concinnity_device::release_gpu();
+        }
         self.world.insert_resource(mode);
         self.world.start(SYSTEMS)?;
         self.status = RuntimeStatus::Started;

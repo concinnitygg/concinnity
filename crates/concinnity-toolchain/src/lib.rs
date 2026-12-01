@@ -3,8 +3,8 @@
 //! Besides the source hashing in `source_hash` and the version stamp, one
 //! responsibility every build script that compiles the renderer needs: resolve
 //! the rendering backends the build compiles in and emit one cfg per backend
-//! (`backend_metal` / `backend_dx` / `backend_vk`) the source gates on, behind
-//! one call, [`setup_graphics_backends`].
+//! (`backend_metal` / `backend_dx` / `backend_vk` / `backend_webgpu`) the
+//! source gates on, behind one call, [`setup_graphics_backends`].
 //!
 //! Nothing here compiles a shader or reads a graphics SDK: the engine's shaders
 //! compile when an app first runs (or when an export ships them), and the
@@ -27,6 +27,8 @@ pub enum Backend {
     Dx,
     /// Vulkan, on Windows and Linux.
     Vk,
+    /// WebGPU, in a web browser.
+    WebGpu,
 }
 
 impl Backend {
@@ -37,6 +39,7 @@ impl Backend {
             Self::Metal => Platform::Metal,
             Self::Dx => Platform::DirectX,
             Self::Vk => Platform::Vulkan,
+            Self::WebGpu => Platform::WebGpu,
         }
     }
 
@@ -45,6 +48,7 @@ impl Backend {
             Self::Metal => "backend_metal",
             Self::Dx => "backend_dx",
             Self::Vk => "backend_vk",
+            Self::WebGpu => "backend_webgpu",
         }
     }
 }
@@ -60,7 +64,8 @@ fn vulkan_from_cargo() -> bool {
 
 // Resolve the backends from the target OS, family and vendor: the one each target
 // renders with, native first, plus Vulkan beside it when asked for. Linux
-// renders with Vulkan alone. Android, WebAssembly and every Apple target but
+// renders with Vulkan alone, and a web browser (WebAssembly with no OS) with
+// WebGPU alone. Android, other WebAssembly targets and every Apple target but
 // macOS have no window layer yet, so they build no backend and run headless.
 // macOS Vulkan runs over MoltenVK and exists for cross-backend testing, not for
 // shipping.
@@ -71,6 +76,9 @@ pub(crate) fn resolve_backends(
     vulkan: bool,
 ) -> Vec<Backend> {
     let wasm = target_family.split(',').any(|family| family == "wasm");
+    if wasm && target_os == "unknown" {
+        return vec![Backend::WebGpu];
+    }
     let apple_besides_macos = target_vendor == "apple" && target_os != "macos";
     if wasm || apple_besides_macos || target_os == "android" {
         return Vec::new();
@@ -87,7 +95,7 @@ pub(crate) fn resolve_backends(
 // Declare every backend cfg the renderer source gates on, so `--check-cfg` does
 // not warn about the ones a build leaves unset.
 fn emit_check_cfgs() {
-    for backend in [Backend::Metal, Backend::Dx, Backend::Vk] {
+    for backend in [Backend::Metal, Backend::Dx, Backend::Vk, Backend::WebGpu] {
         println!("cargo::rustc-check-cfg=cfg({})", backend.cfg_name());
     }
 }
@@ -112,18 +120,19 @@ fn setup_for(vulkan: bool) -> Vec<Backend> {
 /// The whole build-script graphics setup for a package that compiles the
 /// renderer: declares the cfgs its source gates on, resolves the backends from
 /// the calling package's own features and emits a cfg for each
-/// (`backend_metal` / `backend_dx` / `backend_vk`). The target's native backend
-/// is always built; the `vulkan` feature adds Vulkan beside it. Returns the
-/// backends, native first, so a build script with steps of its own can branch.
+/// (`backend_metal` / `backend_dx` / `backend_vk` / `backend_webgpu`). The
+/// target's native backend is always built; the `vulkan` feature adds Vulkan
+/// beside it. Returns the backends, native first, so a build script with steps
+/// of its own can branch.
 ///
 /// A package that took `concinnity`'s `vulkan` feature carries a `vulkan`
 /// feature of its own, since a build script only sees the features of the
 /// package it belongs to.
 ///
 /// An empty list is a target with no window layer yet (Apple targets other than
-/// macOS, Android, WebAssembly), which builds no GPU backend. That emits no backend cfg, and
-/// the check-cfg list still declares all three, so the source gating on them
-/// compiles.
+/// macOS, Android, WebAssembly outside a browser), which builds no GPU backend.
+/// That emits no backend cfg, and the check-cfg list still declares every one,
+/// so the source gating on them compiles.
 ///
 /// ```no_run
 /// concinnity_toolchain::setup_graphics_backends();
@@ -211,7 +220,6 @@ mod tests {
             ("visionos", "unix", "apple"),
             ("a-future-apple-os", "unix", "apple"),
             ("android", "unix", "unknown"),
-            ("unknown", "wasm", "unknown"),
             ("wasi", "wasm", "unknown"),
             ("emscripten", "unix,wasm", "unknown"),
         ] {
@@ -222,12 +230,24 @@ mod tests {
         }
     }
 
+    // A browser renders with WebGPU alone, whatever was asked for beside it.
+    #[test]
+    fn a_browser_renders_with_webgpu_alone() {
+        for vulkan in [false, true] {
+            assert_eq!(
+                resolve_backends("unknown", "wasm", "unknown", vulkan),
+                [Backend::WebGpu]
+            );
+        }
+    }
+
     #[test]
     fn each_backend_consumes_its_own_platform() {
         use concinnity_core::platform::Platform;
         assert_eq!(Backend::Metal.platform(), Platform::Metal);
         assert_eq!(Backend::Dx.platform(), Platform::DirectX);
         assert_eq!(Backend::Vk.platform(), Platform::Vulkan);
+        assert_eq!(Backend::WebGpu.platform(), Platform::WebGpu);
     }
 
     #[test]
@@ -235,6 +255,7 @@ mod tests {
         assert_eq!(Backend::Metal.cfg_name(), "backend_metal");
         assert_eq!(Backend::Dx.cfg_name(), "backend_dx");
         assert_eq!(Backend::Vk.cfg_name(), "backend_vk");
+        assert_eq!(Backend::WebGpu.cfg_name(), "backend_webgpu");
     }
 
     #[expect(

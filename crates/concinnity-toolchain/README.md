@@ -7,7 +7,8 @@ resolution, source hashing and the version stamp.
 Consumed only under `[build-dependencies]`, never linked into a shipped
 binary. Every build script that compiles the renderer resolves the rendering
 backends the build compiles in and emits one cfg per backend
-(`backend_metal` / `backend_dx` / `backend_vk`) the source gates on:
+(`backend_metal` / `backend_dx` / `backend_vk` / `backend_webgpu`) the source
+gates on:
 
 ```rust
 // build.rs

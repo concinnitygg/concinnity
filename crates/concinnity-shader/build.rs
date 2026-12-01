@@ -7,8 +7,8 @@
 //! hashing.
 //!
 //! Also locates the workspace root, under whose `vendor/` directory `locate`
-//! looks for the pinned dxc release when the dev CLI named no other, as when
-//! the workspace's own tests compile shaders.
+//! looks for the vendored shader tools (dxc, tint) when the dev CLI named no
+//! other, as when the workspace's own tests compile shaders.
 
 use std::path::{Path, PathBuf};
 
@@ -60,7 +60,7 @@ fn main() {
 }
 
 // The workspace root, two levels above this manifest, under which `vendor/`
-// holds the pinned dxc release. A registry copy has neither that layout nor a
+// holds the vendored shader tools. A registry copy has neither that layout nor a
 // manifest there, so it emits `None` and resolution falls through to PATH.
 fn emit_workspace_root(manifest: &Path, out_dir: &Path) {
     let root = manifest

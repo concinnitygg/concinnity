@@ -2,7 +2,8 @@
 //!
 //! 1. Resolve the rendering backends through the shared concinnity-toolchain
 //!    helper's `setup_graphics_backends`, exposing one cfg per backend the crate
-//!    gates on (`backend_metal` / `backend_dx` / `backend_vk`).
+//!    gates on (`backend_metal` / `backend_dx` / `backend_vk` /
+//!    `backend_webgpu`).
 //!
 //! 2. Derive the hash of the shader-compile sources that `shader_cache` folds
 //!    into every artifact key (see `emit_shader_compile_source_hash`).
@@ -39,6 +40,7 @@ const SHADER_COMPILE_SOURCES: &[&str] = &[
     "src/shader/compile.rs",
     "src/shader/stamp.rs",
     "src/shader/builtin.rs",
+    "src/shader/shipped/plan.rs",
     "src/directx/builtin_shaders.rs",
     "src/metal/msl_cache.rs",
     "src/metal/builtin_shaders.rs",

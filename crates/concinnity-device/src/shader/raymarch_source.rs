@@ -358,16 +358,17 @@ VolumeSample sampleVolume(float3 p, SdfParams params, float time)
     // This is the whole compile coverage for the pass. It replaces the
     // per-backend guards the hand-written templates had, and it covers strictly
     // more: those compiled one backend's copy, this one compiles the shared
-    // source for all three, so a spelling that only one target rejects fails
-    // here rather than when that renderer boots. A volumetric field defines no
-    // `map` and a surface field no `sampleVolume`, which is the other thing it
-    // proves: each variant reaches only the entries its family declares.
+    // source for every backend that draws a scene, so a spelling that only one
+    // target rejects fails here rather than when that renderer boots. A
+    // volumetric field defines no `map` and a surface field no `sampleVolume`,
+    // which is the other thing it proves: each variant reaches only the entries
+    // its family declares.
     #[test]
     fn every_raymarch_entry_compiles_on_every_backend() {
         concinnity_shader::require_dxc!();
         let work = concinnity_host::scratch::Scratch::dir("raymarch-compile-guard")
             .expect("scratch directory");
-        for platform in Platform::ALL {
+        for platform in Platform::scene_drawing() {
             let target = concinnity_shader::HlslTarget::cooked(platform);
             for family in [
                 Family::Surface,

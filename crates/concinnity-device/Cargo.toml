@@ -6,9 +6,9 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "GPU backends (Metal, Vulkan, DirectX) behind a device facade for Concinnity"
+description = "GPU backends (Metal, Vulkan, DirectX, WebGPU) behind a device facade for Concinnity"
 readme = "README.md"
-keywords = ["gamedev", "vulkan", "metal", "directx", "concinnity"]
+keywords = ["gamedev", "vulkan", "metal", "webgpu", "concinnity"]
 categories = ["game-engines", "rendering::graphics-api"]
 include = [
     "/README.md",
@@ -27,13 +27,17 @@ concinnity-shader = { workspace = true }
 bytemuck = { workspace = true, features = ["derive"] }
 tracing = { workspace = true, features = ["std"] }
 
-# Only the GPU backends use these; mirrors concinnity_toolchain::resolve_backends.
+# Only the native GPU backends use these.
 [target.'cfg(not(any(target_family = "wasm", target_os = "android", all(target_vendor = "apple", not(target_os = "macos")))))'.dependencies]
 concinnity-host = { workspace = true }
 hex = { workspace = true }
 png = { workspace = true }
 rayon = { workspace = true }
 sha2 = { workspace = true }
+
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+web-sys = { workspace = true, features = ["CssStyleDeclaration", "Element", "HtmlCanvasElement", "Window"] }
+wgpu = { workspace = true, features = ["std", "webgpu", "wgsl"] }
 
 [target.'cfg(not(any(target_vendor = "apple", target_os = "windows", target_os = "android", target_family = "wasm")))'.dependencies]
 ash = { workspace = true }
@@ -70,6 +74,20 @@ objc2-core-graphics = { workspace = true }
 # The layout guard reads a compiled module's decorations, on every backend.
 concinnity-shader = { workspace = true, features = ["spirv-cross"] }
 concinnity-testing = { workspace = true }
+
+# The WebGPU backend's tests run on the desktop through wgpu's native layers:
+# Metal on macOS, DirectX 12 on Windows, Vulkan on Linux.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+pollster = { workspace = true }
+wgpu = { workspace = true, features = ["std", "wgsl", "metal"] }
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+pollster = { workspace = true }
+wgpu = { workspace = true, features = ["std", "wgsl", "dx12"] }
+
+[target.'cfg(not(any(target_vendor = "apple", target_os = "windows", target_os = "android", target_family = "wasm")))'.dev-dependencies]
+pollster = { workspace = true }
+wgpu = { workspace = true, features = ["std", "wgsl", "vulkan"] }
 
 [build-dependencies]
 concinnity-toolchain = { workspace = true }

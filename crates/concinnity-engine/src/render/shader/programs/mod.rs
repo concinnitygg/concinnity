@@ -51,6 +51,9 @@ pub mod vocabulary;
 /// What the Vulkan backend compiles to SPIR-V.
 pub mod vk;
 
+/// What the WebGPU backend compiles to WGSL.
+pub mod web;
+
 #[cfg(test)]
 mod declared;
 
@@ -167,6 +170,7 @@ mod tests {
             (Platform::DirectX, &dx::TABLE),
             (Platform::Vulkan, &vk::TABLE),
             (Platform::Metal, &metal::TABLE),
+            (Platform::WebGpu, &web::TABLE),
         ] {
             let rows: Vec<Row> = table
                 .variants()

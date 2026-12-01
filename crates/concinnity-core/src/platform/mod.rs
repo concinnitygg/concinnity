@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 pub mod select;
 
 /// The rendering backends the engine compiles shaders for: Metal (MSL),
-/// DirectX (DXIL), or Vulkan (SPIR-V).
+/// DirectX (DXIL), Vulkan (SPIR-V), or WebGPU (WGSL) in a browser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Platform {
@@ -21,11 +21,17 @@ pub enum Platform {
     DirectX,
     /// The Vulkan backend.
     Vulkan,
+    /// The WebGPU backend, in a browser.
+    WebGpu,
 }
 
 impl Platform {
     /// Every platform.
-    pub const ALL: [Self; 3] = [Self::Metal, Self::DirectX, Self::Vulkan];
+    pub const ALL: [Self; 4] = [Self::Metal, Self::DirectX, Self::Vulkan, Self::WebGpu];
+
+    /// Every platform a build outside a browser renders with, which
+    /// `--graphics-api` can name.
+    pub const NATIVE: [Self; 3] = [Self::Metal, Self::DirectX, Self::Vulkan];
 
     /// The short name a cook cache key and an export stamp record the backend under.
     pub fn key(self) -> &'static str {
@@ -33,6 +39,7 @@ impl Platform {
             Self::Metal => "metal",
             Self::DirectX => "directx",
             Self::Vulkan => "vulkan",
+            Self::WebGpu => "webgpu",
         }
     }
 
@@ -42,7 +49,23 @@ impl Platform {
             Self::Metal => "Metal",
             Self::DirectX => "DirectX 12",
             Self::Vulkan => "Vulkan",
+            Self::WebGpu => "WebGPU",
         }
+    }
+
+    /// Whether this backend draws a world's scene, which a world `Shader` and
+    /// an `SdfVolume` compile for. WebGPU draws only what has no scene: text,
+    /// UI and the composite.
+    pub fn draws_scenes(self) -> bool {
+        match self {
+            Self::Metal | Self::DirectX | Self::Vulkan => true,
+            Self::WebGpu => false,
+        }
+    }
+
+    /// Every platform that [draws scenes](Self::draws_scenes), in [`Self::ALL`] order.
+    pub fn scene_drawing() -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().filter(|p| p.draws_scenes())
     }
 
     /// The platform `key` names, if any.
@@ -140,6 +163,19 @@ mod tests {
         assert_eq!(Platform::Metal.key(), "metal");
         assert_eq!(Platform::DirectX.key(), "directx");
         assert_eq!(Platform::Vulkan.key(), "vulkan");
+        assert_eq!(Platform::WebGpu.key(), "webgpu");
+        assert_eq!(Platform::WebGpu.label(), "WebGPU");
+    }
+
+    // WebGPU is neither a native API nor one that draws a scene.
+    #[test]
+    fn webgpu_is_outside_the_native_and_scene_drawing_sets() {
+        assert!(!Platform::NATIVE.contains(&Platform::WebGpu));
+        assert!(!Platform::WebGpu.draws_scenes());
+        assert_eq!(
+            Platform::scene_drawing().collect::<Vec<_>>(),
+            [Platform::Metal, Platform::DirectX, Platform::Vulkan]
+        );
     }
 
     // The persisted settings store a platform under the same name a cache key

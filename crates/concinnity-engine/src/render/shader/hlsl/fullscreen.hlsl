@@ -6,8 +6,8 @@
 // The Y flip is the one genuinely per-backend line, and Vulkan is the exception
 // rather than the rule: it rasterizes its HDR targets through a negative-height
 // viewport, so the sampled image is already upright there and a plain [0,1] map
-// is correct. Metal and DirectX both have a top-left texture origin and no such
-// flip, so they map it here.
+// is correct. Every other backend has a top-left texture origin and no such
+// flip, so it maps it here.
 
 // `uv` leads deliberately. D3D packs a stage signature in declaration order and
 // links the two stages by matching semantic *and* register, so with SV_Position

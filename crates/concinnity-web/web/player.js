@@ -1,7 +1,8 @@
-// Runs a Concinnity application in this page: fetches its blob files from
-// `data/`, starts the world, and steps it once per animation frame until it
-// stops. `concinnity_web.js` is the module wasm-bindgen writes for the player.
-import init, { Player, blobsSpanned } from './concinnity_web.js';
+// Runs a Concinnity application in this page: fetches its blob files and
+// shipped shaders from `data/`, hands the player a GPU device for the canvas,
+// starts the world, and steps it once per animation frame until it stops.
+// `concinnity_web.js` is the module wasm-bindgen writes for the player.
+import init, { Player, blobsSpanned, prepareGpu, useShippedShaders } from './concinnity_web.js';
 
 async function fetchBlob(base, index, signal) {
   const response = await fetch(`${base}/data/${index}`, { signal });
@@ -11,11 +12,48 @@ async function fetchBlob(base, index, signal) {
   return new Uint8Array(await response.arrayBuffer());
 }
 
-// Start the application whose `data/` sits under `base`. Resolves once the
-// world is running, to the player and a promise that resolves when it stops
-// and rejects if a step fails.
-export async function run(base = '.') {
+// The engine programs an export compiled, or null when it shipped none or
+// they did not download.
+async function fetchShaders(base) {
+  try {
+    const response = await fetch(`${base}/data/shaders`);
+    if (response.ok) {
+      return new Uint8Array(await response.arrayBuffer());
+    }
+    if (response.status !== 404) {
+      console.warn(`data/shaders: ${response.status} ${response.statusText}`);
+    }
+    return null;
+  } catch (error) {
+    console.warn('data/shaders did not download:', error);
+    return null;
+  }
+}
+
+// Hand the player a GPU device for `canvas`, which sizes its drawing buffer
+// to the pixels the canvas covers. Without one, an application that draws
+// refuses to start and one that draws nothing runs anyway.
+async function prepareCanvas(canvas) {
+  if (!canvas) {
+    return;
+  }
+  if (!navigator.gpu) {
+    console.warn('WebGPU is unavailable: this browser has none');
+    return;
+  }
+  try {
+    await prepareGpu(canvas);
+  } catch (error) {
+    console.warn('WebGPU is unavailable:', error);
+  }
+}
+
+// Start the application whose `data/` sits under `base`, drawing into
+// `canvas`. Resolves once the world is running, to the player and a promise
+// that resolves when it stops and rejects if a step fails.
+export async function run(base = '.', canvas = document.querySelector('canvas')) {
   await init();
+  const shaders = fetchShaders(base);
   const primary = await fetchBlob(base, 0);
   // One failed download cancels the rest.
   const downloads = new AbortController();
@@ -25,6 +63,11 @@ export async function run(base = '.') {
     downloads.abort();
     throw error;
   });
+  const shipped = await shaders;
+  if (shipped) {
+    useShippedShaders(shipped);
+  }
+  await prepareCanvas(canvas);
   const player = new Player();
   player.addBlob(primary);
   for (const blob of overflow) {

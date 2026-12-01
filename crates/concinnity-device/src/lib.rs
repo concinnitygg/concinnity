@@ -1,7 +1,8 @@
 //! The device backends. The proprietary, hardware-facing renderers - Metal
-//! (macOS), DirectX 12 (Windows), Vulkan (Windows/Linux) - plus the shared native
-//! Win32 window/input layer. build.rs resolves the backends a build compiles in
-//! (the target's native one, plus Vulkan with the `vulkan` feature) into one
+//! (macOS), DirectX 12 (Windows), Vulkan (Windows/Linux), WebGPU (web
+//! browsers) - plus the shared native Win32 window/input layer. build.rs
+//! resolves the backends a build compiles in (the target's native one, plus
+//! Vulkan with the `vulkan` feature; WebGPU alone in a browser) into one
 //! backend_* cfg each; a target with none compiles no GPU code at all. Depends on concinnity-engine, whose
 //! `render` module holds the RenderBackend/SceneControl trait seam these
 //! implement plus the render-prep feeding it; owns no gameplay, ECS-runtime,
@@ -40,6 +41,9 @@ pub(crate) mod probe_report;
 pub(crate) mod upscale_sdk;
 #[cfg(backend_vk)]
 pub(crate) mod vulkan;
+// The browser's renderer, whose tests also run beside a native backend.
+#[cfg(any(backend_webgpu, all(test, any(backend_metal, backend_dx, backend_vk))))]
+pub(crate) mod webgpu;
 // Native Win32 window/input/display-mode layer shared by the HWND-rendering
 // backends (DirectX always; Vulkan on Windows instead of GLFW).
 #[cfg(all(target_os = "windows", any(backend_dx, backend_vk)))]
@@ -79,7 +83,13 @@ pub use runtime_libraries::use_runtime_libraries;
 pub const AGILITY_SDK_VERSION: u32 = 619;
 
 #[cfg(any(backend_metal, backend_dx, backend_vk))]
-pub use shader::shipped::{precompile_shipped_shaders, use_shipped_shaders};
+pub use shader::shipped::precompile_shipped_shaders;
+#[cfg(any(backend_metal, backend_dx, backend_vk, backend_webgpu))]
+pub use shader::shipped::{use_shipped_shader_bytes, use_shipped_shaders};
 pub use shader::stamp::SHIPPED_SHADER_STAMP;
 #[cfg(not(any(backend_metal, backend_dx, backend_vk)))]
-pub use shader::unshipped::{precompile_shipped_shaders, use_shipped_shaders};
+pub use shader::uncompiled::precompile_shipped_shaders;
+#[cfg(not(any(backend_metal, backend_dx, backend_vk, backend_webgpu)))]
+pub use shader::unshipped::{use_shipped_shader_bytes, use_shipped_shaders};
+#[cfg(backend_webgpu)]
+pub use webgpu::{prepare_gpu, release_gpu};

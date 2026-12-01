@@ -103,6 +103,12 @@ put its `bin/` on `PATH`.
 `cn cook` also needs one to cook assets that declare a `Shader` or an
 `SdfVolume`, whose authored HLSL compiles alongside the engine's.
 
+Compiling for WebGPU also takes the SPIR-V through
+[Tint](https://dawn.googlesource.com/dawn/+/refs/heads/main/src/tint/), Dawn's
+shader compiler, to WGSL. `tint` is looked for the way `dxc` is: `tint/bin/`
+beside the running executable, then `<vendor>/tint-<version>-<os>-<arch>/bin/`,
+then `PATH`.
+
 ## Third-party environment variables
 
 | Variable     | Read at     | Default | Locates                                                                                                      |

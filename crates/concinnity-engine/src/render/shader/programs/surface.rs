@@ -255,7 +255,7 @@ mod tests {
 
     #[test]
     fn every_program_is_sound_on_every_host() {
-        for platform in Platform::ALL {
+        for platform in Platform::scene_drawing() {
             let rows: Vec<Row> = ALL
                 .iter()
                 .map(|p| Row {

@@ -42,12 +42,15 @@ pub struct CompiledShader {
 /// and the entries and carries the compiler's own diagnostics: a file with a
 /// syntax error, or one missing its hook, has to fail the build here, where the
 /// message can point at it, rather than at a renderer's init on someone else's
-/// machine.
+/// machine. A `platform` that draws no scene refuses with
+/// [`ProgramError::NoScene`].
 pub fn compile_world_shader(
     name: &str,
     sources: &Sources<'_>,
     platform: Platform,
 ) -> Result<CompiledShader, ProgramError> {
+    let owner = format!("Shader '{name}'");
+    program::require_scene(&owner, platform)?;
     let assembled: Vec<String> = surface::ALL
         .iter()
         .map(|program| surface::source(program, platform, sources))
@@ -62,7 +65,7 @@ pub fn compile_world_shader(
         })
         .collect();
     let compiled = program::compile_all(
-        &format!("Shader '{name}'"),
+        &owner,
         &format!("shader-{name}"),
         &jobs,
         platform,
@@ -169,6 +172,15 @@ mod tests {
         }
     }
 
+    // A backend that draws no scene has nothing to compile a Shader for.
+    #[test]
+    fn a_shader_is_refused_where_no_scene_is_drawn() {
+        let err =
+            compile_world_shader("magenta", &fragment_only(SHADE), Platform::WebGpu).unwrap_err();
+        assert!(matches!(err, ProgramError::NoScene { .. }), "{err}");
+        assert!(err.to_string().starts_with("Shader 'magenta': "), "{err}");
+    }
+
     // A fragment-only Shader compiles every program its host consumes, each
     // findable by entry under the digest the renderer will compute, and takes
     // the engine's own projection for the vertex hook.
@@ -176,7 +188,7 @@ mod tests {
     fn a_fragment_only_shader_compiles_every_program_of_its_host() {
         concinnity_shader::require_dxc!();
         let sources = fragment_only(SHADE);
-        for platform in Platform::ALL {
+        for platform in Platform::scene_drawing() {
             let compiled = compile_world_shader("magenta", &sources, platform)
                 .unwrap_or_else(|e| panic!("{platform:?}: {e}"));
             let programs = compiled.programs;
@@ -200,7 +212,7 @@ mod tests {
     fn a_vertex_file_compiles_into_every_vertex_variant() {
         concinnity_shader::require_dxc!();
         let sources = with_vertex(TRANSFORM, SHADE);
-        for platform in Platform::ALL {
+        for platform in Platform::scene_drawing() {
             let programs = compile_world_shader("sway", &sources, platform)
                 .unwrap_or_else(|e| panic!("{platform:?}: {e}"))
                 .programs;
@@ -222,7 +234,7 @@ mod tests {
     fn a_shader_payload_is_the_same_on_every_compile() {
         concinnity_shader::require_dxc!();
         let sources = with_vertex(TRANSFORM, SHADE);
-        for platform in Platform::ALL {
+        for platform in Platform::scene_drawing() {
             let compile = || {
                 compile_world_shader("sway", &sources, platform)
                     .unwrap_or_else(|e| panic!("{platform:?}: {e}"))
@@ -244,7 +256,7 @@ mod tests {
                 text: SHADE,
             },
         };
-        for platform in Platform::ALL {
+        for platform in Platform::scene_drawing() {
             let artifacts = |sources: &Sources<'_>| -> Vec<Vec<u8>> {
                 compile_world_shader("magenta", sources, platform)
                     .unwrap_or_else(|e| panic!("{platform:?}: {e}"))
@@ -336,7 +348,7 @@ mod tests {
     #[test]
     fn a_fragment_without_the_hook_fails_naming_it() {
         concinnity_shader::require_dxc!();
-        for platform in Platform::ALL {
+        for platform in Platform::scene_drawing() {
             let err = compile_world_shader("empty", &fragment_only("// nothing here\n"), platform)
                 .unwrap_err();
             let msg = err.to_string();

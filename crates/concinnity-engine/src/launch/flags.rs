@@ -107,8 +107,8 @@ pub const DEFAULT_DEBUG_PORT: u16 = 8777;
 /// [`QualityPreset::ALL`]: crate::settings::QualityPreset::ALL
 pub const QUALITY_PRESET_VALUES: &[&str] = &["auto", "low", "medium", "high", "ultra", "custom"];
 
-/// The graphics APIs `--graphics-api` names, by
-/// [`Platform::key`](concinnity_core::platform::Platform::key).
+/// The graphics APIs `--graphics-api` names: the
+/// [`Platform::NATIVE`](concinnity_core::platform::Platform::NATIVE) ones, by key.
 pub const GRAPHICS_API_VALUES: &[&str] = &["metal", "directx", "vulkan"];
 
 /// The window modes `--window-mode` names, by their authored names.

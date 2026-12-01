@@ -31,7 +31,11 @@ pub(crate) fn probe_device() -> Option<DeviceProbe> {
 pub(crate) fn probe_device_on(platform: Platform) -> Option<DeviceProbe> {
     // Selection, run-mode resolution, the quality ceiling and the capability
     // clamp all ask, and a machine's GPU does not come and go mid-process, so
-    // each API's throwaway device handle is built once.
+    // each API's throwaway device handle is built once. WebGPU builds none: it
+    // reads the device the page handed over, which each run hands over anew.
+    if platform == Platform::WebGpu {
+        return concinnity_device::probe_device(platform);
+    }
     static PROBED: [OnceLock<Option<DeviceProbe>>; Platform::ALL.len()] =
         [const { OnceLock::new() }; Platform::ALL.len()];
     let slot = Platform::ALL

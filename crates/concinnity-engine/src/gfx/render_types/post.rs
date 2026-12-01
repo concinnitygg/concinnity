@@ -158,7 +158,43 @@ pub struct CompositeParams {
 /// sees without limit, in world units.
 pub(super) const DEPTH_VIEW_UNLIMITED_SPAN: f32 = 10_000.0;
 
+/// What the composite reads of the view besides the post stack.
+#[derive(Copy, Clone, Debug)]
+pub struct CompositeView {
+    /// The camera's near plane, where the depth channel view starts.
+    pub near: f32,
+    /// How far the camera sees, where the depth channel view ends, or `None`
+    /// for a camera that sees without limit.
+    pub view_distance: Option<f32>,
+    /// The authored intensity of the world's sun.
+    pub sunlight: f32,
+    /// The authored exposure, which the night-vision luminance is read against.
+    pub exposure: f32,
+}
+
 impl CompositeParams {
+    /// The parameters for showing the scene as it is: `post` applied, with no
+    /// fade, no channel view, no reactive mask and no night vision.
+    pub fn plain(post: PostProcessParams, view: CompositeView) -> Self {
+        let CompositeView {
+            near,
+            view_distance,
+            sunlight,
+            exposure,
+        } = view;
+        let (depth_near, depth_far) = Self::depth_view_range(near, view_distance);
+        Self {
+            post,
+            fade: 0.0,
+            view_mode: 0,
+            depth_near,
+            depth_far,
+            reactive_valid: 0.0,
+            night_vision: 0.0,
+            night_nits: crate::gfx::auto_exposure::nits_per_exposed(sunlight, exposure),
+        }
+    }
+
     /// The `(depth_near, depth_far)` the depth channel view maps for a camera
     /// with near plane `near`: from the near plane out to the view distance, or
     /// to `DEPTH_VIEW_UNLIMITED_SPAN` when there is none. A log scale gives

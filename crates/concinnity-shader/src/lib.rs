@@ -2,13 +2,14 @@
 //!
 //! The engine's single-source shaders
 //! (`crates/concinnity-engine/src/render/shader/hlsl/*.hlsl`) compile through one
-//! pipeline: `dxc` emits DXIL for D3D12 and SPIR-V for Vulkan, and the Metal
-//! leg takes that same SPIR-V through spirv-cross to MSL and the Metal
-//! toolchain to a metallib (see [`metallib`], the only caller of that
-//! toolchain in the engine). Every call site assembles the full source text first (defines
-//! injected as `#define` lines), so a compile is a pure function of that text,
-//! the entry point, and the target -- which is what lets the renderer's
-//! content-addressed shader cache key it.
+//! pipeline: `dxc` emits DXIL for D3D12 and SPIR-V for Vulkan, the Metal leg
+//! takes that same SPIR-V through spirv-cross to MSL and the Metal toolchain to
+//! a metallib (see [`metallib`], the only caller of that toolchain in the
+//! engine), and the WebGPU leg compiles SPIR-V under WGSL's layout rules and
+//! takes it through Tint to WGSL. Every call site assembles the full source
+//! text first (defines injected as `#define` lines), so a compile is a pure
+//! function of that text, the entry point, and the target -- which is what lets
+//! the renderer's content-addressed shader cache key it.
 //!
 //! It holds no policy beyond two things no compiler can be asked for: the Metal
 //! binding table, which `metal_bindings` derives from the source's own
@@ -40,6 +41,7 @@ pub mod metallib;
 #[cfg(feature = "spirv-cross")]
 mod msl;
 mod stage;
+mod tint;
 mod vendored;
 
 use std::path::{Path, PathBuf};
@@ -50,6 +52,7 @@ use concinnity_core::platform::Platform;
 
 pub use locate::{use_vendor_dir, vendored_dxc};
 pub use stage::{Stage, stage_of};
+pub use tint::tint_available;
 use vendored::vendored_releases;
 
 /// The shader model every program compiles at unless it asks for 6.5: the
@@ -76,6 +79,10 @@ pub enum HlslTarget {
     Metallib,
     /// MSL source text. Needs the `spirv-cross` feature.
     Msl,
+    /// WGSL source text for WebGPU, through SPIR-V and Tint. The artifact
+    /// depends on Tint's release as well as dxc's, which [`compiler_id`] does
+    /// not carry.
+    Wgsl,
     /// SPIR-V under Vulkan layout rules with every declared resource kept,
     /// read or not, for reading a program's struct layouts back. Never
     /// shipped: only [`layout::struct_layouts`] reads it.
@@ -85,14 +92,19 @@ pub enum HlslTarget {
     /// host with no D3D12 reflection interface. Never shipped: only
     /// [`layout::struct_layouts`] reads it.
     SpirvWithDxLayout,
+    /// SPIR-V laid out the way WGSL lays its buffers out, the layout the
+    /// [`Wgsl`](Self::Wgsl) leg compiles under, with every declared resource
+    /// kept, for reading the WebGPU leg's struct layouts back. Never shipped:
+    /// only [`layout::struct_layouts`] reads it.
+    SpirvWithWgslLayout,
 }
 
 impl HlslTarget {
     /// What `platform`'s renderer loads a program it did not build in as: MSL
     /// text for Metal's `newLibraryWithSource`, a DXIL container for D3D12,
-    /// SPIR-V for Vulkan. The cook stores this for a world's shaders, and a
-    /// renderer compiling one itself must emit the same, or it produces
-    /// something the cook never would.
+    /// SPIR-V for Vulkan, WGSL text for WebGPU. The cook stores this for a
+    /// world's shaders, and a renderer compiling one itself must emit the same,
+    /// or it produces something the cook never would.
     #[must_use]
     pub fn cooked(platform: Platform) -> Self {
         match platform {
@@ -101,6 +113,7 @@ impl HlslTarget {
                 shader_model_6_5: false,
             },
             Platform::Vulkan => Self::Spirv,
+            Platform::WebGpu => Self::Wgsl,
         }
     }
 
@@ -118,8 +131,10 @@ impl HlslTarget {
             } => "dxil-6.5",
             Self::Metallib => "metallib",
             Self::Msl => "msl",
+            Self::Wgsl => "wgsl",
             Self::SpirvWithVulkanLayout => "spirv-vulkan-layout",
             Self::SpirvWithDxLayout => "spirv-dx-layout",
+            Self::SpirvWithWgslLayout => "spirv-wgsl-layout",
         }
     }
 
@@ -137,7 +152,7 @@ impl HlslTarget {
     }
 }
 
-/// How a compile treats the warnings dxc reports.
+/// How a compile treats the warnings the toolchain reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Warnings {
     /// A warning fails the compile. The engine's own shaders build this way,
@@ -148,12 +163,12 @@ pub(crate) enum Warnings {
     Report,
 }
 
-/// An artifact and whatever dxc warned while producing it.
+/// An artifact and whatever the toolchain warned while producing it.
 #[derive(Debug)]
 pub struct Compiled {
     /// The artifact bytes.
     pub artifact: Vec<u8>,
-    /// dxc's warnings, verbatim, or `None` when it printed none.
+    /// The toolchain's warnings, verbatim, or `None` when it printed none.
     pub warnings: Option<String>,
 }
 
@@ -216,6 +231,18 @@ macro_rules! require_dxc {
     };
 }
 
+/// Return from the enclosing function when dxc or Tint is missing, so a test
+/// that compiles for WebGPU passes vacuously on a host without the toolchain.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! require_tint {
+    () => {
+        if !$crate::dxc_available() || !$crate::tint_available() {
+            return;
+        }
+    };
+}
+
 /// Why no candidate answered, or `None` when one did.
 #[must_use]
 pub fn unavailable_reason() -> Option<&'static str> {
@@ -229,7 +256,8 @@ pub fn unavailable_reason() -> Option<&'static str> {
 ///
 /// The id is the version and commit dxc reports, `dxc 1.9 0d3ee6b5`, and not
 /// the build counter beside them: that counts whatever history the builder had
-/// cloned, so two builds of one commit disagree on it.
+/// cloned, so two builds of one commit disagree on it. A [`HlslTarget::Wgsl`]
+/// artifact also depends on Tint, which this id does not identify.
 #[must_use]
 pub fn compiler_id() -> &'static str {
     resolved().as_ref().map_or("dxc", |d| d.id.as_str())
@@ -269,7 +297,7 @@ fn probe_dxc() -> Result<Dxc, String> {
          for). Otherwise install a release \
          (https://github.com/microsoft/DirectXShaderCompiler/releases) and put \
          its `{}` first on PATH.",
-        locate::EXE
+        locate::DXC.exe
     ))
 }
 
@@ -294,8 +322,8 @@ pub(crate) fn stdout_line(cmd: &mut Command) -> Option<String> {
 ///
 /// # Errors
 ///
-/// Returns an error if dxc cannot be found, the scratch directory cannot be
-/// created, or the source fails to compile or warns.
+/// Returns an error if the toolchain cannot be found, the scratch directory
+/// cannot be created, or the source fails to compile or any tool warns.
 pub fn compile(job: &HlslJob<'_>, work_dir: &Path) -> Result<Vec<u8>, String> {
     with_scratch(work_dir, |dxc, scratch| {
         produce(job, dxc, scratch, Warnings::Deny)
@@ -304,13 +332,13 @@ pub fn compile(job: &HlslJob<'_>, work_dir: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// Compile `job` under `work_dir`, returning the artifact with any warnings
-/// dxc printed. The artifact is byte-identical to what
+/// the toolchain printed. The artifact is byte-identical to what
 /// [`compile`] emits for a source that warns of nothing.
 ///
 /// # Errors
 ///
-/// Returns an error if dxc cannot be found, the scratch directory cannot be
-/// created, or the source fails to compile.
+/// Returns an error if the toolchain cannot be found, the scratch directory
+/// cannot be created, or the source fails to compile.
 pub fn compile_with_warnings(job: &HlslJob<'_>, work_dir: &Path) -> Result<Compiled, String> {
     with_scratch(work_dir, |dxc, scratch| {
         produce(job, dxc, scratch, Warnings::Report)
@@ -392,10 +420,12 @@ fn produce(
         HlslTarget::Spirv => dxc::Emit::SpirvForVulkan,
         HlslTarget::SpirvWithVulkanLayout => dxc::Emit::SpirvWithVulkanLayout,
         HlslTarget::SpirvWithDxLayout => dxc::Emit::SpirvWithDxLayout,
+        HlslTarget::SpirvWithWgslLayout => dxc::Emit::SpirvWithWgslLayout,
         HlslTarget::Metallib | HlslTarget::Msl => dxc::Emit::SpirvForMsl,
+        HlslTarget::Wgsl => dxc::Emit::SpirvForWgsl,
     };
     let out_name = "artifact";
-    let printed = dxc::compile(
+    let mut printed = dxc::compile(
         dxc,
         scratch,
         src_name,
@@ -415,14 +445,45 @@ fn produce(
         HlslTarget::Dxil { .. }
         | HlslTarget::Spirv
         | HlslTarget::SpirvWithVulkanLayout
-        | HlslTarget::SpirvWithDxLayout => artifact,
+        | HlslTarget::SpirvWithDxLayout
+        | HlslTarget::SpirvWithWgslLayout => artifact,
         HlslTarget::Msl | HlslTarget::Metallib => metal_leg(job, dxc, scratch, &artifact, stage)?,
+        HlslTarget::Wgsl => {
+            let (wgsl, tint_printed) = tint::to_wgsl(scratch, &artifact, job.file_name)?;
+            fold_printed(&mut printed, "tint", &tint_printed, warnings, job.file_name)?;
+            wgsl
+        }
     };
     let printed = printed.trim();
     Ok(Compiled {
         artifact,
         warnings: (!printed.is_empty()).then(|| printed.to_string()),
     })
+}
+
+// Fold what `tool`, a later step of the leg, printed into the compile's
+// warnings, or fail the compile on it when warnings are denied.
+fn fold_printed(
+    printed: &mut String,
+    tool: &str,
+    tool_printed: &str,
+    warnings: Warnings,
+    file_name: &str,
+) -> Result<(), String> {
+    let tool_printed = tool_printed.trim();
+    if tool_printed.is_empty() {
+        return Ok(());
+    }
+    if warnings == Warnings::Deny {
+        return Err(format!(
+            "hlsl: {tool} warned for {file_name}:\n{tool_printed}"
+        ));
+    }
+    printed.push('\n');
+    printed.push_str(tool);
+    printed.push_str(":\n");
+    printed.push_str(tool_printed);
+    Ok(())
 }
 
 // The SPIR-V dxc emitted, through spirv-cross to MSL and, for a library, the
@@ -631,7 +692,8 @@ mod tests {
     }
 
     // Each backend loads the form its renderer consumes without a compiler of
-    // its own: MSL text on Metal, a container on the two that take bytecode.
+    // its own: MSL text on Metal, a container on the two that take bytecode,
+    // WGSL text on WebGPU.
     #[test]
     fn each_platform_cooks_what_its_renderer_loads() {
         assert_eq!(HlslTarget::cooked(Platform::Metal), HlslTarget::Msl);
@@ -642,6 +704,24 @@ mod tests {
             }
         );
         assert_eq!(HlslTarget::cooked(Platform::Vulkan), HlslTarget::Spirv);
+        assert_eq!(HlslTarget::cooked(Platform::WebGpu), HlslTarget::Wgsl);
+    }
+
+    // A later tool's output is a warning like dxc's: it fails a strict compile
+    // and rides beside the artifact in a reported one, after dxc's own.
+    #[test]
+    fn a_later_tools_output_is_a_warning() {
+        let mut printed = String::from("probe.hlsl:3:1: warning: w1");
+        let err = fold_printed(&mut printed, "tint", "  t1\n", Warnings::Deny, "x.hlsl")
+            .expect_err("denied");
+        assert_eq!(err, "hlsl: tint warned for x.hlsl:\nt1");
+
+        fold_printed(&mut printed, "tint", "t1\n", Warnings::Report, "x.hlsl").unwrap();
+        assert_eq!(printed, "probe.hlsl:3:1: warning: w1\ntint:\nt1");
+
+        let mut quiet = String::new();
+        fold_printed(&mut quiet, "tint", " \n", Warnings::Deny, "x.hlsl").unwrap();
+        assert_eq!(quiet, "");
     }
 
     // A cache keys artifacts by these names, so two targets must never share one.
@@ -657,8 +737,10 @@ mod tests {
             },
             HlslTarget::Metallib,
             HlslTarget::Msl,
+            HlslTarget::Wgsl,
             HlslTarget::SpirvWithVulkanLayout,
             HlslTarget::SpirvWithDxLayout,
+            HlslTarget::SpirvWithWgslLayout,
         ]
         .into_iter()
         .map(HlslTarget::name)

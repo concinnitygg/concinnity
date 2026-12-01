@@ -35,7 +35,7 @@ pub(super) fn compiled_library(
     device: &ProtocolObject<dyn MTLDevice>,
     source: &str,
     label: &str,
-    shipped: Option<crate::shader::shipped::Shipped>,
+    shipped: Option<crate::shader::shipped::Shipped<'static>>,
 ) -> RenderResult<Retained<ProtocolObject<dyn MTLLibrary>>> {
     match metallib_bytes(source, label, shipped) {
         Ok(bytes) => match super::pipeline::load_library(device, &bytes) {
@@ -59,7 +59,7 @@ pub(super) fn compiled_library(
 fn metallib_bytes(
     source: &str,
     label: &str,
-    shipped: Option<crate::shader::shipped::Shipped>,
+    shipped: Option<crate::shader::shipped::Shipped<'static>>,
 ) -> RenderResult<std::borrow::Cow<'static, [u8]>> {
     let key = metallib_key(source, "main");
     let compile = || match key {

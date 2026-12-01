@@ -24,8 +24,11 @@ concinnity_web.js
 concinnity_web_bg.wasm
 data/0
 data/1 ...
+data/shaders
 ```
 
-`player.js` fetches the blob files, starts the world and steps it once per
-animation frame. The player has no renderer, so it runs applications that run
-headless: ones whose `AppConfig` asks for it, and ones with nothing to draw.
+`player.js` fetches the blob files and the shipped shaders, asks the browser
+for a WebGPU device for the page's canvas, starts the world and steps it once
+per animation frame. It draws applications without a 3D scene; one with a
+scene refuses to start. Without WebGPU, applications that draw nothing still
+run.

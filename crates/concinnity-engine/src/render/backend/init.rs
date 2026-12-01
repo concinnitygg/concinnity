@@ -355,7 +355,7 @@ pub struct SwapchainConfig {
 }
 
 /// What the world's content requires of the renderer. Derived from the
-/// assembled scene + fx data, backend-agnostic, so all three backends make
+/// assembled scene + fx data, backend-agnostic, so every backend makes
 /// identical trimming decisions.
 #[derive(Copy, Clone, Debug)]
 pub struct RenderRequirements {

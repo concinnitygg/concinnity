@@ -2,7 +2,7 @@
 //!
 //! The capability flags and the coarse GPU class the settings resolver reads
 //! once at init and the per-frame counters the profiler reads. The
-//! classification rule itself is here, shared by all three backends so they
+//! classification rule itself is here, shared by every backend so they
 //! agree on the same GPU, and unit-testable without one.
 
 use crate::profile::RenderStats;
@@ -183,7 +183,7 @@ impl Default for GpuProfile {
 }
 
 /// The cheap signals every backend can gather about its GPU, mapped to a coarse
-/// `GpuTier` by one shared rule so the three backends classify consistently and
+/// `GpuTier` by one shared rule so every backend classifies consistently and
 /// the mapping is unit-testable without a GPU. The backends differ in what they
 /// can report (Apple exposes a GPU family; DirectX / Vulkan expose a VRAM figure
 /// and a discrete / integrated flag), so this carries the union and the rule

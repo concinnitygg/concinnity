@@ -50,9 +50,7 @@ fn every_signature_names_its_entry() {
 // The template a world Shader compiles inside, as each backend assembles it.
 fn templates() -> impl Iterator<Item = (Platform, String)> {
     let file = surface::ALL[0].file;
-    Platform::ALL
-        .into_iter()
-        .map(move |p| (p, source::assemble(file, p, &[])))
+    Platform::scene_drawing().map(move |p| (p, source::assemble(file, p, &[])))
 }
 
 #[test]

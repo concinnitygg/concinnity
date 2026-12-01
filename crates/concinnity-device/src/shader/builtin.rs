@@ -9,20 +9,15 @@
 
 use std::borrow::Cow;
 
-#[cfg(any(backend_dx, backend_vk))]
 use concinnity_core::platform::Platform;
 use concinnity_engine::render::backend::error::RenderResult;
-#[cfg(any(backend_dx, backend_vk))]
 use concinnity_engine::render::shader::programs::{ShaderProgram, Variant};
 use concinnity_engine::render::shader::source::source_digest;
-#[cfg(any(backend_dx, backend_vk))]
 use concinnity_shader::HlslTarget;
 
 use super::cache::{self, Key};
 
-use super::shipped::Shipped;
-#[cfg(any(backend_dx, backend_vk))]
-use super::shipped::{Compile, Planned};
+use super::shipped::{Compile, Planned, Shipped};
 
 /// One built-in program's artifact. `shipped` is an export's copy for the
 /// program, with the digest of the source it was compiled from. `key` is
@@ -31,7 +26,7 @@ use super::shipped::{Compile, Planned};
 pub(crate) fn fetch(
     label: &str,
     source: &str,
-    shipped: Option<Shipped>,
+    shipped: Option<Shipped<'static>>,
     key: Option<&Key<'_>>,
     compile: impl FnOnce() -> RenderResult<Vec<u8>>,
 ) -> RenderResult<Cow<'static, [u8]>> {
@@ -76,28 +71,15 @@ impl Program for Variant<'_> {
 
 /// What one backend's built-in compile varies by: the backend the source is
 /// assembled for, and the target dxc emits for a program.
-#[cfg(any(backend_dx, backend_vk))]
 pub(crate) struct Backend {
     pub platform: Platform,
     pub target: fn(&ShaderProgram) -> HlslTarget,
 }
 
-#[cfg(any(backend_dx, backend_vk))]
 impl Backend {
     /// The exact source text `v` compiles.
     pub(crate) fn source(&self, v: Variant<'_>, hot_reload: bool) -> String {
         super::source::assemble_variant(hot_reload, self.platform, v)
-    }
-
-    /// The shader-cache key for `source`, which is what a compile the shipped
-    /// artifacts missed is stored under.
-    pub(crate) fn cache_key<'a>(&self, v: Variant<'_>, source: &'a str) -> Key<'a> {
-        Key {
-            compiler: super::stamp::COMPILER_TAG,
-            source,
-            entry: v.program.entry,
-            target: (self.target)(v.program).name(),
-        }
     }
 
     /// `v` as a player fetches it: its artifact name, the source it compiles
@@ -114,6 +96,29 @@ impl Backend {
         }
     }
 
+    /// Every variant `table` declares, as a player fetches it, for an export
+    /// to compile and ship.
+    pub(crate) fn plan(
+        &self,
+        table: &concinnity_engine::render::shader::programs::Table,
+    ) -> Vec<Planned> {
+        table.variants().map(|v| self.planned(v, false)).collect()
+    }
+}
+
+#[cfg(any(backend_dx, backend_vk))]
+impl Backend {
+    /// The shader-cache key for `source`, which is what a compile the shipped
+    /// artifacts missed is stored under.
+    pub(crate) fn cache_key<'a>(&self, v: Variant<'_>, source: &'a str) -> Key<'a> {
+        Key {
+            compiler: super::stamp::COMPILER_TAG,
+            source,
+            entry: v.program.entry,
+            target: (self.target)(v.program).name(),
+        }
+    }
+
     /// `v`'s artifact, shipped, cached or compiled (see [`fetch`]).
     pub(crate) fn compile(&self, v: Variant<'_>, hot_reload: bool) -> RenderResult<Vec<u8>> {
         let planned = self.planned(v, hot_reload);
@@ -126,15 +131,6 @@ impl Backend {
             || planned.compile(),
         )
         .map(Cow::into_owned)
-    }
-
-    /// Every variant `table` declares, as a player fetches it, for an export
-    /// to compile and ship.
-    pub(crate) fn plan(
-        &self,
-        table: &concinnity_engine::render::shader::programs::Table,
-    ) -> Vec<Planned> {
-        table.variants().map(|v| self.planned(v, false)).collect()
     }
 }
 

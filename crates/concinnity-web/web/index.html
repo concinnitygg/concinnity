@@ -4,8 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Concinnity</title>
+<style>
+html, body { margin: 0; height: 100%; background: #000; color: #ccc; font-family: sans-serif; }
+canvas { display: block; width: 100%; height: 100%; }
+#status { position: fixed; left: 8px; bottom: 8px; margin: 0; }
+</style>
 </head>
 <body>
+<canvas></canvas>
 <p id="status">Loading...</p>
 <script type="module">
 import { run } from './player.js';
@@ -13,12 +19,13 @@ import { run } from './player.js';
 const status = document.getElementById('status');
 const report = (what, error) => {
   status.textContent = `${what}: ${error.message ?? error}`;
+  status.hidden = false;
   console.error(error);
 };
 let stopped;
 try {
   ({ stopped } = await run());
-  status.textContent = 'Running.';
+  status.hidden = true;
 } catch (error) {
   report('This application could not start', error);
 }
@@ -26,6 +33,7 @@ if (stopped) {
   try {
     await stopped;
     status.textContent = 'Finished.';
+    status.hidden = false;
   } catch (error) {
     report('This application stopped with an error', error);
   }
