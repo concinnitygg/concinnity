@@ -72,7 +72,7 @@ struct SsgiParams
     float min_thickness;
 };
 
-[[vk::push_constant]] ConstantBuffer<SsgiParams> params : register(b0);
+CN_PUSH_CONSTANT ConstantBuffer<SsgiParams> params : register(b0);
 
 // Closest pyramid depth of a footprint with no surface in it. Far enough that
 // every ray passes in front of it, finite so depth arithmetic stays finite. The

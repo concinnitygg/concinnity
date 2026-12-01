@@ -3,6 +3,27 @@
 
 use std::num::NonZeroU64;
 
+/// The group an engine program's push constants bind in on WebGPU, as a
+/// uniform buffer at binding 0.
+pub(super) const PUSH_GROUP: u32 = concinnity_shader::PUSH_CONSTANT_GROUP;
+
+const PUSH_SLOT: usize = PUSH_GROUP as usize;
+
+/// A pipeline's bind group layouts: the `N` `groups` from group 0, then `push`
+/// in [`PUSH_GROUP`], any group between them empty.
+pub(super) fn with_push<'a, const N: usize>(
+    groups: [&'a wgpu::BindGroupLayout; N],
+    push: &'a wgpu::BindGroupLayout,
+) -> [Option<&'a wgpu::BindGroupLayout>; PUSH_SLOT + 1] {
+    const { assert!(N <= PUSH_SLOT, "the groups run into the push group") };
+    let mut layouts = [None; PUSH_SLOT + 1];
+    for (slot, group) in layouts.iter_mut().zip(groups) {
+        *slot = Some(group);
+    }
+    layouts[PUSH_SLOT] = Some(push);
+    layouts
+}
+
 /// One `T` as a uniform buffer at binding 0 of its own bind group.
 pub(super) struct Uniform<T> {
     layout: wgpu::BindGroupLayout,

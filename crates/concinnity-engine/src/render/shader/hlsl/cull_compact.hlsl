@@ -34,11 +34,11 @@ struct CompactParams
 };
 
 #if defined(CN_BACKEND_METAL)
-[[vk::push_constant]] ConstantBuffer<CompactParams> params : register(b11);
+CN_PUSH_CONSTANT ConstantBuffer<CompactParams> params : register(b11);
 #define COMPACT_GROUP_COUNTS_REGISTER u9
 #define COMPACT_OUT_REGISTER          u10
 #else
-[[vk::push_constant]] ConstantBuffer<CompactParams> params : register(b0);
+CN_PUSH_CONSTANT ConstantBuffer<CompactParams> params : register(b0);
 #define COMPACT_GROUP_COUNTS_REGISTER u0
 #define COMPACT_OUT_REGISTER          u2
 #endif

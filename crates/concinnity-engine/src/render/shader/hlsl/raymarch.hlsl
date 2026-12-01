@@ -31,7 +31,7 @@
 [[vk::binding(0, 1)]] ConstantBuffer<SdfVolumeUniforms> vol_cb : register(b1);
 [[vk::binding(1, 0)]] ConstantBuffer<LightUniforms> lights_cb : register(b2);
 [[vk::binding(2, 0)]] ConstantBuffer<ShadowUniforms> shadow_cb : register(b3);
-[[vk::push_constant]] ConstantBuffer<RaymarchShadowCascade> cascade_cb : register(b4);
+CN_PUSH_CONSTANT ConstantBuffer<RaymarchShadowCascade> cascade_cb : register(b4);
 
 #ifdef RAYMARCH_PREPASS
 

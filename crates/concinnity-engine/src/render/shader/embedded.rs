@@ -49,6 +49,7 @@ embed_shaders! {
     DEPTH_CONVENTION => "depth_convention.hlsl",
     DISOCCLUSION => "disocclusion.hlsl",
     ENV_ALONG => "env_along.hlsl",
+    FLOAT_CLASS => "float_class.hlsl",
     FOG => "fog.hlsl",
     FULLSCREEN => "fullscreen.hlsl",
     GBUFFER_COMMON => "gbuffer_common.hlsl",

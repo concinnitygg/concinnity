@@ -76,11 +76,11 @@ struct ShadowCullParams
 };
 
 #if defined(CN_BACKEND_METAL)
-[[vk::push_constant]] ConstantBuffer<ShadowCullParams> cull : register(b2);
+CN_PUSH_CONSTANT ConstantBuffer<ShadowCullParams> cull : register(b2);
 #elif defined(CN_BACKEND_DIRECTX)
 ConstantBuffer<ShadowCullParams> cull : register(b0);
 #else
-[[vk::push_constant]] ConstantBuffer<ShadowCullParams> cull : register(b0);
+CN_PUSH_CONSTANT ConstantBuffer<ShadowCullParams> cull : register(b0);
 #endif
 
 #define CULL_VIEW cull
@@ -95,7 +95,7 @@ struct CullParams
 };
 
 #if defined(CN_BACKEND_METAL)
-[[vk::push_constant]] ConstantBuffer<CullParams> cull : register(b2);
+CN_PUSH_CONSTANT ConstantBuffer<CullParams> cull : register(b2);
 #else
 ConstantBuffer<CullParams> cull : register(b0);
 #endif
@@ -105,7 +105,7 @@ ConstantBuffer<CullParams> cull : register(b0);
 
 #else
 
-[[vk::push_constant]] ConstantBuffer<CullView> cull : register(b0);
+CN_PUSH_CONSTANT ConstantBuffer<CullView> cull : register(b0);
 [[vk::binding(1, 1)]] ConstantBuffer<CullHiz> hiz : register(b1, space1);
 
 #define CULL_VIEW cull

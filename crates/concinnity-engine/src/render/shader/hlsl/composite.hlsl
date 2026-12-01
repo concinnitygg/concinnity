@@ -74,13 +74,7 @@ struct CompositeParams
 [[vk::binding(7, 0)]] Texture2D<float4> reactive_tex : register(t7);
 [[vk::binding(15, 0)]] SamplerState reactive_tex_samp : register(s7);
 
-// WebGPU binds the parameters as a uniform buffer in group 1; every other
-// backend pushes them or takes them at the register.
-#ifdef CN_BACKEND_WEBGPU
-[[vk::binding(0, 1)]] ConstantBuffer<CompositeParams> post : register(b0);
-#else
-[[vk::push_constant]] ConstantBuffer<CompositeParams> post : register(b0);
-#endif
+CN_PUSH_CONSTANT ConstantBuffer<CompositeParams> post : register(b0);
 
 {TEXTURE_SIZE}
 

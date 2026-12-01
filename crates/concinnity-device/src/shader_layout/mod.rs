@@ -44,12 +44,14 @@ use concinnity_core::platform::Platform;
 use mirror::Case;
 use programs::Program;
 
-// WebGPU compiles only the programs its own table lists, so only those have a
+// WebGPU compiles only the programs its tables list, so only those have a
 // WebGPU layout to hold a mirror to.
 fn compiles_for(program: &Program, target: Platform) -> bool {
+    use concinnity_engine::render::shader::programs::web;
     target != Platform::WebGpu
-        || concinnity_engine::render::shader::programs::web::TABLE
+        || web::TABLE
             .programs()
+            .chain(web::SCENE.programs())
             .any(|row| core::ptr::eq(row, program.row))
 }
 
@@ -103,7 +105,7 @@ fn check(program: &Program, cases: &[Case]) {
     );
 }
 
-// The match against the web table holds, so the WebGPU checks cannot go quiet.
+// The match against the web tables holds, so the WebGPU checks cannot go quiet.
 #[test]
 fn webgpu_checks_exactly_the_programs_its_table_compiles() {
     assert!(compiles_for(&programs::TEXT_VERT, Platform::WebGpu));

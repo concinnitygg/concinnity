@@ -48,7 +48,7 @@ static const float SSAO_DEPTH_MIN_FRACTION = 1.0 / 65535.0;
 [[vk::binding(0, 0)]] Texture2D<float4> gbuffer : register(t0);
 [[vk::binding(1, 0)]] SamplerState gbuffer_samp : register(s0);
 
-[[vk::push_constant]] ConstantBuffer<SsaoParams> params : register(b0);
+CN_PUSH_CONSTANT ConstantBuffer<SsaoParams> params : register(b0);
 
 [shader("pixel")]
 float ssao_depth_fragment(
@@ -66,7 +66,7 @@ float ssao_depth_fragment(
 [[vk::binding(1, 0)]] Texture2D<float4> depth : register(t1);
 [[vk::binding(3, 0)]] SamplerState depth_samp : register(s1);
 
-[[vk::push_constant]] ConstantBuffer<SsaoParams> params : register(b0);
+CN_PUSH_CONSTANT ConstantBuffer<SsaoParams> params : register(b0);
 
 static const int   SSAO_SLICES  = 3;
 static const int   SSAO_STEPS   = 6;

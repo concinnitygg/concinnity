@@ -3,7 +3,7 @@
 //! its range of it under its own scissor.
 //!
 //! The bindings follow `text.hlsl`: the atlas and its sampler in group 0 at 0
-//! and 1, the overlay size as a uniform buffer in group 1.
+//! and 1, the overlay size as a uniform buffer in the push group.
 
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::render_types::{TextDrawCall, TextUniforms, TextVertex};
@@ -13,7 +13,7 @@ use concinnity_engine::render::shader::programs::shared;
 
 use super::programs::Programs;
 use super::texture;
-use super::uniform::Uniform;
+use super::uniform::{self, Uniform};
 
 // Where each call's blocks start in the geometry buffer: the alignment a
 // vertex buffer offset and a write into a buffer both need.
@@ -78,7 +78,7 @@ impl TextPass {
         let uniforms = Uniform::new(device, "text uniforms", wgpu::ShaderStages::VERTEX);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("text"),
-            bind_group_layouts: &[Some(&atlas_layout), Some(uniforms.layout())],
+            bind_group_layouts: &uniform::with_push([&atlas_layout], uniforms.layout()),
             immediate_size: 0,
         });
         let pipeline = (!atlases.is_empty()).then(|| {
@@ -218,7 +218,7 @@ impl TextPass {
             return false;
         };
         pass.set_pipeline(pipeline);
-        pass.set_bind_group(1, self.uniforms.group(), &[]);
+        pass.set_bind_group(uniform::PUSH_GROUP, self.uniforms.group(), &[]);
         true
     }
 

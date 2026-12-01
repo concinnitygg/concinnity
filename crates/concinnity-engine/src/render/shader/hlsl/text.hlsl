@@ -22,11 +22,7 @@ struct TextUniforms
     float _pad1;
 };
 
-#ifdef CN_BACKEND_WEBGPU
-[[vk::binding(0, 1)]] ConstantBuffer<TextUniforms> uni : register(b0);
-#else
-[[vk::push_constant]] ConstantBuffer<TextUniforms> uni : register(b0);
-#endif
+CN_PUSH_CONSTANT ConstantBuffer<TextUniforms> uni : register(b0);
 
 // The glyph atlas, or a sprite's own RGBA image on the textured path.
 [[vk::binding(0, 0)]] Texture2D<float4> atlas : register(t0);

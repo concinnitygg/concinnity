@@ -188,10 +188,9 @@ float3 froxel_to_world(uint x, uint y, float z_slice)
 
     // Projection of `ray` onto the view-forward axis. `view` is world->view and
     // positive view depth is -z, so view-forward in world space is the negated
-    // third ROW -- `view[2].xyz` under the row-first matrix subscript, which is
-    // the (view[0][2], view[1][2], view[2][2]) the column-indexed CPU matrix
-    // spells.
-    float3 view_fwd = -froxel.view[2].xyz;
+    // third ROW, `_m20_m21_m22` in the row-first element names, which is the
+    // (view[0][2], view[1][2], view[2][2]) the column-indexed CPU matrix spells.
+    float3 view_fwd = -froxel.view._m20_m21_m22;
     float forward = max(dot(ray, view_fwd), 1e-4);
     return fog.cam_pos.xyz + ray * (view_z / forward);
 }

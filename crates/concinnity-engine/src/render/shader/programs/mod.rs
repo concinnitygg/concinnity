@@ -57,6 +57,10 @@ pub mod web;
 #[cfg(test)]
 mod declared;
 
+/// Every engine program the Vulkan and DirectX backends compile: the shared
+/// programs, the indirect-command scatter and the single-pass Hi-Z downsampler.
+pub static ENGINE: &[&[&ShaderProgram]] = &[shared::ALL, commands::ALL, spd::ALL];
+
 /// One engine program: which shader file, which entry point, under which
 /// variant gates.
 pub struct ShaderProgram {

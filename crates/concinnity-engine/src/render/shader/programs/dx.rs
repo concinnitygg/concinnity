@@ -18,11 +18,11 @@
 //! programs in `SHADER_MODEL_6_5`, as every entry reaching an inline
 //! `RayQuery` must.
 
-use super::{ShaderProgram, Table, commands, shared, spd};
+use super::{ENGINE, ShaderProgram, Table, shared};
 
 /// Everything the DirectX backend compiles.
 pub static TABLE: Table = Table {
-    programs: &[shared::ALL, commands::ALL, spd::ALL],
+    programs: ENGINE,
     msaa: &[false, true],
 };
 

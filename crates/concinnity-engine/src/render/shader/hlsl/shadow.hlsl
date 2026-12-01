@@ -60,7 +60,7 @@ struct ShadowPassPush
 // Root constants per view's ExecuteIndirect; b0 is the object id.
 ConstantBuffer<ShadowPassPush> push : register(b2);
 #else
-[[vk::push_constant]] ConstantBuffer<ShadowPassPush> push : register(b0);
+CN_PUSH_CONSTANT ConstantBuffer<ShadowPassPush> push : register(b0);
 #endif
 #define SHADOW_CASCADE push.cascade_idx
 #define SHADOW_TILE_MORPH push.tile_morph

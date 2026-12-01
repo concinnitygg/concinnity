@@ -44,6 +44,7 @@
 {POST_COMMON}
 
 {TEXTURE_SIZE}
+{FLOAT_CLASS}
 
 // Surfaces rougher than REFLECTION_ROUGHNESS_CUT get no reflection (the
 // resolve already wrote weight 0); below it the blur cone ramps from a sharp
@@ -69,7 +70,7 @@ struct ReflectionDenoiseParams
     float history_scale;
 };
 
-[[vk::push_constant]] ConstantBuffer<ReflectionDenoiseParams> params : register(b0);
+CN_PUSH_CONSTANT ConstantBuffer<ReflectionDenoiseParams> params : register(b0);
 
 // Frames an accumulation counts at most.
 static const float REFL_MAX_AGE = 32.0;
@@ -264,7 +265,7 @@ bool refl_history_at(float2 prev_uv, float3 n, float depth, float tolerance,
     }
     radiance = sum / sum_w * params.history_scale;
     age = sum_age / sum_w;
-    return all(isfinite(radiance));
+    return all(float_is_finite(radiance));
 }
 
 [shader("pixel")]
@@ -456,7 +457,7 @@ struct ReflectionEnvParams
 {CLUSTER_TYPES}
 
 // The push constant leads so it lands on Metal's buffer(0).
-[[vk::push_constant]] ConstantBuffer<ReflectionEnvParams> env : register(b0);
+CN_PUSH_CONSTANT ConstantBuffer<ReflectionEnvParams> env : register(b0);
 
 // reflection: the resolve target (rgb = radiance, a = weight), at render
 // resolution or at the reduced ray-traced trace resolution. scene:

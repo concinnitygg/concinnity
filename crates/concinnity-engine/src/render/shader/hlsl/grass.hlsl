@@ -1331,7 +1331,7 @@ void grass_generate(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
 #ifdef GRASS_SHADOW
 [[vk::binding(0, 0)]] ConstantBuffer<GrassParams> grass : register(b0);
 [[vk::binding(1, 0)]] StructuredBuffer<GrassBlade> grass_blades : register(t1);
-[[vk::push_constant]] ConstantBuffer<GrassCascade> grass_cascade : register(b2);
+CN_PUSH_CONSTANT ConstantBuffer<GrassCascade> grass_cascade : register(b2);
 #endif
 
 #ifdef GRASS_SHADOW

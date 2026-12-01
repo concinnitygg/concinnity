@@ -155,6 +155,9 @@ pub const FRAGMENTS: &[(&str, &str)] = &[
     // HDR_STORE trails every fragment that carries it (VIEW_UNIFORMS,
     // TRANSPARENT_TYPES, RAYMARCH_TYPES, ATMOSPHERE_TYPES).
     ("{HDR_STORE}", "hdr_store.hlsl"),
+    // FLOAT_CLASS trails HDR_STORE, which carries its marker; TAA and the
+    // reflection resolve carry it too.
+    ("{FLOAT_CLASS}", "float_class.hlsl"),
     // REFLECTION_CUT trails MAIN_SHADING, which carries its marker.
     ("{REFLECTION_CUT}", "reflection_cut.hlsl"),
     // The two hooks a world Shader defines, with the engine's own shading as

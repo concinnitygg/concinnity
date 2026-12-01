@@ -55,6 +55,11 @@ pub use stage::{Stage, stage_of};
 pub use tint::tint_available;
 use vendored::vendored_releases;
 
+/// The bind group an engine program's push constants become a uniform buffer
+/// in, at binding 0, when it compiles to WGSL: no program WebGPU compiles
+/// binds this group otherwise.
+pub const PUSH_CONSTANT_GROUP: u32 = 3;
+
 /// The shader model every program compiles at unless it asks for 6.5: the
 /// floor `NonUniformResourceIndex` needs, which the bindless pool does.
 const BASE_MODEL: (u32, u32) = (6, 0);

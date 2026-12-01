@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use crate::{Stage, Warnings, run};
+use crate::{PUSH_CONSTANT_GROUP, Stage, Warnings, run};
 
 /// What one dxc run emits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +70,18 @@ impl Emit {
         self == Self::SpirvForVulkan && stage == Stage::Pixel
     }
 
+    // How an engine program's `CN_PUSH_CONSTANT` declares its push constants:
+    // as a push-constant block, or on the WGSL leg, whose browsers take
+    // immediates only behind a feature, as a uniform buffer at binding 0 of
+    // `PUSH_CONSTANT_GROUP`.
+    fn push_constant_attribute(self) -> String {
+        if self.uses_wgsl_layout() {
+            format!("[[vk::binding(0,{PUSH_CONSTANT_GROUP})]]")
+        } else {
+            PUSH_CONSTANT.to_string()
+        }
+    }
+
     // The Vulkan environment dxc targets for a SPIR-V emit, which sets the
     // SPIR-V version, or `None` for DXIL. Tint reads SPIR-V 1.3 at most, which
     // is Vulkan 1.1's. The WGSL layout reading takes the same, so it reflects
@@ -89,6 +101,9 @@ impl Emit {
 // The Vulkan environment the engine's SPIR-V targets, matching what the
 // backend's instance asks for.
 const SPIRV_TARGET_ENV: &str = "vulkan1.2";
+
+// A push-constant block's attribute.
+const PUSH_CONSTANT: &str = "[[vk::push_constant]]";
 
 /// The argument list after the source path and before `-Fo`.
 ///
@@ -112,6 +127,7 @@ pub(crate) fn command_args(
         "-E".to_string(),
         entry.to_string(),
         "-Zpc".to_string(),
+        push_constant_define(&emit.push_constant_attribute()),
     ];
     if warnings == Warnings::Deny {
         args.push("-WX".to_string());
@@ -139,6 +155,11 @@ pub(crate) fn command_args(
         args.push("-fspv-preserve-interface".to_string());
     }
     args
+}
+
+// The define naming how a push-constant block is declared.
+fn push_constant_define(attribute: &str) -> String {
+    format!("-DCN_PUSH_CONSTANT={attribute}")
 }
 
 /// Compile `src_name` (already written under `scratch`) into `out_name`,
@@ -175,6 +196,7 @@ pub(crate) fn preprocess(
             .current_dir(scratch)
             .arg(src_name)
             .arg("-P")
+            .arg(push_constant_define(PUSH_CONSTANT))
             .arg("-Fi")
             .arg(out_name),
         "dxc",
@@ -186,6 +208,32 @@ pub(crate) fn preprocess(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The WGSL legs declare push constants as a uniform buffer in the push
+    // group; every other leg, and the preprocessing, as push constants.
+    #[test]
+    fn only_the_wgsl_legs_lower_push_constants() {
+        let lowered = format!("-DCN_PUSH_CONSTANT=[[vk::binding(0,{PUSH_CONSTANT_GROUP})]]");
+        let pushed = push_constant_define(PUSH_CONSTANT);
+        for emit in [
+            Emit::Dxil,
+            Emit::SpirvForVulkan,
+            Emit::SpirvForMsl,
+            Emit::SpirvForWgsl,
+            Emit::SpirvWithVulkanLayout,
+            Emit::SpirvWithDxLayout,
+            Emit::SpirvWithWgslLayout,
+        ] {
+            let args = command_args(Stage::Pixel, "ps_6_0", "main", emit, Warnings::Deny);
+            let want = if emit.uses_wgsl_layout() {
+                &lowered
+            } else {
+                &pushed
+            };
+            assert!(args.contains(want), "{emit:?}: {args:?}");
+        }
+        assert_eq!(pushed, "-DCN_PUSH_CONSTANT=[[vk::push_constant]]");
+    }
 
     #[test]
     fn the_dxil_leg_asks_for_no_spirv_and_keeps_the_entry_name() {

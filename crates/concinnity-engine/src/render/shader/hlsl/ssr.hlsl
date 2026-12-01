@@ -59,7 +59,7 @@ struct SsrParams
 // The push constant leads so it lands on Metal's buffer(0), where every post
 // pass puts its params and where the host writes it. Vulkan binds the four
 // sources' textures at 0..3 and their samplers at 4..7.
-[[vk::push_constant]] ConstantBuffer<SsrParams> params : register(b0);
+CN_PUSH_CONSTANT ConstantBuffer<SsrParams> params : register(b0);
 
 [[vk::binding(0, 0)]] Texture2D<float4> scene : register(t0);
 [[vk::binding(4, 0)]] SamplerState scene_samp : register(s0);

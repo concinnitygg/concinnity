@@ -88,7 +88,7 @@ ConstantBuffer<ParticleParams> params : register(b1);
 #define ALBEDO_TEXTURE_REGISTER t1
 #else
 [[vk::binding(0, 0)]] ConstantBuffer<ParticleView> view : register(b1);
-[[vk::push_constant]] ConstantBuffer<ParticleParams> params : register(b2);
+CN_PUSH_CONSTANT ConstantBuffer<ParticleParams> params : register(b2);
 #define ALBEDO_TEXTURE_REGISTER t0
 #endif
 
@@ -180,7 +180,7 @@ ParticleVertexOut particle_vertex(uint vid : SV_VertexID, uint iid : SV_Instance
     // One pixel's width in world units at the particle: the projection's
     // vertical scale is the length of the clip-y row.
     float w = max(mul(view.vp, float4(center, 1.0)).w, 1e-4);
-    float pixel = 2.0 * w / max(length(view.vp[1].xyz) * view.cam_up.w, 1e-6);
+    float pixel = 2.0 * w / max(length(view.vp._m10_m11_m12) * view.cam_up.w, 1e-6);
     float wide = max(size, pixel);
     float tall = max(size + drift, pixel);
     color.a *= size * size / max(wide * tall, 1e-12);

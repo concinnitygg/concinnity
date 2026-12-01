@@ -57,7 +57,7 @@ struct ProbePrefilterParams
 // Vulkan pushes the params, DirectX hands them over as root constants at b0,
 // and Metal's encoder writes them to buffer(0) -- which is the slot the `b0`
 // register names there, so one declaration serves all three.
-[[vk::push_constant]] ConstantBuffer<ProbePrefilterParams> params : register(b0);
+CN_PUSH_CONSTANT ConstantBuffer<ProbePrefilterParams> params : register(b0);
 
 // Direction a face texel at (u, v) in [-1, 1] looks along, not normalized.
 // Mirrors `gfx::cubemap::face_dir`, which is also the hardware cube convention,

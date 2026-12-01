@@ -3,7 +3,8 @@
 //! bound to neutral stand-ins.
 //!
 //! The bindings follow `composite.hlsl`: the eight textures in group 0 at 0..7
-//! and their samplers at 8..15, the parameters as a uniform buffer in group 1.
+//! and their samplers at 8..15, the parameters as a uniform buffer in the push
+//! group.
 
 use concinnity_engine::gfx::render_types::CompositeParams;
 use concinnity_engine::render::output::color_lut::{IDENTITY_LUT, IDENTITY_LUT_SIZE};
@@ -11,7 +12,7 @@ use concinnity_engine::render::shader::programs::shared;
 
 use super::programs::Programs;
 use super::texture;
-use super::uniform::Uniform;
+use super::uniform::{self, Uniform};
 
 // The composite's texture inputs, by binding: the scene, then bloom, the color
 // grade, and the five G-buffer channels the channel views read.
@@ -46,7 +47,7 @@ impl CompositePass {
         let params = Uniform::new(device, "composite params", wgpu::ShaderStages::FRAGMENT);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("composite"),
-            bind_group_layouts: &[Some(&inputs_layout), Some(params.layout())],
+            bind_group_layouts: &uniform::with_push([&inputs_layout], params.layout()),
             immediate_size: 0,
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -124,7 +125,7 @@ impl CompositePass {
     pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.inputs, &[]);
-        pass.set_bind_group(1, self.params.group(), &[]);
+        pass.set_bind_group(uniform::PUSH_GROUP, self.params.group(), &[]);
         // A fullscreen triangle: three vertices, no vertex buffer.
         pass.draw(0..3, 0..1);
     }

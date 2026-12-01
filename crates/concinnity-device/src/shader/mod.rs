@@ -55,3 +55,5 @@ pub(crate) mod pipeline_cache;
 // The host binding layouts checked against what the shared sources declare.
 #[cfg(test)]
 mod abi_tests;
+#[cfg(test)]
+mod wgsl_tests;
