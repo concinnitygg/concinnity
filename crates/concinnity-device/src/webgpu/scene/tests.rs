@@ -1,5 +1,5 @@
 use super::buffers::{RecordFrame, SceneBuffers};
-use super::cull::{COMMAND_BYTES, CullFrame, CullPass, CullPrograms, CullShape};
+use super::cull::{COMMAND_BYTES, CullFrame, CullPass, CullPrograms, CullShape, CullViews};
 use super::indirect::draw_slots;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::components::ShadowUpdate;
@@ -22,6 +22,7 @@ use concinnity_engine::render::scene_state::{DrawList, SceneState};
 use concinnity_engine::render::shader::world_pipelines::WorldPipelines;
 use concinnity_engine::render::temporal::model_history::HistoryMode;
 use concinnity_engine::render::uniforms::DaylightBlock;
+use concinnity_engine::render::uniforms::cull::CullHiz;
 use concinnity_engine::transform::mat4_mul;
 
 // A triangle's draw at `x` along the view's right, one unit across.
@@ -72,10 +73,15 @@ fn draws() -> Vec<DrawObject> {
     ]
 }
 
-// The camera on the +z axis looking at the origin.
-fn frustum() -> Frustum {
+// The camera on the +z axis looking at the origin: its view-projection.
+fn view_proj() -> [[f32; 4]; 4] {
     let view = look_at([0.0, 0.0, 10.0], [0.0; 3], [0.0, 1.0, 0.0]);
-    Frustum::from_camera(mat4_mul(camera_projection(1.0, 1.0, 0.1), view), None)
+    mat4_mul(camera_projection(1.0, 1.0, 0.1), view)
+}
+
+// The camera's frustum.
+fn frustum() -> Frustum {
+    Frustum::from_camera(view_proj(), None)
 }
 
 // A culled scene of `draws()`: its buffers, the cull and the device.
@@ -85,6 +91,9 @@ struct Culled {
     state: SceneState,
     variants: GpuCullVariants,
     commands: usize,
+    // A one-texel depth pyramid, and how the cull tests against it.
+    pyramid: wgpu::Texture,
+    hiz: CullHiz,
     gpu: crate::webgpu::TestGpu,
 }
 
@@ -119,7 +128,25 @@ impl Culled {
             buckets: 1,
             skinned_base: concinnity_core::math::saturating_u32(buffers.records()),
         };
-        let cull = CullPass::new(&gpu.device, &gpu.queue, &programs, &buffers, shape, 2)
+        let pyramid = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("pyramid"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let views = CullViews {
+            pyramid: &pyramid.create_view(&wgpu::TextureViewDescriptor::default()),
+            shadow_views: 2,
+        };
+        let cull = CullPass::new(&gpu.device, &gpu.queue, &programs, &buffers, shape, views)
             .expect("the cull");
         let state = SceneState::new(
             DrawList::with_runtime_reserve(draws(), 0, 0),
@@ -135,6 +162,8 @@ impl Culled {
             state,
             variants,
             commands,
+            pyramid,
+            hiz: CullHiz::default(),
             gpu,
         })
     }
@@ -156,6 +185,7 @@ impl Culled {
             CullFrame {
                 frustum: frustum(),
                 cam_pos: [0.0, 0.0, 10.0],
+                hiz: self.hiz,
             },
         );
     }
@@ -215,6 +245,47 @@ fn the_cull_lists_what_the_view_sees() {
     assert_eq!(commands[0], [3, 1, 0, 0, 0]);
     assert_eq!(commands[1], [3, 1, 0, 0, 1]);
     assert!(commands[2..].iter().all(|c| *c == [0; 5]), "{commands:?}");
+}
+
+// The camera's lists after a cull against a pyramid holding `depth`
+// everywhere, through the camera's own view.
+fn culled_behind(depth: f32) -> Option<Vec<[u32; 5]>> {
+    let mut culled = Culled::new()?;
+    culled.gpu.queue.write_texture(
+        culled.pyramid.as_image_copy(),
+        bytemuck::bytes_of(&depth),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4),
+            rows_per_image: Some(1),
+        },
+        culled.pyramid.size(),
+    );
+    culled.hiz = CullHiz {
+        prev_view_proj: view_proj(),
+        hiz_size: [1.0, 1.0],
+        hiz_mip_count: 1,
+        hiz_enabled: 1,
+    };
+    let mut encoder = culled
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    culled.encode(&mut encoder);
+    let bytes = culled.commands as u64 * COMMAND_BYTES;
+    let bytes = culled.read(encoder, culled.cull.lists(), bytes);
+    Some(bytemuck::cast_slice(&bytes).to_vec())
+}
+
+// A pyramid whose depth is nearer than every record leaves them all out; one
+// at the far plane keeps what the frustum keeps.
+#[test]
+fn the_pyramid_leaves_out_what_lies_behind_it() {
+    use concinnity_engine::render::depth::{DEPTH_FAR, DEPTH_NEAR};
+    let (Some(open), Some(walled)) = (culled_behind(DEPTH_FAR), culled_behind(DEPTH_NEAR)) else {
+        return;
+    };
+    assert_eq!(open[..2], [[3, 1, 0, 0, 0], [3, 1, 0, 0, 1]]);
+    assert!(walled.iter().all(|c| *c == [0; 5]), "{walled:?}");
 }
 
 // A shadow view culled against a light frustum lists every record in it, in
@@ -601,6 +672,9 @@ struct Shot {
     lights: Vec<GpuLight>,
     spot_shadows: Vec<concinnity_engine::gfx::render_types::SpotShadowData>,
     moved: Option<LightData>,
+    earlier_frames: u32,
+    frames_after_resize: Option<u32>,
+    hidden_before_resize: bool,
     shadows: ShadowParams,
     environment: Option<Vec<u8>>,
     mode: ViewMode,
@@ -617,6 +691,9 @@ impl Shot {
             lights: Vec::new(),
             spot_shadows: Vec::new(),
             moved: None,
+            earlier_frames: 0,
+            frames_after_resize: None,
+            hidden_before_resize: false,
             shadows: ShadowParams {
                 map_size: 0,
                 far_map_size: 0,
@@ -636,6 +713,12 @@ impl Shot {
 // given, or `None` without the compilers or a GPU. The renderer's depth
 // starts a texel across, so each render also draws after a resize.
 fn render(shot: Shot) -> Option<Vec<u8>> {
+    rendered(shot).map(|(texels, _)| texels)
+}
+
+// `shot` as `render` draws it, with the camera's indirect commands for the
+// frame read back.
+fn rendered(shot: Shot) -> Option<(Vec<u8>, Vec<[u32; 5]>)> {
     use super::renderer::{SceneInit, ScenePlan, ScenePrograms, SceneRenderer};
     use concinnity_engine::render::frame::plan::CameraInputs;
     if !crate::webgpu::compilers_or_skip() {
@@ -683,8 +766,8 @@ fn render(shot: Shot) -> Option<Vec<u8>> {
         (format, shot.path),
     )
     .expect("the scene");
-    renderer.resize(&gpu.device, (SIDE, SIDE));
-    let frame = ScenePlan {
+    renderer.resize(&gpu.device, &gpu.queue, (SIDE, SIDE));
+    let frame_with = |world_hidden| ScenePlan {
         camera: CameraInputs {
             view: look_at([0.0, 0.0, 5.0], [0.0; 3], [0.0, 1.0, 0.0]),
             position: [0.0, 0.0, 5.0],
@@ -695,8 +778,9 @@ fn render(shot: Shot) -> Option<Vec<u8>> {
         },
         elapsed: 0.0,
         size: [SIDE, SIDE],
-        world_hidden: shot.world_hidden,
+        world_hidden,
     };
+    let frame = frame_with(shot.world_hidden);
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("scene"),
         size: wgpu::Extent3d {
@@ -712,16 +796,33 @@ fn render(shot: Shot) -> Option<Vec<u8>> {
         view_formats: &[],
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-    // A move lands between two frames, as the engine moves lights: a frame
-    // drawn with the lights as built, then the rewrite and a fresh spot
-    // schedule.
-    if let Some(data) = shot.moved {
-        let plan = renderer.plan(&frame).expect("the first plan");
+    // A frame drawn and closed ahead of the one read back, as the frame
+    // driver closes each.
+    let earlier_frame = |renderer: &mut SceneRenderer, world_hidden: bool| {
+        let plan = renderer
+            .plan(&frame_with(world_hidden))
+            .expect("an earlier plan");
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         renderer.record(&gpu.queue, &mut encoder, &view, &plan);
         gpu.queue.submit([encoder.finish()]);
+        renderer.state_mut().planner.finish(plan);
+    };
+    for _ in 0..shot.earlier_frames {
+        earlier_frame(&mut renderer, shot.hidden_before_resize);
+    }
+    if let Some(frames) = shot.frames_after_resize {
+        renderer.resize(&gpu.device, &gpu.queue, (SIDE, SIDE));
+        for _ in 0..frames {
+            earlier_frame(&mut renderer, shot.world_hidden);
+        }
+    }
+    // A move lands between two frames, as the engine moves lights: a frame
+    // drawn with the lights as built, then the rewrite and a fresh spot
+    // schedule.
+    if let Some(data) = shot.moved {
+        earlier_frame(&mut renderer, shot.world_hidden);
         renderer
             .rewrite_lights(&gpu.queue, &data)
             .expect("the same lights");
@@ -752,9 +853,26 @@ fn render(shot: Shot) -> Option<Vec<u8>> {
         },
         u64::from(ROW * SIDE),
     );
+    let lists = renderer.camera_lists();
+    let size = lists.size();
+    let encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let commands = crate::webgpu::read_back(
+        &gpu,
+        encoder,
+        |encoder, readback| encoder.copy_buffer_to_buffer(lists, 0, readback, 0, size),
+        size,
+    );
     let error = pollster::block_on(scope.pop());
     assert!(error.is_none(), "{error:?}");
-    Some(texels)
+    let commands = commands
+        .as_chunks::<{ size_of::<[u32; 5]>() }>()
+        .0
+        .iter()
+        .map(|command| bytemuck::pod_read_unaligned(command))
+        .collect();
+    Some((texels, commands))
 }
 
 // The Rgba16Float texel at `x`, `y` of a target `render` read back.
@@ -785,6 +903,68 @@ fn the_scene_draws_the_square_bundled_or_direct() {
         background,
         "the square is drawn"
     );
+}
+
+// The records the camera's lists draw this frame: each kept command's first
+// instance, in list order.
+fn listed(commands: &[[u32; 5]]) -> Vec<u32> {
+    commands
+        .iter()
+        .filter(|command| command[1] > 0)
+        .map(|command| command[4])
+        .collect()
+}
+
+// A wall and the square it hides, drawn after `earlier_frames` closed
+// frames, with the world hidden where `hidden_before_resize`, and, where
+// given, a resize and that many more.
+fn occluded(
+    earlier_frames: u32,
+    frames_after_resize: Option<u32>,
+    hidden_before_resize: bool,
+) -> Option<(Vec<u8>, Vec<u32>)> {
+    // A wall filling the view, and a small square behind its middle, so every
+    // pyramid texel the square's bounds reach holds the wall.
+    let mut wall = square_at(1.0, [1.0, 0.0, 0.0]);
+    wall.model[0][0] = 8.0;
+    wall.model[1][1] = 8.0;
+    wall.bb_min = [-8.0, -8.0, 0.9];
+    wall.bb_max = [8.0, 8.0, 1.1];
+    let mut hidden = square_at(-1.0, [0.0, 1.0, 0.0]);
+    hidden.model[0][0] = 0.25;
+    hidden.model[1][1] = 0.25;
+    hidden.bb_min = [-0.25, -0.25, -1.1];
+    hidden.bb_max = [0.25, 0.25, -0.9];
+    rendered(Shot {
+        earlier_frames,
+        frames_after_resize,
+        hidden_before_resize,
+        ..Shot::of(vec![wall, hidden])
+    })
+    .map(|(texels, commands)| (texels, listed(&commands)))
+}
+
+// The first frame has no pyramid and lists both squares; a later one culls
+// the hidden square against the pyramid the earlier frames built and draws
+// the same image. A resize drops the history, so the frame after it lists
+// both again. The frames after a resize cull against the rebuilt pyramid:
+// before it the world was hidden, so the old pyramid holds only the far
+// plane and a cull still reading it would keep the square.
+#[test]
+fn a_later_frame_culls_what_the_pyramid_hides() {
+    let (Some(first), Some(later), Some(resized), Some(rebuilt)) = (
+        occluded(0, None, false),
+        occluded(2, None, false),
+        occluded(2, Some(0), false),
+        occluded(2, Some(2), true),
+    ) else {
+        return;
+    };
+    assert_eq!(first.1, [0, 1], "no pyramid yet");
+    assert_eq!(later.1, [0], "the hidden square is culled");
+    assert_eq!(later.0, first.0, "the same image");
+    assert_eq!(resized.1, [0, 1], "the history dropped on resize");
+    assert_eq!(rebuilt.1, [0], "culled against the rebuilt pyramid");
 }
 
 // The nearer of two squares covers the farther, whichever draws first.

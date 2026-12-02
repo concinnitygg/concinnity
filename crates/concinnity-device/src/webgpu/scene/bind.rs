@@ -11,6 +11,12 @@ pub(super) enum Entry<'a> {
         wgpu::TextureViewDimension,
         &'a wgpu::TextureView,
     ),
+    /// A storage texture view of a format, with its access.
+    StorageTexture(
+        wgpu::StorageTextureAccess,
+        wgpu::TextureFormat,
+        &'a wgpu::TextureView,
+    ),
     /// A sampler.
     Sampler(wgpu::SamplerBindingType, &'a wgpu::Sampler),
 }
@@ -34,6 +40,11 @@ impl<'a> Entry<'a> {
                 view_dimension: *view_dimension,
                 multisampled: false,
             },
+            Self::StorageTexture(access, format, _) => wgpu::BindingType::StorageTexture {
+                access: *access,
+                format: *format,
+                view_dimension: wgpu::TextureViewDimension::D2,
+            },
             Self::Sampler(ty, _) => wgpu::BindingType::Sampler(*ty),
         }
     }
@@ -41,7 +52,9 @@ impl<'a> Entry<'a> {
     fn resource(&self) -> wgpu::BindingResource<'a> {
         match self {
             Self::Buffer(_, binding) => wgpu::BindingResource::Buffer(binding.clone()),
-            Self::Texture(.., view) => wgpu::BindingResource::TextureView(view),
+            Self::Texture(.., view) | Self::StorageTexture(.., view) => {
+                wgpu::BindingResource::TextureView(view)
+            }
             Self::Sampler(_, sampler) => wgpu::BindingResource::Sampler(sampler),
         }
     }

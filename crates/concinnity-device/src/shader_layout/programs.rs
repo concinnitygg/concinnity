@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use crate::shader::source;
 use concinnity_core::platform::Platform;
-use concinnity_engine::render::shader::programs::{ShaderProgram, metal, shared};
+use concinnity_engine::render::shader::programs::{ShaderProgram, hiz_chain, shared};
 use concinnity_engine::render::shader::source::Splice;
 use concinnity_shader::layout::StructLayout;
 
@@ -370,7 +370,7 @@ pub(super) static VIEW_SAMPLES: Program = Program {
 };
 
 pub(super) static HIZ_INIT_SINGLE: Program = Program {
-    row: &metal::HIZ_INIT_SINGLE,
+    row: &hiz_chain::HIZ_INIT_SINGLE,
     splices: &[],
 };
 

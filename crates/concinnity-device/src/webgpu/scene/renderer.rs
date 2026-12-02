@@ -28,13 +28,15 @@ use concinnity_engine::render::light::state::LightState;
 use concinnity_engine::render::material_params::MaterialParamTable;
 use concinnity_engine::render::render_graph::{FrameContent, ResidentFeatures};
 use concinnity_engine::render::scene_state::{DrawList, SceneState};
-use concinnity_engine::render::shader::programs::{ShaderProgram, shared};
+use concinnity_engine::render::shader::programs::{ShaderProgram, hiz_chain, shared};
 use concinnity_engine::render::shader::world_pipelines::WorldPipelines;
+use concinnity_engine::render::uniforms::cull::CullHiz;
 
 use super::buffers::{RecordFrame, SceneBuffers};
-use super::cull::{CullFrame, CullPass, CullPrograms, CullShape};
+use super::cull::{CullFrame, CullPass, CullPrograms, CullShape, CullViews};
 use super::environment::{Environment, SkyInit};
 use super::fallbacks::FallbackBindings;
+use super::hiz::{HizKernels, Pyramid};
 use super::light_bins::{BinInputs, LightBins};
 use super::lights::{LightTables, Lights};
 use super::main_pass::{DEPTH_FORMAT, MainBlocks, MainPass, MainPrograms, MainScene};
@@ -67,6 +69,8 @@ pub(in crate::webgpu) struct ScenePrograms {
     light_cull: wgpu::ShaderModule,
     sky_vertex: wgpu::ShaderModule,
     sky_fragment: wgpu::ShaderModule,
+    hiz_init: wgpu::ShaderModule,
+    hiz_downsample: wgpu::ShaderModule,
 }
 
 impl ScenePrograms {
@@ -90,6 +94,8 @@ impl ScenePrograms {
             light_cull: module(&shared::LIGHT_CULL)?,
             sky_vertex: module(&shared::SKY_VERT)?,
             sky_fragment: module(&shared::SKY_FRAG)?,
+            hiz_init: module(&hiz_chain::HIZ_INIT_SINGLE)?,
+            hiz_downsample: module(&hiz_chain::HIZ_DOWNSAMPLE)?,
         })
     }
 }
@@ -147,6 +153,8 @@ pub(in crate::webgpu) struct SceneRenderer {
     path: DrawPath,
     bundle: Option<wgpu::RenderBundle>,
     depth: wgpu::TextureView,
+    hiz: HizKernels,
+    pyramid: Pyramid,
     color_format: wgpu::TextureFormat,
     lights: LightTables,
     shadows: Option<Shadows>,
@@ -202,6 +210,9 @@ impl SceneRenderer {
         let commands = region_commands(&variants.regions, pipelines.bucket_count());
         let cascade_size = init.shadows.map_size.min(limits.max_texture_dimension_2d);
         let records = saturating_u32(buffers.records());
+        let hiz = HizKernels::new(device, (&programs.hiz_init, &programs.hiz_downsample));
+        let depth = depth_target(device, (1, 1));
+        let pyramid = Pyramid::new(device, queue, &hiz, &depth, [1, 1]);
         let cull = CullPass::new(
             device,
             queue,
@@ -212,7 +223,10 @@ impl SceneRenderer {
                 buckets: saturating_u32(pipelines.bucket_count()),
                 skinned_base: records,
             },
-            shadow_views(cascade_size, init.spot_shadows),
+            CullViews {
+                pyramid: pyramid.view(),
+                shadow_views: shadow_views(cascade_size, init.spot_shadows),
+            },
         )?;
         let block = |label, size: usize| {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -346,7 +360,9 @@ impl SceneRenderer {
             blocks,
             path,
             bundle: None,
-            depth: depth_target(device, (1, 1)),
+            depth,
+            hiz,
+            pyramid,
             color_format,
             lights,
             shadows,
@@ -395,6 +411,7 @@ impl SceneRenderer {
                 shadow: self.shadows.as_ref().is_some_and(|s| s.cascade_size() > 0),
                 shadow_map_size: self.shadows.as_ref().map_or(0, Shadows::cascade_size),
                 cull: true,
+                hiz: true,
                 ..ResidentFeatures::default()
             },
             content: FrameContent {
@@ -443,16 +460,47 @@ impl SceneRenderer {
         self.lights.spot_count()
     }
 
-    /// Size the depth target for a scene target `size` pixels across.
-    pub(in crate::webgpu) fn resize(&mut self, device: &wgpu::Device, size: (u32, u32)) {
+    /// The camera's indirect lists, as the last frame's cull wrote them.
+    #[cfg(test)]
+    pub(in crate::webgpu) fn camera_lists(&self) -> &wgpu::Buffer {
+        self.cull.lists()
+    }
+
+    /// Size the depth target and the depth pyramid over it for a scene target
+    /// `size` pixels across, and drop the occlusion history, which no longer
+    /// matches the pyramid.
+    pub(in crate::webgpu) fn resize(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        size: (u32, u32),
+    ) {
         self.depth = depth_target(device, size);
+        self.pyramid = Pyramid::new(device, queue, &self.hiz, &self.depth, [size.0, size.1]);
+        self.cull
+            .rebind_pyramid(device, &self.buffers, self.pyramid.view());
+        self.state.planner.invalidate_occlusion();
+    }
+
+    // How this frame's cull tests against the pyramid the last frame built:
+    // through that frame's view, once there is one.
+    fn hiz_test(&self) -> CullHiz {
+        let occlusion = self.state.planner.temporal().occlusion();
+        let [width, height] = self.pyramid.size();
+        CullHiz {
+            prev_view_proj: occlusion.prev_view_proj(),
+            hiz_size: [width as f32, height as f32],
+            hiz_mip_count: self.pyramid.mip_count(),
+            hiz_enabled: u32::from(occlusion.valid()),
+        }
     }
 
     /// Record `plan`'s scene into `color` on `encoder`: the records packed,
     /// the camera's cull, the cull and depth pass of each shadow slice the
     /// planner redraws, the local lights binned into clusters while the plan
-    /// shades by them, and the main pass over the background, the environment
-    /// drawn behind it where the world shows it. The packing's time
+    /// shades by them, the main pass over the background, the environment
+    /// drawn behind it where the world shows it, and the depth pyramid the
+    /// next frame's cull tests against. The packing's time
     /// goes into the scene's frame spans.
     pub(in crate::webgpu) fn record(
         &mut self,
@@ -489,6 +537,7 @@ impl SceneRenderer {
                 CullFrame {
                     frustum: plan.camera.frustum,
                     cam_pos: plan.cam_pos,
+                    hiz: self.hiz_test(),
                 },
             );
             if let Some(shadows) = &self.shadows {
@@ -524,6 +573,21 @@ impl SceneRenderer {
             self.bins.encode(encoder);
         }
 
+        self.draw_main(encoder, color, background, plan.records.is_some());
+        // Built every frame the planner closes, a frame that draws nothing
+        // too, so the next cull never tests against a stale view's depth.
+        self.hiz.encode(encoder, &self.pyramid);
+    }
+
+    // The main pass into `color` over `background`, drawing the scene where
+    // `drawn`, with the sky behind it.
+    fn draw_main(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        color: &wgpu::TextureView,
+        background: wgpu::Color,
+        drawn: bool,
+    ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("main"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -539,7 +603,7 @@ impl SceneRenderer {
                 view: &self.depth,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(DEPTH_CLEAR),
-                    store: wgpu::StoreOp::Discard,
+                    store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: None,
             }),
@@ -547,7 +611,7 @@ impl SceneRenderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        if plan.records.is_some() {
+        if drawn {
             match &self.bundle {
                 Some(bundle) => pass.execute_bundles([bundle]),
                 None => self.main.draw(
@@ -645,7 +709,7 @@ fn depth_target(device: &wgpu::Device, size: (u32, u32)) -> wgpu::TextureView {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         })
         .create_view(&wgpu::TextureViewDescriptor::default())

@@ -146,7 +146,7 @@ impl WebGpuContext {
             self.canvas.surface.configure(&self.device, &self.config);
             self.frame.resize(&self.device, size);
             if let Some(scene) = self.scene.as_mut() {
-                scene.resize(&self.device, size);
+                scene.resize(&self.device, &self.queue, size);
             }
             self.configured = Some(size);
         }

@@ -43,6 +43,9 @@ pub mod commands;
 /// with.
 pub mod spd;
 
+/// The per-mip Hi-Z chain Metal and WebGPU build the depth pyramid with.
+pub mod hiz_chain;
+
 /// What every backend compiles for a world `Shader`.
 pub mod surface;
 

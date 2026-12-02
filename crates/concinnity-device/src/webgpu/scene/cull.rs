@@ -8,8 +8,8 @@
 //!
 //! WebGPU draws no list by a GPU-written count, so a pass draws every slot of
 //! a list: the lists are zeroed ahead of the scatter, and a slot the cull kept
-//! nothing for draws no instances. The occlusion test waits for a depth
-//! pyramid, which this pass binds a stand-in for, with the test off.
+//! nothing for draws no instances. The camera's cull also leaves out what lies
+//! behind the depth pyramid the last frame built, once there is one.
 
 use concinnity_core::math::saturating_u32;
 use concinnity_engine::gfx::cull_status::CullStatus;
@@ -76,9 +76,18 @@ pub(in crate::webgpu) struct CullPass {
     scatter: Kernel,
     main: View,
     shadow_views: Vec<View>,
+    hiz: wgpu::Buffer,
     records: u32,
     buckets: u32,
     skinned_base: u32,
+}
+
+/// What the culls read beside the scene: the depth pyramid the camera's tests
+/// against, and how many shadow views cull.
+#[derive(Clone, Copy)]
+pub(in crate::webgpu) struct CullViews<'a> {
+    pub(in crate::webgpu) pyramid: &'a wgpu::TextureView,
+    pub(in crate::webgpu) shadow_views: usize,
 }
 
 /// The shape of the camera's lists: their commands, the shader buckets
@@ -125,13 +134,13 @@ type Groups<'a> = [Vec<Binding<'a>>; GROUPS - 1];
 // What the kernels bind beside a view's own buffers.
 struct Shared<'a> {
     scene: &'a SceneBuffers,
-    pyramid: wgpu::TextureView,
-    hiz: wgpu::Buffer,
+    pyramid: &'a wgpu::TextureView,
+    hiz: &'a wgpu::Buffer,
 }
 
 impl Shared<'_> {
-    // The camera's cull: every record against its frustum, with the Hi-Z
-    // stand-in.
+    // The camera's cull: every record against its frustum and the depth
+    // pyramid.
     fn early<'a>(&'a self, view: &'a ViewBuffers) -> Groups<'a> {
         [
             self.records_and_scratch(view, true),
@@ -141,10 +150,10 @@ impl Shared<'_> {
                     Entry::Texture(
                         wgpu::TextureSampleType::Float { filterable: false },
                         wgpu::TextureViewDimension::D2,
-                        &self.pyramid,
+                        self.pyramid,
                     ),
                 ),
-                (1, Entry::buffer(Uniform, &self.hiz)),
+                (1, Entry::buffer(Uniform, self.hiz)),
             ],
             Vec::new(),
         ]
@@ -258,30 +267,16 @@ impl CullPass {
         programs: &CullPrograms,
         scene: &SceneBuffers,
         shape: CullShape,
-        shadow_views: usize,
+        views: CullViews<'_>,
     ) -> RenderResult<Self> {
         require_first_instance(device.features())?;
         let records = scene.records();
         let uniform = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
+        let hiz = buffer(device, "cull hiz", size_of::<CullHiz>() as u64, uniform);
         let shared = Shared {
             scene,
-            pyramid: device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some("cull hiz stand-in"),
-                    size: wgpu::Extent3d {
-                        width: 1,
-                        height: 1,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: wgpu::TextureFormat::R32Float,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                })
-                .create_view(&wgpu::TextureViewDescriptor::default()),
-            hiz: buffer(device, "cull hiz", size_of::<CullHiz>() as u64, uniform),
+            pyramid: views.pyramid,
+            hiz: &hiz,
         };
         let main = ViewBuffers::new(
             device,
@@ -310,7 +305,7 @@ impl CullPass {
             bytemuck::bytes_of(&compact(shape.buckets)),
         );
         let main = shared.view(device, [&cull, &scan, &scatter], true, main);
-        let shadow_views = (0..shadow_views)
+        let shadow_views = (0..views.shadow_views)
             .map(|_| {
                 let buffers = ViewBuffers::new(
                     device,
@@ -330,10 +325,30 @@ impl CullPass {
             scatter,
             main,
             shadow_views,
+            hiz,
             records,
             buckets: shape.buckets,
             skinned_base: shape.skinned_base,
         })
+    }
+
+    /// Bind the camera's cull to `pyramid`, a rebuilt pyramid over `scene`'s
+    /// new depth target.
+    pub(in crate::webgpu) fn rebind_pyramid(
+        &mut self,
+        device: &wgpu::Device,
+        scene: &SceneBuffers,
+        pyramid: &wgpu::TextureView,
+    ) {
+        let shared = Shared {
+            scene,
+            pyramid,
+            hiz: &self.hiz,
+        };
+        let groups = shared.early(&self.main.buffers);
+        self.main.cull = self
+            .cull
+            .bind(device, "cull", groups, &self.main.buffers.params);
     }
 
     /// The lists the camera's passes draw from: the commands, then each
@@ -348,7 +363,8 @@ impl CullPass {
     }
 
     /// Queue `view`'s parameters and record the cull of every record against
-    /// it, then the packing of what it keeps into the camera's lists.
+    /// its frustum and the depth pyramid, then the packing of what it keeps
+    /// into the camera's lists.
     pub(in crate::webgpu) fn encode(
         &self,
         queue: &wgpu::Queue,
@@ -365,6 +381,7 @@ impl CullPass {
             cam_pos: view.cam_pos,
         };
         queue.write_buffer(&self.main.buffers.params, 0, bytemuck::bytes_of(&params));
+        queue.write_buffer(&self.hiz, 0, bytemuck::bytes_of(&view.hiz));
         encoder.clear_buffer(
             &self.main.buffers.lists,
             0,
@@ -424,6 +441,8 @@ pub(in crate::webgpu) struct CullFrame {
     pub(in crate::webgpu) frustum: Frustum,
     /// Where the camera is.
     pub(in crate::webgpu) cam_pos: [f32; 3],
+    /// How the records are tested against the depth pyramid.
+    pub(in crate::webgpu) hiz: CullHiz,
 }
 
 impl ViewBuffers {

@@ -8,7 +8,7 @@ use concinnity_core::platform::Platform;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 pub(super) use concinnity_engine::render::shader::programs::ShaderProgram;
 use concinnity_engine::render::shader::programs::Variant;
-pub(super) use concinnity_engine::render::shader::programs::metal::{
+pub(super) use concinnity_engine::render::shader::programs::hiz_chain::{
     HIZ_DOWNSAMPLE, HIZ_INIT_MSAA, HIZ_INIT_SINGLE,
 };
 pub(super) use concinnity_engine::render::shader::programs::shared::*;

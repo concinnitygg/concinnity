@@ -1,7 +1,7 @@
 //! The engine programs as WGSL. [`TABLE`] is what the WebGPU backend compiles
 //! and an export ships: the programs a frame with no scene draws, the text
 //! overlay and the composite onto the canvas, and the scene's GPU culls, main
-//! pass, shadow maps, light binning and environment sky.
+//! pass, shadow maps, light binning, environment sky and Hi-Z pyramid.
 //! [`SCENE`] is the scene programs that compile to WGSL a browser accepts.
 //!
 //! The backend's programs compile ahead of time through the shipped shader
@@ -12,7 +12,7 @@
 //! leg (see `CN_PUSH_CONSTANT`), since a browser accepts immediates only behind a
 //! feature.
 
-use super::{ShaderProgram, Table, commands, shared};
+use super::{ShaderProgram, Table, commands, hiz_chain, shared};
 
 static PROGRAMS: &[&ShaderProgram] = &[
     &shared::FULLSCREEN_VERT,
@@ -29,6 +29,8 @@ static PROGRAMS: &[&ShaderProgram] = &[
     &shared::LIGHT_CULL,
     &shared::SKY_VERT,
     &shared::SKY_FRAG,
+    &hiz_chain::HIZ_INIT_SINGLE,
+    &hiz_chain::HIZ_DOWNSAMPLE,
 ];
 
 /// Everything the WebGPU backend compiles.

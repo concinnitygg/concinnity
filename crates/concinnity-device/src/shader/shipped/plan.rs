@@ -136,6 +136,8 @@ mod tests {
                 "light_cull.hlsl",
                 "sky_vert.hlsl",
                 "sky_frag.hlsl",
+                "hiz_init_single.hlsl",
+                "hiz_downsample.hlsl",
             ]
         );
         assert!(

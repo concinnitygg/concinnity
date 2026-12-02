@@ -17,13 +17,15 @@
 // dispatches. Each workgroup reduces a 32x32 tile of its base level through
 // six levels: two in registers (each thread owns a 2x2 patch) and four more
 // through threadgroup memory. Vulkan and DirectX build the pyramid this way;
-// Metal still runs the per-mip chain above.
+// Metal and WebGPU run the per-mip chain above, WebGPU because the SPD kernels
+// bind more storage textures than a browser allows a stage.
 //
 // Metal takes its index from each resource's `register()` number, so the init
 // and downsample kernels read their source at texture(0) and write at
 // texture(1) with the params at buffer(0), which is what `metal/hiz.rs` binds.
-// The SPD trio is Vulkan and DirectX only, where `register()` names the D3D
-// slot and `[[vk::binding]]` the descriptor.
+// WebGPU binds them at the `[[vk::binding]]`s, with the params in the push
+// group. The SPD trio is Vulkan and DirectX only, where `register()` names the
+// D3D slot and `[[vk::binding]]` the descriptor.
 //
 // Every reduction keeps the farthest depth (`depth_farther`), so a Hi-Z texel
 // bounds the farthest visible surface in its region and the cull can only be
@@ -99,7 +101,8 @@ Texture2D<float> src_depth : register(t0);
 
 #elif defined(HIZ_DOWNSAMPLE)
 
-// Previous Hi-Z mip, bound as a single-level view (read-only storage image).
+// Previous Hi-Z mip, bound as a single-level storage view the kernel only
+// reads.
 [[vk::binding(0, 0)]] [[vk::image_format("r32f")]]
 RWTexture2D<float> src_hiz : register(u0);
 

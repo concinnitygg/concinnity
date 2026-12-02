@@ -14,7 +14,7 @@
 //! where Vulkan and DirectX read the multisampled original, so each compiles
 //! once, under `USE_MSAA 0`.
 
-use super::{ShaderProgram, Table, shared};
+use super::{Table, hiz_chain, shared};
 
 /// Where each member of the bindless main pass's texture argument buffer
 /// (`buffer(7)` in `main_bindless.hlsl`) sits, by `[[id(n)]]`. The fixed
@@ -53,39 +53,9 @@ pub mod bindless_textures {
     }
 }
 
-// Metal builds the Hi-Z pyramid a mip at a time: an init kernel, chosen by the
-// main pass's sample count, then one downsample dispatch per level.
-/// `hiz_init_msaa` from `hiz_build.hlsl`.
-pub static HIZ_INIT_MSAA: ShaderProgram = ShaderProgram {
-    file: "hiz_build.hlsl",
-    entry: "hiz_init_msaa",
-    label: "hiz_init_msaa.hlsl",
-    gates: &["HIZ_INIT_MSAA"],
-    msaa: false,
-};
-/// `hiz_init_single` from `hiz_build.hlsl`.
-pub static HIZ_INIT_SINGLE: ShaderProgram = ShaderProgram {
-    file: "hiz_build.hlsl",
-    entry: "hiz_init_single",
-    label: "hiz_init_single.hlsl",
-    gates: &["HIZ_INIT_SINGLE"],
-    msaa: false,
-};
-/// `hiz_downsample` from `hiz_build.hlsl`.
-pub static HIZ_DOWNSAMPLE: ShaderProgram = ShaderProgram {
-    file: "hiz_build.hlsl",
-    entry: "hiz_downsample",
-    label: "hiz_downsample.hlsl",
-    gates: &["HIZ_DOWNSAMPLE"],
-    msaa: false,
-};
-
-/// Every program in this module.
-pub static ALL: &[&ShaderProgram] = &[&HIZ_INIT_MSAA, &HIZ_INIT_SINGLE, &HIZ_DOWNSAMPLE];
-
 /// Everything the Metal backend compiles.
 pub static TABLE: Table = Table {
-    programs: &[shared::ALL, ALL],
+    programs: &[shared::ALL, hiz_chain::ALL],
     msaa: &[false],
 };
 
@@ -119,10 +89,5 @@ mod tests {
         assert_eq!(fixed.len(), b::FIXED);
         assert_eq!(b::pool(0), b::FIXED);
         assert_eq!(b::pool(1023), 1033);
-    }
-
-    #[test]
-    fn every_declared_program_is_in_the_table() {
-        super::super::declared::assert_table_is_complete(include_str!("metal.rs"));
     }
 }
