@@ -133,6 +133,7 @@ mod tests {
                 "main_bindless_vert.hlsl",
                 "main_bindless_frag.hlsl",
                 "shadow_vert_bindless.hlsl",
+                "light_cull.hlsl",
             ]
         );
         assert!(

@@ -10,6 +10,7 @@ mod buffers;
 mod cull;
 mod fallbacks;
 mod indirect;
+mod light_bins;
 mod lights;
 mod main_pass;
 mod renderer;

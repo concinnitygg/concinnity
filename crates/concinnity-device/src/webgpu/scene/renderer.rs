@@ -34,6 +34,7 @@ use concinnity_engine::render::shader::world_pipelines::WorldPipelines;
 use super::buffers::{RecordFrame, SceneBuffers};
 use super::cull::{CullFrame, CullPass, CullPrograms, CullShape};
 use super::fallbacks::FallbackBindings;
+use super::light_bins::{BinInputs, LightBins};
 use super::lights::{LightTables, Lights};
 use super::main_pass::{DEPTH_FORMAT, MainBlocks, MainPass, MainPrograms, MainScene};
 use super::shadow_pass::ShadowScene;
@@ -62,6 +63,7 @@ pub(in crate::webgpu) struct ScenePrograms {
     vertex: wgpu::ShaderModule,
     fragment: wgpu::ShaderModule,
     shadow: wgpu::ShaderModule,
+    light_cull: wgpu::ShaderModule,
 }
 
 impl ScenePrograms {
@@ -82,6 +84,7 @@ impl ScenePrograms {
             vertex: module(&shared::MAIN_BINDLESS_VERT)?,
             fragment: module(&shared::MAIN_BINDLESS_FRAG)?,
             shadow: module(&shared::SHADOW_VERT_BINDLESS)?,
+            light_cull: module(&shared::LIGHT_CULL)?,
         })
     }
 }
@@ -138,6 +141,7 @@ pub(in crate::webgpu) struct SceneRenderer {
     color_format: wgpu::TextureFormat,
     lights: LightTables,
     shadows: Option<Shadows>,
+    bins: LightBins,
 }
 
 // The uniform blocks the main pass reads, written each frame.
@@ -248,6 +252,15 @@ impl SceneRenderer {
                 spot: init.spot_shadows,
             },
         );
+        let bins = LightBins::new(
+            device,
+            &programs.light_cull,
+            &BinInputs {
+                params: &blocks.cluster,
+                lights: &lights.local,
+                probes: &fallbacks.storage,
+            },
+        );
         let main = MainPass::new(
             device,
             &MainPrograms {
@@ -274,6 +287,7 @@ impl SceneRenderer {
                     .as_ref()
                     .and_then(Shadows::spots)
                     .unwrap_or(&fallbacks.depth_array),
+                clusters: bins.lists(),
             },
             &fallbacks,
         );
@@ -313,6 +327,7 @@ impl SceneRenderer {
             color_format,
             lights,
             shadows,
+            bins,
         };
         renderer.bundle = renderer.record_bundle(device);
         if renderer.path == DrawPath::Bundle
@@ -411,7 +426,8 @@ impl SceneRenderer {
 
     /// Record `plan`'s scene into `color` on `encoder`: the records packed,
     /// the camera's cull, the cull and depth pass of each shadow slice the
-    /// planner redraws, and the main pass over the background. The packing's time
+    /// planner redraws, the local lights binned into clusters while the plan
+    /// shades by them, and the main pass over the background. The packing's time
     /// goes into the scene's frame spans.
     pub(in crate::webgpu) fn record(
         &mut self,
@@ -478,12 +494,10 @@ impl SceneRenderer {
             0,
             bytemuck::bytes_of(&self.state.planner.shadow.uniforms),
         );
-        // No light lists are binned yet, so every local light is walked.
-        let cluster = ClusterParams {
-            use_clusters: 0,
-            ..plan.cluster
-        };
-        queue.write_buffer(&self.blocks.cluster, 0, bytemuck::bytes_of(&cluster));
+        queue.write_buffer(&self.blocks.cluster, 0, bytemuck::bytes_of(&plan.cluster));
+        if plan.records.is_some() && plan.clustered {
+            self.bins.encode(encoder);
+        }
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("main"),
