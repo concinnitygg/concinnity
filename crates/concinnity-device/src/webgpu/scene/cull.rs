@@ -3,8 +3,8 @@
 //! turns those counts into each group's place in its stream's list, and the
 //! scatter writes the kept records' indirect commands there
 //! (`cull.hlsl`, `cull_compact.hlsl`). The camera's view and each shadow
-//! cascade's have their own lists; a cascade culls against the light alone,
-//! into one stream.
+//! view, a sun cascade or a spot's slice, have their own lists; a shadow view
+//! culls against the light alone, into one stream.
 //!
 //! WebGPU draws no list by a GPU-written count, so a pass draws every slot of
 //! a list: the lists are zeroed ahead of the scatter, and a slot the cull kept
@@ -15,8 +15,7 @@ use concinnity_core::math::saturating_u32;
 use concinnity_engine::gfx::cull_status::CullStatus;
 use concinnity_engine::gfx::frustum::Frustum;
 use concinnity_engine::gfx::render_types::{
-    COUNT_SLOT_BYTES, GpuCompactParams, NUM_SHADOW_CASCADES, count_slot_offset, group_count_words,
-    scan_groups,
+    COUNT_SLOT_BYTES, GpuCompactParams, count_slot_offset, group_count_words, scan_groups,
 };
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::shader::programs::abi::cull::{CULL_GROUP, SCATTER_GROUP};
@@ -76,7 +75,7 @@ pub(in crate::webgpu) struct CullPass {
     scan: Kernel,
     scatter: Kernel,
     main: View,
-    cascades: Vec<View>,
+    shadow_views: Vec<View>,
     records: u32,
     buckets: u32,
     skinned_base: u32,
@@ -151,7 +150,7 @@ impl Shared<'_> {
         ]
     }
 
-    // A cascade's cull: every record against the light.
+    // A shadow view's cull: every record against the light.
     fn light<'a>(&'a self, view: &'a ViewBuffers) -> Groups<'a> {
         [
             self.records_and_scratch(view, false),
@@ -215,7 +214,7 @@ impl Shared<'_> {
     }
 
     // `buffers`' bind groups: its cull through `cull`, the camera's or a
-    // cascade's, then its packing.
+    // shadow view's, then its packing.
     fn view(
         &self,
         device: &wgpu::Device,
@@ -245,7 +244,7 @@ impl Shared<'_> {
 
 impl CullPass {
     /// The culls over `scene`'s records: the camera's into lists `shape`
-    /// lays out, and `cascades` shadow cascades', each with a command per
+    /// lays out, and `shadow_views` shadow views', each with a command per
     /// record in one stream. The packing's blocks are written through `queue`
     /// once, since the shape never changes.
     ///
@@ -259,7 +258,7 @@ impl CullPass {
         programs: &CullPrograms,
         scene: &SceneBuffers,
         shape: CullShape,
-        cascades: usize,
+        shadow_views: usize,
     ) -> RenderResult<Self> {
         require_first_instance(device.features())?;
         let records = scene.records();
@@ -311,7 +310,7 @@ impl CullPass {
             bytemuck::bytes_of(&compact(shape.buckets)),
         );
         let main = shared.view(device, [&cull, &scan, &scatter], true, main);
-        let cascades = (0..cascades)
+        let shadow_views = (0..shadow_views)
             .map(|_| {
                 let buffers = ViewBuffers::new(
                     device,
@@ -330,7 +329,7 @@ impl CullPass {
             scan,
             scatter,
             main,
-            cascades,
+            shadow_views,
             records,
             buckets: shape.buckets,
             skinned_base: shape.skinned_base,
@@ -343,9 +342,9 @@ impl CullPass {
         &self.main.buffers.lists
     }
 
-    /// The lists cascade `cascade` draws from, one command per record.
-    pub(in crate::webgpu) fn cascade_lists(&self, cascade: usize) -> Option<&wgpu::Buffer> {
-        self.cascades.get(cascade).map(|view| &view.buffers.lists)
+    /// The lists shadow view `view` draws from, one command per record.
+    pub(in crate::webgpu) fn shadow_lists(&self, view: usize) -> Option<&wgpu::Buffer> {
+        self.shadow_views.get(view).map(|view| &view.buffers.lists)
     }
 
     /// Queue `view`'s parameters and record the cull of every record against
@@ -378,17 +377,17 @@ impl CullPass {
         self.dispatch(&mut pass, &self.cull, &self.main, self.buckets);
     }
 
-    /// Queue each cascade's parameters and record its cull against the light
-    /// frustum `frusta` holds for it, then its packing; a cascade without one
-    /// keeps its lists.
-    pub(in crate::webgpu) fn encode_cascades(
+    /// Queue each shadow view's parameters and record its cull against the
+    /// light frustum `frusta` holds for it, then its packing; a view without
+    /// one keeps its lists.
+    pub(in crate::webgpu) fn encode_shadow_views(
         &self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-        frusta: &[Option<Frustum>; NUM_SHADOW_CASCADES],
+        frusta: &[Option<Frustum>],
     ) {
         let culled = || {
-            self.cascades
+            self.shadow_views
                 .iter()
                 .zip(frusta)
                 .filter_map(|(view, frustum)| frustum.map(|frustum| (view, frustum)))

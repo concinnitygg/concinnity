@@ -14,6 +14,8 @@ mod lights;
 mod main_pass;
 mod renderer;
 mod shadow_pass;
+mod shadows;
+mod spot_slices;
 
 pub(super) use renderer::SceneRenderer;
 #[cfg(backend_webgpu)]

@@ -59,8 +59,8 @@ pub(super) fn group(
     (layout, group)
 }
 
-/// The layout [`group`] makes for `entries`.
-pub(super) fn layout(
+// The layout `group` makes for `entries`.
+fn layout(
     device: &wgpu::Device,
     label: &str,
     entries: &[(u32, wgpu::ShaderStages, Entry<'_>)],

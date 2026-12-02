@@ -216,11 +216,11 @@ fn the_cull_lists_what_the_view_sees() {
     assert!(commands[2..].iter().all(|c| *c == [0; 5]), "{commands:?}");
 }
 
-// A cascade culled against a light frustum lists every record in it, in
-// order and in one stream, past the camera's view too; a cascade not culled
-// this frame keeps its lists.
+// A shadow view culled against a light frustum lists every record in it, in
+// order and in one stream, past the camera's view too; a view not culled this
+// frame keeps its lists.
 #[test]
-fn a_cascade_lists_what_the_light_sees() {
+fn a_shadow_view_lists_what_the_light_sees() {
     use concinnity_engine::gfx::render_types::NUM_SHADOW_CASCADES;
     let Some(mut culled) = Culled::new() else {
         return;
@@ -230,13 +230,13 @@ fn a_cascade_lists_what_the_light_sees() {
         .push_error_scope(wgpu::ErrorFilter::Validation);
     let records = draws().len();
     let mark = vec![0xAB_u8; records * size_of::<[u32; 5]>()];
-    let kept = culled.cull.cascade_lists(1).expect("a second cascade");
+    let kept = culled.cull.shadow_lists(1).expect("a second shadow view");
     culled.gpu.queue.write_buffer(kept, 0, &mark);
-    let lookup = |culled: &Culled, cascade| {
+    let lookup = |culled: &Culled, view| {
         culled
             .cull
-            .cascade_lists(cascade)
-            .expect("a cascade")
+            .shadow_lists(view)
+            .expect("a shadow view")
             .clone()
     };
     let light = look_at([0.0, 0.0, 1000.0], [0.0; 3], [0.0, 1.0, 0.0]);
@@ -249,7 +249,7 @@ fn a_cascade_lists_what_the_light_sees() {
     culled.encode(&mut encoder);
     culled
         .cull
-        .encode_cascades(&culled.gpu.queue, &mut encoder, &frusta);
+        .encode_shadow_views(&culled.gpu.queue, &mut encoder, &frusta);
     let bytes = (records as u64) * COMMAND_BYTES;
     let first = culled.read(encoder, &lookup(&culled, 0), bytes);
     let encoder = culled
@@ -598,7 +598,8 @@ fn square_at(z: f32, emissive: [f32; 3]) -> DrawObject {
 struct Shot {
     draws: Vec<DrawObject>,
     lights: Vec<GpuLight>,
-    moved: Option<Vec<GpuLight>>,
+    spot_shadows: Vec<concinnity_engine::gfx::render_types::SpotShadowData>,
+    moved: Option<LightData>,
     shadows: ShadowParams,
     sun: [f32; 3],
     path: super::renderer::DrawPath,
@@ -611,6 +612,7 @@ impl Shot {
         Self {
             draws,
             lights: Vec::new(),
+            spot_shadows: Vec::new(),
             moved: None,
             shadows: ShadowParams {
                 map_size: 0,
@@ -624,10 +626,10 @@ impl Shot {
     }
 }
 
-// `shot` drawn through the scene renderer into a `SIDE` square target, its
-// lights rewritten to `moved` first if given, read back row by row, or `None`
-// without the compilers or a GPU. The renderer's
-// depth starts a texel across, so each render also draws after a resize.
+// `shot` drawn through the scene renderer into a `SIDE` square target and
+// read back row by row, its lights moved to `moved` after a first frame if
+// given, or `None` without the compilers or a GPU. The renderer's depth
+// starts a texel across, so each render also draws after a resize.
 fn render(shot: Shot) -> Option<Vec<u8>> {
     use super::renderer::{SceneInit, ScenePlan, ScenePrograms, SceneRenderer};
     use concinnity_engine::render::frame::plan::CameraInputs;
@@ -664,7 +666,7 @@ fn render(shot: Shot) -> Option<Vec<u8>> {
                 uniforms
             },
             local_lights: &shot.lights,
-            spot_shadows: &[],
+            spot_shadows: &shot.spot_shadows,
             area_lights: &[],
             background: [0.0, 0.0, 0.0, 1.0],
             shadows: shot.shadows,
@@ -675,31 +677,19 @@ fn render(shot: Shot) -> Option<Vec<u8>> {
     )
     .expect("the scene");
     renderer.resize(&gpu.device, (SIDE, SIDE));
-    if let Some(lights) = shot.moved {
-        let data = LightData {
-            lights,
-            spot_shadows: Vec::new(),
-            area_lights: Vec::new(),
-        };
-        renderer
-            .rewrite_lights(&gpu.queue, &data)
-            .expect("the same lights");
-    }
-    let plan = renderer
-        .plan(&ScenePlan {
-            camera: CameraInputs {
-                view: look_at([0.0, 0.0, 5.0], [0.0; 3], [0.0, 1.0, 0.0]),
-                position: [0.0, 0.0, 5.0],
-                fov_y_radians: 1.0,
-                near: 0.1,
-                view_distance: None,
-                ground: None,
-            },
-            elapsed: 0.0,
-            size: [SIDE, SIDE],
-            world_hidden: shot.world_hidden,
-        })
-        .expect("the plan");
+    let frame = ScenePlan {
+        camera: CameraInputs {
+            view: look_at([0.0, 0.0, 5.0], [0.0; 3], [0.0, 1.0, 0.0]),
+            position: [0.0, 0.0, 5.0],
+            fov_y_radians: 1.0,
+            near: 0.1,
+            view_distance: None,
+            ground: None,
+        },
+        elapsed: 0.0,
+        size: [SIDE, SIDE],
+        world_hidden: shot.world_hidden,
+    };
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("scene"),
         size: wgpu::Extent3d {
@@ -715,6 +705,22 @@ fn render(shot: Shot) -> Option<Vec<u8>> {
         view_formats: &[],
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    // A move lands between two frames, as the engine moves lights: a frame
+    // drawn with the lights as built, then the rewrite and a fresh spot
+    // schedule.
+    if let Some(data) = shot.moved {
+        let plan = renderer.plan(&frame).expect("the first plan");
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.record(&gpu.queue, &mut encoder, &view, &plan);
+        gpu.queue.submit([encoder.finish()]);
+        renderer
+            .rewrite_lights(&gpu.queue, &data)
+            .expect("the same lights");
+        renderer.state_mut().planner.shadow.reset_spots();
+    }
+    let plan = renderer.plan(&frame).expect("the plan");
     let mut encoder = gpu
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -832,7 +838,14 @@ fn a_local_light_lights_the_square() {
         middle(Vec::new(), None),
         middle(vec![lamp], None),
         middle(vec![away], None),
-        middle(vec![away], Some(vec![lamp])),
+        middle(
+            vec![away],
+            Some(LightData {
+                lights: vec![lamp],
+                spot_shadows: Vec::new(),
+                area_lights: Vec::new(),
+            }),
+        ),
     ) else {
         return;
     };
@@ -894,6 +907,92 @@ fn a_caster_out_of_view_shades_the_square() {
     assert_eq!(aside, lit);
     assert_ne!(shaded, lit);
     assert_eq!(direct, shaded);
+}
+
+// A shadowed spot at `at` behind the camera, aimed down the view at the
+// square.
+fn spot_at(at: [f32; 3]) -> LightData {
+    let spot = concinnity_engine::components::SpotLight {
+        position: at,
+        direction: [0.0, 0.0, -1.0],
+        color: [1.0; 3],
+        intensity: 400.0,
+        range: 20.0,
+        ..concinnity_engine::components::SpotLight::default()
+    };
+    concinnity_engine::render::light::lights::build_light_data(&[], &[spot], &[])
+}
+
+// The middle of the square lit by `spot`, with a caster at `caster`, drawn
+// through `path`, the spot moved to `moved` first if given; `None` without
+// the compilers or a GPU.
+fn spot_middle(
+    spot: LightData,
+    caster: Option<[f32; 3]>,
+    path: super::renderer::DrawPath,
+    moved: Option<LightData>,
+) -> Option<Vec<u8>> {
+    let mut draws = vec![square().2];
+    if let Some([x, y, z]) = caster {
+        let mut blocker = square_at(z, [0.0; 3]);
+        blocker.model[3][0] = x;
+        blocker.model[3][1] = y;
+        blocker.bb_min = [x - 1.0, y - 1.0, z - 0.1];
+        blocker.bb_max = [x + 1.0, y + 1.0, z + 0.1];
+        draws.push(blocker);
+    }
+    let shot = Shot {
+        lights: spot.lights,
+        spot_shadows: spot.spot_shadows,
+        moved,
+        path,
+        ..Shot::of(draws)
+    };
+    render(shot).map(|t| texel(&t, SIDE / 2, SIDE / 2).to_vec())
+}
+
+// A caster behind the camera shades the square from a shadowed spot, with no
+// sun cascades built, bundled or direct alike; one off to the side does not.
+#[test]
+fn a_caster_out_of_view_shades_the_square_from_a_spot() {
+    use super::renderer::DrawPath;
+    let behind = Some([0.0, 0.0, 7.0]);
+    let spot = || spot_at([0.0, 0.0, 9.0]);
+    let (Some(lit), Some(aside), Some(shaded), Some(direct)) = (
+        spot_middle(spot(), None, DrawPath::Bundle, None),
+        spot_middle(spot(), Some([30.0, 0.0, 7.0]), DrawPath::Bundle, None),
+        spot_middle(spot(), behind, DrawPath::Bundle, None),
+        spot_middle(spot(), behind, DrawPath::Direct, None),
+    ) else {
+        return;
+    };
+    assert_eq!(aside, lit);
+    assert_ne!(shaded, lit);
+    assert_eq!(direct, shaded);
+}
+
+// A spot moved past its caster casts from where it moved: the shadow follows
+// the rewritten projection, matching a spot built there.
+#[test]
+fn a_moved_spot_casts_from_where_it_moved() {
+    use super::renderer::DrawPath;
+    let behind = Some([0.0, 0.0, 7.0]);
+    // Between the caster and the square, the spot is not blocked.
+    let past = || spot_at([0.0, 0.0, 6.0]);
+    let (Some(built_past), Some(moved_past), Some(shaded)) = (
+        spot_middle(past(), behind, DrawPath::Bundle, None),
+        spot_middle(
+            spot_at([0.0, 0.0, 9.0]),
+            behind,
+            DrawPath::Bundle,
+            Some(past()),
+        ),
+        spot_middle(spot_at([0.0, 0.0, 9.0]), behind, DrawPath::Bundle, None),
+    ) else {
+        return;
+    };
+    assert_eq!(moved_past, built_past);
+    assert_ne!(moved_past, shaded);
 }
 
 // Each comparison maps to its own, and the scene writes reversed depth.

@@ -380,9 +380,10 @@ impl LightTables for WebGpuContext {
     }
 
     fn rewrite_light_tables(&mut self, data: &LightData) -> RenderResult<()> {
+        let queue = &self.queue;
         self.scene
-            .as_ref()
-            .map_or(Ok(()), |scene| scene.rewrite_lights(&self.queue, data))
+            .as_mut()
+            .map_or(Ok(()), |scene| scene.rewrite_lights(queue, data))
     }
 }
 impl SdfVolumeShaders for WebGpuContext {}
