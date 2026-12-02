@@ -13,6 +13,7 @@ mod indirect;
 mod lights;
 mod main_pass;
 mod renderer;
+mod shadow_pass;
 
 pub(super) use renderer::SceneRenderer;
 #[cfg(backend_webgpu)]

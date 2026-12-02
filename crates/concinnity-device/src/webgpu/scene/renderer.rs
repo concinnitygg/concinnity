@@ -7,16 +7,17 @@ use concinnity_core::math::{SaturatingFrom, saturating_u32};
 use concinnity_engine::bake::texture::TextureImage;
 use concinnity_engine::gfx::auto_exposure::PreExposure;
 use concinnity_engine::gfx::render_types::{
-    AreaLightData, GpuLight, GpuObjectData, LightUniforms, ShadowUniforms, SpotShadowData,
+    AreaLightData, GpuLight, GpuObjectData, LightUniforms, NUM_SHADOW_CASCADES, ShadowUniforms,
+    SpotShadowData,
 };
 use concinnity_engine::gfx::render_types::{
     ClusterParams, GpuCullVariants, StreamLayout, StreamSlots, region_commands,
 };
 use concinnity_engine::profile::FrameSpans;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
-use concinnity_engine::render::backend::init::SceneData;
 #[cfg(any(backend_webgpu, test))]
 use concinnity_engine::render::backend::init::WorldFx;
+use concinnity_engine::render::backend::init::{SceneData, ShadowParams};
 use concinnity_engine::render::decal::DecalSet;
 use concinnity_engine::render::depth::DEPTH_CLEAR;
 use concinnity_engine::render::environment::volumetric_fog::SceneFog;
@@ -32,10 +33,11 @@ use concinnity_engine::render::shader::programs::{ShaderProgram, shared};
 use concinnity_engine::render::shader::world_pipelines::WorldPipelines;
 
 use super::buffers::{RecordFrame, SceneBuffers};
-use super::cull::{CullFrame, CullPass, CullPrograms};
+use super::cull::{CullFrame, CullPass, CullPrograms, CullShape};
 use super::fallbacks::FallbackBindings;
 use super::lights::{LightTables, Lights};
 use super::main_pass::{DEPTH_FORMAT, MainBlocks, MainPass, MainPrograms, MainScene};
+use super::shadow_pass::{CASCADE_FORMAT, CascadeShadows, ShadowScene};
 use crate::record_pack::InstancedState;
 use crate::shader::shipped::Shipped;
 use crate::webgpu::programs::shipped_module;
@@ -59,6 +61,7 @@ pub(in crate::webgpu) struct ScenePrograms {
     cull: CullPrograms,
     vertex: wgpu::ShaderModule,
     fragment: wgpu::ShaderModule,
+    shadow: wgpu::ShaderModule,
 }
 
 impl ScenePrograms {
@@ -78,6 +81,7 @@ impl ScenePrograms {
             cull: CullPrograms::load(device, artifact, refusal)?,
             vertex: module(&shared::MAIN_BINDLESS_VERT)?,
             fragment: module(&shared::MAIN_BINDLESS_FRAG)?,
+            shadow: module(&shared::SHADOW_VERT_BINDLESS)?,
         })
     }
 }
@@ -110,6 +114,8 @@ pub(in crate::webgpu) struct SceneInit<'a, 'b> {
     pub(in crate::webgpu) area_lights: &'a [AreaLightData],
     /// The color the scene clears to.
     pub(in crate::webgpu) background: [f32; 4],
+    /// The sun's shadow maps and their schedule.
+    pub(in crate::webgpu) shadows: ShadowParams,
     /// What the world puts on screen that this backend does not draw yet,
     /// named for the log.
     pub(in crate::webgpu) undrawn: Vec<&'static str>,
@@ -131,6 +137,16 @@ pub(in crate::webgpu) struct SceneRenderer {
     depth: wgpu::TextureView,
     color_format: wgpu::TextureFormat,
     lights: LightTables,
+    shadows: Option<Shadows>,
+}
+
+// The sun's cascades: their map and pass, each cascade's draws as a bundle
+// where the path takes one, and where in a cascade's lists its draws sit.
+struct Shadows {
+    pass: CascadeShadows,
+    bundles: [Option<wgpu::RenderBundle>; NUM_SHADOW_CASCADES],
+    slots: StreamSlots,
+    size: u32,
 }
 
 // The uniform blocks the main pass reads, written each frame.
@@ -179,7 +195,21 @@ impl SceneRenderer {
         let pipelines = WorldPipelines::<()>::default();
         let variants = scene.cull_variants(&pipelines);
         let commands = region_commands(&variants.regions, pipelines.bucket_count());
-        let cull = CullPass::new(device, &programs.cull, &buffers, commands)?;
+        let map_size = init.shadows.map_size.min(limits.max_texture_dimension_2d);
+        let cascades = if map_size > 0 { NUM_SHADOW_CASCADES } else { 0 };
+        let records = saturating_u32(buffers.records());
+        let cull = CullPass::new(
+            device,
+            queue,
+            &programs.cull,
+            &buffers,
+            CullShape {
+                commands,
+                buckets: saturating_u32(pipelines.bucket_count()),
+                skinned_base: records,
+            },
+            cascades,
+        )?;
         let block = |label, size: usize| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -198,6 +228,28 @@ impl SceneRenderer {
             cluster: block("cluster", size_of::<ClusterParams>()),
         };
         let fallbacks = FallbackBindings::new(device, queue);
+        let shadows = (map_size > 0).then(|| Shadows {
+            pass: CascadeShadows::new(
+                device,
+                queue,
+                &programs.shadow,
+                map_size,
+                &ShadowScene {
+                    uniforms: &blocks.shadow,
+                    objects: &buffers.objects,
+                    vertices: &buffers.vertices,
+                },
+            ),
+            bundles: Default::default(),
+            slots: StreamLayout {
+                regions: &variants.regions,
+                bucket_count: 1,
+                skinned_base: records,
+                records,
+            }
+            .slots(0),
+            size: map_size,
+        });
         let lights = LightTables::new(
             device,
             queue,
@@ -225,10 +277,12 @@ impl SceneRenderer {
                 vertices: &buffers.vertices,
                 pool: &pool,
                 lights: &lights,
+                cascades: shadows
+                    .as_ref()
+                    .map_or(&fallbacks.depth_array, |shadows| shadows.pass.sampled()),
             },
             &fallbacks,
         );
-        let records = saturating_u32(buffers.records());
         let stream = StreamLayout {
             regions: &variants.regions,
             bucket_count: saturating_u32(pipelines.bucket_count()),
@@ -236,7 +290,7 @@ impl SceneRenderer {
             records,
         }
         .slots(0);
-        let state = SceneState::new(
+        let mut state = SceneState::new(
             DrawList::with_runtime_reserve(
                 std::mem::take(&mut scene.draw_objects),
                 n_instances,
@@ -248,6 +302,7 @@ impl SceneRenderer {
             SceneFog::default(),
             DecalSet::new(0, FRAMES),
         );
+        state.planner.shadow.cadence = init.shadows.cadence;
         let mut renderer = Self {
             state,
             instanced: InstancedState::new(std::mem::take(&mut scene.instanced_clusters)),
@@ -263,8 +318,13 @@ impl SceneRenderer {
             depth: depth_target(device, (1, 1)),
             color_format,
             lights,
+            shadows,
         };
         renderer.bundle = renderer.record_bundle(device);
+        let bundles = renderer.record_cascade_bundles(device);
+        if let Some(shadows) = renderer.shadows.as_mut() {
+            shadows.bundles = bundles;
+        }
         Ok(renderer)
     }
 
@@ -297,6 +357,8 @@ impl SceneRenderer {
                 hdr_width: width,
                 hdr_height: height,
                 hdr_sample_count: 1,
+                shadow: self.shadows.is_some(),
+                shadow_map_size: self.shadows.as_ref().map_or(0, |shadows| shadows.size),
                 cull: true,
                 ..ResidentFeatures::default()
             },
@@ -347,7 +409,8 @@ impl SceneRenderer {
     }
 
     /// Record `plan`'s scene into `color` on `encoder`: the records packed,
-    /// the cull, and the main pass over the background. The packing's time
+    /// the camera's cull, the cull and depth pass of each cascade the planner
+    /// re-renders, and the main pass over the background. The packing's time
     /// goes into the scene's frame spans.
     pub(in crate::webgpu) fn record(
         &mut self,
@@ -378,17 +441,15 @@ impl SceneRenderer {
                 ),
                 ..spans
             });
-            let records = saturating_u32(self.buffers.records());
             self.cull.encode(
                 queue,
                 encoder,
                 CullFrame {
                     frustum: plan.camera.frustum,
                     cam_pos: plan.cam_pos,
-                    buckets: saturating_u32(self.pipelines.bucket_count()),
-                    skinned_base: records,
                 },
             );
+            self.record_cascades(queue, encoder);
         }
         queue.write_buffer(&self.blocks.view, 0, bytemuck::bytes_of(&plan.view));
         let [r, g, b, a] = self.state.view.clear_color.map(f64::from);
@@ -446,6 +507,79 @@ impl SceneRenderer {
                 ),
             }
         }
+    }
+
+    // Cull and draw each cascade the planner re-renders this frame; the rest
+    // keep their depth.
+    fn record_cascades(&self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder) {
+        let planned = &self.state.planner.shadow;
+        let mask = planned.cascade_mask;
+        let Some(shadows) = self.shadows.as_ref().filter(|_| mask != 0) else {
+            return;
+        };
+        let rendered = |cascade: usize| mask & (1u32 << cascade) != 0;
+        let frusta: [_; NUM_SHADOW_CASCADES] =
+            std::array::from_fn(|cascade| rendered(cascade).then(|| planned.cascade_cull(cascade)));
+        self.cull.encode_cascades(queue, encoder, &frusta);
+        let tile_morph = self.state.tile_morph_view();
+        for cascade in (0..NUM_SHADOW_CASCADES).filter(|&cascade| rendered(cascade)) {
+            shadows.pass.write_tile_morph(queue, cascade, tile_morph);
+            let (Some(mut pass), Some(lists)) = (
+                shadows.pass.begin(encoder, cascade),
+                self.cull.cascade_lists(cascade),
+            ) else {
+                continue;
+            };
+            match shadows.bundles.get(cascade).and_then(Option::as_ref) {
+                Some(bundle) => pass.execute_bundles([bundle]),
+                None => shadows.pass.draw(
+                    &mut pass,
+                    cascade,
+                    (&self.buffers.vertices, &self.buffers.indices),
+                    lists,
+                    shadows.slots,
+                ),
+            }
+        }
+    }
+
+    // Each cascade's draws as a bundle, where the path takes them.
+    fn record_cascade_bundles(
+        &self,
+        device: &wgpu::Device,
+    ) -> [Option<wgpu::RenderBundle>; NUM_SHADOW_CASCADES] {
+        let Some(shadows) = self
+            .shadows
+            .as_ref()
+            .filter(|_| self.path == DrawPath::Bundle)
+        else {
+            return Default::default();
+        };
+        std::array::from_fn(|cascade| {
+            let lists = self.cull.cascade_lists(cascade)?;
+            let mut bundle =
+                device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+                    label: Some("shadow"),
+                    color_formats: &[],
+                    depth_stencil: Some(wgpu::RenderBundleDepthStencil {
+                        format: CASCADE_FORMAT,
+                        depth_read_only: false,
+                        stencil_read_only: true,
+                    }),
+                    sample_count: 1,
+                    multiview: None,
+                });
+            shadows.pass.draw(
+                &mut bundle,
+                cascade,
+                (&self.buffers.vertices, &self.buffers.indices),
+                lists,
+                shadows.slots,
+            );
+            Some(bundle.finish(&wgpu::RenderBundleDescriptor {
+                label: Some("shadow"),
+            }))
+        })
     }
 
     // The main pass's draws as a bundle, where the path takes one.

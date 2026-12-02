@@ -1,7 +1,8 @@
 use super::buffers::{RecordFrame, SceneBuffers};
-use super::cull::{COMMAND_BYTES, CullFrame, CullPass, CullPrograms};
+use super::cull::{COMMAND_BYTES, CullFrame, CullPass, CullPrograms, CullShape};
 use super::indirect::draw_slots;
 use concinnity_core::math::SaturatingFrom;
+use concinnity_engine::components::ShadowUpdate;
 use concinnity_engine::gfx::frustum::Frustum;
 use concinnity_engine::gfx::mesh_payload::Vertex;
 use concinnity_engine::gfx::projection::look_at;
@@ -9,7 +10,7 @@ use concinnity_engine::gfx::render_types::{
     DrawObject, FarFieldTint, GpuCullVariants, GpuLight, GpuMaterialParams, LightUniforms,
     MaterialUniforms, StreamLayout, region_commands,
 };
-use concinnity_engine::render::backend::init::SceneData;
+use concinnity_engine::render::backend::init::{SceneData, ShadowCadence, ShadowParams};
 use concinnity_engine::render::decal::DecalSet;
 use concinnity_engine::render::depth::camera_projection;
 use concinnity_engine::render::environment::volumetric_fog::SceneFog;
@@ -112,7 +113,13 @@ impl Culled {
         assert!(buffers.vertices.size() >= size_of_val(&vertices) as u64);
         let programs = CullPrograms::load(&gpu.device, crate::webgpu::shipped_artifact, None)
             .expect("the cull was shipped");
-        let cull = CullPass::new(&gpu.device, &programs, &buffers, commands).expect("the cull");
+        let shape = CullShape {
+            commands,
+            buckets: 1,
+            skinned_base: concinnity_core::math::saturating_u32(buffers.records()),
+        };
+        let cull = CullPass::new(&gpu.device, &gpu.queue, &programs, &buffers, shape, 2)
+            .expect("the cull");
         let state = SceneState::new(
             DrawList::with_runtime_reserve(draws(), 0, 0),
             [0.0; 4],
@@ -142,15 +149,12 @@ impl Culled {
             lod_clusters: None,
         };
         self.buffers.upload(&self.gpu.queue, &frame);
-        let records = concinnity_core::math::saturating_u32(self.buffers.records());
         self.cull.encode(
             &self.gpu.queue,
             encoder,
             CullFrame {
                 frustum: frustum(),
                 cam_pos: [0.0, 0.0, 10.0],
-                buckets: 1,
-                skinned_base: records,
             },
         );
     }
@@ -210,6 +214,57 @@ fn the_cull_lists_what_the_view_sees() {
     assert_eq!(commands[0], [3, 1, 0, 0, 0]);
     assert_eq!(commands[1], [3, 1, 0, 0, 1]);
     assert!(commands[2..].iter().all(|c| *c == [0; 5]), "{commands:?}");
+}
+
+// A cascade culled against a light frustum lists every record in it, in
+// order and in one stream, past the camera's view too; a cascade not culled
+// this frame keeps its lists.
+#[test]
+fn a_cascade_lists_what_the_light_sees() {
+    use concinnity_engine::gfx::render_types::NUM_SHADOW_CASCADES;
+    let Some(mut culled) = Culled::new() else {
+        return;
+    };
+    let scope = culled
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let records = draws().len();
+    let mark = vec![0xAB_u8; records * size_of::<[u32; 5]>()];
+    let kept = culled.cull.cascade_lists(1).expect("a second cascade");
+    culled.gpu.queue.write_buffer(kept, 0, &mark);
+    let lookup = |culled: &Culled, cascade| {
+        culled
+            .cull
+            .cascade_lists(cascade)
+            .expect("a cascade")
+            .clone()
+    };
+    let light = look_at([0.0, 0.0, 1000.0], [0.0; 3], [0.0, 1.0, 0.0]);
+    let wide = Frustum::from_camera(mat4_mul(camera_projection(1.0, 1.0, 0.1), light), None);
+    let mut frusta = [None; NUM_SHADOW_CASCADES];
+    frusta[0] = Some(wide);
+    let mut encoder = culled
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    culled.encode(&mut encoder);
+    culled
+        .cull
+        .encode_cascades(&culled.gpu.queue, &mut encoder, &frusta);
+    let bytes = (records as u64) * COMMAND_BYTES;
+    let first = culled.read(encoder, &lookup(&culled, 0), bytes);
+    let encoder = culled
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let second = culled.read(encoder, &lookup(&culled, 1), bytes);
+    let error = pollster::block_on(scope.pop());
+    assert!(error.is_none(), "{error:?}");
+    let commands: &[[u32; 5]] = bytemuck::cast_slice(&first);
+    assert_eq!(
+        commands[..3],
+        [[3, 1, 0, 0, 0], [3, 1, 0, 0, 1], [3, 1, 0, 0, 2]]
+    );
+    assert_eq!(commands[3], [0; 5], "the hidden draw");
+    assert_eq!(second, mark);
 }
 
 // A target `WIDTH` columns wide, one row tall.
@@ -544,6 +599,8 @@ struct Shot {
     draws: Vec<DrawObject>,
     lights: Vec<GpuLight>,
     moved: Option<Vec<GpuLight>>,
+    shadows: ShadowParams,
+    sun: [f32; 3],
     path: super::renderer::DrawPath,
     world_hidden: bool,
 }
@@ -555,6 +612,12 @@ impl Shot {
             draws,
             lights: Vec::new(),
             moved: None,
+            shadows: ShadowParams {
+                map_size: 0,
+                far_map_size: 0,
+                cadence: cadence(),
+            },
+            sun: LightUniforms::DEFAULT.directional[0].direction,
             path: super::renderer::DrawPath::Bundle,
             world_hidden: false,
         }
@@ -592,14 +655,19 @@ fn render(shot: Shot) -> Option<Vec<u8>> {
         SceneInit {
             scene: &mut scene,
             textures: &[],
-            light_uniforms: LightUniforms {
-                num_local_lights: i32::saturating_from(shot.lights.len()),
-                ..LightUniforms::DEFAULT
+            light_uniforms: {
+                let mut uniforms = LightUniforms {
+                    num_local_lights: i32::saturating_from(shot.lights.len()),
+                    ..LightUniforms::DEFAULT
+                };
+                uniforms.directional[0].direction = shot.sun;
+                uniforms
             },
             local_lights: &shot.lights,
             spot_shadows: &[],
             area_lights: &[],
             background: [0.0, 0.0, 0.0, 1.0],
+            shadows: shot.shadows,
             undrawn: Vec::new(),
         },
         &programs,
@@ -771,6 +839,61 @@ fn a_local_light_lights_the_square() {
     assert_ne!(dark, lit);
     assert_eq!(out_of_reach, dark);
     assert_eq!(moved, lit);
+}
+
+// Every cascade redrawn each frame, out to 50 units.
+fn cadence() -> ShadowCadence {
+    ShadowCadence {
+        update: ShadowUpdate::EveryFrame,
+        distance: 50,
+        cascades: 4,
+        far_distance: 0,
+        far_refresh_frames: 1,
+    }
+}
+
+// The middle of the square lit by a sun behind the camera, with a caster
+// between them at `caster`, drawn bundled or direct; `None` without the
+// compilers or a GPU.
+fn shadowed_middle(caster: Option<[f32; 3]>, path: super::renderer::DrawPath) -> Option<Vec<u8>> {
+    let mut draws = vec![square().2];
+    if let Some([x, y, z]) = caster {
+        let mut blocker = square_at(z, [0.0; 3]);
+        blocker.model[3][0] = x;
+        blocker.model[3][1] = y;
+        blocker.bb_min = [x - 1.0, y - 1.0, z - 0.1];
+        blocker.bb_max = [x + 1.0, y + 1.0, z + 0.1];
+        draws.push(blocker);
+    }
+    let shot = Shot {
+        shadows: ShadowParams {
+            map_size: 256,
+            ..Shot::of(Vec::new()).shadows
+        },
+        sun: [0.0, 0.0, 1.0],
+        path,
+        ..Shot::of(draws)
+    };
+    render(shot).map(|t| texel(&t, SIDE / 2, SIDE / 2).to_vec())
+}
+
+// A caster behind the camera, out of its view, shades the square through the
+// cascades, bundled or direct alike; one off to the side does not.
+#[test]
+fn a_caster_out_of_view_shades_the_square() {
+    use super::renderer::DrawPath;
+    let behind = [0.0, 0.0, 8.0];
+    let (Some(lit), Some(aside), Some(shaded), Some(direct)) = (
+        shadowed_middle(None, DrawPath::Bundle),
+        shadowed_middle(Some([40.0, 0.0, 8.0]), DrawPath::Bundle),
+        shadowed_middle(Some(behind), DrawPath::Bundle),
+        shadowed_middle(Some(behind), DrawPath::Direct),
+    ) else {
+        return;
+    };
+    assert_eq!(aside, lit);
+    assert_ne!(shaded, lit);
+    assert_eq!(direct, shaded);
 }
 
 // Each comparison maps to its own, and the scene writes reversed depth.

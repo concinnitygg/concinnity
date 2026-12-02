@@ -101,6 +101,7 @@ impl WebGpuContext {
                 spot_shadows: &init.spot_shadows,
                 area_lights: &init.area_lights,
                 background: init.graphics.background.color,
+                shadows: init.graphics.shadow_params(),
                 undrawn,
             };
             Some(SceneRenderer::new(

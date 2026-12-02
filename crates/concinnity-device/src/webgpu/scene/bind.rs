@@ -21,7 +21,8 @@ impl<'a> Entry<'a> {
         Self::Buffer(ty, buffer.as_entire_buffer_binding())
     }
 
-    fn ty(&self) -> wgpu::BindingType {
+    /// How a layout declares the binding.
+    pub(super) fn ty(&self) -> wgpu::BindingType {
         match self {
             Self::Buffer(ty, _) => wgpu::BindingType::Buffer {
                 ty: *ty,
@@ -53,19 +54,54 @@ pub(super) fn group(
     label: &str,
     entries: &[(u32, wgpu::ShaderStages, Entry<'_>)],
 ) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
+    let layout = layout(device, label, entries);
+    let group = bind(device, label, &layout, entries);
+    (layout, group)
+}
+
+/// The layout [`group`] makes for `entries`.
+pub(super) fn layout(
+    device: &wgpu::Device,
+    label: &str,
+    entries: &[(u32, wgpu::ShaderStages, Entry<'_>)],
+) -> wgpu::BindGroupLayout {
+    let types: Vec<_> = entries
+        .iter()
+        .map(|(binding, visibility, entry)| (*binding, *visibility, entry.ty()))
+        .collect();
+    layout_of(device, label, &types)
+}
+
+/// A layout of `entries`, each its binding number, the stages that read it
+/// and how it is declared.
+pub(super) fn layout_of(
+    device: &wgpu::Device,
+    label: &str,
+    entries: &[(u32, wgpu::ShaderStages, wgpu::BindingType)],
+) -> wgpu::BindGroupLayout {
     let layout_entries: Vec<wgpu::BindGroupLayoutEntry> = entries
         .iter()
-        .map(|(binding, visibility, entry)| wgpu::BindGroupLayoutEntry {
-            binding: *binding,
-            visibility: *visibility,
-            ty: entry.ty(),
+        .map(|&(binding, visibility, ty)| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility,
+            ty,
             count: None,
         })
         .collect();
-    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(label),
         entries: &layout_entries,
-    });
+    })
+}
+
+/// A bind group of `entries` in `layout`, which declares each as [`group`]
+/// would.
+pub(super) fn bind(
+    device: &wgpu::Device,
+    label: &str,
+    layout: &wgpu::BindGroupLayout,
+    entries: &[(u32, wgpu::ShaderStages, Entry<'_>)],
+) -> wgpu::BindGroup {
     let group_entries: Vec<wgpu::BindGroupEntry<'_>> = entries
         .iter()
         .map(|(binding, _, entry)| wgpu::BindGroupEntry {
@@ -73,10 +109,9 @@ pub(super) fn group(
             resource: entry.resource(),
         })
         .collect();
-    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some(label),
-        layout: &layout,
+        layout,
         entries: &group_entries,
-    });
-    (layout, group)
+    })
 }

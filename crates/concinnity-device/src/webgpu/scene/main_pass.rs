@@ -39,12 +39,14 @@ pub(super) struct MainBlocks<'a> {
     pub(super) cluster: &'a wgpu::Buffer,
 }
 
-/// What group 1 binds: the scene's records and vertices and its textures.
+/// What the scene hands the pass: group 1's records, vertices and textures,
+/// and the lights and the sun's cascades group 0 samples.
 pub(super) struct MainScene<'a> {
     pub(super) objects: &'a wgpu::Buffer,
     pub(super) vertices: &'a wgpu::Buffer,
     pub(super) pool: &'a TexturePool,
     pub(super) lights: &'a LightTables,
+    pub(super) cascades: &'a wgpu::TextureView,
 }
 
 /// The main pass's pipeline and bind groups.
@@ -85,11 +87,7 @@ impl MainPass {
             (0, both, Entry::buffer(uniform, blocks.view)),
             (1, fragment, Entry::buffer(uniform, blocks.lights)),
             (2, fragment, Entry::buffer(uniform, blocks.shadow)),
-            (
-                3,
-                fragment,
-                Texture(depth, D::D2Array, &fallbacks.depth_array),
-            ),
+            (3, fragment, Texture(depth, D::D2Array, scene.cascades)),
             (4, fragment, Texture(float, D::Cube, &fallbacks.empty_cube)),
             (5, fragment, Texture(float, D::Cube, &fallbacks.empty_cube)),
             (6, fragment, Texture(float, D::D2, &fallbacks.white)),

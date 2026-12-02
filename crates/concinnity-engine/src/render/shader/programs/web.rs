@@ -1,7 +1,7 @@
 //! The engine programs as WGSL. [`TABLE`] is what the WebGPU backend compiles
 //! and an export ships: the programs a frame with no scene draws, the text
-//! overlay and the composite onto the canvas, and the scene's GPU cull and main
-//! pass.
+//! overlay and the composite onto the canvas, and the scene's GPU culls, main
+//! pass and cascaded shadows.
 //! [`SCENE`] is the scene programs that compile to WGSL a browser accepts.
 //!
 //! The backend's programs compile ahead of time through the shipped shader
@@ -20,10 +20,12 @@ static PROGRAMS: &[&ShaderProgram] = &[
     &shared::TEXT_VERT,
     &shared::TEXT_FRAG,
     &shared::CULL_EARLY,
+    &shared::CULL_SHADOW,
     &shared::CULL_SCAN,
     &commands::CULL_SCATTER,
     &shared::MAIN_BINDLESS_VERT,
     &shared::MAIN_BINDLESS_FRAG,
+    &shared::SHADOW_VERT_BINDLESS,
 ];
 
 /// Everything the WebGPU backend compiles.
@@ -42,7 +44,6 @@ static SCENE_PROGRAMS: &[&ShaderProgram] = &[
     &shared::MAIN_PREPASS_VERT,
     &shared::MAIN_PREPASS_FRAG,
     &shared::CULL_LATE,
-    &shared::CULL_SHADOW,
     &shared::MODEL_HISTORY,
     &shared::LIGHT_CULL,
     &shared::RT_SKIN,
@@ -51,7 +52,6 @@ static SCENE_PROGRAMS: &[&ShaderProgram] = &[
     &shared::PROBE_GGX,
     &shared::GBUFFER_SKY_VERT,
     &shared::GBUFFER_SKY_FRAG,
-    &shared::SHADOW_VERT_BINDLESS,
     &shared::SKY_VERT,
     &shared::SKY_FRAG,
     &shared::SKY_ATMOSPHERE_FRAG,

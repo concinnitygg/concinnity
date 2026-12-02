@@ -127,10 +127,12 @@ mod tests {
                 "text_vert.hlsl",
                 "text_frag.hlsl",
                 "cull_early.hlsl",
+                "cull_shadow.hlsl",
                 "cull_scan.hlsl",
                 "cull_scatter.hlsl",
                 "main_bindless_vert.hlsl",
                 "main_bindless_frag.hlsl",
+                "shadow_vert_bindless.hlsl",
             ]
         );
         assert!(
