@@ -581,10 +581,15 @@ unsafe extern "system" fn debug_callback(
     if is_ffx_format_mismatch(message_id, &msg) {
         return vk::FALSE;
     }
-    if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR) {
-        tracing::error!("[Vulkan] {}", msg);
+    let tagged = if message_id.is_empty() {
+        msg.into_owned()
     } else {
-        tracing::warn!("[Vulkan] {}", msg);
+        format!("[{}] {msg}", String::from_utf8_lossy(message_id))
+    };
+    if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR) {
+        tracing::error!("[Vulkan] {tagged}");
+    } else {
+        tracing::warn!("[Vulkan] {tagged}");
     }
     vk::FALSE
 }

@@ -10,7 +10,8 @@
 //! The editor runs in its own process, in a temp project holding the world, so
 //! it starts from default settings and the ones it persists stay there. Under
 //! `cargo llvm-cov` the profile it writes on exit is merged, so the renderer
-//! it drives counts toward coverage. A host that can open no window or
+//! it drives counts toward coverage. Any error the graphics validation layer
+//! reports along the way fails the tour. A host that can open no window or
 //! renderer skips the test.
 
 mod app;
@@ -21,11 +22,13 @@ use concinnity_engine::settings::{self, QualityPreset, SettingKey};
 use concinnity_testing::TempTree;
 use serde_json::{Value, json};
 
-use app::{App, Startup, args, choices, takes_no_arguments};
+use app::{App, Startup, args, choices, takes_no_arguments, validation_errors};
 
 // Frames drawn before the tour starts, and between its steps.
 const WARMUP_FRAMES: u64 = 30;
 const STEP_FRAMES: u64 = 3;
+// Validation message ids a failure lists.
+const REPORTED_ERRORS: usize = 8;
 // Verbs the tour calls in its own steps, or not at all.
 const STEPPED: [&str; 8] = [
     "quality-set",
@@ -61,7 +64,11 @@ fn every_debug_verb_drives_the_editor_over_every_render_feature_on_gpu() {
     tour.run();
     let failures = tour.failures;
     let tour_log = (!failures.is_empty()).then(|| app.with_log(&failures.join("\n")));
-    let shutdown = app.shut_down().err();
+    let shutdown = app.shut_down();
+    let validation = shutdown
+        .as_deref()
+        .map_or_else(|_| Vec::new(), validation_errors);
+    let shutdown = shutdown.err();
 
     match (tour_log, shutdown) {
         (None, None) => {}
@@ -71,6 +78,17 @@ fn every_debug_verb_drives_the_editor_over_every_render_feature_on_gpu() {
             panic!("{tour}\nand the editor did not shut down cleanly: {shutdown}")
         }
     }
+    assert!(
+        validation.is_empty(),
+        "the graphics validation layer reported errors under {} message ids:\n{}",
+        validation.len(),
+        validation
+            .iter()
+            .take(REPORTED_ERRORS)
+            .map(|e| format!("{}x [{}] {}", e.count, e.id, e.message))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
 }
 
 // One pass over the verbs, collecting what failed rather than stopping at it.

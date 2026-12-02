@@ -139,9 +139,10 @@ pub(in crate::vulkan) struct RtReflectionsResources {
 
     _descriptor_pool: OwnedDescriptorPool,
     // Per-frame resolve sets: scene = that frame's HDR resolve, plus the shared
-    // gbuffer / roughness / verts / indices / output / ray list. The TLAS +
+    // gbuffer / roughness / verts / indices. The TLAS +
     // geometry table (bindings 1/2) and the pyramid (16) are re-pointed every
-    // frame by `wire_dynamic` / `wire_pyramid`.
+    // frame by `wire_dynamic` / `wire_pyramid`, and the trace-resolution targets
+    // by `rewire_targets`.
     resolve_sets: Vec<vk::DescriptorSet>,
 
     // Linear-clamp sampler the pass reads scene / G-buffer / roughness through,
@@ -157,6 +158,8 @@ pub(in crate::vulkan) struct RtReflectionsResources {
     wired_accel: WireCache<RtAccelHandles>,
     // The pyramid view each frame's set binds.
     wired_pyramid: WireCache<vk::ImageView>,
+    // The target `generation` each frame's set binds.
+    wired_targets: WireCache<u64>,
 }
 
 // Set 0 of the RT kernels: RtParams (0), TLAS (1), geometry table (2), static
@@ -396,13 +399,6 @@ impl RtReflectionsResources {
 
         let sampler = create_sampler_linear_clamp(device)?;
         let screen = sampler.handle();
-        for &set in &resolve_sets {
-            SetWrites::new(set)
-                .sampler(11, screen)
-                .sampler(12, screen)
-                .sampler(13, screen)
-                .apply(device);
-        }
 
         // 1-element dummy storage buffer for the skinned-index binding when there
         // is no skinned geometry.
@@ -422,6 +418,15 @@ impl RtReflectionsResources {
         };
         let ray_args = args()?;
         let miss_args = args()?;
+        for &set in &resolve_sets {
+            SetWrites::new(set)
+                .sampler(11, screen)
+                .sampler(12, screen)
+                .sampler(13, screen)
+                .storage_buffer(RAY_ARGS_BINDING, ray_args.buffer(), vk::WHOLE_SIZE)
+                .storage_buffer(MISS_ARGS_BINDING, miss_args.buffer(), vk::WHOLE_SIZE)
+                .apply(device);
+        }
 
         let mut me = Self {
             settings,
@@ -443,6 +448,7 @@ impl RtReflectionsResources {
             dummy_ssbo,
             wired_accel: WireCache::new(frames),
             wired_pyramid: WireCache::new(frames),
+            wired_targets: WireCache::new(frames),
         };
         me.build_targets(alloc, device, width, height)?;
         me.wire_static(device, static_inputs);
@@ -450,8 +456,8 @@ impl RtReflectionsResources {
     }
 
     // Allocate / re-allocate the output target and the ray list at the trace
-    // resolution for a `width` x `height` render, and point every frame's set
-    // at them.
+    // resolution for a `width` x `height` render. Each frame's set is pointed
+    // at them by `rewire_targets`, past that frame's fence.
     fn build_targets(
         &mut self,
         alloc: &DeviceAllocator,
@@ -516,17 +522,25 @@ impl RtReflectionsResources {
             vk::BufferUsageFlags::STORAGE_BUFFER,
             vk::MemoryPropertyFlags::DEVICE_LOCAL,
         )?;
-        for &set in &self.resolve_sets {
-            SetWrites::new(set)
-                .storage_image(OUTPUT_BINDING, self.output.view)
-                .storage_image(HITS_BINDING, self.hits.view)
-                .storage_buffer(RAY_LIST_BINDING, self.ray_list.buffer(), vk::WHOLE_SIZE)
-                .storage_buffer(RAY_ARGS_BINDING, self.ray_args.buffer(), vk::WHOLE_SIZE)
-                .storage_buffer(MISSES_BINDING, self.misses.buffer(), vk::WHOLE_SIZE)
-                .storage_buffer(MISS_ARGS_BINDING, self.miss_args.buffer(), vk::WHOLE_SIZE)
-                .apply(device);
-        }
         Ok(())
+    }
+
+    // Point frame slot `frame_idx`'s set at the trace-resolution targets when
+    // they were rebuilt since it was last written. Called past the slot's
+    // fence, before the frame records.
+    pub(in crate::vulkan) fn rewire_targets(&mut self, device: &VkDevice, frame_idx: usize) {
+        if !self.wired_targets.changed(frame_idx, self.generation) {
+            return;
+        }
+        let Some(&set) = self.resolve_sets.get(frame_idx) else {
+            return;
+        };
+        SetWrites::new(set)
+            .storage_image(OUTPUT_BINDING, self.output.view)
+            .storage_image(HITS_BINDING, self.hits.view)
+            .storage_buffer(RAY_LIST_BINDING, self.ray_list.buffer(), vk::WHOLE_SIZE)
+            .storage_buffer(MISSES_BINDING, self.misses.buffer(), vk::WHOLE_SIZE)
+            .apply(device);
     }
 
     // Re-point every frame's shared static verts (3) + u32 indices (4) at the
@@ -676,9 +690,9 @@ impl RtReflectionsResources {
     }
 
     // Take `settings`, rebuilding the output at its trace resolution for a
-    // `width` x `height` render when that moved. Nothing in the resolve sets
-    // names the output, and the replaced image waits out the
-    // frames in flight on their own.
+    // `width` x `height` render when that moved. The replaced targets wait out
+    // the frames in flight on their own, and each frame's set is re-pointed
+    // past its own fence.
     pub(in crate::vulkan) fn retrace(
         &mut self,
         alloc: &DeviceAllocator,

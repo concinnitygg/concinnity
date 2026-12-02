@@ -1,8 +1,8 @@
 //! Per-frame-slot re-pointing of the descriptor sets a frame records against
 //! but that are written ahead of it, wherever they name the output of a
 //! feature a settings change can rebuild: the composite's scene input and
-//! channels, the main camera's screen-space indirect light, and the glass
-//! reflection layers.
+//! channels, the main camera's screen-space indirect light, the glass
+//! reflection layers, and the ray-traced reflections' trace targets.
 //!
 //! A settings change never rewrites them itself: a frame still in flight may be
 //! reading the set it would write. Each slot is checked right after its own
@@ -117,6 +117,10 @@ impl VkContext {
             self.targets.depth_images.get(frame),
         ) {
             t.rewire_reflection_views(&self.hw.device, frame, depth.view);
+        }
+
+        if let Some(rt) = self.rt_reflections.as_mut() {
+            rt.rewire_targets(&self.hw.device, frame);
         }
     }
 }

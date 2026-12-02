@@ -12,7 +12,8 @@
 //! names. The sets written ahead of a frame that name a
 //! feature's output (the composite's scene input, the screen-space indirect
 //! light, the transparent and particle passes' scene, the glass reflection
-//! layers) are re-pointed per frame slot, past that slot's fence, by
+//! layers, the ray-traced reflections' trace targets) are re-pointed per frame
+//! slot, past that slot's fence, by
 //! `feature_wires.rs`. The transient pool is planned for every reachable
 //! feature, so no toggle repacks it.
 //!

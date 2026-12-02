@@ -1,6 +1,6 @@
 //! The editor running in its own process, and the debug verbs it answers.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -23,11 +23,15 @@ const STEP: Duration = Duration::from_secs(120);
 const POLL: Duration = Duration::from_millis(200);
 // Time a single verb may take to answer.
 const REPLY: Duration = Duration::from_secs(120);
-// How much of the app's stderr a failure carries.
+// How much of the app's output a failure carries.
 const LOG_TAIL: usize = 8 * 1024;
 // What the app prints when this host has no window platform or no usable GPU,
 // the two reasons the test skips rather than fails.
 const NO_RENDERER: [&str; 2] = ["no window platform", "no usable GPU was found"];
+// How the app logs a message from the Vulkan validation layer, on in a debug
+// build, and the level an error is logged at.
+const VALIDATION_MESSAGE: &str = "[Vulkan] ";
+const ERROR_LEVEL: &str = "ERROR";
 
 /// A verb's answer: its reply object, or the refusal text.
 pub(crate) type Reply = Result<Value, String>;
@@ -48,32 +52,27 @@ pub(crate) struct App {
     log: Log,
 }
 
-// What the app writes to stderr, read as it is written so a full pipe never
-// blocks the app.
+// What the app writes to stdout, where it logs, and to stderr, line by line
+// as it is written so a full pipe never blocks the app.
 struct Log {
     text: Arc<Mutex<String>>,
-    reader: Option<JoinHandle<()>>,
+    readers: Vec<JoinHandle<()>>,
 }
 
 impl Log {
     fn capture(child: &mut Child) -> Self {
         let text = Arc::new(Mutex::new(String::new()));
-        let reader = child.stderr.take().map(|mut pipe| {
-            let text = Arc::clone(&text);
-            std::thread::spawn(move || {
-                let mut chunk = [0u8; 4096];
-                while let Ok(read @ 1..) = pipe.read(&mut chunk) {
-                    let mut text = text.lock().unwrap_or_else(PoisonError::into_inner);
-                    text.push_str(&String::from_utf8_lossy(&chunk[..read]));
-                }
-            })
-        });
-        Self { text, reader }
+        let stdout = child.stdout.take().map(|pipe| read_lines(pipe, &text));
+        let stderr = child.stderr.take().map(|pipe| read_lines(pipe, &text));
+        Self {
+            text,
+            readers: stdout.into_iter().chain(stderr).collect(),
+        }
     }
 
-    // Everything written, once the app has exited and the pipe closed.
+    // Everything written, once the app has exited and the pipes closed.
     fn finish(&mut self) -> String {
-        if let Some(reader) = self.reader.take() {
+        for reader in self.readers.drain(..) {
             // A reader that panicked has already kept what it read.
             reader.join().ok();
         }
@@ -82,6 +81,21 @@ impl Log {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
+}
+
+// Append each whole line `pipe` carries to `text` until it closes, so lines
+// from two pipes never interleave mid-line.
+fn read_lines(pipe: impl Read + Send + 'static, text: &Arc<Mutex<String>>) -> JoinHandle<()> {
+    let text = Arc::clone(text);
+    std::thread::spawn(move || {
+        let mut pipe = BufReader::new(pipe);
+        let mut line = Vec::new();
+        while let Ok(1..) = pipe.read_until(b'\n', &mut line) {
+            let mut text = text.lock().unwrap_or_else(PoisonError::into_inner);
+            text.push_str(&String::from_utf8_lossy(&line));
+            line.clear();
+        }
+    })
 }
 
 // How one launch on one port went.
@@ -122,7 +136,7 @@ impl App {
         let mut child = Command::new(BIN)
             .args(["edit", "-f", world, "--debug-port", &port.to_string()])
             .current_dir(project)
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| Startup::Failed(format!("spawn {BIN}: {e}")))?;
@@ -162,23 +176,23 @@ impl App {
         if self.call("ping", &json!({})).is_ok() {
             return Ok(Launch::PortTaken);
         }
-        let stderr = self.log.finish();
-        let message = format!("exited with {status} before drawing:\n{stderr}");
-        if NO_RENDERER.iter().any(|reason| stderr.contains(reason)) {
+        let output = self.log.finish();
+        let message = format!("exited with {status} before drawing:\n{output}");
+        if NO_RENDERER.iter().any(|reason| output.contains(reason)) {
             Err(Startup::NoRenderer(message))
         } else {
             Err(Startup::Failed(message))
         }
     }
 
-    /// `message`, followed by the end of what the app wrote to stderr.
+    /// `message`, followed by the end of what the app wrote.
     pub(crate) fn with_log(&self, message: &str) -> String {
         let text = self.log.text.lock().unwrap_or_else(PoisonError::into_inner);
         let start = text.len().saturating_sub(LOG_TAIL);
         let start = (start..text.len())
             .find(|&i| text.is_char_boundary(i))
             .unwrap_or(text.len());
-        format!("{message}\n--- app stderr (tail) ---\n{}", &text[start..])
+        format!("{message}\n--- app output (tail) ---\n{}", &text[start..])
     }
 
     /// The frame the app last reported.
@@ -246,12 +260,13 @@ impl App {
     }
 
     /// Ask the app to shut down, and fail unless it exits cleanly in time.
-    pub(crate) fn shut_down(mut self) -> Result<(), String> {
+    /// Returns everything it wrote.
+    pub(crate) fn shut_down(mut self) -> Result<String, String> {
         let exited = self
             .call("shutdown", &json!({}))
             .and_then(|_| self.wait_for_exit());
         match exited {
-            Ok(status) if status.success() => Ok(()),
+            Ok(status) if status.success() => Ok(self.log.finish()),
             Ok(status) => Err(self.with_log(&format!("the app exited with {status}"))),
             Err(e) => Err(self.with_log(&e)),
         }
@@ -293,6 +308,43 @@ pub(crate) fn choices(verb: &Value, param: &str) -> Vec<String> {
         })
 }
 
+/// The errors the graphics validation layer reported in `log`, one per message
+/// id with the first message under it and how many times the id was reported,
+/// in the order first seen. A message carries per-object handles, so the id is
+/// what groups one fault across sets and frames.
+pub(crate) fn validation_errors(log: &str) -> Vec<ValidationError> {
+    let mut errors: Vec<ValidationError> = Vec::new();
+    for line in log.lines() {
+        let Some((level, rest)) = line.split_once(VALIDATION_MESSAGE) else {
+            continue;
+        };
+        if !level.contains(ERROR_LEVEL) {
+            continue;
+        }
+        let (id, message) = rest
+            .strip_prefix('[')
+            .and_then(|tagged| tagged.split_once("] "))
+            .unwrap_or(("", rest));
+        match errors.iter_mut().find(|e| e.id == id) {
+            Some(seen) => seen.count += 1,
+            None => errors.push(ValidationError {
+                id: id.to_owned(),
+                message: message.to_owned(),
+                count: 1,
+            }),
+        }
+    }
+    errors
+}
+
+/// One validation-layer message id the app logged as an error.
+#[derive(Debug, PartialEq)]
+pub(crate) struct ValidationError {
+    pub id: String,
+    pub message: String,
+    pub count: usize,
+}
+
 /// Whether `verb` can be called with no arguments.
 pub(crate) fn takes_no_arguments(verb: &Value) -> bool {
     verb["inputSchema"]["required"]
@@ -312,4 +364,33 @@ pub(crate) fn args(pairs: &[(&str, &str)]) -> Value {
             .map(|(k, v)| ((*k).to_owned(), Value::String((*v).to_owned())))
             .collect::<Map<_, _>>(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ValidationError, validation_errors};
+
+    #[test]
+    fn validation_errors_group_by_message_id_in_first_seen_order() {
+        let log = "\
+INFO bootstrap: vulkan validation layer: enabled
+ERROR bootstrap: [Vulkan] [VUID-update] set 0x1 is in use
+The Vulkan spec states: a set in use must not be updated
+WARN bootstrap: [Vulkan] [BestPractices-draw] slow path
+ERROR bootstrap: [Vulkan] [VUID-layout] image layout
+ERROR bootstrap: [Vulkan] [VUID-update] set 0x2 is in use
+";
+        let error = |id: &str, message: &str, count| ValidationError {
+            id: id.to_owned(),
+            message: message.to_owned(),
+            count,
+        };
+        assert_eq!(
+            validation_errors(log),
+            [
+                error("VUID-update", "set 0x1 is in use", 2),
+                error("VUID-layout", "image layout", 1),
+            ]
+        );
+    }
 }
