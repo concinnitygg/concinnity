@@ -5,6 +5,7 @@
 
 use concinnity_engine::profile;
 use concinnity_engine::render::streaming::pools::StreamingStats;
+use concinnity_engine::settings::QualityPreset;
 use concinnity_engine::shutdown::ShutdownToken;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -17,6 +18,8 @@ use super::queue::RuntimeQueue;
 #[derive(Default)]
 pub(crate) struct DebugState {
     pub(super) frame: u64,
+    // The quality preset the player chose, if they chose one.
+    pub(super) quality_preset: Option<QualityPreset>,
     pub(super) system_count: usize,
     pub(super) component_count: usize,
     pub(super) systems: Vec<String>,

@@ -3,6 +3,7 @@ use std::sync::mpsc;
 
 use concinnity_engine::budget::{MemoryBudget, ThreadBudget};
 use concinnity_engine::components::FramePriority;
+use concinnity_engine::settings::{QualityPreset, StoredSettings, UserGraphicsSettings};
 use serde_json::Value;
 
 use super::*;
@@ -80,7 +81,7 @@ fn a_stalled_client_does_not_hold_up_the_next_one() {
 }
 
 #[test]
-fn a_tick_snapshots_the_camera_budgets_and_memory_pressure() {
+fn a_tick_snapshots_the_camera_budgets_memory_pressure_and_quality_preset() {
     let (mut server, _) = server();
     let mut world = World::new();
     world.add_component(camera_at([1.0, 2.0, 3.0]));
@@ -95,6 +96,13 @@ fn a_tick_snapshots_the_camera_budgets_and_memory_pressure() {
         budget_bytes: 20,
         under_pressure: true,
     });
+    world.insert_resource(StoredSettings {
+        graphics: UserGraphicsSettings {
+            quality_preset: Some(QualityPreset::Ultra),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
     server.tick(&mut world);
 
     let state = state(&server);
@@ -108,10 +116,11 @@ fn a_tick_snapshots_the_camera_budgets_and_memory_pressure() {
     let pressure = state.streaming_pressure.expect("a pressure snapshot");
     assert_eq!((pressure.rss_bytes, pressure.budget_bytes), (10, 20));
     assert!(pressure.under_pressure);
+    assert_eq!(state.quality_preset, Some(QualityPreset::Ultra));
 }
 
 #[test]
-fn a_world_without_a_camera_or_budgets_snapshots_none() {
+fn a_world_without_a_camera_budgets_or_settings_snapshots_none() {
     let (mut server, _) = server();
     server.tick(&mut World::new());
 
@@ -119,6 +128,7 @@ fn a_world_without_a_camera_or_budgets_snapshots_none() {
     assert!(state.camera.is_none());
     assert!(state.budget.is_none());
     assert!(state.streaming_pressure.is_none());
+    assert!(state.quality_preset.is_none());
 }
 
 #[test]

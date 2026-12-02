@@ -423,6 +423,7 @@ dependencies = [
  "concinnity-runtime",
  "concinnity-testing",
  "concinnity-toolchain",
+ "serde_json",
  "tempfile",
 ]
 

@@ -2,6 +2,7 @@
 //! without waiting on the engine.
 
 use concinnity_core::fanout::FanOutTiming;
+use concinnity_engine::settings::QualityPreset;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
@@ -20,7 +21,7 @@ pub(in crate::debug) const VERBS: &[Verb] = &[
     },
     Verb {
         name: "state",
-        description: "Report the current frame, the system and component counts, and the running system names.",
+        description: "Report the current frame, the quality preset the player chose (null until one is), the system and component counts, and the running system names.",
         access: Access::ReadOnly,
         params: &[],
         run: state,
@@ -125,6 +126,7 @@ fn state(call: &Call<'_>, _: Args) -> Reply {
     let s = call.snapshot();
     Ok(json!({
         "frame": s.frame,
+        "quality_preset": s.quality_preset.map(QualityPreset::name),
         "system_count": s.system_count,
         "component_count": s.component_count,
         "systems": s.systems,
@@ -366,6 +368,7 @@ mod tests {
     fn state_reports_counts_and_systems() {
         let st = DebugState {
             frame: 42,
+            quality_preset: Some(QualityPreset::Ultra),
             system_count: 3,
             component_count: 7,
             systems: vec!["GraphicsSystem".into(), "PhysicsSystem".into()],
@@ -373,6 +376,7 @@ mod tests {
         };
         let r = answer("state", st);
         assert_eq!(r["frame"], 42);
+        assert_eq!(r["quality_preset"], "Ultra");
         assert_eq!(r["system_count"], 3);
         assert_eq!(r["component_count"], 7);
         assert_eq!(r["systems"][0], "GraphicsSystem");

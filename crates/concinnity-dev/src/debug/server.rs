@@ -8,6 +8,7 @@ use concinnity_core::fanout::FanOut;
 use concinnity_engine::components::Camera3D;
 use concinnity_engine::ecs::World;
 use concinnity_engine::render::streaming::pools::{StreamingPressure, StreamingRuntime};
+use concinnity_engine::settings::StoredSettings;
 use concinnity_engine::shutdown::ShutdownToken;
 use concinnity_host::thread::{ThreadRole, asset_id, set_current_thread_role};
 use std::io::BufReader;
@@ -155,6 +156,9 @@ impl FrameHook for DebugServer {
             Err(poisoned) => poisoned.into_inner(),
         };
         state.frame = self.frame;
+        state.quality_preset = world
+            .resource::<StoredSettings>()
+            .and_then(|stored| stored.graphics.quality_preset);
 
         // Streaming counts change every frame in the early load-in, so refresh
         // them every tick: a few small count loops over the published pools.

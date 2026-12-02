@@ -1,0 +1,315 @@
+//! The editor running in its own process, and the debug verbs it answers.
+
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::Path;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use serde_json::{Map, Value, json};
+
+const BIN: &str = env!("CARGO_BIN_EXE_concinnity");
+
+// Ports the debug server may take. They sit below every platform's ephemeral
+// range, so no `bind(:0)` elsewhere is handed one.
+const PORT_CANDIDATES: [u16; 4] = [28480, 28481, 28482, 28483];
+// How long the app may take to cook the world and draw, and to exit once told.
+const STARTUP: Duration = Duration::from_secs(600);
+const EXIT: Duration = Duration::from_secs(60);
+// How long a few frames may take to draw after a step that rebuilds passes.
+const STEP: Duration = Duration::from_secs(120);
+const POLL: Duration = Duration::from_millis(200);
+// Time a single verb may take to answer.
+const REPLY: Duration = Duration::from_secs(120);
+// How much of the app's stderr a failure carries.
+const LOG_TAIL: usize = 8 * 1024;
+// What the app prints when this host has no window platform or no usable GPU,
+// the two reasons the test skips rather than fails.
+const NO_RENDERER: [&str; 2] = ["no window platform", "no usable GPU was found"];
+
+/// A verb's answer: its reply object, or the refusal text.
+pub(crate) type Reply = Result<Value, String>;
+
+/// How the app stopped before drawing.
+pub(crate) enum Startup {
+    /// It could not open a window or a renderer on this host.
+    NoRenderer(String),
+    /// It failed for any other reason.
+    Failed(String),
+}
+
+/// The editor over one world, killed if the test leaves without shutting it
+/// down.
+pub(crate) struct App {
+    child: Child,
+    port: u16,
+    log: Log,
+}
+
+// What the app writes to stderr, read as it is written so a full pipe never
+// blocks the app.
+struct Log {
+    text: Arc<Mutex<String>>,
+    reader: Option<JoinHandle<()>>,
+}
+
+impl Log {
+    fn capture(child: &mut Child) -> Self {
+        let text = Arc::new(Mutex::new(String::new()));
+        let reader = child.stderr.take().map(|mut pipe| {
+            let text = Arc::clone(&text);
+            std::thread::spawn(move || {
+                let mut chunk = [0u8; 4096];
+                while let Ok(read @ 1..) = pipe.read(&mut chunk) {
+                    let mut text = text.lock().unwrap_or_else(PoisonError::into_inner);
+                    text.push_str(&String::from_utf8_lossy(&chunk[..read]));
+                }
+            })
+        });
+        Self { text, reader }
+    }
+
+    // Everything written, once the app has exited and the pipe closed.
+    fn finish(&mut self) -> String {
+        if let Some(reader) = self.reader.take() {
+            // A reader that panicked has already kept what it read.
+            reader.join().ok();
+        }
+        self.text
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+// How one launch on one port went.
+enum Launch {
+    Up(App),
+    // Something else holds the port, so the app could not serve on it.
+    PortTaken,
+}
+
+impl App {
+    /// Start the editor on `world` in `project` with its debug server on, and
+    /// return once it has drawn `frames` frames and answers as the app whose
+    /// world declares the asset `marker`.
+    pub(crate) fn start(
+        project: &Path,
+        world: &str,
+        frames: u64,
+        marker: &str,
+    ) -> Result<Self, Startup> {
+        for port in PORT_CANDIDATES {
+            if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err() {
+                continue;
+            }
+            if let Launch::Up(app) = Self::launch(project, world, port, frames, marker)? {
+                return Ok(app);
+            }
+        }
+        Err(Startup::Failed("no free debug port".into()))
+    }
+
+    fn launch(
+        project: &Path,
+        world: &str,
+        port: u16,
+        frames: u64,
+        marker: &str,
+    ) -> Result<Launch, Startup> {
+        let mut child = Command::new(BIN)
+            .args(["edit", "-f", world, "--debug-port", &port.to_string()])
+            .current_dir(project)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| Startup::Failed(format!("spawn {BIN}: {e}")))?;
+        let log = Log::capture(&mut child);
+        let mut app = Self { child, port, log };
+        let deadline = Instant::now() + STARTUP;
+        while Instant::now() < deadline {
+            if let Some(status) = app
+                .child
+                .try_wait()
+                .map_err(|e| Startup::Failed(e.to_string()))?
+            {
+                return app.stopped_before_drawing(status);
+            }
+            if app.frame().is_ok_and(|frame| frame >= frames) && app.declares(marker) {
+                return Ok(Launch::Up(app));
+            }
+            std::thread::sleep(POLL);
+        }
+        Err(Startup::Failed(
+            app.with_log(&format!("drew no frames within {STARTUP:?}")),
+        ))
+    }
+
+    // Whether the app answering on this port runs the world declaring `marker`.
+    fn declares(&self, marker: &str) -> bool {
+        self.call("names", &json!({})).is_ok_and(|reply| {
+            reply["names"]
+                .as_array()
+                .is_some_and(|names| names.iter().any(|name| name == marker))
+        })
+    }
+
+    // An app that stopped before drawing lost its port to another listener,
+    // found no window platform or GPU on this host, or failed.
+    fn stopped_before_drawing(&mut self, status: ExitStatus) -> Result<Launch, Startup> {
+        if self.call("ping", &json!({})).is_ok() {
+            return Ok(Launch::PortTaken);
+        }
+        let stderr = self.log.finish();
+        let message = format!("exited with {status} before drawing:\n{stderr}");
+        if NO_RENDERER.iter().any(|reason| stderr.contains(reason)) {
+            Err(Startup::NoRenderer(message))
+        } else {
+            Err(Startup::Failed(message))
+        }
+    }
+
+    /// `message`, followed by the end of what the app wrote to stderr.
+    pub(crate) fn with_log(&self, message: &str) -> String {
+        let text = self.log.text.lock().unwrap_or_else(PoisonError::into_inner);
+        let start = text.len().saturating_sub(LOG_TAIL);
+        let start = (start..text.len())
+            .find(|&i| text.is_char_boundary(i))
+            .unwrap_or(text.len());
+        format!("{message}\n--- app stderr (tail) ---\n{}", &text[start..])
+    }
+
+    /// The frame the app last reported.
+    pub(crate) fn frame(&self) -> Result<u64, String> {
+        self.call("state", &json!({})).map(|s| frame_of(&s))
+    }
+
+    /// Let `count` more frames draw, failing when the app stops answering or
+    /// stops drawing.
+    pub(crate) fn settle(&self, count: u64) -> Result<(), String> {
+        let target = self.frame()? + count;
+        let deadline = Instant::now() + STEP;
+        while self.frame()? < target {
+            if Instant::now() >= deadline {
+                return Err(format!("frames stopped short of {target} for {STEP:?}"));
+            }
+            std::thread::sleep(POLL);
+        }
+        Ok(())
+    }
+
+    /// Every verb the app serves, from its own `tools/list`.
+    pub(crate) fn verbs(&self) -> Result<Vec<Value>, String> {
+        let reply = self.rpc("tools/list", &json!({}))?;
+        reply["result"]["tools"]
+            .as_array()
+            .filter(|tools| !tools.is_empty())
+            .cloned()
+            .ok_or_else(|| format!("tools/list listed no verbs: {reply}"))
+    }
+
+    /// Call verb `name` with `arguments`.
+    pub(crate) fn call(&self, name: &str, arguments: &Value) -> Reply {
+        let reply = self.rpc("tools/call", &json!({"name": name, "arguments": arguments}))?;
+        let result = &reply["result"];
+        let text = result["content"][0]["text"].as_str().unwrap_or_default();
+        if result["isError"].as_bool().unwrap_or(false) {
+            return Err(format!("{name} {arguments}: {text}"));
+        }
+        serde_json::from_str(text).map_err(|e| format!("{name}: unreadable reply {text}: {e}"))
+    }
+
+    fn rpc(&self, method: &str, params: &Value) -> Reply {
+        let body =
+            json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string();
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
+        let mut stream = TcpStream::connect_timeout(&addr, POLL).map_err(|e| e.to_string())?;
+        stream
+            .set_read_timeout(Some(REPLY))
+            .map_err(|e| e.to_string())?;
+        write!(
+            stream,
+            "POST /mcp HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .map_err(|e| e.to_string())?;
+        let mut response = String::new();
+        stream
+            .read_to_string(&mut response)
+            .map_err(|e| e.to_string())?;
+        let (_, body) = response
+            .split_once("\r\n\r\n")
+            .ok_or_else(|| format!("{method}: no header block"))?;
+        serde_json::from_str(body).map_err(|e| format!("{method}: {e}"))
+    }
+
+    /// Ask the app to shut down, and fail unless it exits cleanly in time.
+    pub(crate) fn shut_down(mut self) -> Result<(), String> {
+        let exited = self
+            .call("shutdown", &json!({}))
+            .and_then(|_| self.wait_for_exit());
+        match exited {
+            Ok(status) if status.success() => Ok(()),
+            Ok(status) => Err(self.with_log(&format!("the app exited with {status}"))),
+            Err(e) => Err(self.with_log(&e)),
+        }
+    }
+
+    fn wait_for_exit(&mut self) -> Result<ExitStatus, String> {
+        let deadline = Instant::now() + EXIT;
+        loop {
+            if let Some(status) = self.child.try_wait().map_err(|e| e.to_string())? {
+                return Ok(status);
+            }
+            if Instant::now() >= deadline {
+                return Err(format!("still running {EXIT:?} after shutdown"));
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            // Best effort: an app that cannot be killed has already exited.
+            self.child.kill().ok();
+            self.child.wait().ok();
+        }
+    }
+}
+
+/// The names of `verb`'s choices for `param`, from its schema.
+pub(crate) fn choices(verb: &Value, param: &str) -> Vec<String> {
+    verb["inputSchema"]["properties"][param]["enum"]
+        .as_array()
+        .map_or_else(Vec::new, |values| {
+            values
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
+}
+
+/// Whether `verb` can be called with no arguments.
+pub(crate) fn takes_no_arguments(verb: &Value) -> bool {
+    verb["inputSchema"]["required"]
+        .as_array()
+        .is_none_or(Vec::is_empty)
+}
+
+fn frame_of(state: &Value) -> u64 {
+    state["frame"].as_u64().unwrap_or(0)
+}
+
+/// A JSON object of `pairs`.
+pub(crate) fn args(pairs: &[(&str, &str)]) -> Value {
+    Value::Object(
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), Value::String((*v).to_owned())))
+            .collect::<Map<_, _>>(),
+    )
+}

@@ -10,3 +10,9 @@ gpu = { max-threads = 2 }
 [[profile.default.overrides]]
 filter = 'test(/_on_gpu$/)'
 test-group = "gpu"
+
+# The render tour cooks a world and drives an editor through every debug verb;
+# its own deadlines stop it well inside this.
+[[profile.default.overrides]]
+filter = 'binary(render_tour)'
+slow-timeout = { period = "120s", terminate-after = 15 }
