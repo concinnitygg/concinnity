@@ -8,6 +8,7 @@
 mod bind;
 mod buffers;
 mod cull;
+mod environment;
 mod fallbacks;
 mod indirect;
 mod light_bins;

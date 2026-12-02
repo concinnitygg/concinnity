@@ -134,6 +134,8 @@ mod tests {
                 "main_bindless_frag.hlsl",
                 "shadow_vert_bindless.hlsl",
                 "light_cull.hlsl",
+                "sky_vert.hlsl",
+                "sky_frag.hlsl",
             ]
         );
         assert!(

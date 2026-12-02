@@ -12,6 +12,7 @@ use concinnity_engine::gfx::render_types::StreamSlots;
 use concinnity_engine::render::depth::DEPTH_WRITE_COMPARE;
 
 use super::bind::{Entry, group};
+use super::environment::Environment;
 use super::fallbacks::FallbackBindings;
 use super::indirect::draw_slots;
 use super::lights::LightTables;
@@ -40,7 +41,8 @@ pub(super) struct MainBlocks<'a> {
 }
 
 /// What the scene hands the pass: group 1's records, vertices and textures,
-/// and the lights, their cluster lists and the shadow maps group 0 reads.
+/// and the lights, their cluster lists, the shadow maps and the environment
+/// group 0 reads.
 pub(super) struct MainScene<'a> {
     pub(super) objects: &'a wgpu::Buffer,
     pub(super) vertices: &'a wgpu::Buffer,
@@ -49,6 +51,7 @@ pub(super) struct MainScene<'a> {
     pub(super) cascades: &'a wgpu::TextureView,
     pub(super) spots: &'a wgpu::TextureView,
     pub(super) clusters: &'a wgpu::Buffer,
+    pub(super) environment: &'a Environment,
 }
 
 /// The main pass's pipeline and bind groups.
@@ -90,8 +93,16 @@ impl MainPass {
             (1, fragment, Entry::buffer(uniform, blocks.lights)),
             (2, fragment, Entry::buffer(uniform, blocks.shadow)),
             (3, fragment, Texture(depth, D::D2Array, scene.cascades)),
-            (4, fragment, Texture(float, D::Cube, &fallbacks.empty_cube)),
-            (5, fragment, Texture(float, D::Cube, &fallbacks.empty_cube)),
+            (
+                4,
+                fragment,
+                Texture(float, D::Cube, scene.environment.irradiance()),
+            ),
+            (
+                5,
+                fragment,
+                Texture(float, D::Cube, scene.environment.prefilter()),
+            ),
             (6, fragment, Texture(float, D::D2, &fallbacks.white)),
             (7, fragment, Entry::buffer(uniform, &fallbacks.probe_set)),
             (
@@ -124,7 +135,11 @@ impl MainPass {
                     &fallbacks.shadow_sampler,
                 ),
             ),
-            (19, fragment, Sampler(filtering, &fallbacks.cube_sampler)),
+            (
+                19,
+                fragment,
+                Sampler(filtering, scene.environment.sampler()),
+            ),
             (20, fragment, Sampler(filtering, &fallbacks.linear_sampler)),
             (23, fragment, Texture(float, D::D2, &fallbacks.white)),
             (24, fragment, Texture(depth, D::D2, &fallbacks.depth)),

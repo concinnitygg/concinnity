@@ -87,12 +87,7 @@ impl WebGpuContext {
         let scene = if init.requirements.scene {
             let programs = ScenePrograms::load(&device, artifact, refusal)?;
             let path = draw_path_for(&canvas.user_agent());
-            let undrawn = undrawn_content(
-                &init.fx,
-                init.media.env_map_background,
-                init.scene.n_skinned,
-                init.shaders.len(),
-            );
+            let undrawn = undrawn_content(&init.fx, init.scene.n_skinned, init.shaders.len());
             let init = SceneInit {
                 scene: &mut init.scene,
                 textures: init.media.textures,
@@ -101,6 +96,8 @@ impl WebGpuContext {
                 spot_shadows: &init.spot_shadows,
                 area_lights: &init.area_lights,
                 background: init.graphics.background.color,
+                environment: init.media.env_map_bytes,
+                sky: init.media.env_map_background,
                 shadows: init.graphics.shadow_params(),
                 undrawn,
             };

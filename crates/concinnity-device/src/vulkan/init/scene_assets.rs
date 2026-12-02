@@ -68,8 +68,7 @@ pub(super) fn build_scene_assets(
     // IBL resources, always created so descriptor bindings 4/5 are valid.
     let cube_sampler = create_sampler_cube_linear(device)?;
     let env_map = if let Some(bytes) = media.env_map_bytes {
-        let view = bake::environment_map::deserialize(bytes)
-            .map_err(|e| RenderError::Other(format!("EnvironmentMap payload malformed: {e}")))?;
+        let view = bake::environment_map::read_for_upload(bytes)?;
         upload_environment_map(
             &gpu.upload(),
             view.irradiance_face,

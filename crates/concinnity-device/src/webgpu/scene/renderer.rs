@@ -33,6 +33,7 @@ use concinnity_engine::render::shader::world_pipelines::WorldPipelines;
 
 use super::buffers::{RecordFrame, SceneBuffers};
 use super::cull::{CullFrame, CullPass, CullPrograms, CullShape};
+use super::environment::{Environment, SkyInit};
 use super::fallbacks::FallbackBindings;
 use super::light_bins::{BinInputs, LightBins};
 use super::lights::{LightTables, Lights};
@@ -64,6 +65,8 @@ pub(in crate::webgpu) struct ScenePrograms {
     fragment: wgpu::ShaderModule,
     shadow: wgpu::ShaderModule,
     light_cull: wgpu::ShaderModule,
+    sky_vertex: wgpu::ShaderModule,
+    sky_fragment: wgpu::ShaderModule,
 }
 
 impl ScenePrograms {
@@ -85,6 +88,8 @@ impl ScenePrograms {
             fragment: module(&shared::MAIN_BINDLESS_FRAG)?,
             shadow: module(&shared::SHADOW_VERT_BINDLESS)?,
             light_cull: module(&shared::LIGHT_CULL)?,
+            sky_vertex: module(&shared::SKY_VERT)?,
+            sky_fragment: module(&shared::SKY_FRAG)?,
         })
     }
 }
@@ -117,6 +122,10 @@ pub(in crate::webgpu) struct SceneInit<'a, 'b> {
     pub(in crate::webgpu) area_lights: &'a [AreaLightData],
     /// The color the scene clears to.
     pub(in crate::webgpu) background: [f32; 4],
+    /// The serialized `EnvironmentMap` the scene is lit by, if any.
+    pub(in crate::webgpu) environment: Option<&'a [u8]>,
+    /// Whether the environment map is drawn behind the scene.
+    pub(in crate::webgpu) sky: bool,
     /// The sun's shadow maps and their schedule.
     pub(in crate::webgpu) shadows: ShadowParams,
     /// What the world puts on screen that this backend does not draw yet,
@@ -142,6 +151,7 @@ pub(in crate::webgpu) struct SceneRenderer {
     lights: LightTables,
     shadows: Option<Shadows>,
     bins: LightBins,
+    environment: Environment,
 }
 
 // The uniform blocks the main pass reads, written each frame.
@@ -252,6 +262,18 @@ impl SceneRenderer {
                 spot: init.spot_shadows,
             },
         );
+        let environment = Environment::new(
+            device,
+            queue,
+            init.environment,
+            init.sky,
+            &SkyInit {
+                vertex: &programs.sky_vertex,
+                fragment: &programs.sky_fragment,
+                view: &blocks.view,
+                format: color_format,
+            },
+        )?;
         let bins = LightBins::new(
             device,
             &programs.light_cull,
@@ -288,6 +310,7 @@ impl SceneRenderer {
                     .and_then(Shadows::spots)
                     .unwrap_or(&fallbacks.depth_array),
                 clusters: bins.lists(),
+                environment: &environment,
             },
             &fallbacks,
         );
@@ -328,6 +351,7 @@ impl SceneRenderer {
             lights,
             shadows,
             bins,
+            environment,
         };
         renderer.bundle = renderer.record_bundle(device);
         if renderer.path == DrawPath::Bundle
@@ -386,8 +410,8 @@ impl SceneRenderer {
             pre_exposure: PreExposure::default(),
             adaptation: None,
             surface: SurfaceInputs {
-                prefilter_mip_count: 0.0,
-                irradiance: 0.0,
+                prefilter_mip_count: self.environment.prefilter_mips() as f32,
+                irradiance: self.environment.irradiance_lane(),
                 screen_bounce: false,
             },
             effects: EffectInputs::default(),
@@ -427,7 +451,8 @@ impl SceneRenderer {
     /// Record `plan`'s scene into `color` on `encoder`: the records packed,
     /// the camera's cull, the cull and depth pass of each shadow slice the
     /// planner redraws, the local lights binned into clusters while the plan
-    /// shades by them, and the main pass over the background. The packing's time
+    /// shades by them, and the main pass over the background, the environment
+    /// drawn behind it where the world shows it. The packing's time
     /// goes into the scene's frame spans.
     pub(in crate::webgpu) fn record(
         &mut self,
@@ -532,6 +557,7 @@ impl SceneRenderer {
                     self.stream,
                 ),
             }
+            self.environment.draw_sky(&mut pass, self.state.view.mode);
         }
     }
 
@@ -580,18 +606,15 @@ fn check_storage(label: &str, bytes: u64, limits: &wgpu::Limits) -> RenderResult
 }
 
 /// What a world puts on screen that this backend does not draw yet, named for
-/// the log: `fx`'s effects, the environment map's sky where `sky`, the
-/// skinned meshes where there are any, and the world shaders past the
-/// default, which draw with the default program.
+/// the log: `fx`'s effects, the skinned meshes where there are any, and the
+/// world shaders past the default, which draw with the default program.
 #[cfg(any(backend_webgpu, test))]
 pub(in crate::webgpu) fn undrawn_content(
     fx: &WorldFx,
-    sky: bool,
     skinned: usize,
     world_shaders: usize,
 ) -> Vec<&'static str> {
     [
-        (sky, "environment-map sky"),
         (fx.atmosphere.is_some(), "atmosphere"),
         (!fx.water_surfaces.is_empty(), "water"),
         (!fx.glass_panels.is_empty(), "glass"),
@@ -675,10 +698,10 @@ mod tests {
     #[test]
     fn the_log_names_each_kind_of_content_not_drawn() {
         let fx = WorldFx::empty();
-        assert!(undrawn_content(&fx, false, 0, 1).is_empty());
+        assert!(undrawn_content(&fx, 0, 1).is_empty());
         assert_eq!(
-            undrawn_content(&fx, true, 2, 3),
-            ["environment-map sky", "skinned meshes", "world shaders"]
+            undrawn_content(&fx, 2, 3),
+            ["skinned meshes", "world shaders"]
         );
     }
 }

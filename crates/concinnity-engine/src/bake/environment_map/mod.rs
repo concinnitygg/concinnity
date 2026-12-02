@@ -123,7 +123,7 @@ pub const fn max_mip_count(face_size: u32) -> u32 {
 // Payload codec
 
 /// Pack the baked irradiance and prefilter cubes into a blob payload.
-fn serialize_payload(
+pub fn serialize_payload(
     irradiance_face: u32,
     prefilter_face: u32,
     prefilter_mips: u32,
@@ -196,6 +196,12 @@ pub fn deserialize(bytes: &[u8]) -> Result<EnvMapView<'_>, DecodeError> {
     let irradiance_face = r.u32()?;
     let prefilter_face = r.u32()?;
     let prefilter_mips = r.u32()?;
+    if irradiance_face == 0 {
+        return Err(DecodeError::invalid(
+            "environment map",
+            String::from("the irradiance cube has no texels"),
+        ));
+    }
     if prefilter_mips == 0 || prefilter_mips > 12 {
         return Err(DecodeError::invalid(
             "environment map",
@@ -210,10 +216,8 @@ pub fn deserialize(bytes: &[u8]) -> Result<EnvMapView<'_>, DecodeError> {
         irradiance_face,
     )?)?;
     let mut prefilter_mip_bytes = Vec::with_capacity(prefilter_mips as usize);
-    for mip in 0..prefilter_mips {
-        let edge = prefilter_face >> mip;
-        let mip_size = cube_face_bytes("environment map prefilter mip", edge)?;
-        prefilter_mip_bytes.push(r.take(mip_size)?);
+    for mip in 0..prefilter_mips as usize {
+        prefilter_mip_bytes.push(r.take(cube_mip_byte_len(prefilter_face, mip)?)?);
     }
     Ok(EnvMapView {
         irradiance_face,
@@ -223,12 +227,42 @@ pub fn deserialize(bytes: &[u8]) -> Result<EnvMapView<'_>, DecodeError> {
     })
 }
 
+/// Read a payload for a backend to upload, refusing a malformed one as the
+/// render error every backend reports.
+///
+/// # Errors
+///
+/// Returns an error if `bytes` is not a well-formed environment-map payload.
+pub fn read_for_upload(
+    bytes: &[u8],
+) -> Result<EnvMapView<'_>, crate::render::backend::error::RenderError> {
+    deserialize(bytes).map_err(|e| {
+        crate::render::backend::error::RenderError::Other(format!(
+            "EnvironmentMap payload malformed: {e}"
+        ))
+    })
+}
+
 // Tests
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use alloc::string::ToString;
+
+    // A payload whose irradiance cube or a prefilter mip would have no texels
+    // is refused, so no backend sizes a texture from it.
+    #[test]
+    fn a_payload_with_an_empty_cube_is_refused() {
+        let face = |edge: usize| core::array::from_fn(|_| alloc::vec![0.0; edge * edge * 4]);
+        let empty_irradiance = serialize_payload(0, 4, 1, &face(0), &[face(4)]);
+        assert!(deserialize(&empty_irradiance).is_err());
+        let vanished_mip = serialize_payload(1, 2, 3, &face(1), &[face(2), face(1), face(0)]);
+        assert!(deserialize(&vanished_mip).is_err());
+        let whole = serialize_payload(1, 2, 2, &face(1), &[face(2), face(1)]);
+        assert!(deserialize(&whole).is_ok());
+        assert!(read_for_upload(&whole[..whole.len() - 1]).is_err());
+    }
 
     #[test]
     fn cube_mips_halve_and_a_vanished_mip_is_an_error() {

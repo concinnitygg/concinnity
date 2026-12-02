@@ -10,6 +10,7 @@ use concinnity_engine::gfx::render_types::{
     DrawObject, FarFieldTint, GpuCullVariants, GpuLight, GpuMaterialParams, LightUniforms,
     MaterialUniforms, StreamLayout, region_commands,
 };
+use concinnity_engine::gfx::view_modes::ViewMode;
 use concinnity_engine::render::backend::init::{SceneData, ShadowCadence, ShadowParams};
 use concinnity_engine::render::decal::DecalSet;
 use concinnity_engine::render::depth::camera_projection;
@@ -601,6 +602,8 @@ struct Shot {
     spot_shadows: Vec<concinnity_engine::gfx::render_types::SpotShadowData>,
     moved: Option<LightData>,
     shadows: ShadowParams,
+    environment: Option<Vec<u8>>,
+    mode: ViewMode,
     sun: [f32; 3],
     path: super::renderer::DrawPath,
     world_hidden: bool,
@@ -619,6 +622,8 @@ impl Shot {
                 far_map_size: 0,
                 cadence: cadence(),
             },
+            environment: None,
+            mode: ViewMode::Lit,
             sun: LightUniforms::DEFAULT.directional[0].direction,
             path: super::renderer::DrawPath::Bundle,
             world_hidden: false,
@@ -669,6 +674,8 @@ fn render(shot: Shot) -> Option<Vec<u8>> {
             spot_shadows: &shot.spot_shadows,
             area_lights: &[],
             background: [0.0, 0.0, 0.0, 1.0],
+            environment: shot.environment.as_deref(),
+            sky: shot.environment.is_some(),
             shadows: shot.shadows,
             undrawn: Vec::new(),
         },
@@ -720,6 +727,7 @@ fn render(shot: Shot) -> Option<Vec<u8>> {
             .expect("the same lights");
         renderer.state_mut().planner.shadow.reset_spots();
     }
+    renderer.state_mut().view.mode = shot.mode;
     let plan = renderer.plan(&frame).expect("the plan");
     let mut encoder = gpu
         .device
@@ -993,6 +1001,109 @@ fn a_moved_spot_casts_from_where_it_moved() {
     };
     assert_eq!(moved_past, built_past);
     assert_ne!(moved_past, shaded);
+}
+
+// An `EnvironmentMap` payload whose every texel is `color`: a one-texel
+// irradiance cube and a two-mip prefiltered cube.
+fn environment(color: [f32; 4]) -> Vec<u8> {
+    let faces = |edge: usize| std::array::from_fn(|_| color.repeat(edge * edge));
+    concinnity_engine::bake::environment_map::serialize_payload(
+        1,
+        2,
+        2,
+        &faces(1),
+        &[faces(2), faces(1)],
+    )
+}
+
+// The square under `environment`, if any, viewed in `mode`, read back.
+fn lit_by(environment: Option<Vec<u8>>, mode: ViewMode) -> Option<Vec<u8>> {
+    render(Shot {
+        environment,
+        mode,
+        ..Shot::of(vec![square().2])
+    })
+}
+
+// A world's environment map is drawn where no surface is, and lights the
+// square through its cubes; without one, the background stays the clear
+// color and the square takes the dim fallback light.
+#[test]
+fn the_environment_lights_the_square_and_fills_the_background() {
+    let (Some(plain), Some(bright), Some(blue)) = (
+        lit_by(None, ViewMode::Lit),
+        lit_by(Some(environment([4.0, 4.0, 4.0, 1.0])), ViewMode::Lit),
+        lit_by(Some(environment([0.0, 0.0, 4.0, 1.0])), ViewMode::Lit),
+    ) else {
+        return;
+    };
+    let corner = |texels: &[u8]| texel(texels, 0, 0).to_vec();
+    let middle = |texels: &[u8]| texel(texels, SIDE / 2, SIDE / 2).to_vec();
+    assert_ne!(corner(&bright), corner(&plain), "the sky is drawn");
+    assert_ne!(corner(&bright), corner(&blue), "from the map");
+    assert_ne!(
+        middle(&bright),
+        middle(&plain),
+        "the square takes its light"
+    );
+    assert_ne!(middle(&bright), middle(&blue), "by the map's light");
+    assert_ne!(
+        middle(&bright),
+        corner(&bright),
+        "the square is not the sky"
+    );
+}
+
+// A wireframe view leaves the background at the clear color.
+#[test]
+fn a_wireframe_view_draws_no_sky() {
+    let bright = || Some(environment([4.0, 4.0, 4.0, 1.0]));
+    let (Some(plain), Some(wireframe)) = (
+        lit_by(None, ViewMode::Lit),
+        lit_by(bright(), ViewMode::Wireframe),
+    ) else {
+        return;
+    };
+    assert_eq!(texel(&wireframe, 0, 0), texel(&plain, 0, 0));
+}
+
+// A payload that is not an environment map is refused by name.
+#[test]
+fn a_malformed_environment_is_refused() {
+    use super::environment::{Environment, SkyInit};
+    use concinnity_engine::render::shader::programs::shared;
+    if !crate::webgpu::compilers_or_skip() {
+        return;
+    }
+    let Some(gpu) = crate::webgpu::headless_or_skip() else {
+        return;
+    };
+    let module = |program| {
+        crate::webgpu::programs::shipped_module(
+            &gpu.device,
+            program,
+            &crate::webgpu::shipped_artifact,
+            None,
+        )
+        .expect("the sky was shipped")
+    };
+    let (vertex, fragment) = (module(&shared::SKY_VERT), module(&shared::SKY_FRAG));
+    let view = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 1024,
+        usage: wgpu::BufferUsages::UNIFORM,
+        mapped_at_creation: false,
+    });
+    let sky = SkyInit {
+        vertex: &vertex,
+        fragment: &fragment,
+        view: &view,
+        format: crate::webgpu::frame::SCENE_FORMAT,
+    };
+    let error = Environment::new(&gpu.device, &gpu.queue, Some(&[1, 2, 3]), true, &sky)
+        .err()
+        .expect("refused");
+    assert!(error.to_string().contains("EnvironmentMap"), "{error}");
 }
 
 // Each comparison maps to its own, and the scene writes reversed depth.

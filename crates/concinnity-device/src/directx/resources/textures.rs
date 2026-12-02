@@ -146,8 +146,7 @@ impl TextureUploads for DxContext {
     // Swap the IBL cubes on hot reload into the same SRV slots [1] and [2], after
     // waiting idle; the new mip count reaches the next frame's view uniforms.
     fn update_environment_map(&mut self, payload: &[u8]) -> RenderResult<()> {
-        let view = bake::environment_map::deserialize(payload)
-            .map_err(|e| RenderError::Other(format!("envmap hot-reload payload malformed: {e}")))?;
+        let view = bake::environment_map::read_for_upload(payload)?;
         self.wait_idle();
         let irr_srv_cpu = self.scene.env_map.irradiance.srv_cpu;
         let irr_srv_gpu = self.scene.env_map.irradiance.srv_gpu;

@@ -201,8 +201,7 @@ pub(super) fn build_scene_assets(
     // bound. The fragment shader uses `prefilter_mip_count == 0` to
     // detect the fallback and skip IBL math.
     let env_map = if let Some(bytes) = media.env_map_bytes {
-        let view = bake::environment_map::deserialize(bytes)
-            .map_err(|e| RenderError::Other(format!("EnvironmentMap payload malformed: {e}")))?;
+        let view = bake::environment_map::read_for_upload(bytes)?;
         upload_environment_map(
             allocator,
             view.irradiance_face,
