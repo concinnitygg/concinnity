@@ -2,7 +2,7 @@
 //! ticks), the accept / per-connection threads, and the per-frame drive of the
 //! queued verb jobs plus the owned hot-reload driver. Each connection is handed
 //! to `crate::mcp::AppServer`, which parses the HTTP request and answers the
-//! MCP message it carried from the verb table in `super::super::catalog`.
+//! MCP message it carried from the verb table in `super::catalog`.
 
 use concinnity_core::fanout::FanOut;
 use concinnity_engine::components::Camera3D;
@@ -55,7 +55,12 @@ impl DebugServer {
     // Bind the localhost MCP endpoint on `port` and spawn its accept thread.
     // Binds `127.0.0.1` only: the debug surface is never exposed off-box.
     pub(crate) fn start(port: u16) -> std::io::Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", port))?;
+        Self::listen(TcpListener::bind(("127.0.0.1", port))?)
+    }
+
+    // Serve the MCP endpoint on an already bound `listener`.
+    fn listen(listener: TcpListener) -> std::io::Result<Self> {
+        let port = listener.local_addr()?.port();
         let state = DebugState::default();
         let queue = state.queue.clone();
         let shared = Arc::new(Mutex::new(state));
@@ -298,3 +303,6 @@ fn handle_conn(stream: TcpStream, server: &AppServer) -> std::io::Result<()> {
     let mut output = stream;
     server.serve(&mut input, &mut output)
 }
+
+#[cfg(test)]
+mod tests;

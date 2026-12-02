@@ -1,4 +1,4 @@
-//! The shared world-snapshot data model the debug server exposes. `wire::server`
+//! The shared world-snapshot data model the debug server exposes. `super::server`
 //! rebuilds it once per frame from the live `World`; the verbs in `super::verbs`
 //! read it to answer client queries. Kept as plain data (no sockets, no engine
 //! driving) so the verbs stay unit-testable against a hand-built snapshot.

@@ -1,5 +1,5 @@
 name: Install Linux dependencies
-description: Installs the system libraries required to build Concinnity on Linux
+description: Installs the system libraries required to build Concinnity on Linux, and a software Vulkan driver and X server to render with
 runs:
   using: composite
   steps:
@@ -14,4 +14,5 @@ runs:
           libglfw3 libglfw3-dev \
           libwayland-dev libwayland-bin wayland-protocols \
           libx11-dev libxkbcommon-dev libxrandr-dev libxinerama-dev \
-          libxcursor-dev libxi-dev libudev-dev libdbus-1-dev
+          libxcursor-dev libxi-dev libudev-dev libdbus-1-dev \
+          libvulkan1 mesa-vulkan-drivers xvfb xauth
