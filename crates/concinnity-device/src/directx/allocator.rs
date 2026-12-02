@@ -631,18 +631,11 @@ fn new_heap(device: &ID3D12Device, key: PoolKey, size: u64) -> RenderResult<ID3D
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+    use crate::directx::test_gpu::test_device;
+    use concinnity_testing::OnGpu;
 
-    fn device() -> Option<ID3D12Device> {
-        let mut device: Option<ID3D12Device> = None;
-        // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the
-        // new COM object lands in a binding that owns it.
-        unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &raw mut device) }.ok()?;
-        device
-    }
-
-    fn allocator() -> Option<DeviceAllocator> {
-        let device = device()?;
+    fn allocator() -> Option<OnGpu<DeviceAllocator>> {
+        let device = test_device()?;
         let queue_desc = D3D12_COMMAND_QUEUE_DESC {
             Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
             ..Default::default()
@@ -651,7 +644,7 @@ mod tests {
         // new COM object lands in a binding that owns it.
         let queue: ID3D12CommandQueue =
             unsafe { device.CreateCommandQueue(&raw const queue_desc) }.ok()?;
-        Some(DeviceAllocator::new(&device, &queue, 3))
+        Some(device.map(|device| DeviceAllocator::new(&device, &queue, 3)))
     }
 
     fn texture_desc(width: u32) -> D3D12_RESOURCE_DESC {
@@ -780,7 +773,7 @@ mod tests {
     }
 
     #[test]
-    fn the_small_alignment_is_asked_for_only_when_it_can_be_granted() {
+    fn the_small_alignment_is_asked_for_only_when_it_can_be_granted_on_gpu() {
         let Some(alloc) = allocator() else {
             return;
         };
@@ -806,7 +799,7 @@ mod tests {
     }
 
     #[test]
-    fn many_buffers_share_few_heaps() {
+    fn many_buffers_share_few_heaps_on_gpu() {
         let Some(alloc) = allocator() else {
             return;
         };
@@ -832,7 +825,7 @@ mod tests {
     }
 
     #[test]
-    fn placed_buffers_get_distinct_non_overlapping_storage() {
+    fn placed_buffers_get_distinct_non_overlapping_storage_on_gpu() {
         let Some(alloc) = allocator() else {
             return;
         };
@@ -875,7 +868,7 @@ mod tests {
     }
 
     #[test]
-    fn a_retired_object_is_held_until_its_retire_frame() {
+    fn a_retired_object_is_held_until_its_retire_frame_on_gpu() {
         let Some(alloc) = allocator() else {
             return;
         };
@@ -898,7 +891,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dropped_lease_is_withheld_until_its_retire_frame() {
+    fn a_dropped_lease_is_withheld_until_its_retire_frame_on_gpu() {
         let Some(alloc) = allocator() else {
             return;
         };
@@ -924,7 +917,7 @@ mod tests {
     }
 
     #[test]
-    fn a_texture_larger_than_the_cap_gets_its_own_heap() {
+    fn a_texture_larger_than_the_cap_gets_its_own_heap_on_gpu() {
         let Some(alloc) = allocator() else {
             return;
         };
@@ -951,7 +944,7 @@ mod tests {
     }
 
     #[test]
-    fn gpu_written_textures_are_refused_by_the_pool() {
+    fn gpu_written_textures_are_refused_by_the_pool_on_gpu() {
         let Some(alloc) = allocator() else {
             return;
         };
@@ -968,7 +961,7 @@ mod tests {
     }
 
     #[test]
-    fn a_recycled_range_is_handed_out_again_after_it_retires() {
+    fn a_recycled_range_is_handed_out_again_after_it_retires_on_gpu() {
         let Some(alloc) = allocator() else {
             return;
         };

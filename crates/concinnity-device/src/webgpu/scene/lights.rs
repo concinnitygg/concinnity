@@ -169,7 +169,7 @@ mod tests {
     // A rewrite replaces the records in place, refusing another count of any
     // kind of light; an empty table still binds one record.
     #[test]
-    fn a_rewrite_replaces_the_records() {
+    fn a_rewrite_replaces_the_records_on_gpu() {
         let Some(gpu) = crate::webgpu::headless_or_skip() else {
             return;
         };

@@ -211,7 +211,7 @@ mod tests {
     // own index, as the only light there; one far outside the grid lands in
     // none. No probe is masked in.
     #[test]
-    fn a_light_lands_in_the_clusters_it_reaches() {
+    fn a_light_lands_in_the_clusters_it_reaches_on_gpu() {
         let far = [1000.0, 0.0, 0.0];
         let (Some(seen), Some(away)) = (binned(&[far, [0.0; 3]]), binned(&[far])) else {
             return;

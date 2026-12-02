@@ -59,6 +59,8 @@ mod screenshot;
 mod shadow_receivers;
 mod sky;
 mod streamline;
+#[cfg(test)]
+mod test_gpu;
 mod texture;
 mod transient_pool;
 mod transparent;

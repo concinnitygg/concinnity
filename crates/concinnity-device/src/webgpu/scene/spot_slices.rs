@@ -96,7 +96,7 @@ mod tests {
 
     // A rewrite moves each slice's block and frustum.
     #[test]
-    fn a_rewrite_moves_each_slice() {
+    fn a_rewrite_moves_each_slice_on_gpu() {
         let Some(gpu) = crate::webgpu::headless_or_skip() else {
             return;
         };

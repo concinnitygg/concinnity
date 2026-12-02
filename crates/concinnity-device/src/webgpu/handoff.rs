@@ -33,13 +33,12 @@ mod tests {
 
     // The device answers the probe until a backend takes it, and is taken once.
     #[test]
-    fn a_handed_over_device_is_probed_then_taken_once() {
-        let Some(crate::webgpu::TestGpu { gpu, _serial }) = crate::webgpu::headless_or_skip()
-        else {
+    fn a_handed_over_device_is_probed_then_taken_once_on_gpu() {
+        let Some(gpu) = crate::webgpu::headless_or_skip() else {
             return;
         };
         assert!(probe_device().is_none());
-        provide(gpu);
+        let _provided = gpu.map(provide);
         assert!(probe_device().is_some());
         assert!(take().is_some());
         assert!(take().is_none());

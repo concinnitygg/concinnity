@@ -28,7 +28,8 @@ mod tests {
     // never turned down for having nothing to draw. One with nothing to draw
     // never reaches the probe.
     #[test]
-    fn only_content_that_draws_reaches_the_machine() {
+    fn only_content_that_draws_reaches_the_machine_on_gpu() {
+        let _lease = concinnity_testing::gpu_lease();
         let mut world = World::new();
         world.add_component(TextLabel {
             content: "Hello, world!".into(),

@@ -221,7 +221,7 @@ impl Culled {
 // record as the first instance; every other slot draws nothing, however
 // stale it was.
 #[test]
-fn the_cull_lists_what_the_view_sees() {
+fn the_cull_lists_what_the_view_sees_on_gpu() {
     let Some(mut culled) = Culled::new() else {
         return;
     };
@@ -279,7 +279,7 @@ fn culled_behind(depth: f32) -> Option<Vec<[u32; 5]>> {
 // A pyramid whose depth is nearer than every record leaves them all out; one
 // at the far plane keeps what the frustum keeps.
 #[test]
-fn the_pyramid_leaves_out_what_lies_behind_it() {
+fn the_pyramid_leaves_out_what_lies_behind_it_on_gpu() {
     use concinnity_engine::render::depth::{DEPTH_FAR, DEPTH_NEAR};
     let (Some(open), Some(walled)) = (culled_behind(DEPTH_FAR), culled_behind(DEPTH_NEAR)) else {
         return;
@@ -292,7 +292,7 @@ fn the_pyramid_leaves_out_what_lies_behind_it() {
 // order and in one stream, past the camera's view too; a view not culled this
 // frame keeps its lists.
 #[test]
-fn a_shadow_view_lists_what_the_light_sees() {
+fn a_shadow_view_lists_what_the_light_sees_on_gpu() {
     use concinnity_engine::gfx::render_types::NUM_SHADOW_CASCADES;
     let Some(mut culled) = Culled::new() else {
         return;
@@ -473,7 +473,7 @@ fn draw(culled: &mut Culled, bundled: bool) -> Vec<u8> {
 // Drawn straight or from a bundle, every slot of the list draws what the cull
 // kept, in the column its record names, and nothing else.
 #[test]
-fn the_lists_draw_the_same_straight_or_bundled() {
+fn the_lists_draw_the_same_straight_or_bundled_on_gpu() {
     let Some(mut culled) = Culled::new() else {
         return;
     };
@@ -524,7 +524,7 @@ fn cluster(
 // The instance tail sits past the static draws, each instance's record and
 // draw args written once from its cluster.
 #[test]
-fn the_instance_tail_follows_the_static_draws() {
+fn the_instance_tail_follows_the_static_draws_on_gpu() {
     let Some(gpu) = crate::webgpu::headless_or_skip() else {
         return;
     };
@@ -558,7 +558,7 @@ fn the_instance_tail_follows_the_static_draws() {
 // Each frame writes the static draws and the runtime and skinned tail; the
 // instance tail keeps what init wrote until clusters pick LOD slices.
 #[test]
-fn an_upload_writes_what_changes_and_keeps_the_instance_tail() {
+fn an_upload_writes_what_changes_and_keeps_the_instance_tail_on_gpu() {
     use concinnity_engine::gfx::render_types::{GpuDrawArgs, LodSlice};
     let Some(gpu) = crate::webgpu::headless_or_skip() else {
         return;
@@ -884,7 +884,7 @@ fn texel(texels: &[u8], x: u32, y: u32) -> &[u8] {
 // The square shades the middle of the view and leaves the corners to the
 // background, the same whether its draws are bundled or issued directly.
 #[test]
-fn the_scene_draws_the_square_bundled_or_direct() {
+fn the_scene_draws_the_square_bundled_or_direct_on_gpu() {
     use super::renderer::DrawPath;
     let (Some(bundled), Some(direct)) = (
         render(Shot::of(vec![square().2])),
@@ -951,7 +951,7 @@ fn occluded(
 // before it the world was hidden, so the old pyramid holds only the far
 // plane and a cull still reading it would keep the square.
 #[test]
-fn a_later_frame_culls_what_the_pyramid_hides() {
+fn a_later_frame_culls_what_the_pyramid_hides_on_gpu() {
     let (Some(first), Some(later), Some(resized), Some(rebuilt)) = (
         occluded(0, None, false),
         occluded(2, None, false),
@@ -969,7 +969,7 @@ fn a_later_frame_culls_what_the_pyramid_hides() {
 
 // The nearer of two squares covers the farther, whichever draws first.
 #[test]
-fn the_nearer_square_wins_in_either_order() {
+fn the_nearer_square_wins_in_either_order_on_gpu() {
     let near = || square_at(1.0, [1.0, 0.0, 0.0]);
     let far = || square_at(-1.0, [0.0, 1.0, 0.0]);
     let middle = |draws| render(Shot::of(draws)).map(|t| texel(&t, SIDE / 2, SIDE / 2).to_vec());
@@ -988,7 +988,7 @@ fn the_nearer_square_wins_in_either_order() {
 
 // A hidden world draws nothing over the background.
 #[test]
-fn a_hidden_world_leaves_the_background() {
+fn a_hidden_world_leaves_the_background_on_gpu() {
     let Some(texels) = render(Shot {
         world_hidden: true,
         ..Shot::of(vec![square().2])
@@ -1002,7 +1002,7 @@ fn a_hidden_world_leaves_the_background() {
 // A local light in front of the square brightens its middle, and lights it
 // the same when moved there from out of reach.
 #[test]
-fn a_local_light_lights_the_square() {
+fn a_local_light_lights_the_square_on_gpu() {
     let lamp = GpuLight {
         position: [0.0, 0.0, 1.0],
         range: 4.0,
@@ -1081,7 +1081,7 @@ fn shadowed_middle(caster: Option<[f32; 3]>, path: super::renderer::DrawPath) ->
 // A caster behind the camera, out of its view, shades the square through the
 // cascades, bundled or direct alike; one off to the side does not.
 #[test]
-fn a_caster_out_of_view_shades_the_square() {
+fn a_caster_out_of_view_shades_the_square_on_gpu() {
     use super::renderer::DrawPath;
     let behind = [0.0, 0.0, 8.0];
     let (Some(lit), Some(aside), Some(shaded), Some(direct)) = (
@@ -1142,7 +1142,7 @@ fn spot_middle(
 // A caster behind the camera shades the square from a shadowed spot, with no
 // sun cascades built, bundled or direct alike; one off to the side does not.
 #[test]
-fn a_caster_out_of_view_shades_the_square_from_a_spot() {
+fn a_caster_out_of_view_shades_the_square_from_a_spot_on_gpu() {
     use super::renderer::DrawPath;
     let behind = Some([0.0, 0.0, 7.0]);
     let spot = || spot_at([0.0, 0.0, 9.0]);
@@ -1162,7 +1162,7 @@ fn a_caster_out_of_view_shades_the_square_from_a_spot() {
 // A spot moved past its caster casts from where it moved: the shadow follows
 // the rewritten projection, matching a spot built there.
 #[test]
-fn a_moved_spot_casts_from_where_it_moved() {
+fn a_moved_spot_casts_from_where_it_moved_on_gpu() {
     use super::renderer::DrawPath;
     let behind = Some([0.0, 0.0, 7.0]);
     // Between the caster and the square, the spot is not blocked.
@@ -1209,7 +1209,7 @@ fn lit_by(environment: Option<Vec<u8>>, mode: ViewMode) -> Option<Vec<u8>> {
 // square through its cubes; without one, the background stays the clear
 // color and the square takes the dim fallback light.
 #[test]
-fn the_environment_lights_the_square_and_fills_the_background() {
+fn the_environment_lights_the_square_and_fills_the_background_on_gpu() {
     let (Some(plain), Some(bright), Some(blue)) = (
         lit_by(None, ViewMode::Lit),
         lit_by(Some(environment([4.0, 4.0, 4.0, 1.0])), ViewMode::Lit),
@@ -1236,7 +1236,7 @@ fn the_environment_lights_the_square_and_fills_the_background() {
 
 // A wireframe view leaves the background at the clear color.
 #[test]
-fn a_wireframe_view_draws_no_sky() {
+fn a_wireframe_view_draws_no_sky_on_gpu() {
     let bright = || Some(environment([4.0, 4.0, 4.0, 1.0]));
     let (Some(plain), Some(wireframe)) = (
         lit_by(None, ViewMode::Lit),
@@ -1249,7 +1249,7 @@ fn a_wireframe_view_draws_no_sky() {
 
 // A payload that is not an environment map is refused by name.
 #[test]
-fn a_malformed_environment_is_refused() {
+fn a_malformed_environment_is_refused_on_gpu() {
     use super::environment::{Environment, SkyInit};
     use concinnity_engine::render::shader::programs::shared;
     if !crate::webgpu::compilers_or_skip() {

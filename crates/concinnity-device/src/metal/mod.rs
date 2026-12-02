@@ -67,6 +67,8 @@ mod scoped_encoder;
 mod screenshot;
 mod shadow_receivers;
 mod sky;
+#[cfg(test)]
+mod test_gpu;
 mod text_upload;
 mod texture;
 mod transient_pool;

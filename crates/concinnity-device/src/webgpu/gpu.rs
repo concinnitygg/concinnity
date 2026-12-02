@@ -218,7 +218,7 @@ mod tests {
     // A program the device refuses outside any error scope leaves the fault
     // a frame then returns, and a later loss does not replace it.
     #[test]
-    fn the_first_uncaptured_error_is_the_fault() {
+    fn the_first_uncaptured_error_is_the_fault_on_gpu() {
         let Some(gpu) = crate::webgpu::headless_or_skip() else {
             return;
         };
@@ -237,7 +237,7 @@ mod tests {
 
     // A destroyed device reports itself lost, which is what a frame checks.
     #[test]
-    fn a_lost_device_says_why() {
+    fn a_lost_device_says_why_on_gpu() {
         let Some(gpu) = crate::webgpu::headless_or_skip() else {
             return;
         };

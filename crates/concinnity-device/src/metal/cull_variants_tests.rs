@@ -241,9 +241,9 @@ fn run(
 }
 
 #[test]
-fn the_kernel_routes_every_record_as_the_spec_does() {
+fn the_kernel_routes_every_record_as_the_spec_does_on_gpu() {
     concinnity_shader::require_dxc!();
-    let Some(device) = objc2_metal::MTLCreateSystemDefaultDevice() else {
+    let Some(device) = crate::metal::test_gpu::test_device() else {
         return;
     };
     // Several 64-record groups, the last records standing in for the skinned
@@ -397,9 +397,9 @@ fn shadow_cull(
 // rest, a planet tile of any size, and a record it cannot measure; a floor of
 // 0 keeps every size.
 #[test]
-fn the_shadow_kernel_keeps_casters_at_least_its_floor() {
+fn the_shadow_kernel_keeps_casters_at_least_its_floor_on_gpu() {
     concinnity_shader::require_dxc!();
-    let Some(device) = objc2_metal::MTLCreateSystemDefaultDevice() else {
+    let Some(device) = crate::metal::test_gpu::test_device() else {
         return;
     };
     let radii = [1.0, 7.0, 9.0, 300.0, 6.4, 1.0];

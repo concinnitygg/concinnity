@@ -1,16 +1,17 @@
 //! A headless Vulkan device for GPU-gated unit tests. Each test skips when no
-//! driver is present, so CI without a GPU passes vacuously.
+//! driver is present, and holds the process's GPU lease while its device lives.
 
 use ash::vk;
 
 // A headless instance and device for GPU-gated tests, or None where no
-// Vulkan driver is present (CI). Field order is drop order for the explicit
+// Vulkan driver is present. Field order is drop order for the explicit
 // teardown in `Drop`.
 pub(in crate::vulkan) struct TestGpu {
     pub device: ash::Device,
     pub instance: ash::Instance,
     pub physical_device: vk::PhysicalDevice,
     _entry: ash::Entry,
+    _lease: concinnity_testing::GpuLease,
 }
 
 impl Drop for TestGpu {
@@ -43,6 +44,7 @@ pub(in crate::vulkan) fn test_gpu_with_device_address() -> Option<TestGpu> {
 }
 
 fn test_gpu_impl(device_address: bool) -> Option<TestGpu> {
+    let lease = concinnity_testing::gpu_lease();
     let entry = crate::vulkan::loader::load_entry().ok()?;
     let app = vk::ApplicationInfo::default().api_version(if device_address {
         vk::API_VERSION_1_2
@@ -103,5 +105,6 @@ fn test_gpu_impl(device_address: bool) -> Option<TestGpu> {
         instance,
         physical_device,
         _entry: entry,
+        _lease: lease,
     })
 }

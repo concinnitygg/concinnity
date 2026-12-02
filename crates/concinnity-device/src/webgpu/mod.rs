@@ -55,41 +55,20 @@ pub fn release_gpu() {
     drop(handoff::take());
 }
 
-/// A device on this machine's GPU for a test, held by one test at a time.
+/// A device on this machine's GPU for a test, held under the GPU lease.
 #[cfg(test)]
-struct TestGpu {
-    gpu: Gpu,
-    // Dropped after the device: a driver that crashed when devices were made
-    // and destroyed on several threads of one test binary at once sees one at
-    // a time there.
-    _serial: std::sync::MutexGuard<'static, ()>,
-}
-
-#[cfg(test)]
-impl std::ops::Deref for TestGpu {
-    type Target = Gpu;
-
-    fn deref(&self) -> &Gpu {
-        &self.gpu
-    }
-}
+type TestGpu = concinnity_testing::OnGpu<Gpu>;
 
 /// A device on this machine's GPU for a test, or `None`, said on stderr, when
 /// there is none to test on.
 #[cfg(test)]
 fn headless_or_skip() -> Option<TestGpu> {
-    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let serial = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let lease = concinnity_testing::gpu_lease();
     let Some(gpu) = Gpu::headless() else {
         eprintln!("skipped: no GPU adapter for wgpu's native layers");
         return None;
     };
-    Some(TestGpu {
-        gpu,
-        _serial: serial,
-    })
+    Some(lease.hold(gpu))
 }
 
 /// Whether this host has the compilers that make the shipped WGSL, said on

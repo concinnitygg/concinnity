@@ -226,15 +226,10 @@ fn fill(
 mod tests {
     use super::{TransientRing, grow_to};
 
-    use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
-    use objc2_metal::{MTLBuffer, MTLDevice};
+    use objc2_metal::MTLBuffer;
 
-    // `None` on a machine with no Metal device, which skips the device-backed
-    // tests rather than failing them.
-    fn device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
-        objc2_metal::MTLCreateSystemDefaultDevice()
-    }
+    use crate::metal::test_gpu::test_device;
 
     // The bytes a shared-storage buffer currently holds, truncated to `len`.
     fn read_back(buf: &ProtocolObject<dyn MTLBuffer>, len: usize) -> Vec<u8> {
@@ -251,8 +246,8 @@ mod tests {
     }
 
     #[test]
-    fn steady_state_writes_reuse_one_buffer_per_slot() {
-        let Some(device) = device() else {
+    fn steady_state_writes_reuse_one_buffer_per_slot_on_gpu() {
+        let Some(device) = test_device() else {
             return;
         };
         let mut ring = TransientRing::new(2);
@@ -267,8 +262,8 @@ mod tests {
     }
 
     #[test]
-    fn write_copies_the_bytes_into_the_slot() {
-        let Some(device) = device() else {
+    fn write_copies_the_bytes_into_the_slot_on_gpu() {
+        let Some(device) = test_device() else {
             return;
         };
         let mut ring = TransientRing::new(2);
@@ -286,8 +281,8 @@ mod tests {
     // is that overwriting this frame's slot cannot touch bytes the GPU is still
     // reading for the previous frame.
     #[test]
-    fn distinct_slots_get_distinct_buffers() {
-        let Some(device) = device() else {
+    fn distinct_slots_get_distinct_buffers_on_gpu() {
+        let Some(device) = test_device() else {
             return;
         };
         let mut ring = TransientRing::new(2);
@@ -301,8 +296,8 @@ mod tests {
     // Slot indices wrap, so a monotonically-increasing frame counter can be
     // handed in directly: frame `R` and frame `R + depth` land on one buffer.
     #[test]
-    fn slot_indices_wrap_modulo_depth() {
-        let Some(device) = device() else {
+    fn slot_indices_wrap_modulo_depth_on_gpu() {
+        let Some(device) = test_device() else {
             return;
         };
         let mut ring = TransientRing::new(2);
@@ -317,8 +312,8 @@ mod tests {
     // A slot that outgrows its buffer reallocates, and the new one holds the
     // larger payload; a later smaller write reuses it rather than shrinking.
     #[test]
-    fn a_slot_grows_once_and_never_shrinks() {
-        let Some(device) = device() else {
+    fn a_slot_grows_once_and_never_shrinks_on_gpu() {
+        let Some(device) = test_device() else {
             return;
         };
         let mut ring = TransientRing::new(1);

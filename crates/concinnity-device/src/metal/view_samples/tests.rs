@@ -114,9 +114,9 @@ fn depth_texture(
 }
 
 #[test]
-fn the_kernel_samples_every_cell_as_the_cpu_does() {
+fn the_kernel_samples_every_cell_as_the_cpu_does_on_gpu() {
     concinnity_shader::require_dxc!();
-    let Some(device) = objc2_metal::MTLCreateSystemDefaultDevice() else {
+    let Some(device) = crate::metal::test_gpu::test_device() else {
         return;
     };
     let gpu = ViewSamplesGpu::new(&device, false, 1).expect("sampling");

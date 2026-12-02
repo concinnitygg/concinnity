@@ -436,7 +436,7 @@ mod tests {
     // background stays dark, and a bright one on a resized scene target comes
     // out bright.
     #[test]
-    fn a_frame_composites_its_background_onto_the_output() {
+    fn a_frame_composites_its_background_onto_the_output_on_gpu() {
         let Some(fixture) = Fixture::new() else {
             return;
         };
@@ -454,7 +454,7 @@ mod tests {
     // own clip: a red quad over everything, then a green one clipped to the
     // left half.
     #[test]
-    fn the_overlay_draws_its_calls_over_the_composite_under_their_clips() {
+    fn the_overlay_draws_its_calls_over_the_composite_under_their_clips_on_gpu() {
         let Some(fixture) = Fixture::new() else {
             return;
         };
@@ -476,7 +476,7 @@ mod tests {
     // A sprite samples the atlas its call names, and consecutive calls on
     // different atlases each get their own.
     #[test]
-    fn each_sprite_samples_its_own_atlas() {
+    fn each_sprite_samples_its_own_atlas_on_gpu() {
         let Some(fixture) = Fixture::new() else {
             return;
         };
@@ -495,7 +495,7 @@ mod tests {
     // Without an atlas the overlay has nothing to draw with, so its calls
     // leave the composite as it was.
     #[test]
-    fn without_an_atlas_the_overlay_draws_nothing() {
+    fn without_an_atlas_the_overlay_draws_nothing_on_gpu() {
         let Some(fixture) = Fixture::new() else {
             return;
         };
@@ -511,7 +511,7 @@ mod tests {
     // An atlas whose texels do not fill it draws blank, and the atlas after it
     // keeps its index.
     #[test]
-    fn a_short_atlas_draws_blank_and_keeps_the_next_at_its_index() {
+    fn a_short_atlas_draws_blank_and_keeps_the_next_at_its_index_on_gpu() {
         let Some(fixture) = Fixture::new() else {
             return;
         };
@@ -531,7 +531,7 @@ mod tests {
     // of it, each call from its own range: a call scrolled out of its band is
     // skipped, and the distinct call after the many red ones still lands.
     #[test]
-    fn a_frame_outgrowing_the_geometry_buffer_draws_each_call_from_its_range() {
+    fn a_frame_outgrowing_the_geometry_buffer_draws_each_call_from_its_range_on_gpu() {
         let Some(fixture) = Fixture::new() else {
             return;
         };

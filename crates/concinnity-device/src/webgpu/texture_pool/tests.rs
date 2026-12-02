@@ -253,11 +253,11 @@ fn pool_reads_back(compressed: bool) {
 }
 
 #[test]
-fn a_pool_keeps_bc7_compressed_where_the_device_takes_it() {
+fn a_pool_keeps_bc7_compressed_where_the_device_takes_it_on_gpu() {
     pool_reads_back(true);
 }
 
 #[test]
-fn a_pool_decodes_bc7_where_the_device_does_not_take_it() {
+fn a_pool_decodes_bc7_where_the_device_does_not_take_it_on_gpu() {
     pool_reads_back(false);
 }

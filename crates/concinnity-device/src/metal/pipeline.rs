@@ -283,7 +283,7 @@ mod tests {
     // lay out as their Rust twins: the kernel's source, compiled with a probe
     // that writes their sizes and offsets.
     #[test]
-    fn the_encode_kernels_variant_block_matches_render_types() {
+    fn the_encode_kernels_variant_block_matches_render_types_on_gpu() {
         use concinnity_engine::gfx::render_types::{GpuBucketRegion, GpuCullVariants};
         use objc2_foundation::NSString;
         use objc2_metal::{
@@ -292,7 +292,7 @@ mod tests {
             MTLSize,
         };
         use std::mem::offset_of;
-        let Some(device) = objc2_metal::MTLCreateSystemDefaultDevice() else {
+        let Some(device) = crate::metal::test_gpu::test_device() else {
             return;
         };
         let probe = "

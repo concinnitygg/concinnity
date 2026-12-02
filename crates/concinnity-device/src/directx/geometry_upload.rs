@@ -290,17 +290,15 @@ fn new_copy_list(device: &ID3D12Device) -> RenderResult<CopyList> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::directx::test_gpu::test_device;
     use crate::directx::texture::one_shot_submit;
     use concinnity_engine::render::buffers::staging::STAGING_MIN_CAPACITY;
-    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+    use concinnity_testing::OnGpu;
 
     // A device, its direct queue and an allocator over them, or None where no
-    // D3D12 device exists (CI).
-    fn gpu() -> Option<(ID3D12Device, ID3D12CommandQueue, DeviceAllocator)> {
-        let mut device: Option<ID3D12Device> = None;
-        // SAFETY: the out-parameter is a live local that receives the new COM object.
-        unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &raw mut device) }.ok()?;
-        let device = device?;
+    // D3D12 device exists.
+    fn gpu() -> Option<OnGpu<(ID3D12Device, ID3D12CommandQueue, DeviceAllocator)>> {
+        let device = test_device()?;
         let queue_desc = D3D12_COMMAND_QUEUE_DESC {
             Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
             ..Default::default()
@@ -309,8 +307,10 @@ mod tests {
         // binding that owns it.
         let queue: ID3D12CommandQueue =
             unsafe { device.CreateCommandQueue(&raw const queue_desc) }.ok()?;
-        let alloc = DeviceAllocator::new(&device, &queue, 3);
-        Some((device, queue, alloc))
+        Some(device.map(|device| {
+            let alloc = DeviceAllocator::new(&device, &queue, 3);
+            (device, queue, alloc)
+        }))
     }
 
     // DEFAULT-heap stand-ins for the shared buffers, resting where the real
@@ -381,11 +381,11 @@ mod tests {
     }
 
     #[test]
-    fn staged_writes_land_at_their_offsets_in_each_target() {
+    fn staged_writes_land_at_their_offsets_in_each_target_on_gpu() {
         let Some(gpu) = gpu() else {
             return;
         };
-        let (device, queue, alloc) = &gpu;
+        let (device, queue, alloc) = &*gpu;
         let dest = destinations(alloc, 4096);
         let mut uploads = GeometryUploads::new(3);
         let (verts, idxs) = (pattern(300, 7), pattern(120, 99));
@@ -405,11 +405,11 @@ mod tests {
     }
 
     #[test]
-    fn reserving_creates_the_ring_once() {
+    fn reserving_creates_the_ring_once_on_gpu() {
         let Some(gpu) = gpu() else {
             return;
         };
-        let (device, queue, alloc) = &gpu;
+        let (device, queue, alloc) = &*gpu;
         let dest = destinations(alloc, 4096);
         let mut uploads = GeometryUploads::new(3);
         uploads.reserve(alloc, 0).expect("reserve");
@@ -428,11 +428,11 @@ mod tests {
     }
 
     #[test]
-    fn a_write_queued_before_the_ring_grows_still_lands() {
+    fn a_write_queued_before_the_ring_grows_still_lands_on_gpu() {
         let Some(gpu) = gpu() else {
             return;
         };
-        let (device, queue, alloc) = &gpu;
+        let (device, queue, alloc) = &*gpu;
         let big = usize::saturating_from(STAGING_MIN_CAPACITY) + 1;
         let dest = destinations(alloc, big as u64 + 4096);
         let mut uploads = GeometryUploads::new(3);
@@ -461,11 +461,11 @@ mod tests {
     }
 
     #[test]
-    fn ring_space_and_copy_lists_come_back_after_the_retire_window() {
+    fn ring_space_and_copy_lists_come_back_after_the_retire_window_on_gpu() {
         let Some(gpu) = gpu() else {
             return;
         };
-        let (device, queue, alloc) = &gpu;
+        let (device, queue, alloc) = &*gpu;
         let dest = destinations(alloc, STAGING_MIN_CAPACITY);
         let mut uploads = GeometryUploads::new(3);
         let half = usize::saturating_from(STAGING_MIN_CAPACITY) / 2;

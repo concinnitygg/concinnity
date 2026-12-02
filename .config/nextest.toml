@@ -1,0 +1,12 @@
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 10 }
+final-status-level = "slow"
+
+# Tests that open a GPU device, named `*_on_gpu`, share the GPU a few at a time.
+# `concinnity_testing::gpu_lease` refuses a device to a test outside this group.
+[test-groups]
+gpu = { max-threads = 2 }
+
+[[profile.default.overrides]]
+filter = 'test(/_on_gpu$/)'
+test-group = "gpu"
