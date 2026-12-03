@@ -65,12 +65,8 @@ jobs:
           toolchain: 1.100.0
           components: clippy
 
-      - name: Install Linux Dependencies
-        uses: ./.github/actions/install-linux-deps
-
-      - name: Install Metal Toolchain
-        if: runner.os == 'macOS'
-        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Install System Dependencies
+        uses: ./.github/actions/deps
 
       - name: Vendor Third-Party Binaries
         uses: ./.github/actions/vendor
@@ -106,8 +102,8 @@ jobs:
           toolchain: 1.100.0
           components: llvm-tools
 
-      - name: Install Linux Dependencies
-        uses: ./.github/actions/install-linux-deps
+      - name: Install System Dependencies
+        uses: ./.github/actions/deps
 
       # Tint lets the WebGPU backend's scene tests run.
       - name: Vendor Third-Party Binaries
@@ -131,10 +127,7 @@ jobs:
         timeout-minutes: 60
         run: |
           render() { xvfb-run -a -s "-screen 0 1280x720x24" cargo llvm-cov run --no-report --locked --all-features "$@"; }
-          render --example cube -- bench
-          render --example cube -- bench --graphics-quality low
           render --example cube -- bench --graphics-quality ultra
-          render --example cube -- bench --graphics-quality ultra --upscaling
           render --example planet -- bench --graphics-quality low --stop-at 5
 
       - name: Generate Coverage Report

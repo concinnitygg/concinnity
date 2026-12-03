@@ -1,11 +1,12 @@
-name: Install Linux dependencies
-description: Installs the system libraries required to build Concinnity on Linux, and a software Vulkan driver and X server to render with
+name: Install system dependencies
+description: Installs what the runner's platform needs to build and render Concinnity beyond the Rust toolchain
 runs:
   using: composite
   steps:
-    - name: Install Linux dependencies
-      shell: bash
+    # Build libraries, plus a software Vulkan driver and an X server to render with.
+    - name: Install Linux Packages
       if: runner.os == 'Linux'
+      shell: bash
       run: |
         sudo apt-get update
         sudo apt-get install --no-install-recommends -y \
@@ -16,3 +17,8 @@ runs:
           libx11-dev libxkbcommon-dev libxrandr-dev libxinerama-dev \
           libxcursor-dev libxi-dev libudev-dev libdbus-1-dev \
           libvulkan1 mesa-vulkan-drivers xvfb xauth
+
+    - name: Install Metal Toolchain
+      if: runner.os == 'macOS'
+      shell: bash
+      run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
