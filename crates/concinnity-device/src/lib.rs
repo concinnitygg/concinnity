@@ -10,6 +10,8 @@
 //! `Box<dyn RenderBackend>` obtained from `init_backend`, never naming a concrete
 //! context type.
 
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
+
 #[cfg(backend_dx)]
 pub(crate) mod directx;
 // Copying presented frames out and writing them as PNGs off the frame path.

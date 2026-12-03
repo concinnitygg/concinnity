@@ -281,6 +281,8 @@ impl<L> Drop for XessContext<L> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+    use std::ffi::CStr;
     use std::mem::{offset_of, size_of};
 
     #[test]
@@ -337,11 +339,20 @@ mod tests {
             XESS_QUALITY_SETTING_QUALITY
         );
         assert_eq!(
+            xess_quality(UpscaleQuality::Balanced),
+            XESS_QUALITY_SETTING_BALANCED
+        );
+        assert_eq!(
+            xess_quality(UpscaleQuality::Performance),
+            XESS_QUALITY_SETTING_PERFORMANCE
+        );
+        assert_eq!(
             xess_quality(UpscaleQuality::UltraPerformance),
             XESS_QUALITY_SETTING_ULTRA_PERFORMANCE
         );
         let native = XessInitHead::new(UpscaleExtent::resolve((64, 64), 1.0));
         assert_eq!(native.quality_setting, XESS_QUALITY_SETTING_AA);
+        assert_eq!(native.init_flags(), xess_init_flags(CAMERA_DEPTH));
     }
 
     // The inverted-depth bit is set exactly when the depth is reversed, and
@@ -377,5 +388,106 @@ mod tests {
             XessExecuteFrame::new([0.0; 2], 1.0, false, extent).reset_history,
             0
         );
+    }
+
+    thread_local! {
+        // What the fake runtime's setters answer, and how many contexts it destroyed.
+        static ANSWER: Cell<i32> = const { Cell::new(XESS_RESULT_SUCCESS) };
+        static DESTROYED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    unsafe extern "C" fn destroyed(_: xess_context_handle_t) -> i32 {
+        DESTROYED.set(DESTROYED.get() + 1);
+        XESS_RESULT_SUCCESS
+    }
+
+    unsafe extern "C" fn scaled(_: xess_context_handle_t, _: f32, _: f32) -> i32 {
+        ANSWER.get()
+    }
+
+    unsafe extern "C" fn capped(_: xess_context_handle_t, _: f32) -> i32 {
+        ANSWER.get()
+    }
+
+    // The fake runtime's shared exports, but for `missing`.
+    struct Library {
+        missing: Option<&'static CStr>,
+    }
+
+    impl SdkLibrary for Library {
+        fn symbol(&self, name: &CStr) -> Option<*const c_void> {
+            let destroyed: PfnXessDestroyContext = destroyed;
+            let scaled: PfnXessSetVelocityScale = scaled;
+            let capped: PfnXessSetMaxResponsiveMaskValue = capped;
+            [
+                (c"xessDestroyContext", destroyed as *const c_void),
+                (c"xessSetVelocityScale", scaled as *const c_void),
+                (c"xessSetMaxResponsiveMaskValue", capped as *const c_void),
+            ]
+            .into_iter()
+            .find(|&(export, _)| export == name && self.missing != Some(name))
+            .map(|(_, address)| address)
+        }
+    }
+
+    fn adopted() -> XessContext<()> {
+        let api = XessCommonApi::resolve(&Library { missing: None }).expect("every export");
+        let extent = UpscaleExtent::resolve((1280, 720), 0.5);
+        XessContext::adopt((), api, ptr::dangling_mut::<c_void>(), extent)
+    }
+
+    #[test]
+    fn the_shared_api_needs_every_shared_export() {
+        assert!(XessCommonApi::resolve(&Library { missing: None }).is_some());
+        for missing in [
+            c"xessDestroyContext",
+            c"xessSetVelocityScale",
+            c"xessSetMaxResponsiveMaskValue",
+        ] {
+            let library = Library {
+                missing: Some(missing),
+            };
+            assert!(XessCommonApi::resolve(&library).is_none(), "{missing:?}");
+        }
+    }
+
+    // A context resets XeSS's history on its first frame and on the first
+    // after each request, and on no other.
+    #[test]
+    fn a_context_resets_history_first_and_on_request() {
+        let context = adopted();
+        assert_eq!(context.handle(), ptr::dangling_mut::<c_void>());
+        assert_eq!(context.extent(), UpscaleExtent::resolve((1280, 720), 0.5));
+
+        let resets = |context: &XessContext<()>| context.frame([0.0; 2], 1.0).reset_history;
+        assert_eq!(resets(&context), 1);
+        assert_eq!(resets(&context), 0);
+        context.request_history_reset();
+        assert_eq!(resets(&context), 1);
+        assert_eq!(resets(&context), 0);
+    }
+
+    // A refused setting is only logged; the context carries on.
+    #[test]
+    fn refused_settings_are_not_fatal() {
+        let context = adopted();
+        for answer in [XESS_RESULT_SUCCESS, -1] {
+            ANSWER.set(answer);
+            context.set_velocity_scale("test");
+            context.set_responsive_mask_cap("test");
+        }
+        assert_eq!(context.frame([0.0; 2], 1.0).reset_history, 1);
+    }
+
+    #[test]
+    fn a_context_is_destroyed_once() {
+        let mut context = adopted();
+        context.destroy();
+        context.destroy();
+        drop(context);
+        assert_eq!(DESTROYED.get(), 1);
+
+        drop(adopted());
+        assert_eq!(DESTROYED.get(), 2);
     }
 }

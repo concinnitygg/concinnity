@@ -322,6 +322,7 @@ fn open_library(name: &str) -> Option<libloading::Library> {
     unsafe { libloading::Library::new(name) }.ok()
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 impl SdkLibrary for libloading::Library {
     fn symbol(&self, name: &CStr) -> Option<*const c_void> {
         // SAFETY: the export is read as an address only; `entry_point` gives it a prototype.
@@ -397,6 +398,7 @@ pub(in crate::vulkan) fn build_upscaler(
     Ok((built, resolved))
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 fn boxed(backend: impl UpscaleBackend + 'static) -> Box<dyn UpscaleBackend> {
     Box::new(backend)
 }
@@ -434,21 +436,28 @@ impl UpscaleSdk {
         }
         sdk.choice = preferred(requested, availability());
         if sdk.choice == ResolvedBackend::Xess {
-            if let Some(q) = xess::XessExtQuery::load() {
-                let (exts, min_api) = q.instance_extensions();
-                sdk.instance_exts = exts;
-                sdk.min_api_version = min_api;
-                sdk.xess = Some(q);
-            } else {
-                tracing::warn!(
-                    "temporal upscaling: XeSS library / extension query unavailable; device \
-                     creation will skip XeSS extensions (build_upscaler will fall back to \
-                     FSR / native)"
-                );
-                sdk.choice = ResolvedBackend::Fsr;
-            }
+            sdk.query_xess();
         }
         sdk
+    }
+
+    // Take XeSS's instance extensions and API version from its SDK, or fall
+    // back to FSR when the query is unavailable.
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    fn query_xess(&mut self) {
+        if let Some(q) = xess::XessExtQuery::load() {
+            let (exts, min_api) = q.instance_extensions();
+            self.instance_exts = exts;
+            self.min_api_version = min_api;
+            self.xess = Some(q);
+        } else {
+            tracing::warn!(
+                "temporal upscaling: XeSS library / extension query unavailable; device \
+                 creation will skip XeSS extensions (build_upscaler will fall back to \
+                 FSR / native)"
+            );
+            self.choice = ResolvedBackend::Fsr;
+        }
     }
 
     // Raw instance-extension name pointers for `create_instance`. Valid as long
@@ -638,6 +647,16 @@ impl VkContext {
 mod tests {
     use super::*;
     use std::mem::{offset_of, size_of};
+
+    #[test]
+    fn extension_names_are_copied_past_null_entries() {
+        let names = [c"VK_KHR_a".as_ptr(), std::ptr::null(), c"VK_KHR_b".as_ptr()];
+        // SAFETY: `names` holds three entries, each null or a NUL-terminated literal.
+        let copied = unsafe { copy_ext_names(3, names.as_ptr()) };
+        assert_eq!(copied, [c"VK_KHR_a", c"VK_KHR_b"].map(CString::from));
+        // SAFETY: a null array is the SDK's way of naming none.
+        assert!(unsafe { copy_ext_names(2, std::ptr::null()) }.is_empty());
+    }
 
     #[test]
     fn image_view_info_layout_matches_xess_v301() {

@@ -9,6 +9,9 @@
 //! resolve and runs `Upscale` in its slot; the projection is jittered by FFX's
 //! own sequence rather than the engine's Halton one.
 
+// Every path here runs against the vendor runtime, which CI cannot load.
+#![cfg_attr(coverage_nightly, coverage(off))]
+
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::render::output::upscaler::VendorUpscaler;
 use std::cell::Cell;

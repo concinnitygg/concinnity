@@ -117,6 +117,7 @@ redundant_lifetimes = "warn"
 unused_import_braces = "warn"
 meta_variable_misuse = "warn"
 unit_bindings = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage_nightly)"] }
 
 [workspace.lints.rustdoc]
 broken_intra_doc_links = "warn"

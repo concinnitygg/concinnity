@@ -320,6 +320,7 @@ extern "C" fn ffx_message_sink(ty: u32, message: *const u16) {
         reason = "fills an optional FFX callback slot that other targets leave empty"
     )
 )]
+#[cfg_attr(coverage_nightly, coverage(off))]
 fn message_callback() -> FfxApiMessage {
     #[cfg(windows)]
     {
@@ -644,9 +645,21 @@ impl<L> Drop for FfxContext<L> {
 }
 
 #[cfg(test)]
+mod runtime_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::mem::{offset_of, size_of};
+
+    #[test]
+    fn a_header_ends_its_chain_and_dimensions_keep_their_order() {
+        let header = ffxApiHeader::new(FFX_API_DISPATCH_DESC_TYPE_UPSCALE);
+        assert_eq!(header.ty, FFX_API_DISPATCH_DESC_TYPE_UPSCALE);
+        assert!(header.p_next.is_null());
+        let size = FfxApiDimensions2D::from((1920, 1080));
+        assert_eq!((size.width, size.height), (1920, 1080));
+    }
 
     #[test]
     fn ffx_layouts_match_the_sdk() {
