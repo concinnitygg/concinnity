@@ -107,13 +107,13 @@ impl GeometryBuffers for VkContext {
         Ok(())
     }
 
-    // The RT acceleration structure was built against the buffers just
-    // replaced and the per-draw offsets just rewritten. Rebuild it over the
-    // fresh layout and re-point the passes that read the buffers directly.
+    // Rebuild the RT acceleration structure, if any, and re-point every pass
+    // that reads the replaced buffers.
     fn static_geometry_moved(&mut self) {
         if self.rt_reflections.is_some() {
             self.rebuild_rt_accel();
         }
+        self.rewire_shared_geometry_readers();
     }
 
     fn read_skinned_geometry(&mut self) -> RenderResult<(Vec<SkinnedVertex>, Vec<u32>)> {

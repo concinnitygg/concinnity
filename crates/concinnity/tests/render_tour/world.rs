@@ -5,6 +5,8 @@ use std::fmt::Write as _;
 
 use concinnity_testing::TempTree;
 
+use crate::files::{self, Version};
+
 // A sphere ringed by a torus: the raymarched surface.
 const ORB: &str = "static const float3 ORB_CENTER = float3(-2.5, 1.2, 0.0);
 float map(float3 p, SdfParams q, float t)
@@ -38,7 +40,7 @@ VolumeSample sampleVolume(float3 p, SdfParams q, float t)
 ";
 
 // A sunlit, fogged stone floor with a pool, glass, a decal, sparks, point and
-// spot lights, the two distance fields, and a swaying skinned column.
+// spot lights, the two distance fields, and a swaying, bulging skinned column.
 const SCENE: &str = r#"["Window",{"title":"Render tour","width":1280,"height":720,"resizable":true}]
 ["Camera3D",{"position":[0.0,2.2,9.0],"pitch":-0.14,"fov_y_degrees":55.0,"near":0.05}]
 ["DirectionalLight",{"direction":[-0.4,0.7,0.5],"color":[1.0,0.95,0.86],"intensity":4.0,"cast_shadows":true}]
@@ -68,6 +70,9 @@ const JOINT_SPACING: f32 = 0.8;
 const RINGS_PER_SEGMENT: usize = 4;
 const HALF_WIDTH: f32 = 0.18;
 const SWAY_DEGREES: f32 = 18.0;
+// How far the column's morph target pushes each vertex out, as a fraction of
+// its offset from the axis.
+const BULGE: f32 = 0.6;
 
 /// The world written into a project.
 pub(crate) struct Written {
@@ -83,10 +88,12 @@ pub(crate) fn write(project: &TempTree) -> Written {
     let marker = format!("render_tour_{}", std::process::id());
     project.write("shaders/orb.hlsl", ORB);
     project.write("shaders/haze.hlsl", HAZE);
+    files::write(project, Version::Initial);
     project.write(
         "world.jsonl",
         format!(
-            "{SCENE}{}[\"Material\",{{\"$id\":\"{marker}\"}}]\n",
+            "{}{SCENE}{}[\"Material\",{{\"$id\":\"{marker}\"}}]\n",
+            files::ENTRIES,
             column()
         ),
     );
@@ -96,7 +103,8 @@ pub(crate) fn write(project: &TempTree) -> Written {
     }
 }
 
-// The skinned column and its sway clip, one JSONL entry each.
+// The skinned column, which sways and bulges, and its clip, one JSONL entry
+// each.
 fn column() -> String {
     let rings = JOINTS * RINGS_PER_SEGMENT + 1;
     let corners = [
@@ -106,12 +114,18 @@ fn column() -> String {
         [-HALF_WIDTH, HALF_WIDTH],
     ];
     let mut vertices = Vec::new();
+    let mut bulge = Vec::new();
     for ring in 0..rings {
         let along = ring as f32 / RINGS_PER_SEGMENT as f32;
         let lower = (ring / RINGS_PER_SEGMENT).min(JOINTS - 1);
         let upper = (lower + 1).min(JOINTS - 1);
         let blend = along - lower as f32;
         for [x, z] in corners {
+            bulge.push(format!(
+                r#"{{"position":[{},0,{}],"normal":[0,0,0]}}"#,
+                x * BULGE,
+                z * BULGE
+            ));
             vertices.push(format!(
                 r#"{{"pos":[{x},{},{z}],"joints":[{lower},{upper},0,0],"weights":[{},{blend},0,0]}}"#,
                 along * JOINT_SPACING,
@@ -157,14 +171,15 @@ fn column() -> String {
     let mut out = String::new();
     writeln!(
         out,
-        r#"["SkinnedMesh",{{"$id":"column","material":"bronze","position":[0,0,-2],"scale":[1,1,1],"skeleton":[{}],"vertices":[{}],"indices":{indices:?}}}]"#,
+        r#"["SkinnedMesh",{{"$id":"column","material":"bronze","position":[0,0,-2],"scale":[1,1,1],"skeleton":[{}],"vertices":[{}],"indices":{indices:?},"morph_target_names":["bulge"],"morph_deltas":[{}]}}]"#,
         skeleton.join(","),
         vertices.join(","),
+        bulge.join(","),
     )
     .expect("write to a String");
     writeln!(
         out,
-        r#"["Animation",{{"target":"column","duration":2.0,"looping":true,"tracks":[{}]}}]"#,
+        r#"["Animation",{{"target":"column","duration":2.0,"looping":true,"tracks":[{}],"morph_track":[{{"time":0,"weights":[0]}},{{"time":1,"weights":[1]}},{{"time":2,"weights":[0]}}]}}]"#,
         tracks.join(",")
     )
     .expect("write to a String");

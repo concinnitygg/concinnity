@@ -80,6 +80,37 @@ fn a_stalled_client_does_not_hold_up_the_next_one() {
     assert_eq!(call(port, "ping")["pong"], Value::Bool(true));
 }
 
+// A child process that inherited the connection holds it open past the
+// server's own close; the reply still ends where the server ends it.
+#[test]
+fn a_reply_ends_while_another_handle_holds_the_connection() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind loopback");
+    let mut client =
+        TcpStream::connect(listener.local_addr().expect("bound address")).expect("connect");
+    let (accepted, _) = listener.accept().expect("accept");
+    let inherited = accepted.try_clone().expect("clone");
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+    write!(
+        client,
+        "POST /mcp HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .expect("send request");
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("read timeout");
+
+    let server = AppServer::new(Arc::new(Mutex::new(DebugState::default())));
+    handle_conn(accepted, &server).expect("serve");
+    let mut response = String::new();
+    client
+        .read_to_string(&mut response)
+        .expect("read to the end");
+
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    drop(inherited);
+}
+
 #[test]
 fn a_tick_snapshots_the_camera_budgets_memory_pressure_and_quality_preset() {
     let (mut server, _) = server();

@@ -645,8 +645,9 @@ impl DxContext {
         // geometry.
         // SAFETY: the list is recording, and the deformed vertex GVA is always a live buffer.
         unsafe { cmd.SetComputeRootShaderResourceView(10, accel.deformed_verts_gva()) };
+        let skinned_index_gva = self.rt_skinned_index_gva(accel);
         // SAFETY: the list is recording, and the skinned index GVA is always a live buffer.
-        unsafe { cmd.SetComputeRootShaderResourceView(11, accel.skinned_index_gva()) };
+        unsafe { cmd.SetComputeRootShaderResourceView(11, skinned_index_gva) };
         // The canopy block and view tables a hit on ground growing grass
         // shades from: this frame's copies, as the main pass binds them.
         // SAFETY: the list is recording, and this frame's canopy copy is live.

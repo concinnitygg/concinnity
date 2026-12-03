@@ -1590,8 +1590,9 @@ impl DxContext {
             unsafe { cmd.SetGraphicsRootShaderResourceView(11, accel.geom_table_gva()) };
             // SAFETY: the deformed vertex GVA is always a live buffer, a dummy without skinning.
             unsafe { cmd.SetGraphicsRootShaderResourceView(12, accel.deformed_verts_gva()) };
-            // SAFETY: the skinned index GVA is always a live buffer, a dummy without skinning.
-            unsafe { cmd.SetGraphicsRootShaderResourceView(13, accel.skinned_index_gva()) };
+            let skinned_index_gva = self.rt_skinned_index_gva(accel);
+            // SAFETY: the skinned index GVA is always a live buffer, a stand-in without skinning.
+            unsafe { cmd.SetGraphicsRootShaderResourceView(13, skinned_index_gva) };
             if textured {
                 let pool = self.cull.bindless_pool_gpu[self.current_frame];
                 // SAFETY: the SRV heap is set above, and this frame's bindless pool table is live.

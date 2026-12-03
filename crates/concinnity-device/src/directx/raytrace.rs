@@ -640,11 +640,9 @@ pub(super) struct RtAccelData {
     // The deformed skinned vertex buffer, owned by the ring slot that last rebuilt
     // it; a 1-element dummy without skinned geometry so t8 always binds.
     deformed_verts: ID3D12Resource,
-    // GPU virtual address of the shared skinned index buffer the skinned BLAS
-    // + trace address the deformed buffer with. A dummy buffer's GVA when there
-    // is no skinned geometry, so the t9 binding is always valid. Cloned here so
-    // the trace encoder can bind it.
-    skinned_indices: PooledBuffer,
+    // A 1-element stand-in the trace binds as its skinned index buffer when the
+    // scene has none, so the t9 binding is always valid.
+    skinned_index_stand_in: PooledBuffer,
 
     // Persistent CPU scratch for the skinned rebuild.
     skinned_scratch: SkinnedScratch,
@@ -688,10 +686,9 @@ impl RtAccelData {
         com::gpu_va(&self.deformed_verts)
     }
 
-    // GPU virtual address of the skinned index buffer (bound as the trace's
-    // t9 root SRV). A valid 1-element dummy GVA when there is no skinned geometry.
-    pub(super) fn skinned_index_gva(&self) -> u64 {
-        com::gpu_va(&self.skinned_indices)
+    // GPU virtual address of the skinned index stand-in.
+    fn skinned_index_stand_in_gva(&self) -> u64 {
+        com::gpu_va(&self.skinned_index_stand_in)
     }
 }
 
@@ -865,7 +862,7 @@ pub(super) fn build_rt_accel(geometry: RtInitGeometry<'_>) -> RenderResult<Optio
     // for now. Created in COMMON (as D3D12 buffers always are), which promotes to
     // a shader-read state on first access.
     let deformed_verts = create_uav_buffer(device, VERTEX_STRIDE)?;
-    let skinned_indices =
+    let skinned_index_stand_in =
         alloc.alloc_buffer(4, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON)?;
 
     // Seed ring slot 0 with the init structures; the live fields hold clones. The
@@ -893,7 +890,7 @@ pub(super) fn build_rt_accel(geometry: RtInitGeometry<'_>) -> RenderResult<Optio
         static_ring,
         skinned_ring: FrameRing::new(frames),
         deformed_verts,
-        skinned_indices,
+        skinned_index_stand_in,
         skinned_scratch: SkinnedScratch::default(),
         refresh_scratch: ScratchRing::filled(frames, scratch_capacity(0), |capacity| {
             create_scratch(device, capacity)
@@ -1894,6 +1891,16 @@ impl super::context::DxContext {
         let vb = self.skinned.vertex_buffer.as_ref()?;
         let ib = self.skinned.index_buffer.as_ref()?;
         Some((com::gpu_va(vb), com::gpu_va(ib)))
+    }
+
+    // GPU virtual address of the shared skinned index buffer the trace reads
+    // skinned hits through (bound as its t9 root SRV), or `accel`'s stand-in
+    // when the scene has none.
+    pub(super) fn rt_skinned_index_gva(&self, accel: &RtAccelData) -> u64 {
+        self.skinned
+            .index_buffer
+            .as_ref()
+            .map_or_else(|| accel.skinned_index_stand_in_gva(), |ib| com::gpu_va(ib))
     }
 
     // Whether skinned geometry can join the BVH (see `rt_skinned_gvas`).

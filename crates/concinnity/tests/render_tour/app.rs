@@ -214,6 +214,18 @@ impl App {
         Ok(())
     }
 
+    /// Wait until no requested reload is still to land.
+    pub(crate) fn until_reloaded(&self) -> Result<(), String> {
+        let deadline = Instant::now() + STEP;
+        while self.call("state", &json!({}))?["reloading"] != false {
+            if Instant::now() >= deadline {
+                return Err(format!("a reload was still landing after {STEP:?}"));
+            }
+            std::thread::sleep(POLL);
+        }
+        Ok(())
+    }
+
     /// Every verb the app serves, from its own `tools/list`.
     pub(crate) fn verbs(&self) -> Result<Vec<Value>, String> {
         let reply = self.rpc("tools/list", &json!({}))?;
@@ -239,7 +251,8 @@ impl App {
         let body =
             json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string();
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
-        let mut stream = TcpStream::connect_timeout(&addr, POLL).map_err(|e| e.to_string())?;
+        let mut stream = TcpStream::connect_timeout(&addr, POLL)
+            .map_err(|e| format!("{method}: connect: {e}"))?;
         stream
             .set_read_timeout(Some(REPLY))
             .map_err(|e| e.to_string())?;
@@ -248,11 +261,11 @@ impl App {
             "POST /mcp HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("{method}: send: {e}"))?;
         let mut response = String::new();
         stream
             .read_to_string(&mut response)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("{method}: reply: {e}"))?;
         let (_, body) = response
             .split_once("\r\n\r\n")
             .ok_or_else(|| format!("{method}: no header block"))?;

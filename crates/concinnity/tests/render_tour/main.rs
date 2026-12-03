@@ -2,7 +2,8 @@
 //! on every optional render feature, driven through its debug verbs. Each
 //! quality toggle and knob is stepped through a full cycle of its options,
 //! every view mode is shown, every show flag is turned off and back on, the
-//! window is resized, shaders and assets are reloaded, every verb that needs
+//! window is resized, shaders and assets are reloaded before and after their
+//! files change, every verb that needs
 //! no arguments is called, and frames are captured along the way. The verbs
 //! and their choices come from the app's own `tools/list`, so a new one joins
 //! the tour as it is added.
@@ -15,6 +16,7 @@
 //! open no window or renderer skips the test.
 
 mod app;
+mod files;
 mod world;
 
 use concinnity_engine::settings::levels::GRAPHICS_QUALITY;
@@ -23,6 +25,7 @@ use concinnity_testing::TempTree;
 use serde_json::{Value, json};
 
 use app::{App, Startup, args, choices, logged_errors, takes_no_arguments};
+use files::Version;
 
 // Frames drawn before the tour starts, and between its steps.
 const WARMUP_FRAMES: u64 = 30;
@@ -62,6 +65,7 @@ fn every_debug_verb_drives_the_editor_over_every_render_feature_on_gpu() {
 
     let mut tour = Tour {
         app: &app,
+        project: &project,
         shots: project.dir("shots"),
         failures: Vec::new(),
         stopped: false,
@@ -103,6 +107,7 @@ fn every_debug_verb_drives_the_editor_over_every_render_feature_on_gpu() {
 // One pass over the verbs, collecting what failed rather than stopping at it.
 struct Tour<'a> {
     app: &'a App,
+    project: &'a TempTree,
     shots: std::path::PathBuf,
     failures: Vec<String>,
     // Set once the app stops answering or drawing, after which nothing is called.
@@ -157,7 +162,9 @@ impl Tour<'_> {
             self.screenshot(&format!("size-{width}x{height}"));
         }
         self.step("reload-shaders", &json!({}));
-        self.step("reload-assets", &json!({}));
+        self.reload("reload");
+        files::write(self.project, Version::Edited);
+        self.reload("reload-edited");
         let burst = self.shots.to_string_lossy().into_owned();
         self.step("screenshot-burst", &json!({"dir": burst, "count": 4}));
 
@@ -221,6 +228,18 @@ impl Tour<'_> {
         for _ in 1..steps {
             self.step("quality-set", &setting);
         }
+    }
+
+    // Reload every asset from disk, wait for the reload to land, and capture
+    // the result.
+    fn reload(&mut self, shot: &str) {
+        self.step("reload-assets", &json!({}));
+        if !self.stopped
+            && let Err(e) = self.app.until_reloaded()
+        {
+            self.failures.push(e);
+        }
+        self.screenshot(shot);
     }
 
     fn screenshot(&mut self, name: &str) {

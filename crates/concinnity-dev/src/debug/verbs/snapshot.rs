@@ -21,7 +21,7 @@ pub(in crate::debug) const VERBS: &[Verb] = &[
     },
     Verb {
         name: "state",
-        description: "Report the current frame, the quality preset the player chose (null until one is), the system and component counts, and the running system names.",
+        description: "Report the current frame, the quality preset the player chose (null until one is), whether a requested reload has yet to land, the system and component counts, and the running system names.",
         access: Access::ReadOnly,
         params: &[],
         run: state,
@@ -127,6 +127,7 @@ fn state(call: &Call<'_>, _: Args) -> Reply {
     Ok(json!({
         "frame": s.frame,
         "quality_preset": s.quality_preset.map(QualityPreset::name),
+        "reloading": s.reload.as_ref().is_some_and(|r| r.reloading()),
         "system_count": s.system_count,
         "component_count": s.component_count,
         "systems": s.systems,
@@ -380,6 +381,23 @@ mod tests {
         assert_eq!(r["system_count"], 3);
         assert_eq!(r["component_count"], 7);
         assert_eq!(r["systems"][0], "GraphicsSystem");
+    }
+
+    #[test]
+    fn state_reports_a_reload_until_it_settles() {
+        let signals = Arc::new(ReloadSignals::default());
+        let reloading = || {
+            let st = DebugState {
+                reload: Some(Arc::clone(&signals)),
+                ..Default::default()
+            };
+            answer("state", st)["reloading"].clone()
+        };
+        assert_eq!(reloading(), false);
+        signals.request_all();
+        assert_eq!(reloading(), true);
+        signals.settle(signals.seen());
+        assert_eq!(reloading(), false);
     }
 
     #[test]

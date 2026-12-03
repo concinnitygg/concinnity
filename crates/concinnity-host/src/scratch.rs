@@ -74,12 +74,8 @@ impl Scratch {
     ///
     /// If the directory cannot be created.
     pub fn dir(name: &str) -> std::io::Result<Self> {
-        // The parent is the temporary directory, which is already there, so
-        // this is one call rather than a walk up the path.
-        let path = path(name);
-        std::fs::create_dir(&path)?;
         Ok(Self {
-            path,
+            path: create_fresh_dir(|| path(name))?,
             directory: true,
         })
     }
@@ -88,6 +84,29 @@ impl Scratch {
     pub fn path(&self) -> &Path {
         &self.path
     }
+}
+
+// How many names `create_fresh_dir` tries before giving up.
+const DIR_ATTEMPTS: usize = 16;
+
+// Create the first directory `candidate` names that is not there yet. A name is
+// unique within this process, but a process that died before cleaning up can
+// have left one behind under an id this process now has. The parent is the
+// temporary directory, which is already there, so each try is one call rather
+// than a walk up the path.
+fn create_fresh_dir(mut candidate: impl FnMut() -> PathBuf) -> std::io::Result<PathBuf> {
+    for _ in 0..DIR_ATTEMPTS {
+        let path = candidate();
+        match std::fs::create_dir(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!("every one of {DIR_ATTEMPTS} scratch directory names was taken"),
+    ))
 }
 
 impl Drop for Scratch {
@@ -164,6 +183,32 @@ mod tests {
         assert!(path.is_dir());
         drop(scratch);
         assert!(!path.exists(), "the tree went with the guard");
+    }
+
+    // A name an earlier process with this id left behind is passed over.
+    #[test]
+    fn a_directory_skips_a_name_already_taken() {
+        let left_behind = Scratch::dir("left-behind").expect("create");
+        let fresh = path("fresh");
+        let mut candidates = [left_behind.path().to_path_buf(), fresh.clone()].into_iter();
+
+        let made = create_fresh_dir(|| candidates.next().expect("a candidate")).expect("create");
+
+        assert_eq!(made, fresh);
+        assert!(made.is_dir());
+        std::fs::remove_dir(&made).expect("remove");
+    }
+
+    #[test]
+    fn a_directory_gives_up_when_every_name_is_taken() {
+        let taken = Scratch::dir("taken").expect("create");
+
+        let made = create_fresh_dir(|| taken.path().to_path_buf());
+
+        assert_eq!(
+            made.map_err(|e| e.kind()),
+            Err(std::io::ErrorKind::AlreadyExists)
+        );
     }
 
     // Dropping is not conditional on the tool having succeeded, which is the

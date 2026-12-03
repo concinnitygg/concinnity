@@ -103,9 +103,14 @@ impl SdfReload {
         failed
     }
 
+    // Whether a compile is still running.
+    pub(crate) fn busy(&self) -> bool {
+        self.compiles.busy()
+    }
+
     // Swap every compile that finished since the last call into each volume
     // it was compiled for.
-    pub(crate) fn poll(&self, backend: &mut dyn SdfVolumeShaders) -> Vec<ReloadReport> {
+    pub(crate) fn poll(&mut self, backend: &mut dyn SdfVolumeShaders) -> Vec<ReloadReport> {
         let mut reports = Vec::new();
         for (key, result) in self.compiles.drain() {
             let volumes = self

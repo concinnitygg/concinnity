@@ -234,7 +234,7 @@ const AUDITS: &[BackendAudit] = &[
                 Reason::Ungraphed,
             ),
             (
-                "post/upscale/mod.rs",
+                "post/upscale/record.rs",
                 "rec.pipeline_barrier(",
                 1,
                 Reason::Inline,

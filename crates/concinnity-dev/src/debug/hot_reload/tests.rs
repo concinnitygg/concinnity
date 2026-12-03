@@ -2266,6 +2266,60 @@ fn run_frame_consumes_the_state_reload_flag_without_spawning_on_an_empty_catalog
     assert!(effects.story_updates.is_empty());
 }
 
+// One driver frame: run the reload passes, then settle what the frame saw
+// once nothing it started is still running.
+fn drive_settled_frame(state: &mut AssetHotReloadState) {
+    let seen = state.signals.seen();
+    drive_run_frame(state);
+    if !state.busy() {
+        state.signals.settle(seen);
+    }
+}
+
+// Wait for the running decode worker's batch and park it for the next frame.
+fn finish_decode(state: &AssetHotReloadState) {
+    let mut slot = state.asset_batch_inflight.lock().unwrap();
+    let batch = slot.take().expect("a decode runs").recv().expect("a batch");
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(batch).unwrap();
+    *slot = Some(rx);
+}
+
+#[test]
+fn an_asset_request_during_a_decode_reloads_until_a_decode_that_read_it_lands() {
+    let dir = tempfile::tempdir().unwrap();
+    let cube = dir.path().join("grade.cube");
+    write_tiny_cube(&cube);
+    let mut state = AssetHotReloadState::from_sources(
+        HotReloadSources {
+            color_lut: Some(ColorLutSource {
+                resolved_path: cube.to_string_lossy().into_owned(),
+            }),
+            ..Default::default()
+        },
+        None,
+        Arc::default(),
+    );
+    let (running, rx) = std::sync::mpsc::channel();
+    *state.asset_batch_inflight.lock().unwrap() = Some(rx);
+
+    state.signals.request_assets();
+    drive_settled_frame(&mut state);
+    assert!(state.signals.reloading(), "a request during a decode waits");
+
+    running
+        .send(decode_asset_batch(&[], None, &[], &[]))
+        .unwrap();
+    drive_settled_frame(&mut state);
+    assert!(state.busy(), "the waiting request starts a decode");
+    assert!(state.signals.reloading());
+
+    finish_decode(&state);
+    drive_settled_frame(&mut state);
+    assert!(!state.busy());
+    assert!(!state.signals.reloading());
+}
+
 #[test]
 fn run_frame_consumes_the_pending_shader_set() {
     let mut state =

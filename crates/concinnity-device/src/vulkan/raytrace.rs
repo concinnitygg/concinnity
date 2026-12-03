@@ -2440,14 +2440,13 @@ impl super::context::VkContext {
     }
 
     // Rebuild the acceleration structure over the current shared vertex and index
-    // buffers and re-point every pass that reads them, after
-    // `rebuild_static_geometry` replaced them. An empty scene or a failed build
-    // leaves no BVH until the next topology change. The device is already idle.
+    // buffers, after `rebuild_static_geometry` replaced them. An empty scene or a
+    // failed build leaves no BVH until the next topology change. The device is
+    // already idle.
     pub(in crate::vulkan) fn rebuild_rt_accel(&mut self) {
         self.rt.destroy_accels();
         self.rt.accel = self.build_scene_accel_or_warn();
         self.forget_wired_accel();
-        self.rewire_shared_geometry_readers();
     }
 
     // Re-point the RT resolve + glass sets at the current shared vertex / index

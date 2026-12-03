@@ -12,7 +12,7 @@ use concinnity_engine::settings::StoredSettings;
 use concinnity_engine::shutdown::ShutdownToken;
 use concinnity_host::thread::{ThreadRole, asset_id, set_current_thread_role};
 use std::io::BufReader;
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -299,13 +299,15 @@ fn serve(listener: &TcpListener, shared: Arc<Mutex<DebugState>>) {
     }
 }
 
-// One request, one response, then the connection closes with the stream.
+// One request, one response, then an explicit shutdown, since a child process
+// that inherited the socket would otherwise reset it on exit.
 fn handle_conn(stream: TcpStream, server: &AppServer) -> std::io::Result<()> {
     stream.set_read_timeout(Some(CONNECTION_TIMEOUT))?;
     stream.set_write_timeout(Some(CONNECTION_TIMEOUT))?;
     let mut input = BufReader::new(stream.try_clone()?);
     let mut output = stream;
-    server.serve(&mut input, &mut output)
+    server.serve(&mut input, &mut output)?;
+    output.shutdown(Shutdown::Write)
 }
 
 #[cfg(test)]
