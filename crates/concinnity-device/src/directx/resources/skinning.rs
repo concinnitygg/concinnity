@@ -23,6 +23,51 @@ use super::super::texture::{
     create_uav_buffer, one_shot_submit, transition_barrier, upload_buffer, upload_buffer_padded,
 };
 
+impl DxContext {
+    // One deformed buffer per frame in flight, covering `vertex_count` skinned
+    // vertices, each with its vertex buffer view. The ring starts unposed, so the
+    // G-buffer velocity treats the previous buffer as the current one until a
+    // full frame has primed it.
+    pub(super) fn build_deformed_ring(&mut self, vertex_count: usize) -> RenderResult<()> {
+        let bytes = geom::deformed_vertex_buffer_bytes(vertex_count) as u64;
+        let frames = self.hw.frames();
+        let mut deformed_buffers: Vec<ID3D12Resource> = Vec::with_capacity(frames);
+        let mut deformed_vbvs: Vec<D3D12_VERTEX_BUFFER_VIEW> = Vec::with_capacity(frames);
+        for _ in 0..frames {
+            let buf = create_uav_buffer(&self.hw.device, bytes)?;
+            deformed_vbvs.push(D3D12_VERTEX_BUFFER_VIEW {
+                BufferLocation: com::gpu_va(&buf),
+                SizeInBytes: u32::saturating_from(bytes),
+                StrideInBytes: u32::saturating_from(size_of::<Vertex>()),
+            });
+            deformed_buffers.push(buf);
+        }
+        // Move COMMON -> VERTEX_AND_CONSTANT_BUFFER so the per-frame skin pass's
+        // VERTEX -> UAV -> VERTEX transition cycle is valid from its first frame.
+        one_shot_submit(&self.hw.device, &self.hw.command_queue, |cmd| {
+            let barriers: Vec<D3D12_RESOURCE_BARRIER> = deformed_buffers
+                .iter()
+                .map(|b| {
+                    transition_barrier(
+                        b,
+                        D3D12_RESOURCE_STATE_COMMON,
+                        D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+                    )
+                })
+                .collect();
+            // SAFETY: the one-shot list is recording, and every deformed buffer is a live
+            // local the fence-waited submit outlives.
+            unsafe { cmd.ResourceBarrier(&barriers) };
+        })?;
+        self.skinned.deformed_buffers = deformed_buffers;
+        self.skinned.deformed_vbvs = deformed_vbvs;
+        self.skinned
+            .deformed_primed
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+}
+
 // Skinned (skeletally animated) mesh rendering. All `None` / empty until
 // `upload_skinned` runs; with no `SkinnedMesh` in the world every skinned pass
 // is skipped. Every pass draws the skin fold's deformed vertices.
@@ -248,54 +293,14 @@ impl SkinnedDraws for DxContext {
 
         // GPU-driven skinning, which every skinned draw rides, so a failure is a
         // startup error.
-        {
-            let stride = size_of::<Vertex>();
-            let deformed_bytes = (vertices.len() * stride).max(stride) as u64;
-            let mut deformed_buffers: Vec<ID3D12Resource> = Vec::with_capacity(frames);
-            let mut deformed_vbvs: Vec<D3D12_VERTEX_BUFFER_VIEW> = Vec::with_capacity(frames);
-            for _ in 0..frames {
-                let buf = create_uav_buffer(&self.hw.device, deformed_bytes)?;
-                let vbv = D3D12_VERTEX_BUFFER_VIEW {
-                    BufferLocation: com::gpu_va(&buf),
-                    SizeInBytes: u32::saturating_from(deformed_bytes),
-                    StrideInBytes: u32::saturating_from(stride),
-                };
-                deformed_buffers.push(buf);
-                deformed_vbvs.push(vbv);
-            }
-            // Move COMMON -> VERTEX_AND_CONSTANT_BUFFER so the per-frame skin
-            // pass's VERTEX -> UAV -> VERTEX transition cycle is valid from frame 0.
-            one_shot_submit(&self.hw.device, &self.hw.command_queue, |cmd| {
-                let barriers: Vec<D3D12_RESOURCE_BARRIER> = deformed_buffers
-                    .iter()
-                    .map(|b| {
-                        transition_barrier(
-                            b,
-                            D3D12_RESOURCE_STATE_COMMON,
-                            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
-                        )
-                    })
-                    .collect();
-                // SAFETY: the one-shot list is recording, and every deformed buffer is a live
-                // local the fence-waited submit outlives.
-                unsafe { cmd.ResourceBarrier(&barriers) };
-            })?;
-            let skin = super::super::raytrace::build_rt_skin_pipeline(
-                &self.hw.device,
-                self.hot_reload.enabled,
-            )
-            .map_err(|e| e.context("skinned: main-pass skin fold build failed"))?;
-            self.skinned.skin_pipeline = Some(skin);
-            self.skinned.deformed_buffers = deformed_buffers;
-            self.skinned.deformed_vbvs = deformed_vbvs;
-            // Fresh ring: no slot has been posed yet, so the G-buffer velocity
-            // must treat the previous deformed buffer as the current one until a
-            // full frame has primed it.
-            self.skinned
-                .deformed_primed
-                .store(false, std::sync::atomic::Ordering::Relaxed);
-            self.state.draw.n_skinned = self.state.skinned.draw_objects.len();
-        }
+        let skin = super::super::raytrace::build_rt_skin_pipeline(
+            &self.hw.device,
+            self.hot_reload.enabled,
+        )
+        .map_err(|e| e.context("skinned: main-pass skin fold build failed"))?;
+        self.skinned.skin_pipeline = Some(skin);
+        self.build_deformed_ring(vertices.len())?;
+        self.state.draw.n_skinned = self.state.skinned.draw_objects.len();
 
         Ok(())
     }

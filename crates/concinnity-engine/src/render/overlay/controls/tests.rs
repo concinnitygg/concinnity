@@ -641,3 +641,236 @@ fn a_marked_line_draws_a_dot_in_the_gutter() {
     };
     assert_eq!(area(alloc::vec![mark]), area(Vec::new()) + 1);
 }
+
+const HOVER: [f32; 4] = [0.1, 0.2, 0.3, 1.0];
+const SELECTED: [f32; 4] = [0.4, 0.5, 0.6, 1.0];
+const ACCENT: [f32; 4] = [0.7, 0.1, 0.2, 1.0];
+
+// A style whose fills tell each other apart.
+fn marked_style() -> WidgetStyle {
+    WidgetStyle {
+        hover: HOVER,
+        selected: SELECTED,
+        accent: ACCENT,
+        ..style()
+    }
+}
+
+// The vertices one frame of `world` draws.
+fn drawn(world: &mut World) -> Vec<crate::gfx::render_types::TextVertex> {
+    build(world)
+        .calls
+        .into_iter()
+        .flat_map(|c| c.vertices)
+        .collect()
+}
+
+fn fills(vertices: &[crate::gfx::render_types::TextVertex], fill: [f32; 4]) -> bool {
+    vertices
+        .iter()
+        .any(|v| v.color == [fill[0], fill[1], fill[2]])
+}
+
+// A world holding `widget` beside a `UiState` of `state`.
+fn world_with<T: crate::ecs::ComponentSlot>(state: &[(&str, UiValue)], widget: T) -> World {
+    let mut world = World::new();
+    let mut ui = UiState::default();
+    for (name, value) in state {
+        ui.set(name, value.clone());
+    }
+    world.insert_resource(ui);
+    world.push(widget);
+    world
+}
+
+#[test]
+fn a_tab_strip_fills_its_selected_tab_and_the_hovered_one() {
+    let strip = |hovered| {
+        let tabs = Tabs {
+            tabs: alloc::vec!["Scene".into(), "Assets".into(), "Log".into()],
+            selected: Some(Binding::State("tab".into())),
+            hovered,
+            style: marked_style(),
+            ..Default::default()
+        };
+        drawn(&mut world_with(&[("tab", UiValue::Int(2))], tabs))
+    };
+    let resting = strip(None);
+    assert!(fills(&resting, SELECTED), "the bound tab is selected");
+    assert!(!fills(&resting, HOVER));
+    assert!(
+        fills(&strip(Some(0)), HOVER),
+        "another tab under the pointer"
+    );
+    assert!(
+        !fills(&strip(Some(2)), HOVER),
+        "the selected tab keeps its fill under the pointer"
+    );
+}
+
+#[test]
+fn a_checkbox_fills_while_on_and_writes_its_note_beneath() {
+    let check = |on: bool, note: &str, disabled: bool| {
+        let check = Checkbox {
+            label: "Shadows".into(),
+            note: note.into(),
+            checked: Some(Binding::State("on".into())),
+            hovered: true,
+            disabled,
+            style: marked_style(),
+            ..Default::default()
+        };
+        drawn(&mut world_with(&[("on", UiValue::Bool(on))], check))
+    };
+    let on = check(true, "", false);
+    assert!(fills(&on, ACCENT) && fills(&on, HOVER));
+    assert!(!fills(&check(false, "", false), ACCENT));
+    assert!(!fills(&check(true, "", true), HOVER), "disabled, no hover");
+    assert!(check(false, "Costs a pass", false).len() > check(false, "", false).len());
+}
+
+#[test]
+fn a_button_fills_while_active_before_hovered() {
+    let button = |active: bool| {
+        let button = Button {
+            label: "Play".into(),
+            active: Some(Binding::State("playing".into())),
+            hovered: true,
+            style: marked_style(),
+            ..Default::default()
+        };
+        drawn(&mut world_with(
+            &[("playing", UiValue::Bool(active))],
+            button,
+        ))
+    };
+    let active = button(true);
+    assert!(fills(&active, SELECTED) && !fills(&active, HOVER));
+    assert!(fills(&button(false), HOVER));
+}
+
+#[test]
+fn a_value_slider_fills_to_its_value_and_writes_it_in_its_column() {
+    let slider = |value_width: f32, disabled: bool| {
+        let slider = ValueSlider {
+            value: Some(Binding::State("gain".into())),
+            value_width,
+            disabled,
+            hovered: true,
+            style: marked_style(),
+            ..Default::default()
+        };
+        drawn(&mut world_with(&[("gain", UiValue::Float(0.5))], slider))
+    };
+    let shown = slider(44.0, false);
+    assert!(fills(&shown, ACCENT), "the track fills to the value");
+    assert!(
+        shown.len() > slider(0.0, false).len(),
+        "the value is written"
+    );
+    assert!(fills(&shown, [1.0; 4]), "the hovered handle lights");
+    assert!(
+        !fills(&slider(44.0, true), [1.0; 4]),
+        "but not while disabled"
+    );
+}
+
+#[test]
+fn a_listed_menu_draws_its_items_tinted_with_the_hovered_one_lit() {
+    const TINT: [f32; 3] = [0.9, 0.8, 0.1];
+    let menu = |hovered| {
+        let menu = Menu {
+            open: Some(Binding::State("open".into())),
+            items: "recent".into(),
+            hovered,
+            style: marked_style(),
+            ..Default::default()
+        };
+        let mut world = world_with(&[("open", UiValue::Bool(true))], menu);
+        let items = alloc::vec![
+            UiItem {
+                detail: "today".into(),
+                depth: 1,
+                color: Some(TINT),
+                ..UiItem::new("scene")
+            },
+            UiItem {
+                dimmed: true,
+                ..UiItem::new("gone")
+            },
+        ];
+        if let Some(state) = world.resource_mut::<UiState>() {
+            state.set_list("recent", items);
+        }
+        drawn(&mut world)
+    };
+    let first = menu(Some(0));
+    assert!(fills(&first, HOVER), "the hovered item lights");
+    assert!(first.iter().any(|v| v.color == TINT), "in its own color");
+    assert!(
+        !fills(&menu(Some(1)), HOVER),
+        "a dimmed item does not light"
+    );
+    assert!(!fills(&menu(Some(5)), HOVER), "nor a row past the list");
+}
+
+#[test]
+fn a_separator_entry_draws_its_rule_above_itself() {
+    const RULE: [f32; 4] = [0.3, 0.9, 0.3, 1.0];
+    let menu = |separator_at: usize| {
+        let entry = |i: usize| MenuEntry {
+            label: alloc::format!("entry {i}"),
+            separator: i == separator_at,
+            ..Default::default()
+        };
+        let menu = Menu {
+            open: Some(Binding::State("open".into())),
+            entries: (0..2).map(entry).collect(),
+            style: WidgetStyle {
+                border: RULE,
+                ..marked_style()
+            },
+            ..Default::default()
+        };
+        drawn(&mut world_with(&[("open", UiValue::Bool(true))], menu))
+            .iter()
+            .filter(|v| v.color == [RULE[0], RULE[1], RULE[2]])
+            .count()
+    };
+    assert!(
+        menu(1) > menu(0),
+        "the first row has nothing above it to rule off"
+    );
+}
+
+#[test]
+fn a_dialog_fills_its_hovered_button_over_its_primary_one() {
+    let dialog = |hovered| {
+        let modal = Modal {
+            open: Some(Binding::State("ask".into())),
+            title: "Discard changes?".into(),
+            buttons: alloc::vec![
+                crate::components::ModalButton {
+                    label: "Discard".into(),
+                    primary: true,
+                    ..Default::default()
+                },
+                crate::components::ModalButton {
+                    label: "Keep".into(),
+                    ..Default::default()
+                },
+            ],
+            hovered,
+            style: marked_style(),
+            ..Default::default()
+        };
+        let mut world = world_with(&[("ask", UiValue::Bool(true))], modal);
+        // The first frame lays the buttons out.
+        build(&mut world);
+        drawn(&mut world)
+    };
+    let resting = dialog(None);
+    assert!(fills(&resting, ACCENT) && !fills(&resting, HOVER));
+    let hovered = dialog(Some(0));
+    assert!(fills(&hovered, HOVER) && !fills(&hovered, ACCENT));
+}

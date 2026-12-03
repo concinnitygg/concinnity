@@ -595,6 +595,34 @@ fn export_rejects_a_foreign_platform() {
     );
 }
 
+// Export builds the application and writes the player beside its data, as a
+// bundle and a zip of it.
+#[test]
+fn export_packages_the_player_beside_the_built_data() {
+    let project = Project::with_app(HELLO_APP);
+    let out = project.cn(&["export", "--out", "dist"]);
+    expect_ok(&out, "concinnity export");
+    let dist = project.path().join("dist");
+    let (player, data) = if cfg!(target_os = "macos") {
+        let contents = dist.join("Hello.app/Contents");
+        (
+            contents.join("MacOS/Hello"),
+            contents.join("Resources/data"),
+        )
+    } else {
+        let bundle = dist.join("Hello");
+        let exe = if cfg!(windows) { "Hello.exe" } else { "Hello" };
+        (bundle.join(exe), bundle.join("data"))
+    };
+    assert!(player.is_file(), "no player at {}", player.display());
+    assert!(data.is_dir(), "no data at {}", data.display());
+    let zipped = std::fs::read_dir(&dist)
+        .expect("read the output directory")
+        .filter_map(Result::ok)
+        .any(|e| e.path().extension().is_some_and(|x| x == "zip"));
+    assert!(zipped, "no zip in {}", dist.display());
+}
+
 // A directory that already declares an application counts as a scaffolded
 // project, so `cn init` over one leaves it alone.
 #[test]

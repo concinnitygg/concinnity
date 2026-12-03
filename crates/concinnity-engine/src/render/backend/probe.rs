@@ -15,7 +15,7 @@ use alloc::string::String;
 /// ray tracing. Mirrors an RHI-style capability set: a handful of bools held in
 /// memory and re-queried each launch, never persisted, so it is always correct
 /// for the current device + driver.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent device capability flags"
@@ -65,7 +65,7 @@ impl DeviceCapabilities {
 
 /// What the pre-backend probe learns about the GPU a run would render on,
 /// before the settings that size the renderer resolve.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeviceProbe {
     /// The coarse performance class the quality tier follows.
     pub profile: GpuProfile,
@@ -147,7 +147,7 @@ pub enum GpuTier {
 /// it is always correct for the current device + driver. The GPU *name* is
 /// deliberately omitted (it is not `Copy`); a backend exposes the name separately
 /// when a UI needs it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GpuProfile {
     /// The GPU's vendor.
     pub vendor: GpuVendor,

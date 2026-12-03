@@ -1,16 +1,78 @@
-//! The macOS `.app` pieces: its Info.plist, its icon set and the optional `.dmg`.
+//! The macOS `.app` export: the bundle, its Info.plist, its icon set and the
+//! optional `.dmg`.
 
+use concinnity_cook::paths::StateTree;
 use concinnity_host::scratch;
 use std::path::Path;
 use std::{fs, io};
 
-use super::AppMeta;
-use super::files::copy_tree;
+use super::files::{copy_blobs, copy_tree, make_executable, reset_dir, zip_tree};
+use super::meta::{artifact_stem, platform_tag, slug};
+use super::shaders::write_shipped_shaders;
+use super::{AppMeta, Built, report_export};
+
+// A macOS `.app` bundle: Contents/MacOS/<exe>, Contents/Info.plist, and
+// Contents/Resources/{<icon>.icns, data/}. The runtime resolves its state root
+// to Contents/Resources (see `concinnity_host::store::paths::tree_for_exe`).
+// Optionally zipped and/or wrapped in a `.dmg`.
+pub(super) fn export_app(
+    built: &Built,
+    runtime: &Path,
+    out_dir: &Path,
+    make_zip: bool,
+    make_dmg: bool,
+) -> io::Result<()> {
+    let meta = &built.meta;
+    let slug = slug(&meta.display_name);
+    let app_dir = out_dir.join(format!("{slug}.app"));
+    reset_dir(&app_dir)?;
+
+    let contents = app_dir.join("Contents");
+    let macos_dir = contents.join("MacOS");
+    let resources = contents.join("Resources");
+    fs::create_dir_all(&macos_dir)?;
+    fs::create_dir_all(&resources)?;
+
+    let exe_dst = macos_dir.join(&slug);
+    fs::copy(runtime, &exe_dst)?;
+    make_executable(&exe_dst)?;
+
+    let blobs = copy_blobs(&built.data_dir, &StateTree::at(&resources).data_dir())?;
+    write_shipped_shaders(&built.shaders, &resources)?;
+
+    // Build the .icns from the AppConfig's icon, falling back to the bundled
+    // engine default so every macOS bundle carries an icon.
+    let icon_file = Some(match &meta.icon {
+        Some(src) => build_icns(src, &resources, &slug)?,
+        None => build_default_icns(&resources, &slug)?,
+    });
+
+    fs::write(
+        contents.join("Info.plist"),
+        info_plist(meta, &slug, icon_file.as_deref()),
+    )?;
+
+    report_export(&meta.display_name, &app_dir, blobs);
+
+    let stem = artifact_stem(meta, platform_tag(std::env::consts::OS));
+    if make_zip {
+        let zip_path = out_dir.join(format!("{stem}.zip"));
+        let exe_rel = format!("Contents/MacOS/{slug}");
+        zip_tree(&app_dir, &format!("{slug}.app"), Some(&exe_rel), &zip_path)?;
+        println!("Wrote {}", zip_path.display());
+    }
+    if make_dmg {
+        let dmg_path = out_dir.join(format!("{stem}.dmg"));
+        build_dmg(&app_dir, &slug, &meta.display_name, &dmg_path)?;
+        println!("Wrote {}", dmg_path.display());
+    }
+    Ok(())
+}
 
 // Synthesize the macOS Info.plist. The bundle display name comes from
 // CFBundleDisplayName, so the `.app` file name can stay a plain slug while
 // Finder still shows the real name.
-pub(super) fn info_plist(meta: &AppMeta, exe_name: &str, icon_file: Option<&str>) -> String {
+fn info_plist(meta: &AppMeta, exe_name: &str, icon_file: Option<&str>) -> String {
     let icon_entry = match icon_file {
         Some(icon) => format!(
             "\t<key>CFBundleIconFile</key>\n\t<string>{}</string>\n",
@@ -46,7 +108,7 @@ pub(super) fn info_plist(meta: &AppMeta, exe_name: &str, icon_file: Option<&str>
     )
 }
 
-pub(super) fn xml_escape(s: &str) -> String {
+fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -57,7 +119,7 @@ pub(super) fn xml_escape(s: &str) -> String {
 // Build `<resources>/<slug>.icns` from a source PNG using the stock macOS tools
 // `sips` (resize) and `iconutil` (assemble). Returns the icns file name for the
 // Info.plist. Errors if the source is missing or a tool fails.
-pub(super) fn build_icns(src: &Path, resources: &Path, slug: &str) -> io::Result<String> {
+fn build_icns(src: &Path, resources: &Path, slug: &str) -> io::Result<String> {
     if !src.exists() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
@@ -107,12 +169,12 @@ pub(super) fn build_icns(src: &Path, resources: &Path, slug: &str) -> io::Result
 // The engine's built-in fallback icon (the Concinnity mark on a dark gradient),
 // used when the AppConfig asset sets no icon. Baked into the `cn` binary so a
 // shipped toolchain, which has no engine source tree, still carries it.
-pub(super) const DEFAULT_ICON_PNG: &[u8] = include_bytes!("default-icon.png");
+const DEFAULT_ICON_PNG: &[u8] = include_bytes!("default-icon.png");
 
 // Build `<resources>/<slug>.icns` from the bundled default icon. Writes the
 // embedded PNG to a scratch file so it flows through the same sips/iconutil
 // pipeline as a user-supplied icon.
-pub(super) fn build_default_icns(resources: &Path, slug: &str) -> io::Result<String> {
+fn build_default_icns(resources: &Path, slug: &str) -> io::Result<String> {
     let src = scratch::Scratch::file(&format!("{slug}-default-icon.png"));
     fs::write(src.path(), DEFAULT_ICON_PNG)?;
     build_icns(src.path(), resources, slug)
@@ -121,12 +183,7 @@ pub(super) fn build_default_icns(resources: &Path, slug: &str) -> io::Result<Str
 // Wrap a `.app` in a compressed `.dmg` via `hdiutil`. The `.app` is staged into
 // its own folder first so it lands at the disk image's root (hdiutil's
 // -srcfolder makes the folder the volume root).
-pub(super) fn build_dmg(
-    app_dir: &Path,
-    slug: &str,
-    volume_name: &str,
-    dmg_path: &Path,
-) -> io::Result<()> {
+fn build_dmg(app_dir: &Path, slug: &str, volume_name: &str, dmg_path: &Path) -> io::Result<()> {
     let staging = scratch::Scratch::dir(&format!("{slug}-dmg"))?;
     copy_tree(app_dir, &staging.path().join(format!("{slug}.app")))?;
 
@@ -152,7 +209,7 @@ pub(super) fn build_dmg(
 
 // Run an external tool, turning a non-zero exit into an io::Error carrying its
 // stderr.
-pub(super) fn run_tool(program: &str, args: &[&str]) -> io::Result<()> {
+fn run_tool(program: &str, args: &[&str]) -> io::Result<()> {
     let output = std::process::Command::new(program)
         .args(args)
         .output()
@@ -166,3 +223,6 @@ pub(super) fn run_tool(program: &str, args: &[&str]) -> io::Result<()> {
         )))
     }
 }
+
+#[cfg(test)]
+mod tests;

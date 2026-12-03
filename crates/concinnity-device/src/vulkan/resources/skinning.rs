@@ -64,28 +64,20 @@ impl SkinnedDraws for VkContext {
 
         let vtx_bytes = bytemuck::cast_slice(vertices);
         let idx_bytes = bytemuck::cast_slice(indices);
-        // The skin kernel reads the bind-pose VB as storage, so STORAGE_BUFFER is
-        // unconditional. The IB's BLAS-input and SSBO flags are RT-only, added whenever
-        // the device can trace so a later toggle finds it usable.
-        let skinned_ib_rt = if self.hw.rt_capable {
-            vk::BufferUsageFlags::STORAGE_BUFFER
-                | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
-                | vk::BufferUsageFlags::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR
-        } else {
-            vk::BufferUsageFlags::empty()
-        };
+        // The skin kernel reads the bind-pose VB as storage and a size-changing
+        // reload reads both back, so they carry the shared geometry usage; only
+        // the IB is ever a BLAS input.
+        let shared = super::shared_geometry_usage(self.hw.rt_capable);
         let skinned_vbuf = self.hw.alloc.create_buffer(
             vtx_bytes.len() as u64,
-            vk::BufferUsageFlags::VERTEX_BUFFER
-                | vk::BufferUsageFlags::TRANSFER_DST
-                | vk::BufferUsageFlags::STORAGE_BUFFER,
+            vk::BufferUsageFlags::VERTEX_BUFFER | super::shared_geometry_usage(false),
             vk::MemoryPropertyFlags::DEVICE_LOCAL,
         )?;
         // Never zero-length: the ray-traced hit path binds this as a storage
         // buffer of index words and its descriptor takes the whole size.
         let skinned_ibuf = self.hw.alloc.create_buffer(
             geom::skinned_index_buffer_bytes(indices.len()) as u64,
-            vk::BufferUsageFlags::INDEX_BUFFER | vk::BufferUsageFlags::TRANSFER_DST | skinned_ib_rt,
+            vk::BufferUsageFlags::INDEX_BUFFER | shared,
             vk::MemoryPropertyFlags::DEVICE_LOCAL,
         )?;
         self.write_geometry_region(skinned_vbuf.buffer(), 0, vtx_bytes)?;

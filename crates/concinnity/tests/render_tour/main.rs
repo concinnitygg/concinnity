@@ -2,11 +2,11 @@
 //! on every optional render feature, driven through its debug verbs. Each
 //! quality toggle and knob is stepped through a full cycle of its options,
 //! every view mode is shown, every show flag is turned off and back on, the
-//! window is resized, shaders and assets are reloaded before and after their
-//! files change, every verb that needs
-//! no arguments is called, and frames are captured along the way. The verbs
-//! and their choices come from the app's own `tools/list`, so a new one joins
-//! the tour as it is added.
+//! window is presented in each mode the host allows and resized, shaders and
+//! assets are reloaded before and after their files change, every verb that
+//! needs no arguments is called, and frames are captured along the way. The
+//! verbs and their choices come from the app's own `tools/list`, so a new one
+//! joins the tour as it is added.
 //!
 //! The editor runs in its own process, in a temp project holding the world, so
 //! it starts from default settings and the ones it persists stay there. Under
@@ -32,14 +32,25 @@ const WARMUP_FRAMES: u64 = 30;
 const STEP_FRAMES: u64 = 3;
 // Window sizes the tour resizes through, ending at the world's own.
 const WINDOW_SIZES: [(u32, u32); 3] = [(800, 600), (1600, 900), (1280, 720)];
+// The window mode the tour starts and ends in.
+const WINDOWED: &str = "windowed";
+// Window modes the tour leaves out on this host. macOS's exclusive fullscreen
+// moves the window to its own Space and can switch the display mode, taking
+// over the host's whole display mid-test.
+const UNPRESENTED: &[&str] = if cfg!(target_os = "macos") {
+    &["fullscreen"]
+} else {
+    &[]
+};
 // How `quality-set` refuses a setting disabled in this run.
 const DISABLED: &str = "is disabled in this run";
 // Distinct logged errors a failure lists.
 const REPORTED_ERRORS: usize = 8;
 // Verbs the tour calls in its own steps, or not at all.
-const STEPPED: [&str; 9] = [
+const STEPPED: [&str; 10] = [
     "quality-set",
     "window-size",
+    "window-mode",
     "view-set",
     "show-set",
     "screenshot",
@@ -51,6 +62,12 @@ const STEPPED: [&str; 9] = [
 
 #[test]
 fn every_debug_verb_drives_the_editor_over_every_render_feature_on_gpu() {
+    // A tour on Metal hung the host's GPU and with it the whole display, so
+    // macOS skips it until a run there is verified safe.
+    if cfg!(target_os = "macos") {
+        eprintln!("[skip] the render tour does not run on macOS");
+        return;
+    }
     let _lease = concinnity_testing::gpu_lease();
     let project = TempTree::new();
     let world = world::write(&project);
@@ -137,6 +154,7 @@ impl Tour<'_> {
         let settings = choices_of("quality-set", "setting");
         let modes = choices_of("view-set", "mode");
         let flags = choices_of("show-set", "flag");
+        let window_modes = choices_of("window-mode", "mode");
         for name in STEPPED {
             if !verbs.iter().any(|v| v["name"] == name) {
                 self.failures
@@ -156,6 +174,15 @@ impl Tour<'_> {
                 self.step("show-set", &args(&[("flag", flag), ("state", state)]));
             }
             self.screenshot(&format!("shown-{state}"));
+        }
+        // Windowed last, so the sizes after it apply to a desktop window.
+        let presented = window_modes
+            .iter()
+            .map(String::as_str)
+            .filter(|m| *m != WINDOWED && !UNPRESENTED.contains(m));
+        for mode in presented.chain([WINDOWED]) {
+            self.step("window-mode", &args(&[("mode", mode)]));
+            self.screenshot(&format!("mode-{mode}"));
         }
         for (width, height) in WINDOW_SIZES {
             self.step("window-size", &json!({"width": width, "height": height}));

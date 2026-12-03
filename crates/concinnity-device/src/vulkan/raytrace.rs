@@ -62,7 +62,9 @@ use concinnity_engine::profile::FrameSpans;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::buffers::align_up;
 use concinnity_engine::render::buffers::retire_pool::RetirePool;
-use concinnity_engine::render::rt_accel::geom::{InstanceTag, RtDynamicMode, pack_row_major_3x4};
+use concinnity_engine::render::rt_accel::geom::{
+    self, InstanceTag, RtDynamicMode, pack_row_major_3x4,
+};
 use concinnity_engine::render::rt_accel::pool::BlasPool;
 use concinnity_engine::render::rt_accel::refit::{AccelUpdate, SkinnedRefit, TlasRefit, TlasTree};
 use concinnity_engine::render::rt_accel::topology::blas_vertex_count;
@@ -2537,7 +2539,7 @@ impl super::context::VkContext {
         let frames = self.frames_in_flight.max(1);
         let n = self.state.skinned.draw_objects.len();
 
-        let deformed_bytes = (vertex_total as u64 * VERTEX_STRIDE).max(VERTEX_STRIDE);
+        let deformed_bytes = geom::deformed_vertex_buffer_bytes(vertex_total) as u64;
         let mut deformed: Vec<DeviceBuffer> = Vec::with_capacity(frames);
         for _ in 0..frames {
             deformed.push(create_main_deformed_buffer(&self.hw.alloc, deformed_bytes)?);

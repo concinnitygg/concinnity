@@ -1,10 +1,8 @@
 //! The prebuilt player a bundle ships: where it is, which platforms it was built for, and the libraries it needs beside it.
 
 use concinnity_cook::platform::{Platform, PlatformSet};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::{fs, io};
-
-use super::files::copy_tree;
 
 /// Where an export runs: on this machine, or in a web browser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,48 +230,4 @@ pub(super) fn exe_file_name(stem: &str) -> String {
     } else {
         stem.to_string()
     }
-}
-
-// Copy the vendored runtime libraries into the bundle beside the exe, so the
-// bundle carries the upscalers and the Agility runtime the player loads, and
-// their license notices under `licenses/`. They come from `runtime_libraries`,
-// the runtime directory `concinnity vendor` staged (`None` when nothing is
-// staged, as on macOS and Linux, which load none).
-// The Agility SDK's `D3D12/` goes in only for a player that renders with
-// DirectX (or is unstamped, so unknown): a Vulkan or Metal player never opens it.
-pub(super) fn copy_runtime_sidecars(
-    runtime_libraries: Option<&Path>,
-    runtime_platforms: Option<PlatformSet>,
-    dest_dir: &Path,
-) -> io::Result<()> {
-    let Some(src_dir) = runtime_libraries else {
-        return Ok(());
-    };
-    for entry in fs::read_dir(src_dir)? {
-        let path = entry?.path();
-        if path.is_file()
-            && let Some(name) = path.file_name()
-        {
-            fs::copy(&path, dest_dir.join(name))?;
-        }
-    }
-    let licenses = src_dir.join("licenses");
-    if licenses.is_dir() {
-        copy_tree(&licenses, &dest_dir.join("licenses"))?;
-    }
-    if runtime_wants_d3d12(runtime_platforms) {
-        let d3d12 = src_dir.join("D3D12");
-        if d3d12.is_dir() {
-            copy_tree(&d3d12, &dest_dir.join("D3D12"))?;
-        }
-    }
-    Ok(())
-}
-
-// Whether a player with the given stamped platforms references the `D3D12/`
-// Agility runtime: one carrying DirectX does, a Vulkan or Metal player never
-// does, and an unstamped (unknown) runtime is treated as maybe-DX so nothing it
-// needs is dropped.
-pub(super) fn runtime_wants_d3d12(runtime_platforms: Option<PlatformSet>) -> bool {
-    runtime_platforms.is_none_or(|set| set.contains(Platform::DirectX))
 }

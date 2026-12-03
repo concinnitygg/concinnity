@@ -6,6 +6,7 @@
 //! per-backend TLAS instance transform (`MTLPackedFloat4x3` / `VkTransformMatrixKHR`
 //! / DXR `[f32; 12]`) is a real hardware type and stays in each backend.
 
+use crate::gfx::mesh_payload::Vertex;
 use crate::gfx::render_types::{
     DrawObject, InstancedCluster, MaterialUniforms, RtGeomEntry, SkinnedDrawObject,
     albedo_pool_index, normal_pool_index,
@@ -21,6 +22,13 @@ pub(crate) const RT_SKINNED_FLAG: u32 = 0x8000_0000;
 /// floor: no backend accepts a zero-length buffer.
 pub fn skinned_index_buffer_bytes(index_count: usize) -> usize {
     (index_count * size_of::<u32>()).max(4)
+}
+
+/// Bytes to allocate for one buffer of the skin fold's deformed ring, which
+/// holds every skinned vertex deformed into a [`Vertex`]. Never zero-length,
+/// for the same reason as [`skinned_index_buffer_bytes`].
+pub fn deformed_vertex_buffer_bytes(vertex_count: usize) -> usize {
+    vertex_count.max(1) * size_of::<Vertex>()
 }
 
 /// How the scene acceleration structure is kept current when props move.
@@ -227,6 +235,15 @@ mod tests {
 
     use alloc::vec::Vec;
     // One u32 index per word, and never a zero-length allocation.
+    // A ring buffer holds every deformed vertex, so a mesh that grows on reload
+    // needs a larger one; an empty set still gets one vertex.
+    #[test]
+    fn deformed_buffer_holds_every_vertex() {
+        assert_eq!(deformed_vertex_buffer_bytes(0), 56);
+        assert_eq!(deformed_vertex_buffer_bytes(7), 7 * 56);
+        assert!(deformed_vertex_buffer_bytes(10) > deformed_vertex_buffer_bytes(7));
+    }
+
     #[test]
     fn skinned_index_buffer_holds_one_word_per_index() {
         assert_eq!(skinned_index_buffer_bytes(0), 4);

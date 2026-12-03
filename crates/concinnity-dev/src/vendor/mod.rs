@@ -28,9 +28,9 @@ mod unpack;
 
 use std::fmt::{self, Display};
 
-pub(crate) use command::{
-    VendorRequest, staged_runtime, use_staged_runtime, use_vendored_tools, vendor, vendor_root,
-};
+pub(crate) use command::{VendorRequest, use_staged_runtime, use_vendored_tools, vendor};
+#[cfg(any(test, not(target_os = "macos")))]
+pub(crate) use command::{staged_runtime, vendor_root};
 pub(crate) use component::Component;
 pub(crate) use host::Host;
 

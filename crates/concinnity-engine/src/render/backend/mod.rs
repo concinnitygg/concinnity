@@ -76,7 +76,7 @@ pub use crate::gfx::render_types::{DrawIndex, SkinnedIndex};
 pub use effects::{DecalPass, EmitterPass};
 pub use geometry_rebuild::{
     DrawGeometryUpdate, GeometryBuffers, GeometryRebuild, SkinnedDrawGeometryUpdate,
-    SkinnedSlotLayout,
+    SkinnedGeometryMove, SkinnedSlotLayout,
 };
 pub use lights::LightTables;
 #[cfg(any(test, feature = "test-support"))]
@@ -629,6 +629,30 @@ mod tests {
         assert!(backend.draw_lod_index_counts(DrawIndex(0)).is_none());
         // No off-thread pipeline builds: a reload's swap builds for itself.
         assert!(backend.pipeline_builder().is_none());
+    }
+
+    #[test]
+    fn the_null_backend_accepts_every_required_call() {
+        use crate::bake::texture::TextureImage;
+        use crate::gfx::render_types::TextureSlot;
+
+        let mut backend = NullBackend;
+        backend.wait_idle();
+        let frame = crate::render::overlay::error_screen::frame_params(&[], 0.0);
+        assert!(backend.draw_frame(frame).is_ok());
+        let window = backend.window_mut();
+        assert!(!window.window_closed());
+        assert_eq!(
+            window.take_input(),
+            crate::input::snapshot::InputSnapshot::default()
+        );
+        window.request_cursor_capture();
+        assert!(backend.upload_skinned(&[], &[], vec::Vec::new()).is_ok());
+        assert!(backend.evict_texture_slot(TextureSlot(0)).is_ok());
+        let image = TextureImage::rgba8(1, 1, vec![0; 4]);
+        assert!(backend.update_texture_slot(TextureSlot(0), &image).is_ok());
+        assert!(backend.setup_chunk_streaming(0, 0).is_ok());
+        assert_eq!(backend.capabilities(), DeviceCapabilities::ALL);
     }
 
     #[test]

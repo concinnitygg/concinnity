@@ -116,6 +116,18 @@ impl RepackedSkinnedGeometry {
         }
     }
 
+    /// The slots whose vertex count differs from `objects`, the layout
+    /// before [`Self::apply_to`].
+    pub fn resized(&self, objects: &[SkinnedDrawObject]) -> Vec<SkinnedIndex> {
+        objects
+            .iter()
+            .zip(&self.regions)
+            .enumerate()
+            .filter(|(_, (obj, region))| obj.vertex_count != region.vertex_count)
+            .map(|(i, _)| SkinnedIndex::from_usize(i))
+            .collect()
+    }
+
     /// Each slot's new layout, in slot order.
     pub fn layouts(&self) -> Vec<SkinnedSlotLayout> {
         self.regions
@@ -320,6 +332,23 @@ mod tests {
         )
         .unwrap_err();
         assert!(message(err).contains("overruns"));
+    }
+
+    // Only a vertex-count change resizes a slot; a moved base or new index
+    // count does not.
+    #[test]
+    fn only_slots_whose_vertex_count_changed_are_resized() {
+        let (objects, old_v, old_i) = two_slots();
+        let grown = change(0, 5, vec![0, 1, 2, 2, 3, 4]);
+        let reindexed = change(1, 3, vec![0, 1, 2, 2, 1, 0]);
+
+        let out =
+            repack_skinned_geometry(&objects, &old_v, &old_i, vec![grown, reindexed]).unwrap();
+
+        assert_eq!(out.resized(&objects), [SkinnedIndex(0)]);
+        let (mut applied, _, _) = two_slots();
+        out.apply_to(&mut applied);
+        assert!(out.resized(&applied).is_empty());
     }
 
     #[test]

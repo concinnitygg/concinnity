@@ -7,7 +7,7 @@
 //! `decal-add` and `emitter-add` answer with the stable slot index the matching
 //! remove takes. Their fields mirror the `Decal` and `ParticleEmitter` assets.
 
-use concinnity_engine::components::ParticleEmitter;
+use concinnity_engine::components::{ParticleEmitter, Vocabulary, WindowMode};
 use concinnity_engine::render::decal::{self, DecalRecord};
 use concinnity_engine::render::particles::ParticleEmitterRecord;
 use concinnity_engine::render::render_graph::{Layer, PassDecisions};
@@ -186,6 +186,17 @@ pub(in crate::debug) const VERBS: &[Verb] = &[
         run: window_size,
     },
     Verb {
+        name: "window-mode",
+        description: "Present the window as a desktop window, a borderless window filling the display, or exclusive fullscreen, the way the settings menu's window mode does, without persisting it.",
+        access: Access::Mutating,
+        params: &[required(
+            "mode",
+            Kind::Choice(WindowMode::VARIANTS),
+            "Window mode.",
+        )],
+        run: window_mode,
+    },
+    Verb {
         name: "cull-status",
         description: "Read the GPU cull's per-object status buffer back and report how many objects were drawn, frustum-culled, Hi-Z-rejected, or redrawn by the disocclusion pass.",
         access: Access::ReadOnly,
@@ -241,6 +252,11 @@ struct Slot {
 #[derive(serde::Deserialize)]
 struct Screenshot {
     path: String,
+}
+
+#[derive(serde::Deserialize)]
+struct WindowModeArgs {
+    mode: WindowMode,
 }
 
 #[derive(serde::Deserialize)]
@@ -408,6 +424,15 @@ fn window_size(call: &Call<'_>, args: Args) -> Reply {
     Ok(json!({ "width": width, "height": height }))
 }
 
+fn window_mode(call: &Call<'_>, args: Args) -> Reply {
+    let WindowModeArgs { mode } = args.parse()?;
+    call.on_backend(REPLY_TIMEOUT, move |backend, _| {
+        backend.window_mut().set_window_mode(mode);
+        Ok(())
+    })?;
+    Ok(json!({ "mode": mode.as_str() }))
+}
+
 fn cull_status(call: &Call<'_>, _: Args) -> Reply {
     let raw = call.on_backend(READBACK_TIMEOUT, |backend, _| {
         backend.read_cull_status().map_err(|e| e.to_string())
@@ -566,6 +591,17 @@ mod tests {
                 .call("window-size", &json!({ "width": width, "height": height }))
                 .expect_err("out of range");
             assert!(error.contains("must be 1 to"), "{width}x{height}: {error}");
+        }
+    }
+
+    #[test]
+    fn window_mode_reaches_the_backend_and_echoes_the_mode() {
+        let mut engine = Engine::new(World::new());
+        for mode in WindowMode::VARIANTS {
+            assert_eq!(
+                engine.call("window-mode", &json!({ "mode": mode })),
+                Ok(json!({ "mode": mode }))
+            );
         }
     }
 

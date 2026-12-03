@@ -16,6 +16,7 @@ pub(crate) const ENTRIES: &str = r#"["Shader",{"$id":"standard","fragment":"shad
 ["Material",{"$id":"swaying","shader":"banded","tint":[0.7,0.3,0.2],"params":[3.0,0.15,0.0,0.0,0.0,0.0,0.0,0.0]}]
 ["Mesh",{"$id":"cone","source":"meshes/cone.glb"}]
 ["Prop",{"mesh":"cone","material":"checkered","position":[1.4,0.0,-1.2]}]
+["SkinnedMesh",{"source":"meshes/spire.glb","material":"checkered","position":[3.6,0.0,-1.5]}]
 ["Prop",{"mesh":"block","material":"swaying","position":[-3.6,0.5,-1.5]}]
 ["ColorLut",{"source":"luts/warm.cube","strength":0.5}]
 ["EnvironmentMap",{"source":"env/sky.hdr","prefilter_face_size":32,"irradiance_face_size":8,"prefilter_samples":16,"background":false}]
@@ -52,9 +53,10 @@ const SWAY: &str = "VertexOut transform(float4x4 model, float3 pos, float3 norma
 ";
 
 /// The version of each file a run starts from, and the edits a reload picks
-/// up. The cone's side count changes with them, so its reload rebuilds the
-/// static geometry rather than overwriting it in place. The shaders keep their
-/// text: a reload compiles every one again whether or not it changed.
+/// up. The cone's and the spire's side counts change with them, so their
+/// reloads rebuild the static and skinned geometry rather than overwriting it
+/// in place. The shaders keep their text: a reload compiles every one again
+/// whether or not it changed.
 #[derive(Clone, Copy)]
 pub(crate) enum Version {
     Initial,
@@ -101,6 +103,7 @@ pub(crate) fn write(project: &TempTree, version: Version) {
     put(project, "shaders/sway.hlsl", SWAY);
     put(project, "textures/checker.png", checker(version.checker()));
     put(project, "meshes/cone.glb", cone(version.cone_sides()));
+    put(project, "meshes/spire.glb", spire(version.cone_sides()));
     put(project, "luts/warm.cube", lut(version.warmth()));
     put(project, "env/sky.hdr", sky(version.zenith()));
 }
@@ -121,16 +124,23 @@ fn checker(colors: [[u8; 4]; 2]) -> Vec<u8> {
     png::rgba(SIDE, SIDE, &pixels)
 }
 
-// A cone of `sides` faces on the ground, a unit tall, as a binary glTF.
-fn cone(sides: u16) -> Vec<u8> {
+// A cone of `sides` faces on the ground, a unit tall: its positions, apex
+// first, and its triangles.
+fn cone_geometry(sides: u16) -> (Vec<f32>, Vec<u16>) {
     let mut positions = vec![0.0, 1.0, 0.0];
     for side in 0..sides {
         let angle = std::f32::consts::TAU * f32::from(side) / f32::from(sides);
         positions.extend([0.5 * angle.cos(), 0.0, -0.5 * angle.sin()]);
     }
-    let indices: Vec<u16> = (0..sides)
+    let indices = (0..sides)
         .flat_map(|side| [0, 1 + side, 1 + (side + 1) % sides])
         .collect();
+    (positions, indices)
+}
+
+// The cone as a binary glTF.
+fn cone(sides: u16) -> Vec<u8> {
+    let (positions, indices) = cone_geometry(sides);
     let mut bin = glb::f32_bytes(&positions);
     let index_offset = bin.len();
     bin.extend(glb::u16_bytes(&indices));
@@ -150,6 +160,62 @@ fn cone(sides: u16) -> Vec<u8> {
         "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
         "nodes": [{"mesh": 0}],
         "scenes": [{"nodes": [0]}],
+        "scene": 0,
+    });
+    glb::container(&document.to_string(), Some(&bin))
+}
+
+// The cone skinned to a two-joint skeleton, its apex on the tip joint and its
+// rim on the root, as a binary glTF.
+fn spire(sides: u16) -> Vec<u8> {
+    let (positions, indices) = cone_geometry(sides);
+    let vertices = positions.len() / 3;
+    let mut bin = glb::f32_bytes(&positions);
+    let index_offset = bin.len();
+    bin.extend(glb::u16_bytes(&indices));
+    while !bin.len().is_multiple_of(4) {
+        bin.push(0);
+    }
+    let joints_offset = bin.len();
+    bin.extend((0..vertices).flat_map(|_| [0u8, 1, 0, 0]));
+    let weights_offset = bin.len();
+    let weights: Vec<f32> = (0..vertices)
+        .flat_map(|v| {
+            if v == 0 {
+                [0.0, 1.0, 0.0, 0.0]
+            } else {
+                [1.0, 0.0, 0.0, 0.0]
+            }
+        })
+        .collect();
+    bin.extend(glb::f32_bytes(&weights));
+    let document = json!({
+        "asset": {"version": "2.0"},
+        "buffers": [{"byteLength": bin.len()}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": index_offset},
+            {"buffer": 0, "byteOffset": index_offset, "byteLength": indices.len() * 2},
+            {"buffer": 0, "byteOffset": joints_offset, "byteLength": vertices * 4},
+            {"buffer": 0, "byteOffset": weights_offset, "byteLength": vertices * 16},
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": vertices, "type": "VEC3",
+             "min": [-0.5, 0.0, -0.5], "max": [0.5, 1.0, 0.5]},
+            {"bufferView": 1, "componentType": 5123, "count": indices.len(), "type": "SCALAR"},
+            {"bufferView": 2, "componentType": 5121, "count": vertices, "type": "VEC4"},
+            {"bufferView": 3, "componentType": 5126, "count": vertices, "type": "VEC4"},
+        ],
+        "meshes": [{"primitives": [{
+            "attributes": {"POSITION": 0, "JOINTS_0": 2, "WEIGHTS_0": 3},
+            "indices": 1,
+        }]}],
+        "skins": [{"joints": [1, 2]}],
+        "nodes": [
+            {"mesh": 0, "skin": 0},
+            {"name": "root", "children": [2]},
+            {"name": "tip", "translation": [0.0, 1.0, 0.0]},
+        ],
+        "scenes": [{"nodes": [0, 1]}],
         "scene": 0,
     });
     glb::container(&document.to_string(), Some(&bin))
