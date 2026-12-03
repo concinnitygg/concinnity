@@ -381,10 +381,14 @@ pub(crate) fn set_window_mode(state: &mut WindowState, mode: WindowMode) {
     let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
 }
 
-// Resize the window's content area (windowed mode only). AdjustWindowRect
-// converts the desired client size to the full window rect; WM_SIZE then drives
+// Resize the window's content area in windowed mode; a borderless or
+// fullscreen window keeps the display's size. AdjustWindowRect converts the
+// desired client size to the full window rect; WM_SIZE then drives
 // ResizeBuffers.
 pub(crate) fn set_window_size(state: &WindowState, width: u32, height: u32) {
+    if state.window_mode != WindowMode::Windowed {
+        return;
+    }
     let hwnd = state.hwnd;
     let mut rect = RECT {
         left: 0,

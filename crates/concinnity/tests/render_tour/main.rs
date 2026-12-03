@@ -1,18 +1,18 @@
 //! End to end: the built `concinnity` binary's editor over a world that turns
 //! on every optional render feature, driven through its debug verbs. Each
 //! quality toggle and knob is stepped through a full cycle of its options,
-//! every view mode is shown, every show flag is turned off and back on,
-//! shaders and assets are reloaded, every verb that needs no arguments is
-//! called, and frames are captured along the way. The verbs and their choices
-//! come from the app's own `tools/list`, so a new one joins the tour as it is
-//! added.
+//! every view mode is shown, every show flag is turned off and back on, the
+//! window is resized, shaders and assets are reloaded, every verb that needs
+//! no arguments is called, and frames are captured along the way. The verbs
+//! and their choices come from the app's own `tools/list`, so a new one joins
+//! the tour as it is added.
 //!
 //! The editor runs in its own process, in a temp project holding the world, so
 //! it starts from default settings and the ones it persists stay there. Under
 //! `cargo llvm-cov` the profile it writes on exit is merged, so the renderer
-//! it drives counts toward coverage. Any error the graphics validation layer
-//! reports along the way fails the tour. A host that can open no window or
-//! renderer skips the test.
+//! it drives counts toward coverage. Any error the app logs along the way,
+//! the graphics validation layer's included, fails the tour. A host that can
+//! open no window or renderer skips the test.
 
 mod app;
 mod world;
@@ -22,16 +22,21 @@ use concinnity_engine::settings::{self, QualityPreset, SettingKey};
 use concinnity_testing::TempTree;
 use serde_json::{Value, json};
 
-use app::{App, Startup, args, choices, takes_no_arguments, validation_errors};
+use app::{App, Startup, args, choices, logged_errors, takes_no_arguments};
 
 // Frames drawn before the tour starts, and between its steps.
 const WARMUP_FRAMES: u64 = 30;
 const STEP_FRAMES: u64 = 3;
-// Validation message ids a failure lists.
+// Window sizes the tour resizes through, ending at the world's own.
+const WINDOW_SIZES: [(u32, u32); 3] = [(800, 600), (1600, 900), (1280, 720)];
+// How `quality-set` refuses a setting disabled in this run.
+const DISABLED: &str = "is disabled in this run";
+// Distinct logged errors a failure lists.
 const REPORTED_ERRORS: usize = 8;
 // Verbs the tour calls in its own steps, or not at all.
-const STEPPED: [&str; 8] = [
+const STEPPED: [&str; 9] = [
     "quality-set",
+    "window-size",
     "view-set",
     "show-set",
     "screenshot",
@@ -65,9 +70,9 @@ fn every_debug_verb_drives_the_editor_over_every_render_feature_on_gpu() {
     let failures = tour.failures;
     let tour_log = (!failures.is_empty()).then(|| app.with_log(&failures.join("\n")));
     let shutdown = app.shut_down();
-    let validation = shutdown
+    let errors = shutdown
         .as_deref()
-        .map_or_else(|_| Vec::new(), validation_errors);
+        .map_or_else(|_| Vec::new(), logged_errors);
     let shutdown = shutdown.err();
 
     match (tour_log, shutdown) {
@@ -79,13 +84,17 @@ fn every_debug_verb_drives_the_editor_over_every_render_feature_on_gpu() {
         }
     }
     assert!(
-        validation.is_empty(),
-        "the graphics validation layer reported errors under {} message ids:\n{}",
-        validation.len(),
-        validation
+        errors.is_empty(),
+        "the editor logged {} distinct errors:\n{}",
+        errors.len(),
+        errors
             .iter()
             .take(REPORTED_ERRORS)
-            .map(|e| format!("{}x [{}] {}", e.count, e.id, e.message))
+            .map(|e| if e.key == e.message {
+                format!("{}x {}", e.count, e.message)
+            } else {
+                format!("{}x [{}] {}", e.count, e.key, e.message)
+            })
             .collect::<Vec<_>>()
             .join("\n")
     );
@@ -143,6 +152,10 @@ impl Tour<'_> {
             }
             self.screenshot(&format!("shown-{state}"));
         }
+        for (width, height) in WINDOW_SIZES {
+            self.step("window-size", &json!({"width": width, "height": height}));
+            self.screenshot(&format!("size-{width}x{height}"));
+        }
         self.step("reload-shaders", &json!({}));
         self.step("reload-assets", &json!({}));
         let burst = self.shots.to_string_lossy().into_owned();
@@ -193,9 +206,20 @@ impl Tour<'_> {
         }
     }
 
+    // A setting this device cannot provide is refused, and skipped.
     fn step_setting(&mut self, name: &str, steps: usize) {
-        for _ in 0..steps {
-            self.step("quality-set", &args(&[("setting", name)]));
+        if self.stopped || steps == 0 {
+            return;
+        }
+        let setting = args(&[("setting", name)]);
+        match self.app.call("quality-set", &setting) {
+            Err(e) if e.contains(DISABLED) => return,
+            Err(e) => self.failures.push(e),
+            Ok(_) => {}
+        }
+        self.settle("quality-set");
+        for _ in 1..steps {
+            self.step("quality-set", &setting);
         }
     }
 
@@ -212,8 +236,12 @@ impl Tour<'_> {
         if let Err(e) = self.app.call(name, arguments) {
             self.failures.push(e);
         }
+        self.settle(name);
+    }
+
+    fn settle(&mut self, after: &str) {
         if let Err(e) = self.app.settle(STEP_FRAMES) {
-            self.failures.push(format!("after {name}: {e}"));
+            self.failures.push(format!("after {after}: {e}"));
             self.stopped = true;
         }
     }

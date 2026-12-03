@@ -28,10 +28,10 @@ const LOG_TAIL: usize = 8 * 1024;
 // What the app prints when this host has no window platform or no usable GPU,
 // the two reasons the test skips rather than fails.
 const NO_RENDERER: [&str; 2] = ["no window platform", "no usable GPU was found"];
-// How the app logs a message from the Vulkan validation layer, on in a debug
-// build, and the level an error is logged at.
-const VALIDATION_MESSAGE: &str = "[Vulkan] ";
-const ERROR_LEVEL: &str = "ERROR";
+// The level an error is logged at, and how the app tags a message from the
+// Vulkan validation layer, on in a debug build.
+const ERROR_LEVEL: &str = "ERROR ";
+const VULKAN_MESSAGE: &str = "[Vulkan] ";
 
 /// A verb's answer: its reply object, or the refusal text.
 pub(crate) type Reply = Result<Value, String>;
@@ -308,27 +308,24 @@ pub(crate) fn choices(verb: &Value, param: &str) -> Vec<String> {
         })
 }
 
-/// The errors the graphics validation layer reported in `log`, one per message
-/// id with the first message under it and how many times the id was reported,
-/// in the order first seen. A message carries per-object handles, so the id is
-/// what groups one fault across sets and frames.
-pub(crate) fn validation_errors(log: &str) -> Vec<ValidationError> {
-    let mut errors: Vec<ValidationError> = Vec::new();
+/// The errors the app logged in `log`, one per distinct message in the order
+/// first seen. A Vulkan validation message counts by its message id.
+pub(crate) fn logged_errors(log: &str) -> Vec<LoggedError> {
+    let mut errors: Vec<LoggedError> = Vec::new();
     for line in log.lines() {
-        let Some((level, rest)) = line.split_once(VALIDATION_MESSAGE) else {
+        let line = without_color(line);
+        let Some(message) = error_message(&line) else {
             continue;
         };
-        if !level.contains(ERROR_LEVEL) {
-            continue;
-        }
-        let (id, message) = rest
-            .strip_prefix('[')
+        let (key, message) = message
+            .strip_prefix(VULKAN_MESSAGE)
+            .and_then(|tagged| tagged.strip_prefix('['))
             .and_then(|tagged| tagged.split_once("] "))
-            .unwrap_or(("", rest));
-        match errors.iter_mut().find(|e| e.id == id) {
+            .unwrap_or((message, message));
+        match errors.iter_mut().find(|e| e.key == key) {
             Some(seen) => seen.count += 1,
-            None => errors.push(ValidationError {
-                id: id.to_owned(),
+            None => errors.push(LoggedError {
+                key: key.to_owned(),
                 message: message.to_owned(),
                 count: 1,
             }),
@@ -337,10 +334,37 @@ pub(crate) fn validation_errors(log: &str) -> Vec<ValidationError> {
     errors
 }
 
-/// One validation-layer message id the app logged as an error.
+// The message of a line logged at the error level, past its target. The level
+// comes first, or after the timestamp.
+fn error_message(line: &str) -> Option<&str> {
+    let at = line.find(ERROR_LEVEL)?;
+    let before = &line[..at];
+    if !(before.is_empty() || (before.ends_with(' ') && !before.trim_end().contains(' '))) {
+        return None;
+    }
+    let rest = &line[at + ERROR_LEVEL.len()..];
+    Some(rest.split_once(": ").map_or(rest, |(_, message)| message))
+}
+
+// `line` without the terminal color escapes the log may carry.
+fn without_color(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            chars.by_ref().find(|&c| c == 'm');
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// One distinct error the app logged.
 #[derive(Debug, PartialEq)]
-pub(crate) struct ValidationError {
-    pub id: String,
+pub(crate) struct LoggedError {
+    /// The validation message id, or the message itself.
+    pub key: String,
     pub message: String,
     pub count: usize,
 }
@@ -368,28 +392,35 @@ pub(crate) fn args(pairs: &[(&str, &str)]) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{ValidationError, validation_errors};
+    use super::{LoggedError, logged_errors};
 
     #[test]
-    fn validation_errors_group_by_message_id_in_first_seen_order() {
+    fn logged_errors_group_by_message_in_first_seen_order() {
         let log = "\
 INFO bootstrap: vulkan validation layer: enabled
 ERROR bootstrap: [Vulkan] [VUID-update] set 0x1 is in use
 The Vulkan spec states: a set in use must not be updated
 WARN bootstrap: [Vulkan] [BestPractices-draw] slow path
-ERROR bootstrap: [Vulkan] [VUID-layout] image layout
+2026-12-02T23:41:04Z \u{1b}[31mERROR\u{1b}[0m stages: D3D12 resize failed: out of slots
 ERROR bootstrap: [Vulkan] [VUID-update] set 0x2 is in use
+INFO stages: a pass named ERROR_RECOVERY: idle
+INFO stages: the ERROR count is 0
+ERROR stages: D3D12 resize failed: out of slots
 ";
-        let error = |id: &str, message: &str, count| ValidationError {
-            id: id.to_owned(),
+        let error = |key: &str, message: &str, count| LoggedError {
+            key: key.to_owned(),
             message: message.to_owned(),
             count,
         };
         assert_eq!(
-            validation_errors(log),
+            logged_errors(log),
             [
                 error("VUID-update", "set 0x1 is in use", 2),
-                error("VUID-layout", "image layout", 1),
+                error(
+                    "D3D12 resize failed: out of slots",
+                    "D3D12 resize failed: out of slots",
+                    2
+                ),
             ]
         );
     }

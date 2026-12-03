@@ -371,6 +371,7 @@ impl SettingsState {
     /// Adopt what the built backend can run as the authority from here on.
     pub fn set_capabilities(&mut self, caps: backend::DeviceCapabilities) {
         self.capabilities = caps;
+        self.published_disabled_inputs = None;
     }
 
     // The active quality preset's performance ceiling on this GPU.
@@ -491,11 +492,15 @@ impl SettingsState {
 
         // The Resolution row only applies in fullscreen (windowed sizes come from
         // the window, borderless covers the display), so it is inert in the other
-        // modes. The disabled-rows set is fully determined by these two inputs.
+        // modes, and a row this device cannot provide is inert in all of them.
+        // New capabilities reset the inputs; otherwise these two determine the set.
         let is_fullscreen = self.window_args.mode == WindowMode::Fullscreen;
         let inputs = (self.resolved.perf_stats, is_fullscreen);
         if self.published_disabled_inputs != Some(inputs) {
-            let mut disabled_rows = hashbrown::HashSet::new();
+            let mut disabled_rows: hashbrown::HashSet<SettingKey> = SettingKey::ALL
+                .into_iter()
+                .filter(|&key| !self.device_offers(ctx, key))
+                .collect();
             if !self.resolved.perf_stats {
                 disabled_rows.extend([SettingKey::ShowFps, SettingKey::ShowVram]);
             }

@@ -8,8 +8,8 @@
 //! Cargo build: a build that reached the network could not build offline, and
 //! would pull a dependency past Cargo.lock and cargo-deny.
 //!
-//! The shader compiler in [`tools`] compiles the engine's shaders on first use
-//! and for an export. The runtime SDKs in [`sdks`] an app loads when it runs
+//! The shader tools in [`tools`] compile the engine's shaders on first use and
+//! for an export. The runtime SDKs in [`sdks`] an app loads when it runs
 //! rather than links, and their libraries are staged into one [`runtime`]
 //! directory that development runs load from and exports bundle.
 
@@ -35,8 +35,9 @@ pub(crate) use component::Component;
 pub(crate) use host::Host;
 
 /// Every component's name, for the command line to offer.
-pub(crate) const NAMES: [&str; 5] = [
+pub(crate) const NAMES: [&str; 6] = [
     tools::DXC.name,
+    tools::TINT.name,
     sdks::AGILITY.name,
     sdks::FIDELITYFX.name,
     sdks::XESS.name,
@@ -44,8 +45,9 @@ pub(crate) const NAMES: [&str; 5] = [
 ];
 
 /// Every component, in the order a bare request visits them.
-pub(crate) const COMPONENTS: [&Component; 5] = [
+pub(crate) const COMPONENTS: [&Component; 6] = [
     &tools::DXC,
+    &tools::TINT,
     &sdks::AGILITY,
     &sdks::FIDELITYFX,
     &sdks::XESS,
@@ -100,6 +102,7 @@ mod tests {
         let names: Vec<&str> = COMPONENTS.iter().map(|c| c.name).collect();
         assert_eq!(names, NAMES);
         assert!(find("dxc").is_some());
+        assert!(find("tint").is_some());
         assert!(find("xess").is_some());
         assert!(find("slang").is_none());
     }

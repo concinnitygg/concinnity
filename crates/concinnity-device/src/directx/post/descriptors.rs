@@ -19,28 +19,30 @@ use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use windows::Win32::Graphics::Direct3D12::*;
 
-// Descriptor sets the shared passes may hold at once: 38 with every pass on,
-// with room for the widest rebuilt feature to hold its old slots while the
-// frames in flight retire.
-pub(in crate::directx) const POST_TARGET_SLOTS: usize = 64;
+// Descriptor sets the shared passes may hold at once: 55 with every pass on,
+// with room for a preset change or a resize to build each feature's new slots
+// while its old ones wait out the frames in flight.
+pub(in crate::directx) const POST_TARGET_SLOTS: usize = 128;
 
-// The occupancy masks are one bit per slot.
-const _: () = assert!(POST_TARGET_SLOTS <= u64::BITS as usize);
+// One bit per slot.
+type SlotMask = u128;
+
+const _: () = assert!(POST_TARGET_SLOTS <= SlotMask::BITS as usize);
 
 // The bits of `count` slots from `start`, or none when the run leaves the block.
-fn run_mask(start: usize, count: usize) -> u64 {
+fn run_mask(start: usize, count: usize) -> SlotMask {
     if count == 0 || start + count > POST_TARGET_SLOTS {
         return 0;
     }
-    let ones = u64::MAX >> (u64::BITS as usize - count);
+    let ones = SlotMask::MAX >> (SlotMask::BITS as usize - count);
     ones << start
 }
 
 // Which slots are leased, which are waiting out the frames in flight and since
 // when, with no D3D12 in it so the timing is testable on its own.
 struct SlotTable {
-    leased: u64,
-    retiring: u64,
+    leased: SlotMask,
+    retiring: SlotMask,
     released_at: [u64; POST_TARGET_SLOTS],
     // Monotonic frame tick, advanced once per frame past the fence.
     tick: u64,
@@ -96,7 +98,7 @@ impl SlotTable {
             let slot = retiring.trailing_zeros() as usize;
             retiring &= retiring - 1;
             if self.released_at[slot] + self.depth <= self.tick {
-                self.retiring &= !(1u64 << slot);
+                self.retiring &= !(1 << slot);
             }
         }
     }
@@ -423,7 +425,7 @@ mod tests {
     fn a_run_that_cannot_fit_the_block_is_refused() {
         assert_eq!(run_mask(POST_TARGET_SLOTS - 1, 2), 0);
         assert_eq!(run_mask(0, 0), 0);
-        assert_eq!(run_mask(0, POST_TARGET_SLOTS), u64::MAX);
+        assert_eq!(run_mask(0, POST_TARGET_SLOTS), SlotMask::MAX);
         let b = block();
         assert!(b.allocate_srv_run(POST_TARGET_SLOTS + 1).is_err());
     }

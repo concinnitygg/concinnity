@@ -214,6 +214,13 @@ impl SettingsState {
             );
             return false;
         }
+        if !self.device_offers(ctx, cmd.setting) {
+            tracing::warn!(
+                "SettingsSystem: {:?} is not available on this device",
+                cmd.setting
+            );
+            return false;
+        }
         let op = cmd.op;
         let stepper = matches!(
             op,

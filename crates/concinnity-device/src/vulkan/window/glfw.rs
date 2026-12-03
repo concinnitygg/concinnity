@@ -568,9 +568,13 @@ impl WindowControl for GlfwWindow {
         }
     }
 
-    // Resize the window (windowed mode only; GraphicsSystem gates this). The
-    // framebuffer-size change triggers a swapchain rebuild via OUT_OF_DATE.
+    // Resize the window in windowed mode; in fullscreen GLFW would change the
+    // display mode instead. The framebuffer-size change triggers a swapchain
+    // rebuild via OUT_OF_DATE.
     fn set_window_size(&mut self, width: u32, height: u32) {
+        if self.window_mode != WindowMode::Windowed {
+            return;
+        }
         self.window
             .set_size(i32::saturating_from(width), i32::saturating_from(height));
     }

@@ -109,8 +109,11 @@ jobs:
       - name: Install Linux Dependencies
         uses: ./.github/actions/install-linux-deps
 
+      # Tint lets the WebGPU backend's scene tests run.
       - name: Vendor Third-Party Binaries
         uses: ./.github/actions/vendor
+        with:
+          components: dxc tint
 
       - name: Install Cargo Llvm-Cov
         uses: taiki-e/install-action@cargo-llvm-cov

@@ -103,13 +103,18 @@ impl SettingsState {
         }
     }
 
+    // Whether this device and build can provide setting `key`.
+    pub(super) fn device_offers(&self, ctx: &PipelineContext<'_>, key: SettingKey) -> bool {
+        let compiled = ctx.resource::<CompiledPlatforms>().map_or(&[][..], |c| c.0);
+        registry::setting_available(key, &self.capabilities, self.gpu_profile.vendor, compiled)
+    }
+
     // Show cycle row `key`'s option at `index` as its value.
     fn relabel_option(&self, ctx: &mut PipelineContext<'_>, key: SettingKey, index: usize) {
         let Some(text) = settings::options(key).and_then(|o| o.get(index).copied()) else {
             return;
         };
-        let compiled = ctx.resource::<CompiledPlatforms>().map_or(&[][..], |c| c.0);
-        if registry::setting_available(key, &self.capabilities, self.gpu_profile.vendor, compiled) {
+        if self.device_offers(ctx, key) {
             show(ctx, key, text);
         } else {
             let text = registry::unsupported_label(text);

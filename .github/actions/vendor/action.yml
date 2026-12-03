@@ -1,5 +1,9 @@
 name: Vendor third-party binaries
-description: Vendors the shader compiler with `concinnity vendor dxc`
+description: Vendors the shader tools with `concinnity vendor`
+inputs:
+  components:
+    description: The components to vendor
+    default: dxc
 runs:
   using: composite
   steps:
@@ -10,17 +14,19 @@ runs:
         path: |
           vendor
           !vendor/.build
-        key: vendor-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/concinnity-dev/src/vendor/tools.rs', 'crates/concinnity-dev/src/vendor/source_build.rs') }}
+        key: vendor-${{ runner.os }}-${{ runner.arch }}-${{ inputs.components }}-${{ hashFiles('crates/concinnity-dev/src/vendor/tools.rs', 'crates/concinnity-dev/src/vendor/source_build.rs') }}
 
     - name: Install Ninja
-      if: runner.os == 'macOS' && steps.restore.outputs.cache-hit != 'true'
+      if: runner.os != 'Windows' && steps.restore.outputs.cache-hit != 'true'
       shell: bash
-      run: command -v ninja || brew install ninja
+      run: |
+        command -v ninja && exit 0
+        if [ "$RUNNER_OS" = macOS ]; then brew install ninja; else sudo apt-get install -y ninja-build; fi
 
     - name: Vendor Binaries
       if: steps.restore.outputs.cache-hit != 'true'
       shell: bash
-      run: cargo run --locked --all-features --bin concinnity -- vendor dxc
+      run: cargo run --locked --all-features --bin concinnity -- vendor ${{ inputs.components }}
 
     # Saved before the build so a failing test does not throw away a source build.
     - name: Save Vendored Binaries

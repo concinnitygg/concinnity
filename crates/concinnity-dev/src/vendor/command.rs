@@ -77,7 +77,7 @@ pub(crate) fn vendor(request: &VendorRequest<'_>) -> io::Result<()> {
     for component in chosen {
         let name = component.name;
         let Some(host) = component.host_for(host, named).map_err(io::Error::other)? else {
-            println!("{name}: no release for this host, skipped");
+            println!("{name}: no release or build for this host, skipped");
             continue;
         };
         if component.installed(&vendor, host) && !request.force {
@@ -183,7 +183,7 @@ fn status(chosen: &[&Component], vendor: &std::path::Path, host: Option<Host>) {
     for component in chosen {
         let host = host.filter(|host| component.hosts.contains(host));
         let state = match host {
-            None => "no release for this host",
+            None => "no release or build for this host",
             Some(host) if component.installed(vendor, host) => "vendored",
             Some(host) if component.is_built(host) => "not vendored (built from source here)",
             Some(_) => "not vendored",

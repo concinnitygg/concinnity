@@ -107,7 +107,9 @@ Compiling for WebGPU also takes the SPIR-V through
 [Tint](https://dawn.googlesource.com/dawn/+/refs/heads/main/src/tint/), Dawn's
 shader compiler, to WGSL. `tint` is looked for the way `dxc` is: `tint/bin/`
 beside the running executable, then `<vendor>/tint-<version>-<os>-<arch>/bin/`,
-then `PATH`.
+then `PATH`. Dawn publishes no release of it, so `concinnity vendor tint` builds
+it from a pinned Dawn commit on Linux and macOS, which needs `git`, `cmake`,
+`ninja`, `python3` and a C++ compiler.
 
 ## Third-party environment variables
 

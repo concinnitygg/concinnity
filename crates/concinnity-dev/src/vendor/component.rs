@@ -84,7 +84,7 @@ impl Component {
         let host = current.filter(|host| self.hosts.contains(host));
         if host.is_none() && named {
             return fail(format!(
-                "{} publishes no release for {}/{}",
+                "{} has no release or build for {}/{}",
                 self.name,
                 std::env::consts::OS,
                 std::env::consts::ARCH

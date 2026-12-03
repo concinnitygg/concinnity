@@ -1,8 +1,8 @@
 //! The verbs applied against the render backend: runtime decals and particle
 //! emitters, a screenshot of the last presented frame or a burst of
-//! consecutive ones, the GPU cull's status readback, and which passes the last
-//! frame ran and why. Each runs once a backend is parked, so one sent before
-//! the render loop starts waits for it.
+//! consecutive ones, a window resize, the GPU cull's status readback, and which
+//! passes the last frame ran and why. Each runs once a backend is parked, so
+//! one sent before the render loop starts waits for it.
 //!
 //! `decal-add` and `emitter-add` answer with the stable slot index the matching
 //! remove takes. Their fields mirror the `Decal` and `ParticleEmitter` assets.
@@ -172,6 +172,20 @@ pub(in crate::debug) const VERBS: &[Verb] = &[
         run: screenshot_burst,
     },
     Verb {
+        name: "window-size",
+        description: "Resize the window's content area, the way dragging its edge does. A borderless or fullscreen window keeps the display's size and ignores it.",
+        access: Access::Mutating,
+        params: &[
+            required("width", Kind::Count, "Width in logical units, 1 to 16384."),
+            required(
+                "height",
+                Kind::Count,
+                "Height in logical units, 1 to 16384.",
+            ),
+        ],
+        run: window_size,
+    },
+    Verb {
         name: "cull-status",
         description: "Read the GPU cull's per-object status buffer back and report how many objects were drawn, frustum-culled, Hi-Z-rejected, or redrawn by the disocclusion pass.",
         access: Access::ReadOnly,
@@ -228,6 +242,14 @@ struct Slot {
 struct Screenshot {
     path: String,
 }
+
+#[derive(serde::Deserialize)]
+struct WindowSize {
+    width: u32,
+    height: u32,
+}
+
+const MAX_WINDOW_SIDE: u32 = 16384;
 
 #[derive(serde::Deserialize)]
 struct ScreenshotBurst {
@@ -369,6 +391,21 @@ fn burst_paths(burst: &ScreenshotBurst) -> Result<Vec<String>, String> {
                 .to_string()
         })
         .collect())
+}
+
+fn window_size(call: &Call<'_>, args: Args) -> Reply {
+    let WindowSize { width, height } = args.parse()?;
+    let side = 1..=MAX_WINDOW_SIDE;
+    if !side.contains(&width) || !side.contains(&height) {
+        return Err(format!(
+            "window-size: 'width' and 'height' must be 1 to {MAX_WINDOW_SIDE}"
+        ));
+    }
+    call.on_backend(REPLY_TIMEOUT, move |backend, _| {
+        backend.window_mut().set_window_size(width, height);
+        Ok(())
+    })?;
+    Ok(json!({ "width": width, "height": height }))
 }
 
 fn cull_status(call: &Call<'_>, _: Args) -> Reply {
@@ -519,6 +556,26 @@ mod tests {
             let error = engine.call(verb, &args).expect_err(verb);
             assert!(error.contains(needle), "{verb}: {error}");
         }
+    }
+
+    #[test]
+    fn window_size_refuses_an_empty_or_oversized_side() {
+        let mut engine = Engine::new(World::new());
+        for (width, height) in [(0, 720), (1280, 0), (MAX_WINDOW_SIDE + 1, 720)] {
+            let error = engine
+                .call("window-size", &json!({ "width": width, "height": height }))
+                .expect_err("out of range");
+            assert!(error.contains("must be 1 to"), "{width}x{height}: {error}");
+        }
+    }
+
+    #[test]
+    fn window_size_reaches_the_backend_and_echoes_the_size() {
+        let mut engine = Engine::new(World::new());
+        assert_eq!(
+            engine.call("window-size", &json!({ "width": 800, "height": 600 })),
+            Ok(json!({ "width": 800, "height": 600 }))
+        );
     }
 
     #[test]

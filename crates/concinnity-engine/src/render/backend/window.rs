@@ -114,9 +114,10 @@ pub trait WindowControl {
         let _ = mode;
     }
 
-    /// Resize the window's content area at runtime (meaningful in windowed mode).
-    /// Drives the same resize path as a user-dragged resize. Default no-op: a
-    /// backend without a window ignores it.
+    /// Resize the window's content area at runtime. Drives the same resize path
+    /// as a user-dragged resize. A borderless or fullscreen window keeps the
+    /// display's size and ignores it. Default no-op: a backend without a window
+    /// ignores it.
     fn set_window_size(&mut self, width: u32, height: u32) {
         let _ = (width, height);
     }

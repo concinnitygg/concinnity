@@ -1,5 +1,6 @@
 //! The tools a development run and an export compile with: the shader compiler
-//! every engine shader goes through.
+//! every engine shader goes through, and the translator a WebGPU build takes
+//! its SPIR-V through to WGSL.
 
 use super::component::{Component, Source};
 use super::host::Host;
@@ -85,6 +86,31 @@ fn dxc_source(host: Host) -> Source {
     }
 }
 
+/// Tint, Dawn's shader compiler, which translates the SPIR-V dxc writes for
+/// WebGPU into WGSL.
+///
+/// Dawn publishes no release of its command-line tool, so every host builds it
+/// from one pinned Dawn commit (see `source_build::tint`), named by that
+/// commit's date.
+pub(crate) const TINT: Component = Component {
+    name: "tint",
+    release: "2026.11.30",
+    summary: "Dawn's Tint, which translates WebGPU shaders to WGSL",
+    hosts: &[Host::LinuxX64, Host::MacosArm64],
+    source: |_| Source::Built,
+    payload: |_| "bin/tint",
+    sha256: None,
+    // Tint reports no version.
+    tool: false,
+    runtime: &[],
+    notices: &[],
+    licenses: &[],
+};
+
+/// The Dawn commit `TINT.release` names.
+pub(crate) const TINT_COMMIT: &str = "edffdfe2e0882c95187a0db7f5c3b26e3fa8ddda";
+pub(crate) const DAWN_REPO: &str = "https://github.com/google/dawn";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,6 +129,13 @@ mod tests {
         assert!(!DXC.is_built(Host::WindowsX64));
         assert!(!DXC.is_built(Host::LinuxX64));
         assert!(DXC.is_built(Host::MacosArm64));
+    }
+
+    #[test]
+    fn every_tint_host_builds_it() {
+        for &host in TINT.hosts {
+            assert!(TINT.is_built(host), "{}", host.slug());
+        }
     }
 
     #[test]

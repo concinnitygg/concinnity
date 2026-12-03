@@ -25,6 +25,7 @@ use crate::window::display_mode::DisplayMode;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
+use concinnity_core::platform::{CompiledPlatforms, Platform};
 
 use super::SettingsState;
 use crate::render::backend::recording::{
@@ -55,6 +56,13 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         Self::with_profile(GpuProfile::UNKNOWN)
+    }
+
+    // A device every row is available on: NVIDIA, which DLSS needs.
+    fn nvidia() -> Self {
+        let mut profile = GpuProfile::UNKNOWN;
+        profile.vendor = GpuVendor::Nvidia;
+        Self::with_profile(profile)
     }
 
     fn with_profile(gpu_profile: GpuProfile) -> Self {
@@ -123,6 +131,9 @@ impl Fixture {
         };
         fixture.world.insert_resource(StoredSettings::default());
         fixture.world.insert_resource(SettingValues::default());
+        fixture
+            .world
+            .insert_resource(CompiledPlatforms(&[Platform::Metal, Platform::Vulkan]));
         {
             let mut ctx = fixture.world.context();
             for (id, content) in [(SUB_ROW_LABEL, "sub"), (RESOLUTION_LABEL, "resolution")] {
@@ -461,10 +472,22 @@ fn every_option_row_applies_and_persists() {
         if settings::options(key).is_none() {
             continue;
         }
-        let mut f = Fixture::new();
+        let mut f = Fixture::nvidia();
         f.next(key);
         assert!(f.revision() > 0, "{key:?} persisted");
     }
+}
+
+// A command for a row this device cannot provide, which the menu shows
+// disabled, changes nothing.
+#[test]
+fn a_row_the_device_cannot_provide_is_refused() {
+    let mut f = Fixture::new();
+    f.state.capabilities.ray_tracing = false;
+    let before = f.state.resolved.graphics.rt_reflections().is_some();
+    f.next(SettingKey::RayTracedReflections);
+    assert_eq!(f.revision(), 0);
+    assert_eq!(f.state.resolved.graphics.rt_reflections().is_some(), before);
 }
 
 // A stepper op on a slider or rebind row, and a rebind op on a slider, are
@@ -1003,7 +1026,7 @@ fn live_shadow_knobs_push_to_the_backend() {
 // the resources they size are built once at init.
 #[test]
 fn restart_required_rows_persist_without_a_backend_call() {
-    let mut f = Fixture::new();
+    let mut f = Fixture::nvidia();
     for key in [
         SettingKey::RenderScale,
         SettingKey::ShadowMapSize,
@@ -1077,9 +1100,7 @@ fn upscale_backend_cycle_skips_unavailable_vendors() {
 // An NVIDIA device can reach DLSS, which the unknown-vendor cycle above skips.
 #[test]
 fn upscale_backend_cycle_reaches_dlss_on_nvidia() {
-    let mut profile = GpuProfile::UNKNOWN;
-    profile.vendor = GpuVendor::Nvidia;
-    let mut f = Fixture::with_profile(profile);
+    let mut f = Fixture::nvidia();
 
     let mut seen = false;
     for _ in 0..settings::options(SettingKey::UpscaleBackend).unwrap().len() {
@@ -1094,7 +1115,7 @@ fn upscale_backend_cycle_reaches_dlss_on_nvidia() {
 // alone.
 #[test]
 fn dlss_preset_cycles_and_persists_without_resetting_history() {
-    let mut f = Fixture::new();
+    let mut f = Fixture::nvidia();
     for want in [
         DlssPreset::K,
         DlssPreset::L,
@@ -1566,7 +1587,7 @@ fn hud_prefs_publish_under_the_master_toggle() {
 // Resolution outside fullscreen.
 #[test]
 fn disabled_rows_publish_alongside_the_gray_out() {
-    let mut f = Fixture::new();
+    let mut f = Fixture::nvidia();
     f.state.window_args.mode = WindowMode::Fullscreen;
     f.state.publish_hud_state(&mut f.world.context());
     let rows = f
@@ -1589,6 +1610,29 @@ fn disabled_rows_publish_alongside_the_gray_out() {
     assert!(rows.contains(&SettingKey::ShowFps));
     assert!(rows.contains(&SettingKey::ShowVram));
     assert!(rows.contains(&SettingKey::Resolution));
+}
+
+// A row the device cannot provide is published inert too, once the backend's
+// capabilities replace the probed ones.
+#[test]
+fn rows_the_device_cannot_provide_publish_as_disabled() {
+    let mut f = Fixture::nvidia();
+    f.state.window_args.mode = WindowMode::Fullscreen;
+    f.state.publish_hud_state(&mut f.world.context());
+    f.state
+        .set_capabilities(crate::render::backend::DeviceCapabilities {
+            ray_tracing: false,
+            ..crate::render::backend::DeviceCapabilities::ALL
+        });
+    f.state.publish_hud_state(&mut f.world.context());
+    let rows = f
+        .world
+        .context()
+        .resource::<DisabledSettingRows>()
+        .map(|r| r.0.clone())
+        .unwrap();
+    assert!(rows.contains(&SettingKey::RayTracedReflections));
+    assert!(!rows.contains(&SettingKey::Ssao));
 }
 
 // With no parked state (graphics init never succeeded) the step is a no-op and

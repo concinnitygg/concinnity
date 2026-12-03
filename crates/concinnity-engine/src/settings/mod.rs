@@ -41,9 +41,10 @@ pub use user::{GraphicsApiTrial, UserGraphicsSettings};
 pub use values::SettingValues;
 
 /// Setting rows disabled at runtime (e.g. `show_fps` while "Display
-/// performance stats" is off), published by the settings system whenever
-/// what disables them changes. The UI input system makes a matching row inert
-/// (no hover, no click) while its labels are grayed independently.
+/// performance stats" is off, or a row the device cannot provide), published
+/// by the settings system whenever what disables them changes. The UI input
+/// system makes a matching row inert (no hover, no click) while its labels are
+/// grayed independently.
 #[derive(Debug, Clone, Default)]
 pub struct DisabledSettingRows(pub hashbrown::HashSet<SettingKey>);
 
