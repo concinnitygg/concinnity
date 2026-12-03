@@ -16,3 +16,9 @@ test-group = "gpu"
 [[profile.default.overrides]]
 filter = 'binary(render_tour)'
 slow-timeout = { period = "120s", terminate-after = 15 }
+
+# The tour itself runs alone: a frame shared with the rest of the suite can
+# outlast a reply.
+[[profile.default.overrides]]
+filter = 'binary(render_tour) and test(/_on_gpu$/)'
+threads-required = "num-test-threads"

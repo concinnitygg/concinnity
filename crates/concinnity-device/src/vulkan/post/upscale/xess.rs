@@ -285,7 +285,8 @@ impl XessUpscaler {
         ctx.set_velocity_scale(LABEL);
         ctx.set_responsive_mask_cap(LABEL);
 
-        let output = UpscaleOutput::create(gpu, extent.output, OutputWrites::storage())?;
+        let output =
+            UpscaleOutput::create(gpu.for_output(), extent.output, OutputWrites::storage())?;
         tracing::info!("{LABEL}: context created: {extent}");
         Ok(Some(Self {
             ctx,

@@ -100,7 +100,8 @@ impl FsrUpscaler {
         let Some(ffx) = ffx else {
             return Ok(None);
         };
-        let output = UpscaleOutput::create(gpu, extent.output, OutputWrites::storage())?;
+        let output =
+            UpscaleOutput::create(gpu.for_output(), extent.output, OutputWrites::storage())?;
         Ok(Some(Self {
             ffx,
             output,

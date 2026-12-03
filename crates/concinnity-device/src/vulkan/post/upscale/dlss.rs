@@ -72,7 +72,11 @@ impl DlssUpscaler {
             return Ok(None);
         };
         // NGX clears the output inside its evaluate as well as writing it.
-        let output = UpscaleOutput::create(gpu, extent.output, OutputWrites::storage_and_clear())?;
+        let output = UpscaleOutput::create(
+            gpu.for_output(),
+            extent.output,
+            OutputWrites::storage_and_clear(),
+        )?;
         Ok(Some(Self {
             feature: Some(feature),
             extent,

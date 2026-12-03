@@ -35,9 +35,10 @@ use crate::vulkan::allocator::DeviceAllocator;
 use crate::vulkan::context::{HDR_FORMAT, VkContext};
 use crate::vulkan::graph_exec::GraphFrameParams;
 use crate::vulkan::owned::VkDevice;
+use crate::vulkan::reactive_mask::REACTIVE_MASK_FORMAT;
 use crate::vulkan::record::Recorder;
 use crate::vulkan::texture::{
-    GpuImage, ImageSpec, create_image, create_image_view, one_shot_submit,
+    GpuImage, ImageSpec, LayoutTransition, create_image, create_image_view, one_shot_submit,
 };
 
 pub(in crate::vulkan) use crate::upscale_sdk::ResolvedBackend;
@@ -45,7 +46,10 @@ pub(in crate::vulkan) use crate::upscale_sdk::ResolvedBackend;
 #[cfg(windows)]
 mod dlss;
 mod fsr;
+mod record;
 mod xess;
+
+use record::{BarrierSync, ReactiveSource, UpscaleSources, image_barrier, record_upscale};
 
 // One render-resolution image handed to a backend's `dispatch`. FFX takes only
 // the image; Streamline and XeSS describe each with its view, format and size.
@@ -226,7 +230,7 @@ pub(in crate::vulkan) struct UpscaleOutput {
 impl UpscaleOutput {
     // Create the image with the usage `writes` needs, transitioned
     // UNDEFINED -> GENERAL so the first dispatch finds it writable.
-    fn create(gpu: UpscalerGpu<'_>, size: (u32, u32), writes: OutputWrites) -> RenderResult<Self> {
+    fn create(gpu: OutputGpu<'_>, size: (u32, u32), writes: OutputWrites) -> RenderResult<Self> {
         let pooled = create_image(
             gpu.alloc,
             &ImageSpec {
@@ -245,10 +249,10 @@ impl UpscaleOutput {
             image_barrier(
                 rec,
                 image,
-                vk::ImageAspectFlags::COLOR,
                 LayoutTransition {
-                    from: vk::ImageLayout::UNDEFINED,
-                    to: vk::ImageLayout::GENERAL,
+                    old_layout: vk::ImageLayout::UNDEFINED,
+                    new_layout: vk::ImageLayout::GENERAL,
+                    aspect: vk::ImageAspectFlags::COLOR,
                 },
                 writes.acquire(
                     vk::PipelineStageFlags::TOP_OF_PIPE,
@@ -283,57 +287,6 @@ impl UpscaleOutput {
     fn release(&mut self) {
         self.image = GpuImage::null();
     }
-}
-
-// The layout change one `image_barrier` records.
-#[derive(Clone, Copy)]
-struct LayoutTransition {
-    from: vk::ImageLayout,
-    to: vk::ImageLayout,
-}
-
-// The source / destination stage + access scopes one `image_barrier`
-// synchronizes.
-#[derive(Clone, Copy)]
-struct BarrierSync {
-    src_stage: vk::PipelineStageFlags,
-    src_access: vk::AccessFlags,
-    dst_stage: vk::PipelineStageFlags,
-    dst_access: vk::AccessFlags,
-}
-
-// One image barrier with explicit stages/access (the upscalers read their
-// inputs in the COMPUTE stage; the generic `transition_image_layout` helper
-// targets FRAGMENT, which would not synchronize the compute reads).
-fn image_barrier(
-    rec: &Recorder<'_>,
-    image: vk::Image,
-    aspect: vk::ImageAspectFlags,
-    transition: LayoutTransition,
-    sync: BarrierSync,
-) {
-    let barrier = vk::ImageMemoryBarrier::default()
-        .old_layout(transition.from)
-        .new_layout(transition.to)
-        .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-        .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-        .image(image)
-        .subresource_range(vk::ImageSubresourceRange {
-            aspect_mask: aspect,
-            base_mip_level: 0,
-            level_count: 1,
-            base_array_layer: 0,
-            layer_count: 1,
-        })
-        .src_access_mask(sync.src_access)
-        .dst_access_mask(sync.dst_access);
-    rec.pipeline_barrier(
-        sync.src_stage,
-        sync.dst_stage,
-        &[],
-        &[],
-        std::slice::from_ref(&barrier),
-    );
 }
 
 // The vendor upscalers this process can load. The pre-backend probe reports
@@ -388,6 +341,26 @@ pub(in crate::vulkan) struct UpscalerGpu<'a> {
     pub(in crate::vulkan) physical_device: vk::PhysicalDevice,
     pub(in crate::vulkan) command_pool: vk::CommandPool,
     pub(in crate::vulkan) queue: vk::Queue,
+}
+
+impl<'a> UpscalerGpu<'a> {
+    fn for_output(self) -> OutputGpu<'a> {
+        OutputGpu {
+            alloc: self.alloc,
+            device: self.device,
+            command_pool: self.command_pool,
+            queue: self.queue,
+        }
+    }
+}
+
+// The handles `UpscaleOutput::create` allocates and first transitions with.
+#[derive(Clone, Copy)]
+struct OutputGpu<'a> {
+    alloc: &'a DeviceAllocator,
+    device: &'a ash::Device,
+    command_pool: vk::CommandPool,
+    queue: vk::Queue,
 }
 
 // Build the upscaler for the requested backend, falling through the shared
@@ -611,8 +584,7 @@ impl VkContext {
             .ok_or_else(|| RenderError::Other("upscale: gbuffer depth slot out of range".into()))?;
 
         // Scene color: the reflection composite's output when a reflection
-        // resolve ran, else this slot's HDR resolve. Either rests in
-        // SHADER_READ_ONLY_OPTIMAL after its last writer.
+        // resolve ran, else this slot's HDR resolve.
         let scene = self.post_scene_image(frame);
         let (rw, rh) = extent.render;
         let render_image = |image, view, format, aspect| UpscaleImage {
@@ -623,139 +595,42 @@ impl VkContext {
             height: rh,
             aspect,
         };
-        let color = render_image(
-            scene.image,
-            scene.view,
-            HDR_FORMAT,
-            vk::ImageAspectFlags::COLOR,
-        );
-        let motion = render_image(
-            velocity.image,
-            velocity.view,
-            vk::Format::R16G16_SFLOAT,
-            vk::ImageAspectFlags::COLOR,
-        );
-        let depth_in = render_image(
-            depth.image,
-            depth.view,
-            vk::Format::D32_SFLOAT,
-            vk::ImageAspectFlags::DEPTH,
-        );
-
-        // Make the producers' writes visible to the upscaler's compute reads and move
-        // depth to SHADER_READ_ONLY; color and velocity already rest there.
-        let color_read = BarrierSync {
-            src_stage: vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
-            src_access: vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
-            dst_stage: vk::PipelineStageFlags::COMPUTE_SHADER,
-            dst_access: vk::AccessFlags::SHADER_READ,
-        };
-        let stay_read_only = LayoutTransition {
-            from: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            to: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-        };
-        // The reactive mask: this frame's when a writer stored it, else a
-        // cleared one for a backend that must have one.
-        let mask = self.reactive_mask(frame);
-        let reactive = match mask {
-            Some(m) if params.plan.reactive.readable => Some(m),
-            Some(m) if upscaler.reactive_reader().requires() => {
-                crate::vulkan::reactive_mask::clear_outside_pass(rec, m.image);
-                Some(m)
-            }
-            _ => None,
-        }
-        .map(|m| {
-            render_image(
-                m.image,
-                m.view,
-                crate::vulkan::reactive_mask::REACTIVE_MASK_FORMAT,
-                vk::ImageAspectFlags::COLOR,
+        let color_aspect = vk::ImageAspectFlags::COLOR;
+        let reactive = self.reactive_mask(frame).and_then(|mask| {
+            ReactiveSource::pick(
+                params.plan.reactive.readable,
+                upscaler.reactive_reader().requires(),
             )
+            .map(|source| {
+                let mask = render_image(mask.image, mask.view, REACTIVE_MASK_FORMAT, color_aspect);
+                (mask, source)
+            })
         });
-        let written_mask = reactive
-            .as_ref()
-            .filter(|_| params.plan.reactive.readable)
-            .map(|m| m.image);
-        for image in [color.image, motion.image].into_iter().chain(written_mask) {
-            image_barrier(
-                rec,
-                image,
-                vk::ImageAspectFlags::COLOR,
-                stay_read_only,
-                color_read,
-            );
-        }
-        image_barrier(
-            rec,
-            depth_in.image,
-            vk::ImageAspectFlags::DEPTH,
-            LayoutTransition {
-                from: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                to: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            },
-            BarrierSync {
-                src_stage: vk::PipelineStageFlags::LATE_FRAGMENT_TESTS,
-                src_access: vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
-                dst_stage: vk::PipelineStageFlags::COMPUTE_SHADER,
-                dst_access: vk::AccessFlags::SHADER_READ,
-            },
-        );
-        // The output rests in SHADER_READ_ONLY after the previous frame's
-        // bloom + composite sampled it; flip it back to GENERAL for the write
-        // (skipped on the first frame, where it starts in GENERAL).
-        let output = upscaler.output();
-        if output.layout.get() != vk::ImageLayout::GENERAL {
-            image_barrier(
-                rec,
-                output.image.image,
-                vk::ImageAspectFlags::COLOR,
-                LayoutTransition {
-                    from: output.layout.get(),
-                    to: vk::ImageLayout::GENERAL,
-                },
-                output.writes.acquire(
-                    vk::PipelineStageFlags::FRAGMENT_SHADER,
-                    vk::AccessFlags::SHADER_READ,
-                ),
-            );
-            output.layout.set(vk::ImageLayout::GENERAL);
-        }
-
-        upscaler.dispatch(
-            rec.raw(),
-            UpscaleInputs {
-                color: &color,
-                depth: &depth_in,
-                motion: &motion,
-                reactive: reactive.as_ref(),
-            },
-            UpscaleCamera::new(
-                upscaler.jitter().get(),
-                narrow_f32(params.frame.elapsed),
-                params.frame.near,
-                params.frame.fov_y_radians,
-                self.upscale_exposure.value(),
-                self.state.view.matrix,
+        let sources = UpscaleSources {
+            color: render_image(scene.image, scene.view, HDR_FORMAT, color_aspect),
+            depth: render_image(
+                depth.image,
+                depth.view,
+                vk::Format::D32_SFLOAT,
+                vk::ImageAspectFlags::DEPTH,
             ),
-        )?;
-
-        // Flip the output GENERAL -> SHADER_READ_ONLY so bloom + composite can
-        // sample it. (Inputs are left where the upscaler leaves them; the next
-        // frame's passes reset them.)
-        image_barrier(
-            rec,
-            output.image.image,
-            vk::ImageAspectFlags::COLOR,
-            LayoutTransition {
-                from: vk::ImageLayout::GENERAL,
-                to: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            },
-            output.writes.release_to_sampling(),
+            motion: render_image(
+                velocity.image,
+                velocity.view,
+                vk::Format::R16G16_SFLOAT,
+                color_aspect,
+            ),
+            reactive,
+        };
+        let camera = UpscaleCamera::new(
+            upscaler.jitter().get(),
+            narrow_f32(params.frame.elapsed),
+            params.frame.near,
+            params.frame.fov_y_radians,
+            self.upscale_exposure.value(),
+            self.state.view.matrix,
         );
-        output.layout.set(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
-
-        Ok(())
+        record_upscale(rec, upscaler.as_ref(), &sources, camera)
     }
 }
 

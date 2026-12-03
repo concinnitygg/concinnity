@@ -13,12 +13,13 @@ use super::state::DebugState;
 use super::verbs::camera::CameraMotion;
 
 /// How long a call waits for the engine to run its job. The drive runs once per
-/// frame, so a healthy engine answers within a frame; the headroom covers a slow
-/// boot frame without leaving a client hanging on a stalled engine.
-pub(super) const REPLY_TIMEOUT: Duration = Duration::from_secs(1);
+/// frame, so a healthy engine answers within a frame; the headroom covers the
+/// multi-second frames of a software renderer or a loaded machine without
+/// leaving a client hanging on a stalled engine.
+pub(super) const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The wait for a job that idles the GPU and copies a resource back.
-pub(super) const READBACK_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const READBACK_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One call in flight.
 pub(super) struct Call<'a> {
