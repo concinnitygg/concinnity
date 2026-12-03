@@ -3,7 +3,7 @@
 
 use concinnity_engine::window::clipboard::Clipboard;
 
-use super::glfw::GlfwWindow;
+use super::GlfwWindow;
 
 impl Clipboard for GlfwWindow {
     fn text(&mut self) -> Option<String> {

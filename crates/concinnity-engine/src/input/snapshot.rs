@@ -7,7 +7,7 @@ use super::held_keys::HeldKeys;
 /// Accumulated input state since the last poll. Drained and reset every
 /// frame by the renderer and converted into a `FrameInput` component for
 /// `Camera3DSystem` to consume.
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Debug, Clone, PartialEq)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "an input snapshot: one flag per action or key"
