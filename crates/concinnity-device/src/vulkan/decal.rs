@@ -18,7 +18,6 @@ use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::backend::{DecalPass, RenderBackend};
 use concinnity_engine::render::decal::DecalRecord;
 use concinnity_engine::transform::mat4_inverse;
-use std::cell::Cell;
 // `DecalView` (per-frame, 144 bytes) is the layout struct shared with the other
 // backends; the per-decal `DecalParams` (160 bytes, inside the 256-byte stride
 // slot) rides the set's slots. Both mirror `shaders/decal.hlsl`.
@@ -78,11 +77,6 @@ pub(in crate::vulkan) struct DecalResources {
     // `decal_id`; tombstoned slots keep their last write, but the
     // executor only binds the set for visible records.
     pub(in crate::vulkan) albedo_sets: Vec<vk::DescriptorSet>,
-
-    // Last-uploaded texture-pool slot per decal id. Used by
-    // `rewrite_texture_slot` to detect which decal albedo sets need
-    // re-writing when a streamed texture pool entry swaps.
-    pub(in crate::vulkan) decal_texture_slots: Cell<[usize; MAX_DECALS]>,
 }
 
 // Vulkan handles needed to create the decal pass's GPU resources
@@ -220,7 +214,6 @@ impl DecalResources {
             params_ubos,
             view_sets,
             albedo_sets,
-            decal_texture_slots: Cell::new([usize::MAX; MAX_DECALS]),
         })
     }
 
@@ -487,10 +480,13 @@ impl VkContext {
     // Whether any live decal samples texture-pool `slot`. Decal sets are
     // single-copy and always bound, so a swap of such a slot must drain first.
     pub(in crate::vulkan) fn decal_samples_slot(&self, slot: usize) -> bool {
-        match &self.decal.resources {
-            Some(s) => s.decal_texture_slots.get().contains(&slot),
-            None => false,
-        }
+        self.decal.resources.is_some()
+            && self
+                .state
+                .decals
+                .ids_sampling(slot, self.scene.textures.len())
+                .next()
+                .is_some()
     }
 
     // Re-point every decal albedo set that samples pool `slot` at its new view.
@@ -498,12 +494,14 @@ impl VkContext {
         let Some(decals) = &self.decal.resources else {
             return;
         };
-        let slots = decals.decal_texture_slots.get();
-        let last_tex = self.scene.textures.len().saturating_sub(1);
-        for (id, &tex_slot) in slots.iter().enumerate() {
-            if tex_slot == slot {
-                let view = self.scene.textures[tex_slot.min(last_tex)].view;
-                write_albedo_image(&self.hw.device, decals.albedo_sets[id], view);
+        let view = self.scene.textures[slot].view;
+        for id in self
+            .state
+            .decals
+            .ids_sampling(slot, self.scene.textures.len())
+        {
+            if let Some(&set) = decals.albedo_sets.get(id) {
+                write_albedo_image(&self.hw.device, set, view);
             }
         }
     }
@@ -571,16 +569,5 @@ impl DecalPass for VkContext {
         };
         let tex_idx = texture_slot.min(self.scene.textures.len().saturating_sub(1));
         write_albedo_image(&self.hw.device, set, self.scene.textures[tex_idx].view);
-        let mut slots = decals.decal_texture_slots.get();
-        slots[id] = tex_idx;
-        decals.decal_texture_slots.set(slots);
-    }
-
-    fn release_decal_texture(&mut self, id: usize) {
-        if let Some(decals) = &self.decal.resources {
-            let mut slots = decals.decal_texture_slots.get();
-            slots[id] = usize::MAX;
-            decals.decal_texture_slots.set(slots);
-        }
     }
 }

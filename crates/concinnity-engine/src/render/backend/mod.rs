@@ -487,7 +487,6 @@ pub trait RenderBackend:
             .decals
             .remove(decal_id)
             .map_err(|e| RenderError::Other(alloc::format!("remove_decal: id {decal_id} {e}")))?;
-        self.release_decal_texture(decal_id);
         Ok(())
     }
 

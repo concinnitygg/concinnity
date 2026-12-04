@@ -288,14 +288,25 @@ impl App {
     /// Ask the app to shut down, and fail unless it exits cleanly in time.
     /// Returns everything it wrote.
     pub(crate) fn shut_down(mut self) -> Result<String, String> {
-        let exited = self
-            .call("shutdown", &json!({}))
-            .and_then(|_| self.wait_for_exit());
+        // An app that stopped by itself, as after a device loss, has no
+        // server left to ask, so a failed call is reported as that exit.
+        let exited = match self.exited_by_itself() {
+            Some(early) => Err(early),
+            None => match self.call("shutdown", &json!({})) {
+                Ok(_) => self.wait_for_exit(),
+                Err(e) => Err(self.exited_by_itself().unwrap_or(e)),
+            },
+        };
         match exited {
             Ok(status) if status.success() => Ok(self.log.finish()),
             Ok(status) => Err(self.with_log(&format!("the app exited with {status}"))),
             Err(e) => Err(self.with_log(&e)),
         }
+    }
+
+    fn exited_by_itself(&mut self) -> Option<String> {
+        let status = self.child.try_wait().ok()??;
+        Some(format!("the app had already exited with {status}"))
     }
 
     fn wait_for_exit(&mut self) -> Result<ExitStatus, String> {

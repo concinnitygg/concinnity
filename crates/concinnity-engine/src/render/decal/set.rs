@@ -128,6 +128,17 @@ impl DecalSet {
         self.slots.is_empty()
     }
 
+    /// The ids of the live decals that sample texture-pool `slot` in a pool of
+    /// `pool_len` textures. A record's slot past the pool reads the last one,
+    /// as the backends bind it.
+    pub fn ids_sampling(&self, slot: usize, pool_len: usize) -> impl Iterator<Item = usize> + '_ {
+        let last = pool_len.saturating_sub(1);
+        self.slots
+            .iter()
+            .filter(move |(_, s)| s.record.texture_slot.min(last) == slot)
+            .map(|(id, _)| id)
+    }
+
     /// The live decals whose cached world AABB meets `frustum`, in slot order.
     /// Each decal is tested once: a caller that needs to know whether the pass
     /// draws anything peeks this iterator rather than counting it first.
@@ -179,6 +190,30 @@ impl VisibleDecal<'_> {
 mod tests {
     use super::*;
     use alloc::vec::Vec;
+
+    // A decal samples the slot its record names, and a slot past the pool
+    // samples the last texture; removed decals sample nothing.
+    #[test]
+    fn decals_sampling_a_slot_are_found_by_id() {
+        let mut set = DecalSet::new(4, 2);
+        let mut at = |texture_slot| {
+            set.insert(DecalRecord {
+                texture_slot,
+                ..record_at([0.0; 3])
+            })
+            .unwrap()
+        };
+        let first = at(0);
+        let second = at(2);
+        let past = at(9);
+        let gone = at(2);
+        set.remove(gone).unwrap();
+
+        let ids = |slot| set.ids_sampling(slot, 3).collect::<Vec<_>>();
+        assert_eq!(ids(0), [first]);
+        assert_eq!(ids(1), Vec::<usize>::new());
+        assert_eq!(ids(2), [second, past]);
+    }
 
     // A frame move carries every live decal's box and its inverse to where
     // the move says, keeps ids and tombstones, and re-arms the uploads.

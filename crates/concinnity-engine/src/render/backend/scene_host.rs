@@ -77,9 +77,8 @@ mod tests {
     struct Hosted {
         scene: SceneState,
         writes: Writes,
-        // Decal slot bindings, `(id, Some(texture))` bound and `(id, None)`
-        // released.
-        decal_bindings: Vec<(usize, Option<usize>)>,
+        // Each decal bound to a texture slot, as `(id, texture_slot)`.
+        decal_bindings: Vec<(usize, usize)>,
         // Emitter pools, `(id, true)` created and `(id, false)` destroyed;
         // the next create fails when `fail_emitter` is set.
         emitter_pools: Vec<(usize, bool)>,
@@ -232,10 +231,7 @@ mod tests {
             Ok(())
         }
         fn bind_decal_texture(&mut self, id: usize, texture_slot: usize) {
-            self.decal_bindings.push((id, Some(texture_slot)));
-        }
-        fn release_decal_texture(&mut self, id: usize) {
-            self.decal_bindings.push((id, None));
+            self.decal_bindings.push((id, texture_slot));
         }
     }
     impl EmitterPass for Hosted {
@@ -384,7 +380,7 @@ mod tests {
     }
 
     // A runtime decal lands in the scene's set and the backend binds its
-    // albedo; removing it frees the slot and releases the binding.
+    // albedo; removing it frees the slot.
     #[test]
     fn a_runtime_decal_lives_in_the_scenes_set() {
         let mut b = Hosted::new();
@@ -402,7 +398,7 @@ mod tests {
         b.remove_decal(id).unwrap();
         assert!(b.scene.decals.is_empty());
         assert!(b.remove_decal(id).is_err());
-        assert_eq!(b.decal_bindings, [(id, Some(4)), (id, None)]);
+        assert_eq!(b.decal_bindings, [(id, 4)]);
     }
 
     // A runtime emitter lands in the scene's particle system and the backend
