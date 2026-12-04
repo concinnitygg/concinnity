@@ -4,8 +4,8 @@
 use ash::vk;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::profile;
-use concinnity_engine::render::backend::RenderBackend;
 use concinnity_engine::render::backend::error::RenderResult;
+use concinnity_engine::render::shader::reload::ShaderReloadHost as _;
 use concinnity_engine::render::{backend::pass_timing, output::hdr};
 
 use crate::gpu_wait::GpuWait;
@@ -18,19 +18,7 @@ impl VkContext {
         // Vulkan polygon mode is pipeline state, so the wireframe view needs its
         // own main-pass pipelines; built here on the first wireframe frame.
         self.ensure_wireframe_pipelines();
-        // Shader hot reload: once the GPU drains, rebuild every built-in pipeline from
-        // source. The flag clears either way and a failed rebuild keeps the old
-        // pipelines; only a device failure propagates.
-        if self.hot_reload.requested() {
-            self.hot_reload.clear();
-            self.wait_idle();
-            match self.reload_shaders() {
-                Ok(()) => tracing::info!("hot-reload: shader pipelines rebuilt"),
-                Err(e) if e.is_device_failure() => return Err(e),
-                Err(e) => tracing::error!("hot-reload: shader rebuild failed: {}", e),
-            }
-        }
-        Ok(())
+        self.apply_shader_reload()
     }
 
     // Blocks on this frame slot's previous submission, then runs the ticks it gates.
@@ -68,14 +56,14 @@ impl VkContext {
         // what guarantees a range freed `retire_depth` ticks ago is no longer
         // referenced.
         self.hw.alloc.begin_frame();
-        // Same tick for the owned pipeline / layout / render-pass handles a
+        // Same tick for the owned pipeline / layout / set-layout handles a
         // rebuild displaced, on the same reasoning.
         self.hw.device.begin_frame();
         // Same tick for the staged geometry writes' ring and command buffers.
         self.geometry_uploads.get_mut().begin_frame();
-        // Past the same fence: re-point this slot's sets and framebuffers at
-        // whatever a settings change since its last frame rebuilt.
-        self.rewire_features(frame)?;
+        // Past the same fence: re-point this slot's sets at whatever a
+        // settings change since its last frame rebuilt.
+        self.rewire_features(frame);
 
         // Periodic footprint readout, for measuring the pool under streaming
         // churn at scale. Inert unless debug logging is enabled.
@@ -334,9 +322,7 @@ impl VkContext {
             self.rebuild_swapchain()?;
         } else {
             present_result.map_err(|e| map_vk_result(e, "present"))?;
-            // Record which swapchain image now holds a complete, presented frame
-            // so the `screenshot` debug command can read it back.
-            self.swapchain.last_present_index = Some(image_index);
+            self.swapchain.presented = true;
         }
 
         self.current_frame = (self.current_frame + 1) % self.frames_in_flight;

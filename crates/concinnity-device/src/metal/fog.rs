@@ -37,14 +37,19 @@ use super::post::fullscreen::{
 };
 use super::scoped_encoder::ScopedEncoder;
 
-// The volumetric-fog passes: the fullscreen ray-march pipeline, and the
-// froxel-volume compute pipeline + its 3D output volume. All `Some` only when
-// the world declares a `VolumetricFog` with `enabled = true`; `None` skips the
-// pass entirely. The live settings are the scene's (`SceneState::fog`).
+// The volumetric-fog passes of a world that declares a `VolumetricFog`: the
+// 3D froxel volume and its pipelines. The live settings are the scene's
+// (`SceneState::fog`).
 pub(crate) struct FogState {
-    pub pipeline: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
-    pub froxel_pipeline: Option<Retained<ProtocolObject<dyn MTLComputePipelineState>>>,
-    pub froxel_volume: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
+    pub volume: Retained<ProtocolObject<dyn MTLTexture>>,
+    pub pipelines: FogPipelines,
+}
+
+// The froxel kernel that fills the volume and the fullscreen draw that
+// composites it over the scene.
+pub(crate) struct FogPipelines {
+    render: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    froxel: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
 }
 
 impl MtlContext {
@@ -55,10 +60,7 @@ impl MtlContext {
         params: &FogParams,
         froxel_params: &FogFroxelParams,
     ) -> RenderResult<u32> {
-        let Some(pipeline) = &self.fog.pipeline else {
-            return Ok(0);
-        };
-        let Some(volume) = &self.fog.froxel_volume else {
+        let Some(fog) = &self.fog else {
             return Ok(0);
         };
 
@@ -81,7 +83,7 @@ impl MtlContext {
                 .ok_or_else(|| RenderError::Other("failed to get fog render encoder".into()))?,
             ns_string!("volumetric fog"),
         );
-        enc.set_pipeline(pipeline);
+        enc.set_pipeline(&fog.pipelines.render);
 
         enc.set_fragment_value(params, draw::FOG.index);
         enc.set_fragment_value(froxel_params, draw::FROXEL.index);
@@ -91,7 +93,7 @@ impl MtlContext {
             self.targets.hdr.depth_resolve.as_ref(),
             draw::SCENE_DEPTH.index,
         );
-        enc.set_fragment_texture(volume.as_ref(), draw::VOLUME.index);
+        enc.set_fragment_texture(fog.volume.as_ref(), draw::VOLUME.index);
         set_fragment_sampler_range(&enc, &self.composite.sampler, draw::VOLUME_SAMPLER.index, 1);
         // Fullscreen triangle: 3 vertices, no vertex buffer.
         // SAFETY: the vertex shader generates all three vertices, so the draw reads no bound
@@ -112,10 +114,7 @@ impl MtlContext {
         params: &FogParams,
         froxel_params: &FogFroxelParams,
     ) -> RenderResult<u32> {
-        let Some(pipeline) = &self.fog.froxel_pipeline else {
-            return Ok(0);
-        };
-        let Some(volume) = &self.fog.froxel_volume else {
+        let Some(fog) = &self.fog else {
             return Ok(0);
         };
 
@@ -132,7 +131,7 @@ impl MtlContext {
                 })?,
             ns_string!("fog froxel volume"),
         );
-        enc.set_pipeline(pipeline);
+        enc.set_pipeline(&fog.pipelines.froxel);
 
         enc.set_value(params, froxel::FOG.index);
         enc.set_value(froxel_params, froxel::FROXEL.index);
@@ -141,7 +140,7 @@ impl MtlContext {
         enc.set_value(&self.state.planner.shadow.uniforms, froxel::SHADOW.index);
         enc.set_texture(self.shadow.map.as_ref(), froxel::SHADOW_MAP.index);
         enc.set_texture(self.shadow.far_texture(), froxel::FAR_SHADOW_MAP.index);
-        enc.set_texture(volume.as_ref(), froxel::VOLUME.index);
+        enc.set_texture(fog.volume.as_ref(), froxel::VOLUME.index);
         // The per-slab CSM tap's comparison sampler, which the shader used
         // to declare inline as a constexpr sampler. `shadow.sampler` is the
         // same linear / clamp-to-edge / less-equal state the main pass taps
@@ -154,30 +153,24 @@ impl MtlContext {
     }
 }
 
-// The fog pipeline: a fullscreen triangle over the shared `fullscreen_vertex`
-// that composites the froxel volume over the scene.
-pub(super) fn build_fog_pipeline(
+// Both fog pipelines, from the sources `hot_reload` selects: the froxel kernel
+// and the fullscreen composite share `FogParams` and `FogFroxelParams`, so they
+// build as one unit. Init and a shader reload both build through it.
+pub(super) fn build_fog_pipelines(
     device: &ProtocolObject<dyn objc2_metal::MTLDevice>,
     hot_reload: bool,
-) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-    // `(scattered, 1 - T)` over `scene` -> `scene * T + scattered`.
-    build_fullscreen_pipeline(
-        device,
-        &FOG_FRAG,
-        MTLPixelFormat::RGBA16Float,
-        FullscreenBlend::PremultipliedOver,
-        hot_reload,
-    )
-}
-
-// Build the volumetric-fog froxel-volume compute pipeline from the same
-// single-source file the fragment above compiles: the two halves share
-// `FogParams` and `FogFroxelParams`, so they move as one unit.
-pub(super) fn build_fog_froxel_pipeline(
-    device: &ProtocolObject<dyn objc2_metal::MTLDevice>,
-    hot_reload: bool,
-) -> RenderResult<Retained<ProtocolObject<dyn MTLComputePipelineState>>> {
-    compute_pipeline(device, &FOG_FROXEL, hot_reload)
+) -> RenderResult<FogPipelines> {
+    Ok(FogPipelines {
+        // `(scattered, 1 - T)` over `scene` -> `scene * T + scattered`.
+        render: build_fullscreen_pipeline(
+            device,
+            &FOG_FRAG,
+            MTLPixelFormat::RGBA16Float,
+            FullscreenBlend::PremultipliedOver,
+            hot_reload,
+        )?,
+        froxel: compute_pipeline(device, &FOG_FROXEL, hot_reload)?,
+    })
 }
 
 // Allocate the 3D `RGBA16Float` volume the froxel kernel writes and the

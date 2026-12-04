@@ -1,13 +1,16 @@
-use super::files::{blob_index, collect_files, copy_tree};
-use super::macos::{DEFAULT_ICON_PNG, run_tool, xml_escape};
-use super::meta::{derive_identifier, read_app_meta, resolve_display_name};
+use super::files::{blob_index, collect_files, copy_blobs, copy_tree, reset_dir, zip_tree};
+use super::meta::{
+    artifact_stem, derive_identifier, platform_tag, read_app_meta, resolve_display_name, slug,
+};
+use super::portable::{copy_runtime_sidecars, export_folder, runtime_wants_d3d12};
 use super::runtime::{
-    backend_label, find_platform_stamp, find_subslice, normalize_platform, parse_runtime_platforms,
-    runtime_wants_d3d12,
+    backend_label, exe_file_name, find_platform_stamp, find_shader_stamp, find_subslice,
+    normalize_platform, parse_runtime_platforms,
 };
 use super::*;
 use concinnity_cook::authoring::registry::RegisteredType;
 use concinnity_cook::authoring::world::WorldJsonlAsset;
+use concinnity_cook::paths::StateTree;
 use concinnity_cook::platform::Platform;
 
 fn asset(name: &str, asset_type: RegisteredType, args: serde_json::Value) -> WorldJsonlAsset {
@@ -105,19 +108,24 @@ fn normalize_platform_accepts_aliases() {
     assert_eq!(normalize_platform("Darwin"), "macos");
     assert_eq!(normalize_platform("win"), "windows");
     assert_eq!(normalize_platform("Linux"), "linux");
+    assert_eq!(normalize_platform("browser"), "web");
     assert_eq!(normalize_platform("solaris"), "");
 }
 
 #[test]
-fn host_platform_is_accepted_and_others_rejected() {
-    check_target_platform(None).unwrap();
-    check_target_platform(Some(std::env::consts::OS)).unwrap();
+fn the_host_and_the_web_are_accepted_and_others_rejected() {
+    assert_eq!(export_destination(None).unwrap(), Destination::Host);
+    assert_eq!(
+        export_destination(Some(std::env::consts::OS)).unwrap(),
+        Destination::Host
+    );
+    assert_eq!(export_destination(Some("Web")).unwrap(), Destination::Web);
     let foreign = if std::env::consts::OS == "windows" {
         "linux"
     } else {
         "windows"
     };
-    assert!(check_target_platform(Some(foreign)).is_err());
+    assert!(export_destination(Some(foreign)).is_err());
 }
 
 #[test]
@@ -195,78 +203,41 @@ fn artifact_stem_is_slug_version_platform() {
 }
 
 #[test]
-fn info_plist_has_required_keys_and_escapes() {
-    let meta = AppMeta {
-        display_name: "Tom & Jerry".to_string(),
-        identifier: "gg.studio.tj".to_string(),
-        version: "1.0".to_string(),
-        icon: None,
-    };
-    let plist = info_plist(&meta, "tj", Some("tj.icns"));
-    assert!(plist.contains("<key>CFBundleExecutable</key>\n\t<string>tj</string>"));
-    assert!(plist.contains("<key>CFBundleIdentifier</key>\n\t<string>gg.studio.tj</string>"));
-    assert!(plist.contains("<key>CFBundleShortVersionString</key>\n\t<string>1.0</string>"));
-    assert!(plist.contains("<key>CFBundleIconFile</key>\n\t<string>tj.icns</string>"));
-    // The `&` in the display name is XML-escaped.
-    assert!(plist.contains("Tom &amp; Jerry"));
-    assert!(!plist.contains("Tom & Jerry"));
-
-    // Without an icon there is no CFBundleIconFile key.
-    let plist = info_plist(&meta, "tj", None);
-    assert!(!plist.contains("CFBundleIconFile"));
-}
-
-#[test]
-fn copy_runtime_sidecars_copies_dlls_and_the_d3d12_dir() {
-    // Simulate a Windows target/<profile>/ dir: the runtime exe, sibling
-    // DLLs, a non-lib file, and the Agility D3D12/ subdir.
+fn copy_runtime_sidecars_copies_the_runtime_directory() {
+    // A staged runtime directory: the upscaler libraries and the Agility
+    // `D3D12/` subdirectory.
     let tmp = tempfile::tempdir().unwrap();
-    let src = tmp.path().join("src");
+    let src = tmp.path().join("runtime-windows-x86_64");
     fs::create_dir_all(src.join("D3D12")).unwrap();
-    fs::write(src.join("concinnity-player.exe"), b"exe").unwrap();
     fs::write(src.join("amd_fidelityfx_loader_dx12.dll"), b"x").unwrap();
-    fs::write(src.join("libconcinnity_ffi.dll"), b"x").unwrap();
-    fs::write(src.join("notes.txt"), b"x").unwrap();
+    fs::write(src.join("sl.interposer.dll"), b"x").unwrap();
     fs::write(src.join("D3D12").join("D3D12Core.dll"), b"x").unwrap();
+    fs::create_dir_all(src.join("licenses").join("streamline")).unwrap();
+    fs::write(src.join("licenses/streamline/license.txt"), b"x").unwrap();
 
     let dest = tmp.path().join("dest");
     fs::create_dir_all(&dest).unwrap();
-    // A DX runtime pulls in its sibling DLLs and the Agility `D3D12/` dir.
-    copy_runtime_sidecars(
-        &src.join("concinnity-player.exe"),
-        Some(Platform::DirectX.into()),
-        &dest,
-    )
-    .unwrap();
+    copy_runtime_sidecars(Some(&src), Some(Platform::DirectX.into()), &dest).unwrap();
 
     assert!(dest.join("amd_fidelityfx_loader_dx12.dll").exists());
-    assert!(dest.join("libconcinnity_ffi.dll").exists());
+    assert!(dest.join("sl.interposer.dll").exists());
     assert!(dest.join("D3D12").join("D3D12Core.dll").exists());
-    // Non-DLL siblings and the exe itself are not carried along.
-    assert!(!dest.join("notes.txt").exists());
-    assert!(!dest.join("concinnity-player.exe").exists());
+    assert!(dest.join("licenses/streamline/license.txt").exists());
 }
 
 #[test]
 fn copy_runtime_sidecars_skips_d3d12_for_a_non_dx_runtime() {
-    // A Vulkan runtime built in a target dir shared with a DX build has a
-    // stale `D3D12/` sibling; it must not land in the Vulkan bundle (the VK
-    // exe never references it), though the sibling DLLs still copy.
+    // A Vulkan player never opens the Agility runtime, so it stays out of its
+    // bundle, though the upscaler libraries still go in.
     let tmp = tempfile::tempdir().unwrap();
-    let src = tmp.path().join("src");
+    let src = tmp.path().join("runtime-windows-x86_64");
     fs::create_dir_all(src.join("D3D12")).unwrap();
-    fs::write(src.join("concinnity-player.exe"), b"exe").unwrap();
     fs::write(src.join("amd_fidelityfx_loader_vk.dll"), b"x").unwrap();
     fs::write(src.join("D3D12").join("D3D12Core.dll"), b"x").unwrap();
 
     let dest = tmp.path().join("dest");
     fs::create_dir_all(&dest).unwrap();
-    copy_runtime_sidecars(
-        &src.join("concinnity-player.exe"),
-        Some(Platform::Vulkan.into()),
-        &dest,
-    )
-    .unwrap();
+    copy_runtime_sidecars(Some(&src), Some(Platform::Vulkan.into()), &dest).unwrap();
 
     assert!(dest.join("amd_fidelityfx_loader_vk.dll").exists());
     assert!(!dest.join("D3D12").exists());
@@ -317,6 +288,24 @@ fn find_platform_stamp_is_none_without_the_marker() {
 }
 
 #[test]
+fn the_shader_stamp_is_read_and_checked() {
+    let mut player = b"padding".to_vec();
+    player.extend_from_slice(b"cn-shader-stamp:00000000000000ff\0tail");
+    assert_eq!(find_shader_stamp(&player), Some(0xff));
+    let path = Path::new("concinnity-player");
+    assert!(verify_runtime_shader_stamp(&player, path, 0xff, "rebuild").is_ok());
+    let refused = verify_runtime_shader_stamp(&player, path, 0xfe, "rebuild").unwrap_err();
+    assert!(
+        refused.to_string().contains("00000000000000ff"),
+        "{refused}"
+    );
+    assert!(refused.to_string().ends_with("rebuild"), "{refused}");
+    assert!(verify_runtime_shader_stamp(b"no stamp", path, 0xff, "rebuild").is_err());
+    assert_eq!(find_shader_stamp(b"cn-shader-stamp:00ff"), None);
+    assert_eq!(find_shader_stamp(b"cn-shader-stamp:0000000000000XYZ"), None);
+}
+
+#[test]
 fn find_subslice_locates_and_reports_absence() {
     assert_eq!(find_subslice(b"abcdef", b"cd"), Some(2));
     assert_eq!(find_subslice(b"abcdef", b"abc"), Some(0));
@@ -330,34 +319,16 @@ fn backend_label_covers_each_platform() {
     assert_eq!(backend_label("metal"), "Metal (MSL)");
     assert_eq!(backend_label("directx"), "DirectX (DXIL)");
     assert_eq!(backend_label("vulkan"), "Vulkan (SPIR-V)");
+    assert_eq!(backend_label("webgpu"), "WebGPU (WGSL)");
 }
 
 #[test]
-fn default_icon_is_a_nonempty_png() {
-    // The bundled fallback must be a real PNG so sips can rasterize it into
-    // the iconset ladder; a missing/corrupt file would fail every export
-    // without an AppConfig icon.
-    assert!(DEFAULT_ICON_PNG.len() > 1024);
-    assert_eq!(&DEFAULT_ICON_PNG[..8], b"\x89PNG\r\n\x1a\n");
-}
-
-#[test]
-fn copy_runtime_sidecars_is_a_noop_without_dlls() {
-    // The macOS / Linux case: no sibling `.dll`, no `D3D12/`.
+fn copy_runtime_sidecars_is_a_noop_without_a_runtime_directory() {
+    // macOS and Linux, and a Windows project that vendored nothing.
     let tmp = tempfile::tempdir().unwrap();
-    let src = tmp.path().join("src");
-    fs::create_dir_all(&src).unwrap();
-    fs::write(src.join("concinnity-player"), b"exe").unwrap();
-    fs::write(src.join("libconcinnity_ffi.dylib"), b"x").unwrap();
-
     let dest = tmp.path().join("dest");
     fs::create_dir_all(&dest).unwrap();
-    copy_runtime_sidecars(
-        &src.join("concinnity-player"),
-        Some(Platform::Metal.into()),
-        &dest,
-    )
-    .unwrap();
+    copy_runtime_sidecars(None, Some(Platform::Metal.into()), &dest).unwrap();
     assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
 }
 
@@ -382,15 +353,6 @@ fn derive_identifier_reduces_names_to_bundle_id_form() {
     );
     assert_eq!(derive_identifier("***"), "gg.concinnity.app");
     assert_eq!(derive_identifier(""), "gg.concinnity.app");
-}
-
-#[test]
-fn xml_escape_escapes_every_entity() {
-    assert_eq!(
-        xml_escape(r#"<a href="x">Tom & Jerry's</a>"#),
-        "&lt;a href=&quot;x&quot;&gt;Tom &amp; Jerry&apos;s&lt;/a&gt;"
-    );
-    assert_eq!(xml_escape("plain"), "plain");
 }
 
 #[test]
@@ -438,13 +400,16 @@ fn read_runtime_platforms_reads_a_stamp_or_warns_none() {
     let stamped = tmp.path().join("stamped");
     fs::write(&stamped, b"junk cn-runtime-platform:metal,vulkan\0 junk").unwrap();
     assert_eq!(
-        read_runtime_platforms(&stamped).unwrap(),
+        read_runtime_platforms(&fs::read(&stamped).unwrap(), &stamped).unwrap(),
         Some([Platform::Metal, Platform::Vulkan].into_iter().collect())
     );
 
     let unstamped = tmp.path().join("unstamped");
     fs::write(&unstamped, b"no marker in here").unwrap();
-    assert_eq!(read_runtime_platforms(&unstamped).unwrap(), None);
+    assert_eq!(
+        read_runtime_platforms(&fs::read(&unstamped).unwrap(), &unstamped).unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -460,55 +425,42 @@ fn copy_blobs_takes_only_integer_named_files() {
     let dst = tmp.path().join("out");
     let count = copy_blobs(&src, &dst).unwrap();
     assert_eq!(count, 2);
-    assert!(dst.is_dir(), "an overflowing world ships a directory");
     assert_eq!(fs::read(dst.join("0")).unwrap(), b"blob0");
     assert_eq!(fs::read(dst.join("12")).unwrap(), b"blob12");
     assert!(!dst.join("default_vert.air").exists());
     assert!(!dst.join("settings").exists());
 }
 
-// A world that fits in one blob ships as a file named `data`, which is what
-// keeps a small game's bundle from carrying integer-named files at all.
+// A world that fits in one blob still ships a `data/` directory, which is where
+// the exported shaders sit beside it.
 #[test]
-fn a_single_blob_world_ships_as_one_file() {
+fn a_single_blob_world_ships_a_directory() {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("data");
     fs::create_dir_all(&src).unwrap();
     fs::write(src.join("0"), b"blob0").unwrap();
-    fs::write(src.join("default_vert.air"), b"scratch").unwrap();
 
     let dst = tmp.path().join("bundle").join("data");
     assert_eq!(copy_blobs(&src, &dst).unwrap(), 1);
-    assert!(dst.is_file(), "one blob ships as the `data` file itself");
-    assert_eq!(fs::read(&dst).unwrap(), b"blob0");
+    assert_eq!(fs::read(dst.join("0")).unwrap(), b"blob0");
 }
 
-// The two forms occupy the same name, so a re-export across the boundary
-// has to clear whatever the last one left rather than write a file over a
-// directory (or leave a stale `1` beside a now-single blob).
+// A re-export replaces the blobs whole, so a world that shrank leaves no stale
+// overflow blob behind.
 #[test]
-fn re_exporting_across_the_form_boundary_replaces_the_previous_shape() {
+fn re_exporting_a_smaller_world_drops_the_stale_blobs() {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("data");
     fs::create_dir_all(&src).unwrap();
     fs::write(src.join("0"), b"blob0").unwrap();
     fs::write(src.join("1"), b"blob1").unwrap();
     let dst = tmp.path().join("bundle").join("data");
-
     assert_eq!(copy_blobs(&src, &dst).unwrap(), 2);
-    assert!(dst.is_dir());
 
-    // The world shrinks to one blob: the directory gives way to a file.
     fs::remove_file(src.join("1")).unwrap();
     assert_eq!(copy_blobs(&src, &dst).unwrap(), 1);
-    assert!(dst.is_file());
-    assert_eq!(fs::read(&dst).unwrap(), b"blob0");
-
-    // ...and back the other way.
-    fs::write(src.join("1"), b"blob1").unwrap();
-    assert_eq!(copy_blobs(&src, &dst).unwrap(), 2);
-    assert!(dst.is_dir());
-    assert_eq!(fs::read(dst.join("1")).unwrap(), b"blob1");
+    assert!(dst.join("0").is_file());
+    assert!(!dst.join("1").exists());
 }
 
 // A build that produced nothing is caught here rather than shipping a
@@ -576,7 +528,7 @@ fn zip_tree_archives_under_a_top_folder() {
     fs::write(bundle.join("data").join("0"), b"blob").unwrap();
 
     let zip_path = tmp.path().join("My-Game-1.0.0-mac.zip");
-    zip_tree(&bundle, "My-Game", "My-Game", &zip_path).unwrap();
+    zip_tree(&bundle, "My-Game", Some("My-Game"), &zip_path).unwrap();
 
     let file = fs::File::open(&zip_path).unwrap();
     let mut archive = zip::ZipArchive::new(file).unwrap();
@@ -597,45 +549,10 @@ fn zip_tree_archives_under_a_top_folder() {
     assert_eq!(exe.unix_mode().map(|m| m & 0o777), Some(0o755));
 }
 
-#[test]
-fn build_icns_rejects_a_missing_source_before_running_tools() {
-    let tmp = tempfile::tempdir().unwrap();
-    let err = build_icns(&tmp.path().join("missing.png"), tmp.path(), "slug").unwrap_err();
-    assert_eq!(err.kind(), io::ErrorKind::NotFound);
-}
-
-#[test]
-fn run_tool_reports_success_failure_and_missing() {
-    // A tool that exits 0 succeeds; a non-zero exit is surfaced as an error
-    // naming the tool. `true`/`false` are not reliably on PATH on Windows
-    // (they exist only under a Unix shell), so drive the exit code through
-    // the platform shell, which always resolves.
-    #[cfg(windows)]
-    {
-        run_tool("cmd", &["/C", "exit 0"]).unwrap();
-        let err = run_tool("cmd", &["/C", "exit 1"]).unwrap_err();
-        assert!(err.to_string().contains("cmd"), "got: {err}");
-    }
-    #[cfg(not(windows))]
-    {
-        run_tool("true", &[]).unwrap();
-        let err = run_tool("false", &[]).unwrap_err();
-        assert!(err.to_string().contains("false"), "got: {err}");
-    }
-    // A missing program is surfaced as an error rather than a panic. How
-    // it is reported is platform-dependent: some spawn paths fail to spawn
-    // (ErrorKind::NotFound -> "failed to run"), others run and exit non-zero
-    // (127 -> "`prog` failed"). Both name the tool, so assert on that.
-    let err = run_tool("cn-nonexistent-tool-xyz", &[]).unwrap_err();
-    assert!(
-        err.to_string().contains("cn-nonexistent-tool-xyz"),
-        "got: {err}"
-    );
-}
-
 #[cfg(unix)]
 #[test]
 fn make_executable_sets_the_exec_bit() {
+    use super::files::make_executable;
     use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let f = tmp.path().join("player");
@@ -664,21 +581,8 @@ fn export_portable_assembles_folder_and_zip() {
     let out = tmp.path().join("out");
     fs::create_dir_all(&out).unwrap();
 
-    let meta = AppMeta {
-        display_name: "My Game".to_string(),
-        identifier: "gg.studio.mg".to_string(),
-        version: "1.0.0".to_string(),
-        icon: None,
-    };
-    export_portable(
-        &meta,
-        &runtime,
-        Some(Platform::Metal.into()),
-        &out,
-        &data,
-        true,
-    )
-    .unwrap();
+    let built = built_my_game(data);
+    export_folder(&built, &runtime, Some(Platform::Metal.into()), &out, true).unwrap();
 
     let bundle = out.join("My-Game");
     let exe = bundle.join(exe_file_name("My-Game"));
@@ -688,73 +592,28 @@ fn export_portable_assembles_folder_and_zip() {
     assert!(bundle.join("data").join("1").exists());
     // Build scratch is not packaged.
     assert!(!bundle.join("data").join("scratch.air").exists());
-
-    // The versioned archive was written beside the folder.
-    let stem = artifact_stem(&meta, platform_tag(std::env::consts::OS));
-    assert!(out.join(format!("{stem}.zip")).exists(), "zip missing");
-}
-
-// The full `.app` assembly, including the bundled default `.icns` icon
-// ladder (sips + iconutil). macOS-only: it shells out to the stock Apple
-// icon tools, which do not exist on the Linux CI runner.
-#[cfg(target_os = "macos")]
-#[test]
-fn export_macos_builds_app_bundle_with_default_icon() {
-    let tmp = tempfile::tempdir().unwrap();
-    let data = tmp.path().join("data");
-    fs::create_dir_all(&data).unwrap();
-    fs::write(data.join("0"), b"blob0").unwrap();
-
-    let runtime = tmp.path().join("concinnity-player");
-    fs::write(&runtime, b"runtime-bin").unwrap();
-
-    let out = tmp.path().join("out");
-    fs::create_dir_all(&out).unwrap();
-
-    let meta = AppMeta {
-        display_name: "My Game".to_string(),
-        identifier: "gg.studio.mg".to_string(),
-        version: "1.0.0".to_string(),
-        icon: None,
-    };
-    // No AppConfig icon -> the bundled default flows through the icon
-    // pipeline. make_zip on, make_dmg off (dmg needs a slow hdiutil).
-    export_macos(&meta, &runtime, &out, &data, true, false).unwrap();
-
-    let app = out.join("My-Game.app");
-    assert!(app.join("Contents/MacOS/My-Game").exists(), "exe missing");
-    // One blob, so the bundle carries `data` as a file rather than a
-    // directory -- the form the player reads as blob 0 directly.
-    let data_entry = app.join("Contents/Resources/data");
-    assert!(data_entry.is_file(), "blob missing");
-    assert_eq!(fs::read(&data_entry).unwrap(), b"blob0");
-    assert!(
-        app.join("Contents/Resources/My-Game.icns").exists(),
-        "icns missing"
+    assert_eq!(
+        fs::read(StateTree::at(&bundle).shipped_shaders_path()).unwrap(),
+        b"shaders"
     );
 
-    let plist = fs::read_to_string(app.join("Contents/Info.plist")).unwrap();
-    assert!(plist.contains("<string>My-Game.icns</string>"));
-    assert!(plist.contains("gg.studio.mg"));
-
-    let stem = artifact_stem(&meta, platform_tag(std::env::consts::OS));
+    // The versioned archive was written beside the folder.
+    let stem = artifact_stem(&built.meta, platform_tag(std::env::consts::OS));
     assert!(out.join(format!("{stem}.zip")).exists(), "zip missing");
 }
 
-// The icon ladder rasterizes a real PNG into an `.icns` via sips + iconutil.
-// macOS-only for the same reason as the `.app` test.
-#[cfg(target_os = "macos")]
-#[test]
-fn build_icns_produces_an_icns_from_a_valid_png() {
-    let tmp = tempfile::tempdir().unwrap();
-    let src = tmp.path().join("icon.png");
-    fs::write(&src, DEFAULT_ICON_PNG).unwrap();
-    let resources = tmp.path().join("Resources");
-    fs::create_dir_all(&resources).unwrap();
-
-    let name = build_icns(&src, &resources, "app").unwrap();
-    assert_eq!(name, "app.icns");
-    assert!(resources.join("app.icns").exists());
+// "My Game" built into `data`, with "shaders" as its compiled shaders.
+pub(super) fn built_my_game(data_dir: PathBuf) -> Built {
+    Built {
+        meta: AppMeta {
+            display_name: "My Game".to_string(),
+            identifier: "gg.studio.mg".to_string(),
+            version: "1.0.0".to_string(),
+            icon: None,
+        },
+        data_dir,
+        shaders: b"shaders".to_vec(),
+    }
 }
 
 #[test]

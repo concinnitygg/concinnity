@@ -13,7 +13,7 @@ use super::StateTree;
 
 /// The state tree an installed executable runs against: the content beside the
 /// executable, with the runtime-writable state (`saves/`, `settings`,
-/// `crashes/`) redirected under `per_user_base` when the content directory
+/// the crash log) redirected under `per_user_base` when the content directory
 /// cannot be written. When the content directory is writable both stay beside
 /// the data, preserving the single-folder layout.
 ///
@@ -112,6 +112,14 @@ pub fn per_user_base() -> Option<PathBuf> {
     non_empty_env("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| non_empty_env("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))
+}
+
+/// The platform base for per-user application state. A target that is neither
+/// Unix nor Windows (such as `wasm32-unknown-unknown` or WASI) has none, so the
+/// writable state stays beside the data.
+#[cfg(not(any(windows, unix)))]
+pub fn per_user_base() -> Option<PathBuf> {
+    None
 }
 
 // An environment variable's value when set and non-empty, so a base is never

@@ -11,7 +11,7 @@ use concinnity_engine::gfx::view_modes::{ShowFlags, ViewMode};
 use concinnity_engine::input::keymap::Bindable;
 use concinnity_engine::launch::LaunchRequest;
 use concinnity_engine::protocol::ViewOverrides;
-use concinnity_engine::settings::SettingKey;
+use concinnity_engine::settings::{DisabledSettingRows, SettingKey};
 use serde_json::{Value, json};
 
 use crate::debug::call::Call;
@@ -68,7 +68,7 @@ const SHOW_FLAGS: [&str; ShowFlags::NAMED.len()] = {
 pub(in crate::debug) const VERBS: &[Verb] = &[
     Verb {
         name: "quality-set",
-        description: "Step the quality preset, a quality feature toggle, or a quality knob live, the way the settings menu does. A setting a launch flag fixed for the run is refused.",
+        description: "Step the quality preset, a quality feature toggle, or a quality knob live, the way the settings menu does. A setting a launch flag fixed for the run, or one disabled in this run, such as one the device cannot provide, is refused.",
         access: Access::Mutating,
         params: &[
             required(
@@ -159,7 +159,8 @@ fn quality_set(call: &Call<'_>, args: Args) -> Reply {
 }
 
 // Send a quality step the settings drain would apply, or refuse a row a launch
-// flag fixed for this run, which the drain would ignore.
+// flag fixed for this run or one the settings system disabled, such as a row
+// this device cannot provide, which the drain would ignore.
 fn send_quality_step(world: &mut World, setting: SettingKey, op: SettingOp) -> Result<(), String> {
     if world
         .resource::<LaunchRequest>()
@@ -167,6 +168,15 @@ fn send_quality_step(world: &mut World, setting: SettingKey, op: SettingOp) -> R
     {
         return Err(format!(
             "quality-set: '{}' is fixed by a launch flag for this run",
+            setting.as_str()
+        ));
+    }
+    if world
+        .resource::<DisabledSettingRows>()
+        .is_some_and(|rows| rows.0.contains(&setting))
+    {
+        return Err(format!(
+            "quality-set: '{}' is disabled in this run",
             setting.as_str()
         ));
     }
@@ -369,6 +379,27 @@ mod tests {
             assert!(error.is_err(), "{name}");
         }
         assert!(sent(&engine).is_empty());
+    }
+
+    // A quality row the device cannot provide is refused rather than queued for
+    // the drain to drop.
+    #[test]
+    fn quality_set_refuses_a_row_the_device_cannot_provide() {
+        let mut world = World::new();
+        world.insert_resource(DisabledSettingRows(
+            [SettingKey::RayTracedReflections].into_iter().collect(),
+        ));
+        let mut engine = Engine::new(world);
+        let error = engine.call(
+            "quality-set",
+            &json!({ "setting": "ray_traced_reflections" }),
+        );
+        assert!(error.unwrap_err().contains("is disabled in this run"));
+        assert!(sent(&engine).is_empty());
+        assert_eq!(
+            engine.call("quality-set", &json!({ "setting": "ssao" })),
+            Ok(json!({ "queued": true }))
+        );
     }
 
     #[test]

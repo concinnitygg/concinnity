@@ -15,6 +15,8 @@ use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::render_types::LineVertex;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::buffers::align_up;
+use concinnity_engine::render::shader::pipeline_set::PipelineHost as _;
+use concinnity_engine::render::shader::reload::FailedBuild;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -23,9 +25,10 @@ use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::com;
 use crate::directx::builtin_shaders;
 use crate::directx::builtin_shaders::CompileProgram;
-use crate::directx::context::{DxContext, align256, dump_on_err};
+use crate::directx::context::{DxContext, align256};
 use crate::directx::descriptor_slot::{DescriptorTables, SrvSlot};
 use crate::directx::error::map_hresult;
+use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::pso::{Blend, GraphicsPso, Raster};
 use crate::directx::root_sig::{RootSig, Visibility};
 use crate::directx::texture::HDR_FORMAT;
@@ -42,17 +45,18 @@ pub(in crate::directx) use concinnity_engine::render::uniforms::LineView;
 
 // Line-pass state on the context: the resources, built on the first frame that
 // submits lines so a world that never draws any pays nothing, plus the
-// build-failure latch that keeps a broken build from re-reporting every frame.
+// build-failure latch that keeps a broken build from re-reporting every frame
+// until a shader reload.
 pub(in crate::directx) struct LineState {
     pub resources: Option<LineResources>,
-    pub build_failed: bool,
+    pub failed: FailedBuild,
 }
 
 impl LineState {
     pub(in crate::directx) fn empty() -> Self {
         Self {
             resources: None,
-            build_failed: false,
+            failed: FailedBuild::default(),
         }
     }
 }
@@ -61,7 +65,7 @@ impl LineState {
 // per-frame view CBV ring, and the per-frame ribbon-vertex upload ring. Nothing
 // here is sized off the render target, so a swapchain resize leaves it intact.
 pub(in crate::directx) struct LineResources {
-    root_sig: ID3D12RootSignature,
+    pub(in crate::directx) root_sig: ID3D12RootSignature,
     pub(in crate::directx) pso: ID3D12PipelineState,
 
     // Per-frame view CBV (single 80-byte block), persistently mapped.
@@ -79,15 +83,12 @@ pub(in crate::directx) struct LineResources {
 impl LineResources {
     fn new(
         alloc: &DeviceAllocator,
-        msaa_samples: u32,
+        env: &DxPipelineEnv,
         depth_srv_gpu: SrvSlot,
-        info_queue: Option<&ID3D12InfoQueue>,
         hot_reload: bool,
     ) -> RenderResult<Self> {
-        let device = alloc.device();
-        let (vs, ps) = compile_line_shaders(msaa_samples, hot_reload)?;
-        let root_sig = dump_on_err(info_queue, create_line_root_signature(device))?;
-        let pso = dump_on_err(info_queue, create_line_pso(device, &root_sig, &vs, &ps))?;
+        let root_sig = env.checked(create_line_root_signature(&env.device))?;
+        let pso = build_line_pso(env, &root_sig, hot_reload)?;
 
         let view_size = align256(size_of::<LineView>() as u64);
         let frames = alloc.frames_in_flight();
@@ -119,35 +120,24 @@ impl LineResources {
     }
 }
 
-// Compile the line vertex + fragment shaders; the MSAA variant keeps the
-// fragment shader's depth SRV declaration in sync with the resource's sample
-// count. Used by the lazy build and by shader hot-reload.
-fn compile_line_shaders(msaa_samples: u32, hot_reload: bool) -> RenderResult<(Vec<u8>, Vec<u8>)> {
+// The line PSO over `root_sig`, from the sources `hot_reload` selects; the
+// MSAA variant keeps the fragment shader's depth SRV declaration in sync with
+// the resource's sample count. The lazy build and a shader reload both build
+// through it.
+pub(in crate::directx) fn build_line_pso(
+    env: &DxPipelineEnv,
+    root_sig: &ID3D12RootSignature,
+    hot_reload: bool,
+) -> RenderResult<ID3D12PipelineState> {
     let vs = builtin_shaders::LINE_VERT.compile(hot_reload)?;
     let ps = builtin_shaders::LINE_FRAG
-        .at(msaa_samples > 1)
+        .at(env.msaa())
         .compile(hot_reload)?;
-    Ok((vs, ps))
-}
-
-// Rebuild the line PSO against fresh shader source. Called from the DirectX
-// shader hot-reload pass; the root signature is reused.
-pub(in crate::directx) fn rebuild_line_pso(
-    device: &ID3D12Device,
-    lines: &LineResources,
-    msaa_samples: u32,
-    hot_reload: bool,
-    info_queue: Option<&ID3D12InfoQueue>,
-) -> RenderResult<ID3D12PipelineState> {
-    let (vs, ps) = compile_line_shaders(msaa_samples, hot_reload)?;
-    dump_on_err(
-        info_queue,
-        create_line_pso(device, &lines.root_sig, &vs, &ps),
-    )
+    env.checked(create_line_pso(&env.device, root_sig, &vs, &ps))
 }
 
 // Root-signature layout (binds 1:1 with the `line.hlsl` declarations, whose
-// `register()` annotations `DXIL_ENTRY_ABI` in build.rs pins):
+// `register()` annotations the `DXIL_ENTRY_ABI` tests pin):
 //   [0] root CBV   LineView (per-frame)
 //   [1] table   scene depth SRV (Texture2D[MS]<float>)
 // No sampler: the fragment shader `Load`s the depth texel under the pixel.
@@ -258,23 +248,24 @@ impl LineUpload {
 
 impl DxContext {
     // Build the line resources if this frame has lines to draw and they are
-    // not built yet. A failed build latches, so the error is reported once and
-    // the pass stays skipped for the rest of the run.
+    // not built yet. A failed build latches until a shader reload, so the
+    // error is reported once and the pass stays skipped meanwhile.
     pub(in crate::directx) fn ensure_line_pipeline(&mut self, has_lines: bool) {
-        if !has_lines || self.lines.resources.is_some() || self.lines.build_failed {
+        if !has_lines
+            || self.lines.resources.is_some()
+            || self.lines.failed.blocks(self.hot_reload.generation)
+        {
             return;
         }
-        let info_queue = self.hw.info_queue.clone();
         match LineResources::new(
             &self.hw.alloc,
-            self.targets.hdr.msaa_samples,
+            &self.pipeline_env(),
             self.targets.main_depth_srv_gpu,
-            info_queue.as_ref(),
             self.hot_reload.enabled,
         ) {
             Ok(r) => self.lines.resources = Some(r),
             Err(e) => {
-                self.lines.build_failed = true;
+                self.lines.failed.fail(self.hot_reload.generation);
                 tracing::error!("line pipeline: {}", e);
             }
         }

@@ -4,10 +4,10 @@
 //! nothing and the lock is held only while one line is formatted. Purely
 //! passive: it sees only events other code already emits.
 
+use concinnity_host::clock::Instant;
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::Instant;
 
 pub(crate) const RING_CAPACITY: usize = 256;
 pub(crate) const MAX_LINE_BYTES: usize = 256;

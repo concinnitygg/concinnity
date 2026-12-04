@@ -1,4 +1,4 @@
-//! The process panic hook: writes a crash report (and a minidump where
+//! The process panic hook: writes the crash log (and a minidump where
 //! supported), then chains to the previously installed hook so the standard
 //! stderr message and unwind behavior are unchanged. A reentry guard plus
 //! `catch_unwind` keep a fault inside the reporting path from recursing; its
@@ -23,6 +23,8 @@ pub(crate) fn install() {
         let prev = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             if !IN_HOOK.swap(true, Ordering::SeqCst) {
+                #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+                report_to_console(info);
                 let body = std::panic::AssertUnwindSafe(|| report_panic(info));
                 let _ = std::panic::catch_unwind(body);
                 IN_HOOK.store(false, Ordering::SeqCst);
@@ -32,20 +34,31 @@ pub(crate) fn install() {
     });
 }
 
+// The standard hook writes to stderr, which a browser does not show, so the
+// panic goes to the console before the crash report, which may fail.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+fn report_to_console(info: &PanicHookInfo<'_>) {
+    let message = payload_message(info);
+    let line = match info.location() {
+        Some(at) => format!("panicked at {at}: {message}"),
+        None => format!("panicked: {message}"),
+    };
+    concinnity_host::console::write(concinnity_host::console::Level::Error, &line);
+}
+
 fn report_panic(info: &PanicHookInfo<'_>) {
     let mut report = CrashReport::gather(ReportKind::Panic, payload_message(info));
     report.thread = std::thread::current().name().map(str::to_owned);
     report.location = info.location().map(ToString::to_string);
     report.backtrace = Some(std::backtrace::Backtrace::force_capture().to_string());
 
-    let Some(dir) = super::report_dir() else {
+    let Some(log) = super::log_path() else {
         return;
     };
-    let stem = write::unique_stem(&dir, &report.file_stem());
-    if write::write_report_named(&dir, &stem, &report).is_ok() {
+    let mode = write::LOG.log_write();
+    if write::write_report(&log, &report, mode).is_ok() && write::DUMP.claim() {
         #[cfg(any(target_os = "macos", target_os = "windows"))]
-        super::minidump::write_self_dump(&dir, &stem);
-        write::prune(&dir, write::RETAINED_REPORTS);
+        super::minidump::write_self_dump(&log);
     }
 }
 

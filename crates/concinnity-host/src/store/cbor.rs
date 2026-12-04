@@ -1,6 +1,7 @@
-//! CBOR on disk for small persisted files: the settings store, story saves and
-//! behavior state. Each reads as absent on a missing or corrupt file, and a
-//! write creates the parent directory.
+//! CBOR for small persisted records: the settings store, story saves and
+//! behavior state, as files or wherever else a store keeps its records. Each
+//! reads as absent when missing or corrupt, and a file write creates the
+//! parent directory.
 
 use std::path::Path;
 
@@ -8,15 +9,41 @@ use std::path::Path;
 /// naming `what` when it is present but unreadable, so a truncated or
 /// incompatible file starts fresh rather than failing the caller.
 pub fn read<T: serde::de::DeserializeOwned>(path: &Path, what: &str) -> Option<T> {
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+    decode_read(read_bytes(path), what)
+}
+
+/// The record a read returned, decoded: `None` when there was none, and `None`
+/// with a warning naming `what` when it could not be read or decoded.
+pub fn decode_read<T: serde::de::DeserializeOwned>(
+    read: std::io::Result<Option<Vec<u8>>>,
+    what: &str,
+) -> Option<T> {
+    match read {
+        Ok(bytes) => decode(&bytes?, what),
         Err(e) => {
             tracing::warn!("{what} unreadable, starting fresh: {e}");
-            return None;
+            None
         }
-    };
-    match ciborium::from_reader(&bytes[..]) {
+    }
+}
+
+/// The bytes of the file at `path`, or `None` when there is none.
+///
+/// # Errors
+///
+/// Returns an error if the file is there but cannot be read.
+pub fn read_bytes(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Read `bytes` as CBOR. `None` with a warning naming `what` when they do not
+/// decode, so a truncated or incompatible record starts fresh.
+pub fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8], what: &str) -> Option<T> {
+    match ciborium::from_reader(bytes) {
         Ok(value) => Some(value),
         Err(e) => {
             tracing::warn!("{what} unreadable, starting fresh: {e}");
@@ -35,7 +62,11 @@ pub fn write<T: serde::Serialize>(path: &Path, value: &T) -> std::io::Result<()>
 }
 
 /// `value` as the CBOR bytes `write` stores, for a caller that writes elsewhere.
-pub(crate) fn encode<T: serde::Serialize>(value: &T) -> std::io::Result<Vec<u8>> {
+///
+/// # Errors
+///
+/// Returns an error if `value` does not encode.
+pub fn encode<T: serde::Serialize>(value: &T) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     ciborium::into_writer(value, &mut bytes).map_err(std::io::Error::other)?;
     Ok(bytes)

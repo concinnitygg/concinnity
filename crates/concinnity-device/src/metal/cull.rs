@@ -941,7 +941,11 @@ impl MtlContext {
             },
             CULL_COMPACT_PARAMS_INDEX,
         );
-        dispatch_groups(enc, [bucket_count.min(64) + 1, 1, 1], SCAN_GROUP);
+        dispatch_groups(
+            enc,
+            [render_types::scan_groups(bucket_count), 1, 1],
+            SCAN_GROUP,
+        );
         enc.set_pipeline(scatter);
         enc.set_value(
             &ScatterParams {
@@ -1138,13 +1142,8 @@ impl MtlContext {
 
         // Same cascade set the shadow render pass refreshes this frame; a skipped
         // cascade keeps its prior depth slice, so its cull dispatch + ICB lists
-        // are left untouched.
-        let all = (1u32 << NUM_SHADOW_CASCADES) - 1;
-        let mask = if self.state.planner.shadow.cascade_mask == 0 {
-            all
-        } else {
-            self.state.planner.shadow.cascade_mask
-        };
+        // are left untouched. An empty set culls none.
+        let mask = self.state.planner.shadow.cascade_mask;
         let mut cascades = [ViewCull::empty(); NUM_SHADOW_CASCADES];
         let mut kept = 0;
         for c in 0..NUM_SHADOW_CASCADES {

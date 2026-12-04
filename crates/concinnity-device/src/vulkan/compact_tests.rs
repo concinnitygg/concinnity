@@ -129,12 +129,12 @@ fn pipeline(gpu: &TestGpu, layout: vk::PipelineLayout, spirv: &[u8]) -> vk::Pipe
 }
 
 #[test]
-fn the_kernels_pack_every_list_as_the_spec_does() {
+fn the_kernels_pack_every_list_as_the_spec_does_on_gpu() {
     pack_and_check(300);
 }
 
 #[test]
-fn the_scan_carries_totals_across_its_passes() {
+fn the_scan_carries_totals_across_its_passes_on_gpu() {
     // 130 groups a stream: two full scan passes and a partial third.
     pack_and_check(8300);
 }
@@ -477,7 +477,7 @@ fn shadow_records(records: u32) -> (Vec<GpuObjectData>, Vec<GpuDrawArgs>, Vec<u3
 }
 
 #[test]
-fn the_shadow_cull_counts_what_it_keeps_as_the_spec_does() {
+fn the_shadow_cull_counts_what_it_keeps_as_the_spec_does_on_gpu() {
     concinnity_shader::require_dxc!();
     let Some(gpu) = test_gpu() else {
         return;

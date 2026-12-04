@@ -17,6 +17,7 @@ pub use camera::{CameraInputs, FrameCamera, Jitter};
 use concinnity_core::math::SaturatingFrom;
 pub use drive::{FrameDevice, camera_inputs, drive_frame};
 pub use screen::{ScreenBlend, ScreenReads};
+use shadow::ShadowDraws;
 pub use shadow::{ShadowFrame, ShadowPlan};
 pub use temporal::TemporalState;
 use view::ViewInputs;
@@ -264,6 +265,14 @@ impl FramePlanner {
         &self.temporal
     }
 
+    /// Whether a frame has been planned and executed: from then on the shadow
+    /// block comes from a planned frame rather than the empty set, and
+    /// whatever that frame's shadow pass drew is queued ahead of work recorded
+    /// after it, such as a probe face.
+    pub fn frame_finished(&self) -> bool {
+        self.passes.is_some()
+    }
+
     /// Which passes the last finished frame ran, and why; `None` before one
     /// finishes.
     pub fn passes(&self) -> Option<&PassDecisions> {
@@ -372,6 +381,11 @@ impl FramePlanner {
             relevant,
         };
         let passes = PassDecisions::select(&selection);
+        self.shadow.settle(ShadowDraws {
+            cascades: passes.get(PassId::Shadow).runs,
+            far: passes.get(PassId::FarShadow).runs,
+            spots: passes.get(PassId::SpotShadow).runs,
+        });
         let graph_inputs = passes.graph_inputs(&selection);
         self.shadow.set_probe(
             c.prop_probe

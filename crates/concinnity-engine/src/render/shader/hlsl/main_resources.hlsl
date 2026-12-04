@@ -208,9 +208,26 @@ SamplerState cube_sampler : register(s2);
 [[vk::binding(20, 0)]] SamplerState linear_sampler : register(s2);
 
 [[vk::binding(0, 1)]] StructuredBuffer<GpuObjectData> objects_sb : register(t0, space1);
+#ifdef CN_BACKEND_WEBGPU
+// WGSL has no arrays of textures, so the pool's textures sit in one texture
+// array per size class, and each pool index finds its class and layer in
+// `pool_layers`: the class in the high 16 bits, the layer in the low.
+#define POOL_CLASSES 6
+[[vk::binding(1, 1)]] StructuredBuffer<uint> pool_layers : register(t1, space1);
+#define POOL_CLASS(n) \
+    [[vk::binding(4 + n, 1)]] Texture2DArray<float4> pool_class##n
+POOL_CLASS(0);
+POOL_CLASS(1);
+POOL_CLASS(2);
+POOL_CLASS(3);
+POOL_CLASS(4);
+POOL_CLASS(5);
+#undef POOL_CLASS
+#else
 // Bindless texture pool: [albedo textures..] ++ [normal maps..]. The object
 // record's albedo_index / normal_index address it directly.
 [[vk::binding(1, 1)]] Texture2D<float4> tex_pool[] : register(t1, space1);
+#endif
 // The material parameter table, indexed by GpuObjectData.params_index.
 [[vk::binding(2, 1)]] StructuredBuffer<GpuMaterialParams> material_params_sb : register(t2, space1);
 // The shared vertex stream as floats, where a planet tile's morph reads its
@@ -279,6 +296,30 @@ static ViewUniforms surface_view;
 #define CANOPY_TABLES canopy_tables_sb
 #define probe_cube_sampler cube_sampler
 
+#ifdef CN_BACKEND_WEBGPU
+float4 pool_sample_grad(uint idx, float2 uv, float2 dx, float2 dy)
+{
+    uint entry = pool_layers[idx];
+    float3 at = float3(uv, float(entry & 0xffffu));
+    // The class can differ between neighboring pixels, so every branch takes
+    // the gradients its caller computed outside the branch.
+    switch (entry >> 16)
+    {
+    case 0: return pool_class0.SampleGrad(linear_sampler, at, dx, dy);
+    case 1: return pool_class1.SampleGrad(linear_sampler, at, dx, dy);
+    case 2: return pool_class2.SampleGrad(linear_sampler, at, dx, dy);
+    case 3: return pool_class3.SampleGrad(linear_sampler, at, dx, dy);
+    case 4: return pool_class4.SampleGrad(linear_sampler, at, dx, dy);
+    case 5: return pool_class5.SampleGrad(linear_sampler, at, dx, dy);
+    // A class past POOL_CLASSES shows as magenta.
+    default: return float4(1.0, 0.0, 1.0, 1.0);
+    }
+}
+float4 pool_sample(uint idx, float2 uv)
+{
+    return pool_sample_grad(idx, uv, ddx(uv), ddy(uv));
+}
+#else
 float4 pool_sample(uint idx, float2 uv)
 {
     return tex_pool[NonUniformResourceIndex(idx)].Sample(linear_sampler, uv);
@@ -287,6 +328,7 @@ float4 pool_sample_grad(uint idx, float2 uv, float2 dx, float2 dy)
 {
     return tex_pool[NonUniformResourceIndex(idx)].SampleGrad(linear_sampler, uv, dx, dy);
 }
+#endif
 float shadow_map_cmp(float3 uv_layer, float ref)
 {
     return shadow_map.SampleCmp(shadow_sampler, uv_layer, ref);

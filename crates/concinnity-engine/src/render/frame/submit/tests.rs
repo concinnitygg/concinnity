@@ -145,8 +145,8 @@ fn captured(capture: Option<&str>, fail: Option<RenderError>) -> Vec<Option<Stri
     assert!(snap.capture.is_none(), "a capture is taken once");
     let calls = state.lock().calls.clone();
     assert!(
-        !calls.iter().any(|c| matches!(c, Call::Screenshot(_))),
-        "a frame capture never takes the blocking screenshot"
+        !calls.iter().any(|c| matches!(c, Call::RequestCapture(_))),
+        "a frame capture rides its own frame, not a request for the next one"
     );
     calls
         .into_iter()

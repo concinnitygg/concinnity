@@ -5,17 +5,18 @@
 //!
 //! Three interchangeable backends sit behind the `UpscaleBackend` trait:
 //!   fsr   AMD FidelityFX FSR (cross-vendor; `ffx_api` VK)
-//!   dlss  NVIDIA DLSS via raw NGX (RTX only; `cfg(ngx_sdk_bundled)`)
+//!   dlss  NVIDIA DLSS via Streamline (RTX on Windows only)
 //!   xess  Intel XeSS (cross-vendor; runtime libxess)
 //! The API-independent half of each lives in `crate::upscale_sdk`; these files
 //! hold the Vulkan resources, library loading and command recording.
 //! `build_upscaler` constructs the first backend that initializes, in the shared
 //! fallback order, and `VkContext::encode_upscale` drives whichever is active.
 //!
-//! DLSS and XeSS additionally need instance / device extensions (and, for XeSS,
-//! device features) enabled before the upscaler context exists. `UpscaleSdk` is
-//! queried up front (in `init.rs`, before `create_instance`) and threaded into
-//! `device::create_logical_device`; see its docs.
+//! XeSS additionally needs instance / device extensions and device features
+//! enabled before the upscaler context exists. `UpscaleSdk` is queried up front
+//! (in `init.rs`, before `create_instance`) and threaded into
+//! `device::create_logical_device`; see its docs. DLSS's are added by
+//! Streamline itself, which the instance and device are created through.
 
 use concinnity_core::math::narrow_f32;
 use std::cell::Cell;
@@ -34,20 +35,24 @@ use crate::vulkan::allocator::DeviceAllocator;
 use crate::vulkan::context::{HDR_FORMAT, VkContext};
 use crate::vulkan::graph_exec::GraphFrameParams;
 use crate::vulkan::owned::VkDevice;
+use crate::vulkan::reactive_mask::REACTIVE_MASK_FORMAT;
 use crate::vulkan::record::Recorder;
 use crate::vulkan::texture::{
-    GpuImage, ImageSpec, create_image, create_image_view, one_shot_submit,
+    GpuImage, ImageSpec, LayoutTransition, create_image, create_image_view, one_shot_submit,
 };
 
 pub(in crate::vulkan) use crate::upscale_sdk::ResolvedBackend;
 
-#[cfg(ngx_sdk_bundled)]
+#[cfg(windows)]
 mod dlss;
 mod fsr;
+mod record;
 mod xess;
 
+use record::{BarrierSync, ReactiveSource, UpscaleSources, image_barrier, record_upscale};
+
 // One render-resolution image handed to a backend's `dispatch`. FFX takes only
-// the image; NGX and XeSS describe each with its view, format and size.
+// the image; Streamline and XeSS describe each with its view, format and size.
 #[derive(Clone, Copy)]
 pub(in crate::vulkan) struct UpscaleImage {
     pub(in crate::vulkan) image: vk::Image,
@@ -82,7 +87,7 @@ pub(in crate::vulkan) trait UpscaleBackend {
     // projection so the jittered VP and the upscale agree (render pixels).
     fn jitter_offset(&self, frame_index: u32) -> [f32; 2];
     // This frame's jitter as the offset from the sample back to the pixel
-    // center in y-down render pixels, the convention FFX, NGX and XeSS share.
+    // center in y-down render pixels, the convention FFX, DLSS and XeSS share.
     // Set on the main thread before the parallel fan-out and read back on the
     // worker in `encode_upscale`.
     fn jitter(&self) -> &Cell<[f32; 2]>;
@@ -107,8 +112,7 @@ pub(in crate::vulkan) trait UpscaleBackend {
     fn destroy(&mut self);
 }
 
-// `xess_vk_image_view_info` (`xess_vk.h`) and `NVSDK_NGX_ImageViewInfo_VK`
-// (`nvsdk_ngx_defs_vk.h`), which XeSS 3.0.1 and NGX 1.5.0 lay out identically.
+// `xess_vk_image_view_info` (`xess_vk.h`) of XeSS 3.0.1.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct ImageViewInfo {
@@ -153,7 +157,7 @@ impl ImageViewInfo {
 
 // How a backend's vendor dispatch writes its output image: the stages and
 // accesses the barriers around the dispatch must declare, and the usage those
-// writes need. NGX clears the DLSS output inside `EvaluateFeature`, so that
+// writes need. DLSS clears its output inside the evaluate, so that
 // backend writes through a transfer clear as well as a storage write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::vulkan) struct OutputWrites {
@@ -173,7 +177,7 @@ impl OutputWrites {
     }
 
     // Storage writes plus a `vkCmdClearColorImage` on the output.
-    #[cfg(any(ngx_sdk_bundled, test))]
+    #[cfg(any(windows, test))]
     fn storage_and_clear() -> Self {
         Self {
             stage: vk::PipelineStageFlags::COMPUTE_SHADER | vk::PipelineStageFlags::TRANSFER,
@@ -226,7 +230,7 @@ pub(in crate::vulkan) struct UpscaleOutput {
 impl UpscaleOutput {
     // Create the image with the usage `writes` needs, transitioned
     // UNDEFINED -> GENERAL so the first dispatch finds it writable.
-    fn create(gpu: UpscalerGpu<'_>, size: (u32, u32), writes: OutputWrites) -> RenderResult<Self> {
+    fn create(gpu: OutputGpu<'_>, size: (u32, u32), writes: OutputWrites) -> RenderResult<Self> {
         let pooled = create_image(
             gpu.alloc,
             &ImageSpec {
@@ -245,10 +249,10 @@ impl UpscaleOutput {
             image_barrier(
                 rec,
                 image,
-                vk::ImageAspectFlags::COLOR,
                 LayoutTransition {
-                    from: vk::ImageLayout::UNDEFINED,
-                    to: vk::ImageLayout::GENERAL,
+                    old_layout: vk::ImageLayout::UNDEFINED,
+                    new_layout: vk::ImageLayout::GENERAL,
+                    aspect: vk::ImageAspectFlags::COLOR,
                 },
                 writes.acquire(
                     vk::PipelineStageFlags::TOP_OF_PIPE,
@@ -285,68 +289,29 @@ impl UpscaleOutput {
     }
 }
 
-// The layout change one `image_barrier` records.
-#[derive(Clone, Copy)]
-struct LayoutTransition {
-    from: vk::ImageLayout,
-    to: vk::ImageLayout,
-}
-
-// The source / destination stage + access scopes one `image_barrier`
-// synchronizes.
-#[derive(Clone, Copy)]
-struct BarrierSync {
-    src_stage: vk::PipelineStageFlags,
-    src_access: vk::AccessFlags,
-    dst_stage: vk::PipelineStageFlags,
-    dst_access: vk::AccessFlags,
-}
-
-// One image barrier with explicit stages/access (the upscalers read their
-// inputs in the COMPUTE stage; the generic `transition_image_layout` helper
-// targets FRAGMENT, which would not synchronize the compute reads).
-fn image_barrier(
-    rec: &Recorder<'_>,
-    image: vk::Image,
-    aspect: vk::ImageAspectFlags,
-    transition: LayoutTransition,
-    sync: BarrierSync,
-) {
-    let barrier = vk::ImageMemoryBarrier::default()
-        .old_layout(transition.from)
-        .new_layout(transition.to)
-        .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-        .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-        .image(image)
-        .subresource_range(vk::ImageSubresourceRange {
-            aspect_mask: aspect,
-            base_mip_level: 0,
-            level_count: 1,
-            base_array_layer: 0,
-            layer_count: 1,
-        })
-        .src_access_mask(sync.src_access)
-        .dst_access_mask(sync.dst_access);
-    rec.pipeline_barrier(
-        sync.src_stage,
-        sync.dst_stage,
-        &[],
-        &[],
-        std::slice::from_ref(&barrier),
-    );
-}
-
 // The vendor upscalers this process can load. The pre-backend probe reports
 // the same set, so the settings predict the choice this backend makes.
 // Probed once per process.
 pub(in crate::vulkan) fn availability() -> UpscalerAvailability {
     static AVAILABILITY: OnceLock<UpscalerAvailability> = OnceLock::new();
     *AVAILABILITY.get_or_init(|| UpscalerAvailability {
-        dlss: cfg!(ngx_sdk_bundled),
+        dlss: dlss_available(),
         xess: open_library(xess::LIBRARY).is_some(),
         fsr: open_library(fsr::LIBRARY).is_some()
             && fsr::UPSCALER_LIBRARY.is_none_or(|name| open_library(name).is_some()),
     })
+}
+
+// Whether DLSS can be offered: an NVIDIA adapter, and Streamline loads.
+fn dlss_available() -> bool {
+    #[cfg(windows)]
+    {
+        crate::upscale_sdk::streamline::available()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 // Load a vendor runtime library by file name from the executable's directory
@@ -357,6 +322,7 @@ fn open_library(name: &str) -> Option<libloading::Library> {
     unsafe { libloading::Library::new(name) }.ok()
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 impl SdkLibrary for libloading::Library {
     fn symbol(&self, name: &CStr) -> Option<*const c_void> {
         // SAFETY: the export is read as an address only; `entry_point` gives it a prototype.
@@ -378,6 +344,26 @@ pub(in crate::vulkan) struct UpscalerGpu<'a> {
     pub(in crate::vulkan) queue: vk::Queue,
 }
 
+impl<'a> UpscalerGpu<'a> {
+    fn for_output(self) -> OutputGpu<'a> {
+        OutputGpu {
+            alloc: self.alloc,
+            device: self.device,
+            command_pool: self.command_pool,
+            queue: self.queue,
+        }
+    }
+}
+
+// The handles `UpscaleOutput::create` allocates and first transitions with.
+#[derive(Clone, Copy)]
+struct OutputGpu<'a> {
+    alloc: &'a DeviceAllocator,
+    device: &'a ash::Device,
+    command_pool: vk::CommandPool,
+    queue: vk::Queue,
+}
+
 // Build the upscaler for the requested backend, falling through the shared
 // order when one cannot initialize. Returns the backend (`None` is native) and
 // which candidate built. A fallback can only land on FSR or native.
@@ -393,14 +379,14 @@ pub(in crate::vulkan) fn build_upscaler(
         output,
         |candidate,
          #[cfg_attr(
-            not(ngx_sdk_bundled),
+            not(windows),
             expect(unused_variables, reason = "only DLSS has render presets")
         )]
          preset| {
             Ok(match candidate {
                 ResolvedBackend::Fsr => fsr::FsrUpscaler::try_new(gpu, extent)?.map(boxed),
                 ResolvedBackend::Xess => xess::XessUpscaler::try_new(gpu, extent)?.map(boxed),
-                #[cfg(ngx_sdk_bundled)]
+                #[cfg(windows)]
                 ResolvedBackend::Dlss => {
                     dlss::DlssUpscaler::try_new(gpu, extent, preset)?.map(boxed)
                 }
@@ -412,12 +398,13 @@ pub(in crate::vulkan) fn build_upscaler(
     Ok((built, resolved))
 }
 
+#[cfg_attr(coverage_nightly, coverage(off))]
 fn boxed(backend: impl UpscaleBackend + 'static) -> Box<dyn UpscaleBackend> {
     Box::new(backend)
 }
 
-// DLSS / XeSS instance and device extension requirements, resolved before
-// `create_instance` by loading only the chosen SDK. Inert otherwise.
+// XeSS's instance and device extension requirements, resolved before
+// `create_instance` by loading its SDK. Inert for every other backend.
 pub(in crate::vulkan) struct UpscaleSdk {
     pub(in crate::vulkan) choice: ResolvedBackend,
     // Held so XeSS's SDK-owned device-feature chain stays mapped through
@@ -426,10 +413,6 @@ pub(in crate::vulkan) struct UpscaleSdk {
     // Owned instance-extension names, kept alive until `create_instance`
     // consumes the pointers `instance_extension_ptrs` hands out.
     instance_exts: Vec<CString>,
-    // DLSS device extensions, captured with the instance list (NGX yields both
-    // in one call). XeSS queries its device extensions later, from
-    // `create_logical_device`, since they need the physical device.
-    dlss_device_exts: Vec<CString>,
     // Minimum Vulkan instance `apiVersion` the chosen backend needs (XeSS 3.x
     // requires 1.3 for SPV_KHR_integer_dot_product). 0 = no requirement beyond
     // the engine default. The caller clamps to loader support.
@@ -446,47 +429,35 @@ impl UpscaleSdk {
             choice: ResolvedBackend::Native,
             xess: None,
             instance_exts: Vec::new(),
-            dlss_device_exts: Vec::new(),
             min_api_version: 0,
         };
         if !temporal_upscaling {
             return sdk;
         }
         sdk.choice = preferred(requested, availability());
-        match sdk.choice {
-            ResolvedBackend::Dlss =>
-            {
-                #[cfg(ngx_sdk_bundled)]
-                if let Some((inst, dev)) = dlss::required_extensions() {
-                    sdk.instance_exts = inst;
-                    sdk.dlss_device_exts = dev;
-                } else {
-                    tracing::warn!(
-                        "temporal upscaling: DLSS required-extensions query failed; \
-                         device creation will skip DLSS extensions (build_upscaler will \
-                         fall back to FSR / native)"
-                    );
-                    sdk.choice = ResolvedBackend::Fsr;
-                }
-            }
-            ResolvedBackend::Xess => {
-                if let Some(q) = xess::XessExtQuery::load() {
-                    let (exts, min_api) = q.instance_extensions();
-                    sdk.instance_exts = exts;
-                    sdk.min_api_version = min_api;
-                    sdk.xess = Some(q);
-                } else {
-                    tracing::warn!(
-                        "temporal upscaling: XeSS library / extension query unavailable; device \
-                     creation will skip XeSS extensions (build_upscaler will fall back to \
-                     FSR / native)"
-                    );
-                    sdk.choice = ResolvedBackend::Fsr;
-                }
-            }
-            _ => {}
+        if sdk.choice == ResolvedBackend::Xess {
+            sdk.query_xess();
         }
         sdk
+    }
+
+    // Take XeSS's instance extensions and API version from its SDK, or fall
+    // back to FSR when the query is unavailable.
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    fn query_xess(&mut self) {
+        if let Some(q) = xess::XessExtQuery::load() {
+            let (exts, min_api) = q.instance_extensions();
+            self.instance_exts = exts;
+            self.min_api_version = min_api;
+            self.xess = Some(q);
+        } else {
+            tracing::warn!(
+                "temporal upscaling: XeSS library / extension query unavailable; device \
+                 creation will skip XeSS extensions (build_upscaler will fall back to \
+                 FSR / native)"
+            );
+            self.choice = ResolvedBackend::Fsr;
+        }
     }
 
     // Raw instance-extension name pointers for `create_instance`. Valid as long
@@ -502,8 +473,8 @@ impl UpscaleSdk {
 
     // Device-extension names required by the chosen backend, filtered to those
     // the physical device actually exposes and not already requested in
-    // `already`. DLSS returns its up-front list; XeSS queries now (needs the
-    // instance + physical device).
+    // `already`. XeSS queries now, since it needs the instance and physical
+    // device.
     pub(in crate::vulkan) fn device_extensions(
         &self,
         instance: &ash::Instance,
@@ -512,7 +483,6 @@ impl UpscaleSdk {
     ) -> Vec<CString> {
         let supported = supported_device_extensions(instance, physical_device);
         let raw: Vec<CString> = match self.choice {
-            ResolvedBackend::Dlss => self.dlss_device_exts.clone(),
             ResolvedBackend::Xess => self
                 .xess
                 .as_ref()
@@ -542,7 +512,7 @@ impl UpscaleSdk {
 
 /// Copy a `const char* const*` array (`count` entries) returned by an SDK
 /// extension query into owned `CString`s, severing the dependence on the
-/// SDK-owned memory. Shared by the DLSS + XeSS extension queries.
+/// SDK-owned memory.
 ///
 /// # Safety
 ///
@@ -623,8 +593,7 @@ impl VkContext {
             .ok_or_else(|| RenderError::Other("upscale: gbuffer depth slot out of range".into()))?;
 
         // Scene color: the reflection composite's output when a reflection
-        // resolve ran, else this slot's HDR resolve. Either rests in
-        // SHADER_READ_ONLY_OPTIMAL after its last render pass writer.
+        // resolve ran, else this slot's HDR resolve.
         let scene = self.post_scene_image(frame);
         let (rw, rh) = extent.render;
         let render_image = |image, view, format, aspect| UpscaleImage {
@@ -635,138 +604,42 @@ impl VkContext {
             height: rh,
             aspect,
         };
-        let color = render_image(
-            scene.image,
-            scene.view,
-            HDR_FORMAT,
-            vk::ImageAspectFlags::COLOR,
-        );
-        let motion = render_image(
-            velocity.image,
-            velocity.view,
-            vk::Format::R16G16_SFLOAT,
-            vk::ImageAspectFlags::COLOR,
-        );
-        let depth_in = render_image(
-            depth.image,
-            depth.view,
-            vk::Format::D32_SFLOAT,
-            vk::ImageAspectFlags::DEPTH,
-        );
-
-        // Make the producers' writes visible to the upscaler's compute reads and move
-        // depth to SHADER_READ_ONLY; color and velocity already rest there.
-        let color_read = BarrierSync {
-            src_stage: vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
-            src_access: vk::AccessFlags::COLOR_ATTACHMENT_WRITE,
-            dst_stage: vk::PipelineStageFlags::COMPUTE_SHADER,
-            dst_access: vk::AccessFlags::SHADER_READ,
-        };
-        let stay_read_only = LayoutTransition {
-            from: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            to: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-        };
-        // The reactive mask: this frame's when a writer stored it, else a
-        // cleared one for a backend that must have one.
-        let mask = self.reactive_mask(frame);
-        let reactive = match mask {
-            Some(m) if params.plan.reactive.readable => Some(m),
-            Some(m) if upscaler.reactive_reader().requires() => {
-                crate::vulkan::reactive_mask::clear_outside_pass(rec, m.image);
-                Some(m)
-            }
-            _ => None,
-        }
-        .map(|m| {
-            render_image(
-                m.image,
-                m.view,
-                crate::vulkan::reactive_mask::REACTIVE_MASK_FORMAT,
-                vk::ImageAspectFlags::COLOR,
+        let color_aspect = vk::ImageAspectFlags::COLOR;
+        let reactive = self.reactive_mask(frame).and_then(|mask| {
+            ReactiveSource::pick(
+                params.plan.reactive.readable,
+                upscaler.reactive_reader().requires(),
             )
+            .map(|source| {
+                let mask = render_image(mask.image, mask.view, REACTIVE_MASK_FORMAT, color_aspect);
+                (mask, source)
+            })
         });
-        let written_mask = reactive
-            .as_ref()
-            .filter(|_| params.plan.reactive.readable)
-            .map(|m| m.image);
-        for image in [color.image, motion.image].into_iter().chain(written_mask) {
-            image_barrier(
-                rec,
-                image,
-                vk::ImageAspectFlags::COLOR,
-                stay_read_only,
-                color_read,
-            );
-        }
-        image_barrier(
-            rec,
-            depth_in.image,
-            vk::ImageAspectFlags::DEPTH,
-            LayoutTransition {
-                from: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                to: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            },
-            BarrierSync {
-                src_stage: vk::PipelineStageFlags::LATE_FRAGMENT_TESTS,
-                src_access: vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
-                dst_stage: vk::PipelineStageFlags::COMPUTE_SHADER,
-                dst_access: vk::AccessFlags::SHADER_READ,
-            },
-        );
-        // The output rests in SHADER_READ_ONLY after the previous frame's
-        // bloom + composite sampled it; flip it back to GENERAL for the write
-        // (skipped on the first frame, where it starts in GENERAL).
-        let output = upscaler.output();
-        if output.layout.get() != vk::ImageLayout::GENERAL {
-            image_barrier(
-                rec,
-                output.image.image,
-                vk::ImageAspectFlags::COLOR,
-                LayoutTransition {
-                    from: output.layout.get(),
-                    to: vk::ImageLayout::GENERAL,
-                },
-                output.writes.acquire(
-                    vk::PipelineStageFlags::FRAGMENT_SHADER,
-                    vk::AccessFlags::SHADER_READ,
-                ),
-            );
-            output.layout.set(vk::ImageLayout::GENERAL);
-        }
-
-        upscaler.dispatch(
-            rec.raw(),
-            UpscaleInputs {
-                color: &color,
-                depth: &depth_in,
-                motion: &motion,
-                reactive: reactive.as_ref(),
-            },
-            UpscaleCamera::new(
-                upscaler.jitter().get(),
-                narrow_f32(params.frame.elapsed),
-                params.frame.near,
-                params.frame.fov_y_radians,
-                self.upscale_exposure.value(),
+        let sources = UpscaleSources {
+            color: render_image(scene.image, scene.view, HDR_FORMAT, color_aspect),
+            depth: render_image(
+                depth.image,
+                depth.view,
+                vk::Format::D32_SFLOAT,
+                vk::ImageAspectFlags::DEPTH,
             ),
-        )?;
-
-        // Flip the output GENERAL -> SHADER_READ_ONLY so bloom + composite can
-        // sample it. (Inputs are left where the upscaler leaves them; the next
-        // frame's render passes reset them.)
-        image_barrier(
-            rec,
-            output.image.image,
-            vk::ImageAspectFlags::COLOR,
-            LayoutTransition {
-                from: vk::ImageLayout::GENERAL,
-                to: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            },
-            output.writes.release_to_sampling(),
+            motion: render_image(
+                velocity.image,
+                velocity.view,
+                vk::Format::R16G16_SFLOAT,
+                color_aspect,
+            ),
+            reactive,
+        };
+        let camera = UpscaleCamera::new(
+            upscaler.jitter().get(),
+            narrow_f32(params.frame.elapsed),
+            params.frame.near,
+            params.frame.fov_y_radians,
+            self.upscale_exposure.value(),
+            self.state.view.matrix,
         );
-        output.layout.set(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
-
-        Ok(())
+        record_upscale(rec, upscaler.as_ref(), &sources, camera)
     }
 }
 
@@ -776,7 +649,17 @@ mod tests {
     use std::mem::{offset_of, size_of};
 
     #[test]
-    fn image_view_info_layout_matches_xess_v301_and_ngx_v150() {
+    fn extension_names_are_copied_past_null_entries() {
+        let names = [c"VK_KHR_a".as_ptr(), std::ptr::null(), c"VK_KHR_b".as_ptr()];
+        // SAFETY: `names` holds three entries, each null or a NUL-terminated literal.
+        let copied = unsafe { copy_ext_names(3, names.as_ptr()) };
+        assert_eq!(copied, [c"VK_KHR_a", c"VK_KHR_b"].map(CString::from));
+        // SAFETY: a null array is the SDK's way of naming none.
+        assert!(unsafe { copy_ext_names(2, std::ptr::null()) }.is_empty());
+    }
+
+    #[test]
+    fn image_view_info_layout_matches_xess_v301() {
         assert_eq!(size_of::<ImageViewInfo>(), 48);
         assert_eq!(offset_of!(ImageViewInfo, image_view), 0);
         assert_eq!(offset_of!(ImageViewInfo, image), 8);

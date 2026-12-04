@@ -4,7 +4,7 @@
 //! its base level through [`LEVELS`] levels, so a pyramid is built in two
 //! dispatches instead of one per mip: phase 1 reads the main depth and writes
 //! mips 0..5, and the tail continues from mip 5 to write mips 6..10. Vulkan and
-//! DirectX share this plan; Metal still runs the per-mip chain.
+//! DirectX share this plan; Metal and WebGPU run the per-mip chain.
 
 use crate::render::uniforms::HizSpdParams;
 

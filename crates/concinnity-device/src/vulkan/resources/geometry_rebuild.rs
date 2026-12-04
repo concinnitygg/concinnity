@@ -13,7 +13,9 @@ use ash::vk;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::mesh_payload::{SkinnedVertex, Vertex};
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
-use concinnity_engine::render::backend::{GeometryBuffers, GeometryRebuild, RenderBackend};
+use concinnity_engine::render::backend::{
+    GeometryBuffers, GeometryRebuild, RenderBackend, SkinnedGeometryMove,
+};
 use concinnity_engine::render::rt_accel::geom;
 
 use super::super::context::VkContext;
@@ -107,13 +109,13 @@ impl GeometryBuffers for VkContext {
         Ok(())
     }
 
-    // The RT acceleration structure was built against the buffers just
-    // replaced and the per-draw offsets just rewritten. Rebuild it over the
-    // fresh layout and re-point the passes that read the buffers directly.
+    // Rebuild the RT acceleration structure, if any, and re-point every pass
+    // that reads the replaced buffers.
     fn static_geometry_moved(&mut self) {
         if self.rt_reflections.is_some() {
             self.rebuild_rt_accel();
         }
+        self.rewire_shared_geometry_readers();
     }
 
     fn read_skinned_geometry(&mut self) -> RenderResult<(Vec<SkinnedVertex>, Vec<u32>)> {
@@ -139,9 +141,7 @@ impl GeometryBuffers for VkContext {
     }
 
     // The new buffers carry the usage `upload_skinned` gives them, or the
-    // skinning paths lose their inputs after a size-changing reload; the RT
-    // index-buffer flags ride along whenever the device is capable, so a live
-    // RT toggle keeps working across reloads.
+    // skinning paths lose their inputs after a size-changing reload.
     fn replace_skinned_geometry(
         &mut self,
         vertices: &[SkinnedVertex],
@@ -149,24 +149,16 @@ impl GeometryBuffers for VkContext {
     ) -> RenderResult<()> {
         let v_bytes = size_of_val(vertices) as u64;
         let i_bytes = size_of_val(indices) as u64;
-        let ib_rt = if self.hw.rt_capable {
-            vk::BufferUsageFlags::STORAGE_BUFFER
-                | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS
-                | vk::BufferUsageFlags::ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_KHR
-        } else {
-            vk::BufferUsageFlags::empty()
-        };
+        let shared = super::shared_geometry_usage(self.hw.rt_capable);
         let vbuf = self.hw.alloc.create_buffer(
             v_bytes,
-            vk::BufferUsageFlags::VERTEX_BUFFER
-                | vk::BufferUsageFlags::TRANSFER_DST
-                | vk::BufferUsageFlags::STORAGE_BUFFER,
+            vk::BufferUsageFlags::VERTEX_BUFFER | super::shared_geometry_usage(false),
             vk::MemoryPropertyFlags::DEVICE_LOCAL,
         )?;
         // Whole u32 words for the index buffer; see `upload_skinned`.
         let ibuf = self.hw.alloc.create_buffer(
             geom::skinned_index_buffer_bytes(indices.len()) as u64,
-            vk::BufferUsageFlags::INDEX_BUFFER | vk::BufferUsageFlags::TRANSFER_DST | ib_rt,
+            vk::BufferUsageFlags::INDEX_BUFFER | shared,
             vk::MemoryPropertyFlags::DEVICE_LOCAL,
         )?;
         self.write_geometry_region(vbuf.buffer(), 0, bytemuck::cast_slice(vertices))?;
@@ -180,9 +172,19 @@ impl GeometryBuffers for VkContext {
 
     // The skin fold's descriptor sets still bind the replaced bind-pose VB and
     // a deformed ring sized for the old layout; re-point and re-size both. The
-    // read's drain gated every in-flight read.
-    fn skinned_geometry_moved(&mut self, vertex_count: usize) -> RenderResult<()> {
-        self.refresh_main_skin_geometry(vertex_count)
+    // read's drain gated every in-flight read. A ring that cannot grow is
+    // dropped, which skips the skinned draws rather than overrun the old one.
+    fn skinned_geometry_moved(&mut self, moved: &SkinnedGeometryMove<'_>) -> RenderResult<()> {
+        for slot in moved.resized {
+            if let Some(count) = self.skinned.morph_target_counts.get_mut(slot.index()) {
+                *count = 0;
+            }
+        }
+        let refreshed = self.refresh_main_skin_geometry(moved.vertex_count);
+        if refreshed.is_err() {
+            self.skinned.deformed.clear();
+        }
+        refreshed
     }
 }
 

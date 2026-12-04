@@ -1,5 +1,6 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use crate::held_window::{HeldWindow, WindowLoan};
 use concinnity_engine::gfx::frustum::Frustum;
 use concinnity_engine::gfx::render_types;
 use concinnity_engine::gfx::render_types::{ClusterParams, InstancedCluster, NUM_SHADOW_CASCADES};
@@ -207,11 +208,7 @@ pub(super) struct FrameRings {
 pub(super) struct WaterState {
     // `Some` only when the world declared >=1 `WaterSurface`; the transparent
     // pass executor short-circuits otherwise.
-    pub pipeline: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
-    pub pipeline_rt: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
-    pub pipeline_rt_textured: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
-    // The same three for a planet sea, `Some` only when the world has one.
-    pub sea: Option<super::water::SeaPipelines>,
+    pub pipelines: Option<super::water::WaterPipelines>,
     // One GPU record per `WaterSurface` asset: tessellated VB+IB plus the
     // per-surface fragment / vertex uniforms, built once at init from the
     // asset.
@@ -226,17 +223,14 @@ pub(super) struct WaterState {
 // Transparent glass: the `GlassPanel` producer and the see-through mesh path.
 // The panel RT variants follow the same flat / textured split as [`WaterState`].
 pub(super) struct GlassState {
-    // Shared pipeline for the `GlassPanel` transparent producer. `Some` only
+    // Shared pipelines for the `GlassPanel` transparent producer. `Some` only
     // when the world declared >=1 `GlassPanel`.
-    pub pipeline: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
-    pub pipeline_rt: Option<super::glass::TracedGlassPipelines>,
-    pub pipeline_rt_textured: Option<super::glass::TracedGlassPipelines>,
+    pub pipelines: Option<super::glass::GlassPipelines>,
     // Ray-traced see-through glass mesh pipelines, built on any RT-capable
     // device so a live toggle has them ready. While `Some` and RT is on,
     // transparent meshes skip the opaque pass and the BLAS and draw here;
     // otherwise they render opaque.
-    pub mesh_pipeline_rt: Option<super::glass::TracedGlassPipelines>,
-    pub mesh_pipeline_rt_textured: Option<super::glass::TracedGlassPipelines>,
+    pub mesh_pipelines: Option<super::glass::GlassMeshPipelines>,
     // Indices into `draw.objects` of the see-through glass meshes (materials
     // with `transparent` and `see_through`), precomputed at init. The objects
     // stay in `draw.objects`; this only marks which to reroute. See-through is
@@ -378,10 +372,9 @@ pub(super) struct MtlHardware {
     // reuses the hardware only when it still matches. The request, not the
     // negotiated mode, so a display without EDR does not rebuild every save.
     pub swapchain_config: init::SwapchainConfig,
-    // `Option` so a live `cn edit` world reload can MOVE the window (and its
-    // live cursor / keymap / fullscreen state) into the rebuilt context; a
-    // normal context always holds `Some`. Access via `window`/`window_mut`.
-    pub window: Option<WindowState>,
+    // The window, lent to the rebuilt context on a live world reload and
+    // returned if that build fails. Access via `window_state`.
+    pub window: HeldWindow<WindowState>,
 }
 
 impl MtlHardware {
@@ -389,11 +382,12 @@ impl MtlHardware {
     // `reload_world`: clones of the device and command queue, with the window
     // and the graph queues moved out. The successor places into a fresh
     // allocator; the outgoing world releases into its own.
-    pub(super) fn hand_over(&mut self) -> error::RenderResult<Self> {
-        Ok(Self {
-            window: Some(self.window.take().ok_or_else(|| {
-                error::RenderError::Other("reload_world: window already taken".to_string())
-            })?),
+    pub(super) fn hand_over(&mut self) -> error::RenderResult<(Self, WindowLoan<WindowState>)> {
+        let (window, loan) = self.window.lend().ok_or_else(|| {
+            error::RenderError::Other("reload_world: window already taken".to_string())
+        })?;
+        let hw = Self {
+            window,
             graph_queues: self.graph_queues.take(),
             allocator: DeviceAllocator::new(&self.device, self.swapchain_config.frames_in_flight),
             device: self.device.clone(),
@@ -401,7 +395,8 @@ impl MtlHardware {
             swap_pixel_format: self.swap_pixel_format,
             hdr_mode: self.hdr_mode,
             swapchain_config: self.swapchain_config,
-        })
+        };
+        Ok((hw, loan))
     }
 
     // Maximum extended-range multiplier on the HDR path, `None` on SDR.
@@ -534,10 +529,6 @@ pub(super) struct CompositeState {
 // Metal rendering context. Owns all GPU resources and the window.
 // Only ever accessed from the main thread.
 pub(crate) struct MtlContext {
-    // The last presented drawable's color texture, retained under `hot_reload`
-    // so `screenshot` can read it back; `None` otherwise or before the first
-    // present.
-    pub(super) last_present_texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
     // Frame captures asked of `draw_frame`: their read-back buffers and the
     // writer they are handed to once their command buffer completes.
     pub(super) frame_capture: super::screenshot::FrameCaptures,
@@ -631,10 +622,9 @@ pub(crate) struct MtlContext {
     // built lazily at init (≥1 declared decal) or on the first runtime
     // `RenderBackend::add_decal`.
     pub(super) decal: DecalState,
-    // Volumetric-fog feature state: resolved tunables, the ray-march
-    // pipeline, and the froxel-volume compute pipeline + 3D output volume.
-    // See [`FogState`].
-    pub(super) fog: FogState,
+    // The volumetric fog's froxel volume and its pipelines, `None` without a
+    // `VolumetricFog`. See [`FogState`].
+    pub(super) fog: Option<FogState>,
     // Clustered-lighting state: the binning compute pipeline + the per-cluster
     // light-index buffer. See [`LightCullState`].
     pub(super) light_cull: super::light_cull::LightCullState,
@@ -661,11 +651,6 @@ pub(crate) struct MtlContext {
     // own. Kept past init for the skinned pipeline built at upload and for the
     // hot-reload rebuild.
     pub(super) world_shader: Option<concinnity_engine::components::ShaderPrograms>,
-    // Keep each presented drawable's texture retained so `screenshot` can
-    // blit it back (the view is blit-readable under the same flag). On under
-    // the dev loop and for a run that takes screenshots; false in plain
-    // production.
-    pub(super) capture: bool,
     // Skinned-mesh rendering feature state: the shared skinned vertex / index
     // buffers, the pre-skin pipeline and its deformed buffers, and the morph
     // bindings. See [`SkinnedState`].
@@ -744,18 +729,18 @@ impl MtlContext {
     // (its window was moved into the successor), which is dropped without any
     // further window access.
     #[inline]
-    pub(super) fn window(&self) -> &WindowState {
+    pub(super) fn window_state(&self) -> &WindowState {
         self.hw
             .window
-            .as_ref()
+            .get()
             .expect("MtlContext window taken by reload_world")
     }
 
     #[inline]
-    pub(super) fn window_mut(&mut self) -> &mut WindowState {
+    pub(super) fn window_state_mut(&mut self) -> &mut WindowState {
         self.hw
             .window
-            .as_mut()
+            .get_mut()
             .expect("MtlContext window taken by reload_world")
     }
 

@@ -26,7 +26,7 @@ use objc2_metal::{
 
 use super::allocator::{DeviceAllocator, PooledTexture};
 use super::builtin_shaders;
-use super::context::MtlContext;
+use super::context::{GlassState, MtlContext};
 use super::depth::Depth;
 use super::descriptors::{TextureDesc, VertexAttr, VertexLayout, vertex_descriptor};
 use super::error::allocation_failed;
@@ -108,16 +108,6 @@ pub(in crate::metal) fn build_glass_panel_record(
     })
 }
 
-// Build the shared glass render pipeline. Standard 5-attribute vertex layout
-// at buffer(1) (same as water + the main pass); SRC_ALPHA blend into the
-// RGBA16Float scene-pre-taa target, no depth attachment.
-pub(super) fn build_glass_pipeline(
-    device: &ProtocolObject<dyn MTLDevice>,
-    hot_reload: bool,
-) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-    build_glass_pipeline_with(device, hot_reload, &builtin_shaders::GLASS_FRAG)
-}
-
 // A ray-traced glass pipeline and its reduced reflection pre-pass: `shade`
 // draws the glass into the scene, and `reflection` traces into the reduced
 // target `shade` reads its reflection back from when the trace is scaled down.
@@ -126,66 +116,115 @@ pub(in crate::metal) struct TracedGlassPipelines {
     pub(in crate::metal) reflection: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
 }
 
-// The ray-traced glass pipelines, tracing a sharp reflection instead of
-// sampling a probe cube. Built only on RT-capable devices.
-pub(super) fn build_glass_pipeline_rt(
-    device: &ProtocolObject<dyn MTLDevice>,
-    hot_reload: bool,
-) -> RenderResult<TracedGlassPipelines> {
-    build_traced_glass_pipelines(
-        device,
-        hot_reload,
-        &builtin_shaders::GLASS_VERT,
-        &builtin_shaders::GLASS_FRAG_RT,
-        &builtin_shaders::GLASS_REFLECTION_FRAG,
-    )
+// The pane pipelines: the probe-path one, with the standard 5-attribute vertex
+// layout at buffer(1) blended into the scene, and the flat and textured traced
+// pairs where the device traces. The textured trace samples the reflected
+// hit's maps from the bindless pool (buffer 10).
+pub(in crate::metal) struct GlassPipelines {
+    base: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    rt: Option<TracedGlassPipelines>,
+    rt_textured: Option<TracedGlassPipelines>,
 }
 
-// Build the textured ray-traced glass pipelines: the same trace as the flat RT
-// variant, but the reflected hit's albedo / normal / emissive are sampled from
-// the bindless texture pool (buffer 10) instead of a flat per-object tint.
-// Selected over the flat variant only in a bindless world.
-pub(super) fn build_glass_pipeline_rt_textured(
-    device: &ProtocolObject<dyn MTLDevice>,
-    hot_reload: bool,
-) -> RenderResult<TracedGlassPipelines> {
-    build_traced_glass_pipelines(
-        device,
-        hot_reload,
-        &builtin_shaders::GLASS_VERT,
-        &builtin_shaders::GLASS_FRAG_RT_TEXTURED,
-        &builtin_shaders::GLASS_REFLECTION_FRAG_TEXTURED,
-    )
+impl GlassPipelines {
+    // Whether the traced pairs were built.
+    pub(in crate::metal) fn traces(&self) -> bool {
+        self.rt.is_some()
+    }
 }
 
-// The ray-traced see-through glass mesh pipelines: a per-draw model matrix and
-// shading off the interpolated normal. Built only on RT-capable devices.
-pub(super) fn build_glass_mesh_pipeline_rt(
-    device: &ProtocolObject<dyn MTLDevice>,
-    hot_reload: bool,
-) -> RenderResult<TracedGlassPipelines> {
-    build_traced_glass_pipelines(
-        device,
-        hot_reload,
-        &builtin_shaders::GLASS_MESH_VERT,
-        &builtin_shaders::GLASS_MESH_FRAG_RT,
-        &builtin_shaders::GLASS_MESH_REFLECTION_FRAG,
-    )
+// The see-through mesh's traced pairs: a per-draw model matrix and shading
+// off the interpolated normal, flat and textured.
+pub(in crate::metal) struct GlassMeshPipelines {
+    rt: TracedGlassPipelines,
+    rt_textured: TracedGlassPipelines,
 }
 
-// The textured see-through glass MESH variant: reflected hits sample the bindless
-// pool (buffer 10). Selected over the flat variant only in a bindless world.
-pub(super) fn build_glass_mesh_pipeline_rt_textured(
+// The pane pipelines, the traced pairs only when `trace`, from the sources
+// `hot_reload` selects. Init and a shader reload both build through it.
+pub(in crate::metal) fn build_glass_pipelines(
+    device: &ProtocolObject<dyn MTLDevice>,
+    trace: bool,
+    hot_reload: bool,
+) -> RenderResult<GlassPipelines> {
+    let traced = |shade, reflection| {
+        build_traced_glass_pipelines(
+            device,
+            hot_reload,
+            &builtin_shaders::GLASS_VERT,
+            shade,
+            reflection,
+        )
+    };
+    let (rt, rt_textured) = if trace {
+        (
+            Some(traced(
+                &builtin_shaders::GLASS_FRAG_RT,
+                &builtin_shaders::GLASS_REFLECTION_FRAG,
+            )?),
+            Some(traced(
+                &builtin_shaders::GLASS_FRAG_RT_TEXTURED,
+                &builtin_shaders::GLASS_REFLECTION_FRAG_TEXTURED,
+            )?),
+        )
+    } else {
+        (None, None)
+    };
+    Ok(GlassPipelines {
+        base: build_glass_pipeline_with(device, hot_reload, &builtin_shaders::GLASS_FRAG)?,
+        rt,
+        rt_textured,
+    })
+}
+
+// The see-through mesh's traced pairs, from the sources `hot_reload` selects.
+// Built only on RT-capable devices. Init and a shader reload both build
+// through it.
+pub(in crate::metal) fn build_glass_mesh_pipelines(
     device: &ProtocolObject<dyn MTLDevice>,
     hot_reload: bool,
-) -> RenderResult<TracedGlassPipelines> {
-    build_traced_glass_pipelines(
-        device,
-        hot_reload,
-        &builtin_shaders::GLASS_MESH_VERT,
-        &builtin_shaders::GLASS_MESH_FRAG_RT_TEXTURED,
-        &builtin_shaders::GLASS_MESH_REFLECTION_FRAG_TEXTURED,
-    )
+) -> RenderResult<GlassMeshPipelines> {
+    let traced = |shade, reflection| {
+        build_traced_glass_pipelines(
+            device,
+            hot_reload,
+            &builtin_shaders::GLASS_MESH_VERT,
+            shade,
+            reflection,
+        )
+    };
+    Ok(GlassMeshPipelines {
+        rt: traced(
+            &builtin_shaders::GLASS_MESH_FRAG_RT,
+            &builtin_shaders::GLASS_MESH_REFLECTION_FRAG,
+        )?,
+        rt_textured: traced(
+            &builtin_shaders::GLASS_MESH_FRAG_RT_TEXTURED,
+            &builtin_shaders::GLASS_MESH_REFLECTION_FRAG_TEXTURED,
+        )?,
+    })
+}
+
+impl GlassState {
+    fn pipeline(&self) -> Option<&Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
+        self.pipelines.as_ref().map(|p| &p.base)
+    }
+
+    pub(in crate::metal) fn pipeline_rt(&self) -> Option<&TracedGlassPipelines> {
+        self.pipelines.as_ref()?.rt.as_ref()
+    }
+
+    pub(in crate::metal) fn pipeline_rt_textured(&self) -> Option<&TracedGlassPipelines> {
+        self.pipelines.as_ref()?.rt_textured.as_ref()
+    }
+
+    pub(in crate::metal) fn mesh_pipeline_rt(&self) -> Option<&TracedGlassPipelines> {
+        self.mesh_pipelines.as_ref().map(|p| &p.rt)
+    }
+
+    pub(in crate::metal) fn mesh_pipeline_rt_textured(&self) -> Option<&TracedGlassPipelines> {
+        self.mesh_pipelines.as_ref().map(|p| &p.rt_textured)
+    }
 }
 
 // The probe-path pane pipeline, whose stages come from the single-source
@@ -391,16 +430,16 @@ impl MtlContext {
         let rt_on = self.rt.accel.is_some();
         let traced = match (
             rt_on && bindless,
-            &self.glass.pipeline_rt_textured,
+            self.glass.pipeline_rt_textured(),
             rt_on,
-            &self.glass.pipeline_rt,
+            self.glass.pipeline_rt(),
         ) {
             (true, Some(p), _, _) | (_, _, true, Some(p)) => Some(p),
             _ => None,
         };
         let (pipeline, reflection_pipeline) = match traced {
             Some(t) => (&t.shade, self.glass_reflection_pipeline(t)),
-            None => match &self.glass.pipeline {
+            None => match self.glass.pipeline() {
                 Some(p) => (p, None),
                 None => return,
             },
@@ -453,7 +492,7 @@ impl MtlContext {
         render_w: u32,
         render_h: u32,
     ) -> RenderResult<()> {
-        let traced = self.glass.pipeline_rt.is_some() || self.glass.mesh_pipeline_rt.is_some();
+        let traced = self.glass.pipeline_rt().is_some() || self.glass.mesh_pipeline_rt().is_some();
         let extent = self
             .rt
             .settings
@@ -490,7 +529,7 @@ impl MtlContext {
     // built. Independent of `rt.accel`, since the BLAS build needs it before
     // `rt.accel` is assigned.
     pub(in crate::metal) fn seethrough_meshes_enabled(&self) -> bool {
-        !self.glass.seethrough_mesh_indices.is_empty() && self.glass.mesh_pipeline_rt.is_some()
+        !self.glass.seethrough_mesh_indices.is_empty() && self.glass.mesh_pipeline_rt().is_some()
     }
 
     // Whether see-through meshes draw in the transparent pass this frame; when
@@ -527,9 +566,9 @@ impl MtlContext {
         // Textured trace in a bindless world (reflected hits carry their textures),
         // else the flat trace (reflected-hit material tint). `mesh_glass_active`
         // guarantees the flat pipeline exists.
-        let traced = match (bindless, &self.glass.mesh_pipeline_rt_textured) {
+        let traced = match (bindless, self.glass.mesh_pipeline_rt_textured()) {
             (true, Some(p)) => p,
-            _ => match &self.glass.mesh_pipeline_rt {
+            _ => match self.glass.mesh_pipeline_rt() {
                 Some(p) => p,
                 None => return,
             },

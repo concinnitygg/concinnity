@@ -65,6 +65,13 @@ pub struct Pool<T> {
 impl<T> Pool<T> {
     /// Reserve room for `capacity` objects, at most `u32::MAX`. The pool never
     /// allocates again: it hands out `None` when full rather than growing.
+    #[cfg_attr(
+        target_pointer_width = "32",
+        expect(
+            clippy::unnecessary_min_or_max,
+            reason = "u32 indexes span all of usize on 32-bit targets"
+        )
+    )]
     pub fn with_capacity(capacity: usize) -> Self {
         let capacity = capacity.min(MAX_CAPACITY);
         let mut slots = Vec::with_capacity(capacity);

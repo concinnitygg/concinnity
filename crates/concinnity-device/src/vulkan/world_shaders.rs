@@ -95,14 +95,12 @@ impl VkContext {
     pub(in crate::vulkan) fn bucket_pipeline_targets(&self) -> Option<BucketPipelineTargets> {
         let layout = self.cull.bindless_pipeline_layout.as_ref()?;
         let prepass = match (self.cull.prepass_layout.as_ref(), self.gbuffer.as_ref()) {
-            (Some(prepass), Some(gb)) => Some(PrepassTargets {
-                render_pass: gb.prepass_render_pass.handle(),
+            (Some(prepass), Some(_)) => Some(PrepassTargets {
                 layout: prepass.pipeline_layout.handle(),
             }),
             _ => None,
         };
         Some(BucketPipelineTargets {
-            render_pass: self.targets.main_render_pass.handle(),
             layout: layout.handle(),
             prepass,
             msaa_samples: self.targets.msaa_samples,
@@ -165,9 +163,14 @@ impl VkContext {
     pub(in crate::vulkan) fn rebuild_world_buckets(
         &self,
         engine: &BindlessSpv,
+        hot_reload: bool,
     ) -> RenderResult<Vec<(usize, BucketPipelines)>> {
         let Some(targets) = self.bucket_pipeline_targets() else {
             return Ok(Vec::new());
+        };
+        let targets = BucketPipelineTargets {
+            hot_reload,
+            ..targets
         };
         let mut rebuilt = Vec::new();
         for bucket in self.cull.world_pipelines.resident_buckets() {

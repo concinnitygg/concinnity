@@ -10,9 +10,7 @@ use concinnity_engine::render::backend::init::{SceneData, WorldShader};
 use concinnity_engine::render::material_params::MaterialParamTable;
 
 use super::InitGpu;
-use crate::vulkan::context::{
-    CullKernels, CullState, Descriptors, SceneAssets, ShadowState, Targets,
-};
+use crate::vulkan::context::{CullState, Descriptors, SceneAssets, ShadowState, Targets};
 use crate::vulkan::post::gbuffer::GbufferResources;
 use crate::vulkan::probe_prefilter::ProbePrefilterPipelines;
 
@@ -134,7 +132,7 @@ pub(super) fn build_cull(
             material_params,
             vertices: geometry.vertex_range(),
             swapchain_format,
-            gbuffer_render_pass: gbuffer.map(|gb| gb.prepass_render_pass.handle()),
+            gbuffer: gbuffer.is_some(),
         },
     )?;
     let world_pipelines = bindless::build_world_pipelines(gpu, &bindless, world_shaders)?;
@@ -184,13 +182,9 @@ pub(super) fn build_cull(
         &compute,
         plan,
         indirect_commands,
-        targets.msaa_samples,
         occlusion_two_pass,
     )?;
-    let cull_kernels = compute.kernels.map(|kernels| CullKernels {
-        pipeline_late: two_pass.pipeline,
-        ..kernels
-    });
+    let cull_kernels = compute.kernels;
     let cull = CullState {
         packer: crate::record_pack::RecordPacker::default(),
         bindless_pipeline: bindless.pipeline,
@@ -225,8 +219,6 @@ pub(super) fn build_cull(
         cull_sets_late: two_pass.sets,
         _two_pass_pool: two_pass.pool,
         indirect_buffers_late: two_pass.indirect_buffers,
-        main_render_pass_early: two_pass.main_render_pass_early,
-        main_render_pass_late: two_pass.main_render_pass_late,
         hiz: compute.hiz,
         shadow_cull_pipeline: shadow_cull.cull_pipeline,
         shadow_cull_pipeline_layout: shadow_cull.cull_pipeline_layout,

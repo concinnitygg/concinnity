@@ -7,6 +7,7 @@ use concinnity_host::thread::{ThreadRole, set_current_thread_role};
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::hash::Hash;
+use std::panic::AssertUnwindSafe;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 // One worker's result, tagged with the request it answers.
@@ -43,18 +44,34 @@ impl<K: Eq + Hash + Clone> Generations<K> {
     }
 
     // The result to apply, or `None` when a newer request for the key has
-    // started since this one.
-    pub(super) fn accept<T>(&self, finished: Finished<K, T>) -> Option<(K, T)> {
-        (self.latest.get(&finished.key) == Some(&finished.generation))
-            .then_some((finished.key, finished.result))
+    // started since this one. An accepted result settles its key.
+    pub(super) fn accept<T>(&mut self, finished: Finished<K, T>) -> Option<(K, T)> {
+        if self.latest.get(&finished.key) != Some(&finished.generation) {
+            return None;
+        }
+        self.latest.remove(&finished.key);
+        Some((finished.key, finished.result))
+    }
+
+    // Drop the request `generation` for `key`, which will never answer.
+    fn abandon(&mut self, key: &K, generation: u64) {
+        if self.latest.get(key) == Some(&generation) {
+            self.latest.remove(key);
+        }
+    }
+
+    // Whether any key's newest request has yet to answer.
+    pub(super) fn awaiting(&self) -> bool {
+        !self.latest.is_empty()
     }
 }
 
-// The in-flight recompiles and the channel their results come back on.
+// The in-flight recompiles and the channel their results come back on. A
+// worker whose job panicked answers with `None`.
 pub(super) struct CompileQueue<K, T> {
     generations: Generations<K>,
-    tx: Sender<Finished<K, T>>,
-    rx: Receiver<Finished<K, T>>,
+    tx: Sender<Finished<K, Option<T>>>,
+    rx: Receiver<Finished<K, Option<T>>>,
 }
 
 impl<K, T> CompileQueue<K, T>
@@ -83,18 +100,30 @@ where
     ) -> Result<(), String> {
         let generation = self.generations.begin(key.clone());
         let tx = self.tx.clone();
-        std::thread::Builder::new()
+        let requested = key.clone();
+        let spawned = std::thread::Builder::new()
             .name("cn-shader-reload".into())
             .spawn(move || {
                 set_current_thread_role(ThreadRole::Background);
+                let result = std::panic::catch_unwind(AssertUnwindSafe(job)).ok();
                 let _ = tx.send(Finished {
                     key,
                     generation,
-                    result: job(),
+                    result,
                 });
-            })
-            .map(drop)
-            .map_err(|e| format!("could not spawn the compile worker: {e}"))
+            });
+        match spawned {
+            Ok(_) => Ok(()),
+            Err(e) => {
+                self.generations.abandon(&requested, generation);
+                Err(format!("could not spawn the compile worker: {e}"))
+            }
+        }
+    }
+
+    // Whether a compile is still running for any key's newest request.
+    pub(super) fn busy(&self) -> bool {
+        self.generations.awaiting()
     }
 
     // Whether any compile has ever been submitted.
@@ -105,14 +134,23 @@ where
 
     // Every result that has arrived and still answers its key's newest
     // request. Never blocks.
-    pub(super) fn drain(&self) -> Vec<(K, T)> {
-        let generations = &self.generations;
+    pub(super) fn drain(&mut self) -> Vec<(K, T)> {
+        let generations = &mut self.generations;
         self.rx
             .try_iter()
             .filter_map(|finished| {
                 let generation = finished.generation;
                 let key = finished.key.clone();
-                let accepted = generations.accept(finished);
+                let Some(result) = finished.result else {
+                    tracing::error!("hot-reload: the compile of {key:?} panicked");
+                    generations.abandon(&key, generation);
+                    return None;
+                };
+                let accepted = generations.accept(Finished {
+                    key: finished.key,
+                    generation,
+                    result,
+                });
                 if accepted.is_none() {
                     tracing::debug!(
                         "hot-reload: dropped a superseded compile ({key:?}, request {generation})"
@@ -144,7 +182,9 @@ mod tests {
         let older = generations.begin(1);
         let newer = generations.begin(1);
         assert!(generations.accept(finished(1, older)).is_none());
+        assert!(generations.awaiting());
         assert!(generations.accept(finished(1, newer)).is_some());
+        assert!(!generations.awaiting());
         // A late older result after the newer one applied is still stale.
         assert!(generations.accept(finished(1, older)).is_none());
     }
@@ -156,8 +196,27 @@ mod tests {
         let water = generations.begin(1);
         let cave = generations.begin(2);
         assert!(generations.accept(finished(1, water)).is_some());
+        assert!(generations.awaiting());
         assert!(generations.accept(finished(2, cave)).is_some());
+        assert!(!generations.awaiting());
         assert!(generations.accept(finished(3, cave)).is_none());
+    }
+
+    // A request that never started stops counting as awaited, unless a newer
+    // one for its key has taken its place.
+    #[test]
+    fn an_abandoned_request_is_no_longer_awaited() {
+        let mut generations = Generations::default();
+        let first = generations.begin(1);
+        generations.abandon(&1, first);
+        assert!(!generations.awaiting());
+
+        let older = generations.begin(1);
+        let newer = generations.begin(1);
+        generations.abandon(&1, older);
+        assert!(generations.awaiting());
+        generations.abandon(&1, newer);
+        assert!(!generations.awaiting());
     }
 
     // On real workers: an older compile that finishes after a newer one is
@@ -175,12 +234,14 @@ mod tests {
             })
             .unwrap();
         queue.submit(7, || "new").unwrap();
+        assert!(queue.busy());
 
         let applied = concinnity_testing::eventually("the newer compile", || {
             let applied = queue.drain();
             (!applied.is_empty()).then_some(applied)
         });
         assert_eq!(applied, [(7, "new")]);
+        assert!(!queue.busy());
 
         release_old.send(()).unwrap();
         old_finished
@@ -188,5 +249,18 @@ mod tests {
             .expect("the old compile ran");
         std::thread::sleep(Duration::from_millis(50));
         assert!(queue.drain().is_empty());
+    }
+
+    // A compile that panics stops counting as running, so a reload waiting on
+    // it ends.
+    #[test]
+    fn a_panicking_compile_is_no_longer_awaited() {
+        let mut queue = CompileQueue::<u32, ()>::new();
+        queue.submit(3, || panic!("the compiler crashed")).unwrap();
+        concinnity_testing::eventually("the panicked compile to answer", || {
+            let applied = queue.drain();
+            assert!(applied.is_empty());
+            (!queue.busy()).then_some(())
+        });
     }
 }

@@ -74,7 +74,7 @@ struct CompositeParams
 [[vk::binding(7, 0)]] Texture2D<float4> reactive_tex : register(t7);
 [[vk::binding(15, 0)]] SamplerState reactive_tex_samp : register(s7);
 
-[[vk::push_constant]] ConstantBuffer<CompositeParams> post : register(b0);
+CN_PUSH_CONSTANT ConstantBuffer<CompositeParams> post : register(b0);
 
 {TEXTURE_SIZE}
 

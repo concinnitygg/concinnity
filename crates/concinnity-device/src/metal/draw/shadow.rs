@@ -18,6 +18,7 @@ use concinnity_engine::gfx::render_types::{
     NUM_SHADOW_CASCADES, SKINNED_STREAM, ShadowPassPush, ShadowUniforms,
 };
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::environment::grass::frame::GrassPasses;
 use concinnity_engine::render::shader::programs::abi::shadow::metal as shadow;
 use concinnity_engine::render::shadow::bias;
 use concinnity_engine::render::uniforms::grass::GrassCascadeGpu;
@@ -82,23 +83,17 @@ impl MtlContext {
         raymarch_view: Option<&crate::metal::raymarch::RaymarchView>,
         // This frame's grass, whose casting blades draw into each cascade it
         // casts into after that cascade's rasterized casters.
-        grass: Option<&crate::metal::grass::GrassFrame>,
+        grass: Option<&GrassPasses>,
     ) -> RenderResult<u32> {
-        // Without a cascade array there is nothing to render into.
-        if !self.shadow.enabled {
+        // Cascades to re-render this frame, from the update policy. A skipped
+        // cascade keeps the depth and VP from when it was last rendered, so the
+        // Main pass still samples it consistently.
+        let mask = self.state.planner.shadow.cascade_mask & ((1u32 << NUM_SHADOW_CASCADES) - 1);
+        // Without a cascade array or a cascade to draw there is nothing to render.
+        if !self.shadow.enabled || mask == 0 {
             return Ok(0);
         }
         let mut total_draws: u32 = 0;
-
-        // Cascades to re-render this frame; draw_frame computed the mask from
-        // the update policy. A skipped cascade keeps the depth and VP from when
-        // it was last rendered, so the Main pass still samples it consistently.
-        // Defensive fallback to all cascades if no mask was set this frame.
-        let all = (1u32 << NUM_SHADOW_CASCADES) - 1;
-        let mask = match self.state.planner.shadow.cascade_mask & all {
-            0 => all,
-            planned => planned,
-        };
         let first_rendered = mask.trailing_zeros() as usize;
         let last_rendered = (u32::BITS - 1 - mask.leading_zeros()) as usize;
 

@@ -5,12 +5,13 @@ use concinnity_core::math::{SaturatingFrom, narrow_f32};
 use concinnity_core::memory::InlineVec;
 use concinnity_engine::profile;
 use concinnity_engine::profile::FrameSpans;
-use concinnity_engine::render::backend::WindowControl;
 use concinnity_engine::render::backend::{FrameParams, error};
 use concinnity_engine::render::config::apply::SettingsTarget as _;
+use concinnity_engine::render::environment::water::host::WaterHost as _;
 use concinnity_engine::render::frame::plan::{
     EffectInputs, FramePlan, PlanInputs, SurfaceInputs, camera_inputs,
 };
+use concinnity_engine::render::probe::prop_schedule::PropProbeHost as _;
 use concinnity_engine::render::render_graph::{FrameContent, ResidentFeatures, ResidentUpscaler};
 use concinnity_engine::render::temporal::model_history::HistoryMode;
 use concinnity_engine::render::temporal::reactive_mask::ReactiveReader;
@@ -101,23 +102,6 @@ impl MtlContext {
         )
     }
 
-    // Returns false once the window has closed.
-    pub(super) fn pump_window_events(&mut self, mtm: objc2::MainThreadMarker) -> bool {
-        // Drain pending NSEvents unless the host owns event delivery (the
-        // preview tab), where pumping would steal its clicks.
-        if self.window().appkit.pump_events() {
-            self.window_mut().appkit.pump_ns_events(mtm);
-            if self.window_closed() {
-                return false;
-            }
-        }
-
-        // Hold the chosen display mode while fullscreen and restore the desktop
-        // mode otherwise, including OS-driven exits.
-        self.window_mut().appkit.reconcile_display_mode();
-        true
-    }
-
     // None when no drawable is ready, which skips the frame.
     pub(super) fn acquire_frame(&mut self, world_hidden: bool) -> Option<AcquiredFrame> {
         // Frames-in-flight gate, unless `prepare_frame` already reserved the
@@ -143,8 +127,8 @@ impl MtlContext {
         // still with the compositor, which is the display-paced half of the
         // frame's GPU wait.
         let drawable = gpu_wait.measure(|| {
-            self.window().view.draw();
-            self.window().view.currentDrawable()
+            self.window_state().view.draw();
+            self.window_state().view.currentDrawable()
         });
         self.diagnostics.frame_stats.gpu_wait_us = gpu_wait.micros();
         // drawable not yet available -- skip this frame silently
@@ -169,23 +153,6 @@ impl MtlContext {
             frame_id,
             ring_slot,
         })
-    }
-
-    // Rebuilds requested since last frame: hot-reloaded shaders.
-    pub(super) fn apply_pending_rebuilds(&mut self) -> error::RenderResult<()> {
-        // Shader hot reload: rebuild every built-in pipeline from source. The
-        // flag clears either way and a failed rebuild keeps the old pipelines;
-        // only a device failure propagates. In-flight buffers retain their
-        // pipelines, so no drain.
-        if self.hot_reload.requested() {
-            self.hot_reload.clear();
-            match self.reload_shaders() {
-                Ok(()) => tracing::info!("hot-reload: shader pipelines rebuilt"),
-                Err(e) if e.is_device_failure() => return Err(e),
-                Err(e) => tracing::error!("hot-reload: shader rebuild failed: {}", e),
-            }
-        }
-        Ok(())
     }
 
     pub(super) fn service_background_work(&mut self, elapsed: f32, ring_slot: usize) {
@@ -216,8 +183,8 @@ impl MtlContext {
             upscaler: self.upscale.scaler.as_ref().map(|s| ResidentUpscaler {
                 reads_reactive: ReactiveReader::MetalFx.reads() && s.reactive,
             }),
-            particles: self.particle.pipelines.is_some(),
-            fog: self.fog.pipeline.is_some(),
+            particles: self.particle.pass.is_some(),
+            fog: self.fog.is_some(),
             decals: self.decal.pipeline.is_some(),
             lines: self.lines.pipeline.is_some(),
             atmosphere: self.atmosphere.is_some(),
@@ -242,9 +209,9 @@ impl MtlContext {
             late_emitters: self.state.particles.draws_after_transparent(),
             fog: self.state.fog.settings().is_some_and(|s| s.contributes()),
             decals: !self.state.decals.is_empty(),
-            visible_surfaces: (self.water.pipeline.is_some()
+            visible_surfaces: (self.water.pipelines.is_some()
                 && self.water.surfaces.iter().any(|s| s.visible))
-                || (self.glass.pipeline.is_some() && self.glass.panels.iter().any(|p| p.visible)),
+                || (self.glass.pipelines.is_some() && self.glass.panels.iter().any(|p| p.visible)),
             visible_see_through: self.see_through_mesh_visible(),
             planar_targets: self
                 .planar_reflection
@@ -345,13 +312,6 @@ impl MtlContext {
         self.record_frame_capture(&cmd_buf, &texture);
         cmd_buf.presentDrawable(ProtocolObject::from_ref(&*drawable));
 
-        // Retain the drawable's texture under `hot_reload` so `screenshot` can
-        // read the last presented frame. Queue order guarantees it is fully
-        // rendered by the next frame.
-        if self.capture {
-            self.last_present_texture = Some(texture);
-        }
-
         // The presenting buffer's handler reports faults and the whole-frame GPU
         // span, then arrives at the frame's completion join, whose last arrival
         // resolves timing and releases the slot.
@@ -419,7 +379,7 @@ impl MtlContext {
         // Main pass prep: resize off-screen targets.
         // Resize the HDR targets if the drawable size changed (window resize
         // or initial layout). The drawable was just refreshed by window.view.draw().
-        let draw_size = self.window().view.drawableSize();
+        let draw_size = self.window_state().view.drawableSize();
         // Geometry-less worlds keep their off-screen targets pinned at 1x1
         // (see MtlContext::new); the composite pass still uses the full drawable.
         let (want_w, want_h) = if self.targets.geometry_less {

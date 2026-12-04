@@ -6,7 +6,7 @@
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use crate::environment::planet::Rebase;
+use crate::render::backend::error::RenderResult;
 use crate::render::environment::water::frame::WaterMotion;
 use crate::render::transparent::Producer;
 use crate::render::uniforms::wake::WaterWakeGpu;
@@ -93,10 +93,50 @@ impl<P> ShapePipelines<P> {
     }
 }
 
-/// One static producer's pipelines plus its records. `water` is aligned with
-/// `records` for the water producer and empty for glass, whose params never
-/// change.
-pub struct TransparentProducer<P, R> {
+/// How a producer's ray-traced variants build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TraceBuild {
+    /// Build none.
+    Skip,
+    /// Build them, falling back to the base path when they fail, as at init.
+    Try,
+    /// Build them or fail, as a rebuild of variants already live does, so a
+    /// reload never changes which variants the pass can pick.
+    Require,
+}
+
+impl TraceBuild {
+    /// The build that reproduces what is live: `Require` when the variant was
+    /// built, `Skip` when it was not.
+    pub fn matching(live: bool) -> Self {
+        if live { Self::Require } else { Self::Skip }
+    }
+
+    /// Run `build` as this mode asks: nothing for `Skip`, the error for
+    /// `Require`, and for `Try` a warning naming `what` and `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the build's error under `Require`.
+    pub fn run<T>(
+        self,
+        what: &str,
+        build: impl FnOnce() -> RenderResult<T>,
+    ) -> RenderResult<Option<T>> {
+        match self {
+            Self::Skip => Ok(None),
+            Self::Require => build().map(Some),
+            Self::Try => Ok(build()
+                .inspect_err(|e| {
+                    tracing::warn!("{what} failed to build ({e}); using the probe / planar path");
+                })
+                .ok()),
+        }
+    }
+}
+
+/// One static producer's pipelines: what a shader reload rebuilds.
+pub struct ProducerPipelines<P> {
     /// The producer's own shape pipelines.
     pub shape: ShapePipelines<P>,
     /// The glass reflection pre-pass pipeline (flat), built beside the RT pair
@@ -108,6 +148,35 @@ pub struct TransparentProducer<P, R> {
     /// records, without and with the planet's own sky; `None` when no record
     /// is one.
     pub sea: Option<[ShapePipelines<P>; 2]>,
+}
+
+impl<P> ProducerPipelines<P> {
+    /// Whether every shape built the trace variant `textured` names.
+    pub fn traces(&self, textured: bool) -> bool {
+        self.shape.traces(textured)
+            && self
+                .sea
+                .as_ref()
+                .is_none_or(|pair| pair.iter().all(|s| s.traces(textured)))
+    }
+
+    /// The reflection pre-pass pipeline, or `None` when the producer traces in
+    /// place.
+    pub fn reflection_pipeline(&self, textured: bool) -> Option<&P> {
+        if textured {
+            self.reflection_textured.as_ref()
+        } else {
+            self.reflection_flat.as_ref()
+        }
+    }
+}
+
+/// One static producer's pipelines plus its records. `water` is aligned with
+/// `records` for the water producer and empty for glass, whose params never
+/// change.
+pub struct TransparentProducer<P, R> {
+    /// The producer's pipelines.
+    pub pipelines: ProducerPipelines<P>,
     /// The records, in declaration order.
     pub records: Vec<TransparentRecord<R>>,
     /// Each water record's motion, parallel to `records`.
@@ -135,7 +204,7 @@ impl<P, R> TransparentProducer<P, R> {
         index_count: u32,
     ) -> [Option<RecordDraw<'_, P>>; 2] {
         let sea = self.water.get(i).and_then(|w| w.body().sea.as_ref());
-        match (&self.sea, sea) {
+        match (&self.pipelines.sea, sea) {
             (Some([lean, daylight]), Some(body)) => {
                 let [inner, outer] =
                     crate::render::environment::water::sea::sky_split(body, frame.daylight);
@@ -148,7 +217,7 @@ impl<P, R> TransparentProducer<P, R> {
             }
             _ => [
                 Some(RecordDraw {
-                    pipeline: self.shape.pick(frame.rt_live, frame.textured),
+                    pipeline: self.pipelines.shape.pick(frame.rt_live, frame.textured),
                     indices: 0..index_count,
                 }),
                 None,
@@ -159,21 +228,13 @@ impl<P, R> TransparentProducer<P, R> {
     /// Whether every record can trace: the producer's and its sea's variant
     /// `textured` names.
     pub fn traces(&self, textured: bool) -> bool {
-        self.shape.traces(textured)
-            && self
-                .sea
-                .as_ref()
-                .is_none_or(|pair| pair.iter().all(|s| s.traces(textured)))
+        self.pipelines.traces(textured)
     }
 
     /// This producer's reflection pre-pass pipeline, or `None` when it traces in
     /// place.
     pub fn reflection_pipeline(&self, textured: bool) -> Option<&P> {
-        if textured {
-            self.reflection_textured.as_ref()
-        } else {
-            self.reflection_flat.as_ref()
-        }
+        self.pipelines.reflection_pipeline(textured)
     }
 
     /// Whether any record draws.
@@ -181,12 +242,12 @@ impl<P, R> TransparentProducer<P, R> {
         self.records.iter().any(|r| r.visible)
     }
 
-    /// Whether a visible record samples a simulated ocean.
-    pub fn samples_ocean(&self) -> bool {
+    /// Each water record's motion and whether it draws.
+    pub fn surfaces(&self) -> impl Iterator<Item = (&WaterMotion, bool)> {
         self.records
             .iter()
             .zip(&self.water)
-            .any(|(r, w)| r.visible && w.body().ocean.is_some())
+            .map(|(r, w)| (w, r.visible))
     }
 
     /// Whether a visible record holds a planar slot.
@@ -194,19 +255,6 @@ impl<P, R> TransparentProducer<P, R> {
         self.records
             .iter()
             .any(|r| r.visible && r.planar_slot.is_some())
-    }
-
-    /// The height in the simulated frame of the first planet sea's resting
-    /// surface under a camera at `camera`, which the wake lies on.
-    pub fn sea_datum(&self, camera: [f32; 3]) -> Option<f32> {
-        self.water.iter().find_map(|w| w.sea_datum(camera))
-    }
-
-    /// Carry every water surface into the frame the world moved to.
-    pub fn rebase_water(&mut self, rebase: &Rebase) {
-        for motion in &mut self.water {
-            motion.rebase(rebase);
-        }
     }
 }
 
@@ -241,6 +289,23 @@ pub struct TransparentProducers<P, R> {
     pub water: Option<TransparentProducer<P, R>>,
 }
 
+impl<P, R: WaterParamsSink> TransparentProducers<P, R> {
+    /// The water producer's [`TransparentProducer::advance_water`], when the
+    /// world has water.
+    pub fn advance_water(
+        &self,
+        frame_idx: usize,
+        time: f64,
+        camera: [f32; 3],
+        wake: &WaterWakeGpu,
+        trace: bool,
+    ) {
+        if let Some(water) = &self.water {
+            water.advance_water(frame_idx, time, camera, wake, trace);
+        }
+    }
+}
+
 impl<P, R> TransparentProducers<P, R> {
     /// Whether every live producer built the trace variant `textured` names.
     /// All-or-nothing, so the RT choice is per frame rather than per producer.
@@ -258,6 +323,16 @@ impl<P, R> TransparentProducers<P, R> {
                 .water
                 .as_ref()
                 .is_some_and(TransparentProducer::any_visible)
+    }
+
+    /// Each water surface's motion and whether it draws.
+    pub fn water_surfaces(&self) -> impl Iterator<Item = (&WaterMotion, bool)> {
+        self.water.iter().flat_map(TransparentProducer::surfaces)
+    }
+
+    /// Each water surface's motion, to move.
+    pub fn water_motions_mut(&mut self) -> impl Iterator<Item = &mut WaterMotion> {
+        self.water.iter_mut().flat_map(|w| w.water.iter_mut())
     }
 
     /// Whether a visible water surface holds a planar slot, so the mirror
@@ -317,10 +392,12 @@ mod tests {
         records: Vec<TransparentRecord<Cell<u32>>>,
     ) -> TransparentProducer<u8, Cell<u32>> {
         TransparentProducer {
-            shape,
-            reflection_flat: None,
-            reflection_textured: None,
-            sea: None,
+            pipelines: ProducerPipelines {
+                shape,
+                reflection_flat: None,
+                reflection_textured: None,
+                sea: None,
+            },
             records,
             water: Vec::new(),
         }
@@ -334,6 +411,19 @@ mod tests {
         fn write_water_params(&self, frame_idx: usize, _: &WaterParams) {
             self.set(self.get() + 1 + u32::saturating_from(frame_idx) * 100);
         }
+    }
+
+    #[test]
+    fn a_trace_build_rebuilds_exactly_what_is_live() {
+        use crate::render::backend::error::RenderError;
+        let fails = || -> RenderResult<u8> { Err(RenderError::Other("no".into())) };
+        assert_eq!(TraceBuild::matching(true), TraceBuild::Require);
+        assert_eq!(TraceBuild::matching(false), TraceBuild::Skip);
+        assert_eq!(TraceBuild::Skip.run("t", || Ok(1)).unwrap(), None);
+        assert_eq!(TraceBuild::Try.run("t", || Ok(1)).unwrap(), Some(1));
+        assert_eq!(TraceBuild::Try.run("t", fails).unwrap(), None);
+        assert_eq!(TraceBuild::Require.run("t", || Ok(1)).unwrap(), Some(1));
+        assert!(TraceBuild::Require.run("t", fails).is_err());
     }
 
     #[test]
@@ -357,7 +447,7 @@ mod tests {
             WaterMotion::new(&body(), false),
             WaterMotion::new(&sea, false)
         ];
-        p.sea = Some([shape(10, Some(20), None), shape(11, Some(21), None)]);
+        p.pipelines.sea = Some([shape(10, Some(20), None), shape(11, Some(21), None)]);
         let frame = |rt_live, daylight| RecordFrame {
             rt_live,
             textured: false,
@@ -443,12 +533,45 @@ mod tests {
         assert_eq!(p.records[1].gpu.get(), 0);
     }
 
+    // The set-level water walks and advance reach only the water producer's
+    // records, each motion paired with its own record's visibility.
+    #[test]
+    fn the_set_walks_and_advances_only_the_water() {
+        let mut water = producer(
+            shape(0, None, None),
+            alloc::vec![record(true, None), record(false, None)],
+        );
+        water.water = alloc::vec![
+            WaterMotion::new(&body(), false),
+            WaterMotion::new(&body(), false)
+        ];
+        let mut set = TransparentProducers {
+            glass: Some(producer(shape(0, None, None), vec_of(1))),
+            water: Some(water),
+        };
+        let visible: Vec<bool> = set.water_surfaces().map(|(_, v)| v).collect();
+        assert_eq!(visible, [true, false]);
+        assert_eq!(set.water_motions_mut().count(), 2);
+
+        set.advance_water(1, 0.5, [0.0; 3], &WaterWakeGpu::default(), true);
+        let water = set.water.as_ref().expect("water");
+        assert_eq!(water.records[0].gpu.get(), 101);
+        assert_eq!(water.records[1].gpu.get(), 0);
+        let glass = set.glass.as_ref().expect("glass");
+        assert_eq!(glass.records[0].gpu.get(), 0);
+
+        set.water = None;
+        set.advance_water(1, 0.5, [0.0; 3], &WaterWakeGpu::default(), true);
+        assert_eq!(set.water_surfaces().count(), 0);
+        assert_eq!(set.glass.as_ref().expect("glass").records[0].gpu.get(), 0);
+    }
+
     #[test]
     fn reflection_pipeline_names_the_requested_variant() {
         let mut p = producer(shape(0, None, None), Vec::new());
         assert_eq!(p.reflection_pipeline(false), None);
-        p.reflection_flat = Some(4);
-        p.reflection_textured = Some(5);
+        p.pipelines.reflection_flat = Some(4);
+        p.pipelines.reflection_textured = Some(5);
         assert_eq!(p.reflection_pipeline(false), Some(&4));
         assert_eq!(p.reflection_pipeline(true), Some(&5));
     }

@@ -3,18 +3,19 @@
 
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::backend::init::MediaPayloads;
-use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 
 use super::InitGpu;
-use crate::directx::context::{Descriptors, TextState, dump_on_err};
+use crate::directx::context::{Descriptors, TextState};
 use crate::directx::descriptor_slot::SrvSlot;
-use crate::directx::pipeline::{compile_text_shaders, create_text_pso, create_text_root_signature};
+use crate::directx::pipeline::{build_text_pso, create_text_root_signature};
+use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::texture::{GpuResource, upload_texture};
 use crate::directx::upload_ring::UploadRing;
 
 pub(super) fn build_text(
     gpu: &InitGpu<'_>,
+    env: &DxPipelineEnv,
     descriptors: &Descriptors,
     media: &MediaPayloads<'_>,
     swap_format: DXGI_FORMAT,
@@ -38,15 +39,12 @@ pub(super) fn build_text(
         atlas_textures.push(res);
     }
 
-    let (text_vs, text_ps) = compile_text_shaders(gpu.hot_reload)?;
-    let (root_sig, pso) = build_text_pipeline(
-        &hw.device,
-        hw.info_queue.as_ref(),
-        &text_vs,
-        &text_ps,
-        swap_format,
-        !atlas_textures.is_empty(),
-    )?;
+    let root_sig = env.checked(create_text_root_signature(&env.device))?;
+    // Text draws in the composite pass into the single-sample swapchain
+    // backbuffer, only once a world has atlases to draw.
+    let pso = (!atlas_textures.is_empty())
+        .then(|| build_text_pso(env, &root_sig, swap_format, gpu.hot_reload))
+        .transpose()?;
     Ok(TextState {
         root_sig,
         pso,
@@ -54,27 +52,4 @@ pub(super) fn build_text(
         atlas_textures,
         atlas_srv_gpus,
     })
-}
-
-fn build_text_pipeline(
-    device: &ID3D12Device,
-    info_queue: Option<&ID3D12InfoQueue>,
-    text_vs: &[u8],
-    text_ps: &[u8],
-    swap_format: DXGI_FORMAT,
-    has_atlases: bool,
-) -> RenderResult<(ID3D12RootSignature, Option<ID3D12PipelineState>)> {
-    let text_root_sig = dump_on_err(info_queue, create_text_root_signature(device))?;
-    // Text renders in the composite pass into the single-sample swapchain
-    // backbuffer (post-tonemap), so its PSO targets the swapchain format at
-    // sample count 1.
-    let text_pso = if has_atlases {
-        Some(dump_on_err(
-            info_queue,
-            create_text_pso(device, &text_root_sig, text_vs, text_ps, swap_format, 1),
-        )?)
-    } else {
-        None
-    };
-    Ok((text_root_sig, text_pso))
 }

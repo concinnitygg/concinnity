@@ -18,20 +18,24 @@ use crate::app::budget::main_thread_role;
 use crate::app::runtime::Runtime;
 
 /// Install the process CTRL+C handler that cancels the runtime's shutdown token, so
-/// the render loop exits cleanly. Panics if a handler is already installed; only
-/// one entry point installs it per process.
+/// the render loop exits cleanly. A host that already owns the signal (an
+/// embedding application, or a second run in one process) keeps its handler,
+/// and the failure is logged. WebAssembly has no process signals, so there it
+/// installs nothing.
 pub fn install_ctrlc_handler(runtime: &Runtime) {
-    let token = runtime.shutdown_token();
-    let installed = ctrlc::set_handler(move || {
-        tracing::info!("CTRL+C received, canceling all subsystems");
-        token.cancel();
-    });
-    // A host that already owns the signal (an embedding application, or a
-    // second run in one process) keeps its handler; refusing to run over it
-    // is not a reason to abort.
-    if let Err(e) = installed {
-        tracing::warn!("CTRL+C handler not installed: {e}");
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let token = runtime.shutdown_token();
+        let installed = ctrlc::set_handler(move || {
+            tracing::info!("CTRL+C received, canceling all subsystems");
+            token.cancel();
+        });
+        if let Err(e) = installed {
+            tracing::warn!("CTRL+C handler not installed: {e}");
+        }
     }
+    #[cfg(target_family = "wasm")]
+    let _ = runtime;
 }
 
 /// Activate `NSApplication` so `AppKit` windows can be displayed. Must be called

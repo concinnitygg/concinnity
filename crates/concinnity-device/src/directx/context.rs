@@ -3,15 +3,16 @@
 // drive all three backends identically.
 
 use crate::gpu_wait::GpuWait;
+use crate::held_window::{HeldWindow, WindowLoan};
 use concinnity_core::math::{SaturatingFrom, narrow_f32};
-use concinnity_engine::gfx::render_types::{
-    InstancedCluster, PostProcessParams, PostProcessTunables, ReceiverBounds, ShadowUniforms,
-};
+use concinnity_engine::gfx::render_types::{PostProcessParams, ReceiverBounds, ShadowUniforms};
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::backend::{BackendProbe, FrameParams, RenderBackend, WindowControl};
 use concinnity_engine::render::buffers::retire_pool::RetirePool;
+use concinnity_engine::render::environment::water::host::WaterHost as _;
 use concinnity_engine::render::frame::plan::{FrameDevice, FramePlan};
 use concinnity_engine::render::post::reflection_path::ReflectionPath;
+use concinnity_engine::render::probe::prop_schedule::PropProbeHost as _;
 use concinnity_engine::render::scene_state::SceneState;
 use concinnity_engine::render::shader::reload::ShaderReload;
 use concinnity_engine::render::{
@@ -41,8 +42,7 @@ use super::post::upscale::UpscaleState;
 use super::resources::skinning::SkinnedState;
 use super::texture::{EnvironmentMapTextures, GpuResource, StreamedUploadRetire};
 use crate::directx::descriptor_slot::{SamplerSlot, SrvSlot};
-use crate::win32::window;
-use crate::win32::window::WindowState;
+use crate::win32::platform_window::Win32Window;
 
 // Constants
 // Swapchain back buffers. Indexed by `GetCurrentBackBufferIndex`, independent of
@@ -249,26 +249,6 @@ pub(super) struct Geometry {
     pub index_buffer_view: D3D12_INDEX_BUFFER_VIEW,
 }
 
-// Instanced-prop clusters, grouped off the flat `DxContext`. Every instance
-// folds into the GPU-driven cull records, so no pass walks the instances on the
-// CPU.
-pub(super) struct InstancedState {
-    pub clusters: Vec<InstancedCluster>,
-    // Whether any cluster declares LOD alternates. False skips the per-frame
-    // per-instance LOD patch: without alternates the base slice written into
-    // every frame's draw-args buffer at init is right for the world's life.
-    pub any_lod: bool,
-}
-
-impl InstancedState {
-    pub(super) fn new(clusters: Vec<InstancedCluster>) -> Self {
-        Self {
-            any_lod: concinnity_engine::gfx::lod::any_cluster_has_lod(&clusters),
-            clusters,
-        }
-    }
-}
-
 // The shader-visible descriptor heaps and the static sampler handles, grouped
 // off the flat `DxContext`. The SRV heap's slot map is `layout`, which every
 // pass addresses its descriptors through.
@@ -353,8 +333,10 @@ impl StreamState {
 
 // The swapchain, its back buffers + RTV heap, and the presentation pacing.
 pub(super) struct SwapchainState {
-    pub handle: IDXGISwapChain3,
+    // Ahead of `handle`, so the buffers' references to the swapchain are gone
+    // by the time it is released.
     pub back_buffers: Vec<ID3D12Resource>,
+    pub handle: IDXGISwapChain3,
     pub rtv_heap: ID3D12DescriptorHeap,
     pub rtv_descriptor_size: usize,
     // Swapchain RTV format captured at init. Stored so the composite + text PSO
@@ -370,10 +352,9 @@ pub(super) struct SwapchainState {
     // Signaled while DXGI may queue another present; the frame start waits on
     // it. Owned here and closed in `DxContext::drop`.
     pub frame_latency: windows::Win32::Foundation::HANDLE,
-    // The back buffer most recently presented, `None` before the first present;
-    // `screenshot` copies it. Recorded at present, since the current index has
-    // already moved on.
-    pub last_present_index: Option<usize>,
+    // False until a frame presents into the current back buffers, so an early
+    // cull readback is a clean error.
+    pub presented: bool,
 }
 
 // The two resolutions: `render_*` for the scene and its screen-space targets,
@@ -503,6 +484,9 @@ pub(super) struct RtState {
 // negotiated with them. The window is declared last so every COM object that
 // presents to it releases first.
 pub(super) struct DxHardware {
+    // Streamline bound to `device`, when it loaded. First, so its session
+    // shuts down before the device is released.
+    pub streamline: Option<super::streamline::DxStreamline>,
     pub device: ID3D12Device,
     pub command_queue: ID3D12CommandQueue,
     // Placement pool every persistent buffer and CPU-uploaded texture is
@@ -524,14 +508,9 @@ pub(super) struct DxHardware {
     // with, reported by `hot_swap_config` so a live editor reload reuses this
     // hardware only when the new world's config still matches.
     pub swapchain_config: init::SwapchainConfig,
-    // The user's chosen fullscreen display mode, held on the monitor while the
-    // window is in (borderless) fullscreen and restored on exit / drop.
-    // Reconciled once per frame in `window_closed`.
-    pub fullscreen_display: crate::win32::display_mode::FullscreenDisplayMode,
-    // Win32 window. `Option` so a live `cn edit` world reload can MOVE the
-    // window (and its live cursor / menu / keymap state) into the rebuilt
-    // context; a normal context always holds `Some`. Access via `win`/`win_mut`.
-    pub win_state: Option<Box<WindowState>>,
+    // The window, lent to the successor context on `reload_world` and returned
+    // if that build fails.
+    pub window: HeldWindow<Win32Window>,
 }
 
 impl DxHardware {
@@ -539,22 +518,19 @@ impl DxHardware {
     // `reload_world`: COM clones of the device, queue, adapter and info queue,
     // with the window and fullscreen restore state moved out. The successor
     // places into a fresh allocator; the outgoing world releases into its own.
-    pub(super) fn hand_over(&mut self) -> RenderResult<Self> {
-        Ok(Self {
-            win_state: Some(
-                self.win_state.take().ok_or_else(|| {
-                    RenderError::Other("reload_world: window already taken".into())
-                })?,
-            ),
-            fullscreen_display: std::mem::replace(
-                &mut self.fullscreen_display,
-                crate::win32::display_mode::FullscreenDisplayMode::new(),
-            ),
+    pub(super) fn hand_over(&mut self) -> RenderResult<(Self, WindowLoan<Win32Window>)> {
+        let (window, loan) = self
+            .window
+            .lend()
+            .ok_or_else(|| RenderError::Other("reload_world: window already taken".into()))?;
+        let hw = Self {
+            window,
             alloc: DeviceAllocator::new(
                 &self.device,
                 &self.command_queue,
                 self.alloc.frames_in_flight(),
             ),
+            streamline: self.streamline.clone(),
             device: self.device.clone(),
             command_queue: self.command_queue.clone(),
             adapter: self.adapter.clone(),
@@ -562,7 +538,8 @@ impl DxHardware {
             rt_capable: self.rt_capable,
             hdr_mode: self.hdr_mode,
             swapchain_config: self.swapchain_config,
-        })
+        };
+        Ok((hw, loan))
     }
 
     // Frames in flight: the depth of every per-frame ring, fixed for this
@@ -772,7 +749,7 @@ pub(crate) struct DxContext {
     pub(super) stream: StreamState,
 
     // Instanced-prop per-frame upload buffers + LOD buckets. See `InstancedState`.
-    pub(super) instanced: InstancedState,
+    pub(super) instanced: crate::record_pack::InstancedState,
     // Lazily-built wireframe twin of the main-pass pipeline; empty until the
     // first Wireframe frame. See [`super::wireframe`].
     pub(super) wireframe: super::wireframe::Wireframe,
@@ -930,19 +907,19 @@ impl DxContext {
     // outgoing context of a `reload_world` (which has moved the window into its
     // successor and calls no window method afterward), so the unwrap never fires.
     #[inline]
-    pub(super) fn win(&self) -> &WindowState {
+    pub(super) fn platform_window(&self) -> &Win32Window {
         self.hw
-            .win_state
-            .as_ref()
-            .expect("DxContext window state present")
+            .window
+            .get()
+            .expect("DxContext window taken by reload_world")
     }
 
     #[inline]
-    pub(super) fn win_mut(&mut self) -> &mut WindowState {
+    pub(super) fn platform_window_mut(&mut self) -> &mut Win32Window {
         self.hw
-            .win_state
-            .as_mut()
-            .expect("DxContext window state present")
+            .window
+            .get_mut()
+            .expect("DxContext window taken by reload_world")
     }
 
     // Submit every staged geometry write. Queue order puts the copies ahead of
@@ -956,49 +933,6 @@ impl DxContext {
                 index: &self.scene.geometry.index_buffer,
             },
         )
-    }
-
-    // Replace the live post-process tunables, pushed to the bloom + composite
-    // shaders each frame. The composite's display-output flags are not part of
-    // the payload, so the EDR path negotiated at init survives every push.
-    pub(crate) fn update_post_process(&mut self, tunables: PostProcessTunables) {
-        self.post_process.set_tunables(tunables);
-    }
-
-    // Set the live ambient (IBL) scale and re-arm every CBV slot. A no-op when the
-    // value is unchanged.
-    pub(crate) fn set_ambient_intensity(&mut self, value: f32) {
-        self.state.lights.set_ambient(value);
-    }
-
-    pub(crate) fn set_shadow_cadence(&mut self, cadence: init::ShadowCadence) {
-        self.state.planner.shadow.cadence = cadence;
-    }
-
-    // Update the live scalar tunables of the SSAO / SSR / SSGI / auto-exposure
-    // passes, read again next frame. Features not live are skipped, including SSR
-    // without its resolve half. SSGI's trace resolution rides its rebuild.
-    pub(crate) fn update_quality_params(
-        &mut self,
-        g: &concinnity_engine::render::config::ResolvedGraphics,
-    ) {
-        if let (Some(live), Some(res)) = (g.ssao(), self.ssao.resources.as_mut()) {
-            res.settings = live;
-        }
-        if let (Some(live), Some(res)) = (g.ssr(), self.ssr.as_mut())
-            && let Some(r) = res.resolve.as_mut()
-        {
-            r.settings = live;
-        }
-        if let (Some(live), Some(res)) = (g.ssgi(), self.ssgi.as_mut()) {
-            res.settings.intensity = live.intensity;
-            res.settings.max_distance = live.max_distance;
-        }
-        if let (Some(live), Some(cur)) = (g.auto_exposure(), self.auto_exposure.adaptation.as_mut())
-        {
-            cur.settings = live;
-        }
-        self.refresh_gates(g);
     }
 }
 
@@ -1044,7 +978,7 @@ impl FrameDevice for DxContext {
         if let Some(rebase) = &params.rebase {
             self.state.decals.rebase(rebase);
             self.rebase_grass(rebase);
-            self.rebase_transparent_water(rebase);
+            self.rebase_water(rebase);
             self.state.particles.rebase(rebase);
         }
         Ok(())
@@ -1072,7 +1006,7 @@ impl FrameDevice for DxContext {
     fn begin(&mut self, params: &FrameParams<'_>) -> RenderResult<Option<DxFrame>> {
         // Nothing a minimized window draws can be seen; park the frame until
         // it is restored. `window_closed` keeps pumping messages meanwhile.
-        if self.window_minimized() {
+        if self.platform_window().window_minimized() {
             return Ok(None);
         }
         self.size_grass()?;
@@ -1208,9 +1142,9 @@ impl FrameDevice for DxContext {
         let waited_before_submit = gpu_wait.micros();
         let started = std::time::Instant::now();
         let mut pass_lists = recorded.pass_cmd_lists;
-        let submitted = self.close_end_list(frame).and_then(|()| {
-            self.submit_and_present(&start_cmd, &pass_lists, back_idx, frame, gpu_wait)
-        });
+        let submitted = self
+            .close_end_list(frame)
+            .and_then(|()| self.submit_and_present(&start_cmd, &pass_lists, frame, gpu_wait));
         // The lists stay alive in their pool; only this frame's references drop.
         pass_lists.clear();
         self.pass_lists.set(pass_lists);
@@ -1260,20 +1194,17 @@ impl FrameDevice for DxContext {
 impl Drop for DxContext {
     fn drop(&mut self) {
         self.wait_idle();
-        // Persist and release the pipeline library. `win_state` is `None` only
-        // on the outgoing context of a `reload_world`, whose successor keeps
-        // the device and the installed library.
-        if self.hw.win_state.is_some() {
+        // The upscaler first: a DLSS viewport is freed through the Streamline
+        // session the hardware holds.
+        self.upscale.backend = None;
+        // Persist and release the pipeline library. `window` is `None` only
+        // on the outgoing context of a successful `reload_world`, whose
+        // successor keeps the device and the installed library.
+        if self.hw.window.get().is_some() {
             super::pso_library::shutdown();
             // Also writes whatever shader artifacts were compiled lazily since
             // init's own checkpoint.
             crate::shader::runtime_cache::checkpoint();
-        }
-        // Restore cursor clip + visibility so the OS isn't left in a bad state
-        // if the caller didn't release explicitly. `None` on the outgoing context
-        // of a `reload_world` (the window moved to its successor), so guard it.
-        if let Some(ws) = self.hw.win_state.as_mut() {
-            window::release_cursor(ws);
         }
         // Unmap persistent CBV mappings (view + shadow).
         self.uniforms.unmap();

@@ -185,6 +185,38 @@ fn the_depth_view_spans_near_to_the_view_distance() {
     );
 }
 
+// The plain parameters show the scene untouched, with the depth range and
+// the night-vision luminance the inputs give.
+#[test]
+fn plain_composite_params_show_the_scene_as_it_is() {
+    let post = PostProcessParams {
+        bloom_intensity: 0.0,
+        bloom_threshold: 1.0,
+        bloom_knee: 0.5,
+        exposure: 0.25,
+        vignette: 0.0,
+        lut_strength: 0.0,
+        hdr_output: 0.0,
+        pq_output: 0.0,
+        fxaa: 0.0,
+    };
+    let view = CompositeView {
+        near: 0.05,
+        view_distance: Some(400.0),
+        sunlight: 2.0,
+        exposure: 0.5,
+    };
+    let params = CompositeParams::plain(post, view);
+    assert_eq!(params.post.exposure, 0.25);
+    assert_eq!((params.fade, params.view_mode), (0.0, 0));
+    assert_eq!((params.reactive_valid, params.night_vision), (0.0, 0.0));
+    assert_eq!((params.depth_near, params.depth_far), (0.05, 400.0));
+    assert_eq!(
+        params.night_nits,
+        crate::gfx::auto_exposure::nits_per_exposed(2.0, 0.5)
+    );
+}
+
 // Every (vec3, scalar) pair shares one 16-byte lane, as the shader's float4
 // spelling does.
 #[test]
@@ -816,6 +848,27 @@ fn active_lod_returns_lod0_when_no_alternates() {
     let obj = draw_object();
     assert_eq!(obj.active_lod(0.0), (obj.index_offset, obj.index_count));
     assert_eq!(obj.active_lod(1000.0), (obj.index_offset, obj.index_count));
+}
+
+#[test]
+fn instance_draw_args_follow_the_records_instance_by_instance() {
+    let mut a = sample_cluster(vec![crate::transform::IDENTITY; 2], Vec::new());
+    a.index_offset = 30;
+    let mut b = sample_cluster(vec![crate::transform::IDENTITY], Vec::new());
+    b.index_count = 9;
+    let clusters = [a, b];
+    let args = instance_draw_args(&clusters);
+    assert_eq!(args.len(), instance_object_records(&clusters, 4).len());
+    assert_eq!(
+        args.iter()
+            .map(|d| (d.index_offset, d.index_count))
+            .collect::<Vec<_>>(),
+        [(30, 60), (30, 60), (0, 9)]
+    );
+    assert!(
+        args.iter()
+            .all(|d| d.flags == draw_args_flags(true, true, true))
+    );
 }
 
 #[test]

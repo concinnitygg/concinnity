@@ -45,9 +45,10 @@ struct TaaParams
 [[vk::binding(5, 0)]] Texture2D<float4> surface_tex : register(t5);
 [[vk::binding(11, 0)]] SamplerState surface_samp : register(s5);
 
-[[vk::push_constant]] ConstantBuffer<TaaParams> params : register(b0);
+CN_PUSH_CONSTANT ConstantBuffer<TaaParams> params : register(b0);
 
 {TEXTURE_SIZE}
+{FLOAT_CLASS}
 
 {MOTION_SURFACE}
 
@@ -92,7 +93,7 @@ static const float TAA_HDR_CLAMP = 65504.0;
 // clamp tie-breaks a NaN operand.
 float3 taa_sanitize(float3 c)
 {
-    c = select(isnan(c), (float3)(0.0), c);
+    c = select(float_is_nan(c), (float3)(0.0), c);
     return clamp(c, (float3)(0.0), (float3)(TAA_HDR_CLAMP));
 }
 
@@ -327,7 +328,7 @@ float4 taa_fragment_main(
     // moving away look alike in one frame, so a lock forms only where the
     // surface is nearly still on screen (a highlight sliding across a moving
     // prop never locks), and holds the clip off only over a flat neighborhood.
-    float lock = has_history ? saturate(select(isnan(hist_raw.a), 0.0, hist_raw.a)) : 0.0;
+    float lock = has_history ? saturate(select(float_is_nan(hist_raw.a), 0.0, hist_raw.a)) : 0.0;
     lock = max(lock - params.lock_decay, 0.0) * surface;
     bool thin = taa_thin_feature(luma);
     if (thin && dot(motion_px, motion_px) < TAA_LOCK_MOTION_PX * TAA_LOCK_MOTION_PX)

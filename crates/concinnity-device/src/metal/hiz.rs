@@ -12,7 +12,7 @@
 //! tile win those two measured did not reproduce on this backend.
 //!
 //! Two compute kernels come from the single-source `src/render/shader/hlsl/hiz_build.hlsl`
-//! (one precompiled variant library each):
+//! (one variant library each):
 //!
 //!   * `hiz_init_msaa` / `hiz_init_single`: reduce the main-depth resource into
 //!     mip 0. The multisample variant takes the MAX over every
@@ -56,14 +56,14 @@ use super::context::MtlContext;
 use super::descriptors::TextureDesc;
 use super::dispatch::dispatch_threads;
 use super::encode::ComputeEncode;
+use super::pipeline_env::MtlPipelineEnv;
 use super::scoped_encoder::ScopedEncoder;
 
 // Compute pipelines + texture + per-mip write views for the Hi-Z build. Built
 // alongside the GPU-cull pipeline (same gating condition: bindless static
 // pass active). `Some` on the context exactly when `cull_pipeline` is `Some`.
 pub(super) struct HiZResources {
-    pub(super) init_pipeline: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
-    pub(super) downsample_pipeline: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
+    pub(super) pipelines: HizPipelines,
     // `R32Float` 2D texture with a full mip chain. The cull kernel reads it
     // via `read(coord, mip)`; the build kernels write each mip through the
     // matching single-level view in `mip_views`.
@@ -77,27 +77,31 @@ pub(super) struct HiZResources {
 }
 
 // The init and downsample compute pipelines produced from `hiz_build.hlsl`.
-type HizPipelines = (
-    Retained<ProtocolObject<dyn MTLComputePipelineState>>,
-    Retained<ProtocolObject<dyn MTLComputePipelineState>>,
-);
+pub(super) struct HizPipelines {
+    init: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
+    downsample: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
+}
 
 // Build both Hi-Z compute kernels from the single-source `hiz_build.hlsl`
-// (one variant library per kernel, so each declares only what it binds).
+// (one variant library per kernel, so each declares only what it binds). Init
+// and a shader reload both build through it.
 pub(super) fn build_hiz_pipelines(
-    device: &ProtocolObject<dyn objc2_metal::MTLDevice>,
+    env: &MtlPipelineEnv,
     hot_reload: bool,
-    sample_count: u32,
 ) -> RenderResult<HizPipelines> {
-    let init = if sample_count > 1 {
+    let init = if env.sample_count > 1 {
         &super::builtin_shaders::HIZ_INIT_MSAA
     } else {
         &super::builtin_shaders::HIZ_INIT_SINGLE
     };
-    Ok((
-        compute_pipeline(device, init, hot_reload)?,
-        compute_pipeline(device, &super::builtin_shaders::HIZ_DOWNSAMPLE, hot_reload)?,
-    ))
+    Ok(HizPipelines {
+        init: compute_pipeline(&env.device, init, hot_reload)?,
+        downsample: compute_pipeline(
+            &env.device,
+            &super::builtin_shaders::HIZ_DOWNSAMPLE,
+            hot_reload,
+        )?,
+    })
 }
 
 // The mip-chain texture paired with its one single-level view per mip.
@@ -152,19 +156,17 @@ impl HiZResources {
     // resolution. Called from the init path when the bindless static pass +
     // cull pipeline are active.
     pub(super) fn new(
-        device: &ProtocolObject<dyn objc2_metal::MTLDevice>,
+        env: &MtlPipelineEnv,
         width: u32,
         height: u32,
         hot_reload: bool,
-        sample_count: u32,
     ) -> RenderResult<Self> {
         let mip_count = spd::full_mip_count(width, height);
-        let (init_pipeline, downsample_pipeline) =
-            build_hiz_pipelines(device, hot_reload, sample_count)?;
-        let (texture, mip_views) = create_hiz_texture_and_views(device, width, height, mip_count)?;
+        let pipelines = build_hiz_pipelines(env, hot_reload)?;
+        let (texture, mip_views) =
+            create_hiz_texture_and_views(&env.device, width, height, mip_count)?;
         Ok(Self {
-            init_pipeline,
-            downsample_pipeline,
+            pipelines,
             texture,
             mip_views,
             width,
@@ -191,17 +193,6 @@ impl HiZResources {
         self.height = height;
         self.mip_count = mip_count;
         Ok(())
-    }
-
-    // Swap freshly-rebuilt pipelines into the live resource. Used by the
-    // shader hot-reload pass; the texture + views are kept.
-    pub(super) fn swap_pipelines(
-        &mut self,
-        init_pipeline: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
-        downsample_pipeline: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
-    ) {
-        self.init_pipeline = init_pipeline;
-        self.downsample_pipeline = downsample_pipeline;
     }
 }
 
@@ -237,7 +228,7 @@ impl MtlContext {
             src_mip: 0,
             sample_count: self.targets.hdr.sample_count,
         };
-        enc.set_pipeline(&hiz.init_pipeline);
+        enc.set_pipeline(&hiz.pipelines.init);
         enc.set_value(&init_params, init::PARAMS.index);
         enc.set_texture(depth, init::SRC_DEPTH.index);
         enc.set_texture(hiz.mip_views[0].as_ref(), init::DST_MIP.index);
@@ -257,7 +248,7 @@ impl MtlContext {
                 src_mip: mip - 1,
                 sample_count: 0,
             };
-            enc.set_pipeline(&hiz.downsample_pipeline);
+            enc.set_pipeline(&hiz.pipelines.downsample);
             enc.set_value(&params, downsample::PARAMS.index);
             enc.set_texture(
                 hiz.mip_views[(mip - 1) as usize].as_ref(),

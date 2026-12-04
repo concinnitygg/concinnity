@@ -71,20 +71,49 @@ pub(super) struct CloudState {
     front: Texture,
     // This frame's target and the previous frame's, as `schedule` swaps them.
     targets: [Texture; 2],
-    noise_kernel: Kernel,
-    shadow_kernel: Kernel,
-    weather_kernel: Kernel,
-    panorama_kernel: Kernel,
-    march_kernel: Kernel,
-    reconstruct_kernel: Kernel,
-    reflect_kernel: Kernel,
-    composite: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    pipelines: CloudPipelines,
     noise_sampler: Retained<ProtocolObject<dyn MTLSamplerState>>,
 }
 
+// The cloud kernels and the composite over the scene.
+pub(super) struct CloudPipelines {
+    noise: Kernel,
+    shadow: Kernel,
+    weather: Kernel,
+    panorama: Kernel,
+    march: Kernel,
+    reconstruct: Kernel,
+    reflect: Kernel,
+    composite: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+}
+
+// The cloud pipelines from the sources `hot_reload` selects. Init and a shader
+// reload both build through it.
+pub(super) fn build_cloud_pipelines(
+    device: &ProtocolObject<dyn MTLDevice>,
+    hot_reload: bool,
+) -> RenderResult<CloudPipelines> {
+    Ok(CloudPipelines {
+        noise: compute_pipeline(device, &CLOUD_NOISE, hot_reload)?,
+        shadow: compute_pipeline(device, &CLOUD_SHADOW, hot_reload)?,
+        weather: compute_pipeline(device, &CLOUD_WEATHER, hot_reload)?,
+        panorama: compute_pipeline(device, &CLOUD_PANORAMA, hot_reload)?,
+        march: compute_pipeline(device, &CLOUD_MARCH, hot_reload)?,
+        reconstruct: compute_pipeline(device, &CLOUD_RECONSTRUCT, hot_reload)?,
+        reflect: compute_pipeline(device, &CLOUD_REFLECT, hot_reload)?,
+        // `(light, 1 - T)` over the scene -> `scene * T + light`.
+        composite: build_fullscreen_pipeline(
+            device,
+            &CLOUD_COMPOSITE_FRAG,
+            MTLPixelFormat::RGBA16Float,
+            FullscreenBlend::PremultipliedOver,
+            hot_reload,
+        )?,
+    })
+}
+
 impl CloudState {
-    // The volume, the kernels and the composite, and a target to be sized by
-    // the first frame.
+    // The volume, the pipelines, and a target to be sized by the first frame.
     pub(super) fn build(
         device: &ProtocolObject<dyn MTLDevice>,
         hot_reload: bool,
@@ -95,14 +124,6 @@ impl CloudState {
             MTLPixelFormat::RGBA8Unorm,
             [NOISE_SIZE; 3],
             "the cloud noise volume",
-        )?;
-        // `(light, 1 - T)` over the scene -> `scene * T + light`.
-        let composite = build_fullscreen_pipeline(
-            device,
-            &CLOUD_COMPOSITE_FRAG,
-            MTLPixelFormat::RGBA16Float,
-            FullscreenBlend::PremultipliedOver,
-            hot_reload,
         )?;
         Ok(Self {
             params: None,
@@ -132,16 +153,16 @@ impl CloudState {
             marched: target(device, [1, 1])?,
             front: front(device, [1, 1])?,
             targets: [target(device, [1, 1])?, target(device, [1, 1])?],
-            noise_kernel: compute_pipeline(device, &CLOUD_NOISE, hot_reload)?,
-            shadow_kernel: compute_pipeline(device, &CLOUD_SHADOW, hot_reload)?,
-            weather_kernel: compute_pipeline(device, &CLOUD_WEATHER, hot_reload)?,
-            panorama_kernel: compute_pipeline(device, &CLOUD_PANORAMA, hot_reload)?,
-            march_kernel: compute_pipeline(device, &CLOUD_MARCH, hot_reload)?,
-            reconstruct_kernel: compute_pipeline(device, &CLOUD_RECONSTRUCT, hot_reload)?,
-            reflect_kernel: compute_pipeline(device, &CLOUD_REFLECT, hot_reload)?,
-            composite,
+            pipelines: build_cloud_pipelines(device, hot_reload)?,
             noise_sampler: repeat_sampler(device)?,
         })
+    }
+
+    // Install rebuilt pipelines; the noise volume is rebuilt with the new
+    // kernel.
+    pub(super) fn swap_pipelines(&mut self, pipelines: CloudPipelines) {
+        self.pipelines = pipelines;
+        self.schedule.rebuild_noise();
     }
 
     // This frame's constants for `settings` and `frame` seen from `view`,
@@ -194,7 +215,7 @@ impl CloudState {
         let threads = self.schedule.dispatch();
         let build = self.schedule.take_noise_build();
         if build {
-            enc.set_pipeline(&self.noise_kernel);
+            enc.set_pipeline(&self.pipelines.noise);
             enc.set_texture(&self.noise, noise::NOISE_OUT.index);
             dispatch_threads(enc, threads.noise, NOISE_GROUP);
         }
@@ -202,18 +223,18 @@ impl CloudState {
         enc.set_value(params, march::CLOUDS.index);
         bind_tables(enc);
         if build {
-            enc.set_pipeline(&self.weather_kernel);
+            enc.set_pipeline(&self.pipelines.weather);
             enc.set_texture(&self.weather, march::OUTPUT.index);
             dispatch_threads(enc, threads.weather, WEATHER_GROUP);
         }
         enc.set_texture(&self.noise, march::NOISE.index);
         enc.set_texture(&self.weather, march::WEATHER.index);
         enc.set_sampler(&self.noise_sampler, march::NOISE_SAMPLER.index);
-        enc.set_pipeline(&self.shadow_kernel);
+        enc.set_pipeline(&self.pipelines.shadow);
         enc.set_texture(&self.shadow, march::OUTPUT.index);
         dispatch_threads(enc, threads.shadow, SHADOW_GROUP);
         enc.set_texture(&self.shadow, march::SHADOW_MAP.index);
-        enc.set_pipeline(&self.panorama_kernel);
+        enc.set_pipeline(&self.pipelines.panorama);
         enc.set_texture(&self.panorama, march::OUTPUT.index);
         dispatch_threads(enc, threads.panorama, PANORAMA_GROUP);
     }
@@ -302,7 +323,7 @@ impl MtlContext {
                 .ok_or_else(|| RenderError::Other("failed to get cloud compute encoder".into()))?,
             ns_string!("clouds"),
         );
-        enc.set_pipeline(&clouds.march_kernel);
+        enc.set_pipeline(&clouds.pipelines.march);
         enc.set_value(atmo_params, march::ATMOSPHERE.index);
         enc.set_value(params, march::CLOUDS.index);
         enc.set_texture(
@@ -321,7 +342,7 @@ impl MtlContext {
         enc.set_sampler(&clouds.noise_sampler, march::NOISE_SAMPLER.index);
         let threads = clouds.schedule.dispatch();
         dispatch_threads(&enc, threads.march, MARCH_GROUP);
-        enc.set_pipeline(&clouds.reconstruct_kernel);
+        enc.set_pipeline(&clouds.pipelines.reconstruct);
         enc.set_texture(clouds.target(), march::OUTPUT.index);
         enc.set_texture(&clouds.marched, march::MARCHED.index);
         enc.set_texture(&clouds.front, march::FRONT.index);
@@ -362,7 +383,7 @@ impl MtlContext {
             clouds,
             params,
         } = *sky;
-        enc.set_pipeline(&clouds.reflect_kernel);
+        enc.set_pipeline(&clouds.pipelines.reflect);
         enc.set_value(atmo_params, march::ATMOSPHERE.index);
         enc.set_value(params, march::CLOUDS.index);
         enc.set_texture(atmo.transmittance(), march::TRANSMITTANCE.index);
@@ -429,7 +450,7 @@ impl MtlContext {
                 })?,
             ns_string!("cloud composite"),
         );
-        enc.set_pipeline(&clouds.composite);
+        enc.set_pipeline(&clouds.pipelines.composite);
         enc.set_fragment_value(params, composite::CLOUDS.index);
         enc.set_fragment_texture(
             self.targets.hdr.depth_resolve.as_ref(),

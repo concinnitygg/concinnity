@@ -15,6 +15,7 @@ pub mod api;
 mod impls;
 
 use concinnity_core::platform::PlatformSet;
+use concinnity_engine::resource::TextureRole;
 use std::path::Path;
 
 use crate::authoring::world::WorldJsonlAsset;
@@ -53,22 +54,45 @@ pub(crate) struct BuildCtx<'a> {
     // All sibling assets declared in the same world. Used by types like
     // `VoxelChunk` that need to resolve cross-asset references (palette).
     pub(crate) all_assets: &'a [WorldJsonlAsset],
+    // How the world uses the asset, where it is a Texture.
+    pub(crate) texture_role: TextureRole,
+}
+
+impl<'a> BuildCtx<'a> {
+    // The context for the asset `name`, in the default texture role.
+    pub(crate) fn new(
+        name: &'a str,
+        targets: PlatformSet,
+        root: Option<&'a Path>,
+        all_assets: &'a [WorldJsonlAsset],
+    ) -> Self {
+        Self {
+            name,
+            targets,
+            root,
+            all_assets,
+            texture_role: TextureRole::default(),
+        }
+    }
 }
 
 // An asset that compiles to a binary payload at build time.
 pub(crate) trait BuildAsset {
     fn compile_payload(args: &serde_json::Value, ctx: &BuildCtx<'_>) -> std::io::Result<Vec<u8>>;
 
-    // True when identical source bytes compile to a different payload per
-    // backend, so the compile target is itself an input to the payload and
-    // belongs in the cache key. `Shader` and `SdfVolume` set this: one `.hlsl`
+    // The part of the compile target the payload depends on, as the cache key
+    // carries it, or `None` when identical inputs compile to one payload for
+    // any target. `Shader` and `SdfVolume` key on the whole set: one `.hlsl`
     // file compiles to MSL text on one backend, DXIL on another and SPIR-V on
-    // the third.
+    // the third. A scene `Texture` keys on how size classes are shaped where
+    // its targets take them.
     //
-    // Assets that transport their source verbatim leave this false: identical
+    // Assets that transport their source verbatim leave this `None`: identical
     // bytes yield an identical payload and two backends may correctly share one
     // cache entry.
-    const TARGET_DEPENDENT: bool = false;
+    fn target_key(_ctx: &BuildCtx<'_>) -> Option<String> {
+        None
+    }
 
     // The inputs this asset's `compile_payload` reads, relative to the payload
     // cache's generic walk of the args JSON. The cache layer mixes a hash of
@@ -134,23 +158,23 @@ impl BuildAssetEntry {
     }
 }
 
-// `source_files` and `TARGET_DEPENDENT` are read together, so a type whose
-// payload differs per backend cannot report one without the other.
+// `source_files` and `target_key` are read together, so a type whose payload
+// differs per backend cannot report one without the other.
 fn cache_inputs_of<T: BuildAsset>(args: &serde_json::Value, ctx: &BuildCtx<'_>) -> CacheInputs {
     CacheInputs {
         sources: T::source_files(args, ctx),
-        target_dependent: T::TARGET_DEPENDENT,
+        target: T::target_key(ctx),
         dependencies: T::dependency_args(args, ctx),
     }
 }
 
 // An asset's contribution to its payload cache key: the inputs its compile
-// reads, plus whether the compile target affects the output. Paired so the
+// reads, plus what of the compile target affects the output. Paired so the
 // dispatch that builds one builds the other, keeping a new platform-dependent
-// asset from silently inheriting `TARGET_DEPENDENT = false`.
+// asset from silently inheriting a target-independent key.
 pub(crate) struct CacheInputs {
     pub sources: SourceFiles,
-    pub(crate) target_dependent: bool,
+    pub(crate) target: Option<String>,
     // The args of the other assets the compile reads.
     pub(crate) dependencies: Vec<serde_json::Value>,
 }
@@ -162,7 +186,7 @@ impl CacheInputs {
     pub(crate) fn extra(paths: Vec<std::path::PathBuf>) -> Self {
         Self {
             sources: SourceFiles::Extra(paths),
-            target_dependent: false,
+            target: None,
             dependencies: Vec::new(),
         }
     }
@@ -173,12 +197,12 @@ impl CacheInputs {
 #[cfg(test)]
 impl crate::authoring::registry::RegisteredType {
     fn test_ctx(root: Option<&Path>) -> BuildCtx<'_> {
-        BuildCtx {
-            name: "test",
-            targets: PlatformSet::single(concinnity_core::platform::Platform::Metal),
+        BuildCtx::new(
+            "test",
+            PlatformSet::single(concinnity_core::platform::Platform::Metal),
             root,
-            all_assets: &[],
-        }
+            &[],
+        )
     }
 
     fn entry(self) -> BuildAssetEntry {

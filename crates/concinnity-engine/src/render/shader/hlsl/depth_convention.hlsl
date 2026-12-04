@@ -70,8 +70,14 @@ float3 camera_view_ray(float4x4 inv_vp, float2 ndc_xy, float3 cam_pos)
 // early wherever its rasterized depth already fails the test, which is what a
 // proxy drawn on the near side of what it marches gets. One that may move
 // nearer cannot be rejected early, but suits a proxy drawn on the far side.
+// WGSL has no conservative depth, so WebGPU writes a plain one.
+#ifdef CN_BACKEND_WEBGPU
+#define DEPTH_CONSERVATIVE_NEARER SV_Depth
+#define DEPTH_CONSERVATIVE_FARTHER SV_Depth
+#else
 #define DEPTH_CONSERVATIVE_NEARER SV_DepthGreaterEqual
 #define DEPTH_CONSERVATIVE_FARTHER SV_DepthLessEqual
+#endif
 
 // Depth `d` moved `offset` toward the near plane. A shadow sample's compare
 // reference is biased this way, toward the light, so a surface does not shadow

@@ -181,7 +181,16 @@ pub mod launch {
 pub mod player {
     pub use concinnity_host::store::paths::{StateTree, per_user_base, tree_for_exe};
     pub use concinnity_runtime::crash::install as install_crash_hooks;
-    pub use concinnity_runtime::{BlobSource, run_from};
+    pub use concinnity_runtime::{
+        BlobSource, SHIPPED_SHADER_STAMP, embedded_shader_stamp, run_from,
+    };
+}
+
+/// Development-time setup a binary run from a checkout can ask for. Requires
+/// the `editor` feature.
+#[cfg(feature = "editor")]
+pub mod dev {
+    pub use concinnity_dev::{use_vendored, vendored_layer_path};
 }
 
 /// The heap figures the counting allocator keeps. `stats` is `None` in a

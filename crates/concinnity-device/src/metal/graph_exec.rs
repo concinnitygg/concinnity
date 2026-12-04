@@ -77,16 +77,18 @@ use concinnity_core::fanout::FanOut as _;
 use concinnity_core::math::narrow_f32;
 use concinnity_engine::render::backend::FrameParams;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::environment::grass::frame::GrassPasses;
 use concinnity_engine::render::frame::plan::FramePlan;
 use concinnity_engine::render::particles::ParticleFrame;
 use concinnity_engine::render::planar_reflection::PlanarFramePlan;
 #[cfg(debug_assertions)]
 use concinnity_engine::render::render_graph;
+use concinnity_engine::render::render_graph::model_history_pass;
 use concinnity_engine::render::render_graph::{
     BatchRecorder, CompiledGraph, CompiledPass, PassId, PassQueue, PassScratch, batch_budget,
     execute_batches, plan_batches, presenter_index,
 };
-use concinnity_engine::render::uniforms::PassCamera;
+use concinnity_engine::render::uniforms::{PassCamera, PassLighting};
 use concinnity_host::thread::jobs;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -156,7 +158,7 @@ pub(in crate::metal) struct GraphFrameParams<'a> {
     pub draw_args_buffer: Option<&'a Retained<ProtocolObject<dyn MTLBuffer>>>,
     // This frame's grass inputs. `Some` only when the `Grass` pass is in the
     // graph this frame (matches `FrameGraphInputs::grass_enabled`).
-    pub grass: Option<&'a super::grass::GrassFrame>,
+    pub grass: Option<&'a GrassPasses>,
     // Pre-TAA scene texture that `TaaResolve` reads (the SSR resolve
     // output when SSR is on, otherwise the raw `hdr_resolve`). `Some`
     // only when the `TaaResolve` pass is in the graph this frame.
@@ -446,15 +448,22 @@ impl MtlContext {
     // frame's jittered VP and its inverse at the HDR target size, with this
     // frame's IBL and sky rotation.
     fn pass_camera(&self, params: &GraphFrameParams<'_>) -> PassCamera {
-        PassCamera {
-            vp: params.plan.camera.vp,
-            inv_vp: params.plan.camera.inv_vp,
-            cam_pos: params.plan.cam_pos,
-            viewport: [
+        PassCamera::new(
+            params.plan.camera.vp,
+            params.plan.camera.inv_vp,
+            params.plan.cam_pos,
+            [
                 self.targets.hdr.width as f32,
                 self.targets.hdr.height as f32,
             ],
-            time: narrow_f32(params.frame.elapsed),
+            narrow_f32(params.frame.elapsed),
+            self.pass_lighting(),
+        )
+    }
+
+    // The frame's IBL and exposure, the same for every pass camera.
+    fn pass_lighting(&self) -> PassLighting {
+        PassLighting {
             prefilter_mip_count: self.scene.env_map.prefilter_mip_count as f32,
             irradiance: self.irradiance_lane(),
             sky_rot: self.state.view.sky_rot,
@@ -478,6 +487,53 @@ impl MtlContext {
                 Ok(0)
             }
         }
+    }
+
+    // A G-buffer node: the pre-pass (`GBufferPrepass`) or the late lists drawn
+    // over it (`GBufferLate`). The surfaces rasterize through the main pass's
+    // view block, so the vertex hook places them as the main pass will; the
+    // un-jittered cur/prev VPs drive the motion vector.
+    fn encode_gbuffer_node(
+        &self,
+        pass_id: PassId,
+        cmd_buf: &ProtocolObject<dyn MTLCommandBuffer>,
+        params: &GraphFrameParams<'_>,
+    ) -> RenderResult<u32> {
+        let main_view = self.main_view_uniforms(&crate::metal::draw::main::MainPassCamera {
+            elapsed: narrow_f32(params.frame.elapsed),
+            vp: params.plan.camera.vp,
+            cam_pos: params.plan.cam_pos,
+        });
+        let raymarch_view = super::raymarch::RaymarchView::for_gbuffer(
+            &self.pass_camera(params),
+            &params.plan.gbuffer_view,
+        );
+        let views = crate::metal::post::gbuffer::GbufferPrepassViews {
+            gbuffer: &params.plan.gbuffer_view,
+            main: &main_view,
+            raymarch: &raymarch_view,
+            frustum: &params.plan.camera.frustum,
+        };
+        let gpu = crate::metal::post::gbuffer::GbufferGpuBuffers {
+            object_buffer: params.object_buffer,
+            material_params: params.material_params,
+            bindless_tex_args: params.bindless_tex_args,
+            prev_model_buffer: params.prev_model_buffer,
+            draw_args_buffer: params.draw_args_buffer,
+            history_targets: params.history_targets,
+            deformed_current: params.deformed_skinned,
+            deformed_prev: params.deformed_prev,
+            grass: params.grass,
+        };
+        let draws = if pass_id == PassId::GBufferLate {
+            self.encode_gbuffer_late(cmd_buf, views, gpu, params.plan.motion_read)?
+        } else {
+            self.encode_gbuffer_prepass(cmd_buf, views, gpu, params.plan.motion_read)?
+        };
+        if model_history_pass(&params.plan.graph) == Some(pass_id) {
+            self.encode_model_history_snapshot(cmd_buf, gpu)?;
+        }
+        Ok(draws)
     }
 
     // `&self` so it can be called from both the main-thread Composite path
@@ -518,7 +574,6 @@ impl MtlContext {
                 crate::metal::draw::main::MainPassCamera {
                     elapsed: narrow_f32(params.frame.elapsed),
                     vp: params.plan.camera.vp,
-                    view: self.state.view.matrix,
                     cam_pos: params.plan.cam_pos,
                 },
                 crate::metal::draw::main::GpuFrameBuffers {
@@ -559,7 +614,6 @@ impl MtlContext {
                 crate::metal::draw::main::MainPassCamera {
                     elapsed: narrow_f32(params.frame.elapsed),
                     vp: params.plan.camera.vp,
-                    view: self.state.view.matrix,
                     cam_pos: params.plan.cam_pos,
                 },
                 crate::metal::draw::main::GpuFrameBuffers {
@@ -595,42 +649,8 @@ impl MtlContext {
                 let scene_color = pass_input(params.scene_color, PassId::Bloom, "scene_color")?;
                 self.encode_bloom(cmd_buf, scene_color)?
             }
-            PassId::GBufferPrepass => {
-                // The surfaces rasterize through the main pass's view block, so
-                // the vertex hook places them as the main pass will; the
-                // un-jittered cur/prev VPs drive the motion vector.
-                let main_view =
-                    self.main_view_uniforms(&crate::metal::draw::main::MainPassCamera {
-                        elapsed: narrow_f32(params.frame.elapsed),
-                        vp: params.plan.camera.vp,
-                        view: self.state.view.matrix,
-                        cam_pos: params.plan.cam_pos,
-                    });
-                let raymarch_view = super::raymarch::RaymarchView::for_gbuffer(
-                    &self.pass_camera(params),
-                    &params.plan.gbuffer_view,
-                );
-                self.encode_gbuffer_prepass(
-                    cmd_buf,
-                    crate::metal::post::gbuffer::GbufferPrepassViews {
-                        gbuffer: &params.plan.gbuffer_view,
-                        main: &main_view,
-                        raymarch: &raymarch_view,
-                        frustum: &params.plan.camera.frustum,
-                    },
-                    crate::metal::post::gbuffer::GbufferGpuBuffers {
-                        object_buffer: params.object_buffer,
-                        material_params: params.material_params,
-                        bindless_tex_args: params.bindless_tex_args,
-                        prev_model_buffer: params.prev_model_buffer,
-                        draw_args_buffer: params.draw_args_buffer,
-                        history_targets: params.history_targets,
-                        deformed_current: params.deformed_skinned,
-                        deformed_prev: params.deformed_prev,
-                        grass: params.grass,
-                    },
-                    params.plan.motion_read,
-                )?
+            PassId::GBufferPrepass | PassId::GBufferLate => {
+                self.encode_gbuffer_node(pass_id, cmd_buf, params)?
             }
             PassId::TaaResolve => {
                 let scene_pre_taa =

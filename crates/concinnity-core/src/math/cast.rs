@@ -133,6 +133,50 @@ pub const fn narrow_f32(value: f64) -> f32 {
     value as f32
 }
 
+/// The IEEE 754 half-precision bits nearest `value`, rounding ties to even:
+/// past the largest half to infinity, below the smallest subnormal to zero,
+/// and a NaN to a quiet NaN.
+pub fn f16_bits(value: f32) -> u16 {
+    let bits = value.to_bits();
+    let sign = u16::saturating_from((bits >> 16) & 0x8000);
+    let exponent = i32::saturating_from((bits >> 23) & 0xFF);
+    let mantissa = bits & 0x007F_FFFF;
+    if exponent == 0xFF {
+        let nan = if mantissa == 0 { 0 } else { 0x0200 };
+        return sign | 0x7C00 | nan;
+    }
+    // Rebias from 127 to 15.
+    let half_exponent = exponent - 127 + 15;
+    if half_exponent >= 0x1F {
+        return sign | 0x7C00;
+    }
+    if half_exponent <= 0 {
+        // A subnormal half, or zero: shift the implicit one in and round.
+        if half_exponent < -10 {
+            return sign;
+        }
+        let full = mantissa | 0x0080_0000;
+        let shift = u32::saturating_from(14 - half_exponent);
+        let rounded = round_shift(full, shift);
+        return sign | u16::saturating_from(rounded);
+    }
+    // A normal half; rounding may carry into the exponent, which is right.
+    let combined = (u32::saturating_from(half_exponent) << 23) | mantissa;
+    sign | u16::saturating_from(round_shift(combined, 13))
+}
+
+// `value >> shift`, rounded to the nearest and ties to even.
+fn round_shift(value: u32, shift: u32) -> u32 {
+    let kept = value >> shift;
+    let rest = value & ((1 << shift) - 1);
+    let half = 1 << (shift - 1);
+    if rest > half || (rest == half && kept & 1 == 1) {
+        kept + 1
+    } else {
+        kept
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,5 +224,25 @@ mod tests {
         assert_eq!(narrow_f32(1.0e300), f32::INFINITY);
         assert_eq!(narrow_f32(-1.0e300), f32::NEG_INFINITY);
         assert!(narrow_f32(f64::NAN).is_nan());
+    }
+
+    #[test]
+    fn halves_round_to_the_nearest_and_saturate() {
+        assert_eq!(f16_bits(0.0), 0x0000);
+        assert_eq!(f16_bits(-0.0), 0x8000);
+        assert_eq!(f16_bits(1.0), 0x3C00);
+        assert_eq!(f16_bits(-2.0), 0xC000);
+        assert_eq!(f16_bits(0.5), 0x3800);
+        assert_eq!(f16_bits(65504.0), 0x7BFF, "the largest half");
+        assert_eq!(f16_bits(1.0e6), 0x7C00, "past it, infinity");
+        assert_eq!(f16_bits(f32::INFINITY), 0x7C00);
+        assert_eq!(f16_bits(f32::NAN) & 0x7E00, 0x7E00);
+        assert_eq!(f16_bits(2.0f32.powi(-24)), 0x0001, "the smallest subnormal");
+        assert_eq!(f16_bits(2.0f32.powi(-26)), 0x0000, "below it, zero");
+        // 1 + 2^-11 lies halfway between 1 and the next half: ties to even.
+        assert_eq!(f16_bits(1.0 + 2.0f32.powi(-11)), 0x3C00);
+        assert_eq!(f16_bits(1.0 + 3.0 * 2.0f32.powi(-11)), 0x3C02);
+        // Rounding up the largest mantissa carries into the exponent.
+        assert_eq!(f16_bits(2.0 - 2.0f32.powi(-12)), 0x4000);
     }
 }

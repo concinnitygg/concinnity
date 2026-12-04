@@ -6,6 +6,7 @@
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::render_types::{
     COUNT_SLOT_BYTES, GpuCompactParams, StreamSlots, count_slot_offset, group_count_words,
+    scan_groups,
 };
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::shader::programs::abi::cull::SCATTER_GROUP;
@@ -154,7 +155,7 @@ impl DxContext {
         // SAFETY: the scan PSO is owned by `self.cull` and built against the root signature.
         unsafe { cmd.SetPipelineState(&kernels.scan) };
         // SAFETY: every root argument the scan reads is bound above.
-        unsafe { cmd.Dispatch(pass.params.bucket_count.clamp(1, 64) + 1, 1, 1) };
+        unsafe { cmd.Dispatch(scan_groups(pass.params.bucket_count), 1, 1) };
         // SAFETY: the scan's group places are ordered before the scatter reads them.
         unsafe { cmd.ResourceBarrier(&[uav_barrier(counts)]) };
         // SAFETY: the lists' commands lie inside the buffer, in UNORDERED_ACCESS.

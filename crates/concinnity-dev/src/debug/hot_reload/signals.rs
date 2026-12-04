@@ -6,7 +6,7 @@
 
 use concinnity_engine::ecs::asset_id::AssetId;
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 // Which subjects of one catalog a reload was asked for.
@@ -61,6 +61,10 @@ pub(crate) struct ReloadSignals {
     shaders: Mutex<PendingShaders>,
     // The SdfVolumes whose field to recompile, by name.
     sdf_volumes: Mutex<PendingSdfVolumes>,
+    // Bumped by every request, so a frame can name the requests it has seen.
+    requested: AtomicU64,
+    // The newest `requested` value whose work has all landed.
+    settled: AtomicU64,
 }
 
 fn lock<K>(pending: &Mutex<Pending<K>>) -> MutexGuard<'_, Pending<K>> {
@@ -70,6 +74,7 @@ fn lock<K>(pending: &Mutex<Pending<K>>) -> MutexGuard<'_, Pending<K>> {
 impl ReloadSignals {
     pub(crate) fn request_assets(&self) {
         self.assets.store(true, Ordering::SeqCst);
+        self.bump();
     }
 
     // Clear the asset request, returning whether it was raised.
@@ -79,6 +84,7 @@ impl ReloadSignals {
 
     pub(crate) fn request_world(&self) {
         self.world.store(true, Ordering::SeqCst);
+        self.bump();
     }
 
     pub(crate) fn take_world(&self) -> bool {
@@ -87,6 +93,7 @@ impl ReloadSignals {
 
     pub(crate) fn request_animations(&self) {
         self.animations.store(true, Ordering::SeqCst);
+        self.bump();
     }
 
     pub(crate) fn take_animations(&self) -> bool {
@@ -95,6 +102,7 @@ impl ReloadSignals {
 
     pub(crate) fn request_stories(&self) {
         self.stories.store(true, Ordering::SeqCst);
+        self.bump();
     }
 
     pub(crate) fn take_stories(&self) -> bool {
@@ -104,11 +112,13 @@ impl ReloadSignals {
     // Mark the Shaders `ids` for recompiling.
     pub(crate) fn mark_shaders(&self, ids: impl IntoIterator<Item = AssetId>) {
         lock(&self.shaders).ids.extend(ids);
+        self.bump();
     }
 
     // Mark the SdfVolumes `names` for recompiling.
     pub(crate) fn mark_sdf_volumes(&self, names: impl IntoIterator<Item = String>) {
         lock(&self.sdf_volumes).ids.extend(names);
+        self.bump();
     }
 
     // Take the pending Shader set, leaving it empty.
@@ -124,11 +134,31 @@ impl ReloadSignals {
     // Ask for every asset payload, animation clip, .jsonl pass, Shader and
     // SdfVolume field. Stories reload only on their own `.md` watch.
     pub(crate) fn request_all(&self) {
+        lock(&self.shaders).all = true;
+        lock(&self.sdf_volumes).all = true;
         self.request_assets();
         self.request_animations();
         self.request_world();
-        lock(&self.shaders).all = true;
-        lock(&self.sdf_volumes).all = true;
+    }
+
+    fn bump(&self) {
+        self.requested.fetch_add(1, Ordering::SeqCst);
+    }
+
+    // The requests raised so far. A frame reads this before taking any, so
+    // every request it counts is one the frame takes.
+    pub(crate) fn seen(&self) -> u64 {
+        self.requested.load(Ordering::SeqCst)
+    }
+
+    // Record that the work for every request up to `seen` has landed.
+    pub(crate) fn settle(&self, seen: u64) {
+        self.settled.fetch_max(seen, Ordering::SeqCst);
+    }
+
+    // Whether a request is still waiting to be taken or its work to land.
+    pub(crate) fn reloading(&self) -> bool {
+        self.settled.load(Ordering::SeqCst) < self.requested.load(Ordering::SeqCst)
     }
 }
 
@@ -154,6 +184,23 @@ mod tests {
         assert!(signals.take_assets());
         assert!(signals.take_animations());
         assert!(!signals.take_animations());
+    }
+
+    #[test]
+    fn a_request_reloads_until_a_frame_that_saw_it_settles() {
+        let signals = ReloadSignals::default();
+        assert!(!signals.reloading());
+        signals.request_all();
+        let seen = signals.seen();
+        assert!(signals.reloading());
+
+        signals.mark_shaders([AssetId(3)]);
+        signals.settle(seen);
+        assert!(signals.reloading(), "a request after the frame read it");
+        signals.settle(signals.seen());
+        assert!(!signals.reloading());
+        signals.settle(seen);
+        assert!(!signals.reloading(), "an older frame never unsettles");
     }
 
     #[test]

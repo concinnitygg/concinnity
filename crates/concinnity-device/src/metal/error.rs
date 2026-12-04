@@ -82,8 +82,8 @@ mod tests {
     use objc2_metal::{MTLCommandQueue as _, MTLDevice as _};
 
     #[test]
-    fn a_command_buffer_that_completed_cleanly_is_ok() {
-        let Some(device) = objc2_metal::MTLCreateSystemDefaultDevice() else {
+    fn a_command_buffer_that_completed_cleanly_is_ok_on_gpu() {
+        let Some(device) = crate::metal::test_gpu::test_device() else {
             return;
         };
         let queue = device.newCommandQueue().expect("command queue");

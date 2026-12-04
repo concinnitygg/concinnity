@@ -48,6 +48,7 @@ use crate::vulkan::builtin_shaders::CompileProgram;
 use crate::vulkan::owned::{
     OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice,
 };
+use crate::vulkan::pipeline_env::VkPipelineEnv;
 use crate::vulkan::post::reflection_composite::VkReflectionCompositePass;
 use crate::vulkan::record::Recorder;
 use crate::vulkan::wire_cache::WireCache;
@@ -130,23 +131,18 @@ pub(in crate::vulkan) struct RtReflectionsResources {
     generation: u64,
 
     _set_layout: OwnedSetLayout,
-    // Flat (material-tint) layout = [set 0, global set]; textured layout adds
-    // the bindless pool. The textured layout/PSO are `Some` only when the
-    // bindless pool is live (same gate as the bindless static pass).
-    layout_flat: OwnedPipelineLayout,
-    layout_textured: Option<OwnedPipelineLayout>,
-    classify_pso: OwnedPipeline,
-    flat_pso: OwnedPipeline,
-    textured_pso: Option<OwnedPipeline>,
+    pub(in crate::vulkan) layouts: RtLayouts,
+    pub(in crate::vulkan) pipelines: RtPipelines,
 
     // Per-frame `RtParams` UBO, host-mapped.
     params_buffers: Vec<PooledBuffer>,
 
     _descriptor_pool: OwnedDescriptorPool,
     // Per-frame resolve sets: scene = that frame's HDR resolve, plus the shared
-    // gbuffer / roughness / verts / indices / output / ray list. The TLAS +
+    // gbuffer / roughness / verts / indices. The TLAS +
     // geometry table (bindings 1/2) and the pyramid (16) are re-pointed every
-    // frame by `wire_dynamic` / `wire_pyramid`.
+    // frame by `wire_dynamic` / `wire_pyramid`, and the trace-resolution targets
+    // by `rewire_targets`.
     resolve_sets: Vec<vk::DescriptorSet>,
 
     // Linear-clamp sampler the pass reads scene / G-buffer / roughness through,
@@ -156,16 +152,14 @@ pub(in crate::vulkan) struct RtReflectionsResources {
     // A 1-element SSBO bound at binding 10 while there are no skinned indices.
     dummy_ssbo: PooledBuffer,
 
-    // Bindless texture-pool length, kept for the hot-reload recompile of the
-    // textured variant.
-    pool_size: usize,
-
     // What each frame's dynamic bindings (1/2/9/10) already point at, so a frame
     // whose acceleration structures did not move skips four descriptor writes,
     // one of them an acceleration-structure write.
     wired_accel: WireCache<RtAccelHandles>,
     // The pyramid view each frame's set binds.
     wired_pyramid: WireCache<vk::ImageView>,
+    // The target `generation` each frame's set binds.
+    wired_targets: WireCache<u64>,
 }
 
 // Set 0 of the RT kernels: RtParams (0), TLAS (1), geometry table (2), static
@@ -202,11 +196,37 @@ fn resolve_set_bindings() -> [Binding; 22] {
     ]
 }
 
+// The flat (material-tint) layout, [set 0, global set], and the textured one,
+// which adds the bindless pool and is `Some` only when the pool is live (same
+// gate as the bindless static pass), with the pool's length the textured
+// variant compiles against.
+pub(in crate::vulkan) struct RtLayouts {
+    pub(in crate::vulkan) flat: OwnedPipelineLayout,
+    pub(in crate::vulkan) textured: Option<OwnedPipelineLayout>,
+    pool_size: usize,
+}
+
 // The classify and trace pipelines over their layouts.
-struct RtPipelines {
+pub(in crate::vulkan) struct RtPipelines {
     classify: OwnedPipeline,
     flat: OwnedPipeline,
     textured: Option<OwnedPipeline>,
+}
+
+// The classify and trace pipelines over `layouts`, from the sources
+// `hot_reload` selects. Init and a shader reload both build through it.
+pub(in crate::vulkan) fn build_rt_pipelines(
+    env: &VkPipelineEnv,
+    layouts: &RtLayouts,
+    hot_reload: bool,
+) -> RenderResult<RtPipelines> {
+    let shaders = compile_rt_shaders(hot_reload, layouts.pool_size)?;
+    create_rt_pipelines(
+        &env.device,
+        &layouts.flat,
+        layouts.textured.as_ref(),
+        &shaders,
+    )
 }
 
 fn create_rt_pipelines(
@@ -238,26 +258,6 @@ fn create_rt_pipelines(
             _ => None,
         },
     })
-}
-
-// Replacement RT pipelines built by the hot-reload pass.
-pub(in crate::vulkan) struct RebuiltRtPipelines(RtPipelines);
-
-// Rebuild the RT pipelines from disk-resident source against the existing
-// layouts.
-pub(in crate::vulkan) fn rebuild_rt_pipelines(
-    device: &VkDevice,
-    rt: &RtReflectionsResources,
-    hot_reload: bool,
-) -> RenderResult<RebuiltRtPipelines> {
-    let shaders = compile_rt_shaders(hot_reload, rt.pool_size)?;
-    create_rt_pipelines(
-        device,
-        &rt.layout_flat,
-        rt.layout_textured.as_ref(),
-        &shaders,
-    )
-    .map(RebuiltRtPipelines)
 }
 
 // Allocation context for building RT resources: the device to allocate on, the
@@ -302,13 +302,14 @@ pub(in crate::vulkan) struct RtAccelHandles {
 // variant), the forward global set's layout (bound as set 1 for the
 // reflection-probe miss fallback), and whether this is a hot-reload recompile.
 #[derive(Clone, Copy)]
-pub(in crate::vulkan) struct RtLayoutConfig {
+pub(in crate::vulkan) struct RtLayoutConfig<'a> {
     pub bindless_set_layout: Option<vk::DescriptorSetLayout>,
     // The forward global set's layout, bound as set 1 so a missed ray can fall
     // back to the reflection-probe set (bindings 7, 8 and 17) or the sky
     // prefilter cube (5), read through the set's cube sampler (19).
     pub global_set_layout: vk::DescriptorSetLayout,
     pub pool_size: usize,
+    pub env: &'a VkPipelineEnv,
     pub hot_reload: bool,
 }
 
@@ -319,7 +320,7 @@ impl RtReflectionsResources {
         build: RtBuild<'_>,
         settings: RtReflectionSettings,
         static_inputs: RtStaticInputs<'_>,
-        layout: RtLayoutConfig,
+        layout: RtLayoutConfig<'_>,
     ) -> RenderResult<Self> {
         let RtBuild {
             alloc,
@@ -332,6 +333,7 @@ impl RtReflectionsResources {
             bindless_set_layout,
             global_set_layout,
             pool_size,
+            env,
             hot_reload,
         } = layout;
 
@@ -361,12 +363,12 @@ impl RtReflectionsResources {
             None
         };
 
-        let shaders = compile_rt_shaders(hot_reload, pool_size)?;
-        let RtPipelines {
-            classify: classify_pso,
-            flat: flat_pso,
-            textured: textured_pso,
-        } = create_rt_pipelines(device, &layout_flat, layout_textured.as_ref(), &shaders)?;
+        let rt_layouts = RtLayouts {
+            flat: layout_flat,
+            textured: layout_textured,
+            pool_size,
+        };
+        let pipelines = build_rt_pipelines(env, &rt_layouts, hot_reload)?;
 
         // Per-frame RtParams UBO.
         let params_size = size_of::<RtParams>() as vk::DeviceSize;
@@ -397,13 +399,6 @@ impl RtReflectionsResources {
 
         let sampler = create_sampler_linear_clamp(device)?;
         let screen = sampler.handle();
-        for &set in &resolve_sets {
-            SetWrites::new(set)
-                .sampler(11, screen)
-                .sampler(12, screen)
-                .sampler(13, screen)
-                .apply(device);
-        }
 
         // 1-element dummy storage buffer for the skinned-index binding when there
         // is no skinned geometry.
@@ -423,6 +418,15 @@ impl RtReflectionsResources {
         };
         let ray_args = args()?;
         let miss_args = args()?;
+        for &set in &resolve_sets {
+            SetWrites::new(set)
+                .sampler(11, screen)
+                .sampler(12, screen)
+                .sampler(13, screen)
+                .storage_buffer(RAY_ARGS_BINDING, ray_args.buffer(), vk::WHOLE_SIZE)
+                .storage_buffer(MISS_ARGS_BINDING, miss_args.buffer(), vk::WHOLE_SIZE)
+                .apply(device);
+        }
 
         let mut me = Self {
             settings,
@@ -435,19 +439,16 @@ impl RtReflectionsResources {
             miss_args,
             generation: 0,
             _set_layout: set_layout,
-            layout_flat,
-            layout_textured,
-            classify_pso,
-            flat_pso,
-            textured_pso,
+            layouts: rt_layouts,
+            pipelines,
             params_buffers,
             _descriptor_pool: descriptor_pool,
             resolve_sets,
             _sampler: sampler,
             dummy_ssbo,
-            pool_size,
             wired_accel: WireCache::new(frames),
             wired_pyramid: WireCache::new(frames),
+            wired_targets: WireCache::new(frames),
         };
         me.build_targets(alloc, device, width, height)?;
         me.wire_static(device, static_inputs);
@@ -455,8 +456,8 @@ impl RtReflectionsResources {
     }
 
     // Allocate / re-allocate the output target and the ray list at the trace
-    // resolution for a `width` x `height` render, and point every frame's set
-    // at them.
+    // resolution for a `width` x `height` render. Each frame's set is pointed
+    // at them by `rewire_targets`, past that frame's fence.
     fn build_targets(
         &mut self,
         alloc: &DeviceAllocator,
@@ -521,17 +522,25 @@ impl RtReflectionsResources {
             vk::BufferUsageFlags::STORAGE_BUFFER,
             vk::MemoryPropertyFlags::DEVICE_LOCAL,
         )?;
-        for &set in &self.resolve_sets {
-            SetWrites::new(set)
-                .storage_image(OUTPUT_BINDING, self.output.view)
-                .storage_image(HITS_BINDING, self.hits.view)
-                .storage_buffer(RAY_LIST_BINDING, self.ray_list.buffer(), vk::WHOLE_SIZE)
-                .storage_buffer(RAY_ARGS_BINDING, self.ray_args.buffer(), vk::WHOLE_SIZE)
-                .storage_buffer(MISSES_BINDING, self.misses.buffer(), vk::WHOLE_SIZE)
-                .storage_buffer(MISS_ARGS_BINDING, self.miss_args.buffer(), vk::WHOLE_SIZE)
-                .apply(device);
-        }
         Ok(())
+    }
+
+    // Point frame slot `frame_idx`'s set at the trace-resolution targets when
+    // they were rebuilt since it was last written. Called past the slot's
+    // fence, before the frame records.
+    pub(in crate::vulkan) fn rewire_targets(&mut self, device: &VkDevice, frame_idx: usize) {
+        if !self.wired_targets.changed(frame_idx, self.generation) {
+            return;
+        }
+        let Some(&set) = self.resolve_sets.get(frame_idx) else {
+            return;
+        };
+        SetWrites::new(set)
+            .storage_image(OUTPUT_BINDING, self.output.view)
+            .storage_image(HITS_BINDING, self.hits.view)
+            .storage_buffer(RAY_LIST_BINDING, self.ray_list.buffer(), vk::WHOLE_SIZE)
+            .storage_buffer(MISSES_BINDING, self.misses.buffer(), vk::WHOLE_SIZE)
+            .apply(device);
     }
 
     // Re-point every frame's shared static verts (3) + u32 indices (4) at the
@@ -681,9 +690,9 @@ impl RtReflectionsResources {
     }
 
     // Take `settings`, rebuilding the output at its trace resolution for a
-    // `width` x `height` render when that moved. Nothing in the resolve sets
-    // names the output, and the replaced image and framebuffer wait out the
-    // frames in flight on their own.
+    // `width` x `height` render when that moved. The replaced targets wait out
+    // the frames in flight on their own, and each frame's set is re-pointed
+    // past its own fence.
     pub(in crate::vulkan) fn retrace(
         &mut self,
         alloc: &DeviceAllocator,
@@ -703,18 +712,6 @@ impl RtReflectionsResources {
     // next frame rewires them. A replaced BVH can reuse a destroyed one's handles.
     pub(in crate::vulkan) fn forget_accel(&mut self) {
         self.wired_accel.reset();
-    }
-
-    // Swap freshly-built pipelines into the live resources after a hot-reload.
-    pub(in crate::vulkan) fn swap_pipelines(&mut self, rebuilt: RebuiltRtPipelines) {
-        let RebuiltRtPipelines(RtPipelines {
-            classify,
-            flat,
-            textured,
-        }) = rebuilt;
-        self.classify_pso = classify;
-        self.flat_pso = flat;
-        self.textured_pso = textured;
     }
 
     // Destroy every RT resource. The caller has already idled the device.
@@ -991,14 +988,14 @@ impl VkContext {
         // Textured hit shading needs the bindless albedo/normal pool, which only
         // the bindless static path populates; otherwise fall back to the
         // flat-tint variant.
-        let textured = self.cull.bindless_pipeline.is_some() && rt.textured_pso.is_some();
+        let textured = self.cull.bindless_pipeline.is_some() && rt.pipelines.textured.is_some();
         let (trace_pso, trace_layout) = match (
             textured,
-            rt.textured_pso.as_ref(),
-            rt.layout_textured.as_ref(),
+            rt.pipelines.textured.as_ref(),
+            rt.layouts.textured.as_ref(),
         ) {
             (true, Some(pso), Some(layout)) => (pso, layout),
-            _ => (&rt.flat_pso, &rt.layout_flat),
+            _ => (&rt.pipelines.flat, &rt.layouts.flat),
         };
         let screen_sets = [
             rt.resolve_sets[frame_idx],
@@ -1030,10 +1027,10 @@ impl VkContext {
             &[],
             &[to_general, hits_to_general],
         );
-        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &rt.classify_pso);
+        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &rt.pipelines.classify);
         rec.bind_descriptor_sets(
             vk::PipelineBindPoint::COMPUTE,
-            &rt.layout_flat,
+            &rt.layouts.flat,
             0,
             &screen_sets,
             &[],

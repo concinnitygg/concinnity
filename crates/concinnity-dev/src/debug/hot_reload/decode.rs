@@ -37,10 +37,9 @@ pub(crate) fn reload_assets(state: &AssetHotReloadState) {
 // Spawn the texture + ColorLut + Mesh + SkinnedMesh decode worker if any
 // source catalog carries entries. The previous batch's receiver is
 // consulted first: if a decode is already in flight, this pass logs and
-// skips so the user re-triggers after the result lands. Sources are cloned
-// into the worker closure so the worker has no reference back to
-// AssetHotReloadState's storage and the render thread keeps mutating its
-// own copies freely.
+// skips. Sources are cloned into the worker closure so the worker has no
+// reference back to AssetHotReloadState's storage and the render thread keeps
+// mutating its own copies freely.
 #[expect(
     clippy::let_underscore_must_use,
     reason = "a dropped receiver means the asset state went away and no longer wants the batch"

@@ -108,7 +108,7 @@ pub(super) fn build_swapchain(
         present_sync_interval,
         allow_tearing: swapchain.allow_tearing,
         frame_latency,
-        last_present_index: None,
+        presented: false,
     })
 }
 

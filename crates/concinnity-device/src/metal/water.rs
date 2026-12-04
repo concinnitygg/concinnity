@@ -30,14 +30,14 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use concinnity_core::math::SaturatingFrom;
-use concinnity_engine::environment::planet::Rebase;
 use concinnity_engine::environment::water::WaterBody;
-use concinnity_engine::environment::water::stir::WaterStir;
 use concinnity_engine::gfx::mesh_payload::Vertex;
 use concinnity_engine::render::backend::PlanetReshape;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::environment::water::frame::WaterMotion;
+use concinnity_engine::render::environment::water::host::{OceanFacts, WaterHost};
 use concinnity_engine::render::environment::water::sea::sky_split;
+use concinnity_engine::render::environment::water::wake::WakeHistory;
 use concinnity_engine::render::planar_reflection::PlanarFramePlan;
 use concinnity_engine::render::transparent;
 use concinnity_engine::render::uniforms::{TransparentView, WaterParams};
@@ -46,7 +46,7 @@ use objc2::runtime::ProtocolObject;
 use objc2_metal::{MTLBuffer, MTLDevice, MTLRenderPipelineState, MTLResourceOptions};
 
 use super::builtin_shaders;
-use super::context::MtlContext;
+use super::context::{MtlContext, WaterState};
 use super::error::allocation_failed;
 use super::glass::build_transparent_pipeline_stages;
 use super::transparent::{DrawParams, DrawSlice, TransparentDraw};
@@ -115,49 +115,125 @@ pub(in crate::metal) fn build_water_surface_record(
     })
 }
 
-// The pipelines a planet sea draws with, the same three as a rectangle's
-// from the sea's own programs, each without and with the planet's own sky.
+// The water pipelines: the rectangle's base, its flat and textured traces where
+// the device traces, and a planet sea's when a surface is one. The textured
+// trace samples the reflected hit's maps from the bindless pool (buffer 10).
+pub(in crate::metal) struct WaterPipelines {
+    base: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    rt: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
+    rt_textured: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
+    sea: Option<SeaPipelines>,
+}
+
+impl WaterPipelines {
+    // Whether the traced variants were built.
+    pub(in crate::metal) fn traces(&self) -> bool {
+        self.rt.is_some()
+    }
+
+    // Whether a planet sea's pipelines were built.
+    pub(in crate::metal) fn has_sea(&self) -> bool {
+        self.sea.is_some()
+    }
+}
+
+// A planet sea's pipelines, without and with the planet's own sky.
 pub(in crate::metal) struct SeaPipelines {
-    pub(in crate::metal) pipeline: [Retained<ProtocolObject<dyn MTLRenderPipelineState>>; 2],
-    pub(in crate::metal) pipeline_rt:
-        Option<[Retained<ProtocolObject<dyn MTLRenderPipelineState>>; 2]>,
-    pub(in crate::metal) pipeline_rt_textured:
-        Option<[Retained<ProtocolObject<dyn MTLRenderPipelineState>>; 2]>,
+    pipeline: [Retained<ProtocolObject<dyn MTLRenderPipelineState>>; 2],
+    pipeline_rt: Option<[Retained<ProtocolObject<dyn MTLRenderPipelineState>>; 2]>,
+    pipeline_rt_textured: Option<[Retained<ProtocolObject<dyn MTLRenderPipelineState>>; 2]>,
+}
+
+// The water pipelines, the traced variants only when `trace` and the sea's
+// only when `sea`, from the sources `hot_reload` selects. Init and a shader
+// reload both build through it.
+pub(in crate::metal) fn build_water_pipelines(
+    device: &ProtocolObject<dyn MTLDevice>,
+    trace: bool,
+    sea: bool,
+    hot_reload: bool,
+) -> RenderResult<WaterPipelines> {
+    let rectangle =
+        |frag| build_water_pipeline_with(device, hot_reload, &builtin_shaders::WATER_VERT, frag);
+    let (rt, rt_textured) = if trace {
+        (
+            Some(rectangle(&builtin_shaders::WATER_FRAG_RT)?),
+            Some(rectangle(&builtin_shaders::WATER_FRAG_RT_TEXTURED)?),
+        )
+    } else {
+        (None, None)
+    };
+    Ok(WaterPipelines {
+        base: rectangle(&builtin_shaders::WATER_FRAG)?,
+        rt,
+        rt_textured,
+        sea: sea
+            .then(|| build_sea_pipelines(device, trace, hot_reload))
+            .transpose()?,
+    })
+}
+
+// A planet sea's pipelines, the traced pairs only when `trace`.
+fn build_sea_pipelines(
+    device: &ProtocolObject<dyn MTLDevice>,
+    trace: bool,
+    hot_reload: bool,
+) -> RenderResult<SeaPipelines> {
+    let vert = &builtin_shaders::WATER_SEA_VERT;
+    let build = |frag| build_water_pipeline_with(device, hot_reload, vert, frag);
+    let pair = |lean, daylight| -> RenderResult<[_; 2]> { Ok([build(lean)?, build(daylight)?]) };
+    let (pipeline_rt, pipeline_rt_textured) = if trace {
+        (
+            Some(pair(
+                &builtin_shaders::WATER_SEA_FRAG_RT,
+                &builtin_shaders::WATER_SEA_DAYLIGHT_FRAG_RT,
+            )?),
+            Some(pair(
+                &builtin_shaders::WATER_SEA_FRAG_RT_TEXTURED,
+                &builtin_shaders::WATER_SEA_DAYLIGHT_FRAG_RT_TEXTURED,
+            )?),
+        )
+    } else {
+        (None, None)
+    };
+    Ok(SeaPipelines {
+        pipeline: pair(
+            &builtin_shaders::WATER_SEA_FRAG,
+            &builtin_shaders::WATER_SEA_DAYLIGHT_FRAG,
+        )?,
+        pipeline_rt,
+        pipeline_rt_textured,
+    })
+}
+
+impl WaterState {
+    pub(in crate::metal) fn pipeline(
+        &self,
+    ) -> Option<&Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
+        self.pipelines.as_ref().map(|p| &p.base)
+    }
+
+    pub(in crate::metal) fn pipeline_rt(
+        &self,
+    ) -> Option<&Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
+        self.pipelines.as_ref()?.rt.as_ref()
+    }
+
+    pub(in crate::metal) fn pipeline_rt_textured(
+        &self,
+    ) -> Option<&Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
+        self.pipelines.as_ref()?.rt_textured.as_ref()
+    }
+
+    pub(in crate::metal) fn sea(&self) -> Option<&SeaPipelines> {
+        self.pipelines.as_ref()?.sea.as_ref()
+    }
 }
 
 impl SeaPipelines {
-    // The sea's pipelines, the traced pairs only where the device can `trace`.
-    pub(in crate::metal) fn build(
-        device: &ProtocolObject<dyn MTLDevice>,
-        hot_reload: bool,
-        trace: bool,
-    ) -> RenderResult<Self> {
-        let vert = &builtin_shaders::WATER_SEA_VERT;
-        let build = |frag| build_water_pipeline_with(device, hot_reload, vert, frag);
-        let pair =
-            |lean, daylight| -> RenderResult<[_; 2]> { Ok([build(lean)?, build(daylight)?]) };
-        let (pipeline_rt, pipeline_rt_textured) = if trace {
-            (
-                Some(pair(
-                    &builtin_shaders::WATER_SEA_FRAG_RT,
-                    &builtin_shaders::WATER_SEA_DAYLIGHT_FRAG_RT,
-                )?),
-                Some(pair(
-                    &builtin_shaders::WATER_SEA_FRAG_RT_TEXTURED,
-                    &builtin_shaders::WATER_SEA_DAYLIGHT_FRAG_RT_TEXTURED,
-                )?),
-            )
-        } else {
-            (None, None)
-        };
-        Ok(Self {
-            pipeline: pair(
-                &builtin_shaders::WATER_SEA_FRAG,
-                &builtin_shaders::WATER_SEA_DAYLIGHT_FRAG,
-            )?,
-            pipeline_rt,
-            pipeline_rt_textured,
-        })
+    // Whether the sea's traced pairs were built.
+    pub(in crate::metal) fn traces(&self) -> bool {
+        self.pipeline_rt.is_some()
     }
 }
 
@@ -171,56 +247,6 @@ impl MtlContext {
             .surfaces
             .iter()
             .any(|s| s.visible && s.planar_slot.is_some())
-    }
-
-    // Carry the water surfaces and the wake into the frame the world moved
-    // to.
-    pub(in crate::metal) fn rebase_water(&mut self, rebase: &Rebase) {
-        for surface in &mut self.water.surfaces {
-            surface.motion.rebase(rebase);
-        }
-        self.water.wake.rebase(rebase);
-    }
-
-    // Advance the wake to this frame when a sea runs one and the `WaterSim`
-    // node runs this frame (`simulated`), so the node and the draws read the
-    // same frame of it; otherwise the draws read no wake.
-    pub(in crate::metal) fn prepare_water_wake(
-        &mut self,
-        camera: [f32; 3],
-        time: f64,
-        simulated: bool,
-        stirs: &[WaterStir],
-    ) {
-        let wakes = simulated
-            && self
-                .water
-                .ocean
-                .as_ref()
-                .is_some_and(super::water_sim::OceanSim::wakes);
-        let sea = self
-            .water
-            .surfaces
-            .iter()
-            .find_map(|s| s.motion.sea_datum(camera));
-        self.water
-            .wake
-            .prepare(sea.filter(|_| wakes), camera, time, stirs);
-    }
-
-    // The longest simulated wave when a visible surface samples a simulated
-    // ocean, so `WaterSim` has a reader this frame.
-    pub(in crate::metal) fn water_sim_wave(&self) -> Option<f32> {
-        self.water
-            .ocean
-            .as_ref()
-            .and_then(super::water_sim::OceanSim::longest_wave)
-            .filter(|_| {
-                self.water
-                    .surfaces
-                    .iter()
-                    .any(|s| s.visible && s.motion.body().ocean.is_some())
-            })
     }
 
     // One `TransparentDraw` per visible water surface, binding the scene
@@ -251,13 +277,13 @@ impl MtlContext {
         }
         let pick = pick_for(rt_on, bindless);
         let Some(rectangle) = pick(
-            self.water.pipeline.as_ref(),
-            self.water.pipeline_rt.as_ref(),
-            self.water.pipeline_rt_textured.as_ref(),
+            self.water.pipeline(),
+            self.water.pipeline_rt(),
+            self.water.pipeline_rt_textured(),
         ) else {
             return;
         };
-        let sea = self.water.sea.as_ref().and_then(|s| {
+        let sea = self.water.sea().and_then(|s| {
             pick_for(rt_on, bindless)(
                 Some(&s.pipeline),
                 s.pipeline_rt.as_ref(),
@@ -345,50 +371,6 @@ impl MtlContext {
     }
 }
 
-// The water pipeline: the standard vertex layout at buffer(1), alpha-blended
-// into `scene_pre_taa`.
-pub(super) fn build_water_pipeline(
-    device: &ProtocolObject<dyn MTLDevice>,
-    hot_reload: bool,
-) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-    build_water_pipeline_with(
-        device,
-        hot_reload,
-        &builtin_shaders::WATER_VERT,
-        &builtin_shaders::WATER_FRAG,
-    )
-}
-
-// The flat ray-traced water pipeline, tracing a sharp reflection for surfaces
-// without a mirror plane. Built only on RT-capable devices.
-pub(super) fn build_water_pipeline_rt(
-    device: &ProtocolObject<dyn MTLDevice>,
-    hot_reload: bool,
-) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-    build_water_pipeline_with(
-        device,
-        hot_reload,
-        &builtin_shaders::WATER_VERT,
-        &builtin_shaders::WATER_FRAG_RT,
-    )
-}
-
-// Build the textured ray-traced water pipeline: the same trace as the flat RT
-// variant, but the reflected hit's albedo / normal / emissive are sampled from
-// the bindless texture pool (buffer 10) instead of a flat per-object tint.
-// Selected over the flat variant only in a bindless world.
-pub(super) fn build_water_pipeline_rt_textured(
-    device: &ProtocolObject<dyn MTLDevice>,
-    hot_reload: bool,
-) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-    build_water_pipeline_with(
-        device,
-        hot_reload,
-        &builtin_shaders::WATER_VERT,
-        &builtin_shaders::WATER_FRAG_RT_TEXTURED,
-    )
-}
-
 // The water pipelines, whose stages come from the single-source `water.hlsl`.
 // Each fragment variant declares only the resources it binds, so each is its own
 // metallib while the vertex is compiled once for all of them.
@@ -401,6 +383,27 @@ fn build_water_pipeline_with(
     let vert_fn = builtin_shaders::entry_function(device, vertex, hot_reload)?;
     let frag_fn = builtin_shaders::entry_function(device, fragment, hot_reload)?;
     build_transparent_pipeline_stages(device, &vert_fn, &frag_fn)
+}
+
+impl WaterHost for MtlContext {
+    fn water_surfaces(&self) -> impl Iterator<Item = (&WaterMotion, bool)> {
+        self.water.surfaces.iter().map(|s| (&s.motion, s.visible))
+    }
+
+    fn water_motions_mut(&mut self) -> impl Iterator<Item = &mut WaterMotion> {
+        self.water.surfaces.iter_mut().map(|s| &mut s.motion)
+    }
+
+    fn ocean_facts(&self) -> Option<OceanFacts> {
+        self.water.ocean.as_ref().map(|o| OceanFacts {
+            wakes: o.wakes(),
+            longest_wave: o.longest_wave(),
+        })
+    }
+
+    fn wake_mut(&mut self) -> &mut WakeHistory {
+        &mut self.water.wake
+    }
 }
 
 impl PlanetReshape for MtlContext {

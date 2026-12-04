@@ -99,10 +99,12 @@ impl HotReloadDriver {
         {
             self.arm(sources);
         }
+        let seen = self.signals.seen();
         if let Some(anim) = world.system_mut::<AnimationSystem>() {
             super::animation::reload_clips_if_pending(anim, &self.signals);
         }
         let Some(state) = self.state.as_mut() else {
+            self.signals.settle(seen);
             return;
         };
         let handoff = crate::debug::handoff::render_handoff(world);
@@ -110,10 +112,14 @@ impl HotReloadDriver {
             return;
         };
         let effects = run_frame(state, backend, fog, self.notifier.as_ref());
+        let landed = !state.busy();
         if let Some(reports) = &self.reload_reports {
             reports.publish(&effects.reload_reports);
         }
         apply_effects(world, effects);
+        if landed {
+            self.signals.settle(seen);
+        }
     }
 }
 

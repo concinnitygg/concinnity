@@ -4,6 +4,7 @@
 
 use super::daylight::{DaylightBlock, VIEW_BLOCK_LIMIT};
 use crate::gfx::render_types::{ReflectionScopeGpu, TileMorphView};
+use crate::render::probe::radiance::FaceStorage;
 
 /// The camera a screen-space pass reconstructs world positions from, as the
 /// per-frame view blocks of the raymarch and transparent passes take it.
@@ -30,6 +31,52 @@ pub struct PassCamera {
     /// The scale the frame's HDR chain is written at
     /// ([`crate::gfx::auto_exposure::PreExposure`]).
     pub pre_exposure: f32,
+}
+
+/// The frame's image-based lighting and exposure, which every [`PassCamera`]
+/// built that frame carries unchanged.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct PassLighting {
+    /// Mip count of the bound IBL prefilter cube; 0 when none is bound.
+    pub prefilter_mip_count: f32,
+    /// 1 when the irradiance cube holds diffuse light; 0 otherwise.
+    pub irradiance: f32,
+    /// Rows of the rotation taking a world direction into the environment
+    /// cubemaps' baked frame.
+    pub sky_rot: [[f32; 4]; 3],
+    /// The scale the frame's HDR chain is written at.
+    pub pre_exposure: f32,
+}
+
+impl PassCamera {
+    /// A camera over `vp` and its inverse `inv_vp`, at `cam_pos`, for a
+    /// `viewport`-pixel target `time` seconds into the world, lit by `lighting`.
+    pub fn new(
+        vp: [[f32; 4]; 4],
+        inv_vp: [[f32; 4]; 4],
+        cam_pos: [f32; 3],
+        viewport: [f32; 2],
+        time: f32,
+        lighting: PassLighting,
+    ) -> Self {
+        let PassLighting {
+            prefilter_mip_count,
+            irradiance,
+            sky_rot,
+            pre_exposure,
+        } = lighting;
+        Self {
+            vp,
+            inv_vp,
+            cam_pos,
+            viewport,
+            time,
+            prefilter_mip_count,
+            irradiance,
+            sky_rot,
+            pre_exposure,
+        }
+    }
 }
 
 /// Per-frame view-projection uniforms, uploaded once per frame and shared across
@@ -77,7 +124,7 @@ pub struct ViewUniforms {
     /// declares no `SkyRotation`. Every cubemap sample helper applies it, so
     /// the sky, the ambient fill and the glossy reflections turn together.
     /// One `float4` per row; row 0's `w` is the environment prefilter cube's
-    /// storage scale as a base-2 log (`radiance_storage::with_sky_cube_scale`).
+    /// storage scale as a base-2 log (`render::probe::radiance::with_sky_cube_scale`).
     pub sky_rot: [[f32; 4]; 3],
     /// 1.0 when the bound irradiance cube holds the environment's diffuse
     /// light (an environment map's, or an atmosphere's), so surfaces take
@@ -120,6 +167,40 @@ pub struct ViewUniforms {
 
 const _: () = assert!(size_of::<ViewUniforms>() <= VIEW_BLOCK_LIMIT);
 
+/// How a view rendered from another viewpoint than the main camera is shaded,
+/// whichever way it looks: a reflection-probe face or a planar mirror.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct FaceShading {
+    /// Elapsed seconds the face's shaders animate at.
+    pub elapsed: f32,
+    /// Mip count of the bound IBL prefilter cube; 0 when none is bound.
+    pub prefilter_mip_count: u32,
+    /// Rows of the rotation taking a world direction into the environment
+    /// cubemaps' baked frame.
+    pub sky_rot: [[f32; 4]; 3],
+    /// 1 when the irradiance cube holds diffuse light, else 0.
+    pub irradiance: f32,
+    /// The scale the face's color target is written at.
+    pub storage: FaceStorage,
+    /// The planet's per-point sky the face is lit by.
+    pub daylight: DaylightBlock,
+    /// The camera a planet's tiles morph by.
+    pub tile_morph: TileMorphView,
+}
+
+impl FaceShading {
+    /// The camera looking through view-projection `vp` and view matrix
+    /// `view` from `eye`, shaded this way.
+    pub fn camera(&self, vp: [[f32; 4]; 4], view: [[f32; 4]; 4], eye: [f32; 3]) -> FaceCamera {
+        FaceCamera {
+            vp,
+            view,
+            cam_pos: eye,
+            shading: *self,
+        }
+    }
+}
+
 /// The camera of a view rendered from another viewpoint than the main camera:
 /// a reflection-probe face or a planar mirror.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -130,21 +211,8 @@ pub struct FaceCamera {
     pub view: [[f32; 4]; 4],
     /// World-space eye position.
     pub cam_pos: [f32; 3],
-    /// Elapsed seconds the face's shaders animate at.
-    pub elapsed: f32,
-    /// Mip count of the bound IBL prefilter cube; 0 when none is bound.
-    pub prefilter_mip_count: f32,
-    /// Rows of the rotation taking a world direction into the environment
-    /// cubemaps' baked frame.
-    pub sky_rot: [[f32; 4]; 3],
-    /// 1 when the irradiance cube holds diffuse light, else 0.
-    pub irradiance: f32,
-    /// The scale the face's color target is written at.
-    pub pre_exposure: f32,
-    /// The planet's per-point sky the face is lit by.
-    pub daylight: DaylightBlock,
-    /// The camera a planet's tiles morph by.
-    pub tile_morph: TileMorphView,
+    /// How the face is shaded.
+    pub shading: FaceShading,
 }
 
 impl ViewUniforms {
@@ -152,23 +220,24 @@ impl ViewUniforms {
     /// lit whatever the viewport shows, and no reflection resolve, occlusion
     /// or screen-space bounce describes it, so the forward probe specular is
     /// its only reflection source.
-    pub fn face(face: FaceCamera) -> Self {
+    pub fn face(face: &FaceCamera) -> Self {
+        let s = &face.shading;
         Self {
             vp: face.vp,
             view: face.view,
-            elapsed: face.elapsed,
+            elapsed: s.elapsed,
             reflection: 1.0,
             cam_pos: face.cam_pos,
-            prefilter_mip_count: face.prefilter_mip_count,
+            prefilter_mip_count: s.prefilter_mip_count as f32,
             shade_mode: 0.0,
             ambient_occlusion: 0.0,
-            sky_rot: face.sky_rot,
-            irradiance: face.irradiance,
-            pre_exposure: face.pre_exposure,
+            sky_rot: s.sky_rot,
+            irradiance: s.irradiance,
+            pre_exposure: s.storage.scale(),
             screen_bounce: 0.0,
             stand_ins: 0.0,
-            daylight: face.daylight,
-            tile_morph: face.tile_morph,
+            daylight: s.daylight,
+            tile_morph: s.tile_morph,
             reflection_scope: ReflectionScopeGpu::NONE,
         }
     }
@@ -283,17 +352,19 @@ impl GBufferView {
 #[cfg(test)]
 pub(super) fn test_camera() -> PassCamera {
     let m = |k: f32| [[k; 4]; 4];
-    PassCamera {
-        vp: m(1.0),
-        inv_vp: m(2.0),
-        cam_pos: [3.0, 4.0, 5.0],
-        viewport: [640.0, 480.0],
-        time: 6.5,
-        prefilter_mip_count: 7.0,
-        irradiance: 1.0,
-        sky_rot: [[8.0; 4]; 3],
-        pre_exposure: 9.5,
-    }
+    PassCamera::new(
+        m(1.0),
+        m(2.0),
+        [3.0, 4.0, 5.0],
+        [640.0, 480.0],
+        6.5,
+        PassLighting {
+            prefilter_mip_count: 7.0,
+            irradiance: 1.0,
+            sky_rot: [[8.0; 4]; 3],
+            pre_exposure: 9.5,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -301,25 +372,35 @@ mod tests {
     use super::*;
     use core::mem::{offset_of, size_of};
 
+    #[test]
+    fn a_pass_camera_carries_its_view_and_the_frame_lighting() {
+        let c = test_camera();
+        assert_eq!((c.vp, c.inv_vp), ([[1.0; 4]; 4], [[2.0; 4]; 4]));
+        assert_eq!(
+            (c.cam_pos, c.viewport, c.time),
+            ([3.0, 4.0, 5.0], [640.0, 480.0], 6.5)
+        );
+        assert_eq!((c.prefilter_mip_count, c.irradiance), (7.0, 1.0));
+        assert_eq!((c.sky_rot, c.pre_exposure), ([[8.0; 4]; 3], 9.5));
+    }
+
     // A face carries its own camera and lighting inputs and none of the main
     // view's screen-space terms.
     #[test]
     fn a_face_view_is_lit_and_has_no_screen_space_terms() {
-        let u = ViewUniforms::face(FaceCamera {
-            vp: [[2.0; 4]; 4],
-            view: [[3.0; 4]; 4],
-            cam_pos: [1.0, 2.0, 3.0],
+        let shading = FaceShading {
             elapsed: 4.0,
-            prefilter_mip_count: 5.0,
+            prefilter_mip_count: 5,
             sky_rot: [[6.0; 4]; 3],
             irradiance: 1.0,
-            pre_exposure: 0.5,
+            storage: FaceStorage::PROBE,
             daylight: DaylightBlock::OFF,
             tile_morph: TileMorphView {
                 level0_range: 7.0,
                 ..TileMorphView::default()
             },
-        });
+        };
+        let u = ViewUniforms::face(&shading.camera([[2.0; 4]; 4], [[3.0; 4]; 4], [1.0, 2.0, 3.0]));
         assert_eq!(u.tile_morph.level0_range, 7.0);
         assert_eq!(
             (u.vp, u.view, u.cam_pos),
@@ -329,7 +410,10 @@ mod tests {
             (u.elapsed, u.prefilter_mip_count, u.sky_rot),
             (4.0, 5.0, [[6.0; 4]; 3])
         );
-        assert_eq!((u.irradiance, u.pre_exposure), (1.0, 0.5));
+        assert_eq!(
+            (u.irradiance, u.pre_exposure),
+            (1.0, FaceStorage::PROBE.scale())
+        );
         assert_eq!(u.reflection, 1.0, "a face is a reflection");
         assert_eq!(
             (

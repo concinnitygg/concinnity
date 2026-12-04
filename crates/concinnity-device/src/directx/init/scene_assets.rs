@@ -39,8 +39,7 @@ pub(super) fn build_scene_assets(
     // upload both cubes. Otherwise bind a 1x1 gray fallback for each; the
     // shader keys off prefilter_mip_count == 0 to skip IBL math.
     let env_map = if let Some(bytes) = media.env_map_bytes {
-        let view = bake::environment_map::deserialize(bytes)
-            .map_err(|e| RenderError::Other(format!("EnvironmentMap payload malformed: {e}")))?;
+        let view = bake::environment_map::read_for_upload(bytes)?;
         upload_environment_map(
             &hw.alloc,
             EnvironmentMapPayload {

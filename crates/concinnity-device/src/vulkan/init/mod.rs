@@ -5,7 +5,7 @@
 //!   bootstrap.rs     window, instance, debug messenger, surface, device, swapchain.
 //!   commands.rs      command pools and buffers, timestamp reset, sync objects.
 //!   `scene_assets.rs`  textures, scene and cube samplers, IBL cubes, color LUT.
-//!   targets.rs       main render pass, HDR attachments, transient image pool.
+//!   targets.rs       HDR attachments, transient image pool.
 //!   `scene_data.rs`    area lights, geometry, uniform rings, clustered lights.
 //!   shadow.rs        cascade and spot shadow states.
 //!   descriptors.rs   global set layout, the shared pool, global and shadow sets.
@@ -37,6 +37,7 @@ use concinnity_engine::render::backend::init::{
 };
 use concinnity_engine::render::backend::{RenderBackend, WorldReload};
 use concinnity_engine::render::config::ResolvedGraphics;
+use concinnity_engine::render::config::apply::FeatureRebuild as _;
 use concinnity_engine::render::decal::{DecalRecord, DecalSet};
 use concinnity_engine::render::environment::atmosphere::AtmosphereSettings;
 use concinnity_engine::render::environment::volumetric_fog::SceneFog;
@@ -50,11 +51,11 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use super::context::{
-    CompositeState, CullState, Descriptors, Geometry, HDR_FORMAT, InstancedState, ProbeState,
-    SceneAssets, ShadowState, SkinnedState, StreamState, SwapchainState, Targets, TextState,
-    VkContext, VkHardware,
+    CompositeState, CullState, Descriptors, Geometry, ProbeState, SceneAssets, SkinnedState,
+    StreamState, SwapchainState, Targets, TextState, VkContext, VkHardware,
 };
 use super::geometry_upload::GeometryUploads;
+use super::pipeline_env::VkPipelineEnv;
 use super::texture::GpuUploadContext;
 use crate::vulkan::descriptor_layout::SCREEN_INDIRECT_BINDING;
 use crate::vulkan::global_set::GlobalBindings;
@@ -85,6 +86,12 @@ struct InitGpu<'a> {
 }
 
 impl InitGpu<'_> {
+    // The environment init's pipeline builds read, over a main pass of
+    // `msaa_samples`.
+    fn pipeline_env(&self, msaa_samples: vk::SampleCountFlags) -> VkPipelineEnv {
+        VkPipelineEnv::new(&self.hw.device, msaa_samples)
+    }
+
     // The one-shot upload context most resource helpers take.
     fn upload(&self) -> GpuUploadContext<'_> {
         GpuUploadContext {
@@ -360,7 +367,6 @@ impl VkContext {
                 descriptors: &descriptors,
                 cull: &cull,
                 targets: &targets,
-                shadow: &shadow,
             },
         )?;
         let (commands, frame_sync) = commands::build_frame_commands(&gpu, &swapchain)?;
@@ -376,19 +382,14 @@ impl VkContext {
         )?;
 
         let extent = targets.render_extent;
+        let env = gpu.pipeline_env(targets.msaa_samples);
         let shadow_receivers =
-            ShadowReceiversGpu::beside(&hw, &cull, &shadow, extent, frames, hot_reload)?;
+            ShadowReceiversGpu::beside(&hw, &cull, &shadow, extent, frames, &env, hot_reload)?;
         let view_samples = cull
             .hiz
             .as_ref()
             .map(|hiz| {
-                ViewSamplesGpu::new(
-                    &hw.alloc,
-                    &hw.device,
-                    hiz.read_set_view(),
-                    frames,
-                    hot_reload,
-                )
+                ViewSamplesGpu::new(&hw.alloc, &env, hiz.read_set_view(), frames, hot_reload)
             })
             .transpose()?;
         let mut me = Self {
@@ -441,7 +442,7 @@ impl VkContext {
             frame_stats: Cell::default(),
             draw_calls_accum: std::sync::atomic::AtomicU32::default(),
             descriptors,
-            instanced: InstancedState::new(world.instanced_clusters),
+            instanced: crate::record_pack::InstancedState::new(world.instanced_clusters),
             geometry,
             geometry_uploads: core::cell::RefCell::new(GeometryUploads::new(frames)),
             skinned: SkinnedState::new(),
@@ -470,9 +471,6 @@ impl VkContext {
             wireframe: Wireframe::default(),
             probe: ProbeState::new(probe_prefilter, probe_gpu),
             stream: StreamState::new(frames),
-            // A freshly built context owns its hardware outright; only
-            // `reload_world` flips this on the outgoing context.
-            reused_by_successor: false,
             world_content_destroyed: false,
             hw,
         };
@@ -590,7 +588,6 @@ fn build_sky(
     let sky = crate::vulkan::sky::SkyState::build(
         &gpu.hw.device,
         descriptors.global_set_layout.handle(),
-        targets.main_render_pass.handle(),
         targets.msaa_samples,
         env_map_background,
         gpu.hot_reload,
@@ -598,11 +595,6 @@ fn build_sky(
     let Some((settings, cube)) = atmosphere else {
         return Ok((sky, None));
     };
-    let hdr_resolve_views: Vec<vk::ImageView> = targets
-        .hdr_resolve_images
-        .iter()
-        .map(|img| img.view)
-        .collect();
     let depth_views: Vec<vk::ImageView> = targets.depth_images.iter().map(|img| img.view).collect();
     let atmosphere = AtmosphereState::new(
         &gpu.upload(),
@@ -610,16 +602,12 @@ fn build_sky(
         cube,
         gpu.frames,
         crate::vulkan::atmosphere::AtmosphereTargets {
-            hdr_resolve_views: &hdr_resolve_views,
             depth_views: &depth_views,
             extent: render_extent,
-            msaa: targets.msaa_samples != vk::SampleCountFlags::TYPE_1,
-            hdr_format: HDR_FORMAT,
+            env: &gpu.pipeline_env(targets.msaa_samples),
         },
         crate::vulkan::atmosphere::AtmosphereSky {
             global_set_layout: descriptors.global_set_layout.handle(),
-            main_render_pass: targets.main_render_pass.handle(),
-            samples: targets.msaa_samples,
         },
         gpu.hot_reload,
     )?;
@@ -711,7 +699,6 @@ struct GrassInit<'a> {
     descriptors: &'a Descriptors,
     cull: &'a CullState,
     targets: &'a Targets,
-    shadow: &'a ShadowState,
 }
 
 fn build_grass(
@@ -724,7 +711,6 @@ fn build_grass(
         descriptors,
         cull,
         targets,
-        shadow,
     } = passes;
     let (Some(field), Some(bindless), Some(prepass), Some(hiz)) = (
         field,
@@ -744,15 +730,7 @@ fn build_grass(
             prepass: &prepass,
             hiz_read: hiz.read_set_layout.handle(),
         },
-        super::grass::GrassTargets {
-            main_render_pass: targets.main_render_pass.handle(),
-            msaa_samples: targets.msaa_samples,
-            shadow_render_pass: shadow.render_pass.handle(),
-            shadow_bias_clamp: gpu
-                .hw
-                .device
-                .depth_bias_clamp(concinnity_engine::render::shadow::bias::RASTER_CLAMP),
-        },
+        &gpu.pipeline_env(targets.msaa_samples),
         gpu.frames,
         geometry.vertex_range(),
         gpu.hot_reload,
@@ -780,25 +758,26 @@ impl WorldReload for VkContext {
     // hardware for a normal `Drop`.
     fn reload_world(&mut self, init: BackendInit<'_>) -> RenderResult<()> {
         self.wait_idle();
-        let reuse = (self.hw.hand_over()?, self.swapchain.share());
+        let (hw, loan) = self.hw.hand_over()?;
+        let reuse = (hw, self.swapchain.share());
         // Free the old world before the successor builds so it reuses the memory. The
-        // flag set first keeps the swapchain for the successor; a failure unsets it
-        // and tears the swapchain down so `Drop` frees the hardware.
-        self.reused_by_successor = true;
+        // open window loan keeps the swapchain for the successor; a failure reclaims
+        // the window and tears the swapchain down so `Drop` frees the hardware.
         self.destroy_world_content();
         self.hw.alloc.reclaim_idle();
-        // The old world's pipelines, layouts and render passes queued on the
+        // The old world's pipelines and layouts queued on the
         // device's retire list as their owners dropped; the `wait_idle` above
         // means they can go now rather than after the successor's first frames.
         self.hw.device.reclaim_idle();
         tracing::debug!("reload: old world freed: {}", self.hw.alloc.stats());
         match Self::build(init, Some(reuse)) {
             Ok(rebuilt) => {
+                drop(loan);
                 *self = rebuilt;
                 Ok(())
             }
             Err(e) => {
-                self.reused_by_successor = false;
+                self.hw.window.reclaim(loan);
                 self.destroy_swapchain_resources();
                 Err(e)
             }

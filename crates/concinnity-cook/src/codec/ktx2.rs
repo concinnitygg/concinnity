@@ -19,6 +19,7 @@
 
 use basisu::{DecodeFlags, SourceFormat, TargetFormat, Transcoder};
 use concinnity_core::math::SaturatingFrom;
+use concinnity_engine::bake::block_decode;
 use concinnity_engine::bake::texture::{TextureFormat, TextureImage, TextureMip};
 use ktx2::{Format, Reader, SupercompressionScheme};
 
@@ -110,11 +111,9 @@ fn compile_block_format(
     }
 
     // A chainless source needs the cooked RGBA8 mip chain to stay sharp at
-    // distance, so it decodes to RGBA8. BC7 has no CPU decoder, so it stays a
-    // single compressed level.
-    let decodes = level_blocks.len() == 1 && tex_format != TextureFormat::Bc7;
-    if decodes {
-        let rgba = crate::codec::bcn::decode(tex_format, &level_blocks[0], width, height)?;
+    // distance, so it decodes to RGBA8.
+    if level_blocks.len() == 1 {
+        let rgba = block_decode::decode(tex_format, &level_blocks[0], width, height)?;
         tracing::info!(
             "KTX2 {:?} texture decoded to RGBA8 ({} stored level(s))",
             tex_format,
@@ -227,19 +226,15 @@ fn compile_basis(bytes: &[u8]) -> Result<TextureImage, String> {
 
 // Decode a KTX2 to RGBA8 for the `cn run -f` hot-reload live preview, which
 // uploads RGBA8 rather than a compressed texture. Reuses `compile_ktx2`, then
-// decodes the base level: Basis and BC1/3/5 have decoders here; BC7 does not.
+// decodes the base level.
 pub(crate) fn decode_ktx2_rgba8(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     let image = compile_ktx2(bytes)?;
-    let (w, h) = (image.width(), image.height());
-    match image.format {
-        TextureFormat::Rgba8 => image.into_rgba8(),
-        TextureFormat::Bc7 => Err("hot-reload preview of a BC7 KTX2 is not supported".to_string()),
-        other => Ok((
-            w,
-            h,
-            crate::codec::bcn::decode(other, &image.mips[0].data, w, h)?,
-        )),
+    if image.format == TextureFormat::Rgba8 {
+        return image.into_rgba8();
     }
+    let base = image.mips.first().ok_or("KTX2 has no level")?;
+    let rgba = block_decode::decode(image.format, &base.data, base.width, base.height)?;
+    Ok((base.width, base.height, rgba))
 }
 
 // Inflate one stored level given the container's supercompression scheme. Only
@@ -562,12 +557,11 @@ mod tests {
     }
 
     #[test]
-    fn a_single_level_bc7_stays_compressed() {
-        // BC7 has no CPU decoder, so the no-mip-chain fallback cannot apply.
+    fn a_single_level_bc7_falls_back_to_rgba8() {
         let levels = vec![(4, 4, vec![0u8; 16])];
         let image = compile_ktx2(&build_ktx2(VK_BC7_UNORM, 0, 4, 4, &levels)).expect("compile");
-        assert_eq!(image.format, TextureFormat::Bc7);
-        assert_eq!(image.mips.len(), 1);
+        assert_eq!(image.format, TextureFormat::Rgba8);
+        assert_eq!((image.width(), image.height()), (4, 4));
     }
 
     #[test]
@@ -742,17 +736,11 @@ mod tests {
     }
 
     #[test]
-    fn decode_rgba8_refuses_bc7() {
-        let levels = vec![(4, 4, vec![0u8; 16])];
+    fn decode_rgba8_decodes_bc7() {
+        let levels = vec![(4, 4, vec![0u8; 16]), (2, 2, vec![0u8; 16])];
         let ktx = build_ktx2(VK_BC7_UNORM, 0, 4, 4, &levels);
-        let err = decode_ktx2_rgba8(&ktx).unwrap_err();
-        assert_eq!(err, "hot-reload preview of a BC7 KTX2 is not supported");
-    }
-
-    #[test]
-    fn decode_blocks_to_rgba8_has_no_bc7_decoder() {
-        let err = crate::codec::bcn::decode(TextureFormat::Bc7, &[0u8; 16], 4, 4).unwrap_err();
-        assert_eq!(err, "no CPU decoder for Bc7");
+        let (w, h, px) = decode_ktx2_rgba8(&ktx).expect("decode");
+        assert_eq!((w, h, px.len()), (4, 4, 4 * 4 * 4));
     }
 
     // Basis Universal

@@ -88,17 +88,8 @@ pub fn run(ctx: &mut PipelineContext<'_>) {
         ctx.insert(
             entity,
             BodyDynamics {
-                mass: body.mass,
-                friction: body.friction,
-                restitution: body.restitution,
-                gravity_scale: body.gravity_scale,
-                linear_damping: body.linear_damping,
-                angular_damping: body.angular_damping,
-                rolling_resistance: body.rolling_resistance,
-                impact_clip: body.impact_clip,
-                impact_volume: body.impact_volume,
-                asleep: body.asleep,
-                buoyancy: body.buoyancy.map(Buoyancy::validated),
+                buoyancy: body.dynamics.buoyancy.map(Buoyancy::validated),
+                ..body.dynamics
             },
         );
     }
@@ -308,8 +299,10 @@ mod tests {
         world.push_identified(AssetId(2), wall);
         world.add_component(PropBody {
             prop_name: Some(Ref::new(AssetId(1))),
-            mass: 4.0,
-            ..Default::default()
+            dynamics: BodyDynamics {
+                mass: 4.0,
+                ..Default::default()
+            },
         });
 
         world.start(HEADLESS_SYSTEMS).expect("start");

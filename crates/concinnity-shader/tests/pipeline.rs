@@ -1,5 +1,6 @@
 //! The toolchain against a real dxc: one shader of the shape every engine
-//! `.hlsl` has -- a push constant, a texture and its sampler, and a
+//! `.hlsl` has -- a push constant (declared through `CN_PUSH_CONSTANT`), a
+//! texture and its sampler, and a
 //! vertex/fragment pair -- compiled through each leg.
 //!
 //! The source is built here rather than read from the shader tree: these check
@@ -12,7 +13,7 @@ use concinnity_shader::{HlslJob, HlslTarget};
 // second varying is one the fragment never reads.
 const SOURCE: &str = r#"
 struct Uniforms { float width; float height; float _pad0; float _pad1; };
-[[vk::push_constant]] ConstantBuffer<Uniforms> uni : register(b1);
+CN_PUSH_CONSTANT ConstantBuffer<Uniforms> uni : register(b1);
 
 [[vk::binding(0, 0)]] Texture2D<float4> atlas : register(t2);
 [[vk::binding(1, 0)]] SamplerState atlas_sampler : register(s3);
@@ -45,7 +46,7 @@ float4 probe_fragment(VertexOut i) : SV_Target
 // Metal argument buffer, a set no `register()` can name.
 const ARGUMENT_BUFFER_SOURCE: &str = r#"
 struct Uniforms { float width; float height; float _pad0; float _pad1; };
-[[vk::push_constant]] ConstantBuffer<Uniforms> uni : register(b1);
+CN_PUSH_CONSTANT ConstantBuffer<Uniforms> uni : register(b1);
 
 [[vk::binding(0, 0)]] Texture2D<float4> atlas : register(t2);
 [[vk::binding(2, 0)]] SamplerState atlas_sampler : register(s3);
@@ -386,5 +387,164 @@ mod msl {
         }
         let bytes = compile("probe_fragment", HlslTarget::Metallib);
         assert_eq!(&bytes[..4], b"MTLB", "not a metallib");
+    }
+}
+
+mod wgsl {
+    use super::*;
+
+    // A texture sampled only on one side of a branch on a varying, which WGSL's
+    // uniformity analysis rejects unless the translation turns it off.
+    const NON_UNIFORM_SOURCE: &str = r#"
+[[vk::binding(0, 0)]] Texture2D<float4> atlas : register(t0);
+[[vk::binding(1, 0)]] SamplerState atlas_sampler : register(s0);
+
+[shader("pixel")]
+float4 branchy_fragment([[vk::location(0)]] float2 uv : TEXCOORD0) : SV_Target
+{
+    if (uv.x > 0.5)
+    {
+        return atlas.Sample(atlas_sampler, uv);
+    }
+    return 0.0;
+}
+"#;
+
+    // An unbounded texture array, which dxc emits with a SPIR-V extension Tint
+    // does not read.
+    const UNBOUNDED_ARRAY_SOURCE: &str = r#"
+[[vk::binding(0, 0)]] Texture2D<float4> pages[] : register(t0);
+[[vk::binding(1, 0)]] SamplerState page_sampler : register(s0);
+
+[shader("pixel")]
+float4 pages_fragment([[vk::location(0)]] float2 uv : TEXCOORD0,
+                      [[vk::location(1)]] nointerpolation uint page : TEXCOORD1) : SV_Target
+{
+    return pages[NonUniformResourceIndex(page)].Sample(page_sampler, uv);
+}
+"#;
+
+    // A uniform block with a `float3` after a scalar, which WGSL aligns to 16
+    // bytes where Vulkan's layout packs it at 4.
+    const PACKED_SOURCE: &str = r#"
+struct Packed { float a; float3 b; float2 c; float d[2]; float4x4 m; };
+[[vk::binding(0, 0)]] ConstantBuffer<Packed> packed : register(b0);
+
+[shader("pixel")]
+float4 packed_fragment() : SV_Target
+{
+    return float4(packed.b, packed.a + packed.c.x + packed.d[1]) + packed.m._m00_m01_m02_m03;
+}
+"#;
+
+    fn text(source: &str, entry: &str) -> String {
+        String::from_utf8(compile_from(source, entry, HlslTarget::Wgsl)).expect("WGSL is text")
+    }
+
+    // Tint silently moves a member placed below WGSL's alignment, so the
+    // layout the WebGPU leg is read back under has to be WGSL's own.
+    #[cfg(feature = "spirv-cross")]
+    #[test]
+    fn the_wgsl_layout_aligns_a_float3_as_wgsl_does() {
+        concinnity_shader::require_dxc!();
+        let spirv = compile_from(
+            PACKED_SOURCE,
+            "packed_fragment",
+            HlslTarget::SpirvWithWgslLayout,
+        );
+        let layouts = concinnity_shader::layout::struct_layouts(&spirv).expect("reflect");
+        let offsets: Vec<usize> = layouts["Packed"].fields.iter().map(|f| f.offset).collect();
+        assert_eq!(offsets, [0, 16, 32, 48, 80]);
+    }
+
+    // Tint pads with `@size` to reach an offset WGSL can express, but only an
+    // offset below WGSL's alignment would need `@align`, and none is.
+    #[test]
+    fn the_wgsl_struct_needs_no_alignment_override() {
+        concinnity_shader::require_tint!();
+        let wgsl = text(PACKED_SOURCE, "packed_fragment");
+        assert!(wgsl.contains("b : vec3<f32>"), "{wgsl}");
+        assert!(!wgsl.contains("@align"), "{wgsl}");
+    }
+
+    // A push-constant block declared as one rather than through
+    // `CN_PUSH_CONSTANT` stays an immediate, which the WGSL leg refuses, as it
+    // refuses whatever else a browser would.
+    #[test]
+    fn wgsl_a_browser_refuses_fails_the_compile() {
+        concinnity_shader::require_tint!();
+        let pushed = SOURCE.replace("CN_PUSH_CONSTANT", "[[vk::push_constant]]");
+        let work = concinnity_testing::TempTree::new();
+        let job = job_from(&pushed, "probe_vertex", HlslTarget::Wgsl);
+        let err = concinnity_shader::compile(&job, work.path()).expect_err("refused");
+        assert!(
+            err.contains("probe_vertex") && err.contains("immediate"),
+            "{err}"
+        );
+    }
+
+    // The browser check reads each binding as `@group(g) @binding(b) var`, the
+    // order and form Tint writes them in.
+    #[test]
+    fn wgsl_declares_each_binding_group_first() {
+        concinnity_shader::require_tint!();
+        let wgsl = text(SOURCE, "probe_fragment");
+        assert!(wgsl.contains("@group(0u) @binding(0u) var atlas"), "{wgsl}");
+        assert!(
+            wgsl.contains("@group(0u) @binding(1u) var atlas_sampler"),
+            "{wgsl}"
+        );
+    }
+
+    // The browser check reads a compute entry's workgroup in the form Tint
+    // writes it.
+    #[test]
+    fn wgsl_writes_the_workgroup_size_as_literals() {
+        concinnity_shader::require_tint!();
+        let source = "RWStructuredBuffer<uint> o : register(u0);\n\
+            [shader(\"compute\")] [numthreads(8, 4, 1)]\n\
+            void fill(uint3 id : SV_DispatchThreadID) { o[id.x] = id.y; }\n";
+        let wgsl = text(source, "fill");
+        assert!(wgsl.contains("@workgroup_size(8u, 4u, 1u)"), "{wgsl}");
+    }
+
+    #[test]
+    fn each_stage_comes_out_as_wgsl_under_its_own_name() {
+        concinnity_shader::require_tint!();
+        for (entry, attribute) in [("probe_vertex", "@vertex"), ("probe_fragment", "@fragment")] {
+            let wgsl = text(SOURCE, entry);
+            assert!(wgsl.contains(attribute), "{entry}: {wgsl}");
+            assert!(wgsl.contains(&format!("fn {entry}(")), "{entry}: {wgsl}");
+        }
+    }
+
+    // A sample in non-uniform control flow means what it means natively, so it
+    // compiles, with the check WGSL would apply switched off.
+    #[test]
+    fn a_sample_in_non_uniform_flow_compiles() {
+        concinnity_shader::require_tint!();
+        let wgsl = text(NON_UNIFORM_SOURCE, "branchy_fragment");
+        assert!(wgsl.contains("derivative_uniformity"), "{wgsl}");
+    }
+
+    #[test]
+    fn the_same_source_translates_to_the_same_bytes() {
+        concinnity_shader::require_tint!();
+        assert_eq!(
+            compile("probe_fragment", HlslTarget::Wgsl),
+            compile("probe_fragment", HlslTarget::Wgsl)
+        );
+    }
+
+    #[test]
+    fn a_translation_failure_names_tint_and_the_file() {
+        concinnity_shader::require_tint!();
+        let work = concinnity_testing::TempTree::new();
+        let err = concinnity_shader::compile(
+            &job_from(UNBOUNDED_ARRAY_SOURCE, "pages_fragment", HlslTarget::Wgsl),
+            work.path(),
+        )
+        .unwrap_err();
+        assert!(err.contains("tint failed for probe.hlsl"), "{err}");
     }
 }

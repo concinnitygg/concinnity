@@ -40,7 +40,9 @@ use objc2_metal::{
 
 use super::context::MtlContext;
 use super::encode::RenderEncode;
+use super::glass::GlassPipelines;
 use super::scoped_encoder::ScopedEncoder;
+use super::water::SeaPipelines;
 use crate::metal::depth::CLEAR_DEPTH;
 
 // One translucent draw: its vertex buffer at buffer(1) and `params` at
@@ -194,13 +196,13 @@ impl MtlContext {
     // Whether every live transparent producer built its ray-traced pipeline,
     // a planet sea's included.
     pub(in crate::metal) fn transparent_rt_pipelines_ready(&self) -> bool {
-        let water_ready = self.water.pipeline.is_none() || self.water.pipeline_rt.is_some();
-        let sea_ready = self
-            .water
-            .sea
+        let water_ready = self.water.pipeline().is_none() || self.water.pipeline_rt().is_some();
+        let sea_ready = self.water.sea().is_none_or(SeaPipelines::traces);
+        let glass_ready = self
+            .glass
+            .pipelines
             .as_ref()
-            .is_none_or(|s| s.pipeline_rt.is_some());
-        let glass_ready = self.glass.pipeline.is_none() || self.glass.pipeline_rt.is_some();
+            .is_none_or(GlassPipelines::traces);
         water_ready && sea_ready && glass_ready
     }
 
@@ -310,9 +312,9 @@ impl MtlContext {
         // resident.
         if let (Some(accel), Some(rt_params)) = (
             self.rt.accel.as_ref().filter(|_| {
-                self.glass.pipeline_rt.is_some()
-                    || self.water.pipeline_rt.is_some()
-                    || self.glass.mesh_pipeline_rt.is_some()
+                self.glass.pipeline_rt().is_some()
+                    || self.water.pipeline_rt().is_some()
+                    || self.glass.mesh_pipeline_rt().is_some()
             }),
             inputs.rt_params,
         ) {
@@ -331,9 +333,9 @@ impl MtlContext {
             // Textured variants (bindless world): the albedo / normal /
             // emissive pool + its textures declared resident.
             if let Some(tex_args) = inputs.bindless_tex_args.filter(|_| {
-                self.glass.pipeline_rt_textured.is_some()
-                    || self.water.pipeline_rt_textured.is_some()
-                    || self.glass.mesh_pipeline_rt_textured.is_some()
+                self.glass.pipeline_rt_textured().is_some()
+                    || self.water.pipeline_rt_textured().is_some()
+                    || self.glass.mesh_pipeline_rt_textured().is_some()
             }) {
                 enc.set_fragment_buffer(
                     tex_args.as_ref(),

@@ -60,8 +60,10 @@ use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::probe::bake::{
     self as bake, CAPTURE_FACES, ProbeBakeDevice, capture_ring_slot,
 };
-use concinnity_engine::render::probe::book::ProbeBook;
 use concinnity_engine::render::probe::capture::{self, PrefilterPlan, ProbePlacement};
+use concinnity_engine::render::probe::radiance::FaceStorage;
+use concinnity_engine::render::scene_state::SceneState;
+use concinnity_engine::render::uniforms::DaylightBlock;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
@@ -178,15 +180,6 @@ impl MtlContext {
         crate::probe_report::report_probe_bake(report);
     }
 
-    // Run `f` over the bake with this context as its device. The slots are lent
-    // to `f`, so the context reads them as empty for the call.
-    fn with_probe_bake<R>(&mut self, f: impl FnOnce(&mut ProbeBake, &mut Self) -> R) -> R {
-        let mut bake = std::mem::take(&mut self.probe.bake);
-        let out = f(&mut bake, self);
-        self.probe.bake = bake;
-        out
-    }
-
     // Build the next placement's capture resources once; the faces follow one
     // per frame through `record_probe_face`.
     fn start_probe_capture(
@@ -284,8 +277,6 @@ impl MtlContext {
         // the face's cull encodes into it.
         self.ensure_icb_capacity(counts.total)?;
 
-        let vp = capture::face_view_projection(eye, face);
-        let view = capture::face_view_matrix(eye, face);
         let frustum = capture::face_frustum(eye, face, bake.capture_distance);
 
         let RenderingBake { done, gpu, .. } = bake;
@@ -318,7 +309,7 @@ impl MtlContext {
             super::cull::CullView {
                 frustum: &frustum,
                 cam_pos: eye,
-                daylight: &concinnity_engine::render::uniforms::DaylightBlock::OFF,
+                daylight: &DaylightBlock::OFF,
                 variants: &bake.variants,
                 exclude: [0, 0],
                 capture_tiles: None,
@@ -340,12 +331,9 @@ impl MtlContext {
                 resolve: &gpu.capture,
                 resolve_slice: face,
             },
-            crate::metal::draw::main::MainPassCamera {
-                elapsed,
-                vp,
-                view,
-                cam_pos: eye,
-            },
+            &self
+                .face_shading(elapsed, FaceStorage::PROBE, &DaylightBlock::OFF)
+                .probe_face(eye, face),
             crate::metal::draw::main::GpuFrameBuffers {
                 object_buffer: Some(&gpu.object_buffer),
                 material_params: Some(&gpu.material_params),
@@ -399,8 +387,12 @@ impl ProbeBakeDevice for MtlContext {
     type Prefilter = PrefilteringBake;
     type Frame<'f> = ProbeFrame<'f>;
 
-    fn book(&mut self) -> &mut ProbeBook {
-        &mut self.state.probes
+    fn scene_state(&mut self) -> &mut SceneState {
+        &mut self.state
+    }
+
+    fn probe_bake_mut(&mut self) -> &mut ProbeBake {
+        &mut self.probe.bake
     }
 
     // The capture renders through the bindless ICB (needs the GPU-driven static

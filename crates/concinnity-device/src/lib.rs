@@ -1,13 +1,16 @@
 //! The device backends. The proprietary, hardware-facing renderers - Metal
-//! (macOS), DirectX 12 (Windows), Vulkan (Windows/Linux) - plus the shared native
-//! Win32 window/input layer. build.rs resolves the backends a build compiles in
-//! (the target's native one, plus Vulkan with the `vulkan` feature) into one
+//! (macOS), DirectX 12 (Windows), Vulkan (Windows/Linux), WebGPU (web
+//! browsers) - plus the shared native Win32 window/input layer. build.rs
+//! resolves the backends a build compiles in (the target's native one, plus
+//! Vulkan with the `vulkan` feature; WebGPU alone in a browser) into one
 //! backend_* cfg each; a target with none compiles no GPU code at all. Depends on concinnity-engine, whose
 //! `render` module holds the RenderBackend/SceneControl trait seam these
 //! implement plus the render-prep feeding it; owns no gameplay, ECS-runtime,
 //! audio, or physics. The client drives these through a
 //! `Box<dyn RenderBackend>` obtained from `init_backend`, never naming a concrete
 //! context type.
+
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 
 #[cfg(backend_dx)]
 pub(crate) mod directx;
@@ -18,9 +21,9 @@ pub(crate) mod frame_capture;
 // `RenderStats::gpu_wait_us` means the same thing on each.
 #[cfg(any(backend_metal, backend_dx, backend_vk))]
 pub(crate) mod gpu_wait;
-// How a grass frame reaching a placement limit is logged, the same on every
-// backend.
+// The window a context lends its successor across a live world reload.
 #[cfg(any(backend_metal, backend_dx, backend_vk))]
+pub(crate) mod held_window;
 #[cfg(backend_metal)]
 pub mod metal;
 #[cfg(any(backend_metal, backend_dx, backend_vk))]
@@ -29,7 +32,7 @@ pub(crate) mod png_encode;
 #[cfg(any(backend_metal, backend_dx, backend_vk))]
 pub(crate) mod upscale_reset;
 // Packing the per-draw cull records, inline or across the job pool.
-#[cfg(any(backend_metal, backend_dx, backend_vk))]
+#[cfg(any(backend_metal, backend_dx, backend_vk, backend_webgpu))]
 pub(crate) mod record_pack;
 // How the reflection-probe bake is logged, the same on every backend.
 #[cfg(any(backend_metal, backend_dx, backend_vk))]
@@ -40,6 +43,9 @@ pub(crate) mod probe_report;
 pub(crate) mod upscale_sdk;
 #[cfg(backend_vk)]
 pub(crate) mod vulkan;
+// The browser's renderer, whose tests also run beside a native backend.
+#[cfg(any(backend_webgpu, all(test, any(backend_metal, backend_dx, backend_vk))))]
+pub(crate) mod webgpu;
 // Native Win32 window/input/display-mode layer shared by the HWND-rendering
 // backends (DirectX always; Vulkan on Windows instead of GLFW).
 #[cfg(all(target_os = "windows", any(backend_dx, backend_vk)))]
@@ -70,3 +76,22 @@ pub(crate) mod rt_report;
 
 mod factory;
 pub use factory::{COMPILED_PLATFORMS, init_backend, probe_device, probe_display};
+
+mod runtime_libraries;
+pub use runtime_libraries::use_runtime_libraries;
+
+/// The `D3D12SDKVersion` of the Agility D3D12 runtime the DirectX backend
+/// opens: the middle number of the release `concinnity vendor` fetches.
+pub const AGILITY_SDK_VERSION: u32 = 619;
+
+#[cfg(any(backend_metal, backend_dx, backend_vk))]
+pub use shader::shipped::precompile_shipped_shaders;
+#[cfg(any(backend_metal, backend_dx, backend_vk, backend_webgpu))]
+pub use shader::shipped::{use_shipped_shader_bytes, use_shipped_shaders};
+pub use shader::stamp::{SHADER_STAMP_MARKER, SHIPPED_SHADER_STAMP, embedded_shader_stamp};
+#[cfg(not(any(backend_metal, backend_dx, backend_vk)))]
+pub use shader::uncompiled::precompile_shipped_shaders;
+#[cfg(not(any(backend_metal, backend_dx, backend_vk, backend_webgpu)))]
+pub use shader::unshipped::{use_shipped_shader_bytes, use_shipped_shaders};
+#[cfg(backend_webgpu)]
+pub use webgpu::{prepare_gpu, release_gpu};

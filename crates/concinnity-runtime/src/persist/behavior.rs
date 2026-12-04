@@ -1,48 +1,34 @@
 // Persisted behavior state, the one thing this crate lends
-// `concinnity_engine::simulation::behavior::BehaviorSystem`: a `state` file under the host's
-// save directory. The state's shape and its keying are the system's (see
-// `concinnity_engine::simulation::behavior::BehaviorState`); what this owns is the file,
-// written off the sim thread.
+// `concinnity_engine::simulation::behavior::BehaviorSystem`: a `state` record on
+// the place's save shelf. The state's shape and its keying are the system's (see
+// `concinnity_engine::simulation::behavior::BehaviorState`); what this owns is
+// the record.
 
 use concinnity_engine::simulation::behavior::{BehaviorState, BehaviorStore};
-use concinnity_host::store::paths::StateTree;
-use concinnity_host::store::writer::FileWriter;
-use std::path::{Path, PathBuf};
+
+use super::place::Place;
+use super::shelf::{self, Shelf};
+
+const RECORD: &str = "state";
 
 #[derive(Debug)]
-pub(crate) struct FileStore {
-    dir: PathBuf,
-    writer: FileWriter,
-}
+pub(crate) struct ShelfStore(Box<dyn Shelf>);
 
-impl FileStore {
-    // The store in `tree`'s save directory.
-    pub(crate) fn new(tree: &StateTree) -> Self {
-        Self::at(&tree.saves_dir())
-    }
-
-    pub(crate) fn at(dir: &Path) -> Self {
-        Self {
-            dir: dir.to_path_buf(),
-            writer: FileWriter::new("cn-behav-save"),
-        }
+impl ShelfStore {
+    // The store on `place`'s save shelf.
+    pub(crate) fn new(place: &Place<'_>) -> Self {
+        Self(place.saves("cn-behav-save"))
     }
 }
 
-impl BehaviorStore for FileStore {
+impl BehaviorStore for ShelfStore {
     fn read(&self) -> Option<BehaviorState> {
-        self.writer.flush();
-        concinnity_host::store::cbor::read(&state_file(&self.dir), "BehaviorSystem: saved state")
+        shelf::load(&*self.0, RECORD, "BehaviorSystem: saved state")
     }
 
     fn write(&self, state: &BehaviorState) {
-        self.writer
-            .write_cbor(state_file(&self.dir), state, "BehaviorSystem: state");
+        shelf::store(&*self.0, RECORD, state, "BehaviorSystem: state");
     }
-}
-
-fn state_file(dir: &Path) -> PathBuf {
-    dir.join("state")
 }
 
 #[cfg(test)]
@@ -63,7 +49,8 @@ mod tests {
         use concinnity_engine::simulation::behavior::{BehaviorStore, BehaviorSystem};
 
         let tree = concinnity_testing::TempTree::new();
-        let dir = tree.join("state");
+        let state_tree = concinnity_host::store::paths::StateTree::at(tree.path());
+        let place = Place::Files(&state_tree);
 
         let saver = || Behavior {
             on: BehaviorSource::Start,
@@ -89,13 +76,13 @@ mod tests {
             let mut world = World::new();
             world.add_component(saver());
             world.add_component(declared());
-            let mut system = BehaviorSystem::new().with_store(Box::new(FileStore::at(&dir)));
+            let mut system = BehaviorSystem::new().with_store(Box::new(ShelfStore::new(&place)));
             system.init(&mut world.context());
             system.step(&mut world.context());
             // Dropping the system flushes its pending save.
             drop(system);
 
-            let state = FileStore::at(&dir)
+            let state = ShelfStore::new(&place)
                 .read()
                 .expect("the save node wrote through the store");
             assert_eq!(
@@ -107,7 +94,6 @@ mod tests {
 
         run(1, "the tick's value reached the file");
         run(2, "the second run started from what the first stored");
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     // A written state reads back from its file.
@@ -117,8 +103,8 @@ mod tests {
         use concinnity_engine::simulation::behavior::{BehaviorState, BehaviorStore};
 
         let tree = concinnity_testing::TempTree::new();
-        let dir = tree.join("state");
-        let store = FileStore::at(&dir);
+        let state_tree = concinnity_host::store::paths::StateTree::at(tree.path());
+        let store = ShelfStore::new(&Place::Files(&state_tree));
         assert!(store.read().is_none(), "nothing written yet");
 
         let mut state = BehaviorState::default();
@@ -126,7 +112,7 @@ mod tests {
         state.fired.push((3, 0xfeed));
         store.write(&state);
         let back = store.read().expect("state readable");
-        assert!(state_file(&dir).exists());
+        assert!(state_tree.saves_dir().join(RECORD).exists());
         assert_eq!(back.vars.get("score"), Some(&BehaviorLiteral::Int(12)));
         assert_eq!(back.fired, vec![(3, 0xfeed)]);
     }

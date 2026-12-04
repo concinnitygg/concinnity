@@ -42,7 +42,7 @@ use objc2_metal::{
 use super::context::MtlContext;
 use super::cull::MirrorCull;
 use super::descriptors::TextureDesc;
-use super::draw::main::{ClusterGrid, FacePass, FaceTargets, GpuFrameBuffers, MainPassCamera};
+use super::draw::main::{ClusterGrid, FacePass, FaceTargets, GpuFrameBuffers};
 use super::light_cull::build_cluster_light_buffer;
 use super::pass_timing::{PassId, PassTimer};
 
@@ -299,12 +299,11 @@ impl MtlContext {
                     resolve: &targets.resolve,
                     resolve_slice: 0,
                 },
-                MainPassCamera {
-                    elapsed: narrow_f32(params.frame.elapsed),
-                    vp: m.view_proj,
-                    view: m.view,
-                    cam_pos: m.eye,
-                },
+                &mirror.face_camera(&self.face_shading(
+                    narrow_f32(params.frame.elapsed),
+                    FaceStorage::mirror(&self.pre_exposure),
+                    &self.state.view.daylight,
+                )),
                 GpuFrameBuffers {
                     object_buffer: params.object_buffer,
                     material_params: params.material_params,
@@ -318,8 +317,6 @@ impl MtlContext {
                     scissor: Some(crop),
                     clusters,
                     timer: PassTimer::span(PassId::PlanarReflection, i, crops.len()),
-                    storage: FaceStorage::mirror(&self.pre_exposure),
-                    daylight: &self.state.view.daylight,
                     stand_ins: concinnity_engine::render::uniforms::StandIns::None,
                     background: FaceBackground::Sky,
                     shadow: FaceShadow::Frame,

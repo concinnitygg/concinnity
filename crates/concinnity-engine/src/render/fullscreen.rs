@@ -21,6 +21,7 @@
 use crate::gfx::render_types::TextDrawCall;
 use crate::render::backend::error::RenderResult;
 use crate::render::buffers::align_up;
+use alloc::vec::Vec;
 use concinnity_core::math::{SaturatingFrom, ceil, floor};
 
 /// Convert a `TextDrawCall.clip_rect` (a rectangle `[x, y, w, h]` in overlay
@@ -81,6 +82,76 @@ pub fn text_upload_bytes(text_calls: &[TextDrawCall], align: u64) -> u64 {
         .sum()
 }
 
+/// What one text call binds to draw: its scissor in attachment pixels and the
+/// atlas it samples.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextCallBinds {
+    /// The call's clip rectangle scaled to the attachment, or the whole
+    /// attachment for an unclipped call.
+    pub scissor: (i32, i32, u32, u32),
+    /// The atlas the call samples: its `atlas_slot`, held to the last of
+    /// `atlas_count` atlases.
+    pub atlas: usize,
+}
+
+/// What `call` binds on an attachment `attach` pixels across, with the overlay
+/// `ui` logical units across (see [`clip_rect_to_scissor`]) and `atlas_count`
+/// atlases, or `None` when it draws nothing: no geometry, no atlas, or a clip
+/// rectangle scrolled fully out of its band.
+pub fn text_call_binds(
+    call: &TextDrawCall,
+    ui: (f32, f32),
+    attach: (u32, u32),
+    atlas_count: usize,
+) -> Option<TextCallBinds> {
+    if call.vertices.is_empty() || call.indices.is_empty() {
+        return None;
+    }
+    let atlas = call.atlas_slot.min(atlas_count.checked_sub(1)?);
+    let scissor = match call.clip_rect {
+        Some(clip) => clip_rect_to_scissor(clip, ui, attach)?,
+        None => (0, 0, attach.0, attach.1),
+    };
+    Some(TextCallBinds { scissor, atlas })
+}
+
+/// Where one text call's vertex and index blocks sit in a frame's upload
+/// buffer, in bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextRange {
+    /// Where the call's vertices start.
+    pub vertex_offset: usize,
+    /// Where the call's indices start.
+    pub index_offset: usize,
+}
+
+/// Lay out every call's vertex and index block back to back, each starting on
+/// an `align`-byte boundary, filling `out` with one range per call in
+/// `text_calls` order, and return the total byte size: never more than
+/// [`text_upload_bytes`] for the same calls and alignment. For a backend that
+/// writes a frame's whole text geometry before its pass encodes and addresses
+/// each call by its position.
+pub fn plan_text_upload(
+    text_calls: &[TextDrawCall],
+    align: u64,
+    out: &mut Vec<TextRange>,
+) -> usize {
+    let aligned = |offset: usize| usize::saturating_from(align_up(offset as u64, align));
+    out.clear();
+    out.reserve(text_calls.len());
+    let mut cursor = 0usize;
+    for call in text_calls {
+        let vertex_offset = aligned(cursor);
+        let index_offset = aligned(vertex_offset + size_of_val(call.vertices.as_slice()));
+        cursor = index_offset + size_of_val(call.indices.as_slice());
+        out.push(TextRange {
+            vertex_offset,
+            index_offset,
+        });
+    }
+    cursor
+}
+
 /// The text-overlay state one draw call would set that the previous call in the
 /// same pass already left bound. A heads-up display is overwhelmingly many labels
 /// sharing one atlas and one full-window scissor, so tracking the last value bound
@@ -129,15 +200,16 @@ impl TextBindCache {
 /// back-buffer + its RTV, the scene SRV, the window size, the frame slot; VK: the
 /// acquired image index + the frame slot).
 ///
-/// Every backend uploads a frame's text geometry into one persistent buffer per
-/// frame-in-flight slot, reserved up front with [`text_upload_bytes`] and
-/// appended to per call, and binds sub-ranges of it: no GPU buffer is created
-/// per label per frame anywhere. DX and VK append inside `text_draw`; Metal
-/// writes the whole frame's geometry into its slot before the render graph runs.
+/// Every backend uploads a frame's text geometry into persistent buffers and
+/// binds sub-ranges of them: no GPU buffer is created per label per frame
+/// anywhere. A backend either appends each call inside `text_draw`, into a
+/// slot reserved up front with [`text_upload_bytes`], or writes the whole
+/// frame's geometry before the pass, laid out by [`plan_text_upload`], and
+/// addresses each call by its position.
 pub trait CompositeEncoder {
     /// Per-backend command recorder (DX `ID3D12GraphicsCommandList`, VK
-    /// `vk::CommandBuffer`, Metal the render encoder the caller opened for the
-    /// whole chain).
+    /// `vk::CommandBuffer`, Metal the render encoder and WebGPU the render pass
+    /// the caller opened for the whole chain).
     type Rec: ?Sized;
     /// Per-invocation binding context (see the trait doc).
     type Args;
@@ -161,7 +233,7 @@ pub trait CompositeEncoder {
     ///
     /// `idx` is the call's position in the frame's list, for a backend whose
     /// geometry was uploaded before the pass and is addressed by that position
-    /// (Metal). A backend that appends here ignores it. Every call is offered in
+    /// (Metal, WebGPU). A backend that appends here ignores it. Every call is offered in
     /// order, including one a backend then skips, so the position always matches.
     ///
     /// # Errors
@@ -310,6 +382,54 @@ mod tests {
         }
     }
 
+    #[test]
+    fn planning_no_calls_needs_no_buffer() {
+        let mut ranges = Vec::new();
+        assert_eq!(plan_text_upload(&[], 256, &mut ranges), 0);
+        assert!(ranges.is_empty());
+    }
+
+    #[test]
+    fn planned_blocks_are_one_per_call_aligned_and_ordered() {
+        let calls = [glyph_call(1), glyph_call(0), glyph_call(9), glyph_call(3)];
+        let mut ranges = Vec::new();
+        let total = plan_text_upload(&calls, 256, &mut ranges);
+        assert_eq!(ranges.len(), calls.len());
+        let mut prev_end = 0usize;
+        for (call, range) in calls.iter().zip(ranges.iter()) {
+            assert_eq!(range.vertex_offset % 256, 0);
+            assert_eq!(range.index_offset % 256, 0);
+            // Blocks never overlap the previous one, and stay inside the total.
+            assert!(range.vertex_offset >= prev_end);
+            let vertex_end = range.vertex_offset + size_of_val(call.vertices.as_slice());
+            assert!(range.index_offset >= vertex_end);
+            prev_end = range.index_offset + size_of_val(call.indices.as_slice());
+            assert!(prev_end <= total);
+        }
+    }
+
+    // The layout fits inside what the shared reservation reports, which the
+    // backends that append during the pass size their slot with.
+    #[test]
+    fn planned_total_fits_the_shared_reservation() {
+        let calls = [glyph_call(4), glyph_call(1), glyph_call(120)];
+        let mut ranges = Vec::new();
+        for align in [4, 256] {
+            let total = plan_text_upload(&calls, align, &mut ranges) as u64;
+            assert!(total <= text_upload_bytes(&calls, align), "{align}");
+        }
+    }
+
+    #[test]
+    fn replanning_drops_the_previous_frames_ranges() {
+        let mut ranges = Vec::new();
+        plan_text_upload(&[glyph_call(2), glyph_call(2)], 4, &mut ranges);
+        assert_eq!(ranges.len(), 2);
+        plan_text_upload(&[glyph_call(1)], 4, &mut ranges);
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(ranges[0].vertex_offset, 0);
+    }
+
     // A call carrying `glyphs` quads: 4 vertices + 6 indices each, the shape
     // `gfx::text::build_text_calls` emits.
     fn glyph_call(glyphs: usize) -> TextDrawCall {
@@ -329,6 +449,48 @@ mod tests {
             layer: 0,
             rank: 0,
         }
+    }
+
+    // An unclipped call takes the whole attachment, a clipped one its band,
+    // and one scrolled out, one with no geometry or no atlas draws nothing.
+    #[test]
+    fn a_call_binds_its_band_and_its_atlas_held_to_the_last() {
+        let full = text_call_binds(&glyph_call(1), (100.0, 50.0), (200, 100), 2);
+        assert_eq!(
+            full,
+            Some(TextCallBinds {
+                scissor: (0, 0, 200, 100),
+                atlas: 0
+            })
+        );
+        let clipped = TextDrawCall {
+            clip_rect: Some([10.0, 5.0, 20.0, 10.0]),
+            atlas_slot: 7,
+            ..glyph_call(1)
+        };
+        assert_eq!(
+            text_call_binds(&clipped, (100.0, 50.0), (200, 100), 2),
+            Some(TextCallBinds {
+                scissor: (20, 10, 40, 20),
+                atlas: 1
+            })
+        );
+        let scrolled_out = TextDrawCall {
+            clip_rect: Some([500.0, 0.0, 10.0, 10.0]),
+            ..glyph_call(1)
+        };
+        assert_eq!(
+            text_call_binds(&scrolled_out, (100.0, 50.0), (200, 100), 2),
+            None
+        );
+        assert_eq!(
+            text_call_binds(&glyph_call(0), (100.0, 50.0), (200, 100), 2),
+            None
+        );
+        assert_eq!(
+            text_call_binds(&glyph_call(1), (100.0, 50.0), (200, 100), 0),
+            None
+        );
     }
 
     #[test]

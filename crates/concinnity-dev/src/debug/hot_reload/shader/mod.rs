@@ -98,8 +98,13 @@ impl ShaderReload {
         failed
     }
 
+    // Whether a compile is still running.
+    pub(crate) fn busy(&self) -> bool {
+        self.compiles.busy()
+    }
+
     // Swap in every compile that finished since the last call.
-    pub(crate) fn poll(&self, backend: &mut dyn WorldShaders) -> Vec<ReloadReport> {
+    pub(crate) fn poll(&mut self, backend: &mut dyn WorldShaders) -> Vec<ReloadReport> {
         self.compiles
             .drain()
             .into_iter()

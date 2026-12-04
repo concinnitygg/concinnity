@@ -124,6 +124,12 @@ pub(in crate::directx) struct ProbePrefilterPipelines {
     // the GGX kernel adds an SRV table and a static sampler.
     mip_root: ID3D12RootSignature,
     ggx_root: ID3D12RootSignature,
+    pub(in crate::directx) kernels: PrefilterKernels,
+}
+
+/// The kernels a bake dispatches: the mirror-mip copy, the pyramid reduction
+/// and the GGX convolution.
+pub(in crate::directx) struct PrefilterKernels {
     mip0: ID3D12PipelineState,
     downsample: ID3D12PipelineState,
     ggx: ID3D12PipelineState,
@@ -151,35 +157,49 @@ pub(in crate::directx) fn typed_uav_load_supported(device: &ID3D12Device) -> boo
 
 impl ProbePrefilterPipelines {
     pub(in crate::directx) fn new(device: &ID3D12Device, hot_reload: bool) -> RenderResult<Self> {
-        use super::builtin_shaders;
         let mip_root = create_mip_root_signature(device)?;
         let ggx_root = create_ggx_root_signature(device)?;
-        let mip0 = compute_pso(
-            device,
-            &mip_root,
-            &builtin_shaders::PROBE_MIP0.compile(hot_reload)?,
-            "probe_mip0",
-        )?;
-        let downsample = compute_pso(
-            device,
-            &mip_root,
-            &builtin_shaders::PROBE_DOWNSAMPLE.compile(hot_reload)?,
-            "probe_downsample",
-        )?;
-        let ggx = compute_pso(
-            device,
-            &ggx_root,
-            &builtin_shaders::PROBE_GGX.compile(hot_reload)?,
-            "probe_ggx",
-        )?;
+        let kernels = build_prefilter_kernels(device, &mip_root, &ggx_root, hot_reload)?;
         Ok(Self {
             mip_root,
             ggx_root,
-            mip0,
-            downsample,
-            ggx,
+            kernels,
         })
     }
+
+    /// The kernels over this set's root signatures, from the sources
+    /// `hot_reload` selects.
+    pub(in crate::directx) fn build_kernels(
+        &self,
+        device: &ID3D12Device,
+        hot_reload: bool,
+    ) -> RenderResult<PrefilterKernels> {
+        build_prefilter_kernels(device, &self.mip_root, &self.ggx_root, hot_reload)
+    }
+}
+
+// The three kernels over the mip and GGX root signatures, from the sources
+// `hot_reload` selects. Init and a shader reload both build through it.
+fn build_prefilter_kernels(
+    device: &ID3D12Device,
+    mip_root: &ID3D12RootSignature,
+    ggx_root: &ID3D12RootSignature,
+    hot_reload: bool,
+) -> RenderResult<PrefilterKernels> {
+    use super::builtin_shaders;
+    let kernel =
+        |root, program: &concinnity_engine::render::shader::programs::ShaderProgram, label| {
+            compute_pso(device, root, &program.compile(hot_reload)?, label)
+        };
+    Ok(PrefilterKernels {
+        mip0: kernel(mip_root, &builtin_shaders::PROBE_MIP0, "probe_mip0")?,
+        downsample: kernel(
+            mip_root,
+            &builtin_shaders::PROBE_DOWNSAMPLE,
+            "probe_downsample",
+        )?,
+        ggx: kernel(ggx_root, &builtin_shaders::PROBE_GGX, "probe_ggx")?,
+    })
 }
 
 /// One bake's capture cube and the probe-array cube it convolves into. Their
@@ -375,7 +395,7 @@ impl DxContext {
         unsafe { cmd.SetComputeRootSignature(&pipelines.mip_root) };
         Self::dispatch_prefilter(
             cmd,
-            &pipelines.mip0,
+            &pipelines.kernels.mip0,
             gpu_slot(self, slots.mip0_pair),
             None,
             &plan.mip0_params(),
@@ -386,7 +406,7 @@ impl DxContext {
             uav_barrier(cmd, capture);
             Self::dispatch_prefilter(
                 cmd,
-                &pipelines.downsample,
+                &pipelines.kernels.downsample,
                 gpu_slot(self, slots.capture_uav_base + (mip - 1) as usize),
                 None,
                 &plan.downsample_params(mip),
@@ -411,7 +431,7 @@ impl DxContext {
         unsafe { cmd.SetComputeRootSignature(&pipelines.ggx_root) };
         Self::dispatch_prefilter(
             cmd,
-            &pipelines.ggx,
+            &pipelines.kernels.ggx,
             gpu_slot(self, slots.cube_uav_base + dst_mip as usize),
             Some(gpu_slot(self, slots.capture_srv)),
             &plan.ggx_params(dst_mip),

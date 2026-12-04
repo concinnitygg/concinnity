@@ -1,16 +1,16 @@
 //! The `dxc` invocation.
 //!
-//! One argument list, assembled in one place, because the build script and the
+//! One argument list, assembled in one place, because an export and the
 //! renderer must produce byte-identical artifacts or the content-addressed
 //! shader cache serves one path's bytes to the other.
 
 use std::path::Path;
 use std::process::Command;
 
-use crate::{Stage, Warnings, run};
+use crate::{PUSH_CONSTANT_GROUP, Stage, Warnings, run};
 
 /// What one dxc run emits.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Emit {
     /// A signed DXIL container.
     Dxil,
@@ -20,40 +20,90 @@ pub(crate) enum Emit {
     /// SPIR-V as an intermediate for the MSL leg, keeping the entry point's own
     /// name: the Metal host looks a function up by it.
     SpirvForMsl,
+    /// SPIR-V as an intermediate for the WGSL leg, at the SPIR-V version Tint
+    /// reads, keeping the entry point's own name for the WGSL function, and
+    /// laid out by the rules WGSL lays buffers out by.
+    SpirvForWgsl,
     /// SPIR-V under Vulkan layout rules, for reading struct layouts back.
     SpirvWithVulkanLayout,
     /// SPIR-V laid out the way DXIL lays its buffers out, for reading the
     /// DirectX leg's struct layouts back without a D3D12 reflection interface.
     SpirvWithDxLayout,
+    /// SPIR-V laid out the way WGSL lays its buffers out, for reading the
+    /// WebGPU leg's struct layouts back.
+    SpirvWithWgslLayout,
 }
 
 impl Emit {
     // Whether every declared resource stays in the module, read or not. The MSL
     // leg needs it because Metal lays an argument buffer out by the members a
     // function declares, and the layout legs because a block the entry never
-    // reads still has a layout to check. The shipped Vulkan artifact does not
-    // take it: it would name bindings the pipeline layout it is created
-    // against has no reason to carry.
+    // reads still has a layout to check. The shipped Vulkan and WebGPU
+    // artifacts do not take it: they would name bindings the pipeline layout
+    // they are created against has no reason to carry.
     fn preserves_bindings(self) -> bool {
         match self {
-            Self::Dxil | Self::SpirvForVulkan => false,
-            Self::SpirvForMsl | Self::SpirvWithVulkanLayout | Self::SpirvWithDxLayout => true,
+            Self::Dxil | Self::SpirvForVulkan | Self::SpirvForWgsl => false,
+            Self::SpirvForMsl
+            | Self::SpirvWithVulkanLayout
+            | Self::SpirvWithDxLayout
+            | Self::SpirvWithWgslLayout => true,
         }
     }
 
+    // Whether dxc lays buffers out by the GL rules, std140 for a constant
+    // buffer and std430 otherwise, which are WGSL's: a `float3` aligns to 16
+    // bytes and a uniform array strides by 16. Tint keeps any offset WGSL can
+    // express but silently moves a member placed below WGSL's alignment (a
+    // `float3` at 4), so the WGSL leg uses rules that never place one there.
+    fn uses_wgsl_layout(self) -> bool {
+        matches!(self, Self::SpirvForWgsl | Self::SpirvWithWgslLayout)
+    }
+
     // Whether an entry of `stage` keeps every input it declares, read or not.
-    // A Vulkan fragment stage has to: the vertex stage writes every varying
-    // of the shared block, and one the fragment dropped is an output nothing
-    // consumes. A vertex stage must not, since every input it kept would need
+    // A Vulkan fragment stage has to: the vertex stage writes every varying of
+    // the shared block, and one the fragment dropped is an output nothing
+    // consumes. WebGPU allows such an output, so its fragment keeps only what
+    // it reads. A vertex stage must not, since every input it kept would need
     // a vertex attribute the pipeline feeds.
     fn preserves_interface(self, stage: Stage) -> bool {
         self == Self::SpirvForVulkan && stage == Stage::Pixel
+    }
+
+    // How an engine program's `CN_PUSH_CONSTANT` declares its push constants:
+    // as a push-constant block, or on the WGSL leg, whose browsers take
+    // immediates only behind a feature, as a uniform buffer at binding 0 of
+    // `PUSH_CONSTANT_GROUP`.
+    fn push_constant_attribute(self) -> String {
+        if self.uses_wgsl_layout() {
+            format!("[[vk::binding(0,{PUSH_CONSTANT_GROUP})]]")
+        } else {
+            PUSH_CONSTANT.to_string()
+        }
+    }
+
+    // The Vulkan environment dxc targets for a SPIR-V emit, which sets the
+    // SPIR-V version, or `None` for DXIL. Tint reads SPIR-V 1.3 at most, which
+    // is Vulkan 1.1's. The WGSL layout reading takes the same, so it reflects
+    // the module the WGSL leg translates.
+    fn target_env(self) -> Option<&'static str> {
+        match self {
+            Self::Dxil => None,
+            Self::SpirvForWgsl | Self::SpirvWithWgslLayout => Some("vulkan1.1"),
+            Self::SpirvForVulkan
+            | Self::SpirvForMsl
+            | Self::SpirvWithVulkanLayout
+            | Self::SpirvWithDxLayout => Some(SPIRV_TARGET_ENV),
+        }
     }
 }
 
 // The Vulkan environment the engine's SPIR-V targets, matching what the
 // backend's instance asks for.
 const SPIRV_TARGET_ENV: &str = "vulkan1.2";
+
+// A push-constant block's attribute.
+const PUSH_CONSTANT: &str = "[[vk::push_constant]]";
 
 /// The argument list after the source path and before `-Fo`.
 ///
@@ -77,6 +127,7 @@ pub(crate) fn command_args(
         "-E".to_string(),
         entry.to_string(),
         "-Zpc".to_string(),
+        push_constant_define(&emit.push_constant_attribute()),
     ];
     if warnings == Warnings::Deny {
         args.push("-WX".to_string());
@@ -84,15 +135,18 @@ pub(crate) fn command_args(
     if emit == Emit::Dxil {
         args.push("-Wno-ignored-attributes".to_string());
     }
-    if emit != Emit::Dxil {
+    if let Some(env) = emit.target_env() {
         args.push("-spirv".to_string());
-        args.push(format!("-fspv-target-env={SPIRV_TARGET_ENV}"));
+        args.push(format!("-fspv-target-env={env}"));
     }
     if emit == Emit::SpirvForVulkan {
         args.push("-fspv-entrypoint-name=main".to_string());
     }
     if emit == Emit::SpirvWithDxLayout {
         args.push("-fvk-use-dx-layout".to_string());
+    }
+    if emit.uses_wgsl_layout() {
+        args.push("-fvk-use-gl-layout".to_string());
     }
     if emit.preserves_bindings() {
         args.push("-fspv-preserve-bindings".to_string());
@@ -101,6 +155,11 @@ pub(crate) fn command_args(
         args.push("-fspv-preserve-interface".to_string());
     }
     args
+}
+
+// The define naming how a push-constant block is declared.
+fn push_constant_define(attribute: &str) -> String {
+    format!("-DCN_PUSH_CONSTANT={attribute}")
 }
 
 /// Compile `src_name` (already written under `scratch`) into `out_name`,
@@ -137,6 +196,7 @@ pub(crate) fn preprocess(
             .current_dir(scratch)
             .arg(src_name)
             .arg("-P")
+            .arg(push_constant_define(PUSH_CONSTANT))
             .arg("-Fi")
             .arg(out_name),
         "dxc",
@@ -148,6 +208,32 @@ pub(crate) fn preprocess(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The WGSL legs declare push constants as a uniform buffer in the push
+    // group; every other leg, and the preprocessing, as push constants.
+    #[test]
+    fn only_the_wgsl_legs_lower_push_constants() {
+        let lowered = format!("-DCN_PUSH_CONSTANT=[[vk::binding(0,{PUSH_CONSTANT_GROUP})]]");
+        let pushed = push_constant_define(PUSH_CONSTANT);
+        for emit in [
+            Emit::Dxil,
+            Emit::SpirvForVulkan,
+            Emit::SpirvForMsl,
+            Emit::SpirvForWgsl,
+            Emit::SpirvWithVulkanLayout,
+            Emit::SpirvWithDxLayout,
+            Emit::SpirvWithWgslLayout,
+        ] {
+            let args = command_args(Stage::Pixel, "ps_6_0", "main", emit, Warnings::Deny);
+            let want = if emit.uses_wgsl_layout() {
+                &lowered
+            } else {
+                &pushed
+            };
+            assert!(args.contains(want), "{emit:?}: {args:?}");
+        }
+        assert_eq!(pushed, "-DCN_PUSH_CONSTANT=[[vk::push_constant]]");
+    }
 
     #[test]
     fn the_dxil_leg_asks_for_no_spirv_and_keeps_the_entry_name() {
@@ -223,12 +309,14 @@ mod tests {
             .any(|a| a == flag)
     }
 
-    const EVERY_EMIT: [Emit; 5] = [
+    const EVERY_EMIT: [Emit; 7] = [
         Emit::Dxil,
         Emit::SpirvForVulkan,
         Emit::SpirvForMsl,
+        Emit::SpirvForWgsl,
         Emit::SpirvWithVulkanLayout,
         Emit::SpirvWithDxLayout,
+        Emit::SpirvWithWgslLayout,
     ];
 
     // A `vk::` annotation is ignored on the DXIL leg by design, and anywhere
@@ -263,13 +351,61 @@ mod tests {
         assert!(asks(Emit::SpirvForMsl, flag));
         assert!(asks(Emit::SpirvWithVulkanLayout, flag));
         assert!(asks(Emit::SpirvWithDxLayout, flag));
+        assert!(asks(Emit::SpirvWithWgslLayout, flag));
         assert!(!asks(Emit::SpirvForVulkan, flag));
+        assert!(!asks(Emit::SpirvForWgsl, flag));
         assert!(!asks(Emit::Dxil, flag));
     }
 
+    // Tint reads SPIR-V 1.3 at most, so only the WGSL legs target Vulkan 1.1.
+    #[test]
+    fn only_the_wgsl_legs_target_vulkan_1_1() {
+        assert!(asks(Emit::SpirvForWgsl, "-fspv-target-env=vulkan1.1"));
+        assert!(asks(
+            Emit::SpirvWithWgslLayout,
+            "-fspv-target-env=vulkan1.1"
+        ));
+        assert!(asks(Emit::SpirvForVulkan, "-fspv-target-env=vulkan1.2"));
+        assert!(asks(Emit::SpirvForMsl, "-fspv-target-env=vulkan1.2"));
+        assert!(asks(
+            Emit::SpirvWithVulkanLayout,
+            "-fspv-target-env=vulkan1.2"
+        ));
+        assert!(!asks(Emit::Dxil, "-fspv-target-env=vulkan1.1"));
+    }
+
+    // The WGSL artifact and the reading of its layout ask for the same rules,
+    // and no other leg does.
+    #[test]
+    fn only_the_wgsl_legs_ask_for_gl_packing() {
+        for emit in EVERY_EMIT {
+            assert_eq!(
+                asks(emit, "-fvk-use-gl-layout"),
+                matches!(emit, Emit::SpirvForWgsl | Emit::SpirvWithWgslLayout),
+                "{emit:?}"
+            );
+        }
+    }
+
+    // A WGSL function keeps the HLSL entry's name, which is what a pipeline
+    // names its entry point by.
+    #[test]
+    fn the_wgsl_leg_emits_spirv_under_the_entry_points_own_name() {
+        let args = command_args(
+            Stage::Pixel,
+            "ps_6_0",
+            "text_fragment_main",
+            Emit::SpirvForWgsl,
+            Warnings::Deny,
+        );
+        assert!(args.iter().any(|a| a == "-spirv"));
+        assert!(!args.iter().any(|a| a.contains("entrypoint-name")));
+    }
+
     // Only a shipped Vulkan fragment keeps its unread inputs: Metal links a
-    // fragment's inputs to its vertex by attribute, and a vertex stage's kept
-    // inputs would each need an attribute the pipeline feeds.
+    // fragment's inputs to its vertex by attribute, WebGPU accepts a vertex
+    // output no fragment reads, and a vertex stage's kept inputs would each
+    // need an attribute the pipeline feeds.
     #[test]
     fn only_the_vulkan_fragment_preserves_its_interface() {
         let preserves = |stage, emit| {

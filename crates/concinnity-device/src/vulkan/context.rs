@@ -2,13 +2,12 @@
 // Mirrors the public API of metal::MtlContext so GraphicsSystem can drive both
 // backends identically.
 
+use crate::held_window::{HeldWindow, WindowLoan};
 use ash::vk;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::auto_exposure;
 use concinnity_engine::gfx::frustum::Frustum;
-use concinnity_engine::gfx::render_types::{
-    InstancedCluster, PostProcessParams, PostProcessTunables,
-};
+use concinnity_engine::gfx::render_types::PostProcessParams;
 use concinnity_engine::render::backend::init::ShadowMapSizes;
 use concinnity_engine::render::backend::{BackendProbe, RenderBackend};
 use concinnity_engine::render::buffers::retire_pool::RetirePool;
@@ -25,10 +24,10 @@ use super::post::{
     GbufferResources, PostSupport, RtReflectionsResources, SsaoResources, SsgiResources,
     SsrResources, TaaResources, UpscaleBackend, VkBloomPass, VkReflectionCompositePass, gbuffer,
 };
+use super::rendering::PassFormats;
 use super::texture::{EnvironmentMapTextures, GpuImage, StreamedUploadRetire};
 use crate::vulkan::owned::{
-    OwnedDescriptorPool, OwnedFramebuffer, OwnedPipeline, OwnedPipelineLayout, OwnedRenderPass,
-    OwnedSampler, OwnedSetLayout, VkDevice,
+    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice,
 };
 
 // Off-screen HDR render-target format. The main pass renders linear-light
@@ -37,16 +36,20 @@ use crate::vulkan::owned::{
 // attachment + sampled image on desktop GPUs.
 pub(super) const HDR_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 
+// What the cascade and spot shadow casters render to.
+pub(super) const SHADOW_FORMATS: PassFormats = PassFormats::depth_only(vk::Format::D32_SFLOAT);
+// What the far shadow casters render to.
+pub(super) const FAR_SHADOW_FORMATS: PassFormats = PassFormats::depth_only(vk::Format::D16_UNORM);
+
 // Cascaded-shadow-map resources, grouped off the flat `VkContext` field soup
 // (mirrors the DirectX backend's `self.shadow`). The barrier executor resolves
 // `shadow_map` through `build_barrier_registry`, so moving these fields behind
 // one field left the parallel emit path untouched.
 pub(super) struct ShadowState {
-    pub(super) render_pass: OwnedRenderPass,
     pub(super) map: GpuImage,
     pub(super) map_size: u32,
-    // One framebuffer per cascade slice. Empty when the shadow pass is disabled.
-    pub(super) framebuffers: Vec<OwnedFramebuffer>,
+    // One depth view per cascade slice. Empty when the shadow pass is disabled.
+    pub(super) slices: Vec<vk::ImageView>,
     pub(super) global_set_layout: OwnedSetLayout,
     pub(super) sampler: OwnedSampler,
     // Per-frame-in-flight `ShadowUniforms` ring, persistently mapped. One slot
@@ -64,14 +67,12 @@ pub(super) struct ShadowState {
     pub(super) far_fallback: GpuImage,
 }
 
-// The far shadow's single D16_UNORM map with its own depth-only render pass and
-// framebuffer, and the per-frame-in-flight one-matrix `ShadowUniforms` its view
-// renders through, each behind a set of the shadow pass's one-UBO layout.
+// The far shadow's single D16_UNORM map, and the per-frame-in-flight one-matrix
+// `ShadowUniforms` its view renders through, each behind a set of the shadow
+// pass's one-UBO layout.
 pub(super) struct FarShadowState {
     pub(super) map: GpuImage,
     pub(super) size: u32,
-    pub(super) render_pass: OwnedRenderPass,
-    pub(super) framebuffer: OwnedFramebuffer,
     pub(super) ubos: Vec<PooledBuffer>,
     pub(super) sets: Vec<vk::DescriptorSet>,
     pub(super) _descriptor_pool: OwnedDescriptorPool,
@@ -96,7 +97,7 @@ impl ShadowState {
 
     // Whether the world renders cascades at all (`shadow_map_size > 0`).
     pub(super) fn enabled(&self) -> bool {
-        !self.framebuffers.is_empty()
+        !self.slices.is_empty()
     }
 
     // Destroy every owned GPU object. Called from `VkContext::drop` after
@@ -115,8 +116,8 @@ impl ShadowState {
 // still gets a 1x1 fallback so the main pass's descriptors stay valid.
 pub(super) struct SpotShadowState {
     pub(super) map: GpuImage,
-    // One framebuffer per shadowed spot; empty when the world has none.
-    pub(super) framebuffers: Vec<OwnedFramebuffer>,
+    // One depth view per shadowed spot; empty when the world has none.
+    pub(super) slices: Vec<vk::ImageView>,
     pub(super) slice_size: u32,
     // `SpotShadowData` per slice, uploaded once at init.
     pub(super) data_buffer: PooledBuffer,
@@ -137,10 +138,10 @@ pub(super) struct SpotShadowState {
 }
 
 impl SpotShadowState {
-    // Slices actually handed out; the array layers, the framebuffers, and the
+    // Slices actually handed out; the array layers, the slice views, and the
     // data buffer all carry exactly this many entries.
     pub(super) fn count(&self) -> u32 {
-        u32::saturating_from(self.framebuffers.len())
+        u32::saturating_from(self.slices.len())
     }
 
     // Slices that re-render this frame.
@@ -282,33 +283,11 @@ pub(super) struct Descriptors {
     pub(super) shadow_global_sets: Vec<vk::DescriptorSet>,
 }
 
-// Instanced-prop clusters. Every instance folds into the GPU-driven cull
-// records, so no pass walks the instances on the CPU. Empty when the world
-// declares no `InstancedProp` clusters. `clusters` holds the declared clusters
-// (each with its per-instance transforms).
-pub(super) struct InstancedState {
-    pub(super) clusters: Vec<InstancedCluster>,
-    // Whether any cluster declares LOD alternates. False skips the per-frame
-    // per-instance LOD patch: without alternates the base slice written into
-    // every frame's draw-args buffer at init is right for the world's life.
-    pub(super) any_lod: bool,
-}
-
-impl InstancedState {
-    pub(super) fn new(clusters: Vec<InstancedCluster>) -> Self {
-        Self {
-            any_lod: concinnity_engine::gfx::lod::any_cluster_has_lod(&clusters),
-            clusters,
-        }
-    }
-}
-
 // The compute cull kernel and its layouts, plus two-pass occlusion's late
 // kernel over the same layout (`None` when two-pass is off).
 pub(super) struct CullKernels {
-    pub(super) pipeline: OwnedPipeline,
-    pub(super) pipeline_late: Option<OwnedPipeline>,
-    pub(super) pipeline_layout: OwnedPipelineLayout,
+    pub(super) layouts: super::cull::CullLayouts,
+    pub(super) pipelines: super::cull::CullPipelines,
     pub(super) set_layout: OwnedSetLayout,
 }
 
@@ -395,17 +374,13 @@ pub(super) struct CullState {
     // records the world's request; the live resources below are `Some` /
     // non-empty only when it AND the bindless cull path are active.
     pub(super) occlusion_two_pass: bool,
-    // Late cull sets (the pipeline is `CullKernels::pipeline_late`),
+    // Late cull sets (the pipeline is `CullKernels::pipelines.late`),
     // allocated from `two_pass_pool`.
     pub(super) cull_sets_late: Vec<vk::DescriptorSet>,
     pub(super) _two_pass_pool: Option<OwnedDescriptorPool>,
     // Per-frame second indirect draw-command buffers `CullLate` writes and `MainLate`
     // consumes. Device-local.
     pub(super) indirect_buffers_late: Vec<PooledBuffer>,
-    // Early / late main render passes (render-pass-compatible with the
-    // main-pass `framebuffers`).
-    pub(super) main_render_pass_early: Option<OwnedRenderPass>,
-    pub(super) main_render_pass_late: Option<OwnedRenderPass>,
     // Hi-Z occlusion: the depth pyramid built from this frame's depth, its build
     // pipelines, and the cull's set 1. `Some` exactly when the GPU cull is active.
     pub(super) hiz: Option<crate::vulkan::hiz::HiZResources>,
@@ -423,7 +398,7 @@ pub(super) struct CullState {
     // same shadow kernel. Their own, so the spot pass shares no state with the
     // cascade pass. Empty when the world has no shadowed spot.
     pub(super) spot_views: Vec<Vec<super::cull::ShadowCullView>>,
-    // The far view's pipeline, built against the far map's D16 render pass,
+    // The far view's pipeline, built for the far map's D16 format,
     // and its views, [frame][0], written by the same shadow kernel. Empty
     // without a far map.
     pub(super) far_shadow_bindless_pipeline: Option<OwnedPipeline>,
@@ -607,10 +582,10 @@ pub(super) struct AutoExposureState {
 }
 
 // Composite pass: tonemaps the HDR resolve onto the swapchain and draws text.
-// One framebuffer per swapchain image, one set per frame in flight.
+// One set per frame in flight.
 pub(super) struct CompositeState {
-    pub render_pass: OwnedRenderPass,
-    pub framebuffers: Vec<OwnedFramebuffer>,
+    // The swapchain format the composite and text pipelines render to.
+    pub formats: PassFormats,
     pub pipeline: OwnedPipeline,
     pub pipeline_layout: OwnedPipelineLayout,
     pub _set_layout: OwnedSetLayout,
@@ -687,8 +662,9 @@ impl StreamState {
     }
 }
 
-// The swapchain and per-image state. `last_present_index` is `None` before the
-// first present so an early `screenshot` is a clean error.
+// The swapchain and per-image state. `presented` is false until a frame
+// presents into the current images, so an early cull readback is a clean
+// error.
 pub(super) struct SwapchainState {
     pub loader: ash::khr::swapchain::Device,
     pub handle: vk::SwapchainKHR,
@@ -696,7 +672,7 @@ pub(super) struct SwapchainState {
     pub image_views: Vec<vk::ImageView>,
     pub format: vk::Format,
     pub extent: vk::Extent2D,
-    pub last_present_index: Option<u32>,
+    pub presented: bool,
 }
 
 impl SwapchainState {
@@ -710,19 +686,17 @@ impl SwapchainState {
             image_views: Vec::new(),
             format: self.format,
             extent: self.extent,
-            last_present_index: None,
+            presented: false,
         }
     }
 }
 
-// The render-resolution scene targets: the main render pass with its
-// per-frame-in-flight HDR attachments and framebuffers, and the transient image
-// pool. `rebuild_swapchain` rebuilds everything but the render pass.
+// The render-resolution scene targets: the per-frame-in-flight HDR attachments
+// and the transient image pool, which `rebuild_swapchain` rebuilds.
 pub(super) struct Targets {
     // The 3D scene's render resolution: `swapchain.extent`, or the reduced size
     // when temporal upscaling is on. Bloom and composite stay at display size.
     pub(super) render_extent: vk::Extent2D,
-    pub(super) main_render_pass: OwnedRenderPass,
     pub(super) msaa_samples: vk::SampleCountFlags,
     // Off-screen HDR attachments, one set per frame-in-flight slot (indexed by
     // `current_frame`). The main pass renders into these; the composite pass
@@ -733,9 +707,6 @@ pub(super) struct Targets {
     // The reactive mask the particle and transparent passes write, one per
     // frame-in-flight slot (see `vulkan/reactive_mask.rs`).
     pub(super) reactive_mask_images: Vec<GpuImage>,
-    // Main-pass framebuffers (one per frame-in-flight slot): HDR color +
-    // depth (+ resolve when multisampled).
-    pub(super) framebuffers: Vec<OwnedFramebuffer>,
     // The render graph's transient images, resolved by label.
     pub(super) transient_pool: super::transient_pool::TransientImagePool,
 }
@@ -857,22 +828,24 @@ pub(super) struct VkHardware {
     // The swapchain config this context was built with; a live reload reuses the
     // backend only when the new world's config matches.
     pub(super) swapchain_config: init::SwapchainConfig,
-    // The window, moved into the successor context on `reload_world`; `None` only
-    // transiently on the outgoing context.
-    pub(super) window: Option<super::window::PlatformWindow>,
+    // The window, lent to the successor context on `reload_world` and returned
+    // if that build fails.
+    pub(super) window: HeldWindow<super::window::PlatformWindow>,
     // Keep Entry alive for the lifetime of the instance
     pub(super) entry: ash::Entry,
 }
 
 impl VkHardware {
     // The hardware handed to a successor on `reload_world`, with the window and
-    // timestamp pool moved out. Vulkan handles are not refcounted, so the outgoing
-    // `Drop` skips the shared surface and swapchain too.
-    pub(super) fn hand_over(&mut self) -> error::RenderResult<Self> {
-        Ok(Self {
-            window: Some(self.window.take().ok_or_else(|| {
-                error::RenderError::Other("reload_world: window already taken".into())
-            })?),
+    // timestamp pool moved out.
+    pub(super) fn hand_over(
+        &mut self,
+    ) -> error::RenderResult<(Self, WindowLoan<super::window::PlatformWindow>)> {
+        let (window, loan) = self.window.lend().ok_or_else(|| {
+            error::RenderError::Other("reload_world: window already taken".into())
+        })?;
+        let hw = Self {
+            window,
             instance: self.instance.clone(),
             device: self.device.clone(),
             physical_device: self.physical_device,
@@ -894,7 +867,16 @@ impl VkHardware {
             vsync: self.vsync,
             swapchain_config: self.swapchain_config,
             entry: self.entry.clone(),
-        })
+        };
+        Ok((hw, loan))
+    }
+
+    // Whether this hardware frees the surface, swapchain and allocator it shares
+    // with a `reload_world` successor or predecessor. Vulkan handles are not
+    // refcounted, so they follow the window: while a loan is open neither side
+    // frees them, and afterwards only the side left holding the window does.
+    pub(super) fn owns_shared_handles(&self) -> bool {
+        self.window.is_owned()
     }
 }
 
@@ -906,11 +888,11 @@ pub(crate) struct VkContext {
 
     // Composite (post-process) pass. See [`CompositeState`].
     pub(super) composite: CompositeState,
-    // What each frame slot's sets and framebuffers naming a rebuildable
-    // feature's output were last wired with. See `feature_wires.rs`.
+    // What each frame slot's sets naming a rebuildable feature's output were
+    // last wired with. See `feature_wires.rs`.
     pub(super) feature_wires: super::feature_wires::FeatureWires,
 
-    // Cascaded shadow map + its pipelines, framebuffers, UBO, and sampler.
+    // Cascaded shadow map + its pipelines, slice views, UBO, and sampler.
     pub(super) shadow: ShadowState,
 
     // Spot shadow map resources. See [`SpotShadowState`].
@@ -947,9 +929,9 @@ pub(crate) struct VkContext {
     // needs the velocity pre-pass but replaces the TAA resolve.
     pub(super) taa: Option<TaaResources>,
 
-    // What every shared fullscreen post pass draws through: the cached render
-    // passes and framebuffers, and the per-frame descriptor arena. Held once for
-    // the backend rather than once per effect, which is the point of the seam.
+    // What every shared fullscreen post pass draws through: the per-frame
+    // descriptor arena. Held once for the backend rather than once per effect,
+    // which is the point of the seam.
     pub(super) post: PostSupport,
 
     // Temporal upscaling (FSR / DLSS / XeSS). `Some` when upscaling is on and a
@@ -1076,7 +1058,7 @@ pub(crate) struct VkContext {
     pub(super) descriptors: Descriptors,
     // Instanced-prop pipeline, per-cluster material sets, per-frame instance
     // buffers + sets, and the cluster list. See `InstancedState`.
-    pub(super) instanced: InstancedState,
+    pub(super) instanced: crate::record_pack::InstancedState,
 
     // Shared static vertex/index buffers. See `Geometry`.
     pub(super) geometry: Geometry,
@@ -1124,10 +1106,6 @@ pub(crate) struct VkContext {
     // Stall-free texture streaming. See [`StreamState`].
     pub(super) stream: StreamState,
 
-    // Set on the outgoing context of a `reload_world`: the successor shares its
-    // instance, device, surface and swapchain, so `Drop` frees only this world's
-    // content. Vulkan handles are not refcounted, so this cannot be implicit.
-    pub(super) reused_by_successor: bool,
     // Set once `destroy_world_content` has run, so `Drop` never runs the
     // content teardown twice. True early on the outgoing context of a
     // `reload_world`, which frees its world before the successor builds (the
@@ -1144,18 +1122,18 @@ impl VkContext {
     // only on the outgoing context of a `reload_world` (its window was moved
     // into the successor), which is dropped without any further window access.
     #[inline]
-    pub(super) fn window(&self) -> &super::window::PlatformWindow {
+    pub(super) fn platform_window(&self) -> &super::window::PlatformWindow {
         self.hw
             .window
-            .as_ref()
+            .get()
             .expect("VkContext window taken by reload_world")
     }
 
     #[inline]
-    pub(super) fn window_mut(&mut self) -> &mut super::window::PlatformWindow {
+    pub(super) fn platform_window_mut(&mut self) -> &mut super::window::PlatformWindow {
         self.hw
             .window
-            .as_mut()
+            .get_mut()
             .expect("VkContext window taken by reload_world")
     }
 
@@ -1163,7 +1141,7 @@ impl VkContext {
     // and swapchain rebuilds wait.
     #[inline]
     pub(super) fn is_minimized(&self) -> bool {
-        let (w, h) = self.window().framebuffer_size();
+        let (w, h) = self.platform_window().framebuffer_size();
         extent_minimized(w, h)
     }
 
@@ -1224,49 +1202,6 @@ impl VkContext {
         self.draw_calls_accum
             .fetch_add(n, std::sync::atomic::Ordering::Relaxed);
     }
-
-    // Replace the live post-process tunables, pushed to the bloom + composite
-    // shaders each frame. The composite's display-output flags are not part of
-    // the payload, so the EDR path negotiated at init survives every push.
-    pub(crate) fn update_post_process(&mut self, tunables: PostProcessTunables) {
-        self.post_process.set_tunables(tunables);
-    }
-
-    // Set the live ambient (IBL) scale and re-arm every UBO slot. A no-op when the
-    // value is unchanged.
-    pub(crate) fn set_ambient_intensity(&mut self, value: f32) {
-        self.state.lights.set_ambient(value);
-    }
-
-    pub(crate) fn set_shadow_cadence(&mut self, cadence: init::ShadowCadence) {
-        self.state.planner.shadow.cadence = cadence;
-    }
-
-    // Update the live scalar tunables of the SSAO / SSR / SSGI / auto-exposure
-    // passes, read again next frame. Features not live are skipped. SSGI's trace
-    // resolution rides its rebuild, so only its intensity and distance change here.
-    pub(crate) fn update_quality_params(
-        &mut self,
-        g: &concinnity_engine::render::config::ResolvedGraphics,
-    ) {
-        if let (Some(live), Some(cur)) = (g.ssao(), self.ssao.as_mut().map(|s| &mut s.settings)) {
-            *cur = live;
-        }
-        if let (Some(live), Some(cur)) =
-            (g.ssr(), self.ssr.as_mut().and_then(|s| s.settings.as_mut()))
-        {
-            *cur = live;
-        }
-        if let (Some(live), Some(cur)) = (g.ssgi(), self.ssgi.as_mut().map(|s| &mut s.settings)) {
-            cur.intensity = live.intensity;
-            cur.max_distance = live.max_distance;
-        }
-        if let (Some(live), Some(cur)) = (g.auto_exposure(), self.auto_exposure.adaptation.as_mut())
-        {
-            cur.settings = live;
-        }
-        self.refresh_gates(g);
-    }
 }
 
 impl VkContext {
@@ -1308,11 +1243,10 @@ impl VkContext {
         // Command pools (each frees the buffers allocated from it).
         self.commands.destroy(device);
 
-        // Framebuffers + attachments.
+        // Attachments.
         self.destroy_swapchain_resources();
 
-        // Shadow (framebuffers, pipelines, layouts, map, render pass, UBO,
-        // sampler).
+        // Shadow (pipelines, layouts, map, UBO, sampler).
         self.shadow.destroy(device);
         self.spot_shadow.destroy(device);
         self.area_light.destroy(device);
@@ -1335,10 +1269,7 @@ impl VkContext {
         // Composite pass resources (the LUT retires through the allocator).
         self.scene.color_lut = GpuImage::null();
 
-        // The shared post passes' framebuffers, before the targets whose views
-        // they name, then the TAA resolve and the bloom chain themselves
-        // (pipelines + targets).
-        self.post.cache.destroy();
+        // The TAA resolve and the bloom chain (pipelines + targets).
         self.taa = None;
         self.bloom = None;
 
@@ -1386,8 +1317,8 @@ impl VkContext {
             decals.destroy(device);
         }
 
-        // Line resources (pipeline + per-frame uniforms + vertex buffers +
-        // framebuffers). Only present once a frame published lines.
+        // Line resources (pipeline + per-frame uniforms + vertex buffers). Only
+        // present once a frame published lines.
         if let Some(mut lines) = self.lines.resources.take() {
             lines.destroy(device);
         }
@@ -1400,27 +1331,27 @@ impl VkContext {
             fog.destroy(device);
         }
 
-        // The atmosphere's tables, uniforms and framebuffers.
+        // The atmosphere's tables and uniforms.
         if let Some(mut atmosphere) = self.atmosphere.take() {
             atmosphere.destroy();
         }
 
         // Raymarched SDF volume resources (per-volume pipelines + UBOs, view
-        // ring, descriptor pool, render passes, snapshot image).
+        // ring, descriptor pool, snapshot image).
         if let Some(mut rm) = self.raymarch.take() {
             rm.destroy(device);
         }
 
-        // Planar reflection resources (mirror targets + framebuffers + per-(plane,
+        // Planar reflection resources (mirror targets + per-(plane,
         // frame) view ring + global sets + descriptor pool). Destroyed before the
         // transparent pass, whose per-record sets reference the planar target views.
         if let Some(mut planar) = self.planar_reflection.take() {
             planar.destroy(device);
         }
 
-        // Transparent-pass resources (both producers' pipelines, their per-record
-        // buffers + UBOs, the per-frame view ring, descriptor pool, render pass,
-        // framebuffers, snapshot image).
+        // Transparent-pass resources (both producers' pipelines, their
+        // per-record buffers + UBOs, the per-frame view ring, descriptor pool,
+        // snapshot image).
         if let Some(mut transparent) = self.transparent.take() {
             transparent.destroy(device);
         }
@@ -1455,8 +1386,6 @@ impl VkContext {
             unsafe { device.destroy_query_pool(pool, None) };
         }
 
-        // Render passes.
-
         // Skinned-mesh resources.
         self.skinned.destroy();
 
@@ -1488,16 +1417,13 @@ impl Drop for VkContext {
 
         // Device allocator: destroy every handle its dropped leases queued and
         // free the blocks. After the content pass above so all leases have
-        // dropped, before the device teardown below. On a reload the successor
-        // shares this allocator, so only a context that still owns it drains.
-        if !self.reused_by_successor {
+        // dropped, before the device teardown below. A reload's outgoing context
+        // and its successor share this allocator and surface, so only the
+        // context that owns the window frees them.
+        if self.hw.owns_shared_handles() {
             // SAFETY: `wait_idle` above left the GPU idle.
             unsafe { self.frame_capture.close() };
             self.hw.alloc.destroy();
-        }
-
-        // On a `reload_world` the successor inherited the surface, so it is left alone.
-        if !self.reused_by_successor {
             // SAFETY: the handle was created from this device and is destroyed exactly once; the
             // caller has already waited for the device to go idle, so no submission still
             // references it.

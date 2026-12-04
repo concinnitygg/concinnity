@@ -1,27 +1,26 @@
 //! Single-source engine shader programs for the Metal backend.
 //!
 //! Each program compiles a file under `src/render/shader/hlsl/` to its own metallib
-//! through dxc's SPIR-V, spirv-cross and the Metal toolchain: at build time
-//! where the host has them, and at renderer init otherwise, cached in the
-//! content-addressed shader cache. Each library holds one entry point, so a
-//! variant binds only the resources it reads, and its artifact name is the key
-//! the build script files it under and the renderer looks it up by.
+//! through dxc's SPIR-V, spirv-cross and the Metal toolchain on first use,
+//! cached in the content-addressed shader cache, unless an export shipped it.
+//! Each library holds one entry point, so a variant binds only the resources it
+//! reads, and its artifact name is the key an export files it under and the
+//! renderer looks it up by.
 //!
 //! The sources' `CN_BACKEND_METAL` branches reproduce the engine's Metal
-//! binding layout; `assert_metal_abi` in the device build script locks the
-//! emitted slot assignment.
+//! binding layout; the device's ABI tests lock the emitted slot assignment.
 //!
 //! Every depth-reading program reads the resolved single-sample depth here,
 //! where Vulkan and DirectX read the multisampled original, so each compiles
 //! once, under `USE_MSAA 0`.
 
-use super::{ShaderProgram, Table, shared};
+use super::{Table, hiz_chain, shared};
 
 /// Where each member of the bindless main pass's texture argument buffer
 /// (`buffer(7)` in `main_bindless.hlsl`) sits, by `[[id(n)]]`. The fixed
 /// members come first and the unsized texture pool last, so no fixed id depends
 /// on the pool's length. The ids are the source's register numbers; the device
-/// build script reads each one back from the emitted MSL.
+/// tests read each one back from the emitted MSL.
 pub mod bindless_textures {
     /// The cascaded shadow map array.
     pub const SHADOW_MAP: usize = 0;
@@ -54,39 +53,9 @@ pub mod bindless_textures {
     }
 }
 
-// Metal builds the Hi-Z pyramid a mip at a time: an init kernel, chosen by the
-// main pass's sample count, then one downsample dispatch per level.
-/// `hiz_init_msaa` from `hiz_build.hlsl`.
-pub static HIZ_INIT_MSAA: ShaderProgram = ShaderProgram {
-    file: "hiz_build.hlsl",
-    entry: "hiz_init_msaa",
-    label: "hiz_init_msaa.hlsl",
-    gates: &["HIZ_INIT_MSAA"],
-    msaa: false,
-};
-/// `hiz_init_single` from `hiz_build.hlsl`.
-pub static HIZ_INIT_SINGLE: ShaderProgram = ShaderProgram {
-    file: "hiz_build.hlsl",
-    entry: "hiz_init_single",
-    label: "hiz_init_single.hlsl",
-    gates: &["HIZ_INIT_SINGLE"],
-    msaa: false,
-};
-/// `hiz_downsample` from `hiz_build.hlsl`.
-pub static HIZ_DOWNSAMPLE: ShaderProgram = ShaderProgram {
-    file: "hiz_build.hlsl",
-    entry: "hiz_downsample",
-    label: "hiz_downsample.hlsl",
-    gates: &["HIZ_DOWNSAMPLE"],
-    msaa: false,
-};
-
-/// Every program in this module.
-pub static ALL: &[&ShaderProgram] = &[&HIZ_INIT_MSAA, &HIZ_INIT_SINGLE, &HIZ_DOWNSAMPLE];
-
 /// Everything the Metal backend compiles.
 pub static TABLE: Table = Table {
-    programs: &[shared::ALL, ALL],
+    programs: &[shared::ALL, hiz_chain::ALL],
     msaa: &[false],
 };
 
@@ -120,10 +89,5 @@ mod tests {
         assert_eq!(fixed.len(), b::FIXED);
         assert_eq!(b::pool(0), b::FIXED);
         assert_eq!(b::pool(1023), 1033);
-    }
-
-    #[test]
-    fn every_declared_program_is_in_the_table() {
-        super::super::declared::assert_table_is_complete(include_str!("metal.rs"));
     }
 }

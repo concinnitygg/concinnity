@@ -1,5 +1,5 @@
-//! The slots each Metal program's host encoder writes, which the device build
-//! checks against the MSL the precompile emits.
+//! The slots each Metal program's host encoder writes, which the device tests
+//! check against the MSL each program compiles to.
 
 use super::MetalAbi;
 use super::atmosphere::metal as atmosphere;
@@ -30,7 +30,7 @@ use super::transparent::metal as transparent;
 use super::view::metal as view;
 use super::wake::metal as wake;
 use crate::render::shader::programs::metal::bindless_textures;
-use crate::render::shader::programs::{metal, shared};
+use crate::render::shader::programs::{hiz_chain, shared};
 
 // The bindless main fragment's discrete slots, every variant.
 const MAIN_BINDLESS_SLOTS: &[MetalBinding] = &[
@@ -1213,17 +1213,17 @@ pub const METAL_ENTRY_ABI: &[MetalAbi] = &[
     // (Vulkan and DirectX run the SPD trio instead). The slots are what its
     // encoder writes for every dispatch of the chain.
     MetalAbi {
-        program: &metal::HIZ_INIT_MSAA,
+        program: &hiz_chain::HIZ_INIT_MSAA,
         slots: HIZ_INIT_SLOTS,
         argument_ids: &[],
     },
     MetalAbi {
-        program: &metal::HIZ_INIT_SINGLE,
+        program: &hiz_chain::HIZ_INIT_SINGLE,
         slots: HIZ_INIT_SLOTS,
         argument_ids: &[],
     },
     MetalAbi {
-        program: &metal::HIZ_DOWNSAMPLE,
+        program: &hiz_chain::HIZ_DOWNSAMPLE,
         slots: &[&[
             hiz::downsample::PARAMS.binding(),
             hiz::downsample::SRC_HIZ.binding(),

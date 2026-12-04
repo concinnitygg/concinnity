@@ -57,7 +57,7 @@ pub(super) fn build_upscale(
         crate::directx::post::upscale::build_upscaler(
             crate::directx::post::upscale::UpscaleDevice {
                 device: &hw.device,
-                command_queue: &hw.command_queue,
+                streamline: hw.streamline.as_ref(),
             },
             (width, height),
             scale,
@@ -275,7 +275,7 @@ pub(super) fn build_gbuffer(
         Some(GbufferResources::new(
             crate::directx::post::gbuffer::GbufferDeviceCtx {
                 alloc: &gpu.hw.alloc,
-                info_queue: gpu.hw.info_queue.as_ref(),
+                env: &gpu.pipeline_env(targets.hdr.msaa_samples),
                 hot_reload: gpu.hot_reload,
             },
             crate::directx::post::gbuffer::GbufferExtent {
@@ -329,10 +329,9 @@ pub(super) fn build_decals(
     let decal_srv_base_slot = descriptors.layout.decal_srv_base_slot;
     let decals_state = Some(crate::directx::decal::DecalResources::new(
         &hw.alloc,
-        targets.hdr.msaa_samples,
+        &gpu.pipeline_env(targets.hdr.msaa_samples),
         decal_srv_base_slot,
         targets.main_depth_srv_gpu,
-        hw.info_queue.as_ref(),
         gpu.hot_reload,
     )?);
     // Pre-authored decals: write each one's albedo SRV into its reserved
@@ -397,11 +396,8 @@ pub(super) fn build_fog(
                 shadow_map: shadow.srv_gpu,
                 far_shadow_map: shadow.far_srv_gpu,
             },
-            crate::directx::fog::FogDeviceParams {
-                msaa_samples: targets.hdr.msaa_samples,
-                hot_reload: gpu.hot_reload,
-            },
-            hw.info_queue.as_ref(),
+            &gpu.pipeline_env(targets.hdr.msaa_samples),
+            gpu.hot_reload,
         )?)
     } else {
         None
@@ -416,12 +412,17 @@ pub(super) fn build_fog(
 pub(super) fn build_auto_exposure(
     gpu: &InitGpu<'_>,
     graphics: &ResolvedGraphics,
+    targets: &Targets,
 ) -> RenderResult<AutoExposureState> {
     let hw = gpu.hw;
     let (resources, adaptation) = if let Some(settings) = graphics.auto_exposure().as_ref() {
         let resources = dump_on_err(
             hw.info_queue.as_ref(),
-            crate::directx::auto_exposure::AutoExposureResources::new(&hw.alloc, gpu.hot_reload),
+            crate::directx::auto_exposure::AutoExposureResources::new(
+                &hw.alloc,
+                &gpu.pipeline_env(targets.hdr.msaa_samples),
+                gpu.hot_reload,
+            ),
         )?;
         let adaptation =
             auto_exposure::ExposureAdaptation::new(*settings, graphics.auto_exposure_bias_ev());
@@ -480,7 +481,7 @@ pub(super) fn build_atmosphere(
         scene.env_map.prefilter.srv_cpu,
         gpu.hot_reload,
     )?;
-    let msaa_samples = targets.hdr.msaa_samples;
+    let env = gpu.pipeline_env(targets.hdr.msaa_samples);
     let cloud_slot = |i| layout.cloud_base_slot + i;
     let clouds = settings
         .clouds
@@ -495,7 +496,7 @@ pub(super) fn build_atmosphere(
                     gpu: core::array::from_fn(|i| descriptors.slot_gpu(cloud_slot(i))),
                 },
                 [targets.extent.render_width, targets.extent.render_height],
-                msaa_samples,
+                &env,
                 gpu.hot_reload,
             )
         })
@@ -506,7 +507,7 @@ pub(super) fn build_atmosphere(
         slots,
         sky_cube,
         clouds,
-        msaa_samples,
+        &env,
         gpu.hot_reload,
     )
     .map(Some)
@@ -667,7 +668,6 @@ pub(super) fn build_transparent(
                     post,
                 },
                 crate::directx::transparent::TransparentBuildConfig {
-                    msaa_samples: targets.hdr.msaa_samples,
                     width: targets.extent.render_width,
                     height: targets.extent.render_height,
                     hot_reload: gpu.hot_reload,
@@ -686,7 +686,7 @@ pub(super) fn build_transparent(
                     water_planar_slots,
                     seethrough_mesh_indices: &seethrough_mesh_indices,
                 },
-                hw.info_queue.as_ref(),
+                &gpu.pipeline_env(targets.hdr.msaa_samples),
             )?)
         };
     Ok(transparent)

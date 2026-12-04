@@ -1,9 +1,10 @@
 //! The backend factory: route the assembled inputs to the backend the run
 //! renders with. A build compiles in the target's native backend and, with the
-//! `vulkan` feature, Vulkan beside it; a platform the build did not compile in,
-//! and every platform on a build with no backend, reports `Unsupported`. This is the single construction choke point - the
-//! client holds only a `Box<dyn RenderBackend>` and never names a concrete
-//! backend context.
+//! `vulkan` feature, Vulkan beside it; a browser build compiles WebGPU alone. A
+//! platform the build did not compile in, and every platform on a build with no
+//! backend, reports `Unsupported`. This is the single construction choke
+//! point: the client holds only a `Box<dyn RenderBackend>` and never names a
+//! concrete backend context.
 
 use concinnity_core::platform::Platform;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
@@ -19,6 +20,8 @@ pub const COMPILED_PLATFORMS: &[Platform] = &[
     Platform::DirectX,
     #[cfg(backend_vk)]
     Platform::Vulkan,
+    #[cfg(backend_webgpu)]
+    Platform::WebGpu,
 ];
 
 /// Probe a cheap throwaway `platform` device handle to classify the GPU and
@@ -26,7 +29,8 @@ pub const COMPILED_PLATFORMS: &[Platform] = &[
 /// shape the render targets and effect pipelines the backend sizes at init. Each backend creates
 /// only the handle it needs: Metal the default-device handle, DirectX the
 /// adapter it would select (with the device that selection makes), Vulkan a
-/// surface-free instance (destroyed immediately).
+/// surface-free instance (destroyed immediately). WebGPU creates nothing: it
+/// reads the device the page handed over.
 ///
 /// `None` means the machine exposes no GPU `platform` can use, including a
 /// platform this build did not compile in. That is a different answer from a
@@ -40,6 +44,8 @@ pub fn probe_device(platform: Platform) -> Option<backend::DeviceProbe> {
         Platform::Vulkan => crate::vulkan::probe_device(),
         #[cfg(backend_metal)]
         Platform::Metal => crate::metal::probe_device(),
+        #[cfg(backend_webgpu)]
+        Platform::WebGpu => crate::webgpu::probe_device(),
         _ => None,
     }
 }
@@ -72,6 +78,13 @@ pub fn probe_display() -> Option<DisplayProbe> {
 ///
 /// Returns an error if this build has no backend for the platform, or that
 /// backend fails to initialize.
+#[cfg_attr(
+    not(any(backend_metal, backend_dx, backend_vk, backend_webgpu)),
+    expect(
+        clippy::needless_pass_by_value,
+        reason = "a build without a native backend only reads the inputs, if it has a backend at all"
+    )
+)]
 pub fn init_backend(init: init::BackendInit<'_>) -> RenderResult<Box<dyn backend::RenderBackend>> {
     match init.platform {
         #[cfg(backend_dx)]
@@ -83,6 +96,9 @@ pub fn init_backend(init: init::BackendInit<'_>) -> RenderResult<Box<dyn backend
         #[cfg(backend_metal)]
         Platform::Metal => crate::metal::MtlContext::new(init)
             .map(|mtl| Box::new(mtl) as Box<dyn backend::RenderBackend>),
+        #[cfg(backend_webgpu)]
+        Platform::WebGpu => crate::webgpu::WebGpuContext::new(init)
+            .map(|webgpu| Box::new(webgpu) as Box<dyn backend::RenderBackend>),
         _ => Err(RenderError::Unsupported { op: "init_backend" }),
     }
 }
@@ -108,6 +124,21 @@ mod tests {
         for platform in Platform::ALL {
             if !COMPILED_PLATFORMS.contains(&platform) {
                 assert!(probe_device(platform).is_none(), "{platform:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_platform_the_build_left_out_reports_unsupported() {
+        let window = concinnity_engine::components::Window::default();
+        for platform in Platform::ALL {
+            if !COMPILED_PLATFORMS.contains(&platform) {
+                let init = init::BackendInit::minimal(platform, &window, Vec::new());
+                assert_eq!(
+                    init_backend(init).err(),
+                    Some(RenderError::Unsupported { op: "init_backend" }),
+                    "{platform:?}"
+                );
             }
         }
     }

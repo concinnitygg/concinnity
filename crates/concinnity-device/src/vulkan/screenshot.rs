@@ -1,20 +1,15 @@
-//! Frame capture for the Vulkan backend, two ways.
+//! Frame capture for the Vulkan backend.
 //!
 //! A frame asked to capture (`FrameParams::capture`) copies its swapchain image
 //! into a reused host-visible buffer at the tail of its own end command buffer,
-//! after the composite render pass left the image in `PRESENT_SRC_KHR`. The
+//! after the composite pass left the image in `PRESENT_SRC_KHR`. The
 //! capture is parked under its frame slot and handed to the shared capture
 //! writer once that slot's fence has been waited, so the presenting thread
-//! neither waits nor encodes.
-//!
-//! The `screenshot` debug call instead reads back the last presented image on
-//! demand and blocks: it idles the device, copies on a one-shot buffer, then
-//! decodes and encodes on the calling thread. A swapchain rebuild clears
-//! `swapchain.last_present_index`, so a capture in the brief window before the
-//! next present returns a clean error rather than reading an unrendered image.
+//! neither waits nor encodes. A requested capture takes the same path on the
+//! next frame that asks for none of its own.
 //!
 //! The swapchain images are created with `TRANSFER_SRC` usage (see
-//! `swapchain.rs`) so the presented image can be copied. Both read-backs follow
+//! `swapchain.rs`) so the presented image can be copied. The read-back follows
 //! the swapchain format's texel size (4-byte SDR `BGRA8` or 8-byte HDR
 //! `RGBA16F`); a fixed 4 B/px would overflow the copy on the HDR path.
 
@@ -26,7 +21,6 @@ use concinnity_engine::render::output::hdr::{HdrEncoding, HdrOutputMode};
 
 use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::context::VkContext;
-use super::texture::one_shot_submit;
 use crate::frame_capture::{self, CaptureImage, Mapped, PendingCapture};
 use crate::vulkan::record::Recorder;
 
@@ -230,51 +224,11 @@ fn classify(format: vk::Format, encoding: Option<HdrEncoding>) -> PixelLayout {
 }
 
 impl FrameCapture for VkContext {
-    // Capture the last presented frame to a PNG at `path`. Returns the path on
-    // success.
-    fn screenshot(&mut self, path: &str) -> RenderResult<String> {
-        let Some(image_index) = self.swapchain.last_present_index else {
-            return Err(RenderError::Other(
-                "screenshot: no frame has been presented yet".into(),
-            ));
-        };
-        let src_image = *self
-            .swapchain
-            .images
-            .get(image_index as usize)
-            .ok_or_else(|| RenderError::Other("screenshot: stale swapchain image index".into()))?;
-        let width = self.swapchain.extent.width;
-        let height = self.swapchain.extent.height;
-        if width == 0 || height == 0 {
-            return Err(RenderError::Other(
-                "screenshot: zero-sized swapchain".into(),
-            ));
-        }
-
-        // The GPU must be idle: the last-presented image is then stable and no
-        // in-flight command buffer still references the resources we touch.
-        // SAFETY: a wait on this device's own queues; it takes no borrowed state.
-        unsafe { self.hw.device.device_wait_idle() }
-            .map_err(|e| super::error::map_vk_result(e, "screenshot: wait idle"))?;
-
-        let image = self.capture_image();
-        let Mapped {
-            buffer: readback,
-            mapped,
-        } = readback_buffer(&self.hw.alloc, image.byte_len())?;
-
-        let device = self.hw.device.clone();
-        one_shot_submit(
-            &device,
-            self.commands.command_pool,
-            self.hw.graphics_queue,
-            |rec| encode_copy(rec, src_image, &readback, &image),
-        )?;
-        // SAFETY: the buffer is `image.byte_len()` mapped bytes, and the copy into it completed
-        // (one_shot_submit waits its fence).
-        let bytes = unsafe { std::slice::from_raw_parts(mapped, image.byte_len()) };
-        frame_capture::save_png(path, &image, bytes)?;
-        Ok(path.to_string())
+    // Capture the next frame through the in-frame path a frame's own capture
+    // takes.
+    fn request_capture(&mut self, path: &str) -> RenderResult<()> {
+        self.frame_capture.request(path);
+        Ok(())
     }
 
     // Write every capture recorded so far, once the GPU has finished them.

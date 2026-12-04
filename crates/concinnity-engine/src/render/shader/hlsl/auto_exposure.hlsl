@@ -64,9 +64,9 @@ struct AutoExposureParams
 #ifdef CN_BACKEND_DIRECTX
 ConstantBuffer<AutoExposureParams> params : register(b0);
 #elif defined(AE_BUILD)
-[[vk::push_constant]] ConstantBuffer<AutoExposureParams> params : register(b1);
+CN_PUSH_CONSTANT ConstantBuffer<AutoExposureParams> params : register(b1);
 #else
-[[vk::push_constant]] ConstantBuffer<AutoExposureParams> params : register(b2);
+CN_PUSH_CONSTANT ConstantBuffer<AutoExposureParams> params : register(b2);
 #endif
 
 #ifdef AE_BUILD

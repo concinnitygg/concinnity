@@ -16,14 +16,14 @@ mod tests {
     use crate::asset::{BuildAsset, BuildCtx};
 
     fn ctx() -> BuildCtx<'static> {
-        BuildCtx {
-            name: "prop",
-            targets: concinnity_core::platform::PlatformSet::single(
+        BuildCtx::new(
+            "prop",
+            concinnity_core::platform::PlatformSet::single(
                 concinnity_core::platform::Platform::Metal,
             ),
-            root: None,
-            all_assets: &[],
-        }
+            None,
+            &[],
+        )
     }
 
     #[test]

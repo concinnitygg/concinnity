@@ -323,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn staged_writes_land_at_their_offsets_in_each_target() {
+    fn staged_writes_land_at_their_offsets_in_each_target_on_gpu() {
         let Some(gpu) = test_gpu() else {
             return;
         };
@@ -349,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn reserving_creates_the_ring_once() {
+    fn reserving_creates_the_ring_once_on_gpu() {
         let Some(gpu) = test_gpu() else {
             return;
         };
@@ -368,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn a_write_queued_before_the_ring_grows_still_lands() {
+    fn a_write_queued_before_the_ring_grows_still_lands_on_gpu() {
         let Some(gpu) = test_gpu() else {
             return;
         };
@@ -394,7 +394,7 @@ mod tests {
     }
 
     #[test]
-    fn ring_space_and_command_buffers_come_back_after_the_retire_window() {
+    fn ring_space_and_command_buffers_come_back_after_the_retire_window_on_gpu() {
         let Some(gpu) = test_gpu() else {
             return;
         };

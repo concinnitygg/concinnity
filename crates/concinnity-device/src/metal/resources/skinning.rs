@@ -83,6 +83,29 @@ pub(crate) struct MorphBinding {
     pub target_count: u32,
 }
 
+impl MtlContext {
+    // One Shared deformed buffer per frame in flight, covering `vertex_count`
+    // skinned vertices. The ring starts unposed, so the G-buffer velocity treats
+    // the previous buffer as the current one until a frame primes it.
+    pub(super) fn build_deformed_ring(&mut self, vertex_count: usize) -> RenderResult<()> {
+        let bytes = geom::deformed_vertex_buffer_bytes(vertex_count);
+        let mut deformed = Vec::with_capacity(self.frames_in_flight);
+        for _ in 0..self.frames_in_flight {
+            let buf = self
+                .hw
+                .device
+                .newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)
+                .ok_or_else(|| allocation_failed("skinned deformed-vertex buffer"))?;
+            deformed.push(buf);
+        }
+        self.skinned.deformed = deformed;
+        self.skinned
+            .deformed_primed
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+}
+
 impl SkinnedDraws for MtlContext {
     // Build the skinned pipelines and buffers, once at init when the world
     // declares a `SkinnedMesh`.
@@ -127,30 +150,8 @@ impl SkinnedDraws for MtlContext {
                 &self.hw.device,
                 self.hot_reload.enabled,
             )?;
-            // One Shared deformed buffer per frame in flight, covering every
-            // skinned vertex.
-            let stride = crate::metal::raytrace::VERTEX_STRIDE;
-            let deformed_bytes = (vertices.len() * stride).max(stride);
-            let mut deformed = Vec::with_capacity(self.frames_in_flight);
-            for _ in 0..self.frames_in_flight {
-                let buf = self
-                    .hw
-                    .device
-                    .newBufferWithLength_options(
-                        deformed_bytes,
-                        MTLResourceOptions::StorageModeShared,
-                    )
-                    .ok_or_else(|| allocation_failed("skinned deformed-vertex buffer"))?;
-                deformed.push(buf);
-            }
             self.skinned.skin_pipeline = Some(skin_pipeline);
-            self.skinned.deformed = deformed;
-            // Fresh deformed ring: the previous-frame slots are unposed until a
-            // frame writes them, so re-arm the G-buffer velocity priming gate.
-            // Main-thread store (this runs outside the per-pass fan-out).
-            self.skinned
-                .deformed_primed
-                .store(false, std::sync::atomic::Ordering::Relaxed);
+            self.build_deformed_ring(vertices.len())?;
             // The count `cull_count()` reads: the skinned records ride the
             // unified cull + bindless ICB.
             self.state.draw.n_skinned = draw_objects.len();

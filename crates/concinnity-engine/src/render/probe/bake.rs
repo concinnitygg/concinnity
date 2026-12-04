@@ -17,6 +17,7 @@ use crate::gfx::cubemap::FACE_BASIS;
 use crate::render::backend::error::{RenderError, RenderResult};
 use crate::render::probe::book::{ProbeBook, ProbeProgress};
 use crate::render::probe::capture::{PrefilterPlan, ProbePlacement};
+use crate::render::scene_state::SceneState;
 
 /// Cube faces a capture renders, one per frame.
 pub const CAPTURE_FACES: usize = FACE_BASIS.len();
@@ -41,15 +42,23 @@ pub trait ProbeBakeDevice {
     /// borrowed for the frame's advance.
     type Frame<'f>;
 
+    /// The scene the bake reads: its probe book and its frame planner.
+    fn scene_state(&mut self) -> &mut SceneState;
+
     /// The probe bookkeeping the bake advances.
-    fn book(&mut self) -> &mut ProbeBook;
+    fn book(&mut self) -> &mut ProbeBook {
+        &mut self.scene_state().probes
+    }
 
     /// Whether this renderer can capture probes at all. A `false` answer
     /// abandons the queue, keeping the probes already installed.
     fn capture_supported(&self) -> bool;
 
-    /// Whether a capture can start this frame, given whether a convolution is
-    /// still in flight. A `false` answer keeps the queue for a later frame.
+    /// Whether this renderer can start a capture this frame, given whether a
+    /// convolution is still in flight. A `false` answer keeps the queue for a
+    /// later frame. The bake also waits for a finished frame
+    /// ([`FramePlanner::frame_finished`](crate::render::frame::plan::FramePlanner::frame_finished)),
+    /// whose shadow block the faces shade with.
     fn capture_ready(&self, prefilter_in_flight: bool) -> bool;
 
     /// Make room in the cube array for `count` probes.
@@ -116,6 +125,24 @@ pub trait ProbeBakeDevice {
 
     /// Release bake resources the GPU may still be reading.
     fn abandon(&mut self, capture: Option<Self::Capture>, prefilter: Option<Self::Prefilter>);
+
+    /// The bake this device records.
+    fn probe_bake_mut(&mut self) -> &mut ProbeBake<Self::Capture, Self::Prefilter>;
+
+    /// Run `f` over the bake with this device lent to it. The slots are lent
+    /// to `f`, so the device reads them as empty for the call.
+    fn with_probe_bake<R>(
+        &mut self,
+        f: impl FnOnce(&mut ProbeBake<Self::Capture, Self::Prefilter>, &mut Self) -> R,
+    ) -> R
+    where
+        Self: Sized,
+    {
+        let mut bake = core::mem::take(self.probe_bake_mut());
+        let out = f(&mut bake, self);
+        *self.probe_bake_mut() = bake;
+        out
+    }
 }
 
 /// What one advance of the bake did that the renderer reports.
@@ -287,7 +314,8 @@ impl<C, P> ProbeBake<C, P> {
         } else {
             let signals = BakeSignals {
                 queue_pending: device.book().pending(),
-                eligible: device.capture_ready(prefilter_in_flight),
+                eligible: device.scene_state().planner.frame_finished()
+                    && device.capture_ready(prefilter_in_flight),
                 ..BakeSignals::default()
             };
             (BakePhase::Idle, signals)

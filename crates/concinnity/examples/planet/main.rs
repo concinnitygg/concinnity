@@ -39,6 +39,8 @@ use concinnity::{App, cook};
 const WORLD: &str = include_str!("planet.jsonl");
 
 fn main() {
+    // SAFETY: the first thing `main` does, before any thread starts.
+    unsafe { concinnity::dev::use_vendored() };
     let args = match concinnity::launch::from_env() {
         Ok(args) => args,
         Err(LaunchArgsError::Help) => {

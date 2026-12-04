@@ -7,7 +7,6 @@
 //! GPU buffers are allocated.
 
 use concinnity_core::math::SaturatingFrom;
-use concinnity_engine::gfx::auto_exposure;
 use concinnity_engine::gfx::render_types::{
     CompositeParams, TextDrawCall, TextUniforms, TextVertex,
 };
@@ -118,24 +117,19 @@ impl fullscreen::CompositeEncoder for DxContext {
         // the scene-transition fade, matching the root-sig declaration).
         // Pushed verbatim so the HLSL cbuffer reads the same byte order as
         // the Rust struct.
-        let (depth_near, depth_far) =
-            CompositeParams::depth_view_range(self.state.view.near, self.state.view.view_distance);
         let composite = CompositeParams {
-            post: self.pre_exposure.post_params(&self.post_process),
             fade: self.state.view.scene_fade,
             view_mode: args.channel_view,
-            depth_near,
-            depth_far,
             reactive_valid: if args.reactive_valid { 1.0 } else { 0.0 },
             night_vision: self
                 .auto_exposure
                 .adaptation
                 .as_ref()
                 .map_or(0.0, |a| a.night_vision(self.state.view.sunlight)),
-            night_nits: auto_exposure::nits_per_exposed(
-                self.state.view.sunlight,
-                self.post_process.exposure,
-            ),
+            ..CompositeParams::plain(
+                self.pre_exposure.post_params(&self.post_process),
+                self.state.view.composite_view(self.post_process.exposure),
+            )
         };
         // SAFETY: root param 2 is declared as `CompositeParams`-sized root constants.
         unsafe { cmd.set_graphics_root_constants(2, &composite) };
@@ -220,26 +214,24 @@ impl fullscreen::CompositeEncoder for DxContext {
         call: &TextDrawCall,
         binds: &mut TextBindCache,
     ) -> RenderResult<()> {
-        if call.vertices.is_empty() || self.text.atlas_srv_gpus.is_empty() {
-            return Ok(());
-        }
-
-        // Scissor a clipped (scrollable-panel) call to its band, restoring the
-        // full-window scissor for an unclipped call so chrome is never cropped.
-        // Windows client pixels are the overlay units, so this is a pure clamp.
+        // Windows client pixels are the overlay units, so the scissor is a
+        // pure clamp.
         let ui = (args.width as f32, args.height as f32);
-        let scissor = match call.clip_rect {
-            Some(clip) => {
-                match fullscreen::clip_rect_to_scissor(clip, ui, (args.width, args.height)) {
-                    // Row scrolled fully out of its band: nothing to draw.
-                    None => return Ok(()),
-                    Some(rect) => rect,
-                }
-            }
-            None => (0, 0, args.width, args.height),
+        let Some(fullscreen::TextCallBinds {
+            scissor,
+            atlas: atlas_idx,
+        }) = fullscreen::text_call_binds(
+            call,
+            ui,
+            (args.width, args.height),
+            self.text.atlas_srv_gpus.len(),
+        )
+        else {
+            return Ok(());
         };
-
-        let atlas_idx = call.atlas_slot.min(self.text.atlas_srv_gpus.len() - 1);
+        let Some(&atlas_srv) = self.text.atlas_srv_gpus.get(atlas_idx) else {
+            return Ok(());
+        };
 
         // Append this label's vertex + index geometry into the frame slot's
         // persistent upload buffer (sized up front by `reserve` in
@@ -273,8 +265,8 @@ impl fullscreen::CompositeEncoder for DxContext {
             unsafe { cmd.RSSetScissorRects(&[rect]) };
         }
         if binds.atlas_changed(atlas_idx) {
-            // SAFETY: `atlas_idx` is clamped to the atlas list, whose SRVs live in the bound heap.
-            unsafe { cmd.set_graphics_srv_table(1, self.text.atlas_srv_gpus[atlas_idx]) };
+            // SAFETY: `atlas_srv` comes from the atlas list, whose SRVs live in the bound heap.
+            unsafe { cmd.set_graphics_srv_table(1, atlas_srv) };
         }
         // SAFETY: `vbv` points into this slot's upload buffer, reserved for the whole frame's text.
         unsafe { cmd.IASetVertexBuffers(0, Some(&[vbv])) };

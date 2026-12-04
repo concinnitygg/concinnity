@@ -28,14 +28,14 @@ mod tests {
     use concinnity_engine::environment::planet::{PAGE_SAMPLES, decode_page};
 
     fn ctx() -> BuildCtx<'static> {
-        BuildCtx {
-            name: "ground",
-            targets: concinnity_core::platform::PlatformSet::single(
+        BuildCtx::new(
+            "ground",
+            concinnity_core::platform::PlatformSet::single(
                 concinnity_core::platform::Platform::Metal,
             ),
-            root: None,
-            all_assets: &[],
-        }
+            None,
+            &[],
+        )
     }
 
     #[test]

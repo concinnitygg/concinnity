@@ -12,14 +12,13 @@
 use ash::vk;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::environment::water::ocean::OceanPlan;
-use concinnity_engine::environment::water::ocean::foam::FoamClock;
 use concinnity_engine::environment::water::ocean::initial::initial_spectrum;
 use concinnity_engine::render::backend::error::RenderResult;
-use concinnity_engine::render::shader::programs::ShaderProgram;
-use concinnity_engine::render::uniforms::ocean::{
-    OceanFftParams, ocean_mip_groups, ocean_mip_levels,
+use concinnity_engine::render::environment::water::ocean_steps::{
+    OceanArrayShape, OceanKernel, OceanSchedule, OceanStep,
 };
-use std::cell::Cell;
+use concinnity_engine::render::shader::programs::ShaderProgram;
+use concinnity_engine::render::uniforms::ocean::OceanFftParams;
 
 use super::allocator::{PooledBuffer, PooledImage};
 use super::builtin_shaders::{self, CompileProgram};
@@ -89,7 +88,7 @@ pub(in crate::vulkan) struct OceanSim {
 }
 
 struct OceanKernels {
-    plan: OceanPlan,
+    schedule: OceanSchedule,
     rows: OwnedPipeline,
     columns: OwnedPipeline,
     // The columns kernel that also steps the foam, for a whitecapping sea.
@@ -103,7 +102,6 @@ struct OceanKernels {
     _spectrum: PooledBuffer,
     _rows: PooledBuffer,
     _foam: PooledBuffer,
-    foam_clock: Cell<FoamClock>,
 }
 
 impl OceanSim {
@@ -146,12 +144,7 @@ impl OceanSim {
         hot_reload: bool,
     ) -> RenderResult<Self> {
         let device = gpu.device;
-        let (size, layers, mips) = if plan.is_empty() {
-            (1, 1, 1)
-        } else {
-            let size = plan.quality.size;
-            (size, plan.layer_count(), ocean_mip_levels(size))
-        };
+        let OceanArrayShape { size, layers, mips } = OceanArrayShape::of(plan);
         let displacement = cascade_array(gpu, size, layers, mips, "displacement")?;
         let slopes = cascade_array(gpu, size, layers, mips, "slopes")?;
         one_shot_submit(device, gpu.command_pool, gpu.queue, |rec| {
@@ -219,7 +212,9 @@ impl OceanSim {
     // The longest wave the simulations hold, in meters; `None` when no body
     // simulates an ocean, which keeps `WaterSim` out of the graph.
     pub(in crate::vulkan) fn longest_wave(&self) -> Option<f32> {
-        self.kernels.as_ref().and_then(|k| k.plan.longest_wave())
+        self.kernels
+            .as_ref()
+            .and_then(|k| k.schedule.plan().longest_wave())
     }
 
     // Whether a planet sea runs a wake.
@@ -229,6 +224,15 @@ impl OceanSim {
 }
 
 impl OceanKernels {
+    fn pipeline(&self, kernel: OceanKernel) -> &OwnedPipeline {
+        match kernel {
+            OceanKernel::Rows => &self.rows,
+            OceanKernel::Columns => &self.columns,
+            OceanKernel::ColumnsFoam => &self.columns_foam,
+            OceanKernel::Mip => &self.mip,
+        }
+    }
+
     fn new(
         gpu: &GpuUploadContext<'_>,
         plan: &OceanPlan,
@@ -321,7 +325,7 @@ impl OceanKernels {
                 .apply(device);
         }
         Ok(Self {
-            plan: plan.clone(),
+            schedule: OceanSchedule::new(plan.clone()),
             rows: rows_kernel,
             columns,
             columns_foam,
@@ -333,7 +337,6 @@ impl OceanKernels {
             _spectrum: spectrum,
             _rows: rows,
             _foam: foam,
-            foam_clock: Cell::new(FoamClock::default()),
         })
     }
 }
@@ -462,48 +465,39 @@ impl VkContext {
             &[],
             &[],
         );
-        let mut clock = k.foam_clock.get();
-        let keep = clock.advance(time);
-        k.foam_clock.set(clock);
         let compute = vk::ShaderStageFlags::COMPUTE;
-        let levels = k.sets.len();
-        for sim in &k.plan.simulations {
-            let params = OceanFftParams::simulate(sim, time, keep);
-            let [size, _, _, cascades] = params.grid;
-            rec.bind_descriptor_sets(
-                vk::PipelineBindPoint::COMPUTE,
-                &k.layout,
-                0,
-                &k.sets[..1],
-                &[],
-            );
-            rec.push_constants(&k.layout, compute, 0, &params);
-            rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &k.rows);
-            rec.dispatch(size, cascades, 1);
-            compute_step(rec);
-            let columns = if sim.foam.is_some() {
-                &k.columns_foam
-            } else {
-                &k.columns
-            };
-            rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, columns);
-            rec.dispatch(size, cascades, 1);
-            rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &k.mip);
-            for level in 1..levels {
-                compute_step(rec);
-                let reduce = params.reduce(u32::saturating_from(level));
-                let groups = ocean_mip_groups(reduce.mip_size);
-                rec.bind_descriptor_sets(
-                    vk::PipelineBindPoint::COMPUTE,
-                    &k.layout,
-                    0,
-                    &k.sets[level..=level],
-                    &[],
-                );
-                rec.push_constants(&k.layout, compute, 0, &reduce);
-                rec.dispatch(groups, groups, cascades);
+        for step in k.schedule.steps(time) {
+            match step {
+                OceanStep::Rows(params) => {
+                    rec.bind_descriptor_sets(
+                        vk::PipelineBindPoint::COMPUTE,
+                        &k.layout,
+                        0,
+                        &k.sets[..1],
+                        &[],
+                    );
+                    rec.push_constants(&k.layout, compute, 0, &params);
+                }
+                OceanStep::Reduce { level, params } => {
+                    compute_step(rec);
+                    let level = level as usize;
+                    rec.bind_descriptor_sets(
+                        vk::PipelineBindPoint::COMPUTE,
+                        &k.layout,
+                        0,
+                        &k.sets[level..=level],
+                        &[],
+                    );
+                    rec.push_constants(&k.layout, compute, 0, &params);
+                }
+                OceanStep::Columns { .. } | OceanStep::Finished { .. } => compute_step(rec),
             }
-            compute_step(rec);
+            if let Some(kernel) = step.kernel_to_bind() {
+                rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, k.pipeline(kernel));
+            }
+            if let Some([x, y, z]) = step.groups() {
+                rec.dispatch(x, y, z);
+            }
         }
         let wake = self.water_sim.as_ref().and_then(|o| o.wake.as_ref());
         if let (Some(wake), Some(frame)) = (wake, self.wake.frame())

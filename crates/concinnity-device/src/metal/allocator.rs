@@ -431,10 +431,7 @@ mod tests {
     use super::*;
 
     use crate::metal::descriptors::TextureDesc;
-
-    fn device() -> Option<Retained<ProtocolObject<dyn objc2_metal::MTLDevice>>> {
-        objc2_metal::MTLCreateSystemDefaultDevice()
-    }
+    use crate::metal::test_gpu::test_device;
 
     fn shared_texture_desc(width: usize) -> Retained<MTLTextureDescriptor> {
         TextureDesc {
@@ -510,8 +507,8 @@ mod tests {
     }
 
     #[test]
-    fn many_buffers_share_few_heaps() {
-        let Some(device) = device() else {
+    fn many_buffers_share_few_heaps_on_gpu() {
+        let Some(device) = test_device() else {
             return;
         };
         let alloc = DeviceAllocator::new(&device, 2);
@@ -532,8 +529,8 @@ mod tests {
     }
 
     #[test]
-    fn placed_buffers_get_distinct_non_overlapping_storage() {
-        let Some(device) = device() else {
+    fn placed_buffers_get_distinct_non_overlapping_storage_on_gpu() {
+        let Some(device) = test_device() else {
             return;
         };
         let alloc = DeviceAllocator::new(&device, 2);
@@ -556,8 +553,8 @@ mod tests {
     }
 
     #[test]
-    fn a_dropped_lease_is_withheld_until_its_retire_frame() {
-        let Some(device) = device() else {
+    fn a_dropped_lease_is_withheld_until_its_retire_frame_on_gpu() {
+        let Some(device) = test_device() else {
             return;
         };
         let alloc = DeviceAllocator::new(&device, 2);
@@ -578,8 +575,8 @@ mod tests {
     }
 
     #[test]
-    fn textures_and_buffers_share_a_pool_when_their_modes_match() {
-        let Some(device) = device() else {
+    fn textures_and_buffers_share_a_pool_when_their_modes_match_on_gpu() {
+        let Some(device) = test_device() else {
             return;
         };
         let alloc = DeviceAllocator::new(&device, 2);
@@ -595,8 +592,8 @@ mod tests {
     }
 
     #[test]
-    fn a_texture_larger_than_the_cap_gets_its_own_heap() {
-        let Some(device) = device() else {
+    fn a_texture_larger_than_the_cap_gets_its_own_heap_on_gpu() {
+        let Some(device) = test_device() else {
             return;
         };
         let alloc = DeviceAllocator::new(&device, 2);

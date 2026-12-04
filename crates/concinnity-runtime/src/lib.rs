@@ -43,5 +43,14 @@ pub use app::run::{init_logging, install_logging, run, run_from};
 pub use app::runloop;
 pub use app::runtime::Runtime;
 pub use app::startup_error::StartupError;
+// A browser build, the target `concinnity_toolchain` gives the WebGPU backend.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub use concinnity_device::prepare_gpu;
+pub use concinnity_device::{
+    SHADER_STAMP_MARKER, SHIPPED_SHADER_STAMP, embedded_shader_stamp, use_runtime_libraries,
+};
+pub use concinnity_device::{
+    precompile_shipped_shaders, use_shipped_shader_bytes, use_shipped_shaders,
+};
 pub use lend::SYSTEMS;
 pub use render::system::{ActiveRenderBackend, OwnedBackend};

@@ -10,19 +10,17 @@ use windows::Win32::Graphics::Direct3D12::*;
 use super::CullPlan;
 use super::bindless::BindlessPass;
 use crate::directx::allocator::PooledBuffer;
-use crate::directx::builtin_shaders::{CULL_EARLY, CompileProgram as _};
-use crate::directx::context::{Descriptors, Targets, align256, dump_on_err};
+use crate::directx::context::{Descriptors, Targets, align256};
 use crate::directx::cull::{
-    CullKernels, create_cull_command_signature, create_cull_pso, create_cull_root_signature,
+    CullKernels, build_cull_pipelines, create_cull_command_signature, create_cull_root_signature,
 };
 use crate::directx::descriptor_slot::SrvSlot;
 use crate::directx::error::map_hresult;
-use crate::directx::hiz::{HiZDeviceCtx, HiZResources, HiZTarget};
+use crate::directx::hiz::{HiZResources, HiZTarget};
 use crate::directx::init::{HIZ_MAX_MIPS, InitGpu};
 use crate::directx::texture::create_uav_buffer;
 
 pub(super) struct ComputeCull {
-    // The early pass only; the two-pass build fills in `pso_late`.
     pub(super) kernels: Option<CullKernels>,
     pub(super) command_signature: Option<ID3D12CommandSignature>,
     pub(super) draw_args_buffers: Vec<PooledBuffer>,
@@ -48,6 +46,8 @@ pub(super) struct ComputeInputs<'a> {
     pub(super) plan: &'a CullPlan,
     pub(super) descriptors: &'a Descriptors,
     pub(super) targets: &'a Targets,
+    // The world runs two-pass occlusion, which builds the late cull kernel.
+    pub(super) two_pass: bool,
 }
 
 // Commands in an indirect buffer: one region per shader bucket, each holding
@@ -74,9 +74,9 @@ pub(super) fn build_compute_cull(
         plan,
         descriptors,
         targets,
+        two_pass,
     } = inputs;
     let device = gpu.hw.alloc.device();
-    let info_queue = gpu.hw.info_queue.as_ref();
     let n_cull = plan.n_cull;
     if n_cull == 0 {
         return Ok(ComputeCull {
@@ -95,13 +95,13 @@ pub(super) fn build_compute_cull(
             hiz: None,
         });
     }
-    let cs = CULL_EARLY.compile(gpu.hot_reload)?;
-    let crs = dump_on_err(info_queue, create_cull_root_signature(device))?;
-    let cps = dump_on_err(info_queue, create_cull_pso(device, &crs, &cs))?;
-    let csig = dump_on_err(
-        info_queue,
-        create_cull_command_signature(device, &bindless.root_sigs.main),
-    )?;
+    let env = gpu.pipeline_env(targets.hdr.msaa_samples);
+    let crs = env.checked(create_cull_root_signature(device))?;
+    let pipelines = build_cull_pipelines(&env, &crs, two_pass, gpu.hot_reload)?;
+    let csig = env.checked(create_cull_command_signature(
+        device,
+        &bindless.root_sigs.main,
+    ))?;
 
     let draw_args_size = align256((n_cull * size_of::<render_types::GpuDrawArgs>()) as u64);
     let variants = world.cull_variants(&bindless.world_pipelines);
@@ -164,8 +164,8 @@ pub(super) fn build_compute_cull(
     Ok(ComputeCull {
         kernels: Some(CullKernels {
             root_sig: crs,
-            pso: cps,
-            pso_late: None,
+            two_pass,
+            pipelines,
         }),
         command_signature: Some(csig),
         draw_args_buffers,
@@ -197,11 +197,7 @@ fn build_hiz(
         mip_uav_gpus.push(descriptors.slot_gpu(layout.hiz_uav_base_slot + i));
     }
     let hiz = HiZResources::new(
-        HiZDeviceCtx {
-            device: &gpu.hw.device,
-            info_queue: gpu.hw.info_queue.as_ref(),
-            hot_reload: gpu.hot_reload,
-        },
+        &gpu.pipeline_env(targets.hdr.msaa_samples),
         HiZTarget {
             width: targets.extent.render_width,
             height: targets.extent.render_height,
@@ -211,6 +207,7 @@ fn build_hiz(
             mip_uav_cpus,
             mip_uav_gpus,
         },
+        gpu.hot_reload,
     )?;
     Ok(hiz)
 }

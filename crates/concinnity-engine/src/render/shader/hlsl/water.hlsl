@@ -478,7 +478,7 @@ float water_fade(float wavelength, float footprint)
 // vertical scale.
 float water_pixel_meters(float clip_w)
 {
-    float p11 = length(view.vp[1].xyz);
+    float p11 = length(view.vp._m10_m11_m12);
     return 2.0 * clip_w / max(p11 * view.viewport.y, 1e-6);
 }
 

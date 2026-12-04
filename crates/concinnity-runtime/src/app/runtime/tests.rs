@@ -307,6 +307,31 @@ fn world_step_without_a_frame_rate_cap_runs_unpaced() {
     assert_eq!(runtime.world_step(), StepResult::Done);
 }
 
+// Blob files held in memory load into a runtime with no state tree, which
+// starts and steps like one read from disk.
+#[test]
+fn blobs_in_memory_load_a_runtime_that_starts_and_steps() {
+    use concinnity_engine::blob::{BlobMeta, encode_cnb};
+
+    let primary = encode_cnb(concinnity_engine::SCHEMA_VERSION, &BlobMeta::default(), b"")
+        .expect("an empty world encodes");
+    let mut runtime = Runtime::from_blob_bytes(vec![primary]).expect("the world loads");
+    assert_eq!(runtime.state_tree(), None);
+    runtime.start().unwrap();
+    assert_eq!(runtime.world_step(), StepResult::Done);
+}
+
+#[test]
+fn unusable_blobs_in_memory_report_unreadable_data() {
+    let Err(error) = Runtime::from_blob_bytes(vec![b"not a blob".to_vec()]) else {
+        panic!("garbage loaded as a world");
+    };
+    assert!(
+        matches!(error, StartupError::UnreadableBlobs(_)),
+        "{error:?}"
+    );
+}
+
 // A world that never built a backend has none to yield.
 #[test]
 fn a_runtime_without_a_backend_yields_none() {

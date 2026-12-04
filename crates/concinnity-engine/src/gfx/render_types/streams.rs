@@ -101,6 +101,12 @@ pub fn group_count_words(records: u32) -> usize {
     cull_groups(records) as usize * DRAW_STREAMS
 }
 
+/// The groups the scan dispatches: one per stream it walks, each bucket's (at
+/// least the default's) and then the skinned tail's.
+pub fn scan_groups(bucket_count: u32) -> u32 {
+    bucket_count.clamp(1, SKINNED_STREAM) + 1
+}
+
 /// Where group `group`'s count for `stream` lives in the scratch, stream by
 /// stream so the scan reads its stream's counts back to back.
 pub fn group_count_index(stream: u32, group: u32, groups: u32) -> usize {

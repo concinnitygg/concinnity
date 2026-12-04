@@ -208,7 +208,7 @@ fn choices(key: SettingKey) -> Option<String> {
             .map(|s| format!("{} to {}", (s.format)(s.range.0), (s.format)(s.range.1))),
         SettingKind::Cycle => match key {
             SettingKey::GraphicsApi => Some(
-                Platform::ALL
+                Platform::NATIVE
                     .iter()
                     .map(|p| p.label())
                     .collect::<Vec<_>>()

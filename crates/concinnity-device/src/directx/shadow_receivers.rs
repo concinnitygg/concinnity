@@ -21,6 +21,7 @@ use crate::directx::builtin_shaders;
 use crate::directx::builtin_shaders::CompileProgram;
 use crate::directx::context::DxContext;
 use crate::directx::descriptor_slot::{DescriptorTables, SrvSlot};
+use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::pso::compute_pso;
 use crate::directx::root_constants::RootConstants;
 use crate::directx::root_sig::{RootSig, Visibility};
@@ -28,12 +29,17 @@ use crate::directx::texture::{create_uav_buffer, uav_barrier};
 
 const BOUNDS_BYTES: u64 = size_of::<ReceiverBounds>() as u64;
 
+// The per-tile reduction and the merge of its tiles.
+pub(in crate::directx) struct ReceiverPipelines {
+    reduce: ID3D12PipelineState,
+    merge: ID3D12PipelineState,
+}
+
 // The reduction's pipelines, its per-tile scratch and the readback ring.
 pub(in crate::directx) struct ShadowReceiversGpu {
-    reduce_root_sig: ID3D12RootSignature,
-    reduce_pso: ID3D12PipelineState,
-    merge_root_sig: ID3D12RootSignature,
-    merge_pso: ID3D12PipelineState,
+    pub(in crate::directx) reduce_root_sig: ID3D12RootSignature,
+    pub(in crate::directx) merge_root_sig: ID3D12RootSignature,
+    pub(in crate::directx) pipelines: ReceiverPipelines,
     // One `ReceiverBands` per tile of the depth (DEFAULT heap, UAV).
     partials: ID3D12Resource,
     // The tiles `partials` holds room for.
@@ -51,13 +57,14 @@ impl ShadowReceiversGpu {
     // `None` without both.
     pub(in crate::directx) fn beside(
         alloc: &DeviceAllocator,
+        env: &DxPipelineEnv,
         cull: &CullState,
         shadow: &ShadowState,
         hot_reload: bool,
     ) -> RenderResult<Option<Self>> {
         match cull.hiz.as_ref() {
             Some(hiz) if shadow.map_sizes().cascades > 0 => {
-                Self::new(alloc, [hiz.width, hiz.height], hot_reload).map(Some)
+                Self::new(alloc, env, [hiz.width, hiz.height], hot_reload).map(Some)
             }
             _ => Ok(None),
         }
@@ -67,6 +74,7 @@ impl ShadowReceiversGpu {
     // flight.
     pub(in crate::directx) fn new(
         alloc: &DeviceAllocator,
+        env: &DxPipelineEnv,
         size: [u32; 2],
         hot_reload: bool,
     ) -> RenderResult<Self> {
@@ -81,8 +89,8 @@ impl ShadowReceiversGpu {
             .uav(merge::PARTIALS, Visibility::All) // [1]
             .uav(merge::BOUNDS, Visibility::All) // [2]
             .build(device, "shadow receiver merge root sig")?;
-        let (reduce_pso, merge_pso) =
-            create_pipelines(device, &reduce_root_sig, &merge_root_sig, hot_reload)?;
+        let pipelines =
+            build_receiver_pipelines(env, &reduce_root_sig, &merge_root_sig, hot_reload)?;
 
         let tiles = tile_count(size);
         let partials = create_partials(device, tiles)?;
@@ -92,9 +100,8 @@ impl ShadowReceiversGpu {
 
         Ok(Self {
             reduce_root_sig,
-            reduce_pso,
             merge_root_sig,
-            merge_pso,
+            pipelines,
             partials,
             tiles,
             bounds,
@@ -115,30 +122,6 @@ impl ShadowReceiversGpu {
             self.tiles = tiles;
         }
         Ok(())
-    }
-
-    // Recompile both kernels against the existing root signatures, for hot
-    // reload.
-    pub(in crate::directx) fn rebuild_pipelines(
-        &self,
-        device: &ID3D12Device,
-        hot_reload: bool,
-    ) -> RenderResult<(ID3D12PipelineState, ID3D12PipelineState)> {
-        create_pipelines(
-            device,
-            &self.reduce_root_sig,
-            &self.merge_root_sig,
-            hot_reload,
-        )
-    }
-
-    // Swap rebuilt pipelines in.
-    pub(in crate::directx) fn swap_pipelines(
-        &mut self,
-        (reduce, merge): (ID3D12PipelineState, ID3D12PipelineState),
-    ) {
-        self.reduce_pso = reduce;
-        self.merge_pso = merge;
     }
 
     // What frame slot `frame_idx`'s readback holds, once the fence has retired
@@ -165,7 +148,7 @@ impl ShadowReceiversGpu {
         // SAFETY: the command list is recording, and the root signature is owned by `self`.
         unsafe { cmd.SetComputeRootSignature(&self.reduce_root_sig) };
         // SAFETY: the PSO is owned by `self` and matches the root signature above.
-        unsafe { cmd.SetPipelineState(&self.reduce_pso) };
+        unsafe { cmd.SetPipelineState(&self.pipelines.reduce) };
         // SAFETY: the descriptor heap outlives the frame.
         unsafe { cmd.SetDescriptorHeaps(&[Some(heap.clone())]) };
         // SAFETY: parameter 0 of the reduce root signature holds `params`-sized root constants.
@@ -185,7 +168,7 @@ impl ShadowReceiversGpu {
         // SAFETY: the command list is recording, and the root signature is owned by `self`.
         unsafe { cmd.SetComputeRootSignature(&self.merge_root_sig) };
         // SAFETY: the PSO is owned by `self` and matches the root signature above.
-        unsafe { cmd.SetPipelineState(&self.merge_pso) };
+        unsafe { cmd.SetPipelineState(&self.pipelines.merge) };
         // SAFETY: parameter 0 of the merge root signature holds `params`-sized root constants.
         unsafe { cmd.set_compute_root_constants(0, params) };
         // SAFETY: the partials are live and their writes are ordered by the UAV barrier above.
@@ -211,18 +194,31 @@ fn create_partials(device: &ID3D12Device, tiles: u32) -> RenderResult<ID3D12Reso
     )
 }
 
-fn create_pipelines(
-    device: &ID3D12Device,
+// Both kernels over their root signatures, from the sources `hot_reload`
+// selects. Init and a shader reload both build through it.
+pub(in crate::directx) fn build_receiver_pipelines(
+    env: &DxPipelineEnv,
     reduce_root_sig: &ID3D12RootSignature,
     merge_root_sig: &ID3D12RootSignature,
     hot_reload: bool,
-) -> RenderResult<(ID3D12PipelineState, ID3D12PipelineState)> {
+) -> RenderResult<ReceiverPipelines> {
     let reduce = builtin_shaders::SHADOW_RECEIVERS_REDUCE.compile(hot_reload)?;
     let merge = builtin_shaders::SHADOW_RECEIVERS_MERGE.compile(hot_reload)?;
-    Ok((
-        compute_pso(device, reduce_root_sig, &reduce, "shadow receiver reduce")?,
-        compute_pso(device, merge_root_sig, &merge, "shadow receiver merge")?,
-    ))
+    let device = &env.device;
+    Ok(ReceiverPipelines {
+        reduce: env.checked(compute_pso(
+            device,
+            reduce_root_sig,
+            &reduce,
+            "shadow receiver reduce",
+        ))?,
+        merge: env.checked(compute_pso(
+            device,
+            merge_root_sig,
+            &merge,
+            "shadow receiver merge",
+        ))?,
+    })
 }
 
 impl DxContext {

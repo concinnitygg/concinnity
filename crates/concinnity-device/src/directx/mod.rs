@@ -37,6 +37,7 @@ mod parallel_encoder;
 mod particle;
 mod pipeline;
 mod pipeline_builder;
+mod pipeline_env;
 mod planar;
 mod post;
 mod probe;
@@ -57,6 +58,9 @@ mod root_sig;
 mod screenshot;
 mod shadow_receivers;
 mod sky;
+mod streamline;
+#[cfg(test)]
+mod test_gpu;
 mod texture;
 mod transient_pool;
 mod transparent;
@@ -65,7 +69,6 @@ mod view_samples;
 mod water;
 mod water_sim;
 mod water_wake;
-mod window;
 mod wireframe;
 mod world_shaders;
 

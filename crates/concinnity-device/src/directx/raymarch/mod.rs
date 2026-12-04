@@ -1264,20 +1264,17 @@ impl DxContext {
         if surfaces().next().is_none() {
             return;
         }
-        let camera = PassCamera {
-            vp: prepass.jittered_vp,
-            inv_vp: mat4_inverse(prepass.jittered_vp),
-            cam_pos: prepass.cam_pos,
-            viewport: [
+        let camera = PassCamera::new(
+            prepass.jittered_vp,
+            mat4_inverse(prepass.jittered_vp),
+            prepass.cam_pos,
+            [
                 self.targets.extent.render_width as f32,
                 self.targets.extent.render_height as f32,
             ],
-            time: prepass.elapsed,
-            prefilter_mip_count: self.scene.env_map.prefilter_mip_count as f32,
-            irradiance: self.irradiance_lane(),
-            sky_rot: self.state.view.sky_rot,
-            pre_exposure: self.pre_exposure.value(),
-        };
+            prepass.elapsed,
+            self.pass_lighting(),
+        );
         let view = &RaymarchView::for_gbuffer(&camera, gbuffer);
         let draws = surfaces().map(|(v, psos)| (psos.get(v.faces(view)), v.volume_cbuffer_gva));
         let (Some(&view_ptr), Some(view_cb), Some(lights), Some(shadow)) = (
@@ -1415,14 +1412,8 @@ impl DxContext {
 
         // Only cast into cascades the rasterized shadow pass re-rendered this
         // frame: a skipped cascade's slice must stay exactly as it was last fully
-        // rendered (raster + SDF), so we neither clear nor add to it. The 0
-        // sentinel falls back to all cascades.
-        let all_cascades = (1u32 << render_types::NUM_SHADOW_CASCADES) - 1;
-        let render_mask = if self.state.planner.shadow.cascade_mask == 0 {
-            all_cascades
-        } else {
-            self.state.planner.shadow.cascade_mask
-        };
+        // rendered (raster + SDF), so we neither clear nor add to it.
+        let render_mask = self.state.planner.shadow.cascade_mask;
         for cascade_idx in 0..render_types::NUM_SHADOW_CASCADES {
             if render_mask & (1u32 << cascade_idx) == 0 {
                 continue;

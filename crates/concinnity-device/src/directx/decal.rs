@@ -23,9 +23,10 @@ use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::com;
 use crate::directx::builtin_shaders;
 use crate::directx::builtin_shaders::CompileProgram;
-use crate::directx::context::{DxContext, align256, dump_on_err};
+use crate::directx::context::{DxContext, align256};
 use crate::directx::descriptor_slot::{DescriptorTables, SrvSlot};
 use crate::directx::error::map_hresult;
+use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::pso::{Blend, Cull, GraphicsPso, Raster};
 use crate::directx::root_sig::{RootSig, SamplerState, Visibility};
 use crate::directx::texture::{HDR_FORMAT, upload_buffer, write_texture_srv};
@@ -36,33 +37,19 @@ pub(in crate::directx) struct DecalState {
     pub state: Option<DecalResources>,
 }
 
-// Compile the decal vertex + fragment shaders; the MSAA variant keeps the
-// fragment shader's depth SRV declaration in sync with the resource's
-// sample count. Used by [`DecalResources::new`] at init and by shader hot-
-// reload to rebuild the decal PSO.
-pub(in crate::directx) fn compile_decal_shaders(
-    msaa_samples: u32,
+// The decal PSO over `root_sig`, from the sources `hot_reload` selects; the
+// MSAA variant keeps the fragment shader's depth SRV declaration in sync with
+// the resource's sample count. Init and a shader reload both build through it.
+pub(in crate::directx) fn build_decal_pso(
+    env: &DxPipelineEnv,
+    root_sig: &ID3D12RootSignature,
     hot_reload: bool,
-) -> RenderResult<(Vec<u8>, Vec<u8>)> {
+) -> RenderResult<ID3D12PipelineState> {
     let vs = builtin_shaders::DECAL_VERT.compile(hot_reload)?;
     let ps = builtin_shaders::DECAL_FRAG
-        .at(msaa_samples > 1)
+        .at(env.msaa())
         .compile(hot_reload)?;
-    Ok((vs, ps))
-}
-
-// Rebuild the decal PSO against fresh shader source. Called from the
-// DirectX shader hot-reload pass. The root signature is reused; the new
-// PSO is returned for the caller to swap in atomically.
-pub(in crate::directx) fn rebuild_decal_pso(
-    device: &ID3D12Device,
-    root_sig: &ID3D12RootSignature,
-    msaa_samples: u32,
-    hot_reload: bool,
-    info_queue: Option<&ID3D12InfoQueue>,
-) -> RenderResult<ID3D12PipelineState> {
-    let (vs, ps) = compile_decal_shaders(msaa_samples, hot_reload)?;
-    dump_on_err(info_queue, create_decal_pso(device, root_sig, &vs, &ps))
+    env.checked(create_decal_pso(&env.device, root_sig, &vs, &ps))
 }
 
 // The SRV heap reserves a fixed block of `MAX_DECALS` per-decal albedo
@@ -78,7 +65,7 @@ const CUBE_VERTS: [[f32; 3]; 8] = cube_corners(0.5);
 pub(in crate::directx) use concinnity_engine::render::uniforms::{DecalParams, DecalView};
 
 // Root-signature layout (binds 1:1 with the `decal.hlsl` declarations, whose
-// `register()` annotations `DXIL_ENTRY_ABI` in build.rs pins):
+// `register()` annotations the `DXIL_ENTRY_ABI` tests pin):
 //   [0] root CBV   DecalView    (per-frame)
 //   [1] root CBV   DecalParams  (per-decal)
 //   [2] table   scene depth SRV (Texture2D[MS]<float>)
@@ -184,17 +171,13 @@ impl DecalResources {
     // that started empty; the cost is one PSO + a few small buffers.
     pub(in crate::directx) fn new(
         alloc: &DeviceAllocator,
-        msaa_samples: u32,
+        env: &DxPipelineEnv,
         decal_srv_base_slot: usize,
         depth_srv_gpu: SrvSlot,
-        info_queue: Option<&ID3D12InfoQueue>,
         hot_reload: bool,
     ) -> RenderResult<Self> {
-        let device = alloc.device();
-        let (vs, ps) = compile_decal_shaders(msaa_samples, hot_reload)?;
-
-        let root_sig = dump_on_err(info_queue, create_decal_root_signature(device))?;
-        let pso = dump_on_err(info_queue, create_decal_pso(device, &root_sig, &vs, &ps))?;
+        let root_sig = env.checked(create_decal_root_signature(&env.device))?;
+        let pso = build_decal_pso(env, &root_sig, hot_reload)?;
 
         // Unit-cube vertex + index buffers.
         let vbytes = bytemuck::cast_slice(CUBE_VERTS.as_slice());

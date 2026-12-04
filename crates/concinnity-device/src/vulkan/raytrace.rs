@@ -62,7 +62,9 @@ use concinnity_engine::profile::FrameSpans;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::buffers::align_up;
 use concinnity_engine::render::buffers::retire_pool::RetirePool;
-use concinnity_engine::render::rt_accel::geom::{InstanceTag, RtDynamicMode, pack_row_major_3x4};
+use concinnity_engine::render::rt_accel::geom::{
+    self, InstanceTag, RtDynamicMode, pack_row_major_3x4,
+};
 use concinnity_engine::render::rt_accel::pool::BlasPool;
 use concinnity_engine::render::rt_accel::refit::{AccelUpdate, SkinnedRefit, TlasRefit, TlasTree};
 use concinnity_engine::render::rt_accel::topology::blas_vertex_count;
@@ -2440,14 +2442,13 @@ impl super::context::VkContext {
     }
 
     // Rebuild the acceleration structure over the current shared vertex and index
-    // buffers and re-point every pass that reads them, after
-    // `rebuild_static_geometry` replaced them. An empty scene or a failed build
-    // leaves no BVH until the next topology change. The device is already idle.
+    // buffers, after `rebuild_static_geometry` replaced them. An empty scene or a
+    // failed build leaves no BVH until the next topology change. The device is
+    // already idle.
     pub(in crate::vulkan) fn rebuild_rt_accel(&mut self) {
         self.rt.destroy_accels();
         self.rt.accel = self.build_scene_accel_or_warn();
         self.forget_wired_accel();
-        self.rewire_shared_geometry_readers();
     }
 
     // Re-point the RT resolve + glass sets at the current shared vertex / index
@@ -2538,7 +2539,7 @@ impl super::context::VkContext {
         let frames = self.frames_in_flight.max(1);
         let n = self.state.skinned.draw_objects.len();
 
-        let deformed_bytes = (vertex_total as u64 * VERTEX_STRIDE).max(VERTEX_STRIDE);
+        let deformed_bytes = geom::deformed_vertex_buffer_bytes(vertex_total) as u64;
         let mut deformed: Vec<DeviceBuffer> = Vec::with_capacity(frames);
         for _ in 0..frames {
             deformed.push(create_main_deformed_buffer(&self.hw.alloc, deformed_bytes)?);

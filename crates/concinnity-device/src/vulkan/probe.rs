@@ -28,14 +28,13 @@ use ash::vk;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::frustum::Frustum;
 use concinnity_engine::gfx::render_types::CaptureTiles;
-use concinnity_engine::gfx::render_types::TileMorphView;
 use concinnity_engine::gfx::render_types::{self, GpuCompactParams, StreamLayout};
 use concinnity_engine::render::backend::RenderBackend;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::probe::bake::{self as bake, CAPTURE_FACES, ProbeBakeDevice};
-use concinnity_engine::render::probe::book::ProbeBook;
 use concinnity_engine::render::probe::capture::{self, PrefilterPlan, ProbePlacement};
 use concinnity_engine::render::probe::radiance::{FaceBackground, FaceStorage};
+use concinnity_engine::render::scene_state::SceneState;
 use concinnity_engine::render::shader::programs::abi::cull::CULL_GROUP;
 
 use super::allocator::PooledBuffer;
@@ -49,11 +48,12 @@ use super::probe_prefilter::PrefilterGpu;
 use super::resources::alloc_descriptor_sets;
 use super::set_writes::SetWrites;
 use super::texture::{GpuImage, ImageSpec, create_image, create_image_view};
-use crate::vulkan::depth;
-use crate::vulkan::owned::{OwnedDescriptorPool, OwnedFramebuffer, VkDevice};
+use crate::vulkan::main_pass::{self, MainAttachments, MainClose, MainOpen, Target};
+use crate::vulkan::owned::{OwnedDescriptorPool, VkDevice};
 use crate::vulkan::record::Recorder;
+use crate::vulkan::rendering::ImageUse;
 use concinnity_engine::render::uniforms::cull::CullView;
-use concinnity_engine::render::uniforms::{DaylightBlock, FaceCamera};
+use concinnity_engine::render::uniforms::{DaylightBlock, FaceShading};
 
 // What a runtime capture bakes: face size, mip count, GGX sample count and firefly
 // clamp, shared with the DirectX and Metal backends (and with the build-time CPU
@@ -141,26 +141,16 @@ impl VkContext {
         crate::probe_report::report_probe_bake(report);
     }
 
-    // Run `f` over the bake with this context as its device. The slots are lent
-    // to `f`, so the context reads them as empty for the call.
-    fn with_probe_bake<R>(&mut self, f: impl FnOnce(&mut ProbeBake, &mut Self) -> R) -> R {
-        let mut bake = std::mem::take(&mut self.probe.bake);
-        let out = f(&mut bake, self);
-        self.probe.bake = bake;
-        out
-    }
-
     // Rewrite the in-flight capture's face view uniforms from the live scene,
     // after an environment reload changed the prefilter mip count they carry. The
     // caller has idled the device.
     pub(super) fn rewrite_probe_capture_views(&self) {
         if let Some(rendering) = self.probe.bake.capture() {
-            rendering.write_face_views(
-                self.scene.prefilter_mip_count,
-                self.irradiance_lane(),
-                self.state.view.sky_rot,
-                self.state.tile_morph_view(),
-            );
+            rendering.write_face_views(&self.face_shading(
+                rendering.elapsed,
+                FaceStorage::PROBE,
+                &DaylightBlock::OFF,
+            ));
         }
     }
 
@@ -266,31 +256,16 @@ impl VkContext {
         // Allocated from this device's pool and not in flight: its face fence was waited on.
         let rec = Recorder::begin(&device, cmd, vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT)
             .map_err(|e| super::error::map_vk_result(e, "probe face begin"))?;
-        // Order the previous face's cube copy and indirect read before this face's
-        // cull and resolve, and its attachment writes before this face's render pass:
-        // the shared framebuffer's `UNDEFINED` initial layout transitions on every
-        // begin, and the render pass's external dependency makes nothing available.
+        // Order the previous face's indirect read before this face's cull. The
+        // face's own attachments are discarded as it opens, which waits on the
+        // previous face's use of them.
         if face > 0 {
             let barrier = vk::MemoryBarrier::default()
-                .src_access_mask(
-                    vk::AccessFlags::TRANSFER_READ
-                        | vk::AccessFlags::INDIRECT_COMMAND_READ
-                        | vk::AccessFlags::COLOR_ATTACHMENT_WRITE
-                        | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
-                )
-                .dst_access_mask(
-                    vk::AccessFlags::SHADER_WRITE
-                        | vk::AccessFlags::COLOR_ATTACHMENT_WRITE
-                        | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
-                );
+                .src_access_mask(vk::AccessFlags::INDIRECT_COMMAND_READ)
+                .dst_access_mask(vk::AccessFlags::SHADER_WRITE);
             rec.pipeline_barrier(
-                vk::PipelineStageFlags::TRANSFER
-                    | vk::PipelineStageFlags::DRAW_INDIRECT
-                    | vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
-                    | vk::PipelineStageFlags::LATE_FRAGMENT_TESTS,
-                vk::PipelineStageFlags::COMPUTE_SHADER
-                    | vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
-                    | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
+                vk::PipelineStageFlags::DRAW_INDIRECT,
+                vk::PipelineStageFlags::COMPUTE_SHADER,
                 std::slice::from_ref(&barrier),
                 &[],
                 &[],
@@ -306,8 +281,8 @@ impl VkContext {
         self.encode_probe_cull(&rec, cull_set, hiz_set, packing, view);
         self.encode_main_into_face(
             &rec,
-            &capture.bake.framebuffer,
-            FaceArea::whole(extent),
+            &capture.bake.attachments(extent),
+            extent,
             FaceView {
                 global_set,
                 storage: FaceStorage::PROBE,
@@ -316,7 +291,7 @@ impl VkContext {
             bindless_set,
             packing,
         );
-        // The face color rests in SHADER_READ_ONLY_OPTIMAL after the render pass;
+        // The face color rests in SHADER_READ_ONLY_OPTIMAL after the render;
         // flip it to TRANSFER_SRC for the copy into the capture cube. This exact
         // transition is the one the shared layout-transition table omits.
         let to_src = vk::ImageMemoryBarrier::default()
@@ -472,7 +447,7 @@ impl VkContext {
         let Some(kernels) = self.cull.cull_kernels.as_ref() else {
             return;
         };
-        let (pipeline, layout) = (&kernels.pipeline, &kernels.pipeline_layout);
+        let (pipeline, layout) = (&kernels.pipelines.early, &kernels.layouts.kernels);
         let records = packing.culled(self.state.draw.record_count());
         let skinned_base = u32::saturating_from(self.state.draw.skinned_record_base());
         let params = capture_cull_params(view, records, skinned_base);
@@ -517,13 +492,14 @@ impl VkContext {
     }
 
     // Draw the bindless static + instance + chunk prefix into a probe face or
-    // mirror plane within `area.render_area`, with the caller's global set and one
-    // indirect draw. The skinned tail is omitted.
+    // mirror plane within `at.area`, its projection mapped onto all of
+    // `extent`, with the caller's global set and one indirect draw. The skinned
+    // tail is omitted. Texels outside the area are left undefined.
     pub(in crate::vulkan) fn encode_main_into_face(
         &self,
         rec: &Recorder<'_>,
-        framebuffer: &OwnedFramebuffer,
-        area: FaceArea,
+        at: &MainAttachments,
+        extent: vk::Extent2D,
         view: FaceView,
         bindless_set: vk::DescriptorSet,
         packing: FacePacking,
@@ -545,17 +521,6 @@ impl VkContext {
                 float32: [r, g, b, a],
             },
         };
-        let clear_depth = depth::CLEAR_VALUE;
-        let clears: &[vk::ClearValue] = if self.targets.msaa_samples == vk::SampleCountFlags::TYPE_1
-        {
-            &[clear_color, clear_depth]
-        } else {
-            &[clear_color, clear_depth, vk::ClearValue::default()]
-        };
-        let FaceArea {
-            extent,
-            render_area,
-        } = area;
         // Negative-height viewport (Y flip), matching the main pass so the captured
         // faces share the cube convention `face_view_projection` was built against.
         let vp = vk::Viewport {
@@ -566,14 +531,9 @@ impl VkContext {
             min_depth: 0.0,
             max_depth: 1.0,
         };
-        rec.begin_render_pass(
-            &self.targets.main_render_pass,
-            framebuffer,
-            render_area,
-            clears,
-        );
+        main_pass::begin(rec, at, MainOpen::Clear(clear_color), MainClose::Sampled);
         rec.set_viewport(&vp);
-        rec.set_scissor(&render_area);
+        rec.set_scissor(&at.area);
         let vertex_buffer = self.geometry.vertex_buffer.buffer();
         rec.bind_vertex_buffers(0, &[vertex_buffer], &[0]);
         rec.bind_index_buffer(
@@ -603,7 +563,7 @@ impl VkContext {
         {
             self.encode_sky(rec, global_set, self.current_frame);
         }
-        rec.end_render_pass();
+        main_pass::end(rec, at, MainClose::Sampled);
     }
 }
 
@@ -614,8 +574,12 @@ impl ProbeBakeDevice for VkContext {
     // animates its faces at.
     type Frame<'f> = f32;
 
-    fn book(&mut self) -> &mut ProbeBook {
-        &mut self.state.probes
+    fn scene_state(&mut self) -> &mut SceneState {
+        &mut self.state
+    }
+
+    fn probe_bake_mut(&mut self) -> &mut ProbeBake {
+        &mut self.probe.bake
     }
 
     // The capture renders through the bindless GPU cull, which never comes or
@@ -667,6 +631,7 @@ impl ProbeBakeDevice for VkContext {
             &bake.draw_args_buf,
             eye,
             concinnity_engine::render::temporal::model_history::HistoryMode::Untracked,
+            None,
         );
 
         // The capture cube each face copies into, and the probe cube the
@@ -702,12 +667,11 @@ impl ProbeBakeDevice for VkContext {
             face_cmds: Vec::with_capacity(CAPTURE_FACES),
             face_fences: Vec::with_capacity(CAPTURE_FACES),
         };
-        rendering.write_face_views(
-            self.scene.prefilter_mip_count,
-            self.irradiance_lane(),
-            self.state.view.sky_rot,
-            self.state.tile_morph_view(),
-        );
+        rendering.write_face_views(&self.face_shading(
+            rendering.elapsed,
+            FaceStorage::PROBE,
+            &DaylightBlock::OFF,
+        ));
         Ok(rendering)
     }
 
@@ -817,25 +781,6 @@ pub(in crate::vulkan) struct FaceView {
     pub(in crate::vulkan) background: FaceBackground,
 }
 
-// Where an off-camera render draws in its framebuffer: the full `extent` the
-// viewport maps the projection onto, and the `render_area` (inside it) that is
-// cleared, drawn and stored. Texels outside the area keep whatever they held.
-#[derive(Clone, Copy)]
-pub(in crate::vulkan) struct FaceArea {
-    pub(in crate::vulkan) extent: vk::Extent2D,
-    pub(in crate::vulkan) render_area: vk::Rect2D,
-}
-
-impl FaceArea {
-    // The whole framebuffer.
-    pub(in crate::vulkan) fn whole(extent: vk::Extent2D) -> Self {
-        Self {
-            extent,
-            render_area: vk::Rect2D::default().extent(extent),
-        }
-    }
-}
-
 // One in-flight probe's capture state while its six faces submit one per frame;
 // the per-face command buffers and fences accumulate until the convolution.
 pub(crate) struct RenderingBake {
@@ -857,28 +802,9 @@ impl RenderingBake {
     // the sky the capture lights with. The reflection scope stays empty: no resolve
     // runs over a probe face, so the bake captures the full forward probe
     // specular -- here the sky, since the bake binds an EMPTY ProbeSet.
-    fn write_face_views(
-        &self,
-        prefilter_mip_count: u32,
-        irradiance: f32,
-        sky_rot: [[f32; 4]; 3],
-        tile_morph: TileMorphView,
-    ) {
-        let eye = self.eye;
+    fn write_face_views(&self, shading: &FaceShading) {
         for (face, buf) in self.bake.view_bufs.iter().enumerate() {
-            let view = ViewUniforms::face(FaceCamera {
-                vp: capture::face_view_projection(eye, face),
-                view: capture::face_view_matrix(eye, face),
-                cam_pos: eye,
-                elapsed: self.elapsed,
-                prefilter_mip_count: prefilter_mip_count as f32,
-                sky_rot,
-                irradiance,
-                pre_exposure: FaceStorage::PROBE.scale(),
-                daylight: DaylightBlock::OFF,
-                tile_morph,
-            });
-            buf.write_val(0, &view);
+            buf.write_val(0, &ViewUniforms::face(&shading.probe_face(self.eye, face)));
         }
     }
 
@@ -966,10 +892,8 @@ fn free_face_recordings(
 // to the convolution.
 struct BakeResources {
     color: GpuImage,
-    // Held for the bake's lifetime; the framebuffer and sets alias them.
-    _depth: GpuImage,
+    depth: GpuImage,
     resolve: Option<GpuImage>,
-    framebuffer: OwnedFramebuffer,
     object_buf: PooledBuffer,
     draw_args_buf: PooledBuffer,
     indirect_buf: PooledBuffer,
@@ -1001,12 +925,26 @@ struct BakeResources {
 impl BakeResources {
     // The image the capture-cube copy reads: the single-sample resolve when MSAA is on,
     // else the (single-sample) color attachment. Both rest in SHADER_READ_ONLY
-    // after the render pass.
+    // after the render.
     fn copy_source(&self) -> vk::Image {
         match &self.resolve {
             Some(r) => r.image,
             None => self.color.image,
         }
+    }
+
+    // The images a face renders over, all of `extent`.
+    fn attachments(&self, extent: vk::Extent2D) -> MainAttachments {
+        // The previous face was copied out of the target into the cube.
+        MainAttachments::off_camera(
+            (
+                Target::of(&self.color),
+                self.resolve.as_ref().map(Target::of),
+            ),
+            ImageUse::TransferSrc,
+            &self.depth,
+            vk::Rect2D::default().extent(extent),
+        )
     }
 
     fn new(ctx: &VkContext) -> RenderResult<Self> {
@@ -1016,8 +954,7 @@ impl BakeResources {
         let msaa = ctx.targets.msaa_samples != vk::SampleCountFlags::TYPE_1;
         let size = PROBE_FACE_SIZE;
 
-        // Color + depth (+ single-sample resolve when MSAA), then a framebuffer
-        // compatible with `main_render_pass`.
+        // Color + depth (+ single-sample resolve when MSAA).
         let color_pooled = create_image(
             alloc,
             &ImageSpec {
@@ -1083,28 +1020,6 @@ impl BakeResources {
         } else {
             None
         };
-        let fb_attachments: Vec<vk::ImageView> = if msaa {
-            vec![
-                color.view,
-                depth.view,
-                resolve
-                    .as_ref()
-                    .expect("a multisampled probe target has a resolve image")
-                    .view,
-            ]
-        } else {
-            vec![color.view, depth.view]
-        };
-        let fb_info = vk::FramebufferCreateInfo::default()
-            .render_pass(ctx.targets.main_render_pass.handle())
-            .attachments(&fb_attachments)
-            .width(size)
-            .height(size)
-            .layers(1);
-        let framebuffer = device
-            .create_framebuffer(&fb_info)
-            .map_err(|e| super::error::map_vk_result(e, "probe framebuffer"))?;
-
         // Bake-owned cull ring, sized like the per-frame rings.
         let n = ctx.state.draw.record_count();
         let object_size = (n * size_of::<GpuObjectData>()) as u64;
@@ -1272,9 +1187,8 @@ impl BakeResources {
 
         let bake = Self {
             color,
-            _depth: depth,
+            depth,
             resolve,
-            framebuffer,
             object_buf,
             draw_args_buf,
             indirect_buf,

@@ -14,9 +14,11 @@
 //! Mirrors src/metal/atmosphere.rs and src/vulkan/atmosphere.rs.
 
 use concinnity_core::math::SaturatingFrom;
+use concinnity_engine::render::probe::radiance::FaceStorage;
 use concinnity_engine::render::shader::programs::abi::atmosphere::{
     AERIAL_GROUP, SKY_CUBE_GROUP, SKY_VIEW_GROUP, TRANSMITTANCE_GROUP,
 };
+use concinnity_engine::render::uniforms::{DaylightBlock, FaceShading};
 use std::cell::Cell;
 
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
@@ -43,9 +45,10 @@ use super::com;
 use super::context::{DxContext, align256};
 use super::descriptor_slot::{DescriptorTables, SrvSlot};
 use super::error::map_hresult;
+use super::pipeline_env::DxPipelineEnv;
 use super::probe_prefilter::{
-    PrefilterSlots, ProbePrefilterPipelines, typed_uav_load_supported, uav_barrier,
-    write_cube_srv as write_mips_cube_srv, write_prefilter_views,
+    PrefilterKernels, PrefilterSlots, ProbePrefilterPipelines, typed_uav_load_supported,
+    uav_barrier, write_cube_srv as write_mips_cube_srv, write_prefilter_views,
 };
 use super::probe_set::{CubeResource, create_cube_resource, write_cube_mip_uav};
 use super::pso::{Blend, GraphicsPso, Raster, compute_pso};
@@ -81,6 +84,38 @@ pub(in crate::directx) struct AtmosphereSlots {
     pub depth_srv_gpu: SrvSlot,
 }
 
+// The air's pipelines, rebuilt together.
+pub(in crate::directx) struct AtmospherePipelines {
+    air: AirPipelines,
+    // The sky cube's kernel and the kernels it convolves with.
+    sky_cube: Option<(ID3D12PipelineState, PrefilterKernels)>,
+    clouds: Option<super::clouds::CloudPipelines>,
+}
+
+// The table kernels, the sky behind the scene, and the aerial perspective
+// over it.
+struct AirPipelines {
+    kernels: [ID3D12PipelineState; 5],
+    sky: ID3D12PipelineState,
+    aerial: ID3D12PipelineState,
+}
+
+// The air's pipelines over their root signatures, from the sources
+// `hot_reload` selects. Init and a shader reload both build through it.
+fn build_air_pipelines(
+    env: &DxPipelineEnv,
+    kernel_root_sig: &ID3D12RootSignature,
+    sky_root_sig: &ID3D12RootSignature,
+    aerial_root_sig: &ID3D12RootSignature,
+    hot_reload: bool,
+) -> RenderResult<AirPipelines> {
+    Ok(AirPipelines {
+        kernels: kernels(&env.device, kernel_root_sig, hot_reload)?,
+        sky: super::sky::build_sky_pso(env, &SKY_ATMOSPHERE_FRAG, sky_root_sig, hot_reload)?,
+        aerial: aerial_pso(&env.device, aerial_root_sig, env.msaa_samples, hot_reload)?,
+    })
+}
+
 pub(in crate::directx) struct AtmosphereState {
     settings: AtmosphereSettings,
     // This frame's inputs; `None` leaves the passes out of the graph.
@@ -98,11 +133,9 @@ pub(in crate::directx) struct AtmosphereState {
     uav_gpu: [SrvSlot; ATMOSPHERE_UAV_SLOTS],
     depth_srv_gpu: SrvSlot,
     kernel_root_sig: ID3D12RootSignature,
-    kernels: [ID3D12PipelineState; 5],
     sky_root_sig: ID3D12RootSignature,
-    sky_pso: ID3D12PipelineState,
     aerial_root_sig: ID3D12RootSignature,
-    aerial_pso: ID3D12PipelineState,
+    air: AirPipelines,
     // `None` on a device that cannot load the capture's format through a
     // UAV, which the prefilter needs; the surfaces then reflect no sky.
     sky_cube: Option<SkyCube>,
@@ -461,7 +494,7 @@ impl AtmosphereState {
         slots: AtmosphereSlots,
         sky_cube: Option<SkyCube>,
         clouds: Option<CloudState>,
-        msaa_samples: u32,
+        env: &DxPipelineEnv,
         hot_reload: bool,
     ) -> RenderResult<Self> {
         let device = alloc.device();
@@ -536,17 +569,15 @@ impl AtmosphereState {
         }
 
         let kernel_root_sig = kernel_root_sig(device)?;
-        let kernels = kernels(device, &kernel_root_sig, hot_reload)?;
         let sky_root_sig = sky_root_sig(device)?;
-        let sky_pso = super::sky::build_sky_pso(
-            device,
-            &SKY_ATMOSPHERE_FRAG,
-            &sky_root_sig,
-            msaa_samples,
-            hot_reload,
-        )?;
         let aerial_root_sig = aerial_root_sig(device)?;
-        let aerial_pso = aerial_pso(device, &aerial_root_sig, msaa_samples, hot_reload)?;
+        let air = env.checked(build_air_pipelines(
+            env,
+            &kernel_root_sig,
+            &sky_root_sig,
+            &aerial_root_sig,
+            hot_reload,
+        ))?;
         Ok(Self {
             settings,
             frame: None,
@@ -560,11 +591,9 @@ impl AtmosphereState {
             uav_gpu: slots.uav_gpu,
             depth_srv_gpu: slots.depth_srv_gpu,
             kernel_root_sig,
-            kernels,
             sky_root_sig,
-            sky_pso,
             aerial_root_sig,
-            aerial_pso,
+            air,
             sky_cube,
             clouds,
             air_tables: AirTables::default(),
@@ -594,33 +623,58 @@ impl AtmosphereState {
         }
     }
 
-    // Rebuild every pipeline from the shader sources (shader hot reload).
-    pub(in crate::directx) fn rebuild_pipelines(
-        &mut self,
-        device: &ID3D12Device,
-        msaa_samples: u32,
-    ) -> RenderResult<()> {
-        let kernels = kernels(device, &self.kernel_root_sig, true)?;
-        if let Some(c) = self.sky_cube.as_mut() {
-            c.kernel = kernel(device, &self.kernel_root_sig, &ATMOSPHERE_SKY_CUBE, true)?;
-            c.schedule.get_mut().reset();
+    // The air's kernels, sky and aerial pipelines, the sky cube's kernels and
+    // the clouds', rebuilt from the current sources over the live root
+    // signatures.
+    pub(in crate::directx) fn build_pipelines(
+        &self,
+        env: &DxPipelineEnv,
+        hot_reload: bool,
+    ) -> RenderResult<AtmospherePipelines> {
+        Ok(AtmospherePipelines {
+            air: build_air_pipelines(
+                env,
+                &self.kernel_root_sig,
+                &self.sky_root_sig,
+                &self.aerial_root_sig,
+                hot_reload,
+            )?,
+            sky_cube: self
+                .sky_cube
+                .as_ref()
+                .map(|cube| -> RenderResult<_> {
+                    Ok((
+                        kernel(
+                            &env.device,
+                            &self.kernel_root_sig,
+                            &ATMOSPHERE_SKY_CUBE,
+                            hot_reload,
+                        )?,
+                        cube.prefilter.build_kernels(&env.device, hot_reload)?,
+                    ))
+                })
+                .transpose()?,
+            clouds: self
+                .clouds
+                .as_ref()
+                .map(|c| c.build_pipelines(env, hot_reload))
+                .transpose()?,
+        })
+    }
+
+    // Install rebuilt pipelines; the tables and the sky cube are rebuilt with
+    // the new kernels.
+    pub(in crate::directx) fn swap_pipelines(&mut self, p: AtmospherePipelines) {
+        self.air = p.air;
+        if let (Some(cube), Some((kernel, prefilter))) = (self.sky_cube.as_mut(), p.sky_cube) {
+            cube.kernel = kernel;
+            cube.prefilter.kernels = prefilter;
+            cube.schedule.get_mut().reset();
         }
-        let sky_pso = super::sky::build_sky_pso(
-            device,
-            &SKY_ATMOSPHERE_FRAG,
-            &self.sky_root_sig,
-            msaa_samples,
-            true,
-        )?;
-        let aerial_pso = aerial_pso(device, &self.aerial_root_sig, msaa_samples, true)?;
-        if let Some(clouds) = self.clouds.as_mut() {
-            clouds.rebuild_pipelines(device, msaa_samples)?;
+        if let (Some(clouds), Some(pipelines)) = (self.clouds.as_mut(), p.clouds) {
+            clouds.swap_pipelines(pipelines);
         }
-        self.kernels = kernels;
-        self.sky_pso = sky_pso;
-        self.aerial_pso = aerial_pso;
         self.air_tables.invalidate();
-        Ok(())
     }
 
     fn params_gva(&self, frame_idx: usize) -> Option<u64> {
@@ -733,9 +787,9 @@ impl DxContext {
             transition_barrier(r, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, RESTING)
         };
         let dispatch = |k: usize, groups: [u32; 3]| {
-            // SAFETY: the command list is recording and `atmo.kernels[k]` is a PSO the atmosphere
+            // SAFETY: the command list is recording and `atmo.air.kernels[k]` is a PSO the atmosphere
             // owns for as long as it records.
-            unsafe { cmd.SetPipelineState(&atmo.kernels[k]) };
+            unsafe { cmd.SetPipelineState(&atmo.air.kernels[k]) };
             // SAFETY: the kernel root signature bound below declares table 2, and the UAV slot
             // lives in the shader-visible heap set alongside it.
             unsafe { cmd.set_compute_srv_table(2, atmo.uav_gpu[k]) };
@@ -888,7 +942,7 @@ impl DxContext {
         // SAFETY: setting the topology only needs a recording command list.
         unsafe { cmd.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) };
         // SAFETY: the aerial PSO is owned by `atmo` and outlives the recording.
-        unsafe { cmd.SetPipelineState(&atmo.aerial_pso) };
+        unsafe { cmd.SetPipelineState(&atmo.air.aerial) };
         // SAFETY: the aerial root signature is owned by `atmo` and matches the PSO set above.
         unsafe { cmd.SetGraphicsRootSignature(&atmo.aerial_root_sig) };
         // SAFETY: the descriptor heap is owned by `self.descriptors` and outlives the frame.
@@ -924,7 +978,7 @@ impl DxContext {
             return false;
         };
         // SAFETY: the command list is recording, and the sky PSO is owned by `atmo`.
-        unsafe { cmd.SetPipelineState(&atmo.sky_pso) };
+        unsafe { cmd.SetPipelineState(&atmo.air.sky) };
         // SAFETY: the sky root signature is owned by `atmo` and declares the two CBVs and the
         // table set below.
         unsafe { cmd.SetGraphicsRootSignature(&atmo.sky_root_sig) };
@@ -947,6 +1001,23 @@ impl DxContext {
         concinnity_engine::render::environment::sky::irradiance_lane(
             self.scene.env_map.prefilter_mip_count > 0,
             self.atmosphere.is_some(),
+        )
+    }
+
+    // How a probe face or mirror is shaded at `elapsed` seconds under the
+    // bound IBL, written at `storage`'s scale and lit by `daylight`.
+    pub(in crate::directx) fn face_shading(
+        &self,
+        elapsed: f32,
+        storage: FaceStorage,
+        daylight: &DaylightBlock,
+    ) -> FaceShading {
+        self.state.view.face_shading(
+            elapsed,
+            self.scene.env_map.prefilter_mip_count,
+            self.irradiance_lane(),
+            storage,
+            daylight,
         )
     }
 

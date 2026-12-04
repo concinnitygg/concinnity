@@ -174,13 +174,7 @@ pub fn drive_frame<D: FrameDevice>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gfx::auto_exposure::PreExposure;
-    use crate::gfx::render_types::LightUniforms;
     use crate::gfx::view_modes::{ShowFlags, ViewMode};
-    use crate::render::frame::plan::{EffectInputs, PlanInputs, SurfaceInputs};
-    use crate::render::light::state::LightState;
-    use crate::render::render_graph::{FrameContent, ResidentFeatures};
-    use crate::render::scene_state::DrawList;
     use alloc::vec::Vec;
     use concinnity_core::math::narrow_f32;
 
@@ -203,14 +197,7 @@ mod tests {
     impl Recorder {
         fn new(acquire: bool) -> Self {
             Self {
-                scene: SceneState::new(
-                    DrawList::unreserved(Vec::new(), 0),
-                    [0.0; 4],
-                    LightState::new(LightUniforms::DEFAULT, &[], 1),
-                    crate::render::material_params::MaterialParamTable::new(Vec::new(), 1),
-                    crate::render::environment::volumetric_fog::SceneFog::default(),
-                    crate::render::decal::DecalSet::new(0, 1),
-                ),
+                scene: crate::test_support::empty_scene(),
                 steps: Vec::new(),
                 acquire,
             }
@@ -244,26 +231,11 @@ mod tests {
 
         fn plan(&mut self, (): &(), params: &FrameParams<'_>) -> RenderResult<FramePlan> {
             self.steps.push(Step::Plan);
-            let inputs = PlanInputs {
-                camera: camera_inputs(&self.scene, params),
-                elapsed: narrow_f32(params.elapsed),
-                render_size: [8, 8],
-                resident: ResidentFeatures {
-                    hdr_width: 8,
-                    hdr_height: 8,
-                    hdr_sample_count: 1,
-                    ..ResidentFeatures::default()
-                },
-                content: FrameContent::default(),
-                upscaler_jitter: None,
-                lights: &self.scene.lights,
-                probes: &[],
-                fog: None,
-                pre_exposure: PreExposure::UNIT,
-                adaptation: None,
-                surface: SurfaceInputs::default(),
-                effects: EffectInputs::default(),
-            };
+            let inputs = crate::test_support::small_plan_inputs(
+                camera_inputs(&self.scene, params),
+                narrow_f32(params.elapsed),
+                &self.scene.lights,
+            );
             self.scene.planner.plan(&self.scene.view, &inputs)
         }
 

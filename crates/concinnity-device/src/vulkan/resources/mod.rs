@@ -104,8 +104,9 @@ pub(in crate::vulkan) fn alloc_descriptor_sets(
         .map_err(|e| crate::vulkan::error::map_vk_result(e, "allocate descriptor sets"))
 }
 
-// Usage every shared vertex / index buffer needs beyond its role: storage, for
-// the grass kernel and the RT / glass hit fetches, and on an RT-capable device
+// Usage every shared vertex / index buffer needs beyond its role: transfer, for
+// uploads and the size-changing reload's readback; storage, for the grass and
+// skin kernels and the RT / glass hit fetches; and on an RT-capable device
 // acceleration-structure input. Every path that replaces the buffers must use
 // this, or later BLAS builds are invalid.
 pub(in crate::vulkan) fn shared_geometry_usage(rt_capable: bool) -> vk::BufferUsageFlags {

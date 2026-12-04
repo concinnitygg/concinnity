@@ -7,7 +7,9 @@
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::mesh_payload::{SkinnedVertex, Vertex};
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
-use concinnity_engine::render::backend::{GeometryBuffers, GeometryRebuild, RenderBackend};
+use concinnity_engine::render::backend::{
+    GeometryBuffers, GeometryRebuild, RenderBackend, SkinnedGeometryMove,
+};
 use concinnity_engine::render::rt_accel::geom;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R32_UINT;
@@ -289,6 +291,26 @@ impl GeometryBuffers for DxContext {
         self.skinned.vertex_buffer = Some(vbuf);
         self.skinned.index_buffer = Some(ibuf);
         Ok(())
+    }
+
+    // The skin fold deforms every skinned vertex into the ring, so it must
+    // cover the new count. A ring that cannot grow is dropped, which skips the
+    // skinned draws rather than overrun the old one.
+    fn skinned_geometry_moved(&mut self, moved: &SkinnedGeometryMove<'_>) -> RenderResult<()> {
+        for slot in moved.resized {
+            if let Some(count) = self.skinned.morph_target_counts.get_mut(slot.index()) {
+                *count = 0;
+            }
+        }
+        if self.skinned.skin_pipeline.is_none() {
+            return Ok(());
+        }
+        let built = self.build_deformed_ring(moved.vertex_count);
+        if built.is_err() {
+            self.skinned.deformed_buffers.clear();
+            self.skinned.deformed_vbvs.clear();
+        }
+        built
     }
 }
 

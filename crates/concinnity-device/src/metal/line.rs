@@ -15,6 +15,7 @@
 use concinnity_engine::gfx::render_types::LineVertex;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::shader::programs::abi::line::metal as line;
+use concinnity_engine::render::shader::reload::FailedBuild;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::ns_string;
@@ -42,11 +43,11 @@ const VERTEX_BUFFER_INDEX: usize = 1;
 
 // Line-pass state: the pipeline, built on the first frame that submits lines
 // so a world that never draws any pays nothing, the build-failure latch that
-// keeps a broken build from re-reporting every frame, and the per-frame ribbon
-// vertex upload.
+// keeps a broken build from re-reporting every frame until a shader reload,
+// and the per-frame ribbon vertex upload.
 pub(crate) struct LineState {
     pub pipeline: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
-    pub build_failed: bool,
+    pub failed: FailedBuild,
     // Ring of per-frame ribbon vertex buffers, one slot per frame-in-flight.
     // Written by [`MtlContext::upload_lines`] before the graph runs.
     pub upload: TransientRing,
@@ -60,7 +61,7 @@ impl LineState {
     pub(crate) fn new(frames_in_flight: usize) -> Self {
         Self {
             pipeline: None,
-            build_failed: false,
+            failed: FailedBuild::default(),
             upload: TransientRing::new(frames_in_flight),
             frame: None,
         }
@@ -69,16 +70,19 @@ impl LineState {
 
 impl MtlContext {
     // Build the line pipeline if this frame has lines to draw and it is
-    // not built yet. A failed build latches, so the error is reported once and
-    // the pass stays skipped for the rest of the run.
+    // not built yet. A failed build latches until a shader reload, so the
+    // error is reported once and the pass stays skipped meanwhile.
     pub(in crate::metal) fn ensure_line_pipeline(&mut self, has_lines: bool) {
-        if !has_lines || self.lines.pipeline.is_some() || self.lines.build_failed {
+        if !has_lines
+            || self.lines.pipeline.is_some()
+            || self.lines.failed.blocks(self.hot_reload.generation)
+        {
             return;
         }
         match build_line_pipeline(&self.hw.device, self.hot_reload.enabled) {
             Ok(ps) => self.lines.pipeline = Some(ps),
             Err(e) => {
-                self.lines.build_failed = true;
+                self.lines.failed.fail(self.hot_reload.generation);
                 tracing::error!("line pipeline: {}", e);
             }
         }
@@ -167,8 +171,9 @@ impl MtlContext {
 // Build the line pipeline: world-space ribbon corners transformed by the
 // camera VP and alpha-blended into the resolved HDR target. No depth
 // attachment; the fragment shader tests the resolved depth itself so an
-// occluded line can fade instead of vanishing.
-fn build_line_pipeline(
+// occluded line can fade instead of vanishing. The lazy first build and a
+// shader reload both build through it.
+pub(super) fn build_line_pipeline(
     device: &ProtocolObject<dyn objc2_metal::MTLDevice>,
     hot_reload: bool,
 ) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {

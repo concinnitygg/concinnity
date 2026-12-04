@@ -42,7 +42,7 @@ pub(super) fn build_ray_tracing(gpu: &InitGpu<'_>, inputs: RtInputs<'_>) -> Rend
     // `MtlContext::seethrough_meshes_enabled`; the BVH must exclude the
     // see-through meshes it will reroute.
     let seethrough_enabled =
-        !glass.seethrough_mesh_indices.is_empty() && glass.mesh_pipeline_rt.is_some();
+        !glass.seethrough_mesh_indices.is_empty() && glass.mesh_pipeline_rt().is_some();
 
     // The acceleration structure, when RT is on and supported. `None` with no
     // resident geometry. Resolution-independent.

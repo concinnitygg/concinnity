@@ -30,6 +30,7 @@ use concinnity_engine::render::backend::init::BackendInit;
 use concinnity_engine::render::backend::init::SwapchainConfig;
 use concinnity_engine::render::backend::{RenderBackend, WorldReload};
 use concinnity_engine::render::config::ResolvedGraphics;
+use concinnity_engine::render::config::apply::FeatureRebuild as _;
 use concinnity_engine::render::environment::volumetric_fog::SceneFog;
 use concinnity_engine::render::light::state::LightState;
 use concinnity_engine::render::material_params::MaterialParamTable;
@@ -45,6 +46,7 @@ use self::effects::EffectSettings;
 use super::context::{MtlContext, MtlHardware};
 use super::frame_pacing::FrameInFlight;
 use super::line::LineState;
+use super::pipeline_env::MtlPipelineEnv;
 use super::post::UpscaleState;
 use super::resources::skinning::SkinnedState;
 
@@ -72,6 +74,13 @@ struct InitGpu<'a> {
     hw: &'a MtlHardware,
     hot_reload: bool,
     frames_in_flight: usize,
+}
+
+impl InitGpu<'_> {
+    // The pipeline environment for a main pass at `sample_count`.
+    fn pipeline_env(&self, sample_count: u32) -> MtlPipelineEnv {
+        MtlPipelineEnv::new(&self.hw.device, sample_count)
+    }
 }
 
 // The feature gates every stage agrees on, resolved once from the world's post
@@ -230,10 +239,9 @@ impl MtlContext {
         let atmosphere = match fx.atmosphere {
             Some(settings) => {
                 let (state, cubes) = super::atmosphere::AtmosphereState::build(
-                    &hw.device,
+                    &gpu.pipeline_env(features.hdr_samples),
                     &hw.allocator,
                     &settings,
-                    features.hdr_samples,
                     hot_reload,
                 )?;
                 scene.env_map.irradiance = cubes.irradiance;
@@ -329,17 +337,15 @@ impl MtlContext {
             .grass
             .map(|field| {
                 super::grass::GrassState::build(
-                    &hw.device,
+                    &gpu.pipeline_env(features.hdr_samples),
                     field,
-                    features.hdr_samples,
                     frames_in_flight,
                     hot_reload,
                 )
             })
             .transpose()?;
         let sky = super::sky::SkyState::build(
-            &hw.device,
-            features.hdr_samples,
+            &gpu.pipeline_env(features.hdr_samples),
             media.env_map_background,
             hot_reload,
         )?;
@@ -365,7 +371,6 @@ impl MtlContext {
         let n_instances = instanced.clusters.iter().map(|c| c.instances.len()).sum();
 
         let mut ctx = Self {
-            last_present_texture: None,
             frame_capture: crate::frame_capture::FrameCaptures::new(capture),
             cull,
             arg_buffers,
@@ -413,7 +418,6 @@ impl MtlContext {
             view_samples,
             hot_reload: ShaderReload::new(hot_reload),
             world_shader: world_shaders[0].programs.cloned(),
-            capture,
             skinned: SkinnedState::new(),
             diagnostics,
             frame_pacing: FrameInFlight::new(frames_in_flight),
@@ -440,8 +444,7 @@ impl MtlContext {
         }
         let pooled = ctx.hw.allocator.stats();
         tracing::info!("device allocator: {pooled}");
-        // Tally the raymarch metallib cache (the only shader-cache client on
-        // Metal; everything else precompiles at build time).
+        // Tally what the shader cache served and compiled during this init.
         crate::shader::cache::report_init();
         crate::shader::runtime_cache::checkpoint();
         Ok(ctx)
@@ -467,8 +470,17 @@ impl WorldReload for MtlContext {
     // drops this backend.
     fn reload_world(&mut self, init: BackendInit<'_>) -> RenderResult<()> {
         self.wait_idle();
-        let reuse = self.hw.hand_over()?;
-        *self = Self::build(init, Some(reuse))?;
-        Ok(())
+        let (reuse, loan) = self.hw.hand_over()?;
+        match Self::build(init, Some(reuse)) {
+            Ok(rebuilt) => {
+                drop(loan);
+                *self = rebuilt;
+                Ok(())
+            }
+            Err(e) => {
+                self.hw.window.reclaim(loan);
+                Err(e)
+            }
+        }
     }
 }

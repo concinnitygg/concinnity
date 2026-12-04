@@ -207,7 +207,7 @@ impl GraphicsSystem {
         if ctx.resource::<backend::init::EmbeddedSurface>().is_some() {
             return None;
         }
-        crate::platform::device::probe_display()
+        concinnity_device::probe_display()
     }
 }
 

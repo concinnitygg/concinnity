@@ -48,6 +48,7 @@ pub fn compile_world_shader(
     sources: &Sources<'_>,
     platform: Platform,
 ) -> Result<CompiledShader, ProgramError> {
+    let owner = format!("Shader '{name}'");
     let assembled: Vec<String> = surface::ALL
         .iter()
         .map(|program| surface::source(program, platform, sources))
@@ -62,7 +63,7 @@ pub fn compile_world_shader(
         })
         .collect();
     let compiled = program::compile_all(
-        &format!("Shader '{name}'"),
+        &owner,
         &format!("shader-{name}"),
         &jobs,
         platform,
@@ -176,7 +177,7 @@ mod tests {
     fn a_fragment_only_shader_compiles_every_program_of_its_host() {
         concinnity_shader::require_dxc!();
         let sources = fragment_only(SHADE);
-        for platform in Platform::ALL {
+        for platform in concinnity_shader::compilable_platforms() {
             let compiled = compile_world_shader("magenta", &sources, platform)
                 .unwrap_or_else(|e| panic!("{platform:?}: {e}"));
             let programs = compiled.programs;
@@ -200,7 +201,7 @@ mod tests {
     fn a_vertex_file_compiles_into_every_vertex_variant() {
         concinnity_shader::require_dxc!();
         let sources = with_vertex(TRANSFORM, SHADE);
-        for platform in Platform::ALL {
+        for platform in concinnity_shader::compilable_platforms() {
             let programs = compile_world_shader("sway", &sources, platform)
                 .unwrap_or_else(|e| panic!("{platform:?}: {e}"))
                 .programs;
@@ -222,7 +223,7 @@ mod tests {
     fn a_shader_payload_is_the_same_on_every_compile() {
         concinnity_shader::require_dxc!();
         let sources = with_vertex(TRANSFORM, SHADE);
-        for platform in Platform::ALL {
+        for platform in concinnity_shader::compilable_platforms() {
             let compile = || {
                 compile_world_shader("sway", &sources, platform)
                     .unwrap_or_else(|e| panic!("{platform:?}: {e}"))
@@ -244,7 +245,7 @@ mod tests {
                 text: SHADE,
             },
         };
-        for platform in Platform::ALL {
+        for platform in concinnity_shader::compilable_platforms() {
             let artifacts = |sources: &Sources<'_>| -> Vec<Vec<u8>> {
                 compile_world_shader("magenta", sources, platform)
                     .unwrap_or_else(|e| panic!("{platform:?}: {e}"))
@@ -336,7 +337,7 @@ mod tests {
     #[test]
     fn a_fragment_without_the_hook_fails_naming_it() {
         concinnity_shader::require_dxc!();
-        for platform in Platform::ALL {
+        for platform in concinnity_shader::compilable_platforms() {
             let err = compile_world_shader("empty", &fragment_only("// nothing here\n"), platform)
                 .unwrap_err();
             let msg = err.to_string();

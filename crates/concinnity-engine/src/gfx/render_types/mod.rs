@@ -17,14 +17,14 @@ pub use draw::{
     MAX_CLONE_DRAWS, MAX_JOINTS, MAX_SHADER_BUCKETS, PlanetTileDraw, SkinnedDrawObject,
     SkinnedIndex, TextureSlot, TileMorphView, TileSeams, clone_reserve, draw_args_bucket_bits,
     draw_args_flags, draw_args_no_history, draw_args_planet_tile, draw_args_route_bits,
-    draw_args_shadow_only, instance_object_records, pack_instance_record, pack_object_record,
-    pack_skinned_record, runtime_reserve_full,
+    draw_args_shadow_only, instance_draw_args, instance_object_records, pack_instance_record,
+    pack_object_record, pack_skinned_record, runtime_reserve_full,
 };
 pub use light::{
-    AreaLightData, CLUSTER_COUNT, CLUSTER_LIST_LEN, ClusterCamera, ClusterParams,
-    DirectionalLightData, GpuLight, LIGHT_KIND_AREA, LIGHT_KIND_POINT, LIGHT_KIND_SPOT,
-    LightUniforms, MAX_AREA_LIGHTS, MAX_DIRECTIONAL_LIGHTS, MAX_LOCAL_LIGHTS, MAX_POINT_LIGHTS,
-    MAX_SKY_OCCLUDERS, PointLightData, clustering_active,
+    AreaLightData, CLUSTER_COUNT, CLUSTER_LIGHT_LIST_STRIDE, CLUSTER_LIST_LEN, ClusterCamera,
+    ClusterParams, DirectionalLightData, GpuLight, LIGHT_KIND_AREA, LIGHT_KIND_POINT,
+    LIGHT_KIND_SPOT, LightUniforms, MAX_AREA_LIGHTS, MAX_DIRECTIONAL_LIGHTS, MAX_LOCAL_LIGHTS,
+    MAX_POINT_LIGHTS, MAX_SKY_OCCLUDERS, PointLightData, clustering_active,
 };
 pub use material::{
     CanopyRange, FALLBACK_TEXTURE_COUNT, FarFieldTint, GpuMaterialParams, MATERIAL_PARAM_COUNT,
@@ -32,10 +32,11 @@ pub use material::{
 };
 pub use overlay::{LineVertex, TextDrawCall, TextUniforms, TextVertex};
 pub use post::{
-    CompositeParams, FogFroxelParams, FogParams, GroundBoundGpu, LEVEL_WAVE_FACES, LevelLayerGpu,
-    LevelSurfacesGpu, LevelWavesGpu, MAX_LEVEL_LAYERS, ParticleParams, PostProcessParams,
-    PostProcessTunables, ReflectionDenoiseParams, ReflectionEnvParams, ReflectionMissGpu,
-    ReflectionScopeGpu, RtGeomEntry, RtParams, SsaoParams, SsgiParams, SsrParams,
+    CompositeParams, CompositeView, FogFroxelParams, FogParams, GroundBoundGpu, LEVEL_WAVE_FACES,
+    LevelLayerGpu, LevelSurfacesGpu, LevelWavesGpu, MAX_LEVEL_LAYERS, ParticleParams,
+    PostProcessParams, PostProcessTunables, ReflectionDenoiseParams, ReflectionEnvParams,
+    ReflectionMissGpu, ReflectionScopeGpu, RtGeomEntry, RtParams, SsaoParams, SsgiParams,
+    SsrParams,
 };
 pub use shadow::{
     CloudShadowLanes, FarShadowLanes, MAX_SHADOWED_SPOTS, NUM_SHADOW_CASCADES, RECEIVER_EMPTY,
@@ -47,7 +48,7 @@ pub use streams::{
     COUNT_SLOT_ALIGN, COUNT_SLOT_BYTES, CULL_GROUP_RECORDS, CaptureTiles, DRAW_STREAMS,
     GpuCompactParams, GpuExecutionRange, SKINNED_STREAM, StreamLayout, StreamSlots, compact,
     count_slot_offset, cull_groups, culled_records, group_count_index, group_count_words,
-    group_counts, scan_group_counts,
+    group_counts, scan_group_counts, scan_groups,
 };
 pub use variants::{
     BucketSpans, DAYLIGHT_COS_MARGIN, GpuBucketRegion, GpuCullVariants, GpuVariantRoute,

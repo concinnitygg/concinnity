@@ -185,8 +185,7 @@ impl TextureUploads for VkContext {
     // `prefilter_mip_count`. Vulkan uploads mint new views, so every set is
     // rewritten.
     fn update_environment_map(&mut self, payload: &[u8]) -> RenderResult<()> {
-        let view = bake::environment_map::deserialize(payload)
-            .map_err(|e| RenderError::Other(format!("envmap hot-reload payload malformed: {e}")))?;
+        let view = bake::environment_map::read_for_upload(payload)?;
         self.wait_idle();
         let new_env = super::super::texture::upload_environment_map(
             &GpuUploadContext {

@@ -14,13 +14,12 @@
 //! RT enable seeds.
 
 use concinnity_engine::gfx::render_types;
-use concinnity_engine::render::backend::WindowControl;
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::backend::feature_plan::{BackendFacts, FeatureChange, FeaturePlan};
 use concinnity_engine::render::backend::init;
 use concinnity_engine::render::config::ResolvedGraphics;
 use concinnity_engine::render::config::apply::{
-    RebuildFeature, RebuildSet, SettingsTarget, rebuild_each,
+    FeatureRebuild, RebuildFeature, RebuildSet, SettingsTarget, rebuild_planned,
 };
 use concinnity_engine::render::post::device::PostExtent;
 use concinnity_engine::render::post::disocclusion::DisocclusionPass;
@@ -77,59 +76,15 @@ pub(super) enum RetiredEffect {
     Disocclusion(MtlDisocclusionPass),
 }
 
-// What a rebuild reads besides the context: the per-feature settings and the
-// features the settings want built on this device.
-struct Wanted {
-    settings: EffectSettings,
-    plan: FeaturePlan,
+// The per-feature settings a rebuild builds to, with ray tracing only as the
+// plan allows it on this device.
+fn effect_settings(graphics: &ResolvedGraphics, plan: &FeaturePlan) -> EffectSettings {
+    let mut settings = EffectSettings::new(graphics);
+    settings.rt_reflection = plan.rt;
+    settings
 }
 
 impl MtlContext {
-    // Replace the live post-process tunables, pushed every frame. The display
-    // output flags are not part of the payload, so the EDR path survives.
-    // Auto-exposure overwrites `exposure` each frame.
-    pub(crate) fn update_post_process(&mut self, tunables: render_types::PostProcessTunables) {
-        self.post_process.set_tunables(tunables);
-    }
-
-    // Set the live ambient light scale, uploaded every frame.
-    pub(crate) fn set_ambient_intensity(&mut self, value: f32) {
-        self.state.lights.set_ambient(value);
-    }
-
-    pub(crate) fn set_shadow_cadence(&mut self, cadence: init::ShadowCadence) {
-        self.state.planner.shadow.cadence = cadence;
-    }
-
-    // Update the live scalar tunables of the SSAO, SSR, SSGI and auto-exposure
-    // passes, read from the stored settings each frame. Only features that are
-    // on have settings to update; SSGI's resolution and ray count ride its
-    // rebuild.
-    pub(crate) fn update_quality_params(&mut self, g: &ResolvedGraphics) {
-        if let (Some(live), Some(cur)) = (g.ssao(), self.ssao.settings.as_mut()) {
-            *cur = live;
-        }
-        if let (Some(live), Some(cur)) = (g.ssr(), self.ssr.settings.as_mut()) {
-            *cur = live;
-        }
-        if let (Some(live), Some(cur)) = (g.ssgi(), self.ssgi.settings.as_mut()) {
-            cur.intensity = live.intensity;
-            cur.max_distance = live.max_distance;
-        }
-        if let (Some(live), Some(cur)) = (g.auto_exposure(), self.auto_exposure.adaptation.as_mut())
-        {
-            cur.settings = live;
-        }
-        self.refresh_gates(g);
-    }
-
-    // Gate the runtime-switched passes on `graphics` and what is built now.
-    pub(super) fn refresh_gates(&mut self, graphics: &ResolvedGraphics) {
-        self.state
-            .planner
-            .configure(graphics, &self.build_status(), METAL_TRAITS);
-    }
-
     fn build_status(&self) -> BuildStatus {
         BuildStatus {
             taa: self.taa.pass.is_some(),
@@ -139,50 +94,6 @@ impl MtlContext {
             ssgi: self.ssgi.pass.is_some(),
             auto_exposure: self.auto_exposure.pipelines.is_some(),
             gbuffer: self.gbuffer.targets.is_some(),
-        }
-    }
-
-    // Rebuild `features` to match `g`, between frames (the GraphicsSystem
-    // drain runs before the next `draw_frame`). A feature whose build fails
-    // keeps its previous state; the first error comes back once every feature
-    // has run.
-    fn rebuild_planned(&mut self, g: &ResolvedGraphics, features: RebuildSet) -> RenderResult<()> {
-        // The resolved settings never ask for ray tracing the device cannot
-        // run; a request that does is a probe / backend disagreement, reported
-        // and refused rather than built.
-        let plan = FeaturePlan::resolve(
-            g,
-            BackendFacts {
-                rt_capable: raytracing_supported(&self.hw.device),
-                upscaling: self.upscale.scaler.is_some(),
-            },
-        );
-        let mut settings = EffectSettings::new(g);
-        settings.rt_reflection = plan.rt;
-        let wanted = Wanted { settings, plan };
-        let rebuilt = rebuild_each(features, |feature| self.rebuild_feature(feature, &wanted));
-        let target = if features.touches_reflections() {
-            self.reconcile_reflection_target(&wanted.settings)
-        } else {
-            Ok(())
-        };
-        let disocclusion = self.reconcile_disocclusion();
-        self.refresh_gates(g);
-        rebuilt.and(target).and(disocclusion)
-    }
-
-    fn rebuild_feature(&mut self, feature: RebuildFeature, wanted: &Wanted) -> RenderResult<()> {
-        match feature {
-            RebuildFeature::GBuffer => self.rebuild_gbuffer(wanted.plan.gbuffer),
-            RebuildFeature::Taa => self.rebuild_taa(wanted.plan.taa_resolve),
-            RebuildFeature::Ssao => self.rebuild_ssao(&wanted.settings),
-            RebuildFeature::Ssr => self.rebuild_ssr_resolve(&wanted.settings),
-            RebuildFeature::Ssgi => self.rebuild_ssgi(&wanted.settings),
-            RebuildFeature::RtReflections => self.rebuild_rt(&wanted.settings),
-            RebuildFeature::ReflectionComposite => {
-                self.rebuild_reflection_composite(&wanted.settings)
-            }
-            RebuildFeature::AutoExposure => self.rebuild_auto_exposure(&wanted.settings),
         }
     }
 
@@ -258,27 +169,6 @@ impl MtlContext {
             FeatureChange::Update | FeatureChange::Absent => {}
         }
         self.taa.enabled = wanted;
-        Ok(())
-    }
-
-    // The disocclusion mark follows the G-buffer the features above left
-    // built.
-    fn reconcile_disocclusion(&mut self) -> RenderResult<()> {
-        let wanted = disocclusion_wanted(&self.upscale, self.gbuffer.targets.is_some());
-        match FeatureChange::of(wanted, self.disocclusion.is_some()) {
-            FeatureChange::Build => {
-                self.disocclusion = Some(DisocclusionPass::new(
-                    &self.build_device(),
-                    self.render_extent(),
-                )?);
-            }
-            FeatureChange::Drop => {
-                if let Some(old) = self.disocclusion.take() {
-                    self.retire_effect(RetiredEffect::Disocclusion(old));
-                }
-            }
-            FeatureChange::Update | FeatureChange::Absent => {}
-        }
         Ok(())
     }
 
@@ -361,32 +251,6 @@ impl MtlContext {
         {
             self.retire_effect(RetiredEffect::Composite(old));
         }
-        Ok(())
-    }
-
-    // The reflection target SSR, SSGI and RT write, present while any of them
-    // runs and reduced to the RT trace resolution when RT fills it.
-    fn reconcile_reflection_target(&mut self, settings: &EffectSettings) -> RenderResult<()> {
-        let wanted = settings.reflections();
-        let trace_scale = settings.rt_reflection.map_or(1, |rt| rt.divisor.max(1));
-        let rescaled = trace_scale != self.ssr.trace_scale;
-        let change = FeatureChange::of(wanted, self.ssr.reflection.is_some());
-        if change == FeatureChange::Build || (change == FeatureChange::Update && rescaled) {
-            let fresh = create_reflection_target(
-                &self.hw.device,
-                self.targets.hdr.width,
-                self.targets.hdr.height,
-                trace_scale,
-            )?;
-            if let Some(old) = self.ssr.reflection.replace(fresh) {
-                self.retire_effect(RetiredEffect::Reflection(old));
-            }
-        } else if change == FeatureChange::Drop
-            && let Some(old) = self.ssr.reflection.take()
-        {
-            self.retire_effect(RetiredEffect::Reflection(old));
-        }
-        self.ssr.trace_scale = trace_scale;
         Ok(())
     }
 
@@ -501,36 +365,174 @@ impl MtlContext {
     }
 }
 
+impl FeatureRebuild for MtlContext {
+    // The resolved settings never ask for ray tracing the device cannot run; a
+    // request that does is a probe / backend disagreement, reported and refused
+    // rather than built.
+    fn backend_facts(&self) -> BackendFacts {
+        BackendFacts {
+            rt_capable: raytracing_supported(&self.hw.device),
+            upscaling: self.upscale.scaler.is_some(),
+        }
+    }
+
+    fn rebuild_feature(
+        &mut self,
+        feature: RebuildFeature,
+        graphics: &ResolvedGraphics,
+        plan: &FeaturePlan,
+    ) -> RenderResult<()> {
+        let settings = effect_settings(graphics, plan);
+        match feature {
+            RebuildFeature::GBuffer => self.rebuild_gbuffer(plan.gbuffer),
+            RebuildFeature::Taa => self.rebuild_taa(plan.taa_resolve),
+            RebuildFeature::Ssao => self.rebuild_ssao(&settings),
+            RebuildFeature::Ssr => self.rebuild_ssr_resolve(&settings),
+            RebuildFeature::Ssgi => self.rebuild_ssgi(&settings),
+            RebuildFeature::RtReflections => self.rebuild_rt(&settings),
+            RebuildFeature::ReflectionComposite => self.rebuild_reflection_composite(&settings),
+            RebuildFeature::AutoExposure => self.rebuild_auto_exposure(&settings),
+        }
+    }
+
+    // The reflection target SSR, SSGI and RT write, present while any of them
+    // runs and reduced to the RT trace resolution when RT fills it.
+    fn reconcile_reflections(
+        &mut self,
+        graphics: &ResolvedGraphics,
+        plan: &FeaturePlan,
+    ) -> RenderResult<()> {
+        let settings = effect_settings(graphics, plan);
+        let wanted = settings.reflections();
+        let trace_scale = settings.rt_reflection.map_or(1, |rt| rt.divisor.max(1));
+        let rescaled = trace_scale != self.ssr.trace_scale;
+        let change = FeatureChange::of(wanted, self.ssr.reflection.is_some());
+        if change == FeatureChange::Build || (change == FeatureChange::Update && rescaled) {
+            let fresh = create_reflection_target(
+                &self.hw.device,
+                self.targets.hdr.width,
+                self.targets.hdr.height,
+                trace_scale,
+            )?;
+            if let Some(old) = self.ssr.reflection.replace(fresh) {
+                self.retire_effect(RetiredEffect::Reflection(old));
+            }
+        } else if change == FeatureChange::Drop
+            && let Some(old) = self.ssr.reflection.take()
+        {
+            self.retire_effect(RetiredEffect::Reflection(old));
+        }
+        self.ssr.trace_scale = trace_scale;
+        Ok(())
+    }
+
+    // The disocclusion mark follows the G-buffer the features above left
+    // built.
+    fn reconcile_disocclusion(&mut self) -> RenderResult<()> {
+        let wanted = disocclusion_wanted(&self.upscale, self.gbuffer.targets.is_some());
+        match FeatureChange::of(wanted, self.disocclusion.is_some()) {
+            FeatureChange::Build => {
+                self.disocclusion = Some(DisocclusionPass::new(
+                    &self.build_device(),
+                    self.render_extent(),
+                )?);
+            }
+            FeatureChange::Drop => {
+                if let Some(old) = self.disocclusion.take() {
+                    self.retire_effect(RetiredEffect::Disocclusion(old));
+                }
+            }
+            FeatureChange::Update | FeatureChange::Absent => {}
+        }
+        Ok(())
+    }
+
+    // Gate the runtime-switched passes on `graphics` and what is built now.
+    fn refresh_gates(&mut self, graphics: &ResolvedGraphics) {
+        self.state
+            .planner
+            .configure(graphics, &self.build_status(), METAL_TRAITS);
+    }
+}
+
 impl SettingsTarget for MtlContext {
     fn built_shadow_maps(&self) -> init::ShadowMapSizes {
         self.shadow.map_sizes()
     }
 
+    // Rebuild `features` to match `graphics`, between frames (the GraphicsSystem
+    // drain runs before the next `draw_frame`). A feature whose build fails
+    // keeps its previous state; the first error comes back once every feature
+    // has run.
     fn rebuild_features(
         &mut self,
         graphics: &ResolvedGraphics,
         features: RebuildSet,
     ) -> RenderResult<()> {
-        self.rebuild_planned(graphics, features)
+        rebuild_planned(self, graphics, features)
     }
 
+    // Update the live scalar tunables of the SSAO, SSR, SSGI and auto-exposure
+    // passes, read from the stored settings each frame. Only features that are
+    // on have settings to update; SSGI's resolution and ray count ride its
+    // rebuild.
     fn push_feature_params(&mut self, graphics: &ResolvedGraphics) {
-        self.update_quality_params(graphics);
+        if let (Some(live), Some(cur)) = (graphics.ssao(), self.ssao.settings.as_mut()) {
+            *cur = live;
+        }
+        if let (Some(live), Some(cur)) = (graphics.ssr(), self.ssr.settings.as_mut()) {
+            *cur = live;
+        }
+        if let (Some(live), Some(cur)) = (graphics.ssgi(), self.ssgi.settings.as_mut()) {
+            cur.intensity = live.intensity;
+            cur.max_distance = live.max_distance;
+        }
+        if let (Some(live), Some(cur)) = (
+            graphics.auto_exposure(),
+            self.auto_exposure.adaptation.as_mut(),
+        ) {
+            cur.settings = live;
+        }
+        self.refresh_gates(graphics);
     }
 
+    // Replace the live post-process tunables, pushed every frame. The display
+    // output flags are not part of the payload, so the EDR path survives.
+    // Auto-exposure overwrites `exposure` each frame.
     fn push_post_process(&mut self, tunables: render_types::PostProcessTunables) {
-        self.update_post_process(tunables);
+        self.post_process.set_tunables(tunables);
     }
 
+    // Set the live ambient light scale, uploaded every frame.
     fn push_ambient(&mut self, value: f32) {
-        self.set_ambient_intensity(value);
+        self.state.lights.set_ambient(value);
     }
 
     fn push_shadow_cadence(&mut self, cadence: init::ShadowCadence) {
-        self.set_shadow_cadence(cadence);
+        self.state.planner.shadow.cadence = cadence;
     }
 
+    // A cheap CAMetalLayer property write, with no swapchain rebuild.
     fn push_vsync(&mut self, on: bool) {
-        self.set_vsync(on);
+        super::init::set_display_sync(&self.window_state().view, on);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effect_settings_take_the_graphics_with_ray_tracing_from_the_plan() {
+        let graphics = ResolvedGraphics::default();
+        assert!(graphics.rt_reflections().is_some());
+        let facts = BackendFacts {
+            rt_capable: false,
+            upscaling: false,
+        };
+        let plan = FeaturePlan::resolve(&graphics, facts);
+        let settings = effect_settings(&graphics, &plan);
+        assert_eq!(settings.rt_reflection, None);
+        assert_eq!(settings.ssao, graphics.ssao());
     }
 }

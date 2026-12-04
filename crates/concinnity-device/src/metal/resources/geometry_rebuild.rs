@@ -5,7 +5,9 @@
 
 use concinnity_engine::gfx::mesh_payload::{SkinnedVertex, Vertex};
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
-use concinnity_engine::render::backend::{GeometryBuffers, GeometryRebuild, RenderBackend};
+use concinnity_engine::render::backend::{
+    GeometryBuffers, GeometryRebuild, RenderBackend, SkinnedGeometryMove,
+};
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{MTLBuffer, MTLDevice as _, MTLResourceOptions};
 
@@ -110,6 +112,25 @@ impl GeometryBuffers for MtlContext {
         self.skinned.vertex_buffer = Some(vertex_buffer);
         self.skinned.index_buffer = Some(index_buffer);
         Ok(())
+    }
+
+    // The skin fold deforms every skinned vertex into the ring, so it must
+    // cover the new count. A ring that cannot grow is dropped, which skips the
+    // skinned draws rather than overrun the old one.
+    fn skinned_geometry_moved(&mut self, moved: &SkinnedGeometryMove<'_>) -> RenderResult<()> {
+        for slot in moved.resized {
+            if let Some(morph) = self.skinned.morphs.get_mut(slot.index()) {
+                *morph = None;
+            }
+        }
+        if self.skinned.skin_pipeline.is_none() {
+            return Ok(());
+        }
+        let built = self.build_deformed_ring(moved.vertex_count);
+        if built.is_err() {
+            self.skinned.deformed.clear();
+        }
+        built
     }
 }
 

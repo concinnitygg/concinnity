@@ -1,10 +1,10 @@
 //! Compiling an `SdfVolume`'s authored distance field into every entry the
 //! volume draws with.
 //!
-//! Every other engine shader is a build-time artifact of the engine itself.
-//! This one is only complete once a world authors the field that goes in the
-//! middle of the template, so it compiles here, where a shipped player never
-//! needs a compiler of its own. Each family's source is assembled with the
+//! Every other engine shader is the engine's own, compiled on first use or by
+//! export. This one is only complete once a world authors the field that goes
+//! in the middle of the template, so it compiles here, where a shipped player
+//! never needs a compiler of its own. Each family's source is assembled with the
 //! field spliced at its marker and compiled for the host's target (see
 //! `program`).
 //!
@@ -52,6 +52,7 @@ pub fn compile_sdf_field(
     volumetric: bool,
     cast_shadows: bool,
 ) -> Result<CompiledField, ProgramError> {
+    let owner = format!("SdfVolume '{name}'");
     let sources: Vec<(Family, String)> = raymarch::families(volumetric, cast_shadows)
         .map(|family| (family, raymarch::source(family, platform, field)))
         .collect();
@@ -68,13 +69,8 @@ pub fn compile_sdf_field(
                 })
         })
         .collect();
-    let compiled = program::compile_all(
-        &format!("SdfVolume '{name}'"),
-        &format!("sdf-{name}"),
-        &jobs,
-        platform,
-        field_hint,
-    )?;
+    let compiled =
+        program::compile_all(&owner, &format!("sdf-{name}"), &jobs, platform, field_hint)?;
     Ok(CompiledField {
         programs: SdfPrograms {
             field: ShaderSource {

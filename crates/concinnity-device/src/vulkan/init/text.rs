@@ -7,7 +7,7 @@ use concinnity_engine::render::backend::init::MediaPayloads;
 
 use super::InitGpu;
 use crate::vulkan::context::{CompositeState, Descriptors, TextState};
-use crate::vulkan::pipeline::{compile_text_shaders, create_text_pipeline};
+use crate::vulkan::pipeline::build_text_pipeline;
 use crate::vulkan::resources::{
     alloc_descriptor_sets, create_descriptor_set_layout, source_set_bindings, write_source_set,
 };
@@ -53,20 +53,16 @@ pub(super) fn build_text(
         .map_err(|e| crate::vulkan::error::map_vk_result(e, "text pipeline layout"))?;
 
     // Text renders in the composite pass (post-tonemap, single-sample), so
-    // its pipeline targets the composite render pass.
+    // its pipeline renders to the composite's formats.
     let pipeline = if atlas_textures.is_empty() {
         None
     } else {
-        let (tv, tf) = compile_text_shaders(hot_reload)?;
-        let tp = create_text_pipeline(
+        Some(build_text_pipeline(
             device,
-            composite.render_pass.handle(),
+            composite.formats,
             pipeline_layout.handle(),
-            &tv,
-            &tf,
-            vk::SampleCountFlags::TYPE_1,
-        )?;
-        Some(tp)
+            hot_reload,
+        )?)
     };
 
     // Text atlas sets.

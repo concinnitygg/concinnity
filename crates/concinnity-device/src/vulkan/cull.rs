@@ -3,10 +3,10 @@
 //! object, and the packing (`vulkan/compact.rs`) writes the kept ones'
 //! `VkDrawIndexedIndirectCommand`s into one list per stream of this frame's
 //! indirect buffer. The bindless Main pass then draws each list with one
-//! indirect draw. Must run outside any render pass
-//! (Vulkan disallows compute dispatch inside a render pass), which is
+//! indirect draw. Must run outside any rendering scope
+//! (Vulkan disallows compute dispatch inside one), which is
 //! why the graph dispatch site in `vulkan/draw.rs::record_frame` sits
-//! before `cmd_begin_render_pass` for Shadow / Main.
+//! before `cmd_begin_rendering` for Shadow / Main.
 //!
 //! The shape mirrors `metal/cull.rs::encode_cull`; the graph executor
 //! in [`graph_exec.rs`](graph_exec.rs) dispatches `PassId::Cull` here.
@@ -21,6 +21,7 @@ use concinnity_core::math::{SaturatingFrom, saturating_u32};
 use concinnity_engine::gfx::cull_status::CullStatus;
 use concinnity_engine::gfx::frustum::Frustum;
 use concinnity_engine::gfx::render_types::{self, GpuCompactParams, StreamLayout};
+use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::shader::programs::abi::cull::CULL_GROUP;
 use concinnity_engine::render::shadow::far::far_caster_radius;
 use concinnity_engine::render::uniforms::cull::{CullHiz, CullView, ShadowCullParams};
@@ -28,6 +29,10 @@ use concinnity_engine::render::uniforms::cull::{CullHiz, CullView, ShadowCullPar
 use super::allocator::PooledBuffer;
 use super::compact::{CompactPass, DrawLists};
 use super::context::VkContext;
+use super::owned::{OwnedPipeline, OwnedPipelineLayout};
+use super::pipeline_desc::compute_pipeline;
+use super::pipeline_env::VkPipelineEnv;
+use crate::vulkan::builtin_shaders::{CULL_EARLY, CULL_LATE, CompileProgram as _};
 use crate::vulkan::record::Recorder;
 
 // Byte stride of one `VkDrawIndexedIndirectCommand` in the cull kernel's output.
@@ -84,6 +89,36 @@ impl ShadowCullView {
     }
 }
 
+// The cull kernels' shared pipeline layout, and whether two-pass occlusion
+// runs the late kernel too.
+pub(in crate::vulkan) struct CullLayouts {
+    pub(in crate::vulkan) kernels: OwnedPipelineLayout,
+    pub(in crate::vulkan) two_pass: bool,
+}
+
+// The cull kernel, and its late twin when two-pass occlusion runs: the same
+// source with the `CULL_LATE` define.
+pub(in crate::vulkan) struct CullPipelines {
+    pub(in crate::vulkan) early: OwnedPipeline,
+    pub(in crate::vulkan) late: Option<OwnedPipeline>,
+}
+
+// The cull kernels over `layouts`, from the sources `hot_reload` selects. Init
+// and a shader reload both build through it.
+pub(in crate::vulkan) fn build_cull_pipelines(
+    env: &VkPipelineEnv,
+    layouts: &CullLayouts,
+    hot_reload: bool,
+) -> RenderResult<CullPipelines> {
+    let (device, layout) = (&env.device, layouts.kernels.handle());
+    let early = compute_pipeline(device, layout, &CULL_EARLY.compile(hot_reload)?, "cull")?;
+    let late = layouts
+        .two_pass
+        .then(|| compute_pipeline(device, layout, &CULL_LATE.compile(hot_reload)?, "cull late"))
+        .transpose()?;
+    Ok(CullPipelines { early, late })
+}
+
 impl VkContext {
     // Shader-bucket regions the cull kernel routes between: the world default
     // program plus one per material-referenced world shader. 1 when the world
@@ -96,9 +131,7 @@ impl VkContext {
     // The main pipeline a probe or planar face draws its one command stream
     // under: the default's fullest grass variant when the world has one, so a
     // far band seen in a face keeps its canopy, else the default's.
-    pub(in crate::vulkan) fn face_bindless_pipeline(
-        &self,
-    ) -> Option<&crate::vulkan::owned::OwnedPipeline> {
+    pub(in crate::vulkan) fn face_bindless_pipeline(&self) -> Option<&OwnedPipeline> {
         let superset = self
             .cull
             .world_pipelines
@@ -110,13 +143,6 @@ impl VkContext {
         }
     }
 
-    // True when two-pass Hi-Z occlusion runs this frame: requested, built, and on
-    // the bindless path with geometry. The graph's HizEarly / CullLate / MainLate
-    // chain and every encoder gate on exactly this.
-    pub(in crate::vulkan) fn two_pass_occlusion_active(&self) -> bool {
-        self.two_pass_occlusion_built() && self.state.draw.record_count() > 0
-    }
-
     // Whether launch built two-pass occlusion: requested, with the phase-two
     // cull, the Hi-Z pyramid and the second indirect buffers.
     pub(in crate::vulkan) fn two_pass_occlusion_built(&self) -> bool {
@@ -125,7 +151,7 @@ impl VkContext {
                 .cull
                 .cull_kernels
                 .as_ref()
-                .is_some_and(|k| k.pipeline_late.is_some())
+                .is_some_and(|k| k.pipelines.late.is_some())
             && self.cull.hiz.is_some()
             && !self.cull.indirect_buffers_late.is_empty()
     }
@@ -143,7 +169,7 @@ impl VkContext {
         let Some(kernels) = self.cull.cull_kernels.as_ref() else {
             return;
         };
-        let (pipeline, layout) = (&kernels.pipeline, &kernels.pipeline_layout);
+        let (pipeline, layout) = (&kernels.pipelines.early, &kernels.layouts.kernels);
 
         // Pack the six already-normalized frustum planes for the kernel.
         let mut params = CullView {
@@ -234,7 +260,7 @@ impl VkContext {
     }
 
     // Cull every record against each re-rendered cascade's light frustum, outside
-    // any render pass, at the top of `encode_shadow_pass`.
+    // any rendering scope, at the top of `encode_shadow_pass`.
     pub(in crate::vulkan) fn encode_shadow_culls(
         &self,
         rec: &Recorder<'_>,
@@ -378,10 +404,10 @@ impl VkContext {
         else {
             return;
         };
-        let Some(pipeline) = kernels.pipeline_late.as_ref() else {
+        let Some(pipeline) = kernels.pipelines.late.as_ref() else {
             return;
         };
-        let layout = &kernels.pipeline_layout;
+        let layout = &kernels.layouts.kernels;
         if self.cull.cull_sets_late.is_empty() || self.state.draw.record_count() == 0 {
             return;
         }

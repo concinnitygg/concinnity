@@ -118,7 +118,8 @@ impl<'de> Deserialize<'de> for Binding {
 
 /// A value a binding holds or is set to: a boolean, a whole number,
 /// a number, or text, written as the plain JSON value.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, crate::ecs::ReadableSerde)]
+#[serde(untagged)]
 pub enum UiValue {
     /// `true` or `false`.
     Bool(bool),
@@ -167,57 +168,6 @@ impl UiValue {
             Self::Float(f) => Some(*f),
             Self::Text(_) => None,
         }
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-enum EncodedValue {
-    Bool(bool),
-    Int(i32),
-    Float(f32),
-    Text(String),
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum JsonValue {
-    Bool(bool),
-    Int(i32),
-    Float(f32),
-    Text(String),
-}
-
-impl Serialize for UiValue {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        match (s.is_human_readable(), self) {
-            (true, Self::Bool(b)) => s.serialize_bool(*b),
-            (true, Self::Int(i)) => s.serialize_i32(*i),
-            (true, Self::Float(f)) => s.serialize_f32(*f),
-            (true, Self::Text(t)) => s.serialize_str(t),
-            (false, Self::Bool(b)) => EncodedValue::Bool(*b).serialize(s),
-            (false, Self::Int(i)) => EncodedValue::Int(*i).serialize(s),
-            (false, Self::Float(f)) => EncodedValue::Float(*f).serialize(s),
-            (false, Self::Text(t)) => EncodedValue::Text(t.clone()).serialize(s),
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for UiValue {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        if d.is_human_readable() {
-            return Ok(match JsonValue::deserialize(d)? {
-                JsonValue::Bool(b) => Self::Bool(b),
-                JsonValue::Int(i) => Self::Int(i),
-                JsonValue::Float(f) => Self::Float(f),
-                JsonValue::Text(t) => Self::Text(t),
-            });
-        }
-        Ok(match EncodedValue::deserialize(d)? {
-            EncodedValue::Bool(b) => Self::Bool(b),
-            EncodedValue::Int(i) => Self::Int(i),
-            EncodedValue::Float(f) => Self::Float(f),
-            EncodedValue::Text(t) => Self::Text(t),
-        })
     }
 }
 
@@ -432,6 +382,47 @@ mod tests {
             let back: (Binding, UiValue) = postcard::from_bytes(&bytes).unwrap();
             assert_eq!(back, (binding, value));
         }
+    }
+
+    // JSON writes the bare value; the binary form is the variant index, then
+    // the value.
+    #[test]
+    fn values_are_bare_in_json_and_indexed_in_binary() {
+        let all = [
+            (UiValue::Bool(true), serde_json::json!(true)),
+            (UiValue::Int(-3), serde_json::json!(-3)),
+            (UiValue::Float(1.5), serde_json::json!(1.5)),
+            (UiValue::Text("on".into()), serde_json::json!("on")),
+        ];
+        let bytes = |v: &UiValue| postcard::to_allocvec(v).unwrap();
+        for (value, json) in &all {
+            assert_eq!(&serde_json::to_value(value).unwrap(), json);
+        }
+        assert_eq!(
+            bytes(&all[0].0),
+            postcard::to_allocvec(&(0u32, true)).unwrap()
+        );
+        assert_eq!(
+            bytes(&all[1].0),
+            postcard::to_allocvec(&(1u32, -3i32)).unwrap()
+        );
+        assert_eq!(
+            bytes(&all[2].0),
+            postcard::to_allocvec(&(2u32, 1.5f32)).unwrap()
+        );
+        assert_eq!(
+            bytes(&all[3].0),
+            postcard::to_allocvec(&(3u32, "on")).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_value_of_no_kind_is_reported_under_the_types_name() {
+        let err = serde_json::from_value::<UiValue>(serde_json::json!([1])).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "data did not match any variant of untagged enum UiValue"
+        );
     }
 
     #[test]

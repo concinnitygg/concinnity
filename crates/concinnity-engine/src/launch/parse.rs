@@ -166,7 +166,11 @@ impl LaunchArgs {
                 );
             }
             ("graphics-api", Some(value)) => {
-                self.graphics_api = Some(Platform::from_key(value).ok_or_else(|| bad(value))?);
+                self.graphics_api = Some(
+                    Platform::from_key(value)
+                        .filter(|p| Platform::NATIVE.contains(p))
+                        .ok_or_else(|| bad(value))?,
+                );
             }
             ("window-mode", Some(value)) => {
                 self.window_mode = Some(
@@ -460,6 +464,7 @@ mod tests {
             ("limit-fps", "fast"),
             ("graphics-quality", "max"),
             ("graphics-api", "opengl"),
+            ("graphics-api", "webgpu"),
             ("window-mode", "maximized"),
             ("aa-mode", "smaa"),
             ("upscaler", "metalfx"),
@@ -523,12 +528,12 @@ mod tests {
         assert_eq!(LaunchArgs::NONE.stop_at(), None);
     }
 
-    // The flag names every platform by its key, and only those.
+    // The flag names every native platform by its key, and only those.
     #[test]
     fn every_graphics_api_is_named_by_its_key() {
-        let keys: Vec<&str> = Platform::ALL.iter().map(|p| p.key()).collect();
+        let keys: Vec<&str> = Platform::NATIVE.iter().map(|p| p.key()).collect();
         assert_eq!(keys, GRAPHICS_API_VALUES);
-        for platform in Platform::ALL {
+        for platform in Platform::NATIVE {
             let args = parse(&["--graphics-api", platform.key()]).unwrap();
             assert_eq!(args.graphics_api, Some(platform));
         }

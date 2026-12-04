@@ -6,9 +6,9 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "GPU backends (Metal, Vulkan, DirectX) behind a device facade for Concinnity"
+description = "GPU backends (Metal, Vulkan, DirectX, WebGPU) behind a device facade for Concinnity"
 readme = "README.md"
-keywords = ["gamedev", "vulkan", "metal", "directx", "concinnity"]
+keywords = ["gamedev", "vulkan", "metal", "webgpu", "concinnity"]
 categories = ["game-engines", "rendering::graphics-api"]
 include = [
     "/README.md",
@@ -22,27 +22,53 @@ vulkan = ["dep:ash", "dep:libloading"]
 [dependencies]
 concinnity-engine = { workspace = true }
 concinnity-core = { workspace = true }
-concinnity-host = { workspace = true }
 concinnity-shader = { workspace = true }
 
 bytemuck = { workspace = true, features = ["derive"] }
+tracing = { workspace = true, features = ["std"] }
+
+# Only the native GPU backends use these.
+[target.'cfg(not(any(target_family = "wasm", target_os = "android", all(target_vendor = "apple", not(target_os = "macos")))))'.dependencies]
+concinnity-host = { workspace = true }
 hex = { workspace = true }
 png = { workspace = true }
 rayon = { workspace = true }
-tracing = { workspace = true, features = ["std"] }
 sha2 = { workspace = true }
 
-[target.'cfg(not(any(target_vendor = "apple", target_os = "windows")))'.dependencies]
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+concinnity-host = { workspace = true }
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = [
+    "AddEventListenerOptions",
+    "CssStyleDeclaration",
+    "Document",
+    "Element",
+    "Event",
+    "EventTarget",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "KeyboardEvent",
+    "MouseEvent",
+    "Navigator",
+    "Node",
+    "PointerEvent",
+    "WheelEvent",
+    "Window",
+] }
+wgpu = { workspace = true, features = ["std", "webgpu", "wgsl"] }
+
+[target.'cfg(not(any(target_vendor = "apple", target_os = "windows", target_os = "android", target_family = "wasm")))'.dependencies]
 ash = { workspace = true }
 libloading = { workspace = true }
 
-[target.'cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))'.dependencies]
+[target.'cfg(all(unix, not(any(target_vendor = "apple", target_os = "android", target_family = "wasm"))))'.dependencies]
 glfw = { workspace = true, features = ["vulkan", "x11", "wayland", "prebuilt-libs", "raw-window-handle-v0-6"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 ash = { workspace = true, optional = true }
 libloading = { workspace = true, optional = true }
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Threading", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_Storage_FileSystem", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Threading", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 ash = { workspace = true, optional = true }
@@ -64,18 +90,27 @@ objc2-core-foundation = { workspace = true }
 objc2-core-graphics = { workspace = true }
 
 [dev-dependencies]
+concinnity-engine = { workspace = true, features = ["test-support"] }
 # The layout guard reads a compiled module's decorations, on every backend.
 concinnity-shader = { workspace = true, features = ["spirv-cross"] }
 concinnity-testing = { workspace = true }
 
-[build-dependencies]
-concinnity-core = { workspace = true }
-concinnity-engine = { workspace = true }
-concinnity-shader = { workspace = true }
-concinnity-toolchain = { workspace = true }
+# The WebGPU backend's tests run on the desktop through wgpu's native layers:
+# Metal on macOS, DirectX 12 on Windows, Vulkan on Linux.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+pollster = { workspace = true }
+wgpu = { workspace = true, features = ["std", "wgsl", "metal"] }
 
-[target.'cfg(target_os = "macos")'.build-dependencies]
-concinnity-shader = { workspace = true, features = ["spirv-cross"] }
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+pollster = { workspace = true }
+wgpu = { workspace = true, features = ["std", "wgsl", "dx12"] }
+
+[target.'cfg(not(any(target_vendor = "apple", target_os = "windows", target_os = "android", target_family = "wasm")))'.dev-dependencies]
+pollster = { workspace = true }
+wgpu = { workspace = true, features = ["std", "wgsl", "vulkan"] }
+
+[build-dependencies]
+concinnity-toolchain = { workspace = true }
 
 [lints]
 workspace = true

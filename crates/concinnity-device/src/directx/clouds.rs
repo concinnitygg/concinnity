@@ -40,6 +40,7 @@ use super::com;
 use super::context::{DxContext, align256};
 use super::descriptor_slot::{DescriptorTables, SrvSlot};
 use super::error::map_hresult;
+use super::pipeline_env::DxPipelineEnv;
 use super::pso::{Blend, GraphicsPso, Raster, compute_pso};
 use super::root_sig::{RootSig, SamplerState, Visibility};
 use super::texture::{HDR_FORMAT, transition_barrier};
@@ -76,6 +77,18 @@ pub(in crate::directx) struct CloudSlots {
     pub gpu: [SrvSlot; CLOUD_SLOTS],
 }
 
+// The clouds' kernels and composite, rebuilt together.
+pub(in crate::directx) struct CloudPipelines {
+    noise: ID3D12PipelineState,
+    march: ID3D12PipelineState,
+    reconstruct: ID3D12PipelineState,
+    shadow: ID3D12PipelineState,
+    panorama: ID3D12PipelineState,
+    weather: ID3D12PipelineState,
+    reflect: ID3D12PipelineState,
+    composite: ID3D12PipelineState,
+}
+
 pub(in crate::directx) struct CloudState {
     // This frame's constants, `None` until a frame carries the clouds' inputs.
     params: Cell<Option<CloudParams>>,
@@ -95,16 +108,36 @@ pub(in crate::directx) struct CloudState {
     params_buffers: Vec<PooledBuffer>,
     params_ptrs: Vec<*mut u8>,
     noise_root_sig: ID3D12RootSignature,
-    noise_pso: ID3D12PipelineState,
     march_root_sig: ID3D12RootSignature,
-    march_pso: ID3D12PipelineState,
-    reconstruct_pso: ID3D12PipelineState,
-    shadow_pso: ID3D12PipelineState,
-    panorama_pso: ID3D12PipelineState,
-    weather_pso: ID3D12PipelineState,
-    reflect_pso: ID3D12PipelineState,
     composite_root_sig: ID3D12RootSignature,
-    composite_pso: ID3D12PipelineState,
+    pipelines: CloudPipelines,
+}
+
+// The cloud kernels and composite over their root signatures, from the sources
+// `hot_reload` selects. Init and a shader reload both build through it.
+fn build_cloud_pipelines(
+    env: &DxPipelineEnv,
+    noise_root_sig: &ID3D12RootSignature,
+    march: &ID3D12RootSignature,
+    composite_root_sig: &ID3D12RootSignature,
+    hot_reload: bool,
+) -> RenderResult<CloudPipelines> {
+    let (device, samples) = (&env.device, env.msaa_samples);
+    Ok(CloudPipelines {
+        noise: compute_pso(
+            device,
+            noise_root_sig,
+            &CLOUD_NOISE.compile(hot_reload)?,
+            CLOUD_NOISE.label,
+        )?,
+        march: depth_pso(device, march, &CLOUD_MARCH, samples, hot_reload)?,
+        reconstruct: depth_pso(device, march, &CLOUD_RECONSTRUCT, samples, hot_reload)?,
+        shadow: map_pso(device, march, &CLOUD_SHADOW, hot_reload)?,
+        panorama: map_pso(device, march, &CLOUD_PANORAMA, hot_reload)?,
+        weather: map_pso(device, march, &CLOUD_WEATHER, hot_reload)?,
+        reflect: map_pso(device, march, &CLOUD_REFLECT, hot_reload)?,
+        composite: composite_pso(device, composite_root_sig, samples, hot_reload)?,
+    })
 }
 
 fn create_texture(
@@ -424,7 +457,7 @@ impl CloudState {
         alloc: &DeviceAllocator,
         slots: CloudSlots,
         scene: [u32; 2],
-        msaa_samples: u32,
+        env: &DxPipelineEnv,
         hot_reload: bool,
     ) -> RenderResult<Self> {
         let device = alloc.device();
@@ -491,33 +524,15 @@ impl CloudState {
         }
 
         let noise_root_sig = noise_root_sig(device)?;
-        let noise_pso = compute_pso(
-            device,
-            &noise_root_sig,
-            &CLOUD_NOISE.compile(hot_reload)?,
-            CLOUD_NOISE.label,
-        )?;
         let march_root_sig = march_root_sig(device)?;
-        let march_pso = depth_pso(
-            device,
-            &march_root_sig,
-            &CLOUD_MARCH,
-            msaa_samples,
-            hot_reload,
-        )?;
-        let reconstruct_pso = depth_pso(
-            device,
-            &march_root_sig,
-            &CLOUD_RECONSTRUCT,
-            msaa_samples,
-            hot_reload,
-        )?;
-        let shadow_pso = map_pso(device, &march_root_sig, &CLOUD_SHADOW, hot_reload)?;
-        let panorama_pso = map_pso(device, &march_root_sig, &CLOUD_PANORAMA, hot_reload)?;
-        let weather_pso = map_pso(device, &march_root_sig, &CLOUD_WEATHER, hot_reload)?;
-        let reflect_pso = map_pso(device, &march_root_sig, &CLOUD_REFLECT, hot_reload)?;
         let composite_root_sig = composite_root_sig(device)?;
-        let composite_pso = composite_pso(device, &composite_root_sig, msaa_samples, hot_reload)?;
+        let pipelines = env.checked(build_cloud_pipelines(
+            env,
+            &noise_root_sig,
+            &march_root_sig,
+            &composite_root_sig,
+            hot_reload,
+        ))?;
         Ok(Self {
             params: Cell::new(None),
             schedule,
@@ -532,16 +547,9 @@ impl CloudState {
             params_buffers,
             params_ptrs,
             noise_root_sig,
-            noise_pso,
             march_root_sig,
-            march_pso,
-            reconstruct_pso,
-            shadow_pso,
-            panorama_pso,
-            weather_pso,
-            reflect_pso,
             composite_root_sig,
-            composite_pso,
+            pipelines,
         })
     }
 
@@ -561,47 +569,27 @@ impl CloudState {
         Ok(())
     }
 
-    // Rebuild every pipeline from the shader sources (shader hot reload).
-    pub(in crate::directx) fn rebuild_pipelines(
-        &mut self,
-        device: &ID3D12Device,
-        msaa_samples: u32,
-    ) -> RenderResult<()> {
-        let noise_pso = compute_pso(
-            device,
+    // The clouds' kernels and composite, rebuilt from the current sources over
+    // the live root signatures.
+    pub(in crate::directx) fn build_pipelines(
+        &self,
+        env: &DxPipelineEnv,
+        hot_reload: bool,
+    ) -> RenderResult<CloudPipelines> {
+        build_cloud_pipelines(
+            env,
             &self.noise_root_sig,
-            &CLOUD_NOISE.compile(true)?,
-            CLOUD_NOISE.label,
-        )?;
-        let march_pso = depth_pso(
-            device,
             &self.march_root_sig,
-            &CLOUD_MARCH,
-            msaa_samples,
-            true,
-        )?;
-        let reconstruct_pso = depth_pso(
-            device,
-            &self.march_root_sig,
-            &CLOUD_RECONSTRUCT,
-            msaa_samples,
-            true,
-        )?;
-        let shadow_pso = map_pso(device, &self.march_root_sig, &CLOUD_SHADOW, true)?;
-        let panorama_pso = map_pso(device, &self.march_root_sig, &CLOUD_PANORAMA, true)?;
-        let weather_pso = map_pso(device, &self.march_root_sig, &CLOUD_WEATHER, true)?;
-        let reflect_pso = map_pso(device, &self.march_root_sig, &CLOUD_REFLECT, true)?;
-        let composite_pso = composite_pso(device, &self.composite_root_sig, msaa_samples, true)?;
-        self.noise_pso = noise_pso;
-        self.march_pso = march_pso;
-        self.reconstruct_pso = reconstruct_pso;
-        self.shadow_pso = shadow_pso;
-        self.panorama_pso = panorama_pso;
-        self.weather_pso = weather_pso;
-        self.reflect_pso = reflect_pso;
-        self.composite_pso = composite_pso;
+            &self.composite_root_sig,
+            hot_reload,
+        )
+    }
+
+    // Install rebuilt pipelines; the noise volume is rebuilt with the new
+    // kernel.
+    pub(in crate::directx) fn swap_pipelines(&mut self, p: CloudPipelines) {
+        self.pipelines = p;
         self.schedule.rebuild_noise();
-        Ok(())
     }
 
     // This frame's constants for `settings` and `frame` seen from `view`,
@@ -667,7 +655,7 @@ impl CloudState {
             // SAFETY: the noise root signature is owned by `clouds`.
             unsafe { cmd.SetComputeRootSignature(&self.noise_root_sig) };
             // SAFETY: the noise PSO is owned by `clouds` and matches the root signature above.
-            unsafe { cmd.SetPipelineState(&self.noise_pso) };
+            unsafe { cmd.SetPipelineState(&self.pipelines.noise) };
             // SAFETY: table 0 of the noise root signature takes the volume's UAV, which lives in
             // the heap set above.
             unsafe { cmd.set_compute_srv_table(0, self.slots.gpu[NOISE_UAV]) };
@@ -679,20 +667,20 @@ impl CloudState {
         }
         let weather = (
             &self.weather,
-            &self.weather_pso,
+            &self.pipelines.weather,
             WEATHER_UAV,
             WEATHER_GROUP.groups(threads.weather),
         );
         let maps = [
             (
                 &self.shadow,
-                &self.shadow_pso,
+                &self.pipelines.shadow,
                 SHADOW_UAV,
                 SHADOW_GROUP.groups(threads.shadow),
             ),
             (
                 &self.panorama,
-                &self.panorama_pso,
+                &self.pipelines.panorama,
                 PANORAMA_UAV,
                 PANORAMA_GROUP.groups(threads.panorama),
             ),
@@ -778,7 +766,7 @@ impl<'a> ReflectedSky<'a> {
         bind_march(cmd, clouds, self.inputs, self.params_gva);
         // SAFETY: the reflected sky's PSO is owned by `clouds` and matches the bound root
         // signature.
-        unsafe { cmd.SetPipelineState(&clouds.reflect_pso) };
+        unsafe { cmd.SetPipelineState(&clouds.pipelines.reflect) };
         // SAFETY: table 6 takes the reflection output's UAV in the bound heap; the caller left the
         // output in UNORDERED_ACCESS.
         unsafe { cmd.set_compute_srv_table(6, targets.output_uav) };
@@ -835,7 +823,7 @@ impl DxContext {
         unsafe { cmd.ResourceBarrier(&[open(&clouds.marched), open(&clouds.front)]) };
         bind_march(cmd, clouds, inputs, params_gva);
         // SAFETY: the march PSO is owned by `clouds` and matches the root signature bound above.
-        unsafe { cmd.SetPipelineState(&clouds.march_pso) };
+        unsafe { cmd.SetPipelineState(&clouds.pipelines.march) };
         // SAFETY: table 6 takes the march's UAV in the heap set above.
         unsafe { cmd.set_compute_srv_table(6, clouds.slots.gpu[MARCHED_UAV]) };
         let [x, y, z] = MARCH_GROUP.groups(threads.march);
@@ -847,7 +835,7 @@ impl DxContext {
             cmd.ResourceBarrier(&[close(&clouds.marched), close(&clouds.front), open(target)]);
         };
         // SAFETY: the reconstruction PSO is owned by `clouds` and matches the bound root signature.
-        unsafe { cmd.SetPipelineState(&clouds.reconstruct_pso) };
+        unsafe { cmd.SetPipelineState(&clouds.pipelines.reconstruct) };
         // SAFETY: table 6 takes this frame's target's UAV in the bound heap.
         unsafe { cmd.set_compute_srv_table(6, clouds.slots.gpu[TARGET_UAV[write]]) };
         // SAFETY: table 8 takes the previous frame's target's SRV in the bound heap; it rests
@@ -904,7 +892,7 @@ impl DxContext {
         // SAFETY: setting the topology only needs a recording command list.
         unsafe { cmd.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) };
         // SAFETY: the composite PSO is owned by `clouds` and outlives the recording.
-        unsafe { cmd.SetPipelineState(&clouds.composite_pso) };
+        unsafe { cmd.SetPipelineState(&clouds.pipelines.composite) };
         // SAFETY: the composite root signature is owned by `clouds` and matches the PSO above.
         unsafe { cmd.SetGraphicsRootSignature(&clouds.composite_root_sig) };
         // SAFETY: the descriptor heap is owned by `self.descriptors` and outlives the frame.

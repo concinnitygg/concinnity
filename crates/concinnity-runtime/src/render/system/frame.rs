@@ -11,8 +11,8 @@ use concinnity_engine::input::snapshot::InputPacket;
 use concinnity_engine::render::backend::RenderBackend;
 use concinnity_engine::render::frame::outcome::{self, Submitted};
 use concinnity_engine::render::frame::snapshot::RenderSnapshot;
+use concinnity_host::clock::Instant;
 use concinnity_host::clock::micros_since;
-use std::time::Instant;
 
 use super::{GraphicsSystem, backend, screenshot, submit};
 
@@ -83,7 +83,7 @@ impl GraphicsSystem {
         // deposit it for the next tick's InputSystem, which runs before
         // anything else reads input.
         if result == StepResult::Continue {
-            deposit_input(ctx, backend.sample_input());
+            deposit_input(ctx, backend.window_mut().sample_input());
         }
 
         result

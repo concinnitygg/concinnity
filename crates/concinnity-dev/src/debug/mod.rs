@@ -20,7 +20,7 @@
 //! `{"ok":false,"error":"..."}`.
 
 // Submodules:
-//   wire       the listener and the per-frame drive; coverage-excluded
+//   server     the listener and the per-frame drive
 //   catalog    the verb table and the entry point that answers a call
 //   verb       the vocabulary a verb is declared in: params, schema, checks
 //   verbs      the verbs themselves, grouped by what they reach
@@ -28,20 +28,15 @@
 //   queue      the jobs handlers queue for the engine thread
 //   state      the shared world-snapshot data model
 //   hot_reload asset / shader / .jsonl reload machinery
-//
-// The `wire` submodule holds everything that can only run against a live socket
-// and a live engine. It is excluded from coverage like the per-backend GPU
-// directories; the logic it wraps lives in the modules above and in
-// `crate::mcp`, which are unit-tested without a running process.
 mod call;
 pub(crate) mod catalog;
 pub(crate) mod handoff;
 pub(crate) mod hot_reload;
 mod memory;
 mod queue;
+mod server;
 pub(crate) mod state;
 pub(crate) mod verb;
 mod verbs;
-mod wire;
 
-pub(crate) use wire::DebugServer;
+pub(crate) use server::DebugServer;

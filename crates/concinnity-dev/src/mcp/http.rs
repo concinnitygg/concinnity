@@ -8,21 +8,16 @@
 //! rebinding. Everything here works over a `BufRead` / `Write` pair, so the
 //! whole surface is exercised without a socket.
 
-use std::io::{BufRead, Read, Write};
+use std::io::{BufRead, Write};
 
 use super::server::{Executor, Server};
+use crate::http::{HeadError, is_local_host, path_of, read_head};
 
 /// The one resource this server exposes.
 const PATH: &str = "/mcp";
 
 /// Largest body accepted, so a stray connection cannot exhaust memory.
 const MAX_BODY: usize = 1 << 20;
-
-/// Longest request or header line accepted, terminator included.
-const MAX_LINE: usize = 8 << 10;
-
-/// Most header fields accepted in one request.
-const MAX_HEADERS: usize = 64;
 
 /// Why a request was refused before any protocol work.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -95,56 +90,28 @@ where
 
 /// Read one HTTP/1.1 request and report the JSON-RPC body it carried.
 pub(super) fn read_request<R: BufRead>(input: &mut R) -> Incoming {
-    let start = match read_line(input) {
-        Ok(line) => line,
-        Err(refusal) => return Incoming::Refused(refusal),
+    let head = match read_head(input) {
+        Ok(Some(head)) => head,
+        Ok(None) => return Incoming::Empty,
+        Err(HeadError::Malformed) => return Incoming::Refused(Refusal::Malformed),
+        Err(HeadError::TooLarge) => return Incoming::Refused(Refusal::HeadersTooLarge),
     };
-    if start.trim().is_empty() {
-        return Incoming::Empty;
-    }
-
-    let mut fields = start.split_whitespace();
-    let (Some(method), Some(target)) = (fields.next(), fields.next()) else {
-        return Incoming::Refused(Refusal::Malformed);
+    let length = match head.header("content-length").map(str::parse::<usize>) {
+        Some(Ok(length)) => Some(length),
+        Some(Err(_)) => return Incoming::Refused(Refusal::Malformed),
+        None => None,
     };
 
-    let mut length: Option<usize> = None;
-    let mut origin: Option<String> = None;
-    let mut headers = 0usize;
-    loop {
-        let line = match read_line(input) {
-            Ok(line) => line,
-            Err(refusal) => return Incoming::Refused(refusal),
-        };
-        let line = line.trim_end_matches(['\r', '\n']);
-        if line.is_empty() {
-            break;
-        }
-        headers += 1;
-        if headers > MAX_HEADERS {
-            return Incoming::Refused(Refusal::HeadersTooLarge);
-        }
-        let Some((name, value)) = line.split_once(':') else {
-            return Incoming::Refused(Refusal::Malformed);
-        };
-        let value = value.trim();
-        match name.trim().to_ascii_lowercase().as_str() {
-            "content-length" => match value.parse::<usize>() {
-                Ok(n) => length = Some(n),
-                Err(_) => return Incoming::Refused(Refusal::Malformed),
-            },
-            "origin" => origin = Some(value.to_string()),
-            _ => {}
-        }
-    }
-
-    if origin.is_some_and(|value| !is_local_origin(&value)) {
+    if head
+        .header("origin")
+        .is_some_and(|value| !is_local_origin(value))
+    {
         return Incoming::Refused(Refusal::ForeignOrigin);
     }
-    if path_of(target) != PATH {
+    if path_of(&head.target) != PATH {
         return Incoming::Refused(Refusal::UnknownPath);
     }
-    if !method.eq_ignore_ascii_case("POST") {
+    if !head.method.eq_ignore_ascii_case("POST") {
         return Incoming::Refused(Refusal::WrongMethod);
     }
     let Some(length) = length else {
@@ -164,52 +131,14 @@ pub(super) fn read_request<R: BufRead>(input: &mut R) -> Incoming {
     }
 }
 
-// One line including its terminator, read no further than `MAX_LINE` bytes.
-// An empty read is a clean EOF, reported as an empty line.
-fn read_line<R: BufRead>(input: &mut R) -> Result<String, Refusal> {
-    let mut line = String::new();
-    let read = input
-        .by_ref()
-        .take(MAX_LINE as u64)
-        .read_line(&mut line)
-        .map_err(|_| Refusal::Malformed)?;
-    if read == MAX_LINE && !line.ends_with('\n') {
-        return Err(Refusal::HeadersTooLarge);
-    }
-    Ok(line)
-}
-
-// The path of a request target, dropping any query string. An absolute-form
-// target (`http://host/mcp`) carries the same path after its authority.
-fn path_of(target: &str) -> &str {
-    let path = target.split(['?', '#']).next().unwrap_or(target);
-    match path.split_once("://") {
-        Some((_, rest)) => match rest.find('/') {
-            Some(at) => &rest[at..],
-            None => "/",
-        },
-        None => path,
-    }
-}
-
 // True for an origin that names this machine. Anything else is a page served
 // from elsewhere reaching for the debug port, which this server never answers.
 fn is_local_origin(origin: &str) -> bool {
     let Some((scheme, rest)) = origin.split_once("://") else {
         return false;
     };
-    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
-        return false;
-    }
-    let host = match rest.strip_prefix('[') {
-        // An IPv6 literal keeps its brackets; the port follows the closer.
-        Some(inside) => match inside.split_once(']') {
-            Some((address, _)) => address,
-            None => return false,
-        },
-        None => rest.split(':').next().unwrap_or(rest),
-    };
-    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+    (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        && is_local_host(rest)
 }
 
 fn write_head<W: Write>(
@@ -358,34 +287,10 @@ mod tests {
         assert_eq!(incoming(&text), Incoming::Refused(Refusal::TooLarge));
     }
 
+    // A head past the shared reader's caps is refused as too large.
     #[test]
-    fn an_endless_request_line_is_refused_at_the_line_cap() {
-        let text = format!("POST /{} HTTP/1.1\r\n\r\n", "a".repeat(MAX_LINE));
-        assert_eq!(incoming(&text), Incoming::Refused(Refusal::HeadersTooLarge));
-    }
-
-    #[test]
-    fn an_endless_header_line_is_refused_at_the_line_cap() {
-        let headers = format!("X-Pad: {}\r\n", "a".repeat(MAX_LINE));
-        assert_eq!(
-            incoming(&request("POST", PATH, &headers, "{}")),
-            Incoming::Refused(Refusal::HeadersTooLarge)
-        );
-    }
-
-    #[test]
-    fn a_header_line_just_under_the_cap_is_read() {
-        let pad = "a".repeat(MAX_LINE - "X-Pad: \r\n".len());
-        let headers = format!("X-Pad: {pad}\r\n");
-        assert!(matches!(
-            incoming(&request("POST", PATH, &headers, "{}")),
-            Incoming::Body(_)
-        ));
-    }
-
-    #[test]
-    fn too_many_header_fields_are_refused() {
-        let headers = "X-Pad: 1\r\n".repeat(MAX_HEADERS);
+    fn a_head_past_the_caps_is_refused_as_too_large() {
+        let headers = format!("X-Pad: {}\r\n", "a".repeat(1 << 16));
         assert_eq!(
             incoming(&request("POST", PATH, &headers, "{}")),
             Incoming::Refused(Refusal::HeadersTooLarge)

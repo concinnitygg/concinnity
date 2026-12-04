@@ -1,30 +1,37 @@
 //! The prebuilt player a bundle ships: where it is, which platforms it was built for, and the libraries it needs beside it.
 
 use concinnity_cook::platform::{Platform, PlatformSet};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::{fs, io};
 
-use super::files::copy_tree;
+/// Where an export runs: on this machine, or in a web browser.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Destination {
+    Host,
+    Web,
+}
 
-// Reject a target that is not the platform this `cn` was built for. Cross-
-// platform export is not supported yet: the runtime player is a single compiled
-// binary and cooked blobs embed platform-native shaders, so a bundle can only
-// target the host.
-pub(super) fn check_target_platform(platform: Option<&str>) -> io::Result<()> {
+// The destination `platform` names, or this machine when none is named. A
+// native bundle can only target the host: the runtime player is a single
+// compiled binary and cooked blobs embed platform-native shaders. A web export
+// runs in any browser, so any host exports it.
+pub(super) fn export_destination(platform: Option<&str>) -> io::Result<Destination> {
     let Some(requested) = platform else {
-        return Ok(());
+        return Ok(Destination::Host);
     };
     let host = std::env::consts::OS;
-    if normalize_platform(requested) == host {
-        return Ok(());
+    match normalize_platform(requested) {
+        "web" => Ok(Destination::Web),
+        named if named == host => Ok(Destination::Host),
+        _ => Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "cross-platform export is not supported yet: this `concinnity` targets '{host}' \
+                 and the web. Run `concinnity export` on a {requested} machine to produce a \
+                 {requested} build."
+            ),
+        )),
     }
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        format!(
-            "cross-platform export is not supported yet: this `concinnity` targets '{host}'. \
-             Run `concinnity export` on a {requested} machine to produce a {requested} build."
-        ),
-    ))
 }
 
 pub(super) fn normalize_platform(p: &str) -> &str {
@@ -32,6 +39,7 @@ pub(super) fn normalize_platform(p: &str) -> &str {
         "mac" | "macos" | "osx" | "darwin" => "macos",
         "win" | "windows" => "windows",
         "linux" => "linux",
+        "web" | "browser" | "webgpu" => "web",
         // Unknown values fall through and simply won't match the host.
         _ => "",
     }
@@ -67,9 +75,11 @@ pub(super) const RUNTIME_PLATFORM_MARKER: &[u8] = b"cn-runtime-platform:";
 // Read the runtime player's stamped shader platforms by scanning its binary for
 // the backend marker. Returns None for an unstamped runtime, warning once so the
 // skipped backend check is visible.
-pub(super) fn read_runtime_platforms(runtime: &Path) -> io::Result<Option<PlatformSet>> {
-    let bytes = fs::read(runtime)?;
-    let Some(token) = find_platform_stamp(&bytes) else {
+pub(super) fn read_runtime_platforms(
+    bytes: &[u8],
+    runtime: &Path,
+) -> io::Result<Option<PlatformSet>> {
+    let Some(token) = find_platform_stamp(bytes) else {
         eprintln!(
             "warning: no backend stamp found in {}; skipping the runtime/cook \
              backend check (rebuild `concinnity-player` to enable it)",
@@ -148,6 +158,52 @@ pub(super) fn find_platform_stamp(bytes: &[u8]) -> Option<String> {
     }
 }
 
+/// How to rebuild the native player to match this `concinnity`.
+pub(super) const REBUILD_NATIVE_PLAYER: &str =
+    "Build `concinnity` and `concinnity-player` from the same source (`cargo build`).";
+
+// Refuse a player whose shader stamp is not `ours`: the shaders this `cn`
+// compiles for the bundle would be refused by it, and it carries no compiler to
+// fall back on. `rebuild` says how to rebuild the player to match.
+pub(super) fn verify_runtime_shader_stamp(
+    bytes: &[u8],
+    runtime: &Path,
+    ours: u64,
+    rebuild: &str,
+) -> io::Result<()> {
+    let found = find_shader_stamp(bytes);
+    if found == Some(ours) {
+        return Ok(());
+    }
+    let theirs = found.map_or_else(
+        || "no shader stamp".to_string(),
+        |s| format!("shader stamp {s:016x}"),
+    );
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "runtime/export shader mismatch: {} carries {theirs}, but this `concinnity` compiles \
+             shaders stamped {ours:016x}. {rebuild}",
+            runtime.display()
+        ),
+    ))
+}
+
+// The shader stamp after the marker, or None when the marker or its 16 hex
+// digits are absent.
+pub(super) fn find_shader_stamp(bytes: &[u8]) -> Option<u64> {
+    let start = find_subslice(bytes, concinnity_runtime::SHADER_STAMP_MARKER)?
+        + concinnity_runtime::SHADER_STAMP_MARKER.len();
+    let digits = bytes.get(start..start + 16)?;
+    if !digits
+        .iter()
+        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
+    {
+        return None;
+    }
+    u64::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()
+}
+
 // Index of the first occurrence of `needle` in `haystack`, or None.
 pub(super) fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || haystack.len() < needle.len() {
@@ -158,11 +214,12 @@ pub(super) fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 // A human-facing label for a shader-platform key.
 pub(super) fn backend_label(platform_key: &str) -> &str {
-    match platform_key {
-        "metal" => "Metal (MSL)",
-        "directx" => "DirectX (DXIL)",
-        "vulkan" => "Vulkan (SPIR-V)",
-        other => other,
+    match Platform::from_key(platform_key) {
+        Some(Platform::Metal) => "Metal (MSL)",
+        Some(Platform::DirectX) => "DirectX (DXIL)",
+        Some(Platform::Vulkan) => "Vulkan (SPIR-V)",
+        Some(Platform::WebGpu) => "WebGPU (WGSL)",
+        None => platform_key,
     }
 }
 
@@ -173,60 +230,4 @@ pub(super) fn exe_file_name(stem: &str) -> String {
     } else {
         stem.to_string()
     }
-}
-
-// Copy the runtime player's sibling native libraries into the bundle beside the
-// exe, so the bundle carries everything the player needs to launch. On Windows
-// the graphics-SDK runtime DLLs (FidelityFX / XeSS / DLSS / DXC) sit beside the
-// built runtime binary, and the Agility SDK D3D12 runtime lives in a `D3D12/`
-// subdir that the exe's `D3D12SDKPath` export points at (`.\D3D12\`). A strict
-// no-op on macOS and Linux, where the runtime links only system frameworks /
-// libraries (no sibling `.dll`, no `D3D12/`).
-//
-// `runtime_platforms` are the player's stamped shader platforms. The `D3D12/` dir
-// is meaningful only to a DirectX player -- its `D3D12SDKPath` export is gated
-// on the DX backend, so a Vulkan or Metal player never references it. It is
-// copied only for a DX (or unstamped, so unknown) runtime, keeping a Vulkan
-// bundle from carrying an inert Agility runtime when built in a target dir
-// shared with a DX build.
-pub(super) fn copy_runtime_sidecars(
-    runtime: &Path,
-    runtime_platforms: Option<PlatformSet>,
-    dest_dir: &Path,
-) -> io::Result<()> {
-    let Some(src_dir) = runtime.parent() else {
-        return Ok(());
-    };
-    // Sibling DLLs (the Windows graphics-SDK runtimes). Matched by extension so
-    // the set can change without export knowing backend specifics.
-    for entry in fs::read_dir(src_dir)? {
-        let path = entry?.path();
-        let is_dll = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("dll"));
-        if is_dll
-            && path.is_file()
-            && let Some(name) = path.file_name()
-        {
-            fs::copy(&path, dest_dir.join(name))?;
-        }
-    }
-    // The Agility SDK D3D12 runtime, resolved by the exe relative to itself.
-    // Only a DX player looks for it (see above).
-    if runtime_wants_d3d12(runtime_platforms) {
-        let d3d12 = src_dir.join("D3D12");
-        if d3d12.is_dir() {
-            copy_tree(&d3d12, &dest_dir.join("D3D12"))?;
-        }
-    }
-    Ok(())
-}
-
-// Whether a player with the given stamped platforms references the `D3D12/`
-// Agility runtime: one carrying DirectX does, a Vulkan or Metal player never
-// does, and an unstamped (unknown) runtime is treated as maybe-DX so nothing it
-// needs is dropped.
-pub(super) fn runtime_wants_d3d12(runtime_platforms: Option<PlatformSet>) -> bool {
-    runtime_platforms.is_none_or(|set| set.contains(Platform::DirectX))
 }

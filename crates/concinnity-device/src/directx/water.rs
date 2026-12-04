@@ -11,22 +11,25 @@
 //! `builtin_shaders`; the ray-traced fragment needs shader model 6.5 for its
 //! inline ray query, the base pair 6.0.
 
-use concinnity_engine::environment::planet::Rebase;
 use concinnity_engine::environment::water::WaterBody;
 use concinnity_engine::render::backend::PlanetReshape;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::environment::water::frame::WaterMotion;
+use concinnity_engine::render::environment::water::host::{OceanFacts, WaterHost};
+use concinnity_engine::render::environment::water::wake::WakeHistory;
+use concinnity_engine::render::shader::programs::ShaderProgram;
+use concinnity_engine::render::transparent::producer::TraceBuild;
 use windows::Win32::Graphics::Direct3D12::*;
 
 use super::allocator::DeviceAllocator;
 use crate::directx::builtin_shaders;
 use crate::directx::builtin_shaders::CompileProgram;
-use crate::directx::context::{DxContext, dump_on_err};
+use crate::directx::context::DxContext;
+use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::transparent::{
-    RecordUpload, ShapePsos, TransparentProducer, TransparentResources, create_transparent_pso,
-    upload_record,
+    ProducerPipelines, RecordUpload, ShapePsos, TransparentProducer, TransparentResources,
+    create_transparent_pso, upload_record,
 };
-use concinnity_engine::render::shader::programs::ShaderProgram;
 
 // The programs one water shape draws with: a rectangle's, or a planet sea's.
 struct WaterPrograms {
@@ -72,22 +75,6 @@ fn compile_water_shaders(
     Ok((vs, ps))
 }
 
-// Rebuild the water PSO against fresh shader source. Called from the DirectX
-// shader hot-reload pass; the root signature is reused.
-pub(in crate::directx) fn rebuild_water_pso(
-    device: &ID3D12Device,
-    root_sig: &ID3D12RootSignature,
-    msaa_samples: u32,
-    hot_reload: bool,
-    info_queue: Option<&ID3D12InfoQueue>,
-) -> RenderResult<ID3D12PipelineState> {
-    let (vs, ps) = compile_water_shaders(&RECTANGLE, msaa_samples, hot_reload)?;
-    dump_on_err(
-        info_queue,
-        create_transparent_pso(device, root_sig, &vs, &ps),
-    )
-}
-
 // DXIL for the two RT water fragments, plus the vertex stage they share with the
 // base pass (both root signatures put the transparent view CBV at b0 and the
 // per-record params at b1).
@@ -115,16 +102,34 @@ fn compile_water_rt_shaders(
 }
 
 // What building the water producer needs from the pass that owns it: the
-// allocator, the two shared root signatures (the RT one is `None` on a non-DXR
-// GPU), and the render-state / hot-reload toggles.
+// allocator, the pipeline environment, the two shared root signatures (the RT
+// one is `None` on a non-DXR GPU), and the hot-reload toggle.
 #[derive(Clone, Copy)]
 pub(in crate::directx) struct WaterBuild<'a> {
     pub alloc: &'a DeviceAllocator,
+    pub env: &'a DxPipelineEnv,
     pub root_sig: &'a ID3D12RootSignature,
     pub rt_root_sig: Option<&'a ID3D12RootSignature>,
-    pub msaa_samples: u32,
     pub hot_reload: bool,
-    pub info_queue: Option<&'a ID3D12InfoQueue>,
+}
+
+// How each water shape's trace variants build: the rectangle's, and a planet
+// sea's pair when a surface is one.
+#[derive(Clone, Copy)]
+pub(in crate::directx) struct WaterTraces {
+    rectangle: TraceBuild,
+    sea: Option<[TraceBuild; 2]>,
+}
+
+impl WaterTraces {
+    // Exactly the variants `live` built.
+    pub(in crate::directx) fn matching(live: &ProducerPipelines) -> Self {
+        let traced = |shape: &ShapePsos| TraceBuild::matching(shape.flat_rt.is_some());
+        Self {
+            rectangle: traced(&live.shape),
+            sea: live.sea.as_ref().map(|pair| pair.each_ref().map(traced)),
+        }
+    }
 }
 
 // Build the water pipelines and one record per surface. The RT pair builds
@@ -137,12 +142,25 @@ pub(in crate::directx) fn build_water_producer(
     planar_slots: &[Option<usize>],
 ) -> RenderResult<TransparentProducer> {
     let alloc = build.alloc;
-    let rectangle = build.shape(&RECTANGLE)?;
-    let sea = surfaces
-        .iter()
-        .any(|b| b.sea.is_some())
-        .then(|| -> RenderResult<_> { Ok([build.shape(&SEA)?, build.shape(&SEA_DAYLIGHT)?]) })
-        .transpose()?;
+    let trace = if build.rt_root_sig.is_some() {
+        TraceBuild::Try
+    } else {
+        TraceBuild::Skip
+    };
+    let traces = WaterTraces {
+        rectangle: trace,
+        sea: surfaces
+            .iter()
+            .any(|b| b.sea.is_some())
+            .then_some([trace; 2]),
+    };
+    let pipelines = build_water_pipelines(
+        build.env,
+        build.root_sig,
+        build.rt_root_sig,
+        traces,
+        build.hot_reload,
+    )?;
 
     let mut records = Vec::with_capacity(surfaces.len());
     let mut water = Vec::with_capacity(surfaces.len());
@@ -166,113 +184,71 @@ pub(in crate::directx) fn build_water_producer(
     }
 
     Ok(TransparentProducer {
-        shape: rectangle,
-        reflection_flat: None,
-        reflection_textured: None,
-        sea,
+        pipelines,
         records,
         water,
     })
 }
 
-impl WaterBuild<'_> {
-    // A shape's PSOs. The RT pair is built whenever the pass has an RT root
-    // signature; a compile failure leaves it absent and the base probe /
-    // planar path runs.
-    fn shape(&self, programs: &WaterPrograms) -> RenderResult<ShapePsos> {
-        let (vs, ps) = compile_water_shaders(programs, self.msaa_samples, self.hot_reload)?;
-        let pso = dump_on_err(
-            self.info_queue,
-            create_transparent_pso(self.alloc.device(), self.root_sig, &vs, &ps),
-        )?;
-        let (flat_rt_pso, textured_rt_pso) = match self.rt_root_sig {
-            Some(sig) => match self.shape_rt(programs, sig) {
-                Ok(pair) => (Some(pair.0), Some(pair.1)),
-                Err(e) => {
-                    tracing::warn!(
-                        "water RT reflection pipeline build failed ({e}); \
-                         using the probe/planar water path"
-                    );
-                    (None, None)
-                }
-            },
-            None => (None, None),
-        };
-        Ok(ShapePsos {
-            base: pso,
-            flat_rt: flat_rt_pso,
-            textured_rt: textured_rt_pso,
-        })
-    }
+// The water PSOs over the pass's root signatures: the rectangle's, and a planet
+// sea's pair when `traces` asks for it, each traced as `traces` says, from the
+// sources `hot_reload` selects. Init and a shader reload both build through it.
+pub(in crate::directx) fn build_water_pipelines(
+    env: &DxPipelineEnv,
+    root_sig: &ID3D12RootSignature,
+    rt_root_sig: Option<&ID3D12RootSignature>,
+    traces: WaterTraces,
+    hot_reload: bool,
+) -> RenderResult<ProducerPipelines> {
+    let shape =
+        |programs, trace| build_shape_psos(env, root_sig, rt_root_sig, programs, trace, hot_reload);
+    Ok(ProducerPipelines {
+        shape: shape(&RECTANGLE, traces.rectangle)?,
+        reflection_flat: None,
+        reflection_textured: None,
+        sea: traces
+            .sea
+            .map(|[lean, daylight]| -> RenderResult<_> {
+                Ok([shape(&SEA, lean)?, shape(&SEA_DAYLIGHT, daylight)?])
+            })
+            .transpose()?,
+    })
+}
 
-    // Compile and build a shape's flat + textured RT PSOs against the pass's
-    // RT root signature. Both use the same render state as the base PSO.
-    fn shape_rt(
-        &self,
-        programs: &WaterPrograms,
-        rt_root_sig: &ID3D12RootSignature,
-    ) -> RenderResult<(ID3D12PipelineState, ID3D12PipelineState)> {
-        let shaders = compile_water_rt_shaders(programs, self.msaa_samples, self.hot_reload)?;
-        let flat = dump_on_err(
-            self.info_queue,
-            create_transparent_pso(
-                self.alloc.device(),
-                rt_root_sig,
-                &shaders.vs,
-                &shaders.flat_ps,
-            ),
-        )?;
-        let textured = dump_on_err(
-            self.info_queue,
-            create_transparent_pso(
-                self.alloc.device(),
-                rt_root_sig,
-                &shaders.vs,
-                &shaders.textured_ps,
-            ),
-        )?;
-        Ok((flat, textured))
-    }
+// One shape's PSOs: the base, and the flat + textured RT pair as `trace` asks
+// when the pass has an RT root signature. Both RT PSOs use the base's render
+// state.
+fn build_shape_psos(
+    env: &DxPipelineEnv,
+    root_sig: &ID3D12RootSignature,
+    rt_root_sig: Option<&ID3D12RootSignature>,
+    programs: &WaterPrograms,
+    trace: TraceBuild,
+    hot_reload: bool,
+) -> RenderResult<ShapePsos> {
+    let device = &env.device;
+    let (vs, ps) = compile_water_shaders(programs, env.msaa_samples, hot_reload)?;
+    let base = env.checked(create_transparent_pso(device, root_sig, &vs, &ps))?;
+    let traced = match rt_root_sig {
+        Some(sig) => trace.run("water RT pipelines", || {
+            let shaders = compile_water_rt_shaders(programs, env.msaa_samples, hot_reload)?;
+            let pso = |ps: &[u8]| env.checked(create_transparent_pso(device, sig, &shaders.vs, ps));
+            Ok((pso(&shaders.flat_ps)?, pso(&shaders.textured_ps)?))
+        })?,
+        None => None,
+    };
+    let (flat_rt, textured_rt) = match traced {
+        Some((flat, textured)) => (Some(flat), Some(textured)),
+        None => (None, None),
+    };
+    Ok(ShapePsos {
+        base,
+        flat_rt,
+        textured_rt,
+    })
 }
 
 impl DxContext {
-    // Carry the water surfaces and the wake into the frame the world moved
-    // to.
-    pub(in crate::directx) fn rebase_transparent_water(&mut self, rebase: &Rebase) {
-        if let Some(water) = self
-            .transparent
-            .as_mut()
-            .and_then(TransparentResources::water_mut)
-        {
-            water.rebase_water(rebase);
-        }
-        self.wake.rebase(rebase);
-    }
-
-    // Advance the wake to this frame when a sea runs one and the `WaterSim`
-    // node runs this frame (`simulated`), so the node and the draws read the
-    // same frame of it; otherwise the draws read no wake.
-    pub(in crate::directx) fn prepare_water_wake(
-        &mut self,
-        camera: [f32; 3],
-        time: f64,
-        simulated: bool,
-        stirs: &[concinnity_engine::environment::water::stir::WaterStir],
-    ) {
-        let wakes = simulated
-            && self
-                .water_sim
-                .as_ref()
-                .is_some_and(super::water_sim::OceanSim::wakes);
-        let sea = self
-            .transparent
-            .as_ref()
-            .and_then(TransparentResources::water)
-            .and_then(|w| w.sea_datum(camera));
-        self.wake
-            .prepare(sea.filter(|_| wakes), camera, time, stirs);
-    }
-
     // Write each visible water surface's params, advanced to `time` seconds
     // into the world, into frame slot `frame_idx`'s copy, ahead of this frame's
     // `encode_transparent`.
@@ -282,32 +258,46 @@ impl DxContext {
         time: f64,
         camera: [f32; 3],
     ) {
-        if let Some(water) = self
-            .transparent
-            .as_ref()
-            .and_then(TransparentResources::water)
-        {
-            let wake = self.wake.draw();
+        if let Some(t) = &self.transparent {
             let trace = self
                 .rt_reflections
                 .as_ref()
                 .is_some_and(|rt| rt.settings.water_trace);
-            water.advance_water(frame_idx, time, camera, &wake, trace);
+            t.producers()
+                .advance_water(frame_idx, time, camera, &self.wake.draw(), trace);
         }
     }
+}
 
-    // The longest simulated wave when a visible surface samples a simulated
-    // ocean, so `WaterSim` has a reader this frame.
-    pub(in crate::directx) fn water_sim_wave(&self) -> Option<f32> {
-        self.water_sim
-            .as_ref()
-            .and_then(super::water_sim::OceanSim::longest_wave)
-            .filter(|_| {
-                self.transparent
-                    .as_ref()
-                    .and_then(TransparentResources::water)
-                    .is_some_and(TransparentProducer::samples_ocean)
-            })
+// Every water surface's motion in `transparent`, to move.
+fn water_motions(
+    transparent: &mut Option<TransparentResources>,
+) -> impl Iterator<Item = &mut WaterMotion> {
+    transparent
+        .iter_mut()
+        .flat_map(|t| t.producers_mut().water_motions_mut())
+}
+
+impl WaterHost for DxContext {
+    fn water_surfaces(&self) -> impl Iterator<Item = (&WaterMotion, bool)> {
+        self.transparent
+            .iter()
+            .flat_map(|t| t.producers().water_surfaces())
+    }
+
+    fn water_motions_mut(&mut self) -> impl Iterator<Item = &mut WaterMotion> {
+        water_motions(&mut self.transparent)
+    }
+
+    fn ocean_facts(&self) -> Option<OceanFacts> {
+        self.water_sim.as_ref().map(|o| OceanFacts {
+            wakes: o.wakes(),
+            longest_wave: o.longest_wave(),
+        })
+    }
+
+    fn wake_mut(&mut self) -> &mut WakeHistory {
+        &mut self.wake
     }
 }
 
@@ -315,16 +305,9 @@ impl PlanetReshape for DxContext {
     // Bring the planet's sea, grass and ground's far field to its reshaped
     // `shape`.
     fn reshape_planet(&mut self, shape: &concinnity_engine::environment::planet::PlanetShape) {
-        let water = self
-            .transparent
-            .as_mut()
-            .and_then(TransparentResources::water_mut)
-            .map(|w| w.water.iter_mut())
-            .into_iter()
-            .flatten();
         concinnity_engine::render::environment::reshape::reshape_planet(
             shape,
-            water,
+            water_motions(&mut self.transparent),
             self.grass.as_mut().map(|g| &mut g.field),
             self.canopy_field.as_mut(),
         );

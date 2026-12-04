@@ -31,7 +31,7 @@ struct PostProcessParams
     float fxaa;
 };
 
-[[vk::push_constant]] ConstantBuffer<PostProcessParams> post : register(b0);
+CN_PUSH_CONSTANT ConstantBuffer<PostProcessParams> post : register(b0);
 #endif
 
 float bloom_luma(float3 c)

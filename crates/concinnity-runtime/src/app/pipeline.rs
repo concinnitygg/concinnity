@@ -24,10 +24,10 @@ use concinnity_engine::ecs::StepResult;
 use concinnity_engine::render::backend::RenderBackend;
 use concinnity_engine::render::frame::feedback::FrameFeedback;
 use concinnity_engine::render::frame::snapshot::RenderSnapshot;
+use concinnity_host::clock::Instant;
 use concinnity_host::thread::set_current_thread_role;
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread::JoinHandle;
-use std::time::Instant;
 
 use crate::app::budget::main_thread_role;
 use crate::app::frame_gate::FrameGo;
@@ -210,7 +210,7 @@ fn render_half(
 // the simulation step on it. False once the simulation is gone.
 fn let_step_go(go: &FrameGo, backend: &mut dyn RenderBackend) -> bool {
     backend.pump_events();
-    let input = backend.sample_input();
+    let input = backend.window_mut().sample_input();
     go.send(input, concinnity_host::clock::monotonic_micros())
 }
 

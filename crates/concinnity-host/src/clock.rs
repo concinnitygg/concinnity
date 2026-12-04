@@ -1,10 +1,15 @@
 //! The process-wide monotonic clock that times are compared on across crates
 //! and threads: an input sample taken on one thread and a GPU completion
 //! observed on another land on the same axis.
+//!
+//! [`Instant`] and [`SystemTime`] are the ones to name instead of
+//! `std::time`'s. Natively they are the standard library's; in a browser, where
+//! `std::time` panics, they read the page's clocks.
 
 use concinnity_core::math::SaturatingFrom;
 use std::sync::OnceLock;
-use std::time::Instant;
+
+pub use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// Microseconds since the first call in this process. Only differences mean
 /// anything.

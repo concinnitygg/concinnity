@@ -120,7 +120,8 @@ pub(super) fn volume_for(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use objc2_metal::{MTLCreateSystemDefaultDevice, MTLPixelFormat, MTLRenderPipelineState};
+    use concinnity_testing::OnGpu;
+    use objc2_metal::{MTLPixelFormat, MTLRenderPipelineState};
 
     const TARGETS: BucketBuild = BucketBuild {
         sample_count: 4,
@@ -136,12 +137,11 @@ mod tests {
 
     // A real pipeline state to stand in for any the builder makes; `None`
     // without a Metal device.
-    fn pipeline() -> Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-        let device = MTLCreateSystemDefaultDevice()?;
-        Some(
+    fn pipeline() -> Option<OnGpu<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>> {
+        Some(crate::metal::test_gpu::test_device()?.map(|device| {
             super::super::pipeline::build_text_pipeline(&device, MTLPixelFormat::BGRA8Unorm, false)
-                .unwrap(),
-        )
+                .unwrap()
+        }))
     }
 
     fn world(
@@ -182,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn a_world_shader_pipeline_is_taken_only_for_the_targets_it_was_built_for() {
+    fn a_world_shader_pipeline_is_taken_only_for_the_targets_it_was_built_for_on_gpu() {
         let Some(pso) = pipeline() else { return };
         assert!(world_shader_for(Some(world(TARGETS, &pso)), TARGETS).is_some());
         let single_sample = BucketBuild {
@@ -212,7 +212,7 @@ mod tests {
     }
 
     #[test]
-    fn volume_pipelines_are_taken_only_for_the_flags_they_were_built_for() {
+    fn volume_pipelines_are_taken_only_for_the_flags_they_were_built_for_on_gpu() {
         let Some(pso) = pipeline() else { return };
         assert!(volume_for(Some(volume(SURFACE, BUILD, &pso)), SURFACE, BUILD).is_some());
         let caster = VolumeFlags {

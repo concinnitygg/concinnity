@@ -67,6 +67,16 @@ pub struct SkinnedSlotLayout {
     pub index_count: usize,
 }
 
+/// What a size-changing skinned rebuild changed, for
+/// [`GeometryBuffers::skinned_geometry_moved`].
+pub struct SkinnedGeometryMove<'a> {
+    /// Vertices in the new shared skinned vertex buffer.
+    pub vertex_count: usize,
+    /// Slots whose vertex count changed. Their morph targets were built for
+    /// the old vertices, so a backend stops morphing them.
+    pub resized: &'a [SkinnedIndex],
+}
+
 /// The shared vertex and index buffers a backend draws the static and the
 /// skinned meshes from, read back and replaced whole when a size-changing
 /// reload repacks them.
@@ -149,14 +159,15 @@ pub trait GeometryBuffers {
         })
     }
 
-    /// Bring what binds the skinned buffers up to date with the new ones of
-    /// `vertex_count` vertices.
+    /// Bring what binds the skinned buffers up to date with the new ones,
+    /// including every buffer sized by the skinned vertex count, and stop
+    /// morphing the resized slots.
     ///
     /// # Errors
     ///
     /// Returns an error if what binds them cannot be rebuilt.
-    fn skinned_geometry_moved(&mut self, vertex_count: usize) -> RenderResult<()> {
-        let _ = vertex_count;
+    fn skinned_geometry_moved(&mut self, moved: &SkinnedGeometryMove<'_>) -> RenderResult<()> {
+        let _ = moved;
         Ok(())
     }
 }
@@ -257,8 +268,10 @@ pub trait GeometryRebuild: SceneHost + GeometryBuffers {
     /// The skinned pipelines, shadow + velocity + SSAO + SSR variants, and
     /// `skinned_draw_objects` slot metadata (`texture_slot` /
     /// `normal_map_slot` / `material` / `joint_count`) all stay untouched;
-    /// only the `index_offset` / `index_count` on each `SkinnedDrawObject`
-    /// (and the buffers themselves) move.
+    /// each `SkinnedDrawObject`'s `vertex_base` / `vertex_count` /
+    /// `index_offset` / `index_count` move with the buffers, and every buffer
+    /// sized by the skinned vertex count is regrown. A slot whose vertex count
+    /// changed stops morphing, since its morph targets index the old vertices.
     ///
     /// # Errors
     ///
@@ -292,11 +305,15 @@ pub trait GeometryRebuild: SceneHost + GeometryBuffers {
                 repacked.ignored_changes
             );
         }
+        let resized = repacked.resized(&scene.skinned.draw_objects);
         self.replace_skinned_geometry(&repacked.vertices, &repacked.indices)?;
         if let Some(scene) = self.scene_mut() {
             repacked.apply_to(&mut scene.skinned.draw_objects);
         }
-        self.skinned_geometry_moved(repacked.vertices.len())?;
+        self.skinned_geometry_moved(&SkinnedGeometryMove {
+            vertex_count: repacked.vertices.len(),
+            resized: &resized,
+        })?;
         Ok(repacked.layouts())
     }
 

@@ -19,6 +19,13 @@ pub(super) fn dispatch(cli: &Cli, tree: &StateTree) -> std::io::Result<()> {
         quiet: cli.quiet,
         ..args.clone()
     };
+    // Shaders compile with the dxc `concinnity vendor` pinned, and a launch
+    // loads the runtime SDKs it staged, which the renderer has to know of
+    // before anything probes a device.
+    crate::vendor::use_vendored_tools();
+    if cli.command.launch_args(cli.quiet).is_some() {
+        crate::vendor::use_staged_runtime();
+    }
     match &cli.command {
         Commands::Init => command::init(),
         Commands::New(args) => command::new(Path::new(&args.path)),
@@ -66,7 +73,14 @@ pub(super) fn dispatch(cli: &Cli, tree: &StateTree) -> std::io::Result<()> {
             format: args.format.into(),
             dmg: args.dmg,
         }),
+        Commands::Serve(args) => command::serve(&args.dir, args.port),
         Commands::Mcp(args) => crate::run_mcp(args.debug_port),
+        Commands::Vendor(args) => crate::vendor::vendor(&crate::vendor::VendorRequest {
+            components: &args.components,
+            force: args.force,
+            accept_licenses: args.accept_licenses,
+            status: args.status,
+        }),
         Commands::Version => {
             command::version();
             Ok(())

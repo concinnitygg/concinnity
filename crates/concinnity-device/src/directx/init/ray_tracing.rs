@@ -57,7 +57,7 @@ pub(super) fn build_rt_reflections(
             settings,
             post,
             RtBuildInit {
-                info_queue: hw.info_queue.as_ref(),
+                env: &gpu.pipeline_env(targets.hdr.msaa_samples),
                 hot_reload: gpu.hot_reload,
             },
         ) {

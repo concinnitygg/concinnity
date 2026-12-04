@@ -45,14 +45,16 @@ use concinnity_core::math::narrow_f32;
 use concinnity_engine::profile::FrameSpans;
 use concinnity_engine::render::backend::FrameParams;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::environment::grass::frame::GrassRequest;
 use concinnity_engine::render::frame::plan::FramePlan;
 use concinnity_engine::render::particles::ParticleFrame;
 use concinnity_engine::render::planar_reflection::PlanarFramePlan;
+use concinnity_engine::render::render_graph::model_history_pass;
 use concinnity_engine::render::render_graph::{
     AliasRows, BarrierOp, BarrierTable, CompiledGraph, CompiledPass, FAR_SHADOW_MAP_RESTS,
     GraphResourceClass, PassId, PassRecorder, PassScratch, execute_passes,
 };
-use concinnity_engine::render::uniforms::PassCamera;
+use concinnity_engine::render::uniforms::{PassCamera, PassLighting};
 use concinnity_engine::render::{backend::pass_timing, render_graph};
 use concinnity_engine::transform::mat4_inverse;
 use concinnity_host::thread::jobs;
@@ -532,7 +534,7 @@ pub(in crate::directx) struct GraphFrameParams<'a> {
     pub local_lights_gva: u64,
     // Whether this frame's model-history snapshot fills every ring slot rather
     // than only its own: the rebuild's prime request, taken from the tracker
-    // before the fan-out. Consumed by GBufferPrepass.
+    // before the fan-out. Consumed by the snapshot after the last G-buffer pass.
     pub prime_model_history: bool,
     // Which planar mirrors this frame renders, and the screen rectangle each
     // covers; computed once from the camera so the mirror pass and the transparent
@@ -566,20 +568,8 @@ impl DxContext {
         // only on a frame whose graph runs the kernel, so the draw-argument
         // slot it fills alternates frame to frame.
         let grass_started = std::time::Instant::now();
-        let grass_frame = graph
-            .pass(PassId::Grass)
-            .is_some()
-            .then(|| {
-                self.prepare_grass_frame(super::grass::GrassRequest {
-                    frame_idx: params.frame_idx,
-                    cam_pos: params.plan.cam_pos,
-                    vp: params.plan.camera.cur_vp,
-                    elapsed: narrow_f32(params.frame.elapsed),
-                    cast: graph.pass(PassId::GrassShadow).is_some(),
-                    benders: params.frame.grass_benders,
-                })
-            })
-            .flatten();
+        let grass_frame = GrassRequest::of(params.plan, params.frame.grass_benders)
+            .and_then(|request| self.prepare_grass_frame(params.frame_idx, &request));
         self.state.spans.set(FrameSpans {
             grass_us: concinnity_host::clock::micros_since(grass_started),
             ..self.state.spans.get()
@@ -917,12 +907,19 @@ impl DxContext {
     // The camera a screen-space pass reconstructs from: `vp` at the frame's
     // render size, with this frame's IBL and sky rotation.
     fn pass_camera(&self, params: &GraphFrameParams<'_>, vp: [[f32; 4]; 4]) -> PassCamera {
-        PassCamera {
+        PassCamera::new(
             vp,
-            inv_vp: mat4_inverse(vp),
-            cam_pos: params.plan.cam_pos,
-            viewport: [params.width as f32, params.height as f32],
-            time: narrow_f32(params.frame.elapsed),
+            mat4_inverse(vp),
+            params.plan.cam_pos,
+            [params.width as f32, params.height as f32],
+            narrow_f32(params.frame.elapsed),
+            self.pass_lighting(),
+        )
+    }
+
+    // The frame's IBL and exposure, the same for every pass camera.
+    pub(in crate::directx) fn pass_lighting(&self) -> PassLighting {
+        PassLighting {
             prefilter_mip_count: self.scene.env_map.prefilter_mip_count as f32,
             irradiance: self.irradiance_lane(),
             sky_rot: self.state.view.sky_rot,
@@ -1188,25 +1185,31 @@ impl DxContext {
                     params.plan.effects.reflection_denoise.as_ref(),
                 );
             }
-            PassId::GBufferPrepass => {
-                // The unified geometry pre-pass: normal+depth, roughness and motion for every
-                // screen-space consumer, rasterized with the jittered VP. Motion is real only
-                // when a consumer reads it.
-                self.encode_gbuffer_prepass(
-                    cmd,
-                    params.frame_idx,
-                    crate::directx::post::gbuffer::GbufferPrepassView {
-                        jittered_vp: params.plan.camera.vp,
-                        elapsed: narrow_f32(params.frame.elapsed),
-                        cam_pos: params.plan.cam_pos,
-                        frustum: &params.plan.camera.frustum,
-                    },
-                    crate::directx::post::gbuffer::GbufferPrepassFrame {
-                        block: &params.plan.gbuffer_view,
-                        prime_history: params.prime_model_history,
-                        grass: grass_frame,
-                    },
-                );
+            PassId::GBufferPrepass | PassId::GBufferLate => {
+                if pass_id == PassId::GBufferLate {
+                    self.encode_gbuffer_late(cmd, params.frame_idx, &params.plan.gbuffer_view);
+                } else {
+                    // The unified geometry pre-pass: normal+depth, roughness and motion for
+                    // every screen-space consumer, rasterized with the jittered VP. Motion is
+                    // real only when a consumer reads it.
+                    self.encode_gbuffer_prepass(
+                        cmd,
+                        params.frame_idx,
+                        crate::directx::post::gbuffer::GbufferPrepassView {
+                            jittered_vp: params.plan.camera.vp,
+                            elapsed: narrow_f32(params.frame.elapsed),
+                            cam_pos: params.plan.cam_pos,
+                            frustum: &params.plan.camera.frustum,
+                        },
+                        crate::directx::post::gbuffer::GbufferPrepassFrame {
+                            block: &params.plan.gbuffer_view,
+                            grass: grass_frame,
+                        },
+                    );
+                }
+                if model_history_pass(&params.plan.graph) == Some(pass_id) {
+                    self.encode_model_history(cmd, params.frame_idx, params.prime_model_history);
+                }
             }
         }
         Ok(())

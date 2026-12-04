@@ -1,24 +1,19 @@
-//! Frame capture for the D3D12 backend, two ways.
+//! Frame capture for the D3D12 backend.
 //!
 //! A frame asked to capture (`FrameParams::capture`) copies its back buffer
 //! into a reused `READBACK` buffer at the tail of its own end command list,
 //! between the composite's `PRESENT` transition and the present. The capture
 //! is parked under the fence value the frame signals and handed to the shared
 //! capture writer once that value completes, so the presenting thread neither
-//! waits nor encodes.
+//! waits nor encodes. A requested capture takes the same path on the next
+//! frame that asks for none of its own.
 //!
-//! The `screenshot` debug call instead reads back the last presented back
-//! buffer on demand and blocks: it idles the GPU, copies on a one-shot list,
-//! then decodes and encodes on the calling thread. A swapchain rebuild clears
-//! `swapchain.last_present_index`, so a capture in the brief window before the
-//! next present returns a clean error rather than reading an unrendered buffer.
-//!
-//! Both size the read-back from the copyable footprint: D3D12 aligns each row
+//! The read-back is sized from the copyable footprint: D3D12 aligns each row
 //! to `D3D12_TEXTURE_DATA_PITCH_ALIGNMENT` (256 bytes), which the decode strips.
 
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::image_decode::PixelLayout;
-use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::backend::{FrameCapture, RenderBackend};
 use concinnity_engine::render::output::hdr::HdrEncoding;
 use windows::Win32::Graphics::Direct3D12::*;
@@ -27,7 +22,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::com;
 use super::context::DxContext;
-use super::texture::{one_shot_submit, transition_barrier};
+use super::texture::transition_barrier;
 use crate::directx::error::map_hresult;
 use crate::frame_capture::{self, CaptureImage, Mapped, PendingCapture};
 
@@ -186,53 +181,11 @@ fn classify(format: DXGI_FORMAT, encoding: Option<HdrEncoding>) -> PixelLayout {
 }
 
 impl FrameCapture for DxContext {
-    // Capture the last presented frame to a PNG at `path`. Returns the path on
-    // success.
-    fn screenshot(&mut self, path: &str) -> RenderResult<String> {
-        let Some(back_idx) = self.swapchain.last_present_index else {
-            return Err(RenderError::Other(
-                "screenshot: no frame has been presented yet".into(),
-            ));
-        };
-        let back_buffer = self
-            .swapchain
-            .back_buffers
-            .get(back_idx)
-            .ok_or_else(|| RenderError::Other("screenshot: stale back-buffer index".into()))?
-            .clone();
-        let width = self.targets.extent.output_width;
-        let height = self.targets.extent.output_height;
-        if width == 0 || height == 0 {
-            return Err(RenderError::Other(
-                "screenshot: zero-sized swapchain".into(),
-            ));
-        }
-
-        // The GPU must be idle: the last-presented buffer is then stable and no
-        // in-flight command list still references the resources we touch.
-        self.wait_idle();
-
-        // Host-readable buffer sized for the padded footprint, mapped for its
-        // life.
-        let (layout, image) = self.capture_footprint();
-        let Mapped {
-            buffer: readback,
-            mapped,
-        } = readback_buffer(&self.hw.alloc, image.byte_len())?;
-
-        // Copy the presented back-buffer into the readback buffer, leaving it in
-        // PRESENT for the next present. `one_shot_submit` fence-waits internally.
-        // Leaking a back-buffer reference here would later block `ResizeBuffers`;
-        // `readback` / `back_buffer` outlive the synchronous `one_shot_submit`.
-        one_shot_submit(&self.hw.device, &self.hw.command_queue, |cmd| {
-            encode_copy(cmd, &back_buffer, &readback, layout);
-        })?;
-
-        // SAFETY: the mapping spans the `image.byte_len()` bytes the buffer was sized from, and
-        // the copy into it completed (one_shot_submit waits its fence).
-        let bytes = unsafe { std::slice::from_raw_parts(mapped, image.byte_len()) };
-        frame_capture::save_png(path, &image, bytes)?;
-        Ok(path.to_string())
+    // Capture the next frame through the in-frame path a frame's own capture
+    // takes.
+    fn request_capture(&mut self, path: &str) -> RenderResult<()> {
+        self.frame_capture.request(path);
+        Ok(())
     }
 
     // Write every capture recorded so far, once the GPU has finished them.

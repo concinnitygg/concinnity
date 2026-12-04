@@ -16,6 +16,7 @@ use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::context::{CullState, ShadowState, VkContext, VkHardware};
 use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::compute_pipeline;
+use super::pipeline_env::VkPipelineEnv;
 use super::readback_ring::{ReadbackRing, memory_barrier};
 use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
 use super::set_writes::SetWrites;
@@ -30,13 +31,11 @@ const BOUNDS_BYTES: vk::DeviceSize = size_of::<ReceiverBounds>() as vk::DeviceSi
 // The reduction's pipelines, its sets, the per-tile scratch and the readback
 // ring.
 pub(in crate::vulkan) struct ShadowReceiversGpu {
-    reduce_pipeline: OwnedPipeline,
-    reduce_layout: OwnedPipelineLayout,
+    pub(in crate::vulkan) layouts: ReceiverLayouts,
+    pub(in crate::vulkan) pipelines: ReceiverPipelines,
     _reduce_set_layout: OwnedSetLayout,
     // The pyramid's sampled view and the partials.
     reduce_set: vk::DescriptorSet,
-    merge_pipeline: OwnedPipeline,
-    merge_layout: OwnedPipelineLayout,
     _merge_set_layout: OwnedSetLayout,
     // The partials and the device-local bounds.
     merge_set: vk::DescriptorSet,
@@ -53,6 +52,18 @@ pub(in crate::vulkan) struct ShadowReceiversGpu {
 }
 
 // The device, its allocator and the pyramid a reduction reads.
+// The reduction's and the merge's pipeline layouts.
+pub(in crate::vulkan) struct ReceiverLayouts {
+    reduce: OwnedPipelineLayout,
+    merge: OwnedPipelineLayout,
+}
+
+// The per-tile reduction and the merge of its partials.
+pub(in crate::vulkan) struct ReceiverPipelines {
+    reduce: OwnedPipeline,
+    merge: OwnedPipeline,
+}
+
 pub(in crate::vulkan) struct ReceiverTarget<'a> {
     pub alloc: &'a DeviceAllocator,
     pub device: &'a VkDevice,
@@ -72,6 +83,7 @@ impl ShadowReceiversGpu {
         shadow: &ShadowState,
         extent: vk::Extent2D,
         frames: usize,
+        env: &VkPipelineEnv,
         hot_reload: bool,
     ) -> RenderResult<Option<Self>> {
         match cull.hiz.as_ref() {
@@ -85,7 +97,7 @@ impl ShadowReceiversGpu {
                     pyramid_view: hiz.read_set_view(),
                     size: [extent.width, extent.height],
                 };
-                Self::new(&target, frames, hot_reload).map(Some)
+                Self::new(&target, frames, env, hot_reload).map(Some)
             }
             _ => Ok(None),
         }
@@ -96,19 +108,17 @@ impl ShadowReceiversGpu {
     pub(in crate::vulkan) fn new(
         target: &ReceiverTarget<'_>,
         frames: usize,
+        env: &VkPipelineEnv,
         hot_reload: bool,
     ) -> RenderResult<Self> {
         let device = target.device;
         let reduce_set_layout = create_descriptor_set_layout(device, &reduce_bindings())?;
         let merge_set_layout = create_descriptor_set_layout(device, &merge_bindings())?;
-        let reduce_layout = pipeline_layout(device, &reduce_set_layout, "receiver reduce")?;
-        let merge_layout = pipeline_layout(device, &merge_set_layout, "receiver merge")?;
-        let (reduce_pipeline, merge_pipeline) = create_pipelines(
-            device,
-            reduce_layout.handle(),
-            merge_layout.handle(),
-            hot_reload,
-        )?;
+        let layouts = ReceiverLayouts {
+            reduce: pipeline_layout(device, &reduce_set_layout, "receiver reduce")?,
+            merge: pipeline_layout(device, &merge_set_layout, "receiver merge")?,
+        };
+        let pipelines = build_receiver_pipelines(env, &layouts, hot_reload)?;
 
         let pool_sizes = PoolSizes::default()
             .sets(&reduce_bindings(), 1)
@@ -137,12 +147,10 @@ impl ShadowReceiversGpu {
         let readbacks = ReadbackRing::new(target.alloc, frames, 1)?;
 
         let gpu = Self {
-            reduce_pipeline,
-            reduce_layout,
+            layouts,
+            pipelines,
             _reduce_set_layout: reduce_set_layout,
             reduce_set: sets[0],
-            merge_pipeline,
-            merge_layout,
             _merge_set_layout: merge_set_layout,
             merge_set: sets[1],
             _descriptor_pool: descriptor_pool,
@@ -165,29 +173,6 @@ impl ShadowReceiversGpu {
         }
         self.write_sets(target.device, target.pyramid_view);
         Ok(())
-    }
-
-    // Recompile both kernels against the existing layouts, for hot reload.
-    pub(in crate::vulkan) fn rebuild_pipelines(
-        &self,
-        device: &VkDevice,
-        hot_reload: bool,
-    ) -> RenderResult<(OwnedPipeline, OwnedPipeline)> {
-        create_pipelines(
-            device,
-            self.reduce_layout.handle(),
-            self.merge_layout.handle(),
-            hot_reload,
-        )
-    }
-
-    // Swap rebuilt pipelines in. The caller has idled the device.
-    pub(in crate::vulkan) fn swap_pipelines(
-        &mut self,
-        (reduce, merge): (OwnedPipeline, OwnedPipeline),
-    ) {
-        self.reduce_pipeline = reduce;
-        self.merge_pipeline = merge;
     }
 
     // What frame slot `frame_idx`'s readback holds, once the fence has retired
@@ -222,15 +207,15 @@ impl ShadowReceiversGpu {
             return;
         }
         let compute = vk::ShaderStageFlags::COMPUTE;
-        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &self.reduce_pipeline);
+        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &self.pipelines.reduce);
         rec.bind_descriptor_sets(
             vk::PipelineBindPoint::COMPUTE,
-            &self.reduce_layout,
+            &self.layouts.reduce,
             0,
             std::slice::from_ref(&self.reduce_set),
             &[],
         );
-        rec.push_constants(&self.reduce_layout, compute, 0, params);
+        rec.push_constants(&self.layouts.reduce, compute, 0, params);
         rec.dispatch(groups_x, groups_y, 1);
 
         memory_barrier(
@@ -244,15 +229,15 @@ impl ShadowReceiversGpu {
                 vk::AccessFlags::SHADER_READ,
             ),
         );
-        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &self.merge_pipeline);
+        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &self.pipelines.merge);
         rec.bind_descriptor_sets(
             vk::PipelineBindPoint::COMPUTE,
-            &self.merge_layout,
+            &self.layouts.merge,
             0,
             std::slice::from_ref(&self.merge_set),
             &[],
         );
-        rec.push_constants(&self.merge_layout, compute, 0, params);
+        rec.push_constants(&self.layouts.merge, compute, 0, params);
         rec.dispatch(1, 1, 1);
 
         self.readbacks
@@ -310,18 +295,30 @@ fn pipeline_layout(
         .map_err(|e| super::error::map_vk_result(e, label))
 }
 
-fn create_pipelines(
-    device: &VkDevice,
-    reduce_layout: vk::PipelineLayout,
-    merge_layout: vk::PipelineLayout,
+// Both kernels over `layouts`, from the sources `hot_reload` selects. Init and
+// a shader reload both build through it.
+pub(in crate::vulkan) fn build_receiver_pipelines(
+    env: &VkPipelineEnv,
+    layouts: &ReceiverLayouts,
     hot_reload: bool,
-) -> RenderResult<(OwnedPipeline, OwnedPipeline)> {
+) -> RenderResult<ReceiverPipelines> {
     let reduce = super::builtin_shaders::SHADOW_RECEIVERS_REDUCE.compile(hot_reload)?;
     let merge = super::builtin_shaders::SHADOW_RECEIVERS_MERGE.compile(hot_reload)?;
-    Ok((
-        compute_pipeline(device, reduce_layout, &reduce, "shadow receiver reduce")?,
-        compute_pipeline(device, merge_layout, &merge, "shadow receiver merge")?,
-    ))
+    let device = &env.device;
+    Ok(ReceiverPipelines {
+        reduce: compute_pipeline(
+            device,
+            layouts.reduce.handle(),
+            &reduce,
+            "shadow receiver reduce",
+        )?,
+        merge: compute_pipeline(
+            device,
+            layouts.merge.handle(),
+            &merge,
+            "shadow receiver merge",
+        )?,
+    })
 }
 
 /// Whether the device's waves can run the reduction: arithmetic wave

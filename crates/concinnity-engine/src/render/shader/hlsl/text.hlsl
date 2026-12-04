@@ -13,7 +13,7 @@
 // Window size in logical points, 16 B. Mirrors `TextUniforms` in
 // gfx/render_types.rs. Vulkan pushes it; Metal and DirectX take the same
 // declaration as a constant buffer at the register named here, which is also
-// the Metal buffer index.
+// the Metal buffer index. WebGPU binds it as a uniform buffer in group 1.
 struct TextUniforms
 {
     float win_width;
@@ -22,7 +22,7 @@ struct TextUniforms
     float _pad1;
 };
 
-[[vk::push_constant]] ConstantBuffer<TextUniforms> uni : register(b0);
+CN_PUSH_CONSTANT ConstantBuffer<TextUniforms> uni : register(b0);
 
 // The glyph atlas, or a sprite's own RGBA image on the textured path.
 [[vk::binding(0, 0)]] Texture2D<float4> atlas : register(t0);
@@ -52,8 +52,8 @@ struct TextVertexOut
 
 // Vulkan is the exception rather than the rule: the composite pass rasterizes
 // through a standard positive-height viewport there, so pixel (0,0) already
-// maps to NDC (-1,-1) and the remap is linear. Metal and DirectX put NDC +1 at
-// the top of the screen, so they flip.
+// maps to NDC (-1,-1) and the remap is linear. Every other backend puts NDC +1
+// at the top of the screen, so it flips.
 float text_ndc_y(float pixel_y, float win_height)
 {
 #ifdef CN_BACKEND_VULKAN

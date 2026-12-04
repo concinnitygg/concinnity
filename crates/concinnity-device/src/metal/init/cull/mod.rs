@@ -3,9 +3,8 @@
 //! bake renders through the cull and the instance records it folds in.
 
 use crate::metal::cull::ShadowViewIcb;
-use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::lod;
-use concinnity_engine::gfx::render_types::{GpuDrawArgs, InstancedCluster, draw_args_flags};
+use concinnity_engine::gfx::render_types::{InstancedCluster, instance_draw_args};
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::backend::init::{ShadowMapSizes, WorldShader};
 use concinnity_engine::transform::IDENTITY;
@@ -119,22 +118,10 @@ pub(super) fn build_instanced(
     clusters: Vec<InstancedCluster>,
     albedo_count: usize,
 ) -> InstancedState {
-    let records = metal_instance_records(&clusters, albedo_count);
-    let mut draw_args: Vec<GpuDrawArgs> = Vec::with_capacity(records.len());
-    for cluster in &clusters {
-        for _ in &cluster.instances {
-            draw_args.push(GpuDrawArgs {
-                index_count: u32::saturating_from(cluster.index_count),
-                index_offset: u32::saturating_from(cluster.index_offset),
-                base_vertex: 0,
-                flags: draw_args_flags(true, true, true),
-            });
-        }
-    }
     InstancedState {
         any_lod: lod::any_cluster_has_lod(&clusters),
+        records: metal_instance_records(&clusters, albedo_count),
+        draw_args: instance_draw_args(&clusters),
         clusters,
-        records,
-        draw_args,
     }
 }

@@ -79,7 +79,7 @@ fn a_prop_scoped_behavior_fires_once_started() {
 // left and simulates on from there.
 #[test]
 fn a_behavior_moves_a_prop_the_simulation_owns() {
-    use crate::components::{PropBody, PropCollider};
+    use crate::components::{BodyDynamics, PropBody, PropCollider};
 
     let mut world = World::new();
     world.push_identified(
@@ -99,8 +99,10 @@ fn a_behavior_moves_a_prop_the_simulation_owns() {
     );
     world.add_component(PropBody {
         prop_name: Some(Ref::new(AssetId(1))),
-        mass: 1.0,
-        ..Default::default()
+        dynamics: BodyDynamics {
+            mass: 1.0,
+            ..Default::default()
+        },
     });
     world.add_component(Behavior {
         on: BehaviorSource::Tick,

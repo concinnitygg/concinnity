@@ -219,6 +219,7 @@
 - [TerrainLayer](TerrainLayer.md) - One ground cover a [Terrain](Terrain.md) grows: a [Grass](Grass.md) look, and where on the terrain it grows.
 - [TextAlign](TextAlign.md) - Horizontal alignment of a [`TextLabel`](TextLabel.md) relative to its `x`.
 - [TextLanguage](TextLanguage.md) - The language a [`TextArea`](TextArea.md) colors its text as.
+- [TextureCompression](TextureCompression.md) - How a [Texture](Texture.md) is stored where the platform takes it in a fixed set of sizes and formats.
 - [TextureFiltering](TextureFiltering.md) - How the scene's surface textures (albedo and normal maps) are filtered. The `texture_filtering` section of [`GraphicsConfig`](GraphicsConfig.md); a field left unset takes the default below, capped by the quality tier.
 - [TriggerFilter](TriggerFilter.md) - What a [`TriggerVolume`](TriggerVolume.md) senses.
 - [UiStateList](UiStateList.md) - One list the app's UI state holds: its name and the rows it starts with.

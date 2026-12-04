@@ -85,13 +85,10 @@ struct ReceiverBounds
 #ifdef CN_BACKEND_DIRECTX
 ConstantBuffer<ReceiverBoundsParams> params : register(b0);
 #elif defined(RECEIVERS_REDUCE)
-[[vk::push_constant]] ConstantBuffer<ReceiverBoundsParams> params : register(b1);
+CN_PUSH_CONSTANT ConstantBuffer<ReceiverBoundsParams> params : register(b1);
 #else
-[[vk::push_constant]] ConstantBuffer<ReceiverBoundsParams> params : register(b2);
+CN_PUSH_CONSTANT ConstantBuffer<ReceiverBoundsParams> params : register(b2);
 #endif
-
-groupshared float4 wave_lo[RECEIVER_MAX_WAVES][RECEIVER_BANDS];
-groupshared float4 wave_hi[RECEIVER_MAX_WAVES][RECEIVER_BANDS];
 
 // Every band empty.
 void clear_bands(out float4 lo[RECEIVER_BANDS], out float4 hi[RECEIVER_BANDS])
@@ -103,6 +100,58 @@ void clear_bands(out float4 lo[RECEIVER_BANDS], out float4 hi[RECEIVER_BANDS])
         hi[b] = -RECEIVER_EMPTY;
     }
 }
+
+#ifdef CN_BACKEND_WEBGPU
+
+// WebGPU has no subgroups without a feature some browsers lack, so the group
+// folds each band through group memory, halving the threads in play at each
+// step. Every group the kernels run is a power of two no larger than this.
+groupshared float4 fold_lo[RECEIVER_MERGE_GROUP];
+groupshared float4 fold_hi[RECEIVER_MERGE_GROUP];
+groupshared float4 band_lo[RECEIVER_BANDS];
+groupshared float4 band_hi[RECEIVER_BANDS];
+
+// Fold every thread's per-band `lo` and `hi` in a group of `threads`, a power
+// of two: thread `b` of the first RECEIVER_BANDS takes band `b` into its
+// `lo[0]` and `hi[0]`. Every thread of the group calls it.
+void reduce_group(
+    uint tid,
+    uint threads,
+    inout float4 lo[RECEIVER_BANDS],
+    inout float4 hi[RECEIVER_BANDS])
+{
+    for (uint b = 0u; b < RECEIVER_BANDS; ++b)
+    {
+        fold_lo[tid] = lo[b];
+        fold_hi[tid] = hi[b];
+        GroupMemoryBarrierWithGroupSync();
+        for (uint stride = threads / 2u; stride > 0u; stride /= 2u)
+        {
+            if (tid < stride)
+            {
+                fold_lo[tid] = min(fold_lo[tid], fold_lo[tid + stride]);
+                fold_hi[tid] = max(fold_hi[tid], fold_hi[tid + stride]);
+            }
+            GroupMemoryBarrierWithGroupSync();
+        }
+        if (tid == 0u)
+        {
+            band_lo[b] = fold_lo[0];
+            band_hi[b] = fold_hi[0];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (tid < RECEIVER_BANDS)
+    {
+        lo[0] = band_lo[tid];
+        hi[0] = band_hi[tid];
+    }
+}
+
+#else
+
+groupshared float4 wave_lo[RECEIVER_MAX_WAVES][RECEIVER_BANDS];
+groupshared float4 wave_hi[RECEIVER_MAX_WAVES][RECEIVER_BANDS];
 
 // Fold every thread's per-band `lo` and `hi` in a group of `threads`: each
 // wave folds its lanes, then thread `b` of the first RECEIVER_BANDS folds the
@@ -142,6 +191,8 @@ void reduce_group(
         hi[0] = h;
     }
 }
+
+#endif
 
 #ifdef RECEIVERS_REDUCE
 

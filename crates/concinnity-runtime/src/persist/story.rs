@@ -1,87 +1,57 @@
-// Story saves kept as files under the host's save directory: the auto-save is
-// `auto`, manual slots are `save1`.. (1-based on disk, matching the slot-menu
-// labels). The save's shape is `concinnity_engine::story::StorySave`; what this
-// owns is the files, written off the sim thread.
+// Story saves on the place's save shelf: the auto-save is `auto`, manual slots
+// are `save1`.. (1-based, matching the slot-menu labels). The save's shape is
+// `concinnity_engine::story::StorySave`; what this owns is the records. A
+// preview session saves to memory instead, so the save UI works without
+// touching the player's saves and every session starts fresh.
 
 use concinnity_engine::story::{SaveSlot, StorySave, StoryStore};
-use concinnity_host::store::paths::StateTree;
-use concinnity_host::store::writer::FileWriter;
-use std::path::{Path, PathBuf};
-use std::sync::Once;
+
+use super::place::Place;
+use super::shelf::{self, MemoryShelf, Shelf};
+
+// The store a session saves to: the player's saves at `place`, or for a
+// preview session (`transient`) a sandbox that lives as long as the store.
+pub(crate) fn for_session(place: &Place<'_>, transient: bool) -> Box<dyn StoryStore> {
+    let shelf: Box<dyn Shelf> = if transient {
+        Box::<MemoryShelf>::default()
+    } else {
+        place.saves("cn-story-save")
+    };
+    Box::new(ShelfStore(shelf))
+}
 
 #[derive(Debug)]
-pub(crate) struct FileStore {
-    dir: PathBuf,
-    writer: FileWriter,
-    // A preview store's sandbox is emptied on first use rather than when the
-    // store is built: a system manifest builds stores it never uses. First use
-    // is the new world's start, after the host dropped the world before it,
-    // whose store's writer joins on drop, so no earlier write lands after it.
-    empty_first: Option<Once>,
-}
+struct ShelfStore(Box<dyn Shelf>);
 
-impl FileStore {
-    // The store under `tree`. A preview session (`transient`) saves to a
-    // sandbox emptied on first use, so the save UI works without touching the
-    // player's saves and every session starts fresh.
-    pub(crate) fn new(tree: &StateTree, transient: bool) -> Self {
-        if !transient {
-            return Self::at(&tree.saves_dir());
-        }
-        Self {
-            empty_first: Some(Once::new()),
-            ..Self::at(&tree.preview_saves_dir())
-        }
-    }
-
-    fn at(dir: &Path) -> Self {
-        Self {
-            dir: dir.to_path_buf(),
-            writer: FileWriter::new("cn-story-save"),
-            empty_first: None,
-        }
-    }
-
-    fn path(&self, slot: SaveSlot) -> PathBuf {
-        if let Some(once) = &self.empty_first {
-            once.call_once(|| {
-                if let Err(e) = std::fs::remove_dir_all(&self.dir)
-                    && e.kind() != std::io::ErrorKind::NotFound
-                {
-                    tracing::warn!("story saves: could not clear {}: {e}", self.dir.display());
-                }
-            });
-        }
-        match slot {
-            SaveSlot::Auto => self.dir.join("auto"),
-            SaveSlot::Manual(i) => self.dir.join(format!("save{}", i + 1)),
-        }
+fn record(slot: SaveSlot) -> String {
+    match slot {
+        SaveSlot::Auto => "auto".to_string(),
+        SaveSlot::Manual(i) => format!("save{}", i + 1),
     }
 }
 
-impl StoryStore for FileStore {
+impl StoryStore for ShelfStore {
     fn read(&self, slot: SaveSlot) -> Option<StorySave> {
-        self.writer.flush();
-        concinnity_host::store::cbor::read(&self.path(slot), "story: save")
+        shelf::load(&*self.0, &record(slot), "story: save")
     }
 
     fn write(&self, slot: SaveSlot, save: &StorySave) {
-        self.writer.write_cbor(self.path(slot), save, "story:");
+        shelf::store(&*self.0, &record(slot), save, "story:");
     }
 
     fn remove(&self, slot: SaveSlot) {
-        self.writer.remove(self.path(slot));
+        self.0.remove(&record(slot));
     }
 
     fn exists(&self, slot: SaveSlot) -> bool {
-        self.writer.flush();
-        self.path(slot).exists()
+        self.0.exists(&record(slot))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use concinnity_host::store::paths::StateTree;
     use std::collections::BTreeMap;
 
     fn save(slug: &str) -> StorySave {
@@ -97,7 +67,8 @@ mod tests {
     #[test]
     fn saves_round_trip_through_their_files() {
         let tree = concinnity_testing::TempTree::new();
-        let store = FileStore::at(&tree.join("saves"));
+        let state = StateTree::at(tree.path());
+        let store = for_session(&Place::Files(&state), false);
         assert!(store.read(SaveSlot::Auto).is_none());
         store.write(SaveSlot::Auto, &save("meadow"));
         store.write(SaveSlot::Manual(1), &save("cave"));
@@ -112,41 +83,30 @@ mod tests {
         assert!(!store.exists(SaveSlot::Manual(1)));
     }
 
-    // A preview store writes to the emptied preview directory and leaves the
-    // player's saves alone.
+    // A preview session saves to memory: its slots round-trip, and the
+    // player's save files are neither read nor written.
     #[test]
-    fn a_preview_store_starts_empty_beside_the_real_saves() {
+    fn a_preview_session_leaves_the_save_files_alone() {
         let dir = concinnity_testing::TempTree::new();
         let tree = StateTree::at(dir.path());
-        FileStore::new(&tree, false).write(SaveSlot::Auto, &save("real"));
-        let stale = tree.preview_saves_dir().join("save1");
-        concinnity_host::store::atomic::replace_durable(&stale, b"stale").unwrap();
-        let preview = FileStore::new(&tree, true);
-        assert!(stale.exists(), "building the store touches nothing");
-        assert!(!preview.exists(SaveSlot::Manual(0)));
+        let place = Place::Files(&tree);
+        for_session(&place, false).write(SaveSlot::Auto, &save("real"));
+
+        let preview = for_session(&place, true);
         assert!(preview.read(SaveSlot::Auto).is_none());
         preview.write(SaveSlot::Auto, &save("preview"));
-        preview.writer.flush();
-        assert!(tree.preview_saves_dir().join("auto").exists());
+        preview.write(SaveSlot::Manual(0), &save("slot"));
+        assert_eq!(preview.read(SaveSlot::Auto), Some(save("preview")));
+        assert!(preview.exists(SaveSlot::Manual(0)));
+        preview.remove(SaveSlot::Manual(0));
+        assert!(!preview.exists(SaveSlot::Manual(0)));
+        drop(preview);
+
         assert_eq!(
-            FileStore::new(&tree, false).read(SaveSlot::Auto),
+            for_session(&place, false).read(SaveSlot::Auto),
             Some(save("real"))
         );
-    }
-
-    // A rebuilt preview world drops the old store (draining its writes) before
-    // the new one's first use empties the sandbox, so nothing from the old
-    // session survives into the new one.
-    #[test]
-    fn a_rebuilt_preview_starts_after_the_old_store_drains() {
-        let dir = concinnity_testing::TempTree::new();
-        let tree = StateTree::at(dir.path());
-        let old = FileStore::new(&tree, true);
-        for slot in 0..8 {
-            old.write(SaveSlot::Manual(slot), &save("old"));
-        }
-        drop(old);
-        let new = FileStore::new(&tree, true);
-        assert!((0..8).all(|slot| !new.exists(SaveSlot::Manual(slot))));
+        assert!(!dir.join("saves/save1").exists());
+        assert!(for_session(&place, true).read(SaveSlot::Auto).is_none());
     }
 }

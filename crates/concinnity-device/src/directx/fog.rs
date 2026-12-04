@@ -32,9 +32,10 @@ use super::com;
 use crate::directx::builtin_shaders;
 use crate::directx::builtin_shaders::CompileProgram;
 use crate::directx::builtin_shaders::FOG_FROXEL;
-use crate::directx::context::{DxContext, align256, dump_on_err};
+use crate::directx::context::{DxContext, align256};
 use crate::directx::descriptor_slot::{DescriptorTables, SrvSlot};
 use crate::directx::error::map_hresult;
+use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::pso::{Blend, GraphicsPso, Raster, compute_pso};
 use crate::directx::root_sig::{RootSig, SamplerState, Visibility};
 use crate::directx::texture::HDR_FORMAT;
@@ -47,43 +48,31 @@ pub(in crate::directx) struct FogState {
     pub resources: Option<FogResources>,
 }
 
-// Compile the fog vertex + fragment shaders; the MSAA define keeps the
-// fragment shader's depth SRV declaration in sync with the resource's
-// sample count. Used by [`FogResources::new`] at init and by shader hot-
-// reload to rebuild the fog PSO.
-pub(in crate::directx) fn compile_fog_shaders(
-    msaa_samples: u32,
+// The fullscreen fog draw and the froxel kernel.
+pub(in crate::directx) struct FogPipelines {
+    pub(in crate::directx) render: ID3D12PipelineState,
+    pub(in crate::directx) froxel: ID3D12PipelineState,
+}
+
+// Both fog PSOs over their root signatures, from the sources `hot_reload`
+// selects; the MSAA variant keeps the fragment shader's depth SRV declaration
+// in sync with the resource's sample count. Init and a shader reload both
+// build through it.
+pub(in crate::directx) fn build_fog_pipelines(
+    env: &DxPipelineEnv,
+    root_sig: &ID3D12RootSignature,
+    froxel_root_sig: &ID3D12RootSignature,
     hot_reload: bool,
-) -> RenderResult<(Vec<u8>, Vec<u8>)> {
+) -> RenderResult<FogPipelines> {
     let vs = builtin_shaders::FULLSCREEN_VERT.compile(hot_reload)?;
     let ps = builtin_shaders::FOG_FRAG
-        .at(msaa_samples > 1)
+        .at(env.msaa())
         .compile(hot_reload)?;
-    Ok((vs, ps))
-}
-
-// Rebuild the fog PSO against fresh shader source. Called from the DirectX
-// shader hot-reload pass; reuses the existing root signature.
-pub(in crate::directx) fn rebuild_fog_pso(
-    device: &ID3D12Device,
-    root_sig: &ID3D12RootSignature,
-    msaa_samples: u32,
-    hot_reload: bool,
-    info_queue: Option<&ID3D12InfoQueue>,
-) -> RenderResult<ID3D12PipelineState> {
-    let (vs, ps) = compile_fog_shaders(msaa_samples, hot_reload)?;
-    dump_on_err(info_queue, create_fog_pso(device, root_sig, &vs, &ps))
-}
-
-// Rebuild the froxel compute PSO against fresh shader source.
-pub(in crate::directx) fn rebuild_fog_froxel_pso(
-    device: &ID3D12Device,
-    root_sig: &ID3D12RootSignature,
-    hot_reload: bool,
-    info_queue: Option<&ID3D12InfoQueue>,
-) -> RenderResult<ID3D12PipelineState> {
     let cs = FOG_FROXEL.compile(hot_reload)?;
-    dump_on_err(info_queue, create_fog_froxel_pso(device, root_sig, &cs))
+    Ok(FogPipelines {
+        render: env.checked(create_fog_pso(&env.device, root_sig, &vs, &ps))?,
+        froxel: env.checked(create_fog_froxel_pso(&env.device, froxel_root_sig, &cs))?,
+    })
 }
 
 // Fog root signature: [0] FogParams CBV, [1] FogFroxelParams CBV, [2] scene
@@ -234,10 +223,8 @@ fn create_fog_froxel_volume(
 // is shared with the projected-decal pass.
 pub(in crate::directx) struct FogResources {
     pub(in crate::directx) root_sig: ID3D12RootSignature,
-    pub(in crate::directx) pso: ID3D12PipelineState,
-
     pub(in crate::directx) froxel_root_sig: ID3D12RootSignature,
-    pub(in crate::directx) froxel_pso: ID3D12PipelineState,
+    pub(in crate::directx) pipelines: FogPipelines,
 
     // Per-frame FogParams ring (176-byte block, persistently mapped).
     pub(in crate::directx) params_ubo_resources: Vec<PooledBuffer>,
@@ -286,14 +273,6 @@ pub(in crate::directx) struct FogShaderResourceHandles {
     pub far_shadow_map: SrvSlot,
 }
 
-// Device-level fog build config: MSAA sample count (compiled into the depth SRV
-// declarations) and the shader hot-reload toggle.
-#[derive(Clone, Copy)]
-pub(in crate::directx) struct FogDeviceParams {
-    pub msaa_samples: u32,
-    pub hot_reload: bool,
-}
-
 impl FogResources {
     // Build the fog pipelines, uniform rings, froxel volume and kernel when the
     // world declares `VolumetricFog`. Reuses the main-depth SRV the decal init
@@ -302,10 +281,10 @@ impl FogResources {
         alloc: &DeviceAllocator,
         volume: FogVolumeDescriptors,
         shader_resources: FogShaderResourceHandles,
-        params: FogDeviceParams,
-        info_queue: Option<&ID3D12InfoQueue>,
+        env: &DxPipelineEnv,
+        hot_reload: bool,
     ) -> RenderResult<Self> {
-        let device = alloc.device();
+        let device = &env.device;
         let FogVolumeDescriptors {
             uav_cpu: volume_uav_cpu,
             uav_gpu: volume_uav_gpu,
@@ -317,21 +296,9 @@ impl FogResources {
             shadow_map: shadow_srv_gpu,
             far_shadow_map: far_shadow_srv_gpu,
         } = shader_resources;
-        let FogDeviceParams {
-            msaa_samples,
-            hot_reload,
-        } = params;
-        let (vs, ps) = compile_fog_shaders(msaa_samples, hot_reload)?;
-        let cs = FOG_FROXEL.compile(hot_reload)?;
-
-        let root_sig = dump_on_err(info_queue, create_fog_root_signature(device))?;
-        let pso = dump_on_err(info_queue, create_fog_pso(device, &root_sig, &vs, &ps))?;
-
-        let froxel_root_sig = dump_on_err(info_queue, create_fog_froxel_root_signature(device))?;
-        let froxel_pso = dump_on_err(
-            info_queue,
-            create_fog_froxel_pso(device, &froxel_root_sig, &cs),
-        )?;
+        let root_sig = env.checked(create_fog_root_signature(device))?;
+        let froxel_root_sig = env.checked(create_fog_froxel_root_signature(device))?;
+        let pipelines = build_fog_pipelines(env, &root_sig, &froxel_root_sig, hot_reload)?;
 
         let volume_resource = create_fog_froxel_volume(device, volume_uav_cpu, volume_srv_cpu)?;
 
@@ -376,9 +343,8 @@ impl FogResources {
 
         Ok(Self {
             root_sig,
-            pso,
             froxel_root_sig,
-            froxel_pso,
+            pipelines,
             params_ubo_resources,
             params_ubo_ptrs,
             froxel_params_ubo_resources,
@@ -438,7 +404,7 @@ impl DxContext {
         // SAFETY: the command list is recording, and the froxel root signature is owned by `fog`.
         unsafe { cmd.SetComputeRootSignature(&fog.froxel_root_sig) };
         // SAFETY: the froxel PSO is owned by `fog` and matches the root signature above.
-        unsafe { cmd.SetPipelineState(&fog.froxel_pso) };
+        unsafe { cmd.SetPipelineState(&fog.pipelines.froxel) };
         // SAFETY: the descriptor heap is owned by `self.descriptors` and outlives the frame.
         unsafe { cmd.SetDescriptorHeaps(&[Some(self.descriptors.srv_heap.clone())]) };
         // SAFETY: `params_gva` addresses this frame's `FogParams` ring slot written above.
@@ -516,7 +482,7 @@ impl DxContext {
         }
 
         // SAFETY: the fog PSO is owned by `fog` and outlives the recording.
-        unsafe { cmd.SetPipelineState(&fog.pso) };
+        unsafe { cmd.SetPipelineState(&fog.pipelines.render) };
         // SAFETY: the fog root signature is owned by `fog` and matches the PSO above.
         unsafe { cmd.SetGraphicsRootSignature(&fog.root_sig) };
         // SAFETY: the descriptor heap is owned by `self.descriptors` and outlives the frame.

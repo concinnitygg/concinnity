@@ -16,7 +16,7 @@
 //! mirrors src/directx/post/gbuffer.rs.
 //!
 //! Unlike DirectX's single-resource G-buffer, the Vulkan unified buffer holds a
-//! per-frame `Vec<GpuImage>` for every MRT target (and per-frame framebuffers),
+//! per-frame `Vec<GpuImage>` for every MRT target,
 //! because the temporal resolve reads `velocity_images[frame_idx]` and the engine
 //! pipelines frames-in-flight deep.
 
@@ -25,6 +25,7 @@ use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::frustum::Frustum;
 use concinnity_engine::gfx::render_types::{GpuDrawArgs, GpuObjectData};
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::environment::grass::frame::GrassPasses;
 use concinnity_engine::render::shader::programs::abi::history::SNAPSHOT_GROUP;
 use concinnity_engine::render::uniforms::{GBufferView, ModelHistoryParams};
 
@@ -37,13 +38,13 @@ use super::super::resources::{alloc_descriptor_sets, create_descriptor_set_layou
 use super::super::set_writes::SetWrites;
 use super::super::spirv_inputs::input_locations;
 use super::super::texture::{GpuImage, GpuUploadContext, create_depth_image};
+use super::gbuffer_scope::GbufferOpen;
 use super::gbuffer_sky::GbufferSky;
 use crate::vulkan::builtin_shaders::CompileProgram;
-use crate::vulkan::depth;
-use crate::vulkan::owned::{
-    OwnedFramebuffer, OwnedPipeline, OwnedPipelineLayout, OwnedRenderPass, OwnedSetLayout, VkDevice,
-};
+use crate::vulkan::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice};
+use crate::vulkan::pipeline_env::VkPipelineEnv;
 use crate::vulkan::record::Recorder;
+use crate::vulkan::rendering::PassFormats;
 
 // Normal+depth target: rgb = unit view-space normal, a = positive linear view
 // depth (-view_z). Alpha 0 (cleared background) marks "no geometry". Matches
@@ -67,98 +68,19 @@ pub(in crate::vulkan) const GBUFFER_VIEW_UBO_SIZE: vk::DeviceSize =
 // `GBufferView` (the std140 `GbView` UBO) is a GPU-free layout struct that
 // lives in `core::render` (imported above).
 
-// Pre-pass render pass: RGBA16F normal+depth, R8 roughness and RG16F velocity,
-// plus a private depth. The colors clear and end shader-readable; the depth is
-// stored because the temporal upscaler reads it with the motion vectors.
-pub(in crate::vulkan) fn create_prepass_render_pass(
-    device: &VkDevice,
-) -> RenderResult<OwnedRenderPass> {
-    let attachments = [
-        vk::AttachmentDescription::default()
-            .format(GBUFFER_NORMAL_DEPTH_FORMAT)
-            .samples(vk::SampleCountFlags::TYPE_1)
-            .load_op(vk::AttachmentLoadOp::CLEAR)
-            .store_op(vk::AttachmentStoreOp::STORE)
-            .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
-            .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-            .initial_layout(vk::ImageLayout::UNDEFINED)
-            .final_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
-        vk::AttachmentDescription::default()
-            .format(GBUFFER_ROUGHNESS_FORMAT)
-            .samples(vk::SampleCountFlags::TYPE_1)
-            .load_op(vk::AttachmentLoadOp::CLEAR)
-            .store_op(vk::AttachmentStoreOp::STORE)
-            .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
-            .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-            .initial_layout(vk::ImageLayout::UNDEFINED)
-            .final_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
-        vk::AttachmentDescription::default()
-            .format(GBUFFER_VELOCITY_FORMAT)
-            .samples(vk::SampleCountFlags::TYPE_1)
-            .load_op(vk::AttachmentLoadOp::CLEAR)
-            .store_op(vk::AttachmentStoreOp::STORE)
-            .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
-            .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-            .initial_layout(vk::ImageLayout::UNDEFINED)
-            .final_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
-        vk::AttachmentDescription::default()
-            .format(vk::Format::D32_SFLOAT)
-            .samples(vk::SampleCountFlags::TYPE_1)
-            .load_op(vk::AttachmentLoadOp::CLEAR)
-            .store_op(vk::AttachmentStoreOp::STORE)
-            .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
-            .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-            .initial_layout(vk::ImageLayout::UNDEFINED)
-            .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL),
-    ];
-    let color_refs = [
-        vk::AttachmentReference::default()
-            .attachment(0)
-            .layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL),
-        vk::AttachmentReference::default()
-            .attachment(1)
-            .layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL),
-        vk::AttachmentReference::default()
-            .attachment(2)
-            .layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL),
-    ];
-    let depth_ref = vk::AttachmentReference::default()
-        .attachment(3)
-        .layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-    let subpass = vk::SubpassDescription::default()
-        .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
-        .color_attachments(&color_refs)
-        .depth_stencil_attachment(&depth_ref);
-    let dep = vk::SubpassDependency::default()
-        .src_subpass(vk::SUBPASS_EXTERNAL)
-        .dst_subpass(0)
-        .src_stage_mask(
-            vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
-                | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS
-                | vk::PipelineStageFlags::FRAGMENT_SHADER,
-        )
-        .src_access_mask(vk::AccessFlags::SHADER_READ)
-        .dst_stage_mask(
-            vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
-                | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
-        )
-        .dst_access_mask(
-            vk::AccessFlags::COLOR_ATTACHMENT_WRITE
-                | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
-        );
-    let info = vk::RenderPassCreateInfo::default()
-        .attachments(&attachments)
-        .subpasses(std::slice::from_ref(&subpass))
-        .dependencies(std::slice::from_ref(&dep));
-    device
-        .create_render_pass(&info)
-        .map_err(|e| crate::vulkan::error::map_vk_result(e, "gbuffer prepass render pass"))
-}
-
 // The pre-pass's three MRT targets: normal+depth, roughness, velocity. All three
 // must be byte-identical without `independentBlend` enabled at device creation;
 // the R8 roughness target stores only R under the uniform RGBA write mask.
 pub(in crate::vulkan) const PREPASS_TARGETS: [Blend; 3] = [Blend::Opaque; 3];
+
+/// What the G-buffer pre-pass renders to: its three channels over a private
+/// depth.
+pub(in crate::vulkan) const PREPASS_FORMATS: PassFormats = PassFormats::colors([
+    GBUFFER_NORMAL_DEPTH_FORMAT,
+    GBUFFER_ROUGHNESS_FORMAT,
+    GBUFFER_VELOCITY_FORMAT,
+])
+.with_depth(vk::Format::D32_SFLOAT);
 
 // The main pass's attributes on binding 0 plus the previous-frame position
 // (location 5) on binding 1. Static geometry binds the same buffer to both;
@@ -235,7 +157,7 @@ pub(in crate::vulkan) fn create_prepass_pipeline(
             targets.vert_spv,
             targets.frag_spv,
             targets.layout,
-            targets.render_pass,
+            targets.formats,
             &PREPASS_TARGETS,
         )
     }
@@ -504,21 +426,17 @@ pub(in crate::vulkan) struct GbufferFrame {
 // `destroy`, except the pooled color channels. Per frame in flight, since the
 // temporal resolve reads velocity per frame.
 pub(in crate::vulkan) struct GbufferResources {
-    // Render pass.
-    pub(in crate::vulkan) prepass_render_pass: OwnedRenderPass,
-
     // Per-frame view UBO (jittered_vp + cur_vp + prev_vp + view_mat),
     // host-mapped. The pre-pass pipeline's set 0 and the sky's per-frame sets
     // point at it.
     pub(in crate::vulkan) view_ubo_buffers: Vec<PooledBuffer>,
 
-    // Per-frame MRT targets, private depth and framebuffers, rebuilt on resize. The
+    // Per-frame MRT targets and private depth, rebuilt on resize. The
     // color channels are pooled; the depth is feature-owned.
     pub(in crate::vulkan) normal_depth_images: Vec<PooledTarget>,
     pub(in crate::vulkan) roughness_images: Vec<PooledTarget>,
     pub(in crate::vulkan) velocity_images: Vec<PooledTarget>,
     pub(in crate::vulkan) depth_images: Vec<GpuImage>,
-    pub(in crate::vulkan) framebuffers: Vec<OwnedFramebuffer>,
 
     // The sky's motion behind the geometry.
     pub(in crate::vulkan) sky: GbufferSky,
@@ -549,14 +467,14 @@ impl GbufferResources {
         queue: GbufferQueueCtx,
         extent: GbufferExtent,
         pooled: &GbufferPooled,
+        env: &VkPipelineEnv,
         hot_reload: bool,
     ) -> RenderResult<Self> {
-        let GbufferDeviceCtx { alloc, device } = ctx;
+        let GbufferDeviceCtx { alloc, .. } = ctx;
         // Only the frame count is needed here (for the view-UBO ring); the
         // sized targets are built by `build_targets`, which takes the full
         // `extent` below and reads width/height itself.
         let GbufferExtent { frames, .. } = extent;
-        let prepass_render_pass = create_prepass_render_pass(device)?;
 
         // Per-frame view UBO (jittered_vp + cur_vp + prev_vp + view_mat).
         let mut view_ubo_buffers = Vec::with_capacity(frames);
@@ -568,28 +486,21 @@ impl GbufferResources {
             )?;
             view_ubo_buffers.push(buf);
         }
-        let sky = GbufferSky::build(
-            device,
-            prepass_render_pass.handle(),
-            &view_ubo_buffers,
-            hot_reload,
-        )?;
+        let sky = GbufferSky::build(env, &view_ubo_buffers, hot_reload)?;
 
         let mut me = Self {
-            prepass_render_pass,
             view_ubo_buffers,
             normal_depth_images: Vec::new(),
             roughness_images: Vec::new(),
             velocity_images: Vec::new(),
             depth_images: Vec::new(),
-            framebuffers: Vec::new(),
             sky,
         };
         me.build_targets(ctx, queue, extent, pooled)?;
         Ok(me)
     }
 
-    // Allocate the per-frame MRT targets + private depth + framebuffers at the
+    // Allocate the per-frame MRT targets and private depth at the
     // given extent. One slot per frame in flight.
     fn build_targets(
         &mut self,
@@ -633,24 +544,10 @@ impl GbufferResources {
                 h,
                 vk::SampleCountFlags::TYPE_1,
             )?;
-            let attachments = [normal_depth.view, roughness.view, velocity.view, depth.view];
-            let framebuffer = device
-                .create_framebuffer(
-                    &vk::FramebufferCreateInfo::default()
-                        .render_pass(self.prepass_render_pass.handle())
-                        .attachments(&attachments)
-                        .width(w)
-                        .height(h)
-                        .layers(1),
-                )
-                .map_err(|e| {
-                    crate::vulkan::error::map_vk_result(e, "gbuffer prepass framebuffer")
-                })?;
             self.normal_depth_images.push(normal_depth);
             self.roughness_images.push(roughness);
             self.velocity_images.push(velocity);
             self.depth_images.push(depth);
-            self.framebuffers.push(framebuffer);
         }
         // The sampled channels already rest in `SHADER_READ_ONLY_OPTIMAL`, as the pool
         // allocates them, so a consumer sampling them before the pre-pass ever ran
@@ -671,7 +568,7 @@ impl GbufferResources {
     // Whether the per-frame targets exist. A rebuild that fails leaves none,
     // never a partial set.
     pub(in crate::vulkan) fn has_targets(&self) -> bool {
-        !self.framebuffers.is_empty()
+        !self.depth_images.is_empty()
     }
 
     // Per-frame normal+depth views, one per frame in flight. The readers that
@@ -690,7 +587,6 @@ impl GbufferResources {
     }
 
     fn destroy_targets(&mut self, _device: &VkDevice) {
-        self.framebuffers.clear();
         // The three color channels are pool-owned: dropping these records frees
         // nothing, which is the point. The private depth images retire through
         // the allocator as they drop.
@@ -701,7 +597,7 @@ impl GbufferResources {
     }
 
     // Rebuild the per-frame targets after the transient pool was rebuilt, since
-    // the framebuffers reference the pooled images. On failure the targets stay
+    // they name the pooled images. On failure the targets stay
     // empty and readers skip.
     pub(in crate::vulkan) fn rebuild(
         &mut self,
@@ -736,6 +632,20 @@ pub(in crate::vulkan) struct GbufferPrepassView<'a> {
     pub cam_pos: [f32; 3],
     // The camera frustum the raymarched surfaces are culled against.
     pub frustum: &'a Frustum,
+}
+
+// Negative-height viewport: matches the main pass so the G-buffer lines up with
+// the main pass at pixel coordinates; the fragment shader's upright-UV math
+// expects this orientation.
+fn prepass_viewport(extent: vk::Extent2D) -> vk::Viewport {
+    vk::Viewport {
+        x: 0.0,
+        y: extent.height as f32,
+        width: extent.width as f32,
+        height: -(extent.height as f32),
+        min_depth: 0.0,
+        max_depth: 1.0,
+    }
 }
 
 impl VkContext {
@@ -795,82 +705,50 @@ impl VkContext {
         // The frame's planned view block, collapsed onto this frame's own camera
         // when no pass reads motion.
         block: &GBufferView,
-        grass: Option<&crate::vulkan::grass::GrassFrame>,
+        grass: Option<&GrassPasses>,
     ) {
-        let Some(framebuffer) = gb.framebuffers.get(frame_idx) else {
+        if gb.frame(frame_idx).is_none() {
             return;
-        };
+        }
         let extent = self.targets.render_extent;
         let velocity_active = block.motion != 0;
         let view_uni = *block;
         gb.view_ubo_buffers[frame_idx].write_val(0, &view_uni);
 
-        // Clears: alpha-0 normal+depth = "no geometry"; roughness 1.0 = no SSR;
-        // velocity 0 = no motion.
-        let clears = [
-            vk::ClearValue {
-                color: vk::ClearColorValue {
-                    float32: [0.0, 0.0, 0.0, 0.0],
-                },
-            },
-            vk::ClearValue {
-                color: vk::ClearColorValue {
-                    float32: [1.0, 0.0, 0.0, 0.0],
-                },
-            },
-            vk::ClearValue {
-                color: vk::ClearColorValue { float32: [0.0; 4] },
-            },
-            depth::CLEAR_VALUE,
-        ];
-        rec.begin_render_pass(
-            &gb.prepass_render_pass,
-            framebuffer,
-            vk::Rect2D::default().extent(extent),
-            &clears,
-        );
+        gb.render(rec, frame_idx, extent, GbufferOpen::Clear, |rec| {
+            rec.set_viewport(&prepass_viewport(extent));
+            rec.set_scissor(&vk::Rect2D::default().extent(extent));
 
-        // Negative-height viewport: matches the main pass so the G-buffer lines
-        // up with the main pass at pixel coordinates; the fragment shader's
-        // upright-UV math expects this orientation.
-        let vp = vk::Viewport {
-            x: 0.0,
-            y: extent.height as f32,
-            width: extent.width as f32,
-            height: -(extent.height as f32),
-            min_depth: 0.0,
-            max_depth: 1.0,
-        };
-        let scissor = vk::Rect2D::default().extent(extent);
-        rec.set_viewport(&vp);
-        rec.set_scissor(&scissor);
-
-        // Reuses the main pass's indirect buffer with two draws (static + instance,
-        // then the skinned tail). With nothing to draw the pass is just the clears.
-        self.encode_gbuffer_prepass_gpu_driven(rec, frame_idx, velocity_active);
-        if let Some(grass) = grass {
-            self.encode_grass_prepass(rec, frame_idx, grass);
-        }
-        self.encode_raymarch_prepass(rec, frame_idx, &view, &view_uni);
-        // The sky keeps the "no geometry" depth and roughness and adds the
-        // camera's motion where nothing was drawn.
-        if self.draws_sky(self.state.view.mode) {
-            gb.sky.encode(rec, frame_idx);
-            self.inc_draw_calls(1);
-        }
-
-        rec.end_render_pass();
-
-        // Snapshot this frame's models into this frame's history slot, AFTER the
-        // pass above read the previous one -- which is what keeps a single frame
-        // in flight (one slot, read then rewritten) correct.
-        self.encode_model_history(rec, frame_idx);
+            // Reuses the main pass's indirect buffer with two draws (static + instance,
+            // then the skinned tail). With nothing to draw the pass is just the clears.
+            if let Some(indirect) = self.cull.indirect_buffers.get(frame_idx) {
+                self.encode_gbuffer_prepass_gpu_driven(
+                    rec,
+                    frame_idx,
+                    indirect.buffer(),
+                    velocity_active,
+                );
+            }
+            if let Some(grass) = grass {
+                self.encode_grass_prepass(rec, frame_idx, grass);
+            }
+            self.encode_raymarch_prepass(rec, frame_idx, &view, &view_uni);
+            // The sky keeps the "no geometry" depth and roughness and adds the
+            // camera's motion where nothing was drawn.
+            if self.draws_sky(self.state.view.mode) {
+                gb.sky.encode(rec, frame_idx);
+                self.inc_draw_calls(1);
+            }
+        });
     }
 
     // Copy each record's model into this frame's history slot. That slot was read
-    // by a pre-pass `frames_in_flight - 1` frames ago, so the write waits on those
-    // vertex reads and is released to the next frame's pre-pass.
-    fn encode_model_history(&self, rec: &Recorder<'_>, frame_idx: usize) {
+    // by the G-buffer passes `frames_in_flight - 1` frames ago, so the write waits
+    // on those vertex reads and is released to the next frame's. The executor
+    // encodes it after the last G-buffer pass that reads the previous slot, which
+    // is what keeps a single frame in flight (one slot, read then rewritten)
+    // correct.
+    pub(in crate::vulkan) fn encode_model_history(&self, rec: &Recorder<'_>, frame_idx: usize) {
         let Some(history) = self.cull.model_history.as_ref() else {
             return;
         };
@@ -960,27 +838,52 @@ impl VkContext {
         );
     }
 
-    // The GPU-driven pre-pass raster inside the caller's render pass: the static +
-    // instance prefix once per shader bucket over the static VB bound to both
-    // bindings, then the skinned tail over the current and previous deformed VBs.
+    // Encode the late G-buffer pass: the late lists two-pass occlusion drew in
+    // `MainLate`, drawn over the pre-pass's G-buffer so the readers after the
+    // main pass see every surface it shows.
+    pub(in crate::vulkan) fn encode_gbuffer_late(
+        &self,
+        gb: &GbufferResources,
+        rec: &Recorder<'_>,
+        frame_idx: usize,
+        block: &GBufferView,
+    ) {
+        let Some(indirect) = self.cull.indirect_buffers_late.get(frame_idx) else {
+            return;
+        };
+        if self.state.draw.n_objects == 0 {
+            return;
+        }
+        let extent = self.targets.render_extent;
+        // The pre-pass wrote this frame slot's view block; the late pass draws
+        // through the same one.
+        gb.render(rec, frame_idx, extent, GbufferOpen::Resume, |rec| {
+            rec.set_viewport(&prepass_viewport(extent));
+            rec.set_scissor(&vk::Rect2D::default().extent(extent));
+            self.encode_gbuffer_prepass_gpu_driven(
+                rec,
+                frame_idx,
+                indirect.buffer(),
+                block.motion != 0,
+            );
+        });
+    }
+
+    // The GPU-driven pre-pass raster of `indirect`'s lists inside the caller's
+    // scope: the static + instance prefix once per shader bucket over the
+    // static VB bound to both bindings, then the skinned tail over the current
+    // and previous deformed VBs.
     fn encode_gbuffer_prepass_gpu_driven(
         &self,
         rec: &Recorder<'_>,
         frame_idx: usize,
+        indirect: vk::Buffer,
         velocity_active: bool,
     ) {
         // Bucket 0's pipeline is `None` when its pre-pass failed to build; the
         // other buckets still draw.
         let pipeline = self.cull.prepass_pipeline.as_ref();
         let Some(prepass) = self.cull.prepass_layout.as_ref() else {
-            return;
-        };
-        let Some(indirect) = self
-            .cull
-            .indirect_buffers
-            .get(frame_idx)
-            .map(PooledBuffer::buffer)
-        else {
             return;
         };
         let Some(&gset) = self.cull.gbuffer_sets.get(frame_idx) else {

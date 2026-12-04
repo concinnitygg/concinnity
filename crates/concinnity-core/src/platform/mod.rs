@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 pub mod select;
 
 /// The rendering backends the engine compiles shaders for: Metal (MSL),
-/// DirectX (DXIL), or Vulkan (SPIR-V).
+/// DirectX (DXIL), Vulkan (SPIR-V), or WebGPU (WGSL) in a browser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Platform {
@@ -21,11 +21,17 @@ pub enum Platform {
     DirectX,
     /// The Vulkan backend.
     Vulkan,
+    /// The WebGPU backend, in a browser.
+    WebGpu,
 }
 
 impl Platform {
     /// Every platform.
-    pub const ALL: [Self; 3] = [Self::Metal, Self::DirectX, Self::Vulkan];
+    pub const ALL: [Self; 4] = [Self::Metal, Self::DirectX, Self::Vulkan, Self::WebGpu];
+
+    /// Every platform a build outside a browser renders with, which
+    /// `--graphics-api` can name.
+    pub const NATIVE: [Self; 3] = [Self::Metal, Self::DirectX, Self::Vulkan];
 
     /// The short name a cook cache key and an export stamp record the backend under.
     pub fn key(self) -> &'static str {
@@ -33,6 +39,7 @@ impl Platform {
             Self::Metal => "metal",
             Self::DirectX => "directx",
             Self::Vulkan => "vulkan",
+            Self::WebGpu => "webgpu",
         }
     }
 
@@ -42,6 +49,17 @@ impl Platform {
             Self::Metal => "Metal",
             Self::DirectX => "DirectX 12",
             Self::Vulkan => "Vulkan",
+            Self::WebGpu => "WebGPU",
+        }
+    }
+
+    /// Whether this backend takes a world's textures in a few arrays of one
+    /// size and format each rather than one by one, so the cook reshapes every
+    /// texture to fit one. WebGPU can index no array of textures.
+    pub fn takes_texture_classes(self) -> bool {
+        match self {
+            Self::Metal | Self::DirectX | Self::Vulkan => false,
+            Self::WebGpu => true,
         }
     }
 
@@ -140,6 +158,21 @@ mod tests {
         assert_eq!(Platform::Metal.key(), "metal");
         assert_eq!(Platform::DirectX.key(), "directx");
         assert_eq!(Platform::Vulkan.key(), "vulkan");
+        assert_eq!(Platform::WebGpu.key(), "webgpu");
+        assert_eq!(Platform::WebGpu.label(), "WebGPU");
+    }
+
+    // WebGPU is a browser API, not a native one.
+    #[test]
+    fn webgpu_is_not_native() {
+        assert!(!Platform::NATIVE.contains(&Platform::WebGpu));
+    }
+
+    // Only WebGPU takes textures in classes.
+    #[test]
+    fn only_webgpu_takes_texture_classes() {
+        assert!(Platform::WebGpu.takes_texture_classes());
+        assert!(!Platform::NATIVE.iter().any(|p| p.takes_texture_classes()));
     }
 
     // The persisted settings store a platform under the same name a cache key

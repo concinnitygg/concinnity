@@ -192,10 +192,12 @@ fn a_finished_frame_leaves_its_pass_decisions() {
     assert!(planner.passes().is_none());
     let plan = planner.plan(&view, &inputs(&lights, resident())).unwrap();
     assert!(planner.passes().is_none(), "planning alone keeps nothing");
+    assert!(!planner.frame_finished(), "no frame has finished yet");
     let decisions = plan.passes;
     assert!(decisions.get(PassId::Main).runs);
     planner.finish(plan);
     assert_eq!(planner.passes(), Some(&decisions));
+    assert!(planner.frame_finished());
 }
 
 #[test]
@@ -392,4 +394,86 @@ fn a_kept_reflection_pass_that_stood_down_blends_in_nothing() {
     );
     assert_eq!(blocks.ssr.unwrap().scope, ReflectionScopeGpu::NONE);
     assert_eq!(blocks.rt.unwrap().scope, ReflectionScopeGpu::NONE);
+}
+
+// The grass a frame of planted grass asks for, with the residency `resident`
+// and the world shown or `hidden`.
+fn grass_request(resident: ResidentFeatures, hidden: bool) -> Option<(bool, [f32; 3], f32)> {
+    use crate::render::environment::grass::frame::GrassRequest;
+    use crate::render::environment::grass::lod::GrassReach;
+    let lights = lights();
+    let mut planner = FramePlanner::default();
+    let view = SceneView::new([0.0; 4]);
+    let mut frame = inputs(&lights, resident);
+    frame.content.grass = Some(GrassReach {
+        blade_height: 0.5,
+        sway: 0.1,
+    });
+    frame.content.world_hidden = hidden;
+    let plan = planner.plan(&view, &frame).unwrap();
+    GrassRequest::of(&plan, &[]).map(|r| (r.cast, r.position, r.elapsed))
+}
+
+#[test]
+fn planted_grass_asks_for_the_plans_camera_and_clock() {
+    let (_, position, elapsed) = grass_request(resident(), false).expect("the Grass node runs");
+    assert_eq!(position, [1.0, 2.0, 3.0]);
+    assert_eq!(elapsed, 2.5);
+}
+
+#[test]
+fn the_grass_casts_only_when_the_graph_runs_its_shadow() {
+    let cast = |resident| grass_request(resident, false).map(|(cast, ..)| cast);
+    assert_eq!(cast(resident()), Some(true));
+    let unshadowed = ResidentFeatures {
+        shadow: false,
+        ..resident()
+    };
+    assert_eq!(cast(unshadowed), Some(false));
+}
+
+#[test]
+fn a_hidden_world_or_no_cull_asks_for_no_grass() {
+    assert!(grass_request(resident(), true).is_none());
+    let unculled = ResidentFeatures {
+        cull: false,
+        ..resident()
+    };
+    assert!(grass_request(unculled, false).is_none());
+}
+
+// A world shown after a frame behind a menu backdrop, whose graph drew no
+// shadows, renders every cascade before the main view samples one.
+#[test]
+fn shadows_scheduled_behind_a_hidden_world_render_once_it_shows() {
+    let lights = lights();
+    let all = |planner: &FramePlanner| {
+        let cascades = planner.shadow.cadence.cascades;
+        (1u32 << cascades) - 1
+    };
+    let frame = |planner: &mut FramePlanner, hidden: bool| {
+        let view = SceneView::new([0.0; 4]);
+        let mut inputs = inputs(&lights, resident());
+        inputs.content.world_hidden = hidden;
+        let plan = planner.plan(&view, &inputs).unwrap();
+        let mask = planner.shadow.cascade_mask;
+        planner.finish(plan);
+        mask
+    };
+    let mut planner = FramePlanner::new(ShadowCadence {
+        update: crate::components::ShadowUpdate::Hybrid,
+        ..ResolvedGraphics::default().shadow_cadence()
+    });
+    assert_eq!(frame(&mut planner, false), all(&planner));
+    assert_ne!(
+        frame(&mut planner, false),
+        all(&planner),
+        "a drawn schedule rotates"
+    );
+    assert_eq!(
+        frame(&mut planner, true),
+        0,
+        "a hidden world draws no shadows"
+    );
+    assert_eq!(frame(&mut planner, false), all(&planner));
 }

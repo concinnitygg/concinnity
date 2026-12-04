@@ -9,6 +9,9 @@
 //! `XessExtQuery` (held by `UpscaleSdk`); this module creates the upscale
 //! context once the device exists.
 
+// Every path here runs against the vendor runtime, which CI cannot load.
+#![cfg_attr(coverage_nightly, coverage(off))]
+
 use concinnity_engine::render::output::upscaler::VendorUpscaler;
 use std::cell::Cell;
 use std::ffi::{CString, c_char, c_void};
@@ -285,7 +288,8 @@ impl XessUpscaler {
         ctx.set_velocity_scale(LABEL);
         ctx.set_responsive_mask_cap(LABEL);
 
-        let output = UpscaleOutput::create(gpu, extent.output, OutputWrites::storage())?;
+        let output =
+            UpscaleOutput::create(gpu.for_output(), extent.output, OutputWrites::storage())?;
         tracing::info!("{LABEL}: context created: {extent}");
         Ok(Some(Self {
             ctx,

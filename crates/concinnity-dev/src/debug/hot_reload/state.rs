@@ -29,6 +29,12 @@ use super::watcher::spawn_watcher;
 // background reload thread sends its decoded payload on, `None` when idle.
 type Inflight<T> = Mutex<Option<std::sync::mpsc::Receiver<T>>>;
 
+fn running<T>(slot: &Inflight<T>) -> bool {
+    slot.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_some()
+}
+
 // One decoded `Texture` ready for the render thread to push through the
 // `update_texture_slot` backend call. Computed off-thread by the
 // `cn-asset-reload` worker so the (sometimes seconds-long) decode never blocks
@@ -216,6 +222,16 @@ impl std::fmt::Debug for AssetHotReloadState {
 }
 
 impl AssetHotReloadState {
+    // Whether a decode, convolution or compile is still running.
+    pub(crate) fn busy(&self) -> bool {
+        self.decoding() || self.shaders.busy() || self.sdf_fields.busy()
+    }
+
+    // Whether an asset decode or environment map convolution is still running.
+    fn decoding(&self) -> bool {
+        running(&self.asset_batch_inflight) || running(&self.env_map_inflight)
+    }
+
     // Build the state from the init-captured [`HotReloadSources`] bundle and
     // the host's .jsonl path, and (best-effort) spawn the `notify` watcher
     // over every unique parent directory of those paths, raising `signals`.
@@ -332,9 +348,10 @@ pub(crate) fn run_frame(
     // Skeleton-shape changes queued by `poll_pending_assets` are applied to the
     // ECS-owned `SkeletonPose` components by the caller.
     effects.skeleton_updates = state.drain_pending_skeleton_updates();
+    // Left raised while a decode runs, so it starts again once that one lands.
     // Taken before the pass (success or failure) so a bad source file does not
     // loop forever.
-    if state.signals.take_assets() {
+    if !state.decoding() && state.signals.take_assets() {
         // Spawns up to two worker threads (asset decode + envmap convolution);
         // results land on a later frame via the poll calls above.
         reload_assets(state);

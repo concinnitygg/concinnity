@@ -7,6 +7,7 @@
 // `decode_dds_blocks` reads the container's block-compressed mip chain for
 // passthrough into the compressed texture payload.
 
+use concinnity_engine::bake::block_decode;
 use concinnity_engine::bake::texture::{MAX_MIP_LEVELS, TextureFormat, TextureMip};
 use concinnity_engine::codec::ByteReader;
 
@@ -68,7 +69,7 @@ pub(crate) fn decode_dds(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
         format,
         ..
     } = parse_dds_header(bytes)?;
-    let pixels = crate::codec::bcn::decode(format, &bytes[PIXELDATA_OFFSET..], width, height)?;
+    let pixels = block_decode::decode(format, &bytes[PIXELDATA_OFFSET..], width, height)?;
     Ok((width, height, pixels))
 }
 

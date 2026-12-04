@@ -874,7 +874,7 @@ mod tests {
     );
 
     #[test]
-    fn small_buffers_share_one_block_and_map_at_their_offsets() {
+    fn small_buffers_share_one_block_and_map_at_their_offsets_on_gpu() {
         let Some(gpu) = test_gpu() else {
             return;
         };
@@ -914,7 +914,7 @@ mod tests {
     }
 
     #[test]
-    fn safe_writes_land_at_their_offsets() {
+    fn safe_writes_land_at_their_offsets_on_gpu() {
         let Some(gpu) = test_gpu() else {
             return;
         };
@@ -952,7 +952,7 @@ mod tests {
     }
 
     #[test]
-    fn an_out_of_bounds_write_panics() {
+    fn an_out_of_bounds_write_panics_on_gpu() {
         let Some(gpu) = test_gpu() else {
             return;
         };
@@ -980,7 +980,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dropped_buffer_frees_its_range_after_the_retire_window() {
+    fn a_dropped_buffer_frees_its_range_after_the_retire_window_on_gpu() {
         let Some(gpu) = test_gpu() else {
             return;
         };
@@ -1008,7 +1008,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clone_keeps_the_resource_alive() {
+    fn a_clone_keeps_the_resource_alive_on_gpu() {
         let Some(gpu) = test_gpu() else {
             return;
         };
@@ -1026,7 +1026,7 @@ mod tests {
     }
 
     #[test]
-    fn an_image_and_its_views_retire_together() {
+    fn an_image_and_its_views_retire_together_on_gpu() {
         let Some(gpu) = test_gpu() else {
             return;
         };
@@ -1074,7 +1074,7 @@ mod tests {
     }
 
     #[test]
-    fn linear_and_optimal_images_never_share_a_block() {
+    fn linear_and_optimal_images_never_share_a_block_on_gpu() {
         let Some(gpu) = test_gpu() else {
             return;
         };
@@ -1117,7 +1117,7 @@ mod tests {
     }
 
     #[test]
-    fn an_oversized_buffer_gets_a_dedicated_block() {
+    fn an_oversized_buffer_gets_a_dedicated_block_on_gpu() {
         let Some(gpu) = test_gpu() else {
             return;
         };
@@ -1141,7 +1141,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reclaimed_range_is_reused_by_a_later_allocation() {
+    fn a_reclaimed_range_is_reused_by_a_later_allocation_on_gpu() {
         let Some(gpu) = test_gpu() else {
             return;
         };
@@ -1170,7 +1170,7 @@ mod tests {
     }
 
     #[test]
-    fn reclaim_idle_retires_pending_frees_without_frame_ticks() {
+    fn reclaim_idle_retires_pending_frees_without_frame_ticks_on_gpu() {
         let Some(gpu) = test_gpu() else {
             return;
         };
@@ -1197,7 +1197,7 @@ mod tests {
     }
 
     #[test]
-    fn a_released_reservation_returns_its_range() {
+    fn a_released_reservation_returns_its_range_on_gpu() {
         let Some(gpu) = test_gpu() else {
             return;
         };
@@ -1301,7 +1301,7 @@ mod tests {
     }
 
     #[test]
-    fn an_idle_scope_refills_a_replaced_range_instead_of_opening_a_block() {
+    fn an_idle_scope_refills_a_replaced_range_instead_of_opening_a_block_on_gpu() {
         let Some(gpu) = test_gpu() else {
             return;
         };
@@ -1337,7 +1337,7 @@ mod tests {
     }
 
     #[test]
-    fn opening_an_idle_scope_retires_frees_already_pending() {
+    fn opening_an_idle_scope_retires_frees_already_pending_on_gpu() {
         let Some(gpu) = test_gpu() else {
             return;
         };
@@ -1363,7 +1363,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_outermost_idle_scope_destroys_dropped_handles() {
+    fn only_the_outermost_idle_scope_destroys_dropped_handles_on_gpu() {
         let Some(gpu) = test_gpu() else {
             return;
         };
@@ -1391,7 +1391,7 @@ mod tests {
     }
 
     #[test]
-    fn device_address_buffers_pool_apart_and_report_addresses() {
+    fn device_address_buffers_pool_apart_and_report_addresses_on_gpu() {
         let Some(gpu) = test_gpu_with_device_address() else {
             return;
         };

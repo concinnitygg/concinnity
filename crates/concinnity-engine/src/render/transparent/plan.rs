@@ -135,20 +135,22 @@ mod tests {
     use super::*;
     use crate::render::transparent::back_to_front;
     use crate::render::transparent::producer::{
-        ShapePipelines, TransparentProducer, TransparentRecord,
+        ProducerPipelines, ShapePipelines, TransparentProducer, TransparentRecord,
     };
     use alloc::vec;
 
     fn producer(records: &[([f32; 3], bool)]) -> TransparentProducer<(), ()> {
         TransparentProducer {
-            shape: ShapePipelines {
-                base: (),
-                flat_rt: None,
-                textured_rt: None,
+            pipelines: ProducerPipelines {
+                shape: ShapePipelines {
+                    base: (),
+                    flat_rt: None,
+                    textured_rt: None,
+                },
+                reflection_flat: None,
+                reflection_textured: None,
+                sea: None,
             },
-            reflection_flat: None,
-            reflection_textured: None,
-            sea: None,
             records: records
                 .iter()
                 .map(|&(center, visible)| TransparentRecord {

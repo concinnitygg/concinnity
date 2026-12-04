@@ -16,9 +16,10 @@
 use concinnity_core::math::narrow_f32;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::probe::bake::CAPTURE_FACES;
+use concinnity_engine::render::probe::book::ProbeBook;
 use concinnity_engine::render::probe::capture::{self, PrefilterPlan};
-use concinnity_engine::render::probe::prop::{PropProbeFrame, prop_probe_plan};
-use concinnity_engine::render::probe::prop_schedule::PropProbeSchedule;
+use concinnity_engine::render::probe::prop::prop_probe_plan;
+use concinnity_engine::render::probe::prop_schedule::{PropProbeHost, PropProbeSchedule};
 use concinnity_engine::render::probe::radiance::{FaceBackground, FaceStorage};
 use concinnity_engine::render::render_graph::PassId;
 use concinnity_engine::render::shadow::probe::FaceShadow;
@@ -29,7 +30,7 @@ use objc2_metal::{MTLComputePassDescriptor, MTLTexture};
 
 use super::context::MtlContext;
 use super::cull::MirrorCull;
-use super::draw::main::{FacePass, FaceTargets, GpuFrameBuffers, MainPassCamera};
+use super::draw::main::{FacePass, FaceTargets, GpuFrameBuffers};
 use super::pass_timing::PassTimer;
 use super::probe::{make_face_color, make_face_depth};
 use super::probe_prefilter::{PrefilterGpu, create_capture_cube, encode_ggx_mip, encode_pyramid};
@@ -60,42 +61,17 @@ struct PropCapture {
     cubes: Retained<ProtocolObject<dyn MTLTexture>>,
 }
 
-impl MtlContext {
+impl PropProbeHost for MtlContext {
     // Whether this backend can capture the world's prop probe: the bindless
     // cull it draws through, the convolution kernels, and a cube for it.
-    pub(in crate::metal) fn prop_probe_supported(&self) -> bool {
+    fn prop_probe_supported(&self) -> bool {
         self.cull.bindless
             && self.probe.prefilter.is_some()
             && self.probe.prop.schedule.available(&self.state.probes)
     }
 
-    // The mirror slot the prop probe culls into: the one after the planar
-    // planes'.
-    pub(in crate::metal) fn prop_probe_cull_slot(&self) -> usize {
-        self.planar_reflection
-            .as_ref()
-            .map_or(0, |s| s.layout.planes().len())
-    }
-
-    // This frame's prop probe, ahead of the probe records and the graph: where
-    // the `PropProbe` node captures, and the probe's record, which the shaders
-    // read after the node has filled the cube. A frame whose graph does not
-    // run the node withdraws the record.
-    pub(in crate::metal) fn prepare_prop_probe(
-        &mut self,
-        frame: Option<PropProbeFrame>,
-        enabled: bool,
-    ) {
-        let ready = enabled && self.prop_probe_supported();
-        let schedule = &mut self.probe.prop.schedule;
-        let Some(frame) = schedule.admit(&mut self.state.probes, frame, ready) else {
-            return;
-        };
-        let built = self.ensure_prop_capture(frame.resolution);
-        let schedule = &mut self.probe.prop.schedule;
-        if !schedule.settle(&mut self.state.probes, frame, built) {
-            self.probe.prop.capture = None;
-        }
+    fn prop_probe_schedule(&mut self) -> (&mut PropProbeSchedule, &mut ProbeBook) {
+        (&mut self.probe.prop.schedule, &mut self.state.probes)
     }
 
     // Build the capture for faces of `resolution` texels into the current
@@ -133,6 +109,20 @@ impl MtlContext {
         Ok(())
     }
 
+    fn drop_prop_capture(&mut self) {
+        self.probe.prop.capture = None;
+    }
+}
+
+impl MtlContext {
+    // The mirror slot the prop probe culls into: the one after the planar
+    // planes'.
+    pub(in crate::metal) fn prop_probe_cull_slot(&self) -> usize {
+        self.planar_reflection
+            .as_ref()
+            .map_or(0, |s| s.layout.planes().len())
+    }
+
     // The `PropProbe` node: the six faces, each culled without the prop and
     // drawn from the frame's records, then the convolution into the probe's
     // cube.
@@ -153,6 +143,11 @@ impl MtlContext {
             return Ok(());
         };
         let eye = frame.eye();
+        let shading = self.face_shading(
+            narrow_f32(params.frame.elapsed),
+            FaceStorage::PROBE,
+            &self.state.view.daylight,
+        );
         let slot = self.prop_probe_cull_slot();
         for face in 0..CAPTURE_FACES {
             self.encode_mirror_cull(
@@ -177,12 +172,7 @@ impl MtlContext {
                     resolve: &capture.capture,
                     resolve_slice: face,
                 },
-                MainPassCamera {
-                    elapsed: narrow_f32(params.frame.elapsed),
-                    vp: capture::face_view_projection(eye, face),
-                    view: capture::face_view_matrix(eye, face),
-                    cam_pos: eye,
-                },
+                &shading.probe_face(eye, face),
                 GpuFrameBuffers {
                     object_buffer: params.object_buffer,
                     material_params: params.material_params,
@@ -196,8 +186,6 @@ impl MtlContext {
                     scissor: None,
                     clusters: None,
                     timer: PassTimer::span(PassId::PropProbe, 2 * face + 1, PROP_PROBE_ENCODERS),
-                    storage: FaceStorage::PROBE,
-                    daylight: &self.state.view.daylight,
                     stand_ins: frame.stand_ins(),
                     background: FaceBackground::Empty,
                     shadow: FaceShadow::PropProbe,

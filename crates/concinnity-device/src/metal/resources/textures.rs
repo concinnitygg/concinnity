@@ -59,8 +59,7 @@ impl TextureUploads for MtlContext {
 
     // Swap the IBL cubes on hot reload; sizes may differ from the original.
     fn update_environment_map(&mut self, payload: &[u8]) -> RenderResult<()> {
-        let view = bake::environment_map::deserialize(payload)
-            .map_err(|e| RenderError::Other(format!("envmap hot-reload payload malformed: {e}")))?;
+        let view = bake::environment_map::read_for_upload(payload)?;
         let new_env = crate::metal::texture::upload_environment_map(
             &self.hw.allocator,
             view.irradiance_face,

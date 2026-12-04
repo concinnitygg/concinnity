@@ -121,6 +121,7 @@ pub(super) fn build_rt_reflections(
                     .map(super::super::owned::OwnedSetLayout::handle),
                 global_set_layout: descriptors.global_set_layout.handle(),
                 pool_size: cull.bindless_pool_size,
+                env: &gpu.pipeline_env(targets.msaa_samples),
                 hot_reload,
             },
         ) {

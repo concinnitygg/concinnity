@@ -15,7 +15,7 @@ use crate::gfx::frustum::Frustum;
 use crate::gfx::projection::view_from_basis;
 use crate::render::depth::camera_projection;
 use crate::render::probe::radiance::PROBE_STORAGE_SCALE;
-use crate::render::uniforms::ProbePrefilterParams;
+use crate::render::uniforms::{FaceCamera, FaceShading, ProbePrefilterParams};
 use crate::transform::mat4_mul;
 use core::f32::consts::FRAC_PI_2;
 
@@ -101,6 +101,17 @@ fn per_axis_blend_margin(box_min: [f32; 3], box_max: [f32; 3]) -> [f32; 3] {
     core::array::from_fn(|i| {
         (BLEND_MARGIN_FRACTION * 0.5 * (box_max[i] - box_min[i])).max(MIN_BLEND_MARGIN)
     })
+}
+
+impl FaceShading {
+    /// The camera looking out of cube face `face` from `eye`, shaded this way.
+    pub fn probe_face(&self, eye: [f32; 3], face: usize) -> FaceCamera {
+        self.camera(
+            face_view_projection(eye, face),
+            face_view_matrix(eye, face),
+            eye,
+        )
+    }
 }
 
 impl From<&ReflectionProbe> for ProbePlacement {
@@ -650,6 +661,24 @@ mod tests {
         for mip in 1..plan.mips() {
             assert_eq!(plan.downsample_params(mip).clamp_lum, clamp);
             assert_eq!(plan.ggx_params(mip).clamp_lum, clamp);
+        }
+    }
+
+    #[test]
+    fn a_probe_face_looks_out_of_its_face_from_the_eye() {
+        use crate::render::probe::radiance::FaceStorage;
+        use crate::render::scene_state::SceneView;
+        use crate::render::uniforms::DaylightBlock;
+        let mut view = SceneView::new([0.0; 4]);
+        view.sky_rot[0][1] = 0.5;
+        let shading = view.face_shading(4.0, 7, 1.0, FaceStorage::PROBE, &DaylightBlock::OFF);
+        assert_eq!(shading.sky_rot, view.sky_rot);
+        let eye = [1.0, 2.0, 3.0];
+        for face in 0..FACE_BASIS.len() {
+            let camera = shading.probe_face(eye, face);
+            assert_eq!(camera.vp, face_view_projection(eye, face));
+            assert_eq!(camera.view, face_view_matrix(eye, face));
+            assert_eq!((camera.cam_pos, camera.shading), (eye, shading));
         }
     }
 }

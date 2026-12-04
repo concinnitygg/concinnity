@@ -91,16 +91,10 @@ impl DxContext {
 
         let sm = self.shadow.map_size;
 
-        // Cascades to re-render this frame; draw_frame computed the mask from the
-        // update policy. A skipped cascade keeps the depth + VP from when it was
-        // last rendered, so the Main pass still samples it consistently. The 0
-        // sentinel (mask not yet set) falls back to all cascades.
-        let all_cascades = (1u32 << NUM_SHADOW_CASCADES) - 1;
-        let render_mask = if self.state.planner.shadow.cascade_mask == 0 {
-            all_cascades
-        } else {
-            self.state.planner.shadow.cascade_mask
-        };
+        // Cascades to re-render this frame, from the update policy. A skipped
+        // cascade keeps the depth + VP from when it was last rendered, so the
+        // Main pass still samples it consistently.
+        let render_mask = self.state.planner.shadow.cascade_mask;
 
         Self::set_shadow_raster_state(cmd, sm);
 

@@ -2,7 +2,7 @@
 //! buses (music / sfx / voice) under the main track, one spatial track per
 //! emitter, the playing sounds, and the decode worker with the clips it
 //! decoded. Generic over the kira backend so tests drive the real mixer through
-//! kira's mock backend; production uses the default (cpal) backend.
+//! kira's mock backend; production uses the platform's output.
 
 use concinnity_core::math::Quat;
 use concinnity_engine::audio::EmitterId;
@@ -21,10 +21,17 @@ use kira::{AudioManager, AudioManagerSettings, Decibels, Tween};
 use super::decode::DecodeWorker;
 use super::rolloff;
 
-/// The default output device's mixer, or `None` (with a warning) when there is
-/// no device or kira fails to start, which leaves the world silent.
+// The output a world plays through: the operating system's default device, or
+// in a browser the page's Web Audio output.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+type OutputBackend = DefaultBackend;
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+type OutputBackend = super::web::WebBackend;
+
+/// The platform output's mixer, or `None` (with a warning) when there is no
+/// output or kira fails to start, which leaves the world silent.
 pub(crate) fn open() -> Option<Box<dyn AudioOut>> {
-    match KiraOut::<DefaultBackend>::start() {
+    match KiraOut::<OutputBackend>::start() {
         Ok(out) => Some(Box::new(out)),
         Err(e) => {
             tracing::warn!("audio: output disabled: {e}");

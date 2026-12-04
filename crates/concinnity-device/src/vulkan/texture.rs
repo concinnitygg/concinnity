@@ -124,7 +124,7 @@ pub(super) fn create_image(alloc: &DeviceAllocator, spec: &ImageSpec) -> RenderR
 
 // Create a VkImageView for a 2-D image.
 pub(super) fn create_image_view(
-    device: &VkDevice,
+    device: &ash::Device,
     image: vk::Image,
     format: vk::Format,
     aspect: vk::ImageAspectFlags,
@@ -151,7 +151,7 @@ pub(super) fn create_image_view(
 // it, or anything it references, until a wait or a later fence on the same
 // queue proves it retired.
 pub(super) fn one_shot_submit_nowait<F>(
-    device: &VkDevice,
+    device: &ash::Device,
     command_pool: vk::CommandPool,
     queue: vk::Queue,
     f: F,
@@ -185,7 +185,7 @@ where
 
 // Execute a short-lived command buffer and wait for it to complete.
 pub(super) fn one_shot_submit<F>(
-    device: &VkDevice,
+    device: &ash::Device,
     command_pool: vk::CommandPool,
     queue: vk::Queue,
     f: F,
@@ -1146,7 +1146,7 @@ pub(super) fn create_shadow_map_array(
     Ok(img)
 }
 
-// Create a device-local depth image for the main render pass.
+// Create a device-local depth image for the main pass.
 pub(super) fn create_depth_image(
     ctx: &GpuUploadContext<'_>,
     width: u32,

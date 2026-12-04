@@ -788,8 +788,8 @@ mod tests {
     // When they did not, each resolve read the previous frame's passes beside
     // the next frame's first ones, and the span came out two frames long.
     #[test]
-    fn a_frame_attaches_to_the_buffer_it_resolves() {
-        let Some(device) = objc2_metal::MTLCreateSystemDefaultDevice() else {
+    fn a_frame_attaches_to_the_buffer_it_resolves_on_gpu() {
+        let Some(device) = crate::metal::test_gpu::test_device() else {
             return;
         };
         let Some(mut timing) = PassTimingResources::new(&device, 2) else {

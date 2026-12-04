@@ -2,8 +2,8 @@
 //!   * Vertex input layouts referenced by main + shadow + velocity + SSAO
 //!     pre-pass + text pipelines (`main_input_layout`, `text_input_layout`).
 //!   * The text overlay pipeline (`create_text_root_signature`,
-//!     `create_text_pso`) and the composite (post-process) pipeline
-//!     (`create_composite_root_signature`, `create_composite_pso`).
+//!     `build_text_pso`) and the composite (post-process) pipeline
+//!     (`create_composite_root_signature`, `build_composite_pso`).
 //!
 //! Mirrors src/metal/pipeline.rs (shared helpers + text + composite).
 //! Per-effect pipelines live in their
@@ -16,6 +16,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
 use crate::directx::builtin_shaders::CompileProgram;
+use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::pso::{Blend, GraphicsPso};
 use crate::directx::root_sig::{RootSig, SamplerState, Visibility};
 
@@ -126,13 +127,6 @@ fn text_input_layout() -> Vec<D3D12_INPUT_ELEMENT_DESC> {
 // ACES, gamma, FXAA, the LUT grade and vignette onto the back buffer
 // (`composite.hlsl`).
 
-// Compile the composite (post-process) pass shaders. Returns (vs, ps).
-pub(super) fn compile_composite_shaders(hot_reload: bool) -> RenderResult<(Vec<u8>, Vec<u8>)> {
-    let vs = super::builtin_shaders::FULLSCREEN_VERT.compile(hot_reload)?;
-    let ps = super::builtin_shaders::COMPOSITE_FRAG.compile(hot_reload)?;
-    Ok((vs, ps))
-}
-
 // Composite root signature: SRV tables for the scene, bloom top octave and LUT
 // and for each debug-view channel, `CompositeParams` as root constants, and a
 // linear-clamp sampler per source. The scene is its own table so it can be
@@ -185,27 +179,25 @@ pub(super) fn create_composite_root_signature(
     .build(device, "composite root sig")
 }
 
-// PSO for the composite pass: a vertex-buffer-less fullscreen triangle that
-// samples the HDR scene target and writes the single-sample swapchain
-// backbuffer. No input layout, no depth.
-pub(super) fn create_composite_pso(
-    device: &ID3D12Device,
+// The composite pass over `root_sig`: a vertex-buffer-less fullscreen
+// triangle that samples the HDR scene target and writes the single-sample
+// `rtv_format` backbuffer, with no input layout and no depth, from the sources
+// `hot_reload` selects. Init and a shader reload both build through it.
+pub(super) fn build_composite_pso(
+    env: &DxPipelineEnv,
     root_sig: &ID3D12RootSignature,
-    vs: &[u8],
-    ps: &[u8],
     rtv_format: DXGI_FORMAT,
+    hot_reload: bool,
 ) -> RenderResult<ID3D12PipelineState> {
-    GraphicsPso::fullscreen(root_sig, vs, ps, rtv_format, Blend::Opaque).build(device, "composite")
+    let vs = super::builtin_shaders::FULLSCREEN_VERT.compile(hot_reload)?;
+    let ps = super::builtin_shaders::COMPOSITE_FRAG.compile(hot_reload)?;
+    env.checked(
+        GraphicsPso::fullscreen(root_sig, &vs, &ps, rtv_format, Blend::Opaque)
+            .build(&env.device, "composite"),
+    )
 }
 
 // Text overlay: alpha-blended into the back buffer after the composite.
-
-// Compile the text overlay shaders.
-pub(super) fn compile_text_shaders(hot_reload: bool) -> RenderResult<(Vec<u8>, Vec<u8>)> {
-    let text_vs = super::builtin_shaders::TEXT_VERT.compile(hot_reload)?;
-    let text_ps = super::builtin_shaders::TEXT_FRAG.compile(hot_reload)?;
-    Ok((text_vs, text_ps))
-}
 
 pub(super) fn create_text_root_signature(
     device: &ID3D12Device,
@@ -219,18 +211,22 @@ pub(super) fn create_text_root_signature(
         .build(device, "text root sig")
 }
 
-pub(super) fn create_text_pso(
-    device: &ID3D12Device,
+// The text overlay over `root_sig`, single-sample into the post-tonemap
+// `rtv_format` backbuffer, from the sources `hot_reload` selects. Init and a
+// shader reload both build through it.
+pub(super) fn build_text_pso(
+    env: &DxPipelineEnv,
     root_sig: &ID3D12RootSignature,
-    vs: &[u8],
-    ps: &[u8],
     rtv_format: DXGI_FORMAT,
-    sample_count: u32,
+    hot_reload: bool,
 ) -> RenderResult<ID3D12PipelineState> {
+    let vs = super::builtin_shaders::TEXT_VERT.compile(hot_reload)?;
+    let ps = super::builtin_shaders::TEXT_FRAG.compile(hot_reload)?;
     let layout = text_input_layout();
-    GraphicsPso::new(root_sig, vs, ps)
-        .input_layout(&layout)
-        .target(rtv_format, Blend::AlphaOver)
-        .samples(sample_count)
-        .build(device, "text")
+    env.checked(
+        GraphicsPso::new(root_sig, &vs, &ps)
+            .input_layout(&layout)
+            .target(rtv_format, Blend::AlphaOver)
+            .build(&env.device, "text"),
+    )
 }

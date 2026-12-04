@@ -65,7 +65,7 @@ static const uint WATER_MIP_GROUP = 8u;
 
 static const float WATER_FFT_TAU = 6.28318530718;
 
-[[vk::push_constant]] ConstantBuffer<WaterFftParams> params : register(b0);
+CN_PUSH_CONSTANT ConstantBuffer<WaterFftParams> params : register(b0);
 
 #if defined(WATER_FFT_ROWS)
 [[vk::binding(0, 0)]] StructuredBuffer<float4> spectrum : register(t5);

@@ -43,7 +43,7 @@ struct ViewSampleCell
 #ifdef CN_BACKEND_DIRECTX
 ConstantBuffer<ViewSampleParams> params : register(b0);
 #else
-[[vk::push_constant]] ConstantBuffer<ViewSampleParams> params : register(b1);
+CN_PUSH_CONSTANT ConstantBuffer<ViewSampleParams> params : register(b1);
 #endif
 
 [[vk::binding(0, 0)]] Texture2D<float> depth : register(t0);

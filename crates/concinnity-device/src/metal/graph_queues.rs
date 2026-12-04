@@ -19,8 +19,8 @@ use super::graph_events::{FrameEvents, FramePlan};
 
 pub(super) struct GraphQueues {
     // The graphics queue is `MtlContext::command_queue`, which the rest of the
-    // backend also submits over (probe bakes, RT builds, screenshot blits); only
-    // the async-compute queue is owned here.
+    // backend also submits over (probe bakes, RT builds); only the
+    // async-compute queue is owned here.
     async_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     events: [Retained<ProtocolObject<dyn MTLEvent>>; PassQueue::COUNT],
     // Base of the next frame's value slice. Only ever increases, so a value is

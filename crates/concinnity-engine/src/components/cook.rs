@@ -26,7 +26,7 @@ pub use crate::resource::mesh::{Mesh, VertexData};
 pub use crate::resource::skinned_mesh::{
     CharacterCapsule, MorphDelta, SkeletonJoint, SkinnedMesh, SkinnedVertexData,
 };
-pub use crate::resource::texture::Texture;
+pub use crate::resource::texture::{Texture, TextureCompression};
 pub use crate::simulation::camera::camera3d::Camera3DArgs as Camera3D;
 pub use crate::simulation::camera::track::CameraTrackArgs as CameraTrack;
 pub use crate::simulation::spawn::spawner::SpawnerArgs as Spawner;

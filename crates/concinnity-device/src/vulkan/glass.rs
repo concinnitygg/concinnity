@@ -1,5 +1,5 @@
 //! `GlassPanel`: one producer of the engine's transparent pass on the Vulkan
-//! backend (`transparent.rs` owns the render pass itself, the scene snapshot, the
+//! backend (`transparent.rs` owns the pass itself, the scene snapshot, the
 //! shared descriptor / pipeline layouts and the combined back-to-front draw
 //! order; `water.rs` is the other producer). Each panel is a flat world-space
 //! quad, built once at init; the fragment shader refracts the pass's scene
@@ -14,13 +14,16 @@ use concinnity_engine::components::GlassPanel;
 use concinnity_engine::geometry::glass_quad::build_glass_quad;
 use concinnity_engine::gfx::mesh_payload::Vertex;
 use concinnity_engine::render::backend::error::RenderResult;
+use concinnity_engine::render::transparent::producer::TraceBuild;
 use concinnity_engine::render::uniforms::GlassParams;
 
 use crate::vulkan::builtin_shaders::CompileProgram;
+use crate::vulkan::pipeline_env::VkPipelineEnv;
 use crate::vulkan::transparent::{
-    GlassMeshProducer, ProducerCtx, RecordUpload, ShapePipelines, TracedGlassPipelines,
-    TransparentProducer, TransparentRecord, TransparentVertexInput,
-    create_glass_reflection_pipeline, create_transparent_pipeline, upload_record,
+    GlassMeshProducer, ProducerCtx, ProducerPipelines, RecordUpload, ShapePipelines,
+    TracedGlassPipelines, TransparentLayouts, TransparentProducer, TransparentRecord,
+    TransparentVertexInput, create_glass_reflection_pipeline, create_transparent_pipeline,
+    upload_record,
 };
 
 // Compile the glass vertex + fragment shaders, the fragment at the main
@@ -47,13 +50,13 @@ struct GlassRtShaders {
 }
 
 // Compile the glass vertex shader + the ray-traced glass fragment (flat, plus
-// the textured variant when `pool_size > 0`). dxc emits `SPV_KHR_ray_query`
-// for the traversal, which the device already advertises wherever these
-// pipelines are built.
+// the textured variant when `textured`). dxc emits `SPV_KHR_ray_query` for the
+// traversal, which the device already advertises wherever these pipelines are
+// built.
 fn compile_glass_rt_shaders(
     hot_reload: bool,
     msaa: bool,
-    pool_size: usize,
+    textured: bool,
 ) -> RenderResult<GlassRtShaders> {
     let vs = super::builtin_shaders::GLASS_VERT.compile(hot_reload)?;
     let flat_fs = super::builtin_shaders::GLASS_FRAG_RT
@@ -62,7 +65,7 @@ fn compile_glass_rt_shaders(
     let reflection_flat_fs = super::builtin_shaders::GLASS_REFLECTION_FRAG
         .at(msaa)
         .compile(hot_reload)?;
-    let (textured_fs, reflection_textured_fs) = if pool_size > 0 {
+    let (textured_fs, reflection_textured_fs) = if textured {
         (
             Some(
                 super::builtin_shaders::GLASS_FRAG_RT_TEXTURED
@@ -134,30 +137,56 @@ pub(in crate::vulkan) fn build_glass_producer(
     // probe/sky reflection. From `assign_planar_slots`.
     planar_slots: &[Option<usize>],
 ) -> RenderResult<TransparentProducer> {
-    let (vert_spv, frag_spv) = compile_glass_shaders(ctx.hot_reload, ctx.msaa)?;
-    let pipeline = create_transparent_pipeline(
-        ctx.device,
-        ctx.render_pass,
-        ctx.layout,
+    let trace = if ctx.layouts.rt_flat.is_some() {
+        TraceBuild::Try
+    } else {
+        TraceBuild::Skip
+    };
+    let pipelines = build_glass_pipelines(ctx.env, ctx.layouts, trace, ctx.hot_reload)?;
+    let mut records = Vec::with_capacity(panels.len());
+    for (i, panel) in panels.iter().enumerate() {
+        let planar_slot = planar_slots.get(i).copied().flatten();
+        records.push(build_panel_record(&ctx, panel, planar_slot)?);
+    }
+    Ok(TransparentProducer {
+        pipelines,
+        records,
+        water: Vec::new(),
+    })
+}
+
+// The glass pipelines over the pass's layouts, the traced pair as `trace`
+// asks, from the sources `hot_reload` selects. Init and a shader reload both
+// build through it.
+pub(in crate::vulkan) fn build_glass_pipelines(
+    env: &VkPipelineEnv,
+    layouts: TransparentLayouts,
+    trace: TraceBuild,
+    hot_reload: bool,
+) -> RenderResult<ProducerPipelines> {
+    let (vert_spv, frag_spv) = compile_glass_shaders(hot_reload, env.msaa())?;
+    let base = create_transparent_pipeline(
+        &env.device,
+        layouts.layout,
         &vert_spv,
         &frag_spv,
         TransparentVertexInput::Position,
     )?;
-
-    let traced = match ctx.rt_layout_flat {
-        Some(flat_layout) => match build_glass_rt_pipelines(&ctx, flat_layout) {
-            Ok(p) => Some(p),
-            Err(e) => {
-                tracing::warn!(
-                    "glass RT pipelines failed to build ({e}); using the probe / planar glass path"
-                );
-                None
-            }
-        },
+    let traced = match layouts.rt_flat {
+        Some(flat) => trace.run("glass RT pipelines", || {
+            let shaders =
+                compile_glass_rt_shaders(hot_reload, env.msaa(), layouts.rt_textured.is_some())?;
+            build_traced_pipelines(
+                env,
+                flat,
+                layouts.rt_textured,
+                &shaders,
+                TransparentVertexInput::Position,
+            )
+        })?,
         None => None,
     };
-    let (flat_rt_pso, textured_rt_pso, reflection_flat_pso, reflection_textured_pso) = match traced
-    {
+    let (flat_rt, textured_rt, reflection_flat, reflection_textured) = match traced {
         Some(p) => (
             Some(p.shade_flat),
             p.shade_textured,
@@ -166,68 +195,38 @@ pub(in crate::vulkan) fn build_glass_producer(
         ),
         None => (None, None, None, None),
     };
-
-    let mut records = Vec::with_capacity(panels.len());
-    for (i, panel) in panels.iter().enumerate() {
-        let planar_slot = planar_slots.get(i).copied().flatten();
-        records.push(build_panel_record(&ctx, panel, planar_slot)?);
-    }
-
-    Ok(TransparentProducer {
+    Ok(ProducerPipelines {
         shape: ShapePipelines {
-            base: pipeline,
-            flat_rt: flat_rt_pso,
-            textured_rt: textured_rt_pso,
+            base,
+            flat_rt,
+            textured_rt,
         },
-        reflection_flat: reflection_flat_pso,
-        reflection_textured: reflection_textured_pso,
+        reflection_flat,
+        reflection_textured,
         sea: None,
-        records,
-        water: Vec::new(),
     })
 }
 
-// The traced RT glass pipelines. The textured pair is skipped when the bindless
-// pool is absent or the device could not spare a fifth descriptor set, leaving
-// the flat trace.
-fn build_glass_rt_pipelines(
-    ctx: &ProducerCtx<'_>,
-    flat_layout: vk::PipelineLayout,
-) -> RenderResult<TracedGlassPipelines> {
-    let shaders = compile_glass_rt_shaders(ctx.hot_reload, ctx.msaa, ctx.bindless_pool_size)?;
-    build_traced_pipelines(ctx, flat_layout, &shaders, TransparentVertexInput::Position)
-}
-
 // Both traced pairs over one vertex stage: the shading pipelines target the
-// transparent pass, the reflection ones the glass reflection pre-pass.
+// transparent pass, the reflection ones the glass reflection pre-pass. The
+// textured pair is built only with the textured layout, which exists only when
+// the bindless pool is live and the device could spare a fifth descriptor set.
 fn build_traced_pipelines(
-    ctx: &ProducerCtx<'_>,
+    env: &VkPipelineEnv,
     flat_layout: vk::PipelineLayout,
+    textured_layout: Option<vk::PipelineLayout>,
     shaders: &GlassRtShaders,
     vertex_input: TransparentVertexInput,
 ) -> RenderResult<TracedGlassPipelines> {
+    let device = &env.device;
     let shade = |layout, fs: &[u8]| {
-        create_transparent_pipeline(
-            ctx.device,
-            ctx.render_pass,
-            layout,
-            &shaders.vs,
-            fs,
-            vertex_input,
-        )
+        create_transparent_pipeline(device, layout, &shaders.vs, fs, vertex_input)
     };
     let reflection = |layout, fs: &[u8]| {
-        create_glass_reflection_pipeline(
-            ctx.device,
-            ctx.reflection_render_pass,
-            layout,
-            &shaders.vs,
-            fs,
-            vertex_input,
-        )
+        create_glass_reflection_pipeline(device, layout, &shaders.vs, fs, vertex_input)
     };
     let (shade_textured, reflection_textured) = match (
-        ctx.rt_layout_textured,
+        textured_layout,
         &shaders.textured_fs,
         &shaders.reflection_textured_fs,
     ) {
@@ -245,12 +244,12 @@ fn build_traced_pipelines(
 }
 
 // Compile the see-through mesh vertex stage + its ray-traced fragments (flat,
-// plus the textured variant when the bindless pool is live). No non-RT pair: the
-// trace is what makes the mesh see-through.
+// plus the textured variant when `textured`). No non-RT pair: the trace is what
+// makes the mesh see-through.
 fn compile_glass_mesh_shaders(
     hot_reload: bool,
     msaa: bool,
-    pool_size: usize,
+    textured: bool,
 ) -> RenderResult<GlassRtShaders> {
     let vs = super::builtin_shaders::GLASS_MESH_VERT.compile(hot_reload)?;
     let flat_fs = super::builtin_shaders::GLASS_MESH_FRAG_RT
@@ -259,7 +258,7 @@ fn compile_glass_mesh_shaders(
     let reflection_flat_fs = super::builtin_shaders::GLASS_MESH_REFLECTION_FRAG
         .at(msaa)
         .compile(hot_reload)?;
-    let (textured_fs, reflection_textured_fs) = if pool_size > 0 {
+    let (textured_fs, reflection_textured_fs) = if textured {
         (
             Some(
                 super::builtin_shaders::GLASS_MESH_FRAG_RT_TEXTURED
@@ -291,14 +290,31 @@ pub(in crate::vulkan) fn build_glass_mesh_producer(
     flat_layout: vk::PipelineLayout,
     object_indices: &[usize],
 ) -> RenderResult<GlassMeshProducer> {
-    let shaders = compile_glass_mesh_shaders(ctx.hot_reload, ctx.msaa, ctx.bindless_pool_size)?;
-    let pipelines = build_traced_pipelines(
-        &ctx,
+    let pipelines = build_glass_mesh_pipelines(
+        ctx.env,
         flat_layout,
-        &shaders,
-        TransparentVertexInput::PositionAndNormal,
+        ctx.layouts.rt_textured,
+        ctx.hot_reload,
     )?;
     GlassMeshProducer::new(&ctx, pipelines, object_indices.to_vec())
+}
+
+// The see-through mesh pipelines over the trace layouts, from the sources
+// `hot_reload` selects. Init and a shader reload both build through it.
+pub(in crate::vulkan) fn build_glass_mesh_pipelines(
+    env: &VkPipelineEnv,
+    flat_layout: vk::PipelineLayout,
+    textured_layout: Option<vk::PipelineLayout>,
+    hot_reload: bool,
+) -> RenderResult<TracedGlassPipelines> {
+    let shaders = compile_glass_mesh_shaders(hot_reload, env.msaa(), textured_layout.is_some())?;
+    build_traced_pipelines(
+        env,
+        flat_layout,
+        textured_layout,
+        &shaders,
+        TransparentVertexInput::PositionAndNormal,
+    )
 }
 
 #[cfg(test)]
@@ -314,7 +330,7 @@ mod tests {
     fn glass_mesh_shaders_compile() {
         concinnity_shader::require_dxc!();
         for msaa in [false, true] {
-            super::compile_glass_mesh_shaders(false, msaa, 16)
+            super::compile_glass_mesh_shaders(false, msaa, true)
                 .unwrap_or_else(|e| panic!("glass_mesh shaders (msaa={msaa}) must compile: {e}"));
         }
     }
@@ -334,18 +350,18 @@ mod tests {
     fn glass_rt_shaders_compile() {
         concinnity_shader::require_dxc!();
         for &msaa in &[true, false] {
-            let shaders =
-                super::compile_glass_rt_shaders(false, msaa, 4).expect("glass rt shaders compile");
+            let shaders = super::compile_glass_rt_shaders(false, msaa, true)
+                .expect("glass rt shaders compile");
             assert!(crate::vulkan::pipeline::is_spirv(&shaders.vs));
             assert!(crate::vulkan::pipeline::is_spirv(&shaders.flat_fs));
             assert!(
                 shaders.textured_fs.is_some(),
-                "pool_size>0 builds the textured variant"
+                "a textured layout builds the textured variant"
             );
         }
-        // pool_size 0 builds only the flat variant.
+        // Without one, only the flat variant builds.
         let flat_only =
-            super::compile_glass_rt_shaders(false, false, 0).expect("glass rt flat compiles");
+            super::compile_glass_rt_shaders(false, false, false).expect("glass rt flat compiles");
         assert!(flat_only.textured_fs.is_none());
     }
 }

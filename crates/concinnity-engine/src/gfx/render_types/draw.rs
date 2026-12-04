@@ -458,6 +458,25 @@ pub fn instance_object_records(
     records
 }
 
+/// One draw-args entry per instance of `clusters`, in the order
+/// [`instance_object_records`] walks them: the cluster's base index range, which
+/// a per-frame pass patches where the cluster declares LOD alternates, every
+/// instance enabled and cullable by its own world bounds.
+pub fn instance_draw_args(clusters: &[InstancedCluster]) -> Vec<GpuDrawArgs> {
+    clusters
+        .iter()
+        .flat_map(|cluster| {
+            let args = GpuDrawArgs {
+                index_count: u32::saturating_from(cluster.index_count),
+                index_offset: u32::saturating_from(cluster.index_offset),
+                base_vertex: 0,
+                flags: draw_args_flags(true, true, true),
+            };
+            core::iter::repeat_n(args, cluster.instances.len())
+        })
+        .collect()
+}
+
 // Factor the skinned bind-pose AABB half-extents are scaled by, so posed
 // geometry reaching past the bind pose is never wrongly culled.
 const SKINNED_BB_PAD_FACTOR: f32 = 2.0;

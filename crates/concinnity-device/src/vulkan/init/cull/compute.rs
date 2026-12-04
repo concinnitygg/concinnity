@@ -10,12 +10,11 @@ use concinnity_engine::render::backend::init::SceneData;
 
 use super::CullPlan;
 use super::bindless::BindlessPass;
-use crate::vulkan::builtin_shaders::{CULL_EARLY, CompileProgram as _};
 use crate::vulkan::context::{CullKernels, Descriptors, SceneAssets, Targets};
+use crate::vulkan::cull::{CullLayouts, build_cull_pipelines};
 use crate::vulkan::descriptor_layout::Binding;
 use crate::vulkan::init::InitGpu;
 use crate::vulkan::pipeline::CULL_PUSH_CONSTANT_BYTES;
-use crate::vulkan::pipeline_desc::compute_pipeline;
 use crate::vulkan::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
 use crate::vulkan::set_writes::SetWrites;
 
@@ -159,7 +158,7 @@ pub(super) fn build_compute_cull(
                     height: targets.render_extent.height,
                     depth_views: &depth_views,
                 },
-                targets.msaa_samples.as_raw(),
+                &gpu.pipeline_env(targets.msaa_samples),
                 frames,
                 occlusion_two_pass,
                 hot_reload,
@@ -178,8 +177,15 @@ pub(super) fn build_compute_cull(
                 )
                 .map_err(|e| crate::vulkan::error::map_vk_result(e, "cull pipeline layout"))?;
 
-            let cs = CULL_EARLY.compile(hot_reload)?;
-            let pipeline = compute_pipeline(device, pipeline_layout.handle(), &cs, "cull")?;
+            let layouts = CullLayouts {
+                kernels: pipeline_layout,
+                two_pass: occlusion_two_pass,
+            };
+            let pipelines = build_cull_pipelines(
+                &gpu.pipeline_env(targets.msaa_samples),
+                &layouts,
+                hot_reload,
+            )?;
 
             // Per-frame GpuDrawArgs (host-visible, rebuilt each frame) and
             // indirect-command buffers (device-local, GPU-written). `n_cull`
@@ -273,9 +279,8 @@ pub(super) fn build_compute_cull(
             packing = (Some(compact), count_buffers, compact_sets);
 
             let kernels = CullKernels {
-                pipeline,
-                pipeline_late: None,
-                pipeline_layout,
+                layouts,
+                pipelines,
                 set_layout,
             };
             (Some(kernels), sets, da_buffers, ind_buffers, var_buffers, Some(hiz))
@@ -288,25 +293,13 @@ pub(super) fn build_compute_cull(
     // fill writes only `[0, n_objects)`.
     if n_instances > 0 && !object_buffers.is_empty() {
         use concinnity_engine::gfx::render_types::{
-            GpuDrawArgs, GpuObjectData, draw_args_flags, instance_object_records,
+            GpuDrawArgs, GpuObjectData, instance_draw_args, instance_object_records,
         };
         let records = instance_object_records(
             &world.instanced_clusters,
             u32::saturating_from(scene.textures.len()),
         );
-        // The cluster's base LOD slice, patched per frame where alternates exist. Every
-        // instance is cullable by its own world AABB.
-        let mut draw_args: Vec<GpuDrawArgs> = Vec::with_capacity(records.len());
-        for cluster in &world.instanced_clusters {
-            for _ in &cluster.instances {
-                draw_args.push(GpuDrawArgs {
-                    index_count: u32::saturating_from(cluster.index_count),
-                    index_offset: u32::saturating_from(cluster.index_offset),
-                    base_vertex: 0,
-                    flags: draw_args_flags(true, true, true),
-                });
-            }
-        }
+        let draw_args = instance_draw_args(&world.instanced_clusters);
         let n_objects = world.draw_objects.len();
         let obj_stride = size_of::<GpuObjectData>();
         let da_stride = size_of::<GpuDrawArgs>();

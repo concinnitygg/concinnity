@@ -264,7 +264,6 @@ mod tests {
     use concinnity_engine::render::shader::compiled::CompiledProgram;
     use concinnity_engine::render::shader::programs::surface;
     use concinnity_engine::render::shader::source;
-    use objc2_metal::MTLCreateSystemDefaultDevice;
 
     const SHADE: &str =
         "float4 shade(VertexOut v, GpuObjectData od) { return shade_surface(v, od); }";
@@ -325,9 +324,9 @@ mod tests {
     // replace a live bucket that had no pre-pass either, but not one drawing
     // with a pre-pass, which the caller then keeps.
     #[test]
-    fn a_failed_prepass_replaces_only_a_bucket_without_one() {
+    fn a_failed_prepass_replaces_only_a_bucket_without_one_on_gpu() {
         concinnity_shader::require_dxc!();
-        let Some(device) = MTLCreateSystemDefaultDevice() else {
+        let Some(device) = crate::metal::test_gpu::test_device() else {
             return;
         };
         let broken = broken_prepass();
@@ -385,9 +384,9 @@ mod tests {
     // Syncing drops every pre-pass without a G-buffer, builds a missing one
     // with it, and leaves a live one in place.
     #[test]
-    fn syncing_follows_the_gbuffer_and_keeps_a_live_prepass() {
+    fn syncing_follows_the_gbuffer_and_keeps_a_live_prepass_on_gpu() {
         concinnity_shader::require_dxc!();
-        let Some(device) = MTLCreateSystemDefaultDevice() else {
+        let Some(device) = crate::metal::test_gpu::test_device() else {
             return;
         };
         let world = world();
@@ -416,9 +415,9 @@ mod tests {
     // A world Shader's bucket builds both pipelines when a G-buffer consumer is
     // on and only the main one when none is, and keeps its programs either way.
     #[test]
-    fn a_world_bucket_builds_its_prepass_only_with_a_gbuffer() {
+    fn a_world_bucket_builds_its_prepass_only_with_a_gbuffer_on_gpu() {
         concinnity_shader::require_dxc!();
-        let Some(device) = MTLCreateSystemDefaultDevice() else {
+        let Some(device) = crate::metal::test_gpu::test_device() else {
             return;
         };
         let world = world();
@@ -451,9 +450,9 @@ mod tests {
     // The grass variants build from the engine's own programs and remember
     // which they are, as do a world Shader's.
     #[test]
-    fn grass_buckets_build_and_keep_their_shading() {
+    fn grass_buckets_build_and_keep_their_shading_on_gpu() {
         concinnity_shader::require_dxc!();
-        let Some(device) = MTLCreateSystemDefaultDevice() else {
+        let Some(device) = crate::metal::test_gpu::test_device() else {
             return;
         };
         let vert_desc = make_vertex_descriptor();

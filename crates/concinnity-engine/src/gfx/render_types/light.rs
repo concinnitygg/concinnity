@@ -44,8 +44,8 @@ pub const CLUSTER_COUNT: u32 = CLUSTER_GRID_X * CLUSTER_GRID_Y * CLUSTER_GRID_Z;
 /// indices into the `GpuLight` buffer. Lights past the cap are dropped.
 pub(super) const MAX_LIGHTS_PER_CLUSTER: u32 = 63;
 /// `u32` slots one cluster occupies in the light-index buffer: the count plus
-/// [`MAX_LIGHTS_PER_CLUSTER`] indices.
-pub(super) const CLUSTER_LIGHT_LIST_STRIDE: u32 = MAX_LIGHTS_PER_CLUSTER + 1;
+/// 63 light indices.
+pub const CLUSTER_LIGHT_LIST_STRIDE: u32 = MAX_LIGHTS_PER_CLUSTER + 1;
 /// `u32` words of each of a cluster's two reflection-probe masks. The masks
 /// follow every cluster's light list in the same buffer: bit `i` of a cluster's
 /// influence mask is set when probe `i`'s influence reaches the cluster, and bit

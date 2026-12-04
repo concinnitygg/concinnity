@@ -77,7 +77,7 @@ ConstantBuffer<SkinParams> params : register(b0);
 [[vk::binding(2, 0)]] RWByteAddressBuffer dst : register(u1);
 [[vk::binding(3, 0)]] ByteAddressBuffer morph_data : register(t4);
 [[vk::binding(4, 0)]] StructuredBuffer<float> morph_weights : register(t5);
-[[vk::push_constant]] ConstantBuffer<SkinParams> params : register(b3);
+CN_PUSH_CONSTANT ConstantBuffer<SkinParams> params : register(b3);
 #endif
 
 // Byte offset of the entry list in the packed morph buffer

@@ -6,9 +6,7 @@ use super::{
     atmosphere, clouds, cull, exposure, fog, grass, history, hiz, light_cull, ocean, particle,
     probe, receivers, rt_reflections, skin, view, wake,
 };
-use crate::render::shader::programs::{
-    ShaderProgram, commands, metal as metal_programs, shared, spd,
-};
+use crate::render::shader::programs::{ShaderProgram, commands, hiz_chain, shared, spd};
 
 /// A compute kernel's thread-group size, as its `[numthreads(x, y, z)]`
 /// declares it.
@@ -120,9 +118,9 @@ pub const KERNEL_GROUPS: &[KernelGroup] = &[
     row(&spd::HIZ_SPD_MSAA, hiz::SPD_GROUP),
     row(&spd::HIZ_SPD_SINGLE, hiz::SPD_GROUP),
     row(&spd::HIZ_SPD_TAIL, hiz::SPD_GROUP),
-    row(&metal_programs::HIZ_INIT_MSAA, hiz::INIT_GROUP),
-    row(&metal_programs::HIZ_INIT_SINGLE, hiz::INIT_GROUP),
-    row(&metal_programs::HIZ_DOWNSAMPLE, hiz::DOWNSAMPLE_GROUP),
+    row(&hiz_chain::HIZ_INIT_MSAA, hiz::INIT_GROUP),
+    row(&hiz_chain::HIZ_INIT_SINGLE, hiz::INIT_GROUP),
+    row(&hiz_chain::HIZ_DOWNSAMPLE, hiz::DOWNSAMPLE_GROUP),
 ];
 
 #[cfg(test)]

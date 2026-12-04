@@ -7,11 +7,13 @@
 //!
 //! The layout is a property of the module, not of the language, so which
 //! layout rules dxc applied is the caller's choice
-//! ([`HlslTarget::SpirvWithVulkanLayout`] or [`HlslTarget::SpirvWithDxLayout`])
-//! -- they are not the same for every backend.
+//! ([`HlslTarget::SpirvWithVulkanLayout`], [`HlslTarget::SpirvWithDxLayout`] or
+//! [`HlslTarget::SpirvWithWgslLayout`]) -- they are not the same for every
+//! backend.
 //!
 //! [`HlslTarget::SpirvWithVulkanLayout`]: crate::HlslTarget::SpirvWithVulkanLayout
 //! [`HlslTarget::SpirvWithDxLayout`]: crate::HlslTarget::SpirvWithDxLayout
+//! [`HlslTarget::SpirvWithWgslLayout`]: crate::HlslTarget::SpirvWithWgslLayout
 
 use std::collections::BTreeMap;
 

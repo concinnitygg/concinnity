@@ -45,14 +45,14 @@ mod tests {
     use crate::test_support::asset;
 
     fn ctx(assets: &[WorldJsonlAsset]) -> BuildCtx<'_> {
-        BuildCtx {
-            name: "hills",
-            targets: concinnity_core::platform::PlatformSet::single(
+        BuildCtx::new(
+            "hills",
+            concinnity_core::platform::PlatformSet::single(
                 concinnity_core::platform::Platform::Metal,
             ),
-            root: None,
-            all_assets: assets,
-        }
+            None,
+            assets,
+        )
     }
 
     fn args() -> serde_json::Value {

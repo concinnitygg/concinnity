@@ -9,7 +9,7 @@ use crate::render::planar_reflection::{
     PLANAR_CLIP_BIAS, PLANAR_CROP_MARGIN, PixelRect, PlanarFramePlan, PlanarMatrices,
     orient_plane_toward, planar_matrices,
 };
-use crate::render::uniforms::{FaceCamera, ProbeUniforms};
+use crate::render::uniforms::{FaceCamera, FaceShading, ProbeUniforms};
 use crate::transform::{Mat4, mat4_inverse, mat4_mul};
 
 /// The main camera every mirror view of a frame reflects, and the mirror
@@ -61,25 +61,6 @@ impl MirrorFrame {
             Some(MirrorView::new(self, *planes.get(slot)?, crop))
         })
     }
-}
-
-/// What a mirror's view block takes beyond the reflected camera.
-#[derive(Clone, Copy, Debug)]
-pub struct MirrorShading {
-    /// Elapsed seconds the mirror's shaders animate at.
-    pub elapsed: f32,
-    /// Mip count of the bound IBL prefilter cube.
-    pub prefilter_mip_count: f32,
-    /// Rows of the rotation into the environment cubemaps' frame.
-    pub sky_rot: [[f32; 4]; 3],
-    /// 1 when the irradiance cube holds diffuse light, else 0.
-    pub irradiance: f32,
-    /// The scale the mirror target is written at.
-    pub pre_exposure: f32,
-    /// The planet's per-point sky the mirror is lit by.
-    pub daylight: crate::render::uniforms::DaylightBlock,
-    /// The camera a planet's tiles morph by.
-    pub tile_morph: crate::gfx::render_types::TileMorphView,
 }
 
 /// The camera reflected across one plane for one frame.
@@ -138,19 +119,9 @@ impl MirrorView {
     }
 
     /// The face camera the mirror's view block is built from.
-    pub fn face_camera(&self, shading: MirrorShading) -> FaceCamera {
-        FaceCamera {
-            vp: self.matrices.view_proj,
-            view: self.matrices.view,
-            cam_pos: self.matrices.eye,
-            elapsed: shading.elapsed,
-            prefilter_mip_count: shading.prefilter_mip_count,
-            sky_rot: shading.sky_rot,
-            irradiance: shading.irradiance,
-            pre_exposure: shading.pre_exposure,
-            daylight: shading.daylight,
-            tile_morph: shading.tile_morph,
-        }
+    pub fn face_camera(&self, shading: &FaceShading) -> FaceCamera {
+        let m = &self.matrices;
+        shading.camera(m.view_proj, m.view, m.eye)
     }
 }
 
@@ -204,17 +175,19 @@ mod tests {
             "{:?}",
             v.matrices.eye
         );
-        let cam = v.face_camera(MirrorShading {
-            elapsed: 2.0,
-            prefilter_mip_count: 5.0,
-            sky_rot: [[0.0; 4]; 3],
-            irradiance: 1.0,
-            pre_exposure: 0.5,
-            daylight: crate::render::uniforms::DaylightBlock::OFF,
-            tile_morph: crate::gfx::render_types::TileMorphView::default(),
-        });
-        assert_eq!(cam.cam_pos, v.matrices.eye);
-        assert_eq!((cam.elapsed, cam.pre_exposure), (2.0, 0.5));
+        let shading = crate::render::scene_state::SceneView::new([0.0; 4]).face_shading(
+            2.0,
+            5,
+            1.0,
+            crate::render::probe::radiance::FaceStorage::PROBE,
+            &crate::render::uniforms::DaylightBlock::OFF,
+        );
+        let cam = v.face_camera(&shading);
+        assert_eq!(
+            (cam.cam_pos, cam.vp),
+            (v.matrices.eye, v.matrices.view_proj)
+        );
+        assert_eq!(cam.shading, shading);
     }
 
     #[test]

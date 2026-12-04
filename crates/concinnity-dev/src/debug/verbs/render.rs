@@ -1,13 +1,13 @@
 //! The verbs applied against the render backend: runtime decals and particle
 //! emitters, a screenshot of the last presented frame or a burst of
-//! consecutive ones, the GPU cull's status readback, and which passes the last
-//! frame ran and why. Each runs once a backend is parked, so one sent before
-//! the render loop starts waits for it.
+//! consecutive ones, a window resize, the GPU cull's status readback, and which
+//! passes the last frame ran and why. Each runs once a backend is parked, so
+//! one sent before the render loop starts waits for it.
 //!
 //! `decal-add` and `emitter-add` answer with the stable slot index the matching
 //! remove takes. Their fields mirror the `Decal` and `ParticleEmitter` assets.
 
-use concinnity_engine::components::ParticleEmitter;
+use concinnity_engine::components::{ParticleEmitter, Vocabulary, WindowMode};
 use concinnity_engine::render::decal::{self, DecalRecord};
 use concinnity_engine::render::particles::ParticleEmitterRecord;
 use concinnity_engine::render::render_graph::{Layer, PassDecisions};
@@ -139,7 +139,7 @@ pub(in crate::debug) const VERBS: &[Verb] = &[
     },
     Verb {
         name: "screenshot",
-        description: "Capture the last presented frame to a PNG file.",
+        description: "Capture the next frame drawn to a PNG file, the same frame on every graphics API.",
         access: Access::Mutating,
         params: &[required(
             "path",
@@ -150,7 +150,7 @@ pub(in crate::debug) const VERBS: &[Verb] = &[
     },
     Verb {
         name: "screenshot-burst",
-        description: "Capture consecutive presented frames, one per frame with none skipped, to numbered PNG files and return each file with its frame index.",
+        description: "Capture consecutive frames, one per frame with none skipped, to numbered PNG files and return each file with the frame index it was asked on.",
         access: Access::Mutating,
         params: &[
             required(
@@ -170,6 +170,31 @@ pub(in crate::debug) const VERBS: &[Verb] = &[
             ),
         ],
         run: screenshot_burst,
+    },
+    Verb {
+        name: "window-size",
+        description: "Resize the window's content area, the way dragging its edge does. A borderless or fullscreen window keeps the display's size and ignores it.",
+        access: Access::Mutating,
+        params: &[
+            required("width", Kind::Count, "Width in logical units, 1 to 16384."),
+            required(
+                "height",
+                Kind::Count,
+                "Height in logical units, 1 to 16384.",
+            ),
+        ],
+        run: window_size,
+    },
+    Verb {
+        name: "window-mode",
+        description: "Present the window as a desktop window, a borderless window filling the display, or exclusive fullscreen, the way the settings menu's window mode does, without persisting it.",
+        access: Access::Mutating,
+        params: &[required(
+            "mode",
+            Kind::Choice(WindowMode::VARIANTS),
+            "Window mode.",
+        )],
+        run: window_mode,
     },
     Verb {
         name: "cull-status",
@@ -230,6 +255,19 @@ struct Screenshot {
 }
 
 #[derive(serde::Deserialize)]
+struct WindowModeArgs {
+    mode: WindowMode,
+}
+
+#[derive(serde::Deserialize)]
+struct WindowSize {
+    width: u32,
+    height: u32,
+}
+
+const MAX_WINDOW_SIDE: u32 = 16384;
+
+#[derive(serde::Deserialize)]
 struct ScreenshotBurst {
     dir: String,
     #[serde(default = "default_burst_count")]
@@ -286,9 +324,7 @@ fn emitter_remove(call: &Call<'_>, args: Args) -> Reply {
     Ok(json!({ "removed": true }))
 }
 
-// The capture idles the GPU, copies the swapchain image back, and encodes the
-// PNG on the render thread, so it gets the readback wait. The path is checked
-// and written as the same trimmed value.
+// The path is checked and written as the same trimmed value.
 fn screenshot(call: &Call<'_>, args: Args) -> Reply {
     let path = args.parse::<Screenshot>()?.path.trim().to_string();
     let is_png = std::path::Path::new(&path)
@@ -297,26 +333,60 @@ fn screenshot(call: &Call<'_>, args: Args) -> Reply {
     if !is_png {
         return Err("screenshot: 'path' must end in .png".to_string());
     }
-    let saved = call.on_backend(READBACK_TIMEOUT, move |backend, _| {
-        backend.screenshot(&path).map_err(|e| e.to_string())
-    })?;
+    let shot = capture_frames(call, vec![path])?;
+    let saved = shot.into_iter().next().map(|(_, path)| path);
     Ok(json!({ "path": saved }))
 }
 
-// One capture per frame, each re-queued for the next frame by the one before,
-// so the files cover every jitter phase in order. The frame index is the
-// counter `state` reports.
+// One capture per frame, so the files cover every jitter phase in order. The
+// frame index is the counter `state` reports when the capture was asked for.
 fn screenshot_burst(call: &Call<'_>, args: Args) -> Reply {
     let burst: ScreenshotBurst = args.parse()?;
-    let paths = burst_paths(&burst)?;
-    let shots = call.on_backend_frames(paths.len(), READBACK_TIMEOUT, move |backend, index| {
-        backend.screenshot(&paths[index]).map_err(|e| e.to_string())
-    })?;
+    let shots = capture_frames(call, burst_paths(&burst)?)?;
     let frames: Vec<Value> = shots
         .into_iter()
         .map(|(frame, path)| json!({ "frame": frame, "path": path }))
         .collect();
     Ok(json!({ "frames": frames }))
+}
+
+// Ask one frame after another to capture to `paths` in order, each taken by
+// the next frame drawn as a frame's own capture is, then wait on the frame
+// after the last for every file. Each entry is the frame a capture was asked
+// on and its path.
+fn capture_frames(call: &Call<'_>, paths: Vec<String>) -> Result<Vec<(u64, String)>, String> {
+    // A file left by an earlier capture would pass for this one.
+    for path in &paths {
+        if let Err(e) = std::fs::remove_file(path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("screenshot: cannot replace {path}: {e}"));
+        }
+    }
+    let count = paths.len();
+    let mut asked =
+        call.on_backend_frames(count + 1, READBACK_TIMEOUT, move |backend, index| {
+            let Some(path) = paths.get(index) else {
+                backend.finish_captures();
+                return Ok(None);
+            };
+            backend
+                .request_capture(path)
+                .map(|()| Some(path.clone()))
+                .map_err(|e| e.to_string())
+        })?;
+    asked.pop();
+    asked
+        .into_iter()
+        .filter_map(|(frame, path)| path.map(|path| (frame, path)))
+        .map(|(frame, path)| {
+            if std::path::Path::new(&path).is_file() {
+                Ok((frame, path))
+            } else {
+                Err(format!("screenshot: {path} was not written (see the log)"))
+            }
+        })
+        .collect()
 }
 
 fn burst_paths(burst: &ScreenshotBurst) -> Result<Vec<String>, String> {
@@ -337,6 +407,30 @@ fn burst_paths(burst: &ScreenshotBurst) -> Result<Vec<String>, String> {
                 .to_string()
         })
         .collect())
+}
+
+fn window_size(call: &Call<'_>, args: Args) -> Reply {
+    let WindowSize { width, height } = args.parse()?;
+    let side = 1..=MAX_WINDOW_SIDE;
+    if !side.contains(&width) || !side.contains(&height) {
+        return Err(format!(
+            "window-size: 'width' and 'height' must be 1 to {MAX_WINDOW_SIDE}"
+        ));
+    }
+    call.on_backend(REPLY_TIMEOUT, move |backend, _| {
+        backend.window_mut().set_window_size(width, height);
+        Ok(())
+    })?;
+    Ok(json!({ "width": width, "height": height }))
+}
+
+fn window_mode(call: &Call<'_>, args: Args) -> Reply {
+    let WindowModeArgs { mode } = args.parse()?;
+    call.on_backend(REPLY_TIMEOUT, move |backend, _| {
+        backend.window_mut().set_window_mode(mode);
+        Ok(())
+    })?;
+    Ok(json!({ "mode": mode.as_str() }))
 }
 
 fn cull_status(call: &Call<'_>, _: Args) -> Reply {
@@ -473,12 +567,12 @@ mod tests {
             (
                 "screenshot",
                 json!({ "path": "shot.png" }),
-                "screenshot: not supported",
+                "request_capture: not supported",
             ),
             (
                 "screenshot-burst",
                 json!({ "dir": "shots", "count": 2 }),
-                "screenshot: not supported",
+                "request_capture: not supported",
             ),
             ("cull-status", json!({}), "read_cull_status: not supported"),
             ("passes", json!({}), "passes: the backend plans no frames"),
@@ -487,6 +581,37 @@ mod tests {
             let error = engine.call(verb, &args).expect_err(verb);
             assert!(error.contains(needle), "{verb}: {error}");
         }
+    }
+
+    #[test]
+    fn window_size_refuses_an_empty_or_oversized_side() {
+        let mut engine = Engine::new(World::new());
+        for (width, height) in [(0, 720), (1280, 0), (MAX_WINDOW_SIDE + 1, 720)] {
+            let error = engine
+                .call("window-size", &json!({ "width": width, "height": height }))
+                .expect_err("out of range");
+            assert!(error.contains("must be 1 to"), "{width}x{height}: {error}");
+        }
+    }
+
+    #[test]
+    fn window_mode_reaches_the_backend_and_echoes_the_mode() {
+        let mut engine = Engine::new(World::new());
+        for mode in WindowMode::VARIANTS {
+            assert_eq!(
+                engine.call("window-mode", &json!({ "mode": mode })),
+                Ok(json!({ "mode": mode }))
+            );
+        }
+    }
+
+    #[test]
+    fn window_size_reaches_the_backend_and_echoes_the_size() {
+        let mut engine = Engine::new(World::new());
+        assert_eq!(
+            engine.call("window-size", &json!({ "width": 800, "height": 600 })),
+            Ok(json!({ "width": 800, "height": 600 }))
+        );
     }
 
     #[test]

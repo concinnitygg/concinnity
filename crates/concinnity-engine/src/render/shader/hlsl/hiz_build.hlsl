@@ -17,13 +17,15 @@
 // dispatches. Each workgroup reduces a 32x32 tile of its base level through
 // six levels: two in registers (each thread owns a 2x2 patch) and four more
 // through threadgroup memory. Vulkan and DirectX build the pyramid this way;
-// Metal still runs the per-mip chain above.
+// Metal and WebGPU run the per-mip chain above, WebGPU because the SPD kernels
+// bind more storage textures than a browser allows a stage.
 //
 // Metal takes its index from each resource's `register()` number, so the init
 // and downsample kernels read their source at texture(0) and write at
 // texture(1) with the params at buffer(0), which is what `metal/hiz.rs` binds.
-// The SPD trio is Vulkan and DirectX only, where `register()` names the D3D
-// slot and `[[vk::binding]]` the descriptor.
+// WebGPU binds them at the `[[vk::binding]]`s, with the params in the push
+// group. The SPD trio is Vulkan and DirectX only, where `register()` names the
+// D3D slot and `[[vk::binding]]` the descriptor.
 //
 // Every reduction keeps the farthest depth (`depth_farther`), so a Hi-Z texel
 // bounds the farthest visible surface in its region and the cull can only be
@@ -69,7 +71,7 @@ struct HizSpdParams
     uint sample_count;
 };
 
-[[vk::push_constant]]
+CN_PUSH_CONSTANT
 ConstantBuffer<HizSpdParams> params : register(b0);
 
 #else
@@ -82,7 +84,7 @@ struct HizParams
     uint sample_count;
 };
 
-[[vk::push_constant]]
+CN_PUSH_CONSTANT
 ConstantBuffer<HizParams> params : register(b0);
 
 #endif
@@ -99,7 +101,8 @@ Texture2D<float> src_depth : register(t0);
 
 #elif defined(HIZ_DOWNSAMPLE)
 
-// Previous Hi-Z mip, bound as a single-level view (read-only storage image).
+// Previous Hi-Z mip, bound as a single-level storage view the kernel only
+// reads.
 [[vk::binding(0, 0)]] [[vk::image_format("r32f")]]
 RWTexture2D<float> src_hiz : register(u0);
 
@@ -115,7 +118,8 @@ Texture2D<float> src_depth : register(t0);
 
 #elif defined(HIZ_SPD_TAIL)
 
-// No separate source: the tail reads its base level out of `spd_mips[0]`.
+// No separate source: the tail reads its base level out of the dispatch's
+// finest mip (`spd_read_base`).
 
 #else
 #error "hiz_build.hlsl: define HIZ_INIT_MSAA, HIZ_INIT_SINGLE, HIZ_DOWNSAMPLE, HIZ_SPD_MSAA, HIZ_SPD_SINGLE, or HIZ_SPD_TAIL"
@@ -129,9 +133,27 @@ RWTexture2D<float> dst_mip : register(u1);
 #else
 
 // The mips one SPD dispatch writes, finest first. Phase 1 binds pyramid mips
-// 0..5; the tail binds 5..10, so its element 0 is the level it reduces.
+// 0..5; the tail binds 5..10, so its element 0 is the level it reduces. WGSL
+// has no arrays of storage textures, so WebGPU binds each at a binding of its
+// own, consecutive from the array's.
+#ifdef CN_BACKEND_WEBGPU
+#if HIZ_SPD_LEVELS != 6
+#error "hiz_build.hlsl: the WebGPU mip bindings below cover six levels"
+#endif
+#define SPD_MIP(n) \
+    [[vk::binding(HIZ_SPD_MIP_BINDING + n, 0)]] [[vk::image_format("r32f")]] \
+    RWTexture2D<float> spd_mip##n : register(u0)
+SPD_MIP(0);
+SPD_MIP(1);
+SPD_MIP(2);
+SPD_MIP(3);
+SPD_MIP(4);
+SPD_MIP(5);
+#undef SPD_MIP
+#else
 [[vk::binding(HIZ_SPD_MIP_BINDING, 0)]] [[vk::image_format("r32f")]]
 RWTexture2D<float> spd_mips[HIZ_SPD_LEVELS] : register(u0);
+#endif
 
 #endif
 
@@ -220,6 +242,34 @@ uint2 spd_level_size(uint level)
     return max(base >> level, uint2(1u, 1u));
 }
 
+// Write `v` at `coord` of the dispatch's mip `level`.
+void spd_write(uint level, uint2 coord, float v)
+{
+#ifdef CN_BACKEND_WEBGPU
+    switch (level)
+    {
+    case 0: spd_mip0[coord] = v; break;
+    case 1: spd_mip1[coord] = v; break;
+    case 2: spd_mip2[coord] = v; break;
+    case 3: spd_mip3[coord] = v; break;
+    case 4: spd_mip4[coord] = v; break;
+    default: spd_mip5[coord] = v; break;
+    }
+#else
+    spd_mips[level][coord] = v;
+#endif
+}
+
+// The texel at `coord` of the dispatch's finest mip.
+float spd_read_base(uint2 coord)
+{
+#ifdef CN_BACKEND_WEBGPU
+    return spd_mip0[coord];
+#else
+    return spd_mips[0][coord];
+#endif
+}
+
 // Out-of-range texels reduce as DEPTH_NEAR, the identity of `depth_farther`,
 // so a level whose footprint runs past the edge takes the farthest of the real
 // texels alone. That can only pull the stored occluder depth nearer, which
@@ -228,7 +278,7 @@ void spd_store(uint level, uint2 coord, float v)
 {
     if (level < params.level_count && all(coord < spd_level_size(level)))
     {
-        spd_mips[level][coord] = v;
+        spd_write(level, coord, v);
     }
 }
 
@@ -362,7 +412,7 @@ void hiz_spd_tail(uint3 group_id : SV_GroupID, uint3 tid : SV_GroupThreadID)
         for (uint i = 0u; i < 2u; ++i)
         {
             uint2 coord = spd_src_coord(group_id.xy, tid.xy, i, j);
-            src[j][i] = all(coord < base) ? spd_mips[0][coord] : DEPTH_NEAR;
+            src[j][i] = all(coord < base) ? spd_read_base(coord) : DEPTH_NEAR;
         }
     }
     // The base level is already final -- phase 1 wrote it -- and rewriting it

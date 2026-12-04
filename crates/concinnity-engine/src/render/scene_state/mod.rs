@@ -363,6 +363,39 @@ impl SceneView {
         self.tile_morph.map_or_default(|m| m.view())
     }
 
+    /// How a probe face or a mirror of this view is shaded at `elapsed`
+    /// seconds: under the bound IBL's `prefilter_mip_count` and `irradiance`
+    /// lane, written at `storage`'s scale and lit by `daylight`.
+    pub fn face_shading(
+        &self,
+        elapsed: f32,
+        prefilter_mip_count: u32,
+        irradiance: f32,
+        storage: crate::render::probe::radiance::FaceStorage,
+        daylight: &crate::render::uniforms::DaylightBlock,
+    ) -> crate::render::uniforms::FaceShading {
+        crate::render::uniforms::FaceShading {
+            elapsed,
+            prefilter_mip_count,
+            sky_rot: self.sky_rot,
+            irradiance,
+            storage,
+            daylight: *daylight,
+            tile_morph: self.tile_morph_view(),
+        }
+    }
+
+    /// What the composite reads of this view, with `exposure` the authored
+    /// exposure.
+    pub fn composite_view(&self, exposure: f32) -> crate::gfx::render_types::CompositeView {
+        crate::gfx::render_types::CompositeView {
+            near: self.near,
+            view_distance: self.view_distance,
+            sunlight: self.sunlight,
+            exposure,
+        }
+    }
+
     /// An identity view with no fade, cleared to `clear_color`.
     pub fn new(clear_color: [f32; 4]) -> Self {
         Self {
@@ -398,6 +431,19 @@ mod tests {
     use crate::test_support::draw_object;
     use alloc::vec;
     use alloc::vec::Vec;
+
+    #[test]
+    fn the_composite_reads_the_view_and_the_authored_exposure() {
+        let view = SceneView {
+            near: 0.2,
+            view_distance: Some(90.0),
+            sunlight: 3.0,
+            ..SceneView::new([0.0; 4])
+        };
+        let composite = view.composite_view(0.5);
+        assert_eq!((composite.near, composite.view_distance), (0.2, Some(90.0)));
+        assert_eq!((composite.sunlight, composite.exposure), (3.0, 0.5));
+    }
 
     #[test]
     fn a_reserved_list_partitions_its_records() {

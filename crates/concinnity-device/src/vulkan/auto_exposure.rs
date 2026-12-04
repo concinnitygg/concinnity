@@ -22,6 +22,7 @@ use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::context::VkContext;
 use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::compute_pipeline;
+use super::pipeline_env::VkPipelineEnv;
 use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
 use super::set_writes::SetWrites;
 use crate::vulkan::builtin_shaders::CompileProgram;
@@ -43,19 +44,17 @@ fn compile_auto_exposure_shaders(hot_reload: bool) -> RenderResult<(Vec<u8>, Vec
 // the auto-exposure histogram path. Built only when the world's
 // `Exposure` opts in; the encoder is a no-op otherwise.
 pub(in crate::vulkan) struct AutoExposureResources {
-    // Build kernel: one thread per metered pixel; merges per-threadgroup
-    // local histograms into the global histogram SSBO.
-    build_pipeline: OwnedPipeline,
-    build_pipeline_layout: OwnedPipelineLayout,
+    // The build kernel (one thread per metered pixel, merging per-threadgroup
+    // local histograms into the global histogram SSBO) and the average kernel
+    // (one threadgroup of HISTOGRAM_BINS threads reducing the histogram,
+    // clearing it, and writing the average log-luminance).
+    pub(in crate::vulkan) layouts: ExposureLayouts,
+    pub(in crate::vulkan) pipelines: ExposurePipelines,
     _build_set_layout: OwnedSetLayout,
     // One build set per frame: binding 0 references that frame slot's
     // `hdr_resolve_images[frame_idx]` view.
     build_sets: Vec<vk::DescriptorSet>,
 
-    // Average kernel: one threadgroup of HISTOGRAM_BINS threads reduces the
-    // histogram, clears it, and writes the average log-luminance.
-    average_pipeline: OwnedPipeline,
-    average_pipeline_layout: OwnedPipelineLayout,
     _average_set_layout: OwnedSetLayout,
     // Single shared average set: both buffers are global, no per-frame
     // variation.
@@ -76,16 +75,29 @@ pub(in crate::vulkan) struct AutoExposureResources {
     readback_buffers: Vec<PooledBuffer>,
 }
 
+// The build and average kernels' pipeline layouts.
+pub(in crate::vulkan) struct ExposureLayouts {
+    build: OwnedPipelineLayout,
+    average: OwnedPipelineLayout,
+}
+
+// The build and average kernels.
+pub(in crate::vulkan) struct ExposurePipelines {
+    build: OwnedPipeline,
+    average: OwnedPipeline,
+}
+
 impl AutoExposureResources {
     // Build all auto-exposure resources. Called from `VkContext::new` only
     // when `Exposure.auto` is enabled.
     pub(in crate::vulkan) fn new(
         alloc: &DeviceAllocator,
-        device: &VkDevice,
+        env: &VkPipelineEnv,
         frames: usize,
         hdr_resolve_views: &[vk::ImageView],
         hot_reload: bool,
     ) -> RenderResult<Self> {
+        let device = &env.device;
         let build_set_layout = create_descriptor_set_layout(device, &build_set_bindings())?;
         let average_set_layout = create_descriptor_set_layout(device, &average_set_bindings())?;
 
@@ -111,12 +123,11 @@ impl AutoExposureResources {
             )
             .map_err(|e| super::error::map_vk_result(e, "auto-exposure average pipeline layout"))?;
 
-        let (build_pipeline, average_pipeline) = create_pipelines(
-            device,
-            build_pipeline_layout.handle(),
-            average_pipeline_layout.handle(),
-            hot_reload,
-        )?;
+        let layouts = ExposureLayouts {
+            build: build_pipeline_layout,
+            average: average_pipeline_layout,
+        };
+        let pipelines = build_exposure_pipelines(env, &layouts, hot_reload)?;
 
         // Histogram + output buffers (device-local).
         let histogram_bytes = (HISTOGRAM_BINS * size_of::<u32>()) as vk::DeviceSize;
@@ -176,12 +187,10 @@ impl AutoExposureResources {
             .apply(device);
 
         Ok(Self {
-            build_pipeline,
-            build_pipeline_layout,
+            layouts,
+            pipelines,
             _build_set_layout: build_set_layout,
             build_sets,
-            average_pipeline,
-            average_pipeline_layout,
             _average_set_layout: average_set_layout,
             average_set,
             _descriptor_pool: descriptor_pool,
@@ -189,33 +198,6 @@ impl AutoExposureResources {
             output_buffer,
             readback_buffers,
         })
-    }
-
-    // Recompile both kernels and build them against the existing pipeline
-    // layouts. Driven by the shader hot-reload pass.
-    pub(in crate::vulkan) fn rebuild_pipelines(
-        &self,
-        device: &VkDevice,
-        hot_reload: bool,
-    ) -> RenderResult<(OwnedPipeline, OwnedPipeline)> {
-        create_pipelines(
-            device,
-            self.build_pipeline_layout.handle(),
-            self.average_pipeline_layout.handle(),
-            hot_reload,
-        )
-    }
-
-    // Swap the freshly-built build + average pipelines into the live
-    // resources. The caller has already `device_wait_idle`'d so the old
-    // pipelines are not in flight.
-    pub(in crate::vulkan) fn swap_pipelines(
-        &mut self,
-        build_pipeline: OwnedPipeline,
-        average_pipeline: OwnedPipeline,
-    ) {
-        self.build_pipeline = build_pipeline;
-        self.average_pipeline = average_pipeline;
     }
 
     // Re-point each build set's HDR binding after a resize; the buffers survive.
@@ -270,22 +252,29 @@ fn write_build_set(
         .apply(device);
 }
 
-// The build + average compute pipelines against their layouts.
-fn create_pipelines(
-    device: &VkDevice,
-    build_layout: vk::PipelineLayout,
-    average_layout: vk::PipelineLayout,
+// The build and average kernels over `layouts`, from the sources `hot_reload`
+// selects. Init and a shader reload both build through it.
+pub(in crate::vulkan) fn build_exposure_pipelines(
+    env: &VkPipelineEnv,
+    layouts: &ExposureLayouts,
     hot_reload: bool,
-) -> RenderResult<(OwnedPipeline, OwnedPipeline)> {
+) -> RenderResult<ExposurePipelines> {
     let (build_spv, average_spv) = compile_auto_exposure_shaders(hot_reload)?;
-    let build = compute_pipeline(device, build_layout, &build_spv, "auto-exposure build")?;
-    let average = compute_pipeline(
-        device,
-        average_layout,
-        &average_spv,
-        "auto-exposure average",
-    )?;
-    Ok((build, average))
+    let device = &env.device;
+    Ok(ExposurePipelines {
+        build: compute_pipeline(
+            device,
+            layouts.build.handle(),
+            &build_spv,
+            "auto-exposure build",
+        )?,
+        average: compute_pipeline(
+            device,
+            layouts.average.handle(),
+            &average_spv,
+            "auto-exposure average",
+        )?,
+    })
 }
 
 impl VkContext {
@@ -354,16 +343,16 @@ impl VkContext {
             .get(frame_idx)
             .copied()
             .unwrap_or_else(|| resources.build_sets[0]);
-        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &resources.build_pipeline);
+        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &resources.pipelines.build);
         rec.bind_descriptor_sets(
             vk::PipelineBindPoint::COMPUTE,
-            &resources.build_pipeline_layout,
+            &resources.layouts.build,
             0,
             std::slice::from_ref(&build_set),
             &[],
         );
         rec.push_constants(
-            &resources.build_pipeline_layout,
+            &resources.layouts.build,
             vk::ShaderStageFlags::COMPUTE,
             0,
             &params,
@@ -384,16 +373,16 @@ impl VkContext {
         );
 
         // Average dispatch: one threadgroup of HISTOGRAM_BINS threads.
-        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &resources.average_pipeline);
+        rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &resources.pipelines.average);
         rec.bind_descriptor_sets(
             vk::PipelineBindPoint::COMPUTE,
-            &resources.average_pipeline_layout,
+            &resources.layouts.average,
             0,
             std::slice::from_ref(&resources.average_set),
             &[],
         );
         rec.push_constants(
-            &resources.average_pipeline_layout,
+            &resources.layouts.average,
             vk::ShaderStageFlags::COMPUTE,
             0,
             &params,

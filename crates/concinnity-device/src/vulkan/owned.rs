@@ -1,6 +1,6 @@
 //! Owning handles for the Vulkan objects the backend creates once and keeps:
-//! pipelines, pipeline layouts, descriptor set layouts, descriptor pools, render
-//! passes, framebuffers and samplers.
+//! pipelines, pipeline layouts, descriptor set layouts, descriptor pools and
+//! samplers.
 //!
 //! ash spells every one of those as a `Copy` u64 newtype. That is why the
 //! `destroy_*` family and the command-recording family could not be given safe
@@ -40,8 +40,6 @@ enum Retired {
     PipelineLayout(vk::PipelineLayout),
     SetLayout(vk::DescriptorSetLayout),
     DescriptorPool(vk::DescriptorPool),
-    RenderPass(vk::RenderPass),
-    Framebuffer(vk::Framebuffer),
     Sampler(vk::Sampler),
 }
 
@@ -71,16 +69,6 @@ impl Retired {
                 // SAFETY: the retire window has passed, so no submission still reads a set
                 // allocated from this pool, and it is destroyed exactly once.
                 unsafe { device.destroy_descriptor_pool(h, None) };
-            }
-            Self::RenderPass(h) => {
-                // SAFETY: the render pass came from `device`, and no recording or in-flight
-                // submission still names it once its retire window passed.
-                unsafe { device.destroy_render_pass(h, None) };
-            }
-            Self::Framebuffer(h) => {
-                // SAFETY: the framebuffer is retired once, after every submission that drew into
-                // it has had `retire_depth` ticks to complete.
-                unsafe { device.destroy_framebuffer(h, None) };
             }
             Self::Sampler(h) => {
                 // SAFETY: the sampler came from `device`, is destroyed exactly once, and no
@@ -146,6 +134,9 @@ struct DeviceInner {
     instance: ash::Instance,
     // The loader must outlive the instance it produced; nothing reads it.
     _entry: ash::Entry,
+    // The Streamline session the instance and device were created under,
+    // shut down before the device is destroyed.
+    streamline: Option<super::streamline::Session>,
     queue: Mutex<RetireQueue>,
     debug: DebugMessenger,
     caps: DeviceCaps,
@@ -160,6 +151,14 @@ pub(in crate::vulkan) struct DeviceCaps {
     pub(in crate::vulkan) independent_blend: bool,
     // `VK_KHR_compute_shader_derivatives` was enabled with `computeDerivativeGroupLinear`.
     pub(in crate::vulkan) compute_derivatives: bool,
+}
+
+// What a device was loaded through: the entry, the instance created from it,
+// and the Streamline session both were created under, if any.
+pub(in crate::vulkan) struct DeviceLoader {
+    pub(in crate::vulkan) entry: ash::Entry,
+    pub(in crate::vulkan) instance: ash::Instance,
+    pub(in crate::vulkan) streamline: Option<super::streamline::Session>,
 }
 
 // The validation messenger and its callback's budget, owned by the device so
@@ -202,6 +201,7 @@ impl Drop for DeviceInner {
         // shader artifacts were compiled lazily since init's own.
         super::pipeline_cache::shutdown(&self.raw);
         crate::shader::runtime_cache::checkpoint();
+        self.streamline = None;
         // SAFETY: destroyed exactly once, when the last handle to it drops; every object created
         // from it has been destroyed above or by the context's own teardown, which runs first.
         unsafe { self.raw.destroy_device(None) };
@@ -248,26 +248,38 @@ impl std::ops::Deref for VkDevice {
 }
 
 impl VkDevice {
-    // Take ownership of a freshly created device. The entry and instance are
-    // held for the device's whole life and destroyed after it.
+    // Take ownership of a freshly created device. The entry, the instance and
+    // the Streamline session they were created under are held for the
+    // device's whole life; the session shuts down just before it is destroyed.
     pub(in crate::vulkan) fn new(
-        entry: ash::Entry,
-        instance: ash::Instance,
+        loader: DeviceLoader,
         raw: ash::Device,
         frames_in_flight: usize,
         debug: DebugMessenger,
         caps: DeviceCaps,
     ) -> Self {
+        let DeviceLoader {
+            entry,
+            instance,
+            streamline,
+        } = loader;
         Self {
             inner: Arc::new(DeviceInner {
                 raw,
                 instance,
                 _entry: entry,
+                streamline,
                 queue: Mutex::new(RetireQueue::new(frames_in_flight)),
                 debug,
                 caps,
             }),
         }
+    }
+
+    // The Streamline session the device was created under, if any.
+    #[cfg(windows)]
+    pub(in crate::vulkan) fn streamline(&self) -> Option<&super::streamline::Session> {
+        self.inner.streamline.as_ref()
     }
 
     // The color targets the reactive mask's writer passes draw.
@@ -355,16 +367,6 @@ create_owned!(
     vk::DescriptorPoolCreateInfo<'_>,
     OwnedDescriptorPool
 );
-create_owned!(
-    create_render_pass,
-    vk::RenderPassCreateInfo<'_>,
-    OwnedRenderPass
-);
-create_owned!(
-    create_framebuffer,
-    vk::FramebufferCreateInfo<'_>,
-    OwnedFramebuffer
-);
 create_owned!(create_sampler, vk::SamplerCreateInfo<'_>, OwnedSampler);
 
 // Generate one owning wrapper: the handle and a device share; `Drop` queues
@@ -434,8 +436,6 @@ owned_handle!(OwnedPipeline, vk::Pipeline, Pipeline);
 owned_handle!(OwnedPipelineLayout, vk::PipelineLayout, PipelineLayout);
 owned_handle!(OwnedSetLayout, vk::DescriptorSetLayout, SetLayout);
 owned_handle!(OwnedDescriptorPool, vk::DescriptorPool, DescriptorPool);
-owned_handle!(OwnedRenderPass, vk::RenderPass, RenderPass);
-owned_handle!(OwnedFramebuffer, vk::Framebuffer, Framebuffer);
 owned_handle!(OwnedSampler, vk::Sampler, Sampler);
 
 #[cfg(test)]
@@ -498,8 +498,6 @@ mod tests {
             Retired::PipelineLayout(vk::PipelineLayout::from_raw(1)),
             Retired::SetLayout(vk::DescriptorSetLayout::from_raw(1)),
             Retired::DescriptorPool(vk::DescriptorPool::from_raw(1)),
-            Retired::RenderPass(vk::RenderPass::from_raw(1)),
-            Retired::Framebuffer(vk::Framebuffer::from_raw(1)),
             Retired::Sampler(vk::Sampler::from_raw(1)),
         ];
         for (i, a) in entries.iter().enumerate() {

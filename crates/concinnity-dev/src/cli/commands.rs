@@ -185,14 +185,29 @@ pub(crate) enum Commands {
     /// Package an application for distribution
     ///
     /// Cooks the application and bundles it with the player. A project with
-    /// several applications exports one at a time, picked with `--app`.
+    /// several applications exports one at a time, picked with `--app`. A web
+    /// export is a folder for any static web server: the page, its player and
+    /// the application's data.
     ///
     /// ```sh
     /// concinnity export
     /// concinnity export --app Arena --version 1.2.0 --format dir --out build
+    /// concinnity export --platform web --format dir
     /// ```
     #[command(name = "export", verbatim_doc_comment)]
     Export(ExportArgs),
+
+    /// Serve a folder to a web browser on this machine
+    ///
+    /// Serves a web export, or any folder, at `http://127.0.0.1:<port>/` until
+    /// stopped, with the headers a threaded web build needs.
+    ///
+    /// ```sh
+    /// concinnity serve dist/Arena-web
+    /// concinnity serve --port 9000
+    /// ```
+    #[command(name = "serve", verbatim_doc_comment)]
+    Serve(ServeArgs),
 
     /// Serve the debug protocol to an MCP client over stdio
     ///
@@ -206,6 +221,29 @@ pub(crate) enum Commands {
     /// ```
     #[command(name = "mcp", verbatim_doc_comment)]
     Mcp(McpArgs),
+
+    /// Fetch the shader compiler and the runtime SDKs an application loads
+    ///
+    /// Downloads the pinned dxc release (built from source on macOS), builds
+    /// Tint from a pinned Dawn commit (Linux and macOS), and downloads the
+    /// Agility, FidelityFX, XeSS and Streamline releases (Windows only) into
+    /// the workspace's `vendor/` directory, or a per-user one outside a
+    /// workspace. A source build needs git, cmake and ninja, and Tint's build
+    /// also needs python3. dxc compiles the engine's shaders on first use and
+    /// for `export`, and Tint translates them to WGSL for WebGPU; the SDKs'
+    /// libraries are staged into the runtime directory that `run`, `bench`
+    /// and `edit` load from and `export` bundles. A component whose terms are
+    /// an agreement asks for them to be accepted first; `--accept-licenses`
+    /// accepts them without asking.
+    ///
+    /// ```sh
+    /// concinnity vendor
+    /// concinnity vendor dxc tint
+    /// concinnity vendor streamline xess
+    /// concinnity vendor --status
+    /// ```
+    #[command(name = "vendor", verbatim_doc_comment)]
+    Vendor(VendorArgs),
 
     /// Print the version
     ///
@@ -388,6 +426,36 @@ pub(crate) struct CookArgs {
 }
 
 #[derive(Debug, clap::Args)]
+pub(crate) struct VendorArgs {
+    /// The components to fetch, every one when none is named
+    #[arg(value_parser = clap::builder::PossibleValuesParser::new(crate::vendor::NAMES))]
+    pub(crate) components: Vec<String>,
+
+    /// Re-download or rebuild over an existing copy
+    #[arg(long, conflicts_with = "status")]
+    pub(crate) force: bool,
+
+    /// Accept the components' terms without asking
+    #[arg(long, conflicts_with = "status")]
+    pub(crate) accept_licenses: bool,
+
+    /// Report what is vendored and staged instead of fetching
+    #[arg(long)]
+    pub(crate) status: bool,
+}
+
+#[derive(Debug, clap::Args)]
+pub(crate) struct ServeArgs {
+    /// The folder to serve, the current one by default
+    #[arg(default_value = ".")]
+    pub(crate) dir: std::path::PathBuf,
+
+    /// The port to serve on
+    #[arg(long, default_value_t = 8000)]
+    pub(crate) port: u16,
+}
+
+#[derive(Debug, clap::Args)]
 pub(crate) struct ExportArgs {
     #[command(flatten)]
     pub(crate) target: TargetArg,
@@ -400,8 +468,8 @@ pub(crate) struct ExportArgs {
     #[arg(long)]
     pub(crate) version: Option<String>,
 
-    /// Target platform, which must be this machine's (`macos`, `windows` or
-    /// `linux`)
+    /// Target platform: this machine's (`macos`, `windows` or `linux`), or
+    /// `web` for web browsers
     #[arg(long)]
     pub(crate) platform: Option<String>,
 

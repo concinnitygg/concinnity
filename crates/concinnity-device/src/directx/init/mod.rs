@@ -28,6 +28,7 @@ use concinnity_engine::render::backend::init::SwapchainConfig;
 use concinnity_engine::render::backend::init::{BackendInit, PlanarBudget, WorldShader};
 use concinnity_engine::render::backend::{RenderBackend, WorldReload};
 use concinnity_engine::render::config::ResolvedGraphics;
+use concinnity_engine::render::config::apply::FeatureRebuild as _;
 use concinnity_engine::render::environment::volumetric_fog::SceneFog;
 use concinnity_engine::render::light::state::LightState;
 use concinnity_engine::render::material_params::MaterialParamTable;
@@ -38,9 +39,10 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use self::heap_layout::{RtvHeapLayout, SrvHeapParams};
-use super::context::{DxContext, DxHardware, InstancedState, ProbeState, StreamState};
+use super::context::{DxContext, DxHardware, ProbeState, StreamState};
 use super::geometry_upload::GeometryUploads;
 use super::particle::ParticleState;
+use super::pipeline_env::DxPipelineEnv;
 use super::resources::skinning::SkinnedState;
 use super::shadow_receivers::ShadowReceiversGpu;
 use super::view_samples::ViewSamplesGpu;
@@ -77,6 +79,13 @@ pub(in crate::directx) const HIZ_MAX_MIPS: usize =
 struct InitGpu<'a> {
     hw: &'a DxHardware,
     hot_reload: bool,
+}
+
+impl InitGpu<'_> {
+    // The PSO environment for a main pass at `msaa_samples`.
+    fn pipeline_env(&self, msaa_samples: u32) -> DxPipelineEnv {
+        DxPipelineEnv::new(self.hw, msaa_samples)
+    }
 }
 
 // The feature gates every stage agrees on, resolved once from the world's post
@@ -276,14 +285,15 @@ impl DxContext {
         // world without that pass draws no grass.
         let grass = super::grass::GrassResources::beside(
             &gpu.hw.alloc,
+            &gpu.pipeline_env(features.msaa_samples),
             fx.grass,
             &cull,
-            features.msaa_samples,
             hot_reload,
         )?;
         let probe_prefilter = cull::build_probe_prefilter(&gpu, &cull)?;
-        let text = text::build_text(&gpu, &descriptors, &media, swapchain.format)?;
-        let composite = composite::build_composite(&gpu, swapchain.format)?;
+        let env = gpu.pipeline_env(features.msaa_samples);
+        let text = text::build_text(&gpu, &env, &descriptors, &media, swapchain.format)?;
+        let composite = composite::build_composite(&gpu, &env, swapchain.format)?;
 
         let post_descriptors = descriptors::build_post_descriptors(
             &descriptors,
@@ -313,7 +323,7 @@ impl DxContext {
         let commands = commands::build_commands(&gpu)?;
         let frame_sync = commands::build_frame_sync(&gpu)?;
         let timestamps = commands::build_timestamps(&gpu);
-        let auto_exposure = effects::build_auto_exposure(&gpu, &graphics)?;
+        let auto_exposure = effects::build_auto_exposure(&gpu, &graphics, &targets)?;
         let atmosphere =
             effects::build_atmosphere(&gpu, &descriptors, &scene, fx.atmosphere, &targets)?;
         // The atmosphere's sky cube now holds the environment's reflections.
@@ -331,8 +341,7 @@ impl DxContext {
             &fx.sdf_volumes,
         )?;
         let sky = super::sky::SkyState::build(
-            &gpu.hw.device,
-            features.msaa_samples,
+            &gpu.pipeline_env(features.msaa_samples),
             media.env_map_background,
             hot_reload,
         )?;
@@ -374,8 +383,10 @@ impl DxContext {
         let particle = ParticleState::new(descriptors.layout.particle_srv_base_slot);
         let mut ctx = Self {
             // Built ahead of the fields that take the pyramid and the cascades.
-            shadow_receivers: ShadowReceiversGpu::beside(&hw.alloc, &cull, &shadow, hot_reload)?,
-            view_samples: ViewSamplesGpu::beside(&hw.alloc, &cull, hot_reload)?,
+            shadow_receivers: ShadowReceiversGpu::beside(
+                &hw.alloc, &env, &cull, &shadow, hot_reload,
+            )?,
+            view_samples: ViewSamplesGpu::beside(&hw.alloc, &env, &cull, hot_reload)?,
             post: post_descriptors,
             retired_effects: concinnity_engine::render::buffers::retire_pool::TickedRetirePool::new(
                 gpu.hw.alloc.frames_in_flight() as u64 + 1,
@@ -442,7 +453,7 @@ impl DxContext {
             graph_scratch: std::cell::Cell::default(),
             pass_lists: std::cell::Cell::default(),
             submission: Vec::new(),
-            instanced: InstancedState::new(world.instanced_clusters),
+            instanced: crate::record_pack::InstancedState::new(world.instanced_clusters),
             wireframe: crate::directx::wireframe::Wireframe::default(),
             diagnostics: crate::directx::context::Diagnostics::default(),
             timestamps,
@@ -539,7 +550,8 @@ impl WorldReload for DxContext {
     // Rebuild the world's content in place for a live reload: hand the hardware
     // and swapchain to a successor built from `init` and replace `self`. COM
     // refcounts keep the shared objects alive. Only called when the swapchain
-    // config is unchanged; on failure `win_state` stays `None` for the caller.
+    // config is unchanged; on failure the window returns to `self`, which the
+    // caller then drops.
     fn reload_world(&mut self, init: BackendInit<'_>) -> RenderResult<()> {
         self.wait_idle();
         let swapchain = bootstrap::DxgiSwapchain {
@@ -547,8 +559,17 @@ impl WorldReload for DxContext {
             format: self.swapchain.format,
             allow_tearing: self.swapchain.allow_tearing,
         };
-        let reuse = (self.hw.hand_over()?, swapchain);
-        *self = Self::build(init, Some(reuse))?;
-        Ok(())
+        let (hw, loan) = self.hw.hand_over()?;
+        match Self::build(init, Some((hw, swapchain))) {
+            Ok(rebuilt) => {
+                drop(loan);
+                *self = rebuilt;
+                Ok(())
+            }
+            Err(e) => {
+                self.hw.window.reclaim(loan);
+                Err(e)
+            }
+        }
     }
 }

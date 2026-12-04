@@ -7,11 +7,11 @@ use concinnity_engine::budget::{MemoryBudget, ThreadBudget};
 use concinnity_engine::components::AppConfig;
 use concinnity_engine::ecs::{StepResult, World};
 use concinnity_engine::error::WorldError;
+use concinnity_host::clock::Instant;
 use concinnity_host::store::paths::StateTree;
 use concinnity_host::sys::{cpu, memory};
 use concinnity_host::thread::jobs::{self, configure, pool};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use crate::ActiveRenderBackend;
 use crate::app::blob;
@@ -142,6 +142,22 @@ impl Runtime {
         Ok(runtime)
     }
 
+    /// A runtime holding the world compiled into blob files already in memory:
+    /// `blobs[0]` is the primary blob and each further entry the overflow blob
+    /// of that index, as a page holds the files it fetched. The runtime has no
+    /// state tree, so it reads and writes no disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a blob does not decode, or the world needs an
+    /// overflow blob `blobs` does not hold.
+    pub fn from_blob_bytes(blobs: Vec<Vec<u8>>) -> Result<Self, StartupError> {
+        let loaded = blob::load_bytes(blobs).map_err(StartupError::from_blob_bytes_failure)?;
+        let mut runtime = Self::new();
+        runtime.install(loaded);
+        Ok(runtime)
+    }
+
     /// Load assets and blob payload data from the primary blob under this runtime's
     /// state tree, and populate the world. Replaces any previously loaded
     /// world.
@@ -256,6 +272,12 @@ impl Runtime {
             .render_resolution()
             .startable()
             .map_err(WorldError::RenderUnavailable)?;
+        // A page hands its GPU device over before it knows whether the world
+        // draws; one that runs headless lets the device go.
+        #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+        if !mode.renders() {
+            concinnity_device::release_gpu();
+        }
         self.world.insert_resource(mode);
         self.world.start(SYSTEMS)?;
         self.status = RuntimeStatus::Started;
@@ -308,7 +330,7 @@ impl Runtime {
         self.launch_args().graphics_api
     }
 
-    // Point the runtime-writable state (`settings`, `saves/`, `crashes/`, the
+    // Point the runtime-writable state (`settings`, `saves/`, the
     // shader caches) at the world's `AppConfig.home`. Runs before
     // `world.start(SYSTEMS)`, which is where the systems that capture a save
     // directory are built, and before anything reads the settings file. An

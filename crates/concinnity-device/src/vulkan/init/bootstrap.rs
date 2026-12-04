@@ -2,10 +2,11 @@
 //! debug messenger, surface, device, swapchain and allocator a fresh launch
 //! acquires, or adopts from the outgoing context on a live world reload.
 
+use crate::held_window::HeldWindow;
 use ash::vk;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::components;
-use concinnity_engine::render::backend::error::RenderResult;
+use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::config::ResolvedGraphics;
 use concinnity_engine::render::{backend::init, backend::pass_timing, output::hdr};
 use std::cell::Cell;
@@ -89,7 +90,10 @@ pub(super) fn acquire_hardware(
         title_bar,
     )?;
 
-    let entry = crate::vulkan::loader::load_entry()?;
+    // Streamline, when it loads, sees the instance and device created and the
+    // swapchain presented, so it initializes first and the loader runs through it.
+    let streamline = crate::vulkan::streamline::init();
+    let entry = crate::vulkan::streamline::load_entry(streamline.as_ref())?;
 
     // Which upscaler SDK needs instance and device extensions (DLSS / XeSS),
     // resolved before instance creation and kept alive past device creation for
@@ -98,15 +102,22 @@ pub(super) fn acquire_hardware(
 
     let app_name = CString::new(title).unwrap_or_default();
     let engine_name = c"Concinnity";
-    // Vulkan 1.2 at least for FSR's SPIR-V 1.5, or XeSS's higher floor, clamped to
-    // what the loader supports.
+    // Vulkan 1.3 for dynamic rendering and synchronization2, or an upscaler SDK's
+    // higher floor, clamped to what the loader supports.
     // SAFETY: an enumeration query on a live instance handle; it only reads, and ash
     // sizes the output vector from the count the driver reports.
     let loader_version = unsafe { entry.try_enumerate_instance_version() }
         .ok()
         .flatten()
-        .unwrap_or(vk::API_VERSION_1_2);
-    let api_version = vk::API_VERSION_1_2
+        .unwrap_or(vk::API_VERSION_1_0);
+    if loader_version < vk::API_VERSION_1_3 {
+        return Err(RenderError::Other(format!(
+            "the Vulkan loader supports {}.{}, and this renderer needs 1.3",
+            vk::api_version_major(loader_version),
+            vk::api_version_minor(loader_version),
+        )));
+    }
+    let api_version = vk::API_VERSION_1_3
         .max(upscale_sdk.min_api_version())
         .min(loader_version);
     let app_info = vk::ApplicationInfo::default()
@@ -236,14 +247,18 @@ pub(super) fn acquire_hardware(
         graphics_family,
         present_family,
         &upscale_sdk,
+        streamline.is_some(),
     )?;
     // Hand the raw device to the owning wrapper straight away: from
     // here on the device, the instance and the entry are destroyed
     // by the last handle to them, and every Vulkan object the
     // backend owns retires through this device's queue.
     let device = crate::vulkan::owned::VkDevice::new(
-        entry.clone(),
-        instance.clone(),
+        crate::vulkan::owned::DeviceLoader {
+            entry: entry.clone(),
+            instance: instance.clone(),
+            streamline,
+        },
         device,
         frames,
         crate::vulkan::owned::DebugMessenger {
@@ -380,7 +395,7 @@ pub(super) fn acquire_hardware(
             hdr_mode,
             vsync,
             swapchain_config: req.swapchain_config(),
-            window: Some(window),
+            window: HeldWindow::new(window),
             entry,
         },
         SwapchainState {
@@ -390,7 +405,7 @@ pub(super) fn acquire_hardware(
             image_views: swapchain_image_views,
             format: swapchain_format,
             extent: swapchain_extent,
-            last_present_index: None,
+            presented: false,
         },
     ))
 }
@@ -566,10 +581,15 @@ unsafe extern "system" fn debug_callback(
     if is_ffx_format_mismatch(message_id, &msg) {
         return vk::FALSE;
     }
-    if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR) {
-        tracing::error!("[Vulkan] {}", msg);
+    let tagged = if message_id.is_empty() {
+        msg.into_owned()
     } else {
-        tracing::warn!("[Vulkan] {}", msg);
+        format!("[{}] {msg}", String::from_utf8_lossy(message_id))
+    };
+    if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR) {
+        tracing::error!("[Vulkan] {tagged}");
+    } else {
+        tracing::warn!("[Vulkan] {tagged}");
     }
     vk::FALSE
 }

@@ -24,10 +24,12 @@ use concinnity_engine::render::environment::atmosphere::{
     SKY_VIEW_WIDTH, SkyCubeKey, SkyCubeSchedule, TRANSMITTANCE_HEIGHT, TRANSMITTANCE_WIDTH,
     TableReadiness,
 };
+use concinnity_engine::render::probe::radiance::FaceStorage;
 use concinnity_engine::render::shader::programs::ShaderProgram;
 use concinnity_engine::render::shader::programs::abi::atmosphere::{
     AERIAL_GROUP, SKY_CUBE_GROUP, SKY_VIEW_GROUP, TRANSMITTANCE_GROUP,
 };
+use concinnity_engine::render::uniforms::{DaylightBlock, FaceShading};
 
 use super::allocator::{PooledBuffer, PooledImage};
 use super::builtin_shaders::{
@@ -35,19 +37,20 @@ use super::builtin_shaders::{
     ATMOSPHERE_SKY_CUBE, ATMOSPHERE_SKY_VIEW, ATMOSPHERE_TRANSMITTANCE, CompileProgram,
     FULLSCREEN_VERT, SKY_ATMOSPHERE_FRAG,
 };
-use super::clouds::{CloudInputs, CloudState};
+use super::clouds::{CloudInputs, CloudPipelines, CloudState, build_cloud_pipelines};
 use super::context::VkContext;
 use super::descriptor_layout::{Binding, PoolSizes};
 use super::owned::{
-    OwnedDescriptorPool, OwnedFramebuffer, OwnedPipeline, OwnedPipelineLayout, OwnedRenderPass,
-    OwnedSampler, OwnedSetLayout, VkDevice,
+    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice,
 };
 use super::pipeline_desc::{Blend, GraphicsPipelineDesc, compute_pipeline};
+use super::pipeline_env::VkPipelineEnv;
 use super::probe_prefilter::{
-    CaptureFaces, PrefilterGpu, PrefilterTarget, ProbePrefilterPipelines,
+    CaptureFaces, PrefilterGpu, PrefilterKernels, PrefilterTarget, ProbePrefilterPipelines,
 };
 use super::probe_set::{self, CubeImage};
 use super::record::Recorder;
+use super::rendering::PassFormats;
 use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
 use super::set_writes::SetWrites;
 use super::texture::{
@@ -85,11 +88,9 @@ struct Table {
 // frame slot.
 #[derive(Clone, Copy)]
 pub(in crate::vulkan) struct AtmosphereTargets<'a> {
-    pub(in crate::vulkan) hdr_resolve_views: &'a [vk::ImageView],
     pub(in crate::vulkan) depth_views: &'a [vk::ImageView],
     pub(in crate::vulkan) extent: vk::Extent2D,
-    pub(in crate::vulkan) msaa: bool,
-    pub(in crate::vulkan) hdr_format: vk::Format,
+    pub(in crate::vulkan) env: &'a VkPipelineEnv,
 }
 
 // What the sky pipeline is built against: the global set every scene pass
@@ -97,8 +98,28 @@ pub(in crate::vulkan) struct AtmosphereTargets<'a> {
 #[derive(Clone, Copy)]
 pub(in crate::vulkan) struct AtmosphereSky {
     pub(in crate::vulkan) global_set_layout: vk::DescriptorSetLayout,
-    pub(in crate::vulkan) main_render_pass: vk::RenderPass,
-    pub(in crate::vulkan) samples: vk::SampleCountFlags,
+}
+
+// The air's kernels', sky's and haze's pipeline layouts.
+pub(in crate::vulkan) struct AtmosphereLayouts {
+    kernel: OwnedPipelineLayout,
+    sky: OwnedPipelineLayout,
+    aerial: OwnedPipelineLayout,
+}
+
+// The air's kernels, its sky draw and its haze draw.
+pub(in crate::vulkan) struct AtmospherePipelines {
+    kernels: [OwnedPipeline; KERNELS],
+    sky: OwnedPipeline,
+    aerial: OwnedPipeline,
+}
+
+// The atmosphere's pipelines rebuilt on a shader reload: its own, the kernels
+// its sky cube convolves with, and its clouds'.
+pub(in crate::vulkan) struct AtmosphereRebuild {
+    air: AtmospherePipelines,
+    sky_prefilter: PrefilterKernels,
+    clouds: Option<CloudPipelines>,
 }
 
 pub(in crate::vulkan) struct AtmosphereState {
@@ -113,21 +134,15 @@ pub(in crate::vulkan) struct AtmosphereState {
     params_ubos: Vec<PooledBuffer>,
     _pool: OwnedDescriptorPool,
     sampler: OwnedSampler,
+    layouts: AtmosphereLayouts,
+    pipelines: AtmospherePipelines,
     _kernel_set_layout: OwnedSetLayout,
-    kernel_layout: OwnedPipelineLayout,
-    kernels: [OwnedPipeline; KERNELS],
     // Per frame slot, one set per kernel.
     kernel_sets: Vec<[vk::DescriptorSet; KERNELS]>,
     _sky_set_layout: OwnedSetLayout,
-    sky_layout: OwnedPipelineLayout,
-    sky_pipeline: OwnedPipeline,
     sky_sets: Vec<vk::DescriptorSet>,
     _aerial_set_layout: OwnedSetLayout,
-    aerial_layout: OwnedPipelineLayout,
-    aerial_pass: OwnedRenderPass,
-    aerial_pipeline: OwnedPipeline,
     aerial_sets: Vec<vk::DescriptorSet>,
-    framebuffers: Vec<OwnedFramebuffer>,
     // The clouds, when the air has cloud layers.
     pub(in crate::vulkan) clouds: Option<CloudState>,
     // The ground the tables that depend on the air alone were built over.
@@ -372,78 +387,6 @@ fn pipeline_layout(
         .map_err(|e| super::error::map_vk_result(e, label))
 }
 
-// The haze pass's render pass: the resolved scene, loaded and stored, resting
-// sampled on either side the way the fog pass leaves it.
-fn create_aerial_pass(device: &VkDevice, format: vk::Format) -> RenderResult<OwnedRenderPass> {
-    let attachment = vk::AttachmentDescription::default()
-        .format(format)
-        .samples(vk::SampleCountFlags::TYPE_1)
-        .load_op(vk::AttachmentLoadOp::LOAD)
-        .store_op(vk::AttachmentStoreOp::STORE)
-        .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
-        .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-        .initial_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-        .final_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
-    let color_ref = vk::AttachmentReference::default()
-        .attachment(0)
-        .layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
-    let subpass = vk::SubpassDescription::default()
-        .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
-        .color_attachments(std::slice::from_ref(&color_ref));
-    let dep_in = vk::SubpassDependency::default()
-        .src_subpass(vk::SUBPASS_EXTERNAL)
-        .dst_subpass(0)
-        .src_stage_mask(
-            vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
-                | vk::PipelineStageFlags::FRAGMENT_SHADER,
-        )
-        .src_access_mask(vk::AccessFlags::SHADER_READ | vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-        .dst_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-        .dst_access_mask(
-            vk::AccessFlags::COLOR_ATTACHMENT_WRITE | vk::AccessFlags::COLOR_ATTACHMENT_READ,
-        );
-    let dep_out = vk::SubpassDependency::default()
-        .src_subpass(0)
-        .dst_subpass(vk::SUBPASS_EXTERNAL)
-        .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-        .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-        .dst_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
-        .dst_access_mask(vk::AccessFlags::SHADER_READ);
-    let deps = [dep_in, dep_out];
-    let info = vk::RenderPassCreateInfo::default()
-        .attachments(std::slice::from_ref(&attachment))
-        .subpasses(std::slice::from_ref(&subpass))
-        .dependencies(&deps);
-    device
-        .create_render_pass(&info)
-        .map_err(|e| super::error::map_vk_result(e, "aerial perspective render pass"))
-}
-
-fn create_framebuffers(
-    device: &VkDevice,
-    render_pass: vk::RenderPass,
-    views: &[vk::ImageView],
-    frames: usize,
-    extent: vk::Extent2D,
-) -> RenderResult<Vec<OwnedFramebuffer>> {
-    views
-        .iter()
-        .take(frames)
-        .map(|&view| {
-            let attachments = [view];
-            let info = vk::FramebufferCreateInfo::default()
-                .render_pass(render_pass)
-                .attachments(&attachments)
-                .width(extent.width.max(1))
-                .height(extent.height.max(1))
-                .layers(1);
-            device
-                .create_framebuffer(&info)
-                .map_err(|e| super::error::map_vk_result(e, "aerial perspective framebuffer"))
-        })
-        .collect()
-}
-
 fn compile_kernel(
     device: &VkDevice,
     layout: vk::PipelineLayout,
@@ -451,6 +394,35 @@ fn compile_kernel(
     hot_reload: bool,
 ) -> RenderResult<OwnedPipeline> {
     compute_pipeline(device, layout, &program.compile(hot_reload)?, program.label)
+}
+
+// The air's kernels, its sky draw at the main pass's sample count and its haze
+// draw over `layouts`, from the sources `hot_reload` selects. Init and a
+// shader reload both build through it.
+fn build_atmosphere_pipelines(
+    env: &VkPipelineEnv,
+    layouts: &AtmosphereLayouts,
+    hot_reload: bool,
+) -> RenderResult<AtmospherePipelines> {
+    let (device, kernel) = (&env.device, layouts.kernel.handle());
+    Ok(AtmospherePipelines {
+        kernels: [
+            compile_kernel(device, kernel, &ATMOSPHERE_TRANSMITTANCE, hot_reload)?,
+            compile_kernel(device, kernel, &ATMOSPHERE_MULTISCATTER, hot_reload)?,
+            compile_kernel(device, kernel, &ATMOSPHERE_SKY_VIEW, hot_reload)?,
+            compile_kernel(device, kernel, &ATMOSPHERE_AERIAL, hot_reload)?,
+            compile_kernel(device, kernel, &ATMOSPHERE_IRRADIANCE, hot_reload)?,
+            compile_kernel(device, kernel, &ATMOSPHERE_SKY_CUBE, hot_reload)?,
+        ],
+        sky: super::sky::build_sky_pipeline(
+            device,
+            &SKY_ATMOSPHERE_FRAG,
+            layouts.sky.handle(),
+            env.msaa_samples,
+            hot_reload,
+        )?,
+        aerial: build_aerial_pipeline(device, layouts.aerial.handle(), env.msaa(), hot_reload)?,
+    })
 }
 
 impl AtmosphereState {
@@ -585,45 +557,24 @@ impl AtmosphereState {
             )
             .map_err(|e| super::error::map_vk_result(e, "atmosphere descriptor pool"))?;
 
-        let kernel_layout = pipeline_layout(
-            device,
-            &[kernel_set_layout.handle()],
-            "atmosphere kernel layout",
-        )?;
-        let kernel_layout_handle = kernel_layout.handle();
-        let kernels = [
-            compile_kernel(
+        let layouts = AtmosphereLayouts {
+            kernel: pipeline_layout(
                 device,
-                kernel_layout_handle,
-                &ATMOSPHERE_TRANSMITTANCE,
-                hot_reload,
+                &[kernel_set_layout.handle()],
+                "atmosphere kernel layout",
             )?,
-            compile_kernel(
+            sky: pipeline_layout(
                 device,
-                kernel_layout_handle,
-                &ATMOSPHERE_MULTISCATTER,
-                hot_reload,
+                &[sky.global_set_layout, sky_set_layout.handle()],
+                "atmosphere sky layout",
             )?,
-            compile_kernel(
+            aerial: pipeline_layout(
                 device,
-                kernel_layout_handle,
-                &ATMOSPHERE_SKY_VIEW,
-                hot_reload,
+                &[aerial_set_layout.handle()],
+                "aerial perspective layout",
             )?,
-            compile_kernel(device, kernel_layout_handle, &ATMOSPHERE_AERIAL, hot_reload)?,
-            compile_kernel(
-                device,
-                kernel_layout_handle,
-                &ATMOSPHERE_IRRADIANCE,
-                hot_reload,
-            )?,
-            compile_kernel(
-                device,
-                kernel_layout_handle,
-                &ATMOSPHERE_SKY_CUBE,
-                hot_reload,
-            )?,
-        ];
+        };
+        let pipelines = build_atmosphere_pipelines(targets.env, &layouts, hot_reload)?;
         let outputs = [
             tables[0].view,
             tables[1].view,
@@ -652,19 +603,6 @@ impl AtmosphereState {
             kernel_sets.push(slot);
         }
 
-        let sky_layout = pipeline_layout(
-            device,
-            &[sky.global_set_layout, sky_set_layout.handle()],
-            "atmosphere sky layout",
-        )?;
-        let sky_pipeline = super::sky::build_sky_pipeline(
-            device,
-            &SKY_ATMOSPHERE_FRAG,
-            sky_layout.handle(),
-            sky.main_render_pass,
-            sky.samples,
-            hot_reload,
-        )?;
         let sky_layouts = vec![sky_set_layout.handle(); frames];
         let sky_sets = alloc_descriptor_sets(device, pool.handle(), &sky_layouts)?;
         for (set, ubo) in sky_sets.iter().zip(&params_ubos) {
@@ -675,19 +613,6 @@ impl AtmosphereState {
                 .apply(device);
         }
 
-        let aerial_layout = pipeline_layout(
-            device,
-            &[aerial_set_layout.handle()],
-            "aerial perspective layout",
-        )?;
-        let aerial_pass = create_aerial_pass(device, targets.hdr_format)?;
-        let aerial_pipeline = build_aerial_pipeline(
-            device,
-            aerial_layout.handle(),
-            aerial_pass.handle(),
-            targets.msaa,
-            hot_reload,
-        )?;
         let aerial_layouts = vec![aerial_set_layout.handle(); frames];
         let aerial_sets = alloc_descriptor_sets(device, pool.handle(), &aerial_layouts)?;
         let last_depth = targets.depth_views.len().saturating_sub(1);
@@ -701,13 +626,6 @@ impl AtmosphereState {
                 .sampled_image_in(5, tables[MULTISCATTER].view, vk::ImageLayout::GENERAL)
                 .apply(device);
         }
-        let framebuffers = create_framebuffers(
-            device,
-            aerial_pass.handle(),
-            targets.hdr_resolve_views,
-            frames,
-            targets.extent,
-        )?;
         let clouds = build_clouds(
             gpu,
             settings,
@@ -718,13 +636,12 @@ impl AtmosphereState {
                 multiscatter: tables[MULTISCATTER].view,
                 sky_view: tables[SKY_VIEW].view,
                 table_sampler: sampler.handle(),
-                composite_pass: aerial_pass.handle(),
                 depth_views: targets.depth_views,
                 extent: targets.extent,
-                msaa: targets.msaa,
             },
             &kernel_sets,
             tables[SKY_VIEW].view,
+            targets.env,
             hot_reload,
         )?;
 
@@ -744,20 +661,14 @@ impl AtmosphereState {
             params_ubos,
             _pool: pool,
             sampler,
+            layouts,
+            pipelines,
             _kernel_set_layout: kernel_set_layout,
-            kernel_layout,
-            kernels,
             kernel_sets,
             _sky_set_layout: sky_set_layout,
-            sky_layout,
-            sky_pipeline,
             sky_sets,
             _aerial_set_layout: aerial_set_layout,
-            aerial_layout,
-            aerial_pass,
-            aerial_pipeline,
             aerial_sets,
-            framebuffers,
             clouds,
             air_tables: AirTables::default(),
             readiness: TableReadiness::default(),
@@ -769,19 +680,10 @@ impl AtmosphereState {
     pub(in crate::vulkan) fn rebuild(
         &mut self,
         gpu: &GpuUploadContext<'_>,
-        hdr_resolve_views: &[vk::ImageView],
         depth_views: &[vk::ImageView],
         extent: vk::Extent2D,
-        msaa: bool,
     ) -> RenderResult<()> {
         let device = gpu.device;
-        self.framebuffers = create_framebuffers(
-            device,
-            self.aerial_pass.handle(),
-            hdr_resolve_views,
-            self.params_ubos.len(),
-            extent,
-        )?;
         let last_depth = depth_views.len().saturating_sub(1);
         for (i, &set) in self.aerial_sets.iter().enumerate() {
             SetWrites::new(set)
@@ -798,19 +700,16 @@ impl AtmosphereState {
                     multiscatter: self.tables[MULTISCATTER].view,
                     sky_view: self.tables[SKY_VIEW].view,
                     table_sampler: self.sampler.handle(),
-                    composite_pass: self.aerial_pass.handle(),
                     depth_views,
                     extent,
-                    msaa,
                 },
             )?;
         }
         Ok(())
     }
 
-    // Release the framebuffers and the pooled resources ahead of the device.
+    // Release the pooled resources ahead of the device.
     pub(in crate::vulkan) fn destroy(&mut self) {
-        self.framebuffers.clear();
         if let Some(clouds) = self.clouds.as_mut() {
             clouds.destroy();
         }
@@ -820,46 +719,47 @@ impl AtmosphereState {
         }
     }
 
-    // Rebuild every pipeline from the shader sources (shader hot reload).
-    pub(in crate::vulkan) fn rebuild_pipelines(
+    // The air's pipelines and the clouds' over the live layouts, from the
+    // sources `hot_reload` selects.
+    pub(in crate::vulkan) fn build_pipelines(
+        &self,
+        env: &VkPipelineEnv,
+        hot_reload: bool,
+    ) -> RenderResult<AtmosphereRebuild> {
+        let air = build_atmosphere_pipelines(env, &self.layouts, hot_reload)?;
+        let sky_prefilter = self
+            .sky_cube
+            .prefilter
+            .build_kernels(&env.device, hot_reload)?;
+        let clouds = self
+            .clouds
+            .as_ref()
+            .map(|c| build_cloud_pipelines(env, &c.layouts, hot_reload))
+            .transpose()?;
+        Ok(AtmosphereRebuild {
+            air,
+            sky_prefilter,
+            clouds,
+        })
+    }
+
+    // Install rebuilt pipelines; the tables and the sky cube are rebuilt with
+    // the new kernels.
+    pub(in crate::vulkan) fn swap_pipelines(
         &mut self,
-        device: &VkDevice,
-        sky: AtmosphereSky,
-        msaa: bool,
-    ) -> RenderResult<()> {
-        let layout = self.kernel_layout.handle();
-        let kernels = [
-            compile_kernel(device, layout, &ATMOSPHERE_TRANSMITTANCE, true)?,
-            compile_kernel(device, layout, &ATMOSPHERE_MULTISCATTER, true)?,
-            compile_kernel(device, layout, &ATMOSPHERE_SKY_VIEW, true)?,
-            compile_kernel(device, layout, &ATMOSPHERE_AERIAL, true)?,
-            compile_kernel(device, layout, &ATMOSPHERE_IRRADIANCE, true)?,
-            compile_kernel(device, layout, &ATMOSPHERE_SKY_CUBE, true)?,
-        ];
-        let sky_pipeline = super::sky::build_sky_pipeline(
-            device,
-            &SKY_ATMOSPHERE_FRAG,
-            self.sky_layout.handle(),
-            sky.main_render_pass,
-            sky.samples,
-            true,
-        )?;
-        let aerial_pipeline = build_aerial_pipeline(
-            device,
-            self.aerial_layout.handle(),
-            self.aerial_pass.handle(),
-            msaa,
-            true,
-        )?;
-        if let Some(clouds) = self.clouds.as_mut() {
-            clouds.rebuild_pipelines(device, self.aerial_pass.handle(), msaa)?;
+        AtmosphereRebuild {
+            air,
+            sky_prefilter,
+            clouds,
+        }: AtmosphereRebuild,
+    ) {
+        self.pipelines = air;
+        self.sky_cube.prefilter.kernels = sky_prefilter;
+        if let (Some(state), Some(pipelines)) = (self.clouds.as_mut(), clouds) {
+            state.swap_pipelines(pipelines);
         }
-        self.kernels = kernels;
-        self.sky_pipeline = sky_pipeline;
-        self.aerial_pipeline = aerial_pipeline;
         self.air_tables.invalidate();
         self.sky_cube.schedule.reset();
-        Ok(())
     }
 }
 
@@ -872,12 +772,13 @@ fn build_clouds(
     inputs: CloudInputs<'_>,
     kernel_sets: &[[vk::DescriptorSet; KERNELS]],
     sky_view: vk::ImageView,
+    env: &VkPipelineEnv,
     hot_reload: bool,
 ) -> RenderResult<Option<CloudState>> {
     let clouds = settings
         .clouds
         .is_some()
-        .then(|| CloudState::new(gpu, inputs, hot_reload))
+        .then(|| CloudState::new(gpu, inputs, env, hot_reload))
         .transpose()?;
     let panorama = clouds.as_ref().map_or(sky_view, CloudState::panorama_view);
     for &set in kernel_sets.iter().flatten() {
@@ -892,7 +793,6 @@ fn build_clouds(
 fn build_aerial_pipeline(
     device: &VkDevice,
     layout: vk::PipelineLayout,
-    render_pass: vk::RenderPass,
     msaa: bool,
     hot_reload: bool,
 ) -> RenderResult<OwnedPipeline> {
@@ -902,7 +802,7 @@ fn build_aerial_pipeline(
         &vert,
         &frag,
         layout,
-        render_pass,
+        PassFormats::color(super::context::HDR_FORMAT),
         &[Blend::PremultipliedOver],
     )
     .build(device, "aerial perspective")
@@ -1021,10 +921,10 @@ impl VkContext {
             return Ok(());
         };
         let dispatch = |k: usize, groups: [u32; 3]| {
-            rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &atmo.kernels[k]);
+            rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &atmo.pipelines.kernels[k]);
             rec.bind_descriptor_sets(
                 vk::PipelineBindPoint::COMPUTE,
-                &atmo.kernel_layout,
+                &atmo.layouts.kernel,
                 0,
                 std::slice::from_ref(&sets[k]),
                 &[],
@@ -1157,38 +1057,30 @@ impl VkContext {
         let Some(atmo) = self.atmosphere.as_ref() else {
             return;
         };
-        let (Some(framebuffer), Some(set)) = (
-            atmo.framebuffers.get(frame_idx),
-            atmo.aerial_sets.get(frame_idx),
-        ) else {
+        let Some(set) = atmo.aerial_sets.get(frame_idx) else {
             return;
         };
         let extent = self.targets.render_extent;
-        rec.begin_render_pass(
-            &atmo.aerial_pass,
-            framebuffer,
-            vk::Rect2D::default().extent(extent),
-            &[],
-        );
-        rec.set_viewport(&vk::Viewport {
-            x: 0.0,
-            y: 0.0,
-            width: extent.width as f32,
-            height: extent.height as f32,
-            min_depth: 0.0,
-            max_depth: 1.0,
+        rec.render_over_sampled(&self.targets.hdr_resolve_images[frame_idx], extent, |rec| {
+            rec.set_viewport(&vk::Viewport {
+                x: 0.0,
+                y: 0.0,
+                width: extent.width as f32,
+                height: extent.height as f32,
+                min_depth: 0.0,
+                max_depth: 1.0,
+            });
+            rec.set_scissor(&vk::Rect2D::default().extent(extent));
+            rec.bind_pipeline(vk::PipelineBindPoint::GRAPHICS, &atmo.pipelines.aerial);
+            rec.bind_descriptor_sets(
+                vk::PipelineBindPoint::GRAPHICS,
+                &atmo.layouts.aerial,
+                0,
+                std::slice::from_ref(set),
+                &[],
+            );
+            rec.draw(3, 1, 0, 0);
         });
-        rec.set_scissor(&vk::Rect2D::default().extent(extent));
-        rec.bind_pipeline(vk::PipelineBindPoint::GRAPHICS, &atmo.aerial_pipeline);
-        rec.bind_descriptor_sets(
-            vk::PipelineBindPoint::GRAPHICS,
-            &atmo.aerial_layout,
-            0,
-            std::slice::from_ref(set),
-            &[],
-        );
-        rec.draw(3, 1, 0, 0);
-        rec.end_render_pass();
     }
 
     // March the clouds into their target.
@@ -1198,13 +1090,15 @@ impl VkContext {
         }
     }
 
-    // Blend the clouds over the pre-TAA scene, through the haze pass's render
-    // pass.
+    // Blend the clouds over the pre-TAA scene.
     pub(in crate::vulkan) fn encode_cloud_composite(&self, rec: &Recorder<'_>, frame_idx: usize) {
-        if let Some(atmo) = self.atmosphere.as_ref()
-            && let Some(clouds) = atmo.clouds.as_ref()
-        {
-            clouds.encode_composite(rec, frame_idx, &atmo.aerial_pass);
+        if let Some(clouds) = self.atmosphere.as_ref().and_then(|a| a.clouds.as_ref()) {
+            clouds.encode_composite(
+                rec,
+                frame_idx,
+                self.post_scene_image(frame_idx),
+                self.targets.render_extent,
+            );
         }
     }
 
@@ -1217,7 +1111,7 @@ impl VkContext {
         let atmo = self.atmosphere.as_ref()?;
         atmo.params?;
         let set = *atmo.sky_sets.get(frame_idx)?;
-        Some((&atmo.sky_pipeline, &atmo.sky_layout, set))
+        Some((&atmo.pipelines.sky, &atmo.layouts.sky, set))
     }
 
     // The view block's `irradiance` lane.
@@ -1225,6 +1119,23 @@ impl VkContext {
         concinnity_engine::render::environment::sky::irradiance_lane(
             self.scene.prefilter_mip_count > 0,
             self.atmosphere.is_some(),
+        )
+    }
+
+    // How a probe face or mirror is shaded at `elapsed` seconds under the
+    // bound IBL, written at `storage`'s scale and lit by `daylight`.
+    pub(in crate::vulkan) fn face_shading(
+        &self,
+        elapsed: f32,
+        storage: FaceStorage,
+        daylight: &DaylightBlock,
+    ) -> FaceShading {
+        self.state.view.face_shading(
+            elapsed,
+            self.scene.prefilter_mip_count,
+            self.irradiance_lane(),
+            storage,
+            daylight,
         )
     }
 

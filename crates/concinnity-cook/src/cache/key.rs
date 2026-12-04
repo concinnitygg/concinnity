@@ -64,7 +64,7 @@ fn file_content_hash(path: impl AsRef<Path>) -> Option<[u8; 32]> {
 // one entry shared by a DirectX and a Vulkan cook rather than a copy each.
 // Assets whose payload really does differ per backend separate themselves
 // through their inputs -- a differing source file, or the compile target when
-// `CacheInputs::target_dependent` is set.
+// `CacheInputs::target` is set.
 pub(crate) fn payload_key(
     discriminant: u8,
     args: &serde_json::Value,
@@ -86,7 +86,7 @@ pub(crate) fn payload_key(
             .filter_map(|p| file_content_hash(p).map(|h| (p.clone(), h)))
             .collect(),
     };
-    let target = inputs.target_dependent.then(|| ctx.targets.key());
+    let target = inputs.target.clone();
     if inputs.dependencies.is_empty() {
         return key_from_parts(discriminant, args, &files, target.as_deref());
     }
@@ -236,12 +236,7 @@ mod tests {
     use serde_json::json;
 
     fn ctx() -> BuildCtx<'static> {
-        BuildCtx {
-            name: "test",
-            targets: PlatformSet::single(Platform::Metal),
-            root: None,
-            all_assets: &[],
-        }
+        BuildCtx::new("test", PlatformSet::single(Platform::Metal), None, &[])
     }
 
     #[test]
@@ -417,7 +412,7 @@ mod tests {
         let only = |inputs: &CacheInputs| payload_key(9, &args, &ctx(), inputs);
         let reported = CacheInputs {
             sources: SourceFiles::Only(vec![used.clone()]),
-            target_dependent: false,
+            target: None,
             dependencies: Vec::new(),
         };
 
@@ -545,37 +540,30 @@ mod tests {
     #[test]
     fn target_dependent_payload_keys_fold_in_the_platform() {
         let args = json!({});
-        let dependent = CacheInputs {
-            sources: SourceFiles::Only(Vec::new()),
-            target_dependent: true,
-            dependencies: Vec::new(),
-        };
-        assert_eq!(
-            payload_key(1, &args, &ctx(), &dependent),
-            key_from_parts(1, &args, &[], Some(Platform::Metal.key())),
-        );
-        // A cook for another backend keys the same asset separately.
-        let dx_ctx = BuildCtx {
-            targets: PlatformSet::single(Platform::DirectX),
-            ..ctx()
-        };
-        assert_ne!(
-            payload_key(1, &args, &ctx(), &dependent),
-            payload_key(1, &args, &dx_ctx, &dependent),
-        );
-        assert_ne!(
-            payload_key(1, &args, &ctx(), &dependent),
+        let keyed = |target: Option<String>| {
             payload_key(
                 1,
                 &args,
                 &ctx(),
                 &CacheInputs {
                     sources: SourceFiles::Only(Vec::new()),
-                    target_dependent: false,
+                    target,
                     dependencies: Vec::new(),
-                }
-            ),
+                },
+            )
+        };
+        let metal = Some(Platform::Metal.key().to_string());
+        assert_eq!(
+            keyed(metal.clone()),
+            key_from_parts(1, &args, &[], Some(Platform::Metal.key())),
         );
+        // A cook for another backend keys the same asset separately, and an
+        // asset whose payload is the same for every target shares one key.
+        assert_ne!(
+            keyed(metal.clone()),
+            keyed(Some(Platform::DirectX.key().to_string()))
+        );
+        assert_ne!(keyed(metal), keyed(None));
     }
 
     #[test]
@@ -597,12 +585,12 @@ mod tests {
         let nested = dir.path().join("hdri");
         std::fs::create_dir_all(&nested).expect("assets tree");
         std::fs::write(nested.join("sky.hdr"), b"radiance").expect("write source");
-        let assets_ctx = BuildCtx {
-            name: "test",
-            targets: PlatformSet::single(Platform::Metal),
-            root: Some(dir.path()),
-            all_assets: &[],
-        };
+        let assets_ctx = BuildCtx::new(
+            "test",
+            PlatformSet::single(Platform::Metal),
+            Some(dir.path()),
+            &[],
+        );
 
         let found = resolve_source("hdri/sky.hdr", &assets_ctx).expect("relative path resolves");
         assert!(found.ends_with("sky.hdr"), "got: {}", found.display());
@@ -626,12 +614,12 @@ mod tests {
         // that exact name exists under the asset search root.
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("chrome"), b"x").unwrap();
-        let assets_ctx = BuildCtx {
-            name: "test",
-            targets: PlatformSet::single(Platform::Metal),
-            root: Some(dir.path()),
-            all_assets: &[],
-        };
+        let assets_ctx = BuildCtx::new(
+            "test",
+            PlatformSet::single(Platform::Metal),
+            Some(dir.path()),
+            &[],
+        );
         assert_eq!(resolve_source("chrome", &assets_ctx), None);
     }
 

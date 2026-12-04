@@ -13,7 +13,7 @@
 //! read run whose readers span the schedule's two queues transitions on the
 //! producing side), and `emit_graph_restores` returns any that the frame left off
 //! their resting layout at the end of the outer "end" buffer. A resource
-//! with no registry entry keeps whatever transitions its encoder or render pass
+//! with no registry entry keeps whatever transitions its encoder
 //! owns; `audit/barrier.rs` classifies every one of those remaining sites.
 //!
 //! The registry decides two things per resource: which GPU object backs it, and
@@ -33,9 +33,11 @@ use concinnity_core::math::{SaturatingFrom, narrow_f32};
 use concinnity_engine::profile::FrameSpans;
 use concinnity_engine::render::backend::FrameParams;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::environment::grass::frame::{GrassPasses, GrassRequest};
 use concinnity_engine::render::frame::plan::FramePlan;
 use concinnity_engine::render::particles::ParticleFrame;
 use concinnity_engine::render::planar_reflection::PlanarFramePlan;
+use concinnity_engine::render::render_graph::model_history_pass;
 use concinnity_engine::render::render_graph::{
     AliasRows, BarrierOp, BarrierTable, CompiledGraph, CompiledPass, GraphResourceClass, PassId,
     PassRecorder, PassScratch, execute_passes,
@@ -104,7 +106,7 @@ struct VkPassRecorder<'a, 'p> {
     device: &'a Device,
     params: &'a GraphFrameParams<'p>,
     particle: Option<&'a ParticleFrame>,
-    grass: Option<&'a super::grass::GrassFrame>,
+    grass: Option<&'a GrassPasses>,
     registry: &'a BarrierRegistry,
     alias: &'a AliasRows<vk::Image>,
 }
@@ -157,7 +159,7 @@ impl PassRecorder for VkPassRecorder<'_, '_> {
 }
 
 // Emit the layout transitions for the graph-driven resources in one barrier
-// list. Unregistered resources keep their render-pass transitions, and
+// list. Unregistered resources keep their encoders' transitions, and
 // transitions that do not change the layout are skipped.
 fn emit_graph_barriers(rec: &Recorder<'_>, registry: &BarrierRegistry, ops: &[BarrierOp]) {
     for op in ops {
@@ -385,6 +387,8 @@ pub(in crate::vulkan) struct GraphFrameParams<'a> {
     // covers; computed once from the camera so the mirror pass and the
     // transparent pass that samples it agree.
     pub planar: PlanarFramePlan,
+    // The scopes after the main pass that resume its scene.
+    pub scene: super::main_pass::SceneResumers,
 }
 
 impl VkContext {
@@ -410,20 +414,8 @@ impl VkContext {
         // only on a frame whose graph runs the kernel, so the draw-argument
         // slot it fills alternates frame to frame.
         let grass_started = std::time::Instant::now();
-        let grass_frame = graph
-            .pass(PassId::Grass)
-            .is_some()
-            .then(|| {
-                self.prepare_grass_frame(super::grass::GrassRequest {
-                    frame_idx: params.frame_idx,
-                    cam_pos: params.plan.cam_pos,
-                    vp: params.plan.camera.cur_vp,
-                    elapsed: narrow_f32(params.frame.elapsed),
-                    cast: graph.pass(PassId::GrassShadow).is_some(),
-                    benders: params.frame.grass_benders,
-                })
-            })
-            .flatten();
+        let grass_frame = GrassRequest::of(params.plan, params.frame.grass_benders)
+            .and_then(|request| self.prepare_grass_frame(params.frame_idx, &request));
         self.state.spans.set(FrameSpans {
             grass_us: concinnity_host::clock::micros_since(grass_started),
             ..self.state.spans.get()
@@ -654,19 +646,19 @@ impl VkContext {
             // The cascade array; one layer per cascade. Rests sampled: under the
             // hybrid schedule a skipped slice keeps the depth it was last rendered
             // with, so the producer must not discard.
-            "shadow_map" if !self.shadow.framebuffers.is_empty() => Some(image(
+            "shadow_map" if !self.shadow.slices.is_empty() => Some(image(
                 self.shadow.map.image,
                 1,
-                u32::saturating_from(self.shadow.framebuffers.len()),
+                u32::saturating_from(self.shadow.slices.len()),
                 VkResting::Sampled,
             )),
             // The spot array; one layer per shadowed spot. Only imported when the
-            // world has shadowed spots, so the framebuffer guard matches the gate.
+            // world has shadowed spots, so the slice guard matches the gate.
             // Rests sampled for the same staggered-slice reason.
-            "spot_shadow_map" if !self.spot_shadow.framebuffers.is_empty() => Some(image(
+            "spot_shadow_map" if !self.spot_shadow.slices.is_empty() => Some(image(
                 self.spot_shadow.map.image,
                 1,
-                u32::saturating_from(self.spot_shadow.framebuffers.len()),
+                u32::saturating_from(self.spot_shadow.slices.len()),
                 VkResting::Sampled,
             )),
             // The far shadow's one-layer map. Rests sampled: a frame its
@@ -684,8 +676,7 @@ impl VkContext {
                 .as_ref()
                 .map(|f| image(f.volume.image(), 1, 1, VkResting::Sampled)),
             // Main depth, one image per frame in flight. Rests discarded: the main
-            // pass clears it and its render pass declares an UNDEFINED initial
-            // layout, so nothing survives the frame boundary.
+            // pass clears it, so nothing survives the frame boundary.
             "hdr_depth" => self
                 .targets
                 .depth_images
@@ -699,9 +690,9 @@ impl VkContext {
                 .as_ref()
                 .map(|h| image(h.pyramid.image(), h.mip_count, 1, VkResting::Sampled)),
             // The scene spine (`hdr_color`, `hdr_resolve`, `scene_pre_taa`, `scene_color`,
-            // `bloom_top`, the `gbuffer_*` channels) stays with its render passes, whose
-            // attachment layouts and subpass dependencies the driver can fold. Driving one
-            // here means removing those from its render pass in the same change.
+            // `bloom_top`, the `gbuffer_*` channels) stays with the passes that move
+            // it around their draws. Driving one here means removing those moves in
+            // the same change.
             _ => None,
         }
     }
@@ -716,7 +707,7 @@ impl VkContext {
         rec: &Recorder<'_>,
         params: &GraphFrameParams<'_>,
         particle_frame: Option<&ParticleFrame>,
-        grass_frame: Option<&super::grass::GrassFrame>,
+        grass_frame: Option<&GrassPasses>,
     ) -> RenderResult<()> {
         match pass_id {
             PassId::Cull => {
@@ -812,12 +803,7 @@ impl VkContext {
                 self.encode_far_shadow_pass(rec, params.frame_idx);
             }
             PassId::Main => {
-                self.encode_main_pass(
-                    rec,
-                    params.frame_idx,
-                    params.frame.world_hidden,
-                    grass_frame,
-                );
+                self.encode_main_pass(rec, params, grass_frame);
             }
             PassId::Composite => {
                 self.encode_composite_and_text(
@@ -846,7 +832,7 @@ impl VkContext {
             }
             PassId::FogFroxel => {
                 // Populate the screen-aligned 3D scatter/transmittance volume
-                // the `Fog` render pass samples. The shared graph seeds this
+                // the `Fog` pass samples. The shared graph seeds this
                 // before `Fog` (RAW edge on the froxel volume handle).
                 let blocks = params.plan.fog.as_ref().ok_or_else(|| {
                     RenderError::Other(
@@ -970,31 +956,37 @@ impl VkContext {
                 );
             }
             PassId::MainLate => {
-                self.encode_main_pass_late(rec, params.frame_idx);
+                self.encode_main_pass_late(rec, params.frame_idx, params.scene);
             }
-            PassId::GBufferPrepass => {
-                // The unified geometry pre-pass: normal+depth, roughness and motion for every
-                // screen-space consumer, rasterized with the jittered VP. Motion is real only
-                // when a consumer reads it.
+            PassId::GBufferPrepass | PassId::GBufferLate => {
                 let gb = self.gbuffer.as_ref().ok_or_else(|| {
-                    RenderError::Other(
-                        "graph executor (vulkan): GBufferPrepass emitted but self.gbuffer is None"
-                            .into(),
-                    )
+                    RenderError::Other(format!(
+                        "graph executor (vulkan): {pass_id:?} emitted but self.gbuffer is None"
+                    ))
                 })?;
-                self.encode_gbuffer_prepass(
-                    gb,
-                    rec,
-                    params.frame_idx,
-                    GbufferPrepassView {
-                        jittered_vp: params.plan.camera.vp,
-                        elapsed: narrow_f32(params.frame.elapsed),
-                        cam_pos: params.plan.cam_pos,
-                        frustum: &params.plan.camera.frustum,
-                    },
-                    &params.plan.gbuffer_view,
-                    grass_frame,
-                );
+                if pass_id == PassId::GBufferLate {
+                    self.encode_gbuffer_late(gb, rec, params.frame_idx, &params.plan.gbuffer_view);
+                } else {
+                    // The unified geometry pre-pass: normal+depth, roughness and motion for
+                    // every screen-space consumer, rasterized with the jittered VP. Motion is
+                    // real only when a consumer reads it.
+                    self.encode_gbuffer_prepass(
+                        gb,
+                        rec,
+                        params.frame_idx,
+                        GbufferPrepassView {
+                            jittered_vp: params.plan.camera.vp,
+                            elapsed: narrow_f32(params.frame.elapsed),
+                            cam_pos: params.plan.cam_pos,
+                            frustum: &params.plan.camera.frustum,
+                        },
+                        &params.plan.gbuffer_view,
+                        grass_frame,
+                    );
+                }
+                if model_history_pass(&params.plan.graph) == Some(pass_id) {
+                    self.encode_model_history(rec, params.frame_idx);
+                }
             }
         }
         Ok(())

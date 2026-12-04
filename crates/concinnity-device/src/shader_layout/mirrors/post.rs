@@ -1,6 +1,6 @@
 //! The fullscreen post stack and the compute helpers beside it. These
-//! params blocks carry no host-shape gate, so each is checked against all three
-//! targets.
+//! params blocks carry no host-shape gate, so each is checked against every
+//! target that compiles it.
 
 use concinnity_engine::gfx::auto_exposure::ExposureMeasurement;
 use concinnity_engine::gfx::render_types::{

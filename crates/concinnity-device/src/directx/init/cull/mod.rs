@@ -9,7 +9,7 @@ use concinnity_engine::render::material_params::MaterialParamTable;
 
 use super::InitGpu;
 use crate::directx::context::{Descriptors, Targets};
-use crate::directx::cull::{CullKernels, CullState};
+use crate::directx::cull::CullState;
 use crate::directx::probe_prefilter::ProbePrefilterPipelines;
 use bindless::BindlessPass;
 use compute::ComputeCull;
@@ -88,6 +88,7 @@ pub(super) fn build_cull(gpu: &InitGpu<'_>, inputs: CullInputs<'_>) -> RenderRes
             plan,
             descriptors,
             targets,
+            two_pass: occlusion_two_pass,
         },
     )?;
     let two_pass = two_pass::build_two_pass_cull(gpu, &bindless, &compute, occlusion_two_pass)?;
@@ -126,10 +127,7 @@ pub(super) fn build_cull(gpu: &InitGpu<'_>, inputs: CullInputs<'_>) -> RenderRes
         object_buffer_ptrs: bindless.object_ptrs,
         material_params: bindless.material_params,
         bindless_pool_gpu,
-        cull_kernels: compute.kernels.map(|kernels| CullKernels {
-            pso_late: two_pass.pso,
-            ..kernels
-        }),
+        cull_kernels: compute.kernels,
         cull_command_signature: compute.command_signature,
         draw_args_buffer_resources: compute.draw_args_buffers,
         draw_args_buffer_ptrs: compute.draw_args_ptrs,
@@ -189,7 +187,7 @@ fn write_instance_records(
     compute: &ComputeCull,
 ) {
     use concinnity_engine::gfx::render_types::{
-        GpuDrawArgs, GpuObjectData, draw_args_flags, instance_object_records,
+        GpuDrawArgs, GpuObjectData, instance_draw_args, instance_object_records,
     };
     if plan.n_instances == 0 || bindless.object_ptrs.is_empty() {
         return;
@@ -199,19 +197,7 @@ fn write_instance_records(
         &world.instanced_clusters,
         u32::saturating_from(albedo_count),
     );
-    // The cluster's base index range, patched per frame where alternates exist.
-    // Every instance is cullable by its own world AABB.
-    let mut draw_args: Vec<GpuDrawArgs> = Vec::with_capacity(records.len());
-    for cluster in &world.instanced_clusters {
-        for _ in &cluster.instances {
-            draw_args.push(GpuDrawArgs {
-                index_count: u32::saturating_from(cluster.index_count),
-                index_offset: u32::saturating_from(cluster.index_offset),
-                base_vertex: 0,
-                flags: draw_args_flags(true, true, true),
-            });
-        }
-    }
+    let draw_args = instance_draw_args(&world.instanced_clusters);
     let obj_stride = size_of::<GpuObjectData>();
     let da_stride = size_of::<GpuDrawArgs>();
     for (obj_ptr, da_ptr) in bindless

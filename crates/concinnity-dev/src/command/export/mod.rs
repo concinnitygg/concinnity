@@ -1,9 +1,10 @@
 //! `cn export`: package one application for distribution. Builds it (reusing
 //! the normal build cache), then assembles a self-contained bundle: the
-//! runtime player executable beside the application's compiled `data/` blobs, in a
-//! flat layout the shipped runtime resolves relative to its own executable. On
-//! macOS the bundle is a proper `.app` (optionally wrapped in a `.dmg`);
-//! elsewhere it is a folder. The result is archived to a `.zip` by default.
+//! runtime player executable beside the application's `data/`, which holds its
+//! compiled blobs and its engine shaders compiled ahead of time, in a flat
+//! layout the shipped runtime resolves relative to its own executable. On macOS
+//! the bundle is a proper `.app` (optionally wrapped in a `.dmg`); elsewhere it
+//! is a folder. The result is archived to a `.zip` by default.
 //!
 //! The player is the prebuilt `concinnity-player` binary that ships beside the
 //! `cn`/`concinnity` executable; export copies it rather than compiling, so a
@@ -12,33 +13,40 @@
 //! built for (host-only for now; see the --platform check).
 
 mod files;
+#[cfg(target_os = "macos")]
 mod macos;
 mod meta;
+#[cfg(any(test, not(target_os = "macos")))]
+mod portable;
 mod runtime;
+mod shaders;
 #[cfg(test)]
 mod tests;
+mod web;
 
 use concinnity_cook::authoring::world::WorldSource;
-use concinnity_cook::paths::StateTree;
 use concinnity_cook::platform::PlatformSet;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use crate::command::Target;
 
-use files::{copy_blobs, make_executable, reset_dir, zip_tree};
-use macos::{build_default_icns, build_dmg, build_icns, info_plist};
-use meta::{artifact_stem, platform_tag, slug, world_app_meta};
+use meta::world_app_meta;
 use runtime::{
-    check_target_platform, copy_runtime_sidecars, exe_file_name, read_runtime_platforms,
-    runtime_binary_path, verify_runtime_backend,
+    Destination, REBUILD_NATIVE_PLAYER, export_destination, read_runtime_platforms,
+    runtime_binary_path, verify_runtime_backend, verify_runtime_shader_stamp,
 };
+use shaders::compile_shipped_shaders;
 
 // Resolved naming/metadata for the exported app.
 struct AppMeta {
     // Display name (window title, macOS bundle display name); may contain spaces.
     display_name: String,
     // Reverse-DNS bundle identifier (macOS CFBundleIdentifier).
+    #[cfg_attr(
+        not(any(test, target_os = "macos")),
+        expect(dead_code, reason = "only the macOS bundle carries an identifier")
+    )]
     identifier: String,
     // Version string (macOS CFBundle[Short]Version).
     version: String,
@@ -76,8 +84,8 @@ pub(crate) struct ExportOptions<'a> {
     pub dmg: bool,
 }
 
-/// Package a built application into a distributable bundle: the player binary and the
-/// blob, written to `options.out` as a zip or a directory.
+/// Package a built application into a distributable bundle: the player and the
+/// application's data, written to `options.out` as a zip or a directory.
 pub(crate) fn export(options: &ExportOptions<'_>) -> io::Result<()> {
     let ExportOptions {
         target,
@@ -88,149 +96,104 @@ pub(crate) fn export(options: &ExportOptions<'_>) -> io::Result<()> {
         format,
         dmg,
     } = options;
-    let (name, version, platform) = (name.as_deref(), version.as_deref(), platform.as_deref());
+    let app = AppChoice {
+        target,
+        name: name.as_deref(),
+        version: version.as_deref(),
+    };
+    let out_dir = Path::new(out);
     let make_zip = *format == BundleFormat::Zip;
     let dmg = *dmg;
-    if dmg && !cfg!(target_os = "macos") {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "--dmg is only available when exporting on macOS",
-        ));
+    let destination = export_destination(platform.as_deref())?;
+    if dmg && destination == Destination::Web {
+        return Err(dmg_unsupported());
     }
+    match destination {
+        Destination::Web => web::export(&app, out_dir, make_zip),
+        Destination::Host => export_native(&app, out_dir, make_zip, dmg),
+    }
+}
 
-    // Fail fast, before building, on the things export cannot recover from: a
-    // target that is not this platform, a missing runtime player, and a runtime
-    // rendering with a backend this `cn` cannot cook blobs for.
-    check_target_platform(platform)?;
-    let runtime = runtime_binary_path()?;
-    let runtime_platforms = read_runtime_platforms(&runtime)?;
-    let targets = verify_runtime_backend(runtime_platforms, crate::cook_targets())?;
+// The application an export builds, and the name and version overrides.
+struct AppChoice<'a> {
+    target: &'a Target<'a>,
+    name: Option<&'a str>,
+    version: Option<&'a str>,
+}
 
-    // Build the application like `cn cook` (validates, compiles, writes the
-    // blobs + cook-lock.json, reuses the build cache), for the player's backends.
-    let world_path = target.resolve()?;
+// What building an application for an export produced.
+struct Built {
+    meta: AppMeta,
+    // The project's data directory, holding the built blobs.
+    data_dir: PathBuf,
+    // The engine shaders compiled for the player's platforms.
+    shaders: Vec<u8>,
+}
+
+// Build `app` like `cn cook` (validating, compiling, writing the blobs and
+// cook-lock.json, reusing the build cache) for `targets`, compile the engine
+// shaders for them, and read the application's metadata.
+fn build_app(app: &AppChoice<'_>, targets: PlatformSet) -> io::Result<Built> {
+    let world_path = app.target.resolve()?;
     crate::authoring::build_world_file_for(&world_path, targets)?;
+    let shaders = compile_shipped_shaders(targets)?;
 
     let content = fs::read_to_string(&world_path)?;
     let root = crate::project::content_root();
     let meta = world_app_meta(
         WorldSource::file(&content, &world_path, root.as_deref()),
-        name,
-        version,
+        app.name,
+        app.version,
     )?;
-
-    let out_dir = Path::new(out);
-    fs::create_dir_all(out_dir)?;
     let data_dir = crate::project::data_dir().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
             "no project state directory to read the built blobs from",
         )
     })?;
-
-    if cfg!(target_os = "macos") {
-        export_macos(&meta, &runtime, out_dir, &data_dir, make_zip, dmg)
-    } else {
-        export_portable(
-            &meta,
-            &runtime,
-            runtime_platforms,
-            out_dir,
-            &data_dir,
-            make_zip,
-        )
-    }
+    Ok(Built {
+        meta,
+        data_dir,
+        shaders,
+    })
 }
 
-// A folder bundle (Windows / Linux): the renamed player beside `data/`, then a
-// zip of that folder. `runtime_platforms` are the player's stamped shader
-// platforms (None when unstamped), used to decide which native sidecars belong
-// beside it.
-fn export_portable(
-    meta: &AppMeta,
-    runtime: &Path,
-    runtime_platforms: Option<PlatformSet>,
-    out_dir: &Path,
-    data_dir: &Path,
-    make_zip: bool,
-) -> io::Result<()> {
-    let slug = slug(&meta.display_name);
-    let bundle_dir = out_dir.join(&slug);
-    reset_dir(&bundle_dir)?;
-
-    let exe_name = exe_file_name(&slug);
-    let exe_dst = bundle_dir.join(&exe_name);
-    fs::copy(runtime, &exe_dst)?;
-    make_executable(&exe_dst)?;
-    copy_runtime_sidecars(runtime, runtime_platforms, &bundle_dir)?;
-
-    let blobs = copy_blobs(data_dir, &StateTree::at(&bundle_dir).data_dir())?;
-    report_export(&meta.display_name, &bundle_dir, blobs);
-
-    if make_zip {
-        let stem = artifact_stem(meta, platform_tag(std::env::consts::OS));
-        let zip_path = out_dir.join(format!("{stem}.zip"));
-        zip_tree(&bundle_dir, &slug, &exe_name, &zip_path)?;
-        println!("Wrote {}", zip_path.display());
+// Export for this machine: the native player beside the application's data.
+fn export_native(app: &AppChoice<'_>, out_dir: &Path, make_zip: bool, dmg: bool) -> io::Result<()> {
+    #[cfg(not(target_os = "macos"))]
+    if dmg {
+        return Err(dmg_unsupported());
     }
-    Ok(())
-}
-
-// A macOS `.app` bundle: Contents/MacOS/<exe>, Contents/Info.plist, and
-// Contents/Resources/{<icon>.icns, data/}. The runtime resolves its state root
-// to Contents/Resources (see `concinnity_host::store::paths::tree_for_exe`).
-// Optionally zipped and/or wrapped in a `.dmg`.
-fn export_macos(
-    meta: &AppMeta,
-    runtime: &Path,
-    out_dir: &Path,
-    data_dir: &Path,
-    make_zip: bool,
-    make_dmg: bool,
-) -> io::Result<()> {
-    let slug = slug(&meta.display_name);
-    let app_dir = out_dir.join(format!("{slug}.app"));
-    reset_dir(&app_dir)?;
-
-    let contents = app_dir.join("Contents");
-    let macos_dir = contents.join("MacOS");
-    let resources = contents.join("Resources");
-    fs::create_dir_all(&macos_dir)?;
-    fs::create_dir_all(&resources)?;
-
-    let exe_dst = macos_dir.join(&slug);
-    fs::copy(runtime, &exe_dst)?;
-    make_executable(&exe_dst)?;
-
-    let blobs = copy_blobs(data_dir, &StateTree::at(&resources).data_dir())?;
-
-    // Build the .icns from the AppConfig's icon, falling back to the bundled
-    // engine default so every macOS bundle carries an icon.
-    let icon_file = Some(match &meta.icon {
-        Some(src) => build_icns(src, &resources, &slug)?,
-        None => build_default_icns(&resources, &slug)?,
-    });
-
-    fs::write(
-        contents.join("Info.plist"),
-        info_plist(meta, &slug, icon_file.as_deref()),
+    // Fail fast, before building, on the things export cannot recover from: a
+    // missing runtime player, a runtime rendering with a backend this `cn`
+    // cannot cook blobs for, and one that would refuse the shaders this `cn`
+    // compiles.
+    let runtime = runtime_binary_path()?;
+    let runtime_bytes = fs::read(&runtime)?;
+    let runtime_platforms = read_runtime_platforms(&runtime_bytes, &runtime)?;
+    verify_runtime_shader_stamp(
+        &runtime_bytes,
+        &runtime,
+        concinnity_runtime::SHIPPED_SHADER_STAMP,
+        REBUILD_NATIVE_PLAYER,
     )?;
+    drop(runtime_bytes);
+    let targets = verify_runtime_backend(runtime_platforms, crate::cook_targets())?;
 
-    report_export(&meta.display_name, &app_dir, blobs);
+    let built = build_app(app, targets)?;
+    fs::create_dir_all(out_dir)?;
+    #[cfg(target_os = "macos")]
+    let exported = macos::export_app(&built, &runtime, out_dir, make_zip, dmg);
+    #[cfg(not(target_os = "macos"))]
+    let exported = portable::export_folder(&built, &runtime, runtime_platforms, out_dir, make_zip);
+    exported
+}
 
-    let stem = artifact_stem(meta, platform_tag(std::env::consts::OS));
-    if make_zip {
-        let zip_path = out_dir.join(format!("{stem}.zip"));
-        let exe_rel = format!("Contents/MacOS/{slug}");
-        zip_tree(&app_dir, &format!("{slug}.app"), &exe_rel, &zip_path)?;
-        println!("Wrote {}", zip_path.display());
-    }
-    if make_dmg {
-        let dmg_path = out_dir.join(format!("{stem}.dmg"));
-        build_dmg(&app_dir, &slug, &meta.display_name, &dmg_path)?;
-        println!("Wrote {}", dmg_path.display());
-    }
-    Ok(())
+fn dmg_unsupported() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "--dmg is only available when exporting for macOS on macOS",
+    )
 }
 
 // Announce the finished bundle. `copy_blobs` has already refused a build that

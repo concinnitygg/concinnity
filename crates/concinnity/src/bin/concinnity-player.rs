@@ -7,14 +7,13 @@
 //! working directory, so the app finds its data whether it is double-clicked,
 //! launched from a shell, or run from inside a macOS `.app` bundle.
 //!
-//! Inside that directory the world is either a file named `data` (one
-//! self-contained blob, what `cn export` ships for a small game) or a directory
-//! named `data` holding blob `0` and its overflow siblings. A single positional
-//! argument overrides both with a blob file or a directory of blobs; it moves
-//! only what is read, never where the app writes.
+//! Inside that directory the world is the `data/` directory `cn export` ships,
+//! holding blob `0`, its overflow siblings, and the engine shaders. A single
+//! positional argument overrides it with a blob file or a directory of blobs;
+//! it moves only what is read, never where the app writes.
 //!
-//! One file, owning what a process owns: the backend stamp `cn export` reads
-//! back. Resolving the layout and loading the world come from
+//! One file, owning what a process owns: the backend and shader stamps `cn
+//! export` reads back. Resolving the layout and loading the world come from
 //! `concinnity::player`.
 
 use std::path::{Path, PathBuf};
@@ -36,10 +35,18 @@ use concinnity::player;
 static CN_RUNTIME_PLATFORM: &[u8] =
     concat!("cn-runtime-platform:", env!("CN_RUNTIME_PLATFORMS"), "\0").as_bytes();
 
+// Shader stamp read back by `cn export`: the stamp of the shaders this player
+// accepts as shipped, as 16 hex digits after a fixed marker, so an export
+// compiled by a `cn` built from other shader sources or flags is refused before
+// it ships rather than when the player cannot find a compiler.
+#[used]
+static CN_SHADER_STAMP: [u8; 33] = player::embedded_shader_stamp(player::SHIPPED_SHADER_STAMP);
+
 fn main() -> std::io::Result<()> {
-    // Keep the backend stamp in the linked binary (its bytes are what `cn
-    // export` scans); taking its address defeats any linker dead-stripping.
+    // Keep the stamps in the linked binary (their bytes are what `cn export`
+    // scans); taking their addresses defeats any linker dead-stripping.
     std::hint::black_box(&CN_RUNTIME_PLATFORM);
+    std::hint::black_box(&CN_SHADER_STAMP);
 
     let exe = std::env::current_exe()?;
     let exe_dir = exe.parent().unwrap_or_else(|| Path::new("."));
@@ -48,7 +55,7 @@ fn main() -> std::io::Result<()> {
 
     // Before anything else can fault: a report written from here on lands
     // beside the app rather than nowhere.
-    player::install_crash_hooks(Some(&tree.crashes_dir()));
+    player::install_crash_hooks(Some(&tree.crash_log_path()));
 
     // One positional argument names the world instead of the bundled `data`.
     // It moves only what is read: `saves/` and `settings` stay in the tree

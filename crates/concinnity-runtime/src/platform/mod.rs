@@ -33,14 +33,7 @@ static LAUNCH_STEP: OnceLock<Step> = OnceLock::new();
 /// The graphics APIs this build can render with, the target's native one
 /// first. Empty on a build with no backend.
 pub fn compiled() -> &'static [Platform] {
-    #[cfg(any(backend_metal, backend_dx, backend_vk))]
-    {
-        concinnity_device::COMPILED_PLATFORMS
-    }
-    #[cfg(not(any(backend_metal, backend_dx, backend_vk)))]
-    {
-        &[]
-    }
+    concinnity_device::COMPILED_PLATFORMS
 }
 
 /// [`compiled`] as a set, or the native platform alone on a build with no

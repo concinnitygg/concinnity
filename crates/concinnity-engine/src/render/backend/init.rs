@@ -230,6 +230,25 @@ pub struct WorldFx {
     pub reflection_layers: crate::render::post::reflection_layer::ReflectionLayers,
 }
 
+impl WorldFx {
+    /// No effects at all.
+    pub fn empty() -> Self {
+        Self {
+            decals: Vec::new(),
+            particles: Vec::new(),
+            fog: None,
+            water_surfaces: Vec::new(),
+            ocean: crate::environment::water::ocean::OceanPlan::new(OceanQuality::default()),
+            glass_panels: Vec::new(),
+            sdf_volumes: Vec::new(),
+            grass: None,
+            canopy: None,
+            atmosphere: None,
+            reflection_layers: crate::render::post::reflection_layer::ReflectionLayers::default(),
+        }
+    }
+}
+
 /// One raymarched SDF volume with the payload its pipelines build from.
 pub struct SdfVolumeSource {
     /// The volume as authored.
@@ -355,7 +374,7 @@ pub struct SwapchainConfig {
 }
 
 /// What the world's content requires of the renderer. Derived from the
-/// assembled scene + fx data, backend-agnostic, so all three backends make
+/// assembled scene + fx data, backend-agnostic, so every backend makes
 /// identical trimming decisions.
 #[derive(Copy, Clone, Debug)]
 pub struct RenderRequirements {
@@ -447,20 +466,7 @@ impl<'a> BackendInit<'a> {
             spot_shadows: Vec::new(),
             area_lights: Vec::new(),
             planar: PlanarBudget::NONE,
-            fx: WorldFx {
-                decals: Vec::new(),
-                particles: Vec::new(),
-                fog: None,
-                water_surfaces: Vec::new(),
-                ocean: crate::environment::water::ocean::OceanPlan::new(OceanQuality::default()),
-                glass_panels: Vec::new(),
-                sdf_volumes: Vec::new(),
-                grass: None,
-                canopy: None,
-                atmosphere: None,
-                reflection_layers: crate::render::post::reflection_layer::ReflectionLayers::default(
-                ),
-            },
+            fx: WorldFx::empty(),
             requirements: RenderRequirements::default(),
         };
         init.resolve_requirements();
@@ -521,7 +527,6 @@ fn minimal_graphics() -> ResolvedGraphics {
 mod tests {
     use super::*;
     use crate::components::{AaMode, WaterSurface};
-    use crate::environment::water::ocean::OceanQuality;
 
     fn empty_scene() -> SceneData<'static> {
         SceneData {
@@ -535,25 +540,9 @@ mod tests {
         }
     }
 
-    fn empty_fx() -> WorldFx {
-        WorldFx {
-            decals: Vec::new(),
-            particles: Vec::new(),
-            fog: None,
-            water_surfaces: Vec::new(),
-            ocean: crate::environment::water::ocean::OceanPlan::new(OceanQuality::default()),
-            glass_panels: Vec::new(),
-            sdf_volumes: Vec::new(),
-            grass: None,
-            canopy: None,
-            atmosphere: None,
-            reflection_layers: crate::render::post::reflection_layer::ReflectionLayers::default(),
-        }
-    }
-
     #[test]
     fn text_only_world_derives_no_scene() {
-        let req = RenderRequirements::derive(&empty_scene(), &empty_fx(), false);
+        let req = RenderRequirements::derive(&empty_scene(), &WorldFx::empty(), false);
         assert!(!req.scene);
     }
 
@@ -561,7 +550,7 @@ mod tests {
     // else, still renders a 3D view of it.
     #[test]
     fn a_shown_environment_is_scene_content() {
-        assert!(RenderRequirements::derive(&empty_scene(), &empty_fx(), true).scene);
+        assert!(RenderRequirements::derive(&empty_scene(), &WorldFx::empty(), true).scene);
     }
 
     // A map that lights the world but is not shown draws nothing on its own, so
@@ -645,16 +634,16 @@ mod tests {
     fn any_scene_content_derives_scene() {
         let mut scene = empty_scene();
         scene.n_skinned = 1;
-        assert!(RenderRequirements::derive(&scene, &empty_fx(), false).scene);
+        assert!(RenderRequirements::derive(&scene, &WorldFx::empty(), false).scene);
 
         let mut scene = empty_scene();
         scene.n_chunk_max = 8;
-        assert!(RenderRequirements::derive(&scene, &empty_fx(), false).scene);
+        assert!(RenderRequirements::derive(&scene, &WorldFx::empty(), false).scene);
 
         // FX content alone is scene content too (a water-only world still
         // renders into the HDR scene chain).
         let scene = empty_scene();
-        let mut fx = empty_fx();
+        let mut fx = WorldFx::empty();
         fx.water_surfaces
             .push(crate::environment::water::WaterBody::resolve(
                 &WaterSurface::default(),
@@ -662,7 +651,7 @@ mod tests {
             ));
         assert!(RenderRequirements::derive(&scene, &fx, false).scene);
 
-        let mut fx = empty_fx();
+        let mut fx = WorldFx::empty();
         let terrain = crate::render::environment::grass::GrassTerrain {
             center: [0.0; 3],
             grid: crate::environment::terrain::TerrainGrid::new(
@@ -713,7 +702,7 @@ mod tests {
         // untouched: derivation flags the scene, and nothing is trimmed.
         let mut scene = empty_scene();
         scene.n_skinned = 2;
-        let fx = empty_fx();
+        let fx = WorldFx::empty();
         let req = RenderRequirements::derive(&scene, &fx, false);
         assert!(req.scene);
     }

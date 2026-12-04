@@ -7,8 +7,9 @@
 //! `sysinfo`, matching `memory`: one syscall per platform, `None` when the
 //! platform call is unavailable or fails, and callers degrade to "unknown".
 
+use crate::clock::Instant;
 use concinnity_engine::budget::cpu::CpuRate;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The cores this process may run on, at least one.
 pub fn available_cores() -> usize {

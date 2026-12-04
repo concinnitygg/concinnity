@@ -4,6 +4,7 @@
 
 use core::fmt::Display;
 
+use crate::render::backend::error::RenderResult;
 use crate::render::probe::book::ProbeBook;
 use crate::render::probe::prop::PropProbeFrame;
 
@@ -72,6 +73,43 @@ impl PropProbeSchedule {
     fn withdraw(&mut self, book: &mut ProbeBook) {
         self.frame = None;
         book.set_prop_probe(None);
+    }
+}
+
+/// A backend that captures the prop probe into a capture it builds.
+pub trait PropProbeHost {
+    /// Whether the backend can capture the world's prop probe.
+    fn prop_probe_supported(&self) -> bool;
+
+    /// The capture schedule and the probe book it keeps the probe's record in.
+    fn prop_probe_schedule(&mut self) -> (&mut PropProbeSchedule, &mut ProbeBook);
+
+    /// Build the capture for faces of `resolution` texels, unless the one
+    /// held already matches.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the capture's resources cannot be created.
+    fn ensure_prop_capture(&mut self, resolution: u32) -> RenderResult<()>;
+
+    /// Drop the capture, which failed to build.
+    fn drop_prop_capture(&mut self);
+
+    /// This frame's prop probe, ahead of the probe records and the graph:
+    /// where the `PropProbe` node captures, and the probe's record, which the
+    /// shaders read after the node has filled the cube. A frame whose graph
+    /// does not run the node (`enabled` false) withdraws the record.
+    fn prepare_prop_probe(&mut self, frame: Option<PropProbeFrame>, enabled: bool) {
+        let ready = enabled && self.prop_probe_supported();
+        let (schedule, book) = self.prop_probe_schedule();
+        let Some(frame) = schedule.admit(book, frame, ready) else {
+            return;
+        };
+        let built = self.ensure_prop_capture(frame.resolution);
+        let (schedule, book) = self.prop_probe_schedule();
+        if !schedule.settle(book, frame, built) {
+            self.drop_prop_capture();
+        }
     }
 }
 
@@ -155,5 +193,71 @@ mod tests {
         assert!(!schedule.available(&book));
         assert_eq!(book.count(), 1);
         assert_eq!(schedule.admit(&mut book, Some(frame()), true), None);
+    }
+
+    // A backend whose capture builds when `builds`, counting its builds.
+    struct Host {
+        schedule: PropProbeSchedule,
+        book: ProbeBook,
+        builds: bool,
+        built: u32,
+        held: bool,
+    }
+
+    impl PropProbeHost for Host {
+        fn prop_probe_supported(&self) -> bool {
+            true
+        }
+
+        fn prop_probe_schedule(&mut self) -> (&mut PropProbeSchedule, &mut ProbeBook) {
+            (&mut self.schedule, &mut self.book)
+        }
+
+        fn ensure_prop_capture(&mut self, _resolution: u32) -> RenderResult<()> {
+            self.built += 1;
+            self.held = self.builds;
+            if self.builds {
+                Ok(())
+            } else {
+                Err(crate::render::backend::error::RenderError::Other(
+                    "out of memory".into(),
+                ))
+            }
+        }
+
+        fn drop_prop_capture(&mut self) {
+            self.held = false;
+        }
+    }
+
+    fn host(builds: bool) -> Host {
+        Host {
+            schedule: PropProbeSchedule::default(),
+            book: book(true),
+            builds,
+            built: 0,
+            held: false,
+        }
+    }
+
+    #[test]
+    fn a_host_captures_only_on_frames_that_run_the_node() {
+        let mut h = host(true);
+        h.prepare_prop_probe(Some(frame()), true);
+        assert!(h.schedule.capturing() && h.held);
+        assert_eq!(h.book.count(), 2);
+        h.prepare_prop_probe(Some(frame()), false);
+        assert!(!h.schedule.capturing());
+        assert_eq!(h.book.count(), 1);
+        assert_eq!(h.built, 1);
+    }
+
+    #[test]
+    fn a_host_drops_a_failed_capture_and_never_rebuilds_it() {
+        let mut h = host(false);
+        h.prepare_prop_probe(Some(frame()), true);
+        assert!(!h.held && !h.schedule.capturing());
+        h.prepare_prop_probe(Some(frame()), true);
+        assert_eq!(h.built, 1);
     }
 }

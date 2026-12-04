@@ -1,38 +1,30 @@
-//! Frame capture for the Metal backend, two ways.
+//! Frame capture for the Metal backend.
 //!
 //! A frame asked to capture (`FrameParams::capture`) blits its drawable into a
 //! reused `StorageModeShared` buffer inside the presenting command buffer, and
 //! that buffer's completion handler hands the bytes to the shared capture
-//! writer, so the presenting thread neither waits nor encodes.
+//! writer, so the presenting thread neither waits nor encodes. A requested
+//! capture takes the same path on the next frame that asks for none of its own.
 //!
-//! The `screenshot` debug call instead reads back the last presented drawable
-//! on demand and blocks: a one-shot blit into a staging texture, a wait, then
-//! decode and encode on the calling thread. Metal has no persistent swapchain
-//! image array, so `draw_frame` retains the last presented drawable's texture
-//! in `last_present_texture`. The blit's command buffer commits after every
-//! frame command buffer on the same queue, so FIFO order has the drawable fully
-//! rendered before the copy reads it.
-//!
-//! Both read a drawable, which is only blit-readable with `framebufferOnly`
-//! off; init does that only when capture is enabled.
+//! A drawable is only blit-readable with `framebufferOnly` off; init does that
+//! only when capture is enabled.
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::image_decode::PixelLayout;
-use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::backend::{FrameCapture, RenderBackend};
 use concinnity_engine::render::output::hdr::HdrEncoding;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
     MTLBlitCommandEncoder as _, MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus,
-    MTLCommandEncoder as _, MTLCommandQueue as _, MTLDevice as _, MTLOrigin, MTLPixelFormat,
-    MTLRegion, MTLResourceOptions, MTLSize, MTLStorageMode, MTLTexture,
+    MTLCommandEncoder as _, MTLDevice as _, MTLOrigin, MTLPixelFormat, MTLResourceOptions, MTLSize,
+    MTLTexture,
 };
 
 use super::context::MtlContext;
-use super::descriptors::TextureDesc;
-use super::error::{allocation_failed, completed_command_buffer};
+use super::error::allocation_failed;
 use crate::frame_capture::{self, CaptureImage, Mapped, RetiredCapture};
 
 type Buffer = Retained<ProtocolObject<dyn MTLBuffer>>;
@@ -167,104 +159,11 @@ fn classify(format: MTLPixelFormat, encoding: Option<HdrEncoding>) -> PixelLayou
 }
 
 impl FrameCapture for MtlContext {
-    // Capture the last presented frame to a PNG at `path`. Returns the path on
-    // success.
-    fn screenshot(&mut self, path: &str) -> RenderResult<String> {
-        // `None` both before the first present and in production (capture is a
-        // `cn run -f`-only feature; see `last_present_texture`). The retained
-        // texture keeps the drawable's color surface alive for the read-back.
-        let src = self.last_present_texture.clone().ok_or_else(|| {
-            RenderError::Other(
-                "screenshot: no frame has been presented yet (capture is concinnity run -f only)"
-                    .to_string(),
-            )
-        })?;
-        let width = src.width();
-        let height = src.height();
-        if width == 0 || height == 0 {
-            return Err(RenderError::Other(
-                "screenshot: zero-sized drawable".to_string(),
-            ));
-        }
-
-        // A Shared staging texture in the drawable's format, since the
-        // drawable's own storage may not be host-visible.
-        let desc = TextureDesc {
-            format: self.hw.swap_pixel_format,
-            width,
-            height,
-            storage: MTLStorageMode::Shared,
-            ..Default::default()
-        }
-        .build();
-        let staging = self
-            .hw
-            .device
-            .newTextureWithDescriptor(&desc)
-            .ok_or_else(|| allocation_failed("screenshot staging texture"))?;
-
-        // One-shot blit: drawable color -> staging. Committed after every
-        // frame command buffer on the shared queue, so FIFO order has the
-        // composite pass (which wrote the drawable) complete first; the
-        // `waitUntilCompleted` then guarantees the copy is done before the read.
-        let cmd_buf = self.hw.command_queue.commandBuffer().ok_or_else(|| {
-            RenderError::Other("screenshot: failed to get command buffer".to_string())
-        })?;
-        let blit = cmd_buf.blitCommandEncoder().ok_or_else(|| {
-            RenderError::Other("screenshot: failed to get blit encoder".to_string())
-        })?;
-        // SAFETY: `staging` was created with the same format and at least `width` x `height` texels
-        // as `src`, and the origin/size cover exactly that region of slice 0, mip 0 of both.
-        unsafe {
-            blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
-                &src,
-                0,
-                0,
-                MTLOrigin { x: 0, y: 0, z: 0 },
-                MTLSize { width, height, depth: 1 },
-                &staging,
-                0,
-                0,
-                MTLOrigin { x: 0, y: 0, z: 0 },
-            );
-        }
-        blit.endEncoding();
-        cmd_buf.commit();
-        cmd_buf.waitUntilCompleted();
-        completed_command_buffer(&cmd_buf, "screenshot blit")?;
-
-        // Read the staging texture back tightly (no row padding) and decode.
-        let image = CaptureImage::tight(
-            u32::saturating_from(width),
-            u32::saturating_from(height),
-            classify(self.hw.swap_pixel_format, self.hw.hdr_encoding()),
-        );
-        let bytes_per_row = image.row_pitch;
-        let mut raw = vec![0u8; bytes_per_row * height];
-        let region = MTLRegion {
-            origin: MTLOrigin { x: 0, y: 0, z: 0 },
-            size: MTLSize {
-                width,
-                height,
-                depth: 1,
-            },
-        };
-        // SAFETY: `raw` is `bytes_per_row * height` bytes long (exactly the tight
-        // footprint requested), the staging texture is `StorageModeShared` and
-        // the blit completed (`waitUntilCompleted` above), so the copy is valid.
-        unsafe {
-            staging.getBytes_bytesPerRow_fromRegion_mipmapLevel(
-                std::ptr::NonNull::new(raw.as_mut_ptr().cast::<std::ffi::c_void>()).ok_or_else(
-                    || RenderError::Other("screenshot: null readback pointer".to_string()),
-                )?,
-                bytes_per_row,
-                region,
-                0,
-            );
-        }
-
-        frame_capture::save_png(path, &image, &raw)?;
-        Ok(path.to_string())
+    // Capture the next frame through the in-frame path a frame's own capture
+    // takes.
+    fn request_capture(&mut self, path: &str) -> RenderResult<()> {
+        self.frame_capture.request(path);
+        Ok(())
     }
 
     // Write every capture recorded so far, once the GPU has finished them.

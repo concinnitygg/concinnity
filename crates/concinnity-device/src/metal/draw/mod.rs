@@ -25,11 +25,15 @@ use concinnity_core::math::{SaturatingFrom, narrow_f32};
 use concinnity_engine::gfx::projection::focal_px;
 use concinnity_engine::gfx::render_types::ReceiverBounds;
 use concinnity_engine::profile::FrameSpans;
-use concinnity_engine::render::backend::{FrameParams, RenderBackend};
+use concinnity_engine::render::backend::{FrameParams, RenderBackend, WindowControl};
+use concinnity_engine::render::environment::grass::frame::GrassRequest;
+use concinnity_engine::render::environment::water::host::WaterHost as _;
 use concinnity_engine::render::frame::plan::{FrameDevice, FramePlan, drive_frame};
 use concinnity_engine::render::post::device::PostExtent;
+use concinnity_engine::render::probe::prop_schedule::PropProbeHost as _;
 use concinnity_engine::render::rt_accel::RtUpdate;
 use concinnity_engine::render::scene_state::SceneState;
+use concinnity_engine::render::shader::reload::ShaderReloadHost as _;
 use concinnity_engine::render::{backend::error, render_graph};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -41,6 +45,14 @@ use super::context::MtlContext;
 use super::graph_exec::GraphFrameParams;
 
 impl RenderBackend for MtlContext {
+    fn window(&self) -> &dyn WindowControl {
+        &self.window_state().appkit
+    }
+
+    fn window_mut(&mut self) -> &mut dyn WindowControl {
+        &mut self.window_state_mut().appkit
+    }
+
     // Block until the GPU has finished all in-flight work.
     fn wait_idle(&self) {
         if let Some(cmd_buf) = self.hw.command_queue.commandBuffer() {
@@ -53,15 +65,8 @@ impl RenderBackend for MtlContext {
     // retires an older frame. A minimized window draws nothing, so it reserves
     // nothing; a slot already reserved is kept.
     fn prepare_frame(&mut self) {
-        if self.prepared_slot.is_none() && !self.window().appkit.window_minimized() {
+        if self.prepared_slot.is_none() && !self.window_state().appkit.window_minimized() {
             self.prepared_slot = Some(self.frame_pacing.acquire());
-        }
-    }
-
-    // Pump the window's pending events outside the draw.
-    fn pump_events(&mut self) {
-        if let Some(mtm) = objc2::MainThreadMarker::new() {
-            self.pump_window_events(mtm);
         }
     }
 
@@ -104,7 +109,7 @@ impl FrameDevice for MtlContext {
 
     fn prepare(&mut self, params: &FrameParams<'_>) -> error::RenderResult<()> {
         self.frame_capture.arm(params.capture);
-        self.apply_pending_rebuilds()?;
+        self.apply_shader_reload()?;
         // A moved world's decals and grass move with it whatever happens to
         // history.
         if let Some(rebase) = &params.rebase {
@@ -134,16 +139,18 @@ impl FrameDevice for MtlContext {
     }
 
     fn begin(&mut self, params: &FrameParams<'_>) -> error::RenderResult<Option<MtlFrame>> {
-        let mtm = objc2::MainThreadMarker::new().ok_or_else(|| {
-            error::RenderError::Other("draw_frame must be called from the main thread".into())
-        })?;
+        if objc2::MainThreadMarker::new().is_none() {
+            return Err(error::RenderError::Other(
+                "draw_frame must be called from the main thread".into(),
+            ));
+        }
         let pass_timing_slot = self.begin_frame_stats();
-        if !self.pump_window_events(mtm) {
+        if self.window_state().appkit.closed() {
             return Ok(None);
         }
         // Nothing a minimized window draws can be seen; park the frame until
         // it is restored.
-        if self.window().appkit.window_minimized() {
+        if self.window_state().appkit.window_minimized() {
             return Ok(None);
         }
         let Some(acquired) = self.acquire_frame(params.world_hidden) else {
@@ -306,18 +313,8 @@ impl FrameDevice for MtlContext {
         // The grass kernel's inputs, advanced only on a frame whose graph runs it,
         // so the draw-argument slot it fills alternates frame to frame.
         let grass_started = std::time::Instant::now();
-        let grass_frame = (plan.inputs.grass_enabled && !plan.inputs.world_hidden)
-            .then(|| {
-                self.prepare_grass_frame(crate::metal::grass::GrassRequest {
-                    cam_pos,
-                    vp: plan.camera.cur_vp,
-                    elapsed,
-                    cast: plan.inputs.grass_shadow_enabled,
-                    benders: grass_benders,
-                    ring_slot,
-                })
-            })
-            .flatten();
+        let grass_frame = GrassRequest::of(plan, grass_benders)
+            .and_then(|request| self.prepare_grass_frame(ring_slot, &request));
         self.state.spans.set(FrameSpans {
             grass_us: concinnity_host::clock::micros_since(grass_started),
             ..self.state.spans.get()

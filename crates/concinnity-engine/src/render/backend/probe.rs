@@ -2,7 +2,7 @@
 //!
 //! The capability flags and the coarse GPU class the settings resolver reads
 //! once at init and the per-frame counters the profiler reads. The
-//! classification rule itself is here, shared by all three backends so they
+//! classification rule itself is here, shared by every backend so they
 //! agree on the same GPU, and unit-testable without one.
 
 use crate::profile::RenderStats;
@@ -15,7 +15,7 @@ use alloc::string::String;
 /// ray tracing. Mirrors an RHI-style capability set: a handful of bools held in
 /// memory and re-queried each launch, never persisted, so it is always correct
 /// for the current device + driver.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent device capability flags"
@@ -65,7 +65,7 @@ impl DeviceCapabilities {
 
 /// What the pre-backend probe learns about the GPU a run would render on,
 /// before the settings that size the renderer resolve.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeviceProbe {
     /// The coarse performance class the quality tier follows.
     pub profile: GpuProfile,
@@ -147,7 +147,7 @@ pub enum GpuTier {
 /// it is always correct for the current device + driver. The GPU *name* is
 /// deliberately omitted (it is not `Copy`); a backend exposes the name separately
 /// when a UI needs it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GpuProfile {
     /// The GPU's vendor.
     pub vendor: GpuVendor,
@@ -183,7 +183,7 @@ impl Default for GpuProfile {
 }
 
 /// The cheap signals every backend can gather about its GPU, mapped to a coarse
-/// `GpuTier` by one shared rule so the three backends classify consistently and
+/// `GpuTier` by one shared rule so every backend classifies consistently and
 /// the mapping is unit-testable without a GPU. The backends differ in what they
 /// can report (Apple exposes a GPU family; DirectX / Vulkan expose a VRAM figure
 /// and a discrete / integrated flag), so this carries the union and the rule

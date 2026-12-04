@@ -281,3 +281,68 @@ pub(crate) fn fresh_breeze() -> crate::environment::wind::WindField {
         ..Default::default()
     }))
 }
+
+// A scene with nothing drawn and one light slot.
+pub(crate) fn empty_scene() -> crate::render::scene_state::SceneState {
+    crate::render::scene_state::SceneState::new(
+        crate::render::scene_state::DrawList::unreserved(Vec::new(), 0),
+        [0.0; 4],
+        crate::render::light::state::LightState::new(
+            crate::gfx::render_types::LightUniforms::DEFAULT,
+            &[],
+            1,
+        ),
+        crate::render::material_params::MaterialParamTable::new(Vec::new(), 1),
+        crate::render::environment::volumetric_fog::SceneFog::default(),
+        crate::render::decal::DecalSet::new(0, 1),
+    )
+}
+
+// What an 8x8 frame through `camera` at `elapsed` plans from, lit by `lights`,
+// with nothing else in it.
+pub(crate) fn small_plan_inputs(
+    camera: crate::render::frame::plan::CameraInputs,
+    elapsed: f32,
+    lights: &crate::render::light::state::LightState,
+) -> crate::render::frame::plan::PlanInputs<'_> {
+    use crate::render::frame::plan::{EffectInputs, PlanInputs, SurfaceInputs};
+    use crate::render::render_graph::{FrameContent, ResidentFeatures};
+    PlanInputs {
+        camera,
+        elapsed,
+        render_size: [8, 8],
+        resident: ResidentFeatures {
+            hdr_width: 8,
+            hdr_height: 8,
+            hdr_sample_count: 1,
+            ..ResidentFeatures::default()
+        },
+        content: FrameContent::default(),
+        upscaler_jitter: None,
+        lights,
+        probes: &[],
+        fog: None,
+        pre_exposure: crate::gfx::auto_exposure::PreExposure::UNIT,
+        adaptation: None,
+        surface: SurfaceInputs::default(),
+        effects: EffectInputs::default(),
+    }
+}
+
+// Plan and finish one small frame of `scene`.
+pub(crate) fn finish_a_frame(scene: &mut crate::render::scene_state::SceneState) {
+    let camera = crate::render::frame::plan::CameraInputs {
+        view: IDENTITY,
+        position: [0.0; 3],
+        fov_y_radians: 1.0,
+        near: 0.1,
+        view_distance: None,
+        ground: None,
+    };
+    let inputs = small_plan_inputs(camera, 0.0, &scene.lights);
+    let plan = scene
+        .planner
+        .plan(&scene.view, &inputs)
+        .expect("a frame plans");
+    scene.planner.finish(plan);
+}

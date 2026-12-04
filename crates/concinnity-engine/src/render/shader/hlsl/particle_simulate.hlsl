@@ -53,7 +53,7 @@ static const uint PARTICLE_MAX_EMITTER_BURSTS = 16u;
 #ifdef CN_BACKEND_DIRECTX
 ConstantBuffer<ParticleParams> params : register(b0);
 #else
-[[vk::push_constant]] ConstantBuffer<ParticleParams> params : register(b2);
+CN_PUSH_CONSTANT ConstantBuffer<ParticleParams> params : register(b2);
 #endif
 
 // Cheap fixed-point hash to a unit float in [0, 1). Mutates `state` so a thread

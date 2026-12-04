@@ -24,9 +24,7 @@ use objc2_metal::{
 use crate::metal::context::{GlassState, RaymarchState, WaterState};
 use crate::metal::decal::{DecalState, build_decal_pipeline};
 use crate::metal::error::allocation_failed;
-use crate::metal::fog::{
-    FogState, build_fog_froxel_pipeline, build_fog_froxel_volume, build_fog_pipeline,
-};
+use crate::metal::fog::{FogState, build_fog_froxel_volume, build_fog_pipelines};
 use crate::metal::init::{Features, InitGpu};
 use crate::metal::planar::PlanarReflectionSet;
 use crate::metal::{glass, raymarch, raytrace, water};
@@ -113,27 +111,21 @@ pub(in crate::metal) fn build_decal_resources_for_runtime(
     Ok((ps, vbuf, ibuf, samp))
 }
 
-// Volumetric-fog pipelines and froxel volume. Built only when the world
-// declares a `VolumetricFog`; with none, the pipeline stays `None` and the fog
-// pass is skipped by `draw_frame`.
+// The volumetric fog, built only when the world declares a `VolumetricFog`;
+// without one the fog passes are skipped.
 pub(in crate::metal::init) fn build_fog(
     gpu: &InitGpu<'_>,
     settings: Option<FogSettings>,
-) -> RenderResult<FogState> {
+) -> RenderResult<Option<FogState>> {
     let device = &*gpu.hw.device;
-    let (pipeline, froxel_pipeline, froxel_volume) = if settings.is_some() {
-        let render_ps = build_fog_pipeline(device, gpu.hot_reload)?;
-        let compute_ps = build_fog_froxel_pipeline(device, gpu.hot_reload)?;
-        let volume = build_fog_froxel_volume(device)?;
-        (Some(render_ps), Some(compute_ps), Some(volume))
-    } else {
-        (None, None, None)
-    };
-    Ok(FogState {
-        pipeline,
-        froxel_pipeline,
-        froxel_volume,
-    })
+    settings
+        .map(|_| {
+            Ok(FogState {
+                volume: build_fog_froxel_volume(device)?,
+                pipelines: build_fog_pipelines(device, gpu.hot_reload)?,
+            })
+        })
+        .transpose()
 }
 
 // Water surfaces, built only with a `WaterSurface`: one tessellated grid per
@@ -157,40 +149,27 @@ pub(in crate::metal::init) fn build_water(
     } else {
         None
     };
-    let (pipeline, pipeline_rt, pipeline_rt_textured, surfaces) = if water_surfaces.is_empty() {
-        (None, None, None, Vec::new())
+    let (pipelines, surfaces) = if water_surfaces.is_empty() {
+        (None, Vec::new())
     } else {
-        let ps = water::build_water_pipeline(device, hot_reload)?;
         // RT variants build on any RT-capable device so a live toggle needs no
         // rebuild; the shader cannot compile without ray tracing.
-        let (ps_rt, ps_rt_tex) = if raytrace::raytracing_supported(device) {
-            (
-                Some(water::build_water_pipeline_rt(device, hot_reload)?),
-                Some(water::build_water_pipeline_rt_textured(device, hot_reload)?),
-            )
-        } else {
-            (None, None)
-        };
+        let pipelines = water::build_water_pipelines(
+            device,
+            raytrace::raytracing_supported(device),
+            water_surfaces.iter().any(|b| b.sea.is_some()),
+            hot_reload,
+        )?;
         let mut records = Vec::with_capacity(water_surfaces.len());
         for (s, slot) in water_surfaces.iter().zip(planar_slots) {
             let mut record = water::build_water_surface_record(device, s)?;
             record.planar_slot = *slot;
             records.push(record);
         }
-        (Some(ps), ps_rt, ps_rt_tex, records)
+        (Some(pipelines), records)
     };
-    let sea = water_surfaces
-        .iter()
-        .any(|b| b.sea.is_some())
-        .then(|| {
-            water::SeaPipelines::build(device, hot_reload, raytrace::raytracing_supported(device))
-        })
-        .transpose()?;
     Ok(WaterState {
-        pipeline,
-        pipeline_rt,
-        pipeline_rt_textured,
-        sea,
+        pipelines,
         surfaces,
         ocean,
         wake: concinnity_engine::render::environment::water::wake::WakeHistory::default(),
@@ -210,41 +189,30 @@ pub(in crate::metal::init) fn build_glass(
     // Glass panels. Built only when the world declared ≥1 `GlassPanel`; rides
     // the same transparent pass as water. Per-panel world-space quads upload
     // once at init, each recording the planar slot `PlanarReflectors::plan` gave it.
-    let (pipeline, pipeline_rt, pipeline_rt_textured, panels) = if glass_panels.is_empty() {
-        (None, None, None, Vec::new())
+    let (pipelines, panels) = if glass_panels.is_empty() {
+        (None, Vec::new())
     } else {
-        let ps = glass::build_glass_pipeline(device, hot_reload)?;
         // RT variants build on any RT-capable device so a live toggle needs no
         // rebuild; the shader cannot compile without ray tracing.
-        let (ps_rt, ps_rt_tex) = if raytrace::raytracing_supported(device) {
-            (
-                Some(glass::build_glass_pipeline_rt(device, hot_reload)?),
-                Some(glass::build_glass_pipeline_rt_textured(device, hot_reload)?),
-            )
-        } else {
-            (None, None)
-        };
+        let pipelines = glass::build_glass_pipelines(
+            device,
+            raytrace::raytracing_supported(device),
+            hot_reload,
+        )?;
         let mut records = Vec::with_capacity(glass_panels.len());
         for (g, slot) in glass_panels.iter().zip(planar_slots) {
             let mut record = glass::build_glass_panel_record(device, g)?;
             record.planar_slot = *slot;
             records.push(record);
         }
-        (Some(ps), ps_rt, ps_rt_tex, records)
+        (Some(pipelines), records)
     };
 
     // See-through glass mesh pipelines, built on any RT-capable device whether
     // or not the world has panels.
-    let (mesh_pipeline_rt, mesh_pipeline_rt_textured) = if raytrace::raytracing_supported(device) {
-        (
-            Some(glass::build_glass_mesh_pipeline_rt(device, hot_reload)?),
-            Some(glass::build_glass_mesh_pipeline_rt_textured(
-                device, hot_reload,
-            )?),
-        )
-    } else {
-        (None, None)
-    };
+    let mesh_pipelines = raytrace::raytracing_supported(device)
+        .then(|| glass::build_glass_mesh_pipelines(device, hot_reload))
+        .transpose()?;
     // See-through glass is opt-in per `Material::see_through`; this list drives
     // the transparent producer, the opaque-pass skip and the BLAS exclusion.
     let seethrough_mesh_indices: Vec<usize> = draw_objects
@@ -255,11 +223,8 @@ pub(in crate::metal::init) fn build_glass(
         .collect();
 
     Ok(GlassState {
-        pipeline,
-        pipeline_rt,
-        pipeline_rt_textured,
-        mesh_pipeline_rt,
-        mesh_pipeline_rt_textured,
+        pipelines,
+        mesh_pipelines,
         seethrough_mesh_indices,
         panels,
         reflection_targets: None,
