@@ -139,7 +139,7 @@ impl App {
             .args(["edit", "-f", world, "--debug-port", &port.to_string()])
             .current_dir(project);
         // The project sits outside the checkout, so name the checkout's vendored layer.
-        let vendor = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor");
+        let vendor = concinnity_testing::vendor_dir();
         #[expect(
             clippy::disallowed_methods,
             reason = "the Vulkan loader reads its layer search path only from the environment"
