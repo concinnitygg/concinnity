@@ -30,14 +30,22 @@ impl Invocation {
     /// On macOS a command that asks for graphics validation replaces this
     /// process image here: Metal reads its validation switch out of the
     /// environment during early framework initialization, so the only way to
-    /// turn it on is to relaunch with the variable already set. Call this
-    /// before spawning a thread or touching Metal.
-    pub fn from_args() -> Self {
+    /// turn it on is to relaunch with the variable already set. Likewise the
+    /// Vulkan loader finds the vendored validation layer only through the
+    /// environment.
+    ///
+    /// # Safety
+    ///
+    /// It may set an environment variable, so call it before the process starts
+    /// a thread, and before anything touches Metal.
+    pub unsafe fn from_args() -> Self {
         let mut command = terminal_help(Cli::command());
         let cli = Cli::from_arg_matches_mut(&mut command.get_matches_mut())
             .unwrap_or_else(|e| e.format(&mut command).exit());
         if let Some(args) = cli.command.launch_args(cli.quiet) {
             concinnity_runtime::reexec_with_metal_validation(args.graphics_validation);
+            // SAFETY: the caller guarantees no other thread is running.
+            unsafe { crate::vendor::use_vendored_layers() };
         }
         Self(cli)
     }

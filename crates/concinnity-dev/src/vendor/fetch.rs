@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use super::component::{Component, Source};
 use super::files::file_name;
 use super::host::Host;
-use super::{Context, Result, fail, unpack};
+use super::{Context, Result, fail, process, unpack};
 
 /// Download `component`'s release for `host` and install it under `vendor`,
 /// unless it is installed already and `force` is off. Returns its directory.
@@ -62,6 +62,11 @@ pub(crate) fn fetch(
     println!("  {megabytes:.1} MB, sha256 {digest} ({state})");
 
     unpack::unpack(&archive, &url, payload, &target, keep)?;
+    for library in component.strip {
+        if let Err(kept) = process::strip_debug(&target.join(library)) {
+            println!("  {library} keeps its debug information: {kept}");
+        }
+    }
     println!(
         "{name}: vendored {} ({})",
         target.display(),

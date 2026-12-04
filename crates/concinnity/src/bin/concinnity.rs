@@ -11,7 +11,8 @@ use concinnity::player;
 fn main() -> std::process::ExitCode {
     // Parses argv, and on macOS may replace this process image to bring up
     // Metal validation, so nothing above it may spawn a thread.
-    let invocation = concinnity_dev::cli::Invocation::from_args();
+    // SAFETY: the first thing `main` does, before any thread starts.
+    let invocation = unsafe { concinnity_dev::cli::Invocation::from_args() };
 
     // Where this run reads and writes. Resolved before the crash hooks, so a
     // report written from here on lands in the project rather than nowhere,

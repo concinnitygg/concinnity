@@ -52,6 +52,18 @@ pub(crate) fn require(tool: &str) -> Result {
     }
 }
 
+/// Strip `library`'s debug information in place with the host's `strip`.
+///
+/// # Errors
+///
+/// When there is no `strip`, or it refuses the file, which it leaves as it was.
+pub(crate) fn strip_debug(library: &Path) -> Result {
+    run(Command::new("strip")
+        .arg("-S")
+        .arg(library)
+        .stderr(Stdio::null()))
+}
+
 /// What a tool says it is, which proves it loads its libraries.
 pub(crate) fn report(exe: &Path) -> String {
     match Command::new(exe).arg("--version").output() {
@@ -93,6 +105,18 @@ mod tests {
             panic!("a missing program ran");
         };
         assert!(failure.0.contains("`cn-no-such-tool clone`"));
+    }
+
+    // Whether a host's strip refuses a non-library outright or only warns, the
+    // file comes through unchanged.
+    #[test]
+    fn stripping_what_is_not_a_library_leaves_it_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("notes.txt");
+        std::fs::write(&file, b"not a library").unwrap();
+        let _either = strip_debug(&file);
+        assert_eq!(std::fs::read(&file).unwrap(), b"not a library");
+        assert!(strip_debug(&dir.path().join("absent.so")).is_err());
     }
 
     #[test]

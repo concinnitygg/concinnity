@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_concinnity");
+const LAYER_PATH: &str = "VK_ADD_LAYER_PATH";
 
 // Ports the debug server may take. They sit below every platform's ephemeral
 // range, so no `bind(:0)` elsewhere is handed one.
@@ -133,9 +134,21 @@ impl App {
         frames: u64,
         marker: &str,
     ) -> Result<Launch, Startup> {
-        let mut child = Command::new(BIN)
+        let mut command = Command::new(BIN);
+        command
             .args(["edit", "-f", world, "--debug-port", &port.to_string()])
-            .current_dir(project)
+            .current_dir(project);
+        // The project sits outside the checkout, so name the checkout's vendored layer.
+        let vendor = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor");
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the Vulkan loader reads its layer search path only from the environment"
+        )]
+        let existing = std::env::var_os(LAYER_PATH);
+        if let Some(path) = concinnity::dev::vendored_layer_path(&vendor, existing.as_deref()) {
+            command.env(LAYER_PATH, path);
+        }
+        let mut child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()

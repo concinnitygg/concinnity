@@ -51,6 +51,7 @@ ktx2 = "0.5"
 libc = "0.2"
 libloading = "0.8"
 libm = "0.2"
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz"] }
 minidump-writer = "0.13"
 mint = "0.5"
 # 8.2.1 shares windows-sys 0.61 with ctrlc, rfd and tempfile.

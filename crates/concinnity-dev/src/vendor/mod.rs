@@ -9,7 +9,8 @@
 //! would pull a dependency past Cargo.lock and cargo-deny.
 //!
 //! The shader tools in [`tools`] compile the engine's shaders on first use and
-//! for an export. The runtime SDKs in [`sdks`] an app loads when it runs
+//! for an export, and the debug layer in [`layers`] validates a development
+//! run's graphics calls. The runtime SDKs in [`sdks`] an app loads when it runs
 //! rather than links, and their libraries are staged into one [`runtime`]
 //! directory that development runs load from and exports bundle.
 
@@ -18,6 +19,7 @@ mod component;
 mod fetch;
 mod files;
 mod host;
+mod layers;
 mod process;
 mod root;
 mod runtime;
@@ -28,16 +30,20 @@ mod unpack;
 
 use std::fmt::{self, Display};
 
-pub(crate) use command::{VendorRequest, use_staged_runtime, use_vendored_tools, vendor};
+pub(crate) use command::{
+    VendorRequest, use_staged_runtime, use_vendored_layers, use_vendored_tools, vendor,
+    vendored_layer_path,
+};
 #[cfg(any(test, not(target_os = "macos")))]
 pub(crate) use command::{staged_runtime, vendor_root};
 pub(crate) use component::Component;
 pub(crate) use host::Host;
 
 /// Every component's name, for the command line to offer.
-pub(crate) const NAMES: [&str; 6] = [
+pub(crate) const NAMES: [&str; 7] = [
     tools::DXC.name,
     tools::TINT.name,
+    layers::VULKAN_VALIDATION.name,
     sdks::AGILITY.name,
     sdks::FIDELITYFX.name,
     sdks::XESS.name,
@@ -45,9 +51,10 @@ pub(crate) const NAMES: [&str; 6] = [
 ];
 
 /// Every component, in the order a bare request visits them.
-pub(crate) const COMPONENTS: [&Component; 6] = [
+pub(crate) const COMPONENTS: [&Component; 7] = [
     &tools::DXC,
     &tools::TINT,
+    &layers::VULKAN_VALIDATION,
     &sdks::AGILITY,
     &sdks::FIDELITYFX,
     &sdks::XESS,

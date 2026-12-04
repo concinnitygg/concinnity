@@ -62,8 +62,9 @@ rustc --version
 ### Third-party dependencies
 
 The build reads no third-party binary that is not a Rust crate. Running an app
-from a checkout does: the [shader compiler](#shader-compiler), and on Windows
-the [runtime SDKs](#optional-runtime-sdks). Vendor them once per checkout:
+from a checkout does: the [shader compiler](#shader-compiler), on Linux the
+[Vulkan validation layer](#vulkan-validation-layer), and on Windows the
+[runtime SDKs](#optional-runtime-sdks). Vendor them once per checkout:
 
 ```sh
 cargo run --bin concinnity -- vendor
@@ -111,11 +112,29 @@ then `PATH`. Dawn publishes no release of it, so `concinnity vendor tint` builds
 it from a pinned Dawn commit on Linux and macOS, which needs `git`, `cmake`,
 `ninja`, `python3` and a C++ compiler.
 
+### Vulkan validation layer
+
+A debug build creates its Vulkan instance with the Khronos validation layer,
+and fails to start without one. On Linux, `concinnity vendor vulkan-validation`
+cuts the layer from a pinned release of LunarG's
+[Vulkan SDK](https://vulkan.lunarg.com/sdk/home), so every checkout and CI
+validate against the same release. `concinnity run`, `bench` and `edit`, and the
+examples (through `concinnity::dev::use_vendored`), put its directory first on
+`VK_ADD_LAYER_PATH`, ahead of any layer the machine installed, when it is
+vendored in the workspace they start in, else in the per-user vendor directory.
+Elsewhere, and without vendoring, the layer installed with the Vulkan SDK or the
+distribution's `vulkan-validationlayers` is used.
+
+The download is the whole SDK, 367 MB. Vendoring keeps the layer, stripped of
+its debug information when `strip` is installed, which leaves 39 MB on disk
+(411 MB unstripped).
+
 ## Third-party environment variables
 
-| Variable     | Read at     | Default | Locates                                                                                                      |
-| ------------ | ----------- | ------- | ------------------------------------------------------------------------------------------------------------ |
-| `VULKAN_SDK` | run         | none    | The Vulkan SDK: `bin/dxc` as the last `dxc` candidate, and the loader, layers and `glslc` for a Vulkan build |
+| Variable            | Read at | Default | Locates                                                                                                             |
+| ------------------- | ------- | ------- | ------------------------------------------------------------------------------------------------------------------- |
+| `VULKAN_SDK`        | run     | none    | The Vulkan SDK: `bin/dxc` as the last `dxc` candidate, and the loader, layers and `glslc` for a Vulkan build        |
+| `VK_ADD_LAYER_PATH` | run     | none    | The Vulkan loader's extra layer directories, which a run from a checkout extends with the vendored validation layer |
 
 No other SDK is read by the build. The upscalers and the Agility D3D12 runtime
 are loaded when an app runs; see
@@ -327,15 +346,15 @@ Ubuntu; translate them to your distribution's equivalents as needed.
      is built from source (no linkable system GLFW), which compiles both its X11
      and Wayland backends and so requires the Wayland scanner and protocol files.
 
-2. Install the Vulkan loader and validation layers, either from your
-   distribution or from the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home):
+2. Install the Vulkan loader:
 
    ```sh
-   sudo apt install libvulkan1 vulkan-validationlayers
+   sudo apt install libvulkan1
    ```
 
-3. Vendor `dxc`, the [shader compiler](#shader-compiler), with
-   `concinnity vendor dxc`.
+3. Vendor `dxc`, the [shader compiler](#shader-compiler), and the
+   [Vulkan validation layer](#vulkan-validation-layer) a debug build loads,
+   with `concinnity vendor dxc vulkan-validation`.
 
 4. To **run** the engine you also need a Vulkan-capable GPU driver (e.g.
    `mesa-vulkan-drivers` for Intel/AMD, or the proprietary NVIDIA driver). The

@@ -43,14 +43,33 @@ mod mcp;
 mod run;
 mod vendor;
 
-/// Have shader compiles use the dxc `concinnity vendor` pinned, and the
-/// renderer load the runtime SDKs it staged, for the workspace the process was
-/// started in (else the per-user vendor directory), as `concinnity run` does.
-/// Call it first, before anything compiles a shader or starts a renderer. An
+/// Have shader compiles use the dxc `concinnity vendor` pinned, the renderer
+/// load the runtime SDKs it staged, and a Vulkan instance find the validation
+/// layer it pinned, for the workspace the process was started in (else the
+/// per-user vendor directory), as `concinnity run` does. Call it first, before
+/// the process starts a thread, compiles a shader or starts a renderer. An
 /// exported app ships its shaders and libraries and does not call this.
-pub fn use_vendored() {
+///
+/// # Safety
+///
+/// It sets the loader's layer search path in the environment, so no other
+/// thread may be running.
+pub unsafe fn use_vendored() {
     vendor::use_vendored_tools();
     vendor::use_staged_runtime();
+    // SAFETY: the caller guarantees no other thread is running.
+    unsafe { vendor::use_vendored_layers() };
+}
+
+/// `VK_ADD_LAYER_PATH` with the Khronos Vulkan validation layer `concinnity
+/// vendor` pinned under `vendor` searched first, ahead of the directories
+/// `existing` already named. `None` when the layer is not vendored there for
+/// this host.
+pub fn vendored_layer_path(
+    vendor: &std::path::Path,
+    existing: Option<&std::ffi::OsStr>,
+) -> Option<std::ffi::OsString> {
+    vendor::vendored_layer_path(vendor, existing)
 }
 
 /// The `cn` command line: the arguments a run was given, and the command they

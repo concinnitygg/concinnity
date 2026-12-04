@@ -2,11 +2,14 @@
 //! runtime SDKs' libraries, and where `run`, `bench`, `edit` and `export` find
 //! what it left.
 
+use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::sdks::SDKS;
-use super::{COMPONENTS, Component, Host, fetch, find, process, root, runtime, source_build};
+use super::{
+    COMPONENTS, Component, Host, fetch, find, layers, process, root, runtime, source_build,
+};
 
 /// What `concinnity vendor` was asked to do.
 pub(crate) struct VendorRequest<'a> {
@@ -46,6 +49,42 @@ pub(crate) fn use_vendored_tools() {
     if let Some(vendor) = vendor_root() {
         concinnity_shader::use_vendor_dir(&vendor);
     }
+}
+
+// The Vulkan loader's own list of directories to search for layer manifests
+// before its standard ones.
+const LAYER_PATH: &str = "VK_ADD_LAYER_PATH";
+
+/// Have a Vulkan instance find the validation layer `concinnity vendor` pinned
+/// ahead of any the machine installed, from the vendor directory this process
+/// works in.
+///
+/// # Safety
+///
+/// Sets an environment variable, so call it before the process starts a
+/// second thread.
+pub(crate) unsafe fn use_vendored_layers() {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the Vulkan loader reads its layer search path only from the environment"
+    )]
+    let existing = std::env::var_os(LAYER_PATH);
+    let Some(path) =
+        vendor_root().and_then(|vendor| vendored_layer_path(&vendor, existing.as_deref()))
+    else {
+        return;
+    };
+    // SAFETY: the caller guarantees no other thread is running to read the
+    // environment while it changes.
+    unsafe { std::env::set_var(LAYER_PATH, path) };
+}
+
+/// `VK_ADD_LAYER_PATH` with the validation layer `concinnity vendor` pinned
+/// under `vendor` searched first, ahead of what `existing` already named.
+/// `None` when the layer is not vendored there for this host.
+pub(crate) fn vendored_layer_path(vendor: &Path, existing: Option<&OsStr>) -> Option<OsString> {
+    let dir = layers::manifest_dir(vendor, Host::current()?)?;
+    Some(layers::layer_path(&dir, existing))
 }
 
 /// `concinnity vendor`.
@@ -178,7 +217,7 @@ fn is_yes(answer: &str) -> bool {
     matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
-fn status(chosen: &[&Component], vendor: &std::path::Path, host: Option<Host>) {
+fn status(chosen: &[&Component], vendor: &Path, host: Option<Host>) {
     println!("vendor: {}", vendor.display());
     for component in chosen {
         let host = host.filter(|host| component.hosts.contains(host));

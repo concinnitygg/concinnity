@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - name: Keep LF Line Endings
         if: runner.os == 'Windows'
@@ -90,7 +90,8 @@ jobs:
 
   coverage:
     name: Coverage
-    runs-on: ubuntu-24.04
+    # The validation layer is vendored, so nothing ties this job to an Ubuntu release.
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - name: Checkout Source Code
@@ -107,11 +108,13 @@ jobs:
       - name: Install System Dependencies
         uses: ./.github/actions/deps
 
-      # Tint lets the WebGPU backend's scene tests run.
+      # Tint lets the WebGPU backend's scene tests run, and the validation layer
+      # lets the debug build's Vulkan instance start.
       - name: Vendor Third-Party Binaries
         uses: ./.github/actions/vendor
         with:
           components: dxc tint
+          layers: vulkan-validation
 
       - name: Install Cargo Llvm-Cov
         uses: taiki-e/install-action@cargo-llvm-cov

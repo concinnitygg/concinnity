@@ -190,7 +190,7 @@ pub mod player {
 /// the `editor` feature.
 #[cfg(feature = "editor")]
 pub mod dev {
-    pub use concinnity_dev::use_vendored;
+    pub use concinnity_dev::{use_vendored, vendored_layer_path};
 }
 
 /// The heap figures the counting allocator keeps. `stats` is `None` in a

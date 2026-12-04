@@ -42,6 +42,7 @@ pub(crate) const DXC: Component = Component {
         ),
     ]),
     tool: true,
+    strip: &[],
     runtime: &[],
     notices: &[],
     licenses: &[],
@@ -102,6 +103,7 @@ pub(crate) const TINT: Component = Component {
     sha256: None,
     // Tint reports no version.
     tool: false,
+    strip: &[],
     runtime: &[],
     notices: &[],
     licenses: &[],

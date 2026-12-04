@@ -494,6 +494,7 @@ dependencies = [
  "concinnity-testing",
  "concinnity-toolchain",
  "flate2",
+ "lzma-rust2",
  "notify",
  "objc2 0.6.5",
  "objc2-app-kit",
@@ -1596,6 +1597,15 @@ name = "log"
 version = "0.4.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
+
+[[package]]
+name = "lzma-rust2"
+version = "0.26.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c7861572250348d13073a9035c6a83f3e583ec9a76a65ce92f338fe1107d8f5"
+dependencies = [
+ "sha2",
+]
 
 [[package]]
 name = "mach2"

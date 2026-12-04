@@ -1,10 +1,11 @@
 //! Unpacking a downloaded archive into its vendor directory.
 
 use std::fs;
-use std::io::{self, Cursor};
+use std::io::{self, Cursor, Read};
 use std::path::{Path, PathBuf};
 
 use flate2::read::GzDecoder;
+use lzma_rust2::XzReader;
 
 use super::files::{remove_dir_quietly, staging_dir};
 use super::{Context, Result, fail};
@@ -62,15 +63,20 @@ fn payload_root(staging: &Path, payload: &str) -> Option<PathBuf> {
         .find(|root| root.join(payload).is_file())
 }
 
+// The magic number an xz stream opens with.
+const XZ_MAGIC: &[u8] = &[0xfd, b'7', b'z', b'X', b'Z', 0x00];
+
 // By content, not by name: a NuGet package is a zip called `.nupkg`, and a
 // release asset is free to be named anything at all.
 fn extract(archive: &[u8], url: &str, into: &Path, keep: Option<&[&str]>) -> Result {
     if archive.starts_with(b"PK") {
         extract_zip(archive, url, into, keep)
     } else if archive.starts_with(&[0x1f, 0x8b]) {
-        extract_tar_gz(archive, url, into, keep)
+        extract_tar(GzDecoder::new(archive), url, into, keep)
+    } else if archive.starts_with(XZ_MAGIC) {
+        extract_tar(XzReader::new(archive, true), url, into, keep)
     } else {
-        fail(format!("{url}: not a zip or a gzip archive"))
+        fail(format!("{url}: not a zip, gzip or xz archive"))
     }
 }
 
@@ -117,8 +123,8 @@ fn mark_executable(_path: &Path) -> Result {
     Ok(())
 }
 
-fn extract_tar_gz(archive: &[u8], url: &str, into: &Path, keep: Option<&[&str]>) -> Result {
-    let mut tar = tar::Archive::new(GzDecoder::new(archive));
+fn extract_tar(archive: impl Read, url: &str, into: &Path, keep: Option<&[&str]>) -> Result {
+    let mut tar = tar::Archive::new(archive);
     for entry in tar.entries().context(url)? {
         let mut entry = entry.context(url)?;
         let name = entry.path().context(url)?.to_string_lossy().into_owned();
@@ -325,6 +331,39 @@ mod tests {
         assert!(!target.join("bin/opt").exists());
     }
 
+    fn tar_xz_of(members: &[(&str, &[u8])]) -> Vec<u8> {
+        let xz = lzma_rust2::XzWriter::new(Vec::new(), lzma_rust2::XzOptions::default()).unwrap();
+        let mut builder = tar::Builder::new(xz);
+        for (name, bytes) in members {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(bytes.len() as u64);
+            header.set_mode(0o644);
+            builder.append_data(&mut header, name, *bytes).unwrap();
+        }
+        builder.into_inner().unwrap().finish().unwrap()
+    }
+
+    #[test]
+    fn a_tar_xz_unpacks_only_what_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("sdk-1-linux-x86_64");
+        let archive = tar_xz_of(&[
+            ("1.0/x86_64/lib/layer.so", b"so"),
+            ("1.0/x86_64/bin/tool", b"exe"),
+        ]);
+        assert!(archive.starts_with(XZ_MAGIC));
+        unpack(
+            &archive,
+            "url",
+            "x86_64/lib/layer.so",
+            &target,
+            Some(&["x86_64/lib/*"]),
+        )
+        .unwrap();
+        assert_eq!(fs::read(target.join("x86_64/lib/layer.so")).unwrap(), b"so");
+        assert!(!target.join("x86_64/bin/tool").exists());
+    }
+
     #[cfg(unix)]
     #[test]
     fn zipped_programs_come_out_executable() {
@@ -362,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn something_neither_zip_nor_gzip_is_refused() {
+    fn something_neither_zip_gzip_nor_xz_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let result = unpack(b"<html>", "url", "x", &dir.path().join("t"), None);
         assert!(result.is_err());

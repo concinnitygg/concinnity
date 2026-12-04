@@ -1,20 +1,32 @@
 name: Vendor third-party binaries
-description: Vendors the shader tools with `concinnity vendor`
+description: Vendors the shader tools and debug layers with `concinnity vendor`
 inputs:
   components:
-    description: The components to vendor
+    description: The shader tools to vendor
     default: dxc
+  layers:
+    description: The debug layers to vendor, cached apart from the tools
+    default: ''
 runs:
   using: composite
   steps:
-    - name: Restore Vendored Binaries
+    - name: Restore Vendored Tools
       id: restore
       uses: actions/cache/restore@v4
       with:
         path: |
           vendor
           !vendor/.build
+          !vendor/vulkan-validation-*
         key: vendor-${{ runner.os }}-${{ runner.arch }}-${{ inputs.components }}-${{ hashFiles('crates/concinnity-dev/src/vendor/tools.rs', 'crates/concinnity-dev/src/vendor/source_build.rs') }}
+
+    - name: Restore Vendored Layers
+      id: restore-layers
+      if: inputs.layers != ''
+      uses: actions/cache/restore@v4
+      with:
+        path: vendor/vulkan-validation-*
+        key: vendor-layers-${{ runner.os }}-${{ runner.arch }}-${{ inputs.layers }}-${{ hashFiles('crates/concinnity-dev/src/vendor/layers.rs') }}
 
     - name: Install Ninja
       if: runner.os != 'Windows' && steps.restore.outputs.cache-hit != 'true'
@@ -23,17 +35,30 @@ runs:
         command -v ninja && exit 0
         if [ "$RUNNER_OS" = macOS ]; then brew install ninja; else sudo apt-get install -y ninja-build; fi
 
-    - name: Vendor Binaries
+    - name: Vendor Tools
       if: steps.restore.outputs.cache-hit != 'true'
       shell: bash
       run: cargo run --locked --all-features --bin concinnity -- vendor ${{ inputs.components }}
 
     # Saved before the build so a failing test does not throw away a source build.
-    - name: Save Vendored Binaries
+    - name: Save Vendored Tools
       if: steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: |
           vendor
           !vendor/.build
+          !vendor/vulkan-validation-*
         key: ${{ steps.restore.outputs.cache-primary-key }}
+
+    - name: Vendor Layers
+      if: inputs.layers != '' && steps.restore-layers.outputs.cache-hit != 'true'
+      shell: bash
+      run: cargo run --locked --all-features --bin concinnity -- vendor ${{ inputs.layers }}
+
+    - name: Save Vendored Layers
+      if: inputs.layers != '' && steps.restore-layers.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: vendor/vulkan-validation-*
+        key: ${{ steps.restore-layers.outputs.cache-primary-key }}

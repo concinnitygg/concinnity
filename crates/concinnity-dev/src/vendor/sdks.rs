@@ -34,6 +34,7 @@ pub(crate) const AGILITY: Component = Component {
         "43a7d5a3973812eb4b42623fae5275c790a005b8e48b8d7f5bb43cef39e073c5",
     )]),
     tool: false,
+    strip: &[],
     runtime: &[
         RuntimeFile {
             from: "build/native/bin/x64/D3D12Core.dll",
@@ -95,6 +96,7 @@ pub(crate) const FIDELITYFX: Component = Component {
         "27120e3bbe0d0b30213825ad40f19077563f04f04572e252109a392d5fb522cb",
     )]),
     tool: false,
+    strip: &[],
     runtime: &[
         RuntimeFile {
             from: "Kits/FidelityFX/signedbin/amd_fidelityfx_loader_dx12.dll",
@@ -148,6 +150,7 @@ pub(crate) const XESS: Component = Component {
         "b1a833677884b644a605276194c64706591dc2c41d66a2ff46808fedfab02df9",
     )]),
     tool: false,
+    strip: &[],
     runtime: &[RuntimeFile {
         from: "bin/libxess.dll",
         to: "libxess.dll",
@@ -189,6 +192,7 @@ pub(crate) const STREAMLINE: Component = Component {
         "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b",
     )]),
     tool: false,
+    strip: &[],
     runtime: &[
         RuntimeFile {
             from: "bin/x64/sl.interposer.dll",

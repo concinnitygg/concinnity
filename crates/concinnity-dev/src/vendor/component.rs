@@ -26,6 +26,9 @@ pub(crate) struct Component {
     pub(crate) sha256: Option<&'static [(Host, &'static str)]>,
     /// Whether the payload is a tool that reports its own version.
     pub(crate) tool: bool,
+    /// Libraries shipped with their debug information, which unpacking strips
+    /// where the host has `strip`, relative to its directory.
+    pub(crate) strip: &'static [&'static str],
     /// The libraries an app loads from it, staged into the runtime directory.
     pub(crate) runtime: &'static [RuntimeFile],
     /// The license and notice files its libraries ship with, staged under

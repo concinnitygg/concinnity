@@ -29,6 +29,7 @@ concinnity-core = { workspace = true }
 concinnity-host = { workspace = true }
 concinnity-shader = { workspace = true }
 flate2 = { workspace = true }
+lzma-rust2 = { workspace = true }
 notify = { workspace = true, features = ["macos_fsevent"] }
 png = { workspace = true }
 rayon = { workspace = true }
@@ -53,6 +54,7 @@ concinnity-engine = { workspace = true, features = ["test-support"] }
 concinnity-core = { workspace = true, features = ["test-support"] }
 concinnity-device = { workspace = true }
 concinnity-testing = { workspace = true }
+lzma-rust2 = { workspace = true, features = ["encoder"] }
 tempfile = { workspace = true }
 
 [build-dependencies]
