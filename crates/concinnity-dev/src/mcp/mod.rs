@@ -28,7 +28,7 @@ mod jsonrpc;
 mod remote;
 mod server;
 mod stdio;
-mod tools;
+pub(crate) mod tools;
 
 pub(crate) use app::AppServer;
 

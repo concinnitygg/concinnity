@@ -32,7 +32,6 @@ use std::fmt::{self, Display};
 
 pub(crate) use command::{
     VendorRequest, use_staged_runtime, use_vendored_layers, use_vendored_tools, vendor,
-    vendored_layer_path,
 };
 #[cfg(any(test, not(target_os = "macos")))]
 pub(crate) use command::{staged_runtime, vendor_root};

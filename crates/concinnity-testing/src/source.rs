@@ -28,8 +28,7 @@ pub struct FnBody {
 /// whose `Cargo.toml` declares `[workspace]`.
 ///
 /// The workspace scans are the one place a test reads beyond its own package,
-/// and they reach the tree through this. [`crate::vendor_dir`] names the
-/// vendored tools under it without reading them.
+/// and they reach the tree through this.
 ///
 /// # Panics
 ///

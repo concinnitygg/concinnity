@@ -3,13 +3,13 @@
 The native rendering backend follows the target, and the `vulkan` feature adds
 Vulkan beside it:
 
-| Platform | Backend    | Notes                                                |
-| -------- | ---------- | ---------------------------------------------------- |
-| macOS    | Metal      | `--features vulkan` adds Vulkan as a second choice.  |
-| Windows  | DirectX 12 | `--features vulkan` adds Vulkan as a second choice.  |
-| Linux    | Vulkan     | Only backend available.                              |
-| iOS      | none       | No window layer yet; runs headless.                  |
-| Android  | none       | No window layer yet; runs headless.                  |
+| Platform | Backend    | Notes                                               |
+| -------- | ---------- | --------------------------------------------------- |
+| macOS    | Metal      | `--features vulkan` adds Vulkan as a second choice. |
+| Windows  | DirectX 12 | `--features vulkan` adds Vulkan as a second choice. |
+| Linux    | Vulkan     | Only backend available.                             |
+| iOS      | none       | No window layer yet; runs headless.                 |
+| Android  | none       | No window layer yet; runs headless.                 |
 
 A build with two backends renders with the native one unless told otherwise.
 Use `--graphics-api vulkan` for runtime-related commands.
@@ -379,6 +379,14 @@ The workspace runs its tests under [nextest](https://nexte.st):
 cargo nextest run --workspace
 ```
 
+That leaves out the suites: tests that build one fixture and run named cases
+against it in one process. They run alone, one at a time, under their own
+profile, and the `coverage` profile runs them beside everything else:
+
+```sh
+cargo nextest run --workspace --profile suites
+```
+
 Doctests are a separate pass, because `--all-targets` skips them:
 
 ```sh
@@ -403,8 +411,8 @@ workspace's own source rather than exercising it, and each fails the build on
 a pattern rather than on a value. They are the one place a test reads beyond
 its own package:
 
-| Test                               | What it forbids                                                                                             |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `tests/headless_discipline.rs`     | A test that stands up a window, which hangs on an event loop the harness cannot end.                        |
+| Test                               | What it forbids                                                                                                    |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `tests/headless_discipline.rs`     | A test that stands up a window, which hangs on an event loop the harness cannot end.                               |
 | `tests/global_state_discipline.rs` | Reaching process-global state (working directory, open project, pending hot-reload flags) without the shared lock. |
-| `tests/file_access_discipline.rs`  | Writing to a hand-picked path under the system temporary directory instead of a per-run one.                |
+| `tests/file_access_discipline.rs`  | Writing to a hand-picked path under the system temporary directory instead of a per-run one.                       |

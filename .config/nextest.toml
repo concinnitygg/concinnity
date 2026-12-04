@@ -1,24 +1,27 @@
+nextest-version = { required = "0.9.77" }
+
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 10 }
 final-status-level = "slow"
+default-filter = 'not (kind(test) and test(=suite))'
 
-# Tests that open a GPU device, named `*_on_gpu`, share the GPU a few at a time.
-# `concinnity_testing::gpu_lease` refuses a device to a test outside this group.
+[profile.suites]
+default-filter = 'kind(test) and test(=suite)'
+
+[profile.coverage]
+default-filter = 'all()'
+
 [test-groups]
 gpu = { max-threads = 2 }
+suite = { max-threads = 1 }
 
 [[profile.default.overrides]]
 filter = 'test(/_on_gpu$/)'
 test-group = "gpu"
 
-# The render tour cooks a world and drives an editor through every debug verb;
-# its own deadlines stop it well inside this.
 [[profile.default.overrides]]
-filter = 'binary(render_tour)'
-slow-timeout = { period = "120s", terminate-after = 15 }
-
-# The tour itself runs alone: a frame shared with the rest of the suite can
-# outlast a reply.
-[[profile.default.overrides]]
-filter = 'binary(render_tour) and test(/_on_gpu$/)'
+filter = 'kind(test) and test(=suite)'
+test-group = "suite"
 threads-required = "num-test-threads"
+success-output = "immediate"
+slow-timeout = { period = "120s", terminate-after = 15 }

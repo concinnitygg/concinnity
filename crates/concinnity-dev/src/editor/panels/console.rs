@@ -175,12 +175,13 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for ConsoleTracingLaye
 }
 
 // Install the editor's tracing subscriber: the stderr formatter (unless
-// `quiet`) plus the console mirror. A no-op if one is already installed.
-#[expect(
-    clippy::let_underscore_must_use,
-    reason = "a subscriber already installed takes precedence"
-)]
-pub(crate) fn install_tracing(sink: ConsoleSink, quiet: bool) {
+// `quiet`), the console mirror, and `errors` when a session keeps them. False
+// when a subscriber was already installed, which then takes precedence.
+pub(crate) fn install_tracing(
+    sink: ConsoleSink,
+    quiet: bool,
+    errors: Option<crate::session::ErrorLog>,
+) -> bool {
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
     use tracing_subscriber::{EnvFilter, Layer};
@@ -199,11 +200,13 @@ pub(crate) fn install_tracing(sink: ConsoleSink, quiet: bool) {
         ConsoleTracingLayer { sink }.with_filter(tracing_subscriber::filter::filter_fn(|meta| {
             meta.target().starts_with("concinnity_dev") && *meta.level() <= tracing::Level::INFO
         }));
-    let _ = tracing_subscriber::registry()
+    tracing_subscriber::registry()
         .with(fmt)
         .with(mirror)
+        .with(errors)
         .with(concinnity_runtime::crash::RingLayer)
-        .try_init();
+        .try_init()
+        .is_ok()
 }
 
 // A parsed console input line. (`PartialEq` only: /snap carries a float step.)

@@ -4,12 +4,15 @@
 //! long as the device lives. Within one process the lease serializes those
 //! tests, so threads of one `cargo test` binary never stand up devices at
 //! once. Across processes it is nextest's `gpu` test group that bounds them,
-//! and the lease refuses to be taken by a test nextest runs outside it.
+//! and the lease refuses to be taken by a test nextest runs outside it. A
+//! suite runs alone in the `suite` group, so it may hold the lease too.
 //!
 //! The lease is not reentrant, and it ranks below [`exclusive`](crate::exclusive):
 //! a test that needs both takes `exclusive` first.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use crate::suite::SUITE_TEST_GROUP;
 
 /// The nextest test group every device-opening test runs in.
 pub const GPU_TEST_GROUP: &str = "gpu";
@@ -66,9 +69,9 @@ impl<T> std::ops::DerefMut for OnGpu<T> {
 ///
 /// # Panics
 ///
-/// Under nextest, when the test is not in the [`GPU_TEST_GROUP`] group, so a
-/// device test that escaped the group fails by name instead of competing for
-/// the GPU with the rest of the run.
+/// Under nextest, when the test is in neither the [`GPU_TEST_GROUP`] group nor
+/// the suite group, so a device test that escaped the group fails by name
+/// instead of competing for the GPU with the rest of the run.
 #[expect(
     clippy::disallowed_methods,
     reason = "nextest names each test process's group only in NEXTEST_TEST_GROUP"
@@ -95,7 +98,7 @@ fn lock() -> GpuLease {
 // `group` is the test's nextest group, or `None` outside nextest.
 fn check_group(group: Option<&str>) -> Result<(), String> {
     match group {
-        None | Some(GPU_TEST_GROUP) => Ok(()),
+        None | Some(GPU_TEST_GROUP | SUITE_TEST_GROUP) => Ok(()),
         Some(other) => Err(format!(
             "a test opened a GPU device in nextest test group `{other}`; end its name \
              with `_on_gpu` so .config/nextest.toml runs it in the `{GPU_TEST_GROUP}` group"
@@ -108,9 +111,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn outside_nextest_and_inside_the_gpu_group_the_lease_is_granted() {
+    fn outside_nextest_and_inside_the_gpu_or_suite_group_the_lease_is_granted() {
         assert_eq!(check_group(None), Ok(()));
         assert_eq!(check_group(Some(GPU_TEST_GROUP)), Ok(()));
+        assert_eq!(check_group(Some(SUITE_TEST_GROUP)), Ok(()));
     }
 
     #[test]

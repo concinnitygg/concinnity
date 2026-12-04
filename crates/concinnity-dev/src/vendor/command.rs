@@ -82,7 +82,7 @@ pub(crate) unsafe fn use_vendored_layers() {
 /// `VK_ADD_LAYER_PATH` with the validation layer `concinnity vendor` pinned
 /// under `vendor` searched first, ahead of what `existing` already named.
 /// `None` when the layer is not vendored there for this host.
-pub(crate) fn vendored_layer_path(vendor: &Path, existing: Option<&OsStr>) -> Option<OsString> {
+fn vendored_layer_path(vendor: &Path, existing: Option<&OsStr>) -> Option<OsString> {
     let dir = layers::manifest_dir(vendor, Host::current()?)?;
     Some(layers::layer_path(&dir, existing))
 }

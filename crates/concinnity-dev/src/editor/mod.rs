@@ -137,17 +137,66 @@ const SEED_WINDOW: &str = "[\"Window\",{\"$id\":\"editor_default_window\"}]";
 /// sets the editor up in it, and runs the world loop driven by the editor hook
 /// (plus the debug server when the launch names a port).
 pub(crate) fn run_editor(args: LaunchArgs, json_path: Option<&str>) -> std::io::Result<()> {
-    let debug_port = args.debug_port;
+    // Instead of the engine's plain `init_logging`: the same stderr formatter
+    // plus a layer mirroring this crate's events into the Console panel's log.
+    // The sink exists first so even boot-time errors reach the panel.
+    let console = panels::console::ConsoleSink::default();
+    // A subscriber already installed takes precedence.
+    panels::console::install_tracing(console.clone(), args.quiet, None);
+    let server = args
+        .debug_port
+        .map(crate::debug::DebugServer::start)
+        .transpose()?;
+    let (runtime, hook) = build_editor(args, json_path, console, server)?;
+    crate::run::start_app(runtime, Some(hook))
+}
+
+/// The log of a session run in this process: the Console panel's sink, which
+/// the session's editor shows.
+pub(crate) struct SessionLog(panels::console::ConsoleSink);
+
+/// Install the editor's log for a session run in this process, keeping every
+/// error it logs in `errors`.
+pub(crate) fn install_session_log(
+    quiet: bool,
+    errors: crate::session::ErrorLog,
+) -> std::io::Result<SessionLog> {
+    let console = panels::console::ConsoleSink::default();
+    if panels::console::install_tracing(console.clone(), quiet, Some(errors)) {
+        Ok(SessionLog(console))
+    } else {
+        Err(std::io::Error::other(
+            "this process already logs through another subscriber, so a session \
+             cannot keep the errors it logs",
+        ))
+    }
+}
+
+/// The editor over `json_path` for a session run in this process, as `cn edit`
+/// builds it with `server` driving it, showing `log`.
+pub(crate) fn build_session_editor(
+    args: LaunchArgs,
+    json_path: &str,
+    log: SessionLog,
+    server: crate::debug::DebugServer,
+) -> std::io::Result<(Runtime, Box<dyn FrameHook>)> {
+    build_editor(args, Some(json_path), log.0, Some(server))
+}
+
+// The editor over `json_path`, ready to start: the runtime holding the
+// compiled world with the editor set up in it, and the hook that drives the
+// editor each frame, beside `server` when there is one.
+fn build_editor(
+    args: LaunchArgs,
+    json_path: Option<&str>,
+    console: panels::console::ConsoleSink,
+    server: Option<crate::debug::DebugServer>,
+) -> std::io::Result<(Runtime, Box<dyn FrameHook>)> {
     // Every editor session hot-reloads, with or without a debug port.
     let launch = LaunchRequest {
         dev_loop: true,
         args,
     };
-    // Instead of the engine's plain `init_logging`: the same stderr formatter
-    // plus a layer mirroring this crate's events into the Console panel's log.
-    // The sink exists first so even boot-time errors reach the panel.
-    let console_sink = panels::console::ConsoleSink::default();
-    panels::console::install_tracing(console_sink.clone(), launch.args.quiet);
 
     // Resolve the edit target -- the .jsonl file where readable names live and
     // where SAVE writes -- and whether the session opens on the Worlds panel
@@ -185,13 +234,13 @@ pub(crate) fn run_editor(args: LaunchArgs, json_path: Option<&str>) -> std::io::
     // One hot-reload driver per session: the DebugServer's with a debug port,
     // else its own hook.
     let mut editor_hook = EditorHook::new(world_path, entries)
-        .with_console_sink(console_sink)
+        .with_console_sink(console)
         .with_app_menu();
     if pick_a_world {
         editor_hook = editor_hook.with_start_screen(previewing);
     }
-    let hook: Box<dyn FrameHook> = if let Some(port) = debug_port {
-        let server = crate::debug::DebugServer::start(port)?
+    let hook: Box<dyn FrameHook> = if let Some(server) = server {
+        let server = server
             .with_notifier(editor_hook.notifier())
             .with_world_path(editor_hook.world_path_handle())
             .with_reload_reports(editor_hook.reload_reports());
@@ -203,8 +252,7 @@ pub(crate) fn run_editor(args: LaunchArgs, json_path: Option<&str>) -> std::io::
             .with_reload_reports(editor_hook.reload_reports());
         MultiHook::boxed(vec![Box::new(editor_hook), Box::new(reload)])
     };
-
-    crate::run::start_app(runtime, Some(hook))
+    Ok((runtime, hook))
 }
 
 // The world the editor opens and whether it opens on the Worlds panel. An
@@ -273,12 +321,12 @@ fn seeded_content(base: &str) -> String {
 
 // Fan a single per-frame drive out to several hooks. Lets the editor run its own
 // hook and the debug server side by side without either owning the other.
-struct MultiHook {
+pub(crate) struct MultiHook {
     hooks: Vec<Box<dyn FrameHook>>,
 }
 
 impl MultiHook {
-    fn boxed(hooks: Vec<Box<dyn FrameHook>>) -> Box<dyn FrameHook> {
+    pub(crate) fn boxed(hooks: Vec<Box<dyn FrameHook>>) -> Box<dyn FrameHook> {
         Box::new(Self { hooks })
     }
 }

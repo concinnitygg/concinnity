@@ -61,17 +61,6 @@ pub unsafe fn use_vendored() {
     unsafe { vendor::use_vendored_layers() };
 }
 
-/// `VK_ADD_LAYER_PATH` with the Khronos Vulkan validation layer `concinnity
-/// vendor` pinned under `vendor` searched first, ahead of the directories
-/// `existing` already named. `None` when the layer is not vendored there for
-/// this host.
-pub fn vendored_layer_path(
-    vendor: &std::path::Path,
-    existing: Option<&std::ffi::OsStr>,
-) -> Option<std::ffi::OsString> {
-    vendor::vendored_layer_path(vendor, existing)
-}
-
 /// The `cn` command line: the arguments a run was given, and the command they
 /// name.
 pub mod cli;
@@ -81,6 +70,8 @@ pub(crate) mod command;
 /// The asset reference pages, generated from the engine's own schema sources.
 pub(crate) mod docs;
 pub mod project;
+/// An editor session run in this process and driven from another thread.
+pub mod session;
 
 // Process-global test serialization lock; test builds only.
 #[cfg(test)]

@@ -10,7 +10,7 @@ use crate::debug::catalog;
 use crate::debug::verb::Verb;
 
 /// Every cataloged verb as a `tools/list` entry.
-pub(super) fn list() -> Vec<Value> {
+pub(crate) fn list() -> Vec<Value> {
     catalog::all().map(descriptor).collect()
 }
 

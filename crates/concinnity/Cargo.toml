@@ -33,6 +33,7 @@ required-features = ["editor"]
 
 [[test]]
 name = "render_tour"
+harness = false
 required-features = ["editor"]
 
 [[example]]

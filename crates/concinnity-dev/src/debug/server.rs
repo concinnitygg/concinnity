@@ -62,26 +62,35 @@ impl DebugServer {
     // Serve the MCP endpoint on an already bound `listener`.
     fn listen(listener: TcpListener) -> std::io::Result<Self> {
         let port = listener.local_addr()?.port();
-        let state = DebugState::default();
-        let queue = state.queue.clone();
-        let shared = Arc::new(Mutex::new(state));
-
-        let shared_for_thread = Arc::clone(&shared);
+        let server = Self::in_process();
+        let shared = server.shared();
         std::thread::Builder::new()
             .name("debug-server".to_string())
             .spawn(move || {
                 set_current_thread_role(ThreadRole::Background);
-                serve(&listener, shared_for_thread);
+                serve(&listener, shared);
             })?;
 
         tracing::info!("debug server listening on http://127.0.0.1:{port}/mcp");
-        Ok(Self {
-            shared,
+        Ok(server)
+    }
+
+    // A server answering only calls made in this process, through `shared`.
+    pub(crate) fn in_process() -> Self {
+        let state = DebugState::default();
+        let queue = state.queue.clone();
+        Self {
+            shared: Arc::new(Mutex::new(state)),
             queue,
             frame: 0,
             reload: hot_reload::HotReloadDriver::new(),
             camera_motion: None,
-        })
+        }
+    }
+
+    // The snapshot every call is answered from.
+    pub(crate) fn shared(&self) -> Arc<Mutex<DebugState>> {
+        Arc::clone(&self.shared)
     }
 
     // Report reload results through an editor session's toast queue as well as

@@ -19,13 +19,11 @@
 //! The other half is reading. A test may read its own package's tree, as the
 //! shader directory a backend checks itself against does. The workspace scans,
 //! this one among them, are the one exception: they reach the whole tree
-//! through `concinnity_testing::source::workspace_root`. A test that starts a
-//! binary outside the checkout points it at the vendored tools through
-//! `concinnity_testing::vendor_dir`, and reads no test data there. Walking out
-//! of a package anywhere else is what goes wrong: a test that walks up out of
-//! its own crate reads files no test wrote, so it passes or fails on a
-//! checkout's state. Two of those read pages `cn docs` generates, and were
-//! removed rather than repaired.
+//! through `concinnity_testing::source::workspace_root`. Walking out of a
+//! package anywhere else is what goes wrong: a test that walks up out of its
+//! own crate reads files no test wrote, so it passes or fails on a checkout's
+//! state. Two of those read pages `cn docs` generates, and were removed rather
+//! than repaired.
 //!
 //! This is a source scan for the same reason the others are: nothing fails when
 //! a test leaks a directory, so there is no runtime moment to assert at.
