@@ -127,7 +127,7 @@ fn the_start_screen_suppresses_the_top_bar_and_every_other_panel() {
 // stays readable and clickable through the compile.
 #[test]
 fn the_loading_cover_takes_the_render_and_leaves_the_listing() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -230,7 +230,7 @@ fn the_reported_top_inset_reaches_the_sidebar() {
 // carries the loading cover.
 #[test]
 fn the_newest_world_is_preselected_and_compiled_once_the_screen_is_up() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -292,7 +292,7 @@ fn the_newest_world_is_preselected_and_compiled_once_the_screen_is_up() {
 // picked, which is what the panel's empty listing already says.
 #[test]
 fn a_project_with_no_worlds_opens_on_the_empty_scene() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
 
@@ -311,7 +311,7 @@ fn a_project_with_no_worlds_opens_on_the_empty_scene() {
 // stay where they are.
 #[test]
 fn selecting_a_row_previews_it_without_retargeting_the_session() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -348,7 +348,7 @@ fn selecting_a_row_previews_it_without_retargeting_the_session() {
 // what was already behind it.
 #[test]
 fn selecting_an_unparseable_world_reports_it_and_keeps_the_preview() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -374,7 +374,7 @@ fn selecting_an_unparseable_world_reports_it_and_keeps_the_preview() {
 // running.
 #[test]
 fn opening_the_previewed_world_commits_it_without_rebuilding() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -416,7 +416,7 @@ fn opening_the_previewed_world_commits_it_without_rebuilding() {
 // reads it and asks for the rebuild that swaps it in.
 #[test]
 fn opening_a_row_that_is_not_showing_compiles_it() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -447,7 +447,7 @@ fn opening_a_row_that_is_not_showing_compiles_it() {
 // empty scene and moves the selection to the row that took its place.
 #[test]
 fn deleting_the_previewed_world_falls_back_to_the_empty_scene() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -487,7 +487,7 @@ fn deleting_the_previewed_world_falls_back_to_the_empty_scene() {
 // Deleting a world the screen is not showing leaves the preview alone.
 #[test]
 fn deleting_another_world_leaves_the_preview_standing() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -512,7 +512,7 @@ fn deleting_another_world_leaves_the_preview_standing() {
 // is a flag the frame loop consumes once, not a queue of compiles.
 #[test]
 fn rapid_selections_coalesce_into_one_rebuild() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -543,7 +543,7 @@ fn rapid_selections_coalesce_into_one_rebuild() {
 // being typed anywhere) exactly where it was, whatever world it is shown in.
 #[test]
 fn previewing_a_world_leaves_a_half_typed_name_alone() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -568,7 +568,7 @@ fn previewing_a_world_leaves_a_half_typed_name_alone() {
 // unsaved-changes guard.
 #[test]
 fn an_in_session_row_click_opens_behind_the_guard_and_never_previews() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -618,7 +618,7 @@ fn an_in_session_row_click_opens_behind_the_guard_and_never_previews() {
 // anywhere off the panel reaches nothing behind it.
 #[test]
 fn start_mode_routing_reaches_the_panel_and_nothing_else() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -665,7 +665,7 @@ fn start_mode_routing_reaches_the_panel_and_nothing_else() {
 // it belongs to, whether or not that row is the one showing.
 #[test]
 fn the_row_menus_open_commits_that_row() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -697,7 +697,7 @@ fn the_row_menus_open_commits_that_row() {
 // is written until that world is saved and named.
 #[test]
 fn plus_leaves_the_start_screen_for_an_untitled_world() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -732,7 +732,7 @@ fn plus_leaves_the_start_screen_for_an_untitled_world() {
 // it the usual way instead of adopting the world the failure left up.
 #[test]
 fn a_failed_preview_is_not_adopted_when_its_row_is_opened() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -762,7 +762,7 @@ fn a_failed_preview_is_not_adopted_when_its_row_is_opened() {
 // screen stands for some other entries.
 #[test]
 fn opening_a_pending_preview_still_compiles_it() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -787,7 +787,7 @@ fn opening_a_pending_preview_still_compiles_it() {
 // drops that pick along with the row.
 #[test]
 fn deleting_the_boot_pick_before_it_compiles_drops_the_pick() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -814,7 +814,7 @@ fn deleting_the_boot_pick_before_it_compiles_drops_the_pick() {
 // the session holds: a world in a marked library names its files from there.
 #[test]
 fn a_previewed_world_builds_from_its_own_root() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = tempfile::tempdir().unwrap();
     open_project(dir.path());
     let library = dir.path().join("lib");

@@ -61,7 +61,7 @@ fn tree_rows_group_by_origin_and_narrow_by_search() {
 // must not pay for an expansion it never draws.
 #[test]
 fn the_tree_is_cooked_only_while_the_panel_is_up() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let mut h = expandable_hook();
     h.open[PanelKey::Assets] = false;
     assert!(h.assets.stale);
@@ -85,7 +85,7 @@ fn the_tree_is_cooked_only_while_the_panel_is_up() {
 // edits rather than once per edit.
 #[test]
 fn an_edit_restales_the_tree() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let mut h = expandable_hook();
     h.refresh_tree_if_needed();
     assert!(!h.assets.stale);
@@ -98,7 +98,7 @@ fn an_edit_restales_the_tree() {
 
 #[test]
 fn groups_fold_and_unfold() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let mut h = expandable_hook();
     h.refresh_tree_if_needed();
     let folded = h.tree_rows().len();

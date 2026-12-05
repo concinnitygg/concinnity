@@ -242,7 +242,7 @@ mod tests {
 
     #[test]
     fn despawn_resolves_the_name_and_reports_an_unknown_one() {
-        let _guard = test_support::lock();
+        test_support::own_process();
         let mut engine = engine_with(&["crate_a", "crate_b"]);
         let mut cursor = EventCursor::default();
 
@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn reparent_resolves_both_names_and_detaches_without_a_parent() {
-        let _guard = test_support::lock();
+        test_support::own_process();
         let mut engine = engine_with(&["box_a", "frame"]);
         let mut cursor = EventCursor::default();
 
@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn spawn_interns_the_new_name_and_treats_a_zero_scale_as_unit() {
-        let _guard = test_support::lock();
+        test_support::own_process();
         let mut engine = engine_with(&["template_a"]);
         let mut cursor = EventCursor::default();
 
@@ -333,7 +333,7 @@ mod tests {
     // new name that an asset is already known by.
     #[test]
     fn spawn_template_resolves_labels_and_refuses_a_taken_name() {
-        let _guard = test_support::lock();
+        test_support::own_process();
         asset_id::begin_build();
         asset_id::prime_name_table(&[(0, "crate".to_string()), (1, "Prop#0".to_string())]);
         assert_eq!(spawn_template("Prop#0", "crate_copy"), Ok(AssetId(1)));
@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn story_maps_every_action_to_its_command() {
-        let _guard = test_support::lock();
+        test_support::own_process();
         let mut engine = engine_with(&[]);
         let mut cursor = EventCursor::default();
         for action in StoryCommand::VERBS {

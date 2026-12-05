@@ -379,6 +379,10 @@ The workspace runs its tests under [nextest](https://nexte.st):
 cargo nextest run --workspace
 ```
 
+nextest is required, not a preference. Tests that reach process-global state,
+such as the working directory, claim the process for themselves, so a plain
+`cargo test` of a library or integration target fails them by design.
+
 That leaves out the suites: tests that build one fixture and run named cases
 against it in one process. They run alone, one at a time, under their own
 profile, and the `coverage` profile runs them beside everything else:
@@ -406,13 +410,12 @@ python3 tools/cn.py --help
 
 ### Discipline scans
 
-Three integration tests in `crates/concinnity-testing/tests/` scan the
+Two integration tests in `crates/concinnity-testing/tests/` scan the
 workspace's own source rather than exercising it, and each fails the build on
 a pattern rather than on a value. They are the one place a test reads beyond
 its own package:
 
-| Test                               | What it forbids                                                                                                    |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `tests/headless_discipline.rs`     | A test that stands up a window, which hangs on an event loop the harness cannot end.                               |
-| `tests/global_state_discipline.rs` | Reaching process-global state (working directory, open project, pending hot-reload flags) without the shared lock. |
-| `tests/file_access_discipline.rs`  | Writing to a hand-picked path under the system temporary directory instead of a per-run one.                       |
+| Test                              | What it forbids                                                                              |
+| --------------------------------- | -------------------------------------------------------------------------------------------- |
+| `tests/headless_discipline.rs`    | A test that stands up a window, which hangs on an event loop the harness cannot end.         |
+| `tests/file_access_discipline.rs` | Writing to a hand-picked path under the system temporary directory instead of a per-run one. |

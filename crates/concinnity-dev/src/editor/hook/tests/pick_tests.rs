@@ -124,7 +124,6 @@ fn repeat_viewport_clicks_cycle_and_empty_space_clears() {
 // knows how (if at all) it can be promoted: an unknown name is selectable only.
 #[test]
 fn viewport_click_on_an_unknown_asset_selects_without_a_form() {
-    let _guard = crate::test_support::lock();
     isolate_state_dir();
     asset_id::begin_build();
     let generated = asset_id::intern("some_generated_asset");

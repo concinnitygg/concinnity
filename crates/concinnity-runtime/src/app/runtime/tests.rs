@@ -219,7 +219,7 @@ fn from_world_adopts_the_world_ready_to_start() {
 #[test]
 fn an_app_config_home_moves_only_the_writable_root() {
     // Starting one with a tree anchors the process-wide runtime cache.
-    let _guard = concinnity_testing::exclusive();
+    concinnity_testing::own_process();
     let root = if cfg!(windows) {
         r"C:\apps\MyGame"
     } else {
@@ -260,7 +260,7 @@ fn an_app_config_home_moves_only_the_writable_root() {
 fn an_app_without_a_tree_publishes_none() {
     use concinnity_host::store::cache::{self, CacheEntryKind};
 
-    let _guard = concinnity_testing::exclusive();
+    concinnity_testing::own_process();
     let tmp = concinnity_testing::TempTree::new();
     cache::anchor(tmp.join("cache"));
     assert!(cache::store(CacheEntryKind::Shader, "k", b"v"));

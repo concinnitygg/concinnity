@@ -214,7 +214,7 @@ mod tests {
 
     #[test]
     fn anim_state_reports_the_live_graph_state() {
-        let _guard = test_support::lock();
+        test_support::own_process();
         let mut engine = Engine::new(graph_world());
         let reply = engine.call("anim-state", &json!({ "target": "hero" }));
         let reply = reply.expect("the graph target reports");
@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn anim_param_queues_a_graph_parameter_write() {
-        let _guard = test_support::lock();
+        test_support::own_process();
         let mut engine = Engine::new(graph_world());
         let reply = engine.call(
             "anim-param",
@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     fn anim_param_surfaces_an_unknown_parameter() {
-        let _guard = test_support::lock();
+        test_support::own_process();
         let mut engine = Engine::new(graph_world());
         let reply = engine.call(
             "anim-param",
@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn anim_crossfade_queues_on_a_flat_target() {
-        let _guard = test_support::lock();
+        test_support::own_process();
         let mut engine = Engine::new(flat_world());
         let reply = engine.call(
             "anim-crossfade",
@@ -257,7 +257,7 @@ mod tests {
 
     #[test]
     fn anim_crossfade_is_rejected_on_a_graph_target() {
-        let _guard = test_support::lock();
+        test_support::own_process();
         let mut engine = Engine::new(graph_world());
         let reply = engine.call(
             "anim-crossfade",
@@ -268,7 +268,7 @@ mod tests {
 
     #[test]
     fn an_unknown_target_name_is_refused() {
-        let _guard = test_support::lock();
+        test_support::own_process();
         let mut engine = Engine::new(graph_world());
         for verb in ["anim-crossfade", "anim-state"] {
             assert_eq!(
@@ -280,7 +280,7 @@ mod tests {
 
     #[test]
     fn a_world_without_an_animation_system_is_an_error() {
-        let _guard = test_support::lock();
+        test_support::own_process();
         asset_id::begin_build();
         asset_id::intern_all(&["hero"]);
         let mut engine = Engine::new(World::new());

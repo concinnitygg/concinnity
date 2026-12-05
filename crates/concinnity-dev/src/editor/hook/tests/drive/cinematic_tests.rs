@@ -306,7 +306,7 @@ fn a_pending_rebuild_holds_the_cycle_at_black() {
 // new world opens on its first shot, and no black overlay is left standing.
 #[test]
 fn selecting_another_world_restarts_the_cycle() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -360,7 +360,7 @@ fn selecting_another_world_restarts_the_cycle() {
 // the editor opens on the camera the world declared.
 #[test]
 fn opening_the_preview_hands_the_world_its_own_camera_back() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();

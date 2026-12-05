@@ -1183,7 +1183,7 @@ mod tests {
     // spec builders drifting from the real asset schemas.
     #[test]
     fn every_template_entry_validates_as_a_real_asset() {
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         for t in concinnity_cook::authoring::template::TEMPLATES {
             let entries = crate::authoring::template_spec::world_template_entries(t);
             assert!(!entries.is_empty(), "template '{}' is empty", t.name);
@@ -1301,7 +1301,7 @@ mod tests {
     // The entry a `.hdr` add produces is one the cook accepts.
     #[test]
     fn an_hdr_entry_validates_against_the_environment_map_schema() {
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
         let path = dir.join("studio.hdr");
         std::fs::write(&path, b"radiance").unwrap();
@@ -1871,7 +1871,7 @@ mod tests {
 
     #[test]
     fn several_targets_land_in_one_edit_without_a_cook() {
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
         let world = dir.join("world.jsonl");
         let notes = dir.join("notes.txt");
@@ -1892,7 +1892,7 @@ mod tests {
 
     #[test]
     fn one_bad_target_leaves_the_world_untouched() {
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
         let world = dir.join("world.jsonl");
         std::fs::write(&world, "[\"Logger\",{\"$id\":\"log\"}]\n").unwrap();
@@ -1905,7 +1905,7 @@ mod tests {
 
     #[test]
     fn a_failed_add_does_not_leave_a_new_world_behind() {
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
         let world = dir.join("world.jsonl");
         let notes = dir.join("notes.txt");

@@ -717,7 +717,6 @@ mod tests {
     // Joint, ...) fails here and must not be listed.
     #[test]
     fn add_types_cook_with_default_args() {
-        let _guard = crate::test_support::lock();
         crate::test_support::isolate_state_dir();
         for ty in picker_types() {
             let ct = RegisteredType::parse(ty)
@@ -731,7 +730,6 @@ mod tests {
     // useful blank, so a new type is a deliberate `useful_blank` choice.
     #[test]
     fn add_types_are_the_curated_blank_useful_addable_set() {
-        let _guard = crate::test_support::lock();
         crate::test_support::isolate_state_dir();
         // Types that cook blank but are deliberately NOT offered, each for a reason
         // above. Keeping this explicit means the assertion below flags anything new.

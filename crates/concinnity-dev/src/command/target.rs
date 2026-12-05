@@ -102,7 +102,7 @@ mod tests {
     // Without `-f`, the project's application is found under its root.
     #[test]
     fn without_a_file_the_projects_application_is_found() {
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
         crate::project::open(concinnity_host::store::paths::StateTree::at(dir.path()));
         let none = Target::default().find();

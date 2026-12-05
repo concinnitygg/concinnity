@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn reload_if_pending_gates_on_entries_and_the_flag() {
-        let _guard = test_support::lock();
+        test_support::own_process();
         let signals = ReloadSignals::default();
 
         // No entries: the early-out fires before the flag is consumed.

@@ -247,16 +247,14 @@ unsafe fn ptr_to_string(ptr: *const c_char) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use concinnity_testing::{ExclusiveAccess, TempTree, exclusive};
+    use concinnity_testing::{TempTree, own_process};
     use std::ffi::CString;
 
-    // Every test that reaches the process-global host state holds the one
-    // guard over it, so they do not race each other's world.
-    fn host() -> ExclusiveAccess {
-        let guard = exclusive();
+    // The host state is process-global, so a test reaching it owns the process.
+    fn host() {
+        own_process();
         cn_init();
         cn_world_close();
-        guard
     }
 
     // A view pointer that is merely non-null. Nothing here opens a world, so
@@ -274,20 +272,20 @@ mod tests {
 
     #[test]
     fn stepping_with_no_world_open_is_an_error() {
-        let _guard = host();
+        host();
         assert_eq!(cn_world_step(), CnResult::CN_ERROR_NO_WORLD);
     }
 
     #[test]
     fn closing_with_nothing_open_is_a_no_op() {
-        let _guard = host();
+        host();
         cn_world_close();
         assert_eq!(cn_world_step(), CnResult::CN_ERROR_NO_WORLD);
     }
 
     #[test]
     fn opening_refuses_a_null_root() {
-        let _guard = host();
+        host();
         let mut byte = 0u8;
         // SAFETY: the root is the null this asks about; the view is a live
         // pointer, and the call returns before either is used.
@@ -297,7 +295,7 @@ mod tests {
 
     #[test]
     fn opening_refuses_a_null_view() {
-        let _guard = host();
+        host();
         let tree = TempTree::new();
         let root = CString::new(tree.root_path()).expect("a temp path holds no NUL");
         // SAFETY: `root` is a live NUL-terminated string; the null view is
@@ -308,7 +306,7 @@ mod tests {
 
     #[test]
     fn opening_refuses_a_root_that_is_not_a_directory() {
-        let _guard = host();
+        host();
         let tree = TempTree::new();
         let file = tree.write("not-a-root", b"");
         let root = CString::new(concinnity_testing::utf8(&file)).expect("no NUL in a temp path");
@@ -323,7 +321,7 @@ mod tests {
     // before anything reaches a GPU.
     #[test]
     fn opening_refuses_a_root_holding_no_world() {
-        let _guard = host();
+        host();
         let tree = TempTree::new();
         let root = CString::new(tree.root_path()).expect("a temp path holds no NUL");
         let mut byte = 0u8;

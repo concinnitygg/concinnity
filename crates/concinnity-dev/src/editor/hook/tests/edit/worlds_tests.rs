@@ -19,7 +19,7 @@ use crate::editor::worlds::WorldsAction;
 // included, with the session's own world marked.
 #[test]
 fn the_listing_is_newest_first_and_marks_the_open_world() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -41,7 +41,7 @@ fn the_listing_is_newest_first_and_marks_the_open_world() {
 // for.
 #[test]
 fn opening_a_world_retargets_the_whole_session() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -97,7 +97,7 @@ fn opening_a_world_retargets_the_whole_session() {
 // says why on the panel's status line.
 #[test]
 fn opening_an_unparseable_world_keeps_the_open_one() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -122,7 +122,7 @@ fn opening_an_unparseable_world_keeps_the_open_one() {
 // file appear and list.
 #[test]
 fn plus_opens_an_untitled_world_that_the_first_save_names() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -168,7 +168,7 @@ fn plus_opens_an_untitled_world_that_the_first_save_names() {
 // session still untitled and nothing written.
 #[test]
 fn the_name_prompt_reopens_on_a_name_it_cannot_use() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -199,7 +199,7 @@ fn the_name_prompt_reopens_on_a_name_it_cannot_use() {
 // and the session state kept under its name.
 #[test]
 fn delete_asks_first_then_removes_the_file_and_its_session_entry() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -253,7 +253,7 @@ fn delete_asks_first_then_removes_the_file_and_its_session_entry() {
 // unsaved, so a later SAVE writes the file back.
 #[test]
 fn deleting_the_open_world_keeps_the_session_and_marks_it_unsaved() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -285,7 +285,7 @@ fn deleting_the_open_world_keeps_the_session_and_marks_it_unsaved() {
 // Switching away from unsaved edits asks first, with all three answers.
 #[test]
 fn a_dirty_switch_asks_and_cancel_stays_put() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -313,7 +313,7 @@ fn a_dirty_switch_asks_and_cancel_stays_put() {
 
 #[test]
 fn a_dirty_switch_saves_before_switching() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -341,7 +341,7 @@ fn a_dirty_switch_saves_before_switching() {
 
 #[test]
 fn a_dirty_switch_can_discard_the_edits() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -370,7 +370,7 @@ fn a_dirty_switch_can_discard_the_edits() {
 // slide it onto another world; every other press closes it again.
 #[test]
 fn the_row_menu_opens_on_the_dot_and_closes_on_anything_else() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -403,7 +403,7 @@ fn the_row_menu_opens_on_the_dot_and_closes_on_anything_else() {
 // `+` while the open world is dirty takes the same guard as any other switch.
 #[test]
 fn a_dirty_plus_asks_before_leaving_the_world() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();

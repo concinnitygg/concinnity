@@ -436,7 +436,7 @@ mod tests {
     // the one the entry list describes, and no build output is read or written.
     #[test]
     fn boot_compiles_the_authored_entries_without_touching_the_build_root() {
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
         let build_root = open_project(dir.path());
 
@@ -462,7 +462,7 @@ mod tests {
     // that output is left exactly as the build wrote it.
     #[test]
     fn boot_ignores_blobs_that_no_longer_match_the_entries() {
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
         let build_root = open_project(dir.path());
 
@@ -499,7 +499,6 @@ mod tests {
     // boots the seeded render marker.
     #[test]
     fn boot_seeds_a_render_marker_for_an_empty_entry_list() {
-        let _guard = crate::test_support::lock();
         crate::test_support::isolate_state_dir();
 
         let mut runtime = crate::project::runtime();
@@ -521,7 +520,6 @@ mod tests {
     // guessing which of the project's worlds the user meant.
     #[test]
     fn resolve_edit_target_without_a_path_opens_the_worlds_panel() {
-        let _guard = crate::test_support::lock();
         crate::test_support::isolate_state_dir();
 
         let (path, pick) = resolve_edit_target(None);
@@ -533,8 +531,6 @@ mod tests {
     // where the application `init` starts would.
     #[test]
     fn an_unsaved_world_is_named_at_the_project_root() {
-        // Reading the session's project; opening one is what the guard covers.
-        let _guard = crate::test_support::lock();
         crate::test_support::isolate_state_dir();
 
         let root = crate::project::content_root().expect("the harness opened a project");

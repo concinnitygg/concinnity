@@ -114,7 +114,6 @@ fn every_panel_origin_stays_on_screen() {
 // state that panel defaults to (the Preview panel starts open, the rest closed).
 #[test]
 fn every_view_toggle_opens_and_closes_its_panel() {
-    let _guard = crate::test_support::lock();
     isolate_state_dir();
     let mut world = editor_world();
     let mut h = empty_hook();
@@ -144,7 +143,6 @@ fn every_view_toggle_opens_and_closes_its_panel() {
 // also takes the edit form with it, and closing Templates the detail panel.
 #[test]
 fn close_shuts_every_open_panel() {
-    let _guard = crate::test_support::lock();
     isolate_state_dir();
     let mut world = editor_world();
     let mut h = empty_hook();

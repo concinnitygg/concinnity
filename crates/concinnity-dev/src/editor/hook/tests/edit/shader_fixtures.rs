@@ -132,22 +132,12 @@ pub(super) fn message(h: &EditorHook) -> String {
 // Run `test` with the working directory at a fresh project whose assets live
 // under it, as `cn edit` runs.
 pub(super) fn in_project(test: impl FnOnce(&Path)) {
-    // Hands the binary's other tests back their project however `test` ends.
-    // Bound after the cwd guard, so it drops first, while the lock is held.
-    struct Reopen;
-    impl Drop for Reopen {
-        fn drop(&mut self) {
-            crate::test_support::isolate_state_dir();
-        }
-    }
-
     let _state = crate::test_support::in_temp_cwd();
     // The working directory as it reads back, which project-relative paths are
     // stripped against: on macOS the temporary directory sits behind the
     // `/private` symlink, and `canonicalize` on Windows would add a `\\?\`
     // prefix the working directory does not carry.
     let root = std::env::current_dir().expect("the working directory reads back");
-    let _reopen = Reopen;
     crate::project::open(StateTree::at(&root));
     test(&root);
 }

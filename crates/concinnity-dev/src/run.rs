@@ -209,7 +209,7 @@ mod tests {
     // application to cook, and with neither the run reports the missing one.
     #[test]
     fn a_run_is_named_cooked_first_or_cooked() {
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
         crate::project::open(StateTree::at(dir.path()));
         let file = dir.path().join("scene.jsonl");

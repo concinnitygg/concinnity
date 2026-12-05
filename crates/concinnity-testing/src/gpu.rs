@@ -7,8 +7,7 @@
 //! and the lease refuses to be taken by a test nextest runs outside it. A
 //! suite runs alone in the `suite` group, so it may hold the lease too.
 //!
-//! The lease is not reentrant, and it ranks below [`exclusive`](crate::exclusive):
-//! a test that needs both takes `exclusive` first.
+//! The lease is not reentrant.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -87,8 +86,8 @@ pub fn gpu_lease() -> GpuLease {
     lock()
 }
 
-// Poison is ignored for the same reason `exclusive` ignores it: the test that
-// panicked holding the lease has already failed.
+// Poison is ignored: the test that panicked holding the lease has already
+// failed.
 fn lock() -> GpuLease {
     GpuLease {
         _guard: GPU.lock().unwrap_or_else(PoisonError::into_inner),

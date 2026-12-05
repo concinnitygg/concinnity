@@ -2105,7 +2105,7 @@ fn spawn_watcher_subscribes_to_an_existing_source_directory() {
 
 #[test]
 fn story_source_dirs_collects_unique_parents_from_story_imports() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     crate::project::open(concinnity_host::store::paths::StateTree::at(dir.path()));
     let world = dir.path().join("world.jsonl");
@@ -2334,7 +2334,7 @@ fn run_frame_consumes_the_pending_shader_set() {
 
 #[test]
 fn run_frame_reloads_stories_when_the_story_flag_is_set() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = tempfile::tempdir().unwrap();
     let md = dir.path().join("tale.md");
     std::fs::write(

@@ -467,7 +467,6 @@ mod tests {
     // material an edit names against the running world.
     #[test]
     fn an_in_memory_build_records_its_material_identities() {
-        let _guard = crate::test_support::lock();
         crate::test_support::isolate_state_dir();
         let world = build_world_from_str(concat!(
             "[\"Material\",{\"$id\":\"steel\",\"roughness\":0.4}]\n",
@@ -491,7 +490,7 @@ mod tests {
     #[test]
     fn build_world_str_to_disk_writes_blobs_and_lock() {
         // Opening the session's project is a process-global write.
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
         let build_root = dir.path().join("build");
         crate::project::open(

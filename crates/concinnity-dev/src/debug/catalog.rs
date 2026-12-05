@@ -159,7 +159,7 @@ mod tests {
     // is not a refusal of the arguments.
     #[test]
     fn every_verb_reads_a_call_that_fills_each_of_its_parameters() {
-        let _guard = test_support::lock();
+        test_support::own_process();
         let mut engine = Engine::new(World::new());
         for verb in all() {
             let call: Map<String, Value> = verb

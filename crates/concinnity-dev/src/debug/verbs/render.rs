@@ -753,7 +753,7 @@ mod tests {
 
     #[test]
     fn texture_slot_covers_every_case() {
-        let _guard = test_support::lock();
+        test_support::own_process();
         asset_id::begin_build();
 
         assert_eq!(texture_slot(None, None), Ok(0));
