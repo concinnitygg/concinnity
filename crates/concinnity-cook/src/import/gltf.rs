@@ -1,7 +1,6 @@
 //! Imports a skinned mesh + skeleton from a glTF file (binary `.glb` or text
 //! `.gltf` with external / data-URI buffers) into the inline `SkinnedMesh`
-//! asset fields. glTF animations are not imported here: the mesh lands in its
-//! bind pose.
+//! asset fields, and its animations into `Animation` tracks.
 //!
 //! glTF stores a skin's joints in an arbitrary order; this engine's `SkeletonJoint`
 //! list requires parents before children. Joints are therefore topologically
@@ -14,21 +13,22 @@
 use std::path::Path;
 
 use crate::import::glb::{
-    ImportedAnimation, ImportedSkinnedMesh, import_glb_animations_from_doc,
-    import_skinned_from_doc, parse_glb,
+    ImportedAnimation, ImportedSkinnedMesh, import_glb_animation_from_doc, import_skinned_from_doc,
+    parse_glb,
 };
+use concinnity_engine::components::SkinSelector;
 
 // Parse a glTF file into inline `SkinnedMesh` geometry plus a
-// parents-before-children skeleton. `skin_index` selects among the file's
-// skinned nodes in declaration order; other nodes, materials, cameras, and
-// animations are ignored.
+// parents-before-children skeleton. `selector` picks among the file's skinned
+// nodes in declaration order; other nodes, materials, cameras, and animations
+// are ignored.
 pub(crate) fn import_skinned_glb(
     source: &str,
-    skin_index: u32,
+    selector: SkinSelector,
     root: Option<&Path>,
 ) -> Result<ImportedSkinnedMesh, String> {
     let doc = parse_glb(source, root)?;
-    import_skinned_from_doc(&doc, source, skin_index)
+    import_skinned_from_doc(&doc, source, selector)
 }
 
 // Vertex count for the indexed primitive without reading any vertex data,
@@ -48,39 +48,16 @@ pub(crate) fn primitive_vertex_count(
         .map(|a| a.count())
 }
 
-// Import every animation in a `.glb` whose channels target joints of the
-// `skin_index`-th skinned node. Channels whose target node is not a skin
-// joint, or whose interpolation method we cannot honor, are dropped
-// silently; per-clip warnings would spam build output for files that mix
-// joint and non-joint animations (e.g. character + camera).
-pub(crate) fn import_glb_animations(
-    source: &str,
-    skin_index: u32,
-    root: Option<&Path>,
-) -> Result<Vec<ImportedAnimation>, String> {
-    let doc = parse_glb(source, root)?;
-    import_glb_animations_from_doc(&doc, source, skin_index)
-}
-
-// Import a single animation by its glTF index. Index out of range is a hard
-// error; the user authored an animation entry the file does not contain.
+// Import a single animation by its glTF index, resolved against the
+// `skin_index`-th skinned node.
 pub(crate) fn import_glb_animation(
     source: &str,
-    index: usize,
+    index: u32,
     skin_index: u32,
     root: Option<&Path>,
 ) -> Result<ImportedAnimation, String> {
-    let mut anims = import_glb_animations(source, skin_index, root)?;
-    if index >= anims.len() {
-        return Err(format!(
-            "'{}': animation_index {} out of range (file has {} animation{})",
-            source,
-            index,
-            anims.len(),
-            if anims.len() == 1 { "" } else { "s" }
-        ));
-    }
-    Ok(anims.swap_remove(index))
+    let doc = parse_glb(source, root)?;
+    import_glb_animation_from_doc(&doc, source, skin_index, index, "")
 }
 
 // Names of every animation in a `.glb`, in file declaration order. Useful
@@ -112,7 +89,8 @@ mod tests {
     fn import_skinned_glb_reads_mesh_and_skeleton() {
         let dir = tempfile::tempdir().expect("tempdir");
         let src = write_glb(&dir, "s.glb", &skinned_glb());
-        let imported = import_skinned_glb(&src, 0, None).expect("skinned import");
+        let imported =
+            import_skinned_glb(&src, SkinSelector::default(), None).expect("skinned import");
         assert_eq!(imported.vertices.len(), 3);
         assert_eq!(imported.skeleton.len(), 2);
     }
@@ -121,7 +99,7 @@ mod tests {
     fn import_skinned_glb_reports_a_missing_file() {
         let dir = tempfile::tempdir().expect("tempdir");
         let src = dir.path().join("missing.glb");
-        let err = import_skinned_glb(src.to_str().unwrap(), 0, None)
+        let err = import_skinned_glb(src.to_str().unwrap(), SkinSelector::default(), None)
             .err()
             .expect("expected error");
         assert!(err.contains("failed to read"), "got: {err}");
@@ -134,15 +112,6 @@ mod tests {
         let doc = parse_glb(&src, None).expect("parse");
         assert_eq!(primitive_vertex_count(&doc, 0), Some(3));
         assert_eq!(primitive_vertex_count(&doc, 1), None);
-    }
-
-    #[test]
-    fn import_glb_animations_returns_every_clip() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let src = write_glb(&dir, "s.glb", &skinned_glb());
-        let anims = import_glb_animations(&src, 0, None).expect("animations");
-        assert_eq!(anims.len(), 1);
-        assert_eq!(anims[0].name, "wave");
     }
 
     #[test]

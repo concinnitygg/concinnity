@@ -58,6 +58,7 @@ fn payload_joint_to_def(
         translation: j.translation,
         rotation_deg: j.rotation_deg,
         scale: j.scale,
+        inverse_bind: j.inverse_bind,
     }
 }
 
@@ -475,6 +476,7 @@ mod tests {
             translation: [1.0, 2.0, 3.0],
             rotation_deg: [4.0, 5.0, 6.0],
             scale: [7.0, 8.0, 9.0],
+            inverse_bind: None,
         };
         let defs = payload_joints_to_defs(vec![pj]);
         assert_eq!(defs.len(), 1);

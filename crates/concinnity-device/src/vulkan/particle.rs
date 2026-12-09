@@ -42,14 +42,15 @@ use super::pipeline_desc::{GraphicsPipelineDesc, compute_pipeline};
 use super::pipeline_env::VkPipelineEnv;
 use super::reactive_mask;
 use super::rendering::ImageUse;
-use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use super::resources::create_descriptor_set_layout;
 use super::set_writes::SetWrites;
 use super::texture::GpuUploadContext;
 use crate::vulkan::builtin_shaders::CompileProgram;
 use crate::vulkan::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice,
+    OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice,
 };
 use crate::vulkan::record::Recorder;
+use crate::vulkan::set_pool::{PooledSet, SetPool};
 
 // The per-emitter descriptor pool reserves a fixed block of `2 * MAX_EMITTERS`
 // sets at init (one compute set + one render set per emitter).
@@ -117,27 +118,13 @@ pub(in crate::vulkan) struct ParticleEmitterGpuState {
     // Held for the emitter's lifetime; the descriptor sets alias it, and the
     // graph executor's barrier registry resolves `particle_pool` to it.
     pub pool_buffer: PooledBuffer,
-    // Compute descriptor set (set 0): binding 0 the pool SSBO. Taken from the
-    // particle descriptor pool at emitter creation and recycled on removal.
-    pub compute_set: vk::DescriptorSet,
-    // Render emitter descriptor set (set 1): binding 0 the pool SSBO
-    // (read-only here), binding 1 the emitter's albedo image and binding 2 its
-    // sampler. The albedo image is rewritten by [`VkContext::add_emitter`]
-    // from the live texture pool.
-    pub render_set: vk::DescriptorSet,
-    // Texture-pool slot last written into `render_set`'s albedo binding.
+    // Taken from the particle descriptor pool at emitter creation and recycled
+    // on removal.
+    sets: EmitterSets,
+    // Texture-pool slot last written into `sets.render`'s albedo binding.
     // Read by `rewrite_particle_albedo_slot` so a streamed or hot-reloaded
     // albedo swap that recreates this slot's view re-points the binding.
     pub texture_slot: usize,
-}
-
-impl ParticleEmitterGpuState {
-    fn sets(&self) -> EmitterSets {
-        EmitterSets {
-            compute: self.compute_set,
-            render: self.render_set,
-        }
-    }
 }
 
 // Each emitter's GPU state, and the shared resources (pipelines, per-frame
@@ -165,7 +152,7 @@ pub(in crate::vulkan) struct ParticleResources {
     // set 1: the frame's rows, one buffer and set per frame slot.
     _rows_set_layout: OwnedSetLayout,
     rows: Vec<PooledBuffer>,
-    rows_sets: Vec<vk::DescriptorSet>,
+    rows_sets: Vec<PooledSet>,
 
     // set 0: per-frame (ParticleView UBO, main depth).
     pub(in crate::vulkan) _view_set_layout: OwnedSetLayout,
@@ -177,14 +164,14 @@ pub(in crate::vulkan) struct ParticleResources {
     // Per-emitter descriptor pool. Holds `MAX_EMITTERS` compute sets +
     // `MAX_EMITTERS` render emitter sets + `frames` view sets. Sized at
     // init; runtime `add_emitter` past the cap returns an error.
-    pub(in crate::vulkan) descriptor_pool: OwnedDescriptorPool,
+    pub(in crate::vulkan) descriptor_pool: SetPool,
     // Set pairs of removed emitters, reused before allocating from the pool.
-    spare_sets: EmitterSetFreeList,
+    spare_sets: SetFreeList<EmitterSets>,
 
     // Per-frame view UBO (single 96-byte block), persistently mapped.
     pub(in crate::vulkan) view_ubos: Vec<PooledBuffer>,
     // Per-frame view set (binding 0 view UBO, 1 main depth). One per frame slot.
-    pub(in crate::vulkan) view_sets: Vec<vk::DescriptorSet>,
+    pub(in crate::vulkan) view_sets: Vec<PooledSet>,
 
     // Linear-clamp sampler shared by every emitter's albedo binding.
     pub(in crate::vulkan) sampler: OwnedSampler,
@@ -244,9 +231,8 @@ impl ParticleResources {
         let descriptor_pool = create_descriptor_pool(device, frames)?;
 
         // Per-frame view sets (one per frame slot).
-        let view_layouts: Vec<_> = (0..frames).map(|_| view_set_layout.handle()).collect();
-        let view_sets = alloc_descriptor_sets(device, descriptor_pool.handle(), &view_layouts)?;
-        for (i, &set) in view_sets.iter().enumerate() {
+        let view_sets = descriptor_pool.alloc(view_set_layout.handle(), frames)?;
+        for (i, set) in view_sets.iter().enumerate() {
             SetWrites::new(set)
                 .uniform_buffer(0, view_ubos[i].buffer(), view_size)
                 .sampled_image(1, frame_view(depth_views, i))
@@ -265,10 +251,9 @@ impl ParticleResources {
                 )
             })
             .collect::<RenderResult<Vec<_>>>()?;
-        let rows_layouts: Vec<_> = (0..frames).map(|_| rows_set_layout.handle()).collect();
-        let rows_sets = alloc_descriptor_sets(device, descriptor_pool.handle(), &rows_layouts)?;
+        let rows_sets = descriptor_pool.alloc(rows_set_layout.handle(), frames)?;
         for (set, buffer) in rows_sets.iter().zip(&rows) {
-            SetWrites::new(*set)
+            SetWrites::new(set)
                 .storage_buffer(0, buffer.buffer(), rows_bytes)
                 .apply(device);
         }
@@ -283,7 +268,7 @@ impl ParticleResources {
             _view_set_layout: view_set_layout,
             emitter_set_layout,
             descriptor_pool,
-            spare_sets: EmitterSetFreeList::default(),
+            spare_sets: SetFreeList(Vec::new()),
             view_ubos,
             view_sets,
             sampler,
@@ -298,7 +283,7 @@ impl ParticleResources {
         device: &VkDevice,
         targets: ParticlePassTargets<'_>,
     ) {
-        for (i, &set) in self.view_sets.iter().enumerate() {
+        for (i, set) in self.view_sets.iter().enumerate() {
             SetWrites::new(set)
                 .sampled_image(1, frame_view(targets.depth_views, i))
                 .apply(device);
@@ -339,67 +324,63 @@ pub(in crate::vulkan) fn build_emitter_gpu_state(
     )?;
     zero_device_buffer(gpu, pool_buffer.buffer(), pool_bytes)?;
 
-    let set_layouts = [
-        resources.compute_set_layout.handle(),
-        resources.emitter_set_layout.handle(),
-    ];
-    let pool = resources.descriptor_pool.handle();
-    let EmitterSets {
-        compute: compute_set,
-        render: render_set,
-    } = resources.spare_sets.take_or(|| {
-        let sets = alloc_descriptor_sets(device, pool, &set_layouts)?;
+    let ParticleResources {
+        compute_set_layout,
+        emitter_set_layout,
+        descriptor_pool,
+        spare_sets,
+        ..
+    } = resources;
+    let sets = spare_sets.take_or(|| {
         Ok(EmitterSets {
-            compute: sets[0],
-            render: sets[1],
+            compute: descriptor_pool.alloc_one(compute_set_layout.handle())?,
+            render: descriptor_pool.alloc_one(emitter_set_layout.handle())?,
         })
     })?;
 
-    SetWrites::new(compute_set)
+    SetWrites::new(&sets.compute)
         .storage_buffer(0, pool_buffer.buffer(), pool_bytes)
         .apply(device);
     // The render set's pool binding and the albedo's sampler never change. The
     // albedo image (binding 1) is written by `add_emitter` from the live
     // texture pool.
-    SetWrites::new(render_set)
+    SetWrites::new(&sets.render)
         .storage_buffer(0, pool_buffer.buffer(), pool_bytes)
         .sampler(2, resources.sampler.handle())
         .apply(device);
 
     Ok(ParticleEmitterGpuState {
         pool_buffer,
-        compute_set,
-        render_set,
+        sets,
         texture_slot: usize::MAX,
     })
 }
 
-// An emitter's (compute, render) descriptor set pair.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// An emitter's descriptor sets.
 struct EmitterSets {
-    compute: vk::DescriptorSet,
-    render: vk::DescriptorSet,
+    // Compute set 0: binding 0 the pool SSBO.
+    compute: PooledSet,
+    // Render set 1: binding 0 the pool SSBO (read-only here), binding 1 the
+    // emitter's albedo image and binding 2 its sampler. The albedo image is
+    // rewritten by [`VkContext::add_emitter`] from the live texture pool.
+    render: PooledSet,
 }
 
-// Set pairs handed back by removed emitters. The pool is never reset, so
-// reusing these keeps add/remove cycles from draining it.
-#[derive(Default)]
-struct EmitterSetFreeList(Vec<EmitterSets>);
+// Sets handed back by removed emitters. The pool is never reset, so reusing
+// these keeps add/remove cycles from draining it.
+struct SetFreeList<S>(Vec<S>);
 
-impl EmitterSetFreeList {
-    // Pop a spare pair, or allocate a fresh one with `alloc` when none is spare.
-    fn take_or(
-        &mut self,
-        alloc: impl FnOnce() -> RenderResult<EmitterSets>,
-    ) -> RenderResult<EmitterSets> {
+impl<S> SetFreeList<S> {
+    // Pop a spare entry, or allocate a fresh one with `alloc` when none is spare.
+    fn take_or(&mut self, alloc: impl FnOnce() -> RenderResult<S>) -> RenderResult<S> {
         match self.0.pop() {
             Some(sets) => Ok(sets),
             None => alloc(),
         }
     }
 
-    // Return a pair whose emitter is gone and no longer referenced by the GPU.
-    fn recycle(&mut self, sets: EmitterSets) {
+    // Return sets whose emitter is gone and no longer referenced by the GPU.
+    fn recycle(&mut self, sets: S) {
         self.0.push(sets);
     }
 }
@@ -511,7 +492,7 @@ fn create_render_pipeline_layout(
         .map_err(|e| super::error::map_vk_result(e, "particle render pipeline layout"))
 }
 
-fn create_descriptor_pool(device: &VkDevice, frames: usize) -> RenderResult<OwnedDescriptorPool> {
+fn create_descriptor_pool(device: &VkDevice, frames: usize) -> RenderResult<SetPool> {
     let frames = u32::saturating_from(frames);
     let max_emitters = u32::saturating_from(MAX_EMITTERS);
     // One view and one rows set per frame slot, one compute + one render set
@@ -645,14 +626,14 @@ impl VkContext {
         // One dispatch per live emitter; resources are disjoint between
         // emitters so no inter-dispatch barrier is needed.
         rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &resources.pipelines.compute);
-        let Some(&rows_set) = resources.rows_sets.get(frame_idx) else {
+        let Some(rows_set) = resources.rows_sets.get(frame_idx) else {
             return;
         };
         rec.bind_descriptor_sets(
             vk::PipelineBindPoint::COMPUTE,
             &resources.layouts.compute,
             1,
-            std::slice::from_ref(&rows_set),
+            [rows_set],
             &[],
         );
         for emitter in self.state.particles.emitters(&frame) {
@@ -664,7 +645,7 @@ impl VkContext {
                 vk::PipelineBindPoint::COMPUTE,
                 &resources.layouts.compute,
                 0,
-                std::slice::from_ref(&gpu.compute_set),
+                [&gpu.sets.compute],
                 &[],
             );
             rec.push_constants(
@@ -739,7 +720,7 @@ impl VkContext {
                 vk::PipelineBindPoint::GRAPHICS,
                 &resources.layouts.render,
                 0,
-                std::slice::from_ref(&resources.view_sets[frame_idx]),
+                [&resources.view_sets[frame_idx]],
                 &[],
             );
 
@@ -762,7 +743,7 @@ impl VkContext {
                     vk::PipelineBindPoint::GRAPHICS,
                     &resources.layouts.render,
                     1,
-                    std::slice::from_ref(&gpu.render_set),
+                    [&gpu.sets.render],
                     &[],
                 );
                 rec.push_constants(
@@ -833,7 +814,7 @@ impl VkContext {
         let view = self.scene.textures[slot].view;
         for state in self.particle.gpu.iter() {
             if state.texture_slot.min(last) == slot {
-                write_render_albedo_binding(&self.hw.device, state.render_set, view);
+                write_render_albedo_binding(&self.hw.device, &state.sets.render, view);
             }
         }
     }
@@ -841,7 +822,7 @@ impl VkContext {
 
 // Point an emitter's render set at albedo `view`. Its sampler was written with
 // the set.
-fn write_render_albedo_binding(device: &VkDevice, set: vk::DescriptorSet, view: vk::ImageView) {
+fn write_render_albedo_binding(device: &VkDevice, set: &PooledSet, view: vk::ImageView) {
     SetWrites::new(set).sampled_image(1, view).apply(device);
 }
 
@@ -900,7 +881,7 @@ impl EmitterPass for VkContext {
         let tex_idx = record.texture_slot.min(last_tex);
         write_render_albedo_binding(
             &self.hw.device,
-            gpu_state.render_set,
+            &gpu_state.sets.render,
             self.scene.textures[tex_idx].view,
         );
 
@@ -918,8 +899,7 @@ impl EmitterPass for VkContext {
     fn destroy_emitter(&mut self, id: usize) {
         if let Some(state) = self.particle.gpu.take(id) {
             self.wait_idle();
-            self.recycle_emitter_sets(state.sets());
-            drop(state);
+            self.recycle_emitter_sets(state.sets);
         }
     }
 }
@@ -927,33 +907,25 @@ impl EmitterPass for VkContext {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ash::vk::Handle;
-
-    fn sets(n: u64) -> EmitterSets {
-        EmitterSets {
-            compute: vk::DescriptorSet::from_raw(2 * n + 1),
-            render: vk::DescriptorSet::from_raw(2 * n + 2),
-        }
-    }
 
     #[test]
     fn take_allocates_only_when_nothing_is_spare() {
-        let mut list = EmitterSetFreeList::default();
-        assert_eq!(list.take_or(|| Ok(sets(0))).unwrap(), sets(0));
-        list.recycle(sets(7));
+        let mut list = SetFreeList(Vec::new());
+        assert_eq!(list.take_or(|| Ok(0)).unwrap(), 0);
+        list.recycle(7);
         let reused = list.take_or(|| panic!("a spare pair was available"));
-        assert_eq!(reused.unwrap(), sets(7));
+        assert_eq!(reused.unwrap(), 7);
     }
 
     #[test]
     fn add_remove_cycles_past_the_cap_allocate_once_per_live_emitter() {
-        let mut list = EmitterSetFreeList::default();
+        let mut list = SetFreeList(Vec::new());
         let mut allocated = 0u64;
         for _ in 0..3 * MAX_EMITTERS {
             let pair = list
                 .take_or(|| {
                     allocated += 1;
-                    Ok(sets(allocated))
+                    Ok(allocated)
                 })
                 .unwrap();
             list.recycle(pair);
@@ -963,10 +935,10 @@ mod tests {
 
     #[test]
     fn a_failed_allocation_leaves_spares_untouched() {
-        let mut list = EmitterSetFreeList::default();
+        let mut list = SetFreeList(Vec::new());
         let err = list.take_or(|| Err(RenderError::Other("pool exhausted".into())));
         assert!(err.is_err());
-        list.recycle(sets(1));
-        assert_eq!(list.take_or(|| Ok(sets(2))).unwrap(), sets(1));
+        list.recycle(1);
+        assert_eq!(list.take_or(|| Ok(2)).unwrap(), 1);
     }
 }

@@ -44,6 +44,7 @@ const SHADER_COMPILE_SOURCES: &[&str] = &[
     "src/directx/builtin_shaders.rs",
     "src/metal/msl_cache.rs",
     "src/metal/builtin_shaders.rs",
+    "src/metal/world_msl.rs",
     "src/metal/shaders/cull_encode.metal",
     "src/vulkan/builtin_shaders.rs",
 ];

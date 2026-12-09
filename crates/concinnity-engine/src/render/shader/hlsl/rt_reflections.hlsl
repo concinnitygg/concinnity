@@ -184,7 +184,6 @@ StructuredBuffer<uint> cluster_list : register(t12);
 #endif
 #define PROBE_SET probe_set
 #define PROBE_RECORDS probe_records
-#define PROBE_COMPUTE
 #define CLUSTER cluster
 #define CLUSTER_LIST cluster_list
 
@@ -335,7 +334,7 @@ bool rt_surface(float2 uv, out RtSurface s)
     // At a reduced trace resolution each output texel stands for a block of
     // G-buffer pixels; trace from exactly one of them so the surface point is
     // real rather than a blend across an edge.
-    s.uv = reflection_source_uv(uv, texture_size(gbuffer));
+    s.uv = reflection_source_uv(uv, texture_size(gbuffer), rt_params.trace_offset);
     s.base = scene_tex.SampleLevel(scene_tex_sampler, s.uv, 0.0).rgb;
     float4 g = gbuffer.SampleLevel(gbuffer_sampler, s.uv, 0.0);
     if (g.a <= 0.0)
@@ -690,7 +689,7 @@ void rt_reflections_classify_kernel(uint3 id : SV_DispatchThreadID, uint index :
 float3 rt_normal_at(int2 p, float2 size)
 {
     float2 uv = reflection_source_uv((float2(clamp(p, int2(0, 0), int2(size) - 1)) + 0.5) / size,
-                                     texture_size(gbuffer));
+                                     texture_size(gbuffer), rt_params.trace_offset);
     return normalize(gbuffer.SampleLevel(gbuffer_sampler, uv, 0.0).xyz);
 }
 
@@ -826,7 +825,7 @@ void rt_trace_listed(uint2 p, float2 size)
     if (reach <= 0.0)
     {
         marker = REFLECTION_HIT_PAST;
-        bool mirror_listed = rt_params.sky.x > 0.5 && s.roughness < RT_SAMPLE_ROUGHNESS;
+        bool mirror_listed = rt_params.sky_listed > 0.5 && s.roughness < RT_SAMPLE_ROUGHNESS;
         uint layer_i;
         bool rises = level_layers_nearest(rt_params.level.layers, rt_params.cam_pos.xyz, s.pw, s.mirror_w,
                                           layer_i) <= 0.0;
@@ -855,7 +854,7 @@ void rt_trace_listed(uint2 p, float2 size)
             {
                 reach = REFLECTION_HIT_ESCAPED;
                 float sky_share;
-                reflected = env_probes(s.uv, s.pw, s.mirror_w, s.roughness, sky_share);
+                reflected = env_probes(s.uv, s.pw, s.mirror_w, 0.0, s.roughness, sky_share);
                 // A ray that meets a level surface past where it was traced
                 // looks down at it, so its sky is the ground the prefiltered
                 // cube draws under the horizon; only a ray that rises clear of

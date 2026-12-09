@@ -139,6 +139,10 @@ pub(in crate::directx) struct ParticleEmitterGpuState {
     // UAV by the compute kernel and as a structured-buffer SRV by the vertex
     // stage. Resting state: UNORDERED_ACCESS.
     pub pool: ID3D12Resource,
+    // The texture-pool slot the albedo samples, and the heap slot holding its
+    // SRV, re-pointed when that pool slot's texture is replaced.
+    pub texture_slot: usize,
+    pub albedo_srv: D3D12_CPU_DESCRIPTOR_HANDLE,
 }
 
 // Compute root signature for `particle_simulate`:
@@ -303,12 +307,12 @@ impl ParticleResources {
     }
 }
 
-// Allocate the per-emitter GPU state: a zero-initialized pool buffer (UAV),
-// resting in UNORDERED_ACCESS.
-pub(in crate::directx) fn build_emitter_gpu_state(
+// Allocate an emitter's zero-initialized particle pool (UAV), resting in
+// UNORDERED_ACCESS.
+fn build_emitter_pool(
     alloc: &DeviceAllocator,
     record: &ParticleEmitterRecord,
-) -> RenderResult<ParticleEmitterGpuState> {
+) -> RenderResult<ID3D12Resource> {
     let device = alloc.device();
     let slots = u64::from(record.max_particles);
     let pool_bytes = slots * size_of::<GpuParticle>() as u64;
@@ -319,8 +323,7 @@ pub(in crate::directx) fn build_emitter_gpu_state(
     // it to NON_PIXEL_SHADER_RESOURCE around the render pass and back.
     let pool = create_uav_buffer(device, pool_bytes)?;
     zero_default_buffer(alloc, &pool, pool_bytes)?;
-
-    Ok(ParticleEmitterGpuState { pool })
+    Ok(pool)
 }
 
 // Zero-initialize a freshly-created (COMMON) default-heap buffer by uploading
@@ -692,11 +695,11 @@ impl EmitterPass for DxContext {
             id < MAX_EMITTERS,
             "emitter id {id} is past the {MAX_EMITTERS} reserved albedo SRVs"
         );
-        let gpu_state = build_emitter_gpu_state(&self.hw.alloc, record)?;
+        let pool = build_emitter_pool(&self.hw.alloc, record)?;
         let tex_idx = record
             .texture_slot
             .min(self.scene.textures.len().saturating_sub(1));
-        let srv_cpu = D3D12_CPU_DESCRIPTOR_HANDLE {
+        let albedo_srv = D3D12_CPU_DESCRIPTOR_HANDLE {
             // SAFETY: a property query on a live descriptor heap; it only reads.
             ptr: unsafe {
                 self.descriptors
@@ -705,8 +708,15 @@ impl EmitterPass for DxContext {
             }
             .ptr + (base_slot + id) * self.descriptors.srv_descriptor_size,
         };
-        write_texture_srv(&self.hw.device, &self.scene.textures[tex_idx], srv_cpu);
-        self.particle.gpu.set(id, gpu_state);
+        write_texture_srv(&self.hw.device, &self.scene.textures[tex_idx], albedo_srv);
+        self.particle.gpu.set(
+            id,
+            ParticleEmitterGpuState {
+                pool,
+                texture_slot: tex_idx,
+                albedo_srv,
+            },
+        );
         Ok(())
     }
 
@@ -715,5 +725,27 @@ impl EmitterPass for DxContext {
     // between encode passes.
     fn destroy_emitter(&mut self, id: usize) {
         drop(self.particle.gpu.take(id));
+    }
+}
+
+impl DxContext {
+    // Whether any emitter's albedo samples texture-pool `slot`. Emitter SRVs are
+    // single-copy, so a swap of such a slot must drain first.
+    pub(in crate::directx) fn particle_samples_slot(&self, slot: usize) -> bool {
+        self.particle
+            .gpu
+            .iter()
+            .any(|state| state.texture_slot == slot)
+    }
+
+    // Re-point every emitter albedo SRV that samples pool `slot` at its
+    // swapped-in texture. Only legal under a device drain.
+    pub(in crate::directx) fn rewrite_particle_albedo_slot(&self, slot: usize) {
+        let resource = &self.scene.textures[slot];
+        for state in self.particle.gpu.iter() {
+            if state.texture_slot == slot {
+                write_texture_srv(&self.hw.device, resource, state.albedo_srv);
+            }
+        }
     }
 }

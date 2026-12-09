@@ -34,6 +34,7 @@ use crate::upscale_sdk::{SdkLibrary, UpscaleCamera, UpscaleExtent, UpscaleReques
 use crate::vulkan::allocator::DeviceAllocator;
 use crate::vulkan::context::{HDR_FORMAT, VkContext};
 use crate::vulkan::graph_exec::GraphFrameParams;
+use crate::vulkan::instance_exts::names_of;
 use crate::vulkan::owned::VkDevice;
 use crate::vulkan::reactive_mask::REACTIVE_MASK_FORMAT;
 use crate::vulkan::record::Recorder;
@@ -481,7 +482,11 @@ impl UpscaleSdk {
         physical_device: vk::PhysicalDevice,
         already: &[CString],
     ) -> Vec<CString> {
-        let supported = supported_device_extensions(instance, physical_device);
+        // SAFETY: an enumeration query on a live instance handle; it only reads, and ash sizes the
+        // output vector from the count the driver reports.
+        let props = unsafe { instance.enumerate_device_extension_properties(physical_device) }
+            .unwrap_or_default();
+        let supported = names_of(&props);
         let raw: Vec<CString> = match self.choice {
             ResolvedBackend::Xess => self
                 .xess
@@ -490,8 +495,8 @@ impl UpscaleSdk {
             _ => Vec::new(),
         };
         raw.into_iter()
-            .filter(|name| supported.iter().any(|s| s == name))
-            .filter(|name| !already.iter().any(|a| a == name))
+            .filter(|name| supported.contains(&name.as_c_str()))
+            .filter(|name| !already.contains(name))
             .collect()
     }
 
@@ -535,27 +540,6 @@ unsafe fn copy_ext_names(count: u32, exts: *const *const c_char) -> Vec<CString>
         }
     }
     out
-}
-
-// Names of every device extension the physical device exposes, as owned
-// `CString`s for equality checks against SDK-requested names.
-fn supported_device_extensions(
-    instance: &ash::Instance,
-    physical_device: vk::PhysicalDevice,
-) -> Vec<CString> {
-    // SAFETY: an enumeration query on a live instance handle; it only reads, and ash sizes the
-    // output vector from the count the driver reports.
-    let props = unsafe { instance.enumerate_device_extension_properties(physical_device) }
-        .unwrap_or_default();
-    props
-        .iter()
-        .map(|e| {
-            // SAFETY: Vulkan fills `extension_name` with a NUL-terminated string, and the borrow
-            // does not outlive the properties entry it points into.
-            let name = unsafe { CStr::from_ptr(e.extension_name.as_ptr()) };
-            CString::from(name)
-        })
-        .collect()
 }
 
 impl VkContext {

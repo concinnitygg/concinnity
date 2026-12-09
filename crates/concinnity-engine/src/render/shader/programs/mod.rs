@@ -43,7 +43,6 @@ pub mod commands;
 /// with.
 pub mod spd;
 
-/// The per-mip Hi-Z chain Metal and WebGPU build the depth pyramid with.
 pub mod hiz_chain;
 
 /// What every backend compiles for a world `Shader`.
@@ -54,7 +53,6 @@ pub mod vocabulary;
 /// What the Vulkan backend compiles to SPIR-V.
 pub mod vk;
 
-/// What the WebGPU backend compiles to WGSL.
 pub mod web;
 
 #[cfg(test)]
@@ -82,6 +80,11 @@ pub struct ShaderProgram {
     /// pass's sample count and compiles under `USE_MSAA` once per sample count
     /// the backend renders at.
     pub msaa: bool,
+    /// Whether it may take screen derivatives, the implicit ones behind a plain
+    /// `Sample` included. Some GPUs return different derivatives for the same
+    /// partly covered quad from one draw to the next, which flickers what they
+    /// shade. A program that rules them out is held to it on its compiled code.
+    pub screen_derivatives: bool,
 }
 
 impl ShaderProgram {
@@ -202,6 +205,7 @@ mod tests {
         label: "glass_frag_rt.hlsl",
         gates: &["GLASS_RT", "RT_TEXTURED"],
         msaa: true,
+        screen_derivatives: true,
     };
     static PLAIN: ShaderProgram = ShaderProgram {
         file: "glass.hlsl",
@@ -209,6 +213,7 @@ mod tests {
         label: "glass_vert.hlsl",
         gates: &[],
         msaa: false,
+        screen_derivatives: true,
     };
 
     #[test]

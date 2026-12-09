@@ -19,6 +19,10 @@
 //                          (rgb) and this frame's composite weight (a), which
 //                          the blur and composite read in place of the frame's
 //                          own reflection.
+//   REFLECTION_GLASS     - trace resolution: one layer of the glass reflection's
+//                          accumulation, reprojected and clamped like a near
+//                          mirror's. Glass has no G-buffer surface, so history is
+//                          matched by the distance (a) kept beside it.
 //   REFLECTION_BLUR      - reduced resolution: weight-averages the SSR / RT
 //                          resolve target over a roughness-scaled cone into the
 //                          blur target. This is the expensive part (up to 17
@@ -51,7 +55,7 @@
 // mirror at 0 to REFL_BLUR_MAX.
 {REFLECTION_CUT}
 
-#if defined(REFLECTION_TEMPORAL) || defined(REFLECTION_SURFACE)
+#if defined(REFLECTION_TEMPORAL) || defined(REFLECTION_SURFACE) || defined(REFLECTION_GLASS)
 
 {REFLECTION_HIT}
 
@@ -60,8 +64,15 @@ struct ReflectionDenoiseParams
 {
     // This frame's view space into the previous frame's clip space.
     float4x4 reproject;
-    // Rows of this frame's view-to-world rotation.
-    float4 view_to_world[3];
+    // Rows of this frame's view-to-world rotation, with the trace's offset
+    // (`refl_trace_offset`) between them.
+    float3 world_x;
+    float trace_offset_x;
+    float3 world_y;
+    float trace_offset_y;
+    float3 world_z;
+    // Pixels to a trace texel on each axis.
+    float trace_divisor;
     float tan_half_fov_y;
     float aspect;
     // 1 once the history holds an earlier frame.
@@ -79,11 +90,21 @@ static const float REFL_MAX_AGE = 32.0;
 static const float REFL_NORMAL_MATCH = 0.9;
 static const float REFL_DEPTH_MATCH = 0.1;
 
+// Where in its block each texel traced this frame (`reflection_source_uv`).
+float2 refl_trace_offset()
+{
+    return float2(params.trace_offset_x, params.trace_offset_y);
+}
+
 float3 refl_to_world(float3 v)
 {
-    return float3(dot(params.view_to_world[0].xyz, v),
-                  dot(params.view_to_world[1].xyz, v),
-                  dot(params.view_to_world[2].xyz, v));
+    return float3(dot(params.world_x, v), dot(params.world_y, v), dot(params.world_z, v));
+}
+
+// And back.
+float3 refl_to_view(float3 v)
+{
+    return params.world_x * v.x + params.world_y * v.y + params.world_z * v.z;
 }
 
 // A unit vector folded onto the octahedron, in [-1, 1]^2, and back.
@@ -153,6 +174,70 @@ float2 refl_clip_uv(float4 clip)
 [[vk::binding(6, 0)]] Texture2D<float4> rough_tex : register(t6);
 [[vk::binding(13, 0)]] SamplerState rough_tex_samp : register(s6);
 
+#elif defined(REFLECTION_GLASS)
+
+// 0 = this frame's layer (rgb = radiance, a = the glass's distance from the
+// camera, 0 where there is none); 1 = how far behind the glass each texel's
+// reflection appears (r) and how far it moved with the glass (gba, world); 2 =
+// last frame's accumulation of the layer.
+[[vk::binding(0, 0)]] Texture2D<float4> reflection : register(t0);
+[[vk::binding(3, 0)]] SamplerState reflection_samp : register(s0);
+[[vk::binding(1, 0)]] Texture2D<float4> hits : register(t1);
+[[vk::binding(4, 0)]] SamplerState hits_samp : register(s1);
+[[vk::binding(2, 0)]] Texture2D<float4> history : register(t2);
+[[vk::binding(5, 0)]] SamplerState history_samp : register(s2);
+
+#endif
+
+#if defined(REFLECTION_TEMPORAL) || defined(REFLECTION_GLASS)
+
+// The least share this frame takes, for a mirror (x) and at the roughness cut
+// (y): a mirror's reflection moves with whatever it shows, so it renews fast.
+static const float2 REFL_MIN_SHARE = float2(0.2, 0.04);
+// How many standard deviations of this frame's neighborhood the history may
+// stray, for a mirror (x) and at the cut (y), whose single draws scatter wider.
+static const float2 REFL_CLAMP_SIGMA = float2(1.0, 2.5);
+
+// This frame's texels around one, summed for `refl_clamp`.
+struct ReflNeighborhood
+{
+    float3 sum;
+    float3 squares;
+    float count;
+};
+
+void refl_gather(inout ReflNeighborhood around, float3 radiance)
+{
+    around.sum += radiance;
+    around.squares += radiance * radiance;
+    around.count += 1.0;
+}
+
+// `last` held within `sigmas` standard deviations of the texels `around`.
+float3 refl_clamp(float3 last, ReflNeighborhood around, float sigmas)
+{
+    if (around.count <= 0.0)
+    {
+        return last;
+    }
+    float3 mean = around.sum / around.count;
+    float3 reach = sigmas * sqrt(max(around.squares / around.count - mean * mean, (float3)(0.0)));
+    return clamp(last, mean - reach, mean + reach);
+}
+
+// Where what the mirror at view position `pv` reflects, appearing `hit` behind
+// it after the mirror's own motion moved it by `moved`, was last frame. False
+// when that was behind the camera.
+bool refl_virtual_uv(float3 pv, float hit, float3 moved, out float2 prev_uv)
+{
+    float3 ray = normalize(pv);
+    float4 clip = hit >= REFLECTION_HIT_ESCAPED
+        ? mul(params.reproject, float4(ray - moved / REFLECTION_HIT_ESCAPED, 0.0))
+        : mul(params.reproject, float4(pv + ray * hit - moved, 1.0));
+    prev_uv = refl_clip_uv(clip);
+    return clip.w > 0.0;
+}
+
 #endif
 
 #if defined(REFLECTION_TEMPORAL) || defined(REFLECTION_SURFACE)
@@ -194,7 +279,7 @@ float2 refl_moved_uv(float2 uv, float3 pv, out float depth)
 [shader("pixel")]
 float4 reflection_surface_fragment([[vk::location(0)]] float2 uv : TEXCOORD0) : SV_Target
 {
-    float2 su = reflection_source_uv(uv, texture_size(gbuffer));
+    float2 su = reflection_source_uv(uv, texture_size(gbuffer), refl_trace_offset());
     float4 g = gbuffer.Sample(gbuffer_samp, su);
     if (g.a <= 0.0)
     {
@@ -210,15 +295,12 @@ float4 reflection_surface_fragment([[vk::location(0)]] float2 uv : TEXCOORD0) : 
 
 #elif defined(REFLECTION_TEMPORAL)
 
-// The least share this frame takes, for a mirror (x) and at the roughness cut
-// (y): a mirror's reflection moves with whatever it shows, so it renews fast.
-static const float2 REFL_MIN_SHARE = float2(0.2, 0.04);
-// How many standard deviations of this frame's neighborhood the history may
-// stray, for a mirror (x) and at the cut (y), whose single draws scatter wider.
-static const float2 REFL_CLAMP_SIGMA = float2(1.0, 2.5);
 // Roughness below which the history is first sought where the reflected
 // point appeared, behind the mirror.
 static const float REFL_VIRTUAL_ROUGHNESS = 0.15;
+// How far (one less the cosine) a block's normals may part before its history
+// is wholly anchored at its center, about 5 degrees.
+static const float REFL_UNEVEN = 0.004;
 
 // Last frame's accumulation at `prev_uv` and the frames it holds: its four
 // nearest texels, each by its bilinear share, over those where last frame
@@ -268,6 +350,20 @@ bool refl_history_at(float2 prev_uv, float3 n, float depth, float tolerance,
     return all(float_is_finite(radiance));
 }
 
+// How unevenly the block about `uv`, `block` across, faces: 0 where its quarters
+// all face along the traced pixel's unit normal `n`, 1 from REFL_UNEVEN on.
+float refl_unevenness(float2 uv, float2 block, float3 n)
+{
+    float facing = 1.0;
+    for (int i = 0; i < 4; i++)
+    {
+        float2 quarter = float2(float(i & 1), float(i >> 1)) - 0.5;
+        float3 q = gbuffer.Sample(gbuffer_samp, uv + 0.5 * quarter * block).xyz;
+        facing = min(facing, dot(q, n) / max(length(q), 1e-4));
+    }
+    return saturate((1.0 - facing) / REFL_UNEVEN);
+}
+
 [shader("pixel")]
 float4 reflection_temporal_fragment([[vk::location(0)]] float2 vertex_uv : TEXCOORD0,
                                     float4 pixel : SV_Position) : SV_Target
@@ -277,7 +373,8 @@ float4 reflection_temporal_fragment([[vk::location(0)]] float2 vertex_uv : TEXCO
     float4 cur = reflection.Load(int3(p, 0));
     float2 hit = hits.Load(int3(p, 0)).rg;
     float2 full = texture_size(gbuffer);
-    float2 su = reflection_source_uv((float2(p) + 0.5) / float2(size), full);
+    float2 uv = (float2(p) + 0.5) / float2(size);
+    float2 su = reflection_source_uv(uv, full, refl_trace_offset());
     float4 g = gbuffer.Sample(gbuffer_samp, su);
     if (cur.a <= 0.0 || g.a <= 0.0)
     {
@@ -288,12 +385,16 @@ float4 reflection_temporal_fragment([[vk::location(0)]] float2 vertex_uv : TEXCO
     float3 pv = refl_view_pos(su, g.a);
     float3 n = refl_to_world(normalize(g.xyz));
     bool deferred = hit.g > 0.5;
+    // Anchored history holds its block's average about the block's center: it is
+    // sought as far from where the traced pixel was as that center lies from the
+    // pixel. A rough, even surface seeks it at the pixel instead, which mixes the
+    // neighbors' draws in as the pixel moves about the block.
+    bool near_mirror = roughness < REFL_VIRTUAL_ROUGHNESS;
+    float2 anchor = (uv - su) * (near_mirror ? 1.0 : refl_unevenness(uv, 1.0 / float2(size), normalize(g.xyz)));
 
     // This frame's neighborhood, over the texels that took their whole
     // reflection this frame.
-    float3 m1 = (float3)(0.0);
-    float3 m2 = (float3)(0.0);
-    float taken = 0.0;
+    ReflNeighborhood around = (ReflNeighborhood)0;
     for (int dy = -1; dy <= 1; dy++)
     {
         for (int dx = -1; dx <= 1; dx++)
@@ -302,9 +403,7 @@ float4 reflection_temporal_fragment([[vk::location(0)]] float2 vertex_uv : TEXCO
             float4 c = reflection.Load(q);
             if (c.a > 0.0 && hits.Load(q).g < 0.5)
             {
-                m1 += c.rgb;
-                m2 += c.rgb * c.rgb;
-                taken += 1.0;
+                refl_gather(around, c.rgb);
             }
         }
     }
@@ -312,27 +411,21 @@ float4 reflection_temporal_fragment([[vk::location(0)]] float2 vertex_uv : TEXCO
     float3 last = (float3)(0.0);
     float age = 0.0;
     bool found = false;
-    if (roughness < REFL_VIRTUAL_ROUGHNESS)
+    if (near_mirror)
     {
-        float3 ray = normalize(pv);
-        float4 clip = hit.r >= REFLECTION_HIT_ESCAPED
-            ? mul(params.reproject, float4(ray, 0.0))
-            : mul(params.reproject, float4(pv + ray * hit.r, 1.0));
-        found = clip.w > 0.0
-            && refl_history_at(refl_clip_uv(clip), n, g.a, 2.0 * REFL_DEPTH_MATCH, last, age);
+        float2 virtual_uv;
+        found = refl_virtual_uv(pv, hit.r, (float3)(0.0), virtual_uv)
+            && refl_history_at(virtual_uv + anchor, n, g.a, 2.0 * REFL_DEPTH_MATCH, last, age);
     }
     if (!found)
     {
         float depth;
         float2 prev_uv = refl_moved_uv(su, pv, depth);
-        found = refl_history_at(prev_uv, n, depth, REFL_DEPTH_MATCH, last, age);
+        found = refl_history_at(prev_uv + anchor, n, depth, REFL_DEPTH_MATCH, last, age);
     }
-    if (found && taken > 0.0)
+    if (found)
     {
-        float3 mean = m1 / taken;
-        float3 sigma = sqrt(max(m2 / taken - mean * mean, (float3)(0.0)));
-        float3 reach = lerp(REFL_CLAMP_SIGMA.x, REFL_CLAMP_SIGMA.y, t_rough) * sigma;
-        last = clamp(last, mean - reach, mean + reach);
+        last = refl_clamp(last, around, lerp(REFL_CLAMP_SIGMA.x, REFL_CLAMP_SIGMA.y, t_rough));
     }
 
     if (deferred)
@@ -365,6 +458,102 @@ float4 reflection_temporal_fragment([[vk::location(0)]] float2 vertex_uv : TEXCO
         return cur;
     }
     float share = max(1.0 / (age + 1.0), lerp(REFL_MIN_SHARE.x, REFL_MIN_SHARE.y, t_rough));
+    return float4(lerp(last, cur.rgb, share), cur.a);
+}
+
+#elif defined(REFLECTION_GLASS)
+
+// The share this frame takes where its history lay GLASS_MOVING_TEXELS or more
+// away: each frame's resampling softens a moving history, and where a curved
+// surface's lay is only estimated.
+static const float GLASS_MOVING_SHARE = 0.65;
+static const float GLASS_MOVING_TEXELS = 4.0;
+
+// Last frame's accumulation at `prev_uv`: its four nearest texels, each by its
+// bilinear share, over those whose glass lay within `tolerance` of `dist` from
+// the camera.
+bool glass_history_at(float2 prev_uv, float dist, float tolerance, out float3 radiance)
+{
+    radiance = (float3)(0.0);
+    if (params.history_valid < 0.5 || any(prev_uv <= 0.0) || any(prev_uv >= 1.0))
+    {
+        return false;
+    }
+    int2 size = int2(texture_size(history));
+    float2 pos = prev_uv * float2(size) - 0.5;
+    int2 base = int2(floor(pos));
+    float2 f = pos - floor(pos);
+    float sum_w = 0.0;
+    for (int i = 0; i < 4; i++)
+    {
+        int2 o = int2(i & 1, i >> 1);
+        float4 h = history.Load(int3(clamp(base + o, int2(0, 0), size - 1), 0));
+        float2 axis = lerp(1.0 - f, f, float2(o));
+        if (h.a > 0.0 && abs(h.a - dist) <= tolerance * dist)
+        {
+            radiance += h.rgb * (axis.x * axis.y);
+            sum_w += axis.x * axis.y;
+        }
+    }
+    if (sum_w < 1e-3)
+    {
+        return false;
+    }
+    radiance /= sum_w;
+    return all(float_is_finite(radiance));
+}
+
+// The accumulation stands for its block's center, so history is sought as far
+// from where the traced pixel was as that center lies from the pixel. A layer
+// holds its radiance before exposure, so history needs no rescaling.
+[shader("pixel")]
+float4 reflection_glass_fragment([[vk::location(0)]] float2 vertex_uv : TEXCOORD0,
+                                 float4 pixel : SV_Position) : SV_Target
+{
+    int2 p = int2(pixel.xy);
+    int2 size = int2(texture_size(reflection));
+    float4 cur = reflection.Load(int3(p, 0));
+    if (cur.a <= 0.0)
+    {
+        return (float4)(0.0);
+    }
+    float2 anchor = -refl_trace_offset() / (float2(size) * params.trace_divisor);
+    float2 su = (float2(p) + 0.5) / float2(size) - anchor;
+    float3 pv = normalize(refl_view_pos(su, 1.0)) * cur.a;
+
+    float3 last;
+    float2 prev_uv;
+    float4 image = hits.Load(int3(p, 0));
+    bool found = refl_virtual_uv(pv, image.r, refl_to_view(image.gba), prev_uv)
+        && glass_history_at(prev_uv + anchor, cur.a, 2.0 * REFL_DEPTH_MATCH, last);
+    if (!found)
+    {
+        // The glass itself, and how far from last frame's camera it lay.
+        float4 clip = mul(params.reproject, float4(pv, 1.0));
+        prev_uv = refl_clip_uv(clip);
+        found = clip.w > 0.0
+            && glass_history_at(prev_uv + anchor, length(refl_view_pos(prev_uv, clip.w)), REFL_DEPTH_MATCH, last);
+    }
+    if (!found)
+    {
+        return cur;
+    }
+
+    ReflNeighborhood around = (ReflNeighborhood)0;
+    for (int dy = -1; dy <= 1; dy++)
+    {
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            float4 c = reflection.Load(int3(clamp(p + int2(dx, dy), int2(0, 0), size - 1), 0));
+            if (c.a > 0.0 && abs(c.a - cur.a) <= REFL_DEPTH_MATCH * cur.a)
+            {
+                refl_gather(around, c.rgb);
+            }
+        }
+    }
+    last = refl_clamp(last, around, REFL_CLAMP_SIGMA.x);
+    float travel = length((prev_uv + anchor) * float2(size) - float2(p) - 0.5);
+    float share = lerp(REFL_MIN_SHARE.x, GLASS_MOVING_SHARE, saturate(travel / GLASS_MOVING_TEXELS));
     return float4(lerp(last, cur.rgb, share), cur.a);
 }
 
@@ -432,9 +621,10 @@ struct ReflectionEnvParams
     // IBL prefilter cubemap mip count; 0 when none is bound.
     float prefilter_mip_count;
     float pre_exposure;
-    float _pad0;
-    float _pad1;
-    float _pad2;
+    float _pad;
+    // Where in its block each texel of a reduced trace traced this frame
+    // (`reflection_source_uv`).
+    float2 trace_offset;
     // Camera-to-world.
     float4x4 inv_view;
     // Rows of the rotation from world space into the sky cube's baked frame,
@@ -553,7 +743,7 @@ float4 reflection_at(float2 uv, float depth, float3 n)
             float2 o = float2(float(i), float(j));
             float2 tap = (base + o + 0.5) / low;
             float2 axis = lerp(1.0 - f, f, o);
-            float4 g = gbuffer.Sample(gbuffer_samp, reflection_source_uv(tap, full));
+            float4 g = gbuffer.Sample(gbuffer_samp, reflection_source_uv(tap, full, env.trace_offset));
             float similarity = 0.0;
             if (g.a > 0.0)
             {
@@ -625,5 +815,5 @@ float4 reflection_composite_fragment([[vk::location(0)]] float2 uv : TEXCOORD0) 
 }
 
 #else
-#error "reflection.hlsl: define REFLECTION_SURFACE, REFLECTION_TEMPORAL, REFLECTION_BLUR or REFLECTION_COMPOSITE"
+#error "reflection.hlsl: define REFLECTION_SURFACE, REFLECTION_TEMPORAL, REFLECTION_GLASS, REFLECTION_BLUR or REFLECTION_COMPOSITE"
 #endif

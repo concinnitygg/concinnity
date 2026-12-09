@@ -119,12 +119,7 @@ fn a_lost_device_stops_with_its_detail() {
         detail: "gone".to_string(),
     });
     assert_eq!(outcome.result, StepResult::Stop);
-    assert!(
-        outcome
-            .device_lost
-            .as_deref()
-            .is_some_and(|d| d.contains("gone"))
-    );
+    assert!(outcome.device_lost().is_some_and(|d| d.contains("gone")));
 }
 
 // The capture each drawn frame asked the backend for, after a draw that
@@ -365,7 +360,7 @@ fn a_device_lost_by_a_replayed_op_stops_before_the_draw() {
     assert_eq!(outcome.result, StepResult::Stop);
     assert!(
         outcome
-            .device_lost
+            .device_lost()
             .is_some_and(|m| m.contains("chunk remove"))
     );
     let drew = state
@@ -374,4 +369,19 @@ fn a_device_lost_by_a_replayed_op_stops_before_the_draw() {
         .iter()
         .any(|c| matches!(c, Call::DrawFrame { .. }));
     assert!(!drew, "nothing is drawn on a lost device");
+}
+
+#[test]
+fn a_closed_window_stops_the_run_and_says_so() {
+    let (state, mut backend) = recording_backend();
+    state.lock().window_closed = true;
+    let outcome = submit(
+        &mut FramePolicy::default(),
+        &mut RenderSnapshot::default(),
+        &mut backend,
+        no_clock,
+    );
+    assert_eq!(outcome.result, StepResult::Stop);
+    assert_eq!(outcome.stopped, Some(StopCause::WindowClosed));
+    assert!(outcome.device_lost().is_none());
 }

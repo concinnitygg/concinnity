@@ -6,7 +6,8 @@ What a [HitRegion](HitRegion.md) click or a [KeyBinding](KeyBinding.md) press do
 
 An action that names nothing is written as its name; one that names
 something is an object with the action as its only key, e.g.
-`{"show": "pause"}`.
+`{"show": "pause"}`. A `setting:` binding names a
+[SettingKey](SettingKey.md), e.g. `setting:vsync`.
 
 ## Values
 

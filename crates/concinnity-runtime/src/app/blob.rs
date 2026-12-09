@@ -27,9 +27,16 @@ pub enum WorldLoadError {
 
 /// A world that reads its compiled payloads from `blob`. The world names the
 /// payload store only through its access seam, so this is where the blob file
-/// format meets it.
+/// format meets it. A world read from blob files holds their
+/// [`BlobLayout`](concinnity_host::store::blob::BlobLayout) as a resource, which
+/// streaming reads payloads back through.
 pub fn world_from(blob: BlobData) -> World {
-    World::from_payloads(Box::new(blob))
+    let layout = blob.layout().cloned();
+    let mut world = World::from_payloads(Box::new(blob));
+    if let Some(layout) = layout {
+        world.insert_resource(layout);
+    }
+    world
 }
 
 // Load the primary blob, resolve every stored def to a `ComponentAsset`, and

@@ -42,7 +42,15 @@ use crate::components::{
 ///     ..Default::default()
 /// };
 /// ```
-#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default, deny_unknown_fields)]
 pub struct GraphicsConfig {
     /// Frames in flight, display sync and the frame-rate cap.

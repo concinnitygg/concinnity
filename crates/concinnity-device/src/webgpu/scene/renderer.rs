@@ -711,6 +711,7 @@ fn depth_target(device: &wgpu::Device, size: (u32, u32)) -> wgpu::TextureView {
             format: DEPTH_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
         .create_view(&wgpu::TextureViewDescriptor::default())
 }

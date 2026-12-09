@@ -6,7 +6,7 @@ use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 /// Cloneable one-shot cancellation flag. The run loop polls `is_canceled`
-/// each tick; signal handlers and debug servers call `cancel` to stop it.
+/// each tick; signal handlers and dev tools call `cancel` to stop it.
 #[derive(Debug, Clone, Default)]
 pub struct ShutdownToken(Arc<AtomicBool>);
 

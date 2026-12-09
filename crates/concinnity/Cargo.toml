@@ -24,6 +24,11 @@ required-features = ["editor"]
 doc = false
 
 [[bin]]
+name = "concinnity-editor"
+required-features = ["editor"]
+doc = false
+
+[[bin]]
 name = "concinnity-player"
 required-features = ["std"]
 
@@ -33,6 +38,12 @@ required-features = ["editor"]
 
 [[test]]
 name = "render_tour"
+harness = false
+required-features = ["editor"]
+
+[[test]]
+name = "session_rounds"
+harness = false
 required-features = ["editor"]
 
 [[example]]
@@ -67,6 +78,7 @@ concinnity-cook = { workspace = true, optional = true }
 concinnity-dev = { workspace = true, optional = true }
 
 [dev-dependencies]
+concinnity-engine = { workspace = true, features = ["test-support"] }
 concinnity-testing = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }

@@ -1,7 +1,7 @@
 //! The CPU-side scene every graphics backend draws from: the draw list, the
 //! camera view, the light block, the skinned slots, the material parameter
 //! table, the live fog, the reflection-probe book, the runtime decals and
-//! particle emitters, the model-history tracker, the placement of streamed
+//! particle emitters, the model-history trackers, the placement of streamed
 //! geometry in the shared vertex and index buffers, and the flags that tell
 //! the GPU side what to rebuild.
 //!
@@ -32,6 +32,7 @@ use crate::render::particles::ParticleSystem;
 use crate::render::probe::book::ProbeBook;
 use crate::render::slots::skinned_slots::SkinnedSlots;
 use crate::render::temporal::model_history::ModelHistory;
+use crate::render::transparent::SeeThroughHistory;
 use crate::render::uniforms::canopy::CanopyParams;
 use crate::transform::IDENTITY;
 
@@ -72,6 +73,8 @@ pub struct SceneState {
     /// Which cull records hold a usable previous-frame transform. Interior
     /// mutability because a backend records its draw-args build from `&self`.
     pub model_history: RefCell<ModelHistory>,
+    /// Where the last frame drew each see-through mesh.
+    pub see_through: SeeThroughHistory,
     /// Where streamed meshes and chunks sit in the shared geometry buffers.
     pub placement: GeometryPlacement,
     /// What the GPU side must rebuild before the next frame reads the scene.
@@ -111,6 +114,7 @@ impl SceneState {
             particles: ParticleSystem::new(),
             probes: ProbeBook::new(),
             model_history: RefCell::new(ModelHistory::new()),
+            see_through: SeeThroughHistory::default(),
             placement: GeometryPlacement::default(),
             gpu_dirty: GpuDirty::default(),
             planet_chunks: BTreeMap::new(),

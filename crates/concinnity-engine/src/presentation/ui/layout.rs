@@ -11,7 +11,16 @@ use hashbrown::{HashMap, HashSet};
 
 /// How a [Layout](#layout) arranges its children.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, Vocabulary,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    Vocabulary,
+    crate::blob::BlobForm,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum LayoutDirection {
@@ -30,7 +39,16 @@ pub enum LayoutDirection {
 /// Where a [Layout](#layout)'s children sit along an axis when they leave space
 /// over.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, Vocabulary,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    Vocabulary,
+    crate::blob::BlobForm,
 )]
 #[serde(rename_all = "kebab-case")]
 pub enum LayoutAlign {
@@ -52,7 +70,16 @@ pub enum LayoutAlign {
 
 /// Where a root [Layout](#layout) sits on its screen.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, Vocabulary,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    Vocabulary,
+    crate::blob::BlobForm,
 )]
 #[serde(rename_all = "kebab-case")]
 pub enum LayoutAnchor {
@@ -106,7 +133,16 @@ impl LayoutAnchor {
 
 /// How one axis of a [Layout](#layout) child is sized: `"fit"`, `{"fixed": 120}`,
 /// or `{"fill": 1}`.
-#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::blob::BlobForm,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum LayoutSize {
     /// To its content: a label to its measured text, an element to its own
@@ -184,6 +220,7 @@ impl RefTarget for LayoutItem {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct LayoutChild {
@@ -248,6 +285,7 @@ pub struct LayoutChild {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 #[expect(

@@ -13,11 +13,15 @@ use concinnity_core::math::sqrt;
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct ConstraintPoint {
     /// Offset from each body's center to the contact, as of the top of the
-    /// step. Impulses are applied at these fixed arms; only the separation
-    /// estimate rotates them with the body as the substeps advance.
+    /// step. Impulses are applied at these fixed arms.
     anchor_a: Vec3,
     anchor_b: Vec3,
-    /// The separation the anchors imply at zero displacement, so the current
+    /// Offset from each body's center to the part of it the contact turns
+    /// with: the surface point of a box, the axis of a capsule, the center of a
+    /// ball, whose surface rolls past the contact without moving it.
+    core_a: Vec3,
+    core_b: Vec3,
+    /// The separation the cores imply at zero displacement, so the current
     /// separation is this plus how far the bodies have moved apart.
     base_separation: f32,
     tangent_mass: [f32; 2],
@@ -148,10 +152,15 @@ pub(crate) fn prepare(
             .zip(manifold.points())
             .zip(&anchors)
         {
+            let half_gap = 0.5 * point.separation;
+            let core_a = ra - normal * (half_gap + body_a.rounding);
+            let core_b = rb + normal * (half_gap + body_b.rounding);
             *slot = ConstraintPoint {
                 anchor_a: ra,
                 anchor_b: rb,
-                base_separation: point.separation - (rb - ra).dot(normal),
+                core_a,
+                core_b,
+                base_separation: point.separation - (core_b - core_a).dot(normal),
                 tangent_mass: [
                     effective_mass(&body_a, &body_b, ra, rb, tangent0),
                     effective_mass(&body_a, &body_b, ra, rb, tangent1),
@@ -374,10 +383,10 @@ pub(crate) fn apply_restitution(
     }
 }
 
-/// How far apart a point's two anchors are along the normal now, with each
-/// anchor carried by its body's motion and rotation since the top of the step.
+/// How far apart the two surfaces at a point are along the normal now, with each
+/// core carried by its body's motion and rotation since the top of the step.
 ///
-/// The rotated anchors are only a measurement. Applying impulses there instead
+/// The rotated cores are only a measurement. Applying impulses there instead
 /// would move a rolling body's support off its center and let the normal push
 /// drive the roll, so the impulses stay on the fixed arms.
 fn current_separation(
@@ -386,8 +395,8 @@ fn current_separation(
     b: &SolverBody,
     normal: Vec3,
 ) -> f32 {
-    let reach_a = a.delta_position + a.delta_rotation.rotate(point.anchor_a);
-    let reach_b = b.delta_position + b.delta_rotation.rotate(point.anchor_b);
+    let reach_a = a.delta_position + a.delta_rotation.rotate(point.core_a);
+    let reach_b = b.delta_position + b.delta_rotation.rotate(point.core_b);
     (reach_b - reach_a).dot(normal) + point.base_separation
 }
 

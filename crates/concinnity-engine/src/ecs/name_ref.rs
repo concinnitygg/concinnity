@@ -14,6 +14,7 @@ use core::marker::PhantomData;
 use alloc::string::String;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::blob::{BlobForm, FormHasher};
 use crate::ecs::asset_fields::ReferenceField;
 use crate::ecs::reference::RefTarget;
 
@@ -143,6 +144,12 @@ impl<'de, T: RefTarget> Deserialize<'de> for NameRef<T> {
             return String::deserialize(d).map(Self::new);
         }
         Option::<String>::deserialize(d).map(|name| Self::new(name.unwrap_or_default()))
+    }
+}
+
+impl<T: RefTarget + 'static> BlobForm for NameRef<T> {
+    fn describe(form: &mut FormHasher) {
+        String::describe(form);
     }
 }
 

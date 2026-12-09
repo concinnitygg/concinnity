@@ -17,6 +17,7 @@ use core::marker::PhantomData;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::blob::{BlobForm, FormHasher};
 use crate::ecs::asset_id::AssetId;
 
 /// What a [`Ref<T>`] may point at: the registry names of the asset types that
@@ -135,6 +136,12 @@ impl<T: RefTarget> Serialize for Ref<T> {
 impl<'de, T: RefTarget> Deserialize<'de> for Ref<T> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         AssetId::deserialize(d).map(Self::new)
+    }
+}
+
+impl<T: RefTarget + 'static> BlobForm for Ref<T> {
+    fn describe(form: &mut FormHasher) {
+        AssetId::describe(form);
     }
 }
 

@@ -398,7 +398,7 @@ impl Runtime {
 
     // Compute the process thread + memory budgets from the host machine and the
     // world's `AppConfig` overrides, size the shared job pool, and publish both
-    // as world resources (read by the debug server and, later, the streaming
+    // as world resources (read by the API and, later, the streaming
     // budget enforcement). Runs before `world.start(SYSTEMS)` so the pool is sized
     // before the first system uses it. Idempotent: a second start (the editor's
     // live rebuild) recomputes the same values and the pool sizing no-ops.

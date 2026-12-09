@@ -8,7 +8,7 @@
 // probe cube array and its sampler. A shader that sees the camera's cluster
 // grid also defines `CLUSTER` (the bound ClusterParams) and `CLUSTER_LIST` (the
 // per-cluster lists), which lets it read only the probes binned into a
-// fragment's cluster. A compute kernel defines `PROBE_COMPUTE`.
+// fragment's cluster.
 // Nothing here may spell either marker -- the splice would reintroduce it.
 
 // The probe cube mip a surface of `roughness` reflects at: the cubes carry
@@ -18,7 +18,6 @@ float probe_lod(float roughness)
     return roughness * (float(PROBE_SET.mip_count) - 1.0);
 }
 
-#ifndef PROBE_COMPUTE
 // How far reflection ray `R` sweeps across one pixel, in radians: the
 // geometric mean of its footprint's two axes. A curved mirror's rim sweeps
 // far along one axis only, and blurring both by the longer grays it out.
@@ -26,22 +25,13 @@ float reflection_sweep(float3 R)
 {
     return sqrt(length(ddx(R)) * length(ddy(R)));
 }
-#endif
 
-// The probe cube mip a reflection ray `R` reads at: `lod`, widened by how many
-// cube texels the ray sweeps across one pixel (`reflection_sweep`), which
-// grows at grazing or distant angles. It follows the ray itself rather than
-// the box-projected direction, which kinks across a box face. A compute
-// kernel (PROBE_COMPUTE) has no pixel derivatives, so it reads at `lod`.
-float probe_footprint_lod(float3 R, float lod)
+// The mip a ray reads a cube of `size` texels a face at: `lod`, widened by how
+// many texels the ray crosses as it sweeps `sweep` radians across one pixel,
+// which grows at grazing or distant angles.
+float cube_footprint_lod(float lod, float sweep, uint size)
 {
-#ifdef PROBE_COMPUTE
-    return lod;
-#else
-    uint size, height, slices;
-    probe_cubes.GetDimensions(size, height, slices);
-    return lod + max(log2(reflection_sweep(R) * 0.5 * float(size)), 0.0);
-#endif
+    return lod + log2(max(sweep * 0.5 * float(size), 1.0));
 }
 
 // Slice `i` of the probe cube array at mip `lod`: the radiance its capture
@@ -305,9 +295,12 @@ float3 probe_mask_specular_at(ProbeMask probes, float3 world_pos, float3 R, floa
 }
 
 // As `probe_mask_specular_at`, at the roughness mip `lod` widened by the
-// ray's footprint (`probe_footprint_lod`).
-float3 probe_mask_specular(ProbeMask probes, float3 world_pos, float3 R, float lod,
+// `sweep` of the ray itself (`cube_footprint_lod`) rather than of the
+// box-projected direction, which kinks across a box face.
+float3 probe_mask_specular(ProbeMask probes, float3 world_pos, float3 R, float lod, float sweep,
                            out float sky_share)
 {
-    return probe_mask_specular_at(probes, world_pos, R, probe_footprint_lod(R, lod), sky_share);
+    uint size, height, slices;
+    probe_cubes.GetDimensions(size, height, slices);
+    return probe_mask_specular_at(probes, world_pos, R, cube_footprint_lod(lod, sweep, size), sky_share);
 }

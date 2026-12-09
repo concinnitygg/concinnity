@@ -59,6 +59,12 @@ pub(in crate::directx) fn activate() -> Option<&'static Path> {
     }
 }
 
+// The version of the Agility runtime the process's D3D12 runs on; `None` when
+// the OS runtime stays.
+pub(in crate::directx) fn version() -> Option<u32> {
+    activate().map(|_| SDK_VERSION)
+}
+
 // Log which D3D12 runtime the process runs on.
 pub(in crate::directx) fn log_outcome() {
     match activation() {

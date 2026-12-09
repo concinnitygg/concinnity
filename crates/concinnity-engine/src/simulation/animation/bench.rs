@@ -31,6 +31,7 @@ fn skeleton() -> Skeleton {
                 rotation_deg: [0.0, 0.0, if i % 4 == 0 { 5.0 } else { 0.0 }],
                 scale: [1.0, 1.0, 1.0],
             },
+            inverse_bind: None,
         })
         .collect();
     Skeleton::new(joints)

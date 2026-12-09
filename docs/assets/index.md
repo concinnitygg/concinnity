@@ -60,7 +60,7 @@
 - [PhysicsJoint](PhysicsJoint.md) - A physics constraint connecting two [Prop](Prop.md)s that own a `collider`.
 - [Planet](Planet.md) - A whole world to stand on: a sphere of ground around `center`, raised into hills and continents and sunk into ocean basins, rendered with `material`, and pulling every body toward its center.
 - [PlanetGround](PlanetGround.md) - The ground sculpted into one square of a [`Planet`](Planet.md): how far it is raised or lowered, and how much of the generated hills it keeps, at 33 by 33 points spread evenly across the square.
-- [PointLight](PointLight.md) - A spherical point light with quadratic distance attenuation.
+- [PointLight](PointLight.md) - A light shining equally in every direction from one point.
 - [Prefab](Prefab.md) - A reusable template of [Prop](Prop.md)s, [`PointLight`](PointLight.md)s, and nested prefabs.
 - [ProceduralMesh](ProceduralMesh.md) - Geometry built by a named generator at compile time. Use for standard shapes.
 - [Prop](Prop.md) - A scene object: places geometry at a world-space transform.
@@ -194,6 +194,7 @@
 - [ScreenSpace](ScreenSpace.md) - Where a [Screen](Screen.md)'s elements are laid out.
 - [ScrollGroup](ScrollGroup.md) - A collapsible group of rows inside a [`ScrollPanel`](ScrollPanel.md).
 - [ScrollRow](ScrollRow.md) - One row inside a [`ScrollPanel`](ScrollPanel.md): the elements that move together, the row's height, and the collapsible group it belongs to.
+- [SettingKey](SettingKey.md) - A setting is a choice a player can change while the app runs, from the settings menu or the stored settings file.
 - [SettingsProfile](SettingsProfile.md) - Which settings screen a [`MainMenu`](MainMenu.md)'s `"settings"` item builds.
 - [ShadowUpdate](ShadowUpdate.md) - How often each cascaded-shadow-map slice is re-rendered. The shadow pass re-rasterizes all scene geometry into every cascade, so it is one of the heavier passes; updating distant cascades less often cuts that cost.
 - [Shadows](Shadows.md) - Cascaded shadow maps for the world's directional lights: their resolution, how far from the camera they reach, how many cascades split that range, how often each is re-rendered, and how far a coarse far shadow reaches past them. The `shadows` section of [`GraphicsConfig`](GraphicsConfig.md); a field left unset takes the default below.

@@ -24,10 +24,11 @@ use crate::render::frame::extract::PickCandidate;
 use crate::render::material_entry::{MaterialEntry, resolve_material_slots};
 use crate::resource::SkinnedMeshTable;
 use crate::simulation::animation::character_shape;
-use crate::simulation::animation::skeleton::Skeleton;
+use crate::simulation::animation::skeleton::{Skeleton, blend_skin_matrices};
 use crate::simulation::animation::skinned_mesh_map::{
     SkinnedMeshMorphNames, SkinnedMeshNameIndex, SkinnedMeshSkinIndex,
 };
+use crate::transform::mat4_transform_point;
 
 /// One skinned mesh's decoded geometry, in the order the cook assigned handles
 /// (the table index is the `SkinnedMeshHandle` keying the animation
@@ -150,17 +151,27 @@ pub struct SkinnedAssembly {
     pub pool_reservations: Vec<(SkinnedIndex, SkinnedIndex)>,
 }
 
-// Bind-pose (object-space) bounds over `vertices`; zero for an empty mesh.
-fn bind_pose_bounds(vertices: &[SkinnedVertex]) -> ([f32; 3], [f32; 3]) {
+// Object-space bounds of `vertices` as `skeleton` draws them at rest; zero for
+// an empty mesh.
+fn bind_pose_bounds(vertices: &[SkinnedVertex], skeleton: &Skeleton) -> ([f32; 3], [f32; 3]) {
     if vertices.is_empty() {
         return ([0.0; 3], [0.0; 3]);
     }
+    // Only a joint with its own inverse bind matrix moves a vertex at rest.
+    let authored = skeleton.joints().iter().any(|j| j.inverse_bind.is_some());
+    let skin = if authored {
+        skeleton.bind_skinning_matrices()
+    } else {
+        Vec::new()
+    };
     let mut lo = [f32::INFINITY; 3];
     let mut hi = [f32::NEG_INFINITY; 3];
     for v in vertices {
+        let pos = blend_skin_matrices(&skin, v.joints.map(usize::from), v.weights)
+            .map_or(v.pos, |m| mat4_transform_point(&m, v.pos));
         for a in 0..3 {
-            lo[a] = lo[a].min(v.pos[a]);
-            hi[a] = hi[a].max(v.pos[a]);
+            lo[a] = lo[a].min(pos[a]);
+            hi[a] = hi[a].max(pos[a]);
         }
     }
     (lo, hi)
@@ -238,7 +249,7 @@ pub fn assemble_skinned(
         })?;
         let skeleton = Skeleton::from_joint_defs(&g.joint_defs);
         let joint_count = skeleton.len().min(MAX_JOINTS);
-        let bounds = bind_pose_bounds(&g.vertices);
+        let bounds = bind_pose_bounds(&g.vertices, &skeleton);
         let morphs = (!g.morphs.is_empty()).then(|| Arc::new(g.morphs.clone()));
         let template = out.push_slot(g, &entry, joint_count, bounds, morphs.as_ref(), true);
         for _ in 0..g.mesh.max_instances {

@@ -11,8 +11,11 @@ use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::components::GlassPanel;
 use concinnity_engine::geometry::glass_quad::build_glass_quad;
 use concinnity_engine::gfx::mesh_payload::Vertex;
+use concinnity_engine::gfx::render_types::DrawIndex;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::planar_reflection::PlanarFramePlan;
+use concinnity_engine::render::post::device::PostExtent;
+use concinnity_engine::render::post::glass_reflection::GlassHistory;
 use concinnity_engine::render::transparent;
 use concinnity_engine::render::transparent::SeeThroughMesh;
 use concinnity_engine::render::uniforms::{GlassParams, TransparentView};
@@ -21,7 +24,7 @@ use objc2::runtime::ProtocolObject;
 use objc2_metal::{
     MTLBlendFactor, MTLBuffer, MTLDepthStencilState, MTLDevice, MTLPixelFormat,
     MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions, MTLTexture,
-    MTLTextureUsage, MTLVertexFormat, MTLVertexStepFunction,
+    MTLTextureUsage, MTLVertexFormat, MTLVertexStepFunction, MTLViewport,
 };
 
 use super::allocator::{DeviceAllocator, PooledTexture};
@@ -30,6 +33,7 @@ use super::context::{GlassState, MtlContext};
 use super::depth::Depth;
 use super::descriptors::{TextureDesc, VertexAttr, VertexLayout, vertex_descriptor};
 use super::error::allocation_failed;
+use super::post::post_device::PostTarget;
 use super::texture::upload_texture;
 use super::transparent::{DrawParams, TransparentDraw};
 
@@ -264,30 +268,42 @@ fn build_traced_glass_pipelines(
     })
 }
 
-// The reduced glass reflection pre-pass targets: two layers (rgb the traced
-// reflection, a the surface's distance from the camera) over one depth
-// attachment each layer clears and tests against, plus the empty layer the
-// first one peels behind.
+// The reduced glass reflection pre-pass targets. Both layers draw in turn into
+// one set: the traced reflection (rgb) and the surface's distance from the
+// camera (a), how far behind it each reflection appears (r) and how far that
+// moved with the surface (gba), and the depth each layer clears and tests
+// against. Each then accumulates into `history`, which the glass draws read.
+// `empty` is the layer the first one peels behind.
 pub(in crate::metal) struct GlassReflectionTargets {
-    pub(in crate::metal) layers: [Retained<ProtocolObject<dyn MTLTexture>>; 2],
+    pub(in crate::metal) layer: Retained<ProtocolObject<dyn MTLTexture>>,
+    pub(in crate::metal) hits: Retained<ProtocolObject<dyn MTLTexture>>,
     pub(in crate::metal) depth: Retained<ProtocolObject<dyn MTLTexture>>,
     pub(in crate::metal) empty: PooledTexture,
     pub(in crate::metal) depth_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+    pub(in crate::metal) history: GlassHistory<PostTarget>,
 }
 
+// What the pre-pass writes the reflection and its hits as.
+const REFLECTION_FORMAT: MTLPixelFormat = MTLPixelFormat::RGBA16Float;
+
 impl GlassReflectionTargets {
-    fn new(alloc: &DeviceAllocator, width: u32, height: u32) -> RenderResult<Self> {
+    // Targets of `width` x `height`, with the accumulation `history`.
+    fn new(
+        alloc: &DeviceAllocator,
+        (width, height): (u32, u32),
+        history: GlassHistory<PostTarget>,
+    ) -> RenderResult<Self> {
         let device = alloc.device();
-        let layer = || {
-            reduced_target(device, MTLPixelFormat::RGBA16Float, width, height)
-                .ok_or_else(|| allocation_failed("a glass reflection layer"))
-        };
         Ok(Self {
-            layers: [layer()?, layer()?],
+            layer: reduced_target(device, REFLECTION_FORMAT, width, height)
+                .ok_or_else(|| allocation_failed("the glass reflection layer"))?,
+            hits: reduced_target(device, REFLECTION_FORMAT, width, height)
+                .ok_or_else(|| allocation_failed("the glass reflection hits"))?,
             depth: reduced_target(device, MTLPixelFormat::Depth32Float, width, height)
                 .ok_or_else(|| allocation_failed("the glass reflection depth"))?,
             empty: upload_texture(alloc, 1, 1, &[0u8; 4])?,
             depth_state: Depth::write().state(device)?,
+            history,
         })
     }
 
@@ -296,6 +312,18 @@ impl GlassReflectionTargets {
             u32::saturating_from(self.depth.width()),
             u32::saturating_from(self.depth.height()),
         )
+    }
+
+    // The pre-pass's viewport, moved to `origin`.
+    pub(in crate::metal) fn viewport(&self, origin: [f32; 2]) -> MTLViewport {
+        MTLViewport {
+            originX: f64::from(origin[0]),
+            originY: f64::from(origin[1]),
+            width: self.depth.width() as f64,
+            height: self.depth.height() as f64,
+            znear: 0.0,
+            zfar: 1.0,
+        }
     }
 }
 
@@ -407,6 +435,10 @@ fn transparent_pipeline(
     }
     if blend {
         super::reactive_mask::declare_target(&desc);
+    } else {
+        // SAFETY: a plain descriptor property setter on a slot this descriptor declares.
+        unsafe { desc.colorAttachments().objectAtIndexedSubscript(1) }
+            .setPixelFormat(REFLECTION_FORMAT);
     }
 
     device
@@ -492,12 +524,9 @@ impl MtlContext {
         render_w: u32,
         render_h: u32,
     ) -> RenderResult<()> {
-        let traced = self.glass.pipeline_rt().is_some() || self.glass.mesh_pipeline_rt().is_some();
-        let extent = self
-            .rt
-            .settings
-            .filter(|s| s.divisor > 1 && traced && self.rt.accel.is_some())
-            .map(|s| s.trace_extent(render_w, render_h));
+        let traced = self.glass.accumulate.is_some() && self.rt.accel.is_some();
+        let settings = self.rt.settings.filter(|s| s.divisor > 1 && traced);
+        let extent = settings.map(|s| s.trace_extent(render_w, render_h));
         let current = self
             .glass
             .reflection_targets
@@ -506,8 +535,20 @@ impl MtlContext {
         if extent == current {
             return Ok(());
         }
-        self.glass.reflection_targets = match extent {
-            Some((w, h)) => Some(GlassReflectionTargets::new(&self.hw.allocator, w, h)?),
+        self.glass.reflection_targets = match settings {
+            Some(s) => {
+                let render = PostExtent {
+                    width: render_w,
+                    height: render_h,
+                };
+                let history = GlassHistory::new(&self.post_device(), s.divisor, render)?;
+                let extent = s.trace_extent(render_w, render_h);
+                Some(GlassReflectionTargets::new(
+                    &self.hw.allocator,
+                    extent,
+                    history,
+                )?)
+            }
             None => None,
         };
         Ok(())
@@ -583,7 +624,11 @@ impl MtlContext {
             if !obj.visible || !obj.resident {
                 continue;
             }
-            let mesh = SeeThroughMesh::new(obj, cam, prefilter_mip_count);
+            let last_model = self
+                .state
+                .see_through
+                .last_model(DrawIndex::from_usize(idx), obj.model);
+            let mesh = SeeThroughMesh::new(obj, last_model, cam, prefilter_mip_count);
             out.push(TransparentDraw {
                 pipeline: traced.shade.clone(),
                 reflection_pipeline: reflection_pipeline.clone(),

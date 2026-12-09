@@ -82,10 +82,9 @@ use super::pipeline_desc::compute_pipeline;
 use super::resources::create_descriptor_set_layout;
 use super::set_writes::SetWrites;
 use crate::vulkan::builtin_shaders::CompileProgram;
-use crate::vulkan::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice,
-};
+use crate::vulkan::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice};
 use crate::vulkan::record::Recorder;
+use crate::vulkan::set_pool::PooledSet;
 
 // Byte stride of a `Vertex` in the shared vertex buffer (pos + normal + tangent
 // + color + uv = 14 floats). The BLAS reads positions at this stride and the
@@ -258,8 +257,7 @@ pub(super) struct SkinPipeline {
     // Per-(frame, object) descriptor sets, allocated on the first
     // `rebuild_skinned` once the skinned count is known. Indexed
     // `[frame_idx][object]`.
-    descriptor_pool: OwnedDescriptorPool,
-    pub(in crate::vulkan) sets: Vec<Vec<vk::DescriptorSet>>,
+    pub(in crate::vulkan) sets: Vec<Vec<PooledSet>>,
     // The [source verts, joint palette, deformed output] each set last named, so
     // the RT skin path re-points a set only when one moved. Empty for the main fold.
     wired: Vec<Vec<[vk::Buffer; 3]>>,
@@ -820,17 +818,11 @@ fn record_build(
 fn dispatch_skin(
     rec: &Recorder<'_>,
     layout: &OwnedPipelineLayout,
-    set: vk::DescriptorSet,
+    set: &PooledSet,
     params: &SkinParams,
 ) {
     // `set` is the object's skin set, allocated against `layout`.
-    rec.bind_descriptor_sets(
-        vk::PipelineBindPoint::COMPUTE,
-        layout,
-        0,
-        std::slice::from_ref(&set),
-        &[],
-    );
+    rec.bind_descriptor_sets(vk::PipelineBindPoint::COMPUTE, layout, 0, [set], &[]);
     rec.push_constants(layout, vk::ShaderStageFlags::COMPUTE, 0, params);
     rec.dispatch_threads([params.vertex_count, 1, 1], SKIN_GROUP);
 }
@@ -1087,7 +1079,6 @@ pub(super) fn build_skin_pipeline(
         set_layout,
         pipeline_layout,
         pipeline,
-        descriptor_pool: OwnedDescriptorPool::null(),
         sets: Vec::new(),
         wired: Vec::new(),
         morph_dummy: morph_dummy_pooled.buffer(),
@@ -1956,7 +1947,7 @@ impl RtAccelData {
             // The RT skin runs at bind pose (before per-frame morph weights
             // exist); morphing happens in the per-frame main fold. Bindings 3/4
             // take the dummy SSBO and target_count is 0, so they go unread.
-            SetWrites::new(frame_sets[obj_idx])
+            SetWrites::new(&frame_sets[obj_idx])
                 .storage_buffer(0, skinned.vertex_buffer, vk::WHOLE_SIZE)
                 .storage_buffer(1, joint_buffer, vk::WHOLE_SIZE)
                 .storage_buffer(2, deformed.buffer, vk::WHOLE_SIZE)
@@ -1982,7 +1973,7 @@ impl RtAccelData {
                 joint_count: u32::saturating_from(obj.joint_count.max(1)),
                 target_count: 0,
             };
-            dispatch_skin(rec, pipeline_layout, frame_sets[obj_idx], &params);
+            dispatch_skin(rec, pipeline_layout, &frame_sets[obj_idx], &params);
         }
 
         // An AS build does not synchronize against the compute write to its input, so
@@ -2199,8 +2190,8 @@ impl RtAccelData {
     }
 }
 
-// Grow a `SkinPipeline`'s descriptor pool to hold `object_count` objects per
-// frame, reallocating it when it must grow.
+// Grow a `SkinPipeline`'s sets to cover `object_count` objects per frame,
+// reallocating them all when they must grow.
 pub(super) fn ensure_skin_sets(
     device: &VkDevice,
     skin: &mut SkinPipeline,
@@ -2211,10 +2202,8 @@ pub(super) fn ensure_skin_sets(
     if object_count == 0 || have >= object_count {
         return Ok(());
     }
-    // Re-allocate the pool from scratch sized for the (possibly grown) count. The
-    // old pool's sets are only ever bound on the frame's own command buffer, which
-    // has completed (the per-frame fence gated the frame at the top of
-    // `draw_frame`), so freeing the old pool here is safe.
+    // A fresh pool sized for the grown count; the one it replaces retires with
+    // its sets.
     let total = u32::saturating_from(frames * object_count);
     let pool_sizes = PoolSizes::default().sets(&skin_set(), total).build();
     let pool = device
@@ -2224,25 +2213,9 @@ pub(super) fn ensure_skin_sets(
                 .max_sets(total),
         )
         .map_err(|e| super::error::map_vk_result(e, "skin descriptor pool"))?;
-    let mut sets: Vec<Vec<vk::DescriptorSet>> = Vec::with_capacity(frames);
-    for _ in 0..frames {
-        let layouts: Vec<vk::DescriptorSetLayout> = (0..object_count)
-            .map(|_| skin.set_layout.handle())
-            .collect();
-        // SAFETY: the create-info and every slice it borrows are live for the call, and each handle
-        // it names belongs to this device.
-        let alloc = unsafe {
-            device.allocate_descriptor_sets(
-                &vk::DescriptorSetAllocateInfo::default()
-                    .descriptor_pool(pool.handle())
-                    .set_layouts(&layouts),
-            )
-        }
-        .map_err(|e| super::error::map_vk_result(e, "alloc skin descriptor sets"))?;
-        sets.push(alloc);
-    }
-    skin.descriptor_pool = pool;
-    skin.sets = sets;
+    skin.sets = (0..frames)
+        .map(|_| pool.alloc(skin.set_layout.handle(), object_count))
+        .collect::<RenderResult<_>>()?;
     // Fresh sets point at nothing yet, so the RT path's re-point cache starts
     // empty and its first frame writes every binding.
     skin.wired = (0..frames)
@@ -2469,7 +2442,7 @@ impl super::context::VkContext {
         if let Some(grass) = self.grass.as_ref() {
             grass.rewire_vertices(&self.hw.device, self.geometry.vertex_range());
         }
-        for &set in &self.cull.bindless_sets {
+        for set in &self.cull.bindless_sets {
             SetWrites::new(set)
                 .storage_buffer(
                     super::material_params::MESH_VERTICES_BINDING,
@@ -2499,7 +2472,7 @@ impl super::context::VkContext {
         // dummy SSBO until `upload_skinned_morphs` re-points them.
         for f in 0..frames {
             for o in 0..n {
-                SetWrites::new(skin.sets[f][o])
+                SetWrites::new(&skin.sets[f][o])
                     .storage_buffer(1, self.skinned.joint_buffers[f][o].buffer(), vk::WHOLE_SIZE)
                     .storage_buffer(3, skin.morph_dummy, vk::WHOLE_SIZE)
                     .storage_buffer(4, skin.morph_dummy, vk::WHOLE_SIZE)
@@ -2533,7 +2506,7 @@ impl super::context::VkContext {
     // previous buffer as the current one until a frame primes it.
     fn build_deformed_ring(
         &self,
-        sets: &[Vec<vk::DescriptorSet>],
+        sets: &[Vec<PooledSet>],
         vertex_total: usize,
     ) -> RenderResult<Vec<DeviceBuffer>> {
         let frames = self.frames_in_flight.max(1);
@@ -2547,7 +2520,7 @@ impl super::context::VkContext {
 
         let src_buffer = self.skinned.vertex_buffer.buffer();
         for (f, deformed_buf) in deformed.iter().enumerate() {
-            for &set in sets[f].iter().take(n) {
+            for set in sets[f].iter().take(n) {
                 SetWrites::new(set)
                     .storage_buffer(0, src_buffer, vk::WHOLE_SIZE)
                     .storage_buffer(2, deformed_buf.buffer, vk::WHOLE_SIZE)
@@ -2591,7 +2564,7 @@ impl super::context::VkContext {
                     .copied()
                     .unwrap_or(0),
             };
-            dispatch_skin(rec, &skin.pipeline_layout, frame_sets[o], &params);
+            dispatch_skin(rec, &skin.pipeline_layout, &frame_sets[o], &params);
         }
         // Order the skin writes before the main pass's vertex fetch of the
         // deformed buffer.

@@ -61,7 +61,7 @@ fn entry_of<'a>(h: &'a EditorHook, name: &str) -> Option<&'a serde_json::Value> 
 // silent drop would lose the instance's value.
 #[test]
 fn apply_all_writes_the_mappable_paths_and_keeps_the_rest() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let mut h = prefab_hook(serde_json::json!({
         "position": [5.0, 0.0, 0.0],
         "cull_distance": 42.0
@@ -101,7 +101,7 @@ fn apply_all_writes_the_mappable_paths_and_keeps_the_rest() {
 // whole thing is one undo step.
 #[test]
 fn apply_all_over_a_fully_mappable_patch_removes_the_line() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let mut h = prefab_hook(serde_json::json!({"position": [5.0, 0.0, 0.0]}));
     let world = world_with_fields();
     let before = h.entries.len();
@@ -146,7 +146,7 @@ fn baseline_of(h: &mut EditorHook, name: &str, key: &str) -> serde_json::Value {
 // agrees on everything is not an override at all, so its line goes.
 #[test]
 fn minimize_removes_a_patch_that_matches_the_template() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let mut probe = prefab_hook(serde_json::json!({"position": [5.0, 0.0, 0.0]}));
     let inherited = baseline_of(&mut probe, "i1_a", "position");
 
@@ -167,7 +167,7 @@ fn minimize_removes_a_patch_that_matches_the_template() {
 // difference, so a legacy full copy shrinks to a real override.
 #[test]
 fn minimize_keeps_only_the_fields_that_differ() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let mut probe = prefab_hook(serde_json::json!({"position": [5.0, 0.0, 0.0]}));
     let inherited = baseline_of(&mut probe, "i1_a", "position");
 
@@ -200,7 +200,6 @@ fn minimize_keeps_only_the_fields_that_differ() {
 // offers to author one; materializing copies the preset's args verbatim.
 #[test]
 fn materializing_a_preset_prefab_authors_it_as_a_world_line() {
-    let _guard = crate::test_support::lock();
     isolate_state_dir();
     let dir = crate::project::assets_dir()
         .expect("the harness opened a project")
@@ -240,7 +239,7 @@ fn materializing_a_preset_prefab_authors_it_as_a_world_line() {
 // wraps back to the first, so a long form's marks are all reachable.
 #[test]
 fn jump_to_override_cycles_through_the_marked_fields() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let mut h = prefab_hook(serde_json::json!({
         "position": [5.0, 0.0, 0.0],
         "scale": [2.0, 2.0, 2.0]
@@ -283,7 +282,7 @@ fn jump_to_override_cycles_through_the_marked_fields() {
 // With nothing overridden there is no field to jump to, so the form stays put.
 #[test]
 fn jump_to_override_is_a_no_op_without_marks() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let mut h = prefab_hook(serde_json::json!({}));
     h.open_asset_form("i1_a");
     h.form.last_jump = 0;
@@ -328,7 +327,7 @@ fn diverge_a_form_field(h: &mut EditorHook, world: &World) -> String {
 // generated name.
 #[test]
 fn editing_a_generated_asset_writes_a_minimal_patch_on_confirm() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let mut h = expandable_hook();
     let world = world_with_fields();
     h.refresh_tree_if_needed();
@@ -383,7 +382,7 @@ fn editing_a_generated_asset_writes_a_minimal_patch_on_confirm() {
 // twice. Clicking it again edits the patch line in place, template-aware.
 #[test]
 fn a_patched_asset_relists_under_its_origin_as_overridden() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let mut h = expandable_hook();
     let world = world_with_fields();
     h.refresh_tree_if_needed();
@@ -445,7 +444,7 @@ fn two_instance_prefab_hook() -> EditorHook {
 // override menu offers Revert plus Apply with the blast radius spelled out.
 #[test]
 fn an_overridden_field_marks_and_offers_revert_and_apply() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let mut h = two_instance_prefab_hook();
     h.open_asset_form("i1_a");
     assert!(h.form.template.is_some(), "i1_a derives from the prefab");
@@ -477,7 +476,7 @@ fn an_overridden_field_marks_and_offers_revert_and_apply() {
 // else), restoring the pristine instance -- and it is exactly one undo step.
 #[test]
 fn reverting_the_only_override_removes_the_patch_line_and_undoes_in_one_step() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let mut h = two_instance_prefab_hook();
     let world = world_with_fields();
     let before = h.entries.len();
@@ -514,7 +513,7 @@ fn reverting_the_only_override_removes_the_patch_line_and_undoes_in_one_step() {
 // step.
 #[test]
 fn applying_an_override_updates_the_prefab_entry_and_drops_the_patch() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let mut h = two_instance_prefab_hook();
     let world = world_with_fields();
     let before = h.entries.len();
@@ -564,7 +563,7 @@ fn applying_an_override_updates_the_prefab_entry_and_drops_the_patch() {
 // Revert-all deletes the patch line.
 #[test]
 fn the_entity_menu_reverts_all_overrides() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let mut h = two_instance_prefab_hook();
     let world = world_with_fields();
     let before = h.entries.len();
@@ -658,6 +657,7 @@ fn unapplied_markers_follow_edit_and_apply() {
     // Story: an edit marks the heading; undoing back to the loaded text clears.
     h.story.area = concinnity_engine::presentation::text_edit::TextEditor::from_text("hello");
     h.story.area.type_char('!');
+    h.story.path = "tale.md".into();
     h.entries
         .push(serde_json::json!({"type": "StoryImport", "args": {"source": "tale.md"}}));
     assert!(h.story_view().dirty);

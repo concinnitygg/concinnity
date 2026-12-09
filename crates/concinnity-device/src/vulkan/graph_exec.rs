@@ -932,7 +932,7 @@ impl VkContext {
                     rec,
                     params.frame_idx,
                     &view,
-                    params.plan.effects.rt.as_ref(),
+                    &params.plan.effects,
                     write,
                 )?;
                 if !drew && write == ReactiveWrite::Clear {

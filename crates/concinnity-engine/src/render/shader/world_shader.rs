@@ -103,6 +103,8 @@ pub enum ShaderStage {
 ///   `radiance`, false where the world has neither a reflection probe nor an
 ///   environment map.
 /// - `irradiance_sample(normal)`: the diffuse environment.
+/// - `light_distance_attenuation(dist, range)`: the share of a point light's
+///   intensity left `dist` meters away.
 /// - `VIEW`: the view block, with `vp`, `view_mat`, `elapsed`, `cam_x` /
 ///   `cam_y` / `cam_z` and `sky_rot`.
 /// - `LIGHTS`: the light block, with `dir[]`, `pt[]`, `num_dir`, `num_pt` and
@@ -166,7 +168,15 @@ pub enum ShaderStage {
 /// to compile, or omits its hook, fails the build naming the Shader and the
 /// hook, with each compiler error reported at its file and line; a compiler
 /// warning is logged the same way and the build goes on.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 pub struct Shader {
     /// Path to the `.hlsl` file defining `shade`. Required.
     #[asset(owned_file)]
@@ -207,6 +217,7 @@ impl Shader {
     serde::Serialize,
     serde::Deserialize,
     crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 pub struct ShaderPrograms {
     /// The Shader's asset name, for diagnostics.
@@ -230,6 +241,7 @@ pub struct ShaderPrograms {
     serde::Serialize,
     serde::Deserialize,
     crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 pub struct ShaderSource {
     /// The path compiler diagnostics name the file by.

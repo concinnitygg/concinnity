@@ -45,12 +45,14 @@ pub(super) fn normalize_platform(p: &str) -> &str {
     }
 }
 
-// Locate the runtime player that ships beside this executable.
+// Locate the runtime player that ships beside this executable. Named for no
+// binary in particular, so the lookup holds for `cn` and for
+// `concinnity-editor` in a packaged app alike.
 pub(super) fn runtime_binary_path() -> io::Result<PathBuf> {
-    let cn = std::env::current_exe()?;
-    let dir = cn
+    let exe = std::env::current_exe()?;
+    let dir = exe
         .parent()
-        .ok_or_else(|| io::Error::other("cannot locate the concinnity executable's directory"))?;
+        .ok_or_else(|| io::Error::other("cannot locate this executable's directory"))?;
     let path = dir.join(exe_file_name("concinnity-player"));
     if path.exists() {
         Ok(path)
@@ -59,8 +61,7 @@ pub(super) fn runtime_binary_path() -> io::Result<PathBuf> {
             io::ErrorKind::NotFound,
             format!(
                 "runtime player not found at {} -- the `concinnity-player` binary must sit \
-                 beside the `concinnity` executable (in a dev checkout, build it with \
-                 `cargo build`)",
+                 beside this executable (in a dev checkout, build it with `cargo build`)",
                 path.display()
             ),
         ))

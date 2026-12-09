@@ -5,8 +5,10 @@
 
 use ash::vk;
 use concinnity_core::math::SaturatingFrom;
+use std::marker::PhantomData;
 
 use crate::vulkan::owned::VkDevice;
+use crate::vulkan::set_pool::PooledSet;
 
 // A buffer bound from its start over `bytes`.
 #[derive(Clone, Copy)]
@@ -47,15 +49,22 @@ const EMPTY: Entry<'static> = Entry {
 
 pub(in crate::vulkan) struct SetWrites<'a> {
     set: vk::DescriptorSet,
+    // The write names the set, so its owner outlives the builder.
+    _owner: PhantomData<&'a PooledSet>,
     inline: [Entry<'a>; INLINE],
     len: usize,
     spill: Vec<Entry<'a>>,
 }
 
 impl<'a> SetWrites<'a> {
-    pub(in crate::vulkan) fn new(set: vk::DescriptorSet) -> Self {
+    pub(in crate::vulkan) fn new(set: &'a PooledSet) -> Self {
+        Self::over(set.handle())
+    }
+
+    fn over(set: vk::DescriptorSet) -> Self {
         Self {
             set,
+            _owner: PhantomData,
             inline: [EMPTY; INLINE],
             len: 0,
             spill: Vec::new(),
@@ -261,7 +270,7 @@ mod tests {
     fn writes_keep_their_order_binding_type_and_info() {
         let buf = vk::Buffer::from_raw(7);
         let view = vk::ImageView::from_raw(9);
-        let w = SetWrites::new(vk::DescriptorSet::from_raw(1))
+        let w = SetWrites::over(vk::DescriptorSet::from_raw(1))
             .uniform_buffer(0, buf, 64)
             .storage_buffer(1, buf, vk::WHOLE_SIZE)
             .sampled_image(2, view)
@@ -302,7 +311,7 @@ mod tests {
 
     #[test]
     fn writes_past_the_inline_capacity_spill_in_order() {
-        let mut w = SetWrites::new(vk::DescriptorSet::null());
+        let mut w = SetWrites::over(vk::DescriptorSet::null());
         for b in 0..u32::saturating_from(INLINE) + 5 {
             w = w.sampler(b, vk::Sampler::null());
         }

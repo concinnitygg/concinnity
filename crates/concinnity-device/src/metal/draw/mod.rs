@@ -135,6 +135,9 @@ impl FrameDevice for MtlContext {
         if let Some(composite) = self.ssr.composite.as_mut() {
             composite.reset_history();
         }
+        if let Some(glass) = self.glass.reflection_targets.as_mut() {
+            glass.history.reset_history();
+        }
         self.upscale.reset.request();
     }
 
@@ -459,6 +462,13 @@ impl FrameDevice for MtlContext {
         if let Some(composite) = self.ssr.composite.as_mut() {
             composite.advance();
         }
+        if let Some(glass) = self.glass.reflection_targets.as_mut() {
+            glass.history.advance();
+        }
+        self.state.see_through.advance(
+            &self.state.draw.objects,
+            &self.glass.seethrough_mesh_indices,
+        );
     }
 }
 

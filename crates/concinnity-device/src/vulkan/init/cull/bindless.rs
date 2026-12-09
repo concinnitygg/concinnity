@@ -25,7 +25,7 @@ use crate::vulkan::pipeline::{
     compile_bindless_shaders,
 };
 use crate::vulkan::post::gbuffer::{PrepassLayout, build_prepass_layout};
-use crate::vulkan::resources::alloc_descriptor_sets;
+use crate::vulkan::set_pool::PooledSet;
 use crate::vulkan::set_writes::{BufferRange, SetWrites};
 
 // The bindless static pass; `None`/empty when the bindless path is inactive.
@@ -38,7 +38,7 @@ pub(super) struct BindlessPass {
     pub(super) bucket_targets: Option<BucketPipelineTargets>,
     pub(super) prepass_pipeline: Option<OwnedPipeline>,
     pub(super) set_layout: Option<OwnedSetLayout>,
-    pub(super) sets: Vec<vk::DescriptorSet>,
+    pub(super) sets: Vec<PooledSet>,
     pub(super) object_buffers: Vec<crate::vulkan::allocator::PooledBuffer>,
     pub(super) material_params: Option<MaterialParams>,
     pub(super) main_spv: BindlessSpv,
@@ -203,9 +203,9 @@ pub(super) fn build_bindless_pass(
         // binding 1 = the shared pool ([albedo views..] ++ [normal..]), read
         // through the global set's linear sampler, binding 2 = that frame's
         // material parameter table, binding 3 = the shared vertex stream.
-        let set_layouts: Vec<_> = (0..frames).map(|_| set_layout.handle()).collect();
-        let sets =
-            alloc_descriptor_sets(device, descriptors.descriptor_pool.handle(), &set_layouts)?;
+        let sets = descriptors
+            .descriptor_pool
+            .alloc(set_layout.handle(), frames)?;
         // Every declared slot must be written: the world's textures, the fallbacks,
         // then white padding.
         let mut pool_infos: Vec<vk::DescriptorImageInfo> = scene
@@ -221,7 +221,7 @@ pub(super) fn build_bindless_pass(
         if let Some(&tail) = pool_infos.last() {
             pool_infos.resize(bindless_pool_size, tail);
         }
-        for (i, &set) in sets.iter().enumerate() {
+        for (i, set) in sets.iter().enumerate() {
             let params_info = params.descriptor(material_params, i);
             SetWrites::new(set)
                 .storage_buffer(0, buffers[i].buffer(), object_buffer_size)

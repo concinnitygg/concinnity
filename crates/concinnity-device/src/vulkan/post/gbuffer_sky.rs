@@ -11,13 +11,12 @@ use super::gbuffer::{GBUFFER_VIEW_UBO_SIZE, PREPASS_FORMATS, PREPASS_TARGETS};
 use crate::vulkan::allocator::PooledBuffer;
 use crate::vulkan::builtin_shaders::{self, CompileProgram};
 use crate::vulkan::descriptor_layout::{Binding, PoolSizes};
-use crate::vulkan::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout,
-};
+use crate::vulkan::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout};
 use crate::vulkan::pipeline_desc::{Depth, GraphicsPipelineDesc};
 use crate::vulkan::pipeline_env::VkPipelineEnv;
 use crate::vulkan::record::Recorder;
-use crate::vulkan::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use crate::vulkan::resources::create_descriptor_set_layout;
+use crate::vulkan::set_pool::PooledSet;
 use crate::vulkan::set_writes::SetWrites;
 
 const VIEW_SET: [Binding; 1] = [(
@@ -27,12 +26,10 @@ const VIEW_SET: [Binding; 1] = [(
 )];
 
 pub(in crate::vulkan) struct GbufferSky {
-    // Owners only: the sets are written once at build.
-    _pool: OwnedDescriptorPool,
     _set_layout: OwnedSetLayout,
     pub(in crate::vulkan) layout: OwnedPipelineLayout,
     pub(in crate::vulkan) pipeline: OwnedPipeline,
-    sets: Vec<vk::DescriptorSet>,
+    sets: Vec<PooledSet>,
 }
 
 // The sky's motion over `layout`, behind the geometry: the inclusive read-only
@@ -81,16 +78,14 @@ impl GbufferSky {
         let layout = device
             .create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts))
             .map_err(|e| crate::vulkan::error::map_vk_result(e, "gbuffer sky pipeline layout"))?;
-        let set_layouts = vec![set_layout.handle(); view_ubos.len()];
-        let sets = alloc_descriptor_sets(device, pool.handle(), &set_layouts)?;
-        for (&set, ubo) in sets.iter().zip(view_ubos) {
+        let sets = pool.alloc(set_layout.handle(), view_ubos.len())?;
+        for (set, ubo) in sets.iter().zip(view_ubos) {
             SetWrites::new(set)
                 .uniform_buffer(0, ubo.buffer(), GBUFFER_VIEW_UBO_SIZE)
                 .apply(device);
         }
         let pipeline = build_gbuffer_sky_pipeline(env, &layout, hot_reload)?;
         Ok(Self {
-            _pool: pool,
             _set_layout: set_layout,
             layout,
             pipeline,
@@ -100,17 +95,11 @@ impl GbufferSky {
 
     // Draw the sky's motion inside the open pre-pass scope.
     pub(in crate::vulkan) fn encode(&self, rec: &Recorder<'_>, frame_idx: usize) {
-        let Some(&set) = self.sets.get(frame_idx) else {
+        let Some(set) = self.sets.get(frame_idx) else {
             return;
         };
         rec.bind_pipeline(vk::PipelineBindPoint::GRAPHICS, &self.pipeline);
-        rec.bind_descriptor_sets(
-            vk::PipelineBindPoint::GRAPHICS,
-            &self.layout,
-            0,
-            &[set],
-            &[],
-        );
+        rec.bind_descriptor_sets(vk::PipelineBindPoint::GRAPHICS, &self.layout, 0, [set], &[]);
         rec.draw(3, 1, 0, 0);
     }
 }

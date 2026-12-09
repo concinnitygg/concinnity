@@ -45,6 +45,7 @@ use super::scroll_view::{SCROLLBAR_W, ScrollView};
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct Grid {

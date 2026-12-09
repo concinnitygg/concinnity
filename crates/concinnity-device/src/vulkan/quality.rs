@@ -178,10 +178,12 @@ impl VkContext {
             .rt_reflections
             .as_ref()
             .map_or(1, |rt| rt.settings.divisor);
-        if let Some(t) = self.transparent.as_mut() {
-            t.set_reflection_divisor(&self.hw.alloc, &self.hw.device, size, divisor)?;
-        }
-        Ok(())
+        let Some(mut t) = self.transparent.take() else {
+            return Ok(());
+        };
+        let rebuilt = t.set_reflection_divisor(&self.post_device(0), size, divisor);
+        self.transparent = Some(t);
+        rebuilt
     }
 
     // Auto-exposure. When it turns off the static authored EV drives exposure

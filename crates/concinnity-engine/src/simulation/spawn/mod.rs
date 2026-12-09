@@ -11,7 +11,7 @@
 mod template;
 
 pub use template::{
-    DueSpawn, spawn_from_template, spawn_skinned_from_template, tick_lifetimes, tick_spawners,
+    spawn_from_template, spawn_skinned_from_template, tick_lifetimes, tick_spawners,
 };
 
 pub(crate) mod despawn_request;

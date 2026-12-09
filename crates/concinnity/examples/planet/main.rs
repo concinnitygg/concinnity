@@ -33,6 +33,7 @@
 
 use std::path::PathBuf;
 
+use concinnity::dev::GpuLock;
 use concinnity::launch::{LaunchArgs, LaunchArgsError, LaunchCommand};
 use concinnity::{App, cook};
 
@@ -66,6 +67,10 @@ fn run(args: LaunchArgs) -> Result<(), Box<dyn std::error::Error>> {
     if args.command == LaunchCommand::Cook {
         return Ok(());
     }
+    // A benchmark shares the GPU with no other, nor with an open session.
+    let _gpu = (args.command == LaunchCommand::Bench)
+        .then(GpuLock::take)
+        .transpose()?;
     App::from_blob(&blob)?.with_args(args).run()?;
     Ok(())
 }

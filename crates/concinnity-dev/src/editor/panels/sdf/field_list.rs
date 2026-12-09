@@ -7,7 +7,7 @@ use concinnity_cook::authoring::world::entry_handles;
 
 use super::super::shader::list::{FileStatus, Row, RowKind};
 use super::super::shader::source::{SourceKey, same_file};
-use crate::debug::hot_reload::{ReloadOutcome, ReloadSubject, ReportBoard};
+use crate::hot_reload::{ReloadOutcome, ReloadSubject, ReportBoard};
 
 pub(crate) const SDF_VOLUME: &str = "SdfVolume";
 

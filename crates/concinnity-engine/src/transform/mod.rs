@@ -41,6 +41,13 @@ pub fn mat4_mul(a: Mat4, b: Mat4) -> Mat4 {
     out
 }
 
+/// The direction `d` turned and scaled by the column-major `m`, which does not
+/// translate it: `m * [d, 0]`.
+#[inline]
+pub fn mat4_transform_direction(m: &Mat4, d: [f32; 3]) -> [f32; 3] {
+    core::array::from_fn(|r| m[0][r] * d[0] + m[1][r] * d[1] + m[2][r] * d[2])
+}
+
 /// The point `p` transformed by the column-major `m`: `m * [p, 1]`.
 #[inline]
 pub fn mat4_transform_point(m: &Mat4, p: [f32; 3]) -> [f32; 3] {
@@ -283,12 +290,9 @@ pub(crate) fn quat_to_mat3(q: Quat) -> Mat3 {
     ]
 }
 
-// Scale a quaternion to unit length, falling back to identity when it is too
-// short to normalize.
-
-// Slerp between unit quaternions along the shorter arc, falling back to nlerp
-// when nearly parallel. `f` is clamped to `[0, 1]`.
-pub(crate) fn quat_slerp(a: Quat, mut b: Quat, f: f32) -> Quat {
+/// Slerp between unit quaternions along the shorter arc, falling back to nlerp
+/// when nearly parallel. `f` is clamped to `[0, 1]`.
+pub fn quat_slerp(a: Quat, mut b: Quat, f: f32) -> Quat {
     let f = f.clamp(0.0, 1.0);
     let mut dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
     if dot < 0.0 {
@@ -745,5 +749,16 @@ mod tests {
             rotation.iter().all(|v| v.is_finite()),
             "{rotation:?} is not a usable rotation"
         );
+    }
+
+    #[test]
+    fn a_direction_is_turned_but_not_moved() {
+        let m = trs_matrix([5.0, 6.0, 7.0], [0.0, 90.0, 0.0], [2.0; 3]);
+        let d = mat4_transform_direction(&m, [0.0, 0.0, 1.0]);
+        let moved = mat4_transform_point(&m, [0.0, 0.0, 1.0]);
+        for i in 0..3 {
+            assert!((moved[i] - d[i] - [5.0, 6.0, 7.0][i]).abs() < 1e-5);
+        }
+        assert!((d[0] - 2.0).abs() < 1e-5, "{d:?}");
     }
 }

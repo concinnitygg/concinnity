@@ -12,7 +12,6 @@ use concinnity_engine::ecs::World;
 use std::path::Path;
 
 use super::shaders_state::RowsKey;
-use crate::debug::hot_reload::ReloadReports;
 use crate::editor::asset_handle::AssetHandle;
 use crate::editor::entry_list::Origin;
 use crate::editor::hook::{EditorHook, FormTarget};
@@ -23,6 +22,7 @@ use crate::editor::panels::shader;
 use crate::editor::panels::shader::list::{MenuItem, Row, RowKind, ShaderDecl};
 use crate::editor::panels::shader::list_panel::{ShadersAction, ShadersView};
 use crate::editor::panels::shader::source::SourceKey;
+use crate::hot_reload::ReloadReports;
 
 impl EditorHook {
     // A clone of the board the hot-reload driver publishes each subject's
@@ -116,7 +116,10 @@ impl EditorHook {
 
     // A press off the open context menu, or Escape, closed it.
     pub(in crate::editor::hook) fn observe_shaders(&mut self, world: &World) {
-        if self.shaders.menu.is_some() && !shader::list_panel::menu_open(world) {
+        if self.shaders.menu.is_some()
+            && !shader::list_panel::menu_open(world)
+            && !self.pick_pending(world, shader::list_panel::MENU_PICK)
+        {
             self.shaders.menu = None;
         }
     }

@@ -26,11 +26,17 @@ pub(crate) fn displace(input: &SynthInput<'_>) -> Vec<[f32; 3]> {
         .vertices
         .iter()
         .zip(input.normals)
-        .map(|(v, n)| {
+        .map(|(v, derived)| {
+            // Vertices split at a UV seam share an authored normal, so pushing
+            // along it keeps the seam closed.
+            let n = v
+                .normal
+                .and_then(|n| try_normalize(n, vec3::MIN_DIRECTION_LEN))
+                .unwrap_or(*derived);
             let mask = region_weight(v, input.members);
             let w = window(frame.along(v.pos), p.span, p.falloff);
-            let facing = dir.map_or(1.0, |d| vec3::dot(*n, d).max(0.0));
-            vec3::scale(*n, mask * w * facing * p.amplitude)
+            let facing = dir.map_or(1.0, |d| vec3::dot(n, d).max(0.0));
+            vec3::scale(n, mask * w * facing * p.amplitude)
         })
         .collect()
 }
@@ -52,6 +58,34 @@ mod tests {
             1.0,
             "no falloff is a hard window"
         );
+    }
+
+    #[test]
+    fn vertices_split_at_a_seam_move_together_along_their_authored_normal() {
+        // Two faces of a ridge along X, each with its own copy of the crest.
+        let ridge = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, -1.0, 1.0],
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, -1.0, -1.0],
+        ];
+        let mut verts: Vec<_> = ridge.into_iter().map(|p| vertex(p, 0)).collect();
+        for crest in [0, 1, 3, 4] {
+            verts[crest].normal = Some([0.0, 2.0, 0.0]);
+        }
+        let sk = vec![joint("bone", -1, [0.0, -1.0, 0.0])];
+        let mut fx = Fixture::new(verts, vec![0, 2, 1, 3, 4, 5], &sk);
+        assert_ne!(fx.normals[0], fx.normals[3], "the faces differ");
+        fx.params.amplitude = 0.1;
+        fx.params.span = [-10.0, 10.0];
+        fx.params.falloff = 0.1;
+        let d = displace(&fx.input());
+        assert_eq!(d[0], [0.0, 0.1, 0.0]);
+        assert_eq!(d[3], d[0]);
+        // Without one, a vertex follows its own face.
+        assert!((vec3::dot(d[2], fx.normals[2]) - 0.1).abs() < 1e-6);
     }
 
     #[test]

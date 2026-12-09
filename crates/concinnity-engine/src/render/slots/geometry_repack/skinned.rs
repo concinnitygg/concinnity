@@ -234,15 +234,7 @@ mod tests {
     const STRIDE: usize = size_of::<SkinnedVertex>();
 
     fn vertex(x: f32) -> SkinnedVertex {
-        SkinnedVertex {
-            pos: [x, 0.0, 0.0],
-            normal: [0.0, 1.0, 0.0],
-            tangent: [1.0, 0.0, 0.0],
-            color: [1.0; 3],
-            uv: [0.0; 2],
-            joints: [0; 4],
-            weights: [1.0, 0.0, 0.0, 0.0],
-        }
+        crate::test_support::skinned_vertex([x, 0.0, 0.0])
     }
 
     fn vertices(n: usize, first: f32) -> Vec<SkinnedVertex> {

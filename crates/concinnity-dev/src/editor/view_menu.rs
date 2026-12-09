@@ -164,7 +164,7 @@ pub(crate) fn is_open(world: &World) -> bool {
 }
 
 // The view state to publish this tick. One written from outside the editor
-// since its last publish (the `view-set` and `show-set` debug verbs, or
+// since its last publish (the `view-set` and `show-set` verbs, or
 // `--hide` at launch) wins, so the menu follows.
 pub(crate) fn resolve_view(
     published: ViewOverrides,

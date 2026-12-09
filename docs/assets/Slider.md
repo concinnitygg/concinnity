@@ -13,11 +13,10 @@ the handle), and a [`HitRegion`](HitRegion.md) covering the track whose action
 drags `setting`. While the region is pressed the handle
 follows the cursor and the value updates live.
 
-The `setting` field names an engine setting the runtime knows how to map
-from a fraction, apply, and format (e.g. `"exposure"`); its value range and
-display format live in the engine, not here. The value label and handle
-show a placeholder position at build time and are corrected to the live
-value when the world starts.
+The `setting` field names the engine setting the row drags (e.g.
+`"exposure"`); its value range and display format live in the engine, not
+here. The value label and handle show a placeholder position at build time
+and are corrected to the live value when the world starts.
 
 Generated names are prefixed with this asset's `name` (`<name>_label`,
 `<name>_value`, `<name>_track`, `<name>_handle`, `<name>_drag`), so they
@@ -26,7 +25,7 @@ never clash with hand-authored assets.
 ## Parameters
 
 - `screen`: A string. [Screen](Screen.md) the generated elements belong to. Empty puts them on the world's HUD, a persistent window-space screen.
-- `setting`: A string. Engine setting this row controls (e.g. `"exposure"`). Must be a setting the runtime recognizes as a slider; an unknown key renders but does nothing on drag. Defaults to `""`.
+- `setting`: A string (see [SettingKey](SettingKey.md)). The setting this row controls (e.g. `"exposure"`): one with a continuous range. A row that leaves it unset is a build error.
 - `label`: A string. Display name shown at the left of the row. Defaults to `""`.
 - `x`: A float. Left edge of the row in window pixels. Defaults to `0.0`.
 - `y`: A float. Top edge of the row in window pixels. Defaults to `0.0`.

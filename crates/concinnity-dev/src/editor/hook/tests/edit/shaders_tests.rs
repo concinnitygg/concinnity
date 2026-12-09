@@ -9,7 +9,6 @@ use concinnity_engine::components::ShaderStage;
 use concinnity_engine::ecs::World;
 use std::path::Path;
 
-use crate::debug::hot_reload::{ReloadOutcome, ReloadReport, ReloadSubject};
 use crate::editor::hook::EditorHook;
 use crate::editor::hook::tests::fixtures::hook;
 use crate::editor::modal;
@@ -19,6 +18,7 @@ use crate::editor::panels::shader::list::RowKind;
 use crate::editor::panels::shader::list_panel::ShadersAction;
 use crate::editor::panels::shader::source::{Leave, SourceKey};
 use crate::frame_hook::FrameHook;
+use crate::hot_reload::{ReloadOutcome, ReloadReport, ReloadSubject};
 
 fn shader(name: &str, fragment: &Path) -> serde_json::Value {
     serde_json::json!({"type": "Shader", "args": {
@@ -71,6 +71,21 @@ fn a_file_row_opens_the_source_panel() {
     assert!(src.focus);
     assert_eq!(h.panel_order.last(), Some(&PanelKey::ShaderSource));
     assert!(registry::is_open(PanelKey::ShaderSource, &h));
+}
+
+// A file that cannot be read does not open, so nothing can be saved over it,
+// and the file already open stays.
+#[test]
+fn an_unreadable_file_does_not_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = session(dir.path());
+    std::fs::write(dir.path().join("water.hlsl"), b"\xff\xfe").unwrap();
+    h.open_shader_file(key("water"));
+    assert!(h.shaders.source.is_none());
+
+    h.open_shader_file(key("lit"));
+    h.open_shader_file(key("water"));
+    assert_eq!(open_shader(&h).as_deref(), Some("lit"));
 }
 
 // Leaving unsaved edits asks; Cancel stays, Discard leaves them unwritten, and
@@ -178,7 +193,7 @@ fn a_save_waits_on_its_recompile() {
 }
 
 fn failed_at(path: &str, line: u32, column: u32) -> ReloadOutcome {
-    use crate::debug::hot_reload::ReloadFailure;
+    use crate::hot_reload::ReloadFailure;
     use concinnity_cook::compile::program::{CompileFailure, Diagnostic, Severity};
     ReloadOutcome::Failed(ReloadFailure::Compile(CompileFailure {
         owner: "Shader 'lit'".to_string(),

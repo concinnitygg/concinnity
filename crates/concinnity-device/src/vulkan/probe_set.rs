@@ -358,7 +358,7 @@ impl VkContext {
             // This frame's fence has signaled, so no submission still reads its set.
             self.global_bindings().frame(frame_idx).write_binding(
                 &self.hw.device,
-                self.descriptors.global_sets[frame_idx],
+                &self.descriptors.global_sets[frame_idx],
                 PROBE_RECORDS_SSBO_BINDING,
             );
             let info = self.probe.gpu.records[frame_idx].descriptor();

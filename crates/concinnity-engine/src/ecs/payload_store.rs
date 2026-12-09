@@ -20,10 +20,6 @@ pub trait PayloadStore {
     /// for `blob_index` treats this as a no-op.
     fn release(&mut self, blob_index: u32);
 
-    /// Whether the payloads are backed by files still on disk, so a released
-    /// payload can be re-read on demand rather than kept RAM-resident.
-    fn disk_backed(&self) -> bool;
-
     /// Release every resident section at once, returning the bytes freed.
     /// `World::start` calls this after init: systems read compiled payloads
     /// only while initing and cache what they keep, so nothing consults the
@@ -44,10 +40,6 @@ impl PayloadStore for NoPayloads {
     }
 
     fn release(&mut self, _blob_index: u32) {}
-
-    fn disk_backed(&self) -> bool {
-        false
-    }
 }
 
 #[cfg(test)]
@@ -70,7 +62,6 @@ mod tests {
             Err(PayloadError::NoPayloads)
         ));
         store.release(0);
-        assert!(!store.disk_backed());
         assert_eq!(store.release_all_resident(), 0);
     }
 }

@@ -10,6 +10,7 @@
 mod asset_attrs;
 mod asset_default;
 mod asset_fields;
+mod blob_form;
 mod docs;
 mod documented;
 mod readable_serde;
@@ -103,6 +104,22 @@ pub fn derive_vocabulary(input: TokenStream) -> TokenStream {
 pub fn derive_readable_serde(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
     readable_serde::expand(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Generate `concinnity_engine::blob::BlobForm`: the names, order and types of
+/// the fields and variants the type encodes into a cooked blob, which the blob
+/// stamp hashes. Every field's type needs a `BlobForm` of its own.
+///
+/// A `#[serde(skip)]` field is left out, as it is from the blob. A serde key
+/// that could encode something other than the plain fields (`try_from`,
+/// `deserialize_with`, ...) is refused, and such a type implements the trait by
+/// hand. The type must not be generic.
+#[proc_macro_derive(BlobForm, attributes(serde))]
+pub fn derive_blob_form(input: TokenStream) -> TokenStream {
+    let input = syn::parse_macro_input!(input as syn::DeriveInput);
+    blob_form::expand(&input)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

@@ -1,5 +1,5 @@
 // Disk-cached compilation for MSL: world Shader and SdfVolume programs, and the
-// cull encode kernel when no export shipped it. A cold launch compiles through
+// cull encode kernel, where no export shipped them. A cold launch compiles through
 // `concinnity_shader::metallib` and stores the metallib content-addressed; a
 // warm launch loads it directly.
 // Without the toolchain every path uses `newLibraryWithSource`.
@@ -63,26 +63,28 @@ fn metallib_bytes(
 ) -> RenderResult<std::borrow::Cow<'static, [u8]>> {
     let key = metallib_key(source, "main");
     let compile = || match key {
-        Some(_) => compile_to_metallib(source, label),
+        Some(_) => compile_to_metallib(source),
         None => Err(RenderError::ShaderCompile("no Metal toolchain".into())),
     };
     crate::shader::builtin::fetch(label, source, shipped, key.as_ref(), compile)
 }
 
-fn msl_text<'a>(msl: &'a [u8], label: &str) -> RenderResult<&'a str> {
+pub(super) fn msl_text<'a>(msl: &'a [u8], label: &str) -> RenderResult<&'a str> {
     std::str::from_utf8(msl)
         .map_err(|e| RenderError::ShaderCompile(format!("{label}: artifact is not MSL text: {e}")))
 }
 
-// `entry` out of the library a cooked MSL artifact builds. `label` names the
-// artifact's owner in errors.
+// `entry` out of the library a cooked MSL artifact builds, from the metallib an
+// export shipped for that text when it has one. `label` names the artifact's
+// owner in errors.
 pub(super) fn cooked_function(
     device: &ProtocolObject<dyn MTLDevice>,
     msl: &[u8],
     entry: &str,
     label: &str,
 ) -> RenderResult<Retained<ProtocolObject<dyn MTLFunction>>> {
-    let library = compiled_library(device, msl_text(msl, label)?, label, None)?;
+    let msl = msl_text(msl, label)?;
+    let library = compiled_library(device, msl, label, super::world_msl::shipped(msl))?;
     library
         .newFunctionWithName(&NSString::from_str(entry))
         .ok_or_else(|| RenderError::ShaderCompile(format!("{label}: {entry} not found")))
@@ -99,8 +101,7 @@ fn source_library(
 }
 
 // Compile `source` to metallib bytes in a work directory removed afterwards.
-pub(crate) fn compile_to_metallib(source: &str, label: &str) -> RenderResult<Vec<u8>> {
+pub(crate) fn compile_to_metallib(source: &str) -> RenderResult<Vec<u8>> {
     let work = crate::shader::compiler_work::dir().map_err(RenderError::Other)?;
-    concinnity_shader::metallib::compile(source, work.path())
-        .map_err(|e| RenderError::ShaderCompile(format!("{label}: {e}")))
+    concinnity_shader::metallib::compile(source, work.path()).map_err(RenderError::ShaderCompile)
 }

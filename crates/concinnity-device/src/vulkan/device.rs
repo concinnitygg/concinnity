@@ -6,6 +6,7 @@ use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use std::ffi::{CStr, CString, c_void};
 
 use super::error::map_vk_result;
+use super::instance_exts::names_of;
 use super::owned::DeviceCaps;
 use crate::vulkan::post::{ResolvedBackend, UpscaleSdk};
 
@@ -24,12 +25,7 @@ pub(super) fn pick_physical_device(
                 // SAFETY: an enumeration query on a live instance handle; it only reads, and ash
                 // sizes the output vector from the count the driver reports.
                 unsafe { instance.enumerate_device_extension_properties(pd) }.unwrap_or_default();
-            let has_swapchain = extensions.iter().any(|e| {
-                // SAFETY: Vulkan fills `extension_name` with a NUL-terminated string, and the
-                // borrow does not outlive the properties entry it points into.
-                let name = unsafe { CStr::from_ptr(e.extension_name.as_ptr()) };
-                name.to_bytes() == b"VK_KHR_swapchain"
-            });
+            let has_swapchain = names_of(&extensions).contains(&ash::khr::swapchain::NAME);
             if has_swapchain && renders_dynamically(instance, pd) {
                 return Ok((pd, gf, pf));
             }
@@ -92,17 +88,11 @@ pub(super) fn ray_query_supported(instance: &ash::Instance, pd: vk::PhysicalDevi
     // SAFETY: an enumeration query on a live instance handle; it only reads, and ash sizes the
     // output vector from the count the driver reports.
     let exts = unsafe { instance.enumerate_device_extension_properties(pd) }.unwrap_or_default();
-    let has_ext = |needle: &[u8]| {
-        exts.iter().any(|e| {
-            // SAFETY: Vulkan fills `extension_name` with a NUL-terminated string, and the borrow
-            // does not outlive the properties entry it points into.
-            let name = unsafe { CStr::from_ptr(e.extension_name.as_ptr()) };
-            name.to_bytes() == needle
-        })
-    };
-    if !(has_ext(b"VK_KHR_acceleration_structure")
-        && has_ext(b"VK_KHR_ray_query")
-        && has_ext(b"VK_KHR_deferred_host_operations"))
+    let names = names_of(&exts);
+    let has_ext = |name: &CStr| names.contains(&name);
+    if !(has_ext(c"VK_KHR_acceleration_structure")
+        && has_ext(c"VK_KHR_ray_query")
+        && has_ext(c"VK_KHR_deferred_host_operations"))
     {
         return false;
     }
@@ -158,8 +148,8 @@ pub(super) struct LogicalDevice {
 // Whether a device with `extensions` draws a cull's lists by their GPU-written
 // counts. Without the extension (MoltenVK) every list is zeroed before the
 // scatter and drawn at its full capacity, a zeroed command drawing nothing.
-pub(super) fn draws_by_count<'a>(mut extensions: impl Iterator<Item = &'a [u8]>) -> bool {
-    extensions.any(|name| name == b"VK_KHR_draw_indirect_count")
+pub(super) fn draws_by_count(extensions: &[&CStr]) -> bool {
+    extensions.contains(&ash::khr::draw_indirect_count::NAME)
 }
 
 pub(super) fn create_logical_device(
@@ -188,50 +178,30 @@ pub(super) fn create_logical_device(
     // SAFETY: an enumeration query on a live instance handle; it only reads, and ash sizes the
     // output vector from the count the driver reports.
     let exts = unsafe { instance.enumerate_device_extension_properties(pd) }.unwrap_or_default();
-    let has_memory_budget = exts.iter().any(|e| {
-        // SAFETY: Vulkan fills `extension_name` with a NUL-terminated string, and the borrow does
-        // not outlive the properties entry it points into.
-        let name = unsafe { CStr::from_ptr(e.extension_name.as_ptr()) };
-        name.to_bytes() == b"VK_EXT_memory_budget"
-    });
-    let has_calibrated_timestamps = exts.iter().any(|e| {
-        // SAFETY: Vulkan fills `extension_name` with a NUL-terminated string, and the borrow does
-        // not outlive the properties entry it points into.
-        let name = unsafe { CStr::from_ptr(e.extension_name.as_ptr()) };
-        name.to_bytes() == b"VK_EXT_calibrated_timestamps"
-    });
+    let names = names_of(&exts);
+    let has_ext = |name: &CStr| names.contains(&name);
+    let has_memory_budget = has_ext(c"VK_EXT_memory_budget");
+    let has_calibrated_timestamps = has_ext(c"VK_EXT_calibrated_timestamps");
 
     // FFX FSR builds FP16 and extended-subgroup permutations whenever the device
     // reports them, and those need the features enabled, so enable them when present.
-    let has_ext = |needle: &[u8]| {
-        exts.iter().any(|e| {
-            // SAFETY: Vulkan fills `extension_name` with a NUL-terminated string, and the borrow
-            // does not outlive the properties entry it points into.
-            let name = unsafe { CStr::from_ptr(e.extension_name.as_ptr()) };
-            name.to_bytes() == needle
-        })
-    };
-    let has_f16 = has_ext(b"VK_KHR_shader_float16_int8");
-    let has_16bit = has_ext(b"VK_KHR_16bit_storage");
-    let has_subgroup_ext = has_ext(b"VK_KHR_shader_subgroup_extended_types");
+    let has_f16 = has_ext(c"VK_KHR_shader_float16_int8");
+    let has_16bit = has_ext(c"VK_KHR_16bit_storage");
+    let has_subgroup_ext = has_ext(c"VK_KHR_shader_subgroup_extended_types");
     // FSR's shaders take compute-shader derivatives (SPV_KHR_compute_shader_derivatives).
-    let has_derivatives = has_ext(b"VK_KHR_compute_shader_derivatives");
+    let has_derivatives = has_ext(c"VK_KHR_compute_shader_derivatives");
     // FFX FSR's VK backend loads the KHR-suffixed `vkGetBufferMemoryRequirements2KHR`
     // (and uses the dedicated-allocation path); those entry points only resolve
     // when the extensions are ENABLED, even though both are core in Vulkan 1.1.
     // Without them FFX calls a null pointer during context creation (AV at 0x0).
-    let has_mem_reqs2 = has_ext(b"VK_KHR_get_memory_requirements2");
-    let has_dedicated = has_ext(b"VK_KHR_dedicated_allocation");
+    let has_mem_reqs2 = has_ext(c"VK_KHR_get_memory_requirements2");
+    let has_dedicated = has_ext(c"VK_KHR_dedicated_allocation");
 
     // A portability driver (MoltenVK) exposes `VK_KHR_portability_subset`, and
     // Vulkan requires an implementation that exposes it to have it enabled, so
     // `create_device` is invalid without this.
-    let has_portability_subset = has_ext(b"VK_KHR_portability_subset");
-    let draw_indirect_count = draws_by_count(exts.iter().map(|e| {
-        // SAFETY: Vulkan fills `extension_name` with a NUL-terminated string, and the borrow does
-        // not outlive the properties entry it points into.
-        unsafe { CStr::from_ptr(e.extension_name.as_ptr()) }.to_bytes()
-    }));
+    let has_portability_subset = has_ext(c"VK_KHR_portability_subset");
+    let draw_indirect_count = draws_by_count(&names);
     tracing::info!(
         "Vulkan cull lists draw {}",
         if draw_indirect_count {

@@ -215,6 +215,7 @@ fn pose_fixture(xs: &[f32]) -> (Skeleton, Vec<AnimationClip>) {
         name: String::new(),
         parent: None,
         bind: JointPose::default(),
+        inverse_bind: None,
     }]);
     let clips = xs
         .iter()
@@ -376,6 +377,7 @@ fn synced_members_sample_at_shared_phase() {
         name: String::new(),
         parent: None,
         bind: JointPose::default(),
+        inverse_bind: None,
     }]);
     let ramp = |duration: f32| AnimationClip {
         root: None,

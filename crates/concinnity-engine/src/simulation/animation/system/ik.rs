@@ -286,6 +286,7 @@ mod tests {
             name: name.to_string(),
             parent,
             bind: JointPose::default(),
+            inverse_bind: None,
         };
         Skeleton::new(vec![
             joint("hip", None),

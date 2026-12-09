@@ -107,7 +107,7 @@ pub(super) fn profile_at(tier: GpuTier) -> GpuProfile {
 
 pub(super) fn stored_preset(preset: QualityPreset) -> StoredSettings {
     let mut stored = StoredSettings::default();
-    stored.graphics.quality_preset = Some(preset);
+    stored.graphics.graphics_quality = Some(preset);
     stored
 }
 
@@ -117,7 +117,7 @@ pub(super) fn stored_preset(preset: QualityPreset) -> StoredSettings {
 fn persisted_post_process_overrides_win_over_authored_config() {
     let mut stored = stored_preset(QualityPreset::Custom);
     let g = &mut stored.graphics;
-    g.exposure_ev = Some(2.0);
+    g.exposure = Some(2.0);
     g.bloom_intensity = Some(0.25);
     g.bloom_threshold = Some(1.5);
     g.bloom_knee = Some(0.2);

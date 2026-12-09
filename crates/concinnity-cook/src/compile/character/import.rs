@@ -12,6 +12,7 @@ use crate::authoring::registry::build_only::{CharacterModel, CharacterSchema};
 use crate::authoring::world::WorldJsonlAsset;
 use crate::import::glb::{ImportedSkinnedMesh, import_skinned_from_doc};
 use crate::import::gltf_source::GltfDoc;
+use concinnity_engine::components::SkinSelector;
 
 // Import `model`'s source against `schema`.
 pub(crate) fn import_model(
@@ -26,7 +27,7 @@ pub(crate) fn import_model(
     }
     let source = &model.source;
     let doc = GltfDoc::parse_file(&crate::import::glb::resolve_source(source, root))?;
-    let mut mesh = import_skinned_from_doc(&doc, source, model.skin_index)?;
+    let mut mesh = import_skinned_from_doc(&doc, source, SkinSelector::whole(model.skin_index))?;
     let errors = validate::source_errors(schema, &mesh.skeleton, &mesh.morph_target_names);
     if !errors.is_empty() {
         return Err(format!(

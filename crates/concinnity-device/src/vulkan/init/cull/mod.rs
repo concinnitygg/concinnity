@@ -217,7 +217,6 @@ pub(super) fn build_cull(
         cull_status_buffers: compute.status_buffers,
         occlusion_two_pass,
         cull_sets_late: two_pass.sets,
-        _two_pass_pool: two_pass.pool,
         indirect_buffers_late: two_pass.indirect_buffers,
         hiz: compute.hiz,
         shadow_cull_pipeline: shadow_cull.cull_pipeline,

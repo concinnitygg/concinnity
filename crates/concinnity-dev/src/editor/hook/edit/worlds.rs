@@ -12,7 +12,7 @@ use concinnity_cook::authoring::registry::RegisteredType;
 use concinnity_cook::authoring::world::entry_type_name;
 use concinnity_engine::components::UiEvent;
 use concinnity_engine::ecs::World;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::worlds_state::ItemsKey;
 
@@ -23,13 +23,27 @@ use crate::editor::hook::worlds_start::Adopt;
 use crate::editor::panels::registry::PanelKey;
 use crate::editor::worlds::panel::WorldsView;
 use crate::editor::worlds::{WorldRow, WorldTarget, WorldsAction, WorldsConfirm};
-use crate::editor::{modal, session_store, worlds};
+use crate::editor::{modal, projects, session_store, worlds};
 
 impl EditorHook {
     // Re-read the project's worlds. The listing changes only when the panel
     // acts on it (or when it opens), so the draw and press paths resolve
     // against this rather than reading the directory every frame.
     pub(in crate::editor::hook) fn refresh_worlds(&mut self) {
+        if let Some(home) = &self.projects_home {
+            self.worlds.rows = projects::recent_projects(home)
+                .into_iter()
+                .map(|path| WorldRow {
+                    name: path
+                        .file_name()
+                        .map_or_else(|| path.to_string_lossy(), |n| n.to_string_lossy())
+                        .into_owned(),
+                    path: path.to_string_lossy().into_owned(),
+                    open: false,
+                })
+                .collect();
+            return;
+        }
         let open = Path::new(&self.world_path);
         self.worlds.rows = worlds::files::list(crate::project::content_root().as_deref())
             .into_iter()
@@ -75,12 +89,16 @@ impl EditorHook {
             layout: self.worlds_layout(),
             status: self.worlds.status.as_deref(),
             menu: self.worlds_row_of(self.worlds.menu.as_ref()),
+            projects: self.projects_home.is_some(),
         }
     }
 
     // A press off the open row menu, or Escape, closed it.
     pub(in crate::editor::hook) fn observe_worlds(&mut self, world: &World) {
-        if self.worlds.menu.is_some() && !worlds::panel::menu_open(world) {
+        if self.worlds.menu.is_some()
+            && !worlds::panel::menu_open(world)
+            && !self.pick_pending(world, worlds::panel::MENU_PICK)
+        {
             self.worlds.menu = None;
         }
     }
@@ -90,6 +108,7 @@ impl EditorHook {
         worlds::panel::action(
             event,
             self.worlds_mode(),
+            self.projects_home.is_some(),
             self.worlds_row_of(self.worlds.preview.as_ref()),
             self.worlds_row_of(self.worlds.menu.as_ref()),
         )
@@ -103,6 +122,13 @@ impl EditorHook {
         world: &mut World,
     ) {
         let opening_menu = matches!(action, WorldsAction::OpenMenu(_));
+        if self.projects_home.is_some() {
+            self.apply_projects_action(action);
+            if !opening_menu {
+                self.worlds.menu = None;
+            }
+            return;
+        }
         match action {
             WorldsAction::New => self.request_world(WorldTarget::Untitled, world),
             WorldsAction::Select(i) => self.select_world(i),
@@ -117,10 +143,63 @@ impl EditorHook {
                 self.worlds.menu = self.worlds.rows.get(i).map(|r| r.path.clone());
             }
             WorldsAction::Delete(i) => self.confirm_delete_world(i),
+            WorldsAction::OpenFolder => {}
         }
         if !opening_menu {
             self.worlds.menu = None;
         }
+    }
+
+    // The recent-projects screen's actions: Create app makes an app and opens
+    // it, Open folder opens an existing one, a row opens its project, and the
+    // menu's Remove takes a project off the list without touching it. Opening
+    // restarts the process on the project, so a failure is all that comes back
+    // to show; any other outcome clears the last one.
+    fn apply_projects_action(&mut self, action: WorldsAction) {
+        self.apply_projects_action_with(action, projects::Ops::SYSTEM);
+    }
+
+    // [`Self::apply_projects_action`] through `ops`.
+    pub(in crate::editor::hook) fn apply_projects_action_with(
+        &mut self,
+        action: WorldsAction,
+        ops: projects::Ops,
+    ) {
+        let home = self.projects_home.clone().unwrap_or_default();
+        let open = |dir: &Path| {
+            format!(
+                "Could not open {}: {}",
+                projects::folder_name(dir),
+                (ops.relaunch)(&home, dir)
+            )
+        };
+        let picked = |result: std::io::Result<Option<PathBuf>>, what: &str| match result {
+            Ok(Some(dir)) => Some(open(&dir)),
+            Ok(None) => None,
+            Err(e) => Some(format!("Could not {what}: {e}")),
+        };
+        let failure = match action {
+            WorldsAction::New => picked((ops.create)(), "create the app"),
+            WorldsAction::OpenFolder => picked((ops.open)(), "open the folder"),
+            WorldsAction::Select(i) | WorldsAction::Open(i) => {
+                self.worlds.rows.get(i).map(|r| open(Path::new(&r.path)))
+            }
+            WorldsAction::OpenMenu(i) => {
+                self.worlds.menu = self.worlds.rows.get(i).map(|r| r.path.clone());
+                return;
+            }
+            WorldsAction::Delete(i) => {
+                let row = self.worlds.rows.get(i).map(|r| PathBuf::from(&r.path));
+                let forgot = row.and_then(|dir| {
+                    projects::forget(&home, &dir)
+                        .err()
+                        .map(|e| format!("Could not update the list: {e}"))
+                });
+                self.refresh_worlds();
+                forgot
+            }
+        };
+        self.worlds.status = failure;
     }
 
     // Guard a switch behind the confirmation dialog while the open world has
@@ -385,7 +464,11 @@ impl EditorHook {
         self.variables.row = None;
         self.lighting.focus = None;
         self.lighting.status = None;
-        self.story.reset_for_world();
+        if self.open[PanelKey::Story] {
+            self.load_story();
+        } else {
+            self.story.reset();
+        }
         self.shaders.reset_for_world();
         self.lighting.touched = false;
         self.planet.reset_for_world();

@@ -665,7 +665,7 @@ pub(super) fn build_transparent(
             Some(TransparentResources::new(
                 crate::directx::transparent::TransparentDeviceCtx {
                     alloc: &hw.alloc,
-                    post,
+                    post: &post_device(gpu, descriptors, post),
                 },
                 crate::directx::transparent::TransparentBuildConfig {
                     width: targets.extent.render_width,

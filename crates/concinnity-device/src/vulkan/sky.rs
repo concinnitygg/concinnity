@@ -14,6 +14,7 @@ use super::context::VkContext;
 use super::owned::{OwnedPipeline, OwnedPipelineLayout, VkDevice};
 use super::pipeline_desc::{Blend, Depth, GraphicsPipelineDesc};
 use crate::vulkan::record::Recorder;
+use crate::vulkan::set_pool::PooledSet;
 
 pub(in crate::vulkan) struct SkyState {
     // Set 0 only: the global set layout every scene pass binds.
@@ -87,11 +88,11 @@ pub(in crate::vulkan) fn build_sky_pipeline(
 
 // Draw the fullscreen sky triangle under `pipeline` with `sets` bound from set 0, inside an open
 // main-pass scope on a recording `cmd`.
-fn draw_sky_triangle(
+fn draw_sky_triangle<const N: usize>(
     rec: &Recorder<'_>,
     pipeline: &OwnedPipeline,
     layout: &OwnedPipelineLayout,
-    sets: &[vk::DescriptorSet],
+    sets: [&PooledSet; N],
 ) {
     rec.bind_pipeline(vk::PipelineBindPoint::GRAPHICS, pipeline);
     // `sets` match `layout` from set 0, as each caller pairs them.
@@ -119,16 +120,16 @@ impl VkContext {
     pub(in crate::vulkan) fn encode_sky(
         &self,
         rec: &Recorder<'_>,
-        global_set: vk::DescriptorSet,
+        global_set: &PooledSet,
         frame_idx: usize,
     ) {
         if let Some((pipeline, layout, atmosphere_set)) = self.atmosphere_sky(frame_idx) {
             // The atmosphere's sky layout takes the global set and the atmosphere's set.
-            draw_sky_triangle(rec, pipeline, layout, &[global_set, atmosphere_set]);
+            draw_sky_triangle(rec, pipeline, layout, [global_set, atmosphere_set]);
             self.inc_draw_calls(1);
             return;
         }
-        draw_sky_triangle(rec, &self.sky.pipeline, &self.sky.layout, &[global_set]);
+        draw_sky_triangle(rec, &self.sky.pipeline, &self.sky.layout, [global_set]);
         self.inc_draw_calls(1);
     }
 
@@ -143,7 +144,7 @@ impl VkContext {
         if let Some((pool, (start, _))) = stamps {
             rec.write_timestamp(vk::PipelineStageFlags::BOTTOM_OF_PIPE, pool, start);
         }
-        self.encode_sky(rec, self.descriptors.global_sets[frame_idx], frame_idx);
+        self.encode_sky(rec, &self.descriptors.global_sets[frame_idx], frame_idx);
         if let Some((pool, (_, end))) = stamps {
             rec.write_timestamp(vk::PipelineStageFlags::BOTTOM_OF_PIPE, pool, end);
         }

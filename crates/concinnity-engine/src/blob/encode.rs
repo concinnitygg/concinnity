@@ -16,8 +16,8 @@ use crate::blob::kind::BlobKind;
 ///
 /// `validity` is the token stamped into the header and required to match on
 /// parse. What it means belongs to the kind: for the cooked world's
-/// [`BlobMeta`](crate::blob::BlobMeta) it is a schema version, and runtime
-/// callers pass `concinnity_engine::SCHEMA_VERSION`.
+/// [`BlobMeta`](crate::blob::BlobMeta) it is
+/// [`world_stamp`](crate::blob::world_stamp).
 ///
 /// # Errors
 ///

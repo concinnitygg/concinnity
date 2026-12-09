@@ -48,9 +48,10 @@ pub mod ground_bound;
 
 pub mod program;
 
-/// The reflection composite: the roughness blur and the addition to the scene,
-/// written once.
 pub mod reflection_composite;
+
+/// The reduced glass reflection's accumulation over frames.
+pub mod glass_reflection;
 
 /// The ray-traced reflection's denoiser, ahead of the composite's blur.
 pub mod reflection_denoise;
@@ -70,6 +71,9 @@ pub mod reload;
 pub mod ssr;
 
 pub mod taa;
+
+/// The pixel of its block a reduced reflection texel traces from each frame.
+pub mod trace_block;
 
 #[cfg(test)]
 mod mock;

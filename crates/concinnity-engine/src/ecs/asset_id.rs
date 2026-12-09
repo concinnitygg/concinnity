@@ -13,6 +13,7 @@ use alloc::format;
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::blob::{BlobForm, FormHasher};
 use crate::ecs::resolver::resolve_name;
 use crate::error::AssetIdsExhausted;
 
@@ -136,6 +137,12 @@ impl<'de> Deserialize<'de> for AssetId {
         } else {
             Ok(Self(u32::deserialize(d)?))
         }
+    }
+}
+
+impl BlobForm for AssetId {
+    fn describe(form: &mut FormHasher) {
+        form.leaf("asset id");
     }
 }
 

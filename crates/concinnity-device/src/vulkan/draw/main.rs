@@ -109,9 +109,9 @@ impl VkContext {
                 vk::PipelineBindPoint::GRAPHICS,
                 layout,
                 0,
-                &[
-                    self.descriptors.global_sets[frame_idx],
-                    self.cull.bindless_sets[frame_idx],
+                [
+                    &self.descriptors.global_sets[frame_idx],
+                    &self.cull.bindless_sets[frame_idx],
                 ],
                 &[],
             );
@@ -151,9 +151,9 @@ impl VkContext {
                 vk::PipelineBindPoint::GRAPHICS,
                 bindless_layout,
                 0,
-                &[
-                    self.descriptors.global_sets[frame_idx],
-                    self.cull.bindless_sets[frame_idx],
+                [
+                    &self.descriptors.global_sets[frame_idx],
+                    &self.cull.bindless_sets[frame_idx],
                 ],
                 &[],
             );
@@ -259,9 +259,9 @@ impl VkContext {
             vk::PipelineBindPoint::GRAPHICS,
             layout,
             0,
-            &[
-                self.descriptors.global_sets[frame_idx],
-                self.cull.bindless_sets[frame_idx],
+            [
+                &self.descriptors.global_sets[frame_idx],
+                &self.cull.bindless_sets[frame_idx],
             ],
             &[],
         );

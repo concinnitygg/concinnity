@@ -49,8 +49,7 @@ pub(crate) fn synthesize(
     if schema.synthesized.is_empty() {
         return Ok(());
     }
-    let positions: Vec<[f32; 3]> = vertices.iter().map(|v| v.pos).collect();
-    let normals = synth::vertex_normals(&positions, indices);
+    let normals = synth::derived_normals(vertices.iter().map(|v| v.pos), indices)?;
     let frames = bone_frames(skeleton, vertices);
     for target in &schema.synthesized {
         let region = schema.region(&target.region).ok_or_else(|| {
@@ -85,25 +84,25 @@ pub(crate) fn synthesize(
                 target.polarity,
                 &input,
                 &synth::girth::displace(&input),
-            ),
+            )?,
             "taper" => synth::polarized(
                 &target.name,
                 target.polarity,
                 &input,
                 &synth::taper::displace(&input),
-            ),
+            )?,
             "bulge" => synth::polarized(
                 &target.name,
                 target.polarity,
                 &input,
                 &synth::bulge::displace(&input),
-            ),
+            )?,
             "surface_offset" => synth::polarized(
                 &target.name,
                 target.polarity,
                 &input,
                 &synth::surface_offset::displace(&input),
-            ),
+            )?,
             "mirror" | "blend_mask" => {
                 let mut out = Vec::new();
                 for (src, dst) in source_names(&target.params.source, target.polarity)
@@ -126,7 +125,7 @@ pub(crate) fn synthesize(
                     };
                     out.push((
                         dst,
-                        synth::finish(vertices, indices, &normals, &displacement),
+                        synth::finish(vertices, indices, &normals, &displacement)?,
                     ));
                 }
                 out

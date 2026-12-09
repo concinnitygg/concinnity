@@ -11,7 +11,7 @@ use crate::world_builder::WorldValidationError;
 
 /// Validate a single asset's type and generator without running the full build
 /// pipeline. Called by the server on each `world_add` so the LLM gets per-asset
-/// feedback without waiting for a debug-server round-trip.
+/// feedback without waiting for a running app to load it.
 ///
 /// Checks:
 ///
@@ -177,9 +177,9 @@ mod tests {
     #[test]
     fn validate_asset_runs_the_structural_check_after_type_resolution() {
         validate_asset("Scene", "day", &serde_json::json!({})).expect("a Scene validates");
-        // A Prop resolves as a type but has no mesh source to render.
-        let err = validate_asset("Prop", "empty_prop", &serde_json::json!({}))
-            .expect_err("a source-less Prop is rejected");
+        // An InstancedProp resolves as a type but has no list of instances.
+        let err = validate_asset("InstancedProp", "empty_prop", &serde_json::json!({}))
+            .expect_err("an instance-less InstancedProp is rejected");
         assert!(err.to_string().contains("empty_prop"), "got: {err}");
     }
 

@@ -1,0 +1,109 @@
+//! Tools as MCP renders them: a declaration as its `tools/list` entry, and a
+//! call's arguments and result.
+//!
+//! Nothing here restates a tool: the name, the description, the read-only hint,
+//! and the input schema all come from its declaration.
+
+use serde_json::{Map, Value, json};
+
+use crate::api::verb::Tool;
+
+/// One tool as its `tools/list` entry.
+pub(crate) fn descriptor<R>(tool: &Tool<R>) -> Value {
+    let mut entry = json!({
+        "name": tool.name,
+        "description": tool.description,
+        "inputSchema": tool.schema(),
+    });
+    if tool.access.is_read_only() {
+        entry["annotations"] = json!({ "readOnlyHint": true });
+    }
+    entry
+}
+
+/// The arguments one call carries, rejecting any shape a verb cannot take.
+pub(super) fn arguments(value: Value) -> Result<Map<String, Value>, String> {
+    match value {
+        Value::Null => Ok(Map::new()),
+        Value::Object(map) => Ok(map),
+        _ => Err("arguments must be an object".to_string()),
+    }
+}
+
+/// The result of a call: its reply fields after the flag that says it was
+/// accepted, or why it failed.
+pub(in crate::api) fn call_result(reply: Result<Value, String>) -> Value {
+    match reply {
+        Ok(fields) => {
+            let mut reply = Map::new();
+            reply.insert("ok".to_string(), Value::Bool(true));
+            if let Value::Object(fields) = fields {
+                reply.extend(fields);
+            }
+            text_result(&Value::Object(reply).to_string(), false)
+        }
+        Err(error) => {
+            let reply = json!({ "ok": false, "error": error });
+            text_result(&reply.to_string(), true)
+        }
+    }
+}
+
+/// A tool result carrying one text block.
+pub(super) fn text_result(text: &str, is_error: bool) -> Value {
+    json!({
+        "content": [{ "type": "text", "text": text }],
+        "isError": is_error,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::catalog;
+
+    #[test]
+    fn an_entry_is_the_tools_own_declaration() {
+        for verb in catalog::all() {
+            let entry = descriptor(verb);
+            assert_eq!(entry["name"], verb.name);
+            assert_eq!(entry["description"], verb.description);
+            assert_eq!(entry["inputSchema"], verb.schema());
+            let hinted = entry["annotations"]["readOnlyHint"] == json!(true);
+            assert_eq!(hinted, verb.access.is_read_only(), "{}", verb.name);
+        }
+    }
+
+    #[test]
+    fn a_result_leads_with_whether_the_call_was_accepted() {
+        let accepted = call_result(Ok(json!({ "frame": 3 })));
+        assert_eq!(accepted["isError"], json!(false));
+        assert_eq!(accepted["content"][0]["text"], r#"{"ok":true,"frame":3}"#);
+        let failed = call_result(Err("no camera".to_string()));
+        assert_eq!(failed["isError"], json!(true));
+        assert_eq!(
+            failed["content"][0]["text"],
+            r#"{"ok":false,"error":"no camera"}"#
+        );
+    }
+
+    #[test]
+    fn absent_arguments_are_an_empty_object() {
+        assert_eq!(arguments(Value::Null), Ok(Map::new()));
+    }
+
+    #[test]
+    fn non_object_arguments_are_rejected() {
+        assert!(arguments(json!([1, 2])).is_err());
+        assert!(arguments(json!("state")).is_err());
+    }
+
+    #[test]
+    fn a_text_result_carries_one_block_and_its_error_flag() {
+        let ok = text_result("hello", false);
+        assert_eq!(ok["content"][0]["type"], "text");
+        assert_eq!(ok["content"][0]["text"], "hello");
+        assert_eq!(ok["isError"], json!(false));
+        assert_eq!(text_result("nope", true)["isError"], json!(true));
+    }
+}

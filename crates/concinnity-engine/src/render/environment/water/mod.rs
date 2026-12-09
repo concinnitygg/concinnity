@@ -11,8 +11,6 @@ pub mod wake;
 
 #[cfg(test)]
 pub(crate) mod fields;
-#[cfg(test)]
-mod shader_tests;
 
 use crate::environment::water::{WaterBody, cell_size};
 use crate::gfx::mesh_payload::Vertex;

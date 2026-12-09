@@ -1,6 +1,6 @@
 //! The per-frame seam a dev session's run loop ticks on the main thread.
 //!
-//! Implemented by the editor's `EditorHook`, the debug server, and the
+//! Implemented by the editor's `EditorHook`, the API, and the
 //! hot-reload driver; the editor's `MultiHook` runs several in order.
 
 use concinnity_engine::ecs::World;
@@ -14,15 +14,15 @@ pub(crate) trait FrameHook: Send {
 
     // Called once per frame right after `tick`, handing the hook the whole runtime.
     // Lets a hook perform a Runtime-level world swap -- replace the world and
-    // re-`start` it -- which `tick`'s `&mut World` cannot reach. The `cn edit`
-    // live SAVE uses it to install the recompiled world (carrying the render
-    // backend transplanted out of the pre-edit world) without recreating the
-    // OS window. Default: no swap.
+    // re-`start` it -- which `tick`'s `&mut World` cannot reach. The
+    // `concinnity-editor` live SAVE uses it to install the recompiled world
+    // (carrying the render backend transplanted out of the pre-edit world)
+    // without recreating the OS window. Default: no swap.
     fn apply_world_swap(&mut self, _app: &mut Runtime) {}
 
     // Called once before the run loop starts, handing the hook the runtime's
     // shutdown token. A hook can cancel it to ask the engine to exit cleanly
-    // (the run loop checks the token every iteration), e.g. a debug client
+    // (the run loop checks the token every iteration), e.g. a client
     // issuing a `shutdown` command. Default: ignore the token.
     fn attach_shutdown(&mut self, _shutdown: ShutdownToken) {}
 }

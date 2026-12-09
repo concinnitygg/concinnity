@@ -1072,6 +1072,16 @@ pub const METAL_ENTRY_ABI: &[MetalAbi] = &[
         argument_ids: &[],
     },
     MetalAbi {
+        program: &shared::REFLECTION_GLASS,
+        slots: &[&[
+            buffer("params", 0),
+            texture("reflection", 0),
+            texture("hits", 1),
+            texture("history", 2),
+        ]],
+        argument_ids: &[],
+    },
+    MetalAbi {
         program: &shared::REFLECTION_BLUR,
         slots: &[&[
             texture("reflection", 0),

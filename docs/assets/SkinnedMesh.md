@@ -32,13 +32,15 @@ The `skeleton` (joint hierarchy and bind pose) is provided as an arg
 (authored inline alongside `vertices`/`indices`, or filled in from the
 imported `.glb`) and is baked into the mesh at build time.
 
-Normals and tangents are computed automatically at build time. Do not
-supply them.
+A vertex that gives no `normal` takes the average of the triangles sharing
+it. Tangents are always computed at build time.
 
 ## Parameters
 
 - `source`: A string. Optional path to a `.glb` / `.gltf` / `.fbx` file. When set, the build imports `vertices` / `indices` / `skeleton` from it; an inline-authored mesh leaves this empty. Defaults to `""`.
 - `skin_index`: An integer. Which skinned mesh of `source` to import, in file declaration order (default 0). A character split into several meshes bound to one skeleton (body, hair, clothes) needs one `SkinnedMesh` per part, each naming its own index.
+- `primitive_index`: An integer. Which primitive of that mesh to import, counted from 0. Omitted, every primitive is merged into one mesh. A mesh that uses several materials needs one `SkinnedMesh` per primitive. glTF sources only.
+- `chunk_index`: An integer. Which 16-bit-indexable chunk of the imported geometry to take, for geometry over 65,536 vertices. Omitted, the geometry must fit whole. glTF sources only.
 - `vertices`: An array of [SkinnedVertexData](SkinnedVertexData.md) objects. Skinned vertex list. Defaults to `[]`.
 - `indices`: An array of integers. Triangle index list. Defaults to `[]`.
 - `morph_target_names`: An array of strings. Morph-target names, one per target, in target order. Filled from the source file's target names when importing; empty for a mesh without morph targets. Defaults to `[]`.

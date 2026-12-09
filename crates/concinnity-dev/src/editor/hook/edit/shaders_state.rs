@@ -6,7 +6,6 @@ use std::time::SystemTime;
 
 use concinnity_engine::render::shader::programs::vocabulary::{self, Entry};
 
-use crate::debug::hot_reload::{Latest, ReloadOutcome, ReloadReports, ReloadSubject, ReportBoard};
 use crate::editor::entry_list::{EntryList, Origin};
 use crate::editor::panels::sdf::field_list::FieldDecl;
 use crate::editor::panels::shader;
@@ -16,6 +15,7 @@ use crate::editor::panels::shader::list::{Row, RowKind, ShaderDecl};
 use crate::editor::panels::shader::reference::Reference;
 use crate::editor::panels::shader::source::{DiskChange, SourceKey};
 use crate::editor::text_area::markers::GutterMarker;
+use crate::hot_reload::{Latest, ReloadOutcome, ReloadReports, ReloadSubject, ReportBoard};
 use concinnity_engine::presentation::text_edit::TextEditor;
 use concinnity_engine::presentation::text_edit::highlight::{HLSL, SDF_HLSL};
 
@@ -295,7 +295,7 @@ fn modified(path: &str) -> Option<SystemTime> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::debug::hot_reload::{ReloadFailure, ReloadOutcome, ReloadReport, ReloadSubject};
+    use crate::hot_reload::{ReloadFailure, ReloadOutcome, ReloadReport, ReloadSubject};
     use concinnity_cook::compile::program::{CompileFailure, Diagnostic, Severity};
     use concinnity_engine::components::ShaderStage;
 

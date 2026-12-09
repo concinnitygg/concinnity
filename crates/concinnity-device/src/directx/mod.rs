@@ -58,6 +58,7 @@ mod root_sig;
 mod screenshot;
 mod shadow_receivers;
 mod sky;
+mod storage_texture;
 mod streamline;
 #[cfg(test)]
 mod test_gpu;

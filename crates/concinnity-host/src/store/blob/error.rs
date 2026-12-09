@@ -11,10 +11,6 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum BlobLoadError {
-    /// Nothing anchored the blob layout, so there is no path to read from.
-    #[error("no blob layout is anchored, so there is nowhere to read world data from")]
-    NoStateRoot,
-
     /// The file could not be read.
     #[error("reading {} failed: {source}", path.display())]
     Io {
@@ -93,14 +89,5 @@ mod tests {
         assert!(format.to_string().contains("data/0"), "{format}");
         assert!(format.to_string().contains("different version"), "{format}");
         assert!(format.source().is_some());
-    }
-
-    // An unanchored layout names no file, which is what distinguishes it from
-    // a read that failed.
-    #[test]
-    fn an_unanchored_layout_names_no_file() {
-        let error = BlobLoadError::NoStateRoot;
-        assert!(error.source().is_none());
-        assert!(error.to_string().contains("no blob layout"), "{error}");
     }
 }

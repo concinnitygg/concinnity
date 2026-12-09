@@ -29,6 +29,7 @@ use crate::vulkan::record::Recorder;
 use crate::vulkan::rendering::{
     Attachment, ColorAttachments, ImageUse, Load, PassFormats, RenderTargets, Transition,
 };
+use crate::vulkan::set_pool::PooledSet;
 use crate::vulkan::set_writes::SetWrites;
 use crate::vulkan::texture::{
     GpuImage, LayoutTransition, SubresourceRange, one_shot_submit, transition_image_layout_range,
@@ -146,7 +147,7 @@ impl VkAttachment {
 pub(in crate::vulkan) struct PostProbes<'a> {
     pub layout: vk::DescriptorSetLayout,
     // One set per frame in flight. Empty at init, where no draw is encoded.
-    pub sets: &'a [vk::DescriptorSet],
+    pub sets: &'a [PooledSet],
 }
 
 // The one-shot submit a freshly created target's initial layout transition
@@ -385,7 +386,7 @@ impl<'d> PostPassDevice for VkPostDevice<'d> {
         draw.check(pipe.bindings)?;
         let probe_set = match self.probes_for(pipe.bindings) {
             None => None,
-            Some(probes) => Some(*probes.sets.get(self.frame).ok_or_else(|| {
+            Some(probes) => Some(probes.sets.get(self.frame).ok_or_else(|| {
                 RenderError::Other(format!(
                     "{}: no global set for frame {}",
                     draw.label, self.frame
@@ -397,14 +398,12 @@ impl<'d> PostPassDevice for VkPostDevice<'d> {
         // One set per draw from this frame's arena, written from what the pass
         // holds now. Nothing here is cached across frames, so no input needs a
         // re-point when another effect takes over the scene image.
-        let set = self
-            .arena
-            .alloc(self.device, self.frame, pipe.set_layout.handle())?;
+        let set = self.arena.alloc(self.frame, pipe.set_layout.handle())?;
         let n = u32::saturating_from(draw.binds.len());
         draw.binds
             .iter()
             .zip(0..)
-            .fold(SetWrites::new(set), |w, (b, i)| {
+            .fold(SetWrites::new(&set), |w, (b, i)| {
                 w.sampled_image(i, b.texture)
                     .sampler(n + i, self.sampler_for(b.sampler))
             })
@@ -446,7 +445,7 @@ impl<'d> PostPassDevice for VkPostDevice<'d> {
             vk::PipelineBindPoint::GRAPHICS,
             &pipe.layout,
             0,
-            std::slice::from_ref(&set),
+            [&set],
             &[],
         );
         if let Some(global) = probe_set {
@@ -454,7 +453,7 @@ impl<'d> PostPassDevice for VkPostDevice<'d> {
                 vk::PipelineBindPoint::GRAPHICS,
                 &pipe.layout,
                 PROBE_SET_INDEX,
-                std::slice::from_ref(&global),
+                [global],
                 &[],
             );
         }

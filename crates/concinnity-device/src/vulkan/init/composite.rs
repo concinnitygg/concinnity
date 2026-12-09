@@ -13,9 +13,7 @@ use crate::vulkan::pipeline::build_composite_pipeline;
 use crate::vulkan::post::bloom::composite_bloom_view;
 use crate::vulkan::post::reflection_composite::VkReflectionCompositePass;
 use crate::vulkan::rendering::PassFormats;
-use crate::vulkan::resources::{
-    alloc_descriptor_sets, create_descriptor_set_layout, source_set_bindings,
-};
+use crate::vulkan::resources::{create_descriptor_set_layout, source_set_bindings};
 use crate::vulkan::set_writes::SetWrites;
 use crate::vulkan::swapchain::write_composite_set;
 
@@ -72,13 +70,10 @@ pub(super) fn build_composite(
     let pipeline = build_composite_pipeline(device, formats, pipeline_layout.handle(), hot_reload)?;
 
     // One composite set per frame in flight; TAA later re-points binding 0.
-    let composite_layouts: Vec<_> = (0..frames).map(|_| set_layout.handle()).collect();
-    let sets = alloc_descriptor_sets(
-        device,
-        descriptors.descriptor_pool.handle(),
-        &composite_layouts,
-    )?;
-    for (i, &set) in sets.iter().enumerate() {
+    let sets = descriptors
+        .descriptor_pool
+        .alloc(set_layout.handle(), frames)?;
+    for (i, set) in sets.iter().enumerate() {
         // Scene image: the reflection composite output (the SSR / RT reflection
         // blended over the scene) when a reflection path is active, else the raw
         // HDR resolve (a SSGI-only build composited its bounce into the latter

@@ -42,7 +42,7 @@ mod ground;
 mod resources;
 
 // What this host lends the engine's systems: the job pool, the planet's ground
-// worker, the kira audio output, gilrs gamepads, the file stores behind
+// workers, the kira audio output, gilrs gamepads, the file stores behind
 // behavior state, settings and story saves, and stdout for a benchmark's
 // report.
 struct Host;

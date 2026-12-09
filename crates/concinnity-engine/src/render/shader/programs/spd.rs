@@ -12,6 +12,7 @@ pub static HIZ_SPD_MSAA: ShaderProgram = ShaderProgram {
     label: "hiz_spd_msaa.hlsl",
     gates: &["HIZ_SPD_MSAA"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `hiz_spd_single` from `hiz_build.hlsl`.
 pub static HIZ_SPD_SINGLE: ShaderProgram = ShaderProgram {
@@ -20,6 +21,7 @@ pub static HIZ_SPD_SINGLE: ShaderProgram = ShaderProgram {
     label: "hiz_spd_single.hlsl",
     gates: &["HIZ_SPD_SINGLE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `hiz_spd_tail` from `hiz_build.hlsl`.
 pub static HIZ_SPD_TAIL: ShaderProgram = ShaderProgram {
@@ -28,6 +30,7 @@ pub static HIZ_SPD_TAIL: ShaderProgram = ShaderProgram {
     label: "hiz_spd_tail.hlsl",
     gates: &["HIZ_SPD_TAIL"],
     msaa: false,
+    screen_derivatives: true,
 };
 
 /// Every program in this module.

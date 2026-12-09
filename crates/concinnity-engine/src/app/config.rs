@@ -28,7 +28,7 @@ use crate::components::Vocabulary;
 /// quality-of-service class, and elsewhere they keep the system's defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[derive(Default, Vocabulary)]
+#[derive(Default, Vocabulary, crate::blob::BlobForm)]
 pub enum FramePriority {
     /// Every frame thread at normal priority.
     #[vocab("normal")]
@@ -169,7 +169,7 @@ mod tests {
 
 /// Runtime half of the `AppConfig` asset: where the application keeps what it
 /// writes, and its process resource budgets.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::blob::BlobForm)]
 pub struct AppConfig {
     /// Where the running application writes its settings, saves, crash
     /// reports, and shader caches. Empty means beside the application's data.

@@ -94,8 +94,12 @@ mod tests {
     // finishes it, and the frames after that do nothing.
     #[test]
     fn a_world_steps_until_it_finishes_and_then_stays_stopped() {
-        let primary = encode_cnb(concinnity_engine::SCHEMA_VERSION, &BlobMeta::default(), b"")
-            .expect("an empty world encodes");
+        let primary = encode_cnb(
+            concinnity_engine::blob::world_stamp(),
+            &BlobMeta::default(),
+            b"",
+        )
+        .expect("an empty world encodes");
         let mut player = Player::start(vec![primary]).expect("the world starts");
         assert_eq!(player.steps(), 0);
         assert!(!player.frame(0.0));

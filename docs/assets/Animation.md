@@ -19,9 +19,9 @@ Set `source` to the file path and the build imports `duration` + `tracks`
 from it. `animation_index` picks one clip when the file contains several
 (default 0); `animation_name` names it for matching against the file's
 clip names: when set it takes precedence over the index. FBX curves are
-baked at `sample_rate` keys per second. Channels whose target node is not
-a joint of the file's first skinned node are dropped. The same file should
-back the target [`SkinnedMesh`](SkinnedMesh.md) so the joint indices agree.
+baked at `sample_rate` keys per second. Channels that move nodes outside
+the target's skeleton are dropped. The same file should back the target
+[`SkinnedMesh`](SkinnedMesh.md) so the joint indices agree.
 
 ## Parameters
 
@@ -29,7 +29,7 @@ back the target [`SkinnedMesh`](SkinnedMesh.md) so the joint indices agree.
 - `source`: A string. Optional path to a `.glb`, `.gltf`, or `.fbx` file. When set, the build imports `duration` + `tracks` from it; inline-authored clips leave this empty. Defaults to `""`.
 - `animation_index`: An integer. Index of the animation to import when `source` is set and the file contains several. Ignored when `animation_name` is non-empty. Defaults to `0`.
 - `animation_name`: A string. Name of the animation to import. When set, the matching clip in the source file is looked up by name; takes precedence over `animation_index`. Defaults to `""`.
-- `sample_rate`: A float. Keys per second baked from sources whose curves need resampling at import (FBX). glTF keyframes pass through untouched. Default 30.
+- `sample_rate`: A float. Keys per second baked from sources whose curves need resampling at import (FBX). glTF clips keep their own key times, except cubic-spline channels, which are always baked at 60. Default 30.
 - `duration`: A float. Clip length in seconds. Overridden by glTF import. Defaults to `1.0`.
 - `looping`: A boolean. When true, playback wraps after `duration`. Defaults to `true`.
 - `weight`: A float. Blend weight used when several clips target the same [`SkinnedMesh`](SkinnedMesh.md). Ignored when this is the only clip on its target. Defaults to `1.0`.

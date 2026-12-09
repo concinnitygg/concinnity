@@ -2,7 +2,7 @@
   "mcpServers": {
     "concinnity": {
       "command": "cargo",
-      "args": ["run", "-q", "--", "mcp"]
+      "args": ["run", "-q", "--", "serve"]
     }
   }
 }

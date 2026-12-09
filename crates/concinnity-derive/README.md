@@ -16,6 +16,12 @@ declaration order. Only attributes that shape the readable form are accepted,
 and any other serde key is a compile error, since dropping it could change the
 binary form.
 
+`#[derive(BlobForm)]` describes the fields and variants a type encodes into a
+cooked blob, in order. The engine hashes every stored type's form into the stamp
+a blob must match to load. A registered component a blob stores, or a field of
+any described type, does not compile without one. A serialized payload is
+described only once `describe_world` in the engine's `blob/form.rs` names it.
+
 ## Constraints
 
 - Internal to the engine: `concinnity-engine` and `concinnity-cook` use it, and

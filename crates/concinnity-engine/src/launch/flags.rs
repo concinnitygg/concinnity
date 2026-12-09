@@ -60,9 +60,6 @@ pub struct LaunchFlag {
     pub value: Option<&'static str>,
     /// The values the flag accepts, or empty when any value of its kind does.
     pub values: &'static [&'static str],
-    /// The value the flag takes when it is given without one, or `None` when
-    /// a value is required.
-    pub missing_value: Option<&'static str>,
     /// What the flag does, in one line.
     pub description: &'static str,
     /// Whether the flag may be given more than once, each value adding to the last.
@@ -90,16 +87,12 @@ impl LaunchFlag {
             Some(short) => format!("-{short}, {long}"),
             None => long,
         };
-        match (self.value, self.missing_value) {
-            (Some(value), Some(_)) => format!("{named} [<{value}>]"),
-            (Some(value), None) => format!("{named} <{value}>"),
-            (None, _) => named,
+        match self.value {
+            Some(value) => format!("{named} <{value}>"),
+            None => named,
         }
     }
 }
-
-/// The port a debug server listens on when `--debug-port` names none.
-pub const DEFAULT_DEBUG_PORT: u16 = 8777;
 
 /// The quality presets `--graphics-quality` names, in [`QualityPreset::ALL`]
 /// order.
@@ -155,7 +148,6 @@ const fn switch(name: &'static str, description: &'static str) -> LaunchFlag {
         short: None,
         value: None,
         values: &[],
-        missing_value: None,
         description,
         repeatable: false,
         negatable: true,
@@ -174,7 +166,6 @@ const fn valued(
         short: None,
         value: Some(value),
         values,
-        missing_value: None,
         description,
         repeatable: false,
         negatable: false,
@@ -284,15 +275,6 @@ pub const LAUNCH_FLAGS: &[LaunchFlag] = &[
         &[],
         "Cap the frame rate at N frames a second (0 leaves it uncapped)",
     ),
-    LaunchFlag {
-        missing_value: Some("8777"),
-        ..valued(
-            "debug-port",
-            "PORT",
-            &[],
-            "Serve the debug protocol on this localhost port (default 8777)",
-        )
-    },
     LaunchFlag {
         commands: BENCH,
         ..valued(
@@ -430,12 +412,6 @@ mod tests {
     }
 
     #[test]
-    fn the_debug_port_default_is_the_bare_flags_value() {
-        let port = flag("debug-port").and_then(|flag| flag.missing_value);
-        assert_eq!(port, Some(DEFAULT_DEBUG_PORT.to_string().as_str()));
-    }
-
-    #[test]
     fn usage_lists_every_command_and_flag() {
         let text = usage();
         for command in LaunchCommand::ALL {
@@ -448,7 +424,6 @@ mod tests {
         assert!(text.contains("--limit-fps <N>"), "{text}");
         assert!(text.contains("--[no-]vsync"), "{text}");
         assert!(text.contains("-q, --quiet"), "{text}");
-        assert!(text.contains("--debug-port [<PORT>]"), "{text}");
         assert!(text.contains("(bench only)"), "{text}");
         assert!(
             text.contains("[auto, low, medium, high, ultra, custom]"),

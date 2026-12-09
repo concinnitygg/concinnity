@@ -13,7 +13,16 @@ use alloc::string::String;
 
 /// The runtime fields a texture's resource record carries beside its compiled
 /// image, which the cook decides from how the world uses the texture.
-#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::blob::BlobForm,
+)]
 pub struct TextureRecord {
     /// How the world uses the texture.
     pub role: TextureRole,
@@ -24,7 +33,17 @@ pub struct TextureRecord {
 }
 
 /// How a world uses a texture, as the cook finds from what names it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::blob::BlobForm,
+)]
 pub enum TextureRole {
     /// Sampled by the scene, or named somewhere the cook cannot place.
     #[default]

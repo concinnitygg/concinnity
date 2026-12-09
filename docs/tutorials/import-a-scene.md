@@ -71,5 +71,5 @@ with the mouse, and fly with the keys below. Escape releases the mouse.
 ## Next steps
 
 - [Command line](../cli.md) lists every command and its options.
-- `concinnity edit -f app.jsonl` opens the same application in the in-engine
-  editor, which saves changes back to `app.jsonl`.
+- The in-engine editor, the Concinnity app, opens this project with Open
+  folder on its start screen and saves changes back to `app.jsonl`.

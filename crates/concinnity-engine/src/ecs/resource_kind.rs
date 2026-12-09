@@ -1,5 +1,8 @@
 // The kinds of resource asset the registry names, each with its own table.
 
+use alloc::format;
+
+use crate::blob::{BlobForm, FormHasher};
 use crate::error::AssetError;
 
 /// The kinds of resource the runtime keeps in per-kind tables, one dense handle
@@ -31,6 +34,13 @@ pub enum ResourceKind {
     SkinnedMesh,
 }
 
+impl ResourceKind {
+    /// Every kind, in tag order.
+    pub(crate) fn all() -> impl Iterator<Item = Self> {
+        (0..=u8::MAX).map_while(|tag| Self::try_from(tag).ok())
+    }
+}
+
 impl From<ResourceKind> for u8 {
     fn from(kind: ResourceKind) -> Self {
         kind as Self
@@ -53,5 +63,12 @@ impl TryFrom<u8> for ResourceKind {
             8 => Self::SkinnedMesh,
             _ => return Err(AssetError::UnknownResourceKind { tag }),
         })
+    }
+}
+
+// Stored as its tag, so the form is what each tag means.
+impl BlobForm for ResourceKind {
+    fn describe(form: &mut FormHasher) {
+        form.table(Self::all().map(|kind| format!("{kind:?}")));
     }
 }

@@ -41,17 +41,16 @@ use super::allocator::PooledBuffer;
 use super::builtin_shaders::{self, CompileProgram};
 use super::context::VkContext;
 use super::descriptor_layout::{Binding, PoolSizes};
-use super::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice,
-};
+use super::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice};
 use super::pipeline_desc::{
     Blend, Depth, DepthBias, GraphicsPipelineDesc, Raster, compute_pipeline,
 };
 use super::pipeline_env::VkPipelineEnv;
-use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use super::resources::create_descriptor_set_layout;
 use super::set_writes::{BufferRange, SetWrites};
 use super::texture::GpuUploadContext;
 use crate::vulkan::record::Recorder;
+use crate::vulkan::set_pool::PooledSet;
 
 // The grass block and the blades, which only the draws' vertex stage reads.
 fn draw_set_bindings() -> [Binding; 2] {
@@ -299,15 +298,14 @@ pub(in crate::vulkan) struct GrassResources {
     tiles: Vec<PooledBuffer>,
     // Per frame: the view's draw and kernel sets, the cascade's, and the bend
     // pass's set, each over that frame's block.
-    draw_sets: Vec<vk::DescriptorSet>,
-    kernel_sets: Vec<vk::DescriptorSet>,
-    shadow_draw_sets: Vec<vk::DescriptorSet>,
-    shadow_kernel_sets: Vec<vk::DescriptorSet>,
-    bend_sets: Vec<vk::DescriptorSet>,
+    draw_sets: Vec<PooledSet>,
+    kernel_sets: Vec<PooledSet>,
+    shadow_draw_sets: Vec<PooledSet>,
+    shadow_kernel_sets: Vec<PooledSet>,
+    bend_sets: Vec<PooledSet>,
     // Per frame: whether its sets still name blade buffers replaced since it
     // last ran, rewritten once its fence shows it no longer runs.
     stale_blades: Vec<bool>,
-    _pool: OwnedDescriptorPool,
     // What the field's frames carry from one to the next. Advanced from
     // `&self` on the render thread before the fan-out.
     state: std::cell::RefCell<GrassFrameState>,
@@ -490,9 +488,7 @@ impl GrassResources {
                     .pool_sizes(&sizes),
             )
             .map_err(|e| super::error::map_vk_result(e, "grass descriptor pool"))?;
-        let sets = |layout: &OwnedSetLayout| {
-            alloc_descriptor_sets(device, pool.handle(), &vec![layout.handle(); frames])
-        };
+        let sets = |layout: &OwnedSetLayout| pool.alloc(layout.handle(), frames);
         let draw_sets = sets(&layouts.draw_set)?;
         let kernel_sets = sets(&layouts.kernel_set)?;
         let shadow_draw_sets = sets(&layouts.draw_set)?;
@@ -505,8 +501,8 @@ impl GrassResources {
                                (blades, blades_bytes): (&PooledBuffer, u64),
                                args: &PooledBuffer,
                                [planet, tiles]: [&PooledBuffer; 2],
-                               draw: vk::DescriptorSet,
-                               kernel: vk::DescriptorSet| {
+                               draw: &PooledSet,
+                               kernel: &PooledSet| {
             SetWrites::new(draw)
                 .uniform_buffer(0, block.buffer(), params_bytes)
                 .storage_buffer(1, blades.buffer(), blades_bytes)
@@ -529,18 +525,18 @@ impl GrassResources {
                 (&blades, blade_bytes),
                 &args,
                 [&planet_tiles[f], &tiles[f]],
-                draw_sets[f],
-                kernel_sets[f],
+                &draw_sets[f],
+                &kernel_sets[f],
             );
             write_placement(
                 &shadow_params[f],
                 (&shadow_blades, shadow_bytes),
                 &shadow_args,
                 [&planet_tiles[f], &tiles[f]],
-                shadow_draw_sets[f],
-                shadow_kernel_sets[f],
+                &shadow_draw_sets[f],
+                &shadow_kernel_sets[f],
             );
-            SetWrites::new(bend_sets[f])
+            SetWrites::new(&bend_sets[f])
                 .uniform_buffer(0, bend_params[f].buffer(), bend_params_bytes)
                 .storage_buffer(1, bend_field.buffer(), bend_bytes)
                 .apply(device);
@@ -568,7 +564,6 @@ impl GrassResources {
             shadow_kernel_sets,
             bend_sets,
             stale_blades: vec![false; frames],
-            _pool: pool,
             state: std::cell::RefCell::new(GrassFrameState::default()),
         })
     }
@@ -607,14 +602,14 @@ impl GrassResources {
         }
         let bytes = blades_bytes(self.field.capacity().total());
         let shadow_bytes = blades_bytes(self.field.shadow_capacity());
-        for set in [self.draw_sets[frame_idx], self.kernel_sets[frame_idx]] {
+        for set in [&self.draw_sets[frame_idx], &self.kernel_sets[frame_idx]] {
             SetWrites::new(set)
                 .storage_buffer(1, self.blades.buffer(), bytes)
                 .apply(device);
         }
         for set in [
-            self.shadow_draw_sets[frame_idx],
-            self.shadow_kernel_sets[frame_idx],
+            &self.shadow_draw_sets[frame_idx],
+            &self.shadow_kernel_sets[frame_idx],
         ] {
             SetWrites::new(set)
                 .storage_buffer(1, self.shadow_blades.buffer(), shadow_bytes)
@@ -625,7 +620,7 @@ impl GrassResources {
     // Point every kernel set at the shared vertex stream `vertices`, after it
     // was replaced. The device is idle whenever the stream is.
     pub(in crate::vulkan) fn rewire_vertices(&self, device: &VkDevice, vertices: BufferRange) {
-        for &set in self.kernel_sets.iter().chain(&self.shadow_kernel_sets) {
+        for set in self.kernel_sets.iter().chain(&self.shadow_kernel_sets) {
             SetWrites::new(set)
                 .storage_buffer(KERNEL_VERTICES_BINDING, vertices.buffer, vertices.bytes)
                 .apply(device);
@@ -756,7 +751,7 @@ impl VkContext {
             vk::PipelineBindPoint::COMPUTE,
             &grass.layouts.bend,
             0,
-            &[grass.bend_sets[frame_idx]],
+            [&grass.bend_sets[frame_idx]],
             &[],
         );
         rec.dispatch(x, y, z);
@@ -778,7 +773,7 @@ impl VkContext {
             frame_idx,
             grass,
             shadow,
-            grass.shadow_kernel_sets[frame_idx],
+            &grass.shadow_kernel_sets[frame_idx],
         );
     }
 
@@ -804,7 +799,7 @@ impl VkContext {
                 vk::PipelineBindPoint::GRAPHICS,
                 &grass.layouts.shadow,
                 0,
-                &[grass.shadow_draw_sets[frame_idx]],
+                [&grass.shadow_draw_sets[frame_idx]],
                 &[],
             );
             rec.push_constants(
@@ -839,7 +834,7 @@ impl VkContext {
             frame_idx,
             grass,
             &frame.view,
-            grass.kernel_sets[frame_idx],
+            &grass.kernel_sets[frame_idx],
         );
     }
 
@@ -850,7 +845,7 @@ impl VkContext {
         frame_idx: usize,
         grass: &GrassResources,
         pass: &GrassPass,
-        kernel_set: vk::DescriptorSet,
+        kernel_set: &PooledSet,
     ) {
         // The kernel's layout takes the Hi-Z read set, which exists whenever
         // the grass does.
@@ -863,7 +858,7 @@ impl VkContext {
             vk::PipelineBindPoint::COMPUTE,
             &grass.layouts.kernel,
             0,
-            &[kernel_set, hiz.read_sets[frame_idx]],
+            [kernel_set, &hiz.read_sets[frame_idx]],
             &[],
         );
         rec.dispatch(x, y, z);
@@ -878,8 +873,7 @@ impl VkContext {
         frame_idx: usize,
         frame: &GrassPasses,
     ) {
-        let (Some(grass), Some(&gbuffer_set)) =
-            (&self.grass, self.cull.gbuffer_sets.get(frame_idx))
+        let (Some(grass), Some(gbuffer_set)) = (&self.grass, self.cull.gbuffer_sets.get(frame_idx))
         else {
             return;
         };
@@ -893,11 +887,11 @@ impl VkContext {
                 frame,
                 pipeline,
                 &grass.layouts.prepass,
-                &[
-                    self.descriptors.global_sets[frame_idx],
-                    self.cull.bindless_sets[frame_idx],
+                [
+                    &self.descriptors.global_sets[frame_idx],
+                    &self.cull.bindless_sets[frame_idx],
                     gbuffer_set,
-                    grass.draw_sets[frame_idx],
+                    &grass.draw_sets[frame_idx],
                 ],
             );
         });
@@ -921,10 +915,10 @@ impl VkContext {
                 frame,
                 &grass.pipelines.main,
                 &grass.layouts.main,
-                &[
-                    self.descriptors.global_sets[frame_idx],
-                    self.cull.bindless_sets[frame_idx],
-                    grass.draw_sets[frame_idx],
+                [
+                    &self.descriptors.global_sets[frame_idx],
+                    &self.cull.bindless_sets[frame_idx],
+                    &grass.draw_sets[frame_idx],
                 ],
             );
         });
@@ -932,14 +926,14 @@ impl VkContext {
 
     // The draws both passes issue, one per region: a strip per visible blade,
     // the band's under the pipeline that discards the pixels the canopy shows.
-    fn draw_grass(
+    fn draw_grass<const N: usize>(
         &self,
         rec: &Recorder<'_>,
         grass: &GrassResources,
         frame: &GrassPasses,
         pipelines: &GrassDrawPipelines,
         layout: &OwnedPipelineLayout,
-        sets: &[vk::DescriptorSet],
+        sets: [&PooledSet; N],
     ) {
         rec.bind_pipeline(vk::PipelineBindPoint::GRAPHICS, &pipelines.levels);
         // The caller passes sets built against `layout`.

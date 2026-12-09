@@ -58,6 +58,7 @@ use crate::gfx::render_types::MATERIAL_PARAM_COUNT;
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct Material {
@@ -71,12 +72,13 @@ pub struct Material {
     /// `emissive_factor` above 1 to make the bright parts bloom.
     pub emissive_map: Option<TextureHandle>,
     /// The [Texture](#texture) asset used as a packed surface map: green =
-    /// roughness, blue = metalness. When present it overrides the scalar
-    /// `roughness` and `metallic` per-texel; when omitted those scalars are
-    /// used. The red channel is reserved and not read as ambient occlusion:
-    /// packed maps in the wild (glTF metallic-roughness, FBX specular maps)
-    /// leave red empty, so treating it as occlusion would darken indirect
-    /// light to black. Ambient occlusion comes from the screen-space pass.
+    /// roughness, blue = metalness. Each is multiplied by the scalar
+    /// `roughness` and `metallic`, so set both to 1 to take the map as it is;
+    /// when omitted those scalars are used alone. The red channel is reserved
+    /// and not read as ambient occlusion: packed maps in the wild (glTF
+    /// metallic-roughness, FBX specular maps) leave red empty, so treating it
+    /// as occlusion would darken indirect light to black. Ambient occlusion
+    /// comes from the screen-space pass.
     pub orm_map: Option<TextureHandle>,
     /// Perceptual roughness in [0, 1]. 0 = mirror, 1 = fully diffuse.
     /// Controls the width of the specular highlight.

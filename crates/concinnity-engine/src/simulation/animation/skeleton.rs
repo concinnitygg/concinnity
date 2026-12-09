@@ -15,15 +15,22 @@ use crate::components::SkeletonJoint;
 use crate::gfx::render_types::MAX_JOINTS;
 use crate::simulation::animation::root_motion::RootTrack;
 use crate::transform::{
-    IDENTITY, Mat4, compose, mat4_affine_inverse, mat4_mul, quat_from_mat3, quat_slerp,
-    quat_to_mat3, rotation_mat3, trs_matrix,
+    IDENTITY, Mat4, compose, decompose, euler_yxz_from_quat, mat4_affine_inverse, mat4_mul,
+    quat_from_mat3, quat_slerp, quat_to_mat3, rotation_mat3, trs_matrix,
 };
 use concinnity_core::math::{SaturatingFrom, rem_euclid};
 
 /// A joint's local transform: translation, YXZ Euler rotation in degrees, and
 /// per-axis scale. Used both for the bind pose and for animation keyframes.
 #[derive(
-    Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct JointPose {
@@ -90,6 +97,9 @@ pub struct Joint {
     pub parent: Option<usize>,
     /// Local bind-pose transform relative to the parent.
     pub bind: JointPose,
+    /// Mesh space to joint space at bind time; `None` inverts the joint's
+    /// mesh-space `bind` transform.
+    pub inverse_bind: Option<Mat4>,
 }
 
 /// A joint hierarchy plus the bind pose. The inverse bind matrices are
@@ -126,6 +136,7 @@ impl Skeleton {
                     rotation_deg: jd.rotation_deg,
                     scale: jd.scale,
                 },
+                inverse_bind: jd.inverse_bind,
             })
             .collect();
         Self::new(joints)
@@ -145,11 +156,16 @@ impl Skeleton {
             };
             world_bind.push(world);
         }
-        let inverse_bind = world_bind.iter().map(|m| mat4_affine_inverse(*m)).collect();
-        let bind_positions = world_bind
-            .iter()
-            .map(|m| [m[3][0], m[3][1], m[3][2]])
-            .collect();
+        let mut inverse_bind = Vec::with_capacity(joints.len());
+        let mut bind_positions = Vec::with_capacity(joints.len());
+        for (joint, world) in joints.iter().zip(&world_bind) {
+            let (inverse, bound) = match joint.inverse_bind {
+                Some(m) => (m, mat4_affine_inverse(m)),
+                None => (mat4_affine_inverse(*world), *world),
+            };
+            inverse_bind.push(inverse);
+            bind_positions.push([bound[3][0], bound[3][1], bound[3][2]]);
+        }
         Self {
             joints,
             bind_locals,
@@ -179,7 +195,7 @@ impl Skeleton {
         (!name.is_empty()).then(|| self.joints.iter().position(|j| j.name == name))?
     }
 
-    /// World-space bind position of one joint.
+    /// Mesh-space position of one joint when the vertices were bound.
     pub fn bind_position(&self, joint: usize) -> [f32; 3] {
         self.bind_positions.get(joint).copied().unwrap_or([0.0; 3])
     }
@@ -223,7 +239,8 @@ impl Skeleton {
     }
 
     /// Skinning matrices for the rest (bind) pose: every joint's local
-    /// transform is its bind transform, so every skinning matrix is identity.
+    /// transform is its bind transform. Each matrix is identity unless the
+    /// joint authored its own inverse bind matrix.
     /// Used to seed a `SkeletonPose` before the first animation tick.
     pub fn bind_skinning_matrices(&self) -> Vec<Mat4> {
         let mut out = Vec::new();
@@ -231,11 +248,63 @@ impl Skeleton {
         out
     }
 
+    /// `defs`, the joints this skeleton was built from, resting at `locals`
+    /// instead. For a mesh whose vertices were skinned to that pose, so every
+    /// inverse bind matrix is the derived one again.
+    pub fn rebind(&self, defs: &[SkeletonJoint], locals: &[Mat4]) -> Vec<SkeletonJoint> {
+        defs.iter()
+            .zip(locals)
+            .zip(&self.bind_locals)
+            .map(|((def, local), bind)| {
+                let mut joint = SkeletonJoint {
+                    inverse_bind: None,
+                    ..def.clone()
+                };
+                if local != bind {
+                    let (translation, rotation, scale) = decompose(*local);
+                    joint.translation = translation;
+                    joint.rotation_deg = euler_yxz_from_quat(rotation);
+                    joint.scale = scale;
+                }
+                joint
+            })
+            .collect()
+    }
+
+    /// The inverse bind matrix of every joint, in joint order.
+    pub fn inverse_bind(&self) -> &[Mat4] {
+        &self.inverse_bind
+    }
+
     /// The local bind matrix of every joint, in joint order. A pose sample
     /// seeds its output with these before applying the clip's tracks.
     pub fn bind_locals(&self) -> &[Mat4] {
         &self.bind_locals
     }
+}
+
+/// The one matrix that skins a vertex bound to `joints` by `weights`: the
+/// weighted average of their matrices in `skin`. A joint past the end of `skin`
+/// takes its last matrix, as it does on the GPU. `None` when `skin` is empty or
+/// the vertex has no weight, which leaves the vertex where it is.
+pub fn blend_skin_matrices(skin: &[Mat4], joints: [usize; 4], weights: [f32; 4]) -> Option<Mat4> {
+    let last = skin.last()?;
+    let mut out = [[0.0_f32; 4]; 4];
+    let mut sum = 0.0_f32;
+    for (joint, weight) in joints.into_iter().zip(weights) {
+        let m = skin.get(joint).unwrap_or(last);
+        sum += weight;
+        for (to, from) in out.as_flattened_mut().iter_mut().zip(m.as_flattened()) {
+            *to += from * weight;
+        }
+    }
+    if sum <= 1.0e-6 {
+        return None;
+    }
+    for x in out.as_flattened_mut() {
+        *x /= sum;
+    }
+    Some(out)
 }
 
 /// A single keyframe: a joint pose sampled at a point in time.
@@ -390,6 +459,7 @@ mod tests {
                 translation: [0.0, 0.0, 0.0],
                 rotation_deg: [0.0, 0.0, 0.0],
                 scale: [1.0, 1.0, 1.0],
+                inverse_bind: None,
             },
             SkeletonJoint {
                 name: "tip".into(),
@@ -397,6 +467,7 @@ mod tests {
                 translation: [0.0, 1.0, 0.0],
                 rotation_deg: [0.0, 0.0, 0.0],
                 scale: [1.0, 1.0, 1.0],
+                inverse_bind: None,
             },
             SkeletonJoint {
                 name: "tail".into(),
@@ -404,6 +475,7 @@ mod tests {
                 translation: [0.0, 1.0, 0.0],
                 rotation_deg: [0.0, 0.0, 0.0],
                 scale: [1.0, 1.0, 1.0],
+                inverse_bind: None,
             },
         ];
         let skel = Skeleton::from_joint_defs(&defs);
@@ -425,6 +497,7 @@ mod tests {
             translation: [1.0, 2.0, 3.0],
             rotation_deg: [0.0, 0.0, 0.0],
             scale: [1.0, 1.0, 1.0],
+            inverse_bind: None,
         }];
         let skel = Skeleton::from_joint_defs(&defs);
         assert_eq!(skel.joints()[0].parent, None);
@@ -439,6 +512,7 @@ mod tests {
                 name: String::new(),
                 parent: None,
                 bind: JointPose::default(),
+                inverse_bind: None,
             },
             Joint {
                 name: String::new(),
@@ -447,6 +521,7 @@ mod tests {
                     translation: [0.0, 1.0, 0.0],
                     ..JointPose::default()
                 },
+                inverse_bind: None,
             },
         ])
     }
@@ -628,6 +703,7 @@ mod tests {
             name: String::new(),
             parent: Some(5),
             bind: JointPose::default(),
+            inverse_bind: None,
         }]);
         assert_eq!(sk.len(), 1);
         assert_eq!(sk.bind_skinning_matrices().len(), 1);
@@ -640,11 +716,13 @@ mod tests {
                 name: String::from("hips"),
                 parent: None,
                 bind: JointPose::default(),
+                inverse_bind: None,
             },
             Joint {
                 name: String::new(),
                 parent: Some(0),
                 bind: JointPose::default(),
+                inverse_bind: None,
             },
         ]);
         assert_eq!(sk.joint_index("hips"), Some(0));
@@ -730,5 +808,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    // An authored inverse bind replaces the derived one, and the bind position
+    // follows it rather than the rest pose.
+    #[test]
+    fn an_authored_inverse_bind_places_the_vertices_it_was_bound_with() {
+        let mut bound_at_three = IDENTITY;
+        bound_at_three[3][0] = -3.0;
+        let def = SkeletonJoint {
+            translation: [0.0, 1.0, 0.0],
+            inverse_bind: Some(bound_at_three),
+            ..Default::default()
+        };
+        let sk = Skeleton::from_joint_defs(core::slice::from_ref(&def));
+        assert_eq!(sk.bind_position(0), [3.0, 0.0, 0.0]);
+        let rest = sk.bind_skinning_matrices();
+        let moved = crate::transform::mat4_transform_point(&rest[0], [3.0, 0.0, 0.0]);
+        assert_eq!(moved, [0.0, 1.0, 0.0]);
+
+        // Once the vertices sit in the rest pose the derived matrix is right.
+        let rebound = sk.rebind(&[def], sk.bind_locals());
+        assert_eq!(rebound[0].inverse_bind, None);
+        assert_eq!(rebound[0].translation, [0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn blended_skin_matrices_average_the_joints_they_are_bound_to() {
+        let lifted = |y: f32| {
+            let mut m = IDENTITY;
+            m[3][1] = y;
+            m
+        };
+        let skin = [lifted(2.0), lifted(4.0)];
+        let at = |joints, weights| blend_skin_matrices(&skin, joints, weights);
+        assert_eq!(at([0, 1, 0, 0], [0.5, 0.5, 0.0, 0.0]), Some(lifted(3.0)));
+        // Weights need not sum to one, and a joint past the end is the last.
+        assert_eq!(at([0, 9, 0, 0], [2.0, 2.0, 0.0, 0.0]), Some(lifted(3.0)));
+        assert_eq!(at([0; 4], [0.0; 4]), None);
+        assert_eq!(blend_skin_matrices(&[], [0; 4], [1.0; 4]), None);
     }
 }

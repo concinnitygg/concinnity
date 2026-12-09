@@ -1417,3 +1417,50 @@ fn gravity_scale_and_damping_do_what_they_say() {
     assert!((free - 3.0).abs() < 1.0e-5, "{free}");
     assert!(slowed < 0.5, "damping must bleed the speed off: {slowed}");
 }
+
+// A ball, or a capsule on its side, rolling a radian or more a substep rests on
+// the floor as a still one does: its surface passing the contact opens no gap.
+#[test]
+fn a_fast_rolling_body_does_not_sink() {
+    const RADIUS: f32 = 0.5;
+    let ball = ColliderShape::Ball { radius: RADIUS };
+    let capsule = ColliderShape::Capsule {
+        half_height: 0.5,
+        radius: RADIUS,
+    };
+    for (shape, speed) in [ball, capsule]
+        .into_iter()
+        .flat_map(|shape| [120.0, 250.0, 450.0].map(|speed| (shape, speed)))
+    {
+        let mut sim = Simulation::with_capacity(2);
+        sim.add_fixed(
+            &ColliderShape::Cuboid {
+                half_extents: [1_000.0, 1.0, 10.0],
+            },
+            [0.0, -1.0, 0.0],
+            [0.0; 3],
+            0.9,
+            LayerMask::ALL,
+        )
+        .expect("room for the floor");
+        let body = sim
+            .add_dynamic(
+                &shape,
+                [-900.0, RADIUS, 0.0],
+                [90.0, 0.0, 0.0],
+                params(0.0, 0.0),
+                LayerMask::ALL,
+            )
+            .expect("room for the body");
+        sim.set_linear_velocity(body, [speed, 0.0, 0.0]);
+        sim.set_angular_velocity(body, [0.0, 0.0, -speed / RADIUS]);
+        for tick in 0..120 {
+            sim.step(TICK);
+            let y = sim.body_pose(body).expect("live").0[1];
+            assert!(
+                (y - RADIUS).abs() < 0.02,
+                "{shape:?} at {speed} m/s, tick {tick}: {y}"
+            );
+        }
+    }
+}

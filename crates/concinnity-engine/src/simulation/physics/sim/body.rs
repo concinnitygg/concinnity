@@ -239,6 +239,11 @@ impl Body {
         }
     }
 
+    /// The radius the shape is rounded by, or zero for a box and for terrain.
+    pub(crate) fn rounding(&self) -> f32 {
+        self.convex().map_or(0.0, rolling_radius)
+    }
+
     pub(crate) fn is_dynamic(&self) -> bool {
         self.kind == BodyKind::Dynamic
     }

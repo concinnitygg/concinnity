@@ -34,7 +34,7 @@ use super::super::context::VkContext;
 use super::super::descriptor_layout::Binding;
 use super::super::pipeline::{MAIN_VERTEX_ATTRS, MeshPipelineTargets, spirv_words};
 use super::super::pipeline_desc::{Blend, Depth, GraphicsPipelineDesc, compute_pipeline};
-use super::super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use super::super::resources::create_descriptor_set_layout;
 use super::super::set_writes::SetWrites;
 use super::super::spirv_inputs::input_locations;
 use super::super::texture::{GpuImage, GpuUploadContext, create_depth_image};
@@ -45,6 +45,7 @@ use crate::vulkan::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, V
 use crate::vulkan::pipeline_env::VkPipelineEnv;
 use crate::vulkan::record::Recorder;
 use crate::vulkan::rendering::PassFormats;
+use crate::vulkan::set_pool::{PooledSet, SetPool};
 
 // Normal+depth target: rgb = unit view-space normal, a = positive linear view
 // depth (-view_z). Alpha 0 (cleared background) marks "no geometry". Matches
@@ -188,7 +189,7 @@ fn prepass_attributes(read: &[u32]) -> RenderResult<Vec<vk::VertexInputAttribute
 // path and the G-buffer on. Set 2 binds the view UBO, the previous frame's
 // history slot and this frame's draw args.
 pub(in crate::vulkan) struct GbufferBindless {
-    pub(in crate::vulkan) sets: Vec<vk::DescriptorSet>,
+    pub(in crate::vulkan) sets: Vec<PooledSet>,
     pub(in crate::vulkan) prev_model_buffers: Vec<PooledBuffer>,
     pub(in crate::vulkan) history: ModelHistoryPipeline,
 }
@@ -203,7 +204,7 @@ pub(in crate::vulkan) struct ModelHistoryPipeline {
     // Owners only: the sets above are written once at build and the params are
     // a build-time constant, but both must outlive every frame that binds them.
     pub(in crate::vulkan) _set_layout: OwnedSetLayout,
-    pub(in crate::vulkan) sets: Vec<vk::DescriptorSet>,
+    pub(in crate::vulkan) sets: Vec<PooledSet>,
     // Set by the draw-args build when the ring was rebuilt, consumed by the
     // dispatch. An atomic rather than a borrow of the tracker: passes encode on
     // worker threads, and this is the one piece of that state the encode reads.
@@ -222,8 +223,8 @@ pub(in crate::vulkan) struct GbufferDeviceCtx<'a> {
 // Descriptor wiring the pre-pass's per-frame sets allocate against: the shared
 // pool, and `PrepassLayout`'s set 2 layout.
 #[derive(Clone, Copy)]
-pub(in crate::vulkan) struct GbufferBindlessDescriptors {
-    pub descriptor_pool: vk::DescriptorPool,
+pub(in crate::vulkan) struct GbufferBindlessDescriptors<'a> {
+    pub descriptor_pool: &'a SetPool,
     pub prepass_set_layout: vk::DescriptorSetLayout,
 }
 
@@ -251,7 +252,7 @@ pub(in crate::vulkan) struct GbufferBindlessScene {
 // draw args.
 pub(in crate::vulkan) fn build_gbuffer_bindless(
     ctx: GbufferDeviceCtx<'_>,
-    descriptors: GbufferBindlessDescriptors,
+    descriptors: GbufferBindlessDescriptors<'_>,
     records: GbufferBindlessRecords<'_>,
     gb: &GbufferResources,
     scene: GbufferBindlessScene,
@@ -287,9 +288,8 @@ pub(in crate::vulkan) fn build_gbuffer_bindless(
     // args. The frame index cycles, so the previous slot is a fixed offset and
     // every set can be written once here.
     let draw_args_size = (n_cull * size_of::<GpuDrawArgs>()) as u64;
-    let set_layouts: Vec<_> = (0..frames).map(|_| prepass_set_layout).collect();
-    let sets = alloc_descriptor_sets(device, descriptor_pool, &set_layouts)?;
-    for (f, &set) in sets.iter().enumerate() {
+    let sets = descriptor_pool.alloc(prepass_set_layout, frames)?;
+    for (f, set) in sets.iter().enumerate() {
         SetWrites::new(set)
             .uniform_buffer(0, gb.view_ubo_buffers[f].buffer(), GBUFFER_VIEW_UBO_SIZE)
             .storage_buffer(
@@ -340,7 +340,7 @@ struct ModelHistoryScene {
 // which is the declaration order `model_history.hlsl` fixes.
 fn build_model_history(
     ctx: GbufferDeviceCtx<'_>,
-    descriptor_pool: vk::DescriptorPool,
+    descriptor_pool: &SetPool,
     history_buffers: &[PooledBuffer],
     object_buffers: &[PooledBuffer],
     scene: ModelHistoryScene,
@@ -374,9 +374,8 @@ fn build_model_history(
 
     let object_size = (n_cull * size_of::<GpuObjectData>()) as u64;
     let history_size = (n_cull * size_of::<[[f32; 4]; 4]>()) as u64;
-    let set_layouts: Vec<_> = (0..frames * frames).map(|_| set_layout.handle()).collect();
-    let sets = alloc_descriptor_sets(device, descriptor_pool, &set_layouts)?;
-    for (i, &set) in sets.iter().enumerate() {
+    let sets = descriptor_pool.alloc(set_layout.handle(), frames * frames)?;
+    for (i, set) in sets.iter().enumerate() {
         let (f, slot) = (i / frames, i % frames);
         SetWrites::new(set)
             .uniform_buffer(0, params_buf.buffer(), params_size)
@@ -669,7 +668,7 @@ impl VkContext {
                     device: &self.hw.device,
                 },
                 GbufferBindlessDescriptors {
-                    descriptor_pool: self.descriptors.descriptor_pool.handle(),
+                    descriptor_pool: &self.descriptors.descriptor_pool,
                     prepass_set_layout: prepass.set_layout.handle(),
                 },
                 GbufferBindlessRecords {
@@ -770,7 +769,7 @@ impl VkContext {
         };
         let records = u32::saturating_from(records);
         for slot in slots {
-            let Some(&set) = history.sets.get(frame_idx * frames + slot) else {
+            let Some(set) = history.sets.get(frame_idx * frames + slot) else {
                 continue;
             };
             self.model_history_barrier(
@@ -788,7 +787,7 @@ impl VkContext {
                 vk::PipelineBindPoint::COMPUTE,
                 &history.pipeline_layout,
                 0,
-                &[set],
+                [set],
                 &[],
             );
             rec.dispatch_threads([records, 1, 1], SNAPSHOT_GROUP);
@@ -886,21 +885,21 @@ impl VkContext {
         let Some(prepass) = self.cull.prepass_layout.as_ref() else {
             return;
         };
-        let Some(&gset) = self.cull.gbuffer_sets.get(frame_idx) else {
+        let Some(gset) = self.cull.gbuffer_sets.get(frame_idx) else {
             return;
         };
         let prefix = u32::saturating_from(self.state.draw.skinned_record_base());
 
         let sets = [
-            self.descriptors.global_sets[frame_idx],
-            self.cull.bindless_sets[frame_idx],
+            &self.descriptors.global_sets[frame_idx],
+            &self.cull.bindless_sets[frame_idx],
             gset,
         ];
         rec.bind_descriptor_sets(
             vk::PipelineBindPoint::GRAPHICS,
             &prepass.pipeline_layout,
             0,
-            &sets,
+            sets,
             &[],
         );
 

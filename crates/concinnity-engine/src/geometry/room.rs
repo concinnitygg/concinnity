@@ -209,7 +209,7 @@ pub struct RoomArgs {
 /// The runtime `Room`: the dimensions resolved from
 /// [`cook::Room`](crate::components::cook::Room)'s authored fields, and its payload
 /// locator.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, crate::blob::BlobForm)]
 pub struct Room {
     /// Half the room's width in world units.
     pub half_width: f32,

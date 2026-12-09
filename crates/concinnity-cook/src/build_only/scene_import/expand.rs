@@ -1,5 +1,5 @@
 // Build-time expansion: SceneImport -> Texture / Material / Mesh / Model /
-// Prop / Camera3D. The heavy lifting (parsing, triangulation, transform
+// Prop / InstancedProp / lights / Camera3D. The heavy lifting (parsing, triangulation, transform
 // composition) lives in `crate::import::scene`; this pass reads the import's
 // args, threads them through, and substitutes each SceneImport entry with its
 // generated entry list. The result is content-addressed by source contents +
@@ -13,7 +13,7 @@ use crate::authoring::registry::RegisteredType;
 use crate::authoring::registry::build_only::SceneImport;
 use crate::build_only::expand::{ExpandReport, asset_name, registered_type, schema_args};
 use crate::build_only::membership::scope_to_scene;
-use crate::import::scene::{ImportOptions, entries_from_scene, sanitize_name};
+use crate::import::scene::{ImportOptions, SceneExpansion, expand_scene, sanitize_name};
 
 // The kind an expansion's entries carry in the build segment, which is what
 // keeps them out of the payloads sharing that file.
@@ -24,7 +24,7 @@ const EXPANSION: crate::cache::CacheEntryKind = crate::cache::CacheEntryKind::Ex
 // name, so they only meet a hand-authored asset when the user declared a patch
 // of a generated entry in a .jsonl file; the authored fields win and the rest
 // keep the generated values (`shadow::merge_args`). The same name held by a
-// different type cannot be such a patch, so it stays a hard error. The framed
+// different type cannot be such a patch, so it stays a hard error. The
 // Camera3D is emitted only when the world declares no camera of its own (yours
 // always wins) and `emit_camera` is not disabled.
 pub(crate) fn expand_scene_imports(
@@ -86,17 +86,33 @@ pub(crate) fn expand_scene_imports(
             ));
         }
 
+        let scale = import.light_intensity_scale;
+        if !scale.is_finite() || scale < 0.0 {
+            return Err(Diagnostic::asset(
+                "SceneImport",
+                &import_name,
+                format!("`light_intensity_scale` must be 0 or more, not {scale}"),
+            ));
+        }
+
         let opts = ImportOptions {
             name_prefix: sanitize_name(&import_name),
             texture_max_size: import.texture_max_size,
             emissive_map_strength: import.emissive_map_strength,
+            light_intensity_scale: scale,
             emit_camera: import.emit_camera && !world_has_camera && !camera_emitted,
         };
 
         // Stamped outside `expand_one`: the generated entries are cached by
         // source contents + options, which do not include the scene.
-        let mut entries = expand_one(&import.source, &opts, root)
+        let SceneExpansion {
+            mut entries,
+            dropped,
+        } = expand_one(&import.source, &opts, root)
             .map_err(|e| Diagnostic::asset("SceneImport", &import_name, e.to_string()))?;
+        for feature in dropped {
+            tracing::warn!("'{}': {feature}", import.source);
+        }
         scope_to_scene(&mut entries, &import.scene);
 
         for entry in entries {
@@ -177,35 +193,36 @@ fn type_of(v: &serde_json::Value) -> String {
         .to_string()
 }
 
-// Generate one import's entries, served from the content-addressed cache when
-// the source file and options are unchanged. The cache stores the generated
-// JSON entry list, so a rebuild of an unchanged import never re-parses the
-// (potentially very large) source file. Best-effort: a corrupt or absent entry
-// falls back to a fresh expansion.
+// Expand one import, served from the content-addressed cache when the source
+// file and options are unchanged. The cache stores the generated JSON entry
+// list with the features it leaves out, so a rebuild of an unchanged import
+// never re-parses the (potentially very large) source file. Best-effort: a
+// corrupt or absent entry falls back to a fresh expansion.
 fn expand_one(
     source: &str,
     opts: &ImportOptions,
     root: Option<&Path>,
-) -> std::io::Result<Vec<serde_json::Value>> {
+) -> std::io::Result<SceneExpansion> {
     let key_args = serde_json::json!({
         "prefix": opts.name_prefix,
         "texture_max_size": opts.texture_max_size,
         "emissive_map_strength": opts.emissive_map_strength,
+        "light_intensity_scale": opts.light_intensity_scale,
         "emit_camera": opts.emit_camera,
     });
     let key = crate::cache::expand_key(source, &key_args, root);
 
     if let Some(bytes) = crate::cache::load(EXPANSION, &key)
-        && let Ok(entries) = serde_json::from_slice::<Vec<serde_json::Value>>(&bytes)
+        && let Ok(expansion) = serde_json::from_slice(&bytes)
     {
-        return Ok(entries);
+        return Ok(expansion);
     }
 
-    let entries = entries_from_scene(source, opts, root)?;
-    if let Ok(bytes) = serde_json::to_vec(&entries) {
+    let expansion = expand_scene(source, opts, root)?;
+    if let Ok(bytes) = serde_json::to_vec(&expansion) {
         crate::cache::store(EXPANSION, &key, &bytes);
     }
-    Ok(entries)
+    Ok(expansion)
 }
 
 #[cfg(test)]
@@ -429,6 +446,56 @@ mod tests {
         assert_eq!(asset_name(tex), "bistro_tex_0");
         assert_eq!(tex["args"]["max_size"], 128);
         assert_eq!(tex["args"]["image_index"], 0);
+    }
+
+    // Run twice over one file, so a cached expansion cannot answer for another
+    // scale.
+    #[test]
+    fn the_light_scale_reaches_the_imported_lights() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut json = crate::import::glb::test_fixtures::static_triangle_json();
+        json["buffers"][0]["uri"] = "geo.bin".into();
+        json["extensionsUsed"] = serde_json::json!(["KHR_lights_punctual"]);
+        json["extensions"] = serde_json::json!({
+            "KHR_lights_punctual": {"lights": [{"type": "point", "intensity": 800.0}]}
+        });
+        json["nodes"][0]["extensions"] = serde_json::json!({"KHR_lights_punctual": {"light": 0}});
+        std::fs::write(
+            dir.path().join("geo.bin"),
+            crate::import::glb::test_fixtures::static_triangle_bin(),
+        )
+        .unwrap();
+        let source = dir.path().join("lit.gltf");
+        std::fs::write(&source, serde_json::to_vec(&json).unwrap()).unwrap();
+
+        for (extra, want) in [
+            (serde_json::json!({}), 800.0),
+            (serde_json::json!({"light_intensity_scale": 0.125}), 100.0),
+        ] {
+            let mut assets = vec![scene_import("lit", &source.to_string_lossy(), &extra)];
+            expand_scene_imports(&mut assets, &mut ExpandReport::default(), None).unwrap();
+            let light = assets
+                .iter()
+                .find(|v| registered_type(v) == Some(RegisteredType::PointLight))
+                .expect("a PointLight per glTF point light");
+            assert_eq!(light["args"]["intensity"], want);
+        }
+    }
+
+    #[test]
+    fn a_negative_light_scale_is_an_error() {
+        let mut assets = vec![scene_import(
+            "lit",
+            "a.glb",
+            &serde_json::json!({"light_intensity_scale": -1.0}),
+        )];
+        let err = expand_scene_imports(&mut assets, &mut ExpandReport::default(), None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("SceneImport 'lit': `light_intensity_scale` must be 0 or more"),
+            "{err}"
+        );
     }
 
     // A generated entry landing on an authored asset of another type is a hard

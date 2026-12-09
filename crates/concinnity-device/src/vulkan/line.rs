@@ -25,13 +25,12 @@ use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::{Blend, GraphicsPipelineDesc};
 use super::pipeline_env::VkPipelineEnv;
 use super::rendering::PassFormats;
-use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use super::resources::create_descriptor_set_layout;
 use super::set_writes::SetWrites;
 use crate::vulkan::builtin_shaders::CompileProgram;
-use crate::vulkan::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice,
-};
+use crate::vulkan::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice};
 use crate::vulkan::record::Recorder;
+use crate::vulkan::set_pool::{PooledSet, SetPool};
 
 // How much of a line still shows where scene geometry is in front of it. A
 // faint trace keeps the lines readable inside a dense scene without letting
@@ -80,7 +79,6 @@ pub(in crate::vulkan) struct LineResources {
     pub(in crate::vulkan) pipeline: OwnedPipeline,
     pub(in crate::vulkan) pipeline_layout: OwnedPipelineLayout,
     _view_set_layout: OwnedSetLayout,
-    _descriptor_pool: OwnedDescriptorPool,
 
     // Per-frame view UBO (LineView, 80 bytes). Persistently mapped.
     view_ubos: Vec<PooledBuffer>,
@@ -89,7 +87,7 @@ pub(in crate::vulkan) struct LineResources {
     vertex_slots: Vec<VertexSlot>,
 
     // Per-frame view sets (binding 0 view UBO, 1 depth).
-    view_sets: Vec<vk::DescriptorSet>,
+    view_sets: Vec<PooledSet>,
 }
 
 // Vulkan handles needed to create the line pass's GPU resources. Borrowed for
@@ -134,9 +132,8 @@ impl LineResources {
         }
 
         let descriptor_pool = create_line_descriptor_pool(device, frames)?;
-        let view_layouts: Vec<_> = (0..frames).map(|_| view_set_layout.handle()).collect();
-        let view_sets = alloc_descriptor_sets(device, descriptor_pool.handle(), &view_layouts)?;
-        for (i, &set) in view_sets.iter().enumerate() {
+        let view_sets = descriptor_pool.alloc(view_set_layout.handle(), frames)?;
+        for (i, set) in view_sets.iter().enumerate() {
             SetWrites::new(set)
                 .uniform_buffer(0, view_ubos[i].buffer(), view_size)
                 .sampled_image(1, depth_views[i.min(depth_views.len().saturating_sub(1))])
@@ -147,7 +144,6 @@ impl LineResources {
             pipeline,
             pipeline_layout,
             _view_set_layout: view_set_layout,
-            _descriptor_pool: descriptor_pool,
             view_ubos,
             vertex_slots,
             view_sets,
@@ -161,7 +157,7 @@ impl LineResources {
         device: &VkDevice,
         depth_views: &[vk::ImageView],
     ) {
-        for (i, &set) in self.view_sets.iter().enumerate() {
+        for (i, set) in self.view_sets.iter().enumerate() {
             SetWrites::new(set)
                 .sampled_image(1, depth_views[i.min(depth_views.len().saturating_sub(1))])
                 .apply(device);
@@ -210,10 +206,7 @@ fn create_line_pipeline_layout(
         .map_err(|e| super::error::map_vk_result(e, "line pipeline layout"))
 }
 
-fn create_line_descriptor_pool(
-    device: &VkDevice,
-    frames: usize,
-) -> RenderResult<OwnedDescriptorPool> {
+fn create_line_descriptor_pool(device: &VkDevice, frames: usize) -> RenderResult<SetPool> {
     let frames = u32::saturating_from(frames);
     let sizes = PoolSizes::default()
         .sets(&view_set_bindings(), frames)
@@ -415,7 +408,7 @@ impl VkContext {
                 vk::PipelineBindPoint::GRAPHICS,
                 &lines.pipeline_layout,
                 0,
-                std::slice::from_ref(&lines.view_sets[frame_idx]),
+                [&lines.view_sets[frame_idx]],
                 &[],
             );
             rec.bind_vertex_buffers(0, &[slot.buffer.buffer()], &[0]);

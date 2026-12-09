@@ -46,6 +46,7 @@ use crate::render::post::rt_reflections::{RtParamsInputs, RtReflectionSettings};
 use crate::render::post::ssao::settings::SsaoSettings;
 use crate::render::post::ssgi::settings::{SsgiFrame, SsgiSettings};
 use crate::render::post::ssr::settings::{SsrParamsInputs, SsrSettings};
+use crate::render::post::trace_block::block_offset;
 use crate::render::probe::prop::probe_eye;
 use crate::render::relevance::{
     Effect, EffectReach, Margins, RelevanceState, SceneReach, shadowed_media,
@@ -618,6 +619,13 @@ fn effect_blocks(
         .map_or(0, |(_, ssgi)| ssgi.levels);
     let sun = inputs.lights.sun();
     let prefilter_mip_count = inputs.surface.prefilter_mip_count;
+    // The trace moves about its blocks only while a temporal resolve averages
+    // what it moves over.
+    let averaged = inputs.resident.taa || inputs.resident.upscaler.is_some();
+    let trace_offset = block_offset(
+        fx.rt.map_or(1, |s| s.divisor),
+        (averaged && frame.bvh_live).then_some(frame.index),
+    );
     EffectBlocks {
         ssao: fx
             .ssao
@@ -660,6 +668,7 @@ fn effect_blocks(
                 sky_listed: frame.sky_pass,
                 frame: frame.index,
                 sky_turns: true,
+                trace_offset,
             });
             params.scope = frame.reflections;
             params
@@ -672,13 +681,14 @@ fn effect_blocks(
                 aspect,
                 prefilter_mip_count,
                 pre_exposure: inputs.pre_exposure.value(),
-                _pad: [0.0; 3],
+                _pad: 0.0,
+                trace_offset,
                 inv_view: camera_to_world(cam.view, cam.position),
                 sky_rot,
                 scope: frame.reflections,
             }
         },
-        reflection_denoise: fx.rt.filter(|_| frame.bvh_live).map(|_| {
+        reflection_denoise: fx.rt.filter(|_| frame.bvh_live).map(|s| {
             denoise_params(&DenoiseCamera {
                 view: cam.view,
                 cam_pos: cam.position,
@@ -686,6 +696,8 @@ fn effect_blocks(
                 aspect: camera.aspect,
                 prev_view_proj: frame.prev_view_proj,
                 history_scale: inputs.pre_exposure.history_scale(),
+                trace_offset,
+                trace_divisor: s.divisor,
             })
         }),
     }

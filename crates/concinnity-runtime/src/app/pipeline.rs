@@ -186,6 +186,7 @@ fn render_half(
         let outcome = submit(&mut policy, &mut snapshot, backend);
         submitted += 1;
         let stop = outcome.result != StepResult::Continue;
+        let device_lost = outcome.device_lost().is_some();
         let mut render_stats = outcome.render_stats.unwrap_or_default();
         render_stats.gpu_wait_us = render_stats.gpu_wait_us.saturating_add(prepare_us);
         timing.record(render_stats.gpu_wait_us);
@@ -199,7 +200,7 @@ fn render_half(
         let _ = ends.feedback_tx.send(feedback);
         if stop {
             return RenderHalfOutcome {
-                device_lost: outcome.device_lost.is_some(),
+                device_lost,
                 submitted,
             };
         }

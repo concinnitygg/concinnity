@@ -379,7 +379,7 @@ fn slider_applies_live_and_persists_only_on_release() {
         "same value applied"
     );
     assert!(
-        f.persisted().graphics.exposure_ev.is_some(),
+        f.persisted().graphics.exposure.is_some(),
         "the release frame writes"
     );
 }
@@ -392,7 +392,7 @@ fn exposure_slider_persists_ev_and_applies_the_multiplier() {
     // Fraction 1.0 is the top of the EV range.
     f.apply(vec![drag(SettingKey::Exposure, 1.0, true)]);
 
-    let ev = f.persisted().graphics.exposure_ev.expect("persisted");
+    let ev = f.persisted().graphics.exposure.expect("persisted");
     let exposure = registry::slider(SettingKey::Exposure).expect("exposure is a slider");
     assert_eq!(
         f.state.resolved.graphics.post_process().exposure,
@@ -431,7 +431,7 @@ fn slider_steps_by_next_and_prev() {
         (f.fraction(SettingKey::Exposure) - 0.55).abs() < 1.0e-5,
         "Next steps +5% of the range"
     );
-    assert!(f.persisted().graphics.exposure_ev.is_some());
+    assert!(f.persisted().graphics.exposure.is_some());
 
     f.apply(vec![cycle(SettingKey::Exposure, SettingOp::Prev)]);
     assert!(
@@ -875,7 +875,7 @@ fn quality_toggle_flips_the_master_preset_to_custom() {
         QualityPreset::Custom.name()
     );
     let cfg = f.persisted();
-    assert_eq!(cfg.graphics.quality_preset, Some(QualityPreset::Custom));
+    assert_eq!(cfg.graphics.graphics_quality, Some(QualityPreset::Custom));
     assert_eq!(cfg.graphics.customized_from, Some(QualityPreset::High));
     assert!(cfg.graphics.ssao.is_some());
 }
@@ -1184,7 +1184,7 @@ fn graphics_quality_preset_clears_overrides_and_re_derives_the_rows() {
     // Every per-row override is dropped, so the next launch re-resolves them from
     // the world + ceiling exactly as this live re-derive did.
     let cfg = f.persisted();
-    assert_eq!(cfg.graphics.quality_preset, Some(QualityPreset::Ultra));
+    assert_eq!(cfg.graphics.graphics_quality, Some(QualityPreset::Ultra));
     assert_eq!(cfg.graphics.ssao, None);
     assert_eq!(cfg.graphics.ssr, None);
     assert_eq!(cfg.graphics.aa_mode, None);

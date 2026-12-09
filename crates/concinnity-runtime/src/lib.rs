@@ -3,7 +3,7 @@
 //! host entry ([`Runtime`], [`run_from`]), the graphics driver that builds a
 //! `Box<dyn RenderBackend>` through concinnity-device and submits each frame
 //! without naming a concrete backend, and what the engine's systems are lent through
-//! `SystemHost`: the job pool, the planet ground thread, the kira audio output,
+//! `SystemHost`: the job pool, the planet ground threads, the kira audio output,
 //! gilrs gamepads and the file stores behind saves and settings. It also
 //! installs crash capture and the allocator. Depends on concinnity-engine,
 //! concinnity-host and concinnity-device (no concinnity-cook, no image
@@ -37,6 +37,7 @@ pub mod platform;
 // it with `Runtime::run`, or hand the run to `run` (`cn run`) or `run_from` (a
 // shipped player, given the world's `BlobSource`).
 pub use app::blob::{BlobSource, WorldLoadError, world_from};
+pub use app::interrupt::{Interrupts, cancel_on_interrupt};
 pub use app::launch::{launch_args_from_env, reexec_with_metal_validation};
 pub use app::loop_choice::App;
 pub use app::run::{init_logging, install_logging, run, run_from};
@@ -50,7 +51,8 @@ pub use concinnity_device::{
     SHADER_STAMP_MARKER, SHIPPED_SHADER_STAMP, embedded_shader_stamp, use_runtime_libraries,
 };
 pub use concinnity_device::{
-    precompile_shipped_shaders, use_shipped_shader_bytes, use_shipped_shaders,
+    WorldField, WorldPrograms, precompile_shipped_shaders, use_shipped_shader_bytes,
+    use_shipped_shaders,
 };
 pub use lend::SYSTEMS;
 pub use render::system::{ActiveRenderBackend, OwnedBackend};

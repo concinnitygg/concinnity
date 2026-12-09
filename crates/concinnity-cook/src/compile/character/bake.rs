@@ -9,8 +9,8 @@ use concinnity_engine::components::{
     CharacterCapsule, CharacterShape, MorphDelta, SkeletonJoint, SkinnedMesh,
 };
 use concinnity_engine::simulation::animation::proportions::ProportionLayer;
-use concinnity_engine::simulation::animation::skeleton::Skeleton;
-use concinnity_engine::transform::{self, Mat4, mat4_transform_point};
+use concinnity_engine::simulation::animation::skeleton::{Skeleton, blend_skin_matrices};
+use concinnity_engine::transform::{Mat4, mat4_transform_direction, mat4_transform_point};
 
 use crate::authoring::registry::RegisteredType;
 use crate::authoring::world::WorldJsonlAsset;
@@ -63,10 +63,10 @@ pub(crate) fn load_capsule_scale(payload_key: &str) -> Option<CapsuleScale> {
     postcard::from_bytes(&bytes).ok()
 }
 
-// Positions with the weighted morph deltas folded in.
-pub(crate) fn morphed_positions(mesh: &SkinnedMesh, weights: &[f32]) -> Vec<[f32; 3]> {
+// Fold the weighted morph deltas into the vertices. A vertex without its own
+// normal gets one from the finished triangles later.
+fn apply_morphs(mesh: &mut SkinnedMesh, weights: &[f32]) {
     let n = mesh.vertices.len();
-    let mut out: Vec<[f32; 3]> = mesh.vertices.iter().map(|v| v.pos).collect();
     for (t, w) in weights.iter().enumerate() {
         if *w == 0.0 {
             continue;
@@ -74,11 +74,13 @@ pub(crate) fn morphed_positions(mesh: &SkinnedMesh, weights: &[f32]) -> Vec<[f32
         let Some(block) = mesh.morph_deltas.get(t * n..(t + 1) * n) else {
             break;
         };
-        for (p, d) in out.iter_mut().zip(block) {
-            vec3::add_assign(p, vec3::scale(d.position, *w));
+        for (v, d) in mesh.vertices.iter_mut().zip(block) {
+            vec3::add_assign(&mut v.pos, vec3::scale(d.position, *w));
+            if let Some(normal) = &mut v.normal {
+                vec3::add_assign(normal, vec3::scale(d.normal, *w));
+            }
         }
     }
-    out
 }
 
 // The proportioned bind pose: every joint's new local pose and the skin
@@ -98,26 +100,16 @@ fn proportioned_bind(joints: &[SkeletonJoint], shape: &CharacterShape) -> Propor
     layer.apply(&mut locals);
     let mut skin = Vec::new();
     skeleton.skinning_matrices_into(&locals, &mut skin);
-    let mut changed = 0;
-    let new_joints = joints
+    let changed = locals
         .iter()
-        .zip(&locals)
         .zip(skeleton.bind_locals())
-        .map(|((j, local), bind)| {
-            if local == bind {
-                return j.clone();
-            }
-            changed += 1;
-            let (translation, quat, scale) = transform::decompose(*local);
-            SkeletonJoint {
-                name: j.name.clone(),
-                parent: j.parent,
-                translation,
-                rotation_deg: transform::euler_yxz_from_quat(quat),
-                scale,
-            }
-        })
-        .collect();
+        .filter(|(local, bind)| local != bind)
+        .count();
+    let new_joints = if changed == 0 {
+        joints.to_vec()
+    } else {
+        skeleton.rebind(joints, &locals)
+    };
     ProportionedBind {
         joints: new_joints,
         skin,
@@ -135,26 +127,19 @@ pub(crate) fn bake(
 ) -> BakeReport {
     let resolved = shape.resolve_sliders(&mesh.morph_target_names);
     let targets_applied = resolved.weights.iter().filter(|w| **w != 0.0).count();
-    let positions = morphed_positions(mesh, &resolved.weights);
+    apply_morphs(mesh, &resolved.weights);
     let bind = proportioned_bind(joints, shape);
-    for (v, p) in mesh.vertices.iter_mut().zip(positions) {
-        let sum: f32 = v.weights.iter().sum();
-        v.pos = if sum <= 1e-6 || bind.changed == 0 {
-            p
-        } else {
-            let mut out = [0.0_f32; 3];
-            for k in 0..4 {
-                let w = v.weights[k] / sum;
-                if w == 0.0 {
-                    continue;
-                }
-                let Some(m) = bind.skin.get(v.joints[k] as usize) else {
-                    continue;
-                };
-                vec3::add_assign(&mut out, vec3::scale(mat4_transform_point(m, p), w));
-            }
-            out
-        };
+    for v in &mut mesh.vertices {
+        if bind.changed > 0
+            && let Some(m) =
+                blend_skin_matrices(&bind.skin, v.joints.map(|j| j as usize), v.weights)
+        {
+            v.pos = mat4_transform_point(&m, v.pos);
+            v.normal = v.normal.map(|n| mat4_transform_direction(&m, n));
+        }
+        v.normal = v
+            .normal
+            .and_then(|n| vec3::try_normalize(n, vec3::MIN_DIRECTION_LEN));
     }
     mesh.morph_target_names = Vec::new();
     mesh.morph_deltas = Vec::<MorphDelta>::new();
@@ -318,6 +303,7 @@ mod tests {
             pos,
             color: [1.0; 3],
             uv: [0.0; 2],
+            normal: None,
             joints,
             weights,
         }
@@ -423,6 +409,41 @@ mod tests {
         );
         assert!((mesh.capsule.as_ref().unwrap().half_height - 1.25).abs() < 1e-5);
         assert_eq!(mesh.capsule.unwrap().radius, 0.5);
+    }
+
+    #[test]
+    fn authored_normals_follow_the_morphs_and_the_proportions() {
+        let (mut mesh, mut joints) = mesh();
+        for v in &mut mesh.vertices[..2] {
+            v.normal = Some([0.0, 0.0, 1.0]);
+        }
+        for d in &mut mesh.morph_deltas[..3] {
+            d.normal = [2.0, 0.0, 0.0];
+        }
+        let shape = CharacterShape {
+            sliders: vec![ShapeSlider {
+                name: "wide".into(),
+                value: 0.5,
+            }],
+            proportions: vec![JointProportion {
+                joint: "root".into(),
+                scale: 2.0,
+                length: 0.0,
+            }],
+            ..Default::default()
+        };
+        bake(&shape, &mut mesh, &mut joints);
+        // Half of the delta tilts the normal 45 degrees; the scale keeps it
+        // unit length.
+        let tilted = std::f32::consts::FRAC_1_SQRT_2;
+        for v in &mesh.vertices[..2] {
+            let n = v.normal.expect("stays authored");
+            assert!(
+                vec3::length(vec3::sub(n, [tilted, 0.0, tilted])) < 1e-5,
+                "{n:?}"
+            );
+        }
+        assert_eq!(mesh.vertices[2].normal, None);
     }
 
     #[test]

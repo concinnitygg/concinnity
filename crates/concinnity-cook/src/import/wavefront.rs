@@ -49,9 +49,10 @@ pub(crate) fn parse_obj(content: &str) -> Result<(Vec<VertexData>, Vec<u16>), St
             "vt" => {
                 let u = parse_f32(tokens.next(), line_idx, "u")?;
                 // v is optional (defaults to 0)
-                let v = tokens
-                    .next()
-                    .map_or(0.0, |s| s.parse::<f32>().unwrap_or(0.0));
+                let v = match tokens.next() {
+                    None => 0.0,
+                    token => parse_f32(token, line_idx, "v")?,
+                };
                 uvs.push([u, v]);
             }
 
@@ -90,6 +91,7 @@ pub(crate) fn parse_obj(content: &str) -> Result<(Vec<VertexData>, Vec<u16>), St
                             pos: positions[key.0 as usize],
                             color: NEUTRAL_COLOR,
                             uv,
+                            normal: None,
                         });
                         vertex_map.insert(key, i);
                         i
@@ -271,6 +273,14 @@ mod tests {
         let (verts, idxs) = parse_obj(obj).unwrap();
         assert_eq!(verts.len(), 4);
         assert_eq!(idxs.len(), 6);
+    }
+
+    #[test]
+    fn a_missing_v_coordinate_is_zero_and_a_malformed_one_is_an_error() {
+        let with_vt = |vt: &str| format!("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt {vt}\nf 1/1 2/1 3/1");
+        assert!(parse_obj(&with_vt("0.5")).is_ok());
+        let err = parse_obj(&with_vt("0.5 abc")).unwrap_err();
+        assert_eq!(err, "line 4: invalid float for v");
     }
 
     #[test]

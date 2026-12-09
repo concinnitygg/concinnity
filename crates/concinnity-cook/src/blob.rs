@@ -182,7 +182,7 @@ pub(crate) struct PackResult {
 // Encode one blob image and write it out. The format crate performs no I/O, so
 // the write lives here alongside the rest of the build's file output.
 fn write_cnb(meta: &BlobMeta, payload: &[u8], path: &Path) -> std::io::Result<()> {
-    let image = encode_cnb(concinnity_engine::SCHEMA_VERSION, meta, payload)
+    let image = encode_cnb(concinnity_engine::blob::world_stamp(), meta, payload)
         .map_err(|e| std::io::Error::other(format!("encoding {}: {e:?}", path.display())))?;
     fs::write(path, image)
 }
@@ -406,24 +406,21 @@ pub(crate) mod test_output {
     use std::path::PathBuf;
 
     use concinnity_host::store::paths::StateTree;
-    use concinnity_testing::GlobalState;
+    use concinnity_testing::TempCwd;
 
     /// A private tree to build into, with the working directory moved into it.
     pub(crate) struct Output {
-        // Held for its Drop: the exclusive lock, the working directory, and the
-        // tree the paths below name.
-        _guard: GlobalState,
+        // Held for its Drop: the working directory and the tree the paths below
+        // name.
+        _cwd: TempCwd,
         tree: StateTree,
     }
 
     impl Output {
         pub(crate) fn new() -> Self {
-            let guard = GlobalState::acquire().with_cwd();
-            let tree = StateTree::at(guard.root());
-            Self {
-                _guard: guard,
-                tree,
-            }
+            let cwd = TempCwd::enter();
+            let tree = StateTree::at(cwd.root());
+            Self { _cwd: cwd, tree }
         }
 
         pub(crate) fn tree(&self) -> &StateTree {

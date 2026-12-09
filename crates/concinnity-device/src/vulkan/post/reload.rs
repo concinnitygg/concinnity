@@ -17,6 +17,10 @@ impl VkContext {
             PostPass::Ssgi => self.ssgi.is_some(),
             PostPass::Disocclusion => self.disocclusion.is_some(),
             PostPass::ReflectionComposite => self.reflection_composite.is_some(),
+            PostPass::GlassReflection => self
+                .transparent
+                .as_ref()
+                .is_some_and(|t| t.accumulate.is_some()),
         }
     }
 
@@ -59,6 +63,11 @@ impl VkContext {
             PostPipelines::ReflectionComposite(p) => {
                 if let Some(pass) = self.reflection_composite.as_mut() {
                     pass.swap_pipelines(p);
+                }
+            }
+            PostPipelines::GlassReflection(p) => {
+                if let Some(t) = self.transparent.as_mut() {
+                    t.accumulate = Some(p);
                 }
             }
         }

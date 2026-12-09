@@ -87,6 +87,7 @@ impl Backend {
     pub(crate) fn planned(&self, v: Variant<'_>, hot_reload: bool) -> Planned {
         Planned {
             name: v.artifact_name(),
+            label: v.artifact_name(),
             source: self.source(v, hot_reload),
             compile: Compile::Hlsl {
                 file: v.program.file,

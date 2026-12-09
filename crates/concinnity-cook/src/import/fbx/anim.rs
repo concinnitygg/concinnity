@@ -13,15 +13,14 @@
 // a warning instead of silently mis-posing.
 
 use concinnity_core::math::{SaturatingFrom, narrow_f32};
+use concinnity_engine::components::SkeletonJoint;
 use concinnity_engine::simulation::animation::skeleton;
 use concinnity_engine::transform::{decompose, euler_yxz_from_quat, mat4_mul};
 use fbxcel::tree::v7400::NodeHandle;
 use std::collections::{BTreeMap, HashMap};
 
-use super::{
-    arr_f32, arr_i64, attr_i64, attr_str, object_id, object_name, prop_scalar, prop_vec3,
-    rot_ordered, rot_ordered_xyz,
-};
+use super::graph::{Kind, ObjectGraph};
+use super::{arr_f32, arr_i64, object_name, prop_scalar, prop_vec3, rot_ordered, rot_ordered_xyz};
 use crate::import::glb::{ImportedAnimation, ImportedAnimationTrack, ImportedKeyframe};
 
 // FBX time unit: one second is 46,186,158,000 KTime ticks.
@@ -31,13 +30,10 @@ const KTIME_PER_SEC: f64 = 46_186_158_000.0;
 pub(crate) fn fbx_animation_names(path: &str) -> Result<Vec<String>, String> {
     let tree = super::load_tree(path)?;
     let root = tree.root();
-    let objects = root
-        .first_child_by_name("Objects")
-        .ok_or_else(|| format!("'{path}': FBX has no Objects section"))?;
-    Ok(objects
-        .children()
-        .filter(|c| c.name() == "AnimationStack")
-        .map(|c| object_name(&c))
+    let graph = ObjectGraph::read(&root, path)?;
+    Ok(graph
+        .objects(Kind::AnimationStack)
+        .map(|(_, node)| object_name(&node))
         .collect())
 }
 
@@ -59,161 +55,10 @@ pub fn import_fbx_animation(
 ) -> Result<ImportedAnimation, String> {
     let tree = super::load_tree(path)?;
     let root = tree.root();
-    let skin = super::skin::parse_skin(root, path, skin_index)?;
-    let objects = root
-        .first_child_by_name("Objects")
-        .ok_or_else(|| format!("'{path}': FBX has no Objects section"))?;
-
-    // Object indexes. Layers and curve nodes also carry their declaration
-    // rank, which orders channel assignment below.
-    let mut stacks: Vec<(i64, NodeHandle<'_>)> = Vec::new();
-    let mut layer_rank: HashMap<i64, usize> = HashMap::new();
-    let mut curve_node_by_id: HashMap<i64, NodeHandle<'_>> = HashMap::new();
-    let mut curve_node_rank: HashMap<i64, usize> = HashMap::new();
-    let mut curve_by_id: HashMap<i64, NodeHandle<'_>> = HashMap::new();
-    let mut model_by_id: HashMap<i64, NodeHandle<'_>> = HashMap::new();
-    for c in objects.children() {
-        let Some(id) = object_id(&c) else { continue };
-        match c.name() {
-            "AnimationStack" => stacks.push((id, c)),
-            "AnimationLayer" => {
-                let rank = layer_rank.len();
-                layer_rank.insert(id, rank);
-            }
-            "AnimationCurveNode" => {
-                let rank = curve_node_rank.len();
-                curve_node_rank.insert(id, rank);
-                curve_node_by_id.insert(id, c);
-            }
-            "AnimationCurve" => {
-                curve_by_id.insert(id, c);
-            }
-            "Model" => {
-                model_by_id.insert(id, c);
-            }
-            _ => {}
-        }
-    }
-    if stacks.is_empty() {
-        return Err(format!("'{path}': FBX has no animation stacks"));
-    }
-
-    // Select the stack.
-    let stack_idx = if animation_name.is_empty() {
-        let i = animation_index as usize;
-        if i >= stacks.len() {
-            return Err(format!(
-                "'{}': animation_index {} out of range (file has {} animation{})",
-                path,
-                animation_index,
-                stacks.len(),
-                if stacks.len() == 1 { "" } else { "s" }
-            ));
-        }
-        i
-    } else {
-        stacks
-            .iter()
-            .position(|(_, n)| object_name(n) == animation_name)
-            .ok_or_else(|| {
-                format!(
-                    "'{}': no animation named '{}' (file has {} clip{})",
-                    path,
-                    animation_name,
-                    stacks.len(),
-                    if stacks.len() == 1 { "" } else { "s" }
-                )
-            })?
-    };
-    let (stack_id, stack_node) = stacks[stack_idx];
-
-    // Connections: layer -> stack, curve node -> layer (both OO), curve ->
-    // curve node (OP, axis property) and curve node -> model (OP, transform
-    // property).
-    let mut stack_of_layer: HashMap<i64, i64> = HashMap::new();
-    let mut layer_of_curve_node: HashMap<i64, i64> = HashMap::new();
-    let mut node_target: HashMap<i64, (i64, String)> = HashMap::new();
-    let mut node_axis_curves: HashMap<i64, [Option<i64>; 3]> = HashMap::new();
-    if let Some(conns) = root.first_child_by_name("Connections") {
-        for c in conns.children_by_name("C") {
-            let a = c.attributes();
-            let ty = a.first().and_then(attr_str).unwrap_or("");
-            let (Some(child), Some(parent)) =
-                (a.get(1).and_then(attr_i64), a.get(2).and_then(attr_i64))
-            else {
-                continue;
-            };
-            match ty {
-                "OO" => {
-                    if layer_rank.contains_key(&child) {
-                        stack_of_layer.insert(child, parent);
-                    } else if curve_node_by_id.contains_key(&child) {
-                        layer_of_curve_node.insert(child, parent);
-                    }
-                }
-                "OP" => {
-                    let prop = a.get(3).and_then(attr_str).unwrap_or("");
-                    if curve_by_id.contains_key(&child) && curve_node_by_id.contains_key(&parent) {
-                        let slot = match prop {
-                            "d|X" => 0,
-                            "d|Y" => 1,
-                            "d|Z" => 2,
-                            _ => continue,
-                        };
-                        node_axis_curves.entry(parent).or_default()[slot] = Some(child);
-                    } else if curve_node_by_id.contains_key(&child)
-                        && model_by_id.contains_key(&parent)
-                        && matches!(prop, "Lcl Translation" | "Lcl Rotation" | "Lcl Scaling")
-                    {
-                        node_target.insert(child, (parent, prop.to_string()));
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    // Per-model channels for the selected stack: first curve node seen per
-    // (model, property), walking the file's declaration order. Multiple layers
-    // on one stack are not blended; the first layer's curves win.
-    struct Channels {
-        translation: Option<i64>,
-        rotation: Option<i64>,
-        scale: Option<i64>,
-    }
-    let mut in_stack: Vec<(usize, usize, i64)> = node_target
-        .keys()
-        .filter_map(|&node_id| {
-            let layer = layer_of_curve_node.get(&node_id)?;
-            if stack_of_layer.get(layer) != Some(&stack_id) {
-                return None;
-            }
-            Some((
-                *layer_rank.get(layer)?,
-                *curve_node_rank.get(&node_id)?,
-                node_id,
-            ))
-        })
-        .collect();
-    in_stack.sort_unstable();
-
-    let mut per_model: BTreeMap<i64, Channels> = BTreeMap::new();
-    for (_, _, node_id) in in_stack {
-        let (model_id, prop) = &node_target[&node_id];
-        let entry = per_model.entry(*model_id).or_insert(Channels {
-            translation: None,
-            rotation: None,
-            scale: None,
-        });
-        let slot = match prop.as_str() {
-            "Lcl Translation" => &mut entry.translation,
-            "Lcl Rotation" => &mut entry.rotation,
-            _ => &mut entry.scale,
-        };
-        if slot.is_none() {
-            *slot = Some(node_id);
-        }
-    }
+    let graph = ObjectGraph::read(&root, path)?;
+    let skin = super::skin::parse_skin(&root, &graph, path, skin_index)?;
+    let (stack_id, stack_node) = select_stack(&graph, path, animation_index, animation_name)?;
+    let axis_curves = axis_curves(&graph);
 
     // Clip window from the stack, falling back to the covered key range.
     let p70 = stack_node.first_child_by_name("Properties70");
@@ -221,93 +66,40 @@ pub fn import_fbx_animation(
     let stop_kt = p70.as_ref().and_then(|p| prop_scalar(p, "LocalStop"));
     let (start_kt, stop_kt) = match (start_kt, stop_kt) {
         (Some(a), Some(b)) if b > a => (a, b),
-        _ => key_time_range(&node_axis_curves, &curve_by_id),
+        _ => key_time_range(&axis_curves, &graph),
     };
     let duration = narrow_f32(((stop_kt - start_kt) / KTIME_PER_SEC).max(1e-3));
-
-    // Bake each animated joint at the uniform rate.
     let rate = if sample_rate > 0.0 { sample_rate } else { 30.0 };
     let samples = (usize::saturating_from((duration * rate).ceil()) + 1).max(2);
+    let times: Vec<(f32, f64)> = (0..samples)
+        .map(|s| {
+            let time = (s as f32 / rate).min(duration);
+            (time, start_kt + f64::from(time) * KTIME_PER_SEC)
+        })
+        .collect();
+
     let mut tracks: Vec<ImportedAnimationTrack> = Vec::new();
-    for (model_id, channels) in &per_model {
-        let Some(&joint) = skin.model_to_joint.get(model_id) else {
-            // Curves on a non-joint node (camera, prop): drop, like glTF.
+    for (model_id, curve_nodes) in stack_channels(&graph, stack_id) {
+        // Curves on a non-joint node (camera, prop) are dropped, like glTF.
+        let (Some(&joint), Some(model)) = (
+            skin.model_to_joint.get(&model_id),
+            graph.get(Kind::Model, model_id),
+        ) else {
             continue;
         };
-        let model = model_by_id[model_id];
         warn_unsupported_transform_props(&model, path);
-
-        let model_p70 = model.first_child_by_name("Properties70");
-        let pre_rotation = model_p70
-            .as_ref()
-            .and_then(|p| prop_vec3(p, "PreRotation"))
-            .unwrap_or([0.0; 3]);
-        let rotation_order = model_p70
-            .as_ref()
-            .and_then(|p| prop_scalar(p, "RotationOrder"))
-            .map_or(0, i32::saturating_from);
-
-        let read = |id: Option<i64>| -> Option<AxisCurves<'_>> {
-            id.map(|id| AxisCurves::read(id, &curve_node_by_id, &node_axis_curves, &curve_by_id))
-        };
-        let translation = read(channels.translation);
-        let rotation = read(channels.rotation);
-        let scale = read(channels.scale);
-
-        let bind = &skin.joints[joint];
-        let mut keys: Vec<ImportedKeyframe> = Vec::with_capacity(samples);
-        // Constant for the whole track: the PreRotation matrix would otherwise be
-        // rebuilt from three sin_cos pairs on every sampled keyframe.
-        let pre_rotation_mat = rot_ordered_xyz([pre_rotation[0], pre_rotation[1], pre_rotation[2]]);
-        for s in 0..samples {
-            let time = (s as f32 / rate).min(duration);
-            let kt = start_kt + f64::from(time) * KTIME_PER_SEC;
-            let mut pose = skeleton::JointPose {
-                translation: bind.translation,
-                rotation_deg: bind.rotation_deg,
-                scale: bind.scale,
-            };
-            if let Some(t) = &translation {
-                pose.translation = t.eval3(kt);
-            }
-            if let Some(r) = &rotation {
-                let euler = r.eval3(kt);
-                let m = mat4_mul(
-                    pre_rotation_mat,
-                    rot_ordered(
-                        [
-                            f64::from(euler[0]),
-                            f64::from(euler[1]),
-                            f64::from(euler[2]),
-                        ],
-                        rotation_order,
-                    ),
-                );
-                let (_, quat, _) = decompose(m);
-                pose.rotation_deg = euler_yxz_from_quat(quat);
-            }
-            if let Some(sc) = &scale {
-                pose.scale = sc.eval3(kt);
-            }
-            // The skeleton is normalized to meters by a uniform scale on the
-            // root locals (see skin.rs); an animated root channel must fold
-            // the same scale in or it would snap back to file units. Channels
-            // left at bind are already normalized.
-            if bind.parent < 0 {
-                if translation.is_some() {
-                    for c in &mut pose.translation {
-                        *c *= skin.unit_scale;
-                    }
-                }
-                if scale.is_some() {
-                    for c in &mut pose.scale {
-                        *c *= skin.unit_scale;
-                    }
-                }
-            }
-            keys.push(ImportedKeyframe { time, pose });
-        }
-        tracks.push(ImportedAnimationTrack { joint, keys });
+        let channels =
+            curve_nodes.map(|node| node.map(|id| AxisCurves::read(id, &graph, &axis_curves)));
+        tracks.push(ImportedAnimationTrack {
+            joint,
+            keys: bake_joint(
+                &model,
+                &channels,
+                &skin.joints[joint],
+                skin.unit_scale,
+                &times,
+            ),
+        });
     }
     tracks.sort_by_key(|t| t.joint);
 
@@ -320,6 +112,150 @@ pub fn import_fbx_animation(
     })
 }
 
+// The animation stack `name` names, or the `index`-th one when it is empty.
+fn select_stack<'a>(
+    graph: &ObjectGraph<'a>,
+    path: &str,
+    index: u32,
+    name: &str,
+) -> Result<(i64, NodeHandle<'a>), String> {
+    let stacks: Vec<(i64, NodeHandle<'a>)> = graph.objects(Kind::AnimationStack).collect();
+    let count = stacks.len();
+    if count == 0 {
+        return Err(format!("'{path}': FBX has no animation stacks"));
+    }
+    let plural = if count == 1 { "" } else { "s" };
+    if name.is_empty() {
+        return stacks.get(index as usize).copied().ok_or_else(|| {
+            format!(
+                "'{path}': animation_index {index} out of range (file has {count} animation{plural})"
+            )
+        });
+    }
+    stacks
+        .into_iter()
+        .find(|(_, n)| object_name(n) == name)
+        .ok_or_else(|| {
+            format!("'{path}': no animation named '{name}' (file has {count} clip{plural})")
+        })
+}
+
+// The x, y and z curve of each curve node that has any.
+fn axis_curves(graph: &ObjectGraph<'_>) -> HashMap<i64, [Option<i64>; 3]> {
+    let mut curves: HashMap<i64, [Option<i64>; 3]> = HashMap::new();
+    for (curve, node, property) in
+        graph.property_links(Kind::AnimationCurve, Kind::AnimationCurveNode)
+    {
+        let axis = match property {
+            "d|X" => 0,
+            "d|Y" => 1,
+            "d|Z" => 2,
+            _ => continue,
+        };
+        curves.entry(node).or_default()[axis] = Some(curve);
+    }
+    curves
+}
+
+// Per model, the curve nodes the stack drives its translation, rotation and
+// scale with: the first seen for each, walking the file's declaration order.
+// Multiple layers on one stack are not blended; the first layer's curves win.
+fn stack_channels(graph: &ObjectGraph<'_>, stack_id: i64) -> BTreeMap<i64, [Option<i64>; 3]> {
+    let stack_of_layer: HashMap<i64, i64> = graph
+        .links(Kind::AnimationLayer, Kind::AnimationStack)
+        .collect();
+    let layer_of_node: HashMap<i64, i64> = graph
+        .links(Kind::AnimationCurveNode, Kind::AnimationLayer)
+        .collect();
+    // A curve node drives one property; the last link wins.
+    let targets: HashMap<i64, (i64, usize)> = graph
+        .property_links(Kind::AnimationCurveNode, Kind::Model)
+        .filter_map(|(node, model, property)| {
+            let channel = match property {
+                "Lcl Translation" => 0,
+                "Lcl Rotation" => 1,
+                "Lcl Scaling" => 2,
+                _ => return None,
+            };
+            Some((node, (model, channel)))
+        })
+        .collect();
+    let mut in_stack: Vec<_> = targets
+        .into_iter()
+        .filter_map(|(node, target)| {
+            let layer = layer_of_node.get(&node)?;
+            (stack_of_layer.get(layer) == Some(&stack_id))
+                .then(|| (graph.rank(*layer), graph.rank(node), node, target))
+        })
+        .collect();
+    in_stack.sort_unstable();
+
+    let mut channels: BTreeMap<i64, [Option<i64>; 3]> = BTreeMap::new();
+    for (_, _, node, (model, channel)) in in_stack {
+        channels.entry(model).or_default()[channel].get_or_insert(node);
+    }
+    channels
+}
+
+// Evaluate one joint's translation, rotation and scale channels at each
+// (clip seconds, KTime) in `times`; a channel with no curves keeps its bind
+// value.
+fn bake_joint(
+    model: &NodeHandle<'_>,
+    [translation, rotation, scale]: &[Option<AxisCurves<'_>>; 3],
+    bind: &SkeletonJoint,
+    unit_scale: f32,
+    times: &[(f32, f64)],
+) -> Vec<ImportedKeyframe> {
+    let p70 = model.first_child_by_name("Properties70");
+    let pre_rotation = p70
+        .as_ref()
+        .and_then(|p| prop_vec3(p, "PreRotation"))
+        .unwrap_or([0.0; 3]);
+    let rotation_order = p70
+        .as_ref()
+        .and_then(|p| prop_scalar(p, "RotationOrder"))
+        .map_or(0, i32::saturating_from);
+    // Constant for the whole track: the PreRotation matrix would otherwise be
+    // rebuilt from three sin_cos pairs on every sampled keyframe.
+    let pre_rotation_mat = rot_ordered_xyz(pre_rotation);
+
+    let mut keys: Vec<ImportedKeyframe> = Vec::with_capacity(times.len());
+    for &(time, kt) in times {
+        let mut pose = skeleton::JointPose {
+            translation: bind.translation,
+            rotation_deg: bind.rotation_deg,
+            scale: bind.scale,
+        };
+        if let Some(t) = translation {
+            pose.translation = t.eval3(kt);
+        }
+        if let Some(r) = rotation {
+            let euler = r.eval3(kt).map(f64::from);
+            let m = mat4_mul(pre_rotation_mat, rot_ordered(euler, rotation_order));
+            let (_, quat, _) = decompose(m);
+            pose.rotation_deg = euler_yxz_from_quat(quat);
+        }
+        if let Some(sc) = scale {
+            pose.scale = sc.eval3(kt);
+        }
+        // The skeleton is normalized to meters by a uniform scale on the
+        // root locals (see skin.rs); an animated root channel must fold
+        // the same scale in or it would snap back to file units. Channels
+        // left at bind are already normalized.
+        if bind.parent < 0 {
+            if translation.is_some() {
+                pose.translation = pose.translation.map(|c| c * unit_scale);
+            }
+            if scale.is_some() {
+                pose.scale = pose.scale.map(|c| c * unit_scale);
+            }
+        }
+        keys.push(ImportedKeyframe { time, pose });
+    }
+    keys
+}
+
 // The three per-axis curves of one AnimationCurveNode plus its default
 // values, ready for evaluation.
 struct AxisCurves<'a> {
@@ -330,12 +266,11 @@ struct AxisCurves<'a> {
 impl<'a> AxisCurves<'a> {
     fn read(
         node_id: i64,
-        nodes: &HashMap<i64, NodeHandle<'a>>,
+        graph: &ObjectGraph<'a>,
         axis_curves: &HashMap<i64, [Option<i64>; 3]>,
-        curves: &HashMap<i64, NodeHandle<'a>>,
     ) -> Self {
-        let p70 = nodes
-            .get(&node_id)
+        let p70 = graph
+            .get(Kind::AnimationCurveNode, node_id)
             .and_then(|n| n.first_child_by_name("Properties70"));
         let default = |name: &str| -> f32 {
             p70.as_ref()
@@ -344,7 +279,10 @@ impl<'a> AxisCurves<'a> {
         };
         let defaults = [default("d|X"), default("d|Y"), default("d|Z")];
         let ids = axis_curves.get(&node_id).copied().unwrap_or_default();
-        let axes = ids.map(|id| id.and_then(|id| curves.get(&id)).and_then(Curve::read));
+        let axes = ids.map(|id| {
+            id.and_then(|id| graph.get(Kind::AnimationCurve, id))
+                .and_then(|curve| Curve::read(&curve))
+        });
         Self { axes, defaults }
     }
 
@@ -414,14 +352,16 @@ impl<'a> Curve<'a> {
     reason = "a min and max over the keys do not depend on their order"
 )]
 fn key_time_range(
-    node_axis_curves: &HashMap<i64, [Option<i64>; 3]>,
-    curves: &HashMap<i64, NodeHandle<'_>>,
+    axis_curves: &HashMap<i64, [Option<i64>; 3]>,
+    graph: &ObjectGraph<'_>,
 ) -> (f64, f64) {
     let mut lo = f64::MAX;
     let mut hi = f64::MIN;
-    for ids in node_axis_curves.values() {
-        for id in ids.iter().flatten() {
-            let Some(node) = curves.get(id) else { continue };
+    for ids in axis_curves.values() {
+        for &id in ids.iter().flatten() {
+            let Some(node) = graph.get(Kind::AnimationCurve, id) else {
+                continue;
+            };
             let Some(times) = node
                 .first_child_by_name("KeyTime")
                 .as_ref()

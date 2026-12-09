@@ -347,6 +347,7 @@ float3 rt_shade_instance(RtHit hit, float3 origin, float3 dir, bool ibl, float m
     float3 emissive = float3(e.emissive_r, e.emissive_g, e.emissive_b);
     float3 hit_p = origin + dir * hit_t;
     float shadow = back ? 0.0 : rt_shadow(hit_p, hit_n, shadowed);
+    float2 roughness_metallic = float2(e.roughness, e.metallic);
 
 #ifdef RT_TEXTURED
     // Explicit level 0: a reflected ray's screen-space UV gradients are
@@ -376,6 +377,10 @@ float3 rt_shade_instance(RtHit hit, float3 origin, float3 dir, bool ibl, float m
     {
         emissive *= pool_sample_level0(e.emissive_map_index, huv);
     }
+    if (e.orm_map_index != 0u)
+    {
+        roughness_metallic *= pool_sample_level0(e.orm_map_index, huv).yz;
+    }
 #ifdef RT_CANOPY
     // Ground growing grass reflects as the meadow over it: no acceleration
     // structure holds the blades, so the hit is shaded as the far field past
@@ -403,7 +408,8 @@ float3 rt_shade_instance(RtHit hit, float3 origin, float3 dir, bool ibl, float m
     float3 n = hit_n;
     float3 albedo = tint;
 #endif
-    float3 shaded = rt_shade_hit(n, albedo, e.roughness, e.metallic, emissive, dir, ibl, max_mip, sun);
+    float3 shaded = rt_shade_hit(n, albedo, roughness_metallic.x, roughness_metallic.y, emissive, dir, ibl,
+                                 max_mip, sun);
     sun *= shadow;
     return shaded;
 }
@@ -605,12 +611,12 @@ float rt_trace_reflection_cone(float3 origin, float3 dir, RtCone cone, bool ibl,
 }
 
 // `rt_trace_reflection_cone` for a ray of no footprint, for a pass that reads
-// no surface detail through one: whether the ray hit anything.
-bool rt_trace_reflection(float3 origin, float3 dir, bool ibl, float max_mip, bool shadowed,
-                         out float3 shaded)
+// no surface detail through one.
+float rt_trace_reflection(float3 origin, float3 dir, bool ibl, float max_mip, bool shadowed,
+                          out float3 shaded)
 {
     RtCone point_ray;
     point_ray.width = 0.0;
     point_ray.spread = 0.0;
-    return rt_trace_reflection_cone(origin, dir, point_ray, ibl, max_mip, shadowed, shaded) > 0.0;
+    return rt_trace_reflection_cone(origin, dir, point_ray, ibl, max_mip, shadowed, shaded);
 }

@@ -12,6 +12,7 @@ pub static CULL_SCATTER: ShaderProgram = ShaderProgram {
     label: "cull_scatter.hlsl",
     gates: &["CULL_SCATTER"],
     msaa: false,
+    screen_derivatives: true,
 };
 
 /// Every program in this module.

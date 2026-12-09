@@ -235,7 +235,10 @@ impl EditorHook {
         if focused != self.make_assets_view().search_focus {
             self.assets.search_focus = focused;
         }
-        if self.assets.row_menu.is_some() && !assets_panel::menu_open(world) {
+        if self.assets.row_menu.is_some()
+            && !assets_panel::menu_open(world)
+            && !self.pick_pending(world, assets_panel::MENU_PICK)
+        {
             self.assets.row_menu = None;
         }
     }

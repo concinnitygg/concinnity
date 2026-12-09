@@ -61,7 +61,7 @@ fn tree_rows_group_by_origin_and_narrow_by_search() {
 // must not pay for an expansion it never draws.
 #[test]
 fn the_tree_is_cooked_only_while_the_panel_is_up() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let mut h = expandable_hook();
     h.open[PanelKey::Assets] = false;
     assert!(h.assets.stale);
@@ -85,7 +85,7 @@ fn the_tree_is_cooked_only_while_the_panel_is_up() {
 // edits rather than once per edit.
 #[test]
 fn an_edit_restales_the_tree() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let mut h = expandable_hook();
     h.refresh_tree_if_needed();
     assert!(!h.assets.stale);
@@ -98,7 +98,7 @@ fn an_edit_restales_the_tree() {
 
 #[test]
 fn groups_fold_and_unfold() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let mut h = expandable_hook();
     h.refresh_tree_if_needed();
     let folded = h.tree_rows().len();
@@ -135,4 +135,37 @@ fn tree_row_click_selects_and_opens_the_form() {
     assert_eq!(selected(&h), ["box", "cam"], "a modified click adds");
     h.apply_panel(PanelAction::ExtendRow(g, i));
     assert_eq!(selected(&h), ["box"], "a second one removes");
+}
+
+// A row menu's Delete, clicked through the engine's own menu: the menu closes
+// on that click a step before the hook reads the pick, and the pick still
+// deletes the row the menu was opened on.
+#[test]
+fn delete_works_through_the_real_row_menu() {
+    use crate::editor::hook::tests::fixtures::{RealUi, ui_event};
+    use crate::editor::panels::assets_panel::{CONTEXT, MENU_PICK};
+
+    crate::test_support::own_process();
+    let mut h = hook(vec![entry("box", "Sprite"), entry("cam", "Camera3D")]);
+    h.open[PanelKey::Assets] = true;
+    let mut ui = RealUi::start(&mut h);
+    h.apply_panel(PanelAction::ToggleGroup(0));
+    let row = h
+        .tree_rows()
+        .iter()
+        .position(|r| matches!(r, TreeRow::Asset { name, .. } if name == "box"))
+        .expect("box is listed");
+    // A frame shows the unfolded group, so the panel's rows name `box`.
+    ui.idle(&mut h);
+    ui.send(ui_event(CONTEXT, i32::try_from(row).unwrap()));
+    ui.idle(&mut h);
+    ui.pick(&mut h, MENU_PICK, 0);
+    ui.idle(&mut h);
+    let names: Vec<_> = h
+        .entries
+        .iter()
+        .filter_map(|e| crate::editor::hook::declared_id(e).map(str::to_string))
+        .collect();
+    assert_eq!(names, ["cam"]);
+    assert_eq!(h.assets.row_menu, None);
 }

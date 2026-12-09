@@ -2,6 +2,12 @@
 // layer below the command line carries a clap dependency.
 use crate::command::export::BundleFormat;
 
+// Where `run` runs an application other than this machine's own window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum RunPlatformArg {
+    Web,
+}
+
 // The argv face of the export `BundleFormat`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum BundleFormatArg {

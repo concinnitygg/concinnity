@@ -7,7 +7,9 @@ use crate::simulation::animation::skeleton::{self as skinning, JointPose};
 /// One keyframe in an animation track: a joint pose sampled at `time` seconds.
 /// The pose fields (`translation`, `rotation_deg`, `scale`) are given directly
 /// on the keyframe, each defaulting to the identity transform when omitted.
-#[derive(Debug, Clone, crate::ecs::AssetFields, crate::ecs::ReadableSerde)]
+#[derive(
+    Debug, Clone, crate::ecs::AssetFields, crate::ecs::ReadableSerde, crate::blob::BlobForm,
+)]
 pub struct Keyframe {
     /// Time of this keyframe in seconds from the clip start.
     pub time: f32,
@@ -17,7 +19,14 @@ pub struct Keyframe {
 }
 
 /// An animation channel: a time-ordered list of keyframes for one joint.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 pub struct AnimationTrack {
     /// Index of the joint in the target skeleton this track drives.
     pub joint: usize,
@@ -42,9 +51,9 @@ pub struct AnimationTrack {
 /// from it. `animation_index` picks one clip when the file contains several
 /// (default 0); `animation_name` names it for matching against the file's
 /// clip names: when set it takes precedence over the index. FBX curves are
-/// baked at `sample_rate` keys per second. Channels whose target node is not
-/// a joint of the file's first skinned node are dropped. The same file should
-/// back the target [`SkinnedMesh`](#skinnedmesh) so the joint indices agree.
+/// baked at `sample_rate` keys per second. Channels that move nodes outside
+/// the target's skeleton are dropped. The same file should back the target
+/// [`SkinnedMesh`](#skinnedmesh) so the joint indices agree.
 ///
 /// ```rust
 /// # use concinnity_engine::components::Animation;
@@ -60,6 +69,7 @@ pub struct AnimationTrack {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct Animation {
@@ -78,7 +88,8 @@ pub struct Animation {
     /// `animation_index`.
     pub animation_name: String,
     /// Keys per second baked from sources whose curves need resampling at
-    /// import (FBX). glTF keyframes pass through untouched. Default 30.
+    /// import (FBX). glTF clips keep their own key times, except cubic-spline
+    /// channels, which are always baked at 60. Default 30.
     #[asset(default = 30.0)]
     pub sample_rate: f32,
     /// Clip length in seconds. Overridden by glTF import.
@@ -121,7 +132,15 @@ pub struct Animation {
 
 /// One morph-weight keyframe of an [Animation](#animation): per-target
 /// weights at one sample time.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct MorphKey {
     /// Sample time in seconds from clip start.

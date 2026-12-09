@@ -153,7 +153,7 @@ impl StateTree {
         self.build_root().join(COOK_LOCK_FILE)
     }
 
-    /// The engine shaders an exported app ships among its blobs, compiled
+    /// The shaders an exported app ships among its blobs, compiled
     /// ahead of time so the app needs no shader compiler.
     pub fn shipped_shaders_path(&self) -> PathBuf {
         self.data_dir().join(SHIPPED_SHADERS_FILE)

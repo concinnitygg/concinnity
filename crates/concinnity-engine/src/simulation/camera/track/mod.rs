@@ -23,7 +23,16 @@ pub(crate) use system::CameraTrackSystem;
 /// How a [`CameraTrack`](#cameratrack) leg paces the run between its start and
 /// its end.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, Vocabulary,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    Vocabulary,
+    crate::blob::BlobForm,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Ease {
@@ -75,7 +84,14 @@ impl Ease {
 /// over the same span does not bend the path: the two tracks stay independent,
 /// which is what lets them be read separately.
 #[derive(
-    Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields,
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct CameraTravel {
@@ -108,7 +124,14 @@ pub struct CameraTravel {
 /// which is what makes a leg with only `seconds` a hold rather than a turn to
 /// zero.
 #[derive(
-    Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields,
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct CameraTurn {
@@ -144,7 +167,14 @@ pub struct CameraTurn {
 /// the first leg that sets a value the boom holds that value, so a track can
 /// open on the framing its first leg names.
 #[derive(
-    Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields,
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct CameraBoom {
@@ -267,6 +297,7 @@ pub struct CameraTrackArgs {
     serde::Serialize,
     serde::Deserialize,
     crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 pub struct CameraTravelKey {
     /// How far the leg moves the camera: from where the previous leg left it
@@ -295,6 +326,7 @@ pub struct CameraTravelKey {
     serde::Serialize,
     serde::Deserialize,
     crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 pub struct CameraTurnKey {
     /// Heading reached, in degrees, or `None` to hold the current one.
@@ -324,6 +356,7 @@ pub struct CameraTurnKey {
     serde::Serialize,
     serde::Deserialize,
     crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 pub struct CameraBoomKey {
     /// Distance from the subject reached, or `None` to hold the current one.
@@ -356,7 +389,14 @@ pub struct CameraBoomKey {
 /// });
 /// ```
 #[derive(
-    Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields,
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 pub struct CameraTrack {
     /// The travel track, leg by leg, each a displacement from where the one

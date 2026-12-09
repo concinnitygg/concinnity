@@ -2,6 +2,7 @@
 
 use concinnity_engine::components::{Font, Screen};
 use concinnity_engine::ecs::NameRef;
+use concinnity_engine::settings::SettingKey;
 
 /// A settings row that sets a continuous value by dragging a handle along a
 /// track.
@@ -14,11 +15,10 @@ use concinnity_engine::ecs::NameRef;
 /// drags `setting`. While the region is pressed the handle
 /// follows the cursor and the value updates live.
 ///
-/// The `setting` field names an engine setting the runtime knows how to map
-/// from a fraction, apply, and format (e.g. `"exposure"`); its value range and
-/// display format live in the engine, not here. The value label and handle
-/// show a placeholder position at build time and are corrected to the live
-/// value when the world starts.
+/// The `setting` field names the engine setting the row drags (e.g.
+/// `"exposure"`); its value range and display format live in the engine, not
+/// here. The value label and handle show a placeholder position at build time
+/// and are corrected to the live value when the world starts.
 ///
 /// Generated names are prefixed with this asset's `name` (`<name>_label`,
 /// `<name>_value`, `<name>_track`, `<name>_handle`, `<name>_drag`), so they
@@ -26,8 +26,9 @@ use concinnity_engine::ecs::NameRef;
 ///
 /// ```rust
 /// # use concinnity_cook::authoring::registry::build_only::Slider;
+/// # use concinnity_engine::settings::SettingKey;
 /// Slider {
-///     setting: "exposure".into(),
+///     setting: Some(SettingKey::Exposure),
 ///     label: "Exposure".into(),
 ///     ..Default::default()
 /// };
@@ -40,10 +41,10 @@ pub struct Slider {
     /// [Screen](#screen) the generated elements belong to. Empty puts them on
     /// the world's HUD, a persistent window-space screen.
     pub screen: NameRef<Screen>,
-    /// Engine setting this row controls (e.g. `"exposure"`). Must be a setting
-    /// the runtime recognizes as a slider; an unknown key renders but does
-    /// nothing on drag.
-    pub setting: String,
+    /// The setting this row controls (e.g. `"exposure"`): one with a
+    /// continuous range.
+    /// A row that leaves it unset is a build error.
+    pub setting: Option<SettingKey>,
     /// Display name shown at the left of the row.
     pub label: String,
     /// Left edge of the row in window pixels.
@@ -77,7 +78,7 @@ impl Default for Slider {
     fn default() -> Self {
         Self {
             screen: NameRef::default(),
-            setting: String::new(),
+            setting: None,
             label: String::new(),
             x: 0.0,
             y: 0.0,
@@ -101,7 +102,7 @@ mod tests {
     #[test]
     fn a_blank_slider_matches_the_settings_row_it_sits_in() {
         let s = Slider::default();
-        assert!(s.setting.is_empty());
+        assert_eq!(s.setting, None);
         assert!(s.label.is_empty());
         assert_eq!((s.width, s.height), (360.0, 48.0));
         assert_eq!(s.text_scale, 1.0);
@@ -114,17 +115,18 @@ mod tests {
     #[test]
     fn an_authored_slider_parses_and_round_trips_through_postcard() {
         let s: Slider = serde_json::from_str(
-            r#"{"setting":"master_volume","label":"Volume","x":40,"y":200,"width":420,
+            r#"{"setting":"exposure","label":"Exposure","x":40,"y":200,"width":420,
                 "height":40,"font":"body","font_px":32,"text_color":[1,1,1],
                 "value_color":[0.7,0.7,0.7],"text_scale":1.1,
                 "track_color":[0,0,0,1],"handle_color":[1,1,1,1]}"#,
         )
         .unwrap();
-        assert_eq!(s.setting, "master_volume");
+        assert_eq!(s.setting, Some(SettingKey::Exposure));
 
         let bytes = postcard::to_allocvec(&s).unwrap();
         let back: Slider = postcard::from_bytes(&bytes).unwrap();
-        assert_eq!(back.label, "Volume");
+        assert_eq!(back.setting, Some(SettingKey::Exposure));
+        assert_eq!(back.label, "Exposure");
         assert_eq!((back.x, back.y), (40.0, 200.0));
         assert_eq!((back.width, back.height), (420.0, 40.0));
         assert_eq!(back.font, "body");

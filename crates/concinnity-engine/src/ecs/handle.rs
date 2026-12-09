@@ -18,6 +18,7 @@ use alloc::format;
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::blob::{BlobForm, FormHasher};
 use crate::ecs::asset_fields::ReferenceField;
 use crate::ecs::resolver::{resolve_handle, resolve_name};
 
@@ -212,6 +213,13 @@ impl<'de, K: HandleSpace> Deserialize<'de> for Handle<K> {
             return u32::deserialize(d).map(Self::new);
         }
         d.deserialize_any(HandleVisitor(K::KIND)).map(Self::new)
+    }
+}
+
+impl<K: HandleSpace + 'static> BlobForm for Handle<K> {
+    fn describe(form: &mut FormHasher) {
+        form.leaf("handle");
+        form.leaf(K::KIND.name());
     }
 }
 

@@ -36,16 +36,15 @@ use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::context::VkContext;
 use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::{Blend, Depth, GraphicsPipelineDesc, Raster};
-use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use super::resources::create_descriptor_set_layout;
 use super::set_writes::SetWrites;
 use super::texture::{GpuImage, create_hdr_snapshot};
 use crate::shader::raymarch_source::{face_artifacts, family_artifacts};
 use crate::vulkan::main_pass::{self, MAIN_FORMATS, MainClose, MainOpen};
-use crate::vulkan::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice,
-};
+use crate::vulkan::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice};
 use crate::vulkan::post::gbuffer::{GbufferPrepassView, PREPASS_FORMATS};
 use crate::vulkan::rendering::PassFormats;
+use crate::vulkan::set_pool::{PooledSet, SetPool};
 
 // 36 indices for the unit-cube proxy: one face set is culled so each pixel
 // inside the bounding box gets exactly one fragment.
@@ -124,14 +123,14 @@ fn draw_volume(
     rec: &Recorder<'_>,
     layout: &OwnedPipelineLayout,
     pipeline: &OwnedPipeline,
-    volume_set: vk::DescriptorSet,
+    volume_set: &PooledSet,
 ) {
     rec.bind_pipeline(vk::PipelineBindPoint::GRAPHICS, pipeline);
     rec.bind_descriptor_sets(
         vk::PipelineBindPoint::GRAPHICS,
         layout,
         1,
-        std::slice::from_ref(&volume_set),
+        [volume_set],
         &[],
     );
     rec.draw_indexed(CUBE_INDEX_COUNT, 1, 0, 0, 0);
@@ -163,7 +162,7 @@ struct RaymarchVolumeRecord {
     extent: [f32; 3],
     // Held for the volume's lifetime; `volume_set` aliases it.
     _volume_ubo: PooledBuffer,
-    volume_set: vk::DescriptorSet,
+    volume_set: PooledSet,
     visible: bool,
     // Whether the authored field samples the scene behind the surface. The
     // pass copies hdr_resolve into `snapshot` only when some visible volume
@@ -204,12 +203,11 @@ pub(in crate::vulkan) struct RaymarchResources {
     pipeline_layout: OwnedPipelineLayout,
     _view_set_layout: OwnedSetLayout,
     _volume_set_layout: OwnedSetLayout,
-    _descriptor_pool: OwnedDescriptorPool,
 
     // Per-frame `RaymarchView` UBO ring. Persistently mapped; the encoder
     // memcpys this frame's view into `view_ubo_buffers[frame_idx].mapped_ptr()` before binding.
     view_ubos: Vec<PooledBuffer>,
-    view_sets: Vec<vk::DescriptorSet>,
+    view_sets: Vec<PooledSet>,
 
     // Shared unit-cube proxy geometry (positions at +/-1; the vertex shader
     // scales by `vol_extent` + offsets by `vol_center`).
@@ -227,12 +225,12 @@ pub(in crate::vulkan) struct RaymarchResources {
     shadow_pipeline_layout: OwnedPipelineLayout,
     _shadow_view_set_layout: OwnedSetLayout,
     shadow_view_ubos: Vec<PooledBuffer>,
-    shadow_view_sets: Vec<vk::DescriptorSet>,
+    shadow_view_sets: Vec<PooledSet>,
 
     // G-buffer pre-pass resources, built when a surface volume exists: its own
     // view ring and sets.
     prepass_view_ubos: Vec<PooledBuffer>,
-    prepass_view_sets: Vec<vk::DescriptorSet>,
+    prepass_view_sets: Vec<PooledSet>,
 
     volumes: Vec<RaymarchVolumeRecord>,
 }
@@ -323,7 +321,7 @@ fn create_descriptor_pool(
     frames: usize,
     volumes: usize,
     rings: ViewRings,
-) -> RenderResult<OwnedDescriptorPool> {
+) -> RenderResult<SetPool> {
     let f = u32::saturating_from(frames);
     let v = u32::saturating_from(volumes);
     let shadow_sets = f * (u32::from(rings.shadow) + u32::from(rings.prepass));
@@ -355,7 +353,7 @@ fn shadow_view_set_bindings() -> [Binding; 3] {
 
 fn write_shadow_view_set(
     device: &VkDevice,
-    set: vk::DescriptorSet,
+    set: &PooledSet,
     view_ubo: vk::Buffer,
     light_ubo: vk::Buffer,
     shadow_ubo: vk::Buffer,
@@ -396,7 +394,7 @@ struct RaymarchViewSetTextures {
 // per-frame-independent scene tap (its contents are refreshed by the encoder).
 fn write_view_set(
     device: &VkDevice,
-    set: vk::DescriptorSet,
+    set: &PooledSet,
     buffers: RaymarchViewSetBuffers,
     textures: RaymarchViewSetTextures,
 ) {
@@ -430,7 +428,7 @@ fn write_view_set(
         .apply(device);
 }
 
-fn write_volume_set(device: &VkDevice, set: vk::DescriptorSet, volume_ubo: vk::Buffer) {
+fn write_volume_set(device: &VkDevice, set: &PooledSet, volume_ubo: vk::Buffer) {
     SetWrites::new(set)
         .uniform_buffer(0, volume_ubo, size_of::<RaymarchVolumeUniforms>() as u64)
         .apply(device);
@@ -809,9 +807,8 @@ impl RaymarchResources {
 
         let rings = ViewRings::of(sdf_volumes);
         let descriptor_pool = create_descriptor_pool(device, frames, sdf_volumes.len(), rings)?;
-        let view_layouts: Vec<_> = (0..frames).map(|_| view_set_layout.handle()).collect();
-        let view_sets = alloc_descriptor_sets(device, descriptor_pool.handle(), &view_layouts)?;
-        for (i, &set) in view_sets.iter().enumerate() {
+        let view_sets = descriptor_pool.alloc(view_set_layout.handle(), frames)?;
+        for (i, set) in view_sets.iter().enumerate() {
             write_view_set(
                 device,
                 set,
@@ -838,9 +835,9 @@ impl RaymarchResources {
         let mut shadow_pipeline_layout = OwnedPipelineLayout::null();
         let mut shadow_view_set_layout = OwnedSetLayout::null();
         let mut shadow_view_ubos: Vec<PooledBuffer> = Vec::new();
-        let mut shadow_view_sets: Vec<vk::DescriptorSet> = Vec::new();
+        let mut shadow_view_sets: Vec<PooledSet> = Vec::new();
         let mut prepass_view_ubos: Vec<PooledBuffer> = Vec::new();
-        let mut prepass_view_sets: Vec<vk::DescriptorSet> = Vec::new();
+        let mut prepass_view_sets: Vec<PooledSet> = Vec::new();
         if rings.shadow || rings.prepass {
             shadow_view_set_layout =
                 create_descriptor_set_layout(device, &shadow_view_set_bindings())?;
@@ -856,31 +853,26 @@ impl RaymarchResources {
                 .create_pipeline_layout(&info)
                 .map_err(|e| super::error::map_vk_result(e, "raymarch shadow pipeline layout"))?;
         }
-        let three_ubo_ring =
-            |ubos: &mut Vec<PooledBuffer>| -> RenderResult<Vec<vk::DescriptorSet>> {
-                for _ in 0..frames {
-                    ubos.push(alloc.create_buffer(
-                        view_size,
-                        vk::BufferUsageFlags::UNIFORM_BUFFER,
-                        vk::MemoryPropertyFlags::HOST_VISIBLE
-                            | vk::MemoryPropertyFlags::HOST_COHERENT,
-                    )?);
-                }
-                let layouts: Vec<_> = (0..frames)
-                    .map(|_| shadow_view_set_layout.handle())
-                    .collect();
-                let sets = alloc_descriptor_sets(device, descriptor_pool.handle(), &layouts)?;
-                for (i, &set) in sets.iter().enumerate() {
-                    write_shadow_view_set(
-                        device,
-                        set,
-                        ubos[i].buffer(),
-                        light_ubos[i].buffer(),
-                        shadow_ubos[i].buffer(),
-                    );
-                }
-                Ok(sets)
-            };
+        let three_ubo_ring = |ubos: &mut Vec<PooledBuffer>| -> RenderResult<Vec<PooledSet>> {
+            for _ in 0..frames {
+                ubos.push(alloc.create_buffer(
+                    view_size,
+                    vk::BufferUsageFlags::UNIFORM_BUFFER,
+                    vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+                )?);
+            }
+            let sets = descriptor_pool.alloc(shadow_view_set_layout.handle(), frames)?;
+            for (i, set) in sets.iter().enumerate() {
+                write_shadow_view_set(
+                    device,
+                    set,
+                    ubos[i].buffer(),
+                    light_ubos[i].buffer(),
+                    shadow_ubos[i].buffer(),
+                );
+            }
+            Ok(sets)
+        };
         if rings.shadow {
             shadow_view_sets = three_ubo_ring(&mut shadow_view_ubos)?;
         }
@@ -925,12 +917,8 @@ impl RaymarchResources {
                 vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
             )?;
             volume_ubo.write_val(0, &uniforms);
-            let volume_set = alloc_descriptor_sets(
-                device,
-                descriptor_pool.handle(),
-                &[volume_set_layout.handle()],
-            )?[0];
-            write_volume_set(device, volume_set, volume_ubo.buffer());
+            let volume_set = descriptor_pool.alloc_one(volume_set_layout.handle())?;
+            write_volume_set(device, &volume_set, volume_ubo.buffer());
 
             volumes.push(RaymarchVolumeRecord {
                 label: label.clone(),
@@ -952,7 +940,6 @@ impl RaymarchResources {
             pipeline_layout,
             _view_set_layout: view_set_layout,
             _volume_set_layout: volume_set_layout,
-            _descriptor_pool: descriptor_pool,
             view_ubos,
             view_sets,
             cube_vb,
@@ -1022,7 +1009,7 @@ impl RaymarchResources {
             create_hdr_snapshot(alloc, device, command_pool, queue, width, height)?,
         );
         drop(old);
-        for &set in &self.view_sets {
+        for set in &self.view_sets {
             SetWrites::new(set)
                 .sampled_image(6, self.snapshot.view)
                 .apply(device);
@@ -1038,7 +1025,7 @@ impl RaymarchResources {
         irradiance_view: vk::ImageView,
         prefilter_view: vk::ImageView,
     ) {
-        for &set in &self.view_sets {
+        for set in &self.view_sets {
             SetWrites::new(set)
                 .sampled_image(4, irradiance_view)
                 .sampled_image(5, prefilter_view)
@@ -1156,7 +1143,7 @@ impl VkContext {
             vk::PipelineBindPoint::GRAPHICS,
             layout,
             0,
-            std::slice::from_ref(&rm.shadow_view_sets[frame_idx]),
+            [&rm.shadow_view_sets[frame_idx]],
             &[],
         );
         rec.push_constants(
@@ -1172,7 +1159,7 @@ impl VkContext {
             if !vol.visible {
                 continue;
             }
-            draw_volume(rec, layout, shadow_pipeline, vol.volume_set);
+            draw_volume(rec, layout, shadow_pipeline, &vol.volume_set);
             self.inc_draw_calls(1);
         }
     }
@@ -1189,7 +1176,7 @@ impl VkContext {
         let Some(rm) = self.raymarch.as_ref() else {
             return;
         };
-        let (Some(ubo), Some(&set)) = (
+        let (Some(ubo), Some(set)) = (
             rm.prepass_view_ubos.get(frame_idx),
             rm.prepass_view_sets.get(frame_idx),
         ) else {
@@ -1207,20 +1194,14 @@ impl VkContext {
         let camera = self.pass_camera(prepass.jittered_vp, prepass.cam_pos, prepass.elapsed);
         let view = RaymarchView::for_gbuffer(&camera, gbuffer);
         ubo.write_val(0, &view);
-        let draws = surfaces().map(|(v, p)| (p.get(v.faces(&view)), v.volume_set));
+        let draws = surfaces().map(|(v, p)| (p.get(v.faces(&view)), &v.volume_set));
         let layout = &rm.shadow_pipeline_layout;
         let push = RaymarchShadowCascade {
             cascade_idx: 0,
             _pad: [0; 3],
         };
         bind_cube(rec, rm);
-        rec.bind_descriptor_sets(
-            vk::PipelineBindPoint::GRAPHICS,
-            layout,
-            0,
-            std::slice::from_ref(&set),
-            &[],
-        );
+        rec.bind_descriptor_sets(vk::PipelineBindPoint::GRAPHICS, layout, 0, [set], &[]);
         rec.push_constants(
             layout,
             vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
@@ -1302,14 +1283,14 @@ impl VkContext {
             vk::PipelineBindPoint::GRAPHICS,
             layout,
             0,
-            std::slice::from_ref(&rm.view_sets[frame_idx]),
+            [&rm.view_sets[frame_idx]],
             &[],
         );
         for vol in &rm.volumes {
             if !vol.drawn(frustum) {
                 continue;
             }
-            draw_volume(rec, layout, vol.draw_pipeline(view), vol.volume_set);
+            draw_volume(rec, layout, vol.draw_pipeline(view), &vol.volume_set);
             self.inc_draw_calls(1);
         }
         main_pass::end(rec, &at, MainClose::Sampled);

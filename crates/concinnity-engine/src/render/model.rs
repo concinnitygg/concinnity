@@ -4,7 +4,14 @@ use crate::ecs::{MaterialHandle, MeshHandle};
 use alloc::vec::Vec;
 
 /// One geometric part of a Model, referencing a mesh and its surface material.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 pub struct SubMeshRef {
     /// A [Mesh](#mesh) or [`ProceduralMesh`](#proceduralmesh) asset.
     #[serde(default)]
@@ -22,7 +29,15 @@ pub struct SubMeshRef {
 /// Each `mesh` must name a [Mesh](#mesh) or [`ProceduralMesh`](#proceduralmesh)
 /// asset present in the scene. `material` may be empty to use the default
 /// material.
-#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Default,
+    Clone,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct Model {
     /// Ordered list of sub-meshes that make up this model.

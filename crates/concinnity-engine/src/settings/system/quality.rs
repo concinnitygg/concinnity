@@ -39,7 +39,7 @@ impl SettingsState {
         // will, so the menu shows what a restart builds.
         self.auto_upscaling = auto_upscaling(preset, &self.gpu_profile, self.output);
 
-        cfg.graphics.quality_preset = Some(preset);
+        cfg.graphics.graphics_quality = Some(preset);
         cfg.graphics.customized_from = None;
         for row in &QUALITY_TOGGLES {
             *(row.persisted.get_mut)(&mut cfg.graphics) = None;
@@ -204,7 +204,7 @@ impl SettingsState {
             cfg.graphics.customized_from = Some(self.quality_preset);
         }
         self.quality_preset = QualityPreset::Custom;
-        cfg.graphics.quality_preset = Some(self.quality_preset);
+        cfg.graphics.graphics_quality = Some(self.quality_preset);
         show(ctx, SettingKey::GraphicsQuality, self.quality_preset.name());
     }
 }

@@ -16,7 +16,7 @@ fn the_quality_preset_flag_reaches_the_ray_tracing_ceiling() {
         e.reflections.ray_traced = true;
     });
     let mut settings = concinnity_engine::settings::StoredSettings::default();
-    settings.graphics.quality_preset = Some(QualityPreset::Auto);
+    settings.graphics.graphics_quality = Some(QualityPreset::Auto);
 
     let (clamped, hooks) = recording_hooks_with(profile_at(GpuTier::EntryDiscrete));
     let mut world = effects_scene(authored.clone()).build();
@@ -60,7 +60,7 @@ fn the_upscaling_and_ray_tracing_flags_beat_saved_and_preset_choices() {
     });
     let run = |saved: Option<bool>, flag: Option<bool>| {
         let mut settings = concinnity_engine::settings::StoredSettings::default();
-        settings.graphics.quality_preset = Some(QualityPreset::Auto);
+        settings.graphics.graphics_quality = Some(QualityPreset::Auto);
         settings.graphics.temporal_upscaling = saved;
         settings.graphics.ray_traced_reflections = saved;
         let (state, hooks) = recording_hooks_with(profile_at(GpuTier::MidDiscrete));
@@ -234,7 +234,7 @@ fn an_embedded_surface_resource_reaches_the_backend() {
 #[test]
 fn persisted_display_and_system_overrides_reach_the_backend() {
     let mut settings = concinnity_engine::settings::StoredSettings::default();
-    settings.graphics.quality_preset = Some(QualityPreset::Custom);
+    settings.graphics.graphics_quality = Some(QualityPreset::Custom);
     settings.graphics.window_mode = Some(WindowMode::Fullscreen);
     settings.graphics.resolution = Some([1920, 1080, 60]);
 

@@ -14,7 +14,6 @@ use crate::vulkan::context::{FarShadowState, ShadowState, SpotShadowState};
 use crate::vulkan::descriptor_layout::{PoolSizes, shadow_global_set};
 use crate::vulkan::draw::upload_shadow_uniforms;
 use crate::vulkan::owned::OwnedSetLayout;
-use crate::vulkan::resources::alloc_descriptor_sets;
 use crate::vulkan::resources::create_descriptor_set_layout;
 use crate::vulkan::set_writes::SetWrites;
 use crate::vulkan::texture::{
@@ -123,10 +122,9 @@ fn build_far_shadow(
                 .max_sets(set_count),
         )
         .map_err(|e| crate::vulkan::error::map_vk_result(e, "far shadow descriptor pool"))?;
-    let layouts: Vec<_> = (0..frames).map(|_| set_layout.handle()).collect();
-    let sets = alloc_descriptor_sets(device, descriptor_pool.handle(), &layouts)?;
+    let sets = descriptor_pool.alloc(set_layout.handle(), frames)?;
     for (set, ubo) in sets.iter().zip(&ubos) {
-        SetWrites::new(*set)
+        SetWrites::new(set)
             .buffer(
                 0,
                 vk::DescriptorType::UNIFORM_BUFFER,
@@ -141,7 +139,6 @@ fn build_far_shadow(
         size,
         ubos,
         sets,
-        _descriptor_pool: descriptor_pool,
     })
 }
 

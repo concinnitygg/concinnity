@@ -20,6 +20,7 @@ use super::light_cull::LightCullState;
 use super::owned::VkDevice;
 use super::probe_set::{PROBE_CUBES_LAYOUT, ProbeSetGpu};
 use super::set_writes::SetWrites;
+use crate::vulkan::set_pool::PooledSet;
 
 // The engine's shadow, cube and linear sampler objects.
 #[derive(Clone, Copy)]
@@ -171,7 +172,7 @@ impl VkContext {
     pub(in crate::vulkan) fn rewrite_global_binding(&self, binding: u32) {
         let bindings = self.global_bindings();
         let device = &self.hw.device;
-        for (frame, &set) in self.descriptors.global_sets.iter().enumerate() {
+        for (frame, set) in self.descriptors.global_sets.iter().enumerate() {
             bindings.frame(frame).write_binding(device, set, binding);
         }
         if let Some(planar) = self.planar_reflection.as_ref() {
@@ -367,7 +368,7 @@ impl GlobalSetContents {
     }
 
     // Write every binding of global set `set`.
-    pub(in crate::vulkan) fn write(&self, device: &VkDevice, set: vk::DescriptorSet) {
+    pub(in crate::vulkan) fn write(&self, device: &VkDevice, set: &PooledSet) {
         self.descriptors()
             .iter()
             .fold(SetWrites::new(set), |w, d| d.add_to(w))
@@ -379,7 +380,7 @@ impl GlobalSetContents {
     pub(in crate::vulkan) fn write_binding(
         &self,
         device: &VkDevice,
-        set: vk::DescriptorSet,
+        set: &PooledSet,
         binding: u32,
     ) {
         let Some(descriptor) = self.descriptor(binding) else {

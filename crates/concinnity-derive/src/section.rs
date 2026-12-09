@@ -131,6 +131,7 @@ pub(crate) fn section_twin(
             Default,
             PartialEq,
             ::serde::Deserialize,
+            ::concinnity_engine::blob::BlobForm,
         )]
         #[serde(deny_unknown_fields)]
         #vis struct #twin {

@@ -35,14 +35,12 @@ use super::builtin_shaders::{
     CLOUD_REFLECT, CLOUD_SHADOW, CLOUD_WEATHER, CompileProgram, FULLSCREEN_VERT,
 };
 use super::descriptor_layout::{Binding, PoolSizes};
-use super::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice,
-};
+use super::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice};
 use super::pipeline_desc::{Blend, GraphicsPipelineDesc, compute_pipeline};
 use super::pipeline_env::VkPipelineEnv;
 use super::record::Recorder;
 use super::rendering::PassFormats;
-use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use super::resources::create_descriptor_set_layout;
 use super::set_writes::SetWrites;
 use super::texture::GpuImage;
 use super::texture::{
@@ -50,6 +48,7 @@ use super::texture::{
     transition_image_layout_range,
 };
 use super::wire_cache::WireCache;
+use crate::vulkan::set_pool::PooledSet;
 
 const NOISE_FORMAT: vk::Format = vk::Format::R8G8B8A8_UNORM;
 const TARGET_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
@@ -296,26 +295,25 @@ pub(in crate::vulkan) struct CloudState {
     // This frame's target and the previous frame's, as `schedule` swaps them.
     targets: [Image; 2],
     ubos: Vec<PooledBuffer>,
-    _pool: OwnedDescriptorPool,
     sampler: OwnedSampler,
     pub(in crate::vulkan) layouts: CloudLayouts,
     pub(in crate::vulkan) pipelines: CloudPipelines,
     _noise_set_layout: OwnedSetLayout,
-    noise_set: vk::DescriptorSet,
+    noise_set: PooledSet,
     _march_set_layout: OwnedSetLayout,
-    march_sets: Vec<vk::DescriptorSet>,
+    march_sets: Vec<PooledSet>,
     // Per frame slot, the reconstruction's set writing each of `targets`.
-    reconstruct_sets: Vec<[vk::DescriptorSet; 2]>,
+    reconstruct_sets: Vec<[PooledSet; 2]>,
     // Per frame slot, the march's set writing the shadow map, the panorama
     // and the weather map.
-    map_sets: Vec<[vk::DescriptorSet; 3]>,
+    map_sets: Vec<[PooledSet; 3]>,
     // Per frame slot, the march's set the reflected sky adds into the
     // reflection output through, and what it last pointed it at.
-    reflect_sets: Vec<vk::DescriptorSet>,
+    reflect_sets: Vec<PooledSet>,
     reflect_wired: RefCell<WireCache<ReflectedSkyTargets>>,
     _composite_set_layout: OwnedSetLayout,
     // Per frame slot, the composite's set reading each of `targets`.
-    composite_sets: Vec<[vk::DescriptorSet; 2]>,
+    composite_sets: Vec<[PooledSet; 2]>,
 }
 
 impl CloudState {
@@ -395,49 +393,23 @@ impl CloudState {
             )?,
         };
         let pipelines = build_cloud_pipelines(env, &layouts, hot_reload)?;
-        let noise_set = alloc_descriptor_sets(device, pool.handle(), &[noise_set_layout.handle()])?
-            .first()
-            .copied()
-            .ok_or_else(|| {
-                concinnity_engine::render::backend::error::RenderError::Other(
-                    "the cloud noise set was not allocated".into(),
-                )
-            })?;
-        SetWrites::new(noise_set)
+        let noise_set = pool.alloc_one(noise_set_layout.handle())?;
+        SetWrites::new(&noise_set)
             .storage_image(0, noise.view)
             .apply(device);
 
-        let march_sets = alloc_descriptor_sets(
-            device,
-            pool.handle(),
-            &vec![march_set_layout.handle(); frames],
-        )?;
-        let reconstruct_sets = pairs(&alloc_descriptor_sets(
-            device,
-            pool.handle(),
-            &vec![march_set_layout.handle(); 2 * frames],
-        )?);
-        let map_sets = alloc_descriptor_sets(
-            device,
-            pool.handle(),
-            &vec![march_set_layout.handle(); 3 * frames],
-        )?
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .map(|three| [three[0], three[1], three[2]])
-        .collect();
-        let reflect_sets = alloc_descriptor_sets(
-            device,
-            pool.handle(),
-            &vec![march_set_layout.handle(); frames],
-        )?;
+        let march_sets = pool.alloc(march_set_layout.handle(), frames)?;
+        let reconstruct_sets = (0..frames)
+            .map(|_| pool.alloc_array::<2>(march_set_layout.handle()))
+            .collect::<RenderResult<Vec<_>>>()?;
+        let map_sets = (0..frames)
+            .map(|_| pool.alloc_array::<3>(march_set_layout.handle()))
+            .collect::<RenderResult<Vec<_>>>()?;
+        let reflect_sets = pool.alloc(march_set_layout.handle(), frames)?;
 
-        let composite_sets = pairs(&alloc_descriptor_sets(
-            device,
-            pool.handle(),
-            &vec![composite_set_layout.handle(); 2 * frames],
-        )?);
+        let composite_sets = (0..frames)
+            .map(|_| pool.alloc_array::<2>(composite_set_layout.handle()))
+            .collect::<RenderResult<Vec<_>>>()?;
 
         let clouds = Self {
             params: None,
@@ -450,7 +422,6 @@ impl CloudState {
             front,
             targets,
             ubos,
-            _pool: pool,
             sampler,
             layouts,
             pipelines,
@@ -476,7 +447,7 @@ impl CloudState {
         let cloud_size = size_of::<CloudParams>() as u64;
         let last_depth = inputs.depth_views.len().saturating_sub(1);
         let [a, b] = [self.targets[0].view, self.targets[1].view];
-        for (i, ((ubo, atmo_ubo), (((&march, maps), rebuilt), &reflect))) in self
+        for (i, ((ubo, atmo_ubo), (((march, maps), rebuilt), reflect))) in self
             .ubos
             .iter()
             .zip(inputs.atmo_ubos)
@@ -494,11 +465,11 @@ impl CloudState {
             // they hand it over; the march's stands in until then.
             let outputs = [
                 (march, self.marched.view, a),
-                (maps[0], self.shadow.view, a),
-                (maps[1], self.panorama.view, a),
-                (maps[2], self.weather.view, a),
-                (rebuilt[0], a, b),
-                (rebuilt[1], b, a),
+                (&maps[0], self.shadow.view, a),
+                (&maps[1], self.panorama.view, a),
+                (&maps[2], self.weather.view, a),
+                (&rebuilt[0], a, b),
+                (&rebuilt[1], b, a),
                 (reflect, self.marched.view, a),
             ];
             for (set, output, previous) in outputs {
@@ -530,7 +501,7 @@ impl CloudState {
         }
         self.reflect_wired.borrow_mut().reset();
         for (i, (sets, ubo)) in self.composite_sets.iter().zip(&self.ubos).enumerate() {
-            for (&set, target) in sets.iter().zip([a, b]) {
+            for (set, target) in sets.iter().zip([a, b]) {
                 SetWrites::new(set)
                     .uniform_buffer(0, ubo.buffer(), cloud_size)
                     .sampled_image(1, inputs.depth_views[i.min(last_depth)])
@@ -622,7 +593,7 @@ impl CloudState {
                 vk::PipelineBindPoint::COMPUTE,
                 &self.layouts.noise,
                 0,
-                std::slice::from_ref(&self.noise_set),
+                [&self.noise_set],
                 &[],
             );
             rec.dispatch_threads(threads.noise, NOISE_GROUP);
@@ -641,7 +612,7 @@ impl CloudState {
             self.dispatch(
                 rec,
                 &self.pipelines.weather,
-                sets[2],
+                &sets[2],
                 threads.weather,
                 WEATHER_GROUP,
             );
@@ -687,7 +658,7 @@ impl CloudState {
         self.dispatch(
             rec,
             &self.pipelines.shadow,
-            sets[0],
+            &sets[0],
             threads.shadow,
             SHADOW_GROUP,
         );
@@ -704,7 +675,7 @@ impl CloudState {
         self.dispatch(
             rec,
             &self.pipelines.panorama,
-            sets[1],
+            &sets[1],
             threads.panorama,
             PANORAMA_GROUP,
         );
@@ -722,7 +693,7 @@ impl CloudState {
         frame_idx: usize,
         targets: ReflectedSkyTargets,
     ) {
-        let Some(&set) = self.reflect_sets.get(frame_idx) else {
+        let Some(set) = self.reflect_sets.get(frame_idx) else {
             return;
         };
         if self.reflect_wired.borrow_mut().changed(frame_idx, targets) {
@@ -737,7 +708,7 @@ impl CloudState {
             vk::PipelineBindPoint::COMPUTE,
             &self.layouts.march,
             0,
-            std::slice::from_ref(&set),
+            [set],
             &[],
         );
         rec.dispatch_indirect(targets.miss_args, 0);
@@ -747,7 +718,7 @@ impl CloudState {
         &self,
         rec: &Recorder<'_>,
         kernel: &OwnedPipeline,
-        set: vk::DescriptorSet,
+        set: &PooledSet,
         threads: [u32; 3],
         group: ThreadGroup,
     ) {
@@ -756,7 +727,7 @@ impl CloudState {
             vk::PipelineBindPoint::COMPUTE,
             &self.layouts.march,
             0,
-            std::slice::from_ref(&set),
+            [set],
             &[],
         );
         rec.dispatch_threads(threads, group);
@@ -797,7 +768,7 @@ impl CloudState {
             vk::PipelineBindPoint::COMPUTE,
             &self.layouts.march,
             0,
-            std::slice::from_ref(set),
+            [set],
             &[],
         );
         let threads = self.schedule.dispatch();
@@ -814,7 +785,7 @@ impl CloudState {
         self.dispatch(
             rec,
             &self.pipelines.reconstruct,
-            rebuilt[self.schedule.write()],
+            &rebuilt[self.schedule.write()],
             threads.reconstruct,
             RECONSTRUCT_GROUP,
         );
@@ -860,21 +831,12 @@ impl CloudState {
                 vk::PipelineBindPoint::GRAPHICS,
                 &self.layouts.composite,
                 0,
-                std::slice::from_ref(set),
+                [set],
                 &[],
             );
             rec.draw(3, 1, 0, 0);
         });
     }
-}
-
-// Consecutive sets in pairs.
-fn pairs(sets: &[vk::DescriptorSet]) -> Vec<[vk::DescriptorSet; 2]> {
-    sets.as_chunks::<2>()
-        .0
-        .iter()
-        .map(|p| [p[0], p[1]])
-        .collect()
 }
 
 fn map_kernel(

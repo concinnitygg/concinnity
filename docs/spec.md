@@ -11,7 +11,7 @@ Where a mechanism depends on the language or a specific library, that is called
 out in [3.6](#36-implementation-notes).
 
 It deliberately does **not** enumerate asset types or their fields. That is the
-[asset reference](../assets/index.md), which is generated from the schema and is
+[asset reference](assets/index.md), which is generated from the schema and is
 always current. Asset names appear here only where a mechanism depends on them.
 Build requirements and per-platform setup are in [building.md](building.md).
 
@@ -84,8 +84,8 @@ flowchart LR
    implies, and steps them in a fixed-timestep loop while a GPU backend renders
    each frame (sections 9 to 21).
 
-A development session can skip the on-disk blobs: `cn run -f` and `cn edit`
-cook a file in memory and run it directly.
+A development session can skip the on-disk blobs: `cn run -f` and
+`concinnity-editor` cook a file in memory and run it directly.
 
 ---
 
@@ -152,7 +152,7 @@ does and a shipped player carries none of the build machinery.
 | **Device**          | The hardware-facing layer: the Metal, DirectX 12, and Vulkan backends, windowing, presentation, upscaler SDK integration, and GPU memory allocation.                                   |
 | **Shader toolchain** | Compiles the engine's single-source HLSL into each backend's format. Used at engine build time, by the renderer for hot reload, and by the cook for world shaders.                     |
 | **Cook**            | The build side: parsing, expansion, validation, source import, payload compilation, packing, thumbnail baking.                                                                         |
-| **Developer tooling** | Everything the developer CLI does: project scaffolding, build orchestration, the debug server, the in-engine editor, export packaging, documentation generation.                    |
+| **Developer tooling** | Everything the developer CLI does: project scaffolding, build orchestration, the API, the in-engine editor, export packaging, documentation generation.                             |
 | **Embedding layer** | A C ABI through which a host application drives a world inside its own view (section 29).                                                                                              |
 
 The public framework is one library facade over these parts. It is tiered:
@@ -168,15 +168,17 @@ The public framework is one library facade over these parts. It is tiered:
 
 | Product                       | Purpose                                                                                                                                       |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `concinnity` (alias `cn`)     | Developer CLI: `init`, `new`, `cook`, `check`, `run`, `bench`, `edit`, `add`, `rm`, `list`, `explain`, `export`, `docs`, `mcp`, `version`.   |
-| `concinnity-player`           | The shipped player. Loads compiled blobs relative to its own executable and plays them. No debug server, no compiler, no editor.              |
+| `concinnity` (alias `cn`)     | Developer CLI: `init`, `new`, `cook`, `check`, `run`, `bench`, `add`, `rm`, `list`, `explain`, `export`, `docs`, `serve`, `vendor`, `version`. |
+| `concinnity-editor`           | The in-engine editor (section 26.3), and the executable a packaged Concinnity app runs. Takes no arguments.                                   |
+| `concinnity-player`           | The shipped player. Loads compiled blobs relative to its own executable and plays them. No API, no compiler, no editor.                       |
 | Library                       | The framework facade, for applications that construct and run worlds in code.                                                                 |
 | C library                     | Static and dynamic builds of the embedding layer, with a generated header.                                                                    |
 
 `cn run` and the player drive the same loop; they differ in where the state root
 is anchored and how missing content is reported. `cn run -f` cooks a file in
-memory and hot-reloads it, `cn run --debug-port` serves a localhost inspection
-endpoint, and `cn edit` cooks in memory and overlays the in-engine editor. Neither path exists in a shipped player.
+memory and hot-reloads it, `cn serve` runs sessions an outside caller opens and
+drives through the API, and `concinnity-editor` cooks in memory and overlays the
+in-engine editor. None of these paths exists in a shipped player.
 
 ### 3.3 Platforms and backends
 
@@ -238,7 +240,7 @@ Three vocabularies exist and are easy to confuse.
 
 **Asset.** What an author declares in a `.jsonl` file: a `["Type", {args}]` entry
 whose args may carry a `$id` other entries can name it by. This is the public
-schema, documented in the [asset reference](../assets/index.md).
+schema, documented in the [asset reference](assets/index.md).
 
 **Component.** The runtime form of an asset that lives on an entity. Every engine
 component type is registered once, in a single list, and its position in that
@@ -361,7 +363,7 @@ than an asset that silently has no identity.
 
 An entry without a `$id` is anonymous, which is the common case. Nothing can
 reference it, and wherever a handle must be printed or typed (the CLI, the lock
-file, the debug protocol, the editor) it is addressed as `<Type>#<ordinal>`, its
+file, the API, the editor) it is addressed as `<Type>#<ordinal>`, its
 position among the anonymous entries of its type (`Prop#3`). A label is stable
 within a build and moves when an anonymous entry of the same type is added or
 removed before it. An anonymous build-only entry expands under its label, so its
@@ -444,7 +446,7 @@ behaviors).
 
 The **cook** turns an authored file, with what it includes, and its source files into blobs. It has a
 front half (load, expand, validate) and a back half (compile, pack, write).
-`cn cook` runs it; `cn run -f`, `cn edit`, and `cn export` run it too.
+`cn cook` runs it; `cn run -f`, `concinnity-editor`, and `cn export` run it too.
 
 ```mermaid
 flowchart TD
@@ -474,7 +476,7 @@ matters because later passes must see what earlier passes produced:
 
 | Order | Pass                 | Produces                                                                                                     |
 | ----- | -------------------- | ------------------------------------------------------------------------------------------------------------ |
-| 1     | Scene imports        | Materials, meshes, props, skinned meshes and their clips, a framed camera, from a `.glb` / `.gltf` / `.fbx`. |
+| 1     | Scene imports        | Materials, meshes, props, skins, clips, lights and a camera, from a `.glb` / `.gltf` / `.fbx`.               |
 | 2     | Stories              | Screens, text labels, hit regions from a Markdown story graph.                                               |
 | 3     | Camera shots         | Camera presets applied to scenes.                                                                            |
 | 4     | Light rigs           | Directional, point, and spot light sets.                                                                     |
@@ -616,10 +618,16 @@ cache segment (section 8.2). A container of one kind can never be read as
 another, and each kind defines the header's second word: a schema hash for a
 world, an index layout version for a cache segment.
 
-The schema hash is derived at engine compile time from the record schema. An
-image whose hash does not match the running binary's is rejected with a
-distinct error. Because a cook always regenerates the blob, the check exists to
-catch a stale artifact, not to support migration.
+The schema hash covers the encoded form of every serialized type a world stores:
+its field and variant names, their order and what each encodes as, each
+component's name and discriminant, and the name tables the blob stores positions
+in (setting keys, story verbs, resource kinds). It is computed from the types
+themselves, so it changes only when one of those does. Type names, docs, defaults
+and the asset types a reference may name are not part of it, and neither are the
+payloads the bake kernels lay out byte by byte (meshes, textures). An image
+whose hash does not match the running binary's is rejected with a distinct error.
+Because a cook always regenerates the blob, the check exists to catch a stale
+artifact or a player built from other source, not to support migration.
 
 ### 7.2 Multiple blobs
 
@@ -741,7 +749,7 @@ Everything the engine writes for a project lives under one state directory.
 ```
 <state root>/
 |-- data/            compiled blobs (0, 1, 2, ...)        read-only at runtime
-|   `-- shaders      engine shaders an export ships       export only
+|   `-- shaders      compiled shaders an export ships     export only
 |-- cook-lock.json   build provenance record (6.3)        cook only
 |-- cache/           regenerable, deletable at any time   see 8.2
 |   |-- 0            runtime cache segment                runtime-writable
@@ -801,8 +809,8 @@ valid for:
   depended on, and the segment names the shader toolchain that produced them, so
   a compiler upgrade discards them. In a development run every engine shader
   lands here on first use; an exported app adds only what its export could not
-  enumerate: an edited shader under hot reload, a program sized to the device
-  below the build's ceiling, a world's own distance field.
+  enumerate: an edited shader under hot reload, or a program sized to the device
+  below the build's ceiling.
 
 **`cache/1`, the build segment.** The same container written by the cook: compiled
 payloads and scene-import expansions keyed by a digest of their args and source
@@ -1678,8 +1686,8 @@ surface function (section 13.3).
 | Type              | Model                                                                                                                         | Shadows                |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
 | Directional       | Up to 4.                                                                                                                      | First light, cascaded  |
-| Point             | Range-windowed `(1 - d/r)^2` falloff.                                                                                          | None                   |
-| Spot              | Inner/outer cone with a squared fade.                                                                                          | Optional, up to 16     |
+| Point             | Inverse-square falloff, windowed to zero at its range by `1 - (d/r)^4`.                                                       | None                   |
+| Spot              | Point falloff within an inner/outer cone with a squared fade.                                                                 | Optional, up to 16     |
 | Rectangular area  | Linearly transformed cosines (64x64 table), quad clipped to the horizon, optional two-sided, range-windowed. Up to 64.        | None                   |
 
 Up to 1024 local lights. Ambient light comes from image-based lighting (12.5) or,
@@ -1917,7 +1925,7 @@ exists only when both a writer and a reader are active.
 
 **History reset.** At most one reset per frame invalidates every temporal history
 (TAA, SSGI, motion history, Hi-Z, upscalers). Sources: explicit camera cuts
-(camera-track legs, behavior transforms, the debug protocol), scene switches,
+(camera-track legs, behavior transforms, the API), scene switches,
 live quality changes, and a fallback heuristic on unexpectedly large camera
 motion.
 
@@ -2112,6 +2120,10 @@ pipeline; shadow and depth-only passes do not run the shade hook.
 `SdfVolume` fields are compiled the same way, defining a distance function and
 shading (surface mode) or a density sample (volumetric mode), with up to 32
 parameters.
+
+The cook stores both kinds' Metal entries as MSL text. Export compiles each to a
+metallib and ships it with the engine's programs, found by the digest of that
+text.
 
 ---
 
@@ -2329,7 +2341,7 @@ dragging a setting that is not a slider) is a build error.
 ### 16.3 Spawning
 
 `Spawner` clones a template at an interval with a lifetime; behaviors and the
-debug protocol spawn and despawn by name. The spawn system drains spawn, despawn,
+API spawn and despawn by name. The spawn system drains spawn, despawn,
 reparent, and visibility requests before graphics each tick. Despawning removes
 the whole subtree and frees its GPU draw slots; hiding tags the entity hidden.
 
@@ -2647,7 +2659,7 @@ and textures are staged through upload rings.
 | World shader build  | Background    | Compiling world shader pipelines off the frame path.                                       |
 | Audio decode        | Background    | Clip decode, so a decode never blocks the mixer.                                           |
 | Settings writer     | Background    | Persisting the settings file.                                                              |
-| Dev tooling         | Background    | Debug server sockets, file watchers (dev sessions only).                                   |
+| Dev tooling         | Background    | API transports, file watchers (dev sessions only).                                         |
 
 ### 23.2 Thread roles and priority
 
@@ -2888,14 +2900,13 @@ reproducible across hosts.
 | `check`   | Validate every `.jsonl` file under the directory, or `-f` one.     |
 | `run`     | Cook the application first, then run it, or `-f` in memory.        |
 | `bench`   | Benchmark an application, found the way `run` finds it (25.3).     |
-| `edit`    | Cook in memory and run with the editor overlay.                    |
 | `add`     | Append assets to the application, or `-f` one file.                |
 | `rm`      | Remove an asset by handle from the application, or `-f` one file.  |
 | `list`    | List declared assets, or the systems they build.                   |
 | `explain` | Print an asset's effective entry from the expanded assets.         |
 | `export`  | Package one application for distribution (section 28).             |
-| `docs`    | Regenerate the asset reference.                                    |
-| `mcp`     | Serve the debug protocol to an MCP client over stdio.              |
+| `docs`    | Regenerate the reference pages.                                    |
+| `serve`   | Serve the API over stdio, and over HTTP with `--http` (26.2).      |
 | `version` | Print the version.                                                 |
 
 A bare `cn` prints its help. `-q` / `--quiet` on any command installs no log
@@ -2905,8 +2916,9 @@ Every command that works on one file takes `-f FILE`, or `--app NAME` to pick
 among several applications (5.1); with neither it uses the only application.
 `run` without `-f` cooks the application and runs the blobs it writes, or runs
 the cooked blobs already in place when there is no application; `run -f FILE`
-cooks `FILE` in memory and hot-reloads it.
-`--debug-port [PORT]` (8777 when bare) serves the debug protocol on either path.
+cooks `FILE` in memory and hot-reloads it. `run --platform web` exports the
+application's web build into a temporary folder and serves it to a browser on
+this machine; `--from DIR` serves an export made earlier.
 
 `add` given a source file chooses the asset from its extension, the same mapping
 the editor's Import panel offers:
@@ -2924,15 +2936,16 @@ the editor's Import panel offers:
 | `.txt`                                                          | A `TextLabel` holding the file's contents.                                                      |
 | `.json`                                                         | The single asset entry the file holds.                                                          |
 
-**Launch options** shared by `run`, `bench`, and `edit` form one launch request,
-described once in the engine's `LAUNCH_FLAGS` table so an app's own command line
-offers the same ones: graphics quality, graphics API, window mode, graphics
-validation, upscaling, ray-tracing dynamic-geometry policy, ray-traced
-reflections, skinned ray-tracing geometry, vsync, DLSS preset, fixed frame rate,
-screenshot directory, hidden passes, frame and frame-rate limits, and the debug
-port. An on/off option is a pair of flags (`--vsync` / `--no-vsync`); leaving
-both out keeps what the world and the saved settings choose. The engine reads no
-environment variables for these; every development knob is a flag.
+**Launch options** shared by `run` and `bench` form one
+launch request, described once in the engine's `LAUNCH_FLAGS` table so an app's
+own command line offers the same ones: graphics quality, graphics API, window
+mode, graphics validation, upscaling, ray-tracing dynamic-geometry policy,
+ray-traced reflections, skinned ray-tracing geometry, vsync, DLSS preset, fixed
+frame rate, screenshot directory, hidden passes, and frame and frame-rate
+limits. An on/off option is a pair of flags (`--vsync` /
+`--no-vsync`); leaving both out keeps what the world and the saved settings
+choose. The engine reads no environment variables for these; every development
+knob is a flag.
 
 Screenshots: `bench` takes the world's `Screenshot`s; plain play takes none.
 `bench --screenshot-at SECONDS[:FILE]` (repeatable) saves the frame drawn that many seconds into the run on the simulation
@@ -2942,31 +2955,53 @@ clock, named for the moment to the millisecond when `FILE` is left out and given
 that writes a file another shot writes, is refused at startup; one past the end of
 a benchmark, never reached, or due while the window is hidden is reported.
 
-### 26.2 Debug protocol
+### 26.2 API
 
-A development session serves an inspection endpoint on localhost (port 8777 by
-default) speaking MCP over HTTP; `cn mcp` bridges it to stdio clients. The engine
-snapshots state once per frame through a frame hook, and socket threads answer
-from that snapshot, so inspection never stalls the frame.
+`cn serve` is the one way to drive the engine from outside. It speaks MCP over
+stdio to a client that spawns it, and with `--http [PORT]` (8777 when bare) over
+HTTP on localhost. Both transports feed one request queue, and each reply goes
+back on the transport its call came in on. The server ends when the client on
+stdin closes it; with `--http`, a stdin that ends without a message had no client,
+and the server runs until it is stopped. stdout carries only the protocol; the
+log goes to stderr.
 
-| Group       | Verbs                                                                          |
-| ----------- | ------------------------------------------------------------------------------ |
-| Session     | `ping`, `state`, `shutdown`                                                    |
-| Content     | `assets`, `names`, `streaming`, `memory`, `budget`                             |
-| Performance | `profile`, `cull-status`, `passes`                                             |
-| Camera      | `camera-get`, `camera-set`, `camera-move`, `camera-stop`                       |
-| Rendering   | `screenshot`, `screenshot-burst`, `window-size`, `window-mode`, `quality-set`, `view-set`, `show-set`, `reload-shaders` |
-| World edits | `spawn`, `despawn`, `reparent`, `decal-add`, `decal-remove`, `emitter-add`, `emitter-remove`, `reload-assets` |
-| Animation   | `anim-crossfade`, `anim-param`, `anim-state`                                   |
-| Other       | `rebind`, `story`                                                              |
+An open session holds this machine's GPU, as does a `cn bench`: while one does,
+`session-open` and `cn bench` are refused. The hold is an operating system lock on
+`concinnity/gpu.lock` in the per-user directory, so it goes when the session ends
+or its process does, and a server with no session open holds nothing.
 
-A shipped player has no endpoint and cannot be inspected or driven remotely.
+The server holds one **session** at a time: `session-open` starts a `.jsonl` file
+or an application, bare or under the editor; `session-step` draws frames;
+`session-status` reports on it; `session-close` tears it down and returns how it
+ended and every error it logged. Frames are gated: the app draws while a call is
+in flight or when a step asks, and waits in between. A session that ends by itself
+(the window closed, the app shut down, rendering kept failing, the device was
+lost) fails the call in flight with the reason and leaves the server ready to open
+another; `session-close` still returns its end and errors. A panic ends the
+server. The graphics API and graphics validation are the process's, set on the
+command line.
+
+Every other tool is a **verb** the open session answers. The engine snapshots
+state once per frame through a frame hook, and a verb that reads is answered
+from that snapshot; one that changes the world queues its work for the next
+frame. Verbs cover the application, loaded content, performance, the camera,
+rendering, the world, animation, and settings. [api.md](api.md) lists every tool
+with its parameters; it is generated from the tables that check every call.
+
+A shipped player has no API and cannot be inspected or driven remotely.
 
 ### 26.3 Editor
 
-`cn edit` cooks a file in memory, runs it serially, and injects an editor
-overlay at reserved ids that is never saved. Saving writes the authored entry list
-back to that file.
+`concinnity-editor` is its own binary, not a `cn` command, and takes no
+arguments or environment variables. It opens on the projects it opened
+recently, listed in the per-user application directory, with buttons that
+open an existing app's folder and create an app in a new folder the person
+names. A project opened from there
+keeps its content in place, and its settings, saves, crash log, editor session
+and caches in a folder of its own in the per-user directory. The
+editor cooks a world in memory, runs it serially, and injects an editor overlay
+at reserved ids that is never saved. Saving writes the authored entry list back
+to that file.
 
 - **Simulation control:** play, pause, step, stop.
 - **Undo and redo:** bounded whole-list snapshots.
@@ -2984,11 +3019,11 @@ back to that file.
 
 ### 26.4 Hot reload
 
-In dev sessions a file watcher (150 ms debounce) raises reload signals for textures,
-LUTs, environment maps, mesh payloads, procedural meshes, fog, animations, stories,
-world shaders, and SDF volumes, decoding off the main thread. Engine shaders reload
-from the source checkout per backend. A dev session never reads blobs a build wrote;
-those refresh only through an explicit build.
+In dev sessions a file watcher raises reload signals for textures, LUTs, environment
+maps, mesh payloads, procedural meshes, fog, animations, stories, world shaders, and
+SDF volumes, decoding off the main thread. Saves made before a frame takes a signal
+share one reload. Engine shaders reload from the source checkout per backend. A dev
+session never reads blobs a build wrote; those refresh only through an explicit build.
 
 ---
 
@@ -3042,13 +3077,14 @@ never touched.
 3. **Assemble.** Copy the prebuilt player beside a `data/` directory, in the
    layout the player resolves relative to its executable. `data/` holds the
    world's blobs (`0`, `1`, ...) and `shaders`, every engine shader compiled
-   ahead of time for the player's graphics APIs.
+   ahead of time for the player's graphics APIs and, for Metal, a metallib for
+   each program of the world's own shaders (13.3).
 4. **Package.** A macOS bundle is a `.app` (optionally in a `.dmg`); elsewhere a
    folder. The result is archived to a `.zip` by default.
 
 The player is copied, never compiled, so packaging needs no compiler toolchain.
-Neither the cook cache nor a runtime cache ships: the engine shaders an app needs
-travel in `data/shaders` (13.2).
+Neither the cook cache nor a runtime cache ships: the compiled shaders an app
+needs travel in its blobs and `data/shaders` (13.2, 13.3).
 
 ### 28.2 The backend stamp
 

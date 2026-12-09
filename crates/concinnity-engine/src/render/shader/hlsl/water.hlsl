@@ -350,7 +350,7 @@ Texture2D<float4> planar_reflection : register(t3);
 // The mirror is drawn at the frame's pre-exposure; this returns it absolute.
 float3 planar_sample(float2 uv)
 {
-    return planar_reflection.Sample(planar_reflection_sampler, uv).rgb / pre_exposure();
+    return planar_reflection.SampleLevel(planar_reflection_sampler, uv, 0.0).rgb / pre_exposure();
 }
 
 // The light the body is lit by: the main pass's cascaded shadow of the first
@@ -520,6 +520,9 @@ static const float WATER_RIPPLE_CREST = 0.4;
 // The rms gradient of the value noise per unit of its frequency, which turns a
 // slope target into a height.
 static const float WATER_NOISE_SLOPE = 0.5;
+// The noise's rms second derivative over its rms first, per cell: sqrt(10) for
+// the smoothstep between its lattice points.
+static const float WATER_NOISE_TURN = 3.16227766;
 // The noise lattice repeats every this many cells, so the host can carry each
 // offset modulo it. Mirrors `NOISE_PERIOD`.
 static const float WATER_NOISE_PERIOD = 4096.0;
@@ -613,6 +616,11 @@ bool water_whitecaps()
     return params.ocean.layers.w > 0u;
 }
 
+// The squared geometric mean of a normally distributed value over its variance,
+// `exp(-gamma) / 2`: a cube's level follows the log of the ray's sweep, so this
+// is the mean of the waves' turn that picks the right one.
+static const float WATER_TYPICAL_TURN = 0.28072974;
+
 // The shading at one rest position: the wave normal, and the GGX alpha that
 // carries the slopes too fine for the pixel.
 struct WaterShading
@@ -621,6 +629,13 @@ struct WaterShading
     float alpha;
     // The rms slope of every wave and ripple, drawn or filtered alike.
     float spread;
+    // The mean square change in the drawn slope across one pixel right and one
+    // down. Averaged over each summed wave and ripple, since at a point it falls
+    // to zero along lines, which would show as seams. A simulated ocean and the
+    // wake have no such average to hand, so theirs is measured there and divided
+    // by `WATER_TYPICAL_TURN`, which then leaves it as measured; those two are
+    // left out where no probe is read (`water_reads_probes`).
+    float2 turn2;
 };
 
 // Whitecap lace: value noise over two octaves, the coarser this many meters
@@ -686,6 +701,48 @@ static const float2 WATER_WAKE_SLICK_TILES = float2(8.0, 32.0);
 static float water_calm = 1.0;
 #endif
 
+// Whether this surface may reflect a probe, the one reader of the slope's
+// change across the pixel.
+bool water_reads_probes()
+{
+    return PROBE_SET.count > 0u && params.planar.x <= 0.5;
+}
+
+// What the shallows and the wake's churn leave of cascade `c`'s slope moments
+// `m`.
+float4 water_ocean_kept(uint c, float4 m)
+{
+    m = WATER_DAMPED_SLOPES(c, m);
+#ifdef WATER_SEA
+    float calm = 1.0 - (1.0 - water_calm) * (1.0 - smoothstep(WATER_WAKE_SLICK_TILES.x, WATER_WAKE_SLICK_TILES.y,
+                                                             1.0 / params.ocean.inv_lengths[c]));
+    m *= float4(calm, calm, calm * calm, calm * calm);
+#endif
+    return m;
+}
+
+// Cascade `c`'s slope moments at anchor-relative rest XZ `xz`, filtered over
+// the pixel's footprint.
+float4 water_ocean_slopes(uint c, float2 xz, float2 dx, float2 dy)
+{
+    float inv_length = params.ocean.inv_lengths[c];
+    float3 at = float3(water_ocean_uv(xz, c), float(params.ocean.layers.y + c));
+    return water_ocean_kept(c, ocean_slopes.SampleGrad(ocean_sampler, at, dx * inv_length, dy * inv_length));
+}
+
+// The least a slope's change is measured over, in texels: a filter's weights
+// come in steps of 1/256 of one, too coarse for a pixel far smaller than it.
+static const float WATER_TURN_TEXELS = 0.25;
+
+// How much cascade `c`'s filtered slope, `here` at `xz`, changes over `step`,
+// one of the footprint's axes.
+float2 water_ocean_turn(uint c, float2 xz, float2 step, float2 dx, float2 dy, float2 here)
+{
+    float texels = length(step) * params.ocean.inv_lengths[c] * float(params.ocean.layers.z);
+    float reach = max(WATER_TURN_TEXELS / max(texels, 1e-6), 1.0);
+    return (water_ocean_slopes(c, xz + step * reach, dx, dy).xy - here) / reach;
+}
+
 // Every wave and ripple at anchor-relative rest XZ `local_xz`, faded by the
 // pixel's footprint (`dx`, `dy`: how far the rest position moves across one
 // pixel, from `water_footprint`). The analytic partials against (x, z) give
@@ -698,32 +755,30 @@ WaterShading water_shading(float2 local_xz, float2 dx, float2 dy)
     float3 tangent = float3(0.0, 0.0, 1.0);  // dP/dz
     float removed = 0.0;
     float total = 0.0;
+    float2 turn2 = (float2)0.0;
     float top = log2(float(params.ocean.layers.z));
 
     uint cascades = min(params.ocean.layers.x, WATER_OCEAN_MAX_CASCADES);
+    bool turns = water_reads_probes();
+    float2 right = (float2)0.0;
+    float2 down = (float2)0.0;
     for (uint c = 0u; c < cascades; c++)
     {
-        float inv_length = params.ocean.inv_lengths[c];
-        float layer = float(params.ocean.layers.y + c);
-        float4 m = WATER_DAMPED_SLOPES(c, ocean_slopes.SampleGrad(ocean_sampler,
-                                                                  float3(water_ocean_uv(local_xz, c), layer),
-                                                                  dx * inv_length, dy * inv_length));
-#ifdef WATER_SEA
-        float calm = 1.0 - (1.0 - water_calm) * (1.0 - smoothstep(WATER_WAKE_SLICK_TILES.x,
-                                                                 WATER_WAKE_SLICK_TILES.y, 1.0 / inv_length));
-        m *= float4(calm, calm, calm * calm, calm * calm);
-#endif
+        float4 m = water_ocean_slopes(c, local_xz, dx, dy);
         binormal.y += m.x;
         tangent.y += m.y;
         removed += max(m.z - m.x * m.x, 0.0) + max(m.w - m.y * m.y, 0.0);
+        if (turns)
+        {
+            right += water_ocean_turn(c, local_xz, dx, dx, dy, m.xy);
+            down += water_ocean_turn(c, local_xz, dy, dx, dy, m.xy);
+        }
         // The whole tile averaged: every slope it carries.
-        float4 whole = WATER_DAMPED_SLOPES(c, ocean_slopes.SampleLevel(ocean_sampler,
-                                                                       float3((float2)0.5, layer), top));
-#ifdef WATER_SEA
-        whole *= float4(calm, calm, calm * calm, calm * calm);
-#endif
+        float3 middle = float3((float2)0.5, float(params.ocean.layers.y + c));
+        float4 whole = water_ocean_kept(c, ocean_slopes.SampleLevel(ocean_sampler, middle, top));
         total += max(whole.z - whole.x * whole.x, 0.0) + max(whole.w - whole.y * whole.y, 0.0);
     }
+    turn2 += float2(dot(right, right), dot(down, down)) / WATER_TYPICAL_TURN;
 
     uint count = min(params.wave_count, WATER_MAX_WAVES);
     for (uint i = 0u; i < count; i++)
@@ -732,13 +787,15 @@ WaterShading water_shading(float2 local_xz, float2 dx, float2 dy)
         float2 dir = w.dir_amp_k.xy;
         float k = w.dir_amp_k.w;
         // The footprint along the wave's travel is what blurs it.
-        float foot = max(abs(dot(dir, dx)), abs(dot(dir, dy)));
+        float2 along = float2(dot(dir, dx), dot(dir, dy));
+        float foot = max(abs(along.x), abs(along.y));
         float fade = water_fade(WATER_TAU / k, foot);
         float slope = k * w.dir_amp_k.z;
         removed += (1.0 - fade * fade) * 0.5 * slope * slope;
         total += 0.5 * slope * slope;
 
         float wa = slope * fade;
+        turn2 += 0.5 * wa * wa * k * k * along * along;
         float q = w.motion.x;
         float s, c;
         sincos(water_phase(w, local_xz), s, c);
@@ -773,6 +830,8 @@ WaterShading water_shading(float2 local_xz, float2 dx, float2 dy)
         float2 across = float2(-dir.y, dir.x);
         float fade = water_fade(wavelength, max(length(dx), length(dy)));
         removed += (1.0 - fade * fade) * per_ripple * per_ripple;
+        float2 turn = float2(dot(dir, dx), dot(dir, dy)) * (WATER_NOISE_TURN / wavelength * per_ripple * fade);
+        turn2 += turn * turn;
 
         float2 q = float2(dot(warped, dir), dot(warped, across) * WATER_RIPPLE_CREST) / wavelength
                    + WATER_RIPPLE_OFFSET(r, ripple);
@@ -789,6 +848,7 @@ WaterShading water_shading(float2 local_xz, float2 dx, float2 dy)
     base *= base;
     o.alpha = sqrt(base * base + removed + variance * WATER_UNRESOLVED_RIPPLE);
     o.spread = sqrt(base * base + total + variance);
+    o.turn2 = turn2;
     return o;
 }
 
@@ -1345,6 +1405,15 @@ float4 water_wake(float2 p, float2 dx, float2 dy)
     return fade * wake_field.SampleGrad(ocean_sampler, p * s, dx * s, dy * s);
 }
 
+// The wake's share of `WaterShading.turn2` at frame point `p`, where it reads
+// `wake`: its slope's change to the next pixel over.
+float2 water_wake_turn2(float2 p, float2 dx, float2 dy, float4 wake)
+{
+    float2 right = water_wake(p + dx, dx, dy).yz - wake.yz;
+    float2 down = water_wake(p + dy, dx, dy).yz - wake.yz;
+    return float2(dot(right, right), dot(down, down)) / WATER_TYPICAL_TURN;
+}
+
 // The tallest the wake stands at coast `field`, which breaks it where the
 // water grows shallow; unbounded out at sea.
 float water_wake_limit(float4 field)
@@ -1612,6 +1681,7 @@ WaterShading water_sea_shading(WaterVertexOut i, float3 dx, float3 dy)
     float3 slope = (float3)0.0;
     float alpha2 = 0.0;
     float spread2 = 0.0;
+    float2 turn2 = (float2)0.0;
     float cover = 0.0;
     // The shore waves, faded as their crests shrink below the pixel; what the
     // fade takes goes to the roughness, the foam to the lace below.
@@ -1626,6 +1696,9 @@ WaterShading water_sea_shading(WaterVertexOut i, float3 dx, float3 dy)
         slope += fade * water_shore_to_frame(waves.slope);
         alpha2 += (1.0 - fade * fade) * 0.5 * waves.steepness * waves.steepness;
         spread2 += 0.5 * waves.steepness * waves.steepness;
+        float3 toward = water_shore_to_frame(waves.toward);
+        float2 turn = float2(dot(toward, dx), dot(toward, dy)) * (fade * waves.k * waves.steepness);
+        turn2 += 0.5 * turn * turn;
         float3 at = WATER_SHORE.lace.xyz
                   + float3(dot(WATER_SHORE.planet_rows[0].xyz, i.rest), dot(WATER_SHORE.planet_rows[1].xyz, i.rest),
                            dot(WATER_SHORE.planet_rows[2].xyz, i.rest));
@@ -1658,6 +1731,7 @@ WaterShading water_sea_shading(WaterVertexOut i, float3 dx, float3 dy)
         slope += w[f] * p.stretch * (rise.x * p.tu + rise.y * p.tv);
         alpha2 += w[f] * w[f] * face.alpha * face.alpha;
         spread2 += w[f] * w[f] * face.spread * face.spread;
+        turn2 += w[f] * w[f] * p.stretch * p.stretch * face.turn2;
         if (water_whitecaps())
         {
             cover += w[f] * w[f] * water_whitecap_cover(p.s, sdx, sdy);
@@ -1669,7 +1743,12 @@ WaterShading water_sea_shading(WaterVertexOut i, float3 dx, float3 dy)
     {
         float limit = water_wake_limit(i.shore_field);
         float height = abs(wake.x);
-        slope += float3(wake.y, 0.0, wake.z) * saturate(limit / max(height, 1e-6));
+        float held = saturate(limit / max(height, 1e-6));
+        slope += float3(wake.y, 0.0, wake.z) * held;
+        if (water_reads_probes())
+        {
+            turn2 += held * held * water_wake_turn2(p, dx.xz, dy.xz, wake);
+        }
         // Breaking in the shallows foams only where the wake stands well over
         // what the depth holds, in a narrow band.
         float broken = WATER_WAKE_BREAK_FOAM * smoothstep(WATER_WAKE_BREAK.x, WATER_WAKE_BREAK.y, height - limit);
@@ -1688,6 +1767,7 @@ WaterShading water_sea_shading(WaterVertexOut i, float3 dx, float3 dy)
     o.normal = normalize(up - slope);
     o.alpha = sqrt(alpha2);
     o.spread = sqrt(spread2);
+    o.turn2 = turn2;
     return o;
 }
 
@@ -1970,6 +2050,8 @@ struct WaterSurfacePoint
     // The surface's up at rest, and the rms slope of all its waves.
     float3 up;
     float spread;
+    // The mean square slope change across the pixel (see `WaterShading`).
+    float2 turn2;
     // The whitecap cover, which hides the reflection and the glint.
     float foam;
     float2 frag_uv;
@@ -1989,6 +2071,7 @@ WaterSurfacePoint water_surface(WaterVertexOut i, WATER_STEP dx, WATER_STEP dy)
     s.alpha = shading.alpha;
     s.up = WATER_UP(i);
     s.spread = shading.spread;
+    s.turn2 = shading.turn2;
     s.foam = 0.0;
 
     float2 vp_dim = max(view.viewport, (float2)(1.0));
@@ -2098,6 +2181,19 @@ float3 water_planar_reflection(WaterSurfacePoint s)
     return planar_sample(uv);
 }
 
+// How far the reflected ray typically sweeps across one pixel at `s`, in
+// radians: the pixel's own angle and the turn of the drawn waves. Stands in for
+// `reflection_sweep`, whose screen derivatives flicker (see `water_footprint`).
+// A normal tilting by `t` turns the ray by `t * sqrt(2 + 2 * n_dot_v^2)`, rms
+// over which way it tilts.
+float water_reflection_sweep(WaterSurfacePoint s, float3 view_dir)
+{
+    float n_dot_v = dot(s.normal, view_dir);
+    float pixel = water_pixel_meters(1.0);
+    float2 axes2 = pixel * pixel + WATER_TYPICAL_TURN * s.turn2 * (2.0 + 2.0 * n_dot_v * n_dot_v);
+    return sqrt(sqrt(axes2.x * axes2.y));
+}
+
 // The reflection a surface with no sharp source falls back to: the local
 // box-projected probe set where a probe actually covers this point, else the sky
 // prefilter cube, else a hand-tuned vertical sky gradient (bluer overhead, paler
@@ -2107,17 +2203,19 @@ float3 water_planar_reflection(WaterSurfacePoint s)
 // The coverage test matters more here than anywhere else: a pool routinely
 // stretches past every probe box in the world, and the probe set's own
 // out-of-box fallback would hand the whole surface one foreign capture.
-float3 water_environment(float3 world_pos, float3 r, float alpha, WaterDaylight day)
+float3 water_environment(WaterSurfacePoint s, float3 view_dir)
 {
+    float3 r = reflect(-view_dir, s.normal);
     float horizon = saturate(r.y * 0.5 + 0.5);
     float3 gradient = lerp(float3(0.55, 0.62, 0.7), float3(0.25, 0.45, 0.7), horizon);
     // Blurrier water reads a coarser cube level.
-    float3 env = transparent_environment(world_pos, r, saturate(sqrt(alpha)), gradient);
+    float3 env = transparent_environment(s.world_pos, r, water_reflection_sweep(s, view_dir),
+                                         saturate(sqrt(s.alpha)), gradient);
 #ifdef WATER_SEA_DAYLIGHT
     // On a planet's sea away from the camera, the sky over the point.
-    if (day.reach > 0.0)
+    if (s.day.reach > 0.0)
     {
-        env = daylight_point_sky(day, r, env);
+        env = daylight_point_sky(s.day, r, env);
     }
 #endif
     return env;
@@ -2272,7 +2370,7 @@ TransparentOut water_rt_fragment(WaterVertexOut i)
                                         view.prefilter_mip_count > 0.5,
                                         view.prefilter_mip_count - 1.0, false, reflection) <= 0.0)
         {
-            reflection = water_environment(i.world_pos, r, s.alpha, s.day);
+            reflection = water_environment(s, view_dir);
         }
     }
     return water_resolve(s, view_dir, reflection);
@@ -2299,7 +2397,7 @@ TransparentOut water_fragment(WaterVertexOut i)
     }
     else
     {
-        reflection = water_environment(i.world_pos, reflect(-view_dir, s.normal), s.alpha, s.day);
+        reflection = water_environment(s, view_dir);
     }
     return water_resolve(s, view_dir, reflection);
 }

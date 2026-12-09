@@ -10,8 +10,8 @@
 //! cache. The magic belongs to the type rather than to the encode and parse
 //! functions, so no file can be read as a kind it was not written for. The
 //! validity token is a value the writer stamps and the reader must match, with a
-//! meaning the kind owns: `BlobMeta` uses [`crate::SCHEMA_VERSION`], `CacheMeta`
-//! its own index layout version.
+//! meaning the kind owns: `BlobMeta` uses [`world_stamp`], a hash of how every type
+//! stored in a world is encoded, and `CacheMeta` its own index layout version.
 //!
 //! `meta_len` is the byte length of the postcard-serialized metadata that
 //! follows: for `BlobMeta`, the component defs stream and the resource records
@@ -37,13 +37,16 @@
 mod cache;
 mod encode;
 mod error;
+mod form;
 mod kind;
 mod parse;
 mod schema;
 
 pub use cache::{CACHE_MAGIC, CACHE_SEGMENT_VERSION, CacheEntry, CacheEntryKind, CacheMeta};
+pub use concinnity_derive::BlobForm;
 pub use encode::{encode_cnb, encode_cnb_prefix};
 pub use error::BlobError;
+pub use form::{BlobForm, FormHasher, world_stamp};
 pub use kind::BlobKind;
 pub use parse::{parse_cnb, parse_payload_section_start, payload_section};
 pub use schema::{

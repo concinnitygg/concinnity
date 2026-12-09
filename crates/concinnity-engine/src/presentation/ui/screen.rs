@@ -346,7 +346,16 @@ impl ScreenRegistry {
 
 /// How a [Screen](#screen) treats input while it is active.
 #[derive(
-    Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Vocabulary,
+    Debug,
+    Default,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    Vocabulary,
+    crate::blob::BlobForm,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum ScreenInput {
@@ -363,7 +372,16 @@ pub enum ScreenInput {
 
 /// Where a [Screen](#screen)'s elements are laid out.
 #[derive(
-    Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Vocabulary,
+    Debug,
+    Default,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    Vocabulary,
+    crate::blob::BlobForm,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum ScreenSpace {
@@ -396,6 +414,7 @@ pub enum ScreenSpace {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 #[expect(

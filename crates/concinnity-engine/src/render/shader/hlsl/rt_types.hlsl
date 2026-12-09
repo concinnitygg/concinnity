@@ -59,9 +59,13 @@ struct RtParams
     float4 sky_rot[3];
     // The level surfaces rays meet analytically, and the waves on them.
     LevelSurfaces level;
-    // x: 1 when a ray that leaves the scene with a sharp lobe is listed for
-    // the sky's own pass, 0 when it takes the prefiltered sky.
-    float4 sky;
+    // 1.0 when a ray that leaves the scene with a sharp lobe is listed for the
+    // sky's own pass, 0.0 when it takes the prefiltered sky.
+    float sky_listed;
+    float _pad;
+    // Where in its block a reduced trace texel traces this frame: pixels from
+    // the block's center to the traced pixel's.
+    float2 trace_offset;
     // x: the frame's index, which the sampled directions and the sky's turns
     // advance by.
     uint4 frame;
@@ -97,6 +101,6 @@ struct RtGeomEntry
     float4x4 model;          // object-to-world
     uint emissive_map_index; // bindless emissive-map index (0 = none)
     uint far_canopy;         // the far field's packed canopy layers (0 = none)
-    uint _pad1;
-    uint _pad2;
+    uint orm_map_index;      // bindless roughness/metalness-map index (0 = none)
+    uint _pad;
 };

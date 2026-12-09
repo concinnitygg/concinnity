@@ -36,6 +36,7 @@ use concinnity_core::math::vec3::{cross, dot, length, normalize_or, scale, sub};
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct RollingDrive {

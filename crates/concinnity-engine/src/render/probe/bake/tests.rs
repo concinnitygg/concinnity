@@ -469,6 +469,27 @@ fn placing_again_abandons_the_bake_in_flight_and_requeues() {
     assert_eq!(mock.scene.probes.count(), 1);
 }
 
+// A rebake requested mid-capture stops it before it draws another face.
+#[test]
+fn a_rebake_abandons_the_capture_before_its_next_face() {
+    let (mut bake, mut mock) = placed(1);
+    for _ in 0..3 {
+        step(&mut bake, &mut mock);
+    }
+    mock.drain();
+    mock.scene.probes.rebake();
+    step(&mut bake, &mut mock);
+    assert_eq!(
+        mock.drain().first(),
+        Some(&Event::Abandon {
+            capture: Some(0),
+            prefilter: None
+        })
+    );
+    run_to_idle(&mut bake, &mut mock);
+    assert_eq!(mock.scene.probes.count(), 1);
+}
+
 #[test]
 fn a_cube_array_that_cannot_grow_keeps_the_sky() {
     let mut bake = Bake::default();

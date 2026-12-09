@@ -39,6 +39,7 @@ mod far_shadow;
 mod mirror;
 mod mirrors;
 mod programs;
+mod screen_derivatives;
 
 use concinnity_core::platform::Platform;
 use mirror::Case;
@@ -468,6 +469,10 @@ fn reflection_denoise_layouts_match_the_shader() {
     );
     check(
         &programs::REFLECTION_TEMPORAL,
+        &mirrors::post::reflection_denoise(),
+    );
+    check(
+        &programs::REFLECTION_GLASS,
         &mirrors::post::reflection_denoise(),
     );
 }

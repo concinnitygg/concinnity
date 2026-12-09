@@ -162,25 +162,31 @@ impl World {
     /// by the cook and never reaches a world. The value passes the same clamps
     /// a cooked world's does; each ranged field it moved is kept for
     /// [`take_clamped_params`](Self::take_clamped_params).
-    pub fn add_component<C: RuntimeComponent>(&mut self, c: C) {
-        let (component, clamped) = c.into().validated();
-        let asset = component.type_name();
-        self.clamped.extend(clamped.into_iter().map(|c| (asset, c)));
-        self.components.push(component);
+    pub fn add_component<C: RuntimeComponent>(&mut self, component: C) {
+        self.add_validated(component.into(), None);
     }
 
     /// Add one component on an entity identified as the asset `id`, so a
     /// reference to `id` (a [`Prop`](crate::components::Prop)'s `parent`, say)
-    /// resolves to it. Returns the entity.
+    /// resolves to it. The value passes the same clamps as
+    /// [`add_component`](Self::add_component)'s. Returns the entity.
     ///
     /// An id names one live entity: when `id` is already taken, the component
     /// is added without an identity.
-    pub fn add_identified<C: RuntimeComponent>(&mut self, id: AssetId, component: C) -> Entity {
-        self.add(component.into(), Some(id))
+    pub fn add_identified<C: RuntimeComponent>(&mut self, component: C, id: AssetId) -> Entity {
+        self.add_validated(component.into(), Some(id))
     }
 
-    /// Every value [`add_component`](Self::add_component) moved into its
-    /// declared range since the last call, with its asset type's name.
+    fn add_validated(&mut self, component: ComponentAsset, id: Option<AssetId>) -> Entity {
+        let (component, clamped) = component.validated();
+        let asset = component.type_name();
+        self.clamped.extend(clamped.into_iter().map(|c| (asset, c)));
+        self.add(component, id)
+    }
+
+    /// Every value [`add_component`](Self::add_component) or
+    /// [`add_identified`](Self::add_identified) moved into its declared range
+    /// since the last call, with its asset type's name.
     pub fn take_clamped_params(&mut self) -> Vec<(&'static str, ClampedParam)> {
         core::mem::take(&mut self.clamped)
     }

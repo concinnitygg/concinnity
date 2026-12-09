@@ -11,6 +11,7 @@ use crate::gfx::render_types::{DrawIndex, DrawObject, MaterialUniforms, SkinnedI
 use crate::render::backend::SkinnedFrame;
 use crate::render::backend::error::{RenderError, RenderResult};
 use crate::render::slots::draw_slot::{self, SlotAlloc};
+use crate::render::slots::skinned_slots::SkinnedSlots;
 
 impl SceneState {
     /// Replace the camera's view matrix for the next frame.
@@ -146,6 +147,7 @@ impl SceneState {
     pub fn place_draw_object(&mut self, obj: DrawObject, dst: SlotAlloc) -> DrawIndex {
         let slot = draw_slot::place_draw_object(&mut self.draw.objects, obj, dst);
         self.model_history.get_mut().reoccupy_draw(slot);
+        self.see_through.forget(slot);
         slot
     }
 
@@ -277,15 +279,23 @@ impl SceneState {
     }
 
     /// Resize a skinned slot's palette to a reloaded skeleton; see
-    /// `SkinnedSlots::update_skeleton`.
+    /// `SkinnedSlots::update_skeleton`. A new palette size bakes the reflection
+    /// probes again, since a capture in flight holds palettes of the old size.
     pub(crate) fn update_skinned_skeleton(
         &mut self,
         index: SkinnedIndex,
         new_joint_count: usize,
     ) -> RenderResult<()> {
+        let palette_len =
+            |skinned: &SkinnedSlots| skinned.joint_matrices.get(index.index()).map(Vec::len);
+        let before = palette_len(&self.skinned);
         self.skinned
             .update_skeleton(index, new_joint_count)
-            .map_err(RenderError::Other)
+            .map_err(RenderError::Other)?;
+        if palette_len(&self.skinned) != before {
+            self.probes.rebake();
+        }
+        Ok(())
     }
 }
 
@@ -684,5 +694,26 @@ mod tests {
         let mut s = scene(0);
         let err = s.update_skinned_skeleton(SkinnedIndex(2), 4).unwrap_err();
         assert!(err.to_string().contains("out of range"), "{err}");
+    }
+
+    #[test]
+    fn a_skeleton_update_rebakes_the_probes_only_when_the_palette_resizes() {
+        let mut s = scene(0);
+        s.skinned
+            .draw_objects
+            .push(crate::test_support::skinned_draw_object());
+        s.skinned.joint_matrices.push(vec![MOVED; 4]);
+        let placement =
+            crate::render::probe::capture::ProbePlacement::from_center_extents([0.0; 3], [1.0; 3]);
+        s.probes.reset(vec![placement], false);
+
+        s.update_skinned_skeleton(SkinnedIndex(0), 4).unwrap();
+        assert!(s.update_skinned_skeleton(SkinnedIndex(1), 6).is_err());
+        assert!(s.probes.take_request().is_none());
+
+        for resized in [6, 2] {
+            s.update_skinned_skeleton(SkinnedIndex(0), resized).unwrap();
+            assert!(s.probes.take_request().is_some());
+        }
     }
 }

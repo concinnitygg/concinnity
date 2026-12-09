@@ -29,6 +29,7 @@ use alloc::vec::Vec;
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct Story {
@@ -67,7 +68,15 @@ impl Story {
 /// The stage scaffolding a [Story](#story)'s build expansion generated: the
 /// [Screen](#screen)s, [Sprite](#sprite)s, and [`TextLabel`](#textlabel)s the
 /// story system mutates page by page.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct StoryScaffold {
     /// The stage [Screen](#screen) the story plays inside.
@@ -144,7 +153,15 @@ pub struct StoryScaffold {
 
 /// One jump target in a [Story](#story): a run of pages optionally ending in
 /// a choice menu.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct StoryNode {
     /// The heading slug this node was compiled from (diagnostics only).
@@ -166,7 +183,15 @@ pub struct StoryNode {
 }
 
 /// One click-through page of a [`StoryNode`](#storynode).
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct StoryPage {
     /// The speaking character, shown as a name plate. `None` = narration.
@@ -191,7 +216,15 @@ pub struct StoryPage {
 }
 
 /// A resolved speaker attribution on a [`StoryPage`](#storypage).
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct StorySpeaker {
     /// Display name for the name plate.
@@ -202,7 +235,15 @@ pub struct StorySpeaker {
 
 /// The stage dressing current at a page or choice menu: the backdrop and the
 /// character portraits standing on stage.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct StoryStage {
     /// Backdrop image. `None` = flat dark fill.
@@ -217,7 +258,15 @@ pub struct StoryStage {
 
 /// One placed stage image: which [Texture](#texture) to sample and where it
 /// sits on the reference canvas.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct StoryImage {
     /// [Texture](#texture) to sample.
@@ -233,7 +282,15 @@ pub struct StoryImage {
 }
 
 /// One option in a [`StoryNode`](#storynode)'s choice menu.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct StoryChoice {
     /// Button text.
@@ -248,7 +305,15 @@ pub struct StoryChoice {
 /// One variable operation in a [Story](#story)'s script. All story state is
 /// named integer variables, starting at `0` each playthrough: a plain flag
 /// is a variable set to `1` and cleared to `0`.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct StoryOp {
     /// The variable name.
@@ -260,7 +325,15 @@ pub struct StoryOp {
 }
 
 /// One conditional jump in a [Story](#story)'s script.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct StoryGate {
     /// The variable the condition tests.
@@ -274,7 +347,15 @@ pub struct StoryGate {
 }
 
 /// A condition on a [`StoryChoice`](#storychoice).
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct StoryCondition {
     /// The variable the condition tests.
@@ -288,7 +369,16 @@ pub struct StoryCondition {
 /// A comparison operator in a [Story](#story) condition. An unset variable
 /// reads as `0`, so a plain flag test is `Ne 0` and its negation `Eq 0`.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, Vocabulary,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    Vocabulary,
+    crate::blob::BlobForm,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum StoryCompareOp {
@@ -341,7 +431,16 @@ pub struct StoryReload {
 
 /// The [Story](#story) playback command a [Behavior](#behavior) node sends.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, Vocabulary,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    Vocabulary,
+    crate::blob::BlobForm,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum StoryPlayback {

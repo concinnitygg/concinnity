@@ -239,6 +239,9 @@ pub(super) struct GlassState {
     // One GPU record per `GlassPanel` asset: the static world-space quad VB+IB
     // plus the per-panel uniforms. Contributes to the transparent pass.
     pub panels: Vec<super::glass::GlassPanelRecord>,
+    // Accumulates the reduced reflection over frames. `Some` only when the world
+    // has glass that can trace.
+    pub accumulate: Option<super::post::post_device::PostPipeline>,
     // The reduced targets the traced glass pre-pass writes, sized at render /
     // the RT trace divisor. `None` while glass traces in place.
     pub reflection_targets: Option<super::glass::GlassReflectionTargets>,

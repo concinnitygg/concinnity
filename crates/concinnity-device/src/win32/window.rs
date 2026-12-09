@@ -15,13 +15,14 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use super::chrome::windowed_style;
 use super::input::{KeyState, MouseSnapshot, hi_word, lo_word, vk_from_wparam};
 
-// The `cn edit` live world-swap drops the old render backend and builds a new
-// one on the same thread (see graphics init's `PendingBackend` fallback).
-// A full rebuild would otherwise call `create_window` again and pop a brand-new
-// OS window every edit, leaking the old one (nothing ever `DestroyWindow`s it).
-// Instead the outgoing `WindowState` parks its HWND here on drop, and the next
-// `create_window` adopts it -- so the reload keeps the exact same window (no
-// flash, no reposition), matching the Metal backend's window-preserving reload.
+// The `concinnity-editor` live world-swap drops the old render backend and
+// builds a new one on the same thread (see graphics init's `PendingBackend`
+// fallback). A full rebuild would otherwise call `create_window` again and pop
+// a brand-new OS window every edit, leaking the old one (nothing ever
+// `DestroyWindow`s it). Instead the outgoing `WindowState` parks its HWND here
+// on drop, and the next `create_window` adopts it -- so the reload keeps the
+// exact same window (no flash, no reposition), matching the Metal backend's
+// window-preserving reload.
 //
 // Thread-local because the whole swap runs on the render/main thread; a shipped
 // game never drops its backend mid-run, so this is inert outside the editor.

@@ -49,6 +49,7 @@ use crate::ecs::asset_id::AssetId;
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct PlanetSea {

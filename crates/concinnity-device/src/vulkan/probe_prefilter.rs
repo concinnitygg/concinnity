@@ -33,14 +33,13 @@ use concinnity_engine::render::uniforms::ProbePrefilterParams;
 
 use super::allocator::{DeviceAllocator, PooledImage};
 use super::descriptor_layout::{Binding, PoolSizes};
-use super::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice,
-};
+use super::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice};
 use super::pipeline_desc::compute_pipeline;
 use super::probe_set::{self, CubeImage};
-use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use super::resources::create_descriptor_set_layout;
 use super::set_writes::SetWrites;
 use crate::vulkan::record::Recorder;
+use crate::vulkan::set_pool::{PooledSet, SetPool};
 
 // Color format of the capture and the probe cube array.
 pub(super) const PROBE_CUBE_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
@@ -256,11 +255,9 @@ pub(super) struct PrefilterGpu {
     probe_range: vk::ImageSubresourceRange,
     // Sets, all written once at construction: the mirror-mip copy, one
     // downsample per destination mip, one GGX per destination mip.
-    mip0_set: vk::DescriptorSet,
-    downsample_sets: Vec<vk::DescriptorSet>,
-    ggx_sets: Vec<vk::DescriptorSet>,
-    // Held, not read: destroying it is what frees the sets above.
-    _pool: OwnedDescriptorPool,
+    mip0_set: PooledSet,
+    downsample_sets: Vec<PooledSet>,
+    ggx_sets: Vec<PooledSet>,
     mips: u32,
 }
 
@@ -311,25 +308,23 @@ impl PrefilterGpu {
         // never touches a set a submitted command buffer still references.
         let steps = mips.saturating_sub(1) as usize;
         let pool = create_pool(device, steps)?;
-        let mip_layouts = vec![pipelines.mip_set_layout.handle(); steps + 1];
-        let ggx_layouts = vec![pipelines.ggx_set_layout.handle(); steps];
-        let mut mip_sets = alloc_descriptor_sets(device, pool.handle(), &mip_layouts)?;
-        let ggx_sets = alloc_descriptor_sets(device, pool.handle(), &ggx_layouts)?;
+        let mut mip_sets = pool.alloc(pipelines.mip_set_layout.handle(), steps + 1)?;
+        let ggx_sets = pool.alloc(pipelines.ggx_set_layout.handle(), steps)?;
         let mip0_set = mip_sets.remove(0);
         let downsample_sets = mip_sets;
 
-        SetWrites::new(mip0_set)
+        SetWrites::new(&mip0_set)
             .storage_image(0, capture_mip_views[0])
             .storage_image(1, probe_mip_views[0])
             .apply(device);
-        for (step, &set) in downsample_sets.iter().enumerate() {
+        for (step, set) in downsample_sets.iter().enumerate() {
             let dst = step + 1;
             SetWrites::new(set)
                 .storage_image(0, capture_mip_views[dst - 1])
                 .storage_image(1, capture_mip_views[dst])
                 .apply(device);
         }
-        for (step, &set) in ggx_sets.iter().enumerate() {
+        for (step, set) in ggx_sets.iter().enumerate() {
             SetWrites::new(set)
                 .sampled_image(0, capture_cube_view)
                 .sampler(1, pipelines.sampler.handle())
@@ -346,7 +341,6 @@ impl PrefilterGpu {
             mip0_set,
             downsample_sets,
             ggx_sets,
-            _pool: pool,
             mips,
         })
     }
@@ -488,11 +482,11 @@ impl super::context::VkContext {
             rec,
             &pipelines.mip_pipeline_layout,
             &pipelines.kernels.mip0,
-            gpu.mip0_set,
+            &gpu.mip0_set,
             &plan.mip0_params(),
             plan.face_size(),
         );
-        for (step, &set) in gpu.downsample_sets.iter().enumerate() {
+        for (step, set) in gpu.downsample_sets.iter().enumerate() {
             let dst = u32::saturating_from(step) + 1;
             // Each level reads the one the previous dispatch wrote.
             storage_barrier(rec);
@@ -516,7 +510,7 @@ impl super::context::VkContext {
         plan: &PrefilterPlan,
         dst_mip: u32,
     ) -> RenderResult<()> {
-        let set = *gpu.ggx_sets.get(dst_mip as usize - 1).ok_or_else(|| {
+        let set = gpu.ggx_sets.get(dst_mip as usize - 1).ok_or_else(|| {
             RenderError::Other("prefilter: convolution mip out of range".to_string())
         })?;
         Self::dispatch_prefilter(
@@ -557,18 +551,12 @@ impl super::context::VkContext {
         rec: &Recorder<'_>,
         layout: &OwnedPipelineLayout,
         pipeline: &OwnedPipeline,
-        set: vk::DescriptorSet,
+        set: &PooledSet,
         params: &ProbePrefilterParams,
         size: u32,
     ) {
         rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, pipeline);
-        rec.bind_descriptor_sets(
-            vk::PipelineBindPoint::COMPUTE,
-            layout,
-            0,
-            std::slice::from_ref(&set),
-            &[],
-        );
+        rec.bind_descriptor_sets(vk::PipelineBindPoint::COMPUTE, layout, 0, [set], &[]);
         rec.push_constants(layout, vk::ShaderStageFlags::COMPUTE, 0, params);
         let size = size.max(1);
         rec.dispatch_threads([size, size, 6], PREFILTER_GROUP);
@@ -614,7 +602,7 @@ fn create_pipeline_layout(
 
 // One bake's sets: the mirror-mip copy plus one downsample and one GGX set per
 // destination mip past 0.
-fn create_pool(device: &VkDevice, steps: usize) -> RenderResult<OwnedDescriptorPool> {
+fn create_pool(device: &VkDevice, steps: usize) -> RenderResult<SetPool> {
     let steps = u32::saturating_from(steps);
     let sizes = PoolSizes::default()
         .sets(&mip_set(), 1 + steps)

@@ -32,7 +32,13 @@ thiserror = { workspace = true }
 tracing = { workspace = true, features = ["std"] }
 postcard = { workspace = true, features = ["use-std"] }
 fbxcel = { workspace = true, features = ["tree"] }
-gltf = { workspace = true, features = ["utils", "names", "extras"] }
+gltf = { workspace = true, features = [
+    "utils",
+    "names",
+    "extras",
+    "extensions",
+    "KHR_lights_punctual",
+] }
 hex = { workspace = true }
 jpeg-decoder = { workspace = true }
 kira = { workspace = true }

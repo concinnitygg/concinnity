@@ -12,8 +12,8 @@ use concinnity_engine::ecs::World;
 use crate::editor::hook::EditorHook;
 
 impl EditorHook {
-    /// Install the session's menu bar. Called only from the `cn edit` run
-    /// path, so a hook built for a test never reaches `AppKit`.
+    /// Install the session's menu bar. Called only from the `concinnity-editor`
+    /// run path, so a hook built for a test never reaches `AppKit`.
     #[cfg(target_os = "macos")]
     pub(crate) fn with_app_menu(self) -> Self {
         crate::editor::app_menu::install(self.panel_marks());

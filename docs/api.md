@@ -1,0 +1,323 @@
+<!-- Auto-generated - do not edit. -->
+
+# Concinnity API
+
+The tools [`concinnity serve`](cli.md#concinnity-serve) serves, for opening an
+application and inspecting, editing and driving it from outside. Only this
+machine can reach them, and an exported application serves none.
+
+Each is a Model Context Protocol (MCP) tool. An MCP client spawns
+`concinnity serve` and speaks to it over stdin and stdout, or connects to
+`http://127.0.0.1:8777/mcp` when it was started with `--http`. Any HTTP
+client can post a call:
+
+```sh
+curl http://127.0.0.1:8777/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"session-open","arguments":{"file":"arena.jsonl"}}}'
+curl http://127.0.0.1:8777/mcp -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"camera-set","arguments":{"position":[0,2,5]}}}'
+```
+
+The server holds one session at a time. `session-open` starts one, and every tool
+outside [Sessions](#sessions) needs it open. The application draws only while a
+call is in flight, or when `session-step` asks for frames, so nothing moves
+between calls. A session that ends by itself, because its window closed or the
+GPU was lost, leaves the server ready to open another.
+
+The result's text is a JSON object: `{"ok":true}` with the tool's own fields,
+or `{"ok":false,"error":"..."}`.
+
+A tool marked read-only leaves the application as it is. A parameter is
+optional unless marked required.
+
+## Sessions
+
+Opening, stepping and closing the session every other tool acts on.
+
+### `session-open`
+
+Open a session and draw its first frame: a .jsonl file compiled in memory and reloaded as its files change, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks.
+
+- `file`: A string. A .jsonl file to open, relative to the project. Defaults to the project's application.
+- `app`: A string. The application to open, by its [`AppConfig`](assets/AppConfig.md) name. Defaults to the project's only one.
+- `project`: A string. The project's folder. Defaults to the folder the server was started in.
+- `editor`: True or false. Open the editor over the world. Defaults to false.
+- `width`: A non-negative integer. The window's width, given with `height`. Defaults to the world's own.
+- `height`: A non-negative integer. The window's height, given with `width`. Defaults to the world's own.
+- `window_mode`: One of `windowed`, `fullscreen`, `borderless`. How the window is presented. Defaults to the saved choice, else the world's own.
+- `graphics_quality`: One of `auto`, `low`, `medium`, `high`, `ultra`, `custom`. The graphics quality preset, unsaved. Defaults to the saved choice.
+- `vsync`: True or false. Wait for the display between frames, unsaved. Defaults to the saved choice.
+- `hud`: True or false. Show the stats HUD. Defaults to the world's own.
+
+### `session-step`
+
+Draw frames in the open session and wait until they have finished.
+
+- `frames`: A non-negative integer. How many frames to draw. Defaults to 1.
+
+### `session-status`
+
+Report whether a session is open, with its world, graphics API, frames drawn and the errors it has logged; or how the last one ended, when it ended by itself. Read-only.
+
+### `session-close`
+
+Shut the open session down, wait until it is torn down, and report how it ended and every error it logged. A session that ended by itself is reported the same way.
+
+## Application
+
+The running application itself.
+
+### `ping`
+
+Check that the app answers; replies with a pong. Read-only.
+
+### `state`
+
+Report the current frame, the quality preset the player chose (null until one is), whether a requested reload has yet to land, the system and component counts, and the running system names. Read-only.
+
+### `shutdown`
+
+Cancel the run loop's shutdown token so the engine exits cleanly on its next iteration.
+
+## Content
+
+What the running world has loaded, and reloading it from source.
+
+### `assets`
+
+Report how many instances of each component the running world holds, keyed by discriminant. Read-only.
+
+### `names`
+
+Report the build's asset id to handle table, indexed by id: each asset's `$id`, or `<Type>#<ordinal>` for an anonymous one. Read-only.
+
+### `streaming`
+
+Report streaming residency for the texture, mesh, and chunk pools, plus the memory back-off reading. Read-only.
+
+### `reload-shaders`
+
+Queue a rebuild of every built-in render pipeline from disk-resident shader source.
+
+### `reload-assets`
+
+Queue a re-decode of file-backed textures and a reload of world, animation, and shader stage sources.
+
+## Performance
+
+Where time and memory go.
+
+### `memory`
+
+Report the allocation layer's heap counters, per-tag ledger, and busiest size class. Read-only.
+
+### `budget`
+
+Report the resolved thread and memory budgets alongside the current resident set size. Read-only.
+
+### `profile`
+
+Report last-frame CPU time per system plus render draw-call, object, per-pass GPU timings, and the CPU's blocked-on-GPU time. Read-only.
+
+### `cull-status`
+
+Read the GPU cull's per-object status buffer back and report how many objects were drawn, frustum-culled, Hi-Z-rejected, or redrawn by the disocclusion pass. Read-only.
+
+### `passes`
+
+List every render graph pass with whether the last frame ran it, and the layer and condition that decided it. Read-only.
+
+## Camera
+
+The active camera.
+
+### `camera-get`
+
+Report the active camera's position, yaw, pitch, vertical field of view, near plane, and view distance (null when unlimited). Read-only.
+
+### `camera-set`
+
+Teleport the active camera to a pose, optionally changing its field of view.
+
+- `position`: An array of 3 numbers. World-space position. Defaults to the origin.
+- `yaw`: A number. Yaw in radians. Defaults to zero.
+- `pitch`: A number. Pitch in radians. Defaults to zero.
+- `fov_y_degrees`: A number or null. Vertical field of view in degrees; omit to leave it untouched.
+
+### `camera-move`
+
+Apply a per-frame camera pose delta over a span of frames so the renderer sees sustained motion.
+
+- `forward`: A number. Per-frame offset along the look direction, in world units. Defaults to zero.
+- `right`: A number. Per-frame offset along the right vector, in world units. Defaults to zero.
+- `up`: A number. Per-frame offset along the up vector, in world units. Defaults to zero.
+- `yaw`: A number. Per-frame yaw delta in radians. Defaults to zero.
+- `pitch`: A number. Per-frame pitch delta in radians. Defaults to zero.
+- `frames`: A non-negative integer. How many frames to apply the delta for. Defaults to zero, which holds until camera-stop.
+
+### `camera-stop`
+
+Clear any camera motion left running by camera-move.
+
+## Rendering
+
+The window, the image drawn in it, and screenshots of it.
+
+### `screenshot`
+
+Capture the next frame drawn to a PNG file, the same frame on every graphics API.
+
+- `path`: A string. Destination PNG path (.png); a missing directory is created. Required.
+
+### `screenshot-burst`
+
+Capture consecutive frames, one per frame with none skipped, to numbered PNG files and return each file with the frame index it was asked on.
+
+- `dir`: A string. Directory the PNGs are written to, created if absent. Required.
+- `count`: A non-negative integer. Frames to capture, 1 to 64. Defaults to 16, two TAA jitter cycles.
+- `prefix`: A string. File basename; frame i is `<prefix>_<i>.png`. Defaults to 'frame'.
+
+### `window-size`
+
+Resize the window's content area, the way dragging its edge does. A borderless or fullscreen window keeps the display's size and ignores it.
+
+- `width`: A non-negative integer. Width in logical units, 1 to 16384. Required.
+- `height`: A non-negative integer. Height in logical units, 1 to 16384. Required.
+
+### `window-mode`
+
+Present the window as a desktop window, a borderless window filling the display, or exclusive fullscreen, the way the settings menu's window mode does, without persisting it.
+
+- `mode`: One of `windowed`, `fullscreen`, `borderless`. Window mode. Required.
+
+### `view-set`
+
+Show one stage of the frame in place of the lit image, the way the editor's View menu does.
+
+- `mode`: One of `lit`, `unlit`, `wireframe`, `normals`, `roughness`, `occlusion`, `depth`, `motion`, `reactive`. View mode; lit restores the shipping image. Required.
+
+### `show-set`
+
+Turn one feature pass on or off for the frame, the way the editor's View menu does.
+
+- `flag`: One of `shadows`, `fog`, `bloom`, `ssgi`, `reflections`, `lines`, `reactive`. Show flag. Required.
+- `state`: One of `on`, `off`. Whether it shows. Required.
+
+## World
+
+What the running world holds, and its story.
+
+### `decal-add`
+
+Place a decal in the running world and return the slot id that removes it.
+
+- `texture`: A string or null. Texture asset name; omit for the built-in decal texture.
+- `position`: An array of 3 numbers. World-space position. Defaults to the origin.
+- `rotation_deg`: An array of 3 numbers. Euler rotation in degrees. Defaults to no rotation.
+- `size`: An array of 3 numbers. Projection box extents. Defaults to one unit on each axis.
+- `tint`: An array of 4 numbers. Linear RGBA tint. Defaults to opaque white.
+
+### `decal-remove`
+
+Remove a decal previously placed by decal-add.
+
+- `id`: A non-negative integer. Slot id returned by decal-add. Required.
+
+### `emitter-add`
+
+Place a particle emitter in the running world and return the slot id that removes it. An omitted parameter takes the [`ParticleEmitter`](assets/ParticleEmitter.md) asset's default.
+
+- `texture`: A string or null. Particle texture asset name; omit for the built-in texture.
+- `position`: An array of 3 numbers. World-space position. Defaults to the origin.
+- `direction`: An array of 3 numbers. Emission direction.
+- `spread_deg`: A number. Cone half-angle around the direction, in degrees.
+- `speed_min`: A number. Lower bound of the initial particle speed.
+- `speed_max`: A number. Upper bound of the initial particle speed.
+- `lifetime_min`: A number. Lower bound of the particle lifetime, in seconds.
+- `lifetime_max`: A number. Upper bound of the particle lifetime, in seconds.
+- `gravity`: An array of 3 numbers. Constant acceleration applied to every particle.
+- `spawn_rate`: A number. Particles emitted per second.
+- `max_particles`: A non-negative integer. Ceiling on live particles for this emitter.
+- `size_start`: A number. Particle size at birth.
+- `size_end`: A number. Particle size at death.
+- `color_start`: An array of 4 numbers. Linear RGBA color at birth.
+- `color_end`: An array of 4 numbers. Linear RGBA color at death.
+
+### `emitter-remove`
+
+Remove a particle emitter previously placed by emitter-add.
+
+- `id`: A non-negative integer. Slot id returned by emitter-add. Required.
+
+### `despawn`
+
+Remove an authored placement and its descendants from the running world.
+
+- `target`: A string. Placement to remove, by `$id` or `<Type>#<ordinal>`. Required.
+
+### `reparent`
+
+Move an authored placement under a new parent, or detach it to a root.
+
+- `target`: A string. Placement to move, by `$id` or `<Type>#<ordinal>`. Required.
+- `parent`: A string or null. New parent placement name; omit to detach the target to a root.
+
+### `spawn`
+
+Instantiate a runtime copy of an authored placement at a given pose.
+
+- `template`: A string. Placement to copy, by `$id` or `<Type>#<ordinal>`. Required.
+- `name`: A string. Name for the new instance; one no asset is known by. Required.
+- `position`: An array of 3 numbers. World-space position. Defaults to the origin.
+- `rotation_deg`: An array of 3 numbers. Euler rotation in degrees. Defaults to no rotation.
+- `scale`: An array of 3 numbers. Scale on each axis. Defaults to unit scale.
+- `lifetime`: A number or null. Seconds before the instance despawns itself; omit to keep it alive.
+
+### `story`
+
+Drive the story system with one control action, the way a stage click or key press does.
+
+- `action`: One of `start`, `continue`, `advance`, `choose`, `slot`, `auto`, `skip`, `log`, `save`, `load`, `pause`, `settings`, `settings_back`. Story control action. Required.
+- `option`: A non-negative integer. Index for the choose and slot actions. Defaults to zero.
+
+## Animation
+
+One skinned mesh's animation.
+
+### `anim-crossfade`
+
+Ramp a skinned mesh's clip blend weights toward new values over a duration.
+
+- `target`: A string. Skinned mesh asset name, as reported by the names command. Required.
+- `weights`: An array of numbers. Per-clip blend weights; the length must match the target's clip count. Required.
+- `duration_secs`: A number. Ramp duration in seconds. Defaults to zero, which snaps to the new weights.
+
+### `anim-param`
+
+Set one animation graph parameter on a skinned mesh.
+
+- `target`: A string. Skinned mesh asset name, as reported by the names command. Required.
+- `name`: A string. Graph parameter name. Required.
+- `value`: A number. New parameter value. Defaults to zero.
+
+### `anim-state`
+
+Report a skinned mesh's animation state, clock, fade progress, blend weights, and parameters. Read-only.
+
+- `target`: A string. Skinned mesh asset name, as reported by the names command. Required.
+
+## Settings
+
+The player's settings, each named by its [SettingKey](assets/SettingKey.md).
+
+### `quality-set`
+
+Step the quality preset, a quality feature toggle, or a quality knob live, the way the settings menu does. A setting a launch flag fixed for the run, or one disabled in this run, such as one the device cannot provide, is refused.
+
+- `setting`: One of `graphics_quality`, `ssao`, `ssr`, `ray_traced_reflections`, `rt_reflection_shadows`, `ssgi`, `auto_exposure`, `aa_mode`, `ssgi_resolution`, `ssgi_rays`, `rt_reflection_resolution`, `reflection_blur_resolution`. Quality setting key. Required.
+- `op`: One of `next`, `prev`. Cycle direction. Defaults to next.
+
+### `rebind`
+
+Bind one gameplay action to a different key, the way a settings menu capture does.
+
+- `setting`: One of `key_forward`, `key_backward`, `key_left`, `key_right`, `key_sprint`, `key_jump`, `key_descend`, `key_interact`. Action to bind. Required.
+- `key`: A string. Input key variant name, such as W, Space, Shift, Num1, or Up. Required.

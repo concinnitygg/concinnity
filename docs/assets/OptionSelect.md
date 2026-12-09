@@ -10,10 +10,10 @@ that advances the value. It expands into a [`TextLabel`](TextLabel.md) for the
 name, a `TextLabel` for the value, and a [`HitRegion`](HitRegion.md) whose
 action advances `setting`.
 
-The `setting` field names an engine setting the runtime knows how to read,
-cycle, and apply (e.g. `"vsync"`); its option list lives in the engine, not
-here. The value label shows a placeholder at build time and is corrected to
-the live value when the world starts.
+The `setting` field names the engine setting the row cycles (e.g.
+`"vsync"`); its option list lives in the engine, not here. The value label
+shows a placeholder at build time and is corrected to the live value when
+the world starts.
 
 Generated names are prefixed with this asset's `name` (`<name>_label`,
 `<name>_value`, `<name>_btn`), so they never clash with hand-authored assets.
@@ -21,7 +21,7 @@ Generated names are prefixed with this asset's `name` (`<name>_label`,
 ## Parameters
 
 - `screen`: A string. [Screen](Screen.md) the generated elements belong to. Empty puts them on the world's HUD, a persistent window-space screen.
-- `setting`: A string. Engine setting this row controls (e.g. `"vsync"`). Must be a setting the runtime recognizes; an unknown key renders but does nothing on click. Defaults to `""`.
+- `setting`: A string (see [SettingKey](SettingKey.md)). The setting this row controls (e.g. `"vsync"`): one that steps through options. A row that leaves it unset is a build error.
 - `label`: A string. Display name shown at the left of the row. Defaults to `""`.
 - `x`: A float. Left edge of the row in window pixels. Defaults to `0.0`.
 - `y`: A float. Top edge of the row in window pixels. Defaults to `0.0`.

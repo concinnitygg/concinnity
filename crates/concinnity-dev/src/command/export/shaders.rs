@@ -1,4 +1,4 @@
-//! The engine shaders an export ships, compiled ahead of time for the player's
+//! The shaders an export ships, compiled ahead of time for the player's
 //! graphics APIs so the exported app runs with no shader compiler.
 
 use std::fs;
@@ -7,21 +7,25 @@ use std::path::Path;
 
 use concinnity_cook::paths::StateTree;
 use concinnity_cook::platform::{Platform, PlatformSet};
+use concinnity_runtime::WorldPrograms;
 
-/// Compile every engine program for `platforms`, reporting how many artifacts
-/// the file holds.
-pub(super) fn compile_shipped_shaders(platforms: PlatformSet) -> io::Result<Vec<u8>> {
+/// Compile every engine program for `platforms`, and what `world`'s own programs
+/// leave a player to compile, reporting how many artifacts the file holds.
+pub(super) fn compile_shipped_shaders(
+    platforms: PlatformSet,
+    world: &WorldPrograms,
+) -> io::Result<Vec<u8>> {
     let platforms: Vec<Platform> = platforms.iter().collect();
     println!(
-        "Compiling engine shaders for {}...",
+        "Compiling shaders for {}...",
         platforms
             .iter()
             .map(|p| p.key())
             .collect::<Vec<_>>()
             .join(", ")
     );
-    let (bytes, count) = concinnity_runtime::precompile_shipped_shaders(&platforms)
-        .map_err(|e| io::Error::other(format!("could not compile the engine shaders: {e}")))?;
+    let (bytes, count) = concinnity_runtime::precompile_shipped_shaders(&platforms, world)
+        .map_err(|e| io::Error::other(format!("could not compile the shaders: {e}")))?;
     println!("Compiled {count} shader artifacts");
     Ok(bytes)
 }

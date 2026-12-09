@@ -73,6 +73,9 @@ impl GraphicsSystem {
             },
         );
         self.snapshot = snapshot;
+        if let Some(cause) = outcome.stopped {
+            ctx.resources.insert(cause);
+        }
 
         let (result, capped) = self.frames.end_step(outcome.result);
         if capped {

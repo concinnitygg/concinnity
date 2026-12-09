@@ -3,6 +3,8 @@
 
 use ash::vk;
 
+use crate::vulkan::owned::{DebugMessenger, DeviceCaps, DeviceLoader, VkDevice};
+
 // A headless instance and device for GPU-gated tests, or None where no
 // Vulkan driver is present. Field order is drop order for the explicit
 // teardown in `Drop`.
@@ -25,6 +27,52 @@ impl Drop for TestGpu {
     }
 }
 
+// A headless device behind the owning `VkDevice`, for tests of the handles that
+// retire through it. The device field drops before the lease.
+pub(in crate::vulkan) struct TestDevice {
+    pub device: VkDevice,
+    _lease: concinnity_testing::GpuLease,
+}
+
+// What a test device is built from, owned by nothing yet.
+struct RawGpu {
+    device: ash::Device,
+    instance: ash::Instance,
+    physical_device: vk::PhysicalDevice,
+    entry: ash::Entry,
+    lease: concinnity_testing::GpuLease,
+}
+
+pub(in crate::vulkan) fn test_device(frames_in_flight: usize) -> Option<TestDevice> {
+    let Some(raw) = raw_gpu(false) else {
+        eprintln!("skipped: no Vulkan driver");
+        return None;
+    };
+    let device = VkDevice::new(
+        DeviceLoader {
+            entry: raw.entry,
+            instance: raw.instance,
+            streamline: None,
+        },
+        raw.device,
+        frames_in_flight,
+        DebugMessenger {
+            utils: None,
+            messenger: None,
+            filter: None,
+        },
+        DeviceCaps {
+            depth_bias_clamp: false,
+            independent_blend: false,
+            compute_derivatives: false,
+        },
+    );
+    Some(TestDevice {
+        device,
+        _lease: raw.lease,
+    })
+}
+
 pub(in crate::vulkan) fn test_gpu() -> Option<TestGpu> {
     let gpu = test_gpu_impl(false);
     if gpu.is_none() {
@@ -44,6 +92,16 @@ pub(in crate::vulkan) fn test_gpu_with_device_address() -> Option<TestGpu> {
 }
 
 fn test_gpu_impl(device_address: bool) -> Option<TestGpu> {
+    raw_gpu(device_address).map(|raw| TestGpu {
+        device: raw.device,
+        instance: raw.instance,
+        physical_device: raw.physical_device,
+        _entry: raw.entry,
+        _lease: raw.lease,
+    })
+}
+
+fn raw_gpu(device_address: bool) -> Option<RawGpu> {
     let lease = concinnity_testing::gpu_lease();
     let entry = crate::vulkan::loader::load_entry().ok()?;
     let app = vk::ApplicationInfo::default().api_version(if device_address {
@@ -100,11 +158,11 @@ fn test_gpu_impl(device_address: bool) -> Option<TestGpu> {
     else {
         return destroy_instance(instance);
     };
-    Some(TestGpu {
+    Some(RawGpu {
         device,
         instance,
         physical_device,
-        _entry: entry,
-        _lease: lease,
+        entry,
+        lease,
     })
 }

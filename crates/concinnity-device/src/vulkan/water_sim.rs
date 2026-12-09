@@ -24,18 +24,17 @@ use super::allocator::{PooledBuffer, PooledImage};
 use super::builtin_shaders::{self, CompileProgram};
 use super::context::VkContext;
 use super::descriptor_layout::{Binding, PoolSizes};
-use super::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice,
-};
+use super::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice};
 use super::pipeline_desc::compute_pipeline;
 use super::record::Recorder;
-use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use super::resources::create_descriptor_set_layout;
 use super::set_writes::SetWrites;
 use super::texture::{
     GpuUploadContext, LayoutTransition, SubresourceRange, one_shot_submit,
     transition_image_layout_range,
 };
 use super::water_wake::{WakeField, WakeSim};
+use crate::vulkan::set_pool::PooledSet;
 
 const CASCADE_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 
@@ -96,9 +95,8 @@ struct OceanKernels {
     mip: OwnedPipeline,
     layout: OwnedPipelineLayout,
     _set_layout: OwnedSetLayout,
-    _pool: OwnedDescriptorPool,
     // One set per mip level; set 0 also serves both FFT kernels.
-    sets: Vec<vk::DescriptorSet>,
+    sets: Vec<PooledSet>,
     _spectrum: PooledBuffer,
     _rows: PooledBuffer,
     _foam: PooledBuffer,
@@ -310,9 +308,8 @@ impl OceanKernels {
                     .pool_sizes(&sizes),
             )
             .map_err(|e| super::error::map_vk_result(e, "ocean descriptor pool"))?;
-        let set_layouts = vec![set_layout.handle(); levels];
-        let sets = alloc_descriptor_sets(device, pool.handle(), &set_layouts)?;
-        for (level, &set) in sets.iter().enumerate() {
+        let sets = pool.alloc(set_layout.handle(), levels)?;
+        for (level, set) in sets.iter().enumerate() {
             let src = level.saturating_sub(1);
             SetWrites::new(set)
                 .storage_buffer(0, spectrum.buffer(), spectrum_bytes.len() as u64)
@@ -332,7 +329,6 @@ impl OceanKernels {
             mip,
             layout,
             _set_layout: set_layout,
-            _pool: pool,
             sets,
             _spectrum: spectrum,
             _rows: rows,
@@ -473,7 +469,7 @@ impl VkContext {
                         vk::PipelineBindPoint::COMPUTE,
                         &k.layout,
                         0,
-                        &k.sets[..1],
+                        [&k.sets[0]],
                         &[],
                     );
                     rec.push_constants(&k.layout, compute, 0, &params);
@@ -485,7 +481,7 @@ impl VkContext {
                         vk::PipelineBindPoint::COMPUTE,
                         &k.layout,
                         0,
-                        &k.sets[level..=level],
+                        [&k.sets[level]],
                         &[],
                     );
                     rec.push_constants(&k.layout, compute, 0, &params);

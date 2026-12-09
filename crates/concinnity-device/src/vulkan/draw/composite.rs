@@ -87,7 +87,7 @@ impl<'a> fullscreen::CompositeEncoder for CompositePass<'a> {
             vk::PipelineBindPoint::GRAPHICS,
             &self.composite.pipeline_layout,
             0,
-            std::slice::from_ref(&self.composite.sets[args.frame_idx]),
+            [&self.composite.sets[args.frame_idx]],
             &[],
         );
         // Post-process tunables plus the scene-transition fade. The depth range is
@@ -177,7 +177,7 @@ impl<'a> fullscreen::CompositeEncoder for CompositePass<'a> {
         else {
             return Ok(());
         };
-        let Some(&atlas_set) = self.text.atlas_sets.get(atlas_idx) else {
+        let Some(atlas_set) = self.text.atlas_sets.get(atlas_idx) else {
             return Ok(());
         };
 
@@ -198,7 +198,7 @@ impl<'a> fullscreen::CompositeEncoder for CompositePass<'a> {
                 vk::PipelineBindPoint::GRAPHICS,
                 &self.text.pipeline_layout,
                 0,
-                std::slice::from_ref(&atlas_set),
+                [atlas_set],
                 &[],
             );
         }

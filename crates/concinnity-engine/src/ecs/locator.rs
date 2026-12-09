@@ -4,7 +4,7 @@
 //! time, not authored) and in the blob defs table's `BlobAssetDef`.
 
 /// Points to an asset's compiled binary payload within the data blob files.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, crate::blob::BlobForm)]
 pub struct PayloadLocator {
     /// Index into the blob file list (0 = data/0, 1 = data/1, ...).
     pub blob_index: u32,

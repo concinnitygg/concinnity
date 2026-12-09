@@ -48,7 +48,7 @@ mod tests {
         }
         // A finished target carries no normal change on a uniform radial
         // push of a cylinder side (the surface stays a cylinder).
-        let out = super::super::finish(&fx.vertices, &fx.indices, &fx.normals, &d);
+        let out = super::super::finish(&fx.vertices, &fx.indices, &fx.normals, &d).unwrap();
         let side = out[12 + 1].normal;
         assert!(vec3::length(side) < 0.05, "{side:?}");
     }

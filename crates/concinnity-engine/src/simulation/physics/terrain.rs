@@ -124,10 +124,6 @@ mod tests {
         }
 
         fn release(&mut self, _blob_index: u32) {}
-
-        fn disk_backed(&self) -> bool {
-            false
-        }
     }
 
     const CENTER: [f32; 3] = [5.0, -1.5, 3.0];

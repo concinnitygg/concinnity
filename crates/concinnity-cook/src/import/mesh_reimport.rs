@@ -2,10 +2,10 @@
 //! `SkinnedMesh` from a pre-parsed glTF document into the runtime Vertex /
 //! `SkinnedVertex` form, mirroring the build pipeline so a hot-reloaded mesh is
 //! byte-identical to a fresh `cn cook`. The runtime crate links no image / glTF
-//! decoders, so these live here in the build crate; the editor's debug server
+//! decoders, so these live here in the build crate; the dev tooling
 //! drives them.
 
-use concinnity_engine::components::{MorphDelta, SkinnedVertexData};
+use concinnity_engine::components::{MorphDelta, SkinSelector, SkinnedVertexData};
 use concinnity_engine::geometry::payload_joints_to_defs;
 use concinnity_engine::gfx::mesh_payload::{deserialize_skinned, deserialize_with_lods};
 
@@ -100,9 +100,9 @@ pub struct InlineSkinnedImport {
 pub fn decode_skinned_inline_from_parsed_glb(
     doc: &crate::import::gltf_source::GltfDoc,
     source: &str,
-    skin_index: u32,
+    selector: SkinSelector,
 ) -> Result<InlineSkinnedImport, String> {
-    let imported = crate::import::glb::import_skinned_from_doc(doc, source, skin_index)?;
+    let imported = crate::import::glb::import_skinned_from_doc(doc, source, selector)?;
     Ok(InlineSkinnedImport {
         vertices: imported.vertices,
         indices: imported.indices,
@@ -133,9 +133,9 @@ pub fn decode_skinned_inline_from_parsed_glb(
 pub fn decode_skinned_from_parsed_glb(
     doc: &crate::import::gltf_source::GltfDoc,
     source: &str,
-    skin_index: u32,
+    selector: SkinSelector,
 ) -> Result<SkinnedImport, String> {
-    let imported = crate::import::glb::import_skinned_from_doc(doc, source, skin_index)?;
+    let imported = crate::import::glb::import_skinned_from_doc(doc, source, selector)?;
     let payload = compile_skinned_mesh_payload_with_lods(
         &imported.vertices,
         &imported.indices,
@@ -181,7 +181,7 @@ mod tests {
     fn decode_skinned_mesh_round_trips_vertices_and_the_bind_skeleton() {
         let doc = parse(&skinned_glb());
         let (vertices, indices, skeleton) =
-            decode_skinned_from_parsed_glb(&doc, "s.glb", 0).expect("decode");
+            decode_skinned_from_parsed_glb(&doc, "s.glb", SkinSelector::default()).expect("decode");
         assert_eq!(vertices.len(), 3);
         assert_eq!(indices, vec![0u16, 1, 2]);
 
@@ -204,7 +204,8 @@ mod tests {
     #[test]
     fn decode_skinned_inline_keeps_the_authored_form() {
         let doc = parse(&skinned_glb());
-        let m = decode_skinned_inline_from_parsed_glb(&doc, "s.glb", 0).expect("decode");
+        let m = decode_skinned_inline_from_parsed_glb(&doc, "s.glb", SkinSelector::default())
+            .expect("decode");
         assert_eq!(m.vertices.len(), 3);
         assert_eq!(m.indices, vec![0, 1, 2]);
         // Joint bindings are remapped into parents-before-children order, but
@@ -216,21 +217,20 @@ mod tests {
     }
 
     #[test]
-    fn decode_skinned_mesh_surfaces_a_payload_compile_failure() {
-        // The glTF importer passes indices through untouched, so a triangle
-        // referencing a vertex the primitive does not have is caught by the
-        // payload compile rather than reaching the runtime.
+    fn decode_skinned_mesh_rejects_an_index_past_its_vertices() {
         let mut bin = skinned_bin();
         bin[40..42].copy_from_slice(&9u16.to_le_bytes());
         let doc = parse(&make_glb(&skinned_json(true, true, false), Some(&bin)));
-        let err = decode_skinned_from_parsed_glb(&doc, "s.glb", 0).unwrap_err();
-        assert_eq!(err, "SkinnedMesh index out of range in triangle 0");
+        let err =
+            decode_skinned_from_parsed_glb(&doc, "s.glb", SkinSelector::default()).unwrap_err();
+        assert!(err.contains("index 9 out of range"), "got: {err}");
     }
 
     #[test]
     fn decode_skinned_mesh_rejects_a_file_with_no_skinned_node() {
         let doc = parse(&static_triangle_glb());
-        let err = decode_skinned_from_parsed_glb(&doc, "t.glb", 0).unwrap_err();
+        let err =
+            decode_skinned_from_parsed_glb(&doc, "t.glb", SkinSelector::default()).unwrap_err();
         assert!(
             err.contains("no node with both a mesh and a skin"),
             "got: {err}"

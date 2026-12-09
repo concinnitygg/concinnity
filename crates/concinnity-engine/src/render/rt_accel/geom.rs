@@ -110,7 +110,8 @@ fn entry(
         model,
         emissive_map_index: material.emissive_map_index,
         far_canopy: material.far_field.canopy,
-        _pad: [0; 2],
+        orm_map_index: material.orm_map_index,
+        _pad: 0,
     }
 }
 
@@ -274,6 +275,17 @@ mod tests {
             entry(0, 0, identity, 0, 0, &material).far_canopy,
             0x0001_0200
         );
+    }
+
+    #[test]
+    fn an_entry_carries_the_maps_that_scale_its_scalars() {
+        let material = MaterialUniforms {
+            emissive_map_index: 3,
+            orm_map_index: 5,
+            ..MaterialUniforms::DEFAULT
+        };
+        let e = entry(0, 0, crate::transform::IDENTITY, 0, 0, &material);
+        assert_eq!((e.emissive_map_index, e.orm_map_index), (3, 5));
     }
 
     #[test]

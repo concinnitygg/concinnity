@@ -19,7 +19,7 @@ use concinnity_engine::render::shader::programs::abi::clouds::{
 use std::cell::Cell;
 
 use concinnity_core::math::SaturatingFrom;
-use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::environment::atmosphere::{
     AtmosphereFrame, AtmosphereSettings, AtmosphereView,
 };
@@ -43,12 +43,12 @@ use super::error::map_hresult;
 use super::pipeline_env::DxPipelineEnv;
 use super::pso::{Blend, GraphicsPso, Raster, compute_pso};
 use super::root_sig::{RootSig, SamplerState, Visibility};
+use super::storage_texture::{RESTING, StorageTexture};
 use super::texture::{HDR_FORMAT, transition_barrier};
 
 const NOISE_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
 const TARGET_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
 const FRONT_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R32_FLOAT;
-const RESTING: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
 
 /// The heap slots the clouds own: the UAVs of the noise volume, the first
 /// target, the shadow map, the panorama, the march and the second target, then
@@ -140,123 +140,6 @@ fn build_cloud_pipelines(
     })
 }
 
-fn create_texture(
-    device: &ID3D12Device,
-    desc: &D3D12_RESOURCE_DESC,
-    label: &str,
-) -> RenderResult<ID3D12Resource> {
-    let heap = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_DEFAULT,
-        ..Default::default()
-    };
-    let mut out: Option<ID3D12Resource> = None;
-    // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the
-    // new COM object lands in a binding that owns it.
-    unsafe {
-        device.CreateCommittedResource(
-            &raw const heap,
-            D3D12_HEAP_FLAG_NONE,
-            desc,
-            RESTING,
-            None,
-            &raw mut out,
-        )
-    }
-    .map_err(|e| map_hresult(e.code(), &format!("create {label}")))?;
-    out.ok_or_else(|| RenderError::Other(format!("create {label} returned None")))
-}
-
-fn texture_desc(extent: [u32; 3], format: DXGI_FORMAT) -> D3D12_RESOURCE_DESC {
-    D3D12_RESOURCE_DESC {
-        Dimension: if extent[2] > 1 {
-            D3D12_RESOURCE_DIMENSION_TEXTURE3D
-        } else {
-            D3D12_RESOURCE_DIMENSION_TEXTURE2D
-        },
-        Width: u64::from(extent[0]),
-        Height: extent[1],
-        DepthOrArraySize: u16::saturating_from(extent[2]),
-        MipLevels: 1,
-        Format: format,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
-        Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-        ..Default::default()
-    }
-}
-
-// The SRV and UAV of a texture `depth` slices deep (1 for a 2D one).
-fn write_views(
-    device: &ID3D12Device,
-    resource: &ID3D12Resource,
-    format: DXGI_FORMAT,
-    depth: u32,
-    srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
-    uav_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
-) {
-    let (srv, uav) = if depth > 1 {
-        (
-            D3D12_SHADER_RESOURCE_VIEW_DESC {
-                Format: format,
-                ViewDimension: D3D12_SRV_DIMENSION_TEXTURE3D,
-                Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-                Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                    Texture3D: D3D12_TEX3D_SRV {
-                        MostDetailedMip: 0,
-                        MipLevels: 1,
-                        ResourceMinLODClamp: 0.0,
-                    },
-                },
-            },
-            D3D12_UNORDERED_ACCESS_VIEW_DESC {
-                Format: format,
-                ViewDimension: D3D12_UAV_DIMENSION_TEXTURE3D,
-                Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
-                    Texture3D: D3D12_TEX3D_UAV {
-                        MipSlice: 0,
-                        FirstWSlice: 0,
-                        WSize: depth,
-                    },
-                },
-            },
-        )
-    } else {
-        (
-            D3D12_SHADER_RESOURCE_VIEW_DESC {
-                Format: format,
-                ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-                Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-                Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                    Texture2D: D3D12_TEX2D_SRV {
-                        MostDetailedMip: 0,
-                        MipLevels: 1,
-                        PlaneSlice: 0,
-                        ResourceMinLODClamp: 0.0,
-                    },
-                },
-            },
-            D3D12_UNORDERED_ACCESS_VIEW_DESC {
-                Format: format,
-                ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
-                Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
-                    Texture2D: D3D12_TEX2D_UAV {
-                        MipSlice: 0,
-                        PlaneSlice: 0,
-                    },
-                },
-            },
-        )
-    };
-    // SAFETY: `srv` and `resource` are live for the call, and `srv_cpu` addresses a slot this
-    // context reserved in a heap it owns.
-    unsafe { device.CreateShaderResourceView(resource, Some(&raw const srv), srv_cpu) };
-    // SAFETY: `uav` and `resource` are live for the call, and `uav_cpu` is another reserved slot
-    // in that same owned heap.
-    unsafe { device.CreateUnorderedAccessView(resource, None, Some(&raw const uav), uav_cpu) };
-}
-
 // A 2D texture of `format` named `label`, with its views in slots `srv` and
 // `uav`.
 fn create_target(
@@ -267,9 +150,11 @@ fn create_target(
     slots: &CloudSlots,
     [srv, uav]: [usize; 2],
 ) -> RenderResult<ID3D12Resource> {
-    let target = create_texture(device, &texture_desc([size[0], size[1], 1], format), label)?;
-    write_views(device, &target, format, 1, slots.cpu[srv], slots.cpu[uav]);
-    Ok(target)
+    StorageTexture::flat(size, format, label).create_with_views(
+        device,
+        slots.cpu[srv],
+        slots.cpu[uav],
+    )
 }
 
 // What the march writes and the targets the reconstruction fills, at the
@@ -461,19 +346,8 @@ impl CloudState {
         hot_reload: bool,
     ) -> RenderResult<Self> {
         let device = alloc.device();
-        let noise = create_texture(
-            device,
-            &texture_desc([NOISE_SIZE; 3], NOISE_FORMAT),
-            "cloud noise volume",
-        )?;
-        write_views(
-            device,
-            &noise,
-            NOISE_FORMAT,
-            NOISE_SIZE,
-            slots.cpu[NOISE_SRV],
-            slots.cpu[NOISE_UAV],
-        );
+        let noise = StorageTexture::volume(NOISE_SIZE, NOISE_FORMAT, "cloud noise volume")
+            .create_with_views(device, slots.cpu[NOISE_SRV], slots.cpu[NOISE_UAV])?;
         let schedule = CloudSchedule::new(scene);
         let CloudTextures {
             marched,
@@ -481,20 +355,7 @@ impl CloudState {
             targets,
         } = CloudTextures::new(device, &schedule, &slots)?;
         let map = |size: [u32; 2], srv: usize, uav: usize, label: &str| {
-            let map = create_texture(
-                device,
-                &texture_desc([size[0], size[1], 1], TARGET_FORMAT),
-                label,
-            )?;
-            write_views(
-                device,
-                &map,
-                TARGET_FORMAT,
-                1,
-                slots.cpu[srv],
-                slots.cpu[uav],
-            );
-            Ok::<_, RenderError>(map)
+            create_target(device, size, TARGET_FORMAT, label, &slots, [srv, uav])
         };
         let shadow = map(SHADOW_MAP_SIZE, SHADOW_SRV, SHADOW_UAV, "cloud shadow map")?;
         let panorama = map(PANORAMA_SIZE, PANORAMA_SRV, PANORAMA_UAV, "cloud panorama")?;

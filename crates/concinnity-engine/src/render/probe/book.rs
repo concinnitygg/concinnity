@@ -77,9 +77,11 @@ impl ProbeBook {
         self.requested = Some((placements, prop_probe));
     }
 
-    /// Bake every placement again, for cubes shaded by shaders a reload has
-    /// since replaced. The probes reflect the sky until they rebake. A request
-    /// already waiting is kept, and a book without placements asks for nothing.
+    /// Bake every placement again, for cubes whose shaders or geometry a
+    /// reload has since replaced. The bake's next step abandons a capture in
+    /// flight before it draws another face, and the probes reflect the sky
+    /// until they rebake. A request already waiting is kept, and a book
+    /// without placements asks for nothing.
     pub fn rebake(&mut self) {
         if self.requested.is_none() && !self.placements.is_empty() {
             self.requested = Some((self.placements.clone(), self.prop_probe));

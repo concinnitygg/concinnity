@@ -39,6 +39,7 @@ pub(in crate::vulkan) use concinnity_engine::render::uniforms::ViewUniforms;
 use super::context::VkContext;
 use super::graph_exec::GraphFrameParams;
 use crate::vulkan::record::Recorder;
+use crate::vulkan::transparent::TransparentResources;
 
 impl VkContext {
     // Write this frame's variant block into frame `frame_idx`'s buffer: the
@@ -220,7 +221,7 @@ impl VkContext {
             rt_transparent: self
                 .transparent
                 .as_ref()
-                .is_some_and(super::transparent::TransparentResources::rt_pipelines_ready),
+                .is_some_and(TransparentResources::rt_pipelines_ready),
             taa: self.taa.is_some(),
             disocclusion: self.disocclusion.is_some(),
             model_history: self.gbuffer_targets().is_some() && self.cull.model_history.is_some(),
@@ -243,7 +244,7 @@ impl VkContext {
             visible_surfaces: self
                 .transparent
                 .as_ref()
-                .is_some_and(super::transparent::TransparentResources::any_visible),
+                .is_some_and(TransparentResources::any_visible),
             visible_see_through: self.see_through_mesh_visible(),
             planar_targets: self
                 .planar_reflection
@@ -252,7 +253,7 @@ impl VkContext {
             water_planar_slot: self
                 .transparent
                 .as_ref()
-                .is_some_and(super::transparent::TransparentResources::water_planar_slot_live),
+                .is_some_and(TransparentResources::water_planar_slot_live),
             lines: !params.lines.is_empty(),
             visible_volumes: self
                 .raymarch
@@ -375,6 +376,13 @@ impl FrameDevice for VkContext {
         }
         if let Some(composite) = &mut self.reflection_composite {
             composite.reset_history();
+        }
+        if let Some(glass) = self
+            .transparent
+            .as_mut()
+            .and_then(TransparentResources::glass_history)
+        {
+            glass.reset_history();
         }
         if let Some(upscaler) = &self.upscale {
             upscaler.request_history_reset();
@@ -649,6 +657,18 @@ impl FrameDevice for VkContext {
         }
         if let Some(composite) = &mut self.reflection_composite {
             composite.advance();
+        }
+        if let Some(glass) = self
+            .transparent
+            .as_mut()
+            .and_then(TransparentResources::glass_history)
+        {
+            glass.advance();
+        }
+        if let Some(t) = &self.transparent {
+            self.state
+                .see_through
+                .advance(&self.state.draw.objects, t.seethrough_mesh_indices());
         }
     }
 }

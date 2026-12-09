@@ -1,13 +1,14 @@
 //! concinnity-dev: the dev tooling library.
 //!
-//! Everything the `concinnity` binary is, apart from the process it runs in:
-//! the command line it parses, the world authoring / in-memory build code, the
-//! implementations behind each subcommand, the asset-reference generator,
-//! bundle packaging, the in-engine editor HUD, the localhost debug server, and
-//! the `cn run` / `cn bench` run loop.
+//! Everything the `concinnity` and `concinnity-editor` binaries are, apart from
+//! the processes they run in: the command lines they parse, the world authoring
+//! / in-memory build code, the implementations behind each subcommand, the
+//! asset-reference generator, bundle packaging, the in-engine editor HUD, the
+//! API `cn serve` serves, and the `cn run` / `cn bench` run loop.
 //!
-//! The binary declares the global allocator, resolves the project's state tree,
-//! installs the crash hooks, and hands the rest to [`cli::Invocation`].
+//! Each binary declares the global allocator, resolves the project's state
+//! tree, installs the crash hooks, and hands the rest to [`cli::Invocation`] or
+//! [`EditorApp`].
 #![cfg_attr(
     test,
     expect(
@@ -33,13 +34,14 @@ mod authoring;
 // The live status a world build shows on the terminal.
 mod build_status;
 
-// The in-engine editor HUD, the localhost debug server, the MCP transport it
-// speaks, and the interpreted run loop.
-mod debug;
+// The in-engine editor HUD, the API and the transports it is served over, hot
+// reload, the session log, and the run loop.
+mod api;
 mod editor;
 mod frame_hook;
+mod hot_reload;
 mod http;
-mod mcp;
+mod log;
 mod run;
 mod vendor;
 
@@ -61,26 +63,21 @@ pub unsafe fn use_vendored() {
     unsafe { vendor::use_vendored_layers() };
 }
 
-/// `VK_ADD_LAYER_PATH` with the Khronos Vulkan validation layer `concinnity
-/// vendor` pinned under `vendor` searched first, ahead of the directories
-/// `existing` already named. `None` when the layer is not vendored there for
-/// this host.
-pub fn vendored_layer_path(
-    vendor: &std::path::Path,
-    existing: Option<&std::ffi::OsStr>,
-) -> Option<std::ffi::OsString> {
-    vendor::vendored_layer_path(vendor, existing)
-}
-
 /// The `cn` command line: the arguments a run was given, and the command they
 /// name.
 pub mod cli;
 /// The implementations behind each `cn` subcommand, and the only place in this
 /// crate that writes to stdout.
 pub(crate) mod command;
-/// The asset reference pages, generated from the engine's own schema sources.
+/// The asset, command line and API references, generated from what this build
+/// compiled in.
 pub(crate) mod docs;
+mod gpu_lock;
 pub mod project;
+pub mod session;
+
+pub use editor::app::EditorApp;
+pub use gpu_lock::GpuLock;
 
 // Process-global test serialization lock; test builds only.
 #[cfg(test)]
@@ -90,10 +87,9 @@ mod test_support;
 #[cfg(test)]
 concinnity_core::install_global_allocator!();
 
-// Dev-session entry points, dispatched by `cli`: the world run with its
-// optional debug server (`cn run`, `cn bench`), the in-engine editor (`cn edit`),
-// and the MCP stdio bridge that forwards an agent's tool calls to a running
-// app (`cn mcp`).
+// Dev-session entry points: the world run (`cn run`, `cn bench`), the in-engine
+// editor (`concinnity-editor`), and the API server (`cn serve`).
+pub(crate) use api::serve;
 pub(crate) use editor::run_editor;
-pub(crate) use mcp::run as run_mcp;
 pub(crate) use run::run_app;
+pub(crate) use run::web::run_web;

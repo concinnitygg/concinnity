@@ -1329,6 +1329,7 @@ fn layer_gpu(layer: &GrassLayer, wind_speed: f32, lod_height: f32) -> GrassLayer
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct Grass {

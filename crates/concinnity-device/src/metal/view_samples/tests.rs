@@ -4,14 +4,12 @@
 // each stamped with the serial.
 
 use concinnity_engine::gfx::render_types::{ViewSampleCell, ViewSampleParams};
-use objc2::runtime::ProtocolObject;
 use objc2_metal::{
-    MTLCommandBuffer as _, MTLCommandEncoder as _, MTLCommandQueue as _, MTLDevice as _, MTLOrigin,
-    MTLPixelFormat, MTLRegion, MTLSize, MTLStorageMode, MTLTexture as _, MTLTextureDescriptor,
-    MTLTextureUsage,
+    MTLCommandBuffer as _, MTLCommandEncoder as _, MTLCommandQueue as _, MTLDevice as _,
 };
 
 use super::ViewSamplesGpu;
+use crate::metal::test_gpu::{depth_texture, test_device};
 
 const WIDTH: u32 = 150;
 const HEIGHT: u32 = 90;
@@ -77,51 +75,15 @@ fn expected(p: &ViewSampleParams) -> Vec<ViewSampleCell> {
     cells
 }
 
-fn depth_texture(
-    device: &ProtocolObject<dyn objc2_metal::MTLDevice>,
-) -> objc2::rc::Retained<ProtocolObject<dyn objc2_metal::MTLTexture>> {
-    let desc = MTLTextureDescriptor::new();
-    desc.setPixelFormat(MTLPixelFormat::R32Float);
-    // SAFETY: the extent is within every device's limits.
-    unsafe { desc.setWidth(WIDTH as usize) };
-    // SAFETY: as for the width.
-    unsafe { desc.setHeight(HEIGHT as usize) };
-    desc.setStorageMode(MTLStorageMode::Shared);
-    desc.setUsage(MTLTextureUsage::ShaderRead);
-    let texture = device.newTextureWithDescriptor(&desc).expect("texture");
-    let texels: Vec<f32> = (0..HEIGHT)
-        .flat_map(|y| (0..WIDTH).map(move |x| depth_at(x, y)))
-        .collect();
-    let region = MTLRegion {
-        origin: MTLOrigin { x: 0, y: 0, z: 0 },
-        size: MTLSize {
-            width: WIDTH as usize,
-            height: HEIGHT as usize,
-            depth: 1,
-        },
-    };
-    // SAFETY: `region` covers the whole single-level texture, and `texels` holds one f32 per
-    // texel at a row stride of `WIDTH` floats for the call.
-    unsafe {
-        texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-            region,
-            0,
-            std::ptr::NonNull::new(texels.as_ptr().cast_mut().cast()).expect("texels"),
-            WIDTH as usize * 4,
-        );
-    }
-    texture
-}
-
 #[test]
 fn the_kernel_samples_every_cell_as_the_cpu_does_on_gpu() {
     concinnity_shader::require_dxc!();
-    let Some(device) = crate::metal::test_gpu::test_device() else {
+    let Some(device) = test_device() else {
         return;
     };
     let gpu = ViewSamplesGpu::new(&device, false, 1).expect("sampling");
     let p = params();
-    let depth = depth_texture(&device);
+    let depth = depth_texture(&device, [WIDTH, HEIGHT], depth_at);
     let queue = device.newCommandQueue().expect("queue");
     let cmd = queue.commandBuffer().expect("command buffer");
     let enc = cmd.computeCommandEncoder().expect("encoder");

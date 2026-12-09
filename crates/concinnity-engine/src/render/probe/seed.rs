@@ -242,6 +242,25 @@ fn solid_from_triangles(
     solid
 }
 
+// Walk one axis line of voxels in each direction, counting every empty voxel
+// that has a solid one behind it.
+fn sweep_both_ways(
+    solid: &[bool],
+    enclosed: &mut [u8],
+    line: impl DoubleEndedIterator<Item = usize> + Clone,
+) {
+    count_past_solid(solid, enclosed, line.clone());
+    count_past_solid(solid, enclosed, line.rev());
+}
+
+fn count_past_solid(solid: &[bool], enclosed: &mut [u8], line: impl Iterator<Item = usize>) {
+    for i in line.skip_while(|&i| !solid[i]) {
+        if !solid[i] {
+            enclosed[i] += 1;
+        }
+    }
+}
+
 // One probe per enclosed interior region in `solid`: count the axis directions
 // that hit solid from each empty voxel, group the enclosed ones into
 // 6-connected regions, and place a probe at the center of each region large
@@ -258,70 +277,22 @@ fn interior_probes_from_solid(
     let n = nx * ny * nz;
     let idx = |x: usize, y: usize, z: usize| (z * ny + y) * nx + x;
 
-    // For each empty voxel, count axis directions that hit solid before the grid
-    // edge, via six linear sweeps (each marks "a solid lies ahead in this direction").
+    // For each empty voxel, count the axis directions that hit solid before the
+    // grid edge.
     let mut enclosed = vec![0u8; n];
     for z in 0..nz {
         for y in 0..ny {
-            let (mut fwd, mut bwd) = (false, false);
-            for x in (0..nx).rev() {
-                let i = idx(x, y, z);
-                if solid[i] {
-                    fwd = true;
-                } else if fwd {
-                    enclosed[i] += 1;
-                }
-            }
-            for x in 0..nx {
-                let i = idx(x, y, z);
-                if solid[i] {
-                    bwd = true;
-                } else if bwd {
-                    enclosed[i] += 1;
-                }
-            }
+            sweep_both_ways(solid, &mut enclosed, (0..nx).map(|x| idx(x, y, z)));
         }
     }
     for z in 0..nz {
         for x in 0..nx {
-            let (mut fwd, mut bwd) = (false, false);
-            for y in (0..ny).rev() {
-                let i = idx(x, y, z);
-                if solid[i] {
-                    fwd = true;
-                } else if fwd {
-                    enclosed[i] += 1;
-                }
-            }
-            for y in 0..ny {
-                let i = idx(x, y, z);
-                if solid[i] {
-                    bwd = true;
-                } else if bwd {
-                    enclosed[i] += 1;
-                }
-            }
+            sweep_both_ways(solid, &mut enclosed, (0..ny).map(|y| idx(x, y, z)));
         }
     }
     for y in 0..ny {
         for x in 0..nx {
-            let (mut fwd, mut bwd) = (false, false);
-            for z in (0..nz).rev() {
-                let i = idx(x, y, z);
-                if solid[i] {
-                    fwd = true;
-                } else if fwd {
-                    enclosed[i] += 1;
-                }
-            }
-            for z in 0..nz {
-                let i = idx(x, y, z);
-                if solid[i] {
-                    bwd = true;
-                } else if bwd {
-                    enclosed[i] += 1;
-                }
-            }
+            sweep_both_ways(solid, &mut enclosed, (0..nz).map(|z| idx(x, y, z)));
         }
     }
 
@@ -372,8 +343,8 @@ fn interior_probes_from_solid(
             aabb_min[2] + (z as f32 + 0.5) * vs,
         ]
     };
-    // World-space span of a region, corner to corner across its voxels.
-    let cluster_span = |members: &[usize]| {
+    // World-space bounds of a region, out to the faces of its voxels.
+    let cluster_bounds = |members: &[usize]| {
         let mut lo = [f32::MAX; 3];
         let mut hi = [f32::MIN; 3];
         for &i in members {
@@ -383,20 +354,19 @@ fn interior_probes_from_solid(
                 hi[a] = hi[a].max(c[a] + vs * 0.5);
             }
         }
-        [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]
+        (lo, hi)
     };
 
     // Largest rooms first; skip voxel noise and anything too small to stand in;
     // one probe per room up to budget.
-    clusters.retain(|c| {
-        c.len() >= INTERIOR_MIN_CLUSTER
-            && cluster_span(c).iter().all(|d| *d >= INTERIOR_MIN_ROOM_SPAN)
-    });
+    clusters.retain(|c| c.len() >= INTERIOR_MIN_CLUSTER);
     clusters.sort_by_key(|c| core::cmp::Reverse(c.len()));
-    clusters.truncate(budget);
     clusters
         .iter()
-        .map(|members| {
+        .map(|members| (members, cluster_bounds(members)))
+        .filter(|(_, (lo, hi))| (0..3).all(|a| hi[a] - lo[a] >= INTERIOR_MIN_ROOM_SPAN))
+        .take(budget)
+        .map(|(members, (box_min, box_max))| {
             // Capture point: the member voxel nearest the region centroid (always an
             // interior voxel, so never inside geometry).
             let inv = 1.0 / members.len() as f32;
@@ -417,17 +387,7 @@ fn interior_probes_from_solid(
                 .map(|&i| voxel_center(i))
                 .min_by(|a, b| dist2(*a).total_cmp(&dist2(*b)))
                 .unwrap_or(centroid);
-            // Influence box: the region's voxel bounds, reaching half a voxel out to
-            // the enclosing walls.
-            let mut box_min = [f32::MAX; 3];
-            let mut box_max = [f32::MIN; 3];
-            for &i in members {
-                let c = voxel_center(i);
-                for a in 0..3 {
-                    box_min[a] = box_min[a].min(c[a] - vs * 0.5);
-                    box_max[a] = box_max[a].max(c[a] + vs * 0.5);
-                }
-            }
+            // The influence box reaches half a voxel out to the enclosing walls.
             ProbePlacement::seeded(position, box_min, box_max)
         })
         .collect()

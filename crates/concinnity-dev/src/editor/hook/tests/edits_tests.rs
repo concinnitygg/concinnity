@@ -48,7 +48,6 @@ fn entry_changes_request_a_preview_rebuild() {
 // now that SAVE only persists.
 #[test]
 fn build_preview_world_renders_from_in_memory_entries() {
-    let _guard = crate::test_support::lock();
     isolate_state_dir();
     // Authored renderable entries (a Room + camera) build a rendering world.
     let h = hook(vec![
@@ -79,7 +78,6 @@ fn build_preview_world_renders_from_in_memory_entries() {
 // live path, so it is proved against a real world rather than a stubbed one.
 #[test]
 fn a_live_edit_reaches_a_really_cooked_world() {
-    let _guard = crate::test_support::lock();
     isolate_state_dir();
     let mut h = hook(vec![
         serde_json::json!({"type":"Camera3D","args":{"$id":"cam"}}),
@@ -162,7 +160,6 @@ fn write_jsonl_creates_a_missing_directory() {
 // A world that does not cook reports why instead of showing an empty tree.
 #[test]
 fn a_broken_world_reports_its_error_in_the_status_line() {
-    let _guard = crate::test_support::lock();
     isolate_state_dir();
     let mut h = hook(vec![serde_json::json!({
         "type": "NotARealAssetType", "args": {"$id": "oops"}
@@ -290,7 +287,7 @@ fn ctrl_z_y_step_history_unless_typing_or_playing() {
 // explicit build, so a save leaves the build root as it found it.
 #[test]
 fn save_writes_the_world_file_and_no_build_output() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     crate::project::open(StateTree::at(dir.path()));
 
@@ -593,7 +590,6 @@ fn the_form_title_names_an_included_entrys_file() {
 // included file again.
 #[test]
 fn the_preview_builds_the_included_entries() {
-    let _guard = crate::test_support::lock();
     isolate_state_dir();
     let tree = concinnity_testing::TempTree::new();
     let h = hook_with_an_include(&tree);

@@ -77,6 +77,7 @@ mod view_samples;
 mod water;
 mod water_sim;
 mod water_wake;
+pub(crate) mod world_msl;
 mod world_shaders;
 
 pub(crate) use context::MtlContext;

@@ -40,9 +40,7 @@ use super::builtin_shaders::{
 use super::clouds::{CloudInputs, CloudPipelines, CloudState, build_cloud_pipelines};
 use super::context::VkContext;
 use super::descriptor_layout::{Binding, PoolSizes};
-use super::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice,
-};
+use super::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice};
 use super::pipeline_desc::{Blend, GraphicsPipelineDesc, compute_pipeline};
 use super::pipeline_env::VkPipelineEnv;
 use super::probe_prefilter::{
@@ -51,12 +49,13 @@ use super::probe_prefilter::{
 use super::probe_set::{self, CubeImage};
 use super::record::Recorder;
 use super::rendering::PassFormats;
-use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use super::resources::create_descriptor_set_layout;
 use super::set_writes::SetWrites;
 use super::texture::{
     GpuImage, GpuUploadContext, LayoutTransition, SubresourceRange, one_shot_submit,
     transition_image_layout_range,
 };
+use crate::vulkan::set_pool::PooledSet;
 
 const TABLE_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 // Absolute radiance, which a night sky takes below half float's range: the
@@ -132,17 +131,16 @@ pub(in crate::vulkan) struct AtmosphereState {
     irradiance_image: vk::Image,
     sky_cube: SkyCube,
     params_ubos: Vec<PooledBuffer>,
-    _pool: OwnedDescriptorPool,
     sampler: OwnedSampler,
     layouts: AtmosphereLayouts,
     pipelines: AtmospherePipelines,
     _kernel_set_layout: OwnedSetLayout,
     // Per frame slot, one set per kernel.
-    kernel_sets: Vec<[vk::DescriptorSet; KERNELS]>,
+    kernel_sets: Vec<[PooledSet; KERNELS]>,
     _sky_set_layout: OwnedSetLayout,
-    sky_sets: Vec<vk::DescriptorSet>,
+    sky_sets: Vec<PooledSet>,
     _aerial_set_layout: OwnedSetLayout,
-    aerial_sets: Vec<vk::DescriptorSet>,
+    aerial_sets: Vec<PooledSet>,
     // The clouds, when the air has cloud layers.
     pub(in crate::vulkan) clouds: Option<CloudState>,
     // The ground the tables that depend on the air alone were built over.
@@ -575,7 +573,7 @@ impl AtmosphereState {
             )?,
         };
         let pipelines = build_atmosphere_pipelines(targets.env, &layouts, hot_reload)?;
-        let outputs = [
+        let outputs: [vk::ImageView; KERNELS] = [
             tables[0].view,
             tables[1].view,
             tables[2].view,
@@ -586,38 +584,33 @@ impl AtmosphereState {
         let params_size = size_of::<AtmosphereParams>() as u64;
         let mut kernel_sets = Vec::with_capacity(frames);
         for ubo in &params_ubos {
-            let layouts = [kernel_set_layout.handle(); KERNELS];
-            let sets = alloc_descriptor_sets(device, pool.handle(), &layouts)?;
-            let mut slot = [vk::DescriptorSet::null(); KERNELS];
-            for (k, &set) in sets.iter().enumerate() {
+            let sets = pool.alloc_array::<KERNELS>(kernel_set_layout.handle())?;
+            for (set, &output) in sets.iter().zip(&outputs) {
                 SetWrites::new(set)
                     .uniform_buffer(0, ubo.buffer(), params_size)
                     .sampled_image_in(1, tables[0].view, vk::ImageLayout::GENERAL)
                     .sampled_image_in(2, tables[1].view, vk::ImageLayout::GENERAL)
                     .sampled_image_in(3, tables[2].view, vk::ImageLayout::GENERAL)
                     .sampler(4, sampler.handle())
-                    .storage_image(5, outputs[k])
+                    .storage_image(5, output)
                     .apply(device);
-                slot[k] = set;
             }
-            kernel_sets.push(slot);
+            kernel_sets.push(sets);
         }
 
-        let sky_layouts = vec![sky_set_layout.handle(); frames];
-        let sky_sets = alloc_descriptor_sets(device, pool.handle(), &sky_layouts)?;
+        let sky_sets = pool.alloc(sky_set_layout.handle(), frames)?;
         for (set, ubo) in sky_sets.iter().zip(&params_ubos) {
-            SetWrites::new(*set)
+            SetWrites::new(set)
                 .uniform_buffer(0, ubo.buffer(), params_size)
                 .sampled_image_in(1, tables[2].view, vk::ImageLayout::GENERAL)
                 .sampler(2, sampler.handle())
                 .apply(device);
         }
 
-        let aerial_layouts = vec![aerial_set_layout.handle(); frames];
-        let aerial_sets = alloc_descriptor_sets(device, pool.handle(), &aerial_layouts)?;
+        let aerial_sets = pool.alloc(aerial_set_layout.handle(), frames)?;
         let last_depth = targets.depth_views.len().saturating_sub(1);
         for (i, (set, ubo)) in aerial_sets.iter().zip(&params_ubos).enumerate() {
-            SetWrites::new(*set)
+            SetWrites::new(set)
                 .uniform_buffer(0, ubo.buffer(), params_size)
                 .sampled_image(1, targets.depth_views[i.min(last_depth)])
                 .sampled_image_in(2, tables[AERIAL].view, vk::ImageLayout::GENERAL)
@@ -659,7 +652,6 @@ impl AtmosphereState {
                 redraw: false,
             },
             params_ubos,
-            _pool: pool,
             sampler,
             layouts,
             pipelines,
@@ -685,7 +677,7 @@ impl AtmosphereState {
     ) -> RenderResult<()> {
         let device = gpu.device;
         let last_depth = depth_views.len().saturating_sub(1);
-        for (i, &set) in self.aerial_sets.iter().enumerate() {
+        for (i, set) in self.aerial_sets.iter().enumerate() {
             SetWrites::new(set)
                 .sampled_image(1, depth_views[i.min(last_depth)])
                 .apply(device);
@@ -770,7 +762,7 @@ fn build_clouds(
     gpu: &GpuUploadContext<'_>,
     settings: &AtmosphereSettings,
     inputs: CloudInputs<'_>,
-    kernel_sets: &[[vk::DescriptorSet; KERNELS]],
+    kernel_sets: &[[PooledSet; KERNELS]],
     sky_view: vk::ImageView,
     env: &VkPipelineEnv,
     hot_reload: bool,
@@ -781,7 +773,7 @@ fn build_clouds(
         .then(|| CloudState::new(gpu, inputs, env, hot_reload))
         .transpose()?;
     let panorama = clouds.as_ref().map_or(sky_view, CloudState::panorama_view);
-    for &set in kernel_sets.iter().flatten() {
+    for set in kernel_sets.iter().flatten() {
         SetWrites::new(set)
             .sampled_image_in(6, panorama, vk::ImageLayout::GENERAL)
             .apply(gpu.device);
@@ -926,7 +918,7 @@ impl VkContext {
                 vk::PipelineBindPoint::COMPUTE,
                 &atmo.layouts.kernel,
                 0,
-                std::slice::from_ref(&sets[k]),
+                [&sets[k]],
                 &[],
             );
             rec.dispatch(groups[0], groups[1], groups[2]);
@@ -1076,7 +1068,7 @@ impl VkContext {
                 vk::PipelineBindPoint::GRAPHICS,
                 &atmo.layouts.aerial,
                 0,
-                std::slice::from_ref(set),
+                [set],
                 &[],
             );
             rec.draw(3, 1, 0, 0);
@@ -1107,10 +1099,10 @@ impl VkContext {
     pub(in crate::vulkan) fn atmosphere_sky(
         &self,
         frame_idx: usize,
-    ) -> Option<(&OwnedPipeline, &OwnedPipelineLayout, vk::DescriptorSet)> {
+    ) -> Option<(&OwnedPipeline, &OwnedPipelineLayout, &PooledSet)> {
         let atmo = self.atmosphere.as_ref()?;
         atmo.params?;
-        let set = *atmo.sky_sets.get(frame_idx)?;
+        let set = atmo.sky_sets.get(frame_idx)?;
         Some((&atmo.pipelines.sky, &atmo.layouts.sky, set))
     }
 

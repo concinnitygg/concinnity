@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use hashbrown::HashMap;
 
-use crate::components::ProceduralMesh;
+use crate::components::{ProceduralMesh, SkeletonJoint, SkinSelector};
 use crate::ecs::asset_id::AssetId;
 use crate::gfx::render_types::{DrawIndex, SkinnedIndex};
 use crate::render::draw_list::MeshSourceMeta;
@@ -128,7 +128,7 @@ pub struct MeshSourceEntry {
 
 /// One `ProceduralMesh` reload entry. Procedural meshes have no source file,
 /// so their hot-reload trigger is a `.jsonl` save (or the
-/// `reload-assets` debug tool call): the renderer captures each mesh's args at init
+/// `reload-assets` verb): the renderer captures each mesh's args at init
 /// and re-runs the generator when the on-disk args change. `draw_indices`
 /// mirrors [`MeshSourceEntry`]: one `ProceduralMesh` asset can map to many
 /// draw slots when several `Prop`s share it.
@@ -151,17 +151,14 @@ pub struct ProceduralMeshSourceEntry {
 /// `SkinnedMesh` is 1:1 with its draw slot (there's no shared-instance
 /// fan-out across Props), so a single `skinned_index` identifies the slot to
 /// update. The vertex region is at `[vertex_base, vertex_base + vertex_count)`
-/// in the shared skinned vertex buffer; `joint_count` is snapshotted at init
-/// so the reload can reject skeleton-shape changes, which would need the
-/// skinned pipeline rebuilt.
+/// in the shared skinned vertex buffer.
 #[derive(Debug, Clone)]
 pub struct SkinnedMeshSourceEntry {
     /// Path string from the asset declaration, which the glTF parser in
     /// concinnity-cook resolves under the build's root.
     pub source: String,
-    /// Mirrors `SkinnedMesh::skin_index`: which skinned mesh of `source` the
-    /// reload re-imports.
-    pub skin_index: u32,
+    /// The slice of `source` the reload re-imports.
+    pub selector: SkinSelector,
     /// Index of the `SkinnedDrawObject` slot this entry owns, the same on
     /// every backend.
     pub skinned_index: SkinnedIndex,
@@ -175,11 +172,12 @@ pub struct SkinnedMeshSourceEntry {
     /// `SkinnedDrawObject.index_count`. Kept here too so the size check
     /// runs without indirecting through the backend.
     pub index_count: usize,
-    /// Init-time bind-pose joint count. Reload is rejected if the re-imported
-    /// skeleton has a different joint count; a different shape would need
-    /// a full pipeline rebuild, which `upload_skinned` does not support
-    /// post-init.
+    /// Joints the slot's GPU joint buffers hold. A reload with a different
+    /// count resizes them.
     pub joint_count: usize,
+    /// The joints the slot is posed with. A reload with different ones replaces
+    /// the skeleton.
+    pub joints: Vec<SkeletonJoint>,
 }
 
 /// Singleton `EnvironmentMap` reload entry. The two IBL cubemaps have no slot
@@ -270,12 +268,13 @@ pub fn skinned_mesh_source_map(
             let slot = assembly.draw_objects.get(t.template_index.index())?;
             Some(SkinnedMeshSourceEntry {
                 source: g.mesh.source.clone(),
-                skin_index: g.mesh.skin_index,
+                selector: g.mesh.selector(),
                 skinned_index: t.template_index,
                 vertex_base: slot.vertex_base,
                 vertex_count: slot.vertex_count,
                 index_count: slot.index_count,
                 joint_count: slot.joint_count,
+                joints: g.joint_defs.clone(),
             })
         })
         .collect();

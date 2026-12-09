@@ -1,4 +1,5 @@
-use crate::ecs::{Entity, SkinnedMeshHandle};
+use crate::components::{CharacterRig, Transform};
+use crate::ecs::{Entity, PipelineContext, SkinnedMeshHandle};
 
 /// What a follow camera follows: a character rig or a prop's body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -7,6 +8,20 @@ pub enum Followed {
     Rig(SkinnedMeshHandle),
     /// A prop's entity.
     Prop(Entity),
+}
+
+impl Followed {
+    /// Where it stands: a rig's feet or a prop's center. `None` once it is
+    /// gone.
+    pub fn position(self, ctx: &PipelineContext<'_>) -> Option<[f32; 3]> {
+        match self {
+            Self::Rig(target) => ctx
+                .query::<CharacterRig>()
+                .find(|r| r.target == target)
+                .map(|r| r.position),
+            Self::Prop(entity) => ctx.get::<Transform>(entity).map(|t| t.position),
+        }
+    }
 }
 
 /// Runtime-only occlusion probe for the third-person follow camera.

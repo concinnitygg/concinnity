@@ -30,6 +30,7 @@ use crate::ecs::{Ref, TextureHandle};
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct Sprite {
@@ -92,7 +93,16 @@ pub struct Sprite {
 /// Screen-owned UI is authored against a fixed reference canvas and uniformly
 /// scaled to the window at runtime.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default, Vocabulary,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    Default,
+    Vocabulary,
+    crate::blob::BlobForm,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum SpriteFit {

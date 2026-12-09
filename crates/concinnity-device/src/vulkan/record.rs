@@ -8,16 +8,15 @@
 //! which is how they stop being checked. `Recorder` discharges the first by
 //! construction -- the only safe way to get one is [`Recorder::begin`], which
 //! puts the buffer into that state itself -- and the second by taking the owning
-//! wrappers from `owned.rs` by reference, so a pipeline or layout cannot be bound
-//! unless its owner is alive at the call.
+//! wrappers from `owned.rs` and `set_pool.rs` by reference, so a pipeline, layout
+//! or descriptor set cannot be bound unless its owner is alive at the call.
 //!
 //! Every pass, upload and frame scope records through it. What is left raw is
 //! stated rather than hidden:
 //!
-//! - Descriptor sets, buffers and image views are `vk::*` handles here, because
-//!   they are owned by a descriptor pool, the device allocator or a swapchain
-//!   rather than by a wrapper of their own. They keep the liveness argument they
-//!   always had.
+//! - Buffers and image views are `vk::*` handles here, because they are owned by
+//!   the device allocator or a swapchain rather than by a wrapper of their own.
+//!   They keep the liveness argument they always had.
 //! - [`Recorder::raw`] hands the buffer to the commands this surface does not
 //!   cover: the acceleration-structure builds, recorded through the
 //!   `VK_KHR_acceleration_structure` loader, and the DLSS, FSR and XeSS
@@ -32,6 +31,7 @@ use super::owned::{OwnedPipeline, OwnedPipelineLayout};
 use super::rendering::{
     Attachment, ColorAttachments, ImageUse, MAX_COLORS, RenderTargets, Transition,
 };
+use super::set_pool::PooledSet;
 use super::texture::GpuImage;
 
 // A buffer and a byte offset into it, where a command reads.
@@ -108,24 +108,23 @@ impl<'a> Recorder<'a> {
         };
     }
 
-    pub(in crate::vulkan) fn bind_descriptor_sets(
+    pub(in crate::vulkan) fn bind_descriptor_sets<const N: usize>(
         &self,
         bind_point: vk::PipelineBindPoint,
         layout: &OwnedPipelineLayout,
         first_set: u32,
-        sets: &[vk::DescriptorSet],
+        sets: [&PooledSet; N],
         dynamic_offsets: &[u32],
     ) {
-        // SAFETY: `self.cmd` is in the recording state by construction, the layout is alive because
-        // this borrows its owner, and the slices are live for the call. The sets outlive the
-        // submission with the pool they were allocated from.
+        // SAFETY: `self.cmd` is in the recording state by construction, the layout and the sets are
+        // alive because this borrows their owners, and the slices are live for the call.
         unsafe {
             self.device.cmd_bind_descriptor_sets(
                 self.cmd,
                 bind_point,
                 layout.handle(),
                 first_set,
-                sets,
+                &sets.map(PooledSet::handle),
                 dynamic_offsets,
             );
         };

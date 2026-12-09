@@ -1723,20 +1723,11 @@ float4 grass_radiance(GrassVertexOut p)
         float3 to_light = LOCAL_LIGHTS[i].position_range.xyz - p.world_pos;
         float dist = length(to_light);
         float3 L = to_light / max(dist, 1e-4);
-        float atten = saturate(1.0 - dist / LOCAL_LIGHTS[i].position_range.w);
-        atten *= atten;
-        if (light_kind(LOCAL_LIGHTS[i]) == LIGHT_KIND_SPOT)
+        float atten = light_attenuation(LOCAL_LIGHTS[i], L, dist);
+        int si = LOCAL_LIGHTS[i].shadow_index;
+        if (si >= 0 && atten > 0.0)
         {
-            float cd = dot(LOCAL_LIGHTS[i].direction_kind.xyz, -L);
-            float ci = LOCAL_LIGHTS[i].cos_inner;
-            float co = LOCAL_LIGHTS[i].cos_outer;
-            float k = saturate((cd - co) / max(ci - co, 1e-4));
-            atten *= k * k;
-            int si = LOCAL_LIGHTS[i].shadow_index;
-            if (si >= 0 && atten > 0.0)
-            {
-                atten *= sample_spot_shadow(si, p.world_pos, N, screen_xy);
-            }
+            atten *= sample_spot_shadow(si, p.world_pos, N, screen_xy);
         }
         float3 radiance = LOCAL_LIGHTS[i].color_intensity.xyz * LOCAL_LIGHTS[i].color_intensity.w * atten;
         Lo += grass_light(albedo, N, V, L, radiance);

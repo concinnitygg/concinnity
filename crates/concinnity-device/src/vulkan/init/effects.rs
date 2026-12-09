@@ -259,7 +259,7 @@ pub(super) fn build_taa_and_wire_scene_inputs(
     // raw HDR resolve.
     let taa = if features.taa_enabled {
         let taa = TaaResources::new(&init_post_device, frames, targets.render_extent)?;
-        for (i, &set) in composite.sets.iter().enumerate() {
+        for (i, set) in composite.sets.iter().enumerate() {
             write_composite_set(
                 device,
                 set,
@@ -277,7 +277,7 @@ pub(super) fn build_taa_and_wire_scene_inputs(
     // the TAA resolve is dropped from the graph.
     if let Some(up) = upscale {
         let up_output_view = up.output().image().view;
-        for (i, &set) in composite.sets.iter().enumerate() {
+        for (i, set) in composite.sets.iter().enumerate() {
             write_composite_set(
                 device,
                 set,
@@ -292,7 +292,7 @@ pub(super) fn build_taa_and_wire_scene_inputs(
     // after the re-wire above so they point at the merged pre-pass's views;
     // the 1x1 white fallback stands in when a world built no G-buffer / no
     // SSAO.
-    for (i, &set) in composite.sets.iter().enumerate() {
+    for (i, set) in composite.sets.iter().enumerate() {
         let channels = composite_channels(
             targets,
             screen.gbuffer.as_ref(),
@@ -307,6 +307,7 @@ pub(super) fn build_taa_and_wire_scene_inputs(
 
 #[derive(Clone, Copy)]
 pub(super) struct WorldEffectInputs<'a> {
+    pub(super) post_support: &'a PostSupport,
     pub(super) targets: &'a Targets,
     pub(super) descriptors: &'a Descriptors,
     pub(super) fx: &'a WorldFx,
@@ -343,6 +344,7 @@ pub(super) fn build_world_effects(
     } = *gpu;
     let (device, alloc, graphics_queue) = (&hw.device, &hw.alloc, hw.graphics_queue);
     let WorldEffectInputs {
+        post_support,
         targets,
         descriptors,
         fx,
@@ -415,9 +417,9 @@ pub(super) fn build_world_effects(
         None
     };
 
-    // Raymarched SDF volumes: per-volume pipelines + the shared view ring,
-    // descriptor pool, and scene snapshot. `None` when the world
-    // declares no `SdfVolume`, so the Raymarch pass is omitted from the frame graph.
+    // Raymarched SDF volumes: per-volume pipelines + the shared view ring and
+    // scene snapshot. `None` when the world declares no `SdfVolume`, so the
+    // Raymarch pass is omitted from the frame graph.
     let raymarch = RaymarchResources::try_new(
         crate::vulkan::raymarch::RaymarchDeviceContext {
             alloc,
@@ -561,6 +563,7 @@ pub(super) fn build_world_effects(
                 command_pool,
                 queue: graphics_queue,
             },
+            &shared_post_device(gpu, post_support, scene, descriptors),
             crate::vulkan::transparent::TransparentBuildConfig {
                 frames,
                 msaa_samples,

@@ -208,7 +208,10 @@ impl EditorHook {
         if let Some(focus) = focus {
             self.form.focus = focus;
         }
-        if self.open_form_menu().is_some() && !form_panel::menu_open(world) {
+        if self.open_form_menu().is_some()
+            && !form_panel::menu_open(world)
+            && !self.pick_pending(world, form_panel::MENU_PICK)
+        {
             self.close_form_menus();
         }
     }

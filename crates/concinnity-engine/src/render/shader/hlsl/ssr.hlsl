@@ -169,7 +169,7 @@ float4 ssr_resolve_fragment([[vk::location(0)]] float2 uv : TEXCOORD0) : SV_Targ
         // which the probe box-projection needs.
         float3 world_pos = mul(params.inv_view, float4(p, 1.0)).xyz;
         probe = probe_mask_specular(probe_mask_at(uv, world_pos), world_pos, r_world,
-                                    probe_lod(roughness), sky_share);
+                                    probe_lod(roughness), reflection_sweep(r_world), sky_share);
     }
     float3 env = probe * params.pre_exposure;
     if (sky_share > 0.0)

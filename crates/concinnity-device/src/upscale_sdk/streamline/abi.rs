@@ -405,6 +405,7 @@ impl Resource {
 
     /// Chain `range` onto the resource; the resource then borrows it by
     /// address.
+    #[cfg(backend_vk)]
     pub(crate) fn with_subresource(mut self, range: &SubresourceRange) -> Self {
         self.base.next = (&raw const range.base).cast_mut();
         self
@@ -414,6 +415,7 @@ impl Resource {
 /// `sl::SubresourceRange`: the Vulkan subresource a tagged image's view
 /// covers, chained onto its `Resource`. Without one Streamline assumes the
 /// whole color aspect.
+#[cfg(backend_vk)]
 #[repr(C)]
 pub(crate) struct SubresourceRange {
     base: BaseStructure,
@@ -424,6 +426,7 @@ pub(crate) struct SubresourceRange {
     pub(crate) layer_count: u32,
 }
 
+#[cfg(backend_vk)]
 impl SubresourceRange {
     const TYPE: StructType = StructType::new(
         0x8d4c_316c,
@@ -761,6 +764,11 @@ mod tests {
         assert_eq!(offset_of!(ResourceTag, lifecycle), 44);
         assert_eq!(size_of::<ResourceTag>(), 64);
         assert_eq!(size_of::<ViewportHandle>(), 40);
+    }
+
+    #[cfg(backend_vk)]
+    #[test]
+    fn subresource_range_layout() {
         assert_eq!(offset_of!(SubresourceRange, aspect_mask), 32);
         assert_eq!(offset_of!(SubresourceRange, layer_count), 48);
         assert_eq!(size_of::<SubresourceRange>(), 56);

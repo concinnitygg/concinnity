@@ -171,7 +171,6 @@ mod tests {
 
     #[test]
     fn a_world_mesh_exports_with_its_targets_and_joints() {
-        let _guard = crate::test_support::lock();
         crate::test_support::isolate_state_dir();
         let glb = export_world_mesh(&prism_world(false), "prism", false).expect("export");
         let doc = json_chunk(&glb);
@@ -194,7 +193,6 @@ mod tests {
 
     #[test]
     fn a_baking_shape_is_disarmed_so_targets_still_export() {
-        let _guard = crate::test_support::lock();
         crate::test_support::isolate_state_dir();
         let glb = export_world_mesh(&prism_world(true), "prism", false).expect("export");
         let doc = json_chunk(&glb);
@@ -206,7 +204,6 @@ mod tests {
 
     #[test]
     fn a_baked_export_folds_the_shape_and_drops_the_targets() {
-        let _guard = crate::test_support::lock();
         crate::test_support::isolate_state_dir();
         let glb = export_world_mesh(&prism_world(false), "prism", true).expect("export");
         let doc = json_chunk(&glb);
@@ -224,7 +221,6 @@ mod tests {
 
     #[test]
     fn export_errors_name_the_missing_pieces() {
-        let _guard = crate::test_support::lock();
         crate::test_support::isolate_state_dir();
         let err = export_world_mesh(&prism_world(false), "ghost", false).unwrap_err();
         assert!(err.contains("no asset named 'ghost'"), "{err}");

@@ -30,6 +30,7 @@ use crate::settings::SettingKey;
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct HitRegion {

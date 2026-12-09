@@ -343,6 +343,7 @@ mod tests {
             pos,
             color: [1.0; 3],
             uv,
+            normal: None,
         };
         Mesh {
             vertices: alloc::vec![

@@ -171,6 +171,7 @@ impl Pyramid {
             format: PYRAMID_FORMAT,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let mips: Vec<wgpu::TextureView> = (0..mip_count)
             .map(|mip| {

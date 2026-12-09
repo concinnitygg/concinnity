@@ -75,6 +75,7 @@ static SCENE_PROGRAMS: &[&ShaderProgram] = &[
     &shared::MOTION_SNAPSHOT,
     &shared::REFLECTION_SURFACE,
     &shared::REFLECTION_TEMPORAL,
+    &shared::REFLECTION_GLASS,
     &shared::REFLECTION_BLUR,
     &shared::REFLECTION_COMPOSITE,
     &shared::FOG_FROXEL,

@@ -612,7 +612,7 @@ mod tests {
         std::fs::write(
             &world,
             concat!(
-                r#"["Prop",{"$id":"bad_prop"}]"#,
+                r#"["InstancedProp",{"$id":"bad_prop"}]"#,
                 "\n",
                 r#"["Material",{"$id":"bad_mat","albedo":"ghost"}]"#,
                 "\n",

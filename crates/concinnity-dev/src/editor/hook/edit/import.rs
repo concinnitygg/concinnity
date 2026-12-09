@@ -126,7 +126,8 @@ impl EditorHook {
         }
         // Scene entries defer reading their file to the cook, which would
         // surface a typo only as a preview-rebuild log; catch it here instead.
-        if !Path::new(&path).is_file() {
+        let root = project_root();
+        if !root.join(&path).is_file() {
             let msg = format!("{path}: no such file");
             self.console_sink.error(&format!("import: {msg}"));
             self.import.status = Some(ImportStatus::Error(short_status(&msg)));
@@ -136,7 +137,7 @@ impl EditorHook {
             );
             return;
         }
-        let mut new_entries = match crate::authoring::entry_from_path(&path) {
+        let mut new_entries = match crate::authoring::entry_from_path_in(&root, &path) {
             Ok(entries) => entries,
             Err(e) => {
                 // The console keeps the full error; the status line clips it.
@@ -206,8 +207,9 @@ impl EditorHook {
     }
 }
 
-// The working directory, which imported paths are relative to and the picker
-// opens at.
+// The open project's content root, which imported paths are relative to and
+// the picker opens at. Never the working directory: the editor app is started
+// wherever the operating system likes.
 fn project_root() -> std::path::PathBuf {
-    std::env::current_dir().unwrap_or_default()
+    crate::project::root_or_cwd()
 }

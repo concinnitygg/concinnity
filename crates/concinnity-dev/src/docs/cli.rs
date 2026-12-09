@@ -161,16 +161,7 @@ fn prose(help: &str) -> String {
     help.split("\n\n")
         .map(super::prose::collapse_doc)
         .filter(|p| !p.is_empty())
-        .map(|p| {
-            let mut chars = p.chars();
-            let mut out: String = chars
-                .next()
-                .map_or_default(|c| c.to_uppercase().chain(chars).collect());
-            if !out.ends_with(['.', '!', '?']) {
-                out.push('.');
-            }
-            out
-        })
+        .map(|p| super::prose::sentence(&p))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -313,7 +304,8 @@ mod tests {
             );
         }
         assert!(page.contains("- `--[no-]vsync`: "), "{page}");
-        assert!(page.contains("- `--debug-port [<PORT>]`: "), "{page}");
+        assert!(!page.contains("## `concinnity edit`"), "{page}");
+        assert!(page.contains("- `--http [<PORT>]`: "), "{page}");
     }
 
     // The lines of the doc's ```sh blocks.

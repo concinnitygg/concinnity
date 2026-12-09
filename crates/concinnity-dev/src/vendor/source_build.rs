@@ -131,6 +131,16 @@ const DXC_SUBMODULES: [&str; 3] = [
 ];
 const DXC_SOURCE_LICENSES: [&str; 2] = ["LICENSE.TXT", "ThirdPartyNotices.txt"];
 
+// The macOS floor is the one Rust sets for Apple silicon, so a dxc shipped
+// beside the binaries never needs a newer macOS than they do.
+const DXC_OPTIONS: [&str; 5] = [
+    "-DHLSL_INCLUDE_TESTS=OFF",
+    "-DSPIRV_BUILD_TESTS=OFF",
+    "-DLLVM_INCLUDE_TESTS=OFF",
+    "-DCLANG_INCLUDE_TESTS=OFF",
+    "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0",
+];
+
 // Build dxc from the commit its release tags and three submodules: `dxc`,
 // `dxcompiler` and `dxildll` in Release. That costs a compile measured in
 // minutes (3.5 on a 12-core Apple silicon Mac), once per pin.
@@ -145,18 +155,9 @@ fn dxc(component: &Component, host: Host, work: &Path, staging: &Path) -> Result
 
     // Explicit values before `-C`: the cache script never overrides one.
     let cache = src.join("cmake/caches/PredefinedParams.cmake");
-    configure(
-        &src,
-        &tree,
-        &[
-            OsStr::new("-DHLSL_INCLUDE_TESTS=OFF"),
-            OsStr::new("-DSPIRV_BUILD_TESTS=OFF"),
-            OsStr::new("-DLLVM_INCLUDE_TESTS=OFF"),
-            OsStr::new("-DCLANG_INCLUDE_TESTS=OFF"),
-            OsStr::new("-C"),
-            cache.as_os_str(),
-        ],
-    )?;
+    let mut options: Vec<&OsStr> = DXC_OPTIONS.iter().map(OsStr::new).collect();
+    options.extend([OsStr::new("-C"), cache.as_os_str()]);
+    configure(&src, &tree, &options)?;
     build_targets(&tree, &["dxc", "dxildll"])?;
 
     let suffix = if host == Host::MacosArm64 {

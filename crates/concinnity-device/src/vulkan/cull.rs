@@ -34,18 +34,11 @@ use super::pipeline_desc::compute_pipeline;
 use super::pipeline_env::VkPipelineEnv;
 use crate::vulkan::builtin_shaders::{CULL_EARLY, CULL_LATE, CompileProgram as _};
 use crate::vulkan::record::Recorder;
+use crate::vulkan::set_pool::PooledSet;
 
 // Byte stride of one `VkDrawIndexedIndirectCommand` in the cull kernel's output.
 pub(in crate::vulkan) const INDIRECT_COMMAND_STRIDE: u32 =
     saturating_u32(size_of::<vk::DrawIndexedIndirectCommand>());
-
-// The most views one shadow pass culls: its cascades or its spot slices.
-const MAX_SHADOW_VIEWS: usize =
-    if render_types::NUM_SHADOW_CASCADES > render_types::MAX_SHADOWED_SPOTS {
-        render_types::NUM_SHADOW_CASCADES
-    } else {
-        render_types::MAX_SHADOWED_SPOTS
-    };
 
 // One shadow view to cull: the view, the light's frustum, and the smallest
 // caster it keeps.
@@ -71,8 +64,8 @@ impl<'a> ViewCull<'a> {
 // counts and status, the packing's set over them and the view's lists, and
 // the lists its draws read.
 pub(in crate::vulkan) struct ShadowCullView {
-    pub(in crate::vulkan) cull_set: vk::DescriptorSet,
-    pub(in crate::vulkan) compact_set: vk::DescriptorSet,
+    pub(in crate::vulkan) cull_set: PooledSet,
+    pub(in crate::vulkan) compact_set: PooledSet,
     pub(in crate::vulkan) lists: PooledBuffer,
     pub(in crate::vulkan) _status: PooledBuffer,
     pub(in crate::vulkan) _group_counts: PooledBuffer,
@@ -187,7 +180,7 @@ impl VkContext {
             vk::PipelineBindPoint::COMPUTE,
             layout,
             0,
-            std::slice::from_ref(&self.cull.cull_sets[frame_idx]),
+            [&self.cull.cull_sets[frame_idx]],
             &[],
         );
         // Hi-Z set 1: the pyramid and this frame's `CullHiz`. `hiz_enabled` stays 0
@@ -205,7 +198,7 @@ impl VkContext {
                 vk::PipelineBindPoint::COMPUTE,
                 layout,
                 1,
-                std::slice::from_ref(&hiz.read_sets[frame_idx]),
+                [&hiz.read_sets[frame_idx]],
                 &[],
             );
         }
@@ -213,7 +206,7 @@ impl VkContext {
         // One invocation per build-time object.
         let records = u32::saturating_from(self.state.draw.record_count());
         rec.dispatch_threads([records, 1, 1], CULL_GROUP);
-        if let (Some(&set), Some(lists)) = (
+        if let (Some(set), Some(lists)) = (
             self.cull.compact_sets.get(frame_idx),
             self.cull.indirect_buffers.get(frame_idx),
         ) {
@@ -343,9 +336,7 @@ impl VkContext {
         }
 
         rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, pipeline);
-        let mut passes = [CompactPass::default(); MAX_SHADOW_VIEWS];
-        let mut packed_views = 0;
-        for (pass, cull) in passes.iter_mut().zip(views.iter().flatten()) {
+        for cull in views.iter().flatten() {
             let view = cull.view;
             let packed = self.shadow_layout(view);
             let params = ShadowCullParams::new(
@@ -358,14 +349,17 @@ impl VkContext {
                 vk::PipelineBindPoint::COMPUTE,
                 layout,
                 0,
-                std::slice::from_ref(&view.cull_set),
+                [&view.cull_set],
                 &[],
             );
             rec.push_constants(layout, vk::ShaderStageFlags::COMPUTE, 0, &params);
             rec.dispatch_threads([packed.records, 1, 1], CULL_GROUP);
-            *pass = CompactPass {
-                set: view.compact_set,
-                lists: view.lists(),
+        }
+        let passes = views.iter().flatten().map(|cull| {
+            let packed = self.shadow_layout(cull.view);
+            CompactPass {
+                set: &cull.view.compact_set,
+                lists: cull.view.lists(),
                 params: GpuCompactParams {
                     object_count: packed.records,
                     bucket_count: 1,
@@ -373,10 +367,9 @@ impl VkContext {
                     drawn: CullStatus::DRAWN,
                     ..Default::default()
                 },
-            };
-            packed_views += 1;
-        }
-        self.encode_compactions(rec, &passes[..packed_views]);
+            }
+        });
+        self.encode_compactions(rec, passes);
         let barrier = vk::MemoryBarrier::default()
             .src_access_mask(vk::AccessFlags::SHADER_WRITE)
             .dst_access_mask(vk::AccessFlags::INDIRECT_COMMAND_READ);
@@ -443,7 +436,7 @@ impl VkContext {
             vk::PipelineBindPoint::COMPUTE,
             layout,
             0,
-            std::slice::from_ref(&self.cull.cull_sets_late[frame_idx]),
+            [&self.cull.cull_sets_late[frame_idx]],
             &[],
         );
         // The Hi-Z read set's UBO was written on the host above, before submission.
@@ -451,13 +444,13 @@ impl VkContext {
             vk::PipelineBindPoint::COMPUTE,
             layout,
             1,
-            std::slice::from_ref(&hiz.read_sets_late[frame_idx]),
+            [&hiz.read_sets_late[frame_idx]],
             &[],
         );
         rec.push_constants(layout, vk::ShaderStageFlags::COMPUTE, 0, &params);
         let records = u32::saturating_from(self.state.draw.record_count());
         rec.dispatch_threads([records, 1, 1], CULL_GROUP);
-        if let (Some(&set), Some(lists)) = (
+        if let (Some(set), Some(lists)) = (
             self.cull.compact_sets_late.get(frame_idx),
             self.cull.indirect_buffers_late.get(frame_idx),
         ) {

@@ -1,14 +1,13 @@
 //! Imports a binary FBX scene (v7.4 / v7.5) into engine-native assets. The
 //! scene is reduced to three flat lists: materials (with their resolved texture
 //! paths), geometry primitives (one per material group within a mesh, in
-//! geometry-local space), and props (one per scene node that carries geometry,
-//! holding the node's world transform decomposed into translation / Euler
-//! rotation / scale and the indices of its primitives).
+//! geometry-local space), and scene nodes (each with its parent, its transform
+//! under it, and the indices of its primitives).
 //!
 //! Only what the renderer needs is extracted: positions, the first UV set, and
 //! per-polygon material assignment. Normals and tangents are recomputed by the
 //! mesh build, so FBX normal layers are ignored. Geometry is kept in local space
-//! and the node transform travels on the prop, mirroring the glTF import.
+//! and the node transform travels on the node, mirroring the glTF import.
 //!
 //! FBX texture slots are mapped from the connection property they bind to:
 //! `DiffuseColor` -> albedo, `NormalMap` -> normal, `SpecularColor` -> packed ORM
@@ -17,6 +16,7 @@
 mod anim;
 #[cfg(test)]
 pub(super) mod fixtures;
+mod graph;
 mod skin;
 
 pub(crate) use anim::fbx_animation_names;
@@ -24,13 +24,14 @@ pub use anim::import_fbx_animation;
 use concinnity_core::math::{SaturatingFrom, narrow_f32};
 use concinnity_engine::components::VertexData;
 use concinnity_engine::transform::{
-    IDENTITY, Mat4, decompose, euler_yxz_from_quat, mat4_mul, mat4_transform_point,
+    IDENTITY, Mat4, Transform, decompose, euler_yxz_from_quat, mat4_mul,
 };
 use fbxcel::low::v7400::AttributeValue;
 use fbxcel::tree::any::AnyTree;
 use fbxcel::tree::v7400::NodeHandle;
+use graph::{Kind, ObjectGraph};
 pub(crate) use skin::import_skinned_fbx;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 
 use crate::import::NEUTRAL_COLOR;
@@ -66,20 +67,20 @@ pub(crate) struct FbxPrimitive {
     pub material: Option<usize>,
 }
 
-/// A scene node carrying geometry: a world transform plus the primitives drawn
-/// at that transform.
-pub(crate) struct FbxProp {
-    /// The prop's name in the FBX document.
+/// A scene node: where it stands under its parent, and the geometry drawn there.
+pub(crate) struct FbxNode {
+    /// The node's name in the FBX document.
     pub name: String,
-    /// World-space position.
-    pub position: [f32; 3],
-    /// YXZ Euler rotation in degrees.
-    pub rotation_deg: [f32; 3],
-    /// Per-axis scale.
-    pub scale: [f32; 3],
+    /// Index into the scene's node list of the node above, if any.
+    pub parent: Option<usize>,
+    /// Placement relative to the parent.
+    pub local: Transform,
+    /// Further offset of the node's own geometry, which its children do not
+    /// inherit. `None` when there is none.
+    pub geometric: Option<Transform>,
     /// Indices into the scene's primitive list.
     pub primitives: Vec<usize>,
-    /// Rank of this prop's geometry among the file's skin-deformed geometries,
+    /// Rank of this node's geometry among the file's skin-deformed geometries,
     /// in Geometry declaration order, or `None` when it is static. Matches the
     /// `skin_index` the skinned importer selects on.
     pub skin_index: Option<usize>,
@@ -91,10 +92,8 @@ pub(crate) struct FbxScene {
     pub materials: Vec<FbxMaterial>,
     /// Primitives declared by the document.
     pub primitives: Vec<FbxPrimitive>,
-    /// Props declared by the document.
-    pub props: Vec<FbxProp>,
-    /// World-space bounding box (min, max) of all geometry, for framing a camera.
-    pub aabb: Option<([f32; 3], [f32; 3])>,
+    /// Nodes in declaration order, where a child can precede its parent.
+    pub nodes: Vec<FbxNode>,
 }
 
 // Raw geometry of a primitive (clones out of the parsed scene), in the same
@@ -162,12 +161,8 @@ fn child_str<'a>(n: &NodeHandle<'a>, name: &str) -> Option<&'a str> {
         .and_then(|c| c.attributes().first().and_then(attr_str))
 }
 
-// Object id (first attribute) and clean name (second attribute, trimmed at the
-// FBX `name\0\u{1}Class` separator).
-fn object_id(n: &NodeHandle<'_>) -> Option<i64> {
-    n.attributes().first().and_then(attr_i64)
-}
-
+// An object's clean name (second attribute, trimmed at the FBX
+// `name\0\u{1}Class` separator).
 fn object_name(n: &NodeHandle<'_>) -> String {
     n.attributes()
         .get(1)
@@ -271,11 +266,6 @@ fn rot_ordered(r_deg: [f64; 3], order: i32) -> Mat4 {
     mat4_mul(c, mat4_mul(b, a))
 }
 
-// Compose an FBX node transform T * R * S with XYZ rotation order.
-fn trs_matrix(t: [f64; 3], r_deg: [f64; 3], s: [f64; 3]) -> Mat4 {
-    mat4_mul(translate(t), mat4_mul(rot_ordered_xyz(r_deg), scale_mat(s)))
-}
-
 // Scene-pose local transform of a node including its PreRotation and
 // RotationOrder: T * Rpre * R * S. Used for skeleton joints that carry no
 // cluster bind matrix.
@@ -292,30 +282,36 @@ fn node_scene_local(model: &NodeHandle<'_>) -> Mat4 {
     mat4_mul(translate(t), mat4_mul(rot, scale_mat(s)))
 }
 
-// (node-local matrix, geometric-offset matrix) for a Model node.
-fn local_matrices(model: &NodeHandle<'_>) -> (Mat4, Mat4) {
-    let Some(p70) = model.first_child_by_name("Properties70") else {
-        return (IDENTITY, IDENTITY);
-    };
-    let t = prop_vec3(&p70, "Lcl Translation").unwrap_or([0.0, 0.0, 0.0]);
-    let r = prop_vec3(&p70, "Lcl Rotation").unwrap_or([0.0, 0.0, 0.0]);
-    let s = prop_vec3(&p70, "Lcl Scaling").unwrap_or([1.0, 1.0, 1.0]);
-    let gt = prop_vec3(&p70, "GeometricTranslation").unwrap_or([0.0, 0.0, 0.0]);
-    let gr = prop_vec3(&p70, "GeometricRotation").unwrap_or([0.0, 0.0, 0.0]);
-    let gs = prop_vec3(&p70, "GeometricScaling").unwrap_or([1.0, 1.0, 1.0]);
-    (trs_matrix(t, r, s), trs_matrix(gt, gr, gs))
+// The translation, XYZ rotation and scale of `model` under the three property
+// names given, or `None` when it sets none of them.
+fn placement(model: &NodeHandle<'_>, names: [&str; 3]) -> Option<Transform> {
+    let p70 = model.first_child_by_name("Properties70")?;
+    let [translation, rotation, scale] = names.map(|name| prop_vec3(&p70, name));
+    if translation.is_none() && rotation.is_none() && scale.is_none() {
+        return None;
+    }
+    let (_, turn, _) = decompose(rot_ordered_xyz(rotation.unwrap_or_default()));
+    Some(Transform {
+        position: translation.unwrap_or_default().map(narrow_f32),
+        rotation_deg: euler_yxz_from_quat(turn),
+        scale: scale.unwrap_or([1.0; 3]).map(narrow_f32),
+    })
 }
 
-// World matrix of a model, walking the parent chain (depth is shallow in
-// practice; most nodes parent directly to the scene root id 0).
-fn world_matrix(id: i64, locals: &HashMap<i64, (Mat4, Mat4)>, parents: &HashMap<i64, i64>) -> Mat4 {
-    let local = locals.get(&id).map_or(IDENTITY, |x| x.0);
-    match parents.get(&id) {
-        Some(&p) if p != 0 && locals.contains_key(&p) => {
-            mat4_mul(world_matrix(p, locals, parents), local)
-        }
-        _ => local,
-    }
+// Where a Model node stands under its parent.
+fn local_transform(model: &NodeHandle<'_>) -> Transform {
+    let names = ["Lcl Translation", "Lcl Rotation", "Lcl Scaling"];
+    placement(model, names).unwrap_or_default()
+}
+
+// The offset of a Model node's own geometry, when it has one.
+fn geometric_transform(model: &NodeHandle<'_>) -> Option<Transform> {
+    let names = [
+        "GeometricTranslation",
+        "GeometricRotation",
+        "GeometricScaling",
+    ];
+    placement(model, names).filter(|t| t.model_matrix() != IDENTITY)
 }
 
 // Whether an FBX-authored path is absolute on the machine that wrote it.
@@ -377,253 +373,129 @@ fn load_tree(path: &str) -> Result<fbxcel::tree::v7400::Tree, String> {
 pub(crate) fn parse_fbx(path: &str) -> Result<FbxScene, String> {
     let tree = load_tree(path)?;
     let root = tree.root();
-    let objects = root
-        .first_child_by_name("Objects")
-        .ok_or_else(|| format!("'{path}': FBX has no Objects section"))?;
+    let graph = ObjectGraph::read(&root, path)?;
+    let fbx_dir = Path::new(path).parent().unwrap_or_else(|| Path::new("."));
+    let (materials, material_index) = read_materials(&graph, fbx_dir);
 
-    // Index objects by id and type.
-    let mut geom_by_id: HashMap<i64, NodeHandle<'_>> = HashMap::new();
-    let mut geom_order: Vec<i64> = Vec::new();
-    let mut model_by_id: HashMap<i64, NodeHandle<'_>> = HashMap::new();
-    let mut material_by_id: HashMap<i64, NodeHandle<'_>> = HashMap::new();
-    let mut texture_by_id: HashMap<i64, NodeHandle<'_>> = HashMap::new();
-    let mut skin_ids: HashSet<i64> = HashSet::new();
-    for c in objects.children() {
-        let Some(id) = object_id(&c) else { continue };
-        match c.name() {
-            "Deformer" if c.attributes().get(2).and_then(attr_str) == Some("Skin") => {
-                skin_ids.insert(id);
-            }
-            "Geometry" => {
-                geom_by_id.insert(id, c);
-                geom_order.push(id);
-            }
-            "Model" => {
-                model_by_id.insert(id, c);
-            }
-            "Material" => {
-                material_by_id.insert(id, c);
-            }
-            "Texture" => {
-                texture_by_id.insert(id, c);
-            }
-            _ => {}
-        }
-    }
-
-    // Connections: object-object (hierarchy / geometry / material) and
-    // object-property (texture -> material slot).
-    let mut model_parent: HashMap<i64, i64> = HashMap::new();
-    let mut model_geometry: HashMap<i64, i64> = HashMap::new();
-    let mut model_materials: HashMap<i64, Vec<i64>> = HashMap::new();
-    let mut mat_textures: HashMap<i64, Vec<(i64, String)>> = HashMap::new();
-    let mut skinned_geoms: HashSet<i64> = HashSet::new();
-    if let Some(conns) = root.first_child_by_name("Connections") {
-        for c in conns.children_by_name("C") {
-            let a = c.attributes();
-            let ty = a.first().and_then(attr_str).unwrap_or("");
-            let (Some(child), Some(parent)) =
-                (a.get(1).and_then(attr_i64), a.get(2).and_then(attr_i64))
-            else {
-                continue;
-            };
-            match ty {
-                "OO" => {
-                    if model_by_id.contains_key(&child) {
-                        model_parent.insert(child, parent);
-                    }
-                    if geom_by_id.contains_key(&child) && model_by_id.contains_key(&parent) {
-                        model_geometry.insert(parent, child);
-                    }
-                    if material_by_id.contains_key(&child) && model_by_id.contains_key(&parent) {
-                        model_materials.entry(parent).or_default().push(child);
-                    }
-                    if skin_ids.contains(&child) && geom_by_id.contains_key(&parent) {
-                        skinned_geoms.insert(parent);
-                    }
-                }
-                "OP" if texture_by_id.contains_key(&child)
-                    && material_by_id.contains_key(&parent) =>
-                {
-                    let prop = a.get(3).and_then(attr_str).unwrap_or("").to_string();
-                    mat_textures.entry(parent).or_default().push((child, prop));
-                }
-                _ => {}
-            }
-        }
-    }
-
-    let fbx_dir = Path::new(path)
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .to_path_buf();
-
-    // Materials, in object-declaration order (deterministic).
-    let mut material_index: HashMap<i64, usize> = HashMap::new();
-    let mut materials: Vec<FbxMaterial> = Vec::new();
-    for c in objects.children().filter(|c| c.name() == "Material") {
-        let Some(id) = object_id(&c) else { continue };
-        let p70 = c.first_child_by_name("Properties70");
-        let diffuse = p70
-            .and_then(|p| prop_vec3(&p, "DiffuseColor"))
-            .map_or([1.0, 1.0, 1.0], |v| {
-                [narrow_f32(v[0]), narrow_f32(v[1]), narrow_f32(v[2])]
-            });
-        let emissive_factor = p70
-            .and_then(|p| prop_vec3(&p, "EmissiveColor").or_else(|| prop_vec3(&p, "Emissive")))
-            .map_or([0.0, 0.0, 0.0], |v| {
-                [narrow_f32(v[0]), narrow_f32(v[1]), narrow_f32(v[2])]
-            });
-        // Opacity: `Opacity` (1 = opaque) preferred; else `TransparencyFactor`
-        // (0 = opaque, so invert). Absent -> fully opaque.
-        let opacity = p70
-            .and_then(|p| {
-                prop_scalar(&p, "Opacity")
-                    .or_else(|| prop_scalar(&p, "TransparencyFactor").map(|t| 1.0 - t))
-            })
-            .map_or(1.0, |v| narrow_f32(v.clamp(0.0, 1.0)));
-
-        let mut mat = FbxMaterial {
-            name: object_name(&c),
-            albedo: None,
-            normal: None,
-            orm: None,
-            emissive: None,
-            diffuse,
-            emissive_factor,
-            opacity,
-        };
-        if let Some(texs) = mat_textures.get(&id) {
-            for (tex_id, prop) in texs {
-                let Some(tex) = texture_by_id.get(tex_id) else {
-                    continue;
-                };
-                let path = resolve_texture_path(tex, &fbx_dir);
-                match prop.as_str() {
-                    "DiffuseColor" => mat.albedo = path,
-                    "NormalMap" => mat.normal = path,
-                    "SpecularColor" => mat.orm = path,
-                    "EmissiveColor" => mat.emissive = path,
-                    _ => {}
-                }
-            }
-        }
-        material_index.insert(id, materials.len());
-        materials.push(mat);
-    }
-
-    // Per-model local matrices (computed once for the world walk).
-    let locals: HashMap<i64, (Mat4, Mat4)> = model_by_id
-        .iter()
-        .map(|(id, h)| (*id, local_matrices(h)))
+    let model_parent: HashMap<i64, i64> = graph.links(Kind::Model, Kind::Model).collect();
+    let model_geometry: HashMap<i64, i64> = graph
+        .links(Kind::Geometry, Kind::Model)
+        .map(|(geometry, model)| (model, geometry))
         .collect();
-
-    // Skin selector ranks, in Geometry declaration order so they agree with
-    // the skinned importer's own scan.
-    let skin_rank: HashMap<i64, usize> = geom_order
-        .iter()
-        .filter(|g| skinned_geoms.contains(g))
+    let mut model_materials: HashMap<i64, Vec<Option<usize>>> = HashMap::new();
+    for (material, model) in graph.links(Kind::Material, Kind::Model) {
+        model_materials
+            .entry(model)
+            .or_default()
+            .push(material_index.get(&material).copied());
+    }
+    let node_index: HashMap<i64, usize> = graph
+        .objects(Kind::Model)
         .enumerate()
-        .map(|(rank, id)| (*id, rank))
+        .map(|(i, (id, _))| (id, i))
+        .collect();
+    let skin_rank: HashMap<i64, usize> = graph
+        .skinned_geometries()
+        .into_iter()
+        .enumerate()
+        .map(|(rank, (geometry, _))| (geometry, rank))
         .collect();
 
-    // Props + primitives, iterating models in object order for a stable
-    // primitive index space (desugar and `cn add` must agree).
+    // Models are visited in object order for a stable primitive index space
+    // (desugar and the scene expansion must agree).
     let mut primitives: Vec<FbxPrimitive> = Vec::new();
-    let mut props: Vec<FbxProp> = Vec::new();
-    let mut aabb: Option<([f32; 3], [f32; 3])> = None;
-    for model in objects.children().filter(|c| c.name() == "Model") {
-        let Some(model_id) = object_id(&model) else {
-            continue;
-        };
-        let Some(geom_id) = model_geometry.get(&model_id) else {
-            continue;
-        };
-        let Some(geom) = geom_by_id.get(geom_id) else {
-            continue;
-        };
-
-        let node_world = world_matrix(model_id, &locals, &model_parent);
-        let geometric = locals.get(&model_id).map_or(IDENTITY, |x| x.1);
-        let mesh_world = mat4_mul(node_world, geometric);
-        let (position, quat, scale) = decompose(mesh_world);
-        let rotation_deg = euler_yxz_from_quat(quat);
-
-        let local_mats: Vec<Option<usize>> = model_materials
-            .get(&model_id)
-            .map_or_default(|ids| ids.iter().map(|m| material_index.get(m).copied()).collect());
-
-        let groups = extract_geometry_groups(geom, &local_mats);
-        let mut prim_indices = Vec::new();
-        for (material, vertices, indices) in groups {
-            if vertices.is_empty() || indices.is_empty() {
-                continue;
-            }
-            expand_aabb(&mut aabb, &vertices, mesh_world);
-            prim_indices.push(primitives.len());
-            primitives.push(FbxPrimitive {
-                vertices,
-                indices,
-                material,
-            });
+    let mut nodes: Vec<FbxNode> = Vec::with_capacity(node_index.len());
+    for (model_id, model) in graph.objects(Kind::Model) {
+        let geometry_id = model_geometry.get(&model_id);
+        let first = primitives.len();
+        if let Some(geometry) = geometry_id.and_then(|&id| graph.get(Kind::Geometry, id)) {
+            let local_mats = model_materials.get(&model_id).map_or_default(Vec::as_slice);
+            primitives.extend(
+                extract_geometry_groups(&geometry, local_mats)
+                    .into_iter()
+                    .filter(|(_, vertices, indices)| !vertices.is_empty() && !indices.is_empty())
+                    .map(|(material, vertices, indices)| FbxPrimitive {
+                        vertices,
+                        indices,
+                        material,
+                    }),
+            );
         }
-        if prim_indices.is_empty() {
-            continue;
-        }
-        props.push(FbxProp {
+        nodes.push(FbxNode {
             name: object_name(&model),
-            position,
-            rotation_deg,
-            scale,
-            primitives: prim_indices,
-            skin_index: skin_rank.get(geom_id).copied(),
+            parent: model_parent
+                .get(&model_id)
+                .and_then(|p| node_index.get(p))
+                .copied(),
+            local: local_transform(&model),
+            geometric: geometric_transform(&model),
+            primitives: (first..primitives.len()).collect(),
+            skin_index: geometry_id.and_then(|id| skin_rank.get(id)).copied(),
         });
     }
 
     Ok(FbxScene {
         materials,
         primitives,
-        props,
-        aabb,
+        nodes,
     })
 }
 
-// Expand `aabb` to include a primitive's vertices after `world` transform. The
-// primitive's local min/max is transformed at all eight corners so any rotation
-// or non-uniform scale is captured.
-fn expand_aabb(aabb: &mut Option<([f32; 3], [f32; 3])>, vertices: &[VertexData], world: Mat4) {
-    if vertices.is_empty() {
-        return;
+// Every material in declaration order, and its index in that list by object id.
+fn read_materials(
+    graph: &ObjectGraph<'_>,
+    fbx_dir: &Path,
+) -> (Vec<FbxMaterial>, HashMap<i64, usize>) {
+    let mut index: HashMap<i64, usize> = HashMap::new();
+    let mut materials: Vec<FbxMaterial> = Vec::new();
+    for (id, node) in graph.objects(Kind::Material) {
+        index.insert(id, materials.len());
+        materials.push(read_material(&node));
     }
-    let mut lo = [f32::MAX; 3];
-    let mut hi = [f32::MIN; 3];
-    for v in vertices {
-        for i in 0..3 {
-            lo[i] = lo[i].min(v.pos[i]);
-            hi[i] = hi[i].max(v.pos[i]);
-        }
+    for (texture, material, property) in graph.property_links(Kind::Texture, Kind::Material) {
+        let Some(material) = index.get(&material).and_then(|&i| materials.get_mut(i)) else {
+            continue;
+        };
+        let slot = match property {
+            "DiffuseColor" => &mut material.albedo,
+            "NormalMap" => &mut material.normal,
+            "SpecularColor" => &mut material.orm,
+            "EmissiveColor" => &mut material.emissive,
+            _ => continue,
+        };
+        *slot = graph
+            .get(Kind::Texture, texture)
+            .and_then(|t| resolve_texture_path(&t, fbx_dir));
     }
-    let corners = [
-        [lo[0], lo[1], lo[2]],
-        [hi[0], lo[1], lo[2]],
-        [lo[0], hi[1], lo[2]],
-        [hi[0], hi[1], lo[2]],
-        [lo[0], lo[1], hi[2]],
-        [hi[0], lo[1], hi[2]],
-        [lo[0], hi[1], hi[2]],
-        [hi[0], hi[1], hi[2]],
-    ];
-    for c in corners {
-        let w = mat4_transform_point(&world, c);
-        match aabb {
-            None => *aabb = Some((w, w)),
-            Some((min, max)) => {
-                for i in 0..3 {
-                    min[i] = min[i].min(w[i]);
-                    max[i] = max[i].max(w[i]);
-                }
-            }
-        }
+    (materials, index)
+}
+
+// A material's name and scalar factors, with no texture bound.
+fn read_material(node: &NodeHandle<'_>) -> FbxMaterial {
+    let p70 = node.first_child_by_name("Properties70");
+    let diffuse = p70
+        .and_then(|p| prop_vec3(&p, "DiffuseColor"))
+        .map_or([1.0; 3], |v| v.map(narrow_f32));
+    let emissive_factor = p70
+        .and_then(|p| prop_vec3(&p, "EmissiveColor").or_else(|| prop_vec3(&p, "Emissive")))
+        .map_or([0.0; 3], |v| v.map(narrow_f32));
+    // Opacity: `Opacity` (1 = opaque) preferred; else `TransparencyFactor`
+    // (0 = opaque, so invert). Absent -> fully opaque.
+    let opacity = p70
+        .and_then(|p| {
+            prop_scalar(&p, "Opacity")
+                .or_else(|| prop_scalar(&p, "TransparencyFactor").map(|t| 1.0 - t))
+        })
+        .map_or(1.0, |v| narrow_f32(v.clamp(0.0, 1.0)));
+    FbxMaterial {
+        name: object_name(node),
+        albedo: None,
+        normal: None,
+        orm: None,
+        emissive: None,
+        diffuse,
+        emissive_factor,
+        opacity,
     }
 }
 
@@ -742,6 +614,7 @@ fn extract_geometry_groups(
                     pos,
                     color: NEUTRAL_COLOR,
                     uv: lookup_uv(uv, uv_indexed, uv_index, pv),
+                    normal: None,
                 };
                 let i = u32::saturating_from(group.1.len());
                 group.1.push(vd);
@@ -774,6 +647,7 @@ mod tests {
     use super::*;
     use crate::import::fbx::fixtures as fx;
     use crate::import::fbx::fixtures::assert_vec3_eq;
+    use concinnity_engine::transform::mat4_transform_point;
 
     #[test]
     fn decode_pvi_marks_polygon_end() {
@@ -812,17 +686,6 @@ mod tests {
         assert!((m[1][2] - 1.0).abs() < 1e-6);
     }
 
-    // A pure translation decomposes back to the same position.
-    #[test]
-    fn trs_translation_round_trips() {
-        let m = trs_matrix([3.0, -2.0, 5.0], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
-        let (t, _q, s) = decompose(m);
-        assert!((t[0] - 3.0).abs() < 1e-4);
-        assert!((t[1] + 2.0).abs() < 1e-4);
-        assert!((t[2] - 5.0).abs() < 1e-4);
-        assert!((s[0] - 1.0).abs() < 1e-4);
-    }
-
     #[test]
     fn rot_y_90_maps_z_to_x() {
         assert_vec3_eq(
@@ -839,74 +702,13 @@ mod tests {
         );
     }
 
-    // TRS order: scale first, then rotate, then translate.
-    #[test]
-    fn trs_matrix_applies_scale_then_rotation_then_translation() {
-        let m = trs_matrix([1.0, 0.0, 0.0], [0.0, 0.0, 90.0], [2.0, 2.0, 2.0]);
-        // (1,0,0) scales to (2,0,0), rotates about Z to (0,2,0), then
-        // translates to (1,2,0).
-        assert_vec3_eq(mat4_transform_point(&m, [1.0, 0.0, 0.0]), [1.0, 2.0, 0.0]);
-    }
-
-    #[test]
-    fn world_matrix_chains_parent_transforms() {
-        let mut locals: HashMap<i64, (Mat4, Mat4)> = HashMap::new();
-        locals.insert(1, (translate([1.0, 0.0, 0.0]), IDENTITY));
-        locals.insert(2, (translate([2.0, 0.0, 0.0]), IDENTITY));
-        let mut parents: HashMap<i64, i64> = HashMap::new();
-        parents.insert(1, 0); // scene root
-        parents.insert(2, 1);
-        let w = world_matrix(2, &locals, &parents);
-        assert_vec3_eq(mat4_transform_point(&w, [0.0, 0.0, 0.0]), [3.0, 0.0, 0.0]);
-        // A root-parented node keeps its local transform.
-        let w = world_matrix(1, &locals, &parents);
-        assert_vec3_eq(mat4_transform_point(&w, [0.0, 0.0, 0.0]), [1.0, 0.0, 0.0]);
-    }
-
-    #[test]
-    fn world_matrix_of_an_unknown_id_is_identity() {
-        let locals = HashMap::new();
-        let parents = HashMap::new();
-        let w = world_matrix(42, &locals, &parents);
-        assert_vec3_eq(mat4_transform_point(&w, [5.0, 6.0, 7.0]), [5.0, 6.0, 7.0]);
-    }
-
-    #[test]
-    fn expand_aabb_ignores_empty_vertex_lists() {
-        let mut aabb = None;
-        expand_aabb(&mut aabb, &[], IDENTITY);
-        assert!(aabb.is_none());
-    }
-
     fn vert(pos: [f32; 3]) -> VertexData {
         VertexData {
             pos,
             color: NEUTRAL_COLOR,
             uv: [0.0, 0.0],
+            normal: None,
         }
-    }
-
-    #[test]
-    fn expand_aabb_merges_transformed_bounds() {
-        let mut aabb = None;
-        expand_aabb(
-            &mut aabb,
-            &[vert([-1.0, 0.0, 0.0]), vert([1.0, 1.0, 1.0])],
-            IDENTITY,
-        );
-        let (min, max) = aabb.expect("first primitive seeds the box");
-        assert_vec3_eq(min, [-1.0, 0.0, 0.0]);
-        assert_vec3_eq(max, [1.0, 1.0, 1.0]);
-
-        // A second primitive translated +10 on X widens the box.
-        expand_aabb(
-            &mut aabb,
-            &[vert([0.0, 0.0, 0.0]), vert([1.0, 0.0, 0.0])],
-            translate([10.0, 0.0, 0.0]),
-        );
-        let (min, max) = aabb.expect("merged box");
-        assert_vec3_eq(min, [-1.0, 0.0, 0.0]);
-        assert_vec3_eq(max, [11.0, 1.0, 1.0]);
     }
 
     #[test]
@@ -958,8 +760,7 @@ mod tests {
                 indices: vec![0, 1, 0],
                 material: None,
             }],
-            props: Vec::new(),
-            aabb: None,
+            nodes: Vec::new(),
         }
     }
 
@@ -1043,11 +844,9 @@ mod tests {
         let tree = fx::tree(&[fx::model(77, "Cube", "Mesh"), fx::node("Model")]);
         let mut models = tree.root().children_by_name("Model");
         let named = models.next().expect("first Model");
-        assert_eq!(object_id(&named), Some(77));
         assert_eq!(object_name(&named), "Cube");
-        // An attribute-less node has neither an id nor a name.
+        // An attribute-less node has no name.
         let bare = models.next().expect("second Model");
-        assert_eq!(object_id(&bare), None);
         assert_eq!(object_name(&bare), "");
     }
 
@@ -1161,30 +960,41 @@ mod tests {
     }
 
     #[test]
-    fn local_matrices_separate_the_node_and_geometric_transforms() {
+    fn a_model_keeps_its_own_transform_apart_from_its_geometrys() {
         let tree = fx::tree(&[
             fx::model(1, "Mesh", "Mesh").child(fx::properties70(vec![
-                fx::p_vec3("Lcl Translation", [5.0, 0.0, 0.0]),
+                fx::p_vec3("Lcl Translation", [1.0, 0.0, 0.0]),
+                fx::p_vec3("Lcl Rotation", [0.0, 0.0, 90.0]),
+                fx::p_vec3("Lcl Scaling", [-2.0, 2.0, 2.0]),
                 fx::p_vec3("GeometricTranslation", [0.0, 0.0, 2.0]),
                 fx::p_vec3("GeometricScaling", [2.0, 2.0, 2.0]),
             ])),
             fx::model(2, "Bare", "Null"),
+            fx::model(3, "Zeroed", "Mesh").child(fx::properties70(vec![fx::p_vec3(
+                "GeometricTranslation",
+                [0.0; 3],
+            )])),
         ]);
         let mut models = tree.root().children_by_name("Model");
-        let (local, geometric) = local_matrices(&models.next().expect("first Model"));
+        let model = models.next().expect("first Model");
+        let local = local_transform(&model);
+        assert_vec3_eq(local.scale, [-2.0, 2.0, 2.0]);
+        // Scaled to (-2, 0, 0), turned about Z to (0, -2, 0), then moved.
         assert_vec3_eq(
-            mat4_transform_point(&local, [0.0, 0.0, 0.0]),
-            [5.0, 0.0, 0.0],
+            mat4_transform_point(&local.model_matrix(), [1.0, 0.0, 0.0]),
+            [1.0, -2.0, 0.0],
         );
-        // The geometric offset is a transform of its own, not folded into the node.
+        let geometric = geometric_transform(&model).expect("an offset");
         assert_vec3_eq(
-            mat4_transform_point(&geometric, [1.0, 0.0, 0.0]),
+            mat4_transform_point(&geometric.model_matrix(), [1.0, 0.0, 0.0]),
             [2.0, 0.0, 2.0],
         );
 
-        let (local, geometric) = local_matrices(&models.next().expect("second Model"));
-        assert_eq!(local, IDENTITY);
-        assert_eq!(geometric, IDENTITY);
+        let bare = models.next().expect("second Model");
+        assert_eq!(local_transform(&bare).model_matrix(), IDENTITY);
+        assert!(geometric_transform(&bare).is_none());
+        // An offset that moves nothing is none at all.
+        assert!(geometric_transform(&models.next().expect("third Model")).is_none());
     }
 
     #[test]
@@ -1292,12 +1102,12 @@ mod tests {
         assert!((blue.opacity - 1.0).abs() < 1e-6);
         assert_eq!(blue.albedo, None);
 
-        assert_eq!(scene.props.len(), 1);
-        let prop = &scene.props[0];
-        assert_eq!(prop.name, "Cube");
-        assert_vec3_eq(prop.position, [5.0, 0.0, 0.0]);
-        assert_vec3_eq(prop.scale, [1.0, 1.0, 1.0]);
-        assert_eq!(prop.primitives, vec![0, 1]);
+        assert_eq!(scene.nodes.len(), 1);
+        let node = &scene.nodes[0];
+        assert_eq!(node.name, "Cube");
+        assert_vec3_eq(node.local.position, [5.0, 0.0, 0.0]);
+        assert_vec3_eq(node.local.scale, [1.0, 1.0, 1.0]);
+        assert_eq!(node.primitives, vec![0, 1]);
 
         // One primitive per material, ordered by material index.
         assert_eq!(scene.primitives.len(), 2);
@@ -1313,11 +1123,6 @@ mod tests {
         assert_eq!(first.vertices[1].uv, [1.0, 1.0]);
         assert_eq!(first.vertices[2].uv, [1.0, 0.0]);
         assert_vec3_eq(first.vertices[0].color, NEUTRAL_COLOR);
-
-        // The geometry is local; the AABB is the node-transformed box.
-        let (min, max) = scene.aabb.expect("aabb");
-        assert_vec3_eq(min, [5.0, 0.0, 0.0]);
-        assert_vec3_eq(max, [6.0, 1.0, 0.0]);
     }
 
     // A single-triangle mesh whose polygons carry the given material layer.
@@ -1387,11 +1192,10 @@ mod tests {
 
     #[test]
     fn parse_fbx_drops_polygons_with_fewer_than_three_corners() {
-        // Two corners produce no triangles, so the model contributes no prop.
+        // Two corners produce no triangles, so the model has nothing to draw.
         let scene = material_layer_scene(None, vec![0, -2], &[]);
         assert!(scene.primitives.is_empty());
-        assert!(scene.props.is_empty());
-        assert!(scene.aabb.is_none());
+        assert!(scene.nodes[0].primitives.is_empty());
     }
 
     #[test]
@@ -1406,7 +1210,7 @@ mod tests {
         let file = doc.write();
         let scene = parse_fbx(file.path()).expect("parse");
         assert!(scene.primitives.is_empty());
-        assert!(scene.props.is_empty());
+        assert!(scene.nodes[0].primitives.is_empty());
     }
 
     #[test]
@@ -1503,7 +1307,7 @@ mod tests {
         let scene = parse_fbx(file.path()).expect("parse");
         assert_eq!(scene.materials.len(), 1);
         assert_eq!(scene.materials[0].name, "Only");
-        assert!(scene.props.is_empty());
+        assert!(scene.nodes.is_empty());
     }
 
     #[test]
@@ -1533,7 +1337,7 @@ mod tests {
         ];
         let file = doc.write();
         let scene = parse_fbx(file.path()).expect("parse");
-        assert_eq!(scene.props.len(), 1);
+        assert_eq!(scene.nodes[0].primitives, [0]);
         assert_eq!(scene.primitives[0].material, Some(0));
         assert_eq!(scene.materials[0].albedo, None);
     }
@@ -1549,12 +1353,46 @@ mod tests {
         let file = fx::write(&[fx::objects(doc.objects)]);
         let scene = parse_fbx(file.path()).expect("parse");
         assert_eq!(scene.materials.len(), 1);
-        assert!(scene.props.is_empty());
+        assert!(scene.nodes[0].primitives.is_empty());
         assert!(scene.primitives.is_empty());
     }
 
+    // A bone is also linked to the cluster it drives, which is not its parent in
+    // the hierarchy.
     #[test]
-    fn parse_fbx_folds_the_parent_chain_into_the_prop_transform() {
+    fn parse_fbx_keeps_the_hierarchy_of_a_bone_bound_to_a_cluster() {
+        let at = |id, name, class, t| {
+            fx::model(id, name, class)
+                .child(fx::properties70(vec![fx::p_vec3("Lcl Translation", t)]))
+        };
+        let file = fx::write(&[
+            fx::objects(vec![
+                fx::geometry(
+                    1,
+                    "g",
+                    vec![0., 0., 0., 1., 0., 0., 0., 1., 0.],
+                    vec![0, 1, -3],
+                ),
+                at(10, "Root", "LimbNode", [5.0, 0.0, 0.0]),
+                at(11, "Hand", "LimbNode", [0.0, 2.0, 0.0]),
+                at(12, "Sword", "Mesh", [0.0, 0.0, 1.0]),
+                fx::cluster(20, "HandCluster", vec![], vec![]),
+            ]),
+            fx::connections(vec![
+                fx::oo(1, 12),
+                fx::oo(10, 0),
+                fx::oo(11, 10),
+                fx::oo(12, 11),
+                fx::oo(11, 20),
+            ]),
+        ]);
+        let scene = parse_fbx(file.path()).expect("parse");
+        let parents: Vec<Option<usize>> = scene.nodes.iter().map(|n| n.parent).collect();
+        assert_eq!(parents, [None, Some(0), Some(1)]);
+    }
+
+    #[test]
+    fn parse_fbx_keeps_each_node_under_its_parent() {
         let mut doc = fx::doc();
         doc.objects = vec![
             fx::geometry(
@@ -1581,7 +1419,9 @@ mod tests {
         ];
         let file = doc.write();
         let scene = parse_fbx(file.path()).expect("parse");
-        assert_eq!(scene.props.len(), 1);
-        assert_vec3_eq(scene.props[0].position, [1.0, 10.0, 0.0]);
+        assert_eq!(scene.nodes.len(), 2);
+        assert_eq!(scene.nodes[0].parent, Some(1));
+        assert_vec3_eq(scene.nodes[0].local.position, [1.0, 0.0, 0.0]);
+        assert_vec3_eq(scene.nodes[1].local.position, [0.0, 10.0, 0.0]);
     }
 }

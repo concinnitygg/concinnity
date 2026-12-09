@@ -15,14 +15,15 @@ use crate::vulkan::cull::{CullLayouts, build_cull_pipelines};
 use crate::vulkan::descriptor_layout::Binding;
 use crate::vulkan::init::InitGpu;
 use crate::vulkan::pipeline::CULL_PUSH_CONSTANT_BYTES;
-use crate::vulkan::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use crate::vulkan::resources::create_descriptor_set_layout;
+use crate::vulkan::set_pool::PooledSet;
 use crate::vulkan::set_writes::SetWrites;
 
 // The compute cull; `None`/empty when the bindless path is inactive.
 pub(super) struct ComputeCull {
     // The early pass only; the two-pass build fills in `pipeline_late`.
     pub(super) kernels: Option<CullKernels>,
-    pub(super) sets: Vec<vk::DescriptorSet>,
+    pub(super) sets: Vec<PooledSet>,
     pub(super) draw_args_buffers: Vec<crate::vulkan::allocator::PooledBuffer>,
     pub(super) indirect_buffers: Vec<crate::vulkan::allocator::PooledBuffer>,
     pub(super) status_buffers: Vec<crate::vulkan::allocator::PooledBuffer>,
@@ -33,7 +34,7 @@ pub(super) struct ComputeCull {
     // and each frame's early packing set.
     pub(super) compact: Option<crate::vulkan::compact::CompactKernels>,
     pub(super) group_count_buffers: Vec<crate::vulkan::allocator::PooledBuffer>,
-    pub(super) compact_sets: Vec<vk::DescriptorSet>,
+    pub(super) compact_sets: Vec<PooledSet>,
 }
 
 #[derive(Clone, Copy)]
@@ -128,7 +129,7 @@ pub(super) fn build_compute_cull(
     let mut packing = (None, Vec::new(), Vec::new());
     type CullPipelineResources = (
         Option<CullKernels>,
-        Vec<vk::DescriptorSet>,
+        Vec<PooledSet>,
         Vec<crate::vulkan::allocator::PooledBuffer>,
         Vec<crate::vulkan::allocator::PooledBuffer>,
         Vec<crate::vulkan::allocator::PooledBuffer>,
@@ -234,10 +235,10 @@ pub(super) fn build_compute_cull(
 
             // One cull set per frame: that frame's object / draw-args /
             // group-count buffers at bindings 0 / 1 / 2.
-            let set_layouts: Vec<_> = (0..frames).map(|_| set_layout.handle()).collect();
-            let sets =
-                alloc_descriptor_sets(device, descriptors.descriptor_pool.handle(), &set_layouts)?;
-            for (i, &set) in sets.iter().enumerate() {
+            let sets = descriptors
+                .descriptor_pool
+                .alloc(set_layout.handle(), frames)?;
+            for (i, set) in sets.iter().enumerate() {
                 SetWrites::new(set)
                     .storage_buffer(0, object_buffers[i].buffer(), object_buffer_size)
                     .storage_buffer(1, da_buffers[i].buffer(), draw_args_size)
@@ -253,14 +254,10 @@ pub(super) fn build_compute_cull(
 
             // The early packing: one set per frame over the same buffers.
             let compact = crate::vulkan::compact::build_compact_kernels(device, hot_reload)?;
-            let compact_layouts: Vec<_> =
-                (0..frames).map(|_| compact.set_layout.handle()).collect();
-            let compact_sets = alloc_descriptor_sets(
-                device,
-                descriptors.descriptor_pool.handle(),
-                &compact_layouts,
-            )?;
-            for (i, &set) in compact_sets.iter().enumerate() {
+            let compact_sets = descriptors
+                .descriptor_pool
+                .alloc(compact.set_layout.handle(), frames)?;
+            for (i, set) in compact_sets.iter().enumerate() {
                 crate::vulkan::compact::write_compact_set(
                     device,
                     set,

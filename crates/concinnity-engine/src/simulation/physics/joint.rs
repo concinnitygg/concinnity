@@ -4,7 +4,7 @@ use crate::components::{Prop, Vocabulary, vocabulary_synonyms};
 use crate::ecs::Ref;
 
 /// The constraint shape a `PhysicsJoint` declares.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Vocabulary)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Vocabulary, crate::blob::BlobForm)]
 pub enum PhysicsJointKind {
     /// All 6 degrees of freedom locked. The bodies move and rotate as one
     /// rigid assembly relative to their anchors. Use to weld two props
@@ -95,6 +95,7 @@ impl PhysicsJointKind {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct PhysicsJoint {

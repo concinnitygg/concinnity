@@ -3,69 +3,6 @@ use crate::authoring::registry::RegisteredType;
 use crate::build_only::expand::{asset_name, registered_type};
 use crate::ui::expand::expand_all;
 
-// Dump a probe world that opens one menu screen directly, for a real-GPU
-// screenshot probe (the headless probe cannot click through the menu). Picks
-// the screen from `CN_PROBE_TAB` (`menu` for the button list, else a settings
-// tab: video | audio | controls, default controls) and the settings breadth
-// from `CN_PROBE_PROFILE` (full | minimal, default full). It expands a
-// MainMenu, then flips the chosen Screen to `initial` so it shows at launch.
-// `#[ignore]`d: run explicitly, e.g.
-//   CN_PROBE_PROFILE=minimal CN_PROBE_TAB=video cargo test -p concinnity-cook \
-//       dump_settings_tab_probe_world -- --ignored
-// then `concinnity run -f app.jsonl` + the `screenshot` debug verb.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "an ignored probe takes its inputs from the shell that runs it"
-)]
-#[test]
-#[ignore = "writes a probe world for a manual screenshot"]
-fn dump_settings_tab_probe_world() {
-    let tab = std::env::var("CN_PROBE_TAB").unwrap_or_else(|_| "controls".to_string());
-    let profile = std::env::var("CN_PROBE_PROFILE").unwrap_or_else(|_| "full".to_string());
-    let out = std::env::var("CN_PROBE_OUT").unwrap_or_else(|_| "world.jsonl".to_string());
-    // The Minimal profile is the pause-menu shape, so give it the pause item
-    // list; Full keeps the bare default items.
-    let menu_args = if profile == "minimal" {
-        serde_json::json!({
-            "title": "Paused",
-            "settings_profile": "minimal",
-            "items": [
-                {"label": "Resume", "action": "hide"},
-                {"label": "Save", "action": {"story": "save"}},
-                {"label": "Load", "action": {"story": "load"}},
-                {"label": "Settings", "action": "settings"},
-                {"label": "Quit to Title", "action": "quit"},
-            ],
-        })
-    } else {
-        serde_json::json!({"title": "Probe", "settings_profile": profile})
-    };
-    let mut assets = vec![
-        serde_json::json!({"type":"Window","args":{"$id":"win","width":1280,"height":720}}),
-        serde_json::json!({"type":"GraphicsConfig","args":{"$id":"gfx"}}),
-        serde_json::json!({"type":"MainMenu","args": crate::authoring::world::args_with_id(menu_args, "main_menu")}),
-    ];
-    expand_all::<MainMenu>(&mut assets).unwrap();
-    // Show the chosen screen at launch (the menu screen for `menu`, else the
-    // named settings tab); every other Screen is off.
-    let target = if tab == "menu" {
-        "main_menu".to_string()
-    } else {
-        format!("main_menu_settings_{tab}")
-    };
-    for v in &mut assets {
-        if registered_type(v) == Some(RegisteredType::Screen) {
-            v["args"]["initial"] = serde_json::json!(asset_name(v) == target);
-        }
-    }
-    let mut body = String::new();
-    for v in &assets {
-        body.push_str(&serde_json::to_string(v).unwrap());
-        body.push('\n');
-    }
-    std::fs::write(&out, body).unwrap();
-}
-
 fn names(assets: &[serde_json::Value]) -> Vec<String> {
     assets.iter().map(asset_name).collect()
 }

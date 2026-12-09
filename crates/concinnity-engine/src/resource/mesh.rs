@@ -9,12 +9,16 @@ use alloc::vec::Vec;
 pub struct VertexData {
     /// Vertex position `[x, y, z]` in model space.
     pub pos: [f32; 3],
-    /// Vertex color `[r, g, b]` in [0, 1]. Use `[0.75, 0.74, 0.72]` for a
-    /// neutral surface that takes the material albedo.
+    /// Vertex color `[r, g, b]` in [0, 1], multiplied into the material
+    /// albedo. Use `[1, 1, 1]` to leave the albedo as it is.
     pub color: [f32; 3],
     /// Texture coordinates in [0, 1] space.  Defaults to [0, 0] when omitted.
     #[serde(default)]
     pub uv: [f32; 2],
+    /// Vertex normal `[x, y, z]` in model space. When omitted, the build
+    /// averages the normals of the triangles that share the vertex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal: Option<[f32; 3]>,
 }
 
 /// Raw geometry. Supply `vertices` and `indices` directly, or import them from
@@ -24,11 +28,11 @@ pub struct VertexData {
 /// architectural details, signage, or any form a generator cannot
 /// produce. For standard shapes use [`ProceduralMesh`](#proceduralmesh).
 ///
-/// Normals and tangents are computed automatically at build time.
-/// **Do not supply normals or tangents.**
+/// A vertex that gives no `normal` takes the average of the triangles sharing
+/// it. Tangents are always computed at build time.
 ///
-/// **Vertex color:** use `[0.75, 0.74, 0.72]` for a neutral surface that takes
-/// the material albedo, or `[1, 1, 1]` to pass through unmodified.
+/// **Vertex color:** multiplied into the material albedo. Use `[1, 1, 1]` to
+/// leave the albedo as it is.
 ///
 /// **Winding:** triangles must be counter-clockwise when viewed from the front.
 /// Reversed winding = invisible face.
@@ -55,7 +59,8 @@ pub struct Mesh {
     /// import, one Mesh per chunk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chunk_index: Option<u32>,
-    /// Vertex list.  Each vertex: `{"pos":[x,y,z], "color":[r,g,b], "uv":[u,v]}`.
+    /// Vertex list.  Each vertex: `{"pos":[x,y,z], "color":[r,g,b], "uv":[u,v]}`,
+    /// with an optional `"normal":[x,y,z]`.
     pub vertices: Vec<VertexData>,
     /// Triangle index list (16-bit values).
     pub indices: Vec<u16>,

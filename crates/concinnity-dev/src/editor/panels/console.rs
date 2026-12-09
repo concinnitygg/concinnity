@@ -1,6 +1,6 @@
 //! The Console panel's core: the bounded log ring, the shared sink other editor
-//! code (and worker threads) push lines into, a tracing layer mirroring this
-//! crate's events into that sink, the slash-command parser, and the /del name
+//! code (and worker threads) push lines into, the mirror of this crate's log
+//! events into that sink, the slash-command parser, and the /del name
 //! autocomplete matcher. Everything here is pure or lock-guarded state; the
 //! panel layout lives in `console_panel.rs` and the actions in
 //! `hook/edit/console.rs`.
@@ -75,9 +75,9 @@ impl ConsoleLog {
     }
 }
 
-// The shared handle to the log: cloned into worker threads and the tracing
-// layer, and read by the panel each frame. A poisoned lock drops the line
-// rather than panicking the frame loop.
+// The shared handle to the log: cloned into worker threads and the process log,
+// and read by the panel each frame. A poisoned lock drops the line rather than
+// panicking the frame loop.
 #[derive(Clone)]
 pub(crate) struct ConsoleSink(Arc<Mutex<ConsoleLog>>);
 
@@ -94,7 +94,7 @@ impl ConsoleSink {
         }
     }
 
-    // Never blocks: the tracing layer may fire from any thread mid-frame, and
+    // Never blocks: an event may be logged from any thread mid-frame, and
     // losing a mirrored line beats stalling whoever holds the lock.
     fn push_nonblocking(&self, severity: Severity, text: &str) {
         if let Ok(mut log) = self.0.try_lock() {
@@ -133,12 +133,6 @@ impl ConsoleSink {
     }
 }
 
-// A tracing layer mirroring this crate's INFO+ events into the console sink,
-// bounded and non-blocking.
-struct ConsoleTracingLayer {
-    sink: ConsoleSink,
-}
-
 struct MessageVisitor(String);
 
 impl tracing::field::Visit for MessageVisitor {
@@ -154,12 +148,9 @@ impl tracing::field::Visit for MessageVisitor {
     }
 }
 
-impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for ConsoleTracingLayer {
-    fn on_event(
-        &self,
-        event: &tracing::Event<'_>,
-        _ctx: tracing_subscriber::layer::Context<'_, S>,
-    ) {
+impl ConsoleSink {
+    // Show a logged event's message, dropping it rather than blocking.
+    pub(crate) fn mirror(&self, event: &tracing::Event<'_>) {
         let mut visitor = MessageVisitor(String::new());
         event.record(&mut visitor);
         if visitor.0.is_empty() {
@@ -170,40 +161,8 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for ConsoleTracingLaye
             tracing::Level::WARN => Severity::Warn,
             _ => Severity::Info,
         };
-        self.sink.push_nonblocking(severity, &visitor.0);
+        self.push_nonblocking(severity, &visitor.0);
     }
-}
-
-// Install the editor's tracing subscriber: the stderr formatter (unless
-// `quiet`) plus the console mirror. A no-op if one is already installed.
-#[expect(
-    clippy::let_underscore_must_use,
-    reason = "a subscriber already installed takes precedence"
-)]
-pub(crate) fn install_tracing(sink: ConsoleSink, quiet: bool) {
-    use tracing_subscriber::layer::SubscriberExt;
-    use tracing_subscriber::util::SubscriberInitExt;
-    use tracing_subscriber::{EnvFilter, Layer};
-
-    let default = if cfg!(debug_assertions) {
-        "info"
-    } else {
-        "warn"
-    };
-    let fmt = (!quiet).then(|| {
-        tracing_subscriber::fmt::layer().with_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default)),
-        )
-    });
-    let mirror =
-        ConsoleTracingLayer { sink }.with_filter(tracing_subscriber::filter::filter_fn(|meta| {
-            meta.target().starts_with("concinnity_dev") && *meta.level() <= tracing::Level::INFO
-        }));
-    let _ = tracing_subscriber::registry()
-        .with(fmt)
-        .with(mirror)
-        .with(concinnity_runtime::crash::RingLayer)
-        .try_init();
 }
 
 // A parsed console input line. (`PartialEq` only: /snap carries a float step.)

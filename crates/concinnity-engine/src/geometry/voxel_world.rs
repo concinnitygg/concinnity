@@ -25,6 +25,7 @@ use concinnity_core::math::SaturatingFrom;
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct VoxelWorld {

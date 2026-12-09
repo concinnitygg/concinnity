@@ -99,10 +99,10 @@ pub struct AnimationSystem {
     // Ordered so per-frame iteration (and the RootMotionEvent events it emits) is
     // deterministic across runs.
     targets: BTreeMap<SkinnedMeshHandle, TargetState>,
-    // Interned-name -> handle index snapshotted at init, so the animation
-    // debug tool calls (which address a mesh by name) can find the bucket.
-    // `None` when no renderer published one: a world without a renderer
-    // resolves its `target` names to handles of the same value.
+    // Interned-name -> handle index snapshotted at init, so the animation verbs
+    // (which address a mesh by name) can find the bucket. `None` when no
+    // renderer published one: a world without a renderer resolves its `target`
+    // names to handles of the same value.
     name_index: Option<SkinnedMeshNameIndex>,
     // Clip time `t` in seconds: the frame time of every unpaused step, so
     // playback freezes on its pose behind a menu and resumes from it.
@@ -237,10 +237,10 @@ impl System for AnimationSystem {
         // decided below (graph if the world declares one, weighted blend
         // otherwise).
         let capture_sources = self.capture_sources;
-        // Interned-name -> handle index published by the renderer (which
-        // loaded the SkinnedMesh table before this system inits), kept for the
-        // animation debug tool calls. The correlation web itself is keyed by
-        // the authored `target` handles directly.
+        // Interned-name -> handle index published by the renderer (which loaded
+        // the SkinnedMesh table before this system inits), kept for the
+        // animation verbs. The correlation web itself is keyed by the authored
+        // `target` handles directly.
         self.name_index = ctx.resource::<SkinnedMeshNameIndex>().cloned();
         let skin_index = ctx
             .resource::<crate::simulation::animation::skinned_mesh_map::SkinnedMeshSkinIndex>()

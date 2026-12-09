@@ -62,7 +62,7 @@ pub struct PlanetGroundArgs {
 /// The runtime `PlanetGround`: the square it covers and its compiled page's
 /// place in the blob. A loaded world reads every one into its planet and
 /// keeps none.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, crate::blob::BlobForm)]
 pub struct PlanetGround {
     /// The square: `[face, level, column, row]`.
     pub tile: [u32; 4],

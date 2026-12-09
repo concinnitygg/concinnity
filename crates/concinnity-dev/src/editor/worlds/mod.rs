@@ -64,4 +64,7 @@ pub(crate) enum WorldsAction {
     OpenMenu(usize),
     // Delete listed world `i`, behind the confirmation dialog.
     Delete(usize),
+    // Open a project from a folder the person picks: the recent-projects
+    // screen's Open folder. Nothing on a project's own Worlds panel.
+    OpenFolder,
 }

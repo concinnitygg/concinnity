@@ -299,8 +299,11 @@ pub struct ReflectionEnvParams {
     pub prefilter_mip_count: f32,
     /// The scale the HDR chain is written at.
     pub pre_exposure: f32,
-    /// Pads the scalars to a whole float4 row; the shader declares them.
-    pub _pad: [f32; 3],
+    /// Pads the row; the shader declares it.
+    pub _pad: f32,
+    /// The pixel of its block each reduced trace texel traced from this frame,
+    /// `RtParams.trace_offset`'s.
+    pub trace_offset: [f32; 2],
     /// Camera-to-world transform (column-major).
     pub inv_view: [[f32; 4]; 4],
     /// Rows of the rotation taking a world-space direction into the
@@ -446,9 +449,14 @@ pub struct RtParams {
     pub sky_rot: [[f32; 4]; 3],
     /// The level surfaces a ray meets analytically, and the waves on them.
     pub level: LevelSurfacesGpu,
-    /// `x`: 1 when a ray that leaves the scene with a sharp lobe is listed for
-    /// the sky's own pass, 0 when it takes the prefiltered sky; `yzw` unused.
-    pub sky: [f32; 4],
+    /// 1.0 when a ray that leaves the scene with a sharp lobe is listed for
+    /// the sky's own pass, 0.0 when it takes the prefiltered sky.
+    pub sky_listed: f32,
+    /// Pads the row; the shader declares it.
+    pub _pad: f32,
+    /// The pixel of its block each reduced trace texel traces from this frame
+    /// ([`block_offset`](crate::render::post::trace_block::block_offset)).
+    pub trace_offset: [f32; 2],
     /// `x`: the frame's index, which the sampled reflection directions and
     /// the sky's turns advance by; `yzw` unused.
     pub frame: [u32; 4],
@@ -471,8 +479,8 @@ pub struct GroundBoundGpu {
     pub camera: [f32; 4],
 }
 
-/// The ray-traced reflection denoiser's constants, which its accumulation and
-/// the surface it keeps for the next frame read. Matches
+/// The ray-traced reflection denoiser's constants, which its accumulation,
+/// the surface it keeps for the next frame and the glass accumulation read. Matches
 /// `ReflectionDenoiseParams` in `reflection.hlsl`. 128 bytes.
 #[derive(Copy, Clone, Debug, Default, PartialEq, bytemuck::Zeroable, bytemuck::Pod)]
 #[repr(C)]
@@ -480,8 +488,19 @@ pub struct ReflectionDenoiseParams {
     /// This frame's view space into the previous frame's clip space
     /// (column-major).
     pub reproject: [[f32; 4]; 4],
-    /// Rows of this frame's view-to-world rotation, `w` unused.
-    pub view_to_world: [[f32; 4]; 3],
+    /// The first row of this frame's view-to-world rotation.
+    pub world_x: [f32; 3],
+    /// `RtParams.trace_offset`'s x. The offset fills the rows' padding to keep
+    /// the block within the push constants every device offers.
+    pub trace_offset_x: f32,
+    /// The rotation's second row.
+    pub world_y: [f32; 3],
+    /// `RtParams.trace_offset`'s y.
+    pub trace_offset_y: f32,
+    /// The rotation's third row.
+    pub world_z: [f32; 3],
+    /// Pixels to a trace texel on each axis.
+    pub trace_divisor: f32,
     /// `tan(fov_y / 2)`.
     pub tan_half_fov_y: f32,
     /// Viewport aspect ratio (width / height).
@@ -649,9 +668,13 @@ pub struct RtGeomEntry {
     /// ground growing grass reflects as the meadow over it rather than the bare
     /// ground, since no acceleration structure holds the blades.
     pub far_canopy: u32,
+    /// Bindless pool index for the packed roughness / metalness map (0 = none),
+    /// which the textured RT-hit shader multiplies into `roughness` and
+    /// `metallic`; the flat fallback ignores it.
+    pub orm_map_index: u32,
     /// Pads the struct to 128 bytes (a multiple of the 16-byte GPU alignment of
     /// the `float4x4` `model`) so the Rust array stride matches the shader stride.
-    pub _pad: [u32; 2],
+    pub _pad: u32,
 }
 
 /// Per-frame uniform consumed by the volumetric-fog ray-march. Carries the

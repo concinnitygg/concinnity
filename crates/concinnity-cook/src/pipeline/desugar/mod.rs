@@ -15,6 +15,8 @@ use super::pack::MeshCacheEntry;
 use crate::authoring::registry::RegisteredType;
 use crate::authoring::world::WorldJsonlAsset;
 use concinnity_core::math::SaturatingFrom;
+use concinnity_engine::components::SkinSelector;
+use serde::Deserialize;
 
 // How many assets the import passes will read a source file for: every
 // source-backed mesh the payload cache missed, and every source-backed
@@ -38,16 +40,11 @@ pub(in crate::pipeline) fn pending_imports(
     u32::saturating_from(pending.count())
 }
 
-// Which skinned mesh of the asset's source file it selects; absent means the
-// file's first.
-fn skin_index_arg(asset: &WorldJsonlAsset) -> u32 {
-    u32::saturating_from(
-        asset
-            .args
-            .get("skin_index")
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0),
-    )
+// The slice of its source file a SkinnedMesh asset selects; absent args mean
+// the whole of the file's first skinned mesh.
+fn skin_selector(asset: &WorldJsonlAsset) -> Result<SkinSelector, String> {
+    SkinSelector::deserialize(&asset.args)
+        .map_err(|e| format!("Asset '{}': invalid source selector: {e}", asset.id))
 }
 
 #[cfg(test)]

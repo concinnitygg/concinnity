@@ -15,13 +15,12 @@ use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::compute_pipeline;
 use super::pipeline_env::VkPipelineEnv;
 use super::readback_ring::ReadbackRing;
-use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use super::resources::create_descriptor_set_layout;
 use super::set_writes::SetWrites;
 use crate::vulkan::builtin_shaders::CompileProgram;
-use crate::vulkan::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice,
-};
+use crate::vulkan::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice};
 use crate::vulkan::record::Recorder;
+use crate::vulkan::set_pool::PooledSet;
 
 const CELLS_BYTES: vk::DeviceSize =
     (VIEW_SAMPLE_CELLS * size_of::<ViewSampleCell>()) as vk::DeviceSize;
@@ -33,8 +32,7 @@ pub(in crate::vulkan) struct ViewSamplesGpu {
     pub(in crate::vulkan) layout: OwnedPipelineLayout,
     _set_layout: OwnedSetLayout,
     // The pyramid's sampled view and the cells.
-    set: vk::DescriptorSet,
-    _descriptor_pool: OwnedDescriptorPool,
+    set: PooledSet,
     // The pass's output, device-local, copied into this frame's readback.
     cells: PooledBuffer,
     // One grid of cells per frame in flight; a slot no frame wrote reads back
@@ -76,7 +74,7 @@ impl ViewSamplesGpu {
                     .pool_sizes(&pool_sizes),
             )
             .map_err(|e| super::error::map_vk_result(e, "view samples descriptor pool"))?;
-        let sets = alloc_descriptor_sets(device, descriptor_pool.handle(), &layouts)?;
+        let set = descriptor_pool.alloc_one(set_layout.handle())?;
 
         let cells = alloc.create_buffer(
             CELLS_BYTES,
@@ -89,8 +87,7 @@ impl ViewSamplesGpu {
             pipeline,
             layout,
             _set_layout: set_layout,
-            set: sets[0],
-            _descriptor_pool: descriptor_pool,
+            set,
             cells,
             readbacks,
         };
@@ -116,7 +113,7 @@ impl ViewSamplesGpu {
     }
 
     fn write_set(&self, device: &VkDevice, pyramid_view: vk::ImageView) {
-        SetWrites::new(self.set)
+        SetWrites::new(&self.set)
             .sampled_image(0, pyramid_view)
             .storage_buffer(1, self.cells.buffer(), vk::WHOLE_SIZE)
             .apply(device);
@@ -131,7 +128,7 @@ impl ViewSamplesGpu {
             vk::PipelineBindPoint::COMPUTE,
             &self.layout,
             0,
-            std::slice::from_ref(&self.set),
+            [&self.set],
             &[],
         );
         rec.push_constants(&self.layout, compute, 0, params);

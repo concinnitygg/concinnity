@@ -21,7 +21,7 @@ use concinnity_engine::render::shader::programs::abi::atmosphere::{
 use concinnity_engine::render::uniforms::{DaylightBlock, FaceShading};
 use std::cell::Cell;
 
-use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::environment::atmosphere::{
     AERIAL_SIZE, AirTables, AtmosphereFrame, AtmosphereParams, AtmosphereSettings, AtmosphereView,
     IRRADIANCE_FACE, MULTISCATTER_SIZE, SKY_CUBE_FACE, SKY_CUBE_PLAN, SKY_VIEW_HEIGHT,
@@ -53,13 +53,13 @@ use super::probe_prefilter::{
 use super::probe_set::{CubeResource, create_cube_resource, write_cube_mip_uav};
 use super::pso::{Blend, GraphicsPso, Raster, compute_pso};
 use super::root_sig::{RootSig, SamplerState, Visibility};
+use super::storage_texture::{RESTING, Slices, StorageTexture};
 use super::texture::{HDR_FORMAT, transition_barrier};
 
 const TABLE_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
 // The raymarch pass views the environment's irradiance cube as RGBA32F, so the
 // atmosphere's matches it.
 const CUBE_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R32G32B32A32_FLOAT;
-const RESTING: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
 
 /// The heap slots the atmosphere owns: the four tables' SRVs (transmittance,
 /// multiple scattering, sky view, aerial volume, contiguous so one table of
@@ -208,121 +208,6 @@ impl SkyCube {
             redraw: Cell::new(false),
         }))
     }
-}
-
-fn create_texture(
-    device: &ID3D12Device,
-    desc: &D3D12_RESOURCE_DESC,
-    label: &str,
-) -> RenderResult<ID3D12Resource> {
-    let heap = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_DEFAULT,
-        ..Default::default()
-    };
-    let mut out: Option<ID3D12Resource> = None;
-    // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the
-    // new COM object lands in a binding that owns it.
-    unsafe {
-        device.CreateCommittedResource(
-            &raw const heap,
-            D3D12_HEAP_FLAG_NONE,
-            desc,
-            RESTING,
-            None,
-            &raw mut out,
-        )
-    }
-    .map_err(|e| map_hresult(e.code(), &format!("create atmosphere {label}")))?;
-    out.ok_or_else(|| RenderError::Other(format!("create atmosphere {label} returned None")))
-}
-
-fn table_desc(extent: [u32; 3]) -> D3D12_RESOURCE_DESC {
-    D3D12_RESOURCE_DESC {
-        Dimension: if extent[2] > 1 {
-            D3D12_RESOURCE_DIMENSION_TEXTURE3D
-        } else {
-            D3D12_RESOURCE_DIMENSION_TEXTURE2D
-        },
-        Width: u64::from(extent[0]),
-        Height: extent[1],
-        DepthOrArraySize: u16::saturating_from(extent[2]),
-        MipLevels: 1,
-        Format: TABLE_FORMAT,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
-        Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-        ..Default::default()
-    }
-}
-
-// SRV + UAV of one table.
-fn write_table_views(
-    device: &ID3D12Device,
-    resource: &ID3D12Resource,
-    volume: bool,
-    srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
-    uav_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
-) {
-    let srv = if volume {
-        D3D12_SHADER_RESOURCE_VIEW_DESC {
-            Format: TABLE_FORMAT,
-            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE3D,
-            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                Texture3D: D3D12_TEX3D_SRV {
-                    MostDetailedMip: 0,
-                    MipLevels: 1,
-                    ResourceMinLODClamp: 0.0,
-                },
-            },
-        }
-    } else {
-        D3D12_SHADER_RESOURCE_VIEW_DESC {
-            Format: TABLE_FORMAT,
-            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                Texture2D: D3D12_TEX2D_SRV {
-                    MostDetailedMip: 0,
-                    MipLevels: 1,
-                    PlaneSlice: 0,
-                    ResourceMinLODClamp: 0.0,
-                },
-            },
-        }
-    };
-    let uav = if volume {
-        D3D12_UNORDERED_ACCESS_VIEW_DESC {
-            Format: TABLE_FORMAT,
-            ViewDimension: D3D12_UAV_DIMENSION_TEXTURE3D,
-            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
-                Texture3D: D3D12_TEX3D_UAV {
-                    MipSlice: 0,
-                    FirstWSlice: 0,
-                    WSize: AERIAL_SIZE,
-                },
-            },
-        }
-    } else {
-        D3D12_UNORDERED_ACCESS_VIEW_DESC {
-            Format: TABLE_FORMAT,
-            ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
-            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
-                Texture2D: D3D12_TEX2D_UAV {
-                    MipSlice: 0,
-                    PlaneSlice: 0,
-                },
-            },
-        }
-    };
-    // SAFETY: `srv` and `resource` are live for the call, and `srv_cpu` addresses a slot this
-    // context reserved in a heap it owns.
-    unsafe { device.CreateShaderResourceView(resource, Some(&raw const srv), srv_cpu) };
-    // SAFETY: `uav` and `resource` are live for the call, and `uav_cpu` is another reserved slot
-    // in that same owned heap.
-    unsafe { device.CreateUnorderedAccessView(resource, None, Some(&raw const uav), uav_cpu) };
 }
 
 // The irradiance cube's SRV, at `srv_cpu`.
@@ -498,51 +383,36 @@ impl AtmosphereState {
         hot_reload: bool,
     ) -> RenderResult<Self> {
         let device = alloc.device();
-        let extents = [
-            [TRANSMITTANCE_WIDTH, TRANSMITTANCE_HEIGHT, 1],
-            [MULTISCATTER_SIZE, MULTISCATTER_SIZE, 1],
-            [SKY_VIEW_WIDTH, SKY_VIEW_HEIGHT, 1],
-            [AERIAL_SIZE, AERIAL_SIZE, AERIAL_SIZE],
+        let tables = [
+            StorageTexture::flat(
+                [TRANSMITTANCE_WIDTH, TRANSMITTANCE_HEIGHT],
+                TABLE_FORMAT,
+                "atmosphere transmittance",
+            ),
+            StorageTexture::flat(
+                [MULTISCATTER_SIZE; 2],
+                TABLE_FORMAT,
+                "atmosphere multiple scattering",
+            ),
+            StorageTexture::flat(
+                [SKY_VIEW_WIDTH, SKY_VIEW_HEIGHT],
+                TABLE_FORMAT,
+                "atmosphere sky view",
+            ),
+            StorageTexture::volume(AERIAL_SIZE, TABLE_FORMAT, "atmosphere aerial volume"),
         ];
-        let labels = [
-            "transmittance",
-            "multiple scattering",
-            "sky view",
-            "aerial volume",
-        ];
-        let mut tables = Vec::with_capacity(4);
-        for (i, extent) in extents.iter().enumerate() {
-            let table = create_texture(device, &table_desc(*extent), labels[i])?;
-            write_table_views(
-                device,
-                &table,
-                extent[2] > 1,
-                slots.srv_cpu[i],
-                slots.uav_cpu[i],
-            );
-            tables.push(table);
+        let table =
+            |i: usize| tables[i].create_with_views(device, slots.srv_cpu[i], slots.uav_cpu[i]);
+        let tables = [table(0)?, table(1)?, table(2)?, table(3)?];
+        let irradiance = StorageTexture {
+            slices: Slices::Layers(6),
+            ..StorageTexture::flat(
+                [IRRADIANCE_FACE; 2],
+                CUBE_FORMAT,
+                "atmosphere irradiance cube",
+            )
         }
-        let tables: [ID3D12Resource; 4] = tables
-            .try_into()
-            .map_err(|_| RenderError::Other("atmosphere: four tables".into()))?;
-        let irradiance = create_texture(
-            device,
-            &D3D12_RESOURCE_DESC {
-                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-                Width: u64::from(IRRADIANCE_FACE),
-                Height: IRRADIANCE_FACE,
-                DepthOrArraySize: 6,
-                MipLevels: 1,
-                Format: CUBE_FORMAT,
-                SampleDesc: DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
-                Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-                ..Default::default()
-            },
-            "irradiance cube",
-        )?;
+        .create(device)?;
         write_cube_views(
             device,
             &irradiance,

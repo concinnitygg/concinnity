@@ -29,7 +29,7 @@ fn a_first_launch_persists_the_auto_preset_into_the_state_tree() {
     assert_eq!(
         crate::persist::settings::load(Some(&tree))
             .graphics
-            .quality_preset,
+            .graphics_quality,
         Some(QualityPreset::Auto)
     );
 }
@@ -82,7 +82,8 @@ fn init_builds_draw_list_and_render_handles() {
     assert_eq!(globals[0][3][0], 1.0);
 }
 
-// The built backend can be taken exactly once (the `cn edit` transplant).
+// The built backend can be taken exactly once (the `concinnity-editor`
+// transplant).
 #[test]
 fn take_backend_yields_the_backend_once() {
     let (_state, hooks) = recording_hooks();
@@ -101,7 +102,7 @@ fn take_backend_yields_the_backend_once() {
 // A world carrying a transplanted backend whose swapchain config matches reuses
 // it (calls reload_world) instead of building a fresh one, and the reused
 // backend ends up carrying the new world's content -- proving the same instance
-// was swapped over (the `cn edit` live SAVE hot path).
+// was swapped over (the `concinnity-editor` live SAVE hot path).
 #[test]
 fn pending_backend_reuses_instance_and_ends_with_new_world() {
     // World A builds its own backend (the factory records into state_a).
@@ -327,7 +328,7 @@ fn launch_vsync_overrides_persisted_and_authored_config() {
 #[test]
 fn persisted_settings_override_authored_config() {
     let mut settings = concinnity_engine::settings::StoredSettings::default();
-    settings.graphics.quality_preset = Some(QualityPreset::Custom);
+    settings.graphics.graphics_quality = Some(QualityPreset::Custom);
     settings.graphics.vsync = Some(true);
     settings.graphics.fps_cap = Some(30);
     settings.graphics.frames_in_flight = Some(3);
@@ -348,7 +349,7 @@ fn persisted_settings_override_authored_config() {
 #[test]
 fn low_preset_ceiling_clamps_quality_knobs() {
     let mut settings = concinnity_engine::settings::StoredSettings::default();
-    settings.graphics.quality_preset = Some(QualityPreset::Low);
+    settings.graphics.graphics_quality = Some(QualityPreset::Low);
     let (state, hooks) = recording_hooks();
     let mut world = scene_builder().build();
     world.insert_resource(settings);

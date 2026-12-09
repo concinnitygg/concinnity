@@ -18,7 +18,15 @@ use crate::components::BehaviorLiteral;
 /// Variables are world-scoped and shared. Per-entity state belongs in a
 /// behavior's `locals`, which are typed the same way but private to one entity
 /// and never persisted.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct Variables {
     /// Every variable the world declares.
@@ -27,7 +35,15 @@ pub struct Variables {
 
 /// One variable declared by the world's [Variables](#variables). The declared
 /// value fixes both the variable's type and the value it holds at world start.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct VariableDecl {
     /// The name behaviors read and write the variable by.

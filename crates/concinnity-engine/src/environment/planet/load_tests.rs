@@ -14,10 +14,6 @@ impl PayloadStore for OnePayload {
     }
 
     fn release(&mut self, _blob_index: u32) {}
-
-    fn disk_backed(&self) -> bool {
-        false
-    }
 }
 
 const TOP: TileId = TileId {

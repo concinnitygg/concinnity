@@ -36,6 +36,7 @@ use super::scroll_view::ScrollView;
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 #[expect(

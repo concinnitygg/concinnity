@@ -39,14 +39,15 @@ float3 surface_normal(GpuObjectData od, float2 uv, float3 normal, float3 tangent
     return normalize(mul(norm_samp, TBN));
 }
 
-// Perceptual roughness (x) and metallic (y): the record's scalars, or the
-// occlusion-roughness-metallic map's green and blue (glTF convention) where
-// one is bound. Slot 0 is the "no map" sentinel.
+// Perceptual roughness (x) and metallic (y): the record's scalars, scaled by
+// the occlusion-roughness-metallic map's green and blue (glTF convention)
+// where one is bound. Slot 0 is the "no map" sentinel.
 float2 surface_roughness_metallic(GpuObjectData od, float2 uv)
 {
+    float2 scalars = float2(od.tint_roughness.w, od.emissive_metallic.w);
     if (od.orm_map_index != 0u)
     {
-        return pool_sample(od.orm_map_index, uv).gb;
+        return scalars * pool_sample(od.orm_map_index, uv).gb;
     }
-    return float2(od.tint_roughness.w, od.emissive_metallic.w);
+    return scalars;
 }

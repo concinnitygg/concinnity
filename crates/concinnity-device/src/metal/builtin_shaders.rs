@@ -38,6 +38,7 @@ fn source(program: &ShaderProgram, hot_reload: bool) -> String {
 fn planned(program: &ShaderProgram, hot_reload: bool) -> Planned {
     Planned {
         name: variant(program).artifact_name(),
+        label: variant(program).artifact_name(),
         source: source(program, hot_reload),
         compile: Compile::Hlsl {
             file: program.file,

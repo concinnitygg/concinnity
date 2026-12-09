@@ -131,15 +131,14 @@ impl RelevanceState {
     /// Take the frame `now` seconds into the world, whose view gives
     /// `margins`, and return the effects that contribute to it.
     ///
-    /// An effect whose margin falls under 1 has its share fall over
-    /// [`FADE_OUT_SECONDS`] and stands down once its margin has stayed under
-    /// 1 that long; a margin back at 1 before then raises it again. One that
-    /// stood down comes back the frame its margin reaches [`RISE`] at a share
-    /// of 0, which rises over [`FADE_IN_SECONDS`], so a rule that holds only
-    /// now and then keeps its effect on rather than toggling it. The
-    /// reflections on each part of the screen are held the same way, and the
-    /// reflections run while either part holds them, so the two never
-    /// disagree.
+    /// An effect whose margin falls under 1 has its share fade out, and stands
+    /// down once its margin has stayed under 1 for as long as that fade takes;
+    /// a margin back at 1 before then raises it again. One that stood down
+    /// fades back in from a share of 0 the frame its margin is a quarter past
+    /// 1, so a rule that holds only now and then keeps its effect on rather
+    /// than toggling it. The reflections on each part of the screen are held
+    /// the same way, and the reflections run while either part holds them, so
+    /// the two never disagree.
     pub fn update(&mut self, margins: &Margins, now: f32) -> Relevant {
         // A clock that ran backwards advances nothing.
         let dt = self.last.map_or(0.0, |last| (now - last).max(0.0));

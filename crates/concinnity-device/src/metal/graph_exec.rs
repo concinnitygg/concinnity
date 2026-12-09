@@ -919,6 +919,7 @@ impl MtlContext {
             super::transparent::TransparentFrame {
                 view: &view,
                 rt_params: params.plan.effects.rt.as_ref(),
+                denoise: params.plan.effects.reflection_denoise.as_ref(),
                 bindless_tex_args: params.bindless_tex_args,
                 reactive: params.plan.reactive.transparent,
             },

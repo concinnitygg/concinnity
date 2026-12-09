@@ -54,8 +54,8 @@ pub(super) fn select(available: &[&CStr], hdr_display: bool) -> OptionalInstance
     }
 }
 
-// The loader's advertised instance-extension names, as borrowed C strings over
-// `props`. Split from `select` so the caller owns the properties buffer the
+// The extension names the loader or a device advertises, as borrowed C strings
+// over `props`. Split from `select` so the caller owns the properties buffer the
 // names point into.
 pub(super) fn names_of(props: &[vk::ExtensionProperties]) -> Vec<&CStr> {
     props

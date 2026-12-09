@@ -105,7 +105,14 @@ pub fn proportioned_capsule(
 
 /// One named shape value in `[-1, 1]`.
 #[derive(
-    Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields,
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct ShapeSlider {
@@ -124,6 +131,7 @@ pub struct ShapeSlider {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct JointProportion {
@@ -181,7 +189,15 @@ pub struct JointProportion {
 ///     ..Default::default()
 /// };
 /// ```
-#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Default,
+    Clone,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct CharacterShape {
     /// The [`SkinnedMesh`](#skinnedmesh) this shape deforms.
@@ -269,6 +285,7 @@ pub(crate) mod tests {
                 translation: [0.0, y, 0.0],
                 ..Default::default()
             },
+            inverse_bind: None,
         };
         Skeleton::new(vec![joint("root", None, 0.0), joint("head", Some(0), 2.0)])
     }

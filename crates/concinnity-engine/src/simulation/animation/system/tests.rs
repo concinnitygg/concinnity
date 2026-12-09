@@ -348,6 +348,7 @@ fn ik_pins_the_foot_to_a_raised_ledge() {
             translation: t,
             ..JointPose::default()
         },
+        inverse_bind: None,
     };
     let skeleton = Skeleton::new(vec![
         joint("hip", None, [0.6, 2.0, 0.0]),
@@ -643,6 +644,7 @@ fn single_joint_pose(target: SkinnedMeshHandle) -> SkeletonPose {
         name: "root".to_string(),
         parent: None,
         bind: JointPose::default(),
+        inverse_bind: None,
     }]);
     SkeletonPose::new(target, SkinnedIndex(0), skeleton)
 }

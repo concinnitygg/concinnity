@@ -77,9 +77,8 @@ mod tests {
     struct Hosted {
         scene: SceneState,
         writes: Writes,
-        // Decal slot bindings, `(id, Some(texture))` bound and `(id, None)`
-        // released.
-        decal_bindings: Vec<(usize, Option<usize>)>,
+        // Each decal bound to a texture slot, as `(id, texture_slot)`.
+        decal_bindings: Vec<(usize, usize)>,
         // Emitter pools, `(id, true)` created and `(id, false)` destroyed;
         // the next create fails when `fail_emitter` is set.
         emitter_pools: Vec<(usize, bool)>,
@@ -87,6 +86,8 @@ mod tests {
         // What the shared geometry buffers were asked, in order.
         geometry: Vec<&'static str>,
         replaced: Option<(usize, usize)>,
+        // The next skinned replace fails when set.
+        fail_replace: bool,
     }
 
     impl Hosted {
@@ -127,6 +128,7 @@ mod tests {
                 fail_emitter: false,
                 geometry: Vec::new(),
                 replaced: None,
+                fail_replace: false,
             }
         }
     }
@@ -223,6 +225,22 @@ mod tests {
         fn static_geometry_moved(&mut self) {
             self.geometry.push("moved");
         }
+        fn read_skinned_geometry(&mut self) -> RenderResult<(Vec<SkinnedVertex>, Vec<u32>)> {
+            Ok((Vec::new(), Vec::new()))
+        }
+        fn replace_skinned_geometry(
+            &mut self,
+            vertices: &[SkinnedVertex],
+            indices: &[u32],
+        ) -> RenderResult<()> {
+            if self.fail_replace {
+                return Err(crate::render::backend::error::RenderError::Other(
+                    "no buffer".into(),
+                ));
+            }
+            self.replaced = Some((vertices.len(), indices.len()));
+            Ok(())
+        }
     }
     impl GeometryRebuild for Hosted {}
     impl PlanetReshape for Hosted {}
@@ -232,10 +250,7 @@ mod tests {
             Ok(())
         }
         fn bind_decal_texture(&mut self, id: usize, texture_slot: usize) {
-            self.decal_bindings.push((id, Some(texture_slot)));
-        }
-        fn release_decal_texture(&mut self, id: usize) {
-            self.decal_bindings.push((id, None));
+            self.decal_bindings.push((id, texture_slot));
         }
     }
     impl EmitterPass for Hosted {
@@ -384,7 +399,7 @@ mod tests {
     }
 
     // A runtime decal lands in the scene's set and the backend binds its
-    // albedo; removing it frees the slot and releases the binding.
+    // albedo; removing it frees the slot.
     #[test]
     fn a_runtime_decal_lives_in_the_scenes_set() {
         let mut b = Hosted::new();
@@ -402,7 +417,7 @@ mod tests {
         b.remove_decal(id).unwrap();
         assert!(b.scene.decals.is_empty());
         assert!(b.remove_decal(id).is_err());
-        assert_eq!(b.decal_bindings, [(id, Some(4)), (id, None)]);
+        assert_eq!(b.decal_bindings, [(id, 4)]);
     }
 
     // A runtime emitter lands in the scene's particle system and the backend
@@ -443,5 +458,46 @@ mod tests {
         assert_eq!(b.replaced, Some((7, 6)));
         assert_eq!(b.scene.draw.objects[0].vertex_count, 4);
         assert_eq!(b.scene.draw.objects[1].vertex_count, 3);
+    }
+
+    fn place_probe(b: &mut Hosted) {
+        let placement =
+            crate::render::probe::capture::ProbePlacement::from_center_extents([0.0; 3], [1.0; 3]);
+        b.scene.probes.reset(vec![placement], false);
+    }
+
+    // A capture in flight draws the old layout, so a rebuild bakes again.
+    #[test]
+    fn a_static_rebuild_rebakes_the_probes() {
+        let mut b = Hosted::new();
+        place_probe(&mut b);
+        let change = |draw: u32| crate::render::backend::DrawGeometryUpdate {
+            draw_idx: DrawIndex(draw),
+            vertices: vec![crate::test_support::vertex(); 4],
+            indices: vec![0, 1, 2],
+            lod_alternates: Vec::new(),
+        };
+        b.rebuild_static_geometry(vec![change(0), change(1)])
+            .unwrap();
+        assert!(b.scene.probes.take_request().is_some());
+    }
+
+    #[test]
+    fn a_skinned_rebuild_rebakes_the_probes_once_the_buffers_are_replaced() {
+        let mut b = Hosted::new();
+        place_probe(&mut b);
+        let change = || crate::render::backend::SkinnedDrawGeometryUpdate {
+            skinned_index: SkinnedIndex(0),
+            vertices: vec![crate::test_support::skinned_vertex([0.0; 3]); 12],
+            indices: vec![0, 1, 2],
+        };
+        b.fail_replace = true;
+        assert!(b.rebuild_skinned_geometry(vec![change()]).is_err());
+        assert!(b.scene.probes.take_request().is_none());
+
+        b.fail_replace = false;
+        b.rebuild_skinned_geometry(vec![change()]).unwrap();
+        assert_eq!(b.replaced, Some((12, 3)));
+        assert!(b.scene.probes.take_request().is_some());
     }
 }

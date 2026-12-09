@@ -10,6 +10,11 @@ use concinnity_engine::launch::{LAUNCH_FLAGS, LaunchArgs, LaunchCommand, LaunchF
 // The launch command whose flags a `LaunchArgsArg` offers.
 pub(crate) trait LaunchScope {
     const COMMAND: LaunchCommand;
+
+    // Whether the command offers `flag`, one its launch command takes.
+    fn offers(_flag: &LaunchFlag) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -24,6 +29,19 @@ pub(crate) struct BenchScope;
 
 impl LaunchScope for BenchScope {
     const COMMAND: LaunchCommand = LaunchCommand::Bench;
+}
+
+// What a process that runs one session after another fixes for all of them. The
+// rest of a launch is each session's own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ServeScope;
+
+impl LaunchScope for ServeScope {
+    const COMMAND: LaunchCommand = LaunchCommand::Run;
+
+    fn offers(flag: &LaunchFlag) -> bool {
+        matches!(flag.name, "graphics-api" | "graphics-validation")
+    }
 }
 
 // The flags `S`'s command takes, as the launch they parse into. The flags every
@@ -47,7 +65,9 @@ impl<S: LaunchScope> LaunchArgsArg<S> {
 
     fn flags() -> impl Iterator<Item = &'static LaunchFlag> {
         LAUNCH_FLAGS.iter().filter(|flag| {
-            flag.takes(S::COMMAND) && !LaunchCommand::ALL.into_iter().all(|c| flag.takes(c))
+            flag.takes(S::COMMAND)
+                && S::offers(flag)
+                && !LaunchCommand::ALL.into_iter().all(|c| flag.takes(c))
         })
     }
 
@@ -84,10 +104,6 @@ impl<S: LaunchScope> clap::Args for LaunchArgsArg<S> {
                 None => cmd.arg(arg.action(ArgAction::SetTrue)),
                 Some(value) => {
                     let arg = arg.value_name(value);
-                    let arg = match flag.missing_value {
-                        Some(missing) => arg.num_args(0..=1).default_missing_value(missing),
-                        None => arg,
-                    };
                     cmd.arg(if flag.values.is_empty() {
                         arg
                     } else {
@@ -181,6 +197,17 @@ mod tests {
     }
 
     #[test]
+    fn serve_offers_only_the_flags_every_session_shares() {
+        let names: Vec<_> = LaunchArgsArg::<ServeScope>::flags()
+            .map(|flag| flag.name)
+            .collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(parse::<ServeScope>(&["--limit-frames", "5"]).is_err());
+        let args = parse::<ServeScope>(&["--no-graphics-validation"]).unwrap();
+        assert_eq!(args.graphics_validation, Some(false));
+    }
+
+    #[test]
     fn flags_parse_into_the_same_args_the_engine_reads() {
         assert_eq!(
             parse::<RunScope>(&[]).unwrap(),
@@ -195,7 +222,6 @@ mod tests {
             "--no-upscaling",
             "--hide-pass",
             "fog",
-            "--debug-port",
             "--stop-at",
             "5",
         ])
@@ -210,7 +236,6 @@ mod tests {
                 upscaling: Some(false),
                 show: concinnity_engine::gfx::view_modes::ShowFlags::all()
                     .with(concinnity_engine::gfx::view_modes::ShowFlags::FOG, false),
-                debug_port: Some(concinnity_engine::launch::DEFAULT_DEBUG_PORT),
                 stop_at_millis: Some(5_000),
                 ..LaunchArgs::NONE
             }

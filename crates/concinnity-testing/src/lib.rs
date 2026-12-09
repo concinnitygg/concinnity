@@ -13,40 +13,37 @@
 //!     binary and reads nothing outside its own crate.
 //!   - [`source`]: reading the workspace's own sources, for the guard tests
 //!     that forbid a shape which at runtime would hang rather than fail.
-//!   - [`exclusive`]: the one lock over this binary's process-global state,
-//!     held alone. [`GlobalState`] is that guard plus the cwd and
-//!     window-policy moves, both put back on drop.
+//!   - [`own_process`]: claiming the process-global state for one test, which
+//!     cargo-nextest's process per test makes safe. [`TempCwd`] claims it and
+//!     moves the working directory into a tree of its own.
 //!   - [`gpu_lease`]: the one lease on the GPU for a test that opens a
 //!     device, which also checks nextest ran it in the `gpu` test group.
+//!   - [`suite`]: the suite test mode, one process that sets a fixture up once
+//!     and runs named cases against it.
 //!   - [`quietest_allocs`]: pinning a step's heap allocations while other
 //!     tests allocate on parallel threads.
 //!   - [`eventually`]: waiting on another thread's work with a bound, so work
 //!     that never finishes fails the test instead of hanging it.
-//!   - [`vendor_dir`]: the checkout's vendored tools, for a test that starts
-//!     a binary outside the checkout.
 //!   - [`shared_cache_dir`] / [`shared_state_dir`]: the two roots a suite keeps
 //!     outside any one test -- a content-addressed cache shared by every
 //!     process, and the state a process empties and keeps to itself.
 
-mod access;
 mod allocs;
-mod global;
 mod gpu;
+mod process;
 mod shared_dirs;
 mod temp;
-mod vendor;
 mod wait;
 
 pub mod fixtures;
 pub mod source;
+pub mod suite;
 
-pub use access::{ExclusiveAccess, exclusive};
 pub use allocs::quietest_allocs;
-pub use global::GlobalState;
 pub use gpu::{GPU_TEST_GROUP, GpuLease, OnGpu, gpu_lease};
+pub use process::{TempCwd, own_process};
 pub use shared_dirs::{shared_cache_dir, shared_state_dir};
 pub use temp::{TempTree, utf8, write_into};
-pub use vendor::vendor_dir;
 pub use wait::eventually;
 
 /// Forbid window creation for the rest of the process.
@@ -55,9 +52,7 @@ pub use wait::eventually;
 /// loop the harness cannot end, so a test that reaches one hangs rather than
 /// failing. Arming this turns that hang into a panic naming the backend.
 ///
-/// [`GlobalState::without_windows`] does the same for the life of a guard, and
-/// lifts it afterwards. Call this directly from a test binary that should never
-/// open a window at all.
+/// Call this from a test that should never open a window at all.
 pub fn forbid_windows() {
     concinnity_engine::window::policy::forbid_windows();
 }

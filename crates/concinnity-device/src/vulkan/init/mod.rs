@@ -347,6 +347,7 @@ impl VkContext {
         let world_fx = effects::build_world_effects(
             &gpu,
             effects::WorldEffectInputs {
+                post_support: &screen.post,
                 targets: &targets,
                 descriptors: &descriptors,
                 fx: &fx,

@@ -24,7 +24,7 @@ impl VkContext {
         if !shadow.far_draw {
             return;
         }
-        let (Some(ubo), Some(&set)) = (far.ubos.get(frame_idx), far.sets.get(frame_idx)) else {
+        let (Some(ubo), Some(set)) = (far.ubos.get(frame_idx), far.sets.get(frame_idx)) else {
             return;
         };
         upload_shadow_uniforms(ubo, &far_view_uniforms(&shadow.uniforms.far));

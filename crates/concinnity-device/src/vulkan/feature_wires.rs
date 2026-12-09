@@ -83,7 +83,7 @@ impl VkContext {
     pub(in crate::vulkan) fn rewire_features(&mut self, frame: usize) {
         let composite = self.composite_wire(frame);
         if self.feature_wires.composite.changed(frame, composite)
-            && let Some(&set) = self.composite.sets.get(frame)
+            && let Some(set) = self.composite.sets.get(frame)
         {
             let device = &self.hw.device;
             write_composite_set(device, set, composite.scene, composite.bloom, composite.lut);
@@ -103,7 +103,7 @@ impl VkContext {
 
         let indirect = self.global_bindings().screen_indirect(frame);
         if self.feature_wires.screen_indirect.changed(frame, indirect)
-            && let Some(&set) = self.descriptors.global_sets.get(frame)
+            && let Some(set) = self.descriptors.global_sets.get(frame)
         {
             self.global_bindings().frame(frame).write_binding(
                 &self.hw.device,

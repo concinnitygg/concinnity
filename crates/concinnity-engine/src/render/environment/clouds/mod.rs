@@ -140,6 +140,7 @@ pub fn cloud_target_size(width: u32, height: u32) -> [u32; 2] {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct Cloud {

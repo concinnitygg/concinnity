@@ -29,6 +29,7 @@ use super::GraphicsSystem;
 use crate::render::streaming::mesh::{self, MeshPayloadSource};
 use crate::render::streaming::sources::{build_texture_payload_source, disk_mesh_payload};
 use crate::render::streaming::{planet as tile_workers, texture};
+use concinnity_host::store::blob::BlobLayout;
 use concinnity_host::thread::worker::Worker;
 
 // The streaming seed plus the payloads and voxel content the pools stream from.
@@ -39,7 +40,8 @@ pub(super) struct StreamingSetup<'a> {
     pub(super) texture_locators: &'a [PayloadLocator],
     // Texture slots only the cook reads, which never stream in.
     pub(super) cook_only_textures: &'a BTreeSet<usize>,
-    pub(super) disk_backed: bool,
+    // The files the payloads can be read back from, if any.
+    pub(super) blob_layout: Option<&'a BlobLayout>,
     pub(super) deferred_mesh_seeds: &'a HashMap<usize, DeferredMeshSeed>,
     pub(super) voxel_world: Option<VoxelWorld>,
     pub(super) planet: Option<Planet>,
@@ -90,7 +92,7 @@ impl GraphicsSystem {
             texture_payloads,
             texture_locators,
             cook_only_textures,
-            disk_backed,
+            blob_layout,
             deferred_mesh_seeds,
             voxel_world,
             planet,
@@ -102,7 +104,7 @@ impl GraphicsSystem {
             config.clone(),
             texture_payloads,
             texture_locators,
-            disk_backed,
+            blob_layout,
             seed.texture_centers,
         );
         if let Some(streamer) = self.stream_pools.texture.as_mut() {
@@ -116,7 +118,7 @@ impl GraphicsSystem {
             deferred_mesh_seeds,
             &seed.draw_to_handle,
             &seed.mesh.draw_indices,
-            disk_mesh_payload,
+            |locator| disk_mesh_payload(blob_layout?, locator),
         );
         if !deferred_payloads.is_empty() {
             tracing::info!(
@@ -130,7 +132,7 @@ impl GraphicsSystem {
                 payloads: seed.mesh.payloads,
                 centers: seed.mesh.centers,
                 draw_indices: seed.mesh.draw_indices,
-                disk_backed,
+                disk_backed: blob_layout.is_some(),
                 seed_region: seed.seed_region,
                 deferred_payloads,
             },
@@ -190,10 +192,11 @@ impl GraphicsSystem {
         config: Option<StreamingConfig>,
         texture_payloads: Vec<Vec<u8>>,
         texture_locators: &[PayloadLocator],
-        disk_backed: bool,
+        blob_layout: Option<&BlobLayout>,
         texture_centers: Vec<Vec<[f32; 3]>>,
     ) {
         let Some(config) = config else { return };
+        let disk_backed = blob_layout.is_some();
         let Some(slot_count) =
             streamed_texture_slots(disk_backed, texture_payloads.len(), texture_locators.len())
         else {
@@ -203,7 +206,7 @@ impl GraphicsSystem {
             return;
         };
         let source =
-            match build_texture_payload_source(texture_payloads, texture_locators, disk_backed) {
+            match build_texture_payload_source(texture_payloads, texture_locators, blob_layout) {
                 Ok(s) => s,
                 Err(e) => {
                     tracing::error!("GraphicsSystem: texture streaming source: {}", e);

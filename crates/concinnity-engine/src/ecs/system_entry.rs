@@ -40,7 +40,7 @@ pub struct SystemEntry {
     /// value, so a system's constructor must stay cheap and side-effect-free.
     pub gate: fn(&World) -> Option<Box<dyn System>>,
     /// Systems (by entry name) that must run earlier in the tick than this one.
-    /// Checked against table order (by [`SystemTable::check`] in tests, and at
+    /// Checked against table order (by `SystemTable::check` in tests, and at
     /// schedule build in debug builds): the table stays the one execution
     /// order, and an edge never reorders it.
     pub after: &'static [&'static str],

@@ -204,8 +204,8 @@ fn settings_rows_show_their_live_values_at_init() {
 #[test]
 fn slider_rows_sync_their_handle_and_label_to_the_live_value() {
     let mut stored = StoredSettings::default();
-    stored.graphics.quality_preset = Some(QualityPreset::Custom);
-    stored.graphics.exposure_ev = Some(0.0);
+    stored.graphics.graphics_quality = Some(QualityPreset::Custom);
+    stored.graphics.exposure = Some(0.0);
     stored.graphics.vignette = Some(0.5);
     let mut world = World::new();
     push_slider(&mut world, "exposure", AssetId(201));

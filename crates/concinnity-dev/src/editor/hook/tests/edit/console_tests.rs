@@ -355,7 +355,6 @@ fn an_export_is_refused_while_a_cook_runs() {
 // world file.
 #[test]
 fn the_export_command_runs_on_a_worker_and_writes_the_file() {
-    let _guard = crate::test_support::lock();
     isolate_state_dir();
     let dir = tempfile::tempdir().expect("temp dir");
     let world_path = dir.path().join("world.jsonl");
@@ -525,7 +524,6 @@ fn console_ghost_completes_del_names_and_tab_accepts() {
 // frame asserts focus.
 #[test]
 fn tick_opens_the_console_blurred_then_focuses() {
-    let _guard = crate::test_support::lock();
     isolate_state_dir();
     let mut world = World::new();
     crate::editor::install::editor_ui(&mut world);

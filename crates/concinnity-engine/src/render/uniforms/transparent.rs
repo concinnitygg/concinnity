@@ -150,13 +150,15 @@ impl GlassParams {
 /// of the opaque one. Unlike `GlassParams` (a pre-baked world-space pane), a
 /// mesh is LOCAL-space, so this carries the model matrix the vertex stage
 /// applies; the fragment uses the interpolated per-vertex world normal. Matches
-/// `GlassMeshParams` in `shaders/glass_mesh.hlsl`. 96 bytes (model is the first
-/// field, so its 16-byte GPU alignment is satisfied at offset 0).
+/// `GlassMeshParams` in `shaders/glass_mesh.hlsl`. 160 bytes (the matrices come
+/// first, so their 16-byte GPU alignment is satisfied).
 #[derive(Copy, Clone, bytemuck::NoUninit)]
 #[repr(C)]
 pub struct GlassMeshParams {
     /// Column-major local-to-world model matrix.
     pub model: [[f32; 4]; 4],
+    /// The model matrix the last frame drew with, `model` for a mesh it did not.
+    pub last_model: [[f32; 4]; 4],
     /// `[r, g, b, _]`: color multiplied into the refracted scene (material tint).
     pub tint: [f32; 4],
     /// Base alpha at normal incidence (from `Material.opacity`).
@@ -584,13 +586,14 @@ mod tests {
     // offset 0 and the Rust `[[f32; 4]; 4]` matches byte-for-byte.
     #[test]
     fn glass_mesh_params_layout_matches_shader() {
-        assert_eq!(size_of::<GlassMeshParams>(), 96);
+        assert_eq!(size_of::<GlassMeshParams>(), 160);
         assert_eq!(offset_of!(GlassMeshParams, model), 0);
-        assert_eq!(offset_of!(GlassMeshParams, tint), 64);
-        assert_eq!(offset_of!(GlassMeshParams, opacity), 80);
-        assert_eq!(offset_of!(GlassMeshParams, refraction_strength), 84);
-        assert_eq!(offset_of!(GlassMeshParams, fresnel_power), 88);
-        assert_eq!(offset_of!(GlassMeshParams, prefilter_mip_count), 92);
+        assert_eq!(offset_of!(GlassMeshParams, last_model), 64);
+        assert_eq!(offset_of!(GlassMeshParams, tint), 128);
+        assert_eq!(offset_of!(GlassMeshParams, opacity), 144);
+        assert_eq!(offset_of!(GlassMeshParams, refraction_strength), 148);
+        assert_eq!(offset_of!(GlassMeshParams, fresnel_power), 152);
+        assert_eq!(offset_of!(GlassMeshParams, prefilter_mip_count), 156);
         assert_eq!(size_of::<GlassMeshParams>() % 16, 0);
     }
 

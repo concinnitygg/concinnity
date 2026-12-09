@@ -219,7 +219,7 @@ fn from_world_adopts_the_world_ready_to_start() {
 #[test]
 fn an_app_config_home_moves_only_the_writable_root() {
     // Starting one with a tree anchors the process-wide runtime cache.
-    let _guard = concinnity_testing::exclusive();
+    concinnity_testing::own_process();
     let root = if cfg!(windows) {
         r"C:\apps\MyGame"
     } else {
@@ -260,7 +260,7 @@ fn an_app_config_home_moves_only_the_writable_root() {
 fn an_app_without_a_tree_publishes_none() {
     use concinnity_host::store::cache::{self, CacheEntryKind};
 
-    let _guard = concinnity_testing::exclusive();
+    concinnity_testing::own_process();
     let tmp = concinnity_testing::TempTree::new();
     cache::anchor(tmp.join("cache"));
     assert!(cache::store(CacheEntryKind::Shader, "k", b"v"));
@@ -313,12 +313,54 @@ fn world_step_without_a_frame_rate_cap_runs_unpaced() {
 fn blobs_in_memory_load_a_runtime_that_starts_and_steps() {
     use concinnity_engine::blob::{BlobMeta, encode_cnb};
 
-    let primary = encode_cnb(concinnity_engine::SCHEMA_VERSION, &BlobMeta::default(), b"")
-        .expect("an empty world encodes");
+    let primary = encode_cnb(
+        concinnity_engine::blob::world_stamp(),
+        &BlobMeta::default(),
+        b"",
+    )
+    .expect("an empty world encodes");
     let mut runtime = Runtime::from_blob_bytes(vec![primary]).expect("the world loads");
     assert_eq!(runtime.state_tree(), None);
     runtime.start().unwrap();
     assert_eq!(runtime.world_step(), StepResult::Done);
+}
+
+// Two worlds open at once each stream their payloads from their own files,
+// whichever loaded last.
+#[test]
+fn each_open_world_streams_from_its_own_blobs() {
+    use crate::render::streaming::sources::build_texture_payload_source;
+    use concinnity_engine::bake::texture::{TextureImage, serialize};
+    use concinnity_engine::blob::{BlobMeta, encode_cnb};
+    use concinnity_engine::ecs::PayloadLocator;
+    use concinnity_host::store::blob::BlobLayout;
+
+    let tmp = concinnity_testing::TempTree::new();
+    let opened = [0x11, 0x22].map(|shade| {
+        let texture = serialize(&TextureImage::rgba8(1, 1, vec![shade; 4]));
+        let image = encode_cnb(
+            concinnity_engine::blob::world_stamp(),
+            &BlobMeta::default(),
+            &texture,
+        )
+        .expect("the world encodes");
+        let primary = tmp.join(&format!("{shade}/0"));
+        std::fs::create_dir_all(primary.parent().unwrap()).unwrap();
+        std::fs::write(&primary, image).unwrap();
+        let locator = PayloadLocator {
+            blob_index: 0,
+            offset: 0,
+            len: texture.len() as u64,
+        };
+        let runtime = Runtime::from_blob(&primary).expect("the world loads");
+        (shade, locator, runtime)
+    });
+    for (shade, locator, runtime) in opened {
+        let layout = runtime.world().resource::<BlobLayout>();
+        assert!(layout.is_some(), "a world read from files keeps its layout");
+        let source = build_texture_payload_source(Vec::new(), &[locator], layout).unwrap();
+        assert_eq!(source.fetch(0).unwrap().mips[0].data, [shade; 4]);
+    }
 }
 
 #[test]

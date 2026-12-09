@@ -1,8 +1,8 @@
-//! The state-machine drive for a clip bucket: an `AnimationGraph` compiled at init
-//! owns the target, playing one state at a time and crossfading over
+//! The state-machine drive for a clip bucket: an `AnimationGraph` compiled at
+//! init owns the target, playing one state at a time and crossfading over
 //! transitions. Transition conditions read the target's `AnimationParams`
-//! component, which gameplay systems (or the `anim-param` debug command)
-//! write; the graph math itself lives in `crate::simulation::animation::anim_graph`.
+//! component, which gameplay systems (or the `anim-param` verb) write; the
+//! graph math itself lives in `crate::simulation::animation::anim_graph`.
 
 use crate::components::{AnimationGraph, AnimationParams, GroundProbes, SkeletonPose};
 use crate::ecs::asset_id::AssetId;
@@ -20,9 +20,9 @@ pub(super) struct GraphTarget {
     pub cursor: GraphCursor,
     // Parameter values as of this step, copied from the target's
     // `AnimationParams` component before the cursor advances. Also the snapshot
-    // the `anim-state` debug command reports.
+    // the `anim-state` verb reports.
     pub params: Vec<f32>,
-    // Writes queued by the `anim-param` debug command, applied to the
+    // Writes queued by the `anim-param` verb, applied to the
     // `AnimationParams` component at the top of the next step (the component
     // stays the single authoritative store).
     pub pending: Vec<(usize, f32)>,

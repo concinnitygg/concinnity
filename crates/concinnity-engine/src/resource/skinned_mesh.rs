@@ -19,7 +19,14 @@ fn first_weight() -> [f32; 4] {
 /// One vertex of a skinned mesh. Beyond position / color / uv it carries up
 /// to four joint bindings: `joints[k]` indexes the skeleton, `weights[k]` is
 /// its blend weight. Weights are normalized at build time.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 pub struct SkinnedVertexData {
     /// Vertex position `[x, y, z]` in model space.
     pub pos: [f32; 3],
@@ -29,6 +36,10 @@ pub struct SkinnedVertexData {
     /// Texture coordinates in [0, 1] space. Defaults to [0, 0].
     #[serde(default)]
     pub uv: [f32; 2],
+    /// Vertex normal `[x, y, z]` in model space. When omitted, the build
+    /// averages the normals of the triangles that share the vertex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal: Option<[f32; 3]>,
     /// Joint indices this vertex is bound to. Unused slots can be 0.
     #[serde(default)]
     pub joints: [u32; 4],
@@ -40,7 +51,14 @@ pub struct SkinnedVertexData {
 /// One morph-target vertex delta: offsets added to the bind-pose position and
 /// normal, scaled by the target's weight at runtime.
 #[derive(
-    Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields,
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct MorphDelta {
@@ -54,6 +72,7 @@ pub struct MorphDelta {
 #[derive(
     Debug,
     Clone,
+    PartialEq,
     serde::Serialize,
     serde::Deserialize,
     crate::ecs::AssetFields,
@@ -74,6 +93,12 @@ pub struct SkeletonJoint {
     /// Local bind scale.
     #[asset(default = [1.0, 1.0, 1.0])]
     pub scale: [f32; 3],
+    /// Column-major matrix taking a mesh-space vertex into the joint's own
+    /// space. Omitted, it is the inverse of the joint's pose above, so the
+    /// mesh rests exactly as its vertices are given. Set it when the vertices
+    /// were bound in a different pose from the one the joints rest in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inverse_bind: Option<[[f32; 4]; 4]>,
 }
 
 /// A skeletally animated mesh placed directly in the world.
@@ -106,8 +131,8 @@ pub struct SkeletonJoint {
 /// (authored inline alongside `vertices`/`indices`, or filled in from the
 /// imported `.glb`) and is baked into the mesh at build time.
 ///
-/// Normals and tangents are computed automatically at build time. Do not
-/// supply them.
+/// A vertex that gives no `normal` takes the average of the triangles sharing
+/// it. Tangents are always computed at build time.
 ///
 /// ```rust
 /// # use concinnity_engine::components::SkinnedMesh;
@@ -116,7 +141,15 @@ pub struct SkeletonJoint {
 ///     ..Default::default()
 /// };
 /// ```
-#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Default,
+    Clone,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct SkinnedMesh {
     /// Optional path to a `.glb` / `.gltf` / `.fbx` file. When set, the
@@ -129,6 +162,14 @@ pub struct SkinnedMesh {
     /// skeleton (body, hair, clothes) needs one `SkinnedMesh` per part, each
     /// naming its own index.
     pub skin_index: u32,
+    /// Which primitive of that mesh to import, counted from 0. Omitted, every
+    /// primitive is merged into one mesh. A mesh that uses several materials
+    /// needs one `SkinnedMesh` per primitive. glTF sources only.
+    pub primitive_index: Option<u32>,
+    /// Which 16-bit-indexable chunk of the imported geometry to take, for
+    /// geometry over 65,536 vertices. Omitted, the geometry must fit whole.
+    /// glTF sources only.
+    pub chunk_index: Option<u32>,
     /// Skinned vertex list.
     pub vertices: Vec<SkinnedVertexData>,
     /// Triangle index list.
@@ -179,6 +220,39 @@ pub struct SkinnedMesh {
     pub locator: Option<PayloadLocator>,
 }
 
+/// The slice of a source file one `SkinnedMesh` imports.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(default)]
+pub struct SkinSelector {
+    /// See [`SkinnedMesh::skin_index`].
+    pub skin_index: u32,
+    /// See [`SkinnedMesh::primitive_index`].
+    pub primitive_index: Option<u32>,
+    /// See [`SkinnedMesh::chunk_index`].
+    pub chunk_index: Option<u32>,
+}
+
+impl SkinSelector {
+    /// The whole of the `skin_index`-th skinned mesh.
+    pub fn whole(skin_index: u32) -> Self {
+        Self {
+            skin_index,
+            ..Self::default()
+        }
+    }
+}
+
+impl SkinnedMesh {
+    /// The slice of `source` this mesh imports.
+    pub fn selector(&self) -> SkinSelector {
+        SkinSelector {
+            skin_index: self.skin_index,
+            primitive_index: self.primitive_index,
+            chunk_index: self.chunk_index,
+        }
+    }
+}
+
 /// A kinematic character capsule for a [`SkinnedMesh`](#skinnedmesh), in world
 /// units (after the mesh's `scale`).
 #[derive(
@@ -188,6 +262,7 @@ pub struct SkinnedMesh {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct CharacterCapsule {

@@ -49,7 +49,7 @@ impl VkContext {
         // Reclaim this frame slot's shared post-pass descriptor sets. Here for
         // the same reason as the two ticks below: the fence wait above is what
         // makes reclaiming the previous pass's sets legal.
-        self.post.arena.begin_frame(&self.hw.device, frame);
+        self.post.arena.begin_frame(frame);
 
         // Tick the device allocator: destroy retired handles, reclaim retired
         // ranges, release empty blocks. Here because the fence wait above is

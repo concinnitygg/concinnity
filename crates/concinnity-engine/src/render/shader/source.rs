@@ -201,7 +201,7 @@ fn backend_define(platform: Platform) -> &'static str {
 /// The exact source text a program compiles for `platform`, from the embedded
 /// shaders alone. `file` names the shader under `src/render/shader/hlsl/`.
 pub fn assemble(file: &str, platform: Platform, defines: &[(&str, &str)]) -> String {
-    assemble_with(file, platform, defines, embedded::embedded)
+    assemble_with(file, platform, defines, |_| None)
 }
 
 /// Digest of one assembled source text, identifying the artifact an export
@@ -229,7 +229,7 @@ fn assemble_with(
     file: &str,
     platform: Platform,
     defines: &[(&str, &str)],
-    resolve: impl Fn(&str) -> Option<&'static str>,
+    resolve: impl Fn(&str) -> Option<Cow<'static, str>>,
 ) -> String {
     assemble_with_splices(file, platform, defines, resolve, &[])
 }
@@ -307,7 +307,7 @@ pub fn assemble_with_splices(
     file: &str,
     platform: Platform,
     defines: &[(&str, &str)],
-    resolve: impl Fn(&str) -> Option<&'static str>,
+    resolve: impl Fn(&str) -> Option<Cow<'static, str>>,
     splices: &[Splice<'_>],
 ) -> String {
     let mut spliced = read(file, &resolve);
@@ -411,13 +411,10 @@ fn escape_path(path: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-fn read(file: &str, resolve: &impl Fn(&str) -> Option<&'static str>) -> Cow<'static, str> {
-    match resolve(file).or_else(|| embedded::embedded(file)) {
-        Some(text) => Cow::Borrowed(text),
-        // A name no table carries: leave it empty rather than panicking in a
-        // renderer. The compile that follows reports the real error.
-        None => Cow::Borrowed(""),
-    }
+fn read(file: &str, resolve: &impl Fn(&str) -> Option<Cow<'static, str>>) -> Cow<'static, str> {
+    // A name no table carries reads as empty rather than panicking in a
+    // renderer. The compile that follows reports the real error.
+    resolve(file).unwrap_or_else(|| Cow::Borrowed(embedded::embedded(file).unwrap_or_default()))
 }
 
 #[cfg(test)]
@@ -447,7 +444,9 @@ mod tests {
     #[test]
     fn the_backend_define_leads_the_program_defines() {
         for platform in Platform::ALL {
-            let src = assemble_with("x.hlsl", platform, &[("A", "1")], |_| Some("BODY\n"));
+            let src = assemble_with("x.hlsl", platform, &[("A", "1")], |_| {
+                Some(Cow::Borrowed("BODY\n"))
+            });
             let want = alloc::format!(
                 "#define {} 1\n#define A 1\nBODY\n",
                 backend_define(platform)
@@ -466,7 +465,7 @@ mod tests {
     #[test]
     fn the_post_common_marker_is_spliced_into_the_body() {
         let src = assemble_with("x.hlsl", M, &[], |f| {
-            (f == "x.hlsl").then_some("A\n{POST_COMMON}\nB\n")
+            (f == "x.hlsl").then_some(Cow::Borrowed("A\n{POST_COMMON}\nB\n"))
         });
         assert!(!src.contains("{POST_COMMON}"));
         assert!(src.contains("float2 reflection_source_uv("));
@@ -479,12 +478,14 @@ mod tests {
     #[test]
     fn the_paired_fragments_splice_records_before_helpers() {
         let body = "{PROBE_TYPES}\n{PROBE_COMMON}\n{RT_TYPES}\n{RT_TRACE}\n";
-        let src = assemble_with("x.hlsl", M, &[], |f| (f == "x.hlsl").then_some(body));
+        let src = assemble_with("x.hlsl", M, &[], |f| {
+            (f == "x.hlsl").then_some(Cow::Borrowed(body))
+        });
         for (marker, _) in FRAGMENTS {
             assert!(!src.contains(marker), "unspliced {marker}");
         }
         assert!(src.find("struct ProbeSet") < src.find("float3 probe_mask_specular("));
-        assert!(src.find("struct RtGeomEntry") < src.find("bool rt_trace_reflection("));
+        assert!(src.find("struct RtGeomEntry") < src.find("float rt_trace_reflection("));
     }
 
     // The transparent probe block carries the probe helpers its environment
@@ -492,7 +493,7 @@ mod tests {
     #[test]
     fn the_transparent_probes_splice_the_probe_helpers_they_call() {
         let src = assemble_with("x.hlsl", M, &[], |f| {
-            (f == "x.hlsl").then_some("{TRANSPARENT_PROBES}\n")
+            (f == "x.hlsl").then_some(Cow::Borrowed("{TRANSPARENT_PROBES}\n"))
         });
         for (marker, _) in FRAGMENTS {
             assert!(!src.contains(marker), "unspliced {marker}");
@@ -507,7 +508,7 @@ mod tests {
     #[test]
     fn the_resolver_overrides_the_embedded_copy_and_declining_falls_back() {
         let overridden = assemble_with("fog.hlsl", M, &[], |f| {
-            (f == "fog.hlsl").then_some("OVERRIDDEN\n")
+            (f == "fog.hlsl").then_some(Cow::Borrowed("OVERRIDDEN\n"))
         });
         assert_eq!(body(&overridden), "OVERRIDDEN\n");
         assert_eq!(
@@ -524,7 +525,7 @@ mod tests {
             "x.hlsl",
             M,
             &[],
-            |f| (f == "x.hlsl").then_some("A\n{SDF_BODY}\nB\n"),
+            |f| (f == "x.hlsl").then_some(Cow::Borrowed("A\n{SDF_BODY}\nB\n")),
             &[Splice::inline("{SDF_BODY}", "float map() { return 1.0; }")],
         );
         assert_eq!(body(&src), "A\nfloat map() { return 1.0; }\nB\n");
@@ -540,8 +541,8 @@ mod tests {
             M,
             &[],
             |f| match f {
-                "x.hlsl" => Some("{POST_COMMON}\n"),
-                "post_common.hlsl" => Some("frag {SDF_BODY} end"),
+                "x.hlsl" => Some(Cow::Borrowed("{POST_COMMON}\n")),
+                "post_common.hlsl" => Some(Cow::Borrowed("frag {SDF_BODY} end")),
                 _ => None,
             },
             &[Splice::inline("{SDF_BODY}", "FILLED")],
@@ -557,7 +558,7 @@ mod tests {
             "x.hlsl",
             M,
             &[],
-            |f| (f == "x.hlsl").then_some("{SURFACE_FRAGMENT}\n"),
+            |f| (f == "x.hlsl").then_some(Cow::Borrowed("{SURFACE_FRAGMENT}\n")),
             &[Splice::inline(
                 "{SURFACE_FRAGMENT}",
                 "// see {MAIN_TYPES} and {SURFACE_VERTEX}\n",
@@ -575,7 +576,7 @@ mod tests {
             "x.hlsl",
             M,
             &[],
-            |f| (f == "x.hlsl").then_some(body),
+            |f| (f == "x.hlsl").then_some(Cow::Borrowed(body)),
             &[Splice::inline("{SURFACE_FRAGMENT}", "WORLD SHADE")],
         );
         assert!(src.contains("WORLD SHADE"));
@@ -599,7 +600,7 @@ mod tests {
             "raymarch.hlsl",
             M,
             &[("RAYMARCH_SURFACE", "1")],
-            embedded::embedded,
+            |_| None,
             &[Splice::inline("{SDF_BODY}", "// the world's field")],
         );
         for (marker, _) in FRAGMENTS {
@@ -642,7 +643,9 @@ mod tests {
     // cannot perturb the key of a program that does not use it.
     #[test]
     fn a_body_without_the_marker_is_untouched() {
-        let src = assemble_with("x.hlsl", M, &[], |f| (f == "x.hlsl").then_some("BODY\n"));
+        let src = assemble_with("x.hlsl", M, &[], |f| {
+            (f == "x.hlsl").then_some(Cow::Borrowed("BODY\n"))
+        });
         assert_eq!(body(&src), "BODY\n");
     }
 
@@ -682,7 +685,7 @@ mod tests {
             "t.hlsl",
             M,
             &[],
-            |f| (f == "t.hlsl").then_some("a\n{HOOK}\nb\n"),
+            |f| (f == "t.hlsl").then_some(Cow::Borrowed("a\n{HOOK}\nb\n")),
             &[Splice::from_file("{HOOK}", "x\ny", "hooks/h.hlsl")],
         );
         assert_eq!(
@@ -699,7 +702,7 @@ mod tests {
             "t.hlsl",
             M,
             &[("A", "1")],
-            |f| (f == "t.hlsl").then_some("a {HOOK} b\nc\n"),
+            |f| (f == "t.hlsl").then_some(Cow::Borrowed("a {HOOK} b\nc\n")),
             &[Splice::from_file("{HOOK}", "x\n", "h.hlsl")],
         );
         assert_eq!(
@@ -717,7 +720,7 @@ mod tests {
             "t.hlsl",
             M,
             &[],
-            |f| (f == "t.hlsl").then_some("{V}\n{F}\n{I}\nend\n"),
+            |f| (f == "t.hlsl").then_some(Cow::Borrowed("{V}\n{F}\n{I}\nend\n")),
             &[
                 Splice::from_file("{V}", "v1\nv2\nv3\n", "v.hlsl"),
                 Splice::from_file("{F}", "f1\n", "f.hlsl"),

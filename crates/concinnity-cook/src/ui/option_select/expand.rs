@@ -50,7 +50,7 @@ const VALUE_PLACEHOLDER: &str = "--";
 
 impl Expand for OptionSelect {
     fn expand(&self, name: &str, context: &ExpandContext) -> Result<Vec<AssetSpec>, Diagnostic> {
-        let setting = row_setting("OptionSelect", name, &self.setting, SettingKind::Cycle)?;
+        let setting = row_setting("OptionSelect", name, self.setting, SettingKind::Cycle)?;
         let font_px = context.font_px(&self.font, self.font_px);
         let mut children = expand_one(name, self, setting, font_px);
         scope_to_screen(&mut children, &self.screen);
@@ -341,15 +341,18 @@ mod tests {
     // A row with no setting, an unknown one, or a slider's is a build error
     // naming the asset rather than a dead row.
     #[test]
-    fn a_blank_unknown_or_slider_setting_is_an_error() {
+    fn a_missing_unknown_or_slider_setting_is_an_error() {
+        let args = |setting: Option<&str>| match setting {
+            Some(setting) => serde_json::json!({"$id": "opt", "setting": setting}),
+            None => serde_json::json!({"$id": "opt"}),
+        };
         for (setting, expected) in [
-            ("", "missing `setting`"),
-            ("taa", "unknown setting 'taa'"),
-            ("exposure", "'exposure' is a Slider setting"),
+            (None, "missing `setting`"),
+            (Some("taa"), "unknown setting \"taa\""),
+            (Some("exposure"), "'exposure' is a Slider setting"),
         ] {
-            let mut assets = vec![serde_json::json!({
-                "type": "OptionSelect", "args": {"$id": "opt", "setting": setting}
-            })];
+            let mut assets =
+                vec![serde_json::json!({"type": "OptionSelect", "args": args(setting)})];
             let err = expand_all::<OptionSelect>(&mut assets)
                 .unwrap_err()
                 .to_string();

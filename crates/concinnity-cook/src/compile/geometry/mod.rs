@@ -15,17 +15,12 @@ mod json_args;
 mod primitives;
 mod room;
 
-use concinnity_core::math::vec3::{add_assign, face_normal, normalize};
 use concinnity_core::math::{SaturatingFrom, narrow_f32};
-use concinnity_engine::bake::mesh::{bounding_sphere_radius, vertices_from_data};
+use concinnity_engine::bake::mesh::{bounding_sphere_radius, vertex_normals, vertices_from_data};
 use concinnity_engine::components::{MorphDelta, SkeletonJoint, SkinnedVertexData, VertexData};
 use concinnity_engine::geometry::{PaletteSlot, Vert, build_voxel_mesh, compute_tangents};
 use concinnity_engine::gfx::{lod, mesh_payload};
 use json_args::{f32_arg, u32_arg};
-
-// Raw inline vertex form: position, color, uv (inline input, before normals
-// are derived).
-type RawVert = ([f32; 3], [f32; 3], [f32; 2]);
 
 // What the generators build: their vertices and indices.
 type Verts = Vec<Vert>;
@@ -39,6 +34,7 @@ fn joint_def_to_payload(j: &SkeletonJoint) -> mesh_payload::PayloadJoint {
         translation: j.translation,
         rotation_deg: j.rotation_deg,
         scale: j.scale,
+        inverse_bind: j.inverse_bind,
     }
 }
 
@@ -102,7 +98,8 @@ fn finish_mesh_payload(
 
 // Compile typed vertex and index data into a packed binary mesh payload.
 //
-// Normals are computed from triangle geometry; tangents from UV gradients.
+// Normals the vertices omit come from triangle geometry; tangents from UV
+// gradients.
 // Shared by file-backed mesh formats (e.g. OBJ).
 pub(crate) fn compile_mesh_from_vertex_data(
     vertex_data: &[VertexData],
@@ -143,33 +140,12 @@ pub(crate) fn compile_skinned_mesh_payload_with_lods(
     if vertex_data.is_empty() {
         return Err("SkinnedMesh requires at least one vertex".to_string());
     }
-    let tris = indices.len() / 3;
-    for t in 0..tris {
-        for k in 0..3 {
-            if indices[t * 3 + k] as usize >= vertex_data.len() {
-                return Err(format!("SkinnedMesh index out of range in triangle {t}"));
-            }
-        }
-    }
-
-    let mut normals: Vec<[f32; 3]> = vec![[0.0, 0.0, 0.0]; vertex_data.len()];
-    for t in 0..tris {
-        let ia = indices[t * 3] as usize;
-        let ib = indices[t * 3 + 1] as usize;
-        let ic = indices[t * 3 + 2] as usize;
-        let n = face_normal(
-            vertex_data[ia].pos,
-            vertex_data[ib].pos,
-            vertex_data[ic].pos,
-        );
-        add_assign(&mut normals[ia], n);
-        add_assign(&mut normals[ib], n);
-        add_assign(&mut normals[ic], n);
-    }
+    let placed: Vec<_> = vertex_data.iter().map(|v| (v.pos, v.normal)).collect();
+    let normals = vertex_normals(&placed, indices).map_err(|e| format!("SkinnedMesh {e}"))?;
     let pnt: Vec<Vert> = vertex_data
         .iter()
-        .enumerate()
-        .map(|(i, v)| (v.pos, normalize(normals[i]), v.color, v.uv))
+        .zip(normals)
+        .map(|(v, normal)| (v.pos, normal, v.color, v.uv))
         .collect();
     let tangents = compute_tangents(&pnt, indices);
 
@@ -402,9 +378,8 @@ pub(crate) fn compile_room_payload(args: &serde_json::Value) -> Result<Vec<u8>, 
 // Builds geometry from inline vertex/index data in the blob JSON.
 //
 // A vertex is an object: {"pos": [x, y, z], "color": [r, g, b], "uv": [u, v]},
-// where `uv` may be omitted and defaults to [0, 0].
-//
-// Normals are computed automatically from the triangle data.
+// where `uv` may be omitted and defaults to [0, 0]. An optional
+// "normal": [x, y, z] replaces the one derived from the triangles.
 fn build_inline(args: &serde_json::Value) -> Result<(Vec<Vert>, Vec<u16>), String> {
     let verts = args
         .get("vertices")
@@ -416,7 +391,7 @@ fn build_inline(args: &serde_json::Value) -> Result<(Vec<Vert>, Vec<u16>), Strin
         .and_then(|v| v.as_array())
         .ok_or("inline Mesh requires an `indices` array")?;
 
-    let parsed: Vec<RawVert> = verts
+    let data: Vec<VertexData> = verts
         .iter()
         .enumerate()
         .map(|(i, v)| parse_vertex(v, i))
@@ -432,15 +407,11 @@ fn build_inline(args: &serde_json::Value) -> Result<(Vec<Vert>, Vec<u16>), Strin
         })
         .collect::<Result<Vec<_>, _>>()?;
 
-    let data: Vec<VertexData> = parsed
-        .into_iter()
-        .map(|(pos, color, uv)| VertexData { pos, color, uv })
-        .collect();
     let vertices = vertices_from_data(&data, &indices)?;
     Ok((vertices, indices))
 }
 
-fn parse_vertex(v: &serde_json::Value, idx: usize) -> Result<RawVert, String> {
+fn parse_vertex(v: &serde_json::Value, idx: usize) -> Result<VertexData, String> {
     if let Some(obj) = v.as_object() {
         let pos = parse_f32x3(obj.get("pos"), &format!("vertex[{idx}].pos"))?;
         let color = parse_f32x3(obj.get("color"), &format!("vertex[{idx}].color"))?;
@@ -449,10 +420,19 @@ fn parse_vertex(v: &serde_json::Value, idx: usize) -> Result<RawVert, String> {
         } else {
             [0.0, 0.0]
         };
-        Ok((pos, color, uv))
+        let normal = obj
+            .get("normal")
+            .map(|n| parse_f32x3(Some(n), &format!("vertex[{idx}].normal")))
+            .transpose()?;
+        Ok(VertexData {
+            pos,
+            color,
+            uv,
+            normal,
+        })
     } else {
         Err(format!(
-            "vertex[{idx}] must be an object with `pos`, `color` and an optional `uv`"
+            "vertex[{idx}] must be an object with `pos`, `color` and an optional `uv` and `normal`"
         ))
     }
 }
@@ -674,6 +654,19 @@ mod tests {
     }
 
     #[test]
+    fn an_inline_vertex_keeps_its_authored_normal() {
+        let mut args = quad_args();
+        args["vertices"][0]["normal"] = serde_json::json!([0.0, 2.0, 0.0]);
+        let (verts, _) = deserialize(&compile_mesh_payload(&args).unwrap()).unwrap();
+        assert_eq!(verts[0].normal, [0.0, 1.0, 0.0]);
+        assert_eq!(verts[1].normal, [0.0, 0.0, 1.0]);
+
+        args["vertices"][0]["normal"] = serde_json::json!([0.0, 2.0]);
+        let err = compile_mesh_payload(&args).unwrap_err();
+        assert!(err.contains("vertex[0].normal"), "{err}");
+    }
+
+    #[test]
     fn inline_mesh_rejects_malformed_args() {
         // Missing vertices / indices.
         assert!(compile_mesh_payload(&serde_json::json!({"indices": [0]})).is_err());
@@ -859,6 +852,7 @@ mod tests {
             pos,
             color: [1.0; 3],
             uv,
+            normal: None,
         };
         let verts = [
             vd([0.0, 0.0, 0.0], [0.0, 0.0]),
@@ -882,6 +876,7 @@ mod tests {
             translation: [0.0; 3],
             rotation_deg: [0.0; 3],
             scale: [1.0; 3],
+            inverse_bind: None,
         }
     }
 
@@ -890,6 +885,7 @@ mod tests {
             pos,
             color: [1.0; 3],
             uv: [0.0, 0.0],
+            normal: None,
             joints: [0; 4],
             weights,
         }
@@ -967,7 +963,10 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert!(err.contains("out of range"), "error was: {err}");
+        assert!(
+            err.contains("indexes past the 3 vertices"),
+            "error was: {err}"
+        );
         // LOD distance count must match lod_levels - 1.
         let err = compile_skinned_mesh_payload_with_lods(
             &tri,

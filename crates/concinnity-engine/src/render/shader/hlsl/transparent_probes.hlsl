@@ -47,8 +47,10 @@ float2 transparent_screen_uv(float3 p)
 {ENV_ALONG}
 
 // The reflection a transparent surface of `roughness` at `world_pos` falls back
-// to along `r` (see `env_along`), else `bare`.
-float3 transparent_environment(float3 world_pos, float3 r, float roughness, float3 bare)
+// to along `r`, which turns `sweep` radians across one pixel (see
+// `env_along`), else `bare`.
+float3 transparent_environment(float3 world_pos, float3 r, float sweep, float roughness, float3 bare)
 {
-    return env_along(transparent_screen_uv(world_pos), world_pos, r, roughness, view.prefilter_mip_count, bare);
+    return env_along(transparent_screen_uv(world_pos), world_pos, r, sweep, roughness,
+                     view.prefilter_mip_count, bare);
 }

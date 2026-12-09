@@ -92,11 +92,18 @@ uint object_instance_index(uint instance_index)
 }
 #endif
 
+// -1 for a model matrix that mirrors, 1 otherwise.
+float model_handedness(float4x4 model)
+{
+    return dot(model[0].xyz, cross(model[1].xyz, model[2].xyz)) < 0.0 ? -1.0 : 1.0;
+}
+
 float3x3 normal_matrix(float4x4 model)
 {
     // A matrix subscript is a row, so these are the upper 3x3's rows. The
     // cofactor matrix built from them is the inverse-transpose scaled by the
-    // determinant; the normalize() at every use site absorbs that scale.
+    // determinant; the normalize() at every use site absorbs that scale, and the
+    // handedness its sign.
     float3 a0 = model[0].xyz;
     float3 a1 = model[1].xyz;
     float3 a2 = model[2].xyz;
@@ -104,5 +111,5 @@ float3x3 normal_matrix(float4x4 model)
     float3 r1 = cross(a2, a0);
     float3 r2 = cross(a0, a1);
     // mul(M, v) with these as rows applies the inverse-transpose to v.
-    return float3x3(r0, r1, r2);
+    return model_handedness(model) * float3x3(r0, r1, r2);
 }

@@ -108,17 +108,16 @@ pub struct DrawListData {
     pub prop_local_bounds: Vec<([f32; 3], [f32; 3])>,
 }
 
-// One appended mesh's placement in the shared buffers: vertex_offset,
-// vertex_count, index_offset, index_count, LOD slices, and local AABB min/max.
-type AppendedMesh = (
-    usize,
-    usize,
-    usize,
-    usize,
-    Vec<LodSlice>,
-    [f32; 3],
-    [f32; 3],
-);
+// One appended mesh's placement in the shared buffers and its local bounds.
+struct AppendedMesh {
+    vertex_offset: usize,
+    vertex_count: usize,
+    index_offset: usize,
+    index_count: usize,
+    lod_alternates: Vec<LodSlice>,
+    local_min: [f32; 3],
+    local_max: [f32; 3],
+}
 
 // Sentinel AABB used when a draw object has no box to cull by (a mesh with no
 // vertices). Every backend treats a non-finite component as "always draw".
@@ -158,15 +157,10 @@ fn local_bounds(verts: &[Vertex]) -> ([f32; 3], [f32; 3]) {
 }
 
 /// The renderer-relevant view of one placement that `build_draw_list` consumes:
-/// the mesh/model/material/texture refs, the cull distance, whether it is dynamic
-/// (skips frustum culling), and the asset id. Built from an
-/// entity's MeshRenderer/ModelRenderer + tag components by
-/// `decomposed_renderable_item`.
-///
-/// An entity is dynamic (never culled) when it carries a Pickup, Interactable,
-/// Parent, or Collider tag. A static draw keeps its mesh's model-space box, so
-/// a rigid move of the whole world (a planet's frame moving) re-places its
-/// culling box with its model and it stays static.
+/// the mesh/model/material refs, the cull distance, and the asset id. Built from
+/// an entity's MeshRenderer/ModelRenderer + tag components by
+/// `decomposed_renderable_item`. One with neither a model nor a mesh draws
+/// nothing.
 #[derive(Debug, PartialEq)]
 pub struct RenderableItem {
     /// The placement's asset id.
@@ -619,15 +613,15 @@ impl DrawListBuilder<'_> {
         let loaded = self.inputs.mesh_geometry.get(handle)?;
         let all_vertices = &mut self.out.vertices;
         let all_indices = &mut self.out.indices;
-        let vertex_byte_offset = all_vertices.len() * size_of::<Vertex>();
-        let index_elem_offset = all_indices.len();
+        let vertex_offset = all_vertices.len() * size_of::<Vertex>();
+        let index_offset = all_indices.len();
         let base = u32::saturating_from(all_vertices.len());
-        let (bb_min, bb_max) = loaded
+        let (local_min, local_max) = loaded
             .bounds
             .unwrap_or_else(|| local_bounds(&loaded.vertices));
         all_vertices.extend_from_slice(&loaded.vertices);
         all_indices.extend(loaded.indices.iter().map(|i| u32::from(*i) + base));
-        let lod_slices = append_lod_slices(all_indices, &loaded.lod_alternates, base);
+        let lod_alternates = append_lod_slices(all_indices, &loaded.lod_alternates, base);
         // A deferred mesh appended no bytes; its draw record carries the baked
         // counts so the streamed upload's size check matches the real geometry.
         let (vertex_count, index_count) = loaded
@@ -635,184 +629,53 @@ impl DrawListBuilder<'_> {
             .map_or((loaded.vertices.len(), loaded.indices.len()), |(v, i)| {
                 (v as usize, i as usize)
             });
-        Some((
-            vertex_byte_offset,
+        Some(AppendedMesh {
+            vertex_offset,
             vertex_count,
-            index_elem_offset,
+            index_offset,
             index_count,
-            lod_slices,
-            bb_min,
-            bb_max,
-        ))
+            lod_alternates,
+            local_min,
+            local_max,
+        })
     }
 
     // One placed item: a draw object per sub-mesh of its model, or one for its
     // single mesh, plus its draw-index and local-bounds table entries.
     fn append_prop(&mut self, item: &RenderableItem, model_mat: [[f32; 4]; 4]) -> Option<()> {
-        let DrawListInputs {
-            model_map,
-            material_map,
-            ..
-        } = self.inputs;
-        let mut prop_idxs: Vec<DrawIndex> = Vec::new();
+        let single = [SubMeshRef {
+            mesh: item.mesh,
+            material: item.material,
+        }];
+        let parts = match item.model {
+            Some(model_id) => {
+                let Some(submeshes) = self.inputs.model_map.get(&model_id) else {
+                    tracing::error!(
+                        "graphics: Prop {:?} references unknown model {}; add a Model asset with that id",
+                        item.asset_id,
+                        model_id
+                    );
+                    return None;
+                };
+                submeshes.as_slice()
+            }
+            // A prop that only places its children.
+            None if item.mesh.is_none() => &[],
+            None => &single,
+        };
+
+        let mut prop_idxs: Vec<DrawIndex> = Vec::with_capacity(parts.len());
         // Union of this prop's sub-mesh local bounds (all in the same model
         // space). NaN sentinels from empty meshes fall out of min/max.
         let mut prop_min = [f32::INFINITY; 3];
         let mut prop_max = [f32::NEG_INFINITY; 3];
-        let mut union_local = |mn: [f32; 3], mx: [f32; 3]| {
-            for i in 0..3 {
-                prop_min[i] = prop_min[i].min(mn[i]);
-                prop_max[i] = prop_max[i].max(mx[i]);
-            }
-        };
-
-        if let Some(model_id) = item.model {
-            // multi-mesh model path: one draw object per sub-mesh
-            let Some(submeshes) = model_map.get(&model_id) else {
-                tracing::error!(
-                    "graphics: Prop {:?} references unknown model {}; add a Model asset with that id",
-                    item.asset_id,
-                    model_id
-                );
-                return None;
-            };
-            for sub in submeshes {
-                let sub_mesh = if let Some(m) = sub.mesh {
-                    m.index()
-                } else {
-                    tracing::error!("graphics: Model {} has a sub-mesh with no mesh", model_id);
-                    return None;
-                };
-                let Some((
-                    vertex_offset,
-                    vertex_count,
-                    index_offset,
-                    index_count,
-                    lod_alternates,
-                    local_min,
-                    local_max,
-                )) = self.append_mesh(sub_mesh)
-                else {
-                    tracing::error!(
-                        "graphics: Model {} sub-mesh handle {} out of range; add a Mesh or ProceduralMesh asset with that name",
-                        model_id,
-                        sub_mesh
-                    );
-                    return None;
-                };
-                let mat_entry = match resolve_material_slots(sub.material, material_map) {
-                    Ok(entry) => entry,
-                    Err(mat_id) => {
-                        tracing::error!(
-                            "graphics: Model {} sub-mesh material {} not found",
-                            model_id,
-                            mat_id.index()
-                        );
-                        return None;
-                    }
-                };
-                let (bb_min, bb_max, local_bounds) = culled_bounds(local_min, local_max, model_mat);
-                union_local(local_min, local_max);
-                let slot = DrawIndex::from_usize(self.out.draw_objects.len());
-                prop_idxs.push(slot);
-                self.out
-                    .mesh_handle_to_draws
-                    .entry(sub_mesh)
-                    .or_default()
-                    .push(slot);
-                self.out.draw_objects.push(DrawObject {
-                    vertex_offset,
-                    vertex_count,
-                    index_offset,
-                    index_count,
-                    planet_tile: None,
-                    // Static geometry: indices are absolute into the shared
-                    // vertex buffer, so no per-draw base.
-                    base_vertex: 0,
-                    geometry_generation: 0,
-                    model: model_mat,
-                    texture_slot: mat_entry.albedo_slot,
-                    normal_map_slot: mat_entry.normal_map_slot,
-                    material: mat_entry.uniforms,
-                    shader_bucket: mat_entry.shader_bucket,
-                    visible: true,
-                    resident: true,
-                    bb_min,
-                    bb_max,
-                    local_bounds,
-                    cull_distance: item.cull_distance,
-                    lod_alternates,
-                });
-            }
-        } else {
-            // single-mesh path
-            let mesh_handle = if let Some(m) = item.mesh {
-                m.index()
-            } else {
-                tracing::error!(
-                    "graphics: Prop {:?} has neither a model nor a mesh",
-                    item.asset_id
-                );
-                return None;
-            };
-            let Some((
-                vertex_offset,
-                vertex_count,
-                index_offset,
-                index_count,
-                lod_alternates,
-                local_min,
-                local_max,
-            )) = self.append_mesh(mesh_handle)
-            else {
-                tracing::error!(
-                    "graphics: Prop {:?} references out-of-range mesh handle {}; add a Mesh or ProceduralMesh asset with that name",
-                    item.asset_id,
-                    mesh_handle
-                );
-                return None;
-            };
-            let mat_entry = match resolve_material_slots(item.material, material_map) {
-                Ok(entry) => entry,
-                Err(mat_id) => {
-                    tracing::error!(
-                        "graphics: Prop {:?} references unknown material {}; add a Material asset with that id",
-                        item.asset_id,
-                        mat_id.index()
-                    );
-                    return None;
-                }
-            };
-            let (bb_min, bb_max, local_bounds) = culled_bounds(local_min, local_max, model_mat);
-            union_local(local_min, local_max);
-            let slot = DrawIndex::from_usize(self.out.draw_objects.len());
+        for part in parts {
+            let (slot, (local_min, local_max)) = self.append_prop_draw(item, part, model_mat)?;
             prop_idxs.push(slot);
-            self.out
-                .mesh_handle_to_draws
-                .entry(mesh_handle)
-                .or_default()
-                .push(slot);
-            self.out.draw_objects.push(DrawObject {
-                vertex_offset,
-                vertex_count,
-                index_offset,
-                index_count,
-                planet_tile: None,
-                base_vertex: 0,
-                geometry_generation: 0,
-                model: model_mat,
-                texture_slot: mat_entry.albedo_slot,
-                normal_map_slot: mat_entry.normal_map_slot,
-                material: mat_entry.uniforms,
-                shader_bucket: mat_entry.shader_bucket,
-                visible: true,
-                resident: true,
-                bb_min,
-                bb_max,
-                local_bounds,
-                cull_distance: item.cull_distance,
-                lod_alternates,
-            });
+            for i in 0..3 {
+                prop_min[i] = prop_min[i].min(local_min[i]);
+                prop_max[i] = prop_max[i].max(local_max[i]);
+            }
         }
 
         self.out.prop_draw_indices.push(prop_idxs);
@@ -826,6 +689,76 @@ impl DrawListBuilder<'_> {
             UNCULLED_BB
         });
         Some(())
+    }
+
+    // One draw object of a placed item, returning its slot and its mesh's local
+    // bounds.
+    fn append_prop_draw(
+        &mut self,
+        item: &RenderableItem,
+        part: &SubMeshRef,
+        model: [[f32; 4]; 4],
+    ) -> Option<(DrawIndex, Aabb)> {
+        let Some(mesh_handle) = part.mesh.map(MeshHandle::index) else {
+            tracing::error!(
+                "graphics: Prop {:?} (model {:?}) has a part with no mesh",
+                item.asset_id,
+                item.model
+            );
+            return None;
+        };
+        let Some(mesh) = self.append_mesh(mesh_handle) else {
+            tracing::error!(
+                "graphics: Prop {:?} (model {:?}) references out-of-range mesh handle {}; add a Mesh or ProceduralMesh asset with that name",
+                item.asset_id,
+                item.model,
+                mesh_handle
+            );
+            return None;
+        };
+        let material = match resolve_material_slots(part.material, self.inputs.material_map) {
+            Ok(entry) => entry,
+            Err(mat_id) => {
+                tracing::error!(
+                    "graphics: Prop {:?} (model {:?}) references unknown material {}; add a Material asset with that id",
+                    item.asset_id,
+                    item.model,
+                    mat_id.index()
+                );
+                return None;
+            }
+        };
+        let (bb_min, bb_max, local_bounds) = culled_bounds(mesh.local_min, mesh.local_max, model);
+        let slot = DrawIndex::from_usize(self.out.draw_objects.len());
+        self.out
+            .mesh_handle_to_draws
+            .entry(mesh_handle)
+            .or_default()
+            .push(slot);
+        self.out.draw_objects.push(DrawObject {
+            vertex_offset: mesh.vertex_offset,
+            vertex_count: mesh.vertex_count,
+            index_offset: mesh.index_offset,
+            index_count: mesh.index_count,
+            planet_tile: None,
+            // Static geometry: indices are absolute into the shared vertex
+            // buffer, so no per-draw base.
+            base_vertex: 0,
+            geometry_generation: 0,
+            model,
+            texture_slot: material.albedo_slot,
+            normal_map_slot: material.normal_map_slot,
+            material: material.uniforms,
+            shader_bucket: material.shader_bucket,
+            visible: true,
+            resident: true,
+            bb_min,
+            bb_max,
+            local_bounds,
+            cull_distance: item.cull_distance,
+            lod_alternates: mesh.lod_alternates,
+        });
+        Some((slot, (mesh.local_min, mesh.local_max)))
     }
 
     // InstancedProp -> one GPU-instanced cluster per InstancedProp.
@@ -846,16 +779,7 @@ impl DrawListBuilder<'_> {
             // Instanced clusters carry the mesh's LOD alternates; each instance
             // picks its slice by camera distance in its cull record (see
             // `lod::for_each_instance_lod`).
-            let Some((
-                vertex_offset,
-                vertex_count,
-                index_offset,
-                index_count,
-                lod_alternates,
-                local_min,
-                local_max,
-            )) = self.append_mesh(mesh_handle)
-            else {
+            let Some(mesh) = self.append_mesh(mesh_handle) else {
                 tracing::error!(
                     "graphics: InstancedProp[{}] references out-of-range mesh handle {}",
                     cluster,
@@ -874,11 +798,6 @@ impl DrawListBuilder<'_> {
                     return None;
                 }
             };
-            let (texture_slot, normal_map_slot, material) = (
-                mat_entry.albedo_slot,
-                mat_entry.normal_map_slot,
-                mat_entry.uniforms,
-            );
 
             let mut instance_mats: Vec<[[f32; 4]; 4]> = Vec::with_capacity(inst.instances.len());
             let mut cluster_min = [f32::INFINITY; 3];
@@ -887,7 +806,8 @@ impl DrawListBuilder<'_> {
                 let Some(model_mat) = inst.instance_model_matrix(i) else {
                     continue;
                 };
-                let (bb_min, bb_max) = frustum::transform_aabb(local_min, local_max, model_mat);
+                let (bb_min, bb_max) =
+                    frustum::transform_aabb(mesh.local_min, mesh.local_max, model_mat);
                 for k in 0..3 {
                     cluster_min[k] = cluster_min[k].min(bb_min[k]);
                     cluster_max[k] = cluster_max[k].max(bb_max[k]);
@@ -899,20 +819,20 @@ impl DrawListBuilder<'_> {
             }
 
             self.out.instanced_clusters.push(InstancedCluster {
-                vertex_offset,
-                vertex_count,
-                index_offset,
-                index_count,
-                texture_slot,
-                normal_map_slot,
-                material,
+                vertex_offset: mesh.vertex_offset,
+                vertex_count: mesh.vertex_count,
+                index_offset: mesh.index_offset,
+                index_count: mesh.index_count,
+                texture_slot: mat_entry.albedo_slot,
+                normal_map_slot: mat_entry.normal_map_slot,
+                material: mat_entry.uniforms,
                 cluster_bb_min: cluster_min,
                 cluster_bb_max: cluster_max,
-                local_bb_min: local_min,
-                local_bb_max: local_max,
+                local_bb_min: mesh.local_min,
+                local_bb_max: mesh.local_max,
                 cull_distance: inst.cull_distance,
                 instances: instance_mats,
-                lod_alternates,
+                lod_alternates: mesh.lod_alternates,
             });
         }
         Some(())
@@ -1029,10 +949,6 @@ mod tests {
         }
 
         fn release(&mut self, _blob_index: u32) {}
-
-        fn disk_backed(&self) -> bool {
-            false
-        }
     }
 
     fn make_prop(position: [f32; 3]) -> Prop {
@@ -1189,9 +1105,33 @@ mod tests {
         assert!(clusters.is_empty());
     }
 
-    // The item built from a mesh entity's components reads the renderer fields
-    // from MeshRenderer and marks the entity dynamic from its Pickup / Collider
-    // tags.
+    // A prop that only places its children keeps its row in the per-prop tables.
+    #[test]
+    fn a_prop_with_neither_model_nor_mesh_draws_nothing() {
+        let data = build_draw_list(DrawListInputs {
+            items: &[RenderableItem {
+                asset_id: None,
+                model: None,
+                mesh: None,
+                material: None,
+                cull_distance: 0.0,
+            }],
+            instanced_props: &[],
+            world_mats: &[crate::transform::IDENTITY],
+            model_map: &hashbrown::HashMap::new(),
+            mesh_geometry: &[],
+            room_geometry: &[],
+            terrains: &[],
+            texture_count: 0,
+            material_map: &hashbrown::HashMap::new(),
+        })
+        .expect("builds");
+        assert!(data.draw_objects.is_empty());
+        assert_eq!(data.prop_draw_indices, [Vec::new()]);
+        assert_eq!(data.prop_local_bounds.len(), 1);
+        assert!(data.prop_local_bounds[0].0[0].is_nan(), "nothing to pick");
+    }
+
     #[test]
     fn decomposed_renderable_item_matches_a_mesh_prop() {
         use crate::components::{Collider, MeshRenderer, Pickup, PropCollider};
@@ -1555,25 +1495,6 @@ mod tests {
         item_bad_mat.material = Some(MaterialHandle::new(404));
         assert!(none(DrawListInputs {
             items: &[item_bad_mat],
-            instanced_props: &[],
-            world_mats: &[IDENTITY4],
-            model_map: &hashbrown::HashMap::new(),
-            mesh_geometry: &mesh(),
-            room_geometry: &[],
-            terrains: &[],
-            texture_count: 0,
-            material_map: &hashbrown::HashMap::new(),
-        }));
-
-        // Item carrying neither a model nor a mesh.
-        assert!(none(DrawListInputs {
-            items: &[RenderableItem {
-                asset_id: None,
-                model: None,
-                mesh: None,
-                material: None,
-                cull_distance: 0.0,
-            }],
             instanced_props: &[],
             world_mats: &[IDENTITY4],
             model_map: &hashbrown::HashMap::new(),
@@ -1968,8 +1889,6 @@ mod tests {
         assert!(load_room_geometry(&mut ctx).is_none());
     }
 
-    // Same for a model entity: ModelRenderer fields, and with no dynamic tags the
-    // item is static.
     #[test]
     fn decomposed_renderable_item_matches_a_model_prop() {
         use crate::components::ModelRenderer;

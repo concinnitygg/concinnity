@@ -1,8 +1,7 @@
 //! Per-object cull-status readback for the Metal backend. The `cull-status`
-//! debug tool call routes here (via
-//! `CullReadback::read_cull_status`) to copy the GPU-driven cull's status
-//! buffer into a host-readable buffer and hand back one `CullStatus` value per
-//! live cull record.
+//! verb routes here (via `CullReadback::read_cull_status`) to copy the
+//! GPU-driven cull's status buffer into a host-readable buffer and hand back
+//! one `CullStatus` value per live cull record.
 //!
 //! This is the only observable record of what the cull decided: the submitted
 //! draw-call count is CPU-side and does not move when the GPU rejects an object,

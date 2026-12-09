@@ -22,7 +22,6 @@ use crate::vulkan::context::{SpotShadowState, VkContext};
 use crate::vulkan::descriptor_layout::{PoolSizes, shadow_global_set};
 use crate::vulkan::owned::VkDevice;
 use crate::vulkan::record::Recorder;
-use crate::vulkan::resources::alloc_descriptor_sets;
 use crate::vulkan::set_writes::SetWrites;
 use crate::vulkan::texture::GpuImage;
 
@@ -90,9 +89,9 @@ pub(in crate::vulkan) fn build_spot_shadow(
         .min_uniform_buffer_offset_alignment
         .max(1);
     let stride = (size_of::<ShadowUniforms>() as u64).div_ceil(align) * align;
-    let slots = slices.len().max(1) as u64;
+    let slots = slices.len().max(1);
     let ubo = alloc.create_buffer(
-        stride * slots,
+        stride * slots as u64,
         vk::BufferUsageFlags::UNIFORM_BUFFER,
         vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
     )?;
@@ -103,7 +102,7 @@ pub(in crate::vulkan) fn build_spot_shadow(
     // The pass's own descriptor pool: one single-UBO set per slice. Kept
     // separate from the shared pool so the slice count does not have to be
     // threaded into the main pool sizing.
-    let set_count = u32::saturating_from(slices.len().max(1));
+    let set_count = u32::saturating_from(slots);
     let pool_sizes = PoolSizes::default()
         .sets(&shadow_global_set(), set_count)
         .build();
@@ -115,9 +114,8 @@ pub(in crate::vulkan) fn build_spot_shadow(
         )
         .map_err(|e| crate::vulkan::error::map_vk_result(e, "spot shadow descriptor pool"))?;
 
-    let layouts: Vec<_> = (0..set_count).map(|_| set_layout).collect();
-    let sets = alloc_descriptor_sets(device, descriptor_pool.handle(), &layouts)?;
-    for (i, &set) in sets.iter().enumerate() {
+    let sets = descriptor_pool.alloc(set_layout, slots)?;
+    for (i, set) in sets.iter().enumerate() {
         SetWrites::new(set)
             .buffer(
                 0,
@@ -137,7 +135,6 @@ pub(in crate::vulkan) fn build_spot_shadow(
         ubo,
         ubo_stride: stride,
         sets,
-        _descriptor_pool: descriptor_pool,
         frusta: spot_shadows.iter().map(spot::slice_frustum).collect(),
         render_mask: 0,
     })
@@ -209,7 +206,7 @@ impl VkContext {
                     rec,
                     frame_idx,
                     ShadowView {
-                        uniforms_set: self.spot_shadow.sets[slice as usize],
+                        uniforms_set: &self.spot_shadow.sets[slice as usize],
                         // Every spot slice carries its own matrix in `light_vps[0]`.
                         vp_index: 0,
                         view,

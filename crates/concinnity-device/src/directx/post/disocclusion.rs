@@ -38,10 +38,9 @@ impl DxContext {
     }
 
     // Build, resize or drop the pass to match the upscaler, the G-buffer and
-    // TAA at the current render size. The caller has already idled the device.
-    pub(in crate::directx) fn sync_disocclusion(&mut self) -> RenderResult<()> {
+    // TAA at render size `extent`. The caller has already idled the device.
+    pub(in crate::directx) fn sync_disocclusion(&mut self, extent: PostExtent) -> RenderResult<()> {
         let wanted = self.disocclusion_wanted();
-        let extent = self.disocclusion_extent();
         self.disocclusion = match (wanted, self.disocclusion.take()) {
             (false, _) => None,
             (true, Some(mut pass)) => {

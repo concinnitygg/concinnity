@@ -33,6 +33,8 @@ use ash::vk;
 use concinnity_engine::render::buffers::retire_pool::RetirePool;
 use std::sync::{Arc, Mutex};
 
+use super::set_pool::SetPool;
+
 // One retired object, tagged with the call that destroys it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Retired {
@@ -276,6 +278,12 @@ impl VkDevice {
         }
     }
 
+    // Handles waiting in the retire queue.
+    #[cfg(test)]
+    pub(in crate::vulkan) fn retired_len(&self) -> usize {
+        self.inner.queue().len()
+    }
+
     // The Streamline session the device was created under, if any.
     #[cfg(windows)]
     pub(in crate::vulkan) fn streamline(&self) -> Option<&super::streamline::Session> {
@@ -365,7 +373,7 @@ create_owned!(
 create_owned!(
     create_descriptor_pool,
     vk::DescriptorPoolCreateInfo<'_>,
-    OwnedDescriptorPool
+    SetPool
 );
 create_owned!(create_sampler, vk::SamplerCreateInfo<'_>, OwnedSampler);
 

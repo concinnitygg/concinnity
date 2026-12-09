@@ -11,9 +11,10 @@ and without pulling a std or GPU tier into its graph.
   deletes itself.
 - `fixtures`: synthetic PNG, GLB and WAV bytes, built in memory, so a test needs
   no checked-in binary.
-- `exclusive` / `shared`: the one reader/writer lock over a test binary's
-  process-global state. `GlobalState` is that exclusive guard plus the working
-  directory, state-root and window-policy moves, all put back on drop.
+- `own_process`: claims process-global state, such as the working directory,
+  for one test. cargo-nextest gives every test a process of its own; a second
+  test reaching it in one process fails instead of racing. `TempCwd` claims it
+  and moves the working directory into a tree that deletes itself.
 - `forbid_windows`: arms the tripwire that turns a stray windowed run into a
   panic naming the backend, rather than a hang.
 - `shared_cache_dir`: the one thing a test may keep between runs, for a

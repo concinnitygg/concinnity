@@ -9,7 +9,7 @@ use super::InitGpu;
 use crate::vulkan::context::{CompositeState, Descriptors, TextState};
 use crate::vulkan::pipeline::build_text_pipeline;
 use crate::vulkan::resources::{
-    alloc_descriptor_sets, create_descriptor_set_layout, source_set_bindings, write_source_set,
+    create_descriptor_set_layout, source_set_bindings, write_source_set,
 };
 use crate::vulkan::texture::{create_sampler_linear_clamp, upload_texture};
 use crate::vulkan::upload_ring::UploadRing;
@@ -69,14 +69,10 @@ pub(super) fn build_text(
     let atlas_sets = if atlas_textures.is_empty() {
         vec![]
     } else {
-        let text_atlas_layouts: Vec<_> =
-            atlas_textures.iter().map(|_| set_layout.handle()).collect();
-        let sets = alloc_descriptor_sets(
-            device,
-            descriptors.descriptor_pool.handle(),
-            &text_atlas_layouts,
-        )?;
-        for (&set, atlas) in sets.iter().zip(atlas_textures.iter()) {
+        let sets = descriptors
+            .descriptor_pool
+            .alloc(set_layout.handle(), atlas_textures.len())?;
+        for (set, atlas) in sets.iter().zip(atlas_textures.iter()) {
             write_source_set(device, set, &[(atlas.view, sampler.handle())]);
         }
         sets

@@ -64,11 +64,18 @@ fn init_in_dir(dir: &Path) -> std::io::Result<()> {
         return Ok(());
     }
 
-    let text = format!("{}\n{STARTER_ASSETS}", app_config_line(dir));
-    std::fs::write(&app_path, text)?;
+    write_starter(&app_path, dir)?;
     println!("Created {}", app_path.display());
 
     crate::authoring::build_world_file(&app_path)
+}
+
+/// Write the starter application to `app_path`, named after `dir`, for a
+/// caller that has checked `dir` declares no application yet. Nothing is
+/// built: `concinnity-editor` cooks what it opens in memory.
+pub(crate) fn write_starter(app_path: &Path, dir: &Path) -> std::io::Result<()> {
+    let text = format!("{}\n{STARTER_ASSETS}", app_config_line(dir));
+    std::fs::write(app_path, text)
 }
 
 #[cfg(test)]

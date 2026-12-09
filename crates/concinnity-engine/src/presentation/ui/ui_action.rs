@@ -4,6 +4,7 @@ use concinnity_core::math::SaturatingFrom;
 use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize, Serializer};
 
+use crate::blob::{BlobForm, FormHasher};
 use crate::components::{
     AuthoredAction, Binding, Scene, Screen, ScreenCommand, StoryCommand, UiEmit, ValueOp,
 };
@@ -87,7 +88,7 @@ impl SettingVerb {
 
 // The blob form: a variant tag plus a payload, with the story verb and the
 // setting key and verb carried as positions in their tables.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, BlobForm)]
 enum Encoded {
     Quit,
     Scene(u32),
@@ -269,6 +270,17 @@ impl<'de> Deserialize<'de> for UiAction {
                 .decode()
                 .ok_or_else(|| de::Error::custom("invalid encoded action"))
         }
+    }
+}
+
+impl BlobForm for UiAction {
+    fn describe(form: &mut FormHasher) {
+        form.container::<Self>(|form| {
+            Encoded::describe(form);
+            form.table(StoryCommand::VERBS);
+            form.table(SettingKey::ALL.iter().map(|key| key.as_str()));
+            form.table(SettingVerb::ALL.iter().map(|verb| verb.as_str()));
+        });
     }
 }
 

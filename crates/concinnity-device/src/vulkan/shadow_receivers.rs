@@ -18,13 +18,12 @@ use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::compute_pipeline;
 use super::pipeline_env::VkPipelineEnv;
 use super::readback_ring::{ReadbackRing, memory_barrier};
-use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use super::resources::create_descriptor_set_layout;
 use super::set_writes::SetWrites;
 use crate::vulkan::builtin_shaders::CompileProgram;
-use crate::vulkan::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice,
-};
+use crate::vulkan::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice};
 use crate::vulkan::record::Recorder;
+use crate::vulkan::set_pool::PooledSet;
 
 const BOUNDS_BYTES: vk::DeviceSize = size_of::<ReceiverBounds>() as vk::DeviceSize;
 
@@ -35,11 +34,10 @@ pub(in crate::vulkan) struct ShadowReceiversGpu {
     pub(in crate::vulkan) pipelines: ReceiverPipelines,
     _reduce_set_layout: OwnedSetLayout,
     // The pyramid's sampled view and the partials.
-    reduce_set: vk::DescriptorSet,
+    reduce_set: PooledSet,
     _merge_set_layout: OwnedSetLayout,
     // The partials and the device-local bounds.
-    merge_set: vk::DescriptorSet,
-    _descriptor_pool: OwnedDescriptorPool,
+    merge_set: PooledSet,
     // One `ReceiverBands` per tile of the depth, device-local.
     partials: PooledBuffer,
     // The tiles `partials` holds room for.
@@ -131,11 +129,8 @@ impl ShadowReceiversGpu {
                     .pool_sizes(&pool_sizes),
             )
             .map_err(|e| super::error::map_vk_result(e, "shadow receiver descriptor pool"))?;
-        let sets = alloc_descriptor_sets(
-            device,
-            descriptor_pool.handle(),
-            &[reduce_set_layout.handle(), merge_set_layout.handle()],
-        )?;
+        let reduce_set = descriptor_pool.alloc_one(reduce_set_layout.handle())?;
+        let merge_set = descriptor_pool.alloc_one(merge_set_layout.handle())?;
 
         let tiles = tile_count(target.size);
         let partials = create_partials(target.alloc, tiles)?;
@@ -150,10 +145,9 @@ impl ShadowReceiversGpu {
             layouts,
             pipelines,
             _reduce_set_layout: reduce_set_layout,
-            reduce_set: sets[0],
+            reduce_set,
             _merge_set_layout: merge_set_layout,
-            merge_set: sets[1],
-            _descriptor_pool: descriptor_pool,
+            merge_set,
             partials,
             tiles,
             bounds,
@@ -189,11 +183,11 @@ impl ShadowReceiversGpu {
     }
 
     fn write_sets(&self, device: &VkDevice, pyramid_view: vk::ImageView) {
-        SetWrites::new(self.reduce_set)
+        SetWrites::new(&self.reduce_set)
             .sampled_image(0, pyramid_view)
             .storage_buffer(1, self.partials.buffer(), vk::WHOLE_SIZE)
             .apply(device);
-        SetWrites::new(self.merge_set)
+        SetWrites::new(&self.merge_set)
             .storage_buffer(0, self.partials.buffer(), vk::WHOLE_SIZE)
             .storage_buffer(1, self.bounds.buffer(), vk::WHOLE_SIZE)
             .apply(device);
@@ -212,7 +206,7 @@ impl ShadowReceiversGpu {
             vk::PipelineBindPoint::COMPUTE,
             &self.layouts.reduce,
             0,
-            std::slice::from_ref(&self.reduce_set),
+            [&self.reduce_set],
             &[],
         );
         rec.push_constants(&self.layouts.reduce, compute, 0, params);
@@ -234,7 +228,7 @@ impl ShadowReceiversGpu {
             vk::PipelineBindPoint::COMPUTE,
             &self.layouts.merge,
             0,
-            std::slice::from_ref(&self.merge_set),
+            [&self.merge_set],
             &[],
         );
         rec.push_constants(&self.layouts.merge, compute, 0, params);

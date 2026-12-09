@@ -31,16 +31,17 @@ use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::{Blend, GraphicsPipelineDesc, compute_pipeline};
 use super::pipeline_env::VkPipelineEnv;
 use super::rendering::PassFormats;
-use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use super::resources::create_descriptor_set_layout;
 use super::set_writes::SetWrites;
 use super::texture::{
     LayoutTransition, SubresourceRange, one_shot_submit, transition_image_layout_range,
 };
 use crate::vulkan::builtin_shaders::{CompileProgram, FOG_FROXEL};
 use crate::vulkan::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice,
+    OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice,
 };
 use crate::vulkan::record::Recorder;
+use crate::vulkan::set_pool::{PooledSet, SetPool};
 
 // 3D froxel volume pixel format. RGBA16F holds `(scattered_rgb, 1 - T)` per
 // slice; mirrors the DirectX / Metal `RGBA16Float` volume.
@@ -54,7 +55,6 @@ pub(in crate::vulkan) struct FogResources {
     pub(in crate::vulkan) layouts: FogLayouts,
     pub(in crate::vulkan) pipelines: FogPipelines,
     pub(in crate::vulkan) _view_set_layout: OwnedSetLayout,
-    pub(in crate::vulkan) _descriptor_pool: OwnedDescriptorPool,
 
     // Per-frame FogParams view UBO (176 bytes). Persistently mapped.
     pub(in crate::vulkan) params_ubos: Vec<PooledBuffer>,
@@ -65,13 +65,13 @@ pub(in crate::vulkan) struct FogResources {
 
     // Per-frame fog-render view sets (binding 0 FogParams, 1 depth, 2
     // FogFroxelParams, 3 volume, 4 the volume's sampler).
-    pub(in crate::vulkan) view_sets: Vec<vk::DescriptorSet>,
+    pub(in crate::vulkan) view_sets: Vec<PooledSet>,
 
     // The froxel kernel's per-frame sets (binding 0 FogParams, 1
     // FogFroxelParams, 2 ShadowUniforms, 3 shadow_map, 4 volume image3D, 5 the
     // shadow map's compare sampler).
     pub(in crate::vulkan) _froxel_set_layout: OwnedSetLayout,
-    pub(in crate::vulkan) froxel_sets: Vec<vk::DescriptorSet>,
+    pub(in crate::vulkan) froxel_sets: Vec<PooledSet>,
 
     // The 3D RGBA16F froxel volume, written by the compute kernel in GENERAL and
     // sampled by the fog fragment; the graph drives both transitions.
@@ -190,13 +190,11 @@ impl FogResources {
         let froxel_ubos = alloc_ubo_ring(alloc, frames, size_of::<FogFroxelParams>() as u64)?;
 
         let descriptor_pool = create_fog_descriptor_pool(device, frames)?;
-        let view_layouts: Vec<_> = (0..frames).map(|_| view_set_layout.handle()).collect();
-        let view_sets = alloc_descriptor_sets(device, descriptor_pool.handle(), &view_layouts)?;
-        let froxel_layouts: Vec<_> = (0..frames).map(|_| froxel_set_layout.handle()).collect();
-        let froxel_sets = alloc_descriptor_sets(device, descriptor_pool.handle(), &froxel_layouts)?;
+        let view_sets = descriptor_pool.alloc(view_set_layout.handle(), frames)?;
+        let froxel_sets = descriptor_pool.alloc(froxel_set_layout.handle(), frames)?;
 
         let last_depth = depth_views.len().saturating_sub(1);
-        for (i, &set) in view_sets.iter().enumerate() {
+        for (i, set) in view_sets.iter().enumerate() {
             write_view_set(
                 device,
                 set,
@@ -209,7 +207,7 @@ impl FogResources {
                 },
             );
         }
-        for (i, &set) in froxel_sets.iter().enumerate() {
+        for (i, set) in froxel_sets.iter().enumerate() {
             write_froxel_set(
                 device,
                 set,
@@ -229,7 +227,6 @@ impl FogResources {
             layouts,
             pipelines,
             _view_set_layout: view_set_layout,
-            _descriptor_pool: descriptor_pool,
             params_ubos,
             froxel_ubos,
             view_sets,
@@ -248,7 +245,7 @@ impl FogResources {
         depth_views: &[vk::ImageView],
     ) {
         let last_depth = depth_views.len().saturating_sub(1);
-        for (i, &set) in self.view_sets.iter().enumerate() {
+        for (i, set) in self.view_sets.iter().enumerate() {
             SetWrites::new(set)
                 .sampled_image(1, depth_views[i.min(last_depth)])
                 .apply(device);
@@ -337,10 +334,7 @@ fn create_froxel_pipeline_layout(
         .map_err(|e| super::error::map_vk_result(e, "fog froxel pipeline layout"))
 }
 
-fn create_fog_descriptor_pool(
-    device: &VkDevice,
-    frames: usize,
-) -> RenderResult<OwnedDescriptorPool> {
+fn create_fog_descriptor_pool(device: &VkDevice, frames: usize) -> RenderResult<SetPool> {
     let f = u32::saturating_from(frames);
     let sizes = PoolSizes::default()
         .sets(&fog_set_bindings(), f)
@@ -365,7 +359,7 @@ struct FogViewBindings {
     volume_sampler: vk::Sampler,
 }
 
-fn write_view_set(device: &VkDevice, set: vk::DescriptorSet, bindings: FogViewBindings) {
+fn write_view_set(device: &VkDevice, set: &PooledSet, bindings: FogViewBindings) {
     let FogViewBindings {
         params_ubo,
         depth_view,
@@ -396,7 +390,7 @@ struct FogFroxelBindings {
     far_shadow_view: vk::ImageView,
 }
 
-fn write_froxel_set(device: &VkDevice, set: vk::DescriptorSet, bindings: FogFroxelBindings) {
+fn write_froxel_set(device: &VkDevice, set: &PooledSet, bindings: FogFroxelBindings) {
     let FogFroxelBindings {
         params_ubo,
         froxel_ubo,
@@ -541,7 +535,7 @@ impl VkContext {
             vk::PipelineBindPoint::COMPUTE,
             &fog.layouts.froxel,
             0,
-            std::slice::from_ref(&fog.froxel_sets[frame_idx]),
+            [&fog.froxel_sets[frame_idx]],
             &[],
         );
         rec.dispatch_threads([FOG_FROXEL_X, FOG_FROXEL_Y, 1], FROXEL_GROUP);
@@ -587,7 +581,7 @@ impl VkContext {
                 vk::PipelineBindPoint::GRAPHICS,
                 &fog.layouts.render,
                 0,
-                std::slice::from_ref(&fog.view_sets[frame_idx]),
+                [&fog.view_sets[frame_idx]],
                 &[],
             );
             rec.draw(3, 1, 0, 0);

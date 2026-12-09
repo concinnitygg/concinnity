@@ -414,8 +414,7 @@ float prefilter_footprint_level(float3 R, float lod)
 {
     uint size, height, mips;
     prefilter_cube.GetDimensions(0, size, height, mips);
-    float sweep = reflection_sweep(R);
-    return lod + max(log2(sweep * 0.5 * float(size)), 0.0);
+    return cube_footprint_lod(lod, reflection_sweep(R), size);
 }
 
 // The reflection tap `shade_surface` reads for a surface of `roughness`, into
@@ -433,7 +432,8 @@ bool environment_specular(ProbeMask probes, float3 world_pos, float3 R, float ro
         // The level is taken here, where every lane of the quad still runs.
         float sky_level = sky ? prefilter_footprint_level(R, sky_lod) : 0.0;
         float sky_share;
-        radiance = probe_mask_specular(probes, world_pos, R, probe_lod(roughness), sky_share);
+        radiance = probe_mask_specular(probes, world_pos, R, probe_lod(roughness), reflection_sweep(R),
+                                       sky_share);
         if (sky_share > 0.0)
         {
             float3 sky_radiance = sky

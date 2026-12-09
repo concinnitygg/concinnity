@@ -15,7 +15,7 @@
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::environment::water::ocean::initial::initial_spectrum;
 use concinnity_engine::environment::water::ocean::{MAX_OCEAN_CASCADES, OceanPlan, OceanQuality};
-use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::environment::water::ocean_steps::{
     OceanArrayShape, OceanKernel, OceanSchedule, OceanStep,
 };
@@ -30,18 +30,17 @@ use super::builtin_shaders::{
 use super::com;
 use super::context::DxContext;
 use super::descriptor_slot::{DescriptorTables, SrvSlot};
-use super::error::map_hresult;
 use super::probe_prefilter::uav_barrier;
 use super::pso::compute_pso;
 use super::root_constants::RootConstants;
 use super::root_sig::{Range, RootSig, Visibility};
+use super::storage_texture::{RESTING, Slices, StorageTexture};
 use super::texture::{
     create_uav_buffer, subresource_transition_barrier, transition_barrier, upload_buffer,
 };
 use super::water_wake::{WAKE_SLOTS, WakeSim, WakeSlots, write_stand_in_srv};
 
 const CASCADE_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
-const RESTING: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
 
 // The most mip levels a cascade array has.
 const MAX_MIPS: usize = OceanQuality::MAX_SIZE.trailing_zeros() as usize + 1;
@@ -254,39 +253,12 @@ fn cascade_array(
     mips: u32,
     label: &str,
 ) -> RenderResult<ID3D12Resource> {
-    let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: u64::from(size),
-        Height: size,
-        DepthOrArraySize: u16::saturating_from(layers),
-        MipLevels: u16::saturating_from(mips),
-        Format: CASCADE_FORMAT,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        },
-        Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-        ..Default::default()
-    };
-    let heap_props = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_DEFAULT,
-        ..Default::default()
-    };
-    let mut resource: Option<ID3D12Resource> = None;
-    // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the
-    // new COM object lands in a binding that owns it.
-    unsafe {
-        device.CreateCommittedResource(
-            &raw const heap_props,
-            D3D12_HEAP_FLAG_NONE,
-            &raw const desc,
-            RESTING,
-            None,
-            &raw mut resource,
-        )
+    StorageTexture {
+        slices: Slices::Layers(layers),
+        mips,
+        ..StorageTexture::flat([size; 2], CASCADE_FORMAT, label)
     }
-    .map_err(|e| map_hresult(e.code(), &format!("create {label}")))?;
-    resource.ok_or_else(|| RenderError::Other(format!("create {label} returned None")))
+    .create(device)
 }
 
 fn write_array_srv(

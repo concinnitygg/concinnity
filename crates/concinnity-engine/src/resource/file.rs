@@ -6,7 +6,9 @@ use crate::ecs::PayloadLocator;
 use alloc::string::String;
 
 /// The category of file content, inferred from the extension when not supplied.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Vocabulary)]
+#[derive(
+    Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Vocabulary, crate::blob::BlobForm,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum FileKind {
     /// Wavefront OBJ geometry.
@@ -161,7 +163,7 @@ mod tests {
 
 /// The runtime `File`: the authored fields of
 /// [`cook::File`](crate::components::cook::File) plus its payload locator.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, crate::blob::BlobForm)]
 pub struct File {
     /// Path to the source file, relative to the build's root.
     pub path: String,

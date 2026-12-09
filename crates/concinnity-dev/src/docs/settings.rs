@@ -1,7 +1,7 @@
-// The graphics settings page: every setting a player can change at runtime that
-// shapes the rendered image, with its options, what it needs, the asset field
-// it overrides (whose documented meaning, default and apply timing it takes),
-// and what each quality preset allows.
+// The `SettingKey` reference page: every setting a player can change at
+// runtime, grouped as the settings menu groups them, with its options, what it
+// needs, the asset field it overrides (whose documented meaning, default and
+// apply timing it takes), and what each quality preset allows.
 //
 // The settings come from `SettingKey` and the settings registry, the prose from
 // the rustdoc of the engine types the page describes, the field descriptions
@@ -10,22 +10,18 @@
 // list.
 
 use concinnity_core::platform::Platform;
-use concinnity_engine::ecs::schema::Documented;
+use concinnity_engine::ecs::schema::{Body, Documented, Schema};
 use concinnity_engine::render::backend::{GpuProfile, GpuTier};
 use concinnity_engine::settings::quality::{AUTO_UPSCALE_PIXELS, preset_label};
 use concinnity_engine::settings::{
     QualityCeiling, QualityPreset, SettingGroup, SettingKey, SettingKind, levels, options, registry,
 };
 
-use super::page::AUTOGEN_MARKER;
 use super::prose::first_paragraph;
 use super::reference::AssetDoc;
 
-// Where the page lands, relative to the directory given on the command line.
-pub(super) const PAGE: &str = "docs/settings/graphics.md";
-
-// Where the asset pages sit relative to this one.
-const ASSETS: &str = "../assets/";
+/// The reference type whose page this body replaces.
+pub(super) const TYPE_NAME: &str = SettingKey::SCHEMA.name;
 
 // The named presets, lowest first, with the ceilings they impose.
 const TIERS: [(QualityPreset, QualityCeiling); 4] = [
@@ -44,11 +40,12 @@ const GPU_CLASSES: [GpuTier; 5] = [
     GpuTier::HighDiscrete,
 ];
 
-/// The graphics settings page.
+/// The body of the `SettingKey` page: the type's rustdoc, the quality presets,
+/// then each group's settings.
 pub(super) fn render(docs: &[AssetDoc]) -> String {
     let mut out = format!(
-        "{AUTOGEN_MARKER}\n\n# Graphics settings\n\nThe settings below change how the scene \
-         is rendered or shown, each under the key a settings row's action names.\n\n{}\n\n",
+        "{}\n\nA settings row names a setting by its key, such as an \
+         [OptionSelect](OptionSelect.md) or [Slider](Slider.md)'s `setting`.\n\n",
         SettingKey::DOC
     );
     out.push_str("## Quality presets\n\n");
@@ -59,7 +56,7 @@ pub(super) fn render(docs: &[AssetDoc]) -> String {
     out.push_str(&auto_table());
     out.push_str("\n### Ceilings\n\n");
     out.push_str(&ceiling_table());
-    for group in SettingGroup::ALL.into_iter().filter(|g| g.is_graphics()) {
+    for group in SettingGroup::ALL {
         out.push_str("\n## ");
         out.push_str(group.name());
         out.push_str("\n\n");
@@ -71,6 +68,18 @@ pub(super) fn render(docs: &[AssetDoc]) -> String {
         }
     }
     out
+}
+
+// A setting's own line of documentation: the doc of its authored name, which
+// tells the rebind keys apart where the variant's doc cannot.
+fn value_doc(key: SettingKey) -> &'static str {
+    let Body::Values(values) = SettingKey::SCHEMA.body else {
+        return key.doc();
+    };
+    values
+        .iter()
+        .find(|v| v.name == key.as_str())
+        .map_or_else(|| key.doc(), |v| v.doc)
 }
 
 // A markdown table row.
@@ -166,9 +175,9 @@ fn setting_section(key: SettingKey, docs: &[AssetDoc]) -> String {
     let mut lines = vec![
         format!("### `{}`", key.as_str()),
         String::new(),
-        first_paragraph(key.doc()),
-        String::new(),
+        first_paragraph(value_doc(key)),
     ];
+    let bullets = lines.len();
     if let Some(choices) = choices(key) {
         let label = if key.kind() == SettingKind::Slider {
             "Range"
@@ -178,10 +187,7 @@ fn setting_section(key: SettingKey, docs: &[AssetDoc]) -> String {
         lines.push(format!("- **{label}:** {choices}"));
     }
     if let Some(field) = key.field() {
-        let target = format!(
-            "[`{}.{}`]({ASSETS}{}.md)",
-            field.asset, field.key, field.asset
-        );
+        let target = format!("[`{}.{}`]({}.md)", field.asset, field.key, field.asset);
         lines.push(match field_text(docs, field.asset, field.key) {
             Some(text) => format!("- **Overrides:** {target}. {text}"),
             None => format!("- **Overrides:** {target}."),
@@ -196,6 +202,9 @@ fn setting_section(key: SettingKey, docs: &[AssetDoc]) -> String {
             .map(|(preset, c)| format!("{} {}", preset.name(), cap(key, c).unwrap_or_default()))
             .collect();
         lines.push(format!("- **Preset caps:** {}", caps.join(", ")));
+    }
+    if lines.len() > bullets {
+        lines.insert(bullets, String::new());
     }
     lines.push(String::new());
     lines.join("\n")
@@ -222,33 +231,11 @@ fn choices(key: SettingKey) -> Option<String> {
     }
 }
 
-// A field's description from its asset page, its links pointed at the asset
-// pages.
+// A field's description from its asset page.
 fn field_text(docs: &[AssetDoc], asset: &str, key: &str) -> Option<String> {
     let doc = docs.iter().find(|d| d.type_name == asset)?;
     let (_, text) = doc.fields.iter().find(|(k, _)| k == key)?;
-    Some(link_to_assets(text))
-}
-
-// Point every relative `.md` link at the asset pages beside this one.
-fn link_to_assets(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find("](") {
-        let (head, tail) = rest.split_at(at + 2);
-        out.push_str(head);
-        let target_end = tail.find(')').unwrap_or(tail.len());
-        let target = &tail[..target_end];
-        let is_page = std::path::Path::new(target)
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("md"));
-        if is_page && !target.contains('/') && !target.contains(':') {
-            out.push_str(ASSETS);
-        }
-        rest = tail;
-    }
-    out.push_str(rest);
-    out
+    Some(text.clone())
 }
 
 // The upscaling row's text names the threshold `auto_upscaling` applies.
@@ -272,16 +259,21 @@ mod tests {
     }
 
     #[test]
-    fn every_graphics_setting_has_a_section_and_no_other_does() {
+    fn every_setting_has_one_section() {
         let page = page();
         for key in SettingKey::ALL {
             let heading = format!("### `{}`\n", key.as_str());
-            assert_eq!(
-                page.contains(&heading),
-                key.group().is_graphics(),
-                "{key:?}"
-            );
+            assert_eq!(page.matches(&heading).count(), 1, "{key:?}");
         }
+    }
+
+    #[test]
+    fn a_rebind_reads_its_own_action() {
+        use concinnity_engine::input::keymap::Bindable;
+        let jump = value_doc(SettingKey::KeyRebind(Bindable::Jump));
+        let forward = value_doc(SettingKey::KeyRebind(Bindable::Forward));
+        assert_ne!(jump, forward);
+        assert_eq!(value_doc(SettingKey::Vsync), "Vertical sync.");
     }
 
     #[test]
@@ -401,14 +393,5 @@ mod tests {
                 | GpuTier::HighDiscrete => assert!(GPU_CLASSES.contains(&tier), "{tier:?}"),
             }
         }
-    }
-
-    #[test]
-    fn relative_links_point_at_the_asset_pages() {
-        assert_eq!(
-            link_to_assets("see [PassResolution](PassResolution.md) or [x](https://a.b/c.md)"),
-            "see [PassResolution](../assets/PassResolution.md) or [x](https://a.b/c.md)"
-        );
-        assert_eq!(link_to_assets("no links"), "no links");
     }
 }

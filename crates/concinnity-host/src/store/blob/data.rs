@@ -8,6 +8,8 @@ use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::ecs::PayloadLocator;
 use concinnity_engine::error::PayloadError;
 
+use super::BlobLayout;
+
 // State of one blob file's payload section.
 //
 // `Unloaded` is the lazy state of an overflow blob: its file is on disk but has
@@ -38,12 +40,9 @@ enum BlobSlot {
 pub struct BlobData {
     // slots[i] is the payload state of blob i
     slots: Vec<BlobSlot>,
-    // True when the payloads came from blob files on disk. False for payloads
-    // compiled or handed over in memory, and for empty stores. The
-    // asset-streaming subsystem reads this to decide whether a streamed
-    // payload can be re-read from its blob file on demand instead of held
-    // RAM-resident.
-    disk_backed: bool,
+    // The blob files the payloads came from. `None` for payloads compiled or
+    // handed over in memory, and for empty stores.
+    layout: Option<BlobLayout>,
 }
 
 impl BlobData {
@@ -60,7 +59,7 @@ impl BlobData {
             .collect();
         Self {
             slots,
-            disk_backed: false,
+            layout: None,
         }
     }
 
@@ -68,29 +67,32 @@ impl BlobData {
     pub fn empty() -> Self {
         Self {
             slots: Vec::new(),
-            disk_backed: false,
+            layout: None,
         }
     }
 
-    // Build a disk-backed store: blob 0's section is already resident, each
-    // overflow path stays `Unloaded` until a locator first reaches it.
+    // Build the store of the world at `layout`: blob 0's section is already
+    // resident, each overflow blob up to `max_index` stays `Unloaded` until a
+    // locator first reaches it.
     pub(super) fn from_blob_files(
+        layout: BlobLayout,
         blob0_payload: Vec<u8>,
-        overflow_paths: Vec<std::path::PathBuf>,
+        max_index: u32,
     ) -> Self {
-        let mut slots = Vec::with_capacity(overflow_paths.len() + 1);
-        slots.push(BlobSlot::Loaded(blob0_payload));
-        slots.extend(overflow_paths.into_iter().map(BlobSlot::Unloaded));
+        let slots = std::iter::once(BlobSlot::Loaded(blob0_payload))
+            .chain((1..=max_index).map(|i| BlobSlot::Unloaded(layout.path(i))))
+            .collect();
         Self {
             slots,
-            disk_backed: true,
+            layout: Some(layout),
         }
     }
 
-    /// true when the payloads were loaded from blob files on disk, so a
-    /// streamed payload can be re-read from disk rather than kept in RAM
-    pub fn disk_backed(&self) -> bool {
-        self.disk_backed
+    /// The blob files the payloads were loaded from, so a streamed payload can
+    /// be re-read from disk rather than kept in RAM. `None` when they came
+    /// from memory.
+    pub fn layout(&self) -> Option<&BlobLayout> {
+        self.layout.as_ref()
     }
 
     /// read the bytes for a given locator
@@ -190,10 +192,6 @@ impl concinnity_engine::ecs::PayloadStore for BlobData {
         Self::release(self, blob_index);
     }
 
-    fn disk_backed(&self) -> bool {
-        Self::disk_backed(self)
-    }
-
     fn release_all_resident(&mut self) -> usize {
         Self::release_all_resident(self)
     }
@@ -202,8 +200,8 @@ impl concinnity_engine::ecs::PayloadStore for BlobData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use concinnity_engine::SCHEMA_VERSION;
-    use concinnity_engine::blob::{BlobMeta, encode_cnb};
+    use concinnity_engine::blob::{BlobMeta, encode_cnb, world_stamp};
+    use std::path::Path;
 
     fn locator(blob_index: u32, offset: u64, len: u64) -> PayloadLocator {
         PayloadLocator {
@@ -213,16 +211,23 @@ mod tests {
         }
     }
 
-    #[test]
-    fn disk_backed_defaults_false() {
-        assert!(!BlobData::empty().disk_backed());
-        assert!(!BlobData::new(vec![Some(vec![1, 2, 3])]).disk_backed());
+    // The store of a world whose files are in `dir`, spanning `max_index`
+    // overflow blobs.
+    fn from_files(dir: &Path, blob0_payload: &[u8], max_index: u32) -> BlobData {
+        let layout = BlobLayout::at(&dir.join("0"));
+        BlobData::from_blob_files(layout, blob0_payload.to_vec(), max_index)
     }
 
     #[test]
-    fn from_blob_files_is_disk_backed_with_blob0_resident() {
-        let bd = BlobData::from_blob_files(b"primary".to_vec(), vec!["1".into(), "2".into()]);
-        assert!(bd.disk_backed());
+    fn a_store_held_in_memory_has_no_layout() {
+        assert_eq!(BlobData::empty().layout(), None);
+        assert_eq!(BlobData::new(vec![Some(vec![1, 2, 3])]).layout(), None);
+    }
+
+    #[test]
+    fn from_blob_files_keeps_its_layout_with_blob0_resident() {
+        let bd = from_files(Path::new("data"), b"primary", 2);
+        assert_eq!(bd.layout(), Some(&BlobLayout::at(Path::new("data/0"))));
         assert!(bd.is_loaded(0));
         // overflow slots stay deferred until first read
         assert!(!bd.is_loaded(1));
@@ -233,10 +238,10 @@ mod tests {
     fn read_lazily_loads_an_unloaded_overflow_blob() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("1");
-        let image = encode_cnb(SCHEMA_VERSION, &BlobMeta::default(), b"hello world").unwrap();
+        let image = encode_cnb(world_stamp(), &BlobMeta::default(), b"hello world").unwrap();
         std::fs::write(&path, image).expect("write blob");
 
-        let mut bd = BlobData::from_blob_files(Vec::new(), vec![path]);
+        let mut bd = from_files(dir.path(), b"", 1);
         assert!(!bd.is_loaded(1));
 
         assert_eq!(bd.read(&locator(1, 6, 5)).expect("read ok"), b"world");
@@ -246,7 +251,7 @@ mod tests {
 
     #[test]
     fn read_errors_when_a_deferred_overflow_blob_is_missing() {
-        let mut bd = BlobData::from_blob_files(Vec::new(), vec!["/nonexistent/cn/1".into()]);
+        let mut bd = from_files(Path::new("/nonexistent/cn"), b"", 1);
         let error = bd.read(&locator(1, 0, 1)).unwrap_err();
         assert!(
             matches!(error, PayloadError::Load { index: 1, .. }),
@@ -283,7 +288,7 @@ mod tests {
     #[test]
     fn release_all_resident_frees_loaded_sections() {
         // Blob 0 resident, blob 1 a deferred (never-loaded) overflow slot.
-        let mut bd = BlobData::from_blob_files(b"abcd".to_vec(), vec!["/nonexistent/cn/1".into()]);
+        let mut bd = from_files(Path::new("/nonexistent/cn"), b"abcd", 1);
         assert!(bd.is_loaded(0));
         assert!(!bd.is_loaded(1));
 

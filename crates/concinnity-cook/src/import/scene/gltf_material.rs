@@ -7,73 +7,78 @@ use serde_json::{Map, Value};
 // glTF's default `alphaCutoff` when `alphaMode` is MASK and the field is absent.
 const DEFAULT_ALPHA_CUTOFF: f32 = 0.5;
 
-// One glTF material mapped onto Concinnity's `Material` args, plus the UV sets
-// its consumed texture references asked for. The mesh readers only fill UV set
-// 0, so any other set names UVs that were never imported.
-pub(super) struct MappedMaterial {
-    pub args: Map<String, Value>,
-    pub(crate) extra_uv_sets: Vec<u32>,
-}
-
 // Bind one texture reference to a Material field, naming the Texture entry the
-// expansion emits per glTF image, and record a UV set the meshes don't carry.
-fn bind(
-    mapped: &mut MappedMaterial,
-    field: &str,
-    prefix: &str,
-    tex_coord: u32,
-    image_index: usize,
-) {
-    if tex_coord != 0 && !mapped.extra_uv_sets.contains(&tex_coord) {
-        mapped.extra_uv_sets.push(tex_coord);
-    }
-    mapped.args.insert(
+// expansion emits per glTF image.
+fn bind(args: &mut Map<String, Value>, field: &str, prefix: &str, texture: &gltf::Texture<'_>) {
+    args.insert(
         field.to_string(),
-        Value::String(format!("{prefix}_tex_{image_index}")),
+        Value::String(format!("{prefix}_tex_{}", texture.source().index())),
     );
 }
 
-pub(super) fn map_material(prefix: &str, mat: &gltf::Material<'_>) -> MappedMaterial {
+// Each texture of the material that is imported, with the UV set it samples.
+pub(super) fn imported_textures<'a>(
+    mat: &gltf::Material<'a>,
+) -> impl Iterator<Item = (gltf::Texture<'a>, u32)> {
     let pbr = mat.pbr_metallic_roughness();
-    let mut mapped = MappedMaterial {
-        args: Map::new(),
-        extra_uv_sets: Vec::new(),
-    };
+    [
+        pbr.base_color_texture()
+            .map(|t| (t.texture(), t.tex_coord())),
+        mat.normal_texture().map(|t| (t.texture(), t.tex_coord())),
+        pbr.metallic_roughness_texture()
+            .map(|t| (t.texture(), t.tex_coord())),
+        mat.emissive_texture().map(|t| (t.texture(), t.tex_coord())),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+// The UV sets other than 0 that the material's imported textures sample. The
+// mesh readers only fill set 0.
+pub(super) fn extra_uv_sets(mat: &gltf::Material<'_>) -> Vec<u32> {
+    let mut sets: Vec<u32> = imported_textures(mat)
+        .map(|(_, set)| set)
+        .filter(|&set| set != 0)
+        .collect();
+    sets.sort_unstable();
+    sets.dedup();
+    sets
+}
+
+pub(super) fn map_material(prefix: &str, mat: &gltf::Material<'_>) -> Map<String, Value> {
+    let pbr = mat.pbr_metallic_roughness();
+    let mut args = Map::new();
 
     if let Some(info) = pbr.base_color_texture() {
-        let image = info.texture().source().index();
-        bind(&mut mapped, "albedo", prefix, info.tex_coord(), image);
+        bind(&mut args, "albedo", prefix, &info.texture());
     }
     if let Some(info) = mat.normal_texture() {
-        let image = info.texture().source().index();
-        bind(&mut mapped, "normal_map", prefix, info.tex_coord(), image);
+        bind(&mut args, "normal_map", prefix, &info.texture());
     }
     // glTF packs metallic-roughness as G = roughness, B = metalness, exactly the
     // channels `Material::orm_map` reads.
     if let Some(info) = pbr.metallic_roughness_texture() {
-        let image = info.texture().source().index();
-        bind(&mut mapped, "orm_map", prefix, info.tex_coord(), image);
+        bind(&mut args, "orm_map", prefix, &info.texture());
     }
     if let Some(info) = mat.emissive_texture() {
-        let image = info.texture().source().index();
-        bind(&mut mapped, "emissive_map", prefix, info.tex_coord(), image);
+        bind(&mut args, "emissive_map", prefix, &info.texture());
     }
 
     let base_color = pbr.base_color_factor();
-    mapped.args.insert(
+    args.insert(
         "tint".to_string(),
         serde_json::json!([base_color[0], base_color[1], base_color[2]]),
     );
-    mapped.args.insert(
+    args.insert(
         "metallic".to_string(),
         serde_json::json!(pbr.metallic_factor()),
     );
-    mapped.args.insert(
+    args.insert(
         "roughness".to_string(),
         serde_json::json!(pbr.roughness_factor()),
     );
     let e = mat.emissive_factor();
-    mapped.args.insert(
+    args.insert(
         "emissive_factor".to_string(),
         serde_json::json!([e[0], e[1], e[2]]),
     );
@@ -82,13 +87,13 @@ pub(super) fn map_material(prefix: &str, mat: &gltf::Material<'_>) -> MappedMate
     // stays unmapped: Concinnity's `transparent` means refracting glass, which
     // is not what a blended leaf card or decal wants.
     if mat.alpha_mode() == gltf::material::AlphaMode::Mask {
-        mapped.args.insert(
+        args.insert(
             "alpha_cutoff".to_string(),
             serde_json::json!(mat.alpha_cutoff().unwrap_or(DEFAULT_ALPHA_CUTOFF)),
         );
     }
 
-    mapped
+    args
 }
 
 #[cfg(test)]
@@ -109,7 +114,7 @@ mod tests {
         gltf::Gltf::from_slice(json.as_bytes()).expect("parse gltf")
     }
 
-    fn map_first(materials: &str) -> MappedMaterial {
+    fn map_first(materials: &str) -> Map<String, Value> {
         let doc = material_doc(materials);
         let mat = doc.document.materials().next().expect("one material");
         map_material("scn", &mat)
@@ -128,15 +133,14 @@ mod tests {
               "emissiveFactor": [1.0, 1.0, 1.0]
             }"#,
         );
-        assert_eq!(mapped.args["albedo"], "scn_tex_0");
-        assert_eq!(mapped.args["orm_map"], "scn_tex_1");
-        assert_eq!(mapped.args["normal_map"], "scn_tex_2");
-        assert_eq!(mapped.args["emissive_map"], "scn_tex_3");
+        assert_eq!(mapped["albedo"], "scn_tex_0");
+        assert_eq!(mapped["orm_map"], "scn_tex_1");
+        assert_eq!(mapped["normal_map"], "scn_tex_2");
+        assert_eq!(mapped["emissive_map"], "scn_tex_3");
         assert_eq!(
-            mapped.args["emissive_factor"],
+            mapped["emissive_factor"],
             serde_json::json!([1.0, 1.0, 1.0])
         );
-        assert!(mapped.extra_uv_sets.is_empty());
     }
 
     #[test]
@@ -149,15 +153,11 @@ mod tests {
         );
         // The ORM map is the metallic-roughness image; occlusion never binds,
         // because ambient occlusion comes from the screen-space pass.
-        assert_eq!(mapped.args["orm_map"], "scn_tex_1");
-        assert!(!mapped.args.contains_key("occlusion_map"));
+        assert_eq!(mapped["orm_map"], "scn_tex_1");
+        assert!(!mapped.contains_key("occlusion_map"));
         assert!(
-            mapped
-                .args
-                .values()
-                .all(|v| v.as_str() != Some("scn_tex_2")),
-            "the occlusion image must not be bound to any field: {:?}",
-            mapped.args
+            mapped.values().all(|v| v.as_str() != Some("scn_tex_2")),
+            "the occlusion image must not be bound to any field: {mapped:?}"
         );
     }
 
@@ -169,10 +169,9 @@ mod tests {
               "occlusionTexture": {"index": 1}
             }"#,
         );
-        assert_eq!(mapped.args["orm_map"], "scn_tex_1");
+        assert_eq!(mapped["orm_map"], "scn_tex_1");
         assert_eq!(
             mapped
-                .args
                 .values()
                 .filter(|v| v.as_str() == Some("scn_tex_1"))
                 .count(),
@@ -183,10 +182,10 @@ mod tests {
     #[test]
     fn alpha_mode_mask_carries_its_cutoff_and_falls_back_to_the_gltf_default() {
         let explicit = map_first(r#"{"alphaMode": "MASK", "alphaCutoff": 0.25}"#);
-        assert_eq!(explicit.args["alpha_cutoff"], serde_json::json!(0.25));
+        assert_eq!(explicit["alpha_cutoff"], serde_json::json!(0.25));
 
         let defaulted = map_first(r#"{"alphaMode": "MASK"}"#);
-        assert_eq!(defaulted.args["alpha_cutoff"], serde_json::json!(0.5));
+        assert_eq!(defaulted["alpha_cutoff"], serde_json::json!(0.5));
     }
 
     #[test]
@@ -201,17 +200,17 @@ mod tests {
         ] {
             let mapped = map_first(materials);
             assert!(
-                !mapped.args.contains_key("alpha_cutoff"),
+                !mapped.contains_key("alpha_cutoff"),
                 "{materials} must not set a cutoff"
             );
-            assert!(!mapped.args.contains_key("transparent"));
-            assert!(!mapped.args.contains_key("see_through"));
+            assert!(!mapped.contains_key("transparent"));
+            assert!(!mapped.contains_key("see_through"));
         }
     }
 
     #[test]
-    fn texture_references_on_a_uv_set_the_meshes_never_carry_are_reported_once_each() {
-        let mapped = map_first(
+    fn extra_uv_sets_lists_each_set_past_the_first_once() {
+        let doc = material_doc(
             r#"{
               "pbrMetallicRoughness": {
                 "baseColorTexture": {"index": 0, "texCoord": 1},
@@ -221,9 +220,8 @@ mod tests {
               "normalTexture": {"index": 3}
             }"#,
         );
-        assert_eq!(mapped.extra_uv_sets, vec![1, 2]);
-        // The binding still happens; the warning is the only consequence.
-        assert_eq!(mapped.args["albedo"], "scn_tex_0");
+        let mat = doc.document.materials().next().expect("one material");
+        assert_eq!(extra_uv_sets(&mat), vec![1, 2]);
     }
 
     #[test]
@@ -238,11 +236,11 @@ mod tests {
               "emissiveFactor": [0.25, 0.5, 0.75]
             }"#,
         );
-        assert_eq!(mapped.args["tint"], serde_json::json!([0.5, 0.25, 0.125]));
-        assert_eq!(mapped.args["metallic"], serde_json::json!(0.75));
-        assert_eq!(mapped.args["roughness"], serde_json::json!(0.375));
+        assert_eq!(mapped["tint"], serde_json::json!([0.5, 0.25, 0.125]));
+        assert_eq!(mapped["metallic"], serde_json::json!(0.75));
+        assert_eq!(mapped["roughness"], serde_json::json!(0.375));
         assert_eq!(
-            mapped.args["emissive_factor"],
+            mapped["emissive_factor"],
             serde_json::json!([0.25, 0.5, 0.75])
         );
     }

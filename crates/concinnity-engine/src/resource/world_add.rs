@@ -93,6 +93,7 @@ mod tests {
             pos,
             color: [1.0; 3],
             uv: [0.0; 2],
+            normal: None,
         };
         let triangle = crate::components::Mesh {
             vertices: alloc::vec![

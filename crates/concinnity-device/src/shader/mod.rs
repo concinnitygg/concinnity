@@ -24,13 +24,16 @@ pub(crate) mod compiler_work;
 #[cfg(any(backend_dx, backend_vk, backend_metal))]
 pub(crate) mod compile;
 
-// The engine shader artifacts an export ships, and compiling them.
+// The shader artifacts an export ships, and compiling them.
 #[cfg(any(backend_dx, backend_vk, backend_metal, backend_webgpu))]
 pub(crate) mod shipped;
 #[cfg(not(any(backend_dx, backend_vk, backend_metal)))]
 pub(crate) mod uncompiled;
 #[cfg(not(any(backend_dx, backend_vk, backend_metal, backend_webgpu)))]
 pub(crate) mod unshipped;
+
+// The world's own programs an export hands over to ship with the engine's.
+pub(crate) mod world_programs;
 
 // The shipped-else-cached-else-compiled fetch every backend's built-in
 // programs go through.

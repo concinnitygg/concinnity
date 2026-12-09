@@ -4,7 +4,7 @@
 
 use concinnity_core::utc::UtcTime;
 use concinnity_host::clock::{SystemTime, UNIX_EPOCH};
-use concinnity_host::store::blob::SCHEMA_VERSION;
+use concinnity_host::store::blob::world_stamp;
 use std::fmt;
 
 use super::memory::MemorySnapshot;
@@ -98,7 +98,7 @@ impl CrashReport {
         writeln!(out, "kind: {}", self.kind.label())?;
         writeln!(out, "time: {} UTC", self.time)?;
         writeln!(out, "engine: {}", env!("CARGO_PKG_VERSION"))?;
-        writeln!(out, "schema: {SCHEMA_VERSION:#010x}")?;
+        writeln!(out, "schema: {:#010x}", world_stamp())?;
         writeln!(
             out,
             "os: {} {}",

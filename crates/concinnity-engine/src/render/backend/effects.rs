@@ -30,11 +30,6 @@ pub trait DecalPass {
     fn bind_decal_texture(&mut self, id: usize, texture_slot: usize) {
         let _ = (id, texture_slot);
     }
-
-    /// Forget decal slot `id`'s albedo binding, once the slot is removed.
-    fn release_decal_texture(&mut self, id: usize) {
-        let _ = id;
-    }
 }
 
 /// The GPU side of the particle passes: the pipelines every emitter runs

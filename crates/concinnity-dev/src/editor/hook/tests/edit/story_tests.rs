@@ -1,17 +1,22 @@
 //! The Story panel's actions (`hook/edit/story.rs`): the source's editor lent
 //! to the text area and taken back, the area's focus, the save shortcut and
-//! Apply validating before they write, the status a missing file reports, and
-//! the starter file a create writes along with the import that names it.
+//! Apply validating before they write, an unreadable source being reported and
+//! never overwritten, a world switch loading the new world's story, and the
+//! starter file a create writes along with the import that names it.
 
 use concinnity_engine::components::{FrameInput, TextArea, UiEvent};
 use concinnity_engine::ecs::World;
 
 use crate::editor::hook::EditorHook;
-use crate::editor::hook::tests::fixtures::hook;
+use crate::editor::hook::tests::fixtures::{
+    hook, hook_at, open_project, toasted, world_row_index, write_world,
+};
 use crate::editor::install;
 use crate::editor::panels::registry::PanelKey;
 use crate::editor::panels::story;
+use crate::editor::panels::story_panel::StoryBody;
 use crate::editor::ui::BuiltUi;
+use crate::editor::worlds::WorldsAction;
 use crate::frame_hook::FrameHook;
 use concinnity_engine::presentation::text_edit::TextEditor;
 
@@ -32,6 +37,7 @@ fn story_session_at(source: &str, text: &str) -> (EditorHook, World) {
     h.viewport = [1280.0, 720.0];
     h.open[PanelKey::Story] = true;
     h.story.area = TextEditor::from_text(text);
+    h.story.path = source.to_string();
     h.story.focus = true;
     h.focus_panel(PanelKey::Story);
     (h, world)
@@ -163,14 +169,87 @@ fn the_save_shortcut_applies() {
     assert!(!h.story.area.is_dirty());
 }
 
-// A missing source file loads as an empty editable story with the error shown.
+// A source that cannot be read shows the error in place of the text, and an
+// apply never replaces the file.
 #[test]
-fn story_load_missing_file_shows_status() {
-    let mut h = hook(vec![story_import("/no/such/dir/story.md")]);
+fn an_unreadable_story_is_never_overwritten() {
+    let tree = concinnity_testing::TempTree::new();
+    let path = tree.path().join("tale.md");
+    let bytes = b"\xff\xfe not UTF-8";
+    std::fs::write(&path, bytes).unwrap();
+    let source = path.to_string_lossy();
+    let mut h = hook(vec![story_import(&source)]);
     h.open[PanelKey::Story] = true;
     h.load_story();
+    let reason = std::fs::read_to_string(&path).unwrap_err();
+    assert_eq!(
+        toasted(&mut h),
+        [format!("Story not loaded: {source}: {reason}")],
+        "the whole reason, which the status line clips"
+    );
+    assert_eq!(
+        (h.story.path.as_str(), h.story.area.text()),
+        ("", String::new())
+    );
+    let view = h.story_view();
+    assert_eq!(view.body, StoryBody::NotLoaded);
+    assert_eq!(view.status, h.story.status.as_deref());
     assert!(h.story.status.is_some());
-    assert_eq!(h.story.area.text(), "");
+
+    h.story.area = TextEditor::from_text(story::STARTER_STORY);
+    h.apply_story();
+    assert!(!h.rebuild_preview);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
+// An import added while the panel is open has nothing loaded and no error to
+// show, so the status line says how to load it, or that it names no source.
+#[test]
+fn an_import_added_under_the_open_panel_says_how_to_load_it() {
+    let mut h = hook(Vec::new());
+    h.open[PanelKey::Story] = true;
+    h.load_story();
+    for (source, hint) in [
+        ("tale.md", "No story loaded; reopen the panel to load it"),
+        (
+            "",
+            "The StoryImport has no source; set one, then reopen the panel",
+        ),
+    ] {
+        h.entries = vec![story_import(source)].into();
+        let view = h.story_view();
+        assert_eq!(view.body, StoryBody::NotLoaded);
+        assert_eq!(view.status, Some(hint));
+    }
+}
+
+// Switching worlds with the panel open shows the new world's story, and with it
+// closed only drops the old one: opening the panel loads.
+#[test]
+fn a_world_switch_loads_the_new_story_into_the_open_panel() {
+    crate::test_support::own_process();
+    let dir = concinnity_testing::TempTree::new();
+    open_project(dir.path());
+    let old = dir.write("old.md", "old");
+    let new = dir.write("new.md", "new").to_string_lossy().into_owned();
+    let import = story_import(&old.to_string_lossy());
+    let arena = write_world(dir.path(), "arena", std::slice::from_ref(&import), 1_000);
+    write_world(dir.path(), "lobby", &[story_import(&new)], 2_000);
+
+    for (open, path, text) in [(true, new.as_str(), "new"), (false, "", "")] {
+        let mut h = hook_at(&arena, vec![import.clone()]);
+        h.load_story();
+        assert_eq!(h.story.area.text(), "old");
+        h.open[PanelKey::Story] = open;
+        let lobby = world_row_index(&h, "lobby");
+        h.apply_worlds_action(WorldsAction::Open(lobby), &mut World::new());
+        assert_eq!(
+            (h.story.path.as_str(), h.story.area.text().as_str()),
+            (path, text)
+        );
+    }
+
+    crate::test_support::isolate_state_dir();
 }
 
 // Create writes the starter file, adds the StoryImport entry (a normal world
@@ -183,7 +262,7 @@ fn story_create_writes_starter_and_adds_the_import() {
     let mut h = hook(Vec::new());
     h.open[PanelKey::Story] = true;
     h.load_story();
-    assert!(h.story_view().create, "no import: create mode");
+    assert_eq!(h.story_view().body, StoryBody::Create, "no import");
     h.create_story();
 
     assert_eq!(h.entries.len(), 1);
@@ -192,7 +271,7 @@ fn story_create_writes_starter_and_adds_the_import() {
     assert!(h.dirty, "the new entry is a world edit");
     assert_eq!(h.story.area.text(), story::STARTER_STORY);
     assert!(h.story.focus, "the new story is ready to type into");
-    assert!(!h.story_view().create);
+    assert_eq!(h.story_view().body, StoryBody::Text);
     let written = std::fs::read_to_string(state.tree().join("story.md")).unwrap();
     assert_eq!(written, story::STARTER_STORY);
     // A second create is a no-op while an import exists.

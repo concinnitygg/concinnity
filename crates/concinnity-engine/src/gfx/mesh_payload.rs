@@ -239,6 +239,8 @@ pub struct PayloadJoint {
     pub rotation_deg: [f32; 3],
     /// Per-axis scale.
     pub scale: [f32; 3],
+    /// Authored inverse bind matrix; `None` derives it from the joint poses.
+    pub inverse_bind: Option<[[f32; 4]; 4]>,
 }
 
 // Serialize skinned vertices, indices and the bind-pose skeleton.
@@ -246,7 +248,9 @@ pub struct PayloadJoint {
 // Format (little-endian): `"SKMV"`, `u32 vertex_count`, 80-byte
 // `SkinnedVertex`es, `u32 index_count`, u16 indices, `u32 joint_count`, then
 // per joint `u32 name_byte_len`, the name, `i32 parent`, `f32×3 translation`,
-// `f32×3 rotation_deg`, `f32×3 scale`. The skeleton block is always present.
+// `f32×3 rotation_deg`, `f32×3 scale`, and a `u32` flag that is 1 when an
+// `f32×16` column-major inverse bind matrix follows. The skeleton block is
+// always present.
 #[cfg(test)]
 pub(crate) fn serialize_skinned(
     vertices: &[SkinnedVertex],
@@ -312,6 +316,10 @@ pub fn serialize_skinned_with_lods(
             .chain(j.rotation_deg.iter())
             .chain(j.scale.iter())
         {
+            buf.extend_from_slice(&x.to_le_bytes());
+        }
+        buf.extend_from_slice(&u32::from(j.inverse_bind.is_some()).to_le_bytes());
+        for x in j.inverse_bind.iter().flatten().flatten() {
             buf.extend_from_slice(&x.to_le_bytes());
         }
     }
@@ -405,12 +413,22 @@ pub fn deserialize_skinned_with_lods(bytes: &[u8]) -> Result<SkinnedPayload, Dec
         for x in &mut s {
             *x = cur.f32()?;
         }
+        let inverse_bind = if cur.u32()? == 0 {
+            None
+        } else {
+            let mut m = [[0f32; 4]; 4];
+            for x in m.iter_mut().flatten() {
+                *x = cur.f32()?;
+            }
+            Some(m)
+        };
         joints_out.push(PayloadJoint {
             name,
             parent,
             translation: t,
             rotation_deg: r,
             scale: s,
+            inverse_bind,
         });
     }
 
@@ -559,6 +577,7 @@ fn read_vertices(cur: &mut ByteReader<'_>, count: usize) -> Result<Vec<Vertex>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::skinned_vertex;
     use alloc::vec;
 
     fn sample_skinned() -> Vec<SkinnedVertex> {
@@ -592,6 +611,7 @@ mod tests {
                 translation: [0.0, 0.0, 0.0],
                 rotation_deg: [0.0, 0.0, 0.0],
                 scale: [1.0, 1.0, 1.0],
+                inverse_bind: None,
             },
             PayloadJoint {
                 name: "tip".to_string(),
@@ -599,8 +619,23 @@ mod tests {
                 translation: [0.0, 1.0, 0.0],
                 rotation_deg: [0.0, 0.0, 0.0],
                 scale: [1.0, 1.0, 1.0],
+                inverse_bind: None,
             },
         ]
+    }
+
+    #[test]
+    fn an_authored_inverse_bind_survives_beside_a_derived_one() {
+        let mut skel = sample_skeleton();
+        skel[0].inverse_bind = Some([
+            [0.0, 1.0, 2.0, 3.0],
+            [4.0, 5.0, 6.0, 7.0],
+            [8.0, 9.0, 10.0, 11.0],
+            [12.0, 13.0, 14.0, 15.0],
+        ]);
+        let bytes = serialize_skinned(&sample_skinned(), &[0, 1, 0], &skel).unwrap();
+        let (_, _, joints) = deserialize_skinned(&bytes).unwrap();
+        assert_eq!(joints, skel);
     }
 
     #[test]
@@ -631,12 +666,12 @@ mod tests {
     #[test]
     fn skinned_payload_size_is_predictable() {
         // magic + vert_count + 2*vertex + idx_count + 3*idx + joint_count
-        // + per-joint: name_len + name + parent + 3*vec3.
+        // + per-joint: name_len + name + parent + 3*vec3 + inverse-bind flag.
         let skel = sample_skeleton();
         let bytes = serialize_skinned(&sample_skinned(), &[0u16, 1, 0], &skel).unwrap();
         let per_joint = skel
             .iter()
-            .map(|j| 4 + j.name.len() + 4 + 12 + 12 + 12)
+            .map(|j| 4 + j.name.len() + 4 + 12 + 12 + 12 + 4)
             .sum::<usize>();
         assert_eq!(bytes.len(), 4 + 4 + 2 * 80 + 4 + 3 * 2 + 4 + per_joint);
     }
@@ -677,23 +712,11 @@ mod tests {
         assert!(deserialize_skinned(&static_bytes).is_err());
     }
 
-    fn sample_skinned_vertex(pos: [f32; 3]) -> SkinnedVertex {
-        SkinnedVertex {
-            pos,
-            normal: [0.0, 1.0, 0.0],
-            tangent: [1.0, 0.0, 0.0],
-            color: [1.0; 3],
-            uv: [0.0, 0.0],
-            joints: [0; 4],
-            weights: [1.0, 0.0, 0.0, 0.0],
-        }
-    }
-
     #[test]
     fn skinned_payload_round_trips_the_morph_block() {
         let vertices = vec![
-            sample_skinned_vertex([0.0, 0.0, 0.0]),
-            sample_skinned_vertex([1.0, 0.0, 0.0]),
+            skinned_vertex([0.0, 0.0, 0.0]),
+            skinned_vertex([1.0, 0.0, 0.0]),
         ];
         let joints = vec![PayloadJoint {
             name: "root".to_string(),
@@ -701,6 +724,7 @@ mod tests {
             translation: [0.0; 3],
             rotation_deg: [0.0; 3],
             scale: [1.0; 3],
+            inverse_bind: None,
         }];
         let dense = vec![
             MorphDelta {
@@ -740,7 +764,7 @@ mod tests {
 
     #[test]
     fn a_morph_block_whose_tables_disagree_is_rejected() {
-        let vertices = vec![sample_skinned_vertex([0.0, 0.0, 0.0])];
+        let vertices = vec![skinned_vertex([0.0, 0.0, 0.0])];
         let morphs = PayloadMorphs {
             names: vec!["t".to_string()],
             offsets: vec![0, 1],
@@ -760,7 +784,7 @@ mod tests {
 
     #[test]
     fn skinned_payload_without_morphs_writes_no_morph_block() {
-        let vertices = vec![sample_skinned_vertex([0.0, 0.0, 0.0])];
+        let vertices = vec![skinned_vertex([0.0, 0.0, 0.0])];
         let plain = serialize_skinned(&vertices, &[0, 0, 0], &[]).unwrap();
         let with_empty =
             serialize_skinned_with_lods(&vertices, &[0, 0, 0], &[], &PayloadMorphs::default(), &[])

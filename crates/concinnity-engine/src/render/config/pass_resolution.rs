@@ -10,7 +10,7 @@ use crate::components::Vocabulary;
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
 #[serde(rename_all = "snake_case")]
-#[derive(Default, Vocabulary)]
+#[derive(Default, Vocabulary, crate::blob::BlobForm)]
 pub enum PassResolution {
     /// Native resolution.
     #[vocab("full")]

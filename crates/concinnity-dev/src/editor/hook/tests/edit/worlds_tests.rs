@@ -19,7 +19,7 @@ use crate::editor::worlds::WorldsAction;
 // included, with the session's own world marked.
 #[test]
 fn the_listing_is_newest_first_and_marks_the_open_world() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -41,7 +41,7 @@ fn the_listing_is_newest_first_and_marks_the_open_world() {
 // for.
 #[test]
 fn opening_a_world_retargets_the_whole_session() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -97,7 +97,7 @@ fn opening_a_world_retargets_the_whole_session() {
 // says why on the panel's status line.
 #[test]
 fn opening_an_unparseable_world_keeps_the_open_one() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -122,7 +122,7 @@ fn opening_an_unparseable_world_keeps_the_open_one() {
 // file appear and list.
 #[test]
 fn plus_opens_an_untitled_world_that_the_first_save_names() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -168,7 +168,7 @@ fn plus_opens_an_untitled_world_that_the_first_save_names() {
 // session still untitled and nothing written.
 #[test]
 fn the_name_prompt_reopens_on_a_name_it_cannot_use() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -199,7 +199,7 @@ fn the_name_prompt_reopens_on_a_name_it_cannot_use() {
 // and the session state kept under its name.
 #[test]
 fn delete_asks_first_then_removes_the_file_and_its_session_entry() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -253,7 +253,7 @@ fn delete_asks_first_then_removes_the_file_and_its_session_entry() {
 // unsaved, so a later SAVE writes the file back.
 #[test]
 fn deleting_the_open_world_keeps_the_session_and_marks_it_unsaved() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -285,7 +285,7 @@ fn deleting_the_open_world_keeps_the_session_and_marks_it_unsaved() {
 // Switching away from unsaved edits asks first, with all three answers.
 #[test]
 fn a_dirty_switch_asks_and_cancel_stays_put() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -313,7 +313,7 @@ fn a_dirty_switch_asks_and_cancel_stays_put() {
 
 #[test]
 fn a_dirty_switch_saves_before_switching() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -341,7 +341,7 @@ fn a_dirty_switch_saves_before_switching() {
 
 #[test]
 fn a_dirty_switch_can_discard_the_edits() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -370,7 +370,7 @@ fn a_dirty_switch_can_discard_the_edits() {
 // slide it onto another world; every other press closes it again.
 #[test]
 fn the_row_menu_opens_on_the_dot_and_closes_on_anything_else() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -403,7 +403,7 @@ fn the_row_menu_opens_on_the_dot_and_closes_on_anything_else() {
 // `+` while the open world is dirty takes the same guard as any other switch.
 #[test]
 fn a_dirty_plus_asks_before_leaving_the_world() {
-    let _guard = crate::test_support::lock();
+    crate::test_support::own_process();
     let dir = concinnity_testing::TempTree::new();
     open_project(dir.path());
     let root = dir.path();
@@ -422,4 +422,134 @@ fn a_dirty_plus_asks_before_leaving_the_world() {
     assert!(h.untitled && h.entries.is_empty());
 
     crate::test_support::isolate_state_dir();
+}
+
+// The recent-projects screen, with stand-ins for its dialogs and restart: each
+// records what it was asked to open and reports a failed restart.
+mod projects_screen {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    use crate::editor::hook::EditorHook;
+    use crate::editor::projects::{self, Ops};
+    use crate::editor::worlds::WorldsAction;
+
+    static RELAUNCHED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    static PICKED: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+    fn relaunch(_home: &Path, project: &Path) -> std::io::Error {
+        RELAUNCHED.lock().unwrap().push(project.to_path_buf());
+        std::io::Error::other("restart refused")
+    }
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "stands in for a dialog, which can fail"
+    )]
+    fn pick() -> std::io::Result<Option<PathBuf>> {
+        Ok(PICKED.lock().unwrap().clone())
+    }
+    fn refuse() -> std::io::Result<Option<PathBuf>> {
+        Err(std::io::Error::other("no app there"))
+    }
+    const OPS: Ops = Ops {
+        create: pick,
+        open: pick,
+        relaunch,
+    };
+
+    fn screen(home: &Path) -> EditorHook {
+        EditorHook::new("app.jsonl".into(), Vec::new()).with_projects_screen(home.to_path_buf())
+    }
+
+    fn listed(h: &EditorHook) -> Vec<String> {
+        h.worlds.rows.iter().map(|r| r.path.clone()).collect()
+    }
+
+    // Remove takes a project off the list and leaves its folder alone.
+    #[test]
+    fn remove_takes_a_project_off_the_list_only() {
+        crate::test_support::own_process();
+        let tree = concinnity_testing::TempTree::new();
+        let home = tree.join("home");
+        let (a, b) = (tree.join("a"), tree.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        projects::remember(&home, &a).unwrap();
+        projects::remember(&home, &b).unwrap();
+
+        let mut h = screen(&home);
+        let b_row = listed(&h).iter().position(|p| Path::new(p) == b).unwrap();
+        h.apply_projects_action_with(WorldsAction::Delete(b_row), OPS);
+        assert_eq!(listed(&h), [a.to_string_lossy()]);
+        assert!(b.is_dir());
+        assert_eq!(projects::recent_projects(&home), [a]);
+        assert_eq!(h.worlds.status, None);
+    }
+
+    // Remove, clicked through the engine's own menu: the click closes the menu
+    // and sends the pick in one step, before the hook reads that pick, and the
+    // next frame of the hook still removes the row the menu was opened on.
+    #[test]
+    fn remove_works_through_the_real_menu() {
+        use crate::editor::hook::tests::fixtures::{RealUi, ui_event};
+        use crate::editor::worlds::panel::{CONTEXT, MENU_PICK};
+
+        crate::test_support::own_process();
+        let tree = concinnity_testing::TempTree::new();
+        let home = tree.join("home");
+        let (a, b) = (tree.join("a"), tree.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        projects::remember(&home, &a).unwrap();
+        projects::remember(&home, &b).unwrap();
+        let mut h = screen(&home);
+        let mut ui = RealUi::start(&mut h);
+
+        // `b` leads the list; its menu opens as the list's right click asks.
+        assert_eq!(listed(&h)[0], b.to_string_lossy());
+        ui.send(ui_event(CONTEXT, 0));
+        ui.idle(&mut h);
+        ui.pick(&mut h, MENU_PICK, 1);
+        ui.idle(&mut h);
+        assert_eq!(listed(&h), [a.to_string_lossy()]);
+        assert!(b.is_dir());
+        assert_eq!(h.worlds.menu, None);
+    }
+
+    // A row, Open folder and Create app each restart on their project; a
+    // failure shows on the status line, and the next action that does not
+    // fail clears it.
+    #[test]
+    fn opening_restarts_on_the_project_and_a_failure_shows_until_the_next_action() {
+        crate::test_support::own_process();
+        RELAUNCHED.lock().unwrap().clear();
+        let tree = concinnity_testing::TempTree::new();
+        let home = tree.join("home");
+        let (a, picked) = (tree.join("a"), tree.join("picked"));
+        std::fs::create_dir_all(&a).unwrap();
+        projects::remember(&home, &a).unwrap();
+        *PICKED.lock().unwrap() = Some(picked.clone());
+
+        let mut h = screen(&home);
+        h.apply_projects_action_with(WorldsAction::Open(0), OPS);
+        h.apply_projects_action_with(WorldsAction::OpenFolder, OPS);
+        h.apply_projects_action_with(WorldsAction::New, OPS);
+        assert_eq!(*RELAUNCHED.lock().unwrap(), [a, picked.clone(), picked]);
+        let status = h.worlds.status.clone().expect("the failed restart shows");
+        assert!(status.contains("restart refused"), "{status}");
+
+        // A cancelled dialog clears it, and a refused folder replaces it.
+        *PICKED.lock().unwrap() = None;
+        h.apply_projects_action_with(WorldsAction::OpenFolder, OPS);
+        assert_eq!(h.worlds.status, None);
+        let refusing = Ops {
+            open: refuse,
+            ..OPS
+        };
+        h.apply_projects_action_with(WorldsAction::OpenFolder, refusing);
+        let status = h.worlds.status.clone().unwrap();
+        assert!(status.contains("no app there"), "{status}");
+        h.apply_projects_action_with(WorldsAction::New, OPS);
+        assert_eq!(h.worlds.status, None);
+    }
 }

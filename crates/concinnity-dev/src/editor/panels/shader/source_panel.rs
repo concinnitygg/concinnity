@@ -12,7 +12,6 @@ use concinnity_engine::components::{
     TextLanguage, UiEvent, UiItem, UiState, UiValue, WidgetStyle,
 };
 use concinnity_engine::ecs::World;
-use concinnity_engine::presentation::text_edit::TextEditor;
 use concinnity_engine::presentation::text_edit::highlight::Token;
 
 use super::super::registry::PanelKey;
@@ -53,7 +52,7 @@ const TOGGLE_REF: &str = "editor.source.toggle_ref";
 const REF_PICK: &str = "editor.source.ref_pick";
 
 // The panel's slots.
-const AREA_SLOT: usize = 0;
+pub(crate) const AREA_SLOT: usize = 0;
 const STATUS_SLOT: usize = 1;
 const REF_SLOT: usize = 2;
 
@@ -288,29 +287,6 @@ pub(crate) fn reference_hovered(world: &World, built: &BuiltPanel) -> Option<usi
         .and_then(|&id| world.get_by_id::<List>(id))
         .filter(|l| l.visible)
         .and_then(|l| l.hovered)
-}
-
-// Whether the text area holds the keyboard, as the widget last showed it.
-pub(crate) fn area_focused(world: &World, built: &BuiltPanel) -> bool {
-    built
-        .slots
-        .get(AREA_SLOT)
-        .and_then(|&id| world.get_by_id::<TextArea>(id))
-        .is_some_and(|a| a.focused)
-}
-
-// Swap `editor` with the text area's: lending it to the area, or taking it
-// back.
-pub(crate) fn swap_editor(editor: &mut TextEditor, world: &mut World, built: &BuiltPanel) -> bool {
-    let Some(area) = built
-        .slots
-        .get(AREA_SLOT)
-        .and_then(|&id| world.get_mut_by_id::<TextArea>(id))
-    else {
-        return false;
-    };
-    std::mem::swap(editor, &mut *area.editor);
-    true
 }
 
 #[cfg(test)]

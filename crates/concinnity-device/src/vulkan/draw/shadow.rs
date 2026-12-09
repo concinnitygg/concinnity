@@ -31,6 +31,7 @@ use crate::vulkan::depth;
 use crate::vulkan::owned::OwnedPipeline;
 use crate::vulkan::record::Recorder;
 use crate::vulkan::rendering::{Attachment, ColorAttachments, RenderTargets};
+use crate::vulkan::set_pool::PooledSet;
 
 // One depth-only shadow view to draw from its packed lists: the set 0 holding
 // its `ShadowUniforms`, which of their `light_vps` the vertex shader projects
@@ -38,7 +39,7 @@ use crate::vulkan::rendering::{Attachment, ColorAttachments, RenderTargets};
 // only in these.
 #[derive(Clone, Copy)]
 pub(in crate::vulkan) struct ShadowView<'a> {
-    pub uniforms_set: vk::DescriptorSet,
+    pub uniforms_set: &'a PooledSet,
     pub vp_index: u32,
     pub view: &'a crate::vulkan::cull::ShadowCullView,
     // The depth-only pipeline built for the depth the view draws into.
@@ -98,7 +99,7 @@ impl VkContext {
                     rec,
                     frame_idx,
                     ShadowView {
-                        uniforms_set: self.descriptors.shadow_global_sets[frame_idx],
+                        uniforms_set: &self.descriptors.shadow_global_sets[frame_idx],
                         vp_index: u32::saturating_from(cascade_idx),
                         view,
                         pipeline: self.cull.shadow_bindless_pipeline.as_ref(),
@@ -187,7 +188,7 @@ impl VkContext {
             vk::PipelineBindPoint::GRAPHICS,
             sb_layout,
             0,
-            &[view.uniforms_set, self.cull.bindless_sets[frame_idx]],
+            [view.uniforms_set, &self.cull.bindless_sets[frame_idx]],
             &[],
         );
         let push = ShadowPassPush {

@@ -6,7 +6,6 @@
 
 use concinnity_core::math::{SaturatingFrom, vec3};
 use concinnity_engine::components::{SkeletonJoint, SkinnedVertexData};
-use concinnity_engine::transform::Mat4;
 
 // One joint's bind-pose frame in model space.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,9 +33,7 @@ impl BoneFrame {
 fn joint_origins(skeleton: &[SkeletonJoint]) -> Vec<[f32; 3]> {
     let sk =
         concinnity_engine::simulation::animation::skeleton::Skeleton::from_joint_defs(skeleton);
-    let mut world: Vec<Mat4> = Vec::new();
-    sk.world_matrices_into(sk.bind_locals(), &mut world);
-    world.iter().map(|m| [m[3][0], m[3][1], m[3][2]]).collect()
+    (0..sk.len()).map(|j| sk.bind_position(j)).collect()
 }
 
 // Bind-pose frames for every joint. A leaf's axis continues its parent's

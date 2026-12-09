@@ -8,7 +8,7 @@
 //! launched from a shell, or run from inside a macOS `.app` bundle.
 //!
 //! Inside that directory the world is the `data/` directory `cn export` ships,
-//! holding blob `0`, its overflow siblings, and the engine shaders. A single
+//! holding blob `0`, its overflow siblings, and the compiled shaders. A single
 //! positional argument overrides it with a blob file or a directory of blobs;
 //! it moves only what is read, never where the app writes.
 //!

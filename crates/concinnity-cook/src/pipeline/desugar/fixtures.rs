@@ -29,28 +29,28 @@ pub(super) fn hit_cache(name: &str) -> std::collections::HashMap<String, MeshCac
 pub(super) fn morphing_skinned_glb() -> Vec<u8> {
     use crate::import::glb::test_fixtures::{f32s, make_glb, skinned_bin, skinned_json};
 
-    let mut bin = skinned_bin(); // 136 bytes
-    bin.extend(f32s(&[0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0])); // deltas -> 172
-    bin.extend(f32s(&[0.0, 1.0])); // morph weights -> 180
+    let mut bin = skinned_bin(); // 264 bytes
+    bin.extend(f32s(&[0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0])); // deltas -> 300
+    bin.extend(f32s(&[0.0, 1.0])); // morph weights -> 308
 
     let mut json = skinned_json(true, true, true);
-    json["buffers"][0]["byteLength"] = 180.into();
+    json["buffers"][0]["byteLength"] = 308.into();
     let views = json["bufferViews"].as_array_mut().expect("bufferViews");
-    views.push(serde_json::json!({"buffer": 0, "byteOffset": 136, "byteLength": 36}));
-    views.push(serde_json::json!({"buffer": 0, "byteOffset": 172, "byteLength": 8}));
+    views.push(serde_json::json!({"buffer": 0, "byteOffset": 264, "byteLength": 36}));
+    views.push(serde_json::json!({"buffer": 0, "byteOffset": 300, "byteLength": 8}));
     let accessors = json["accessors"].as_array_mut().expect("accessors");
     accessors.push(
-        serde_json::json!({"bufferView": 6, "componentType": 5126, "count": 3, "type": "VEC3"}),
+        serde_json::json!({"bufferView": 7, "componentType": 5126, "count": 3, "type": "VEC3"}),
     );
     accessors.push(serde_json::json!(
-        {"bufferView": 7, "componentType": 5126, "count": 2, "type": "SCALAR"}
+        {"bufferView": 8, "componentType": 5126, "count": 2, "type": "SCALAR"}
     ));
-    json["meshes"][0]["primitives"][0]["targets"] = serde_json::json!([{"POSITION": 6}]);
+    json["meshes"][0]["primitives"][0]["targets"] = serde_json::json!([{"POSITION": 7}]);
     json["meshes"][0]["extras"] = serde_json::json!({"targetNames": ["bulge"]});
     json["animations"][0]["samplers"]
         .as_array_mut()
         .expect("samplers")
-        .push(serde_json::json!({"input": 4, "output": 7, "interpolation": "LINEAR"}));
+        .push(serde_json::json!({"input": 4, "output": 8, "interpolation": "LINEAR"}));
     json["animations"][0]["channels"]
         .as_array_mut()
         .expect("channels")

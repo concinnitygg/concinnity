@@ -14,6 +14,7 @@ use concinnity_engine::render::backend::init::SdfVolumeSource;
 use concinnity_engine::render::decal::{DecalRecord, DecalSet};
 use concinnity_engine::render::environment::volumetric_fog::FogSettings;
 use concinnity_engine::render::planar_reflection::PlanarReflectors;
+use concinnity_engine::render::post::glass_reflection;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
@@ -27,6 +28,7 @@ use crate::metal::error::allocation_failed;
 use crate::metal::fog::{FogState, build_fog_froxel_volume, build_fog_pipelines};
 use crate::metal::init::{Features, InitGpu};
 use crate::metal::planar::PlanarReflectionSet;
+use crate::metal::post::post_device::MtlPostDevice;
 use crate::metal::{glass, raymarch, raytrace, water};
 
 // The projected-decal pass, built only with authored decals; a runtime
@@ -179,6 +181,7 @@ pub(in crate::metal::init) fn build_water(
 // Translucent glass: the `GlassPanel` producer and the see-through mesh path.
 pub(in crate::metal::init) fn build_glass(
     gpu: &InitGpu<'_>,
+    post: &MtlPostDevice<'_>,
     glass_panels: &[GlassPanel],
     planar_slots: &[Option<usize>],
     draw_objects: &[DrawObject],
@@ -222,9 +225,18 @@ pub(in crate::metal::init) fn build_glass(
         .map(|(i, _)| i)
         .collect();
 
+    let traces = pipelines
+        .as_ref()
+        .is_some_and(glass::GlassPipelines::traces)
+        || (mesh_pipelines.is_some() && !seethrough_mesh_indices.is_empty());
+    let accumulate = traces
+        .then(|| glass_reflection::build_pipeline(post))
+        .transpose()?;
+
     Ok(GlassState {
         pipelines,
         mesh_pipelines,
+        accumulate,
         seethrough_mesh_indices,
         panels,
         reflection_targets: None,

@@ -32,7 +32,7 @@ use concinnity_shader::layout::StructLayout;
 // host can read a DXIL container's own reflection. The WebGPU leg compiles
 // under WGSL's own layout rules, which align a `float3` to 16 bytes, and is
 // read back under the same.
-fn layout_target(platform: Platform) -> concinnity_shader::HlslTarget {
+pub(super) fn layout_target(platform: Platform) -> concinnity_shader::HlslTarget {
     match platform {
         Platform::Metal | Platform::Vulkan => concinnity_shader::HlslTarget::SpirvWithVulkanLayout,
         Platform::DirectX => concinnity_shader::HlslTarget::SpirvWithDxLayout,
@@ -63,19 +63,28 @@ impl Program {
     }
 }
 
-// The MSL the Metal backend compiles for `program`.
-pub(super) fn msl(program: &Program) -> Result<String, String> {
-    let source = program.source(Platform::Metal);
+// `program` compiled for `platform` into `target`.
+pub(super) fn compiled(
+    program: &Program,
+    platform: Platform,
+    target: concinnity_shader::HlslTarget,
+) -> Result<Vec<u8>, String> {
+    let source = program.source(platform);
     let job = concinnity_shader::HlslJob {
         source: &source,
         file_name: program.row.file,
         entry: program.row.entry,
-        target: concinnity_shader::HlslTarget::Msl,
+        target,
     };
     let work = crate::shader::compiler_work::dir()?;
     concinnity_shader::compile(&job, work.path())
+        .map_err(|e| format!("{} ({}): {e}", program.row.entry, platform.key()))
+}
+
+// The MSL the Metal backend compiles for `program`.
+pub(super) fn msl(program: &Program) -> Result<String, String> {
+    compiled(program, Platform::Metal, concinnity_shader::HlslTarget::Msl)
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-        .map_err(|e| format!("{} (metal): {e}", program.row.entry))
 }
 
 // Every struct `program` declares, laid out the way `platform` lays it out,
@@ -85,16 +94,7 @@ pub(super) fn layouts(
     program: &Program,
     platform: Platform,
 ) -> Result<BTreeMap<String, StructLayout>, String> {
-    let source = program.source(platform);
-    let job = concinnity_shader::HlslJob {
-        source: &source,
-        file_name: program.row.file,
-        entry: program.row.entry,
-        target: layout_target(platform),
-    };
-    let work = crate::shader::compiler_work::dir()?;
-    let spirv = concinnity_shader::compile(&job, work.path())
-        .map_err(|e| format!("{} ({}): {e}", program.row.entry, platform.key()))?;
+    let spirv = compiled(program, platform, layout_target(platform))?;
     concinnity_shader::layout::struct_layouts(&spirv)
         .map_err(|e| format!("{} ({}): {e}", program.row.entry, platform.key()))
 }
@@ -299,6 +299,11 @@ pub(super) static REFLECTION_TEMPORAL: Program = Program {
     splices: &[],
 };
 
+pub(super) static REFLECTION_GLASS: Program = Program {
+    row: &shared::REFLECTION_GLASS,
+    splices: &[],
+};
+
 pub(super) static SSGI_AGE: Program = Program {
     row: &shared::SSGI_AGE,
     splices: &[],
@@ -393,6 +398,7 @@ pub(super) static RAYMARCH_FRAG: Program = Program {
         label: "raymarch_frag.hlsl",
         gates: &["RAYMARCH_SURFACE"],
         msaa: false,
+        screen_derivatives: true,
     },
     splices: &[SDF_STANDIN],
 };
@@ -407,6 +413,7 @@ pub(super) static RAYMARCH_SHADOW_VERT: Program = Program {
         label: "raymarch_shadow_vert.hlsl",
         gates: &["RAYMARCH_SHADOW"],
         msaa: false,
+        screen_derivatives: true,
     },
     splices: &[SDF_STANDIN],
 };

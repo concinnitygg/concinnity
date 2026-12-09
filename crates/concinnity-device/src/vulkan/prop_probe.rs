@@ -31,16 +31,16 @@ use super::global_set::{GlobalBindings, GlobalSetContents};
 use super::graph_exec::GraphFrameParams;
 use super::probe::{CaptureCull, FacePacking, FaceView};
 use super::probe_prefilter::{CaptureFaces, PrefilterGpu, PrefilterTarget};
-use super::resources::alloc_descriptor_sets;
 use super::set_writes::SetWrites;
 use super::texture::{
     GpuImage, ImageSpec, LayoutTransition, SubresourceRange, create_image, create_image_view,
     one_shot_submit, transition_image_layout_range,
 };
 use crate::vulkan::main_pass::{MainAttachments, Target};
-use crate::vulkan::owned::{OwnedDescriptorPool, VkDevice};
+use crate::vulkan::owned::VkDevice;
 use crate::vulkan::record::Recorder;
 use crate::vulkan::rendering::ImageUse;
+use crate::vulkan::set_pool::PooledSet;
 
 const FACE_DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
 
@@ -79,18 +79,17 @@ struct PropProbeGpu {
     // Per (face, frame), at `face * frames + frame`: the face's view block and
     // the global set binding it with that frame's lighting and probes.
     view_bufs: Vec<PooledBuffer>,
-    global_sets: Vec<vk::DescriptorSet>,
+    global_sets: Vec<PooledSet>,
     // Per frame: the cull set reading that frame's records, the packing set,
     // and the lists, status and group counts they write.
-    cull_sets: Vec<vk::DescriptorSet>,
-    compact_sets: Vec<vk::DescriptorSet>,
+    cull_sets: Vec<PooledSet>,
+    compact_sets: Vec<PooledSet>,
     indirect_bufs: Vec<PooledBuffer>,
     _status_bufs: Vec<PooledBuffer>,
     _group_counts: Vec<PooledBuffer>,
     // The cull's Hi-Z set with Hi-Z off, when the world runs Hi-Z.
-    hiz_set: Option<vk::DescriptorSet>,
+    hiz_set: Option<PooledSet>,
     _hiz_ubo: Option<PooledBuffer>,
-    _pool: OwnedDescriptorPool,
 }
 
 // The prop probe's pool: per (face, frame) a global set, per frame a cull and
@@ -135,7 +134,7 @@ impl PropProbe {
         let Some(gpu) = self.gpu.as_ref() else {
             return;
         };
-        for (i, &set) in gpu.global_sets.iter().enumerate() {
+        for (i, set) in gpu.global_sets.iter().enumerate() {
             face_contents(bindings, gpu.view_bufs[i].buffer(), i % gpu.frames)
                 .write_binding(device, set, binding);
         }
@@ -155,7 +154,7 @@ impl PropProbe {
         for i in (0..gpu.global_sets.len()).filter(|i| i % gpu.frames == frame) {
             face_contents(bindings, gpu.view_bufs[i].buffer(), frame).write_binding(
                 device,
-                gpu.global_sets[i],
+                &gpu.global_sets[i],
                 PROBE_RECORDS_SSBO_BINDING,
             );
         }
@@ -233,7 +232,7 @@ impl VkContext {
         ) else {
             return Ok(());
         };
-        let Some(&bindless_set) = self.cull.bindless_sets.get(params.frame_idx) else {
+        let Some(bindless_set) = self.cull.bindless_sets.get(params.frame_idx) else {
             return Ok(());
         };
         let f = params.frame_idx % gpu.frames;
@@ -249,7 +248,7 @@ impl VkContext {
             &self.state.view.daylight,
         );
         let packing = FacePacking {
-            set: gpu.compact_sets[f],
+            set: &gpu.compact_sets[f],
             lists: DrawLists {
                 buffer: gpu.indirect_bufs[f].buffer(),
                 commands: gpu.key.records,
@@ -266,8 +265,8 @@ impl VkContext {
             }
             self.encode_probe_cull(
                 rec,
-                gpu.cull_sets[f],
-                gpu.hiz_set,
+                &gpu.cull_sets[f],
+                gpu.hiz_set.as_ref(),
                 packing,
                 CaptureCull {
                     frustum: &capture::face_frustum(eye, face, frame.capture_distance),
@@ -281,7 +280,7 @@ impl VkContext {
                 &gpu.attachments(face, extent),
                 extent,
                 FaceView {
-                    global_set: gpu.global_sets[ring],
+                    global_set: &gpu.global_sets[ring],
                     storage: FaceStorage::PROBE,
                     background: FaceBackground::Empty,
                 },
@@ -493,28 +492,16 @@ impl PropProbeGpu {
             .map_err(|e| super::error::map_vk_result(e, "prop probe descriptor pool"))?;
 
         let bindings = ctx.global_bindings();
-        let global_sets = alloc_descriptor_sets(
-            device,
-            pool.handle(),
-            &vec![ctx.descriptors.global_set_layout.handle(); ring],
-        )?;
-        for (i, &set) in global_sets.iter().enumerate() {
+        let global_sets = pool.alloc(ctx.descriptors.global_set_layout.handle(), ring)?;
+        for (i, set) in global_sets.iter().enumerate() {
             face_contents(&bindings, view_bufs[i].buffer(), i % frames).write(device, set);
         }
-        let cull_sets = alloc_descriptor_sets(
-            device,
-            pool.handle(),
-            &vec![kernels.set_layout.handle(); frames],
-        )?;
-        let compact_sets = alloc_descriptor_sets(
-            device,
-            pool.handle(),
-            &vec![compact.set_layout.handle(); frames],
-        )?;
+        let cull_sets = pool.alloc(kernels.set_layout.handle(), frames)?;
+        let compact_sets = pool.alloc(compact.set_layout.handle(), frames)?;
         for f in 0..frames {
             let variants = ctx.cull.variant_buffers[f].buffer();
             let draw_args = ctx.cull.draw_args_buffers[f].buffer();
-            SetWrites::new(cull_sets[f])
+            SetWrites::new(&cull_sets[f])
                 .storage_buffer(0, ctx.cull.object_buffers[f].buffer(), object_range)
                 .storage_buffer(1, draw_args, args_range)
                 .storage_buffer(2, group_counts[f].buffer(), group_count_size)
@@ -523,7 +510,7 @@ impl PropProbeGpu {
                 .apply(device);
             super::compact::write_compact_set(
                 device,
-                compact_sets[f],
+                &compact_sets[f],
                 &CompactBuffers {
                     variants: (variants, super::init::VARIANT_BUFFER_BYTES),
                     draw_args: (draw_args, args_range),
@@ -541,7 +528,7 @@ impl PropProbeGpu {
                 let (set, ubo) = super::hiz::off_camera_read_set(
                     alloc,
                     device,
-                    pool.handle(),
+                    &pool,
                     hiz.read_set_layout.handle(),
                     view,
                 )?;
@@ -567,7 +554,6 @@ impl PropProbeGpu {
             _group_counts: group_counts,
             hiz_set,
             _hiz_ubo: hiz_ubo,
-            _pool: pool,
         })
     }
 }

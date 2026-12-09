@@ -68,6 +68,8 @@ binding, register, attribute or varying of their own:
   `radiance`, false where the world has neither a reflection probe nor an
   environment map.
 - `irradiance_sample(normal)`: the diffuse environment.
+- `light_distance_attenuation(dist, range)`: the share of a point light's
+  intensity left `dist` meters away.
 - `VIEW`: the view block, with `vp`, `view_mat`, `elapsed`, `cam_x` /
   `cam_y` / `cam_z` and `sky_rot`.
 - `LIGHTS`: the light block, with `dir[]`, `pt[]`, `num_dir`, `num_pt` and

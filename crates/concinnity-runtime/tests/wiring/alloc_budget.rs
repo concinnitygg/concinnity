@@ -118,7 +118,7 @@ fn static_world_frame_allocs_stay_pinned() {
 
 // The dev-build frame loop samples allocation deltas into the profile: the
 // whole-frame count and one per-system entry beside each timing, in the same
-// order. This is what the debug server's `profile` command and the HUD read.
+// order. This is what the API's `profile` verb and the HUD read.
 #[cfg(debug_assertions)]
 #[test]
 fn frame_loop_samples_alloc_deltas_into_the_profile() {

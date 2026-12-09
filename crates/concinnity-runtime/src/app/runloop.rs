@@ -12,31 +12,11 @@
 //! DirectX renderers expect.
 
 use concinnity_engine::ecs::StepResult;
+pub use concinnity_engine::render::frame::submit::StopCause;
 use concinnity_host::thread::set_current_thread_role;
 
 use crate::app::budget::main_thread_role;
 use crate::app::runtime::Runtime;
-
-/// Install the process CTRL+C handler that cancels the runtime's shutdown token, so
-/// the render loop exits cleanly. A host that already owns the signal (an
-/// embedding application, or a second run in one process) keeps its handler,
-/// and the failure is logged. WebAssembly has no process signals, so there it
-/// installs nothing.
-pub fn install_ctrlc_handler(runtime: &Runtime) {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        let token = runtime.shutdown_token();
-        let installed = ctrlc::set_handler(move || {
-            tracing::info!("CTRL+C received, canceling all subsystems");
-            token.cancel();
-        });
-        if let Err(e) = installed {
-            tracing::warn!("CTRL+C handler not installed: {e}");
-        }
-    }
-    #[cfg(target_family = "wasm")]
-    let _ = runtime;
-}
 
 /// Activate `NSApplication` so `AppKit` windows can be displayed. Must be called
 /// before any `NSWindow` is created (i.e. before `GraphicsSystem::init()`), on the
@@ -53,24 +33,39 @@ pub fn activate_app_macos() {
     ns_app.activate();
 }
 
-/// Drive the world loop to completion. Each iteration: exit if the shutdown token
-/// is canceled; on macOS, when `pump_events` is set (a window is present), drain
-/// the pending AppKit/CoreFoundation events so the window stays responsive and
-/// Metal drawable callbacks fire; run the per-tick `on_tick` hook; then step the
-/// world, stopping on Stop/Done. `on_tick` is where the interpreted debug path
-/// ticks its frame hook; the runtime passes a no-op.
+/// How a world loop ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunEnd {
+    /// The shutdown token was canceled.
+    Canceled,
+    /// A system stopped the world, with the renderer's cause when it was the
+    /// one that did.
+    Stopped(Option<StopCause>),
+}
+
+/// Drive the world loop to completion and say how it ended. Each iteration:
+/// exit if the shutdown token is canceled; on macOS, when `pump_events` is set
+/// (a window is present), drain the pending AppKit/CoreFoundation events so the
+/// window stays responsive and Metal drawable callbacks fire; run the per-tick
+/// `on_tick` hook; then step the world, stopping on Stop/Done. `on_tick` is
+/// where the interpreted debug path ticks its frame hook; the runtime passes a
+/// no-op.
 ///
 /// `pump_events` is only meaningful on macOS (it gates the Cocoa pump): the
 /// caller sets it from whether the world actually renders, so a headless macOS
 /// world uses the same tight loop as every other platform.
-pub fn run_loop(runtime: &mut Runtime, pump_events: bool, mut on_tick: impl FnMut(&mut Runtime)) {
+pub fn run_loop(
+    runtime: &mut Runtime,
+    pump_events: bool,
+    mut on_tick: impl FnMut(&mut Runtime),
+) -> RunEnd {
     set_current_thread_role(main_thread_role(runtime.world()));
     let shutdown = runtime.shutdown_token();
 
     loop {
         if shutdown.is_canceled() {
             tracing::info!("Shutdown token canceled, exiting loop");
-            return;
+            return RunEnd::Canceled;
         }
 
         #[cfg(target_os = "macos")]
@@ -84,7 +79,9 @@ pub fn run_loop(runtime: &mut Runtime, pump_events: bool, mut on_tick: impl FnMu
 
         match runtime.world_step() {
             StepResult::Continue => {}
-            StepResult::Stop | StepResult::Done => return,
+            StepResult::Stop | StepResult::Done => {
+                return RunEnd::Stopped(runtime.world_mut().remove_resource::<StopCause>());
+            }
         }
     }
 }
@@ -97,4 +94,52 @@ pub(crate) fn drain_cocoa_events() {
     // initializes before any caller runs and never mutates.
     let mode = unsafe { kCFRunLoopDefaultMode };
     while CFRunLoop::run_in_mode(mode, 0.0, true) == CFRunLoopRunResult::HandledSource {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use concinnity_engine::ecs::{Phase, PipelineContext, System};
+
+    // Stops the world on its first step, leaving `cause` the way the renderer
+    // does.
+    #[derive(Debug)]
+    struct Stops(Option<StopCause>);
+
+    impl System for Stops {
+        fn step(&mut self, ctx: &mut PipelineContext<'_>) -> StepResult {
+            if let Some(cause) = self.0.take() {
+                ctx.insert_resource(cause);
+            }
+            StepResult::Stop
+        }
+    }
+
+    fn end_of(cause: Option<StopCause>) -> RunEnd {
+        let mut runtime = Runtime::new();
+        runtime
+            .world_mut()
+            .add_system(Phase::Late, "Stops", Stops(cause));
+        runtime.start().expect("the world starts");
+        run_loop(&mut runtime, false, |_| {})
+    }
+
+    #[test]
+    fn a_stopped_loop_reports_the_renderers_cause() {
+        for cause in [
+            None,
+            Some(StopCause::WindowClosed),
+            Some(StopCause::DeviceLost("removed".to_string())),
+        ] {
+            assert_eq!(end_of(cause.clone()), RunEnd::Stopped(cause));
+        }
+    }
+
+    #[test]
+    fn a_canceled_loop_never_steps() {
+        let mut runtime = Runtime::new();
+        runtime.shutdown_token().cancel();
+        let ticked = |_: &mut Runtime| panic!("a canceled loop ticked");
+        assert_eq!(run_loop(&mut runtime, false, ticked), RunEnd::Canceled);
+    }
 }

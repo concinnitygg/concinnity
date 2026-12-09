@@ -229,6 +229,43 @@ fn the_traced_reflection_block_waits_for_a_live_bvh() {
     assert!(planner.plan(&view, &frame).unwrap().effects.rt.is_some());
 }
 
+// The trace, its denoiser and the composite's upsample read one offset, which
+// moves only while a temporal resolve averages what it moves over.
+#[test]
+fn a_reduced_trace_moves_about_its_block_under_a_temporal_resolve() {
+    use crate::render::post::rt_reflections::RtReflectionSettings;
+    use crate::render::post::trace_block::block_offset;
+    let lights = lights();
+    let view = SceneView::new([0.0; 4]);
+    let taa = ResidentFeatures {
+        taa: true,
+        ..resident()
+    };
+    let upscaled = ResidentFeatures {
+        upscaler: Some(ResidentUpscaler::default()),
+        ..resident()
+    };
+    for (features, moves) in [(resident(), false), (taa, true), (upscaled, true)] {
+        let mut planner = FramePlanner::default();
+        let mut frame = inputs(&lights, features);
+        frame.content.bvh_live = true;
+        frame.effects.rt = Some(RtReflectionSettings {
+            divisor: 2,
+            ..RtReflectionSettings::resolve(1.0, 50.0)
+        });
+        for _ in 0..5 {
+            let index = planner.temporal().frame();
+            let plan = planner.plan(&view, &frame).unwrap();
+            let offset = plan.effects.rt.unwrap().trace_offset;
+            assert_eq!(offset, block_offset(2, moves.then_some(index)));
+            assert_eq!(plan.effects.reflection_env.trace_offset, offset);
+            let denoise = plan.effects.reflection_denoise.unwrap();
+            assert_eq!([denoise.trace_offset_x, denoise.trace_offset_y], offset);
+            planner.finish(plan);
+        }
+    }
+}
+
 #[test]
 fn the_traced_reflection_block_walks_the_pyramid_only_when_ssgi_builds_it() {
     use crate::render::post::rt_reflections::RtReflectionSettings;

@@ -4,10 +4,10 @@
 //! and the Undo / Redo, Display, View and Save chips at its right end. This
 //! lives in the editor crate (not in a client ECS system) so no editor code is
 //! compiled into the shipped runtime: the bar is engine widgets the hook keeps
-//! in step from its `FrameHook` tick, which runs only under `cn edit`. On macOS
-//! the window's traffic-light buttons float over the bar's left end (the editor
-//! drops the OS title bar there), so the bar doubles as their backdrop. The
-//! whole HUD toggles with F1 (see `hook.rs`).
+//! in step from its `FrameHook` tick, which runs only under
+//! `concinnity-editor`. On macOS the window's traffic-light buttons float over
+//! the bar's left end (the editor drops the OS title bar there), so the bar
+//! doubles as their backdrop. The whole HUD toggles with F1 (see `hook.rs`).
 
 use concinnity_engine::components::{
     Binding, Button, Layout, LayoutAlign, LayoutAnchor, LayoutChild, LayoutDirection, LayoutSize,

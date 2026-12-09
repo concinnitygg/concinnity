@@ -93,5 +93,6 @@ pub use shader::stamp::{SHADER_STAMP_MARKER, SHIPPED_SHADER_STAMP, embedded_shad
 pub use shader::uncompiled::precompile_shipped_shaders;
 #[cfg(not(any(backend_metal, backend_dx, backend_vk, backend_webgpu)))]
 pub use shader::unshipped::{use_shipped_shader_bytes, use_shipped_shaders};
+pub use shader::world_programs::{WorldField, WorldPrograms};
 #[cfg(backend_webgpu)]
 pub use webgpu::{prepare_gpu, release_gpu};

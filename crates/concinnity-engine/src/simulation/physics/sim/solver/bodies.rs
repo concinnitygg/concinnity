@@ -23,6 +23,9 @@ pub(crate) struct SolverBody {
     pub(crate) inv_mass: f32,
     pub(super) inv_inertia_local: Vec3,
     pub(crate) inv_inertia: Mat3,
+    /// How far the body's surface stands off its core: a ball's or capsule's
+    /// radius, nothing for a box.
+    pub(crate) rounding: f32,
     pub(crate) gravity_scale: f32,
     pub(crate) linear_damping: f32,
     pub(crate) angular_damping: f32,
@@ -51,6 +54,7 @@ impl SolverBody {
         inv_mass: 0.0,
         inv_inertia_local: Vec3::ZERO,
         inv_inertia: Mat3::ZERO,
+        rounding: 0.0,
         gravity_scale: 0.0,
         linear_damping: 0.0,
         angular_damping: 0.0,
@@ -82,6 +86,7 @@ impl SolverBody {
             } else {
                 Mat3::ZERO
             },
+            rounding: body.rounding(),
             gravity_scale: body.gravity_scale,
             linear_damping: body.linear_damping,
             angular_damping: body.angular_damping,

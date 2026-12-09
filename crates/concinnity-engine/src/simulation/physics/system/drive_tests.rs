@@ -2,12 +2,16 @@ use super::*;
 use alloc::string::String;
 
 use crate::components::{
-    Camera3D, CameraTrackArgs, CameraTravel, PropCollider, PropColliderShape, RollingDrive,
+    Camera3D, CameraController, CameraTrackArgs, CameraTravel, FollowController, FrameInput,
+    PropCollider, PropColliderShape, RollingDrive,
 };
 use crate::ecs::World;
 use crate::environment::planet::{
-    FrameRebases, LocalFrame, PlanetGravity, PlanetGroundPatch, PlanetShape, Rebase, ground_patch,
+    FrameRebases, LocalFrame, PlanetGravity, PlanetGroundPatch, PlanetShape, PlanetSystem, Rebase,
+    ground_patch, inline_ground,
 };
+use crate::protocol::FrameTime;
+use crate::simulation::controller::third_person::ThirdPersonSystem;
 use concinnity_core::math::narrow_f32;
 use concinnity_core::math::vec3::{dot, length, scale, sub};
 
@@ -803,6 +807,204 @@ fn a_scripted_roll_repeats_exactly_however_ticks_are_grouped() {
     assert_eq!(a, roll_with(&lumpy), "ticks grouped differently");
     // And it went somewhere: west, a hop, north, south, then east.
     assert!(length([a.0[0], 0.0, a.0[2]]) > 3.0, "{:?}", a.0);
+}
+
+// The planet example's marble, its drive and its follow camera, the ramp
+// hurried so a short run reaches the top speed, on a planet whose ground and
+// frame the planet system moves along.
+struct PlanetDrive {
+    world: World,
+    planet: PlanetSystem,
+    physics: PhysicsSystem,
+    follow: ThirdPersonSystem,
+    ball: Entity,
+}
+
+// Radians the camera turns for each unit the mouse moves.
+const LOOK: f32 = 0.01;
+
+impl PlanetDrive {
+    fn smooth() -> Self {
+        Self::on(crate::components::Planet {
+            octaves: 1,
+            amplitude: 0.0,
+            ..Default::default()
+        })
+    }
+
+    fn hilly() -> Self {
+        Self::on(crate::components::Planet::default())
+    }
+
+    fn on(planet: crate::components::Planet) -> Self {
+        let mut world = World::new();
+        let ground = narrow_f32(planet.shape().height([0.0, 1.0, 0.0]));
+        let ball = driven_ball(&mut world, [0.0, ground + RADIUS, 0.0]);
+        *world.context().get_mut::<BodyDynamics>(ball).unwrap() = BodyDynamics {
+            mass: 600.0,
+            friction: 0.9,
+            rolling_resistance: 0.04,
+            angular_damping: 0.3,
+            ..Default::default()
+        };
+        tune(&mut world, ball, |c| {
+            *c = RollingControl::new(&RollingDrive {
+                acceleration: 8.0,
+                max_speed: 10.0,
+                sprint_multiplier: 1.8,
+                jump_speed: 6.0,
+                ramp: 2.0,
+                ramp_limit: 10.0,
+                climb_rate: 1.0,
+                climb_max_speed: 10_000.0,
+                ..RollingDrive::default()
+            });
+        });
+        let controller = CameraController {
+            mouse_sensitivity: LOOK,
+            follow: Some(FollowController {
+                prop: Some(crate::ecs::Ref::new(AssetId(7))),
+                distance: 6.0,
+                height: 1.2,
+                lag_seconds: 0.05,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        world.push(Camera3D::bake(crate::components::cook::Camera3D {
+            position: [0.0, ground + 2.0, 6.0],
+            ..Default::default()
+        }));
+        world.push(planet.clone());
+        world.push(FrameInput::default());
+        world.insert_resource(FrameTime {
+            dt: SimTiming::TICK_DT,
+            elapsed: 0.0,
+        });
+        let mut planet = PlanetSystem::new(planet, inline_ground);
+        planet.init(&mut world.context());
+        let mut physics = PhysicsSystem::new(&PhysicsConfig::default());
+        physics.init(&mut world.context());
+        let mut follow = ThirdPersonSystem::new(&controller);
+        follow.init(&mut world.context());
+        let mut drive = Self {
+            world,
+            planet,
+            physics,
+            follow,
+            ball,
+        };
+        drive.run(30, &FrameInput::default());
+        drive
+    }
+
+    // Run `ticks`, one a frame, holding `input`, and return the fastest the
+    // ball went along the ground, failing if it is ever held for want of
+    // ground.
+    fn run(&mut self, ticks: usize, input: &FrameInput) -> f32 {
+        let handle = self.physics.props.handle_of(self.ball).unwrap();
+        let mut fastest = 0.0_f32;
+        for tick in 0..ticks {
+            for held in self.world.context().query_mut::<FrameInput>() {
+                held.clone_from(input);
+            }
+            self.planet.step(&mut self.world.context());
+            steps(&mut self.physics, &mut self.world, 1);
+            assert!(
+                !self.physics.off_ground.is_held(handle),
+                "held at tick {tick}, fastest {fastest} m/s"
+            );
+            self.follow.step(&mut self.world.context());
+            let v = velocity(&self.physics, self.ball);
+            fastest = fastest.max(v[0].hypot(v[2]));
+        }
+        fastest
+    }
+
+    fn height(&self) -> f32 {
+        let at = self.world.get::<Transform>(self.ball).unwrap().position;
+        let planet = self.world.resource::<PlanetFrame>().unwrap();
+        planet.height_over_ground(at) - RADIUS
+    }
+}
+
+fn sprinting() -> FrameInput {
+    FrameInput {
+        forward: true,
+        sprint: true,
+        ..Default::default()
+    }
+}
+
+// Sprinting at full ramp, the ball never outruns the ground built ahead of it,
+// through moves of the frame and after it is let go.
+#[test]
+fn a_ball_at_top_speed_stays_on_the_planets_moving_ground() {
+    let mut drive = PlanetDrive::smooth();
+    let fastest = drive.run(900, &sprinting());
+    assert!(fastest > 115.0, "{fastest}");
+    assert!(drive.world.resource::<FrameRebases>().unwrap().count() > 0);
+    drive.run(120, &FrameInput::default());
+}
+
+// The camera whipped half way around the rolling ball and back, over and over,
+// is not mistaken for the ball going anywhere.
+#[test]
+fn a_swinging_camera_leaves_the_planets_ground_under_the_ball() {
+    let mut drive = PlanetDrive::smooth();
+    drive.run(600, &sprinting());
+    let swing = |radians: f32| FrameInput {
+        mouse_dx: radians / LOOK,
+        ..Default::default()
+    };
+    for _ in 0..30 {
+        drive.run(3, &swing(core::f32::consts::FRAC_PI_3));
+        drive.run(4, &swing(0.0));
+        drive.run(3, &swing(-core::f32::consts::FRAC_PI_3));
+    }
+}
+
+// Flown up and ahead for `ticks`, then down again still going over `speed` along
+// the ground, the ball finds ground wherever it lands and does not sink into it.
+fn fly_and_land(mut drive: PlanetDrive, ticks: usize, speed: f32) {
+    let climbing = FrameInput {
+        jump: true,
+        jump_held: true,
+        ..sprinting()
+    };
+    drive.run(1, &climbing);
+    drive.run(
+        ticks,
+        &FrameInput {
+            jump: false,
+            ..climbing
+        },
+    );
+    let descending = FrameInput {
+        descend: true,
+        ..sprinting()
+    };
+    let (mut fastest, mut lowest) = (0.0_f32, f32::INFINITY);
+    for _ in 0..500 {
+        fastest = fastest.max(drive.run(1, &descending));
+        lowest = lowest.min(drive.height());
+    }
+    assert!(fastest > speed, "{fastest}");
+    assert!((-0.15..0.05).contains(&lowest), "down: {lowest}");
+}
+
+#[test]
+fn a_fast_flight_lands_on_the_planets_moving_ground() {
+    fly_and_land(PlanetDrive::smooth(), 330, 150.0);
+    fly_and_land(PlanetDrive::smooth(), 400, 400.0);
+    fly_and_land(PlanetDrive::smooth(), 600, 500.0);
+}
+
+// This climb comes down skimming the slopes at speed, where a ball held back
+// falls behind the ground built ahead of it.
+#[test]
+fn a_fast_flight_lands_on_hills() {
+    fly_and_land(PlanetDrive::hilly(), 600, 300.0);
 }
 
 // A body a track picks up mid-roll stays simulated until then and becomes

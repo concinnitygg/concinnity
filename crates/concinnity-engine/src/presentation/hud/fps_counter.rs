@@ -66,7 +66,7 @@ impl System for FpsCounterSystem {
 /// [`TextLabel`](#textlabel), and an `FpsCounter` that references the label:
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
 #[serde(default)]
-#[derive(Default)]
+#[derive(Default, crate::blob::BlobForm)]
 pub struct FpsCounter {
     /// A [`TextLabel`](#textlabel) to update with the current FPS each second.
     /// Leave unset to suppress on-screen display.

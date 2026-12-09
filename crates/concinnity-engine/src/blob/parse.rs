@@ -17,8 +17,8 @@ use concinnity_core::math::SaturatingFrom;
 ///
 /// `validity` is what the header's token must equal for the image to be
 /// readable by this build. What it means belongs to the kind: for
-/// [`BlobMeta`](crate::blob::BlobMeta) it is a schema version, and runtime
-/// callers pass `concinnity_engine::SCHEMA_VERSION`.
+/// [`BlobMeta`](crate::blob::BlobMeta) it is
+/// [`world_stamp`](crate::blob::world_stamp).
 ///
 /// # Errors
 ///
@@ -115,8 +115,8 @@ mod tests {
     use alloc::vec::Vec;
 
     // Any value both sides agree on exercises the header check; the real
-    // one is `crate::SCHEMA_VERSION`.
-    const TEST_SCHEMA_VERSION: u32 = 0x1234_5678;
+    // one is `world_stamp()`.
+    const TEST_STAMP: u32 = 0x1234_5678;
 
     fn def(discriminant: u8, args_bytes: Vec<u8>) -> BlobAssetDef {
         BlobAssetDef {
@@ -154,10 +154,9 @@ mod tests {
     fn encode_round_trips_defs_resources_and_payload() {
         let m = meta();
         let payload = [0xAA, 0xBB, 0xCC];
-        let image = encode_cnb(TEST_SCHEMA_VERSION, &m, &payload).unwrap();
+        let image = encode_cnb(TEST_STAMP, &m, &payload).unwrap();
 
-        let (got, payload_start) =
-            parse_cnb::<BlobMeta>(TEST_SCHEMA_VERSION, &image).expect("parse");
+        let (got, payload_start) = parse_cnb::<BlobMeta>(TEST_STAMP, &image).expect("parse");
         assert_eq!(got, m);
         assert_eq!(&image[payload_start..], &payload);
         assert_eq!(
@@ -169,8 +168,8 @@ mod tests {
 
     #[test]
     fn encode_with_no_metadata_and_no_payload_is_parseable() {
-        let image = encode_cnb(TEST_SCHEMA_VERSION, &BlobMeta::default(), &[]).unwrap();
-        let (m, payload_start) = parse_cnb::<BlobMeta>(TEST_SCHEMA_VERSION, &image).expect("parse");
+        let image = encode_cnb(TEST_STAMP, &BlobMeta::default(), &[]).unwrap();
+        let (m, payload_start) = parse_cnb::<BlobMeta>(TEST_STAMP, &image).expect("parse");
         assert!(m.defs.is_empty());
         assert!(m.resources.is_empty());
         assert_eq!(image.len(), payload_start);
@@ -179,11 +178,11 @@ mod tests {
 
     #[test]
     fn encode_emits_magic_and_validity_token_header() {
-        let image = encode_cnb(TEST_SCHEMA_VERSION, &BlobMeta::default(), &[1]).unwrap();
+        let image = encode_cnb(TEST_STAMP, &BlobMeta::default(), &[1]).unwrap();
         assert_eq!(&image[0..4], &BLOB_MAGIC);
         assert_eq!(
             u32::from_le_bytes(image[4..8].try_into().unwrap()),
-            TEST_SCHEMA_VERSION
+            TEST_STAMP
         );
         let meta_len = usize::saturating_from(u64::from_le_bytes(image[8..16].try_into().unwrap()));
         assert_eq!(image.len(), HEADER_SIZE + meta_len + 1);
@@ -194,10 +193,10 @@ mod tests {
     // the bytes.
     #[test]
     fn a_container_of_another_kind_is_rejected() {
-        let other = encode_cnb(TEST_SCHEMA_VERSION, &CacheMeta::default(), &[]).unwrap();
+        let other = encode_cnb(TEST_STAMP, &CacheMeta::default(), &[]).unwrap();
         assert_eq!(&other[0..4], &CacheMeta::MAGIC);
         assert_eq!(
-            parse_cnb::<BlobMeta>(TEST_SCHEMA_VERSION, &other),
+            parse_cnb::<BlobMeta>(TEST_STAMP, &other),
             Err(BlobError::BadMagic)
         );
         assert_eq!(
@@ -205,9 +204,9 @@ mod tests {
             Err(BlobError::BadMagic)
         );
 
-        let world = encode_cnb(TEST_SCHEMA_VERSION, &meta(), &[]).unwrap();
+        let world = encode_cnb(TEST_STAMP, &meta(), &[]).unwrap();
         assert_eq!(
-            parse_cnb::<CacheMeta>(TEST_SCHEMA_VERSION, &world),
+            parse_cnb::<CacheMeta>(TEST_STAMP, &world),
             Err(BlobError::BadMagic)
         );
     }
@@ -215,19 +214,19 @@ mod tests {
     #[test]
     fn parse_rejects_short_bad_magic_and_validity_mismatch() {
         assert_eq!(
-            parse_cnb::<BlobMeta>(TEST_SCHEMA_VERSION, &[0u8; HEADER_SIZE - 1]),
+            parse_cnb::<BlobMeta>(TEST_STAMP, &[0u8; HEADER_SIZE - 1]),
             Err(BlobError::TooShort)
         );
         assert_eq!(
-            parse_cnb::<BlobMeta>(TEST_SCHEMA_VERSION, &[0u8; HEADER_SIZE]),
+            parse_cnb::<BlobMeta>(TEST_STAMP, &[0u8; HEADER_SIZE]),
             Err(BlobError::BadMagic)
         );
 
-        let mut mismatched = encode_cnb(TEST_SCHEMA_VERSION, &BlobMeta::default(), &[]).unwrap();
-        let stored = TEST_SCHEMA_VERSION.wrapping_add(1);
+        let mut mismatched = encode_cnb(TEST_STAMP, &BlobMeta::default(), &[]).unwrap();
+        let stored = TEST_STAMP.wrapping_add(1);
         mismatched[4..8].copy_from_slice(&stored.to_le_bytes());
         assert_eq!(
-            parse_cnb::<BlobMeta>(TEST_SCHEMA_VERSION, &mismatched),
+            parse_cnb::<BlobMeta>(TEST_STAMP, &mismatched),
             Err(BlobError::ValidityMismatch(stored))
         );
     }
@@ -237,7 +236,7 @@ mod tests {
     // the block without changing its content is that shape.
     #[test]
     fn parse_rejects_a_meta_section_with_unread_bytes() {
-        let image = encode_cnb(TEST_SCHEMA_VERSION, &meta(), &[]).unwrap();
+        let image = encode_cnb(TEST_STAMP, &meta(), &[]).unwrap();
         let meta_len = u64::from_le_bytes(image[8..16].try_into().unwrap());
 
         let mut widened = image;
@@ -245,16 +244,16 @@ mod tests {
         widened.extend_from_slice(&[0, 0]);
 
         assert_eq!(
-            parse_cnb::<BlobMeta>(TEST_SCHEMA_VERSION, &widened),
+            parse_cnb::<BlobMeta>(TEST_STAMP, &widened),
             Err(BlobError::TrailingMeta(2))
         );
     }
 
     #[test]
     fn parse_rejects_a_truncated_meta_section() {
-        let image = encode_cnb(TEST_SCHEMA_VERSION, &meta(), &[]).unwrap();
+        let image = encode_cnb(TEST_STAMP, &meta(), &[]).unwrap();
         assert_eq!(
-            parse_cnb::<BlobMeta>(TEST_SCHEMA_VERSION, &image[..image.len() - 1]),
+            parse_cnb::<BlobMeta>(TEST_STAMP, &image[..image.len() - 1]),
             Err(BlobError::TruncatedMeta)
         );
     }
@@ -263,7 +262,7 @@ mod tests {
     fn parse_rejects_a_non_blob_image() {
         let garbage = b"this is not a blob file at all";
         assert_eq!(
-            parse_cnb::<BlobMeta>(TEST_SCHEMA_VERSION, garbage),
+            parse_cnb::<BlobMeta>(TEST_STAMP, garbage),
             Err(BlobError::BadMagic)
         );
         assert_eq!(
@@ -288,7 +287,7 @@ mod tests {
     // section read must not depend on a valid magic.
     #[test]
     fn payload_section_ignores_magic() {
-        let mut image = encode_cnb(TEST_SCHEMA_VERSION, &BlobMeta::default(), b"overflow").unwrap();
+        let mut image = encode_cnb(TEST_STAMP, &BlobMeta::default(), b"overflow").unwrap();
         image[0..4].copy_from_slice(b"XXXX");
         assert_eq!(payload_section(&image), b"overflow");
     }

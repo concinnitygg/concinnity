@@ -227,7 +227,7 @@ macro_rules! slider {
 /// Every graphics slider.
 pub static GRAPHICS_SLIDERS: [GraphicsSlider; 16] = [
     // Authored in EV (centered on neutral); the composite applies 2^ev.
-    slider!(Exposure, exposure_ev, exposure.ev, |v| v
+    slider!(Exposure, exposure, exposure.ev, |v| v
         .clamp(-EV_LIMIT, EV_LIMIT)),
     slider!(BloomIntensity, bloom_intensity, bloom.intensity, |v| v
         .max(0.0)),

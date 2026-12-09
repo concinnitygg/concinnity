@@ -8,6 +8,7 @@ use core::fmt::Write as _;
 use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize, Serializer};
 
+use crate::blob::{BlobForm, FormHasher};
 use crate::ecs::asset_id::AssetId;
 use crate::settings::SettingKey;
 
@@ -71,7 +72,7 @@ impl crate::ecs::schema::Described for Binding {
 }
 
 // The blob form: the setting key as its position in the key table.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, BlobForm)]
 enum EncodedBinding {
     Setting(u8),
     Var(String),
@@ -116,9 +117,18 @@ impl<'de> Deserialize<'de> for Binding {
     }
 }
 
+impl BlobForm for Binding {
+    fn describe(form: &mut FormHasher) {
+        form.container::<Self>(|form| {
+            EncodedBinding::describe(form);
+            form.table(SettingKey::ALL.iter().map(|key| key.as_str()));
+        });
+    }
+}
+
 /// A value a binding holds or is set to: a boolean, a whole number,
 /// a number, or text, written as the plain JSON value.
-#[derive(Debug, Clone, PartialEq, crate::ecs::ReadableSerde)]
+#[derive(Debug, Clone, PartialEq, crate::ecs::ReadableSerde, crate::blob::BlobForm)]
 #[serde(untagged)]
 pub enum UiValue {
     /// `true` or `false`.
@@ -178,7 +188,9 @@ impl crate::ecs::schema::Described for UiValue {
 
 /// One value the UI state starts with: its name and its starting value, whose
 /// type the value fixes.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug, Clone, PartialEq, Serialize, Deserialize, crate::ecs::AssetFields, crate::blob::BlobForm,
+)]
 pub struct UiStateValue {
     /// The name `state:` bindings use.
     pub name: String,
@@ -211,7 +223,13 @@ pub struct UiStateValue {
 /// };
 /// ```
 #[derive(
-    Debug, Clone, Serialize, Deserialize, crate::ecs::AssetFields, crate::ecs::AssetDefault,
+    Debug,
+    Clone,
+    Serialize,
+    Deserialize,
+    crate::ecs::AssetFields,
+    crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct UiStateValues {
@@ -230,6 +248,7 @@ pub struct UiStateValues {
     Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct UiStateList {
@@ -240,7 +259,7 @@ pub struct UiStateList {
 }
 
 /// What an action does to the value a binding names.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, crate::blob::BlobForm)]
 pub enum ValueOp {
     /// Set it to this value.
     Set(UiValue),
@@ -301,6 +320,13 @@ struct EmitFields {
     value: Option<UiValue>,
 }
 
+// The blob form: both fields, whether or not there is a value.
+#[derive(Serialize, Deserialize, BlobForm)]
+struct EncodedEmit {
+    name: String,
+    value: Option<UiValue>,
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum EmitText {
@@ -320,7 +346,11 @@ impl Serialize for UiEmit {
             }
             .serialize(s);
         }
-        (&self.name, &self.value).serialize(s)
+        EncodedEmit {
+            name: self.name.clone(),
+            value: self.value.clone(),
+        }
+        .serialize(s)
     }
 }
 
@@ -332,8 +362,14 @@ impl<'de> Deserialize<'de> for UiEmit {
                 EmitText::Fields(EmitFields { name, value }) => Self { name, value },
             });
         }
-        let (name, value) = <(String, Option<UiValue>)>::deserialize(d)?;
+        let EncodedEmit { name, value } = EncodedEmit::deserialize(d)?;
         Ok(Self { name, value })
+    }
+}
+
+impl BlobForm for UiEmit {
+    fn describe(form: &mut FormHasher) {
+        EncodedEmit::describe(form);
     }
 }
 

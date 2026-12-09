@@ -209,10 +209,11 @@ pub trait GeometryRebuild: SceneHost + GeometryBuffers {
     /// keep their current geometry, copied byte-for-byte from the live
     /// buffers. The slot's `vertex_count`, `index_count`, and
     /// `lod_alternates` index offsets are rewritten as the new buffers are
-    /// laid out. Driven by asset hot-reload (`cn run -f` only) when a
-    /// size-changing `.glb` re-export means the existing
-    /// [`Self::update_mesh_geometry`] in-place write no longer fits. The
-    /// backend drains the GPU and reads its live buffers back through
+    /// laid out, and the reflection probes bake again, since a capture in
+    /// flight still draws the old layout. Driven by asset hot-reload
+    /// (`cn run -f` only) when a size-changing `.glb` re-export means the
+    /// existing [`Self::update_mesh_geometry`] in-place write no longer fits.
+    /// The backend drains the GPU and reads its live buffers back through
     /// [`GeometryBuffers`], the repack is shared, and the rebuilt buffers are
     /// swapped in wholesale.
     ///
@@ -247,6 +248,7 @@ pub trait GeometryRebuild: SceneHost + GeometryBuffers {
                 layout.apply_to(obj);
             }
             scene.placement.forget_layout();
+            scene.probes.rebake();
         }
         self.static_geometry_moved();
         Ok(())
@@ -272,6 +274,7 @@ pub trait GeometryRebuild: SceneHost + GeometryBuffers {
     /// `index_offset` / `index_count` move with the buffers, and every buffer
     /// sized by the skinned vertex count is regrown. A slot whose vertex count
     /// changed stops morphing, since its morph targets index the old vertices.
+    /// The reflection probes bake again, as after a static rebuild.
     ///
     /// # Errors
     ///
@@ -309,6 +312,7 @@ pub trait GeometryRebuild: SceneHost + GeometryBuffers {
         self.replace_skinned_geometry(&repacked.vertices, &repacked.indices)?;
         if let Some(scene) = self.scene_mut() {
             repacked.apply_to(&mut scene.skinned.draw_objects);
+            scene.probes.rebake();
         }
         self.skinned_geometry_moved(&SkinnedGeometryMove {
             vertex_count: repacked.vertices.len(),

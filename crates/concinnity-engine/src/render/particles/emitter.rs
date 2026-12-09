@@ -45,6 +45,7 @@ use crate::ecs::TextureHandle;
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct ParticleEmitter {

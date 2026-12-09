@@ -362,6 +362,7 @@ pub const MAX_WATER_WAVES: usize = 4;
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct WaterWave {
@@ -448,6 +449,7 @@ pub struct WaterWave {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct WaterSurface {

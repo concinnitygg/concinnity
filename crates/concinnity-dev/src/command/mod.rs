@@ -5,7 +5,7 @@
 //! This is where stdout lives. The authoring API returns values and errors; a
 //! command resolves which file was meant, calls it, and formats the result for
 //! a terminal. Keeping that split means the same authoring call is equally
-//! usable from the editor and the debug server.
+//! usable from the editor and the API.
 
 mod add;
 mod app;
@@ -17,18 +17,16 @@ pub(crate) mod export;
 mod list;
 mod new;
 mod rm;
-mod serve;
 mod target;
 mod version;
 
 pub(crate) use add::add;
-pub(crate) use app::no_application;
+pub(crate) use app::{apps_under, no_application};
 pub(crate) use check::check;
 pub(crate) use cook::{Verbosity, cook, cook_path};
 pub(crate) use explain::explain;
 pub(crate) use list::{list, provenance};
-pub(crate) use new::{init, new};
+pub(crate) use new::{init, new, write_starter};
 pub(crate) use rm::rm;
-pub(crate) use serve::serve;
 pub(crate) use target::Target;
 pub(crate) use version::{version, version_details};

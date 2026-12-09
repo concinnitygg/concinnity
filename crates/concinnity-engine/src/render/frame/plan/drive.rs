@@ -140,10 +140,14 @@ pub fn drive_frame<D: FrameDevice>(
         ..spans.get()
     });
     if params.history_reset {
-        device.frame_scene().planner.reset_history();
+        let scene = device.frame_scene();
+        scene.planner.reset_history();
+        scene.see_through.clear();
         device.reset_history();
     } else if let Some(rebase) = &params.rebase {
-        device.frame_scene().planner.rebase(rebase);
+        let scene = device.frame_scene();
+        scene.planner.rebase(rebase);
+        scene.see_through.rebase(rebase);
     }
 
     let Some(frame) = device.begin(&params)? else {

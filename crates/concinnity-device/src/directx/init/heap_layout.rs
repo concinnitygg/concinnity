@@ -267,9 +267,9 @@ impl SrvHeapLayout {
 //
 // G-buffer: normal+depth, roughness, velocity, plus `DSV_GBUFFER_DEPTH_SLOT`.
 pub(super) const GBUFFER_TARGETS: usize = 3;
-// The glass reflection pre-pass's two layers. An RTV and the DSV are copied
-// when a command list records them, so rewriting them never races a frame in
-// flight; the shader-visible windows over the layers come from the post block.
+// The glass reflection pre-pass's layer and its hits. An RTV and the DSV are
+// copied when a command list records them, so rewriting them never races a frame
+// in flight; the shader-visible views come from the post block.
 pub(in crate::directx) const GLASS_REFLECTION_TARGETS: usize = 2;
 // The reactive mask's RTV and its sink's, which stands in for it.
 pub(super) const REACTIVE_MASK_RTVS: usize = 2;

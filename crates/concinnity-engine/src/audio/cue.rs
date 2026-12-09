@@ -25,6 +25,7 @@ use crate::ecs::{AudioClipHandle, Ref};
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct AudioCue {
@@ -48,7 +49,16 @@ pub struct AudioCue {
 
 /// How an [`AudioCue`](#audiocue) plays its clip.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default, Vocabulary,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    Default,
+    Vocabulary,
+    crate::blob::BlobForm,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum CueKind {

@@ -86,18 +86,18 @@ fn run(pace: Pace) {
             physics_budget: result.physics_budget,
         };
         let payload = result.payloads.first().map_or_default(Vec::as_slice);
-        let image =
-            encode_cnb(concinnity_engine::SCHEMA_VERSION, &meta, payload).expect("blob encodes");
+        let image = encode_cnb(concinnity_engine::blob::world_stamp(), &meta, payload)
+            .expect("blob encodes");
 
         bench(pace, &format!("cook/blob_encode/{label}"), n as u64, || {
-            encode_cnb(concinnity_engine::SCHEMA_VERSION, &meta, payload)
+            encode_cnb(concinnity_engine::blob::world_stamp(), &meta, payload)
                 .expect("blob encodes")
                 .len()
         });
 
         bench(pace, &format!("cook/blob_parse/{label}"), n as u64, || {
             let (meta, payload_start) =
-                parse_cnb::<BlobMeta>(concinnity_engine::SCHEMA_VERSION, &image)
+                parse_cnb::<BlobMeta>(concinnity_engine::blob::world_stamp(), &image)
                     .expect("blob parses");
             (meta.defs.len(), payload_start)
         });

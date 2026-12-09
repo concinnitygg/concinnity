@@ -7,7 +7,7 @@
 //! process its callbacks on the main thread each tick. On all other platforms
 //! a tight Rust loop is used, which is what `VulkanRenderer` expects.
 //!
-//! This is the blob-playback path: no debug server, no remote command
+//! This is the blob-playback path: no API to drive it by, no remote command
 //! channel, no in-memory rebuild. A shipped run is neither remotely inspectable
 //! nor remotely driven. The paths with hot-reload and the command channel live
 //! in the dev crate.
@@ -18,10 +18,11 @@ use concinnity_host::store::paths::StateTree;
 use tracing_subscriber::EnvFilter;
 
 use crate::app::blob::BlobSource;
+use crate::app::interrupt::cancel_on_interrupt;
 use crate::app::runloop;
 use crate::app::runtime::Runtime;
 use crate::app::startup_error::StartupError;
-use concinnity_engine::launch::{LaunchArgs, LaunchRequest, PipelineMode};
+use concinnity_engine::launch::{LaunchRequest, PipelineMode};
 
 // Default tracing filter applied when RUST_LOG is unset: info for debug
 // builds, warn for release builds. A RUST_LOG value always takes precedence.
@@ -79,8 +80,8 @@ pub fn install_logging(quiet: bool) {
 
 /// Blob-playback entry point (`cn run` on a cooked world). Reads the compiled
 /// binary blobs from `tree`'s `data/`, written by a prior `cn cook`, and runs
-/// them as `launch` asks. No debug server, no command channel: a shipped run is
-/// neither remotely inspectable nor remotely driven.
+/// them as `launch` asks. It serves no API: the run is neither remotely
+/// inspectable nor remotely driven.
 ///
 /// # Errors
 ///
@@ -155,11 +156,9 @@ pub fn run_from(tree: &StateTree, blob: &BlobSource) -> std::io::Result<()> {
 pub(crate) fn start_runtime(mut runtime: Runtime) -> Result<(), WorldError> {
     // A host that installed its own subscriber keeps it (`try_init` no-ops),
     // so an embedded app gets logs without wiring any up itself.
-    let args = runtime.launch_args();
-    install_logging(args.quiet);
-    warn_unserved_debug_port(args);
+    install_logging(runtime.launch_args().quiet);
     tracing::info!("Running app...");
-    runloop::install_ctrlc_handler(&runtime);
+    let _interrupts = cancel_on_interrupt(runtime.shutdown_token());
 
     // Resolved before `start()`, which is where the columns the resolution
     // reads are drained. The runtime caches it, so `start()` publishes this
@@ -194,13 +193,6 @@ pub(crate) fn start_runtime(mut runtime: Runtime) -> Result<(), WorldError> {
     }
 
     Ok(())
-}
-
-// This path carries no debug server, so a launch that asks for one is told.
-fn warn_unserved_debug_port(args: &LaunchArgs) {
-    if let Some(port) = args.debug_port {
-        tracing::warn!("--debug-port {port}: this build has no debug server, so none is started");
-    }
 }
 
 // Report a renderer that refused, or a world that needs one this machine

@@ -61,7 +61,7 @@ fn expand_light_rig_preset(
                         "$id": expanded,
                         "position": light.get("position").cloned().unwrap_or(serde_json::json!([0.0, 2.5, 0.0])),
                         "color":    light.get("color").cloned().unwrap_or(serde_json::json!([1.0, 1.0, 1.0])),
-                        "intensity": light.get("intensity").and_then(serde_json::Value::as_f64).unwrap_or(8.0),
+                        "intensity": light.get("intensity").and_then(serde_json::Value::as_f64).unwrap_or(18.0),
                         "range":     light.get("range").and_then(serde_json::Value::as_f64).unwrap_or(6.0)
                     }
                 }),
@@ -95,9 +95,9 @@ fn rig_preset_lights(preset: &str) -> Vec<serde_json::Value> {
         ],
         "rig_interior_candles" => vec![
             serde_json::json!({"kind":"directional","name":"ambient","direction":[0.0,1.0,0.0],"color":[0.8,0.6,0.4],"intensity":0.2}),
-            serde_json::json!({"kind":"point","name":"candle_a","position":[3.0,1.5,-3.0],"color":[1.0,0.7,0.3],"intensity":8.0,"range":5.0}),
-            serde_json::json!({"kind":"point","name":"candle_b","position":[-3.0,1.5,-3.0],"color":[1.0,0.7,0.3],"intensity":8.0,"range":5.0}),
-            serde_json::json!({"kind":"point","name":"candle_c","position":[0.0,1.5,4.0],"color":[1.0,0.7,0.3],"intensity":8.0,"range":5.0}),
+            serde_json::json!({"kind":"point","name":"candle_a","position":[3.0,1.5,-3.0],"color":[1.0,0.7,0.3],"intensity":9.0,"range":5.0}),
+            serde_json::json!({"kind":"point","name":"candle_b","position":[-3.0,1.5,-3.0],"color":[1.0,0.7,0.3],"intensity":9.0,"range":5.0}),
+            serde_json::json!({"kind":"point","name":"candle_c","position":[0.0,1.5,4.0],"color":[1.0,0.7,0.3],"intensity":9.0,"range":5.0}),
         ],
         "rig_night_moon" => vec![
             serde_json::json!({"kind":"directional","name":"moon","direction":[-0.2,0.8,0.3],"color":[0.7,0.8,1.0],"intensity":0.4}),
@@ -218,7 +218,7 @@ mod tests {
             serde_json::json!([3.0, 1.5, -3.0])
         );
         assert_eq!(candle["args"]["color"], serde_json::json!([1.0, 0.7, 0.3]));
-        assert_eq!(candle["args"]["intensity"], 8.0);
+        assert_eq!(candle["args"]["intensity"], 9.0);
         assert_eq!(candle["args"]["range"], 5.0);
     }
 

@@ -11,18 +11,16 @@ use super::bindless::BindlessPass;
 use super::compute::{ComputeCull, main_cull_set};
 use crate::vulkan::descriptor_layout::PoolSizes;
 use crate::vulkan::init::InitGpu;
-use crate::vulkan::owned::OwnedDescriptorPool;
-use crate::vulkan::resources::alloc_descriptor_sets;
+use crate::vulkan::set_pool::PooledSet;
 use crate::vulkan::set_writes::SetWrites;
 
 // The two-pass occlusion resources; `None`/empty unless the world requested
 // two-pass occlusion and the bindless cull path is active.
 pub(super) struct TwoPassCull {
-    pub(super) sets: Vec<vk::DescriptorSet>,
-    pub(super) pool: Option<OwnedDescriptorPool>,
+    pub(super) sets: Vec<PooledSet>,
     pub(super) indirect_buffers: Vec<crate::vulkan::allocator::PooledBuffer>,
-    // Each frame's late packing set, from `pool`.
-    pub(super) compact_sets: Vec<vk::DescriptorSet>,
+    // Each frame's late packing set.
+    pub(super) compact_sets: Vec<PooledSet>,
 }
 
 // Build the two-pass Hi-Z occlusion resources: the late cull pipeline and
@@ -51,109 +49,98 @@ pub(super) fn build_two_pass_cull(
     // Two-pass Hi-Z occlusion, when requested on the bindless path: the late cull
     // pipeline, second indirect buffers, and the late cull sets.
     type TwoPassCullResources = (
-        Vec<vk::DescriptorSet>,
-        Option<OwnedDescriptorPool>,
+        Vec<PooledSet>,
         Vec<crate::vulkan::allocator::PooledBuffer>,
-        Vec<vk::DescriptorSet>,
+        Vec<PooledSet>,
     );
-    let (
-        cull_sets_late,
-        two_pass_pool,
-        indirect_buffers_late,
-        compact_sets_late,
-    ): TwoPassCullResources = if let Some(kernels) = compute.kernels.as_ref()
-        && let Some(compact) = compute.compact.as_ref()
-        && occlusion_two_pass
-    {
-        let set_layout = &kernels.set_layout;
-        let n = plan.n_cull as u64;
-        let object_buffer_size = n * size_of::<render_types::GpuObjectData>() as u64;
-        let draw_args_size = n * size_of::<render_types::GpuDrawArgs>() as u64;
-        // Laid out exactly like the early buffers: `MainLate` issues the same
-        // per-stream lists over this buffer.
-        let indirect_size = crate::vulkan::compact::indirect_buffer_bytes(indirect_commands);
-        let group_count_size = crate::vulkan::compact::group_count_bytes(plan.n_cull);
-        let status_size = n * size_of::<u32>() as u64;
+    let (cull_sets_late, indirect_buffers_late, compact_sets_late): TwoPassCullResources =
+        if let Some(kernels) = compute.kernels.as_ref()
+            && let Some(compact) = compute.compact.as_ref()
+            && occlusion_two_pass
+        {
+            let set_layout = &kernels.set_layout;
+            let n = plan.n_cull as u64;
+            let object_buffer_size = n * size_of::<render_types::GpuObjectData>() as u64;
+            let draw_args_size = n * size_of::<render_types::GpuDrawArgs>() as u64;
+            // Laid out exactly like the early buffers: `MainLate` issues the same
+            // per-stream lists over this buffer.
+            let indirect_size = crate::vulkan::compact::indirect_buffer_bytes(indirect_commands);
+            let group_count_size = crate::vulkan::compact::group_count_bytes(plan.n_cull);
+            let status_size = n * size_of::<u32>() as u64;
 
-        // Second indirect-command buffers (device-local, GPU-written).
-        let mut ind2_buffers = Vec::with_capacity(frames);
-        for _ in 0..frames {
-            ind2_buffers.push(alloc.create_buffer(
-                indirect_size,
-                crate::vulkan::compact::INDIRECT_USAGE,
-                vk::MemoryPropertyFlags::DEVICE_LOCAL,
-            )?);
-        }
-        crate::vulkan::compact::zero_indirect_buffers(
-            device,
-            command_pool,
-            hw.graphics_queue,
-            &ind2_buffers,
-        )?;
-
-        // Dedicated descriptor pool for the per-frame late cull and
-        // packing sets, kept off the shared pool's exact sizing.
-        let pool_sizes = two_pass_pool_sizes(n_frames).build();
-        let pool = device
-            .create_descriptor_pool(
-                &vk::DescriptorPoolCreateInfo::default()
-                    .pool_sizes(&pool_sizes)
-                    .max_sets(2 * n_frames),
-            )
-            .map_err(|e| crate::vulkan::error::map_vk_result(e, "two-pass cull descriptor pool"))?;
-        let late_set_layouts: Vec<_> = (0..frames).map(|_| set_layout.handle()).collect();
-        let late_sets = alloc_descriptor_sets(device, pool.handle(), &late_set_layouts)?;
-        for (i, &set) in late_sets.iter().enumerate() {
-            // Binding 2 is the frame's group counts, which the late pass reuses once
-            // the early pass's packing has read them; binding 3 the cull status the
-            // early pass wrote.
-            SetWrites::new(set)
-                .storage_buffer(0, object_buffers[i].buffer(), object_buffer_size)
-                .storage_buffer(1, draw_args_buffers[i].buffer(), draw_args_size)
-                .storage_buffer(2, compute.group_count_buffers[i].buffer(), group_count_size)
-                .storage_buffer(3, cull_status_buffers[i].buffer(), status_size)
-                .storage_buffer(
-                    4,
-                    compute.variant_buffers[i].buffer(),
-                    super::compute::VARIANT_BUFFER_BYTES,
-                )
-                .apply(device);
-        }
-
-        let compact_layouts: Vec<_> = (0..frames).map(|_| compact.set_layout.handle()).collect();
-        let compact_sets_late = alloc_descriptor_sets(device, pool.handle(), &compact_layouts)?;
-        for (i, &set) in compact_sets_late.iter().enumerate() {
-            crate::vulkan::compact::write_compact_set(
+            // Second indirect-command buffers (device-local, GPU-written).
+            let mut ind2_buffers = Vec::with_capacity(frames);
+            for _ in 0..frames {
+                ind2_buffers.push(alloc.create_buffer(
+                    indirect_size,
+                    crate::vulkan::compact::INDIRECT_USAGE,
+                    vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                )?);
+            }
+            crate::vulkan::compact::zero_indirect_buffers(
                 device,
-                set,
-                &crate::vulkan::compact::CompactBuffers {
-                    variants: (
+                command_pool,
+                hw.graphics_queue,
+                &ind2_buffers,
+            )?;
+
+            // Dedicated descriptor pool for the per-frame late cull and
+            // packing sets, kept off the shared pool's exact sizing.
+            let pool_sizes = two_pass_pool_sizes(n_frames).build();
+            let pool = device
+                .create_descriptor_pool(
+                    &vk::DescriptorPoolCreateInfo::default()
+                        .pool_sizes(&pool_sizes)
+                        .max_sets(2 * n_frames),
+                )
+                .map_err(|e| {
+                    crate::vulkan::error::map_vk_result(e, "two-pass cull descriptor pool")
+                })?;
+            let late_sets = pool.alloc(set_layout.handle(), frames)?;
+            for (i, set) in late_sets.iter().enumerate() {
+                // Binding 2 is the frame's group counts, which the late pass reuses once
+                // the early pass's packing has read them; binding 3 the cull status the
+                // early pass wrote.
+                SetWrites::new(set)
+                    .storage_buffer(0, object_buffers[i].buffer(), object_buffer_size)
+                    .storage_buffer(1, draw_args_buffers[i].buffer(), draw_args_size)
+                    .storage_buffer(2, compute.group_count_buffers[i].buffer(), group_count_size)
+                    .storage_buffer(3, cull_status_buffers[i].buffer(), status_size)
+                    .storage_buffer(
+                        4,
                         compute.variant_buffers[i].buffer(),
                         super::compute::VARIANT_BUFFER_BYTES,
-                    ),
-                    draw_args: (draw_args_buffers[i].buffer(), draw_args_size),
-                    status: (cull_status_buffers[i].buffer(), status_size),
-                    group_counts: (compute.group_count_buffers[i].buffer(), group_count_size),
-                    lists: crate::vulkan::compact::DrawLists {
-                        buffer: ind2_buffers[i].buffer(),
-                        commands: indirect_commands,
-                    },
-                },
-            );
-        }
+                    )
+                    .apply(device);
+            }
 
-        (
-            late_sets,
-            Some(pool),
-            ind2_buffers,
-            compact_sets_late,
-        )
-    } else {
-        (Vec::new(), None, Vec::new(), Vec::new())
-    };
+            let compact_sets_late = pool.alloc(compact.set_layout.handle(), frames)?;
+            for (i, set) in compact_sets_late.iter().enumerate() {
+                crate::vulkan::compact::write_compact_set(
+                    device,
+                    set,
+                    &crate::vulkan::compact::CompactBuffers {
+                        variants: (
+                            compute.variant_buffers[i].buffer(),
+                            super::compute::VARIANT_BUFFER_BYTES,
+                        ),
+                        draw_args: (draw_args_buffers[i].buffer(), draw_args_size),
+                        status: (cull_status_buffers[i].buffer(), status_size),
+                        group_counts: (compute.group_count_buffers[i].buffer(), group_count_size),
+                        lists: crate::vulkan::compact::DrawLists {
+                            buffer: ind2_buffers[i].buffer(),
+                            commands: indirect_commands,
+                        },
+                    },
+                );
+            }
+
+            (late_sets, ind2_buffers, compact_sets_late)
+        } else {
+            (Vec::new(), Vec::new(), Vec::new())
+        };
     Ok(TwoPassCull {
         sets: cull_sets_late,
-        pool: two_pass_pool,
         indirect_buffers: indirect_buffers_late,
         compact_sets: compact_sets_late,
     })

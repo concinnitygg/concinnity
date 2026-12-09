@@ -177,6 +177,7 @@ impl FaceSheet {
                     u / (2.0 * self.half_extent) + 0.5,
                     v / (2.0 * self.half_extent) + 0.5,
                 ],
+                normal: None,
             });
         }
         for i in 1..u16::saturating_from(points.len()) - 1 {

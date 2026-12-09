@@ -9,7 +9,9 @@ use crate::components::EnvironmentMap;
 /// The runtime fields an environment map's resource record carries beside its
 /// baked payload. Only what the renderer reads: the authored source and bake
 /// settings stay with the cook.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, crate::blob::BlobForm,
+)]
 pub struct EnvironmentMapRecord {
     /// Draw the map as the background (see [`EnvironmentMap::background`]).
     pub background: bool,

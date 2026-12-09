@@ -72,6 +72,7 @@ pub(in crate::shader_layout) fn glass_mesh() -> Vec<Case> {
         })),
         everywhere(mirror!(GlassMeshParams => "GlassMeshParams" {
             model,
+            last_model,
             tint,
             opacity,
             refraction_strength,
@@ -194,7 +195,9 @@ fn rt_params() -> Case {
         inv_view,
         sky_rot,
         level,
-        sky,
+        sky_listed,
+        _pad,
+        trace_offset,
         frame,
         ground,
         [scope] => ["scope_rect", "scope_whole", "scope_prop", "scope_ramp"],
@@ -264,7 +267,8 @@ pub(in crate::shader_layout) fn rt_reflections() -> Vec<Case> {
             model,
             emissive_map_index,
             far_canopy,
-            [_pad] => ["_pad1", "_pad2"],
+            orm_map_index,
+            _pad,
         })),
         everywhere(mirror!(ReflectionMissGpu => "ReflectionMiss" {
             pixel,

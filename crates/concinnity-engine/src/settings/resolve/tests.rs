@@ -956,7 +956,7 @@ fn derived_feature_settings_follow_the_resolved_sections() {
 fn a_slider_sets_its_section_field() {
     let world = WorldSettings::default();
     let user = UserGraphicsSettings {
-        exposure_ev: Some(1.5),
+        exposure: Some(1.5),
         bloom_intensity: Some(-2.0),
         lut_strength: Some(0.25),
         ambient_intensity: Some(3.0),

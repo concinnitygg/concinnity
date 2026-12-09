@@ -28,6 +28,7 @@ use crate::ecs::{AudioClipHandle, Ref};
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct AudioEmitter {
@@ -59,7 +60,16 @@ pub struct AudioEmitter {
 
 /// How an [`AudioEmitter`](#audioemitter)'s volume falls with distance.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default, Vocabulary,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    Default,
+    Vocabulary,
+    crate::blob::BlobForm,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum Rolloff {

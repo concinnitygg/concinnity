@@ -35,7 +35,7 @@ const PICK: &str = "editor.shaders.pick";
 const CONTEXT: &str = "editor.shaders.context";
 const MENU_OPEN: &str = "editor.shaders.menu_open";
 const MENU_ITEMS: &str = "editor.shaders.menu_items";
-const MENU_PICK: &str = "editor.shaders.menu_pick";
+pub(crate) const MENU_PICK: &str = "editor.shaders.menu_pick";
 
 pub(crate) fn tone_color(tone: Tone) -> [f32; 3] {
     match tone {

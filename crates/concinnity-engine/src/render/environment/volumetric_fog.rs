@@ -245,6 +245,7 @@ pub fn resolve_asset(fog: &VolumetricFog) -> Option<FogSettings> {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct VolumetricFog {

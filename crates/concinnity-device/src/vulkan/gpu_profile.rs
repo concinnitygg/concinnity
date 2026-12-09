@@ -99,19 +99,14 @@ fn renderer_eligible(instance: &ash::Instance, pd: vk::PhysicalDevice) -> bool {
     // SAFETY: an enumeration query on a live instance handle; it only reads, and ash sizes the
     // output vector from the count the driver reports.
     let exts = unsafe { instance.enumerate_device_extension_properties(pd) }.unwrap_or_default();
-    exts.iter().any(|e| {
-        // SAFETY: Vulkan fills `extension_name` with a NUL-terminated string, and the borrow does
-        // not outlive the properties entry it points into.
-        let name = unsafe { std::ffi::CStr::from_ptr(e.extension_name.as_ptr()) };
-        name.to_bytes() == b"VK_KHR_swapchain"
-    })
+    super::instance_exts::names_of(&exts).contains(&ash::khr::swapchain::NAME)
 }
 
 // The device's reported name. Apple silicon's GPU generation is only reachable
 // through it under MoltenVK.
 pub(super) fn device_name(props: &vk::PhysicalDeviceProperties) -> String {
-    // SAFETY: Vulkan fills `extension_name` with a NUL-terminated string, and the borrow does not
-    // outlive the properties entry it points into.
+    // SAFETY: Vulkan fills `device_name` with a NUL-terminated string, and the borrow does not
+    // outlive `props`.
     unsafe { std::ffi::CStr::from_ptr(props.device_name.as_ptr()) }
         .to_string_lossy()
         .into_owned()

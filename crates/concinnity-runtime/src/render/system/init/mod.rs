@@ -20,6 +20,7 @@ use concinnity_engine::render::world_load::stream_seed::{
 };
 use concinnity_engine::render::{backend, backend::init, draw_list};
 use concinnity_engine::resource::{FontTable, MaterialTable, TextureTable};
+use concinnity_host::store::blob::BlobLayout;
 
 use super::backend_handoff::RuntimeHandoff;
 use super::skinned_templates::SkinnedUpload;
@@ -379,11 +380,10 @@ impl GraphicsSystem {
             .filter_map(|(id, bt)| Some((id?, bt)))
             .collect();
 
-        // Whether the blob payloads came from files on disk rather than an
-        // in-memory build. Captured before the blobs are
-        // released; the streaming subsystem uses it to pick a disk-backed
-        // payload source so streamed bytes need not stay RAM-resident.
-        let blob_disk_backed = ctx.blob.disk_backed();
+        // The files the blob payloads came from, or `None` for an in-memory
+        // build. Streaming reads payloads back from them, so streamed bytes
+        // need not stay RAM-resident.
+        let blob_layout = ctx.resource::<BlobLayout>().cloned();
 
         // A development loop gathers the file-backed source maps the hot-reload
         // watcher consumes.
@@ -393,7 +393,7 @@ impl GraphicsSystem {
             WorldLoad {
                 streaming: streaming_config.is_some(),
                 capture_sources,
-                blob_disk_backed,
+                blob_layout: blob_layout.as_ref(),
             },
         )?;
         let (light_data, light_uniforms) = gather_lights(ctx, world_ambient_intensity);
@@ -596,7 +596,7 @@ impl GraphicsSystem {
             texture_payloads: world.texture_payloads.payloads,
             texture_locators: &world.textures.locators,
             cook_only_textures: &world.textures.cook_only,
-            disk_backed: blob_disk_backed,
+            blob_layout: blob_layout.as_ref(),
             deferred_mesh_seeds: &world.mesh.deferred_seeds,
             voxel_world,
             planet,

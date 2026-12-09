@@ -38,6 +38,7 @@ impl SceneTarget {
             format: SCENE_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         Self {
             view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
@@ -285,6 +286,7 @@ mod tests {
                 format: OUTPUT,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             Some(Self {
                 programs,

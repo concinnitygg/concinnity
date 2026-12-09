@@ -13,6 +13,7 @@ use alloc::vec::Vec;
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct IconPart {
@@ -77,7 +78,14 @@ impl IconPart {
 /// assert!(!lock.is_empty());
 /// ```
 #[derive(
-    Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields,
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct Icon {

@@ -19,13 +19,15 @@
 //! - [`GeoPosition`] and [`GeoPose`]: latitude, longitude and height on the
 //!   planet, and the conversions to and from the simulated frame.
 //! - [`Horizon`]: the planet's lowest ground as an occluder.
-//! - [`PlanetSystem`]: keeps the simulated frame, gravity and ground around
-//!   the camera, building ground on a host's [`GroundBuilder`].
+//! - [`PlanetSystem`]: keeps the simulated frame and gravity around the
+//!   camera and the ground under what it follows, built on a host's
+//!   [`GroundBuilder`].
 
 mod carry;
 mod coast;
 mod cover;
 mod edits;
+mod focus;
 mod follow;
 mod frame;
 mod geo;
@@ -57,7 +59,9 @@ pub use edits::{
     EditArea, EditHit, EditPage, EditPages, PAGE_CELLS, PAGE_SAMPLES, PAGE_SIDE, PageFigures,
     PagePayloadError, PageSample, TileEdits, decode_page, encode_page,
 };
-pub use follow::{PATCH_CELLS, PATCH_HALF_WIDTH, PatchPlan, PatchPurpose, build_patch, next_patch};
+pub use follow::{
+    Heading, PATCH_CELLS, PATCH_HALF_WIDTH, PatchPlan, PatchPurpose, build_patch, next_patch,
+};
 pub use frame::LocalFrame;
 pub use geo::{CameraGeo, GeoPose, GeoPosition, geo_axes, geo_direction, geo_lat_lon};
 pub use ground::{GroundPatch, ground_patch};
@@ -78,8 +82,8 @@ pub use seams::DrawnTile;
 pub use shape::{CubeFace, MAX_OCTAVES, MIN_OCTAVES, PlanetShape};
 pub(crate) use shape::{OCTAVE_TURN, fbm, octave_cells, octave_weight_sum};
 pub use system::{
-    GroundBuilder, InlineGround, PatchRequest, PatchResult, PlanetEdit, PlanetEdited,
-    PlanetEditsChange, PlanetSystem, StartBuilder, inline_ground,
+    GroundBuilder, InlineGround, MAX_PENDING_PATCHES, PatchRequest, PatchResult, PlanetEdit,
+    PlanetEdited, PlanetEditsChange, PlanetSystem, StartBuilder, inline_ground,
 };
 pub use tile::{
     CAPTURE_TILE_STRIDE, MAX_TILE_LEVEL, TILE_CELLS, TileBounds, TileId, TileMesh, TileSide,
@@ -253,6 +257,7 @@ pub struct PlanetGroundPatch {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct Planet {

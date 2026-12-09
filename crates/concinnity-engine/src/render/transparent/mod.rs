@@ -11,19 +11,23 @@
 //!
 //! Vulkan and DirectX keep their records per producer ([`producer`]) and order
 //! them each frame with [`TransparentFramePlan::order_draws`], which does the
-//! filtering, the interleave and the sort in one step over reused buffers. Metal flattens all three producers into one draw list upstream, so
-//! it computes each record's [`sort_distance`] as it builds that list and calls
-//! [`back_to_front`] on the result. Different entry points, one policy.
+//! filtering, the interleave and the sort in one step over reused buffers. Metal flattens all
+//! three producers into one draw list upstream, so it computes each record's
+//! [`sort_distance`] as it builds that list and calls [`back_to_front`] on the
+//! result. Different entry points, one policy.
 
 use alloc::vec::Vec;
 
 use crate::gfx::lod::camera_distance;
 use crate::gfx::render_types::DrawObject;
 use crate::render::uniforms::GlassMeshParams;
+use crate::transform::Mat4;
 
 pub(crate) mod glass_panel;
+mod mesh_history;
 mod plan;
 pub mod producer;
+pub use mesh_history::SeeThroughHistory;
 pub use plan::TransparentFramePlan;
 
 /// Which producer a transparent record belongs to, and so which pipeline draws
@@ -76,15 +80,22 @@ pub struct SeeThroughMesh {
 }
 
 impl SeeThroughMesh {
-    /// The draw of `obj` seen from `cam`, with `prefilter_mip_count` the bound
-    /// IBL prefilter cube's mip count for the ray-miss fallback.
-    pub fn new(obj: &DrawObject, cam: [f32; 3], prefilter_mip_count: f32) -> Self {
+    /// The draw of `obj`, last frame at `last_model`, seen from `cam`, with
+    /// `prefilter_mip_count` the bound IBL prefilter cube's mip count for the
+    /// ray-miss fallback.
+    pub fn new(
+        obj: &DrawObject,
+        last_model: Mat4,
+        cam: [f32; 3],
+        prefilter_mip_count: f32,
+    ) -> Self {
         let distance = camera_distance(obj, cam);
         let (index_offset, index_count) = obj.active_lod(distance);
         let t = obj.material.tint;
         Self {
             params: GlassMeshParams {
                 model: obj.model,
+                last_model,
                 tint: [t[0], t[1], t[2], 0.0],
                 opacity: obj.material.opacity,
                 refraction_strength: GLASS_MESH_REFRACTION,
@@ -140,18 +151,21 @@ mod tests {
             index_count: 6,
             switch_distance: 5.0,
         }];
-        let near = SeeThroughMesh::new(&obj, [0.0, 0.0, 3.0], 9.0);
+        let mut last = obj.model;
+        last[3][0] -= 1.0;
+        let near = SeeThroughMesh::new(&obj, last, [0.0, 0.0, 3.0], 9.0);
         assert_eq!((near.index_offset, near.index_count), (12, 36));
         assert_eq!(near.distance, 3.0);
         assert_eq!(near.center, [0.0; 3]);
         assert_eq!(near.base_vertex, obj.base_vertex);
         assert_eq!(near.params.model, obj.model);
+        assert_eq!(near.params.last_model, last);
         assert_eq!(near.params.tint, [0.2, 0.4, 0.6, 0.0]);
         assert_eq!(near.params.opacity, 0.3);
         assert_eq!(near.params.refraction_strength, GLASS_MESH_REFRACTION);
         assert_eq!(near.params.fresnel_power, GLASS_MESH_FRESNEL_POWER);
         assert_eq!(near.params.prefilter_mip_count, 9.0);
-        let far = SeeThroughMesh::new(&obj, [0.0, 0.0, 8.0], 9.0);
+        let far = SeeThroughMesh::new(&obj, last, [0.0, 0.0, 8.0], 9.0);
         assert_eq!((far.index_offset, far.index_count), (100, 6));
     }
 

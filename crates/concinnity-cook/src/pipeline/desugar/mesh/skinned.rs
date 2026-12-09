@@ -4,13 +4,14 @@ use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 
-use super::super::skin_index_arg;
+use super::super::skin_selector;
 use super::{MeshFormat, cached, invalid, source_arg, write_args};
 use crate::authoring::registry::RegisteredType;
 use crate::authoring::world::WorldJsonlAsset;
 use crate::import::glb::ImportedSkinnedMesh;
 use crate::pipeline::pack::MeshCacheEntry;
 use crate::pipeline::progress::StageProgress;
+use concinnity_engine::components::SkinSelector;
 
 // Expand source-backed SkinnedMesh assets in place: the imported geometry and
 // skeleton land in the asset's inline `vertices` / `indices` / `skeleton` args,
@@ -43,7 +44,8 @@ pub(in crate::pipeline) fn desugar_skinned_meshes(
             ("character model", import_character(&asset.id, arg, root)?)
         } else {
             let format = MeshFormat::of(&source).unwrap_or(MeshFormat::Gltf);
-            let imported = import(format, &source, skin_index_arg(asset), root).map_err(|e| {
+            let selector = skin_selector(asset).map_err(invalid)?;
+            let imported = import(format, &source, selector, root).map_err(|e| {
                 invalid(format!(
                     "Asset '{}': {} import failed: {e}",
                     asset.id,
@@ -94,18 +96,21 @@ fn import_character(
         .map_err(invalid)
 }
 
-// Read skin `skin_index` of `source` under `root`.
+// Read the slice of `source` under `root` that `selector` names.
 fn import(
     format: MeshFormat,
     source: &str,
-    skin_index: u32,
+    selector: SkinSelector,
     root: Option<&Path>,
 ) -> Result<ImportedSkinnedMesh, String> {
     match format {
-        MeshFormat::Gltf => crate::import::gltf::import_skinned_glb(source, skin_index, root),
+        MeshFormat::Gltf => crate::import::gltf::import_skinned_glb(source, selector, root),
         MeshFormat::Fbx => {
+            if selector != SkinSelector::whole(selector.skin_index) {
+                return Err("primitive_index and chunk_index need a glTF source".to_string());
+            }
             let path = concinnity_host::store::source::resolve(source, root);
-            crate::import::fbx::import_skinned_fbx(&path.to_string_lossy(), skin_index)
+            crate::import::fbx::import_skinned_fbx(&path.to_string_lossy(), selector.skin_index)
         }
     }
 }

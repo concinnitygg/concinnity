@@ -29,6 +29,7 @@ use concinnity_core::math::{cos, sin};
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct DriveKey {

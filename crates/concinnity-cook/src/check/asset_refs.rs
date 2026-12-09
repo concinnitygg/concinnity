@@ -301,50 +301,32 @@ impl CrossReferenced for InstancedProp {
 
 impl CrossReferenced for VoxelChunk {
     fn cross_refs(name: &str, args: &serde_json::Value) -> Vec<CrossRef> {
-        let mut refs = Vec::new();
-
-        let palette = args
-            .get("palette")
-            .and_then(|v| v.as_array())
-            .map_or_default(Vec::as_slice);
-        // Each named entry resolves generically; an entry that names nothing
-        // is caught here.
-        for (i, entry) in palette.iter().enumerate() {
-            if entry.as_str().unwrap_or("").is_empty() && !entry.is_u64() {
-                refs.push(CrossRef::Issue(Diagnostic::asset(
-                    "VoxelChunk",
-                    name,
-                    format!("palette[{i}] is not a valid BlockType name"),
-                )));
-            }
-        }
-
-        refs
+        palette_issues("VoxelChunk", name, args)
     }
 }
 
 impl CrossReferenced for VoxelWorld {
     fn cross_refs(name: &str, args: &serde_json::Value) -> Vec<CrossRef> {
-        let mut refs = Vec::new();
-
-        let palette = args
-            .get("palette")
-            .and_then(|v| v.as_array())
-            .map_or_default(Vec::as_slice);
-        // Each named entry resolves generically; an entry that names nothing
-        // is caught here.
-        for (i, entry) in palette.iter().enumerate() {
-            if entry.as_str().unwrap_or("").is_empty() && !entry.is_u64() {
-                refs.push(CrossRef::Issue(Diagnostic::asset(
-                    "VoxelWorld",
-                    name,
-                    format!("palette[{i}] is not a valid BlockType name"),
-                )));
-            }
-        }
-
-        refs
+        palette_issues("VoxelWorld", name, args)
     }
+}
+
+// The palette entries that name nothing; each named entry resolves generically.
+fn palette_issues(type_name: &str, name: &str, args: &serde_json::Value) -> Vec<CrossRef> {
+    args.get("palette")
+        .and_then(|v| v.as_array())
+        .map_or_default(Vec::as_slice)
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.as_str().unwrap_or("").is_empty() && !entry.is_u64())
+        .map(|(i, _)| {
+            CrossRef::Issue(Diagnostic::asset(
+                type_name,
+                name,
+                format!("palette[{i}] is not a valid BlockType name"),
+            ))
+        })
+        .collect()
 }
 
 impl CrossReferenced for PhysicsJoint {

@@ -184,9 +184,9 @@ fn default_value(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<SerdeDefa
     }
 }
 
-// Consume an attribute this derive does not read: `key`, `key = value`, or
-// `key(...)`.
-fn skip_meta_value(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
+/// Consume an attribute value nothing reads: `key`, `key = value`, or
+/// `key(...)`.
+pub(crate) fn skip_meta_value(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
     if meta.input.peek(Token![=]) {
         meta.value()?.parse::<syn::Expr>()?;
     } else if meta.input.peek(syn::token::Paren) {

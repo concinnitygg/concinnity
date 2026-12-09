@@ -2,7 +2,6 @@
 //! with the snapshot kernel that fills it. Its pipelines are the shader
 //! buckets' own, built with the main pass's.
 
-use ash::vk;
 use concinnity_engine::render::backend::error::RenderResult;
 
 use super::CullPlan;
@@ -11,11 +10,12 @@ use super::compute::ComputeCull;
 use crate::vulkan::context::Descriptors;
 use crate::vulkan::init::InitGpu;
 use crate::vulkan::post::gbuffer::GbufferResources;
+use crate::vulkan::set_pool::PooledSet;
 
 // The GPU-driven G-buffer pre-pass; empty unless the bindless cull path is
 // active and the G-buffer is enabled.
 pub(super) struct GbufferPass {
-    pub(super) sets: Vec<vk::DescriptorSet>,
+    pub(super) sets: Vec<PooledSet>,
     pub(super) prev_model_buffers: Vec<crate::vulkan::allocator::PooledBuffer>,
     pub(super) model_history: Option<crate::vulkan::post::gbuffer::ModelHistoryPipeline>,
 }
@@ -53,7 +53,7 @@ pub(super) fn build_gbuffer_pass(
     let gbb = crate::vulkan::post::gbuffer::build_gbuffer_bindless(
         crate::vulkan::post::gbuffer::GbufferDeviceCtx { alloc, device },
         crate::vulkan::post::gbuffer::GbufferBindlessDescriptors {
-            descriptor_pool: descriptors.descriptor_pool.handle(),
+            descriptor_pool: &descriptors.descriptor_pool,
             prepass_set_layout: prepass.set_layout.handle(),
         },
         crate::vulkan::post::gbuffer::GbufferBindlessRecords {

@@ -30,7 +30,7 @@ pub struct UserGraphicsSettings {
     /// keeps the ceiling of `customized_from` under the per-field overrides
     /// below.
     #[serde(default, deserialize_with = "lenient")]
-    pub quality_preset: Option<QualityPreset>,
+    pub graphics_quality: Option<QualityPreset>,
     /// The preset `Custom` was entered from, whose ceiling it keeps, so a
     /// per-field change moves only that field. `None` under `Custom` imposes
     /// no ceiling.
@@ -97,7 +97,7 @@ pub struct UserGraphicsSettings {
     /// `Exposure.ev`. Applied live (a pure post-process
     /// uniform), and re-applied at init for a persisted choice.
     #[serde(default)]
-    pub exposure_ev: Option<f32>,
+    pub exposure: Option<f32>,
     /// Bloom additive strength. `None` uses the world's
     /// `Bloom.intensity`. Applied live.
     #[serde(default)]
@@ -282,7 +282,7 @@ impl UserGraphicsSettings {
     /// fixes every row it governs, since a change to one would save a `Custom`
     /// entered from it.
     pub fn fixes(&self, key: SettingKey) -> bool {
-        let preset_fixed = self.quality_preset.is_some();
+        let preset_fixed = self.graphics_quality.is_some();
         let set = match key {
             SettingKey::GraphicsQuality => preset_fixed,
             SettingKey::GraphicsApi => self.graphics_api.is_some(),
@@ -306,7 +306,7 @@ impl UserGraphicsSettings {
     #[must_use]
     pub fn overlaid_by(&self, top: &Self) -> Self {
         let Self {
-            quality_preset,
+            graphics_quality,
             customized_from,
             vsync,
             fps_cap,
@@ -320,7 +320,7 @@ impl UserGraphicsSettings {
             render_scale,
             upscale_backend,
             dlss_preset,
-            exposure_ev,
+            exposure,
             bloom_intensity,
             bloom_threshold,
             bloom_knee,
@@ -361,7 +361,7 @@ impl UserGraphicsSettings {
             texture_budget,
         } = *top;
         Self {
-            quality_preset: quality_preset.or(self.quality_preset),
+            graphics_quality: graphics_quality.or(self.graphics_quality),
             customized_from: customized_from.or(self.customized_from),
             vsync: vsync.or(self.vsync),
             fps_cap: fps_cap.or(self.fps_cap),
@@ -375,7 +375,7 @@ impl UserGraphicsSettings {
             render_scale: render_scale.or(self.render_scale),
             upscale_backend: upscale_backend.or(self.upscale_backend),
             dlss_preset: dlss_preset.or(self.dlss_preset),
-            exposure_ev: exposure_ev.or(self.exposure_ev),
+            exposure: exposure.or(self.exposure),
             bloom_intensity: bloom_intensity.or(self.bloom_intensity),
             bloom_threshold: bloom_threshold.or(self.bloom_threshold),
             bloom_knee: bloom_knee.or(self.bloom_knee),
@@ -538,7 +538,7 @@ mod tests {
             "window_mode": {"Tiled": 2},
             "render_scale": ["quality"],
             "ssgi_resolution": "quarter",
-            "quality_preset": "High"
+            "graphics_quality": "High"
         }"#;
         let g: UserGraphicsSettings = serde_json::from_str(json).unwrap();
         assert_eq!(g.vsync, Some(true));
@@ -549,6 +549,6 @@ mod tests {
         assert_eq!(g.window_mode, None);
         assert_eq!(g.render_scale, None);
         assert_eq!(g.ssgi_resolution, Some(PassResolution::Quarter));
-        assert_eq!(g.quality_preset, Some(QualityPreset::High));
+        assert_eq!(g.graphics_quality, Some(QualityPreset::High));
     }
 }

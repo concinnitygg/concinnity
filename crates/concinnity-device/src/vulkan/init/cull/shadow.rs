@@ -21,7 +21,8 @@ use crate::vulkan::init::InitGpu;
 use crate::vulkan::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout};
 use crate::vulkan::pipeline::create_shadow_pipeline;
 use crate::vulkan::pipeline_desc::compute_pipeline;
-use crate::vulkan::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use crate::vulkan::resources::create_descriptor_set_layout;
+use crate::vulkan::set_pool::SetPool;
 use crate::vulkan::set_writes::SetWrites;
 
 // The GPU-driven shadow pass; `None`/empty unless the bindless cull path is
@@ -145,7 +146,7 @@ pub(super) fn build_shadow_cull(
             gpu,
             set_layout: sc_set_layout.handle(),
             compact_set_layout: compact.set_layout.handle(),
-            pool: descriptors.descriptor_pool.handle(),
+            pool: &descriptors.descriptor_pool,
             object_buffers,
             draw_args_buffers,
             variant_buffers: &compute.variant_buffers,
@@ -185,7 +186,7 @@ struct ViewCullInputs<'a> {
     gpu: &'a InitGpu<'a>,
     set_layout: vk::DescriptorSetLayout,
     compact_set_layout: vk::DescriptorSetLayout,
-    pool: vk::DescriptorPool,
+    pool: &'a SetPool,
     object_buffers: &'a [PooledBuffer],
     draw_args_buffers: &'a [PooledBuffer],
     variant_buffers: &'a [PooledBuffer],
@@ -214,12 +215,10 @@ impl ViewCullInputs<'_> {
         let storage = vk::BufferUsageFlags::STORAGE_BUFFER;
         let mut all = Vec::with_capacity(frames);
         for f in 0..frames {
-            let layouts: Vec<_> = (0..views)
-                .flat_map(|_| [self.set_layout, self.compact_set_layout])
-                .collect();
-            let sets = alloc_descriptor_sets(device, self.pool, &layouts)?;
             let mut frame_views = Vec::with_capacity(views);
-            for pair in sets.as_chunks::<2>().0 {
+            for _ in 0..views {
+                let cull_set = self.pool.alloc_one(self.set_layout)?;
+                let compact_set = self.pool.alloc_one(self.compact_set_layout)?;
                 let lists = alloc.create_buffer(
                     crate::vulkan::compact::indirect_buffer_bytes(n),
                     INDIRECT_USAGE,
@@ -227,7 +226,7 @@ impl ViewCullInputs<'_> {
                 )?;
                 let status = alloc.create_buffer(status_size, storage, device_local)?;
                 let group_counts = alloc.create_buffer(group_count_size, storage, device_local)?;
-                SetWrites::new(pair[0])
+                SetWrites::new(&cull_set)
                     .storage_buffer(0, self.object_buffers[f].buffer(), object_buffer_size)
                     .storage_buffer(1, self.draw_args_buffers[f].buffer(), draw_args_size)
                     .storage_buffer(2, group_counts.buffer(), group_count_size)
@@ -235,7 +234,7 @@ impl ViewCullInputs<'_> {
                     .apply(device);
                 crate::vulkan::compact::write_compact_set(
                     device,
-                    pair[1],
+                    &compact_set,
                     &CompactBuffers {
                         variants: (self.variant_buffers[f].buffer(), VARIANT_BUFFER_BYTES),
                         draw_args: (self.draw_args_buffers[f].buffer(), draw_args_size),
@@ -248,8 +247,8 @@ impl ViewCullInputs<'_> {
                     },
                 );
                 frame_views.push(ShadowCullView {
-                    cull_set: pair[0],
-                    compact_set: pair[1],
+                    cull_set,
+                    compact_set,
                     lists,
                     _status: status,
                     _group_counts: group_counts,

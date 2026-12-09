@@ -142,7 +142,7 @@ pub trait SkinnedDraws: SceneHost {
     /// size array) and use vertex-attribute-encoded joint indices, so no
     /// pipeline or shader rebuild is required for a joint-count change;
     /// only the CPU-side per-slot buffer and `SkinnedDrawObject.joint_count`
-    /// change.
+    /// change, and the reflection probes bake again.
     ///
     /// # Errors
     ///

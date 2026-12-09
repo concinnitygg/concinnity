@@ -14,7 +14,7 @@ use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::components::SkeletonJoint;
 use concinnity_engine::gfx::mesh_payload::MorphDelta;
 use concinnity_engine::simulation::animation::skeleton::Skeleton;
-use concinnity_engine::transform::{Mat4, mat4_affine_inverse};
+use concinnity_engine::transform::Mat4;
 pub(crate) use source::export_world_mesh;
 
 // Everything one exported mesh carries. Attribute lists are parallel to
@@ -100,13 +100,10 @@ impl ExportMesh {
     }
 }
 
-// One inverse bind matrix per joint: the inverse of the joint's world-space
-// bind transform, which glTF skins require alongside the node hierarchy.
+// One inverse bind matrix per joint, which glTF skins require alongside the
+// node hierarchy.
 fn inverse_bind_matrices(skeleton: &[SkeletonJoint]) -> Vec<Mat4> {
-    let s = Skeleton::from_joint_defs(skeleton);
-    let mut world = Vec::new();
-    s.world_matrices_into(s.bind_locals(), &mut world);
-    world.iter().map(|m| mat4_affine_inverse(*m)).collect()
+    Skeleton::from_joint_defs(skeleton).inverse_bind().to_vec()
 }
 
 // Serialize `mesh` into a GLB byte stream.
@@ -295,7 +292,7 @@ mod tests {
         let back = concinnity_cook::import::mesh_reimport::decode_skinned_inline_from_parsed_glb(
             &doc,
             "roundtrip",
-            0,
+            concinnity_engine::components::SkinSelector::default(),
         )
         .expect("cook importer accepts the export");
         assert_eq!(back.vertices.len(), mesh.positions.len());

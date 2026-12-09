@@ -3,7 +3,8 @@
 //! the panel's listing, creation, and deletion are testable without a session.
 //!
 //! A project keeps its worlds at its root as `*.jsonl`, `world.jsonl` among
-//! them.
+//! them. Its applications may sit deeper, as in a project whose apps live
+//! under `assets/apps/`, and are listed too, the way `concinnity` finds them.
 
 use concinnity_cook::authoring::world::parse_world_jsonl;
 use concinnity_cook::build_only::include::with_includes;
@@ -29,7 +30,9 @@ pub(crate) struct WorldFile {
     pub modified: SystemTime,
 }
 
-// Every world in `dir`, most recently edited first. Ties break by name so a
+// Every world in `dir`, and every application under it, most recently edited
+// first. A nested application shows as its path below `dir`, without the
+// extension, so two of the same file name stay apart. Ties break by name so a
 // listing is stable when two files share an mtime. A directory that does not
 // exist lists nothing rather than failing the listing.
 pub(crate) fn list(dir: Option<&Path>) -> Vec<WorldFile> {
@@ -46,6 +49,16 @@ pub(crate) fn list(dir: Option<&Path>) -> Vec<WorldFile> {
                 found.push(world);
             }
         }
+        for app in crate::command::apps_under(dir) {
+            let nested = app.path.parent() != Some(dir);
+            if !nested || found.iter().any(|w| w.path == app.path) {
+                continue;
+            }
+            if let Some(mut world) = world_at(&app.path) {
+                world.name = shown_below(&app.path, dir);
+                found.push(world);
+            }
+        }
     }
     found.sort_by(|a, b| {
         b.modified
@@ -53,6 +66,16 @@ pub(crate) fn list(dir: Option<&Path>) -> Vec<WorldFile> {
             .then_with(|| a.name.cmp(&b.name))
     });
     found
+}
+
+// `path` below `dir`, with `/` between its parts and no extension.
+fn shown_below(path: &Path, dir: &Path) -> String {
+    let below = path.strip_prefix(dir).unwrap_or(path).with_extension("");
+    below
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 // The world at `path`, or `None` when it is not a readable file.

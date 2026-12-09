@@ -1,7 +1,7 @@
 //! A web export: the prebuilt browser player (the page, its loader script and
 //! the wasm-bindgen module) beside the application's `data/`, its blobs and
 //! its engine shaders compiled to WGSL. Any static web server can host the
-//! folder; `concinnity serve` serves one locally.
+//! folder; `concinnity run --platform web` serves one locally.
 //!
 //! The player ships as a `web-player` folder beside the `concinnity`
 //! executable, the way `concinnity-player` does for a native export.
@@ -32,8 +32,9 @@ const REBUILD_WEB_PLAYER: &str = "Build the web player from the same source as `
 // its JavaScript bindings.
 const PLAYER_FILES: [&str; 4] = ["index.html", "player.js", "concinnity_web.js", MODULE];
 
-/// Export `app` for the web into `out_dir`, zipped when `make_zip`.
-pub(super) fn export(app: &AppChoice<'_>, out_dir: &Path, make_zip: bool) -> io::Result<()> {
+/// Export `app` for the web into `out_dir`, zipped too when `make_zip`, and
+/// return the folder it is in.
+pub(super) fn export(app: &AppChoice<'_>, out_dir: &Path, make_zip: bool) -> io::Result<PathBuf> {
     let player = player_dir()?;
     let module = player.join(MODULE);
     verify_runtime_shader_stamp(
@@ -49,7 +50,12 @@ pub(super) fn export(app: &AppChoice<'_>, out_dir: &Path, make_zip: bool) -> io:
 
 // The page for `built` in a folder under `out_dir`: the player's files in
 // `player`, then the application's data, zipped beside it when `make_zip`.
-fn write_bundle(built: &Built, player: &Path, out_dir: &Path, make_zip: bool) -> io::Result<()> {
+fn write_bundle(
+    built: &Built,
+    player: &Path,
+    out_dir: &Path,
+    make_zip: bool,
+) -> io::Result<PathBuf> {
     fs::create_dir_all(out_dir)?;
     let name = slug(&built.meta.display_name);
     let top = format!("{name}-web");
@@ -67,7 +73,7 @@ fn write_bundle(built: &Built, player: &Path, out_dir: &Path, make_zip: bool) ->
         zip_tree(&bundle, &top, None, &zip_path)?;
         println!("Wrote {}", zip_path.display());
     }
-    Ok(())
+    Ok(bundle)
 }
 
 // The browser player beside this `concinnity`, refused when any file is missing.
@@ -131,9 +137,9 @@ mod tests {
         tree.write("data/0", b"blob0");
         let mut built = super::super::tests::built_my_game(tree.join("data"));
         built.shaders = b"wgsl".to_vec();
-        write_bundle(&built, &tree.join("player"), &tree.join("out"), true).unwrap();
+        let bundle = write_bundle(&built, &tree.join("player"), &tree.join("out"), true).unwrap();
 
-        let bundle = tree.join("out/My-Game-web");
+        assert_eq!(bundle, tree.join("out/My-Game-web"));
         for file in PLAYER_FILES {
             assert_eq!(fs::read(bundle.join(file)).unwrap(), file.as_bytes());
         }

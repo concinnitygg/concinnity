@@ -1,0 +1,130 @@
+name: Release
+
+# A pushed `v*` tag packages every host and drafts a GitHub Release with the
+# zips: a pre-release for a tag with a suffix (v0.20.0-alpha), else a release
+# that becomes Latest once published. A manual run packages without drafting,
+# as a dry run.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The floor the Rust toolchain already sets for aarch64 macOS, stated so the C++ dependencies match it.
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
+
+jobs:
+  package:
+    name: Package (${{ matrix.slug }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            slug: macos-aarch64
+          # The oldest supported runner, so the binaries need the oldest glibc.
+          - os: ubuntu-22.04
+            slug: linux-x86_64
+          - os: windows-latest
+            slug: windows-x86_64
+    steps:
+      - name: Keep LF Line Endings
+        if: runner.os == 'Windows'
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Install Rust Toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: 1.100.0
+          cache: false
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install System Dependencies
+        uses: ./.github/actions/deps
+
+      - name: Vendor Third-Party Binaries
+        uses: ./.github/actions/vendor
+
+      - name: Install cargo-about
+        uses: taiki-e/install-action@cargo-about
+
+      - name: Package
+        shell: bash
+        env:
+          TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+        run: python .github/release/package.py ${TAG:+--tag "$TAG"}
+
+      - name: Upload Package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.slug }}
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+          if-no-files-found: error
+
+  publish:
+    name: Draft Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download Packages
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      # A re-run replaces the assets of the draft an earlier run made, and
+      # refuses to touch a release that has been published.
+      - name: Create Draft Release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat *.zip.sha256 > SHA256SUMS.txt
+          draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null || true)
+          case "$draft" in
+            true)
+              gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber *.zip SHA256SUMS.txt ;;
+            false)
+              echo "::error::$TAG is already published" && exit 1 ;;
+            *)
+              # A semver pre-release tag such as v0.20.0-alpha drafts a pre-release,
+              # which GitHub never makes Latest.
+              kind=(--latest)
+              notes=""
+              if [[ "$TAG" == *-* ]]; then
+                kind=(--prerelease --latest=false)
+                notes="> [!WARNING]"$'\n'"> This is a pre-release. Use it at your own risk."
+                if ! gh api "repos/$GITHUB_REPOSITORY/releases/latest" > /dev/null 2>&1; then
+                  notes+=" There is no stable release of Concinnity yet."
+                fi
+              fi
+              gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+                --draft --verify-tag --title "Concinnity ${TAG#v}" \
+                "${kind[@]}" --notes "$notes" \
+                *.zip SHA256SUMS.txt ;;
+          esac

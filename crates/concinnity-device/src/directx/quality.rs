@@ -235,10 +235,12 @@ impl DxContext {
             .rt_reflections
             .as_ref()
             .map_or(1, |rt| rt.settings.divisor);
-        if let Some(t) = self.transparent.as_mut()
-            && let Some(old) =
-                t.set_reflection_divisor(&self.hw.device, &self.post, size, divisor)?
-        {
+        let Some(mut t) = self.transparent.take() else {
+            return Ok(());
+        };
+        let replaced = t.set_reflection_divisor(&self.post_device(0), size, divisor);
+        self.transparent = Some(t);
+        if let Some(old) = replaced? {
             self.retire_effect(RetiredEffect::GlassLayers(old));
         }
         Ok(())

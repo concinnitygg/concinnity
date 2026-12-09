@@ -71,7 +71,7 @@ mod tests {
             graphics: UserGraphicsSettings {
                 render_scale: Some(UpscaleQuality::Performance),
                 vsync: Some(true),
-                exposure_ev: Some(-1.5),
+                exposure: Some(-1.5),
                 ..Default::default()
             },
             ..Default::default()

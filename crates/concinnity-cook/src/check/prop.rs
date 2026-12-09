@@ -23,13 +23,6 @@ pub(crate) fn check(name: &str, args: &serde_json::Value) -> Result<(), Diagnost
             "setting 'prefab' rules out 'model' and 'mesh'",
         ));
     }
-    if !has_model && !has_mesh && !has_prefab {
-        return Err(Diagnostic::asset(
-            "Prop",
-            name,
-            "requires either a 'prefab', 'model', or 'mesh' field",
-        ));
-    }
     super::physics::check_collider_shape("Prop", name, args)
 }
 
@@ -63,17 +56,10 @@ mod tests {
         assert!(err.contains("rules out"), "got: {err}");
     }
 
+    // Such a prop only places its children.
     #[test]
-    fn missing_all_sources_is_an_error() {
-        let err = check("p", &serde_json::json!({})).unwrap_err().to_string();
-        assert!(err.contains("requires either"), "got: {err}");
-    }
-
-    #[test]
-    fn a_null_source_is_treated_as_absent() {
-        let err = check("p", &serde_json::json!({ "model": null }))
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("requires either"), "got: {err}");
+    fn a_prop_with_no_source_passes() {
+        assert!(check("p", &serde_json::json!({})).is_ok());
+        assert!(check("p", &serde_json::json!({ "model": null })).is_ok());
     }
 }

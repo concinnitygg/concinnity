@@ -1,10 +1,11 @@
-//! The engine shader artifacts an exported app ships: every built-in program
-//! compiled ahead of time for the player's graphics APIs, in one read-only file
-//! beside its data. A built-in program's artifact comes from here when it was
-//! compiled from the exact source the renderer assembles, so a player needs no
-//! shader compiler; otherwise a native backend takes it from the runtime cache
-//! or a compile, as in a development run, which ships none, and the WebGPU
-//! backend, which has no compiler, refuses to start.
+//! The shader artifacts an exported app ships: every built-in program compiled
+//! ahead of time for the player's graphics APIs, and a metallib for each program
+//! the world's own shaders cooked to MSL, in one read-only file beside its data.
+//! A program's artifact comes from here when it was compiled from the exact
+//! source the renderer asks for, so a player needs no shader compiler; otherwise
+//! a native backend takes it from the runtime cache or a compile, as in a
+//! development run, which ships none, and the WebGPU backend, which has no
+//! compiler, refuses to start.
 
 use std::path::Path;
 use std::sync::OnceLock;
@@ -15,6 +16,8 @@ mod format;
 #[cfg(any(backend_dx, backend_vk, backend_metal))]
 mod plan;
 
+#[cfg(test)]
+pub(crate) use format::ShippedSet;
 #[cfg(all(test, any(backend_dx, backend_vk, backend_metal)))]
 pub(crate) use plan::plan;
 #[cfg(any(backend_dx, backend_vk, backend_metal))]
@@ -31,7 +34,7 @@ static SHIPPED: OnceLock<format::Artifacts> = OnceLock::new();
 // Why the shipped file handed over was refused, when it was.
 static REFUSED: OnceLock<String> = OnceLock::new();
 
-/// Load the engine shader artifacts an export shipped at `path`, for the life
+/// Load the shader artifacts an export shipped at `path`, for the life
 /// of the process. Call it before the first backend starts; a missing,
 /// unreadable or mismatched file leaves every program to the runtime cache and
 /// a compile.
@@ -43,7 +46,7 @@ pub fn use_shipped_shaders(path: &Path) {
     }
 }
 
-/// Load the engine shader artifacts an export shipped, handed over as the
+/// Load the shader artifacts an export shipped, handed over as the
 /// file's `bytes`, for the life of the process. Call it before the first
 /// backend starts; a mismatched file leaves every program to the runtime cache
 /// and a compile on a native backend, and without one on WebGPU, which has no
@@ -101,10 +104,11 @@ mod tests {
     // left to report. One test, since both share the process's one load.
     #[test]
     fn a_refused_file_says_why_until_one_loads() {
+        concinnity_testing::own_process();
         use_shipped_shader_bytes(b"not a shipped shader file");
         assert!(refusal().is_some_and(|why| why.contains("not a shipped shader file")));
 
-        let mut set = format::ShippedSet::default();
+        let mut set = ShippedSet::default();
         set.insert(
             Platform::WebGpu,
             "loaded.hlsl".into(),

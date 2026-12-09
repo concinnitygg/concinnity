@@ -28,9 +28,14 @@ use ash::vk;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::components::GlassPanel;
 use concinnity_engine::gfx::mesh_payload::Vertex;
-use concinnity_engine::gfx::render_types::RtParams;
+use concinnity_engine::gfx::render_types::{DrawIndex, ReflectionDenoiseParams, RtParams};
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::buffers::align_up;
+use concinnity_engine::render::frame::plan::EffectBlocks;
+use concinnity_engine::render::post::glass_reflection::{
+    self, GLASS_LAYERS, GlassHistory, GlassLayerInputs,
+};
+use concinnity_engine::render::post::trace_block::{glass_params, prepass_origin};
 use concinnity_engine::render::temporal::reactive_mask::ReactiveWrite;
 pub(in crate::vulkan) use concinnity_engine::render::uniforms::TransparentView;
 // `TransparentView` (the per-frame view UBO) is a GPU-free layout struct that
@@ -50,11 +55,12 @@ use super::decal::upload_static_buffer;
 use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::{Blend, Depth, GraphicsPipelineDesc};
 use super::pipeline_env::VkPipelineEnv;
+use super::post::post_device::{PostPipeline, PostTarget, VkPostDevice, post_extent};
 use super::reactive_mask;
 use super::rendering::{
     Attachment, ColorAttachments, ImageUse, PassFormats, RenderTargets, Transition,
 };
-use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use super::resources::create_descriptor_set_layout;
 use super::set_writes::SetWrites;
 use super::texture::{
     GpuImage, GpuUploadContext, ImageSpec, create_hdr_snapshot, create_image, create_image_view,
@@ -63,10 +69,9 @@ use super::texture::{
 use super::water_sim::OceanViews;
 use super::wire_cache::WireCache;
 use crate::vulkan::depth;
-use crate::vulkan::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice,
-};
+use crate::vulkan::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice};
 use crate::vulkan::record::Recorder;
+use crate::vulkan::set_pool::{PooledSet, SetPool};
 
 // The live acceleration-structure handles for the transparent RT descriptor
 // ring: `None` at init when RT is off, then re-pointed each frame.
@@ -102,7 +107,7 @@ pub(in crate::vulkan) struct RecordBuffers {
     index_buffer: PooledBuffer,
     index_count: u32,
     params_ubos: Vec<PooledBuffer>,
-    params_sets: Vec<vk::DescriptorSet>,
+    params_sets: Vec<PooledSet>,
 }
 
 impl WaterParamsSink for RecordBuffers {
@@ -171,7 +176,7 @@ pub(in crate::vulkan) struct RecordUpload<'a> {
 pub(in crate::vulkan) struct RecordDescriptors<'a> {
     pub device: &'a VkDevice,
     pub frames: usize,
-    pub pool: vk::DescriptorPool,
+    pub pool: &'a SetPool,
     pub params_set_layout: vk::DescriptorSetLayout,
     pub planar_view: vk::ImageView,
     pub sampler: vk::Sampler,
@@ -212,9 +217,10 @@ pub(in crate::vulkan) fn upload_record(
         params_ubos.push(ubo);
     }
 
-    let layouts = vec![descriptors.params_set_layout; frames];
-    let params_sets = alloc_descriptor_sets(descriptors.device, descriptors.pool, &layouts)?;
-    for (&set, ubo) in params_sets.iter().zip(&params_ubos) {
+    let params_sets = descriptors
+        .pool
+        .alloc(descriptors.params_set_layout, frames)?;
+    for (set, ubo) in params_sets.iter().zip(&params_ubos) {
         write_params_set(
             descriptors.device,
             set,
@@ -262,8 +268,7 @@ pub(in crate::vulkan) struct GlassMeshProducer {
     params_stride: u64,
     // One params descriptor set per (frame, mesh), written once at init to point
     // at that block. Indexed `frame * object_indices.len() + slot`.
-    params_sets: Vec<vk::DescriptorSet>,
-    _pool: OwnedDescriptorPool,
+    params_sets: Vec<PooledSet>,
 }
 
 // One see-through mesh's draw for this frame: the shared-buffer slice its
@@ -273,7 +278,8 @@ struct GlassMeshDraw {
     index_offset: u32,
     index_count: u32,
     base_vertex: i32,
-    params_set: vk::DescriptorSet,
+    // Index into the producer's `params_sets`.
+    params_set: usize,
     center: [f32; 3],
 }
 
@@ -303,7 +309,8 @@ impl GlassMeshProducer {
             )?);
         }
 
-        let sets_needed = u32::saturating_from(frames * count);
+        let set_count = frames * count;
+        let sets_needed = u32::saturating_from(set_count);
         let sizes = PoolSizes::default()
             .sets(&params_set_bindings(), sets_needed)
             .build();
@@ -314,13 +321,12 @@ impl GlassMeshProducer {
                     .pool_sizes(&sizes),
             )
             .map_err(|e| super::error::map_vk_result(e, "glass mesh descriptor pool"))?;
-        let layouts: Vec<_> = (0..frames * count).map(|_| ctx.params_set_layout).collect();
-        let params_sets = alloc_descriptor_sets(device, pool.handle(), &layouts)?;
+        let params_sets = pool.alloc(ctx.params_set_layout, set_count)?;
         for frame in 0..frames {
             for slot in 0..count {
                 write_params_set(
                     device,
-                    params_sets[frame * count + slot],
+                    &params_sets[frame * count + slot],
                     ParamsSetTargets {
                         buffer: params_buffers[frame].buffer(),
                         offset: slot as u64 * params_stride,
@@ -339,7 +345,6 @@ impl GlassMeshProducer {
             params_buffers,
             params_stride,
             params_sets,
-            _pool: pool,
         })
     }
 
@@ -397,8 +402,7 @@ struct TransparentRt {
     // shared static verts / indices) are written once; the TLAS / geom table /
     // deformed verts / skinned indices (bindings 1/2/5/6) are re-pointed every
     // frame by `wire_dynamic` because a dynamic rebuild fresh-allocates them.
-    sets: Vec<vk::DescriptorSet>,
-    _pool: OwnedDescriptorPool,
+    sets: Vec<PooledSet>,
 
     // 1-element dummy SSBO bound to the skinned vertex/index bindings (5/6) when
     // the scene carries no skinned geometry (the accel data's skinned-index handle
@@ -419,7 +423,6 @@ pub(in crate::vulkan) struct TransparentResources {
     pipeline_layout: OwnedPipelineLayout,
     _view_set_layout: OwnedSetLayout,
     _params_set_layout: OwnedSetLayout,
-    _descriptor_pool: OwnedDescriptorPool,
 
     // Per-frame `TransparentView` UBO ring. Host-mapped; the encoder writes this
     // frame's view before binding.
@@ -442,6 +445,8 @@ pub(in crate::vulkan) struct TransparentResources {
     // The glass reflection pre-pass: the reduced layers while the trace divisor
     // is above 1, and the 1x1 empty layer the first one peels behind.
     reflection: Option<GlassReflectionLayers>,
+    // Accumulates those layers over frames. `Some` only when glass can trace.
+    pub(in crate::vulkan) accumulate: Option<PostPipeline>,
     // The divisor the layers were built at, and what each frame slot's view
     // sets were last written with, so a new divisor rewrites each slot once,
     // past its own fence.
@@ -474,7 +479,7 @@ impl TransparentRt {
     // static verts (3) + u32 indices (4). The TLAS / geom table / skinned buffers
     // (1/2/5/6) are filled by `wire_dynamic`. Called once at init.
     fn wire_static(&self, device: &VkDevice, vertex_buffer: vk::Buffer, index_buffer: vk::Buffer) {
-        for (&set, params) in self.sets.iter().zip(&self.params_buffers) {
+        for (set, params) in self.sets.iter().zip(&self.params_buffers) {
             SetWrites::new(set)
                 .uniform_buffer(0, params.buffer(), size_of::<RtParams>() as vk::DeviceSize)
                 .apply(device);
@@ -491,7 +496,7 @@ impl TransparentRt {
         vertex_buffer: vk::Buffer,
         index_buffer: vk::Buffer,
     ) {
-        for &set in &self.sets {
+        for set in &self.sets {
             SetWrites::new(set)
                 .storage_buffer(3, vertex_buffer, vk::WHOLE_SIZE)
                 .storage_buffer(4, index_buffer, vk::WHOLE_SIZE)
@@ -519,7 +524,7 @@ impl TransparentRt {
         } else {
             skinned_indices
         };
-        SetWrites::new(self.sets[frame_idx])
+        SetWrites::new(&self.sets[frame_idx])
             .acceleration_structure(1, tlas)
             .storage_buffer(2, geom_buffer, geom_size)
             .storage_buffer(5, deformed, vk::WHOLE_SIZE)
@@ -616,8 +621,7 @@ fn build_transparent_rt(
                 .max_sets(f),
         )
         .map_err(|e| super::error::map_vk_result(e, "transparent rt descriptor pool"))?;
-    let set_handles: Vec<_> = (0..frames).map(|_| set_layout.handle()).collect();
-    let sets = alloc_descriptor_sets(device, pool.handle(), &set_handles)?;
+    let sets = pool.alloc(set_layout.handle(), frames)?;
 
     // 1-element dummy SSBO for the skinned-index binding when there is no skinned
     // geometry.
@@ -633,7 +637,6 @@ fn build_transparent_rt(
         layout_textured,
         params_buffers,
         sets,
-        _pool: pool,
         dummy_ssbo,
         wired_accel: WireCache::new(frames),
     };
@@ -658,24 +661,34 @@ fn build_transparent_rt(
 
 const REFLECTION_DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
 
-// What a glass reflection layer renders to: the layer over its depth.
+// What the glass reflection pre-pass renders a layer to: the reflection and its
+// hits over a depth.
 const REFLECTION_FORMATS: PassFormats =
-    PassFormats::color(HDR_FORMAT).with_depth(REFLECTION_DEPTH_FORMAT);
+    PassFormats::colors([HDR_FORMAT; 2]).with_depth(REFLECTION_DEPTH_FORMAT);
 
-// The reduced glass reflection pre-pass targets: two layers (rgb the traced
-// reflection, a the surface's distance from the camera) over one depth
-// attachment.
+// The reduced glass reflection pre-pass targets. Both layers draw in turn into
+// one set: the traced reflection (rgb) and the surface's distance from the
+// camera (a), how far behind it each reflection appears (r) and how far that
+// moved with the surface (gba), and the depth. Each then accumulates into
+// `history`, which the glass draws read.
 struct GlassReflectionLayers {
-    layers: [GpuImage; 2],
+    layer: GpuImage,
+    hits: GpuImage,
     depth: GpuImage,
     extent: vk::Extent2D,
+    history: GlassHistory<PostTarget>,
 }
 
 impl GlassReflectionLayers {
-    fn new(alloc: &DeviceAllocator, device: &VkDevice, extent: vk::Extent2D) -> RenderResult<Self> {
+    // The targets of a `render`-sized frame traced at `divisor`.
+    fn new(post: &VkPostDevice<'_>, render: vk::Extent2D, divisor: u32) -> RenderResult<Self> {
+        let extent = vk::Extent2D {
+            width: (render.width / divisor).max(1),
+            height: (render.height / divisor).max(1),
+        };
         let image = |format: vk::Format, usage: vk::ImageUsageFlags, aspect| -> RenderResult<_> {
             let pooled = create_image(
-                alloc,
+                post.alloc,
                 &ImageSpec {
                     width: extent.width,
                     height: extent.height,
@@ -686,26 +699,27 @@ impl GlassReflectionLayers {
                     samples: vk::SampleCountFlags::TYPE_1,
                 },
             )?;
-            let view = create_image_view(device, pooled.image(), format, aspect)?;
+            let view = create_image_view(post.device, pooled.image(), format, aspect)?;
             Ok(GpuImage::from_pooled(pooled, view))
         };
-        let layer = || {
+        let color = || {
             image(
                 HDR_FORMAT,
                 vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
                 vk::ImageAspectFlags::COLOR,
             )
         };
-        let layers = [layer()?, layer()?];
         let depth = image(
             REFLECTION_DEPTH_FORMAT,
             vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
             vk::ImageAspectFlags::DEPTH,
         )?;
         Ok(Self {
-            layers,
+            layer: color()?,
+            hits: color()?,
             depth,
             extent,
+            history: GlassHistory::new(post, divisor, post_extent(render))?,
         })
     }
 }
@@ -720,14 +734,21 @@ struct ReflectionWire {
 // One frame's set-0 variants, differing only in the reflection layers bound at
 // 3 / 4: the scene pass reads both layers, and each pre-pass layer reads the
 // layer it peels behind (the empty layer for the first).
-#[derive(Clone, Copy)]
 struct FrameViewSets {
-    scene: vk::DescriptorSet,
-    layers: [vk::DescriptorSet; 2],
+    scene: PooledSet,
+    layers: [PooledSet; 2],
 }
 
 impl FrameViewSets {
     const COUNT: usize = 3;
+
+    fn alloc(pool: &SetPool, layout: vk::DescriptorSetLayout) -> RenderResult<Self> {
+        let [scene, first, second] = pool.alloc_array::<{ Self::COUNT }>(layout)?;
+        Ok(Self {
+            scene,
+            layers: [first, second],
+        })
+    }
 }
 
 // Set 0: view UBO (0), scene snapshot (1), main depth (2), the glass reflection
@@ -765,7 +786,7 @@ pub(in crate::vulkan) struct AirWire {
 }
 
 // Point a view set's air bindings at `air`.
-fn write_view_set_air(device: &VkDevice, set: vk::DescriptorSet, air: AirWire) {
+fn write_view_set_air(device: &VkDevice, set: &PooledSet, air: AirWire) {
     SetWrites::new(set)
         .uniform_buffer(7, air.block, size_of::<AtmosphereParams>() as u64)
         .sampled_image_in(8, air.transmittance, air.layout)
@@ -805,7 +826,7 @@ fn create_descriptor_pool(
     device: &VkDevice,
     frames: usize,
     records: usize,
-) -> RenderResult<OwnedDescriptorPool> {
+) -> RenderResult<SetPool> {
     // One view set per frame per `FrameViewSets` slot.
     // One params set per record per frame slot.
     let v = u32::saturating_from(frames * FrameViewSets::COUNT);
@@ -835,7 +856,7 @@ struct ViewSetImages {
 // and the snapshot's sampler (5).
 fn write_view_set_statics(
     device: &VkDevice,
-    set: vk::DescriptorSet,
+    set: &PooledSet,
     view_ubo: vk::Buffer,
     sampler: vk::Sampler,
 ) {
@@ -846,7 +867,7 @@ fn write_view_set_statics(
 }
 
 // Write the view set's images, which a resize replaces.
-fn write_view_set_images(device: &VkDevice, set: vk::DescriptorSet, inputs: ViewSetImages) {
+fn write_view_set_images(device: &VkDevice, set: &PooledSet, inputs: ViewSetImages) {
     SetWrites::new(set)
         .sampled_image(1, inputs.snapshot_view)
         .sampled_image(2, inputs.depth_view)
@@ -868,7 +889,7 @@ struct ParamsSetTargets {
     ocean: Option<OceanViews>,
 }
 
-fn write_params_set(device: &VkDevice, set: vk::DescriptorSet, t: ParamsSetTargets) {
+fn write_params_set(device: &VkDevice, set: &PooledSet, t: ParamsSetTargets) {
     let writes = SetWrites::new(set)
         .buffer(
             0,
@@ -992,7 +1013,7 @@ fn transparent_pipeline(
             device.writer_targets().formats(HDR_FORMAT),
         ),
         TransparentOutput::ReflectionLayer => {
-            (&[Blend::Opaque], Depth::write(), REFLECTION_FORMATS)
+            (&[Blend::Opaque; 2], Depth::write(), REFLECTION_FORMATS)
         }
     };
     GraphicsPipelineDesc {
@@ -1091,7 +1112,7 @@ pub(in crate::vulkan) struct ProducerCtx<'a> {
     pub alloc: &'a DeviceAllocator,
     pub env: &'a VkPipelineEnv,
     pub layouts: TransparentLayouts,
-    pub pool: vk::DescriptorPool,
+    pub pool: &'a SetPool,
     pub params_set_layout: vk::DescriptorSetLayout,
     // The resolution-independent 1x1 image a params set's planar binding holds
     // when its record samples no mirror.
@@ -1173,6 +1194,7 @@ impl TransparentResources {
     // when the world declares any `GlassPanel` or `WaterSurface`.
     pub(in crate::vulkan) fn new(
         ctx: TransparentDeviceCtx<'_>,
+        post: &VkPostDevice<'_>,
         config: TransparentBuildConfig,
         scene: TransparentSceneTargets<'_>,
         content: TransparentContent<'_>,
@@ -1269,19 +1291,9 @@ impl TransparentResources {
 
         let records = content.glass_panels.len() + content.water_surfaces.len();
         let descriptor_pool = create_descriptor_pool(device, frames, records)?;
-        let view_layouts: Vec<_> = (0..frames * FrameViewSets::COUNT)
-            .map(|_| view_set_layout.handle())
-            .collect();
-        let view_sets: Vec<FrameViewSets> =
-            alloc_descriptor_sets(device, descriptor_pool.handle(), &view_layouts)?
-                .as_chunks::<{ FrameViewSets::COUNT }>()
-                .0
-                .iter()
-                .map(|sets| FrameViewSets {
-                    scene: sets[0],
-                    layers: [sets[1], sets[2]],
-                })
-                .collect();
+        let view_sets = (0..frames)
+            .map(|_| FrameViewSets::alloc(&descriptor_pool, view_set_layout.handle()))
+            .collect::<RenderResult<Vec<_>>>()?;
         let upload = GpuUploadContext {
             alloc,
             device,
@@ -1306,7 +1318,7 @@ impl TransparentResources {
             alloc,
             env: &env,
             layouts: transparent_layouts(&pipeline_layout, rt.as_ref()),
-            pool: descriptor_pool.handle(),
+            pool: &descriptor_pool,
             params_set_layout: params_set_layout.handle(),
             stand_in_view: empty_layer.view,
             planar_target_views: content.planar_target_views,
@@ -1369,7 +1381,6 @@ impl TransparentResources {
             pipeline_layout,
             _view_set_layout: view_set_layout,
             _params_set_layout: params_set_layout,
-            _descriptor_pool: descriptor_pool,
             view_ubos,
             view_sets,
             snapshot,
@@ -1378,6 +1389,7 @@ impl TransparentResources {
             plan: Mutex::default(),
             rt,
             reflection: None,
+            accumulate: None,
             reflection_divisor,
             wired_reflection: WireCache::new(frames),
             wired_air: WireCache::new(frames),
@@ -1385,10 +1397,13 @@ impl TransparentResources {
             scene_sampler: sampler,
             empty_layer,
         };
+        if me.glass_traces() {
+            me.accumulate = Some(glass_reflection::build_pipeline(post)?);
+        }
         me.reflection =
-            me.build_reflection_layers(alloc, device, width, height, reflection_divisor)?;
+            me.build_reflection_layers(post, vk::Extent2D { width, height }, reflection_divisor)?;
         for (sets, ubo) in me.view_sets.iter().zip(&me.view_ubos) {
-            for set in [sets.scene, sets.layers[0], sets.layers[1]] {
+            for set in [&sets.scene, &sets.layers[0], &sets.layers[1]] {
                 write_view_set_statics(device, set, ubo.buffer(), sampler);
             }
         }
@@ -1420,37 +1435,39 @@ impl TransparentResources {
             return;
         }
         if let Some(sets) = self.view_sets.get(frame) {
-            for set in [sets.scene, sets.layers[0], sets.layers[1]] {
+            for set in [&sets.scene, &sets.layers[0], &sets.layers[1]] {
                 write_view_set_air(device, set, air);
             }
         }
     }
 
-    // The reduced reflection layers for a `width` x `height` render at
-    // `divisor`, or `None` when glass traces in place: a divisor of 1, or no
-    // glass producer that can trace.
-    fn build_reflection_layers(
-        &self,
-        alloc: &DeviceAllocator,
-        device: &VkDevice,
-        width: u32,
-        height: u32,
-        divisor: u32,
-    ) -> RenderResult<Option<GlassReflectionLayers>> {
-        let traced = self
-            .producers
+    // Whether a glass producer can trace.
+    fn glass_traces(&self) -> bool {
+        self.producers
             .glass
             .as_ref()
             .is_some_and(|p| p.pipelines.reflection_flat.is_some())
-            || self.glass_mesh.is_some();
-        if divisor <= 1 || !traced {
+            || self.glass_mesh.is_some()
+    }
+
+    // The reduced reflection layers for a `render`-sized frame at `divisor`, or
+    // `None` when glass traces in place: a divisor of 1, or no glass producer
+    // that can trace.
+    fn build_reflection_layers(
+        &self,
+        post: &VkPostDevice<'_>,
+        render: vk::Extent2D,
+        divisor: u32,
+    ) -> RenderResult<Option<GlassReflectionLayers>> {
+        if divisor <= 1 || self.accumulate.is_none() {
             return Ok(None);
         }
-        let extent = vk::Extent2D {
-            width: (width / divisor).max(1),
-            height: (height / divisor).max(1),
-        };
-        GlassReflectionLayers::new(alloc, device, extent).map(Some)
+        GlassReflectionLayers::new(post, render, divisor).map(Some)
+    }
+
+    // The reduced glass reflection's accumulation, while it has one.
+    pub(in crate::vulkan) fn glass_history(&mut self) -> Option<&mut GlassHistory<PostTarget>> {
+        self.reflection.as_mut().map(|r| &mut r.history)
     }
 
     // Write the images of every frame's set-0 variants. The scene pass reads both
@@ -1468,16 +1485,18 @@ impl TransparentResources {
         }
     }
 
-    // The reflection images the view sets bind: what the scene pass reads, and
-    // what the second pre-pass layer peels behind.
+    // The reflection images the view sets bind: the accumulations this frame
+    // writes, which the scene pass reads, and the first of them, which the second
+    // pre-pass layer peels behind.
     fn reflection_wire(&self) -> ReflectionWire {
         let empty = self.empty_layer.view;
-        match &self.reflection {
-            Some(r) => ReflectionWire {
-                scene: [r.layers[0].view, r.layers[1].view],
-                first: r.layers[0].view,
+        let current = self.reflection.as_ref().map(|r| r.history.current());
+        match current {
+            Some(Ok([first, second])) => ReflectionWire {
+                scene: [first.view(), second.view()],
+                first: first.view(),
             },
-            None => ReflectionWire {
+            _ => ReflectionWire {
                 scene: [self.snapshot.view; 2],
                 first: empty,
             },
@@ -1497,9 +1516,9 @@ impl TransparentResources {
             depth_view,
             reflection,
         };
-        write_view_set_images(device, sets.scene, inputs(wire.scene));
-        write_view_set_images(device, sets.layers[0], inputs([empty; 2]));
-        write_view_set_images(device, sets.layers[1], inputs([wire.first, empty]));
+        write_view_set_images(device, &sets.scene, inputs(wire.scene));
+        write_view_set_images(device, &sets.layers[0], inputs([empty; 2]));
+        write_view_set_images(device, &sets.layers[1], inputs([wire.first, empty]));
     }
 
     // True when every live producer built its RT pipelines, so the RT choice is per
@@ -1664,8 +1683,8 @@ impl TransparentResources {
     pub(in crate::vulkan) fn rebuild(
         &mut self,
         ctx: TransparentDeviceCtx<'_>,
-        width: u32,
-        height: u32,
+        post: &VkPostDevice<'_>,
+        render: vk::Extent2D,
         targets: TransparentRebuildTargets<'_>,
     ) -> RenderResult<()> {
         let TransparentDeviceCtx {
@@ -1682,13 +1701,19 @@ impl TransparentResources {
         } = targets;
         let old = std::mem::replace(
             &mut self.snapshot,
-            create_hdr_snapshot(alloc, device, command_pool, queue, width, height)?,
+            create_hdr_snapshot(
+                alloc,
+                device,
+                command_pool,
+                queue,
+                render.width,
+                render.height,
+            )?,
         );
         drop(old);
 
         self.reflection = None;
-        self.reflection =
-            self.build_reflection_layers(alloc, device, width, height, reflection_divisor)?;
+        self.reflection = self.build_reflection_layers(post, render, reflection_divisor)?;
         self.reflection_divisor = reflection_divisor;
         self.write_view_sets(device, depth_views);
 
@@ -1701,7 +1726,7 @@ impl TransparentResources {
         {
             for r in &producer.records {
                 if let Some(&view) = r.planar_slot.and_then(|s| planar_target_views.get(s)) {
-                    for &set in &r.gpu.params_sets {
+                    for set in &r.gpu.params_sets {
                         SetWrites::new(set).sampled_image(1, view).apply(device);
                     }
                 }
@@ -1716,21 +1741,21 @@ impl TransparentResources {
     // `rewire_reflection_views`.
     pub(in crate::vulkan) fn set_reflection_divisor(
         &mut self,
-        alloc: &DeviceAllocator,
-        device: &VkDevice,
+        post: &VkPostDevice<'_>,
         (width, height): (u32, u32),
         divisor: u32,
     ) -> RenderResult<()> {
         if divisor == self.reflection_divisor {
             return Ok(());
         }
-        self.reflection = self.build_reflection_layers(alloc, device, width, height, divisor)?;
+        self.reflection =
+            self.build_reflection_layers(post, vk::Extent2D { width, height }, divisor)?;
         self.reflection_divisor = divisor;
         Ok(())
     }
 
-    // Rewrite frame slot `frame`'s view sets when the reflection layers they
-    // name moved since that slot was last written. The slot's fence has passed.
+    // Rewrite frame slot `frame`'s view sets when the reflection layers this
+    // frame writes are not the ones that slot last named. The slot's fence has passed.
     pub(in crate::vulkan) fn rewire_reflection_views(
         &mut self,
         device: &VkDevice,
@@ -1757,6 +1782,7 @@ impl TransparentResources {
         };
         self.glass_mesh = None;
         self.reflection = None;
+        self.accumulate = None;
         self.empty_layer = GpuImage::null();
         self.air_stand_in.volume = GpuImage::null();
         self.view_ubos.clear();
@@ -1825,7 +1851,11 @@ impl VkContext {
             if !obj.visible || !obj.resident || obj.material.see_through == 0 {
                 continue;
             }
-            let mesh = SeeThroughMesh::new(obj, cam, prefilter_mip_count);
+            let last_model = self
+                .state
+                .see_through
+                .last_model(DrawIndex::from_usize(idx), obj.model);
+            let mesh = SeeThroughMesh::new(obj, last_model, cam, prefilter_mip_count);
             ring.write_val(
                 usize::saturating_from(slot as u64 * producer.params_stride),
                 &mesh.params,
@@ -1834,7 +1864,7 @@ impl VkContext {
                 index_offset: u32::saturating_from(mesh.index_offset),
                 index_count: u32::saturating_from(mesh.index_count),
                 base_vertex: mesh.base_vertex,
-                params_set: producer.params_sets[frame_idx * count + slot],
+                params_set: frame_idx * count + slot,
                 center: mesh.center,
             });
         }
@@ -1866,14 +1896,16 @@ impl VkContext {
         rec: &Recorder<'_>,
         frame_idx: usize,
         view: &TransparentView,
-        // The frame's RT reflection block, which the per-pixel trace shares with
-        // the RT-reflection resolve; only consumed on the RT path.
-        rt_params: Option<&RtParams>,
+        // Holds the frame's RT reflection block, which the per-pixel trace shares
+        // with the RT-reflection resolve, and what the reduced glass reflection
+        // reprojects its history by; only consumed on the RT path.
+        effects: &EffectBlocks,
         mask: ReactiveWrite,
     ) -> RenderResult<bool> {
         let Some(transparent) = self.transparent.as_ref() else {
             return Ok(false);
         };
+        let rt_params = effects.rt.as_ref();
         let cam = [view.camera_pos[0], view.camera_pos[1], view.camera_pos[2]];
 
         // Trace per pixel when `rt_transparent_active`, the same predicate the graph
@@ -1902,10 +1934,24 @@ impl VkContext {
 
         // The glass reflection pre-pass runs when RT is live, the reduced layers
         // exist, and a traced glass surface draws this frame.
-        let reflection_layers = transparent
-            .reflection
-            .as_ref()
-            .filter(|_| plan.reflection_prepass(true));
+        let reflection = match (
+            &transparent.reflection,
+            &transparent.accumulate,
+            rt_params,
+            &effects.reflection_denoise,
+        ) {
+            (Some(layers), Some(accumulate), Some(rt), Some(denoise))
+                if plan.reflection_prepass(true) =>
+            {
+                Some(GlassReflectionFrame {
+                    layers,
+                    accumulate,
+                    denoise,
+                    origin: prepass_origin(rt),
+                })
+            }
+            _ => None,
+        };
 
         let extent = self.targets.render_extent;
         let scene = self.post_scene_image(frame_idx);
@@ -1926,19 +1972,12 @@ impl VkContext {
             let rt = transparent.rt.as_ref().ok_or_else(|| {
                 RenderError::Other("transparent rt_live but rt pipelines missing".to_string())
             })?;
-            let params = *rt_params.ok_or_else(|| {
+            let params = rt_params.ok_or_else(|| {
                 RenderError::Other("transparent rt_live without an RT reflection block".to_string())
             })?;
             // Traced glass reads the reduced layers back only when the pre-pass
             // below fills them this frame; otherwise it traces in place.
-            let params = RtParams {
-                trace_divisor: if reflection_layers.is_some() {
-                    params.trace_divisor
-                } else {
-                    1.0
-                },
-                ..params
-            };
+            let params = glass_params(params, reflection.is_some());
             rt.params_buffers[frame_idx].write_val(0, &params);
         }
 
@@ -2004,8 +2043,8 @@ impl VkContext {
             mesh_draws,
         };
 
-        if let Some(layers) = reflection_layers {
-            self.encode_glass_reflection_layers(transparent, layers, &frame);
+        if let Some(reflection) = &reflection {
+            self.encode_glass_reflection_layers(transparent, reflection, &frame)?;
         }
 
         // 3) The pass: load the scene color, draw each visible record
@@ -2020,8 +2059,12 @@ impl VkContext {
             extent,
         };
         self.hw.device.writer_targets().render(rec, pass, |rec| {
-            set_flipped_viewport(rec, extent);
-            self.bind_transparent_sets(transparent, &frame, transparent.view_sets[frame_idx].scene);
+            set_flipped_viewport(rec, extent, [0.0; 2]);
+            self.bind_transparent_sets(
+                transparent,
+                &frame,
+                &transparent.view_sets[frame_idx].scene,
+            );
             let mut bound: Option<vk::Pipeline> = None;
             let mut bind = |pipeline: &OwnedPipeline| {
                 if bound != Some(pipeline.handle()) {
@@ -2063,23 +2106,29 @@ impl VkContext {
     }
 
     // Draw the traced glass into the two reduced reflection layers: each layer
-    // clears its color and the shared depth, then draws every glass surface
-    // behind the layer bound at set-0 binding 3, keeping the nearest. Water
-    // traces in place and is skipped.
+    // clears the shared targets, draws every glass surface behind the layer bound
+    // at set-0 binding 3, keeping the nearest, and accumulates over frames before
+    // the next peels behind it. Water traces in place and is skipped.
     fn encode_glass_reflection_layers(
         &self,
         transparent: &TransparentResources,
-        layers: &GlassReflectionLayers,
+        reflection: &GlassReflectionFrame<'_>,
         frame: &TransparentFrame<'_>,
-    ) {
+    ) -> RenderResult<()> {
+        let layers = reflection.layers;
+        let colors = [&layers.layer, &layers.hits];
         let clear = vk::ClearValue {
             color: vk::ClearColorValue { float32: [0.0; 4] },
         };
-        for layer in 0..2 {
-            let color = &layers.layers[layer];
+        let post = self.post_device(frame.frame_idx);
+        for layer in 0..GLASS_LAYERS {
+            let [reflection_in, hits_in] = colors.map(|c| {
+                Transition::color(c.image, ImageUse::Sampled, ImageUse::ColorAttachment)
+                    .discarding()
+            });
             frame.rec.transition(&[
-                Transition::color(color.image, ImageUse::Sampled, ImageUse::ColorAttachment)
-                    .discarding(),
+                reflection_in,
+                hits_in,
                 Transition::depth(
                     layers.depth.image,
                     ImageUse::DepthAttachment,
@@ -2089,17 +2138,17 @@ impl VkContext {
             ]);
             frame.rec.begin_rendering(&RenderTargets {
                 area: vk::Rect2D::default().extent(layers.extent),
-                colors: ColorAttachments::new([Attachment::cleared(color.view, clear)]),
+                colors: ColorAttachments::new(colors.map(|c| Attachment::cleared(c.view, clear))),
                 depth: Some(Attachment {
                     store: false,
                     ..Attachment::cleared(layers.depth.view, depth::CLEAR_VALUE)
                 }),
             });
-            set_flipped_viewport(frame.rec, layers.extent);
+            set_flipped_viewport(frame.rec, layers.extent, reflection.origin);
             self.bind_transparent_sets(
                 transparent,
                 frame,
-                transparent.view_sets[frame.frame_idx].layers[layer],
+                &transparent.view_sets[frame.frame_idx].layers[layer],
             );
             for &(kind, i) in frame.order {
                 let pipeline = match kind {
@@ -2120,12 +2169,22 @@ impl VkContext {
                 self.draw_transparent_entry(transparent, frame, kind, i, None);
             }
             frame.rec.end_rendering();
-            frame.rec.transition(&[Transition::color(
-                color.image,
-                ImageUse::ColorAttachment,
-                ImageUse::Sampled,
-            )]);
+            let to_read = colors
+                .map(|c| Transition::color(c.image, ImageUse::ColorAttachment, ImageUse::Sampled));
+            frame.rec.transition(&to_read);
+            layers.history.encode(
+                &post,
+                frame.rec,
+                reflection.accumulate,
+                layer,
+                &GlassLayerInputs {
+                    reflection: layers.layer.view,
+                    hits: layers.hits.view,
+                    params: reflection.denoise,
+                },
+            )?;
         }
+        Ok(())
     }
 
     // Bind the sets every transparent draw shares: `view_set` at 0, the frame's
@@ -2135,21 +2194,21 @@ impl VkContext {
         &self,
         transparent: &TransparentResources,
         frame: &TransparentFrame<'_>,
-        view_set: vk::DescriptorSet,
+        view_set: &PooledSet,
     ) {
-        let bind = |index: u32, set: vk::DescriptorSet| {
+        let bind = |index: u32, set: &PooledSet| {
             frame.rec.bind_descriptor_sets(
                 vk::PipelineBindPoint::GRAPHICS,
                 frame.layout,
                 index,
-                std::slice::from_ref(&set),
+                [set],
                 &[],
             );
         };
         bind(0, view_set);
         // The per-frame global set (set 2): the fragment shaders reflect its probe
         // set / cube array (bindings 7 / 8) + sky prefilter cube (binding 5).
-        bind(2, self.descriptors.global_sets[frame.frame_idx]);
+        bind(2, &self.descriptors.global_sets[frame.frame_idx]);
         if frame.rt_live {
             let r = transparent
                 .rt
@@ -2157,11 +2216,11 @@ impl VkContext {
                 .expect("rt_live implies the RT pipelines");
             // set 3: this frame's RT geometry (TLAS + geom table + the static +
             // skinned vertex/index buffers).
-            bind(3, r.sets[frame.frame_idx]);
+            bind(3, &r.sets[frame.frame_idx]);
             if frame.textured {
                 // set 4: the bindless albedo/normal pool for textured hit shading
                 // (the same set the main bindless pass binds).
-                bind(4, self.cull.bindless_sets[frame.frame_idx]);
+                bind(4, &self.cull.bindless_sets[frame.frame_idx]);
             }
         }
     }
@@ -2180,13 +2239,16 @@ impl VkContext {
     ) {
         let rec = frame.rec;
         if kind == Producer::GlassMesh {
+            let Some(meshes) = transparent.glass_mesh.as_ref() else {
+                return;
+            };
             let d = &frame.mesh_draws[i];
             // The mesh's params set matches set 1 of `frame.layout`.
             rec.bind_descriptor_sets(
                 vk::PipelineBindPoint::GRAPHICS,
                 frame.layout,
                 1,
-                std::slice::from_ref(&d.params_set),
+                [&meshes.params_sets[d.params_set]],
                 &[],
             );
             let vertex_buffer = self.geometry.vertex_buffer.buffer();
@@ -2204,7 +2266,7 @@ impl VkContext {
                 vk::PipelineBindPoint::GRAPHICS,
                 frame.layout,
                 1,
-                std::slice::from_ref(&r.gpu.params_sets[frame.frame_idx]),
+                [&r.gpu.params_sets[frame.frame_idx]],
                 &[],
             );
             let vertex_buffer = r.gpu.vertex_buffer.buffer();
@@ -2215,6 +2277,15 @@ impl VkContext {
         }
         self.inc_draw_calls(1);
     }
+}
+
+// What the glass reflection pre-pass runs with, on a frame it runs.
+struct GlassReflectionFrame<'a> {
+    layers: &'a GlassReflectionLayers,
+    accumulate: &'a PostPipeline,
+    denoise: &'a ReflectionDenoiseParams,
+    // Where the layers' viewport sits (`prepass_origin`).
+    origin: [f32; 2],
 }
 
 // One frame's transparent recording state, shared by the reflection pre-pass
@@ -2231,11 +2302,11 @@ struct TransparentFrame<'a> {
 
 // Set the negative-height viewport the main pass rasterizes with over `extent`,
 // so the fragment positions and the manual depth test line up at pixel
-// coordinates, plus a matching scissor.
-fn set_flipped_viewport(rec: &Recorder<'_>, extent: vk::Extent2D) {
+// coordinates, moved to `origin`, plus a scissor over the whole `extent`.
+fn set_flipped_viewport(rec: &Recorder<'_>, extent: vk::Extent2D, origin: [f32; 2]) {
     let vp = vk::Viewport {
-        x: 0.0,
-        y: extent.height as f32,
+        x: origin[0],
+        y: origin[1] + extent.height as f32,
         width: extent.width as f32,
         height: -(extent.height as f32),
         min_depth: 0.0,

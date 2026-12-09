@@ -546,7 +546,15 @@ impl System for StatHudSystem {
 /// ["TextLabel",{"$id":"fps_chip","font":"hud_font","scale":0.7,"color":[1,1,1],"background":[0,0.22,0.08,0.85],"padding":5}]
 /// ["StatHud",{"fps_label":"fps_chip"}]
 /// ```
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct StatHud {
     /// [`TextLabel`](#textlabel) that receives the frame-rate chip text.

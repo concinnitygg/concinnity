@@ -19,10 +19,9 @@ use super::pipeline_desc::compute_pipeline;
 use super::resources::create_descriptor_set_layout;
 use super::set_writes::SetWrites;
 use crate::vulkan::builtin_shaders::CompileProgram;
-use crate::vulkan::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice,
-};
+use crate::vulkan::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice};
 use crate::vulkan::record::Recorder;
+use crate::vulkan::set_pool::PooledSet;
 
 // Byte size of the per-cluster list buffer: CLUSTER_LIST_LEN u32, every
 // cluster's light list and then every cluster's probe mask.
@@ -40,10 +39,9 @@ pub(in crate::vulkan) struct LightCullState {
     pub pipeline: OwnedPipeline,
     pub pipeline_layout: OwnedPipelineLayout,
     pub set_layout: OwnedSetLayout,
-    pub _descriptor_pool: OwnedDescriptorPool,
     // One compute set per frame in flight (each pointing at that frame's
     // `ClusterParams` UBO and probe records).
-    pub sets: Vec<vk::DescriptorSet>,
+    pub sets: Vec<PooledSet>,
     // Per-cluster light lists and probe masks. Device-local; written by the kernel
     // and read at global set 0 binding 11.
     pub cluster_buffer: PooledBuffer,
@@ -66,7 +64,7 @@ impl LightCullState {
         frame: usize,
         records: vk::DescriptorBufferInfo,
     ) {
-        write_probe_records(device, self.sets[frame], records);
+        write_probe_records(device, &self.sets[frame], records);
     }
 
     // Destroy every owned GPU object. Called from `VkContext::drop` after
@@ -105,7 +103,7 @@ pub(in crate::vulkan) struct LightCullInputs {
 // Point a binning set's probe records at `records`.
 pub(in crate::vulkan) fn write_probe_records(
     device: &VkDevice,
-    set: vk::DescriptorSet,
+    set: &PooledSet,
     records: vk::DescriptorBufferInfo,
 ) {
     SetWrites::new(set)
@@ -122,7 +120,7 @@ pub(in crate::vulkan) fn write_probe_records(
 // Point a binning set (one allocated with `LightCullState::set_layout`) at `inputs`.
 pub(in crate::vulkan) fn write_light_cull_set(
     device: &VkDevice,
-    set: vk::DescriptorSet,
+    set: &PooledSet,
     inputs: &LightCullInputs,
 ) {
     let mut writes = SetWrites::new(set)
@@ -193,16 +191,9 @@ pub(in crate::vulkan) fn build_light_cull(
     let descriptor_pool = device
         .create_descriptor_pool(&pool_info)
         .map_err(|e| super::error::map_vk_result(e, "light cull descriptor pool"))?;
-    let layouts: Vec<_> = (0..frames).map(|_| set_layout.handle()).collect();
-    let alloc_info = vk::DescriptorSetAllocateInfo::default()
-        .descriptor_pool(descriptor_pool.handle())
-        .set_layouts(&layouts);
-    // SAFETY: the create-info and every slice it borrows are live for the call, and each handle it
-    // names belongs to this device.
-    let sets = unsafe { device.allocate_descriptor_sets(&alloc_info) }
-        .map_err(|e| super::error::map_vk_result(e, "light cull descriptor sets"))?;
+    let sets = descriptor_pool.alloc(set_layout.handle(), frames)?;
 
-    for (i, &set) in sets.iter().enumerate() {
+    for (i, set) in sets.iter().enumerate() {
         write_light_cull_set(
             device,
             set,
@@ -219,7 +210,6 @@ pub(in crate::vulkan) fn build_light_cull(
         pipeline,
         pipeline_layout,
         set_layout,
-        _descriptor_pool: descriptor_pool,
         sets,
         cluster_buffer,
         params_buffers,
@@ -237,7 +227,7 @@ impl VkContext {
     // Dispatch the main camera's clustered binning pass, into `cluster_buffer`.
     // The graph orders the write before the forward pass's read.
     pub(in crate::vulkan) fn encode_light_cull(&self, rec: &Recorder<'_>, frame_idx: usize) {
-        if let Some(&set) = self.light_cull.sets.get(frame_idx) {
+        if let Some(set) = self.light_cull.sets.get(frame_idx) {
             self.bin_clusters(rec, set);
         }
     }
@@ -246,10 +236,10 @@ impl VkContext {
     // the kernel builds the cluster's world-space AABB and tests each local
     // light's sphere and each probe's influence box against it, writing the
     // surviving indices into the set's lists.
-    pub(in crate::vulkan) fn bin_clusters(&self, rec: &Recorder<'_>, set: vk::DescriptorSet) {
+    pub(in crate::vulkan) fn bin_clusters(&self, rec: &Recorder<'_>, set: &PooledSet) {
         let layout = &self.light_cull.pipeline_layout;
         rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &self.light_cull.pipeline);
-        rec.bind_descriptor_sets(vk::PipelineBindPoint::COMPUTE, layout, 0, &[set], &[]);
+        rec.bind_descriptor_sets(vk::PipelineBindPoint::COMPUTE, layout, 0, [set], &[]);
         // One invocation per cluster.
         rec.dispatch_threads([CLUSTER_COUNT, 1, 1], CLUSTER_GROUP);
     }

@@ -41,6 +41,8 @@ pub fn install(log: Option<&Path>) {
     *LOG_PATH
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = log.map(Path::to_path_buf);
+    // A report names the stamp; hashed here, a fault handler only reads it.
+    concinnity_host::store::blob::world_stamp();
     hook::install();
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     native::install();

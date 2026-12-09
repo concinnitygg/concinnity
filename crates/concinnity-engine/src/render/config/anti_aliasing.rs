@@ -72,7 +72,7 @@ pub struct AntiAliasing {
 /// anti-aliases.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[derive(Default, Vocabulary)]
+#[derive(Default, Vocabulary, crate::blob::BlobForm)]
 pub enum UpscaleQuality {
     /// The full output pixel count.
     #[vocab("native")]
@@ -128,7 +128,7 @@ impl UpscaleQuality {
 /// the binary; Metal uses `MetalFX` and treats any value as its native path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[derive(Default, Vocabulary)]
+#[derive(Default, Vocabulary, crate::blob::BlobForm)]
 pub enum UpscalerBackend {
     /// Pick the best upscaler the device offers.
     #[default]
@@ -156,7 +156,7 @@ pub enum UpscalerBackend {
 /// upscaling is off. See `hdr_sample_count`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[derive(Default, Vocabulary)]
+#[derive(Default, Vocabulary, crate::blob::BlobForm)]
 pub enum AaMode {
     /// No edge smoothing.
     #[vocab("off")]

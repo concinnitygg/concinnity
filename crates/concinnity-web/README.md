@@ -5,10 +5,11 @@ builds for `wasm32-unknown-unknown`, as a library only, so a native workspace
 build does not link a browser module it has no use for.
 
 `concinnity export --platform web` bundles the player beside an application's
-`data/` into a folder any static web server can host, and `concinnity serve`
-serves one on this machine. The export takes the player from a `web-player`
-folder beside the `concinnity` executable, holding the module, the JavaScript
-that loads it, and the page. In a checkout, build it there:
+`data/` into a folder any static web server can host, and
+`concinnity run --platform web` exports and serves one on this machine. The
+export takes the player from a `web-player` folder beside the `concinnity`
+executable, holding the module, the JavaScript that loads it, and the page. In a
+checkout, build it there:
 
 ```bash
 cargo rustc -p concinnity-web --target wasm32-unknown-unknown --crate-type cdylib

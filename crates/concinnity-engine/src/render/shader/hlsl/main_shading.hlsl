@@ -85,7 +85,7 @@ VertexOut project_vertex(float4x4 model, float3 pos, float3 normal, float3 tange
     float3x3 nm = normal_matrix(model);
     o.normal    = normalize(mul(nm, normal));
     o.tangent   = normalize(mul(nm, tangent));
-    o.bitangent = cross(o.normal, o.tangent);
+    o.bitangent = model_handedness(model) * cross(o.normal, o.tangent);
 
     o.uv    = uv;
     o.color = color;
@@ -698,24 +698,13 @@ float4 shade_surface(VertexOut v, GpuObjectData od)
 
         float3 L    = normalize(pos_w - v.world_pos);
         float  dist = length(pos_w - v.world_pos);
-        float atten = clamp(1.0 - (dist / range), 0.0, 1.0);
-        atten *= atten;
-        // Spot cone: full brightness inside cos_inner, squared fade to black
-        // at cos_outer. Point lights leave both at zero and skip this.
-        if (light_kind(LOCAL_LIGHTS[i]) == LIGHT_KIND_SPOT)
+        float atten = light_attenuation(LOCAL_LIGHTS[i], L, dist);
+        // Only spots that claimed a shadow slice sample the array; every other
+        // light keeps shadow_index at -1 and lights without casting.
+        int si = LOCAL_LIGHTS[i].shadow_index;
+        if (si >= 0 && atten > 0.0)
         {
-            float cd = dot(LOCAL_LIGHTS[i].direction_kind.xyz, -L);
-            float ci = LOCAL_LIGHTS[i].cos_inner;
-            float co = LOCAL_LIGHTS[i].cos_outer;
-            float t  = clamp((cd - co) / max(ci - co, 1e-4), 0.0, 1.0);
-            atten *= t * t;
-            // Only spots that claimed a shadow slice sample the array; the
-            // rest keep shadow_index at -1 and light without casting.
-            int si = LOCAL_LIGHTS[i].shadow_index;
-            if (si >= 0 && atten > 0.0)
-            {
-                atten *= sample_spot_shadow(si, v.world_pos, N, screen_xy);
-            }
+            atten *= sample_spot_shadow(si, v.world_pos, N, screen_xy);
         }
         float3 radiance = col * intens * atten;
 

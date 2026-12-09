@@ -11,8 +11,8 @@
 use concinnity_cook::compile::program::{CompileFailure, Diagnostic, Severity as DxcSeverity};
 
 use super::source::same_file;
-use crate::debug::hot_reload::{ReloadFailure, ReloadOutcome};
 use crate::editor::text_area::markers::{GutterMarker, Severity};
+use crate::hot_reload::{ReloadFailure, ReloadOutcome};
 
 // How a status line reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

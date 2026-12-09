@@ -5,22 +5,12 @@
 //! export form so a baked file needs no shape work in the target tool.
 
 use concinnity_core::math::vec3;
-use concinnity_engine::components::{CharacterShape, SkeletonJoint};
+use concinnity_engine::components::CharacterShape;
 use concinnity_engine::simulation::animation::proportions::ProportionLayer;
-use concinnity_engine::simulation::animation::skeleton::Skeleton;
-use concinnity_engine::transform::{Mat4, decompose, euler_yxz_from_quat, mat4_transform_point};
+use concinnity_engine::simulation::animation::skeleton::{Skeleton, blend_skin_matrices};
+use concinnity_engine::transform::{Mat4, mat4_transform_direction, mat4_transform_point};
 
 use super::ExportMesh;
-
-fn transform_direction(m: &Mat4, d: [f32; 3]) -> [f32; 3] {
-    let mut out = [0.0; 3];
-    for (c, col) in m.iter().enumerate().take(3) {
-        out[0] += col[0] * d[c];
-        out[1] += col[1] * d[c];
-        out[2] += col[2] * d[c];
-    }
-    out
-}
 
 // Fold `shape` into `mesh` in place: morphs into the vertices, proportions
 // into the bind pose. The morph target set is consumed.
@@ -58,52 +48,17 @@ pub(crate) fn bake_shape(mesh: &mut ExportMesh, shape: &CharacterShape) {
     let mut skin = Vec::new();
     skeleton.skinning_matrices_into(&locals, &mut skin);
     for v in 0..n {
-        let sum: f32 = mesh.weights[v].iter().sum();
-        if sum <= 1e-6 {
+        let joints = mesh.joints[v].map(usize::from);
+        let Some(m) = blend_skin_matrices(&skin, joints, mesh.weights[v]) else {
             continue;
-        }
-        let mut pos = [0.0_f32; 3];
-        let mut nrm = [0.0_f32; 3];
-        for k in 0..4 {
-            let w = mesh.weights[v][k] / sum;
-            if w == 0.0 {
-                continue;
-            }
-            let Some(m) = skin.get(mesh.joints[v][k] as usize) else {
-                continue;
-            };
-            vec3::add_assign(
-                &mut pos,
-                vec3::scale(mat4_transform_point(m, mesh.positions[v]), w),
-            );
-            if let Some(base) = mesh.normals.get(v) {
-                vec3::add_assign(&mut nrm, vec3::scale(transform_direction(m, *base), w));
-            }
-        }
-        mesh.positions[v] = pos;
+        };
+        mesh.positions[v] = mat4_transform_point(&m, mesh.positions[v]);
         if let Some(slot) = mesh.normals.get_mut(v) {
+            let nrm = mat4_transform_direction(&m, *slot);
             *slot = vec3::try_normalize(nrm, 1e-6).unwrap_or(nrm);
         }
     }
-    mesh.skeleton = mesh
-        .skeleton
-        .iter()
-        .zip(&locals)
-        .zip(skeleton.bind_locals())
-        .map(|((j, local), bind)| {
-            if local == bind {
-                return j.clone();
-            }
-            let (translation, quat, scale) = decompose(*local);
-            SkeletonJoint {
-                name: j.name.clone(),
-                parent: j.parent,
-                translation,
-                rotation_deg: euler_yxz_from_quat(quat),
-                scale,
-            }
-        })
-        .collect();
+    mesh.skeleton = skeleton.rebind(&mesh.skeleton, &locals);
 }
 
 #[cfg(test)]

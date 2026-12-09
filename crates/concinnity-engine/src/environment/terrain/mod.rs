@@ -62,6 +62,7 @@ pub fn clamp_resolution(resolution: u32) -> u32 {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct TerrainLayer {
@@ -114,6 +115,7 @@ pub struct TerrainLayer {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct Terrain {

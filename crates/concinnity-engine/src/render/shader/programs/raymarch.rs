@@ -5,6 +5,7 @@
 //! in what dxc is asked to emit. The cook iterates it to compile a volume's
 //! field ahead of time and each renderer iterates it to find what the cook left.
 
+use alloc::borrow::Cow;
 use alloc::string::String;
 
 use crate::components::SdfVolume;
@@ -234,7 +235,7 @@ pub fn source_with(
     family: Family,
     platform: Platform,
     field: SourceFile<'_>,
-    resolve: impl Fn(&str) -> Option<&'static str>,
+    resolve: impl Fn(&str) -> Option<Cow<'static, str>>,
 ) -> String {
     source::assemble_with_splices(
         FILE,
@@ -247,12 +248,7 @@ pub fn source_with(
 
 /// The same source from the embedded templates alone.
 pub fn source(family: Family, platform: Platform, field: SourceFile<'_>) -> String {
-    source_with(
-        family,
-        platform,
-        field,
-        crate::render::shader::embedded::embedded,
-    )
+    source_with(family, platform, field, |_| None)
 }
 
 #[cfg(test)]
@@ -529,7 +525,7 @@ mod tests {
                 FILE,
                 Platform::Vulkan,
                 &[(family.define(), "1")],
-                crate::render::shader::embedded::embedded,
+                |_| None,
                 &[Splice::inline(BODY_MARKER, BODY_MARKER)],
             );
             let template: Vec<&str> = unspliced.lines().collect();

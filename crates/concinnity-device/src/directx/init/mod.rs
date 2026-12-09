@@ -465,7 +465,7 @@ impl DxContext {
             hw,
         };
         ctx.state.planner.shadow.cadence = shadows.cadence;
-        ctx.sync_disocclusion()?;
+        ctx.sync_disocclusion(ctx.disocclusion_extent())?;
         ctx.refresh_gates(&graphics);
         // Authored emitters take the runtime path, built with the first of them.
         for record in fx.particles {
@@ -540,9 +540,10 @@ impl WorldReload for DxContext {
         self.hot_reload.flag()
     }
 
-    // The swapchain config this live context was built with. A live `cn edit`
-    // reload reuses this backend (via `reload_world`) only when the new world's
-    // `swapchain_config` matches; otherwise the swap does a full rebuild.
+    // The swapchain config this live context was built with. A live
+    // `concinnity-editor` reload reuses this backend (via `reload_world`) only
+    // when the new world's `swapchain_config` matches; otherwise the swap does
+    // a full rebuild.
     fn hot_swap_config(&self) -> Option<SwapchainConfig> {
         Some(self.hw.swapchain_config)
     }

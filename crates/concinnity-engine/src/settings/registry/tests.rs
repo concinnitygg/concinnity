@@ -447,7 +447,7 @@ fn no_two_sliders_alias_one_field() {
 fn persist_keeps_ui_values_for_render_sliders_and_applied_values_for_controls() {
     let mut cfg = StoredSettings::default();
     slider(SettingKey::Exposure).unwrap().persist(&mut cfg, 2.0);
-    assert_eq!(cfg.graphics.exposure_ev, Some(2.0));
+    assert_eq!(cfg.graphics.exposure, Some(2.0));
     let mouse = slider(SettingKey::MouseSensitivity).unwrap();
     mouse.persist(&mut cfg, 100.0);
     assert_eq!(cfg.controls.mouse_sensitivity, Some(mouse.apply(100.0)));

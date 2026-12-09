@@ -16,12 +16,13 @@ use super::super::set_writes::SetWrites;
 use super::super::texture::{
     GpuUploadContext, StreamedUploadRetire, upload_texture_image, upload_texture_image_deferred,
 };
+use crate::vulkan::set_pool::PooledSet;
 
 impl VkContext {
     // Re-point bindless texture-pool element `index` of `set` to `view`.
     // Keeps the bindless texture pool in sync with a streamed texture swap; the
     // pool is one handle-indexed image set (albedo + normal maps share it).
-    fn write_pool_image(&self, set: vk::DescriptorSet, index: u32, view: vk::ImageView) {
+    fn write_pool_image(&self, set: &PooledSet, index: u32, view: vk::ImageView) {
         SetWrites::new(set)
             .sampled_image_at(1, index, view, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
             .apply(&self.hw.device);
@@ -35,7 +36,7 @@ impl VkContext {
         let view = self.scene.textures[slot].view;
         // The bindless pool addresses each texture at pool index == its handle,
         // shared by albedo and normal sampling, so one re-point covers both.
-        for &set in &self.cull.bindless_sets {
+        for set in &self.cull.bindless_sets {
             self.write_pool_image(set, u32::saturating_from(slot), view);
         }
         // Per-decal albedo descriptors. Walk the decal-side slot tracker;
@@ -74,7 +75,7 @@ impl VkContext {
             let last = self.scene.textures.len().saturating_sub(1);
             for slot in self.stream.pool_rewrites.begin_frame() {
                 let view = self.scene.textures[slot.min(last)].view;
-                if let Some(&set) = self.cull.bindless_sets.get(frame) {
+                if let Some(set) = self.cull.bindless_sets.get(frame) {
                     self.write_pool_image(set, u32::saturating_from(slot), view);
                 }
             }
@@ -171,7 +172,7 @@ impl TextureUploads for VkContext {
         // the texture-pool rewires above for the rationale.
         let new_view = new_lut.view;
         let old = std::mem::replace(&mut self.scene.color_lut, new_lut);
-        for &set in &self.composite.sets {
+        for set in &self.composite.sets {
             SetWrites::new(set)
                 .sampled_image(2, new_view)
                 .apply(&self.hw.device);

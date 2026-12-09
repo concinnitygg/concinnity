@@ -122,6 +122,7 @@ mod tests {
                 name: String::from("root"),
                 parent: None,
                 bind: JointPose::default(),
+                inverse_bind: None,
             },
             Joint {
                 name: String::from("tip"),
@@ -130,6 +131,7 @@ mod tests {
                     translation: [0.0, 1.0, 0.0],
                     ..Default::default()
                 },
+                inverse_bind: None,
             },
         ])
     }

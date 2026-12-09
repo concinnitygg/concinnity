@@ -43,14 +43,14 @@ use super::light_cull::{
 };
 use super::probe::{FacePacking, FaceView};
 use super::record::Recorder;
-use super::resources::alloc_descriptor_sets;
 use super::set_writes::SetWrites;
 use super::texture::{
     GpuImage, ImageSpec, create_image, create_image_view, one_shot_submit, transition_image_layout,
 };
 use crate::vulkan::main_pass::{MainAttachments, Target};
-use crate::vulkan::owned::{OwnedDescriptorPool, VkDevice};
+use crate::vulkan::owned::VkDevice;
 use crate::vulkan::rendering::ImageUse;
+use crate::vulkan::set_pool::PooledSet;
 
 const PLANAR_DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
 
@@ -82,32 +82,31 @@ pub(in crate::vulkan) struct PlanarReflectionSet {
     // Per-(plane, frame) global set (the bindless main set): that (plane,
     // frame)'s reflected view and cluster grid, and the frame's reflection
     // probes.
-    global_sets: Vec<vk::DescriptorSet>,
+    global_sets: Vec<PooledSet>,
 
     // The local lights binned over each plane's reflected view: a per-(plane,
     // frame) params UBO ring, a per-plane cluster list, and a per-(plane, frame)
     // binning set.
     cluster_params_bufs: Vec<PooledBuffer>,
     cluster_lists: Vec<PooledBuffer>,
-    cluster_sets: Vec<vk::DescriptorSet>,
+    cluster_sets: Vec<PooledSet>,
 
     // Per-(plane, frame) mirror cull: an indirect and status buffer each and a set
     // that reads the frame's camera-independent object buffers. Sized by the
     // build-time object count, so resize leaves them alone.
     cull_indirect_bufs: Vec<PooledBuffer>,
     cull_status_bufs: Vec<PooledBuffer>,
-    cull_sets: Vec<vk::DescriptorSet>,
+    cull_sets: Vec<PooledSet>,
     // Per-(plane, frame) group-count scratch and packing set, and the records
     // every plane's cull buffers hold.
     cull_group_counts: Vec<PooledBuffer>,
-    compact_sets: Vec<vk::DescriptorSet>,
+    compact_sets: Vec<PooledSet>,
     cull_count: usize,
     // A bake-style Hi-Z read set (cull set 1) with hiz_enabled = 0 so the mirror
     // cull is frustum-only -- the main camera's pyramid is meaningless for a
     // reflected frustum. `Some` only when the world runs Hi-Z. Shared across planes.
-    hiz_set: Option<vk::DescriptorSet>,
+    hiz_set: Option<PooledSet>,
     hiz_ubo: Option<PooledBuffer>,
-    _pool: OwnedDescriptorPool,
 }
 
 // What the mirror cull needs from the frame: its object and draw-args buffers,
@@ -440,16 +439,15 @@ impl PlanarReflectionSet {
             cluster_params: cluster_params_bufs[i].buffer(),
             cluster_lists: cluster_lists[i / frames].buffer(),
         };
-        let global_sets = alloc_descriptor_sets(device, pool.handle(), &vec![layout; ring])?;
-        for (i, &set) in global_sets.iter().enumerate() {
+        let global_sets = pool.alloc(layout, ring)?;
+        for (i, set) in global_sets.iter().enumerate() {
             global_contents(&bindings, mirror(i), i % frames).write(device, set);
         }
 
         // Per-(plane, frame) binning sets, binning the frame's lights and probes
         // over the plane's reflected view.
-        let cluster_layouts = vec![bindings.light_cull.set_layout.handle(); ring];
-        let cluster_sets = alloc_descriptor_sets(device, pool.handle(), &cluster_layouts)?;
-        for (i, &set) in cluster_sets.iter().enumerate() {
+        let cluster_sets = pool.alloc(bindings.light_cull.set_layout.handle(), ring)?;
+        for (i, set) in cluster_sets.iter().enumerate() {
             write_light_cull_set(
                 device,
                 set,
@@ -465,9 +463,8 @@ impl PlanarReflectionSet {
         // Per-(plane, frame) cull sets: read the frame's object + draw-args SSBOs
         // (b0 / b1), write this plane's indirect + status (b2 / b3). Ring index
         // slot * frames + frame, so `i % frames` selects the frame's buffers.
-        let cull_layouts: Vec<_> = (0..ring).map(|_| cull.cull_set_layout).collect();
-        let cull_sets = alloc_descriptor_sets(device, pool.handle(), &cull_layouts)?;
-        for (i, &set) in cull_sets.iter().enumerate() {
+        let cull_sets = pool.alloc(cull.cull_set_layout, ring)?;
+        for (i, set) in cull_sets.iter().enumerate() {
             let frame = i % frames;
             SetWrites::new(set)
                 .storage_buffer(0, cull.frame_object_buffers[frame].buffer(), object_range)
@@ -481,9 +478,8 @@ impl PlanarReflectionSet {
                 )
                 .apply(device);
         }
-        let compact_sets =
-            alloc_descriptor_sets(device, pool.handle(), &vec![cull.compact_set_layout; ring])?;
-        for (i, &set) in compact_sets.iter().enumerate() {
+        let compact_sets = pool.alloc(cull.compact_set_layout, ring)?;
+        for (i, set) in compact_sets.iter().enumerate() {
             let frame = i % frames;
             crate::vulkan::compact::write_compact_set(
                 device,
@@ -510,7 +506,7 @@ impl PlanarReflectionSet {
         let (hiz_set, hiz_ubo) = match cull.hiz {
             Some((layout, view)) => {
                 let (set, ubo) =
-                    super::hiz::off_camera_read_set(alloc, device, pool.handle(), layout, view)?;
+                    super::hiz::off_camera_read_set(alloc, device, &pool, layout, view)?;
                 (Some(set), Some(ubo))
             }
             None => (None, None),
@@ -538,7 +534,6 @@ impl PlanarReflectionSet {
             cull_count: cull.cull_count,
             hiz_set,
             hiz_ubo,
-            _pool: pool,
         })
     }
 
@@ -556,7 +551,7 @@ impl PlanarReflectionSet {
         bindings: &GlobalBindings<'_>,
         binding: u32,
     ) {
-        for (i, &set) in self.global_sets.iter().enumerate() {
+        for (i, set) in self.global_sets.iter().enumerate() {
             global_contents(bindings, self.mirror_buffers(i), i % self.frames)
                 .write_binding(device, set, binding);
         }
@@ -575,10 +570,10 @@ impl PlanarReflectionSet {
         for i in (0..self.global_sets.len()).filter(|i| i % self.frames == frame) {
             global_contents(bindings, self.mirror_buffers(i), frame).write_binding(
                 device,
-                self.global_sets[i],
+                &self.global_sets[i],
                 PROBE_RECORDS_SSBO_BINDING,
             );
-            super::light_cull::write_probe_records(device, self.cluster_sets[i], records);
+            super::light_cull::write_probe_records(device, &self.cluster_sets[i], records);
         }
     }
 
@@ -600,7 +595,7 @@ impl PlanarReflectionSet {
     // Re-point the mirror cull's Hi-Z set at a new pyramid view after a resize;
     // unsampled, but bound every frame, so it must not dangle.
     pub(in crate::vulkan) fn rewrite_hiz_view(&self, device: &VkDevice, view: vk::ImageView) {
-        if let Some(set) = self.hiz_set {
+        if let Some(set) = &self.hiz_set {
             super::hiz::rewrite_read_set_view(device, set, view);
         }
     }
@@ -636,7 +631,6 @@ impl PlanarReflectionSet {
     }
 
     pub(in crate::vulkan) fn destroy(&mut self, _device: &VkDevice) {
-        // The pool frees every global / cull / Hi-Z set allocated from it.
         self.color = None;
         self.depth = GpuImage::null();
         self.targets.clear();
@@ -683,7 +677,7 @@ impl VkContext {
         let Some(set) = self.planar_reflection.as_ref() else {
             return;
         };
-        let Some(&bindless_set) = self.cull.bindless_sets.get(params.frame_idx) else {
+        let Some(bindless_set) = self.cull.bindless_sets.get(params.frame_idx) else {
             return;
         };
         let crops =
@@ -725,7 +719,7 @@ impl VkContext {
             // Cull the frame's camera-independent object set against the reflected
             // frustum, narrowed to the crop, so geometry seen only in the mirror is drawn.
             let packing = FacePacking {
-                set: set.compact_sets[ring],
+                set: &set.compact_sets[ring],
                 lists: DrawLists {
                     buffer: set.cull_indirect_bufs[ring].buffer(),
                     commands: set.cull_count,
@@ -734,8 +728,8 @@ impl VkContext {
             };
             self.encode_probe_cull(
                 rec,
-                set.cull_sets[ring],
-                set.hiz_set,
+                &set.cull_sets[ring],
+                set.hiz_set.as_ref(),
                 packing,
                 super::probe::CaptureCull {
                     frustum: &mirror.frustum,
@@ -769,7 +763,7 @@ impl VkContext {
                 &set.attachments(slot, area),
                 extent,
                 FaceView {
-                    global_set: set.global_sets[ring],
+                    global_set: &set.global_sets[ring],
                     storage,
                     background: FaceBackground::Sky,
                 },
@@ -811,7 +805,7 @@ impl VkContext {
             )],
             &[],
         );
-        self.bin_clusters(rec, set.cluster_sets[ring]);
+        self.bin_clusters(rec, &set.cluster_sets[ring]);
         rec.pipeline_barrier(
             vk::PipelineStageFlags::COMPUTE_SHADER,
             vk::PipelineStageFlags::FRAGMENT_SHADER,

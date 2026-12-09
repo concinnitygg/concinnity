@@ -12,6 +12,30 @@ use concinnity_core::math::SaturatingFrom;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+pub(crate) const EXT_MESH_GPU_INSTANCING: &str = "EXT_mesh_gpu_instancing";
+pub(crate) const KHR_NODE_VISIBILITY: &str = "KHR_node_visibility";
+
+// The extensions the import understands.
+pub(crate) const IMPORTED_EXTENSIONS: [&str; 3] = [
+    "KHR_lights_punctual",
+    EXT_MESH_GPU_INSTANCING,
+    KHR_NODE_VISIBILITY,
+];
+
+// Parse and validate a glTF container. The `gltf` crate rejects a file that
+// requires an extension it has no support for itself, so the ones handled here
+// are taken off that list first.
+fn parse_container(bytes: &[u8]) -> Result<gltf::Gltf, gltf::Error> {
+    let gltf::Gltf { document, blob } = gltf::Gltf::from_slice_without_validation(bytes)?;
+    let mut json = document.into_json();
+    json.extensions_required
+        .retain(|e| !IMPORTED_EXTENSIONS.contains(&e.as_str()));
+    Ok(gltf::Gltf {
+        document: gltf::Document::from_json(json)?,
+        blob,
+    })
+}
+
 /// A parsed glTF document with every buffer resolved to bytes. Buffers are
 /// `Arc`-backed so a clone shares them; the editor hot-reload caches clone one
 /// doc across many mesh / texture entries.
@@ -53,7 +77,7 @@ impl GltfDoc {
         base_dir: Option<PathBuf>,
         origin: &str,
     ) -> Result<Self, String> {
-        let mut doc = gltf::Gltf::from_slice(bytes)
+        let mut doc = parse_container(bytes)
             .map_err(|e| format!("'{origin}': not a valid glTF/GLB file: {e}"))?;
         let blob: Option<Arc<[u8]>> = doc.blob.take().map(Arc::from);
 
@@ -205,7 +229,7 @@ fn scan_referenced_files(path: &Path) -> Vec<PathBuf> {
     let Ok(bytes) = std::fs::read(path) else {
         return Vec::new();
     };
-    let Ok(doc) = gltf::Gltf::from_slice(&bytes) else {
+    let Ok(doc) = parse_container(&bytes) else {
         return Vec::new();
     };
     let Some(base) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {
@@ -373,6 +397,20 @@ mod tests {
     use super::*;
 
     // base64
+
+    #[test]
+    fn a_file_may_require_the_imported_extensions_but_no_others() {
+        let requiring = |extensions: &[&str]| {
+            let json = serde_json::json!({
+                "asset": {"version": "2.0"},
+                "extensionsUsed": extensions,
+                "extensionsRequired": extensions,
+            });
+            GltfDoc::from_slice(json.to_string().as_bytes(), None, "fixture")
+        };
+        assert!(requiring(&IMPORTED_EXTENSIONS).is_ok());
+        assert!(requiring(&["KHR_draco_mesh_compression"]).is_err());
+    }
 
     #[test]
     fn base64_round_trips_all_padding_lengths() {

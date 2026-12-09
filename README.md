@@ -42,7 +42,7 @@ cargo install --locked --path crates/concinnity
 ```bash
 concinnity new my-app
 cd my-app
-concinnity edit
+concinnity run
 ```
 
 Where to go next:

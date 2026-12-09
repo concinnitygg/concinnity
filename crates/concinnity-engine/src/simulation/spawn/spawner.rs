@@ -39,7 +39,7 @@ pub struct SpawnerArgs {
 
 /// The runtime `Spawner`: the authored fields of
 /// [`cook::Spawner`](crate::components::cook::Spawner) plus its spawn accumulator.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, crate::blob::BlobForm)]
 pub struct Spawner {
     /// Name of the placement to copy on each spawn.
     pub template: AssetId,

@@ -92,9 +92,10 @@ pub struct PrefabEntry {
     pub pickup: bool,
     /// `point_light`: linear-space RGB color.
     pub light_color: [f32; 3],
-    /// `point_light`: intensity multiplier.
+    /// `point_light`: brightness one meter away, as a multiplier on the color.
     pub light_intensity: f32,
-    /// `point_light`: maximum reach in world units.
+    /// `point_light`: maximum reach in world units; the light is zero from this
+    /// distance on.
     pub light_range: f32,
     /// `prefab`: another [Prefab] to expand at this entry's transform.
     #[serde(skip_serializing_if = "NameRef::is_empty")]
@@ -117,7 +118,7 @@ impl Default for PrefabEntry {
             interactable: false,
             pickup: false,
             light_color: [1.0, 1.0, 1.0],
-            light_intensity: 8.0,
+            light_intensity: 18.0,
             light_range: 6.0,
             prefab: NameRef::default(),
         }

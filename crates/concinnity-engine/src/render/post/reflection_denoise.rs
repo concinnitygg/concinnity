@@ -18,7 +18,6 @@
 //! reflection.
 
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::gfx::camera::{camera_to_world, view_ray_scale};
 use crate::gfx::render_types::ReflectionDenoiseParams;
@@ -32,7 +31,7 @@ use super::device::{
     PostBind, PostBlend, PostDraw, PostExtent, PostLoadOp, PostPassDevice, PostSampler,
     PostTargetState, PostTiming,
 };
-use super::history::HistoryRing;
+use super::history::EncodedRing;
 use super::program::PostProgram;
 
 /// The camera this frame's reflection was traced from, and the one the
@@ -53,6 +52,10 @@ pub struct DenoiseCamera {
     /// What last frame's accumulation is multiplied by to read at this frame's
     /// pre-exposure.
     pub history_scale: f32,
+    /// The pixel of its block each trace texel traced from this frame.
+    pub trace_offset: [f32; 2],
+    /// Pixels to a trace texel on each axis.
+    pub trace_divisor: u32,
 }
 
 /// The denoiser's constants for `camera`, with the history marked invalid;
@@ -60,10 +63,16 @@ pub struct DenoiseCamera {
 pub fn denoise_params(camera: &DenoiseCamera) -> ReflectionDenoiseParams {
     let inv_view = camera_to_world(camera.view, camera.cam_pos);
     let (tan_half_fov_y, aspect) = view_ray_scale(camera.fov_y_radians, camera.aspect);
-    let row = |i: usize| [inv_view[0][i], inv_view[1][i], inv_view[2][i], 0.0];
+    let [trace_offset_x, trace_offset_y] = camera.trace_offset;
+    let row = |i: usize| [inv_view[0][i], inv_view[1][i], inv_view[2][i]];
     ReflectionDenoiseParams {
         reproject: mat4_mul(camera.prev_view_proj, inv_view),
-        view_to_world: [row(0), row(1), row(2)],
+        world_x: row(0),
+        trace_offset_x,
+        world_y: row(1),
+        trace_offset_y,
+        world_z: row(2),
+        trace_divisor: camera.trace_divisor.max(1) as f32,
         tan_half_fov_y,
         aspect,
         history_valid: 0.0,
@@ -124,7 +133,7 @@ const SURFACE_LABEL: &str = "reflection_surface";
 
 // A target at the render resolution divided by `scale` on each axis, the
 // trace's own size.
-fn trace_desc(scale: u32) -> TextureDesc {
+pub(super) fn trace_desc(scale: u32) -> TextureDesc {
     let size = TextureSize::DrawableScaled(1.0 / scale.max(1) as f32);
     TextureDesc {
         width: size,
@@ -149,10 +158,7 @@ struct DenoiseTargets<Target> {
 /// resolution, and the ring that decides which slot a frame writes.
 pub struct ReflectionDenoiser<Target> {
     targets: DenoiseTargets<Target>,
-    ring: HistoryRing,
-    // Set when this frame's accumulation is encoded, so `advance` only keeps a
-    // slot that was written.
-    written: AtomicBool,
+    ring: EncodedRing,
     trace_scale: u32,
 }
 
@@ -167,13 +173,12 @@ impl<Target> ReflectionDenoiser<Target> {
     where
         D: PostPassDevice<Target = Target>,
     {
-        let ring = HistoryRing::ping_pong();
+        let ring = EncodedRing::ping_pong();
         let trace_scale = trace_scale.max(1);
         let targets = create_targets(device, trace_scale, extent, ring.slots())?;
         Ok(Self {
             targets,
             ring,
-            written: AtomicBool::new(false),
             trace_scale,
         })
     }
@@ -201,11 +206,7 @@ impl<Target> ReflectionDenoiser<Target> {
     /// Step to the next frame: what this frame wrote becomes next frame's
     /// history. A frame that never encoded the accumulation forgets it.
     pub fn advance(&mut self) {
-        if self.written.swap(false, Ordering::Relaxed) {
-            self.ring.advance();
-        } else {
-            self.ring.invalidate();
-        }
+        self.ring.advance();
     }
 
     /// Forget the accumulation, so the next frame starts over.
@@ -239,7 +240,7 @@ impl<Target> ReflectionDenoiser<Target> {
         let history_in = slot(&targets.history, read, HISTORY_LABEL)?;
         let surface_in = slot(&targets.surface, read, SURFACE_LABEL)?;
         let params = ReflectionDenoiseParams {
-            history_valid: if self.ring.valid() { 1.0 } else { 0.0 },
+            history_valid: f32::from(self.ring.valid()),
             ..*inputs.params
         };
         let constants = bytemuck::bytes_of(&params);
@@ -282,7 +283,7 @@ impl<Target> ReflectionDenoiser<Target> {
                 label: "reflection temporal",
             },
         )?;
-        self.written.store(true, Ordering::Relaxed);
+        self.ring.mark_encoded();
         Ok(device.target_ref(history_out))
     }
 }
@@ -311,13 +312,19 @@ fn create_targets<D: PostPassDevice>(
 }
 
 // Ring slot `index` of `targets`.
-fn slot<'a, Target>(targets: &'a [Target], index: usize, label: &str) -> RenderResult<&'a Target> {
+pub(super) fn slot<'a, Target>(
+    targets: &'a [Target],
+    index: usize,
+    label: &str,
+) -> RenderResult<&'a Target> {
     targets.get(index).ok_or_else(|| {
         RenderError::Other(alloc::format!("{label}: no target in ring slot {index}"))
     })
 }
 
-fn linear<'t, D: PostPassDevice + ?Sized + 't>(texture: D::TextureRef<'t>) -> PostBind<'t, D> {
+pub(super) fn linear<'t, D: PostPassDevice + ?Sized + 't>(
+    texture: D::TextureRef<'t>,
+) -> PostBind<'t, D> {
     PostBind {
         texture,
         sampler: PostSampler::LinearClamp,
@@ -337,6 +344,8 @@ mod tests {
             aspect: 2.0,
             prev_view_proj,
             history_scale: 0.5,
+            trace_offset: [-0.5, 0.5],
+            trace_divisor: 2,
         }
     }
 
@@ -362,9 +371,11 @@ mod tests {
         assert!((p.tan_half_fov_y - 1.0).abs() < 1e-6);
         assert_eq!(p.aspect, 2.0);
         // An unrotated camera's view-to-world rows are the identity's.
-        assert_eq!(p.view_to_world[0], [1.0, 0.0, 0.0, 0.0]);
-        assert_eq!(p.view_to_world[1], [0.0, 1.0, 0.0, 0.0]);
-        assert_eq!(p.view_to_world[2], [0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(p.world_x, [1.0, 0.0, 0.0]);
+        assert_eq!(p.world_y, [0.0, 1.0, 0.0]);
+        assert_eq!(p.world_z, [0.0, 0.0, 1.0]);
+        assert_eq!([p.trace_offset_x, p.trace_offset_y], [-0.5, 0.5]);
+        assert_eq!(p.trace_divisor, 2.0);
     }
 
     #[test]

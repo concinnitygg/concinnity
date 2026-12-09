@@ -1,4 +1,4 @@
-//! Planning and compiling the engine programs an export ships.
+//! Planning and compiling the programs an export ships.
 
 use concinnity_core::platform::Platform;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
@@ -7,23 +7,29 @@ use concinnity_shader::HlslTarget;
 
 use super::format::ShippedSet;
 use super::{Shipped, lookup};
+use crate::shader::world_programs::WorldPrograms;
 
-/// Compile every engine program for `platforms` into the file an export ships,
-/// returning its bytes and how many artifacts it holds.
+/// Compile every engine program for `platforms`, and what `world` leaves a
+/// player to compile, into the file an export ships, returning its bytes and
+/// how many artifacts it holds.
 ///
 /// # Errors
 ///
 /// When this build cannot plan for one of `platforms`, or a program fails to
 /// compile, including when its toolchain is missing.
-pub fn precompile_shipped_shaders(platforms: &[Platform]) -> Result<(Vec<u8>, usize), String> {
+pub fn precompile_shipped_shaders(
+    platforms: &[Platform],
+    world: &WorldPrograms,
+) -> Result<(Vec<u8>, usize), String> {
     use rayon::prelude::*;
     let mut set = ShippedSet::default();
     for &platform in platforms {
         let failed = |e: RenderError| format!("{}: {e}", platform.key());
-        let plan = plan(platform).map_err(failed)?;
+        let mut plan = plan(platform).map_err(failed)?;
+        plan.extend(world_plan(platform, world).map_err(failed)?);
         let compiled: Vec<RenderResult<Vec<u8>>> = plan
             .par_iter()
-            .map(|planned| planned.compile().map_err(|e| e.context(&planned.name)))
+            .map(|planned| planned.compile().map_err(|e| e.context(&planned.label)))
             .collect();
         for (planned, bytes) in plan.into_iter().zip(compiled) {
             let digest = source_digest(&planned.source);
@@ -40,7 +46,28 @@ const WEBGPU: crate::shader::builtin::Backend = crate::shader::builtin::Backend 
     target: |_| HlslTarget::cooked(Platform::WebGpu),
 };
 
-// Every artifact `platform`'s backend fetches by name, as a player assembles it.
+// What `world`'s cooked programs leave a player on `platform` to compile: the
+// MSL the cook stores for Metal. Every other backend loads the cook's artifact.
+#[cfg(backend_metal)]
+fn world_plan(platform: Platform, world: &WorldPrograms) -> RenderResult<Vec<Planned>> {
+    if platform == Platform::Metal {
+        crate::metal::world_msl::shipped_plan(world)
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+#[cfg(not(backend_metal))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "matches the Metal version, which can fail"
+)]
+fn world_plan(_platform: Platform, _world: &WorldPrograms) -> RenderResult<Vec<Planned>> {
+    Ok(Vec::new())
+}
+
+// Every engine artifact `platform`'s backend fetches by name, as a player
+// assembles it.
 pub(crate) fn plan(platform: Platform) -> RenderResult<Vec<Planned>> {
     if platform == Platform::WebGpu {
         return Ok(WEBGPU.plan(&concinnity_engine::render::shader::programs::web::TABLE));
@@ -63,14 +90,16 @@ pub(crate) fn plan(platform: Platform) -> RenderResult<Vec<Planned>> {
     )))
 }
 
-/// One built-in artifact as a player fetches it: the name it is looked up by,
-/// the exact source a shipped copy must have been compiled from, and how that
-/// source compiles. A native backend's runtime fetch and an export's
-/// precompile both build it through the same constructor, so the two cannot
-/// key different text; the WebGPU backend checks a shipped program against
+/// One artifact as a player fetches it: the name it is looked up by, the exact
+/// source a shipped copy must have been compiled from, and how that source
+/// compiles. For a built-in program, a native backend's runtime fetch and an
+/// export's precompile both build it through the same constructor, so the two
+/// cannot key different text; the WebGPU backend checks a shipped program against
 /// the engine's own assembly instead, which a test holds to the same text.
 pub(crate) struct Planned {
     pub(crate) name: String,
+    /// What errors call it.
+    pub(crate) label: String,
     pub(crate) source: String,
     pub(crate) compile: Compile,
 }
@@ -104,7 +133,7 @@ impl Planned {
                 target,
             } => crate::shader::compile::compile(file, entry, &self.source, target),
             #[cfg(backend_metal)]
-            Compile::Msl => crate::metal::msl_cache::compile_to_metallib(&self.source, &self.name),
+            Compile::Msl => crate::metal::msl_cache::compile_to_metallib(&self.source),
         }
     }
 }

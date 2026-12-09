@@ -1,13 +1,12 @@
 //! Runtime blob access: the state root's `data/` path layout, the payload
 //! residency store, and all blob file I/O. `concinnity_engine::blob` owns the
-//! format contract (schema, header, version, bytes <-> metadata) and is
+//! format contract (schema, header, stamp, bytes <-> metadata) and is
 //! deliberately I/O-free, so every read below is `fs` here plus a pure parse
 //! there. Blob data is read-only at runtime; concinnity-cook writes what
 //! `concinnity_engine::blob::encode_cnb` returns.
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
 
 use concinnity_core::math::SaturatingFrom;
 pub use concinnity_engine::blob::{BLOB_MAGIC, HEADER_SIZE, WorldManifest};
@@ -18,26 +17,8 @@ mod error;
 
 pub use error::BlobLoadError;
 
-pub use concinnity_engine::SCHEMA_VERSION;
-pub use concinnity_engine::blob::{BlobAssetDef, BlobMeta, ResourceRecord};
+pub use concinnity_engine::blob::{BlobAssetDef, BlobMeta, ResourceRecord, world_stamp};
 pub use data::BlobData;
-
-// The primary blob this process reads, named by whatever anchored it. Process
-// state because payloads stream off disk long after startup: a locator resolved
-// mid-frame has no caller to carry the layout down from.
-fn anchored_primary() -> &'static Mutex<Option<PathBuf>> {
-    static PRIMARY: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
-    PRIMARY.get_or_init(|| Mutex::new(None))
-}
-
-// Anchor the process's blob layout on `primary`: that file is blob 0 and its
-// siblings named by index are the overflow payload blobs. Reached only through
-// `load_raw_at`, so a process addresses the blobs it actually opened.
-fn anchor(primary: &Path) {
-    *anchored_primary()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(primary.to_path_buf());
-}
 
 // Blob 0 is the primary blob; every other index names an overflow sibling.
 const PRIMARY_INDEX: u32 = 0;
@@ -49,32 +30,31 @@ pub fn primary_in(data_dir: &Path) -> PathBuf {
     data_dir.join(PRIMARY_INDEX.to_string())
 }
 
-/// Format a blob file path for a given index. Blob 0 is the primary blob
-/// [`load_raw_at`] opened (the metadata block plus the first payload section);
-/// higher indices are overflow payload blobs, which are always its siblings.
-/// The format crate is path-agnostic; this layout knowledge stays here.
-///
-/// `None` before any load, so there is no layout to resolve against.
-pub fn blob_path(index: u32) -> Option<PathBuf> {
-    let primary = anchored_primary()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-    resolve_blob_path(primary.as_deref(), index)
+/// The files a world was loaded from: its primary blob, and the overflow
+/// payload blobs, which are always its siblings named by index. A world read
+/// from files holds its own, so a payload streamed long after the load is read
+/// from the blobs that world came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobLayout {
+    primary: PathBuf,
 }
 
-// Pure resolution split out so the sibling naming is unit-testable without the
-// process-global anchor.
-fn resolve_blob_path(primary: Option<&Path>, index: u32) -> Option<PathBuf> {
-    let primary = primary?;
-    Some(if index == PRIMARY_INDEX {
-        primary.to_path_buf()
-    } else {
-        primary
-            .parent()
-            .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
-            .join(index.to_string())
-    })
+impl BlobLayout {
+    /// The layout around the primary blob `primary`.
+    pub fn at(primary: &Path) -> Self {
+        Self {
+            primary: primary.to_path_buf(),
+        }
+    }
+
+    /// The file of blob `index`: the primary blob for 0, else its sibling.
+    pub fn path(&self, index: u32) -> PathBuf {
+        if index == PRIMARY_INDEX {
+            self.primary.clone()
+        } else {
+            self.primary.with_file_name(index.to_string())
+        }
+    }
 }
 
 /// Read and deserialize a blob's metadata section (component defs + resource
@@ -118,7 +98,7 @@ fn read_file(path: &Path) -> Result<Vec<u8>, BlobLoadError> {
 // its manifest does not match its records, since every count a loader sizes by
 // comes from the manifest.
 fn parse_primary(image: &[u8]) -> Result<(BlobMeta, usize), BlobError> {
-    let (meta, payload_start) = parse_cnb::<BlobMeta>(SCHEMA_VERSION, image)?;
+    let (meta, payload_start) = parse_cnb::<BlobMeta>(world_stamp(), image)?;
     meta.verify_manifest()?;
     Ok((meta, payload_start))
 }
@@ -140,11 +120,9 @@ fn overflow_section(mut image: Vec<u8>) -> Vec<u8> {
     image
 }
 
-/// Load the blob file at `primary` and the payload store around it, anchoring
-/// the process's blob layout on it, so a world written to `data/0` reads
-/// `data/1`, `data/2`, ... beside it. The anchor outlives the call because
-/// payloads stream off disk long after startup: a locator resolved mid-frame
-/// has no caller to carry the layout down from.
+/// Load the blob file at `primary` and the payload store around it, so a world
+/// written to `data/0` reads `data/1`, `data/2`, ... beside it. The store keeps
+/// the [`BlobLayout`] it was read through.
 ///
 /// Only blob 0's payload section is read here; overflow blobs (named by the
 /// manifest's `max_blob_index`) start unloaded and `BlobData::read()` pulls
@@ -156,8 +134,12 @@ fn overflow_section(mut image: Vec<u8>) -> Vec<u8> {
 ///
 /// Returns an error if a blob file cannot be read or does not parse.
 pub fn load_raw_at(primary: &Path) -> Result<(BlobMeta, BlobData), BlobLoadError> {
-    anchor(primary);
-    load_raw_from(blob_path)
+    let (meta, blob0_payload) = split_primary(read_file(primary)?)
+        .map_err(|source| BlobLoadError::format(primary, source))?;
+    tracing::debug!("Loaded blob 0 payload ({} bytes)", blob0_payload.len());
+    let max_index = meta.manifest.max_blob_index;
+    let blob_data = BlobData::from_blob_files(BlobLayout::at(primary), blob0_payload, max_index);
+    Ok((meta, blob_data))
 }
 
 /// How many blob files the world whose primary blob is `primary` spans,
@@ -179,8 +161,8 @@ pub fn blobs_spanned(primary: &[u8]) -> Result<u32, BlobLoadError> {
 /// them holds them: `blobs[0]` is the primary blob and each further entry the
 /// overflow blob of that index ([`blobs_spanned`] says how many). Every
 /// payload section stays resident, since there is no file to read it back
-/// from, so the store is not disk-backed. Nothing is anchored and no path is
-/// read. Blobs past the ones the world spans are dropped with a warning.
+/// from, so the store has no [`BlobLayout`]. Blobs past the ones the world
+/// spans are dropped with a warning.
 ///
 /// # Errors
 ///
@@ -222,66 +204,23 @@ pub fn load_raw_in_memory(blobs: Vec<Vec<u8>>) -> Result<(BlobMeta, BlobData), B
     Ok((meta, BlobData::new(sections)))
 }
 
-// `load_raw_at` against an injected layout, so the eager/deferred split can be
-// exercised without the process-global data-dir anchor.
-fn load_raw_from(
-    blob_path: impl Fn(u32) -> Option<PathBuf>,
-) -> Result<(BlobMeta, BlobData), BlobLoadError> {
-    let primary = blob_path(0).ok_or(BlobLoadError::NoStateRoot)?;
-    let (meta, blob0_payload) = split_primary(read_file(&primary)?)
-        .map_err(|source| BlobLoadError::format(&primary, source))?;
-    tracing::debug!("Loaded blob 0 payload ({} bytes)", blob0_payload.len());
-    let overflow_paths = (1..=meta.manifest.max_blob_index)
-        .map(|i| blob_path(i).ok_or(BlobLoadError::NoStateRoot))
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let blob_data = BlobData::from_blob_files(blob0_payload, overflow_paths);
-    Ok((meta, blob_data))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use concinnity_engine::blob::encode_cnb;
 
     #[test]
-    fn an_anchored_primary_owns_blob_zero_and_its_siblings() {
+    fn a_layout_names_the_primary_and_its_siblings() {
         // Blob 0 is the file named verbatim (whatever it is called); every
         // overflow blob is its sibling named by index. Built through `join` so
         // the separator is the platform's.
-        let primary = Path::new("out").join("blobs").join("0");
-        assert_eq!(
-            resolve_blob_path(Some(&primary), 0).as_deref(),
-            Some(primary.as_path())
-        );
-        assert_eq!(
-            resolve_blob_path(Some(&primary), 2),
-            Some(Path::new("out").join("blobs").join("2"))
-        );
+        let primary = Path::new("out").join("blobs").join("world.blob");
+        let layout = BlobLayout::at(&primary);
+        assert_eq!(layout.path(0), primary);
+        assert_eq!(layout.path(2), Path::new("out").join("blobs").join("2"));
 
         // A bare file name hangs its siblings off the working directory.
-        assert_eq!(
-            resolve_blob_path(Some(Path::new("0")), 1).as_deref(),
-            Some(Path::new("1"))
-        );
-
-        // A state tree's `data/` is just a primary named `<tree>/data/0`, so
-        // the overflow blobs land beside it the same way.
-        let tree = crate::store::paths::StateTree::at(Path::new("/proj"));
-        let data = tree.data_dir().join("0");
-        assert_eq!(
-            resolve_blob_path(Some(&data), 3),
-            Some(tree.data_dir().join("3"))
-        );
-    }
-
-    // With nothing anchored there is no layout to resolve against, which is
-    // what turns a blob read into `NoStateRoot` rather than a read of some path
-    // relative to the working directory.
-    #[test]
-    fn without_an_anchor_there_is_no_path() {
-        assert_eq!(resolve_blob_path(None, 0), None);
-        assert_eq!(resolve_blob_path(None, 3), None);
+        assert_eq!(BlobLayout::at(Path::new("0")).path(1), Path::new("1"));
     }
 
     // A file that was read but cannot be used is not a disk failure, and the
@@ -337,7 +276,7 @@ mod tests {
     fn payload_section_start_skips_header_and_meta() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("0");
-        let image = encode_cnb(SCHEMA_VERSION, &BlobMeta::default(), b"payloadbytes").unwrap();
+        let image = encode_cnb(world_stamp(), &BlobMeta::default(), b"payloadbytes").unwrap();
         fs::write(&path, &image).unwrap();
 
         let start = payload_section_start(&path).expect("section start");
@@ -363,10 +302,10 @@ mod tests {
         use concinnity_engine::ecs::PayloadLocator;
 
         let dir = tempfile::tempdir().unwrap();
-        let path_for = |idx: u32| Some(dir.path().join(idx.to_string()));
+        let layout = BlobLayout::at(&primary_in(dir.path()));
 
         // Blob 0: one def whose payload lives in overflow blob 1. The manifest
-        // is derived exactly as cook derives it; `load_raw_from` trusts its
+        // is derived exactly as cook derives it; `load_raw_at` trusts its
         // `max_blob_index` to name the overflow file.
         let defs = vec![BlobAssetDef {
             name: None,
@@ -387,21 +326,21 @@ mod tests {
             physics_budget: None,
         };
         fs::write(
-            path_for(0).unwrap(),
-            encode_cnb(SCHEMA_VERSION, &meta, b"primary").unwrap(),
+            layout.path(0),
+            encode_cnb(world_stamp(), &meta, b"primary").unwrap(),
         )
         .unwrap();
         fs::write(
-            path_for(1).unwrap(),
-            encode_cnb(SCHEMA_VERSION, &BlobMeta::default(), b"overflow").unwrap(),
+            layout.path(1),
+            encode_cnb(world_stamp(), &BlobMeta::default(), b"overflow").unwrap(),
         )
         .unwrap();
 
-        let (meta, mut bd) = load_raw_from(path_for).expect("load");
+        let (meta, mut bd) = load_raw_at(&layout.path(0)).expect("load");
         assert_eq!(meta.defs.len(), 1);
         assert!(meta.resources.is_empty());
         assert_eq!(meta.manifest.component_counts, vec![(1, 1)]);
-        assert!(bd.disk_backed());
+        assert_eq!(bd.layout(), Some(&layout));
         // Blob 0 resident, blob 1 deferred until its first read.
         assert!(bd.is_loaded(0));
         assert!(!bd.is_loaded(1));
@@ -434,8 +373,8 @@ mod tests {
             physics_budget: None,
         };
         (
-            encode_cnb(SCHEMA_VERSION, &meta, b"primary").unwrap(),
-            encode_cnb(SCHEMA_VERSION, &BlobMeta::default(), b"overflow").unwrap(),
+            encode_cnb(world_stamp(), &meta, b"primary").unwrap(),
+            encode_cnb(world_stamp(), &BlobMeta::default(), b"overflow").unwrap(),
         )
     }
 
@@ -445,7 +384,7 @@ mod tests {
         assert_eq!(blobs_spanned(&primary).expect("spanned"), 2);
         let (meta, mut bd) = load_raw_in_memory(vec![primary, overflow]).expect("load");
         assert_eq!(meta.defs.len(), 2);
-        assert!(!bd.disk_backed());
+        assert_eq!(bd.layout(), None);
         assert!(bd.is_loaded(0));
         assert!(bd.is_loaded(1));
         let in_primary = meta.defs[0].payload.clone().unwrap();
@@ -474,7 +413,7 @@ mod tests {
             defs,
             ..BlobMeta::default()
         };
-        let primary = encode_cnb(SCHEMA_VERSION, &meta, b"").unwrap();
+        let primary = encode_cnb(world_stamp(), &meta, b"").unwrap();
         assert_eq!(blobs_spanned(&primary).expect("spanned"), u32::MAX);
         assert!(matches!(
             load_raw_in_memory(vec![primary]),
@@ -487,7 +426,7 @@ mod tests {
     fn a_manifest_that_does_not_match_its_records_is_refused() {
         let mut meta = BlobMeta::default();
         meta.manifest.max_blob_index = 3;
-        let primary = encode_cnb(SCHEMA_VERSION, &meta, b"").unwrap();
+        let primary = encode_cnb(world_stamp(), &meta, b"").unwrap();
         assert!(matches!(
             load_raw_in_memory(vec![primary]),
             Err(BlobLoadError::FormatInMemory {
@@ -540,15 +479,5 @@ mod tests {
             "{error:?}"
         );
         assert!(std::error::Error::source(&error).is_some());
-    }
-
-    // A layout that resolves to nothing is the uninstalled-state-root case, and
-    // it has to name itself rather than folding onto a file-not-found.
-    #[test]
-    fn load_raw_without_a_layout_reports_no_state_root() {
-        assert!(matches!(
-            load_raw_from(|_| None),
-            Err(BlobLoadError::NoStateRoot)
-        ));
     }
 }

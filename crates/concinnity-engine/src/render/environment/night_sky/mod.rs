@@ -88,6 +88,7 @@ pub(crate) use stars::LIMIT_RANGE;
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct NightSky {

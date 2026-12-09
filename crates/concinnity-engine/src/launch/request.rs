@@ -75,12 +75,12 @@ impl LaunchRequest {
         if let Some(preset) = self
             .args
             .graphics_quality
-            .or(stored.graphics.quality_preset)
+            .or(stored.graphics.graphics_quality)
         {
             return preset;
         }
         let mut seeded = stored.clone();
-        seeded.graphics.quality_preset = Some(QualityPreset::Auto);
+        seeded.graphics.graphics_quality = Some(QualityPreset::Auto);
         seeded.store_changed(resources);
         QualityPreset::Auto
     }
@@ -103,7 +103,7 @@ impl LaunchRequest {
     pub fn session_overrides(&self) -> UserGraphicsSettings {
         let args = &self.args;
         UserGraphicsSettings {
-            quality_preset: args.graphics_quality,
+            graphics_quality: args.graphics_quality,
             graphics_api: args.graphics_api,
             vsync: args.vsync,
             fps_cap: args.limit_fps,
@@ -234,11 +234,11 @@ mod tests {
             QualityPreset::Auto
         );
         let seeded = resources.get::<StoredSettings>().expect("seeded store");
-        assert_eq!(seeded.graphics.quality_preset, Some(QualityPreset::Auto));
+        assert_eq!(seeded.graphics.graphics_quality, Some(QualityPreset::Auto));
         assert_eq!(resources.get::<SettingsRevision>().map(|r| r.0), Some(1));
 
         let mut stored = StoredSettings::default();
-        stored.graphics.quality_preset = Some(QualityPreset::Low);
+        stored.graphics.graphics_quality = Some(QualityPreset::Low);
         let mut untouched = Resources::default();
         assert_eq!(
             unset.resolve_quality_preset(&stored, &mut untouched),

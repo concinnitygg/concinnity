@@ -8,20 +8,37 @@ use concinnity_core::math::SaturatingFrom;
 
 use crate::ecs::StepResult;
 use crate::profile::RenderStats;
-use crate::render::backend::error::RenderError;
+use crate::render::backend::error::{RenderError, RenderResult};
 use crate::render::backend::{FrameParams, RenderBackend, SkinnedFrame};
 use crate::render::frame::ops::ReplayOutcome;
 use crate::render::frame::snapshot::{RenderSnapshot, SceneOp};
 
 mod go_timing;
+#[cfg(feature = "test-support")]
+mod lose_device;
 mod pace;
 mod policy;
 
 pub use go_timing::GoTiming;
+#[cfg(feature = "test-support")]
+pub use lose_device::lose_device_on_next_draw;
 pub use pace::{FramePace, PaceWait};
 pub use policy::FramePolicy;
 
 use policy::FrameAction;
+
+/// What ended a run from the submit side. The graphics system leaves it in the
+/// world as a resource when it stops the run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StopCause {
+    /// The player closed the window.
+    WindowClosed,
+    /// Too many frames in a row failed to draw.
+    FramesFailed,
+    /// The device was lost, with its detail: the queue can never signal, so no
+    /// caller may `wait_idle` on the way out.
+    DeviceLost(String),
+}
 
 /// What one frame's submission produced, applied to the world after the
 /// backend is parked again.
@@ -34,21 +51,28 @@ pub struct SubmitOutcome {
     /// What the snapshot's op replay produced (failures to roll back), plus
     /// memory pressure from an upload or the draw.
     pub replay: ReplayOutcome,
-    /// The stop was a device loss, with its detail: the queue can never
-    /// signal, so no caller may `wait_idle` on the way out.
-    pub device_lost: Option<String>,
+    /// Why the run stops, `None` while it goes on.
+    pub stopped: Option<StopCause>,
     /// The frame policy dropped the draw, so nothing this snapshot carried
     /// reached the GPU.
     pub skipped: bool,
 }
 
 impl SubmitOutcome {
-    fn stop(replay: ReplayOutcome) -> Self {
+    /// The detail of the device loss that ended the run, if one did.
+    pub fn device_lost(&self) -> Option<&str> {
+        match &self.stopped {
+            Some(StopCause::DeviceLost(detail)) => Some(detail),
+            _ => None,
+        }
+    }
+
+    fn stop(replay: ReplayOutcome, cause: StopCause) -> Self {
         Self {
             result: StepResult::Stop,
             render_stats: None,
             replay,
-            device_lost: None,
+            stopped: Some(cause),
             skipped: false,
         }
     }
@@ -73,11 +97,8 @@ pub fn submit(
     // A tolerated op that lost the device leaves nothing to draw on.
     if let Some(e) = &replay.device_lost {
         tracing::error!("device lost during replay, stopping: {e}");
-        let device_lost = Some(e.to_string());
-        return SubmitOutcome {
-            device_lost,
-            ..SubmitOutcome::stop(replay)
-        };
+        let cause = StopCause::DeviceLost(e.to_string());
+        return SubmitOutcome::stop(replay, cause);
     }
 
     backend
@@ -93,7 +114,7 @@ pub fn submit(
     if backend.window_mut().window_closed() {
         tracing::info!("window closed");
         backend.wait_idle();
-        return SubmitOutcome::stop(replay);
+        return SubmitOutcome::stop(replay, StopCause::WindowClosed);
     }
 
     if !snap.models.is_empty() {
@@ -131,7 +152,7 @@ pub fn submit(
     // are in the input state before the sample taken after the draw.
     backend.update_view(snap.frame.view);
     let mut skipped = false;
-    match backend.draw_frame(FrameParams {
+    let params = FrameParams {
         elapsed: snap.frame.elapsed,
         water_time: snap.frame.water_time,
         fov_y_radians: snap.frame.fov_y_radians,
@@ -158,7 +179,8 @@ pub fn submit(
         prop_probe: snap.frame.prop_probe,
         input_sampled_us: snap.frame.input_sampled_us,
         capture: snap.capture.as_deref(),
-    }) {
+    };
+    match draw(|| backend.draw_frame(params)) {
         Ok(()) => {
             policy.frame_succeeded();
             // Logged once the reset reaches the GPU: a dropped frame's is
@@ -173,17 +195,15 @@ pub fn submit(
                 FrameAction::SkipFrame => skipped = true,
                 FrameAction::Shutdown => {
                     backend.wait_idle();
-                    return SubmitOutcome::stop(replay);
+                    return SubmitOutcome::stop(replay, StopCause::FramesFailed);
                 }
                 // The device no longer services work; waiting for it to idle
                 // would block on a queue that can never signal, so stop
                 // without draining.
                 FrameAction::ShutdownDeviceLost => {
                     tracing::error!("device lost, stopping: {}", e);
-                    return SubmitOutcome {
-                        device_lost: Some(e.to_string()),
-                        ..SubmitOutcome::stop(replay)
-                    };
+                    let cause = StopCause::DeviceLost(e.to_string());
+                    return SubmitOutcome::stop(replay, cause);
                 }
             }
         }
@@ -206,9 +226,18 @@ pub fn submit(
         result: StepResult::Continue,
         render_stats: Some(render_stats),
         replay,
-        device_lost: None,
+        stopped: None,
         skipped,
     }
+}
+
+// Draw with `frame`, unless a test asked for the device to be lost instead.
+fn draw(frame: impl FnOnce() -> RenderResult<()>) -> RenderResult<()> {
+    #[cfg(feature = "test-support")]
+    if let Some(lost) = lose_device::take() {
+        return Err(lost);
+    }
+    frame()
 }
 
 #[cfg(test)]

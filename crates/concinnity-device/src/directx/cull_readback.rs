@@ -1,8 +1,8 @@
 //! Per-object cull-status readback for the D3D12 backend. The `cull-status`
-//! debug tool call routes here (via
-//! `CullReadback::read_cull_status`) to copy the GPU-driven cull's status
-//! buffer for the most recently submitted frame into a READBACK-heap buffer and
-//! hand back one `CullStatus` value per live cull record.
+//! verb routes here (via `CullReadback::read_cull_status`) to copy the
+//! GPU-driven cull's status buffer for the most recently submitted frame into a
+//! READBACK-heap buffer and hand back one `CullStatus` value per live cull
+//! record.
 //!
 //! This is the only observable record of what the cull decided: the submitted
 //! draw-call count is CPU-side and does not move when the GPU rejects an object,

@@ -8,7 +8,7 @@ use crate::render::post::ssgi;
 /// global-illumination bounce on top.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[derive(Default, Vocabulary)]
+#[derive(Default, Vocabulary, crate::blob::BlobForm)]
 pub enum IndirectTechnique {
     /// Image-based lighting only.
     #[default]

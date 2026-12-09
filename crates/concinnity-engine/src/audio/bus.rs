@@ -7,7 +7,17 @@ use crate::components::Vocabulary;
 /// Every sound routes through one of three buses under the master output:
 /// `music` for looping tracks, `sfx` for effects and positional emitters, and
 /// `voice` for dialogue. Each bus has its own volume in the settings menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Vocabulary)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    Vocabulary,
+    crate::blob::BlobForm,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum AudioBus {
     /// Looping music tracks.

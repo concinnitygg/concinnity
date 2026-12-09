@@ -53,6 +53,7 @@ pub(super) fn cull_encode_source(hot_reload: bool) -> Cow<'static, str> {
 pub(super) fn cull_encode_planned(hot_reload: bool) -> crate::shader::shipped::Planned {
     crate::shader::shipped::Planned {
         name: CULL_ENCODE.to_string(),
+        label: CULL_ENCODE.to_string(),
         source: cull_encode_source(hot_reload).into_owned(),
         compile: crate::shader::shipped::Compile::Msl,
     }
@@ -87,10 +88,11 @@ fn world_msl<'a>(
     crate::shader::surface_source::artifact(programs, program, req, crate::shader::compile::cooked)
 }
 
-fn world_label(program: &surface::Program) -> String {
+// `program`'s entry and the gates that tell apart the variants sharing it.
+pub(super) fn gated_entry(program: &surface::Program) -> String {
     match program.gates {
-        [] => format!("world shader {}", program.entry),
-        gates => format!("world shader {} {}", program.entry, gates.join(" ")),
+        [] => program.entry.to_string(),
+        gates => format!("{} {}", program.entry, gates.join(" ")),
     }
 }
 
@@ -103,7 +105,8 @@ pub(super) fn world_function(
     program: &surface::Program,
 ) -> RenderResult<Retained<ProtocolObject<dyn objc2_metal::MTLFunction>>> {
     let msl = world_msl(programs, program, hot_reload)?;
-    super::msl_cache::cooked_function(device, &msl, program.entry, &world_label(program))
+    let label = format!("world shader {}", gated_entry(program));
+    super::msl_cache::cooked_function(device, &msl, program.entry, &label)
 }
 
 // Load a MTLLibrary from raw .metallib bytes via a DispatchData.

@@ -19,7 +19,15 @@ use alloc::vec::Vec;
 ///
 /// All pixel fields are in the same reference-space coordinates as the Screen's
 /// other UI (see the overlay scaling notes on [`MainMenu`](#mainmenu)).
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct ScrollPanel {
     /// [Screen](#screen) this panel belongs to. The panel is only live while
@@ -63,6 +71,7 @@ pub struct ScrollPanel {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct ScrollRow {
@@ -92,7 +101,15 @@ impl RefTarget for ScrollElement {
 }
 
 /// A collapsible group of rows inside a [`ScrollPanel`](#scrollpanel).
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct ScrollGroup {
     /// Whether the group starts collapsed (its body rows hidden). A group with

@@ -1,29 +1,24 @@
-//! Tests that touch process-global state -- the session's open project and the
-//! asset-name interner -- must not run concurrently, because Cargo runs a
-//! binary's tests in parallel threads within one process.
-//!
-//! The guard is the workspace's one process-global lock, shared with every
-//! other crate's tests rather than kept as a second, private lock.
+//! Tests that touch process-global state: the session's open project and the
+//! working directory. Each owns its process, which cargo-nextest gives it.
 
 use concinnity_host::store::paths::StateTree;
-pub(crate) fn lock() -> concinnity_testing::ExclusiveAccess {
+
+// Own the process for this test, with test logging and no windows.
+pub(crate) fn own_process() {
     prepare();
-    concinnity_testing::exclusive()
+    concinnity_testing::own_process();
 }
 
-// The same exclusive access, with the working directory moved into a fresh
-// tree of the guard's own. Dropping the guard puts the old directory back
-// before the tree is removed -- on a panic too -- so a failed test never leaves
-// the rest of the binary inside a directory that no longer exists.
+// The working directory moved into a fresh tree, put back on drop.
 //
 // The one way a test here moves the working directory: never call
 // `set_current_dir` by hand.
-pub(crate) fn in_temp_cwd() -> concinnity_testing::GlobalState {
+pub(crate) fn in_temp_cwd() -> concinnity_testing::TempCwd {
     prepare();
-    concinnity_testing::GlobalState::acquire().with_cwd()
+    concinnity_testing::TempCwd::enter()
 }
 
-// What every guard here sets up before taking the lock.
+// What every test here that owns its process sets up.
 #[expect(
     clippy::let_underscore_must_use,
     reason = "the first install of the test subscriber wins"
@@ -45,10 +40,9 @@ fn prepare() {
 // writable roots are this process's own directory, emptied when it first asks:
 // the blobs, the editor's session store, the saves and the settings are state,
 // not cache, and a test that inherited them would assert against what another
-// left. Per process rather than per machine because the guard below is per
-// process, so under a runner that gives each test one -- `cargo nextest` --
-// nothing here excludes the test in the process beside it.
+// left. Per process rather than per machine, since each test owns its process.
 pub(crate) fn isolate_state_dir() {
+    own_process();
     crate::project::open(
         StateTree::at(concinnity_testing::shared_state_dir("concinnity-dev-tests")).with_cache(
             concinnity_testing::shared_cache_dir("concinnity-dev-tests-cache"),

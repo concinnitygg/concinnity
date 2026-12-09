@@ -1,14 +1,14 @@
 //! `cn export`: package one application for distribution. Builds it (reusing
 //! the normal build cache), then assembles a self-contained bundle: the
 //! runtime player executable beside the application's `data/`, which holds its
-//! compiled blobs and its engine shaders compiled ahead of time, in a flat
+//! compiled blobs and the shaders compiled ahead of time, in a flat
 //! layout the shipped runtime resolves relative to its own executable. On macOS
 //! the bundle is a proper `.app` (optionally wrapped in a `.dmg`); elsewhere it
 //! is a folder. The result is archived to a `.zip` by default.
 //!
 //! The player is the prebuilt `concinnity-player` binary that ships beside the
-//! `cn`/`concinnity` executable; export copies it rather than compiling, so a
-//! user needs no build toolchain and no engine source. Because the runtime is a
+//! exporting executable; export copies it rather than compiling, so a user
+//! needs no build toolchain and no engine source. Because the runtime is a
 //! single compiled binary, a bundle targets exactly the platform this `cn` was
 //! built for (host-only for now; see the --platform check).
 
@@ -23,6 +23,7 @@ mod shaders;
 #[cfg(test)]
 mod tests;
 mod web;
+mod world_programs;
 
 use concinnity_cook::authoring::world::WorldSource;
 use concinnity_cook::platform::PlatformSet;
@@ -37,6 +38,7 @@ use runtime::{
     runtime_binary_path, verify_runtime_backend, verify_runtime_shader_stamp,
 };
 use shaders::compile_shipped_shaders;
+use world_programs::read_world_programs;
 
 // Resolved naming/metadata for the exported app.
 struct AppMeta {
@@ -109,9 +111,20 @@ pub(crate) fn export(options: &ExportOptions<'_>) -> io::Result<()> {
         return Err(dmg_unsupported());
     }
     match destination {
-        Destination::Web => web::export(&app, out_dir, make_zip),
+        Destination::Web => web::export(&app, out_dir, make_zip).map(drop),
         Destination::Host => export_native(&app, out_dir, make_zip, dmg),
     }
+}
+
+/// Export `target` for the web into a folder under `out_dir`, unzipped, and
+/// return that folder.
+pub(crate) fn export_web_folder(target: &Target<'_>, out_dir: &Path) -> io::Result<PathBuf> {
+    let app = AppChoice {
+        target,
+        name: None,
+        version: None,
+    };
+    web::export(&app, out_dir, false)
 }
 
 // The application an export builds, and the name and version overrides.
@@ -126,17 +139,23 @@ struct Built {
     meta: AppMeta,
     // The project's data directory, holding the built blobs.
     data_dir: PathBuf,
-    // The engine shaders compiled for the player's platforms.
+    // The shaders compiled for the player's platforms.
     shaders: Vec<u8>,
 }
 
 // Build `app` like `cn cook` (validating, compiling, writing the blobs and
-// cook-lock.json, reusing the build cache) for `targets`, compile the engine
-// shaders for them, and read the application's metadata.
+// cook-lock.json, reusing the build cache) for `targets`, compile the shaders a
+// player needs for them, and read the application's metadata.
 fn build_app(app: &AppChoice<'_>, targets: PlatformSet) -> io::Result<Built> {
     let world_path = app.target.resolve()?;
     crate::authoring::build_world_file_for(&world_path, targets)?;
-    let shaders = compile_shipped_shaders(targets)?;
+    let data_dir = crate::project::data_dir().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "no project state directory to read the built blobs from",
+        )
+    })?;
+    let shaders = compile_shipped_shaders(targets, &read_world_programs(&data_dir)?)?;
 
     let content = fs::read_to_string(&world_path)?;
     let root = crate::project::content_root();
@@ -145,12 +164,6 @@ fn build_app(app: &AppChoice<'_>, targets: PlatformSet) -> io::Result<Built> {
         app.name,
         app.version,
     )?;
-    let data_dir = crate::project::data_dir().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            "no project state directory to read the built blobs from",
-        )
-    })?;
     Ok(Built {
         meta,
         data_dir,

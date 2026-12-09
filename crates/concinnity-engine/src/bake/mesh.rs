@@ -10,39 +10,62 @@ use alloc::vec::Vec;
 use crate::components::VertexData;
 use crate::geometry::{Vert, compute_tangents};
 use concinnity_core::math::sqrt;
-use concinnity_core::math::vec3::{add_assign, face_normal, normalize};
+use concinnity_core::math::vec3::{
+    MIN_DIRECTION_LEN, add_assign, face_normal, normalize, try_normalize,
+};
 
 // Tangent-bearing vertex form the payload serializer packs:
 // position, normal, tangent, color, uv.
 type VertT = ([f32; 3], [f32; 3], [f32; 3], [f32; 3], [f32; 2]);
 
-/// Derive the generator-form vertices of raw `Mesh` geometry: each vertex
-/// takes the normalized sum of the face normals of the triangles that share
-/// it, so a vertex the triangles of one flat face own is flat-shaded and one
-/// shared across a curve is smooth.
+/// The unit normal of every vertex, given each one's position and authored
+/// normal. A vertex with no usable authored normal takes the normalized sum of
+/// the face normals of the triangles that share it, so a vertex the triangles
+/// of one flat face own is flat-shaded and one shared across a curve is smooth.
+///
+/// # Errors
+///
+/// Returns an error if a triangle indexes past the vertex list.
+pub fn vertex_normals(
+    vertices: &[([f32; 3], Option<[f32; 3]>)],
+    indices: &[u16],
+) -> Result<Vec<[f32; 3]>, String> {
+    let mut normals = alloc::vec![[0.0f32; 3]; vertices.len()];
+    for (t, tri) in indices.as_chunks::<3>().0.iter().enumerate() {
+        let corners = tri.map(usize::from);
+        if corners.iter().any(|&c| c >= vertices.len()) {
+            return Err(format!(
+                "triangle {t} indexes past the {} vertices",
+                vertices.len()
+            ));
+        }
+        let [a, b, c] = corners.map(|c| vertices[c].0);
+        let n = face_normal(a, b, c);
+        for corner in corners {
+            add_assign(&mut normals[corner], n);
+        }
+    }
+    for (normal, (_, authored)) in normals.iter_mut().zip(vertices) {
+        *normal = authored
+            .and_then(|n| try_normalize(n, MIN_DIRECTION_LEN))
+            .unwrap_or_else(|| normalize(*normal));
+    }
+    Ok(normals)
+}
+
+/// The generator-form vertices of raw `Mesh` geometry, with each normal
+/// resolved by [`vertex_normals`].
 ///
 /// # Errors
 ///
 /// Returns an error if a triangle indexes past the vertex list.
 pub fn vertices_from_data(data: &[VertexData], indices: &[u16]) -> Result<Vec<Vert>, String> {
-    let mut normals = alloc::vec![[0.0f32; 3]; data.len()];
-    for (t, tri) in indices.as_chunks::<3>().0.iter().enumerate() {
-        let [ia, ib, ic] = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
-        if ia >= data.len() || ib >= data.len() || ic >= data.len() {
-            return Err(format!(
-                "triangle {t} indexes past the {} vertices",
-                data.len()
-            ));
-        }
-        let n = face_normal(data[ia].pos, data[ib].pos, data[ic].pos);
-        add_assign(&mut normals[ia], n);
-        add_assign(&mut normals[ib], n);
-        add_assign(&mut normals[ic], n);
-    }
+    let placed: Vec<_> = data.iter().map(|v| (v.pos, v.normal)).collect();
+    let normals = vertex_normals(&placed, indices)?;
     Ok(data
         .iter()
         .zip(normals)
-        .map(|(v, n)| (v.pos, normalize(n), v.color, v.uv))
+        .map(|(v, n)| (v.pos, n, v.color, v.uv))
         .collect())
 }
 
@@ -184,6 +207,7 @@ mod tests {
             pos,
             color: [1.0; 3],
             uv: [0.0; 2],
+            normal: None,
         };
         // Two triangles sharing the edge 0-1, one facing +Z and one +Y, so the
         // shared vertices average and the others stay flat.
@@ -202,11 +226,23 @@ mod tests {
     }
 
     #[test]
+    fn an_authored_normal_replaces_the_derived_one_unless_it_has_no_direction() {
+        let verts = [
+            ([0.0, 0.0, 0.0], Some([0.0, 3.0, 0.0])),
+            ([1.0, 0.0, 0.0], Some([0.0; 3])),
+            ([0.0, 1.0, 0.0], Some([f32::NAN, 0.0, 0.0])),
+        ];
+        let normals = vertex_normals(&verts, &[0, 1, 2]).unwrap();
+        assert_eq!(normals, [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]]);
+    }
+
+    #[test]
     fn a_triangle_past_the_vertex_list_is_an_error() {
         let vd = VertexData {
             pos: [0.0; 3],
             color: [1.0; 3],
             uv: [0.0; 2],
+            normal: None,
         };
         let err = vertices_from_data(&[vd.clone(), vd.clone(), vd], &[0, 1, 3]).unwrap_err();
         assert!(err.contains("triangle 0"), "{err}");

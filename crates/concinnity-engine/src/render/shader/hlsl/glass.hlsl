@@ -94,7 +94,7 @@ Texture2D<float4> planar_reflection : register(t3);
 // The mirror is drawn at the frame's pre-exposure; this returns it absolute.
 float3 planar_sample(float2 uv)
 {
-    return planar_reflection.Sample(planar_reflection_sampler, uv).rgb / pre_exposure();
+    return planar_reflection.SampleLevel(planar_reflection_sampler, uv, 0.0).rgb / pre_exposure();
 }
 
 #ifdef GLASS_RT
@@ -103,6 +103,7 @@ float3 planar_sample(float2 uv)
 #define LEVEL_LAYER_FLOOR
 {RT_TRACE}
 
+{REFLECTION_HIT}
 {GLASS_REFLECTION}
 #endif
 
@@ -193,22 +194,24 @@ TransparentOut glass_resolve(GlassSurface s, float3 view_dir, float3 reflection)
 // still reads as glass. A pane is smooth, so every path is sharp (mip 0).
 float3 glass_environment(float3 world_pos, float3 r)
 {
-    return transparent_environment(world_pos, r, 0.0, (float3)(1.0));
+    return transparent_environment(world_pos, r, reflection_sweep(r), 0.0, (float3)(1.0));
 }
 
 #ifdef GLASS_RT
 
 // The pane's reflection at `world_pos`: a ray off the world-space pane surface
 // point, so a window mirrors real off-screen geometry. A pane is smooth, so the
-// trace is sharp and the miss falls back to the probe / sky chain.
-float3 glass_rt_reflection(float3 world_pos, float3 view_dir, float3 normal)
+// trace is sharp and the miss falls back to the probe / sky chain. `hit` is how
+// far along the ray the reflected surface lies.
+float3 glass_rt_reflection(float3 world_pos, float3 view_dir, float3 normal, out float hit)
 {
     float3 r = reflect(-view_dir, normal);
     float3 reflection;
-    if (!rt_trace_reflection(world_pos + normal * 0.02, r,
-                             view.prefilter_mip_count > 0.5,
-                             view.prefilter_mip_count - 1.0, true, reflection))
+    hit = rt_trace_reflection(world_pos + normal * 0.02, r, view.prefilter_mip_count > 0.5,
+                              view.prefilter_mip_count - 1.0, true, reflection);
+    if (hit <= 0.0)
     {
+        hit = REFLECTION_HIT_ESCAPED;
         reflection = glass_environment(world_pos, r);
     }
     return reflection;
@@ -236,17 +239,18 @@ TransparentOut glass_rt_fragment(GlassVertexOut i)
     if (!glass_reflection_lookup(s.frag_uv, distance(view.camera_pos.xyz, i.world_pos),
                                  reflection))
     {
-        reflection = glass_rt_reflection(i.world_pos, view_dir, s.normal);
+        float hit;
+        reflection = glass_rt_reflection(i.world_pos, view_dir, s.normal, hit);
     }
     return glass_resolve(s, view_dir, reflection);
 }
 
-// The reduced reflection pre-pass: the traced reflection and this pane's
-// distance from the camera, for `glass_reflection_lookup` to upsample. Drawn
-// once per layer; a fragment on or in front of the layer `glass_reflection`
-// holds is left to that layer.
+// The reduced reflection pre-pass: the traced reflection, this pane's distance
+// from the camera and the reflected surface's along the ray. Drawn once per
+// layer; a fragment on or in front of the layer `glass_reflection` holds is left
+// to that layer.
 [shader("pixel")]
-float4 glass_rt_reflection_fragment(GlassVertexOut i) : SV_Target
+GlassReflectionOut glass_rt_reflection_fragment(GlassVertexOut i)
 {
     float dist = distance(view.camera_pos.xyz, i.world_pos);
     if (glass_occluded(glass_reflection_full_position(i.position.xy), i.position.z)
@@ -260,7 +264,12 @@ float4 glass_rt_reflection_fragment(GlassVertexOut i) : SV_Target
     {
         normal = -normal;
     }
-    return float4(glass_rt_reflection(i.world_pos, view_dir, normal), dist);
+    GlassReflectionOut o;
+    float hit;
+    o.reflection = float4(glass_rt_reflection(i.world_pos, view_dir, normal, hit), dist);
+    // A pane never moves.
+    o.image = float4(hit, (float3)(0.0));
+    return o;
 }
 
 #else

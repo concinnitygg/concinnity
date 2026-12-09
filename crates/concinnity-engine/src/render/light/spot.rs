@@ -6,12 +6,12 @@ use concinnity_core::math::vec3::{MIN_DIRECTION_LEN, normalize_or};
 /// A cone-shaped local light: a point light restricted to the cone around
 /// `direction`, with a soft edge between `inner_angle` and `outer_angle`.
 ///
-/// Distance attenuation matches [`PointLight`](#pointlight); the cone adds an
-/// angular falloff that is full brightness inside the inner cone and fades to
-/// black at the outer cone. Spot lights share the same per-scene local-light
-/// budget as point lights and are culled by the same clustered pass. Secondary
-/// effects (volumetric fog, SDF raymarching, and reflection-probe capture) do
-/// not consider them.
+/// Brightness falls with distance as a [`PointLight`](#pointlight)'s does, in
+/// the same units; the cone adds an angular falloff that is full brightness
+/// inside the inner cone and fades to black at the outer cone. Spot lights share
+/// the same per-scene local-light budget as point lights and are culled by the
+/// same clustered pass. Secondary effects (volumetric fog, SDF raymarching, and
+/// reflection-probe capture) do not consider them.
 ///
 /// ```rust
 /// # use concinnity_engine::components::SpotLight;
@@ -19,7 +19,7 @@ use concinnity_core::math::vec3::{MIN_DIRECTION_LEN, normalize_or};
 ///     position: [0.0, 4.0, -2.0],
 ///     direction: [0.0, -1.0, 0.0],
 ///     color: [1.0, 0.9, 0.7],
-///     intensity: 20.0,
+///     intensity: 120.0,
 ///     range: 10.0,
 ///     inner_angle: 18.0,
 ///     ..Default::default()
@@ -32,6 +32,7 @@ use concinnity_core::math::vec3::{MIN_DIRECTION_LEN, normalize_or};
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct SpotLight {
@@ -45,10 +46,11 @@ pub struct SpotLight {
     /// Linear-space RGB color of the light.
     #[asset(default = [1.0, 1.0, 1.0])]
     pub color: [f32; 3],
-    /// Intensity multiplier applied to the color.
-    #[asset(default = 20.0)]
+    /// Brightness one meter away inside the inner cone, as a multiplier on the
+    /// color.
+    #[asset(default = 120.0)]
     pub intensity: f32,
-    /// Maximum reach in world units; attenuation is zero at this distance.
+    /// Maximum reach in world units; the light is zero from this distance on.
     #[asset(default = 10.0)]
     pub range: f32,
     /// Half-angle in degrees of the fully lit inner cone. Clamped to

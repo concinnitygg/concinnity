@@ -17,9 +17,8 @@ use concinnity_engine::transform::{
 use fbxcel::tree::v7400::NodeHandle;
 use std::collections::{HashMap, HashSet};
 
-use super::{
-    arr_f64, arr_i32, attr_i64, attr_str, local_matrices, node_scene_local, object_id, object_name,
-};
+use super::graph::{Kind, ObjectGraph};
+use super::{arr_f64, arr_i32, geometric_transform, node_scene_local, object_name};
 use crate::import::glb::ImportedSkinnedMesh;
 
 // The skinning-relevant slice of an FBX document: the first skinned geometry,
@@ -39,172 +38,76 @@ pub(super) struct FbxSkin {
     pub weights: HashMap<i32, Vec<(usize, f32)>>,
 }
 
-// Locate the `skin_index`-th skinned geometry (in Geometry declaration order)
-// and extract its skeleton + weights.
-pub(super) fn parse_skin(
-    root: NodeHandle<'_>,
+// One cluster: the bone it binds and the control points that follow it.
+struct Cluster {
+    bone: i64,
+    indexes: Vec<i32>,
+    weights: Vec<f64>,
+    transform_link: Option<Mat4>,
+    transform: Option<Mat4>,
+}
+
+// The clusters of `skin_id` that name a bone, in connection order (stable
+// across rebuilds).
+fn read_clusters(
+    graph: &ObjectGraph<'_>,
     path: &str,
-    skin_index: u32,
-) -> Result<FbxSkin, String> {
-    let objects = root
-        .first_child_by_name("Objects")
-        .ok_or_else(|| format!("'{path}': FBX has no Objects section"))?;
-
-    let mut model_by_id: HashMap<i64, NodeHandle<'_>> = HashMap::new();
-    let mut geom_ids: HashSet<i64> = HashSet::new();
-    let mut geom_order: Vec<i64> = Vec::new();
-    let mut skin_ids: HashSet<i64> = HashSet::new();
-    let mut cluster_by_id: HashMap<i64, NodeHandle<'_>> = HashMap::new();
-    for c in objects.children() {
-        let Some(id) = object_id(&c) else { continue };
-        match c.name() {
-            "Model" => {
-                model_by_id.insert(id, c);
-            }
-            "Geometry" => {
-                geom_ids.insert(id);
-                geom_order.push(id);
-            }
-            "Deformer" => match c.attributes().get(2).and_then(attr_str) {
-                Some("Skin") => {
-                    skin_ids.insert(id);
-                }
-                Some("Cluster") => {
-                    cluster_by_id.insert(id, c);
-                }
-                _ => {}
-            },
-            _ => {}
-        }
-    }
-    if skin_ids.is_empty() {
-        return Err(format!(
-            "'{path}': FBX has no skin deformer (no skinned mesh)"
-        ));
-    }
-
-    // Connections. A bone Model is an OO child of both its parent Model (the
-    // hierarchy) and its Cluster (the deformer link), so the hierarchy map
-    // only accepts Model (or scene-root) parents.
-    let mut model_parent: HashMap<i64, i64> = HashMap::new();
-    let mut skin_of_geometry: HashMap<i64, i64> = HashMap::new();
-    let mut geometry_model: HashMap<i64, i64> = HashMap::new();
-    let mut clusters_of_skin: HashMap<i64, Vec<i64>> = HashMap::new();
-    let mut bone_of_cluster: HashMap<i64, i64> = HashMap::new();
-    if let Some(conns) = root.first_child_by_name("Connections") {
-        for c in conns.children_by_name("C") {
-            let a = c.attributes();
-            if a.first().and_then(attr_str) != Some("OO") {
-                continue;
-            }
-            let (Some(child), Some(parent)) =
-                (a.get(1).and_then(attr_i64), a.get(2).and_then(attr_i64))
-            else {
-                continue;
-            };
-            if model_by_id.contains_key(&child) {
-                if cluster_by_id.contains_key(&parent) {
-                    bone_of_cluster.insert(parent, child);
-                } else if parent == 0 || model_by_id.contains_key(&parent) {
-                    model_parent.insert(child, parent);
-                }
-            } else if skin_ids.contains(&child) && geom_ids.contains(&parent) {
-                skin_of_geometry.insert(parent, child);
-            } else if cluster_by_id.contains_key(&child) && skin_ids.contains(&parent) {
-                clusters_of_skin.entry(parent).or_default().push(child);
-            } else if geom_ids.contains(&child) && model_by_id.contains_key(&parent) {
-                geometry_model.insert(child, parent);
-            }
-        }
-    }
-
-    let skinned: Vec<(i64, i64)> = geom_order
-        .iter()
-        .filter_map(|g| skin_of_geometry.get(g).map(|s| (*g, *s)))
+    skin_id: i64,
+) -> Result<Vec<Cluster>, String> {
+    let bone_of_cluster: HashMap<i64, i64> = graph
+        .links(Kind::Model, Kind::Cluster)
+        .map(|(bone, cluster)| (cluster, bone))
         .collect();
-    if skinned.is_empty() {
-        return Err(format!("'{path}': no geometry is bound to a skin deformer"));
-    }
-    let count = skinned.len();
-    let (geometry_id, skin_id) = *skinned.get(skin_index as usize).ok_or_else(|| {
-        format!(
-            "'{path}': skin_index {skin_index} out of range (file has {count} skinned mesh{})",
-            if count == 1 { "" } else { "es" }
-        )
-    })?;
-    let cluster_ids = clusters_of_skin.remove(&skin_id).unwrap_or_default();
+    let cluster_ids: Vec<i64> = graph
+        .links(Kind::Cluster, Kind::Skin)
+        .filter(|&(_, skin)| skin == skin_id)
+        .map(|(cluster, _)| cluster)
+        .collect();
     if cluster_ids.is_empty() {
         return Err(format!("'{path}': skin deformer has no clusters"));
     }
-
-    // Per-cluster data, in connection order (stable across rebuilds).
-    struct Cluster {
-        bone: i64,
-        indexes: Vec<i32>,
-        weights: Vec<f64>,
-        transform_link: Option<Mat4>,
-        transform: Option<Mat4>,
-    }
-    let mut clusters: Vec<Cluster> = Vec::new();
-    for cid in &cluster_ids {
-        let node = cluster_by_id[cid];
-        let Some(&bone) = bone_of_cluster.get(cid) else {
-            continue;
-        };
-        clusters.push(Cluster {
-            bone,
-            indexes: node
-                .first_child_by_name("Indexes")
-                .as_ref()
-                .and_then(arr_i32)
-                .map_or_default(<[i32]>::to_vec),
-            weights: node
-                .first_child_by_name("Weights")
-                .as_ref()
-                .and_then(arr_f64)
-                .map_or_default(<[f64]>::to_vec),
-            transform_link: node
-                .first_child_by_name("TransformLink")
-                .as_ref()
-                .and_then(arr_f64)
-                .and_then(mat4_from_flat),
-            transform: node
-                .first_child_by_name("Transform")
-                .as_ref()
-                .and_then(arr_f64)
-                .and_then(mat4_from_flat),
-        });
-    }
+    let clusters: Vec<Cluster> = cluster_ids
+        .into_iter()
+        .filter_map(|id| {
+            let bone = *bone_of_cluster.get(&id)?;
+            let node = graph.get(Kind::Cluster, id)?;
+            let doubles = |name| node.first_child_by_name(name).as_ref().and_then(arr_f64);
+            Some(Cluster {
+                bone,
+                indexes: node
+                    .first_child_by_name("Indexes")
+                    .as_ref()
+                    .and_then(arr_i32)
+                    .map_or_default(<[i32]>::to_vec),
+                weights: doubles("Weights").map_or_default(<[f64]>::to_vec),
+                transform_link: doubles("TransformLink").and_then(mat4_from_flat),
+                transform: doubles("Transform").and_then(mat4_from_flat),
+            })
+        })
+        .collect();
     if clusters.is_empty() {
         return Err(format!("'{path}': skin clusters have no bone links"));
     }
+    Ok(clusters)
+}
 
-    // Skeleton node set: every cluster bone plus its Model ancestors, in
-    // first-seen order, then sorted parents-before-children.
+// The skeleton's nodes: every cluster bone plus its Model ancestors, ordered
+// parents before children.
+fn skeleton_order(clusters: &[Cluster], model_parent: &HashMap<i64, i64>) -> Vec<i64> {
     let mut seen: HashSet<i64> = HashSet::new();
     let mut nodes: Vec<i64> = Vec::new();
-    for c in &clusters {
-        let mut id = c.bone;
+    for c in clusters {
         let mut chain: Vec<i64> = Vec::new();
-        loop {
-            if seen.contains(&id) {
-                break;
-            }
-            seen.insert(id);
+        let mut next = Some(c.bone);
+        while let Some(id) = next.filter(|&id| seen.insert(id)) {
             chain.push(id);
-            match model_parent.get(&id) {
-                Some(&p) if p != 0 && model_by_id.contains_key(&p) => id = p,
-                _ => break,
-            }
+            next = model_parent.get(&id).copied();
         }
         // Ancestors were discovered leaf-first; keep root-first insertion so
         // the topological pass below tends to emit in one sweep.
-        for id in chain.into_iter().rev() {
-            nodes.push(id);
-        }
+        nodes.extend(chain.into_iter().rev());
     }
 
-    // Parents-before-children order over the node set.
     let mut order: Vec<i64> = Vec::with_capacity(nodes.len());
     let mut emitted: HashSet<i64> = HashSet::new();
     loop {
@@ -226,20 +129,25 @@ pub(super) fn parse_skin(
             break;
         }
     }
-    for &id in &nodes {
-        if !emitted.contains(&id) {
-            order.push(id);
-        }
-    }
+    order.extend(nodes.iter().filter(|id| !emitted.contains(id)));
+    order
+}
 
-    // Bind worlds: a cluster bone uses its TransformLink verbatim; a joint
-    // without one (an unweighted parent) extends the chain with its scene
-    // pose. The whole rig is then normalized to meters by left-multiplying a
-    // uniform scale, which only alters ROOT joint locals: every child local
-    // (and therefore every authored animation curve) stays exactly as the
-    // file expressed it, while weighted joints reproduce their bind worlds
-    // regardless of what the scene pose says.
-    let unit_scale = super::unit_scale_to_meters(&root);
+// The skeleton's joints in `order`, with each bone's joint index.
+//
+// A cluster bone's bind world is its TransformLink verbatim; a joint without
+// one (an unweighted parent) extends the chain with its scene pose. The whole
+// rig is then normalized to meters by left-multiplying `unit_scale`, which only
+// alters ROOT joint locals: every child local (and therefore every authored
+// animation curve) stays exactly as the file expressed it, while weighted
+// joints reproduce their bind worlds regardless of what the scene pose says.
+fn bind_pose(
+    graph: &ObjectGraph<'_>,
+    clusters: &[Cluster],
+    order: &[i64],
+    model_parent: &HashMap<i64, i64>,
+    unit_scale: f32,
+) -> (Vec<SkeletonJoint>, HashMap<i64, usize>) {
     let tl_by_bone: HashMap<i64, Mat4> = clusters
         .iter()
         .filter_map(|c| c.transform_link.map(|m| (c.bone, m)))
@@ -247,7 +155,7 @@ pub(super) fn parse_skin(
     let mut model_to_joint: HashMap<i64, usize> = HashMap::new();
     let mut worlds: Vec<Mat4> = Vec::new();
     let mut parents: Vec<Option<usize>> = Vec::new();
-    for &id in &order {
+    for &id in order {
         let parent_joint = model_parent
             .get(&id)
             .and_then(|p| model_to_joint.get(p))
@@ -257,9 +165,9 @@ pub(super) fn parse_skin(
             Some(&m) => m,
             None => mat4_mul(
                 parent_world,
-                model_by_id
-                    .get(&id)
-                    .map_or(IDENTITY, |m| node_scene_local(m)),
+                graph
+                    .get(Kind::Model, id)
+                    .map_or(IDENTITY, |m| node_scene_local(&m)),
             ),
         };
         model_to_joint.insert(id, worlds.len());
@@ -274,13 +182,49 @@ pub(super) fn parse_skin(
         };
         let (translation, rotation, scale) = decompose(local);
         joints.push(SkeletonJoint {
-            name: model_by_id.get(&id).map_or_default(object_name),
+            name: graph
+                .get(Kind::Model, id)
+                .map_or_default(|m| object_name(&m)),
             parent: parents[i].map_or(-1, i32::saturating_from),
             translation,
             rotation_deg: euler_yxz_from_quat(rotation),
             scale,
+            inverse_bind: None,
         });
     }
+    (joints, model_to_joint)
+}
+
+// Locate the `skin_index`-th skinned geometry (in Geometry declaration order)
+// and extract its skeleton + weights.
+pub(super) fn parse_skin(
+    root: &NodeHandle<'_>,
+    graph: &ObjectGraph<'_>,
+    path: &str,
+    skin_index: u32,
+) -> Result<FbxSkin, String> {
+    if graph.objects(Kind::Skin).next().is_none() {
+        return Err(format!(
+            "'{path}': FBX has no skin deformer (no skinned mesh)"
+        ));
+    }
+    let skinned = graph.skinned_geometries();
+    if skinned.is_empty() {
+        return Err(format!("'{path}': no geometry is bound to a skin deformer"));
+    }
+    let count = skinned.len();
+    let (geometry_id, skin_id) = *skinned.get(skin_index as usize).ok_or_else(|| {
+        format!(
+            "'{path}': skin_index {skin_index} out of range (file has {count} skinned mesh{})",
+            if count == 1 { "" } else { "es" }
+        )
+    })?;
+    let clusters = read_clusters(graph, path, skin_id)?;
+    let model_parent: HashMap<i64, i64> = graph.links(Kind::Model, Kind::Model).collect();
+    let order = skeleton_order(&clusters, &model_parent);
+
+    let unit_scale = super::unit_scale_to_meters(root);
+    let (joints, model_to_joint) = bind_pose(graph, &clusters, &order, &model_parent, unit_scale);
 
     // Control-point weights, joint-indexed.
     let mut weights: HashMap<i32, Vec<(usize, f32)>> = HashMap::new();
@@ -298,10 +242,13 @@ pub(super) fn parse_skin(
     // its bone's `TransformLink`, so the mesh world at bind is TL x Transform
     // (identical across clusters); the mesh model's geometric offset applies
     // after.
-    let geometric = geometry_model
-        .get(&geometry_id)
-        .and_then(|m| model_by_id.get(m))
-        .map_or(IDENTITY, |m| local_matrices(m).1);
+    let geometric = graph
+        .links(Kind::Geometry, Kind::Model)
+        .filter(|&(geometry, _)| geometry == geometry_id)
+        .last()
+        .and_then(|(_, model)| graph.get(Kind::Model, model))
+        .and_then(|m| geometric_transform(&m))
+        .map_or(IDENTITY, |t| t.model_matrix());
     let mesh_world = clusters
         .iter()
         .find_map(|c| match (c.transform_link, c.transform) {
@@ -329,14 +276,10 @@ pub(crate) fn import_skinned_fbx(
 ) -> Result<ImportedSkinnedMesh, String> {
     let tree = super::load_tree(path)?;
     let root = tree.root();
-    let skin = parse_skin(root, path, skin_index)?;
-
-    let objects = root
-        .first_child_by_name("Objects")
-        .ok_or_else(|| format!("'{path}': FBX has no Objects section"))?;
-    let geom = objects
-        .children()
-        .find(|c| c.name() == "Geometry" && object_id(c) == Some(skin.geometry_id))
+    let graph = ObjectGraph::read(&root, path)?;
+    let skin = parse_skin(&root, &graph, path, skin_index)?;
+    let geom = graph
+        .get(Kind::Geometry, skin.geometry_id)
         .ok_or_else(|| format!("'{path}': skinned geometry object is missing"))?;
 
     let (verts, indices32, control_points) = extract_skinned_geometry(&geom)
@@ -354,6 +297,7 @@ pub(crate) fn import_skinned_fbx(
             ],
             color: [1.0, 1.0, 1.0],
             uv: v.uv,
+            normal: None,
             joints,
             weights,
         });
@@ -490,6 +434,7 @@ fn extract_skinned_geometry(
                 pos,
                 color: [1.0, 1.0, 1.0],
                 uv: super::lookup_uv(uv, uv_indexed, uv_index, pv),
+                normal: None,
             });
             control_points.push(cp);
             dedup.insert((cp, uv_key), i);

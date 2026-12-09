@@ -239,6 +239,7 @@ mod tests {
                 translation: [0.0, ty, 0.0],
                 ..JointPose::default()
             },
+            inverse_bind: None,
         };
         Skeleton::new(vec![
             joint("hip", None, 2.0),

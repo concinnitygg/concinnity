@@ -6,8 +6,8 @@
 use concinnity_cook::authoring::registry::RegisteredType;
 use concinnity_cook::authoring::world::write_world_jsonl;
 use concinnity_engine::components::{
-    Camera3D, FrameInput, InputKey, KeyEvent, TextField, Transform, UiEvent, UiShape, UiState,
-    UiValue,
+    Camera3D, FrameInput, InputKey, KeyEvent, Menu, TextField, Transform, UiEvent, UiShape,
+    UiState, UiValue,
 };
 use concinnity_engine::ecs::asset_id::AssetId;
 use concinnity_engine::ecs::{Entity, World};
@@ -605,4 +605,85 @@ pub(in crate::editor::hook) fn toasted(h: &mut EditorHook) -> Vec<String> {
     h.toasts
         .feed(&h.notifier, std::time::Instant::now(), &mut out);
     h.toasts.messages().map(String::from).collect()
+}
+
+// A UI event named `name` carrying `i`, as a widget sends it.
+pub(in crate::editor::hook) fn ui_event(name: &str, i: i32) -> UiEvent {
+    UiEvent {
+        name: name.into(),
+        element: None,
+        value: Some(UiValue::Int(i)),
+    }
+}
+
+// The editor's UI in a world that runs the engine's own widget systems, so a
+// click goes through the real menus: each frame ticks the hook, then steps the
+// world, as a session does.
+pub(in crate::editor::hook) struct RealUi {
+    world: World,
+}
+
+impl RealUi {
+    // Where the cursor rests between clicks.
+    const REST: [f32; 2] = [640.0, 300.0];
+
+    // Set the editor up in a fresh world, run a frame to build its panels, and
+    // start the world's systems.
+    pub(in crate::editor::hook) fn start(h: &mut EditorHook) -> Self {
+        let mut world = World::new();
+        crate::editor::install::editor_ui(&mut world);
+        let mut ui = Self { world };
+        ui.frame(h, Self::REST, false);
+        ui.world.start(concinnity_runtime::SYSTEMS).unwrap();
+        ui.idle(h);
+        ui
+    }
+
+    // Queue `event` as if a widget had sent it.
+    pub(in crate::editor::hook) fn send(&mut self, event: UiEvent) {
+        self.world.events_mut::<UiEvent>().send(event);
+    }
+
+    // One frame with the cursor resting and nothing pressed.
+    pub(in crate::editor::hook) fn idle(&mut self, h: &mut EditorHook) {
+        self.frame(h, Self::REST, false);
+    }
+
+    // Click item `item` of the open menu that sends `on_pick`, finding it by
+    // hovering down the menu.
+    pub(in crate::editor::hook) fn pick(&mut self, h: &mut EditorHook, on_pick: &str, item: usize) {
+        let menu = |world: &World| {
+            world
+                .query::<Menu>()
+                .into_iter()
+                .find(|m| m.on_pick == on_pick)
+                .cloned()
+                .expect("a menu sends this pick")
+        };
+        let at = menu(&self.world).at.expect("the menu is open");
+        let spot = (0..200)
+            .map(|k| [at[0] + 20.0, at[1] + k as f32 * 2.0])
+            .find(|&p| {
+                self.frame(h, p, false);
+                menu(&self.world).hovered == Some(item)
+            })
+            .expect("the item is under the cursor somewhere");
+        self.frame(h, spot, true);
+    }
+
+    fn frame(&mut self, h: &mut EditorHook, at: [f32; 2], click: bool) {
+        set_input(
+            &mut self.world,
+            FrameInput {
+                viewport: [1280.0, 720.0],
+                mouse_x: at[0],
+                mouse_y: at[1],
+                left_click: click,
+                left_button_down: click,
+                ..Default::default()
+            },
+        );
+        h.tick(&mut self.world);
+        self.world.step();
+    }
 }

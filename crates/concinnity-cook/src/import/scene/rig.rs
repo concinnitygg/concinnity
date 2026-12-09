@@ -3,18 +3,20 @@
 // `.fbx` and `.glb` arms of `super` each discover their own parts and clips
 // and hand them here so both containers generate identically shaped entries.
 //
-// Every skinned part of a file gets its own `SkinnedMesh` (a character is
-// commonly body + hair + clothes bound to one skeleton) and its own copy of
-// every clip: an `Animation` drives exactly one `SkinnedMesh`, so a single
-// clip entry would leave the other parts standing in bind pose.
+// A part is one skinned mesh, or one primitive or chunk of a mesh that a single
+// `SkinnedMesh` cannot hold. Every part of a file gets its own `SkinnedMesh` (a
+// character is commonly body + hair + clothes bound to one skeleton) and its
+// own copy of every clip: an `Animation` drives exactly one `SkinnedMesh`, so a
+// single clip entry would leave the other parts standing in bind pose.
 
 use super::sanitize_name;
+use concinnity_engine::components::SkinSelector;
 
-// One skinned mesh a source file exposes.
+// One `SkinnedMesh` a source file expands into.
 pub(super) struct SkinnedPart {
     // Selector the generated asset carries, matching the importer's own scan
     // order over the file's skinned meshes.
-    pub skin_index: usize,
+    pub selector: SkinSelector,
     // Material asset name the part renders with.
     pub material: String,
 }
@@ -30,23 +32,28 @@ pub(super) fn rig_entries(
 ) -> Vec<serde_json::Value> {
     let mut entries = Vec::with_capacity(parts.len() * (1 + clips.len()));
     for part in parts {
-        let mesh_name = skinned_mesh_name(prefix, part.skin_index);
-        entries.push(serde_json::json!({
-            "type": "SkinnedMesh",
-            "args": {
-                "$id": mesh_name,
-                "source": source,
-                "skin_index": part.skin_index,
-                "material": part.material,
-                "position": [0.0, 0.0, 0.0],
-                "scale": [1.0, 1.0, 1.0],
-            }
-        }));
+        let label = part_label(part.selector);
+        let mesh_name = format!("{prefix}_skin_{label}");
+        let mut args = serde_json::json!({
+            "$id": mesh_name,
+            "source": source,
+            "skin_index": part.selector.skin_index,
+            "material": part.material,
+            "position": [0.0, 0.0, 0.0],
+            "scale": [1.0, 1.0, 1.0],
+        });
+        if let Some(index) = part.selector.primitive_index {
+            args["primitive_index"] = index.into();
+        }
+        if let Some(index) = part.selector.chunk_index {
+            args["chunk_index"] = index.into();
+        }
+        entries.push(serde_json::json!({ "type": "SkinnedMesh", "args": args }));
         for (clip_index, clip) in clips.iter().enumerate() {
             entries.push(serde_json::json!({
                 "type": "Animation",
                 "args": {
-                    "$id": animation_name(prefix, part.skin_index, clip, clip_index),
+                    "$id": animation_name(prefix, &label, clip, clip_index),
                     "target": mesh_name,
                     "source": source,
                     "animation_index": clip_index,
@@ -57,31 +64,38 @@ pub(super) fn rig_entries(
     entries
 }
 
-// Asset name for one skinned part, mirroring the `{prefix}_prim_{i}` shape the
-// static meshes use.
-fn skinned_mesh_name(prefix: &str, skin_index: usize) -> String {
-    format!("{prefix}_skin_{skin_index}")
+// What tells one part's asset names from another's, mirroring the
+// `{prefix}_prim_{i}_chunk_{c}` shape the static meshes use.
+fn part_label(selector: SkinSelector) -> String {
+    let suffix =
+        |kind: &str, index: Option<u32>| index.map_or_else(String::new, |i| format!("_{kind}_{i}"));
+    format!(
+        "{}{}{}",
+        selector.skin_index,
+        suffix("prim", selector.primitive_index),
+        suffix("chunk", selector.chunk_index)
+    )
 }
 
 // Asset name for one clip on one part. Both indices are in the name: the clip
-// index because sanitized clip names can collide, and the part index because
+// index because sanitized clip names can collide, and the part because
 // every part carries its own copy of the clip.
-fn animation_name(prefix: &str, skin_index: usize, clip: &str, clip_index: usize) -> String {
-    let label = if clip.is_empty() {
+fn animation_name(prefix: &str, part: &str, clip: &str, clip_index: usize) -> String {
+    let clip = if clip.is_empty() {
         "clip".to_string()
     } else {
         sanitize_name(clip)
     };
-    format!("{prefix}_anim_{skin_index}_{label}_{clip_index}")
+    format!("{prefix}_anim_{part}_{clip}_{clip_index}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn part(skin_index: usize, material: &str) -> SkinnedPart {
+    fn part(skin_index: u32, material: &str) -> SkinnedPart {
         SkinnedPart {
-            skin_index,
+            selector: SkinSelector::whole(skin_index),
             material: material.to_string(),
         }
     }
@@ -138,6 +152,26 @@ mod tests {
         assert_eq!(run_on_hair["args"]["target"], "hero_skin_1");
         assert_eq!(run_on_hair["args"]["animation_index"], serde_json::json!(1));
         assert_eq!(run_on_hair["args"]["source"], "hero.glb");
+    }
+
+    #[test]
+    fn a_split_mesh_names_and_selects_each_part() {
+        let split = SkinnedPart {
+            selector: SkinSelector {
+                skin_index: 1,
+                primitive_index: Some(2),
+                chunk_index: Some(3),
+            },
+            material: "m".to_string(),
+        };
+        let entries = rig_entries("hero", "hero.glb", &[split], &["Walk".to_string()]);
+        let mesh = &entries[0]["args"];
+        assert_eq!(mesh["$id"], "hero_skin_1_prim_2_chunk_3");
+        assert_eq!(mesh["primitive_index"], 2);
+        assert_eq!(mesh["chunk_index"], 3);
+        let clip = &entries[1]["args"];
+        assert_eq!(clip["$id"], "hero_anim_1_prim_2_chunk_3_walk_0");
+        assert_eq!(clip["target"], mesh["$id"]);
     }
 
     #[test]

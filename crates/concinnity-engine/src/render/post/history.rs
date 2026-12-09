@@ -14,6 +14,8 @@
 //! two targets so a pass never samples the target it is writing. A single frame
 //! in flight is the case that separates them.
 
+use core::sync::atomic::{AtomicBool, Ordering};
+
 /// Which target a temporal pass writes this frame, which it samples as history,
 /// and whether that history is meaningful.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -88,6 +90,65 @@ impl HistoryRing {
     pub fn invalidate(&mut self) {
         self.write = 0;
         self.valid = false;
+    }
+}
+
+/// A ping-pong ring whose pass may sit a frame out: a frame that never encoded
+/// it forgets the history, since what it holds is then older than one frame.
+#[derive(Debug)]
+pub(super) struct EncodedRing {
+    ring: HistoryRing,
+    // Whether this frame's slot was written. Atomic because an encode only
+    // borrows its pass.
+    encoded: AtomicBool,
+}
+
+impl EncodedRing {
+    pub(super) fn ping_pong() -> Self {
+        Self {
+            ring: HistoryRing::ping_pong(),
+            encoded: AtomicBool::new(false),
+        }
+    }
+
+    /// How many targets the ring holds.
+    pub(super) fn slots(&self) -> usize {
+        self.ring.slots()
+    }
+
+    /// The target this frame writes.
+    pub(super) fn write(&self) -> usize {
+        self.ring.write()
+    }
+
+    /// The target this frame samples as history.
+    pub(super) fn history(&self) -> usize {
+        self.ring.history()
+    }
+
+    /// Whether the history target holds the previous frame.
+    pub(super) fn valid(&self) -> bool {
+        self.ring.valid()
+    }
+
+    /// Note that this frame's slot was written.
+    pub(super) fn mark_encoded(&self) {
+        self.encoded.store(true, Ordering::Relaxed);
+    }
+
+    /// Step to the next frame, keeping what this one wrote or, when it wrote
+    /// nothing, forgetting the history.
+    pub(super) fn advance(&mut self) {
+        if core::mem::take(self.encoded.get_mut()) {
+            self.ring.advance();
+        } else {
+            self.ring.invalidate();
+        }
+    }
+
+    /// Forget the history.
+    pub(super) fn invalidate(&mut self) {
+        self.ring.invalidate();
     }
 }
 
@@ -184,6 +245,19 @@ mod tests {
         r.advance();
         assert_eq!(r.write(), 1);
         r.advance();
+        assert_eq!(r.write(), 0);
+    }
+
+    #[test]
+    fn an_encoded_ring_keeps_only_the_frame_before() {
+        let mut r = EncodedRing::ping_pong();
+        r.mark_encoded();
+        r.advance();
+        assert!(r.valid());
+        assert_eq!((r.write(), r.history()), (1, 0));
+        // This frame encodes nothing, so the next has no history.
+        r.advance();
+        assert!(!r.valid());
         assert_eq!(r.write(), 0);
     }
 

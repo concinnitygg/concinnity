@@ -45,8 +45,9 @@ pub enum ThreadRole {
     /// A job worker the render and simulation threads fan work out to. Woken
     /// promptly and kept on performance cores.
     FrameWorker(FramePriority),
-    /// Work a frame never waits on: streaming, shader builds, audio decode,
-    /// file writes, dev tooling. Yields performance cores to frame work.
+    /// Work given more time than it needs, so a frame seldom or never waits on
+    /// it: streaming, planet ground, shader builds, audio decode, file writes,
+    /// dev tooling. Yields performance cores to frame work.
     Background,
 }
 

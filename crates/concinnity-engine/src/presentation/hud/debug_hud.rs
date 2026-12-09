@@ -25,7 +25,7 @@ const RSS_INTERVAL_SECS: f32 = 0.5;
 
 // How many per-pass entries the passes chip lists. Picked to fit comfortably
 // in the top-right debug column; passes past this count are dropped from the
-// chip (still visible via the `profile` debug tool call's `passes` reply).
+// chip (still visible via the `profile` verb's `passes` reply).
 const PASSES_CHIP_TOP_N: usize = 6;
 
 // The pass timing chip: the top `PASSES_CHIP_TOP_N` passes by GPU time, empty
@@ -292,7 +292,15 @@ fn rss_due(age: &mut Option<f32>, dt: f32) -> bool {
 /// release builds leave it inert even when declared. Declare an
 /// [`EngineDefaults`](#enginedefaults) with `"debug_hud": false` to leave the
 /// world without one.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct DebugHud {
     /// [`TextLabel`](#textlabel) that receives the per-step GPU-timing chip text.

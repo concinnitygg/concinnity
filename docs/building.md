@@ -3,13 +3,13 @@
 The native rendering backend follows the target, and the `vulkan` feature adds
 Vulkan beside it:
 
-| Platform | Backend    | Notes                                                |
-| -------- | ---------- | ---------------------------------------------------- |
-| macOS    | Metal      | `--features vulkan` adds Vulkan as a second choice.  |
-| Windows  | DirectX 12 | `--features vulkan` adds Vulkan as a second choice.  |
-| Linux    | Vulkan     | Only backend available.                              |
-| iOS      | none       | No window layer yet; runs headless.                  |
-| Android  | none       | No window layer yet; runs headless.                  |
+| Platform | Backend    | Notes                                               |
+| -------- | ---------- | --------------------------------------------------- |
+| macOS    | Metal      | `--features vulkan` adds Vulkan as a second choice. |
+| Windows  | DirectX 12 | `--features vulkan` adds Vulkan as a second choice. |
+| Linux    | Vulkan     | Only backend available.                             |
+| iOS      | none       | No window layer yet; runs headless.                 |
+| Android  | none       | No window layer yet; runs headless.                 |
 
 A build with two backends renders with the native one unless told otherwise.
 Use `--graphics-api vulkan` for runtime-related commands.
@@ -114,13 +114,13 @@ it from a pinned Dawn commit on Linux and macOS, which needs `git`, `cmake`,
 
 ### Vulkan validation layer
 
-A debug build creates its Vulkan instance with the Khronos validation layer,
-and fails to start without one. On Linux, `concinnity vendor vulkan-validation`
-cuts the layer from a pinned release of LunarG's
-[Vulkan SDK](https://vulkan.lunarg.com/sdk/home), so every checkout and CI
-validate against the same release. `concinnity run`, `bench` and `edit`, and the
-examples (through `concinnity::dev::use_vendored`), put its directory first on
-`VK_ADD_LAYER_PATH`, ahead of any layer the machine installed, when it is
+A debug build creates its Vulkan instance with the Khronos validation layer, and
+fails to start without one. On Linux, `concinnity vendor vulkan-validation` cuts
+the layer from a pinned release of LunarG's [Vulkan
+SDK](https://vulkan.lunarg.com/sdk/home), so every checkout and CI validate
+against the same release. `concinnity run` and `bench`, and the examples
+(through `concinnity::dev::use_vendored`), put its directory first
+on `VK_ADD_LAYER_PATH`, ahead of any layer the machine installed, when it is
 vendored in the workspace they start in, else in the per-user vendor directory.
 Elsewhere, and without vendoring, the layer installed with the Vulkan SDK or the
 distribution's `vulkan-validationlayers` is used.
@@ -274,14 +274,13 @@ libraries are absent falls through to the next one, then to native resolution.
 `concinnity vendor` (see [Third-party dependencies](#third-party-dependencies))
 downloads the pinned releases into the workspace's `vendor/` directory (or a
 per-user one outside a workspace) and stages their libraries into
-`vendor/runtime-windows-x86_64/`, with their license notices under
-`licenses/`. `concinnity run`, `bench` and `edit`, and the examples (through
-`concinnity::dev::use_vendored`), load from there, and
-`concinnity export` copies it beside the exported player. Streamline's DLSS and
-Reflex terms are agreements, which the command shows and asks to accept;
-`--accept-licenses` accepts them without asking, and without a terminal to ask
-on, the command fails rather than skip them. `concinnity vendor --status`
-reports what is vendored.
+`vendor/runtime-windows-x86_64/`, with their license notices under `licenses/`.
+`concinnity run` and `bench`, `concinnity-editor`, and the examples (through
+`concinnity::dev::use_vendored`), load from there, and `concinnity export`
+copies it beside the exported player. Streamline's DLSS and Reflex terms are
+agreements, which the command shows and asks to accept; `--accept-licenses`
+accepts them without asking, and without a terminal to ask on, the command fails
+rather than skip them. `concinnity vendor --status` reports what is vendored.
 
 DLSS runs only on a machine with an NVIDIA GPU. The Agility runtime is used
 when its `D3D12/` directory sits in the runtime directory or beside the
@@ -379,6 +378,18 @@ The workspace runs its tests under [nextest](https://nexte.st):
 cargo nextest run --workspace
 ```
 
+nextest is required, not a preference. Tests that reach process-global state,
+such as the working directory, claim the process for themselves, so a plain
+`cargo test` of a library or integration target fails them by design.
+
+That leaves out the suites: tests that build one fixture and run named cases
+against it in one process. They run alone, one at a time, under their own
+profile, and the `coverage` profile runs them beside everything else:
+
+```sh
+cargo nextest run --workspace --profile suites
+```
+
 Doctests are a separate pass, because `--all-targets` skips them:
 
 ```sh
@@ -398,13 +409,40 @@ python3 tools/cn.py --help
 
 ### Discipline scans
 
-Three integration tests in `crates/concinnity-testing/tests/` scan the
+Two integration tests in `crates/concinnity-testing/tests/` scan the
 workspace's own source rather than exercising it, and each fails the build on
 a pattern rather than on a value. They are the one place a test reads beyond
 its own package:
 
-| Test                               | What it forbids                                                                                             |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `tests/headless_discipline.rs`     | A test that stands up a window, which hangs on an event loop the harness cannot end.                        |
-| `tests/global_state_discipline.rs` | Reaching process-global state (working directory, open project, pending hot-reload flags) without the shared lock. |
-| `tests/file_access_discipline.rs`  | Writing to a hand-picked path under the system temporary directory instead of a per-run one.                |
+| Test                              | What it forbids                                                                              |
+| --------------------------------- | -------------------------------------------------------------------------------------------- |
+| `tests/headless_discipline.rs`    | A test that stands up a window, which hangs on an event loop the harness cannot end.         |
+| `tests/file_access_discipline.rs` | Writing to a hand-picked path under the system temporary directory instead of a per-run one. |
+
+## Releasing
+
+`.github/release/package.py` builds `concinnity` and `concinnity-player` with
+the release profile and zips them for the machine it runs on, with the vendored
+[shader compiler](#shader-compiler) staged as `dxc/` beside them, `LICENSE`,
+`.github/release/README.md` (the README the zip ships), and a
+`THIRD-PARTY-NOTICES.md` of every linked crate's license, which
+[cargo-about](https://github.com/EmbarkStudios/cargo-about) generates. It writes
+`dist/concinnity-<version>-<os>-<arch>.zip` and a `.sha256` beside it, and needs
+`dxc` vendored and `cargo-about` installed
+(`cargo install --locked cargo-about --features cli`) first.
+
+```sh
+python3 .github/release/package.py
+python3 .github/release/package.py --profile dev   # a quick check of the layout
+```
+
+To release, bump `workspace.package.version`, merge, and push a `v<version>`
+tag. `.github/workflows/release.yml` packages macOS (aarch64), Linux (x86_64)
+and Windows (x86_64) and drafts a GitHub Release with the zips and
+`SHA256SUMS.txt`, which is then published by hand. A tag with a pre-release
+suffix, such as `v0.20.0-alpha` (with `workspace.package.version` at
+`0.20.0-alpha`), drafts a pre-release whose notes warn that it is used at your
+own risk, and that no stable release exists yet when none does. GitHub never
+makes a pre-release Latest, so `releases/latest` keeps pointing at the newest
+stable release, or at the release list while there is none. Running the
+workflow manually packages without drafting a release.

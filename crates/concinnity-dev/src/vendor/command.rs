@@ -1,6 +1,6 @@
 //! `concinnity vendor`, which fetches or builds every component and stages the
-//! runtime SDKs' libraries, and where `run`, `bench`, `edit` and `export` find
-//! what it left.
+//! runtime SDKs' libraries, and where `run`, `bench`, `export` and the editor
+//! find what it left.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -23,22 +23,40 @@ pub(crate) struct VendorRequest<'a> {
 /// The vendor directory this command works in: the enclosing workspace's, else
 /// the per-user one.
 pub(crate) fn vendor_root() -> Option<PathBuf> {
-    let cwd = std::env::current_dir().ok()?;
+    vendor_root_from(&std::env::current_dir().ok()?)
+}
+
+/// The vendor directory for a tool working on `start`: the workspace enclosing
+/// it, else the per-user one.
+pub(crate) fn vendor_root_from(start: &Path) -> Option<PathBuf> {
     let base = concinnity_host::store::paths::per_user_base();
-    root::vendor_root(&cwd, base.as_deref())
+    root::vendor_root(start, base.as_deref())
 }
 
 /// The staged runtime directory, if `concinnity vendor` staged one.
+#[cfg(any(test, not(target_os = "macos")))]
 pub(crate) fn staged_runtime() -> Option<PathBuf> {
-    let cwd = std::env::current_dir().ok()?;
+    staged_runtime_from(&std::env::current_dir().ok()?)
+}
+
+// The staged runtime directory for a tool working on `start`.
+fn staged_runtime_from(start: &Path) -> Option<PathBuf> {
     let base = concinnity_host::store::paths::per_user_base();
-    runtime::staged_for(&cwd, base.as_deref())
+    runtime::staged_for(start, base.as_deref())
 }
 
 /// Have the renderer load the staged runtime libraries. Called before anything
 /// probes a device.
 pub(crate) fn use_staged_runtime() {
-    if let Some(dir) = staged_runtime() {
+    if let Ok(cwd) = std::env::current_dir() {
+        use_staged_runtime_from(&cwd);
+    }
+}
+
+/// [`use_staged_runtime`] for a tool working on `start` rather than in the
+/// working directory.
+pub(crate) fn use_staged_runtime_from(start: &Path) {
+    if let Some(dir) = staged_runtime_from(start) {
         concinnity_runtime::use_runtime_libraries(&dir);
     }
 }
@@ -46,7 +64,15 @@ pub(crate) fn use_staged_runtime() {
 /// Have the shader compiler look for the tools vendored here first. Called
 /// before anything compiles a shader.
 pub(crate) fn use_vendored_tools() {
-    if let Some(vendor) = vendor_root() {
+    if let Ok(cwd) = std::env::current_dir() {
+        use_vendored_tools_from(&cwd);
+    }
+}
+
+/// [`use_vendored_tools`] for a tool working on `start` rather than in the
+/// working directory.
+pub(crate) fn use_vendored_tools_from(start: &Path) {
+    if let Some(vendor) = vendor_root_from(start) {
         concinnity_shader::use_vendor_dir(&vendor);
     }
 }
@@ -82,7 +108,7 @@ pub(crate) unsafe fn use_vendored_layers() {
 /// `VK_ADD_LAYER_PATH` with the validation layer `concinnity vendor` pinned
 /// under `vendor` searched first, ahead of what `existing` already named.
 /// `None` when the layer is not vendored there for this host.
-pub(crate) fn vendored_layer_path(vendor: &Path, existing: Option<&OsStr>) -> Option<OsString> {
+fn vendored_layer_path(vendor: &Path, existing: Option<&OsStr>) -> Option<OsString> {
     let dir = layers::manifest_dir(vendor, Host::current()?)?;
     Some(layers::layer_path(&dir, existing))
 }

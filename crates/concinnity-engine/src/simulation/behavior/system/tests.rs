@@ -350,6 +350,24 @@ fn a_delay_postpones_the_body() {
     assert_eq!(var(&sys, "late"), 1);
 }
 
+// Runs due on one tick apply in the order they were scheduled, so the last
+// write to a shared variable is the last scheduled run's.
+#[test]
+fn delayed_runs_due_together_keep_their_order() {
+    let delayed = |value| Behavior {
+        on: BehaviorSource::Start,
+        delay: 1.0,
+        body: vec![set_var("last", value, false)],
+        ..Default::default()
+    };
+    let mut world = world_with(vec![delayed(1), delayed(2), delayed(3)]);
+    let mut sys = system(&mut world);
+
+    tick(&mut sys, &mut world, 0.016);
+    tick(&mut sys, &mut world, 1.5);
+    assert_eq!(var(&sys, "last"), 3);
+}
+
 // An `after` block runs once, later, and the nodes beside it run now.
 #[test]
 fn an_after_block_runs_once_the_wait_elapses() {

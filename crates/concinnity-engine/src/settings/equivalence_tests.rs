@@ -240,7 +240,7 @@ fn worlds() -> Vec<(&'static str, WorldSettings)> {
 
 fn users() -> Vec<(&'static str, UserGraphicsSettings)> {
     let every = UserGraphicsSettings {
-        quality_preset: Some(QualityPreset::Custom),
+        graphics_quality: Some(QualityPreset::Custom),
         customized_from: None,
         vsync: Some(true),
         fps_cap: Some(60),
@@ -254,7 +254,7 @@ fn users() -> Vec<(&'static str, UserGraphicsSettings)> {
         render_scale: Some(UpscaleQuality::Balanced),
         upscale_backend: Some(UpscalerBackend::Fsr3),
         dlss_preset: Some(DlssPreset::K),
-        exposure_ev: Some(1.5),
+        exposure: Some(1.5),
         bloom_intensity: Some(1.2),
         bloom_threshold: Some(2.0),
         bloom_knee: Some(0.25),
@@ -302,7 +302,7 @@ fn users() -> Vec<(&'static str, UserGraphicsSettings)> {
         ssgi: Some(false),
         auto_exposure: Some(true),
         shadow_map_size: Some(0),
-        exposure_ev: Some(-40.0),
+        exposure: Some(-40.0),
         ssao_radius: Some(0.0),
         frames_in_flight: Some(0),
         ..Default::default()
@@ -705,7 +705,7 @@ fn user_overrides_reach_the_exposure_bias_and_metering() {
             let w = &world.graphics;
             let case = format!("{world_name}/{user_name}");
             let ev = user
-                .exposure_ev
+                .exposure
                 .map_or(w.exposure.ev, |v| v.clamp(-EV_LIMIT, EV_LIMIT));
             assert_eq!(g.auto_exposure_bias_ev(), ev, "{case}");
             let hdr = user.hdr_display.unwrap_or(w.display.hdr);

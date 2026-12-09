@@ -31,20 +31,6 @@ impl<'a> Target<'a> {
         self.find()?.ok_or_else(no_application)
     }
 
-    /// The file `-f` or `--app` names, else `None`, without falling back to the
-    /// only application.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the `-f` file does not exist, or `--app` names no
-    /// single application.
-    pub(crate) fn named(self) -> std::io::Result<Option<PathBuf>> {
-        if self.file.is_none() && self.app.is_none() {
-            return Ok(None);
-        }
-        self.resolve().map(Some)
-    }
-
     /// The `-f` path, else the application's file, else `None` when the
     /// project has no application and none was asked for.
     ///
@@ -102,7 +88,7 @@ mod tests {
     // Without `-f`, the project's application is found under its root.
     #[test]
     fn without_a_file_the_projects_application_is_found() {
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
         crate::project::open(concinnity_host::store::paths::StateTree::at(dir.path()));
         let none = Target::default().find();

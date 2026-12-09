@@ -2,6 +2,7 @@
 
 use concinnity_engine::components::{Font, Screen};
 use concinnity_engine::ecs::NameRef;
+use concinnity_engine::settings::SettingKey;
 
 /// A settings row that cycles through a fixed set of values on click.
 ///
@@ -11,18 +12,19 @@ use concinnity_engine::ecs::NameRef;
 /// name, a `TextLabel` for the value, and a [`HitRegion`](#hitregion) whose
 /// action advances `setting`.
 ///
-/// The `setting` field names an engine setting the runtime knows how to read,
-/// cycle, and apply (e.g. `"vsync"`); its option list lives in the engine, not
-/// here. The value label shows a placeholder at build time and is corrected to
-/// the live value when the world starts.
+/// The `setting` field names the engine setting the row cycles (e.g.
+/// `"vsync"`); its option list lives in the engine, not here. The value label
+/// shows a placeholder at build time and is corrected to the live value when
+/// the world starts.
 ///
 /// Generated names are prefixed with this asset's `name` (`<name>_label`,
 /// `<name>_value`, `<name>_btn`), so they never clash with hand-authored assets.
 ///
 /// ```rust
 /// # use concinnity_cook::authoring::registry::build_only::OptionSelect;
+/// # use concinnity_engine::settings::SettingKey;
 /// OptionSelect {
-///     setting: "vsync".into(),
+///     setting: Some(SettingKey::Vsync),
 ///     label: "Vsync".into(),
 ///     ..Default::default()
 /// };
@@ -35,9 +37,10 @@ pub struct OptionSelect {
     /// [Screen](#screen) the generated elements belong to. Empty puts them on
     /// the world's HUD, a persistent window-space screen.
     pub screen: NameRef<Screen>,
-    /// Engine setting this row controls (e.g. `"vsync"`). Must be a setting the
-    /// runtime recognizes; an unknown key renders but does nothing on click.
-    pub setting: String,
+    /// The setting this row controls (e.g. `"vsync"`): one that steps
+    /// through options.
+    /// A row that leaves it unset is a build error.
+    pub setting: Option<SettingKey>,
     /// Display name shown at the left of the row.
     pub label: String,
     /// Left edge of the row in window pixels.
@@ -74,7 +77,7 @@ impl Default for OptionSelect {
     fn default() -> Self {
         Self {
             screen: NameRef::default(),
-            setting: String::new(),
+            setting: None,
             label: String::new(),
             x: 0.0,
             y: 0.0,
@@ -99,7 +102,7 @@ mod tests {
     #[test]
     fn a_blank_row_is_a_settings_sized_control_bound_to_nothing() {
         let o = OptionSelect::default();
-        assert!(o.setting.is_empty());
+        assert_eq!(o.setting, None);
         assert!(o.label.is_empty());
         assert_eq!((o.width, o.height), (360.0, 48.0));
         assert_eq!(o.stepper_width, 40.0);
@@ -111,11 +114,11 @@ mod tests {
     #[test]
     fn an_authored_row_parses_and_round_trips_through_postcard() {
         let o: OptionSelect = serde_json::from_str(
-            r#"{"setting":"quality","label":"Quality","x":40,"y":120,"font":"body",
+            r#"{"setting":"graphics_quality","label":"Quality","x":40,"y":120,"font":"body",
                 "font_px":32,"value_color":[1,1,1],"stepper_width":56}"#,
         )
         .unwrap();
-        assert_eq!(o.setting, "quality");
+        assert_eq!(o.setting, Some(SettingKey::GraphicsQuality));
         assert_eq!((o.x, o.y), (40.0, 120.0));
 
         let bytes = postcard::to_allocvec(&o).unwrap();

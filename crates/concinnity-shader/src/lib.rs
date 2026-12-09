@@ -30,6 +30,8 @@
 include!(concat!(env!("OUT_DIR"), "/source_hash.rs"));
 
 pub mod declarations;
+#[cfg(feature = "spirv-cross")]
+pub mod derivatives;
 pub mod diagnostics;
 // What a browser refuses in WGSL.
 mod browser;

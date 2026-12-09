@@ -39,18 +39,19 @@ use super::super::allocator::{DeviceAllocator, PooledBuffer};
 use super::super::context::{HDR_FORMAT, VkContext};
 use super::super::descriptor_layout::{Binding, PoolSizes};
 use super::super::pipeline_desc::compute_pipeline;
-use super::super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use super::super::resources::create_descriptor_set_layout;
 use super::super::set_writes::SetWrites;
 use super::super::texture::{
     GpuImage, ImageSpec, create_image, create_image_view, create_sampler_linear_clamp,
 };
 use crate::vulkan::builtin_shaders::CompileProgram;
 use crate::vulkan::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice,
+    OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice,
 };
 use crate::vulkan::pipeline_env::VkPipelineEnv;
 use crate::vulkan::post::reflection_composite::VkReflectionCompositePass;
 use crate::vulkan::record::Recorder;
+use crate::vulkan::set_pool::PooledSet;
 use crate::vulkan::wire_cache::WireCache;
 
 // Set-0 bindings of the classify's pyramid, the output both kernels write, the
@@ -137,13 +138,12 @@ pub(in crate::vulkan) struct RtReflectionsResources {
     // Per-frame `RtParams` UBO, host-mapped.
     params_buffers: Vec<PooledBuffer>,
 
-    _descriptor_pool: OwnedDescriptorPool,
     // Per-frame resolve sets: scene = that frame's HDR resolve, plus the shared
     // gbuffer / roughness / verts / indices. The TLAS +
     // geometry table (bindings 1/2) and the pyramid (16) are re-pointed every
     // frame by `wire_dynamic` / `wire_pyramid`, and the trace-resolution targets
     // by `rewire_targets`.
-    resolve_sets: Vec<vk::DescriptorSet>,
+    resolve_sets: Vec<PooledSet>,
 
     // Linear-clamp sampler the pass reads scene / G-buffer / roughness through,
     // written into every resolve set once at construction.
@@ -394,8 +394,7 @@ impl RtReflectionsResources {
                     .max_sets(f),
             )
             .map_err(|e| crate::vulkan::error::map_vk_result(e, "rt descriptor pool"))?;
-        let layouts: Vec<_> = (0..frames).map(|_| set_layout.handle()).collect();
-        let resolve_sets = alloc_descriptor_sets(device, descriptor_pool.handle(), &layouts)?;
+        let resolve_sets = descriptor_pool.alloc(set_layout.handle(), frames)?;
 
         let sampler = create_sampler_linear_clamp(device)?;
         let screen = sampler.handle();
@@ -418,7 +417,7 @@ impl RtReflectionsResources {
         };
         let ray_args = args()?;
         let miss_args = args()?;
-        for &set in &resolve_sets {
+        for set in &resolve_sets {
             SetWrites::new(set)
                 .sampler(11, screen)
                 .sampler(12, screen)
@@ -442,7 +441,6 @@ impl RtReflectionsResources {
             layouts: rt_layouts,
             pipelines,
             params_buffers,
-            _descriptor_pool: descriptor_pool,
             resolve_sets,
             _sampler: sampler,
             dummy_ssbo,
@@ -532,7 +530,7 @@ impl RtReflectionsResources {
         if !self.wired_targets.changed(frame_idx, self.generation) {
             return;
         }
-        let Some(&set) = self.resolve_sets.get(frame_idx) else {
+        let Some(set) = self.resolve_sets.get(frame_idx) else {
             return;
         };
         SetWrites::new(set)
@@ -553,7 +551,7 @@ impl RtReflectionsResources {
         vertex_buffer: vk::Buffer,
         index_buffer: vk::Buffer,
     ) {
-        for &set in &self.resolve_sets {
+        for set in &self.resolve_sets {
             SetWrites::new(set)
                 .storage_buffer(3, vertex_buffer, vk::WHOLE_SIZE)
                 .storage_buffer(4, index_buffer, vk::WHOLE_SIZE)
@@ -576,7 +574,7 @@ impl RtReflectionsResources {
         debug_assert_eq!(hdr_resolve_views.len(), frames);
         debug_assert_eq!(gbuffer_views.len(), frames);
         debug_assert_eq!(roughness_views.len(), frames);
-        for (i, &set) in self.resolve_sets.iter().enumerate() {
+        for (i, set) in self.resolve_sets.iter().enumerate() {
             SetWrites::new(set)
                 .uniform_buffer(
                     0,
@@ -614,7 +612,7 @@ impl RtReflectionsResources {
         } else {
             skinned_indices
         };
-        SetWrites::new(self.resolve_sets[frame_idx])
+        SetWrites::new(&self.resolve_sets[frame_idx])
             .acceleration_structure(1, tlas)
             .storage_buffer(2, geom_buffer, geom_size)
             .storage_buffer(9, deformed, vk::WHOLE_SIZE)
@@ -630,7 +628,7 @@ impl RtReflectionsResources {
         device: &VkDevice,
         views: &crate::vulkan::water_sim::OceanViews,
     ) {
-        for &set in &self.resolve_sets {
+        for set in &self.resolve_sets {
             SetWrites::new(set)
                 .sampled_image_in(WAVE_SLOPES_BINDING, views.slopes, vk::ImageLayout::GENERAL)
                 .sampler(WAVE_SAMPLER_BINDING, views.sampler)
@@ -651,7 +649,7 @@ impl RtReflectionsResources {
         if !self.wired_pyramid.changed(frame_idx, view) {
             return;
         }
-        SetWrites::new(self.resolve_sets[frame_idx])
+        SetWrites::new(&self.resolve_sets[frame_idx])
             .sampled_image(PYRAMID_BINDING, view)
             .apply(device);
     }
@@ -998,8 +996,8 @@ impl VkContext {
             _ => (&rt.pipelines.flat, &rt.layouts.flat),
         };
         let screen_sets = [
-            rt.resolve_sets[frame_idx],
-            self.descriptors.global_sets[frame_idx],
+            &rt.resolve_sets[frame_idx],
+            &self.descriptors.global_sets[frame_idx],
         ];
 
         // Last frame's trace read the arguments as indirect parameters and
@@ -1032,7 +1030,7 @@ impl VkContext {
             vk::PipelineBindPoint::COMPUTE,
             &rt.layouts.flat,
             0,
-            &screen_sets,
+            screen_sets,
             &[],
         );
         let (groups_x, groups_y) = classify_groups(rt.extent.width, rt.extent.height);
@@ -1059,7 +1057,7 @@ impl VkContext {
             vk::PipelineBindPoint::COMPUTE,
             trace_layout,
             0,
-            &screen_sets,
+            screen_sets,
             &[],
         );
         if textured {
@@ -1067,7 +1065,7 @@ impl VkContext {
                 vk::PipelineBindPoint::COMPUTE,
                 trace_layout,
                 2,
-                &[self.cull.bindless_sets[frame_idx]],
+                [&self.cull.bindless_sets[frame_idx]],
                 &[],
             );
         }

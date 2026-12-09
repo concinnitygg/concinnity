@@ -751,7 +751,7 @@ mod tests {
         assert_eq!(light["color"], serde_json::json!([1.0, 1.0, 1.0]));
         assert_eq!(
             (light["intensity"].as_f64(), light["range"].as_f64()),
-            (Some(8.0), Some(6.0))
+            (Some(18.0), Some(6.0))
         );
         assert_eq!(light["position"], serde_json::json!([0.0, 0.0, 0.0]));
     }

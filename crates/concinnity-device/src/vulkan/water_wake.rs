@@ -22,17 +22,16 @@ use concinnity_engine::render::uniforms::wake::WaterWakeParams;
 use super::allocator::{PooledBuffer, PooledImage};
 use super::builtin_shaders::{self, CompileProgram};
 use super::descriptor_layout::{Binding, PoolSizes};
-use super::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice,
-};
+use super::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice};
 use super::pipeline_desc::compute_pipeline;
 use super::record::Recorder;
-use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use super::resources::create_descriptor_set_layout;
 use super::set_writes::SetWrites;
 use super::texture::{
     GpuUploadContext, LayoutTransition, SubresourceRange, one_shot_submit,
     transition_image_layout_range,
 };
+use crate::vulkan::set_pool::PooledSet;
 
 const FIELD_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 
@@ -126,10 +125,9 @@ pub(in crate::vulkan) struct WakeSim {
     mip: OwnedPipeline,
     layout: OwnedPipelineLayout,
     _set_layout: OwnedSetLayout,
-    _pool: OwnedDescriptorPool,
     // Per frame in flight, one set per mip level; a frame's set 0 also
     // serves the transforms and the shading.
-    sets: Vec<Vec<vk::DescriptorSet>>,
+    sets: Vec<Vec<PooledSet>>,
     // Per frame in flight, the block.
     params: Vec<PooledBuffer>,
     _state: PooledBuffer,
@@ -195,9 +193,8 @@ impl WakeSim {
             .map_err(|e| super::error::map_vk_result(e, "wake descriptor pool"))?;
         let mut sets = Vec::with_capacity(frames);
         for block in &params {
-            let frame_sets =
-                alloc_descriptor_sets(device, pool.handle(), &vec![set_layout.handle(); levels])?;
-            for (level, &set) in frame_sets.iter().enumerate() {
+            let frame_sets = pool.alloc(set_layout.handle(), levels)?;
+            for (level, set) in frame_sets.iter().enumerate() {
                 SetWrites::new(set)
                     .uniform_buffer(0, block.buffer(), params_bytes)
                     .storage_buffer(1, state.buffer(), state_bytes)
@@ -220,7 +217,6 @@ impl WakeSim {
             mip: kernel(&builtin_shaders::WATER_WAKE_MIP, "wake mips")?,
             layout,
             _set_layout: set_layout,
-            _pool: pool,
             sets,
             params,
             _state: state,
@@ -247,14 +243,8 @@ impl WakeSim {
             return false;
         };
         block.write_val(0, params);
-        let bind = |set: &vk::DescriptorSet| {
-            rec.bind_descriptor_sets(
-                vk::PipelineBindPoint::COMPUTE,
-                &self.layout,
-                0,
-                core::slice::from_ref(set),
-                &[],
-            );
+        let bind = |set: &PooledSet| {
+            rec.bind_descriptor_sets(vk::PipelineBindPoint::COMPUTE, &self.layout, 0, [set], &[]);
         };
         bind(first);
         for (kernel, groups) in [

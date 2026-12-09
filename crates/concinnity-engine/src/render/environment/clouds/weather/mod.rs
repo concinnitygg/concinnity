@@ -61,6 +61,7 @@ pub const WEATHER_MAP_SIZE: [u32; 2] = [3 * WEATHER_STRIDE, 2 * WEATHER_STRIDE];
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct Weather {

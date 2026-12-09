@@ -19,7 +19,7 @@ use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use windows::Win32::Graphics::Direct3D12::*;
 
-// Descriptor sets the shared passes may hold at once: 55 with every pass on,
+// Descriptor sets the shared passes may hold at once: 61 with every pass on,
 // with room for a preset change or a resize to build each feature's new slots
 // while its old ones wait out the frames in flight.
 pub(in crate::directx) const POST_TARGET_SLOTS: usize = 128;

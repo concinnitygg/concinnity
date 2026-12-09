@@ -154,6 +154,17 @@ impl EditorHook {
         world.insert_resource(built);
     }
 
+    // Whether an event named `name` waits unread in the UI queue. A context
+    // menu closes itself on the very click that picks an item, a step before
+    // that pick is read, so a panel that sees its menu closed keeps the row the
+    // menu was opened on while the menu's pick is still to come.
+    pub(in crate::editor::hook) fn pick_pending(&self, world: &World, name: &str) -> bool {
+        let mut cursor = self.ui_events;
+        world
+            .events::<UiEvent>()
+            .is_some_and(|queue| queue.read(&mut cursor).any(|e| e.name == name))
+    }
+
     // Handle the events the built panels' widgets sent last frame.
     pub(super) fn read_ui_events(&mut self, world: &mut World) {
         let events: Vec<UiEvent> = match world.events::<UiEvent>() {

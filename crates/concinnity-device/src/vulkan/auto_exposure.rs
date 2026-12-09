@@ -23,13 +23,12 @@ use super::context::VkContext;
 use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::compute_pipeline;
 use super::pipeline_env::VkPipelineEnv;
-use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use super::resources::create_descriptor_set_layout;
 use super::set_writes::SetWrites;
 use crate::vulkan::builtin_shaders::CompileProgram;
-use crate::vulkan::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice,
-};
+use crate::vulkan::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice};
 use crate::vulkan::record::Recorder;
+use crate::vulkan::set_pool::PooledSet;
 use concinnity_engine::render::uniforms::vulkan::AUTO_EXPOSURE_PUSH_BYTES;
 
 // Compile the auto-exposure build + average compute kernels.
@@ -53,14 +52,12 @@ pub(in crate::vulkan) struct AutoExposureResources {
     _build_set_layout: OwnedSetLayout,
     // One build set per frame: binding 0 references that frame slot's
     // `hdr_resolve_images[frame_idx]` view.
-    build_sets: Vec<vk::DescriptorSet>,
+    build_sets: Vec<PooledSet>,
 
     _average_set_layout: OwnedSetLayout,
     // Single shared average set: both buffers are global, no per-frame
     // variation.
-    average_set: vk::DescriptorSet,
-
-    _descriptor_pool: OwnedDescriptorPool,
+    average_set: PooledSet,
 
     // Device-local 256-bin u32 histogram. The build kernel atomically
     // increments bins into it; the average kernel reads and clears them.
@@ -166,22 +163,16 @@ impl AutoExposureResources {
             )
             .map_err(|e| super::error::map_vk_result(e, "auto-exposure descriptor pool"))?;
 
-        let build_set_layouts: Vec<_> = (0..frames).map(|_| build_set_layout.handle()).collect();
-        let build_sets =
-            alloc_descriptor_sets(device, descriptor_pool.handle(), &build_set_layouts)?;
-        let average_set = alloc_descriptor_sets(
-            device,
-            descriptor_pool.handle(),
-            &[average_set_layout.handle()],
-        )?[0];
+        let build_sets = descriptor_pool.alloc(build_set_layout.handle(), frames)?;
+        let average_set = descriptor_pool.alloc_one(average_set_layout.handle())?;
 
         // Write each build set's HDR sampled image + histogram bindings.
         let last_view_idx = hdr_resolve_views.len().saturating_sub(1);
-        for (i, &set) in build_sets.iter().enumerate() {
+        for (i, set) in build_sets.iter().enumerate() {
             let view = hdr_resolve_views[i.min(last_view_idx)];
             write_build_set(device, set, view, histogram_buffer.buffer());
         }
-        SetWrites::new(average_set)
+        SetWrites::new(&average_set)
             .storage_buffer(0, histogram_buffer.buffer(), vk::WHOLE_SIZE)
             .storage_buffer(1, output_buffer.buffer(), vk::WHOLE_SIZE)
             .apply(device);
@@ -193,7 +184,6 @@ impl AutoExposureResources {
             build_sets,
             _average_set_layout: average_set_layout,
             average_set,
-            _descriptor_pool: descriptor_pool,
             histogram_buffer,
             output_buffer,
             readback_buffers,
@@ -207,7 +197,7 @@ impl AutoExposureResources {
         hdr_resolve_views: &[vk::ImageView],
     ) {
         let last_view_idx = hdr_resolve_views.len().saturating_sub(1);
-        for (i, &set) in self.build_sets.iter().enumerate() {
+        for (i, set) in self.build_sets.iter().enumerate() {
             let view = hdr_resolve_views[i.min(last_view_idx)];
             write_build_set(device, set, view, self.histogram_buffer.buffer());
         }
@@ -240,12 +230,7 @@ fn average_set_bindings() -> [Binding; 2] {
     ]
 }
 
-fn write_build_set(
-    device: &VkDevice,
-    set: vk::DescriptorSet,
-    view: vk::ImageView,
-    histogram: vk::Buffer,
-) {
+fn write_build_set(device: &VkDevice, set: &PooledSet, view: vk::ImageView, histogram: vk::Buffer) {
     SetWrites::new(set)
         .sampled_image(0, view)
         .storage_buffer(1, histogram, vk::WHOLE_SIZE)
@@ -341,14 +326,13 @@ impl VkContext {
         let build_set = resources
             .build_sets
             .get(frame_idx)
-            .copied()
-            .unwrap_or_else(|| resources.build_sets[0]);
+            .unwrap_or(&resources.build_sets[0]);
         rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &resources.pipelines.build);
         rec.bind_descriptor_sets(
             vk::PipelineBindPoint::COMPUTE,
             &resources.layouts.build,
             0,
-            std::slice::from_ref(&build_set),
+            [build_set],
             &[],
         );
         rec.push_constants(
@@ -378,7 +362,7 @@ impl VkContext {
             vk::PipelineBindPoint::COMPUTE,
             &resources.layouts.average,
             0,
-            std::slice::from_ref(&resources.average_set),
+            [&resources.average_set],
             &[],
         );
         rec.push_constants(

@@ -1,20 +1,22 @@
 // `concinnity docs`: write the asset reference pages under docs/assets/, the
-// graphics settings page under docs/settings/, and the command line reference.
+// command line reference and the API reference.
 //
 // The prose, keys, types and defaults all come from the schema the derives
-// compile into the engine (`concinnity_engine::ecs::schema`, behind the `schema`
-// feature): `reference` walks it from the authoring registry and renders each
-// body, `defaults` serializes what an omitted key reads as, and `page`
-// assembles the pages. The settings page reads the rustdoc of the engine types
-// it describes, and the command line page reads the clap tree its derives build
-// from rustdoc. Nothing is read from the engine's sources, so any build of
-// `concinnity` regenerates the same pages.
+// compile into the engine (`concinnity_engine::ecs::schema`, behind the
+// `schema` feature): `reference` walks it from the authoring registry and
+// renders each body, `defaults` serializes what an omitted key reads as, and
+// `page` assembles the pages. The `SettingKey` page's body comes from
+// `settings`, which reads the rustdoc of the engine types it describes, the
+// command line page reads the clap tree its derives build from rustdoc, and the
+// API page reads the API verb table. Nothing is read from the engine's sources,
+// so any build of `concinnity` regenerates the same pages.
 //
 // The pages are committed to the repository. Whether they still match the
 // sources is a question about a checkout, not about this code, so it belongs to
 // a repository check rather than a unit test: a test that reads the committed
 // pages passes or fails on files no test wrote.
 
+mod api;
 mod cli;
 mod defaults;
 mod page;
@@ -40,9 +42,14 @@ const PAGES_DIR: &str = "docs/assets";
 fn pages(docs: &[AssetDoc]) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for d in docs {
+        let body = if d.type_name == settings::TYPE_NAME {
+            settings::render(docs)
+        } else {
+            d.full_doc.clone()
+        };
         out.insert(
             format!("{}.md", d.type_name),
-            render_page(&d.type_name, &d.full_doc),
+            render_page(&d.type_name, &body),
         );
     }
 
@@ -62,9 +69,8 @@ fn pages(docs: &[AssetDoc]) -> BTreeMap<String, String> {
     out
 }
 
-/// Regenerate the asset reference pages under `docs/assets/`, the graphics
-/// settings page and the command line reference from the rustdoc compiled into
-/// this build.
+/// Regenerate the asset reference pages under `docs/assets/`, the command line
+/// reference and the API reference from what this build compiled in.
 ///
 /// `root` is the directory the pages go under; `None` uses the working
 /// directory. Unchanged pages are left alone, so running this on an
@@ -82,8 +88,8 @@ pub(crate) fn docs(root: Option<&str>) -> io::Result<()> {
         dir.display()
     );
 
-    write_page(&root.join(settings::PAGE), &settings::render(&docs))?;
-    write_page(&root.join(cli::PAGE), &cli::render())
+    write_page(&root.join(cli::PAGE), &cli::render())?;
+    write_page(&root.join(api::PAGE), &api::render(&docs))
 }
 
 // Put one page at `path`, leaving it alone when it already reads `page`.
@@ -486,6 +492,16 @@ mod tests {
             assert!(page.starts_with(AUTOGEN_MARKER));
             assert!(page.contains(&format!("# {}", d.type_name)));
         }
+    }
+
+    #[test]
+    fn the_setting_key_page_holds_the_settings_body() {
+        let docs = reference::build(&reference::registry_assets());
+        let pages = pages(&docs);
+        let page = &pages["SettingKey.md"];
+        assert!(page.contains("\n## Quality presets\n"), "{page}");
+        assert!(page.contains("\n### `vsync`\n"), "{page}");
+        assert!(!page.contains("\n## Values\n"), "{page}");
     }
 
     // No `](#anchor)` cross-reference survives into a page's prose: every one is

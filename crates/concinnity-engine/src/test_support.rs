@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use concinnity_core::math::SaturatingFrom;
 use core::cell::RefCell;
 
-use crate::gfx::mesh_payload::Vertex;
+use crate::gfx::mesh_payload::{SkinnedVertex, Vertex};
 use crate::gfx::render_types::{DrawObject, FarFieldTint, MaterialUniforms, SkinnedDrawObject};
 use crate::transform::IDENTITY;
 pub(crate) use concinnity_core::bench::{Pace, Rng, bench};
@@ -144,6 +144,19 @@ pub(crate) fn vertex() -> Vertex {
     }
 }
 
+// An upward-facing vertex at `pos`, wholly on joint 0.
+pub(crate) fn skinned_vertex(pos: [f32; 3]) -> SkinnedVertex {
+    SkinnedVertex {
+        pos,
+        normal: [0.0, 1.0, 0.0],
+        tangent: [1.0, 0.0, 0.0],
+        color: [1.0; 3],
+        uv: [0.0; 2],
+        joints: [0; 4],
+        weights: [1.0, 0.0, 0.0, 0.0],
+    }
+}
+
 // A skinned draw record at the origin with a unit bind-pose box.
 pub(crate) fn skinned_draw_object() -> SkinnedDrawObject {
     SkinnedDrawObject {
@@ -252,10 +265,6 @@ impl crate::ecs::PayloadStore for OneSection {
     }
 
     fn release(&mut self, _blob_index: u32) {}
-
-    fn disk_backed(&self) -> bool {
-        false
-    }
 }
 
 // A wide sea with one swell, large enough that its wind sea is simulated

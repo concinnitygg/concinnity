@@ -53,8 +53,8 @@ use super::selection::Selection;
 use super::ui::BuiltUi;
 use super::viewport::{cursor, framing, gizmo, snap};
 use super::{live, notify, outlines, overrides, session_store, sim, view_menu, worlds};
-use crate::debug::hot_reload::WorldPathHandle;
 use crate::frame_hook::FrameHook;
+use crate::hot_reload::WorldPathHandle;
 use edit::assets_state::AssetsState;
 use edit::behavior_state::BehaviorState;
 use edit::console_state::ConsoleState;
@@ -196,6 +196,11 @@ pub(crate) struct EditorHook {
     // window and previews the picked world behind itself. Set at construction
     // and cleared for good the first time a world is opened.
     start_mode: bool,
+    // The recent-projects screen (`hook/edit/worlds.rs`): a launch that named
+    // no project shows the start screen over the projects listed in this
+    // per-user directory instead of a project's worlds. Opening one restarts
+    // the process on it.
+    projects_home: Option<PathBuf>,
     // The world the start screen picked before it had a window to show it in
     // (`hook/worlds_start.rs`): held until the screen itself is up and drawn,
     // then staged like any other preview. `start_drawn` counts the frames the
@@ -461,6 +466,7 @@ impl EditorHook {
             worlds: WorldsState::default(),
             untitled: false,
             start_mode: false,
+            projects_home: None,
             start_preview: None,
             start_drawn: 0,
             cinematic: None,
@@ -526,8 +532,17 @@ impl EditorHook {
         self
     }
 
-    // A clone of the toast queue handle, for the sibling hooks (the debug
-    // server's hot-reload passes report through it).
+    // Open on the recent-projects screen over the projects listed in `home`.
+    pub(crate) fn with_projects_screen(mut self, home: PathBuf) -> Self {
+        self.start_mode = true;
+        self.open[PanelKey::Worlds] = true;
+        self.projects_home = Some(home);
+        self.refresh_worlds();
+        self
+    }
+
+    // A clone of the toast queue handle, for the sibling hooks (the
+    // hot-reload passes report through it).
     pub(crate) fn notifier(&self) -> notify::Notifier {
         self.notifier.clone()
     }

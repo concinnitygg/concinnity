@@ -11,9 +11,9 @@
 //! background workers all reach for it from places with no caller to thread it
 //! down from.
 //!
-//! So the session holds it, and the `concinnity` binary [`open`]s it once at
-//! startup from whatever directory it decided the project lives in. Nothing
-//! here resolves a root: `open` is given one.
+//! So the session holds it, and the `concinnity` and `concinnity-editor`
+//! binaries [`open`] it once at startup from whatever directory they decided
+//! the project lives in. Nothing here resolves a root: `open` is given one.
 
 use concinnity_host::store::paths::StateTree;
 use std::sync::{Mutex, OnceLock};
@@ -105,9 +105,7 @@ mod tests {
     // with none rather than with a guess.
     #[test]
     fn opening_a_project_is_what_gives_the_session_its_directories() {
-        // The one exclusive guard: this moves the session-wide project, which
-        // every other test in this binary reads.
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
 
         close();
@@ -133,8 +131,5 @@ mod tests {
 
         // An app built for the session runs against that same tree.
         assert_eq!(runtime().state_tree(), tree().as_ref());
-
-        // Leave the binary's other tests the project they expect.
-        crate::test_support::isolate_state_dir();
     }
 }

@@ -13,7 +13,15 @@ use crate::simulation::animation::anim_graph::{
 /// A named float parameter driving a graph's transitions. Gameplay systems
 /// write parameter values at runtime; transitions compare against them.
 /// Flag-like parameters use 0 and 1.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct AnimationParam {
     /// Parameter name, referenced by transition conditions.
@@ -23,7 +31,15 @@ pub struct AnimationParam {
 }
 
 /// One member of a 1D blendspace: a clip pinned at a parameter `value`.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct AnimationBlendPoint {
     /// Parameter value at which this clip plays alone.
@@ -40,7 +56,7 @@ pub struct AnimationBlendPoint {
 /// and a run cycle stay foot-aligned while the blend moves between them, so
 /// speed changes do not slide the feet. Leave it false for members that are
 /// not cyclic gaits.
-#[derive(Debug, Clone, crate::ecs::ReadableSerde)]
+#[derive(Debug, Clone, crate::ecs::ReadableSerde, crate::blob::BlobForm)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum AnimationBlend {
     /// Clips along one parameter. The parameter picks the two neighboring
@@ -86,6 +102,7 @@ pub enum AnimationBlend {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct AnimationState {
@@ -121,6 +138,7 @@ pub struct AnimationState {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct AnimationIkChain {
@@ -141,7 +159,15 @@ pub struct AnimationIkChain {
 
 /// One transition condition, `parameter <op> value`. All of a transition's
 /// conditions must pass for it to fire.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct AnimationCondition {
     /// Name of a declared graph parameter.
@@ -153,7 +179,15 @@ pub struct AnimationCondition {
 }
 
 /// One directed transition between two states.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct AnimationTransition {
     /// Source state name.
@@ -198,7 +232,15 @@ pub struct AnimationTransition {
 ///     ..Default::default()
 /// };
 /// ```
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct AnimationGraph {
     /// The [`SkinnedMesh`](#skinnedmesh) asset this graph animates.

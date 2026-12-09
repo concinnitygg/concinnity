@@ -6,7 +6,17 @@ use crate::ecs::{Ref, SkinnedMeshHandle};
 use alloc::string::String;
 
 /// How a followed character converts movement input into displacement.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Vocabulary)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    Vocabulary,
+    crate::blob::BlobForm,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum FollowDrive {
     /// The controller only writes the speed parameter and the facing; the
@@ -38,6 +48,7 @@ pub enum FollowDrive {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct FollowController {
@@ -88,6 +99,7 @@ pub struct FollowController {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct CameraController {
@@ -251,7 +263,7 @@ fn plus_y() -> [f32; 3] {
 /// The runtime `Camera3D`: the authored fields of
 /// [`cook::Camera3D`](crate::components::cook::Camera3D) plus the view matrix and
 /// per-frame input intent, which are not declared.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, crate::blob::BlobForm)]
 pub struct Camera3D {
     /// Vertical field of view in degrees.
     pub fov_y_degrees: f32,

@@ -199,7 +199,7 @@ impl DxContext {
 
         // `self.post_process.exposure` is the linear multiplier the bloom
         // prefilter and composite consume; it already folds in the authored
-        // exposure_ev when auto-exposure is off, so we only overwrite it here
+        // `Exposure.ev` when auto-exposure is off, so we only overwrite it here
         // when the GPU path owns the value.
         self.post_process.exposure = adaptation.step(measured, dt);
     }

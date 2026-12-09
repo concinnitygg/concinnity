@@ -116,12 +116,10 @@ impl SkinnedSlots {
 
     /// Update a slot's joint count and resize its joint palette. Driven by
     /// asset hot-reload when a re-imported `.glb`'s skeleton has a different
-    /// joint count than the slot was initialized with. No GPU resource has to
-    /// grow: a backend's per-frame joint upload is sized for [`MAX_JOINTS`] and
-    /// the shaders address the palette by vertex-encoded joint index, so a new
-    /// count only resizes the palette here and updates
-    /// `SkinnedDrawObject::joint_count`. Shrinking truncates; growing seeds the
-    /// new entries to identity, so the slot renders undeformed until the next
+    /// joint count than the slot was initialized with. The next frame's joint
+    /// upload has room for the new palette, but one uploaded earlier may hold
+    /// only the old count. Shrinking truncates; growing seeds the new entries
+    /// to identity, so the slot renders undeformed until the next
     /// [`Self::update_pose`]. Counts above [`MAX_JOINTS`] are clamped.
     pub fn update_skeleton(
         &mut self,

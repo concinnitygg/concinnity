@@ -26,6 +26,8 @@ pub(crate) struct Metrics {
     pub title_h: f32,
     pub header_h: f32,
     pub status_h: f32,
+    // Lines of status text that fit in `status_h`.
+    pub status_lines: u32,
     pub list_header_h: f32,
     pub row_h: f32,
     // Rows the floating switcher is sized to.
@@ -48,7 +50,8 @@ pub(crate) const fn metrics(mode: Mode) -> Metrics {
             pad: BODY_PAD,
             title_h: theme::TITLE_H,
             header_h: 32.0,
-            status_h: theme::LINE_H + 6.0,
+            status_h: theme::LINE_H * 2.0 + 6.0,
+            status_lines: 2,
             list_header_h: 24.0,
             row_h: 26.0,
             rows: 12,
@@ -61,7 +64,8 @@ pub(crate) const fn metrics(mode: Mode) -> Metrics {
             pad: 12.0,
             title_h: 0.0,
             header_h: 36.0,
-            status_h: 44.0,
+            status_h: 66.0,
+            status_lines: 3,
             list_header_h: 24.0,
             row_h: 34.0,
             rows: 0,

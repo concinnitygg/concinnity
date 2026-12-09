@@ -42,7 +42,7 @@ use super::scoped_encoder::ScopedEncoder;
 
 // Auto-exposure state, `Some` only when `Exposure` opts in.
 pub(crate) struct AutoExposureGpu {
-    // The tunables, the authored `exposure_ev` bias and the EMA-tracked adapted
+    // The tunables, the authored `Exposure.ev` bias and the EMA-tracked adapted
     // EV, updated each frame from the previous frame's GPU-measured average
     // log-luminance.
     pub adaptation: Option<ExposureAdaptation>,
@@ -85,7 +85,7 @@ impl MtlContext {
 
         // `self.post_process.exposure` is the linear multiplier the post pass
         // and bloom prefilter consume; it already folds in the authored
-        // exposure_ev when auto-exposure is off, so we only overwrite it here
+        // `Exposure.ev` when auto-exposure is off, so we only overwrite it here
         // when the GPU path owns the value.
         self.post_process.exposure = adaptation.step(measured, dt);
     }

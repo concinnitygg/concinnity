@@ -17,6 +17,7 @@ use concinnity_engine::render::environment::terrain::LoadedTerrain;
 use concinnity_engine::render::overlay::maps::{Atlas, AtlasPool};
 use concinnity_engine::render::overlay::text::load_face;
 use concinnity_engine::render::world_load::scene_deferral::ShaderDeferral;
+use concinnity_host::store::blob::BlobLayout;
 
 // One world Shader as decoded at init: its compiled programs, or nothing for
 // a bucket a non-start scene owns.
@@ -29,23 +30,24 @@ pub(super) struct DecodedShader {
 }
 
 // Where the streaming pump re-reads a deferred bucket's stage container: the
-// blob's byte range when the world is disk-backed (`cn run`, so the bytes
+// blob's byte range when the world came from files (`cn run`, so the bytes
 // never stay RAM-resident), else a copy of the in-memory payload.
 fn deferred_shader_source(
     ctx: &mut PipelineContext<'_>,
     locator: &PayloadLocator,
-    blob_disk_backed: bool,
+    blob_layout: Option<&BlobLayout>,
 ) -> Result<crate::render::streaming::shader::ShaderPayloadSource, String> {
     use crate::render::streaming::shader::ShaderPayloadSource;
-    if !blob_disk_backed {
+    let Some(layout) = blob_layout else {
         let bytes = ctx
             .read_payload(locator)
             .map_err(|e| e.to_string())?
             .to_vec();
         return Ok(ShaderPayloadSource::Bytes(bytes));
-    }
-    let (path, start) = crate::render::streaming::sources::blob_payload_section(locator.blob_index)
-        .map_err(|e| e.to_string())?;
+    };
+    let (path, start) =
+        crate::render::streaming::sources::blob_payload_section(layout, locator.blob_index)
+            .map_err(|e| e.to_string())?;
     Ok(ShaderPayloadSource::Disk {
         path,
         offset: start + locator.offset,
@@ -54,12 +56,12 @@ fn deferred_shader_source(
 }
 
 // How `decode_world` reads the world: whether content streams, whether the
-// hot-reload source maps are gathered, and whether the blobs are files on disk.
+// hot-reload source maps are gathered, and the blob files it came from, if any.
 #[derive(Clone, Copy)]
-pub(super) struct WorldLoad {
+pub(super) struct WorldLoad<'a> {
     pub(super) streaming: bool,
     pub(super) capture_sources: bool,
-    pub(super) blob_disk_backed: bool,
+    pub(super) blob_layout: Option<&'a BlobLayout>,
 }
 
 // Every payload the graphics load decoded before the blobs were released.
@@ -125,9 +127,13 @@ impl GraphicsSystem {
     pub(super) fn decode_shaders(
         &mut self,
         ctx: &mut PipelineContext<'_>,
-        streaming: bool,
-        capture_sources: bool,
+        load: WorldLoad<'_>,
     ) -> Option<DecodedShaders> {
+        let WorldLoad {
+            streaming,
+            capture_sources,
+            blob_layout,
+        } = load;
         let (shader_ids, world_shaders): (Vec<Option<AssetId>>, Vec<Shader>) =
             ctx.drain_with_ids::<Shader>().into_iter().unzip();
         if world_shaders.is_empty() {
@@ -144,7 +150,6 @@ impl GraphicsSystem {
         // pins. The backend sees them flagged `deferred` and leaves the bucket's
         // pipeline unbuilt.
         self.shader_deferral = ShaderDeferral::plan(ctx, streaming, &shader_ids);
-        let blob_disk_backed = ctx.blob.disk_backed();
         let mut deferred_sources = Vec::new();
         let overrides = ShaderOverrides::default();
 
@@ -161,7 +166,7 @@ impl GraphicsSystem {
                 .shader_deferral
                 .is_deferred(u32::saturating_from(bucket))
             {
-                match deferred_shader_source(ctx, &locator, blob_disk_backed) {
+                match deferred_shader_source(ctx, &locator, blob_layout) {
                     Ok(source) => {
                         deferred_sources.push(crate::render::streaming::shader::DeferredBucket {
                             bucket: u32::saturating_from(bucket),
@@ -414,13 +419,14 @@ impl GraphicsSystem {
     pub(super) fn decode_world(
         &mut self,
         ctx: &mut PipelineContext<'_>,
-        load: WorldLoad,
+        load: WorldLoad<'_>,
     ) -> Option<WorldPayloads> {
         let WorldLoad {
             streaming,
             capture_sources,
-            blob_disk_backed,
+            blob_layout,
         } = load;
+        let blob_disk_backed = blob_layout.is_some();
         let proc_mesh_args_snapshot = if capture_sources {
             procedural_mesh_snapshot(ctx)
         } else {
@@ -458,7 +464,7 @@ impl GraphicsSystem {
         let (terrains, terrain_blob_indices) =
             concinnity_engine::render::environment::terrain::load_terrains(ctx)?;
 
-        let shaders = self.decode_shaders(ctx, streaming, capture_sources)?;
+        let shaders = self.decode_shaders(ctx, load)?;
 
         // Read the shared texture pool + the material table into the maps the
         // draw list resolves against.

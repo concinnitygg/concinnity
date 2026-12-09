@@ -9,9 +9,10 @@
 
 use concinnity_engine::ecs::World;
 use concinnity_engine::render::shader::programs::vocabulary::{ENTRIES, Entry};
+use concinnity_host::store::atomic;
+use std::path::Path;
 
 use super::shaders_state::{SourceState, vocabulary_of};
-use crate::debug::hot_reload::ReloadSubject;
 use crate::editor::hook::EditorHook;
 use crate::editor::notify;
 use crate::editor::panels::registry::PanelKey;
@@ -21,7 +22,9 @@ use crate::editor::panels::shader::diagnostics::{Status, Tone};
 use crate::editor::panels::shader::reference::{RefClick, RefRow};
 use crate::editor::panels::shader::source::{Leave, SourceKey};
 use crate::editor::panels::shader::source_panel::{SourceAction, SourceView};
+use crate::editor::text_area;
 use crate::editor::ui::BuiltPanel;
+use crate::hot_reload::ReloadSubject;
 
 impl EditorHook {
     // Open `key`'s file in the source panel, asking first when that would
@@ -71,7 +74,8 @@ impl EditorHook {
     }
 
     // Read `key`'s file into the panel and bring it to the front. Reopening
-    // the open file keeps its buffer.
+    // the open file keeps its buffer, and a file that cannot be read does not
+    // open, so no save can replace text the panel never showed.
     fn load_shader_source(&mut self, key: SourceKey) {
         if self.shaders.source.as_ref().is_some_and(|s| s.key == key) {
             self.focus_panel(PanelKey::ShaderSource);
@@ -92,15 +96,17 @@ impl EditorHook {
         let Some(path) = path else {
             return;
         };
-        let (text, status) = match std::fs::read_to_string(&path) {
-            Ok(text) => (text, None),
-            Err(e) => (
-                String::new(),
-                Some(Status::new(format!("{path}: {e}"), Tone::Error)),
-            ),
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) => {
+                self.notifier.error_with(
+                    &format!("Could not open {path}: {e}"),
+                    notify::Action::OpenConsole,
+                );
+                return;
+            }
         };
         let mut src = SourceState::new(key, path, text);
-        src.status = status;
         src.focus = true;
         self.shaders.source = Some(src);
         self.focus_panel(PanelKey::ShaderSource);
@@ -113,7 +119,7 @@ impl EditorHook {
             return false;
         };
         let text = src.area.text();
-        if let Err(e) = std::fs::write(&src.path, &text) {
+        if let Err(e) = atomic::replace_durable(Path::new(&src.path), text.as_bytes()) {
             let message = format!("{}: {e}", src.path);
             src.status = Some(Status::new(message.clone(), Tone::Error));
             self.notifier.error_with(
@@ -242,7 +248,7 @@ impl EditorHook {
         world: &World,
         built: &BuiltPanel,
     ) {
-        let focused = shader::source_panel::area_focused(world, built);
+        let focused = text_area::focused(world, built, shader::source_panel::AREA_SLOT);
         let shown = self.shader_typing();
         if focused != shown
             && let Some(src) = self.shaders.source.as_mut()

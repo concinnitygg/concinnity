@@ -27,8 +27,9 @@ use super::post::{
 use super::rendering::PassFormats;
 use super::texture::{EnvironmentMapTextures, GpuImage, StreamedUploadRetire};
 use crate::vulkan::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice,
+    OwnedPipeline, OwnedPipelineLayout, OwnedSampler, OwnedSetLayout, VkDevice,
 };
+use crate::vulkan::set_pool::{PooledSet, SetPool};
 
 // Off-screen HDR render-target format. The main pass renders linear-light
 // radiance into this; the composite pass tonemaps it down to the swapchain's
@@ -74,8 +75,7 @@ pub(super) struct FarShadowState {
     pub(super) map: GpuImage,
     pub(super) size: u32,
     pub(super) ubos: Vec<PooledBuffer>,
-    pub(super) sets: Vec<vk::DescriptorSet>,
-    pub(super) _descriptor_pool: OwnedDescriptorPool,
+    pub(super) sets: Vec<PooledSet>,
 }
 
 impl ShadowState {
@@ -128,8 +128,7 @@ pub(super) struct SpotShadowState {
     // Bytes between two slices' uniforms in `ubo`.
     pub(super) ubo_stride: u64,
 
-    pub(super) sets: Vec<vk::DescriptorSet>,
-    pub(super) _descriptor_pool: OwnedDescriptorPool,
+    pub(super) sets: Vec<PooledSet>,
     // Each slice's light frustum, which its GPU cull keeps casters inside.
     pub(super) frusta: Vec<Frustum>,
     // Slices re-rendered this frame (bit `i` = slice `i`), as the frame's plan
@@ -150,7 +149,7 @@ impl SpotShadowState {
     }
 
     // Destroy every owned GPU object. Called from `VkContext::drop` after
-    // `wait_idle`; `sets` are freed with `descriptor_pool`.
+    // `wait_idle`.
     pub(super) fn destroy(&mut self, _device: &VkDevice) {
         self.map = GpuImage::null();
         self.data_buffer = PooledBuffer::null();
@@ -276,11 +275,11 @@ impl Geometry {
 // 0 and the cascade shadow pass's set 0.
 pub(super) struct Descriptors {
     pub(super) global_set_layout: OwnedSetLayout,
-    pub(super) descriptor_pool: OwnedDescriptorPool,
-    pub(super) global_sets: Vec<vk::DescriptorSet>,
+    pub(super) descriptor_pool: SetPool,
+    pub(super) global_sets: Vec<PooledSet>,
     // The cascade shadow pass's set 0 per frame, over `ShadowState`'s layout and
     // uniform ring.
-    pub(super) shadow_global_sets: Vec<vk::DescriptorSet>,
+    pub(super) shadow_global_sets: Vec<PooledSet>,
 }
 
 // The compute cull kernel and its layouts, plus two-pass occlusion's late
@@ -298,8 +297,7 @@ pub(super) struct CullState {
     // Packs the static draws' records into `object_buffers` / `draw_args_buffers`.
     pub(super) packer: crate::record_pack::RecordPacker,
     // Bindless static main pass: bucket 0's pipeline, the world default Shader's
-    // pair where the world declares one and the engine's otherwise. The bindless
-    // descriptor sets are freed with the shared descriptor pool.
+    // pair where the world declares one and the engine's otherwise.
     pub(super) bindless_pipeline: Option<OwnedPipeline>,
     pub(super) bindless_pipeline_layout: Option<OwnedPipelineLayout>,
     pub(super) bindless_set_layout: Option<OwnedSetLayout>,
@@ -341,7 +339,7 @@ pub(super) struct CullState {
     // One bindless descriptor set per frame-in-flight: binding 0 is that frame's
     // GpuObjectData storage buffer, binding 1 the shared texture pool, binding 2
     // that frame's material parameter table.
-    pub(super) bindless_sets: Vec<vk::DescriptorSet>,
+    pub(super) bindless_sets: Vec<PooledSet>,
     // Per-frame GpuObjectData storage buffers, persistently mapped; rebuilt each
     // frame from `draw.objects[..draw.n_objects]`.
     pub(super) object_buffers: Vec<PooledBuffer>,
@@ -349,9 +347,9 @@ pub(super) struct CullState {
     // frame's bindless set. `None` when the bindless pass is inactive.
     pub(super) material_params: Option<super::material_params::MaterialParams>,
     // Compute cull kernels + their per-frame sets (bindings 0/1/2 = that frame's
-    // object SSBO, draw-args SSBO, indirect-command SSBO). Sets are pool-freed.
+    // object SSBO, draw-args SSBO, indirect-command SSBO).
     pub(super) cull_kernels: Option<CullKernels>,
-    pub(super) cull_sets: Vec<vk::DescriptorSet>,
+    pub(super) cull_sets: Vec<PooledSet>,
     // Per-frame `GpuDrawArgs` storage buffers, persistently mapped.
     pub(super) draw_args_buffers: Vec<PooledBuffer>,
     // Per-frame indirect draw-command buffers the cull kernel writes and the
@@ -365,8 +363,8 @@ pub(super) struct CullState {
     // has read it), and each frame's early and late packing sets.
     pub(super) compact: Option<super::compact::CompactKernels>,
     pub(super) group_count_buffers: Vec<PooledBuffer>,
-    pub(super) compact_sets: Vec<vk::DescriptorSet>,
-    pub(super) compact_sets_late: Vec<vk::DescriptorSet>,
+    pub(super) compact_sets: Vec<PooledSet>,
+    pub(super) compact_sets_late: Vec<PooledSet>,
     // Per-frame per-object cull-status buffers (one u32 each): early writes,
     // late reads. Device-local storage.
     pub(super) cull_status_buffers: Vec<PooledBuffer>,
@@ -374,10 +372,8 @@ pub(super) struct CullState {
     // records the world's request; the live resources below are `Some` /
     // non-empty only when it AND the bindless cull path are active.
     pub(super) occlusion_two_pass: bool,
-    // Late cull sets (the pipeline is `CullKernels::pipelines.late`),
-    // allocated from `two_pass_pool`.
-    pub(super) cull_sets_late: Vec<vk::DescriptorSet>,
-    pub(super) _two_pass_pool: Option<OwnedDescriptorPool>,
+    // Late cull sets (the pipeline is `CullKernels::pipelines.late`).
+    pub(super) cull_sets_late: Vec<PooledSet>,
     // Per-frame second indirect draw-command buffers `CullLate` writes and `MainLate`
     // consumes. Device-local.
     pub(super) indirect_buffers_late: Vec<PooledBuffer>,
@@ -406,7 +402,7 @@ pub(super) struct CullState {
     // GPU-driven G-buffer pre-pass, reusing the main pass's indirect buffers.
     // `gbuffer_sets` is one set 2 per frame; `prev_model_*` is written only by the
     // model-history snapshot. Only with the bindless cull path and the G-buffer on.
-    pub(super) gbuffer_sets: Vec<vk::DescriptorSet>,
+    pub(super) gbuffer_sets: Vec<PooledSet>,
     pub(super) prev_model_buffers: Vec<PooledBuffer>,
     // The snapshot kernel that fills `prev_model_buffers`, and the per-frame
     // sets pairing each object buffer with its history slot.
@@ -414,15 +410,13 @@ pub(super) struct CullState {
 }
 
 impl CullState {
-    // Destroy every owned GPU object, after `wait_idle`. The descriptor sets go
-    // with their pools.
+    // Destroy every owned GPU object, after `wait_idle`.
     pub(super) fn destroy(&mut self, device: &VkDevice) {
         // Hi-Z occlusion resources (image + build pipelines + cull-read sets +
         // per-frame cull UBOs).
         if let Some(hiz) = &mut self.hiz {
             hiz.destroy(device);
         }
-        // The shadow-view and G-buffer descriptor sets go with the shared pool.
         self.object_buffers.clear();
         self.material_params = None;
         self.draw_args_buffers.clear();
@@ -589,7 +583,7 @@ pub(super) struct CompositeState {
     pub pipeline: OwnedPipeline,
     pub pipeline_layout: OwnedPipelineLayout,
     pub _set_layout: OwnedSetLayout,
-    pub sets: Vec<vk::DescriptorSet>,
+    pub sets: Vec<PooledSet>,
 }
 
 // HUD text: glyph atlases and their sets, the pipeline (`None` without an
@@ -597,7 +591,7 @@ pub(super) struct CompositeState {
 pub(super) struct TextState {
     pub atlas_textures: Vec<GpuImage>,
     pub _set_layout: OwnedSetLayout,
-    pub atlas_sets: Vec<vk::DescriptorSet>,
+    pub atlas_sets: Vec<PooledSet>,
     pub pipeline: Option<OwnedPipeline>,
     pub pipeline_layout: OwnedPipelineLayout,
     pub _sampler: OwnedSampler,
@@ -1260,9 +1254,7 @@ impl VkContext {
         self.text.pipeline = None;
 
         // GPU-driven cull + bindless static pass resources, including the Hi-Z
-        // pyramid (see `CullState::destroy`). The bindless / cull / late
-        // descriptor sets are freed with the shared descriptor pool +
-        // `two_pass_pool`.
+        // pyramid (see `CullState::destroy`).
         self.cull.destroy(device);
         self.light_cull.destroy(device);
 
@@ -1337,21 +1329,20 @@ impl VkContext {
         }
 
         // Raymarched SDF volume resources (per-volume pipelines + UBOs, view
-        // ring, descriptor pool, snapshot image).
+        // ring, snapshot image).
         if let Some(mut rm) = self.raymarch.take() {
             rm.destroy(device);
         }
 
-        // Planar reflection resources (mirror targets + per-(plane,
-        // frame) view ring + global sets + descriptor pool). Destroyed before the
-        // transparent pass, whose per-record sets reference the planar target views.
+        // Planar reflection resources (mirror targets + per-(plane, frame) view
+        // ring + global sets). Destroyed before the transparent pass, whose
+        // per-record sets reference the planar target views.
         if let Some(mut planar) = self.planar_reflection.take() {
             planar.destroy(device);
         }
 
-        // Transparent-pass resources (both producers' pipelines, their
-        // per-record buffers + UBOs, the per-frame view ring, descriptor pool,
-        // snapshot image).
+        // Transparent-pass resources (both producers' pipelines, their per-record
+        // buffers + UBOs, the per-frame view ring, snapshot image).
         if let Some(mut transparent) = self.transparent.take() {
             transparent.destroy(device);
         }

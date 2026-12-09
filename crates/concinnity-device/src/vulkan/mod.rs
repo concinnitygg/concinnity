@@ -62,6 +62,7 @@ mod record;
 mod rendering;
 mod resources;
 mod screenshot;
+mod set_pool;
 mod set_writes;
 mod shadow_receivers;
 mod sky;

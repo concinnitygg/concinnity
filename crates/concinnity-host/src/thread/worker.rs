@@ -184,6 +184,16 @@ where
     pub fn try_recv(&self) -> Option<Answer<Res, K>> {
         self.answers.try_recv().ok()
     }
+
+    /// The next answer, waiting for it to finish; `None` once every thread is
+    /// gone and no answer is left. With no request outstanding this waits
+    /// forever, or returns `None` on a worker with no threads.
+    pub fn recv(&self) -> Option<Answer<Res, K>> {
+        match &self.answerers {
+            Answerers::Threads { .. } => self.answers.recv().ok(),
+            Answerers::Inline { .. } => self.try_recv(),
+        }
+    }
 }
 
 impl<Req, Res, K> Drop for Worker<Req, Res, K> {
@@ -281,6 +291,21 @@ mod tests {
         assert_eq!(collect(&worker, 2), [Err(7), Ok(8)]);
     }
 
+    // `recv` waits out a load still running, a panicked one included.
+    #[test]
+    fn recv_waits_for_the_answer() {
+        let mut worker = Worker::spawn("test-wait", 1, |n: usize| {
+            std::thread::sleep(Duration::from_millis(20));
+            assert!(n != 7, "a load that cannot finish");
+            n * 10
+        })
+        .expect("thread");
+        assert!(worker.send(2).is_ok());
+        assert_eq!(worker.recv(), Some(Ok(20)));
+        assert!(worker.send(7).is_ok());
+        assert_eq!(worker.recv(), Some(Err(7)));
+    }
+
     // A request no live thread takes is handed back.
     #[test]
     fn a_request_with_no_live_thread_is_handed_back() {
@@ -306,8 +331,8 @@ mod tests {
         assert!(worker.send(2).is_ok());
         assert_eq!(worker.try_recv(), Some(Ok(20)));
         assert!(worker.send(7).is_ok());
-        assert_eq!(worker.try_recv(), Some(Err(7)));
-        assert_eq!(worker.try_recv(), None);
+        assert_eq!(worker.recv(), Some(Err(7)));
+        assert_eq!(worker.recv(), None);
     }
 
     // Dropping the worker skips what is still queued rather than loading it.

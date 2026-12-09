@@ -3,7 +3,7 @@
 //! [`LAUNCH_FLAGS`].
 //!
 //! The commands and flags are described once, in the table, so every front
-//! that offers them (an app's own command line, `cn run`, a debug client)
+//! that offers them (an app's own command line, `cn run`, the API)
 //! shows the same names and descriptions.
 
 mod error;
@@ -16,9 +16,9 @@ mod screenshots;
 
 pub use error::LaunchArgsError;
 pub use flags::{
-    AA_MODE_VALUES, DEFAULT_DEBUG_PORT, DLSS_PRESET_VALUES, GRAPHICS_API_VALUES, HIDE_PASS_VALUES,
-    LAUNCH_FLAGS, LaunchCommand, LaunchFlag, QUALITY_PRESET_VALUES, RENDER_SCALE_VALUES,
-    RT_DYNAMIC_VALUES, UPSCALER_VALUES, WINDOW_MODE_VALUES, flag, short_flag, usage,
+    AA_MODE_VALUES, DLSS_PRESET_VALUES, GRAPHICS_API_VALUES, HIDE_PASS_VALUES, LAUNCH_FLAGS,
+    LaunchCommand, LaunchFlag, QUALITY_PRESET_VALUES, RENDER_SCALE_VALUES, RT_DYNAMIC_VALUES,
+    UPSCALER_VALUES, WINDOW_MODE_VALUES, flag, short_flag, usage,
 };
 pub use frame_cap::frame_cap;
 pub use pipeline::PipelineMode;
@@ -111,9 +111,6 @@ pub struct LaunchArgs {
     /// Cap the frame rate at this many frames a second, `0` for uncapped,
     /// over the world's settings, the saved ones and a benchmark's own cap.
     pub limit_fps: Option<u32>,
-    /// Serve the debug protocol on this localhost port, where the host carries
-    /// a debug server.
-    pub debug_port: Option<u16>,
     /// Milliseconds into the run the simulation runs ahead to before it keeps
     /// the normal pace ([`Self::start_at`] in seconds).
     pub start_at_millis: Option<u32>,
@@ -222,7 +219,6 @@ impl LaunchArgs {
         show: ShowFlags::all(),
         limit_frames: None,
         limit_fps: None,
-        debug_port: None,
         start_at_millis: None,
         stop_at_millis: None,
         screenshot_at: Vec::new(),

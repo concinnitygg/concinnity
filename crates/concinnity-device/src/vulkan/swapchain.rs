@@ -26,6 +26,7 @@ use super::texture::{
 };
 use super::transparent::{TransparentDeviceCtx, TransparentRebuildTargets};
 use crate::vulkan::owned::VkDevice;
+use crate::vulkan::set_pool::PooledSet;
 
 impl VkContext {
     pub(super) fn destroy_swapchain_resources(&mut self) {
@@ -457,8 +458,8 @@ impl VkContext {
                     command_pool: self.commands.command_pool,
                     queue: self.hw.graphics_queue,
                 },
-                render_ext.width,
-                render_ext.height,
+                &self.post_device(0),
+                render_ext,
                 TransparentRebuildTargets {
                     depth_views: &depth_views,
                     planar_target_views: &planar_target_views,
@@ -579,7 +580,7 @@ impl VkContext {
 
         // Re-point the composite sets at the rebuilt scene input and the bloom top
         // octave; the LUT survives.
-        for (i, &set) in self.composite.sets.iter().enumerate() {
+        for (i, set) in self.composite.sets.iter().enumerate() {
             write_composite_set(
                 &self.hw.device,
                 set,
@@ -891,7 +892,7 @@ pub(super) fn create_attachments(
 // samplers are written once, when the set is allocated.
 pub(super) fn write_composite_set(
     device: &VkDevice,
-    set: vk::DescriptorSet,
+    set: &PooledSet,
     hdr_view: vk::ImageView,
     bloom_view: vk::ImageView,
     lut_view: vk::ImageView,
@@ -915,7 +916,7 @@ pub(super) struct CompositeChannels {
 // `write_composite_set` since these survive the scene-input re-points.
 pub(super) fn write_composite_channel_set(
     device: &VkDevice,
-    set: vk::DescriptorSet,
+    set: &PooledSet,
     channels: &CompositeChannels,
 ) {
     write_composite_images(
@@ -969,12 +970,7 @@ pub(super) fn composite_channels(
 }
 
 // Write `views` into consecutive composite image bindings from `first`.
-fn write_composite_images(
-    device: &VkDevice,
-    set: vk::DescriptorSet,
-    first: u32,
-    views: &[vk::ImageView],
-) {
+fn write_composite_images(device: &VkDevice, set: &PooledSet, first: u32, views: &[vk::ImageView]) {
     views
         .iter()
         .zip(first..)

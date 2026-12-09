@@ -11,7 +11,16 @@ use concinnity_core::math::{floor, rem_euclid};
 
 /// One key of a root-motion curve: the root joint's stripped translation at
 /// `time` seconds from the clip start.
-#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::blob::BlobForm,
+)]
 pub struct RootKey {
     /// Seconds from the clip start.
     pub time: f32,

@@ -97,7 +97,7 @@ float pre_exposure() { return view.camera_pos.w; }
 
 float4 scene_sample(float2 uv)
 {
-    float4 c = scene_color.Sample(scene_color_sampler, uv);
+    float4 c = scene_color.SampleLevel(scene_color_sampler, uv, 0.0);
     return float4(c.rgb / pre_exposure(), c.a);
 }
 

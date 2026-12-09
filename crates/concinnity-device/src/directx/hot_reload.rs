@@ -1,6 +1,6 @@
 //! D3D12 shader hot-reload: the sets of built-in PSOs that
 //! `ShaderReloadHost::apply_shader_reload` rebuilds from the checkout's shader
-//! sources. The `reload-shaders` debug command sets the shared flag, and the
+//! sources. The `reload-shaders` verb sets the shared flag, and the
 //! main thread polls it at the top of `draw_frame`.
 //!
 //! Each feature's PSOs are one set below: how they are built from the current

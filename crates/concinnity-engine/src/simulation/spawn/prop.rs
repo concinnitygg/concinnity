@@ -7,7 +7,7 @@ use alloc::string::String;
 /// The collision volume a [`PropCollider`](#propcollider)'s `shape` names. The
 /// single accepted vocabulary: the build rejects an authored name this does not
 /// recognize, and the runtime resolves the same name through it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Vocabulary)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Vocabulary, crate::blob::BlobForm)]
 pub enum PropColliderShape {
     /// Box sized by `half_extents`. Authored as `aabb` or `cuboid`.
     #[default]
@@ -56,6 +56,7 @@ impl PropColliderShape {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct PropCollider {
@@ -82,7 +83,8 @@ pub struct PropCollider {
 ///
 /// Reference either a [Model](#model) (multi-mesh) or a single
 /// [Mesh](#mesh)/[`ProceduralMesh`](#proceduralmesh). `model` takes precedence
-/// when both are set.
+/// when both are set. A prop with neither draws nothing: it is a point in space
+/// that other props name as their `parent`, to be moved as one.
 ///
 /// Rotation notes:
 /// - `rotation_deg[0]` = pitch (tilt forward/back)
@@ -103,6 +105,7 @@ pub struct PropCollider {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct Prop {

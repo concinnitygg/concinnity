@@ -6,7 +6,8 @@ A scene object: places geometry at a world-space transform.
 
 Reference either a [Model](Model.md) (multi-mesh) or a single
 [Mesh](Mesh.md)/[`ProceduralMesh`](ProceduralMesh.md). `model` takes precedence
-when both are set.
+when both are set. A prop with neither draws nothing: it is a point in space
+that other props name as their `parent`, to be moved as one.
 
 Rotation notes:
 - `rotation_deg[0]` = pitch (tilt forward/back)

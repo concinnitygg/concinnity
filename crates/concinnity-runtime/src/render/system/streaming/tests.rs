@@ -3,6 +3,7 @@ use concinnity_engine::ecs::Ref;
 use concinnity_engine::gfx::render_types::TextureSlot;
 use concinnity_engine::gfx::render_types::{MaterialUniforms, NO_NORMAL_MAP_SLOT};
 use concinnity_engine::render::backend::recording::{Call, SharedRecording, recording_backend};
+use std::path::Path;
 
 use super::*;
 
@@ -58,7 +59,7 @@ fn texture_setup_evicts_every_slot_and_builds_the_pool() {
         Some(StreamingConfig::default()),
         texture_payloads(2),
         &[],
-        false,
+        None,
         centers(2),
     );
 
@@ -77,7 +78,7 @@ fn texture_setup_evicts_every_slot_and_builds_the_pool() {
 #[test]
 fn texture_setup_is_skipped_without_a_config_slots_or_backend() {
     let (recorded, mut gs) = system_with_backend();
-    gs.setup_texture_streaming(None, texture_payloads(2), &[], false, centers(2));
+    gs.setup_texture_streaming(None, texture_payloads(2), &[], None, centers(2));
     assert!(
         gs.stream_pools.texture.is_none(),
         "no StreamingConfig declared"
@@ -87,7 +88,7 @@ fn texture_setup_is_skipped_without_a_config_slots_or_backend() {
         Some(StreamingConfig::default()),
         Vec::new(),
         &[],
-        false,
+        None,
         Vec::new(),
     );
     assert!(gs.stream_pools.texture.is_none(), "no slot to stream");
@@ -98,7 +99,7 @@ fn texture_setup_is_skipped_without_a_config_slots_or_backend() {
         Some(StreamingConfig::default()),
         texture_payloads(1),
         &[],
-        false,
+        None,
         centers(1),
     );
     assert!(headless.stream_pools.texture.is_none(), "no backend");
@@ -116,7 +117,7 @@ fn texture_setup_honors_an_explicit_byte_budget() {
         }),
         texture_payloads(1),
         &[],
-        false,
+        None,
         centers(1),
     );
     assert_eq!(
@@ -129,7 +130,7 @@ fn texture_setup_honors_an_explicit_byte_budget() {
         Some(StreamingConfig::default()),
         texture_payloads(1),
         &[],
-        false,
+        None,
         centers(1),
     );
     let pool = count_only.stream_pools.texture.as_ref().unwrap();
@@ -151,7 +152,7 @@ fn an_unresolvable_disk_source_leaves_the_textures_alone() {
         Some(StreamingConfig::default()),
         Vec::new(),
         &locators,
-        true,
+        Some(&BlobLayout::at(Path::new("/nonexistent/cn/0"))),
         centers(1),
     );
     assert!(gs.stream_pools.texture.is_none());

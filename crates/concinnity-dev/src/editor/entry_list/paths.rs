@@ -11,15 +11,16 @@ pub(super) fn same_file(a: &Path, b: &Path) -> bool {
     a == b || normalized(a) == normalized(b)
 }
 
-// `path` as the editor shows it: relative to the working directory when it
-// sits under it.
+// `path` as the editor shows it: relative to the open project, else the
+// working directory, when it sits under it.
 pub(crate) fn shown(path: &Path) -> String {
     let path = normalized(path);
-    let cwd = std::env::current_dir().map(|d| normalized(&d));
-    let shown = cwd
+    let base = crate::project::content_root()
+        .or_else(|| std::env::current_dir().ok())
+        .map(|d| normalized(&d));
+    let shown = base
         .as_deref()
-        .ok()
-        .and_then(|cwd| path.strip_prefix(cwd).ok())
+        .and_then(|base| path.strip_prefix(base).ok())
         .unwrap_or(&path);
     shown
         .components()

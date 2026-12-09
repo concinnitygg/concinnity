@@ -133,14 +133,14 @@ pub struct FrameRateCap(pub u32);
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WindowMinimized(pub bool);
 
-/// An external per-frame driver (the `cn edit` HUD) can force the world's
-/// "menu active" state through this resource: `Some(true)` frees the cursor and
-/// freezes gameplay/physics/animation (edit mode), `Some(false)` captures the
-/// cursor and lets the world run (play mode), both regardless of whether the
-/// world has its own menu UI. The renderer also puts the backend in menu mode
-/// while it is set, so a click frees to a UI action instead of re-capturing the
-/// camera. `None` (the default absence) leaves the world's own menu logic in
-/// charge; a shipped runtime never publishes it.
+/// An external per-frame driver (the `concinnity-editor` HUD) can force the
+/// world's "menu active" state through this resource: `Some(true)` frees the
+/// cursor and freezes gameplay/physics/animation (edit mode), `Some(false)`
+/// captures the cursor and lets the world run (play mode), both regardless of
+/// whether the world has its own menu UI. The renderer also puts the backend in
+/// menu mode while it is set, so a click frees to a UI action instead of
+/// re-capturing the camera. `None` (the default absence) leaves the world's own
+/// menu logic in charge; a shipped runtime never publishes it.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MenuOverride(pub Option<bool>);
 
@@ -148,8 +148,8 @@ pub struct MenuOverride(pub Option<bool>);
 /// true, the systems that persist play state (behavior variables / once flags,
 /// story position) neither read nor write their disk saves -- every session
 /// starts fresh and leaves no trace. In-memory state is unaffected, so a `save`
-/// node still works within the session. Published by the `cn edit` HUD
-/// injection (sampled at each system's init); a shipped runtime never
+/// node still works within the session. Published by the `concinnity-editor`
+/// HUD injection (sampled at each system's init); a shipped runtime never
 /// publishes it.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TransientSaves(pub bool);
@@ -200,13 +200,13 @@ pub struct TraceEvent {
 }
 
 /// An external observer's request for execution tracing, published per frame by
-/// the `cn edit` HUD while its Behavior panel is open and removed when it
-/// closes. While present, the behavior system records which nodes ran each
-/// simulated tick and publishes [`ExecutionTrace`]; absent (the shipped runtime,
-/// or the panel closed), the system does no recording work beyond noticing the
-/// absence. `entity` selects whose per-entity locals to surface; `breakpoints`
-/// are nodes whose execution should be reported as a [`ExecutionTrace::hit`] so
-/// the observer can pause the simulation.
+/// the `concinnity-editor` HUD while its Behavior panel is open and removed
+/// when it closes. While present, the behavior system records which nodes ran
+/// each simulated tick and publishes [`ExecutionTrace`]; absent (the shipped
+/// runtime, or the panel closed), the system does no recording work beyond
+/// noticing the absence. `entity` selects whose per-entity locals to surface;
+/// `breakpoints` are nodes whose execution should be reported as a
+/// [`ExecutionTrace::hit`] so the observer can pause the simulation.
 #[derive(Debug, Clone, Default)]
 pub struct TraceRequest {
     /// Whose per-entity locals to surface, as entity id bits.
@@ -242,12 +242,12 @@ pub struct ExecutionTrace {
 pub struct TracePaths(pub Vec<(AssetId, Vec<TracePath>)>);
 
 /// The silhouette the in-engine cursor sprite should draw this frame. Published
-/// by the `cn edit` HUD when the pointer is over a resizable panel's edge or
-/// corner (or while a resize drag is in flight) and read by the overlay build,
-/// which draws the matching shape at the pointer in place of the arrow. `Default`
-/// is the plain arrow; the four resize shapes are double-headed arrows along a
-/// window edge (east/west), edge (north/south), and the two diagonals. A shipped
-/// runtime never publishes it, so the arrow always stands.
+/// by the `concinnity-editor` HUD when the pointer is over a resizable panel's
+/// edge or corner (or while a resize drag is in flight) and read by the overlay
+/// build, which draws the matching shape at the pointer in place of the arrow.
+/// `Default` is the plain arrow; the four resize shapes are double-headed
+/// arrows along a window edge (east/west), edge (north/south), and the two
+/// diagonals. A shipped runtime never publishes it, so the arrow always stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CursorShape {
     #[default]
@@ -338,8 +338,8 @@ pub struct FlyCam(pub bool);
 /// each listed asset's draw slots to a degenerate transform (so it neither
 /// rasterizes nor casts shadows) and drops it from the [`PickIndex`]. Authored
 /// data is untouched, and the collapse is re-derived every frame, so clearing
-/// an id restores the object immediately. Published by the `cn edit` HUD
-/// drive; absent / empty otherwise.
+/// an id restores the object immediately. Published by the `concinnity-editor`
+/// HUD drive; absent / empty otherwise.
 #[derive(Debug, Clone, Default)]
 pub struct HiddenAssets(pub alloc::collections::BTreeSet<AssetId>);
 
@@ -371,9 +371,9 @@ pub struct PickEntry {
 /// The per-frame viewport-picking index: every renderable prop entity's asset id
 /// and world-space AABB, refreshed by the renderer from the live transforms.
 /// Opt-in: the renderer only builds it when the resource is already present at
-/// init (the `cn edit` HUD injection inserts an empty one), so a shipped
-/// runtime never pays for it. Rooms, instanced clusters, and voxel chunks are
-/// not indexed; picking targets authored prop placements.
+/// init (the `concinnity-editor` HUD injection inserts an empty one), so a
+/// shipped runtime never pays for it. Rooms, instanced clusters, and voxel
+/// chunks are not indexed; picking targets authored prop placements.
 #[derive(Debug, Clone, Default)]
 pub struct PickIndex {
     /// One entry per indexed prop entity.

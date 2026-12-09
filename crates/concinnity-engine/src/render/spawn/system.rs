@@ -68,6 +68,35 @@ fn record_skinned_claim(
     Some(instance)
 }
 
+// Copy the placement `req` names: a skinned template (a SkeletonPose entity)
+// claims a pre-reserved instance slot, a static one clones its draw slots. A
+// template that is not in the world spawns nothing.
+fn spawn_copy(
+    ctx: &mut PipelineContext<'_>,
+    ops: &mut RenderOps,
+    slots: &mut RenderSlots,
+    req: &SpawnRequest,
+) {
+    let Some(template) = ctx.entity_of(req.template) else {
+        return;
+    };
+    let (name, transform, lifetime) = (req.name, req.transform, req.lifetime_secs);
+    if ctx.get::<SkeletonPose>(template).is_some() {
+        spawn::spawn_skinned_from_template(
+            ctx,
+            template,
+            name,
+            transform,
+            lifetime,
+            |tmpl, model| record_skinned_claim(ops, slots, tmpl, model),
+        );
+    } else {
+        spawn::spawn_from_template(ctx, template, name, transform, lifetime, |src, model| {
+            Some(record_clone_static(ops, slots, src, model))
+        });
+    }
+}
+
 /// The per-frame entity churn: Lifetime and Spawner ticks plus the runtime
 /// despawn, show/hide, reparent and spawn requests.
 #[derive(Debug, Default)]
@@ -188,32 +217,8 @@ impl SpawnSystem {
             Some(events) => frame.collect(events.read(&mut self.spawns).copied()),
             None => frame.collect([]),
         };
-        for &req in &spawn_reqs {
-            let Some(template) = ctx.entity_of(req.template) else {
-                continue;
-            };
-            // A skinned template (a SkeletonPose entity) claims a
-            // pre-reserved instance slot; a static one clones a draw
-            // slot. Dispatch on which the template carries.
-            if ctx.get::<SkeletonPose>(template).is_some() {
-                spawn::spawn_skinned_from_template(
-                    ctx,
-                    template,
-                    req.name,
-                    req.transform,
-                    req.lifetime_secs,
-                    |tmpl, model| record_skinned_claim(ops, slots, tmpl, model),
-                );
-            } else {
-                spawn::spawn_from_template(
-                    ctx,
-                    template,
-                    req.name,
-                    req.transform,
-                    req.lifetime_secs,
-                    |src, model| Some(record_clone_static(ops, slots, src, model)),
-                );
-            }
+        for req in &spawn_reqs {
+            spawn_copy(ctx, ops, slots, req);
         }
 
         // Advance each Spawner and spawn the due copies as transient,
@@ -223,29 +228,8 @@ impl SpawnSystem {
         } else {
             spawn::tick_spawners(ctx, dt)
         };
-        for &due in &due_spawns {
-            let Some(template) = ctx.entity_of(due.template) else {
-                continue;
-            };
-            if ctx.get::<SkeletonPose>(template).is_some() {
-                spawn::spawn_skinned_from_template(
-                    ctx,
-                    template,
-                    None,
-                    due.transform,
-                    due.lifetime,
-                    |tmpl, model| record_skinned_claim(ops, slots, tmpl, model),
-                );
-            } else {
-                spawn::spawn_from_template(
-                    ctx,
-                    template,
-                    None,
-                    due.transform,
-                    due.lifetime,
-                    |src, model| Some(record_clone_static(ops, slots, src, model)),
-                );
-            }
+        for due in &due_spawns {
+            spawn_copy(ctx, ops, slots, due);
         }
     }
 }

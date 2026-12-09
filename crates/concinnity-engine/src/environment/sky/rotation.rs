@@ -32,6 +32,7 @@ use concinnity_core::math::narrow_f32;
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct SkyRotation {

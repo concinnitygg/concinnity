@@ -12,6 +12,18 @@ pub(super) fn collapse_doc(doc: &str) -> String {
         .join(" ")
 }
 
+// A phrase as a sentence: with a capital and a full stop.
+pub(super) fn sentence(phrase: &str) -> String {
+    let mut chars = phrase.chars();
+    let mut out: String = chars
+        .next()
+        .map_or_default(|c| c.to_uppercase().chain(chars).collect());
+    if !out.ends_with(['.', '!', '?']) {
+        out.push('.');
+    }
+    out
+}
+
 pub(super) fn first_paragraph(doc: &str) -> String {
     let para = doc.split("\n\n").next().unwrap_or("");
     para.split('\n')

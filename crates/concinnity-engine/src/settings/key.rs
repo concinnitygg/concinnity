@@ -23,6 +23,8 @@ macro_rules! setting_keys {
     (
         cycle { $(#[doc = $cycle_doc:literal] $cycle:ident => $cycle_str:literal,)* }
         slider { $(#[doc = $slider_doc:literal] $slider:ident => $slider_str:literal,)* }
+        key_rebind { $(#[doc = $key_doc:literal] $key:ident,)* }
+        pad_rebind { $(#[doc = $pad_doc:literal] $pad:ident,)* }
     ) => {
         /// A setting is a choice a player can change while the app runs, from
         /// the settings menu or the stored settings file.
@@ -44,18 +46,8 @@ macro_rules! setting_keys {
             pub const ALL: [SettingKey; 69] = [
                 $(SettingKey::$cycle,)*
                 $(SettingKey::$slider,)*
-                SettingKey::KeyRebind(Bindable::Forward),
-                SettingKey::KeyRebind(Bindable::Backward),
-                SettingKey::KeyRebind(Bindable::Left),
-                SettingKey::KeyRebind(Bindable::Right),
-                SettingKey::KeyRebind(Bindable::Sprint),
-                SettingKey::KeyRebind(Bindable::Jump),
-                SettingKey::KeyRebind(Bindable::Descend),
-                SettingKey::KeyRebind(Bindable::Interact),
-                SettingKey::PadRebind(GamepadAction::Sprint),
-                SettingKey::PadRebind(GamepadAction::Jump),
-                SettingKey::PadRebind(GamepadAction::Descend),
-                SettingKey::PadRebind(GamepadAction::Interact),
+                $(SettingKey::KeyRebind(Bindable::$key),)*
+                $(SettingKey::PadRebind(GamepadAction::$pad),)*
             ];
 
             /// The `snake_case` key string worlds and settings-row actions use,
@@ -79,6 +71,33 @@ macro_rules! setting_keys {
                 }
             }
         }
+
+        #[cfg(feature = "schema")]
+        const _: () = {
+            use crate::ecs::schema::{Body, Described, Documented, FieldType, Schema, TypeSchema, ValueSchema};
+
+            const fn value(key: SettingKey, doc: &'static str) -> ValueSchema {
+                ValueSchema { name: key.as_str(), doc: doc.trim_ascii_start() }
+            }
+
+            impl Schema for SettingKey {
+                const SCHEMA: &'static TypeSchema = &TypeSchema {
+                    name: "SettingKey",
+                    doc: <SettingKey as Documented>::DOC,
+                    body: Body::Values(&[
+                        $(value(SettingKey::$cycle, $cycle_doc),)*
+                        $(value(SettingKey::$slider, $slider_doc),)*
+                        $(value(SettingKey::KeyRebind(Bindable::$key), $key_doc),)*
+                        $(value(SettingKey::PadRebind(GamepadAction::$pad), $pad_doc),)*
+                    ]),
+                    default: None,
+                };
+            }
+
+            impl Described for SettingKey {
+                const TYPE: FieldType = FieldType::Enum(<SettingKey as Schema>::SCHEMA);
+            }
+        };
     };
 }
 
@@ -200,6 +219,34 @@ setting_keys! {
         GamepadDeadzone => "gamepad_deadzone",
         /// The camera field of view.
         Fov => "fov",
+    }
+    key_rebind {
+        /// The key that moves forward.
+        Forward,
+        /// The key that moves backward.
+        Backward,
+        /// The key that strafes left.
+        Left,
+        /// The key that strafes right.
+        Right,
+        /// The key held to move faster.
+        Sprint,
+        /// The key that jumps.
+        Jump,
+        /// The key held to go down.
+        Descend,
+        /// The key that interacts with the entity under the cursor.
+        Interact,
+    }
+    pad_rebind {
+        /// The gamepad button held to move faster.
+        Sprint,
+        /// The gamepad button that jumps.
+        Jump,
+        /// The gamepad button held to go down.
+        Descend,
+        /// The gamepad button that interacts with the entity under the cursor.
+        Interact,
     }
 }
 
@@ -324,6 +371,23 @@ mod tests {
         for action in GamepadAction::ALL {
             assert!(SettingKey::ALL.contains(&SettingKey::PadRebind(action)));
         }
+    }
+
+    #[cfg(feature = "schema")]
+    #[test]
+    fn the_schema_lists_every_key_in_order() {
+        use crate::ecs::schema::{Body, Schema};
+        let Body::Values(values) = SettingKey::SCHEMA.body else {
+            panic!("SettingKey is a string enum");
+        };
+        let names: alloc::vec::Vec<&str> = values.iter().map(|v| v.name).collect();
+        let keys: alloc::vec::Vec<&str> = SettingKey::ALL.iter().map(|k| k.as_str()).collect();
+        assert_eq!(names, keys);
+        assert!(
+            values
+                .iter()
+                .all(|v| !v.doc.is_empty() && !v.doc.starts_with(' '))
+        );
     }
 
     #[cfg(feature = "schema")]

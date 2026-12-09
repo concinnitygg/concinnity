@@ -32,6 +32,7 @@ use crate::render::shader::world_shader::ShaderSource;
     serde::Serialize,
     serde::Deserialize,
     crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 pub struct SdfPrograms {
     /// The authored distance field and the path it was compiled under, spliced

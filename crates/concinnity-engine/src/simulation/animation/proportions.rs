@@ -148,6 +148,7 @@ mod tests {
                 translation: [0.0, y, 0.0],
                 ..Default::default()
             },
+            inverse_bind: None,
         };
         Skeleton::new(vec![
             joint("root", None, 0.0),

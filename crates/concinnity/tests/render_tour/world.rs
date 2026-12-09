@@ -1,11 +1,15 @@
 //! The world the tour drives: one of each optional render feature, written
-//! into the project directory the app runs in.
+//! into the project the editor opens.
 
 use std::fmt::Write as _;
+use std::path::PathBuf;
 
 use concinnity_testing::TempTree;
 
 use crate::files::{self, Version};
+
+// The world's file name in the project.
+const WORLD: &str = "world.jsonl";
 
 // A sphere ringed by a torus: the raymarched surface.
 const ORB: &str = "static const float3 ORB_CENTER = float3(-2.5, 1.2, 0.0);
@@ -46,8 +50,8 @@ const SCENE: &str = r#"["Window",{"title":"Render tour","width":1280,"height":72
 ["DirectionalLight",{"direction":[-0.4,0.7,0.5],"color":[1.0,0.95,0.86],"intensity":4.0,"cast_shadows":true}]
 ["Atmosphere",{}]
 ["VolumetricFog",{"density":0.03,"height_falloff":0.35,"max_distance":60.0}]
-["PointLight",{"position":[2.5,1.2,1.5],"color":[1.0,0.6,0.3],"intensity":6.0,"range":6.0}]
-["SpotLight",{"position":[-3.0,4.0,3.0],"direction":[0.4,-1.0,-0.4],"intensity":20.0,"range":12.0,"inner_angle":20.0,"outer_angle":30.0,"cast_shadows":true}]
+["PointLight",{"position":[2.5,1.2,1.5],"color":[1.0,0.6,0.3],"intensity":5.5,"range":6.0}]
+["SpotLight",{"position":[-3.0,4.0,3.0],"direction":[0.4,-1.0,-0.4],"intensity":160.0,"range":12.0,"inner_angle":20.0,"outer_angle":30.0,"cast_shadows":true}]
 ["ProceduralMesh",{"$id":"slab","generator":"box","half_extents":[12.0,0.1,12.0]}]
 ["ProceduralMesh",{"$id":"block","generator":"box","half_extents":[0.5,0.5,0.5]}]
 ["Material",{"$id":"stone","roughness":0.85,"tint":[0.55,0.53,0.5]}]
@@ -74,33 +78,12 @@ const SWAY_DEGREES: f32 = 18.0;
 // its offset from the axis.
 const BULGE: f32 = 0.6;
 
-/// The world written into a project.
-pub(crate) struct Written {
-    /// The world's file name, relative to the project.
-    pub(crate) file: &'static str,
-    /// An asset name only this run's world declares, by which the test knows
-    /// the app answering is the one it started.
-    pub(crate) marker: String,
-}
-
-/// Write the world and its shaders into `project`.
-pub(crate) fn write(project: &TempTree) -> Written {
-    let marker = format!("render_tour_{}", std::process::id());
+/// Write the world and its shaders into `project`, and return the world's path.
+pub(crate) fn write(project: &TempTree) -> PathBuf {
     project.write("shaders/orb.hlsl", ORB);
     project.write("shaders/haze.hlsl", HAZE);
     files::write(project, Version::Initial);
-    project.write(
-        "world.jsonl",
-        format!(
-            "{}{SCENE}{}[\"Material\",{{\"$id\":\"{marker}\"}}]\n",
-            files::ENTRIES,
-            column()
-        ),
-    );
-    Written {
-        file: "world.jsonl",
-        marker,
-    }
+    project.write(WORLD, format!("{}{SCENE}{}", files::ENTRIES, column()))
 }
 
 // The skinned column, which sways and bulges, and its clip, one JSONL entry

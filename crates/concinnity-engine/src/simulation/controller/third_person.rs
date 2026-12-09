@@ -163,17 +163,6 @@ impl ThirdPersonSystem {
         }
     }
 
-    // Where the followed rig or prop stands, before the pivot's height.
-    fn followed_position(&self, ctx: &PipelineContext<'_>) -> Option<[f32; 3]> {
-        match self.followed? {
-            Followed::Rig(target) => ctx
-                .query::<CharacterRig>()
-                .find(|r| r.target == target)
-                .map(|r| r.position),
-            Followed::Prop(entity) => ctx.get::<Transform>(entity).map(|t| t.position),
-        }
-    }
-
     // Resolve the speed parameter to its declaration index, while the
     // target's AnimationGraph component still exists (AnimationSystem drains
     // it during its own init, which runs after this one).
@@ -296,7 +285,7 @@ impl System for ThirdPersonSystem {
         };
 
         // Seed the orbit pivot from where the followed thing was placed.
-        if let Some(at) = self.followed_position(ctx) {
+        if let Some(at) = followed.position(ctx) {
             self.pivot = add(at, scale(up_at(ctx, at), self.height));
         }
 
@@ -361,7 +350,7 @@ impl System for ThirdPersonSystem {
                 core::f32::consts::FRAC_PI_2 - 0.01,
             );
 
-        let at = self.followed_position(ctx);
+        let at = self.followed.and_then(|f| f.position(ctx));
         let up = up_at(ctx, at.unwrap_or(self.pivot));
         let dir = ground_move(&input, yaw, up);
         let throttle = length(dir);

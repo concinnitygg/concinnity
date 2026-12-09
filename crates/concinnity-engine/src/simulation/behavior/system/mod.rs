@@ -436,24 +436,22 @@ impl BehaviorSystem {
         self.presses.clear();
 
         // Delayed runs from earlier ticks count down first: those now due run
-        // before this tick's firings, in discovery order, exactly as before.
-        // A fresh delay pushed below starts counting next tick.
+        // before this tick's firings, in the order they were scheduled. A fresh
+        // delay pushed below starts counting next tick.
         let mut jobs = core::mem::take(&mut self.jobs);
         jobs.clear();
-        let mut idx = 0;
-        while idx < self.pending.len() {
-            self.pending[idx].seconds -= dt;
-            if self.pending[idx].seconds <= 0.0 {
-                let waiting = self.pending.swap_remove(idx);
+        self.pending.retain_mut(|waiting| {
+            waiting.seconds -= dt;
+            let due = waiting.seconds <= 0.0;
+            if due {
                 jobs.push(Job {
                     program: waiting.program,
                     entity: waiting.entity,
-                    resume: waiting.resume,
+                    resume: waiting.resume.take(),
                 });
-            } else {
-                idx += 1;
             }
-        }
+            !due
+        });
         for &(i, entity) in &runs {
             let delay = self.programs[i].def.delay;
             if delay > 0.0 {

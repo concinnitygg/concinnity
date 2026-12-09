@@ -16,7 +16,7 @@ pub(crate) fn submit(
         backend,
         concinnity_host::clock::monotonic_micros,
     );
-    if let Some(detail) = &outcome.device_lost {
+    if let Some(detail) = outcome.device_lost() {
         crate::crash::report_device_lost(detail);
     }
     outcome

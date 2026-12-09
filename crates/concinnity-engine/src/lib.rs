@@ -27,27 +27,6 @@ extern crate self as concinnity_engine;
 #[cfg(test)]
 extern crate std;
 
-/// The version of everything a cooked blob's bytes depend on: the
-/// postcard-visible component schema, the blob container's record shapes, and
-/// the payload formats in [`bake`]. Stamped into every blob header and folded
-/// into the cook's payload cache key.
-///
-/// A blob whose stored version differs was written by a different engine and
-/// fails the load check instead of mis-decoding.
-///
-/// # Bumping
-///
-/// Bump this when a change makes previously cooked bytes unreadable or stale:
-///
-/// - reordering a serialized struct's fields, or an enum's variants
-/// - swapping a serialized field's type for one that encodes to the same width
-/// - changing what a `build` payload serializer writes
-///
-/// Adding or removing a serialized field needs no bump: a blob frame is
-/// length-delimited and `codec::decode_exact` rejects one that does not decode
-/// exactly, so a stale record fails the load on its own.
-pub const SCHEMA_VERSION: u32 = 3;
-
 pub mod access_ids;
 mod app;
 pub mod audio;

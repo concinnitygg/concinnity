@@ -20,9 +20,9 @@
 use crate::render::shader::programs::ShaderProgram;
 use crate::render::shader::programs::shared::{
     BLOOM_DOWNSAMPLE, BLOOM_PREFILTER, BLOOM_UPSAMPLE, DISOCCLUSION_MARK, MOTION_SNAPSHOT,
-    REFLECTION_BLUR, REFLECTION_COMPOSITE, REFLECTION_SURFACE, REFLECTION_TEMPORAL, SSAO_BLUR,
-    SSAO_DEPTH, SSAO_KERNEL, SSGI_ACCUMULATE, SSGI_AGE, SSGI_DEPTH, SSGI_REDUCE, SSGI_RESOLVE,
-    SSGI_TRACE, SSR_RESOLVE, TAA_FRAG,
+    REFLECTION_BLUR, REFLECTION_COMPOSITE, REFLECTION_GLASS, REFLECTION_SURFACE,
+    REFLECTION_TEMPORAL, SSAO_BLUR, SSAO_DEPTH, SSAO_KERNEL, SSGI_ACCUMULATE, SSGI_AGE, SSGI_DEPTH,
+    SSGI_REDUCE, SSGI_RESOLVE, SSGI_TRACE, SSR_RESOLVE, TAA_FRAG,
 };
 
 /// A fullscreen post-pass fragment program. The vertex stage is always
@@ -68,6 +68,9 @@ pub enum PostProgram {
     /// `reflection_temporal_fragment` from `reflection.hlsl`: the ray-traced
     /// reflection accumulated over reprojected history.
     ReflectionTemporal,
+    /// `reflection_glass_fragment` from `reflection.hlsl`: one layer of the
+    /// reduced glass reflection accumulated over reprojected history.
+    ReflectionGlass,
     /// `reflection_blur_fragment` from `reflection.hlsl`: the reduced-resolution
     /// roughness blur of the reflection target.
     ReflectionBlur,
@@ -111,7 +114,7 @@ pub struct PostProgramBindings {
 
 impl PostProgram {
     /// Every post program, in declaration order.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::TaaResolve,
         Self::SsrResolve,
         Self::SsgiDepth,
@@ -125,6 +128,7 @@ impl PostProgram {
         Self::BloomUpsample,
         Self::ReflectionSurface,
         Self::ReflectionTemporal,
+        Self::ReflectionGlass,
         Self::ReflectionBlur,
         Self::ReflectionComposite,
         Self::SsaoDepth,
@@ -151,6 +155,7 @@ impl PostProgram {
             Self::BloomUpsample => "bloom upsample",
             Self::ReflectionSurface => "reflection surface",
             Self::ReflectionTemporal => "reflection temporal",
+            Self::ReflectionGlass => "reflection glass",
             Self::ReflectionBlur => "reflection blur",
             Self::ReflectionComposite => "reflection composite",
             Self::SsaoDepth => "ssao depth",
@@ -177,6 +182,7 @@ impl PostProgram {
             Self::BloomUpsample => &BLOOM_UPSAMPLE,
             Self::ReflectionSurface => &REFLECTION_SURFACE,
             Self::ReflectionTemporal => &REFLECTION_TEMPORAL,
+            Self::ReflectionGlass => &REFLECTION_GLASS,
             Self::ReflectionBlur => &REFLECTION_BLUR,
             Self::ReflectionComposite => &REFLECTION_COMPOSITE,
             Self::SsaoDepth => &SSAO_DEPTH,
@@ -227,8 +233,11 @@ impl PostProgram {
             Self::BloomPrefilter => sources(1, BLOOM_PREFILTER_CONSTANTS),
             // The octave it reduces or expands; no constants.
             Self::BloomDownsample | Self::BloomUpsample => sources(1, 0),
-            // G-buffer, velocity, previous surface; `ReflectionDenoiseParams`.
-            Self::ReflectionSurface => sources(3, REFLECTION_DENOISE_CONSTANTS),
+            // G-buffer, velocity, previous surface; or the glass layer, its hits
+            // and its previous accumulation; `ReflectionDenoiseParams`.
+            Self::ReflectionSurface | Self::ReflectionGlass => {
+                sources(3, REFLECTION_DENOISE_CONSTANTS)
+            }
             // reflection, hits, G-buffer, velocity, previous accumulation,
             // previous surface, roughness; `ReflectionDenoiseParams`.
             Self::ReflectionTemporal => sources(7, REFLECTION_DENOISE_CONSTANTS),
@@ -536,6 +545,10 @@ mod tests {
             ),
             (
                 PostProgram::ReflectionTemporal,
+                size_of::<ReflectionDenoiseParams>(),
+            ),
+            (
+                PostProgram::ReflectionGlass,
                 size_of::<ReflectionDenoiseParams>(),
             ),
             (PostProgram::ReflectionBlur, 0),

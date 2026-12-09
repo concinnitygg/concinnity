@@ -9,6 +9,7 @@
 //! table to compile a Shader ahead of time and each renderer iterates it to
 //! find what the cook left.
 
+use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -204,7 +205,7 @@ pub fn source_with(
     program: &Program,
     platform: Platform,
     sources: &Sources<'_>,
-    resolve: impl Fn(&str) -> Option<&'static str>,
+    resolve: impl Fn(&str) -> Option<Cow<'static, str>>,
 ) -> String {
     source::assemble_with_splices(
         program.file,
@@ -217,12 +218,7 @@ pub fn source_with(
 
 /// The same source from the embedded templates alone.
 pub fn source(program: &Program, platform: Platform, sources: &Sources<'_>) -> String {
-    source_with(
-        program,
-        platform,
-        sources,
-        crate::render::shader::embedded::embedded,
-    )
+    source_with(program, platform, sources, |_| None)
 }
 
 #[cfg(test)]
@@ -407,7 +403,7 @@ mod tests {
                 program.file,
                 Platform::Vulkan,
                 &program.defines(),
-                crate::render::shader::embedded::embedded,
+                |_| None,
                 &markers_kept,
             );
             let template: Vec<&str> = unspliced.lines().collect();

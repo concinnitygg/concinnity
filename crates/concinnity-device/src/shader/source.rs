@@ -6,6 +6,8 @@
 // part that needs a filesystem: under hot-reload a shader's checkout copy wins
 // over the embedded one, so an edit is picked up without a rebuild.
 
+use std::borrow::Cow;
+
 use concinnity_core::platform::Platform;
 use concinnity_engine::render::shader::programs::Variant;
 use concinnity_engine::render::shader::source::Splice;
@@ -34,18 +36,15 @@ pub(crate) fn assemble_variant(hot_reload: bool, platform: Platform, v: Variant<
     assemble(hot_reload, platform, v.program.file, &v.defines(), &[])
 }
 
-// The checkout's copy of `file`, leaked so it can join the embedded texts under
-// one `&'static str` resolver. Hot-reload is a development path that recompiles
-// a bounded set of shaders on edit, so the leak is bounded by how many distinct
-// shader revisions one session touches.
-pub(crate) fn from_checkout(file: &str) -> Option<&'static str> {
+/// The checkout's copy of `file`, or `None` to fall back to the embedded one.
+pub(crate) fn from_checkout(file: &str) -> Option<Cow<'static, str>> {
     let path = format!(
         "{}/../concinnity-engine/src/render/shader/hlsl/{}",
         env!("CARGO_MANIFEST_DIR"),
         file
     );
     match std::fs::read_to_string(&path) {
-        Ok(text) => Some(Box::leak(text.into_boxed_str())),
+        Ok(text) => Some(Cow::Owned(text)),
         Err(e) => {
             tracing::debug!("hot-reload: falling back to embedded {file} ({e})");
             None

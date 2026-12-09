@@ -17,6 +17,7 @@ impl MtlContext {
             PostPass::Ssgi => self.ssgi.pass.is_some(),
             PostPass::Disocclusion => self.disocclusion.is_some(),
             PostPass::ReflectionComposite => self.ssr.composite.is_some(),
+            PostPass::GlassReflection => self.glass.accumulate.is_some(),
         }
     }
 
@@ -75,6 +76,7 @@ impl MtlContext {
                     pass.swap_pipelines(p);
                 }
             }
+            PostPipelines::GlassReflection(p) => self.glass.accumulate = Some(p),
         }
     }
 }

@@ -520,11 +520,23 @@ pub(crate) const IMPORT_EXTENSION_GROUPS: &[(&str, &[&str])] = &[
     ("Models & data", &["obj", "mtl", "json", "gguf"]),
 ];
 
-// Resolve a file path into its asset entries by extension. Shared by the CLI
-// add flow above and the editor's Import panel, so both produce identical
-// entries for the same file.
+// Resolve a file path into its asset entries by extension, reading it against
+// the working directory. Shared by the CLI add flow above and the editor's
+// Import panel, so both produce identical entries for the same file.
 pub(crate) fn entry_from_path(path_str: &str) -> std::io::Result<Vec<serde_json::Value>> {
+    entry_from_path_in(Path::new(""), path_str)
+}
+
+// [`entry_from_path`] with a relative `path_str` read against `root`. The
+// entries keep `path_str` as written, so they resolve against the project the
+// way every authored path does.
+pub(crate) fn entry_from_path_in(
+    root: &Path,
+    path_str: &str,
+) -> std::io::Result<Vec<serde_json::Value>> {
     let path = Path::new(path_str);
+    // Where the file is read from; the entries name `path_str`.
+    let disk = root.join(path);
 
     let ext = path
         .extension()
@@ -545,14 +557,14 @@ pub(crate) fn entry_from_path(path_str: &str) -> std::io::Result<Vec<serde_json:
     };
 
     if ext == "json" {
-        return entry_from_json_file(path, &base_name).map(|e| vec![e]);
+        return entry_from_json_file(&disk, &base_name).map(|e| vec![e]);
     }
 
     match ext.as_str() {
         // A shader source: a distance field (defines `map`) becomes an
         // SdfVolume, any other file a Shader whose surface hook it defines.
         "hlsl" => {
-            let source = read_source_file(path_str)?;
+            let source = read_source_file(&disk)?;
             shader_entry(&stem, path_str, &source)
         }
 
@@ -612,16 +624,16 @@ pub(crate) fn entry_from_path(path_str: &str) -> std::io::Result<Vec<serde_json:
         //
         // `centered: true` keeps the contents off the HUD chips in the top-left
         // corner, and matches what `cn init` writes.
-        "txt" => Ok(vec![text_label_entry(&stem, path_str)?]),
+        "txt" => Ok(vec![text_label_entry(&stem, &disk)?]),
 
         // Markdown: a file opening with a frontmatter fence is a story and
         // becomes one StoryImport line the build expands into its UI assets;
         // plain Markdown is treated as text, same as `.txt`.
         "md" => {
-            if md_has_frontmatter(path_str)? {
+            if md_has_frontmatter(&disk)? {
                 Ok(vec![import_entry("StoryImport", &stem, path_str)?])
             } else {
-                Ok(vec![text_label_entry(&stem, path_str)?])
+                Ok(vec![text_label_entry(&stem, &disk)?])
             }
         }
 
@@ -632,7 +644,7 @@ pub(crate) fn entry_from_path(path_str: &str) -> std::io::Result<Vec<serde_json:
         // A `.glb` is checked for the panorama-sphere packaging first: those
         // files carry an environment image, not geometry, and importing one as
         // a mesh puts a ball in the scene where a sky belongs.
-        "glb" | "gltf" => Ok(vec![scene_or_panorama_entry(&stem, path_str)?]),
+        "glb" | "gltf" => Ok(vec![scene_or_panorama_entry(&stem, path_str, &disk)?]),
         "fbx" => Ok(vec![import_entry("SceneImport", &stem, path_str)?]),
 
         other => Err(std::io::Error::new(
@@ -648,8 +660,12 @@ pub(crate) fn entry_from_path(path_str: &str) -> std::io::Result<Vec<serde_json:
 // A `.glb` / `.gltf` becomes an EnvironmentMap when it is a panorama sphere
 // (see `concinnity_cook::import::panorama`) and scene geometry otherwise. The choice
 // is logged because the same extension lands two different asset types.
-fn scene_or_panorama_entry(stem: &str, path_str: &str) -> std::io::Result<serde_json::Value> {
-    if concinnity_cook::import::panorama::file_is_panorama_sphere(Path::new(path_str)) {
+fn scene_or_panorama_entry(
+    stem: &str,
+    path_str: &str,
+    disk: &Path,
+) -> std::io::Result<serde_json::Value> {
+    if concinnity_cook::import::panorama::file_is_panorama_sphere(disk) {
         tracing::info!(
             "'{}' is a panorama sphere: importing it as an EnvironmentMap (sky \
              and image-based lighting) rather than scene geometry",
@@ -699,9 +715,16 @@ pub(crate) fn defines_distance_field(source: &str) -> bool {
     })
 }
 
-fn read_source_file(path_str: &str) -> std::io::Result<String> {
-    std::fs::read_to_string(path_str)
-        .map_err(|e| std::io::Error::new(e.kind(), format!("could not read '{path_str}': {e}")))
+fn read_source_file(path: &Path) -> std::io::Result<String> {
+    std::fs::read_to_string(path).map_err(|e| unreadable(path, &e))
+}
+
+// A read of `path` that failed with `e`, naming the file.
+fn unreadable(path: &Path, e: &std::io::Error) -> std::io::Error {
+    std::io::Error::new(
+        e.kind(),
+        format!("could not read '{}': {e}", path.display()),
+    )
 }
 
 // Cap text-label contents at a size that makes sense for a HUD overlay. A
@@ -715,23 +738,21 @@ const TEXT_LABEL_MAX_BYTES: usize = 64 * 1024;
 // internal whitespace and newlines verbatim. Files larger than
 // `TEXT_LABEL_MAX_BYTES` are rejected up front rather than truncated, so the
 // user knows the contents weren't silently clipped.
-fn read_text_content(path_str: &str) -> std::io::Result<String> {
-    let metadata = std::fs::metadata(path_str)
-        .map_err(|e| std::io::Error::new(e.kind(), format!("could not read '{path_str}': {e}")))?;
+fn read_text_content(path: &Path) -> std::io::Result<String> {
+    let metadata = std::fs::metadata(path).map_err(|e| unreadable(path, &e))?;
     if usize::saturating_from(metadata.len()) > TEXT_LABEL_MAX_BYTES {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!(
                 "'{}' is {} bytes; TextLabel content is capped at {} bytes: \
                  trim the file or add it as a `File` asset via an inline entry instead",
-                path_str,
+                path.display(),
                 metadata.len(),
                 TEXT_LABEL_MAX_BYTES
             ),
         ));
     }
-    let mut content = std::fs::read_to_string(path_str)
-        .map_err(|e| std::io::Error::new(e.kind(), format!("could not read '{path_str}': {e}")))?;
+    let mut content = std::fs::read_to_string(path).map_err(|e| unreadable(path, &e))?;
     if content.ends_with('\n') {
         content.pop();
         if content.ends_with('\r') {
@@ -741,12 +762,12 @@ fn read_text_content(path_str: &str) -> std::io::Result<String> {
     Ok(content)
 }
 
-fn text_label_entry(name: &str, path_str: &str) -> std::io::Result<serde_json::Value> {
+fn text_label_entry(name: &str, path: &Path) -> std::io::Result<serde_json::Value> {
     validated_entry(
         name,
         "TextLabel",
         serde_json::json!({
-            "content": read_text_content(path_str)?,
+            "content": read_text_content(path)?,
             "centered": true,
         }),
     )
@@ -755,10 +776,9 @@ fn text_label_entry(name: &str, path_str: &str) -> std::io::Result<serde_json::V
 // A Markdown story opens with a `---` frontmatter fence on its first line.
 // Detection reads only that line, so the TextLabel size cap never applies to
 // a story file.
-fn md_has_frontmatter(path_str: &str) -> std::io::Result<bool> {
+fn md_has_frontmatter(path: &Path) -> std::io::Result<bool> {
     use std::io::BufRead;
-    let file = std::fs::File::open(path_str)
-        .map_err(|e| std::io::Error::new(e.kind(), format!("could not read '{path_str}': {e}")))?;
+    let file = std::fs::File::open(path).map_err(|e| unreadable(path, &e))?;
     let mut first = String::new();
     std::io::BufReader::new(file).read_line(&mut first)?;
     Ok(first.trim_start_matches('\u{feff}').trim_end() == "---")
@@ -1183,7 +1203,7 @@ mod tests {
     // spec builders drifting from the real asset schemas.
     #[test]
     fn every_template_entry_validates_as_a_real_asset() {
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         for t in concinnity_cook::authoring::template::TEMPLATES {
             let entries = crate::authoring::template_spec::world_template_entries(t);
             assert!(!entries.is_empty(), "template '{}' is empty", t.name);
@@ -1301,7 +1321,7 @@ mod tests {
     // The entry a `.hdr` add produces is one the cook accepts.
     #[test]
     fn an_hdr_entry_validates_against_the_environment_map_schema() {
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
         let path = dir.join("studio.hdr");
         std::fs::write(&path, b"radiance").unwrap();
@@ -1871,7 +1891,7 @@ mod tests {
 
     #[test]
     fn several_targets_land_in_one_edit_without_a_cook() {
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
         let world = dir.join("world.jsonl");
         let notes = dir.join("notes.txt");
@@ -1892,7 +1912,7 @@ mod tests {
 
     #[test]
     fn one_bad_target_leaves_the_world_untouched() {
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
         let world = dir.join("world.jsonl");
         std::fs::write(&world, "[\"Logger\",{\"$id\":\"log\"}]\n").unwrap();
@@ -1905,7 +1925,7 @@ mod tests {
 
     #[test]
     fn a_failed_add_does_not_leave_a_new_world_behind() {
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
         let world = dir.join("world.jsonl");
         let notes = dir.join("notes.txt");

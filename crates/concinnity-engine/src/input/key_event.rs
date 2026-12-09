@@ -14,6 +14,7 @@ use crate::components::InputKey;
     serde::Serialize,
     serde::Deserialize,
     crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 #[expect(clippy::struct_excessive_bools, reason = "one flag per modifier key")]

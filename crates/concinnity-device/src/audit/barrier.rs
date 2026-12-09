@@ -141,9 +141,9 @@ const AUDITS: &[BackendAudit] = &[
             // the snapshot closed for sampling, inside the Raymarch node.
             ("raymarch/mod.rs", ".transition(&", 2, Reason::IntraPass),
             // The refraction snapshot's copy, the scene opened as its source and
-            // the snapshot closed for sampling, and the glass reflection layers,
-            // opened for their pre-pass and closed for the scene pass to read.
-            // The snapshot and layers are private to the transparent node, and
+            // the snapshot closed for sampling, and the glass reflection targets,
+            // opened for each layer's pre-pass and closed for its accumulation.
+            // The snapshot and targets are private to the transparent node, and
             // the scene leaves it as it came, through the writer scope.
             ("transparent.rs", ".transition(&", 4, Reason::IntraPass),
             // The reactive mask cleared outside a rendering scope, for a writer that
@@ -327,8 +327,8 @@ const AUDITS: &[BackendAudit] = &[
             // The refraction snapshot: a fragment cannot sample the attachment
             // it is blending into, so the pass copies the scene into a private
             // target and restores the scene to the state it was handed. The
-            // glass reflection layers, private to the node, open for their
-            // pre-pass and close for the scene pass to read.
+            // glass reflection targets, private to the node, open for each
+            // layer's pre-pass and close for its accumulation.
             ("transparent.rs", ".ResourceBarrier(", 4, Reason::IntraPass),
             // The reactive mask on a frame the graph does not carry it, cleared
             // for an upscaler that must have one and returned to its resting

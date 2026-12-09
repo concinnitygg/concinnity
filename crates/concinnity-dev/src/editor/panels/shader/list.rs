@@ -12,8 +12,8 @@ use concinnity_engine::gfx::render_types::MAX_SHADER_BUCKETS;
 use super::super::sdf::field_list::{FieldDecl, field_rows};
 use super::diagnostics::Tone;
 use super::source::{self, SourceKey, same_file};
-use crate::debug::hot_reload::{ReloadFailure, ReloadOutcome, ReloadSubject, ReportBoard};
 use crate::editor::select_related;
+use crate::hot_reload::{ReloadFailure, ReloadOutcome, ReloadSubject, ReportBoard};
 
 // One declared file of a Shader.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -349,7 +349,7 @@ fn materials_row(i: usize, shader: &ShaderDecl) -> Row {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::debug::hot_reload::{ReloadOutcome, ReloadReports};
+    use crate::hot_reload::{ReloadOutcome, ReloadReports};
     use concinnity_cook::compile::program::{CompileFailure, Diagnostic, Severity};
     use serde_json::json;
 
@@ -499,7 +499,7 @@ mod tests {
     fn board(name: &str, outcome: ReloadOutcome) -> ReportBoard {
         let reports = ReloadReports::default();
         reports.arm([ReloadSubject::shader("lit"), ReloadSubject::shader("reeds")]);
-        reports.publish(&[crate::debug::hot_reload::ReloadReport {
+        reports.publish(&[crate::hot_reload::ReloadReport {
             subject: ReloadSubject::shader(name),
             outcome,
         }]);

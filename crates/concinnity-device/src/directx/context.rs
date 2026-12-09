@@ -41,6 +41,7 @@ use super::post::taa::TaaResources;
 use super::post::upscale::UpscaleState;
 use super::resources::skinning::SkinnedState;
 use super::texture::{EnvironmentMapTextures, GpuResource, StreamedUploadRetire};
+use super::transparent::TransparentResources;
 use crate::directx::descriptor_slot::{SamplerSlot, SrvSlot};
 use crate::win32::platform_window::Win32Window;
 
@@ -705,7 +706,7 @@ pub(crate) struct DxContext {
 
     // The transparent pass's glass and water producers, `Some` when the world
     // declares either.
-    pub(super) transparent: Option<super::transparent::TransparentResources>,
+    pub(super) transparent: Option<TransparentResources>,
 
     // Planar reflections: one mirror render per distinct reflector plane, `Some`
     // when the world assigns reflectors a planar slot. Driven at the head of the
@@ -856,7 +857,7 @@ impl DxContext {
             && self
                 .transparent
                 .as_ref()
-                .is_some_and(super::transparent::TransparentResources::rt_pipelines_ready)
+                .is_some_and(TransparentResources::rt_pipelines_ready)
     }
 
     // Whether a material opts into see-through glass and the mesh pipelines built,
@@ -865,7 +866,7 @@ impl DxContext {
     pub(super) fn seethrough_meshes_enabled(&self) -> bool {
         self.transparent
             .as_ref()
-            .is_some_and(super::transparent::TransparentResources::mesh_pipelines_ready)
+            .is_some_and(TransparentResources::mesh_pipelines_ready)
     }
 
     // Whether see-through meshes draw here this frame: pipelines built and the pass
@@ -997,6 +998,13 @@ impl FrameDevice for DxContext {
         }
         if let Some(composite) = self.reflection_composite.as_mut() {
             composite.reset_history();
+        }
+        if let Some(glass) = self
+            .transparent
+            .as_mut()
+            .and_then(TransparentResources::glass_history)
+        {
+            glass.reset_history();
         }
         if let Some(upscaler) = &self.upscale.backend {
             upscaler.request_history_reset();
@@ -1187,6 +1195,18 @@ impl FrameDevice for DxContext {
         }
         if let Some(composite) = self.reflection_composite.as_mut() {
             composite.advance();
+        }
+        if let Some(glass) = self
+            .transparent
+            .as_mut()
+            .and_then(TransparentResources::glass_history)
+        {
+            glass.advance();
+        }
+        if let Some(t) = &self.transparent {
+            self.state
+                .see_through
+                .advance(&self.state.draw.objects, t.seethrough_mesh_indices());
         }
     }
 }

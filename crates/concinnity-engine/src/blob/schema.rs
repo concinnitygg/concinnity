@@ -8,7 +8,7 @@ use crate::error::AssetError;
 use alloc::vec::Vec;
 use concinnity_core::math::SaturatingFrom;
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, crate::blob::BlobForm)]
 /// One component record in the blob's def stream.
 pub struct BlobAssetDef {
     /// The asset's interned identity. `None` for unnamed runtime-only assets.
@@ -45,7 +45,7 @@ impl BlobAssetDef {
 /// payload section; a data resource (a baked Material) carries its runtime bytes
 /// in `data_bytes`. Both fields are present so either shape round-trips; a given
 /// kind uses one branch (`AudioClip` uses `payload`).
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, crate::blob::BlobForm)]
 pub struct ResourceRecord {
     /// Which per-kind table this record belongs to.
     pub resource_kind: ResourceKind,
@@ -73,7 +73,9 @@ impl ResourceRecord {
 /// `max_blob_index` names the overflow files without scanning either stream.
 /// Anything further (type presence, feature flags) is deliberately not
 /// duplicated here: it is a counts lookup away.
-#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize, crate::blob::BlobForm,
+)]
 pub struct WorldManifest {
     /// (component discriminant, record count), ascending, nonzero counts only.
     pub component_counts: Vec<(u8, u32)>,
@@ -119,7 +121,9 @@ impl WorldManifest {
 /// block's contents grew. Blob 0 carries the full metadata; overflow blobs
 /// carry an empty `BlobMeta` (whose default manifest is consistent with its
 /// empty streams).
-#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize, crate::blob::BlobForm,
+)]
 pub struct BlobMeta {
     /// The component stream.
     pub defs: Vec<BlobAssetDef>,
@@ -161,7 +165,17 @@ impl BlobMeta {
 /// A plain record on purpose: this crate is the container format and knows
 /// nothing about simulation, so the conversion to and from the simulation's own
 /// budget type lives with the driver that reads it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::blob::BlobForm,
+)]
 pub struct PhysicsBudgetRecord {
     /// Immovable bodies: the world's static colliders plus its floor.
     pub fixed: u32,
@@ -183,7 +197,9 @@ pub struct PhysicsBudgetRecord {
 /// mesh-source handle. Lets the runtime build draw records (AABB) and size
 /// geometry reservations (counts) without decoding the payload; a payload with
 /// no record decodes eagerly.
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize, crate::blob::BlobForm,
+)]
 pub struct MeshBoundsRecord {
     /// The mesh-source handle this record summarizes.
     pub handle: u32,
@@ -202,7 +218,9 @@ pub struct MeshBoundsRecord {
 /// Content shared between scenes (or used outside any scene) belongs to no
 /// group and loads with the world. Groups are listed in scene declaration
 /// order; their payloads are packed into dedicated blobs after the global set.
-#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize, crate::blob::BlobForm,
+)]
 pub struct SceneGroup {
     /// The scene that exclusively owns this content.
     pub scene: AssetId,

@@ -23,8 +23,8 @@ pub(in crate::editor::hook) struct StoryState {
 }
 
 impl StoryState {
-    // Drop the source read out of the world being left.
-    pub(in crate::editor::hook) fn reset_for_world(&mut self) {
+    // Drop the loaded source and everything said about it.
+    pub(in crate::editor::hook) fn reset(&mut self) {
         self.area = story_area("");
         self.focus = false;
         self.path = String::new();
@@ -38,7 +38,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reset_for_world_keeps_shown_state() {
+    fn reset_drops_the_loaded_source() {
         let mut s = StoryState {
             area: TextEditor::from_text("a\nb"),
             focus: true,
@@ -49,7 +49,7 @@ mod tests {
                 .collect(),
         };
         s.area.type_char('x');
-        s.reset_for_world();
+        s.reset();
         assert_eq!(s.area.text(), "");
         assert!(!s.area.is_dirty());
         assert!(!s.focus);

@@ -176,9 +176,8 @@ mod tests {
     // nothing for a later flush or store to reach.
     #[test]
     fn clearing_the_anchor_writes_the_segment_back_and_detaches_it() {
-        // The anchor and the segment behind it are process state, so the two
-        // tests that move them cannot run beside each other.
-        let _guard = concinnity_testing::exclusive();
+        // The anchor and the segment behind it are process state.
+        concinnity_testing::own_process();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("0");
         anchor(path.clone());
@@ -197,7 +196,7 @@ mod tests {
     // anywhere, and what it reads under one root does not follow it to another.
     #[test]
     fn a_moved_anchor_writes_the_old_file_back_before_reading_the_new_one() {
-        let _guard = concinnity_testing::exclusive();
+        concinnity_testing::own_process();
         let dir = tempfile::tempdir().unwrap();
         let (first, second) = (dir.path().join("a"), dir.path().join("b"));
         anchor(first.clone());

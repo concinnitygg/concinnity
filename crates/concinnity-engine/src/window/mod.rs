@@ -11,7 +11,7 @@ use alloc::string::String;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[derive(Default, Vocabulary)]
+#[derive(Default, Vocabulary, crate::blob::BlobForm)]
 /// How the application window is presented.
 pub enum WindowMode {
     /// A resizable desktop window.
@@ -45,6 +45,7 @@ pub enum WindowMode {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct Window {

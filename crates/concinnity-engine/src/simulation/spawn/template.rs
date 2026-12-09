@@ -13,7 +13,7 @@ use concinnity_core::memory::InlineVec;
 
 use crate::components::{
     BodyDynamics, Collider, GlobalTransform, Lifetime, MeshRenderer, ModelRenderer, Pickup,
-    PropInstance, RenderHandle, SkeletonPose, Spawner, Transform,
+    PropInstance, RenderHandle, SkeletonPose, SpawnRequest, Spawner, Transform,
 };
 use crate::ecs::asset_id::AssetId;
 use crate::ecs::{Entity, FrameVec, PipelineContext};
@@ -130,31 +130,15 @@ pub fn spawn_skinned_from_template(
     Some(entity)
 }
 
-/// One spawn a Spawner is due to emit this step: the template to copy, where to
-/// place it, and how long the copy should live.
-///
-/// Returned by [`tick_spawners`] for the caller to route through
-/// [`spawn_from_template`] with the live backend, the same way
-/// [`tick_lifetimes`] returns expiries for the caller to despawn.
-#[derive(Clone, Copy)]
-pub struct DueSpawn {
-    /// The placement to copy.
-    pub template: AssetId,
-    /// Where the copy is placed.
-    pub transform: Transform,
-    /// Seconds the copy lives for, or `None` when it is not auto-removed.
-    pub lifetime: Option<f32>,
-}
-
-/// Advance every Spawner's clock by `dt` and return the spawns now due, in
-/// frame scratch.
+/// Advance every Spawner's clock by `dt` and return the transient copies now
+/// due, in frame scratch, for the caller to spawn.
 ///
 /// A spawner emits one copy per whole `interval` elapsed (so a long frame that
 /// crosses several intervals catches up), at the spawner entity's own
 /// Transform. A non-positive interval is inert (never spawns). A zero
 /// `lifetime` means the copy is not auto-removed; otherwise it carries that
 /// countdown.
-pub fn tick_spawners<'a>(ctx: &mut PipelineContext<'a>, dt: f32) -> FrameVec<'a, DueSpawn> {
+pub fn tick_spawners<'a>(ctx: &mut PipelineContext<'a>, dt: f32) -> FrameVec<'a, SpawnRequest> {
     let frame = ctx.frame;
     // Advance every spawner's clock in place, recording only the ones that
     // crossed at least one interval this step (template, lifetime, and how many
@@ -176,8 +160,8 @@ pub fn tick_spawners<'a>(ctx: &mut PipelineContext<'a>, dt: f32) -> FrameVec<'a,
         }
     }
     // Resolve each fired spawner's placement (its Transform) now that the mutable
-    // Spawner borrow is released, and expand to one DueSpawn per copy.
-    let mut due = frame.vec::<DueSpawn>(
+    // Spawner borrow is released, and expand to one request per copy.
+    let mut due = frame.vec::<SpawnRequest>(
         fired
             .iter()
             .map(|&(.., count)| count as usize)
@@ -186,10 +170,11 @@ pub fn tick_spawners<'a>(ctx: &mut PipelineContext<'a>, dt: f32) -> FrameVec<'a,
     for &(entity, template, lifetime, count) in &fired {
         let transform = ctx.get::<Transform>(entity).copied().unwrap_or_default();
         for _ in 0..count {
-            due.push(DueSpawn {
+            due.push(SpawnRequest {
                 template,
+                name: None,
                 transform,
-                lifetime: (lifetime > 0.0).then_some(lifetime),
+                lifetime_secs: (lifetime > 0.0).then_some(lifetime),
             });
         }
     }
@@ -508,7 +493,7 @@ mod tests {
             let due = tick_spawners(ctx, 0.6);
             assert_eq!(due.len(), 1);
             assert_eq!(due[0].template, AssetId(7));
-            assert_eq!(due[0].lifetime, Some(2.0));
+            assert_eq!(due[0].lifetime_secs, Some(2.0));
             assert_eq!(due[0].transform.position, [1.0, 2.0, 3.0]);
             // A long frame crossing several intervals catches up.
             assert_eq!(tick_spawners(ctx, 2.5).len(), 2);

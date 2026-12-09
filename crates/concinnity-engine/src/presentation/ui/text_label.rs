@@ -12,7 +12,16 @@ use core::fmt;
 /// each frame, so a label stays visually centered (or right-aligned) at any
 /// scale without the author estimating glyph widths.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default, Vocabulary,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    Default,
+    Vocabulary,
+    crate::blob::BlobForm,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum TextAlign {
@@ -77,6 +86,7 @@ pub enum TextAlign {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct TextLabel {
@@ -161,6 +171,7 @@ pub struct TextLabel {
     serde::Serialize,
     serde::Deserialize,
     crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct ColorRun {

@@ -192,10 +192,14 @@ mod tests {
 
     #[test]
     fn per_asset_and_cross_reference_errors_both_collected() {
-        // Prop with no mesh/model/prefab (per-asset error) plus a Material
+        // InstancedProp with no instances (per-asset error) plus a Material
         // with a missing albedo texture (cross-reference error).
         let assets = vec![
-            asset("bad_prop", RegisteredType::Prop, serde_json::json!({})),
+            asset(
+                "bad_prop",
+                RegisteredType::InstancedProp,
+                serde_json::json!({}),
+            ),
             asset(
                 "bad_mat",
                 RegisteredType::Material,
@@ -211,7 +215,11 @@ mod tests {
     #[test]
     fn check_failures_name_their_assets() {
         let assets = vec![
-            asset("bad_prop", RegisteredType::Prop, serde_json::json!({})),
+            asset(
+                "bad_prop",
+                RegisteredType::InstancedProp,
+                serde_json::json!({}),
+            ),
             asset(
                 "bad_mat",
                 RegisteredType::Material,
@@ -228,18 +236,22 @@ mod tests {
         named.dedup();
         assert_eq!(
             named,
-            [("Material", "bad_mat"), ("Prop", "bad_prop")],
+            [("InstancedProp", "bad_prop"), ("Material", "bad_mat")],
             "{errs:?}"
         );
     }
 
     // The composed pass surfaces a compile-backed error (unknown texture
-    // generator) alongside a pure one (Prop with no source) -- both check sets
+    // generator) alongside a pure one (InstancedProp with no instances) -- both check sets
     // run in one collection.
     #[test]
     fn composed_checks_collect_pure_and_compile_backed_errors() {
         let assets = vec![
-            asset("bad_prop", RegisteredType::Prop, serde_json::json!({})),
+            asset(
+                "bad_prop",
+                RegisteredType::InstancedProp,
+                serde_json::json!({}),
+            ),
             asset(
                 "bad_tex",
                 RegisteredType::Texture,
@@ -273,7 +285,7 @@ mod tests {
     #[test]
     fn check_asset_runs_both_check_sets() {
         // A pure check arm.
-        assert!(check_asset(RegisteredType::Prop, "p", &serde_json::json!({})).is_err());
+        assert!(check_asset(RegisteredType::InstancedProp, "p", &serde_json::json!({})).is_err());
         // A compile-backed arm.
         assert!(
             check_asset(

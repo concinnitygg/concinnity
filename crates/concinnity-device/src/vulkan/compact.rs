@@ -21,6 +21,7 @@ use super::pipeline_desc::compute_pipeline;
 use super::record::{BufferAt, Recorder};
 use super::resources::create_descriptor_set_layout;
 use super::set_writes::SetWrites;
+use crate::vulkan::set_pool::PooledSet;
 
 // Bytes of `GpuCompactParams`, the kernels' push constant.
 const COMPACT_PUSH_BYTES: u32 =
@@ -133,7 +134,7 @@ pub(in crate::vulkan) struct CompactBuffers {
 
 pub(in crate::vulkan) fn write_compact_set(
     device: &super::owned::VkDevice,
-    set: vk::DescriptorSet,
+    set: &PooledSet,
     b: &CompactBuffers,
 ) {
     let commands = command_bytes(b.lists.commands.max(1));
@@ -155,9 +156,9 @@ pub(in crate::vulkan) fn write_compact_set(
 
 // One cull's packing as a recording runs it: the target's set and lists, and
 // what to pack.
-#[derive(Clone, Copy, Default)]
-pub(in crate::vulkan) struct CompactPass {
-    pub(in crate::vulkan) set: vk::DescriptorSet,
+#[derive(Clone, Copy)]
+pub(in crate::vulkan) struct CompactPass<'a> {
+    pub(in crate::vulkan) set: &'a PooledSet,
     pub(in crate::vulkan) lists: DrawLists,
     pub(in crate::vulkan) params: GpuCompactParams,
 }
@@ -180,39 +181,38 @@ impl VkContext {
     // Pack the cull just dispatched on `cmd`: scan its group counts, then
     // scatter its kept records' commands, each list in record order. The
     // caller orders the scatter's writes before the draws that read them.
-    pub(in crate::vulkan) fn encode_compaction(&self, rec: &Recorder<'_>, pass: CompactPass) {
-        self.encode_compactions(rec, std::slice::from_ref(&pass));
+    pub(in crate::vulkan) fn encode_compaction(&self, rec: &Recorder<'_>, pass: CompactPass<'_>) {
+        self.encode_compactions(rec, std::iter::once(pass));
     }
 
     // Pack every cull of `passes` just dispatched on `cmd`, each into its own
     // lists: every scan, then every scatter, so the passes share their
     // barriers.
-    pub(in crate::vulkan) fn encode_compactions(&self, rec: &Recorder<'_>, passes: &[CompactPass]) {
+    pub(in crate::vulkan) fn encode_compactions<'p>(
+        &self,
+        rec: &Recorder<'_>,
+        passes: impl Iterator<Item = CompactPass<'p>> + Clone,
+    ) {
         let Some(kernels) = self.cull.compact.as_ref() else {
             return;
         };
-        if passes.is_empty() {
+        let count = passes.clone().count();
+        if count == 0 {
             return;
         }
         compute_barrier(rec);
         if self.hw.draw_count.is_none() {
-            Self::zero_lists(rec, passes);
+            Self::zero_lists(rec, passes.clone());
         }
         let layout = &kernels.layout;
-        let bind = |pass: &CompactPass| {
+        let bind = |pass: &CompactPass<'_>| {
             // `pass.set` was written against `kernels.set_layout`, the layout's only set.
-            rec.bind_descriptor_sets(
-                vk::PipelineBindPoint::COMPUTE,
-                layout,
-                0,
-                std::slice::from_ref(&pass.set),
-                &[],
-            );
+            rec.bind_descriptor_sets(vk::PipelineBindPoint::COMPUTE, layout, 0, [pass.set], &[]);
             rec.push_constants(layout, vk::ShaderStageFlags::COMPUTE, 0, &pass.params);
         };
         rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &kernels.scan);
-        for pass in passes {
-            bind(pass);
+        for pass in passes.clone() {
+            bind(&pass);
             rec.dispatch(scan_groups(pass.params.bucket_count), 1, 1);
         }
         compute_barrier(rec);
@@ -221,8 +221,8 @@ impl VkContext {
         rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &kernels.scatter);
         for pass in passes {
             // A lone pass's set and push constants stay bound from its scan.
-            if passes.len() > 1 {
-                bind(pass);
+            if count > 1 {
+                bind(&pass);
             }
             rec.dispatch_threads([pass.params.object_count, 1, 1], SCATTER_GROUP);
         }
@@ -231,7 +231,7 @@ impl VkContext {
     // Zero every list of `passes` ahead of their scatters, once the last draws
     // that read them finish, for a device that draws each list at its full
     // capacity.
-    fn zero_lists(rec: &Recorder<'_>, passes: &[CompactPass]) {
+    fn zero_lists<'p>(rec: &Recorder<'_>, passes: impl Iterator<Item = CompactPass<'p>>) {
         let reads = vk::MemoryBarrier::default()
             .src_access_mask(vk::AccessFlags::INDIRECT_COMMAND_READ)
             .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE);
@@ -333,9 +333,12 @@ mod tests {
 
     #[test]
     fn the_count_path_follows_the_extension() {
-        let with: [&[u8]; 2] = [b"VK_KHR_swapchain", b"VK_KHR_draw_indirect_count"];
-        let without: [&[u8]; 1] = [b"VK_KHR_swapchain"];
-        assert!(crate::vulkan::device::draws_by_count(with.into_iter()));
-        assert!(!crate::vulkan::device::draws_by_count(without.into_iter()));
+        assert!(crate::vulkan::device::draws_by_count(&[
+            c"VK_KHR_swapchain",
+            c"VK_KHR_draw_indirect_count",
+        ]));
+        assert!(!crate::vulkan::device::draws_by_count(&[
+            c"VK_KHR_swapchain"
+        ]));
     }
 }

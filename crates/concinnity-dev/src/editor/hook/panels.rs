@@ -20,7 +20,7 @@ use crate::editor::panels::{
 };
 use crate::editor::ui::{BuiltPanel, UiBuilder, field};
 use crate::editor::viewport::snap;
-use crate::editor::{behavior, map, palette, worlds};
+use crate::editor::{behavior, map, palette, text_area, worlds};
 
 pub(crate) struct AssetsPanel;
 
@@ -468,10 +468,10 @@ impl Panel for StoryPanel {
         story_panel::sync(&hook.story_view(), world, built);
     }
     fn lend(&self, hook: &mut EditorHook, world: &mut World, built: &BuiltPanel) -> bool {
-        story_panel::swap_editor(&mut hook.story.area, world, built)
+        text_area::swap_editor(&mut hook.story.area, world, built, story_panel::AREA_SLOT)
     }
     fn reclaim(&self, hook: &mut EditorHook, world: &mut World, built: &BuiltPanel) {
-        story_panel::swap_editor(&mut hook.story.area, world, built);
+        text_area::swap_editor(&mut hook.story.area, world, built, story_panel::AREA_SLOT);
     }
     fn on_event(&self, hook: &mut EditorHook, _world: &mut World, event: &UiEvent) -> bool {
         let Some(action) = story_panel::action(event) else {
@@ -539,14 +539,13 @@ impl Panel for ShaderSourcePanel {
         hook.sync_shader_source(world, built);
     }
     fn lend(&self, hook: &mut EditorHook, world: &mut World, built: &BuiltPanel) -> bool {
-        hook.shaders
-            .source
-            .as_mut()
-            .is_some_and(|src| shader::source_panel::swap_editor(&mut src.area, world, built))
+        hook.shaders.source.as_mut().is_some_and(|src| {
+            text_area::swap_editor(&mut src.area, world, built, shader::source_panel::AREA_SLOT)
+        })
     }
     fn reclaim(&self, hook: &mut EditorHook, world: &mut World, built: &BuiltPanel) {
         if let Some(src) = hook.shaders.source.as_mut() {
-            shader::source_panel::swap_editor(&mut src.area, world, built);
+            text_area::swap_editor(&mut src.area, world, built, shader::source_panel::AREA_SLOT);
         }
     }
     fn on_event(&self, hook: &mut EditorHook, _world: &mut World, event: &UiEvent) -> bool {

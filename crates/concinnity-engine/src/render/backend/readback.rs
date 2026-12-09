@@ -41,7 +41,7 @@ pub trait CullReadback {
     /// when the GPU rejects an object, and an object the Hi-Z test correctly
     /// occluded leaves no trace in the presented pixels, so this buffer is the
     /// only observable record of what the cull decided. Driven by the
-    /// `cull-status` debug tool call; synchronous (it idles the device).
+    /// `cull-status` verb; synchronous (it idles the device).
     ///
     /// Default [`RenderError::Unsupported`]: a backend with no GPU-driven cull.
     ///

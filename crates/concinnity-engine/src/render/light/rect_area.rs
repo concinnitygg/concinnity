@@ -33,6 +33,7 @@ use concinnity_core::math::vec3::{MIN_DIRECTION_LEN, normalize_or};
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct RectAreaLight {

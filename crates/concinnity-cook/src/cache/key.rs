@@ -53,11 +53,10 @@ fn file_content_hash(path: impl AsRef<Path>) -> Option<[u8; 32]> {
     Some(hash)
 }
 
-// Compute the cache key for one compiled asset. The key folds in the asset
-// schema the baked records encode against, the component discriminant, the args
-// JSON, a hash of every input the compile reads, and -- for assets that compile
-// rather than transport their source -- the shader platform the build cooks
-// for.
+// Compute the cache key for one compiled asset. The key folds in the
+// component discriminant, the args JSON, a hash of every input the compile
+// reads, and -- for assets that compile rather than transport their source --
+// the shader platform the build cooks for.
 //
 // The key is content-addressed with no namespacing prefix: an asset that
 // compiles identically on every backend (a mesh, a texture, a font) produces
@@ -154,11 +153,6 @@ fn key_from_parts(
     target: Option<&str>,
 ) -> String {
     let mut hasher = Sha256::new();
-    // Covers the runtime half of the pipeline the binary identity in the
-    // segment header does not: the payload serializers in
-    // `concinnity_engine::bake`, and the asset schema the baked records inside a
-    // payload encode against.
-    hasher.update(concinnity_engine::SCHEMA_VERSION.to_le_bytes());
     hasher.update([discriminant]);
 
     let args_bytes = serde_json::to_vec(args).unwrap_or_default();

@@ -126,7 +126,7 @@ jobs:
         timeout-minutes: 40
         run: >
           xvfb-run -a -s "-screen 0 1280x720x24"
-          cargo llvm-cov nextest --no-report --locked --all-features --workspace
+          cargo llvm-cov nextest --profile coverage --no-report --locked --all-features --workspace
 
       - name: Render Under Coverage
         timeout-minutes: 60

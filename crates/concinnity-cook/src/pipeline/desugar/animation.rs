@@ -5,7 +5,7 @@ use concinnity_core::math::SaturatingFrom;
 use concinnity_core::math::narrow_f32;
 use std::path::Path;
 
-use super::skin_index_arg;
+use super::skin_selector;
 use crate::authoring::registry::RegisteredType;
 use crate::authoring::world::WorldJsonlAsset;
 use crate::pipeline::progress::StageProgress;
@@ -18,7 +18,7 @@ fn skin_index_by_target(assets: &[WorldJsonlAsset]) -> std::collections::HashMap
     assets
         .iter()
         .filter(|a| a.asset_type == RegisteredType::SkinnedMesh)
-        .map(|a| (a.id.clone(), skin_index_arg(a)))
+        .filter_map(|a| Some((a.id.clone(), skin_selector(a).ok()?.skin_index)))
         .collect()
 }
 
@@ -118,13 +118,18 @@ pub(in crate::pipeline) fn desugar_animation_imports(
                     })?
             };
 
-            crate::import::gltf::import_glb_animation(&source, resolved_index, skin_index, root)
-                .map_err(|e| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        format!("Asset '{}': glTF import failed: {}", asset.id, e),
-                    )
-                })?
+            crate::import::gltf::import_glb_animation(
+                &source,
+                u32::saturating_from(resolved_index),
+                skin_index,
+                root,
+            )
+            .map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("Asset '{}': glTF import failed: {}", asset.id, e),
+                )
+            })?
         };
 
         // Convert ImportedAnimation -> the asset's serialized track shape.

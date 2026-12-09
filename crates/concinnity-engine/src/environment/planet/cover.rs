@@ -33,6 +33,7 @@ pub const MAX_GROUND_COVERS: usize = 4;
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct GroundCover {

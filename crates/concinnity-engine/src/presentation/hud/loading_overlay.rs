@@ -271,7 +271,15 @@ fn fade_remaining(elapsed_secs: f32) -> f32 {
 /// names, so the example below is only needed to restyle them. Declare an
 /// [`EngineDefaults`](#enginedefaults) with `"loading_overlay": false` to leave
 /// the world without one.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct LoadingOverlay {
     /// [Screen](#screen) the overlay shows while a scene loads. Its

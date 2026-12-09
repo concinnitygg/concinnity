@@ -8,9 +8,9 @@
 //! reads a mesh back out of a parsed document for hot reload. The container and
 //! image formats these hand off to live in `crate::codec`.
 
-// Neutral gray vertex color for imported geometry, so a mesh takes its
-// material albedo unmodified. Shared by every source-format decoder.
-pub(crate) const NEUTRAL_COLOR: [f32; 3] = [0.75, 0.74, 0.72];
+// Vertex color of imported geometry that carries none: white, so a mesh takes
+// its material albedo unmodified. Shared by every source-format decoder.
+pub(crate) const NEUTRAL_COLOR: [f32; 3] = [1.0, 1.0, 1.0];
 
 pub mod fbx;
 pub mod glb;

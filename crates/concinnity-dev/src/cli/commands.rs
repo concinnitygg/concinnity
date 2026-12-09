@@ -1,10 +1,11 @@
 // The command tree itself: every subcommand `concinnity` accepts and the
 // arguments it takes. Parsing only -- what each command does lives behind
 // `dispatch`.
-use concinnity_engine::launch::{DEFAULT_DEBUG_PORT, LaunchArgs};
+use concinnity_engine::launch::LaunchArgs;
 
-use super::launch_args::{BenchScope, LaunchArgsArg, RunScope};
-use super::value_enums::BundleFormatArg;
+use super::launch_args::{BenchScope, LaunchArgsArg, RunScope, ServeScope};
+use super::value_enums::{BundleFormatArg, RunPlatformArg};
+use crate::api::DEFAULT_HTTP_PORT;
 use crate::command::Target;
 
 // Each command's rustdoc is its `--help` text and its section of the command
@@ -70,13 +71,17 @@ pub(crate) enum Commands {
     /// runs the cooked blobs already in place when there is no application. A
     /// project with several applications picks one with `--app`. With `-f`,
     /// cooks the named file in memory and reloads it as its files change.
-    /// `--debug-port` serves the debug protocol (MCP) either way.
+    ///
+    /// `--platform web` exports the application's web build into a temporary
+    /// folder and serves it to a browser on this machine until stopped.
     ///
     /// ```sh
     /// concinnity run
     /// concinnity run --app Arena
-    /// concinnity run -f arena.jsonl --debug-port
+    /// concinnity run -f arena.jsonl
     /// concinnity run --graphics-api vulkan --graphics-quality high --no-vsync
+    /// concinnity run --platform web
+    /// concinnity run --platform web --from dist/Arena-web
     /// ```
     #[command(name = "run", verbatim_doc_comment)]
     Run(RunArgs),
@@ -84,7 +89,8 @@ pub(crate) enum Commands {
     /// Benchmark an application and print what its frames cost
     ///
     /// Finds its application the way `run` does, and prints the frame costs
-    /// when the run ends.
+    /// when the run ends. It is refused while a `serve` session or another
+    /// benchmark holds the GPU.
     ///
     /// ```sh
     /// concinnity bench
@@ -92,21 +98,6 @@ pub(crate) enum Commands {
     /// ```
     #[command(name = "bench", verbatim_doc_comment)]
     Bench(BenchArgs),
-
-    /// Edit an application in-engine with a save-back HUD
-    ///
-    /// Cooks the file in memory, so it needs no `concinnity cook` first and
-    /// neither reads nor refreshes the cooked blobs. The editor HUD saves edits
-    /// back to the file and adds assets. Without `-f` or `--app`, it opens on a
-    /// listing of the project's files. `--debug-port` serves the same
-    /// debug protocol `run` does, so an MCP client can drive the editor.
-    ///
-    /// ```sh
-    /// concinnity edit
-    /// concinnity edit -f arena.jsonl --debug-port 8777
-    /// ```
-    #[command(name = "edit", verbatim_doc_comment)]
-    Edit(EditArgs),
 
     /// Add assets to a file
     ///
@@ -171,9 +162,8 @@ pub(crate) enum Commands {
 
     /// Regenerate the reference pages
     ///
-    /// Writes the asset reference, the graphics settings page and the command
-    /// line reference from the rustdoc compiled into this build, so it needs no
-    /// source tree.
+    /// Writes the asset, command line and API references from what is compiled
+    /// into this build, so it needs no source tree.
     ///
     /// ```sh
     /// concinnity docs
@@ -197,30 +187,23 @@ pub(crate) enum Commands {
     #[command(name = "export", verbatim_doc_comment)]
     Export(ExportArgs),
 
-    /// Serve a folder to a web browser on this machine
+    /// Serve the Concinnity API
     ///
-    /// Serves a web export, or any folder, at `http://127.0.0.1:<port>/` until
-    /// stopped, with the headers a threaded web build needs.
+    /// An MCP client spawns it as a child process and speaks JSON-RPC to it over
+    /// stdin and stdout; it ends when the client closes stdin. `--http` also
+    /// listens on this machine, with MCP at `/mcp`, and then a server nothing
+    /// spoke to over stdin runs until it is stopped. Its tools open, inspect,
+    /// edit and drive an application, one session at a time, and `docs/api.md`
+    /// lists them. The graphics flags hold for every session.
     ///
     /// ```sh
-    /// concinnity serve dist/Arena-web
-    /// concinnity serve --port 9000
+    /// concinnity serve
+    /// concinnity serve --http
+    /// concinnity serve --http 9100
+    /// concinnity serve --graphics-api vulkan --no-graphics-validation
     /// ```
     #[command(name = "serve", verbatim_doc_comment)]
     Serve(ServeArgs),
-
-    /// Serve the debug protocol to an MCP client over stdio
-    ///
-    /// An MCP client spawns it as a child process. It speaks JSON-RPC over
-    /// stdin and stdout and forwards each tool call to a running app's debug
-    /// port, which serves the same protocol to any client that posts to it.
-    ///
-    /// ```sh
-    /// concinnity mcp
-    /// concinnity mcp --debug-port 9100
-    /// ```
-    #[command(name = "mcp", verbatim_doc_comment)]
-    Mcp(McpArgs),
 
     /// Fetch the shader compiler and the runtime SDKs an application loads
     ///
@@ -231,10 +214,10 @@ pub(crate) enum Commands {
     /// workspace. A source build needs git, cmake and ninja, and Tint's build
     /// also needs python3. dxc compiles the engine's shaders on first use and
     /// for `export`, and Tint translates them to WGSL for WebGPU; the SDKs'
-    /// libraries are staged into the runtime directory that `run`, `bench`
-    /// and `edit` load from and `export` bundles. A component whose terms are
-    /// an agreement asks for them to be accepted first; `--accept-licenses`
-    /// accepts them without asking.
+    /// libraries are staged into the runtime directory that `run`, `bench` and
+    /// `concinnity-editor` load from and `export` bundles. A component whose
+    /// terms are an agreement asks for them to be accepted first;
+    /// `--accept-licenses` accepts them without asking.
     ///
     /// ```sh
     /// concinnity vendor
@@ -261,7 +244,7 @@ impl Commands {
         let args = match self {
             Self::Run(a) => &a.launch.args,
             Self::Bench(a) => &a.launch.args,
-            Self::Edit(a) => &a.launch.args,
+            Self::Serve(a) => &a.launch.args,
             _ => return None,
         };
         Some(LaunchArgs {
@@ -302,6 +285,14 @@ pub(crate) struct RunArgs {
     #[command(flatten)]
     pub(crate) target: TargetArg,
 
+    /// Run in a web browser instead of here
+    #[arg(long, value_enum)]
+    pub(crate) platform: Option<RunPlatformArg>,
+
+    /// Serve the web export already in this folder
+    #[arg(long, value_name = "DIR", requires = "platform", conflicts_with_all = ["file", "app"])]
+    pub(crate) from: Option<std::path::PathBuf>,
+
     #[command(flatten)]
     pub(crate) launch: LaunchArgsArg<RunScope>,
 }
@@ -313,22 +304,6 @@ pub(crate) struct BenchArgs {
 
     #[command(flatten)]
     pub(crate) launch: LaunchArgsArg<BenchScope>,
-}
-
-#[derive(Debug, clap::Args)]
-pub(crate) struct EditArgs {
-    #[command(flatten)]
-    pub(crate) target: TargetArg,
-
-    #[command(flatten)]
-    pub(crate) launch: LaunchArgsArg<RunScope>,
-}
-
-#[derive(Debug, clap::Args)]
-pub(crate) struct McpArgs {
-    /// Port the runtime debug server is listening on
-    #[arg(long, default_value_t = DEFAULT_DEBUG_PORT)]
-    pub(crate) debug_port: u16,
 }
 
 #[derive(Debug, clap::Args)]
@@ -446,13 +421,14 @@ pub(crate) struct VendorArgs {
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct ServeArgs {
-    /// The folder to serve, the current one by default
-    #[arg(default_value = ".")]
-    pub(crate) dir: std::path::PathBuf,
+    /// Also serve over HTTP on this machine, on port 8777 unless PORT names
+    /// another
+    #[arg(long, value_name = "PORT", num_args = 0..=1,
+          default_missing_value = DEFAULT_HTTP_PORT.to_string())]
+    pub(crate) http: Option<u16>,
 
-    /// The port to serve on
-    #[arg(long, default_value_t = 8000)]
-    pub(crate) port: u16,
+    #[command(flatten)]
+    pub(crate) launch: LaunchArgsArg<ServeScope>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -514,11 +490,7 @@ mod tests {
     // engine resolves to today's behavior, and names its own launch command.
     #[test]
     fn the_launch_flags_default_to_absent_on_every_launch_command() {
-        for (command, expected) in [
-            ("run", LaunchCommand::Run),
-            ("bench", LaunchCommand::Bench),
-            ("edit", LaunchCommand::Run),
-        ] {
+        for (command, expected) in [("run", LaunchCommand::Run), ("bench", LaunchCommand::Bench)] {
             assert_eq!(
                 launch(&["concinnity", command]),
                 LaunchArgs {
@@ -534,7 +506,7 @@ mod tests {
 
     #[test]
     fn the_launch_flags_parse_on_every_launch_command() {
-        for command in ["run", "bench", "edit"] {
+        for command in ["run", "bench"] {
             let args = launch(&[
                 "concinnity",
                 command,
@@ -591,12 +563,10 @@ mod tests {
         assert_eq!(args.stop_at(), Some(30.0));
         assert_eq!(args.screenshot_at.len(), 1);
         for flag in ["--start-at", "--stop-at", "--screenshot-at"] {
-            for command in ["run", "edit"] {
-                assert!(
-                    Cli::try_parse_from(["concinnity", command, flag, "1"]).is_err(),
-                    "{command} {flag}"
-                );
-            }
+            assert!(
+                Cli::try_parse_from(["concinnity", "run", flag, "1"]).is_err(),
+                "run {flag}"
+            );
         }
     }
 
@@ -615,6 +585,10 @@ mod tests {
             &["concinnity", "run", "--quality-preset", "ultra"],
             &["concinnity", "run", "--hide", "fog"],
             &["concinnity", "run", "--upscaling", "on"],
+            &["concinnity", "run", "--debug-port"],
+            &["concinnity", "bench", "--debug-port", "9100"],
+            &["concinnity", "serve", "dist"],
+            &["concinnity", "serve", "--port", "9000"],
         ] {
             assert!(Cli::try_parse_from(argv).is_err(), "{argv:?}");
         }
@@ -622,7 +596,7 @@ mod tests {
 
     #[test]
     fn the_retired_commands_are_unknown() {
-        for command in ["build", "test", "debug", "editor"] {
+        for command in ["build", "test", "debug", "editor", "edit", "mcp"] {
             assert!(
                 Cli::try_parse_from(["concinnity", command]).is_err(),
                 "{command}"
@@ -650,27 +624,34 @@ mod tests {
     }
 
     #[test]
-    fn run_takes_a_file_and_a_debug_port() {
+    fn run_takes_a_file() {
         let cli = Cli::try_parse_from(["concinnity", "run", "-f", "app.jsonl"]).unwrap();
         let Commands::Run(a) = &cli.command else {
             panic!("expected run");
         };
         assert_eq!(a.target.target(), Target::file("app.jsonl"));
-        assert_eq!(a.launch.args.debug_port, None);
-        let port = |argv: &[&str]| launch(argv).debug_port;
-        assert_eq!(
-            port(&["concinnity", "run", "--debug-port"]),
-            Some(DEFAULT_DEBUG_PORT),
-            "the same default concinnity mcp dials"
-        );
-        assert_eq!(
-            port(&["concinnity", "run", "--debug-port", "9100"]),
-            Some(9100)
-        );
+        assert_eq!((a.platform, a.from.as_deref()), (None, None));
         assert_eq!(
             launch(&["concinnity", "run", "--no-graphics-validation"]).graphics_validation,
             Some(false)
         );
+    }
+
+    // A folder to serve only means something to a web run, which then has no
+    // application to pick.
+    #[test]
+    fn run_takes_the_web_platform_and_a_folder_to_serve() {
+        let run = |argv: &[&str]| Cli::try_parse_from([&["concinnity", "run"], argv].concat());
+        let cli = run(&["--platform", "web", "--from", "dist/a"]).unwrap();
+        let Commands::Run(a) = &cli.command else {
+            panic!("expected run");
+        };
+        assert_eq!(a.platform, Some(RunPlatformArg::Web));
+        assert_eq!(a.from.as_deref(), Some(std::path::Path::new("dist/a")));
+        assert!(run(&["--platform", "web", "--app", "Arena"]).is_ok());
+        assert!(run(&["--from", "dist/a"]).is_err());
+        assert!(run(&["--platform", "web", "--from", "d", "--app", "Arena"]).is_err());
+        assert!(run(&["--platform", "toaster"]).is_err());
     }
 
     #[test]
@@ -684,17 +665,34 @@ mod tests {
     }
 
     #[test]
-    fn mcp_defaults_to_the_debug_port() {
-        let cli = Cli::try_parse_from(["concinnity", "mcp"]).unwrap();
-        let Commands::Mcp(a) = &cli.command else {
-            panic!("expected mcp");
+    fn serve_takes_an_http_port_and_the_process_wide_graphics_flags() {
+        let http = |argv: &[&str]| {
+            let cli = Cli::try_parse_from(argv).unwrap();
+            let Commands::Serve(a) = cli.command else {
+                panic!("expected serve");
+            };
+            a.http
         };
-        assert_eq!(a.debug_port, DEFAULT_DEBUG_PORT);
-        let cli = Cli::try_parse_from(["concinnity", "mcp", "--debug-port", "9001"]).unwrap();
-        let Commands::Mcp(a) = &cli.command else {
-            panic!("expected mcp");
-        };
-        assert_eq!(a.debug_port, 9001);
+        assert_eq!(http(&["concinnity", "serve"]), None);
+        assert_eq!(
+            http(&["concinnity", "serve", "--http"]),
+            Some(DEFAULT_HTTP_PORT)
+        );
+        assert_eq!(http(&["concinnity", "serve", "--http", "9100"]), Some(9100));
+
+        let args = launch(&[
+            "concinnity",
+            "serve",
+            "--graphics-api",
+            "vulkan",
+            "--no-graphics-validation",
+        ]);
+        assert_eq!(
+            args.graphics_api,
+            Some(concinnity_core::platform::Platform::Vulkan)
+        );
+        assert_eq!(args.graphics_validation, Some(false));
+        assert!(Cli::try_parse_from(["concinnity", "serve", "--vsync"]).is_err());
     }
 
     #[test]
@@ -752,7 +750,6 @@ mod tests {
                 Commands::Cook(a) => &a.target,
                 Commands::Run(a) => &a.target,
                 Commands::Bench(a) => &a.target,
-                Commands::Edit(a) => &a.target,
                 Commands::List(a) => &a.target,
                 Commands::Export(a) => &a.target,
                 Commands::Add(a) => &a.target,
@@ -768,7 +765,6 @@ mod tests {
             &["cook"][..],
             &["run"],
             &["bench"],
-            &["edit"],
             &["list"],
             &["export"],
             &["add", "Logger"],

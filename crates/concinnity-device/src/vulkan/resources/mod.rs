@@ -13,8 +13,8 @@
 //!                 `rebuild_skinned_geometry`)
 //!
 //! The shared low-level helpers (`create_descriptor_set_layout`,
-//! `alloc_descriptor_sets`, `upload_geometry_buffer{,_raw}`) live in this file
-//! because every submodule + `init.rs` needs them.
+//! `upload_geometry_buffer{,_raw}`) live in this file because every submodule +
+//! `init.rs` needs them.
 
 use ash::vk;
 use concinnity_core::math::SaturatingFrom;
@@ -23,6 +23,7 @@ use concinnity_engine::render::backend::error::RenderResult;
 use super::allocator::{DeviceAllocator, PooledBuffer};
 use super::texture;
 use crate::vulkan::owned::{OwnedSetLayout, VkDevice};
+use crate::vulkan::set_pool::PooledSet;
 use crate::vulkan::set_writes::SetWrites;
 
 mod geometry;
@@ -74,7 +75,7 @@ pub(in crate::vulkan) fn source_set_bindings(
 // one update.
 pub(in crate::vulkan) fn write_source_set(
     device: &VkDevice,
-    set: vk::DescriptorSet,
+    set: &PooledSet,
     sources: &[(vk::ImageView, vk::Sampler)],
 ) {
     let n = u32::saturating_from(sources.len());
@@ -85,23 +86,6 @@ pub(in crate::vulkan) fn write_source_set(
             w.sampled_image(i, view).sampler(n + i, sampler)
         })
         .apply(device);
-}
-
-pub(in crate::vulkan) fn alloc_descriptor_sets(
-    device: &VkDevice,
-    pool: vk::DescriptorPool,
-    layouts: &[vk::DescriptorSetLayout],
-) -> RenderResult<Vec<vk::DescriptorSet>> {
-    if layouts.is_empty() {
-        return Ok(vec![]);
-    }
-    let alloc = vk::DescriptorSetAllocateInfo::default()
-        .descriptor_pool(pool)
-        .set_layouts(layouts);
-    // SAFETY: the create-info and every slice it borrows are live for the call, and each handle it
-    // names belongs to this device.
-    unsafe { device.allocate_descriptor_sets(&alloc) }
-        .map_err(|e| crate::vulkan::error::map_vk_result(e, "allocate descriptor sets"))
 }
 
 // Usage every shared vertex / index buffer needs beyond its role: transfer, for

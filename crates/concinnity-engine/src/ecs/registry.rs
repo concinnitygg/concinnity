@@ -38,8 +38,8 @@
 //! are these entries in order, so the tag is the list position. Discriminants are
 //! therefore not hand-written and not a stable on-disk contract: a build
 //! regenerates the blob, so the blob and the engine that loads it always agree.
-//! Reordering the list changes every tag, which is only safe alongside a rebuild
-//! (`cn cook`), which the workflow always does. The tag must stay in 0..128 (the
+//! Reordering the list changes every tag, and with them the stamp a blob must
+//! match to load (`blob::world_stamp`). The tag must stay in 0..128 (the
 //! `ComponentMask` ceiling); the list is far shorter, so position keeps it there.
 
 use crate::define_components;
@@ -508,34 +508,36 @@ mod tests {
         assert!(none.is_empty(), "{none:?}");
     }
 
-    // `add_component` stores the clamped value and keeps what it moved for the
+    // Both typed adds store the clamped value and keep what they moved for the
     // runtime to report, once.
     #[test]
     fn a_typed_build_keeps_its_clamps_for_the_caller() {
         use crate::components::{AmbientOcclusionOverrides, GraphicsConfig};
+        use crate::ecs::World;
 
-        let mut world = crate::ecs::World::new();
-        world.add_component(GraphicsConfig {
-            ambient_occlusion: AmbientOcclusionOverrides {
-                intensity: Some(-1.0),
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-        assert_eq!(
-            world
-                .query::<GraphicsConfig>()
-                .next()
-                .unwrap()
-                .ambient_occlusion
-                .intensity,
-            Some(0.0)
-        );
-        let clamped = world.take_clamped_params();
-        assert_eq!(clamped.len(), 1);
-        assert_eq!(clamped[0].0, "GraphicsConfig");
-        assert_eq!(clamped[0].1.path(), "ambient_occlusion.intensity");
-        assert!(world.take_clamped_params().is_empty());
+        let adds: [fn(&mut World, GraphicsConfig); 2] = [World::add_component, |world, config| {
+            world.add_identified(config, AssetId(7));
+        }];
+        for add in adds {
+            let mut world = World::new();
+            add(
+                &mut world,
+                GraphicsConfig {
+                    ambient_occlusion: AmbientOcclusionOverrides {
+                        intensity: Some(-1.0),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            );
+            let stored = world.query::<GraphicsConfig>().next().unwrap();
+            assert_eq!(stored.ambient_occlusion.intensity, Some(0.0));
+            let clamped = world.take_clamped_params();
+            assert_eq!(clamped.len(), 1);
+            assert_eq!(clamped[0].0, "GraphicsConfig");
+            assert_eq!(clamped[0].1.path(), "ambient_occlusion.intensity");
+            assert!(world.take_clamped_params().is_empty());
+        }
     }
 
     fn baked(discriminant: u8, args_bytes: Vec<u8>, name: Option<AssetId>) -> BlobAssetDef {

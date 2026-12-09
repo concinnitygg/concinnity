@@ -32,7 +32,6 @@ const HEADLESS: &[&str] = &[
     "assert_starts_headless",
     "system_manifest",
     "forbid_windows",
-    "without_windows",
 ];
 
 // Whether a test body declares a `Window` component.

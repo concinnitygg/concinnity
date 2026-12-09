@@ -13,6 +13,7 @@ pub static HIZ_INIT_MSAA: ShaderProgram = ShaderProgram {
     label: "hiz_init_msaa.hlsl",
     gates: &["HIZ_INIT_MSAA"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `hiz_init_single` from `hiz_build.hlsl`.
 pub static HIZ_INIT_SINGLE: ShaderProgram = ShaderProgram {
@@ -21,6 +22,7 @@ pub static HIZ_INIT_SINGLE: ShaderProgram = ShaderProgram {
     label: "hiz_init_single.hlsl",
     gates: &["HIZ_INIT_SINGLE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `hiz_downsample` from `hiz_build.hlsl`.
 pub static HIZ_DOWNSAMPLE: ShaderProgram = ShaderProgram {
@@ -29,6 +31,7 @@ pub static HIZ_DOWNSAMPLE: ShaderProgram = ShaderProgram {
     label: "hiz_downsample.hlsl",
     gates: &["HIZ_DOWNSAMPLE"],
     msaa: false,
+    screen_derivatives: true,
 };
 
 /// Every program in this module.

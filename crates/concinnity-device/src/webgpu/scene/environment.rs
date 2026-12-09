@@ -254,6 +254,7 @@ fn cube(
         format: CUBE_FORMAT,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::Cube),
     });
     for (level, bytes) in (0..levels).zip(mips) {
         let edge = (face >> level).max(1);

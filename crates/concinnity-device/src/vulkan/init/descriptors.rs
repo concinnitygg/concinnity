@@ -13,8 +13,9 @@ use crate::vulkan::descriptor_layout::{
     PoolSizes, StageDescriptors, global_set, shadow_global_set,
 };
 use crate::vulkan::global_set::GlobalBindings;
-use crate::vulkan::owned::{OwnedDescriptorPool, OwnedSetLayout};
-use crate::vulkan::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use crate::vulkan::owned::OwnedSetLayout;
+use crate::vulkan::resources::create_descriptor_set_layout;
+use crate::vulkan::set_pool::{PooledSet, SetPool};
 use crate::vulkan::set_writes::SetWrites;
 
 // The device's plain per-stage budget for samplers and sampled images, which
@@ -66,7 +67,7 @@ fn create_descriptor_pool(
     shadow: &ShadowState,
     // Cascades, spot slices and the far view: each gets a cull set per frame.
     shadow_views: u32,
-) -> RenderResult<OwnedDescriptorPool> {
+) -> RenderResult<SetPool> {
     let InitGpu { hw, frames, .. } = *gpu;
     let SetPoolInputs {
         instanced_clusters,
@@ -188,13 +189,12 @@ fn pool_sizes(c: &PoolCounts) -> PoolSizes {
 fn write_global_sets(
     gpu: &InitGpu<'_>,
     layout: &OwnedSetLayout,
-    pool: &OwnedDescriptorPool,
+    pool: &SetPool,
     bindings: &GlobalBindings<'_>,
-) -> RenderResult<Vec<vk::DescriptorSet>> {
+) -> RenderResult<Vec<PooledSet>> {
     let InitGpu { hw, frames, .. } = *gpu;
-    let layouts = vec![layout.handle(); frames];
-    let global_sets = alloc_descriptor_sets(&hw.device, pool.handle(), &layouts)?;
-    for (i, &set) in global_sets.iter().enumerate() {
+    let global_sets = pool.alloc(layout.handle(), frames)?;
+    for (i, set) in global_sets.iter().enumerate() {
         bindings.frame(i).write(&hw.device, set);
     }
     Ok(global_sets)
@@ -204,16 +204,15 @@ fn write_global_sets(
 // set layout and uniform ring.
 fn write_shadow_global_sets(
     gpu: &InitGpu<'_>,
-    pool: &OwnedDescriptorPool,
+    pool: &SetPool,
     shadow: &ShadowState,
-) -> RenderResult<Vec<vk::DescriptorSet>> {
+) -> RenderResult<Vec<PooledSet>> {
     let InitGpu { hw, frames, .. } = *gpu;
     let device = &hw.device;
     let layout = shadow.global_set_layout.handle();
-    let shadow_global_layouts: Vec<_> = (0..frames).map(|_| layout).collect();
-    let shadow_global_sets = alloc_descriptor_sets(device, pool.handle(), &shadow_global_layouts)?;
+    let shadow_global_sets = pool.alloc(layout, frames)?;
     let shadow_ubo_size = size_of::<ShadowUniforms>() as u64;
-    for (&set, ubo) in shadow_global_sets.iter().zip(&shadow.ubos) {
+    for (set, ubo) in shadow_global_sets.iter().zip(&shadow.ubos) {
         SetWrites::new(set)
             .uniform_buffer(0, ubo.buffer(), shadow_ubo_size)
             .apply(device);

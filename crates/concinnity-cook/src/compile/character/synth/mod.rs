@@ -12,6 +12,7 @@ pub(crate) mod surface_offset;
 pub(crate) mod taper;
 
 use concinnity_core::math::vec3;
+use concinnity_engine::bake::mesh::vertex_normals;
 use concinnity_engine::components::{MorphDelta, SkinnedVertexData};
 
 use super::frame::BoneFrame;
@@ -21,7 +22,7 @@ use crate::authoring::registry::build_only::{KeyPolarity, SynthParams};
 pub(crate) struct SynthInput<'a> {
     pub vertices: &'a [SkinnedVertexData],
     pub indices: &'a [u16],
-    // Smooth bind-pose normals, one per vertex.
+    // Bind-pose normals derived from the triangles, one per vertex.
     pub normals: &'a [[f32; 3]],
     pub frames: &'a [BoneFrame],
     // Per-joint membership in the target's region.
@@ -45,21 +46,14 @@ impl SynthInput<'_> {
     }
 }
 
-// Smooth vertex normals from positions and triangles, accumulated the way
-// the payload compile does so a zero displacement gives a zero normal delta.
-pub(crate) fn vertex_normals(positions: &[[f32; 3]], indices: &[u16]) -> Vec<[f32; 3]> {
-    let mut normals = vec![[0.0_f32; 3]; positions.len()];
-    for tri in indices.as_chunks::<3>().0 {
-        let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-        if a >= positions.len() || b >= positions.len() || c >= positions.len() {
-            continue;
-        }
-        let n = vec3::face_normal(positions[a], positions[b], positions[c]);
-        vec3::add_assign(&mut normals[a], n);
-        vec3::add_assign(&mut normals[b], n);
-        vec3::add_assign(&mut normals[c], n);
-    }
-    normals.iter().map(|n| vec3::normalize(*n)).collect()
+// Smooth vertex normals derived from the triangles alone, the way the payload
+// compile derives them, so a zero displacement gives a zero normal delta.
+pub(crate) fn derived_normals(
+    positions: impl Iterator<Item = [f32; 3]>,
+    indices: &[u16],
+) -> Result<Vec<[f32; 3]>, String> {
+    let unshaded: Vec<_> = positions.map(|p| (p, None)).collect();
+    vertex_normals(&unshaded, indices)
 }
 
 // Dense deltas for a displacement: the positions as given, the normals as
@@ -69,21 +63,20 @@ pub(crate) fn finish(
     indices: &[u16],
     base_normals: &[[f32; 3]],
     displacement: &[[f32; 3]],
-) -> Vec<MorphDelta> {
-    let moved: Vec<[f32; 3]> = vertices
+) -> Result<Vec<MorphDelta>, String> {
+    let moved = vertices
         .iter()
         .zip(displacement)
-        .map(|(v, d)| vec3::add(v.pos, *d))
-        .collect();
-    let normals = vertex_normals(&moved, indices);
-    displacement
+        .map(|(v, d)| vec3::add(v.pos, *d));
+    let normals = derived_normals(moved, indices)?;
+    Ok(displacement
         .iter()
         .zip(normals.iter().zip(base_normals))
         .map(|(d, (n, b))| MorphDelta {
             position: *d,
             normal: vec3::sub(*n, *b),
         })
-        .collect()
+        .collect())
 }
 
 // The targets a displacement yields under a polarity: the displacement
@@ -93,17 +86,17 @@ pub(crate) fn polarized(
     polarity: KeyPolarity,
     input: &SynthInput<'_>,
     displacement: &[[f32; 3]],
-) -> Vec<(String, Vec<MorphDelta>)> {
-    let plus = finish(input.vertices, input.indices, input.normals, displacement);
-    match polarity {
+) -> Result<Vec<(String, Vec<MorphDelta>)>, String> {
+    let plus = finish(input.vertices, input.indices, input.normals, displacement)?;
+    Ok(match polarity {
         KeyPolarity::Unipolar => vec![(name.to_string(), plus)],
         KeyPolarity::Bipolar => {
             let negated: Vec<[f32; 3]> =
                 displacement.iter().map(|d| vec3::scale(*d, -1.0)).collect();
-            let minus = finish(input.vertices, input.indices, input.normals, &negated);
+            let minus = finish(input.vertices, input.indices, input.normals, &negated)?;
             vec![(format!("{name}+"), plus), (format!("{name}-"), minus)]
         }
-    }
+    })
 }
 
 #[cfg(test)]
@@ -127,6 +120,7 @@ pub(crate) mod test_support {
             pos,
             color: [1.0; 3],
             uv: [0.0; 2],
+            normal: None,
             joints: [joint, 0, 0, 0],
             weights: [1.0, 0.0, 0.0, 0.0],
         }
@@ -216,8 +210,7 @@ pub(crate) mod test_support {
             indices: Vec<u16>,
             skeleton: &[SkeletonJoint],
         ) -> Self {
-            let positions: Vec<[f32; 3]> = vertices.iter().map(|v| v.pos).collect();
-            let normals = vertex_normals(&positions, &indices);
+            let normals = derived_normals(vertices.iter().map(|v| v.pos), &indices).unwrap();
             let frames = bone_frames(skeleton, &vertices);
             Self {
                 vertices,
@@ -253,7 +246,7 @@ mod tests {
         let (verts, idx, sk) = cylinder(8, 2, 1.0, 2.0);
         let fx = Fixture::new(verts, idx, &sk);
         let zero = vec![[0.0; 3]; fx.vertices.len()];
-        let out = finish(&fx.vertices, &fx.indices, &fx.normals, &zero);
+        let out = finish(&fx.vertices, &fx.indices, &fx.normals, &zero).unwrap();
         assert!(
             out.iter()
                 .all(|d| d.position == [0.0; 3] && d.normal == [0.0; 3])
@@ -273,7 +266,7 @@ mod tests {
         let mut disp = vec![[0.0; 3]; fx.vertices.len()];
         let top = fx.vertices.len() - 1;
         disp[top] = [0.0, -0.5, 0.0];
-        let out = polarized("cap", KeyPolarity::Bipolar, &fx.input(), &disp);
+        let out = polarized("cap", KeyPolarity::Bipolar, &fx.input(), &disp).unwrap();
         assert_eq!(out[0].0, "cap+");
         assert_eq!(out[1].0, "cap-");
         assert_eq!(out[0].1[top].position, [0.0, -0.5, 0.0]);
@@ -286,7 +279,7 @@ mod tests {
         let n_minus = out[1].1[ring].normal;
         assert!(n_plus[0] < 0.0, "{n_plus:?}");
         assert!(n_minus[0] > 0.0, "{n_minus:?}");
-        let uni = polarized("cap", KeyPolarity::Unipolar, &fx.input(), &disp);
+        let uni = polarized("cap", KeyPolarity::Unipolar, &fx.input(), &disp).unwrap();
         assert_eq!(uni.len(), 1);
         assert_eq!(uni[0].0, "cap");
     }

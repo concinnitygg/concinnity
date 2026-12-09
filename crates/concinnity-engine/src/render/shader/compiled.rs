@@ -15,7 +15,14 @@ use alloc::vec::Vec;
 /// The cook compiles one entry point per artifact on every target: a variant
 /// binds only the resources it reads, so each entry is its own translation.
 #[derive(
-    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields,
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 pub struct CompiledProgram {
     /// The entry point this artifact holds, as the shader source spells it.

@@ -15,17 +15,18 @@
 //! last time round has retired.
 
 use ash::vk;
-use concinnity_engine::render::backend::error::{RenderError, RenderResult};
-use std::sync::Mutex;
+use concinnity_engine::render::backend::error::RenderResult;
 
 use crate::vulkan::descriptor_layout::PoolSizes;
 use crate::vulkan::error::map_vk_result;
-use crate::vulkan::owned::{OwnedDescriptorPool, VkDevice};
+use crate::vulkan::owned::VkDevice;
 use crate::vulkan::resources::source_set_bindings;
+use crate::vulkan::set_pool::{PooledSet, SetPool};
 
 // Sets one frame's post passes may allocate: one per draw. A frame with every
-// pass on draws at most 25 (bloom's chain 11, SSGI 8, SSAO and the reflection
-// composite 2 each, TAA and the SSR resolve 1 each), so this is about double that.
+// pass on draws at most 27 (bloom's chain 11, SSGI 8, SSAO, the reflection
+// composite and the glass layers 2 each, TAA and the SSR resolve 1 each), so
+// this is about double that.
 const SETS_PER_FRAME: u32 = 48;
 
 // Sources one set may hold, each an image and a sampler. The widest post pass
@@ -34,14 +35,8 @@ const SOURCES_PER_SET: u32 = 8;
 
 // A per-frame descriptor pool ring for the shared post passes.
 pub(in crate::vulkan) struct PostSetArena {
-    // One pool per frame in flight, plus the frame tick it was last reset on.
-    // `Mutex` because the graph executor allocates from worker threads holding
-    // `&self`, and Vulkan requires external synchronization over a pool.
-    slots: Vec<Mutex<PoolSlot>>,
-}
-
-struct PoolSlot {
-    pool: OwnedDescriptorPool,
+    // One pool per frame in flight.
+    pools: Vec<SetPool>,
 }
 
 impl PostSetArena {
@@ -50,7 +45,7 @@ impl PostSetArena {
         let sizes = PoolSizes::default()
             .sets(&source_set_bindings(SOURCES_PER_SET), SETS_PER_FRAME)
             .build();
-        let mut slots = Vec::with_capacity(frames.max(1));
+        let mut pools = Vec::with_capacity(frames.max(1));
         for _ in 0..frames.max(1) {
             let pool = device
                 .create_descriptor_pool(
@@ -59,44 +54,28 @@ impl PostSetArena {
                         .max_sets(SETS_PER_FRAME),
                 )
                 .map_err(|e| map_vk_result(e, "post descriptor pool"))?;
-            slots.push(Mutex::new(PoolSlot { pool }));
+            pools.push(pool);
         }
-        Ok(Self { slots })
+        Ok(Self { pools })
     }
 
     // Reclaim frame slot `frame`'s sets. Called from the top of the frame, after
     // that slot's fence wait, which is what makes the reclaim legal.
-    pub(in crate::vulkan) fn begin_frame(&self, device: &VkDevice, frame: usize) {
-        let Ok(slot) = self.slots[frame % self.slots.len()].lock() else {
-            tracing::error!("post descriptor arena poisoned");
-            return;
-        };
-        // SAFETY: the caller waited on this frame slot's fence, so every set this pool handed out
-        // on its previous pass has retired; the pool belongs to this device and the lock makes this
-        // the only thread touching it.
-        let reset = unsafe {
-            device.reset_descriptor_pool(slot.pool.handle(), vk::DescriptorPoolResetFlags::empty())
-        };
-        if let Err(e) = reset {
-            tracing::error!("post descriptor pool reset: {e}");
+    pub(in crate::vulkan) fn begin_frame(&mut self, frame: usize) {
+        let slot = frame % self.pools.len();
+        // SAFETY: the caller waited on this frame slot's fence, so every submission that bound a
+        // set from its pool has completed.
+        if let Err(e) = unsafe { self.pools[slot].reset() } {
+            tracing::error!("post descriptor pool: {e}");
         }
     }
 
     // One set of `layout` from `frame`'s pool.
     pub(in crate::vulkan) fn alloc(
         &self,
-        device: &VkDevice,
         frame: usize,
         layout: vk::DescriptorSetLayout,
-    ) -> RenderResult<vk::DescriptorSet> {
-        let slot = self.slots[frame % self.slots.len()]
-            .lock()
-            .map_err(|_| RenderError::Other("post descriptor arena poisoned".to_string()))?;
-        let layouts = [layout];
-        let sets =
-            crate::vulkan::resources::alloc_descriptor_sets(device, slot.pool.handle(), &layouts)?;
-        sets.into_iter()
-            .next()
-            .ok_or_else(|| RenderError::Other("post descriptor arena returned no set".to_string()))
+    ) -> RenderResult<PooledSet> {
+        self.pools[frame % self.pools.len()].alloc_one(layout)
     }
 }

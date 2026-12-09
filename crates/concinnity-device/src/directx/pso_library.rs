@@ -67,11 +67,9 @@ pub(super) fn install(device: &ID3D12Device, adapter: Option<&IDXGIAdapter3>) {
             tracing::info!("pipeline library: ID3D12Device1 unavailable, PSOs build uncached");
             return;
         };
-        // The entry key is the adapter this library is machine code for, so a
-        // blob built on another GPU is a miss rather than a rejected load.
-        let key = format!(
-            "dx{NAMING}-{:04x}-{:04x}-{:02x}",
-            desc.VendorId, desc.DeviceId, desc.Revision
+        let key = entry_key(
+            super::agility::version(),
+            [desc.VendorId, desc.DeviceId, desc.Revision],
         );
         let mut disk = crate::shader::pipeline_cache::load(&key);
         let mut created = create_library(&device1, disk.as_deref());
@@ -112,6 +110,14 @@ pub(super) fn install(device: &ID3D12Device, adapter: Option<&IDXGIAdapter3>) {
             }
         }
     });
+}
+
+// The cache entry for a library built by the Agility runtime of version
+// `agility`, or the OS's, for an adapter's vendor, device and revision. A
+// runtime refuses a library another wrote, so each keeps its own.
+fn entry_key(agility: Option<u32>, [vendor, device, revision]: [u32; 3]) -> String {
+    let runtime = agility.map_or_else(|| "os".to_string(), |version| version.to_string());
+    format!("dx{NAMING}-{runtime}-{vendor:04x}-{device:04x}-{revision:02x}")
 }
 
 fn create_library(
@@ -519,6 +525,15 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn each_runtime_and_adapter_has_its_own_entry() {
+        let adapter = [0x10de, 0x2684, 0xa1];
+        let os = entry_key(None, adapter);
+        assert_ne!(os, entry_key(Some(619), adapter));
+        assert_ne!(entry_key(Some(619), adapter), entry_key(Some(620), adapter));
+        assert_ne!(os, entry_key(None, [0x10de, 0x2684, 0xa2]));
     }
 
     // Every desc these tests hash is built from slices that outlive the call, so

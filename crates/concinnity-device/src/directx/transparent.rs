@@ -38,10 +38,14 @@
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::components::GlassPanel;
 use concinnity_engine::gfx::mesh_payload::Vertex;
-use concinnity_engine::gfx::render_types::RtParams;
+use concinnity_engine::gfx::render_types::{DrawIndex, ReflectionDenoiseParams, RtParams};
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::depth::DEPTH_CLEAR;
 use concinnity_engine::render::environment::atmosphere::AtmosphereParams;
+use concinnity_engine::render::frame::plan::EffectBlocks;
+use concinnity_engine::render::post::device::PostExtent;
+use concinnity_engine::render::post::glass_reflection::{self, GlassHistory, GlassLayerInputs};
+use concinnity_engine::render::post::trace_block::{glass_params, prepass_origin};
 use concinnity_engine::render::temporal::reactive_mask::ReactiveWrite;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
@@ -53,9 +57,11 @@ use super::com;
 use crate::directx::context::{DxContext, align256, dump_on_err};
 use crate::directx::descriptor_slot::{DescriptorTables, SrvSlot};
 use crate::directx::error::map_hresult;
+use crate::directx::init::heap_layout::GLASS_REFLECTION_TARGETS;
 use crate::directx::pipeline::main_input_layout;
 use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::post::descriptors::{PostDescriptors, PostSrvRun};
+use crate::directx::post::post_device::{DxPostDevice, PostPipeline, PostTarget};
 use crate::directx::pso::{Blend, Depth, GraphicsPso, Raster};
 use crate::directx::root_sig::{Range, RootSig, SamplerState, Visibility};
 use crate::directx::texture::{
@@ -364,6 +370,8 @@ pub(in crate::directx) struct TransparentResources {
     reflection_windows: GlassReflectionWindows,
     reflection: Option<GlassReflectionLayers>,
     reflection_divisor: u32,
+    // Accumulates those layers over frames. `Some` only when glass can trace.
+    pub(in crate::directx) accumulate: Option<PostPipeline>,
 
     // The null table of four the air's root table holds in a world without an
     // atmosphere, where the view's air flag is off and nothing reads it.
@@ -561,8 +569,8 @@ pub(in crate::directx) fn create_transparent_pso(
 }
 
 // The glass reflection pre-pass PSO: the transparent PSO's stages, overwriting
-// a reflection layer and depth-tested (write test, writing) against its `D32_FLOAT`
-// depth, so each layer keeps the nearest surface it accepts.
+// a reflection layer and its hits and depth-tested (write test, writing) against
+// its `D32_FLOAT` depth, so each layer keeps the nearest surface it accepts.
 pub(in crate::directx) fn create_glass_reflection_pso(
     device: &ID3D12Device,
     root_sig: &ID3D12RootSignature,
@@ -600,7 +608,7 @@ fn transparent_pso(
         .target(HDR_FORMAT, blend);
     let pso = match output {
         TransparentOutput::Scene => crate::directx::reactive_mask::mask_target(pso),
-        TransparentOutput::ReflectionLayer => pso,
+        TransparentOutput::ReflectionLayer => pso.target(HDR_FORMAT, blend),
     };
     pso.depth(depth_format, depth)
         .raster(Raster {
@@ -629,7 +637,7 @@ fn transparent_pso(
 //   [14] table   bindless texture pool (textured PSOs only)
 //   [15] table   this record's planar reflection resolve
 //   [16] table   the glass reflection layers (one window of
-//                      `GlassReflectionSlots` per pass)
+//                      `GlassReflectionWindows` per pass)
 //   [17] root SRV   reflection-probe records
 //   [18] root CBV   ClusterParams (the main camera's cluster grid)
 //   [19] root SRV   per-cluster light lists and probe masks
@@ -747,101 +755,130 @@ fn write_scene_copy_srv(
     unsafe { device.CreateShaderResourceView(scene_copy, Some(&raw const desc), srv_cpu) };
 }
 
-// The glass reflection pre-pass's fixed render-target slots: an RTV per layer
-// and the shared DSV. A command list copies both when it records them, so a
-// rebuild rewriting them never races a frame in flight.
+// The glass reflection pre-pass's fixed render-target slots: the RTVs of the
+// layer and its hits, and the DSV. A command list copies them when it records
+// them, so a rebuild rewriting them never races a frame in flight.
 #[derive(Clone, Copy)]
 pub(in crate::directx) struct GlassReflectionSlots {
-    pub rtv: [D3D12_CPU_DESCRIPTOR_HANDLE; 2],
+    pub rtv: [D3D12_CPU_DESCRIPTOR_HANDLE; GLASS_REFLECTION_TARGETS],
     pub dsv: D3D12_CPU_DESCRIPTOR_HANDLE,
 }
 
-// SRVs in the three two-descriptor windows over the layers.
-const GLASS_REFLECTION_WINDOW_SLOTS: usize = 6;
+// SRVs the glass reflection reads through: the three two-descriptor windows,
+// then the layer and its hits.
+const GLASS_REFLECTION_SRVS: usize = 8;
 
-// The three two-descriptor windows the RT signature's t11..t12 table points
-// at: `windows[0]` for the first layer's pass (both null), `[1]` for the
-// second's (the first layer, null), `[2]` for the scene pass (both layers). A
-// null SRV reads as zero, which is the empty layer the first one peels behind.
-// Shader-visible, so a rebuild writes a fresh run from the post block and the
-// old one waits out the frames in flight.
+// The glass reflection's SRVs. The RT signature's t11..t12 table points at one
+// two-descriptor window: `empty` for the first layer's pass, both null, and
+// otherwise the accumulations this frame writes. A null SRV reads as zero,
+// which is the empty layer the first one peels behind. Shader-visible, so a
+// rebuild writes a fresh run from the post block and the old one waits out the
+// frames in flight.
 struct GlassReflectionWindows {
     run: PostSrvRun,
-    windows: [SrvSlot; 3],
+    empty: SrvSlot,
+    // A window over both layers' accumulations per ring slot.
+    history: [SrvSlot; 2],
+    // The layer and its hits, which the accumulation reads.
+    targets: [SrvSlot; GLASS_REFLECTION_TARGETS],
 }
 
 impl GlassReflectionWindows {
-    fn new(post: &PostDescriptors) -> RenderResult<Self> {
-        let run = post.allocate_srv_run(GLASS_REFLECTION_WINDOW_SLOTS)?;
-        let window = |w: usize| {
-            run.gpu(2 * w).ok_or_else(|| {
-                RenderError::Other("glass reflection window past its descriptor run".into())
+    // A fresh run over `layers`. With none every descriptor is null; the shaders
+    // then see `trace_divisor` 1 and never read them.
+    fn new(post: &DxPostDevice<'_>, layers: Option<&GlassReflectionLayers>) -> RenderResult<Self> {
+        let run = post.descriptors.allocate_srv_run(GLASS_REFLECTION_SRVS)?;
+        let at = |i: usize| {
+            run.gpu(i).ok_or_else(|| {
+                RenderError::Other("glass reflection view past its descriptor run".into())
             })
         };
-        let windows = [window(0)?, window(1)?, window(2)?];
-        Ok(Self { run, windows })
+        let (empty, history, targets) = (at(0)?, [at(2)?, at(4)?], [at(6)?, at(7)?]);
+        let windows = Self {
+            run,
+            empty,
+            history,
+            targets,
+        };
+        windows.write(post.device, layers);
+        Ok(windows)
+    }
+
+    fn write(&self, device: &ID3D12Device, layers: Option<&GlassReflectionLayers>) {
+        let mut contents = [None; GLASS_REFLECTION_SRVS];
+        if let Some(l) = layers {
+            let history = l.history.slots().iter().flatten();
+            for (view, target) in contents[2..6].iter_mut().zip(history) {
+                *view = Some(target.resource());
+            }
+            contents[6] = Some(&l.layer);
+            contents[7] = Some(&l.hits);
+        }
+        let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
+            Format: HDR_FORMAT,
+            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                Texture2D: D3D12_TEX2D_SRV {
+                    MipLevels: 1,
+                    ..Default::default()
+                },
+            },
+        };
+        for (i, resource) in contents.into_iter().enumerate() {
+            let Some(cpu) = self.run.cpu(i) else {
+                continue;
+            };
+            // SAFETY: the view descriptor and the resource it names (or none, for a null view) are
+            // live for the call, and the destination handle addresses a slot of this run.
+            unsafe { device.CreateShaderResourceView(resource, Some(&raw const desc), cpu) };
+        }
+    }
+
+    // The window over the accumulations `layers` writes this frame.
+    fn current(&self, layers: &GlassReflectionLayers) -> SrvSlot {
+        self.history
+            .get(layers.history.write_slot())
+            .copied()
+            .unwrap_or(self.empty)
     }
 }
 
-// The reduced glass reflection layers (rgb the traced reflection, a the
-// surface's distance from the camera) and the depth they share.
+// The reduced glass reflection pre-pass targets. Both layers draw in turn into
+// one set: the traced reflection (rgb) and the surface's distance from the
+// camera (a), how far behind it each reflection appears (r) and how far that
+// moved with the surface (gba), and the depth. Each then accumulates into
+// `history`, which the glass draws read.
 pub(in crate::directx) struct GlassReflectionLayers {
-    layers: [ID3D12Resource; 2],
+    layer: ID3D12Resource,
+    hits: ID3D12Resource,
     _depth: ID3D12Resource,
     extent: (u32, u32),
+    history: GlassHistory<PostTarget>,
 }
 
 impl GlassReflectionLayers {
+    // The targets of a `width` x `height` render traced at `divisor`.
     fn new(
-        device: &ID3D12Device,
+        post: &DxPostDevice<'_>,
         slots: &GlassReflectionSlots,
-        extent: (u32, u32),
+        (width, height): (u32, u32),
+        divisor: u32,
     ) -> RenderResult<Self> {
-        let (w, h) = extent;
-        let layers = [
-            create_rt_target(device, w, h, HDR_FORMAT)?,
-            create_rt_target(device, w, h, HDR_FORMAT)?,
-        ];
-        for (layer, rtv) in layers.iter().zip(slots.rtv) {
-            write_format_rtv(device, layer, rtv, HDR_FORMAT);
-        }
-        let depth = create_main_depth_texture(device, w, h, slots.dsv, 1, false)?;
+        let (w, h) = ((width / divisor).max(1), (height / divisor).max(1));
+        let target = |rtv| {
+            let target = create_rt_target(post.device, w, h, HDR_FORMAT)?;
+            write_format_rtv(post.device, &target, rtv, HDR_FORMAT);
+            RenderResult::Ok(target)
+        };
+        let [layer_rtv, hits_rtv] = slots.rtv;
         Ok(Self {
-            layers,
-            _depth: depth,
-            extent,
+            history: GlassHistory::new(post, divisor, PostExtent { width, height })?,
+            layer: target(layer_rtv)?,
+            hits: target(hits_rtv)?,
+            _depth: create_main_depth_texture(post.device, w, h, slots.dsv, 1, false)?,
+            extent: (w, h),
         })
-    }
-}
-
-// Write the three layer windows: the first layer's pass peels behind nothing
-// (both null), the second's behind the first layer, and the scene pass reads
-// both. With no layers every descriptor is null; the shaders then see
-// `trace_divisor` 1 and never read them. A null SRV reads as zero.
-fn write_reflection_windows(
-    device: &ID3D12Device,
-    windows: &GlassReflectionWindows,
-    layers: Option<&GlassReflectionLayers>,
-) {
-    let [front, back] = layers.map_or([None, None], |l| [Some(&l.layers[0]), Some(&l.layers[1])]);
-    let contents = [None, None, front, None, front, back];
-    let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: HDR_FORMAT,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_SRV {
-                MipLevels: 1,
-                ..Default::default()
-            },
-        },
-    };
-    let slots = (0..GLASS_REFLECTION_WINDOW_SLOTS).filter_map(|i| windows.run.cpu(i));
-    for (resource, cpu) in contents.into_iter().zip(slots) {
-        // SAFETY: the view descriptor and the resource it names (or none, for a null view) are
-        // live for the call, and the destination handle addresses a slot this context reserved
-        // for the view in a heap it owns.
-        unsafe { device.CreateShaderResourceView(resource, Some(&raw const desc), cpu) };
     }
 }
 
@@ -849,8 +886,9 @@ fn write_reflection_windows(
 #[derive(Clone, Copy)]
 pub(in crate::directx) struct TransparentDeviceCtx<'a> {
     pub alloc: &'a DeviceAllocator,
-    // Where the glass reflection windows' shader-visible SRVs come from.
-    pub post: &'a PostDescriptors,
+    // What the glass reflection accumulates through, and where its
+    // shader-visible SRVs come from.
+    pub post: &'a DxPostDevice<'a>,
 }
 
 // Render-target build config: render dimensions and the shader hot-reload
@@ -1055,13 +1093,31 @@ impl TransparentResources {
             rt_params_ubo_resources,
             rt_params_ubo_ptrs,
             reflection_slots,
-            reflection_windows: GlassReflectionWindows::new(post)?,
+            reflection_windows: GlassReflectionWindows::new(post, None)?,
             reflection: None,
+            accumulate: None,
             reflection_divisor,
-            air_stand_in: AirStandIn::new(device, alloc, post)?,
+            air_stand_in: AirStandIn::new(device, alloc, post.descriptors)?,
         };
-        me.rebuild_reflection_layers(device, post, width, height)?;
+        if me.glass_traces() {
+            me.accumulate = Some(glass_reflection::build_pipeline(post)?);
+            me.rebuild_reflection_layers(post, (width, height), reflection_divisor)?;
+        }
         Ok(me)
+    }
+
+    // Whether a glass producer can trace.
+    fn glass_traces(&self) -> bool {
+        self.producers
+            .glass
+            .as_ref()
+            .is_some_and(|p| p.pipelines.reflection_flat.is_some())
+            || self.glass_mesh.is_some()
+    }
+
+    // The reduced glass reflection's accumulation, while it has one.
+    pub(in crate::directx) fn glass_history(&mut self) -> Option<&mut GlassHistory<PostTarget>> {
+        self.reflection.as_mut().map(|r| &mut r.history)
     }
 
     // Take a new glass reflection divisor, rebuilding the layers at it.
@@ -1069,62 +1125,33 @@ impl TransparentResources {
     // for the caller to retire.
     pub(in crate::directx) fn set_reflection_divisor(
         &mut self,
-        device: &ID3D12Device,
-        post: &PostDescriptors,
-        (width, height): (u32, u32),
+        post: &DxPostDevice<'_>,
+        render: (u32, u32),
         divisor: u32,
     ) -> RenderResult<Option<GlassReflectionLayers>> {
         if divisor == self.reflection_divisor {
             return Ok(None);
         }
-        let replaced = self.rebuild_reflection_layers_at(device, post, (width, height), divisor)?;
+        let replaced = self.rebuild_reflection_layers(post, render, divisor)?;
         self.reflection_divisor = divisor;
         Ok(replaced)
     }
 
-    // Rebuild the layers at the current divisor (a resize), returning the
-    // replaced ones.
-    fn rebuild_reflection_layers(
-        &mut self,
-        device: &ID3D12Device,
-        post: &PostDescriptors,
-        width: u32,
-        height: u32,
-    ) -> RenderResult<Option<GlassReflectionLayers>> {
-        self.rebuild_reflection_layers_at(device, post, (width, height), self.reflection_divisor)
-    }
-
-    // Build the reduced reflection layers for a `width` x `height` render at
+    // Build the reduced reflection layers for a `render`-sized frame at
     // `divisor` and fresh windows over them, then swap both in; no layers when
     // glass traces in place (a divisor of 1, or no glass producer that can
     // trace). Nothing is replaced if a build fails. Returns the replaced
     // layers.
-    fn rebuild_reflection_layers_at(
+    fn rebuild_reflection_layers(
         &mut self,
-        device: &ID3D12Device,
-        post: &PostDescriptors,
-        (width, height): (u32, u32),
+        post: &DxPostDevice<'_>,
+        render: (u32, u32),
         divisor: u32,
     ) -> RenderResult<Option<GlassReflectionLayers>> {
-        let traced = self
-            .producers
-            .glass
-            .as_ref()
-            .is_some_and(|p| p.pipelines.reflection_flat.is_some())
-            || self.glass_mesh.is_some();
-        let layers = if divisor > 1 && traced {
-            let extent = ((width / divisor).max(1), (height / divisor).max(1));
-            Some(GlassReflectionLayers::new(
-                device,
-                &self.reflection_slots,
-                extent,
-            )?)
-        } else {
-            None
-        };
-        let windows = GlassReflectionWindows::new(post)?;
-        write_reflection_windows(device, &windows, layers.as_ref());
-        self.reflection_windows = windows;
+        let layers = (divisor > 1 && self.accumulate.is_some())
+            .then(|| GlassReflectionLayers::new(post, &self.reflection_slots, render, divisor))
+            .transpose()?;
+        self.reflection_windows = GlassReflectionWindows::new(post, layers.as_ref())?;
         Ok(std::mem::replace(&mut self.reflection, layers))
     }
 
@@ -1223,14 +1250,13 @@ impl TransparentResources {
     // replaced layers drop here. Mirrors `RaymarchResources::resize_to`.
     pub(in crate::directx) fn resize_to(
         &mut self,
-        device: &ID3D12Device,
-        post: &PostDescriptors,
+        post: &DxPostDevice<'_>,
         width: u32,
         height: u32,
     ) -> RenderResult<()> {
-        self.scene_copy = create_hdr_resolve_target(device, width.max(1), height.max(1))?;
-        write_scene_copy_srv(device, &self.scene_copy, self.scene_copy_srv_cpu);
-        self.rebuild_reflection_layers(device, post, width, height)
+        self.scene_copy = create_hdr_resolve_target(post.device, width.max(1), height.max(1))?;
+        write_scene_copy_srv(post.device, &self.scene_copy, self.scene_copy_srv_cpu);
+        self.rebuild_reflection_layers(post, (width, height), self.reflection_divisor)
             .map(drop)
     }
 
@@ -1302,7 +1328,11 @@ impl DxContext {
             if !obj.visible || !obj.resident || obj.material.see_through == 0 {
                 continue;
             }
-            let mesh = SeeThroughMesh::new(obj, cam, prefilter_mip_count);
+            let last_model = self
+                .state
+                .see_through
+                .last_model(DrawIndex::from_usize(idx), obj.model);
+            let mesh = SeeThroughMesh::new(obj, last_model, cam, prefilter_mip_count);
             let offset = slot as u64 * block;
             // SAFETY: init sized the persistent mapping for one block per mesh per frame, so
             // `slot`'s block starts inside it.
@@ -1343,14 +1373,16 @@ impl DxContext {
         cmd: &ID3D12GraphicsCommandList,
         frame_idx: usize,
         view: &TransparentView,
-        // The frame's RT reflection block, which the per-pixel trace shares with
-        // the RT-reflection resolve; only consumed on the RT path.
-        rt_params: Option<&RtParams>,
+        // Holds the frame's RT reflection block, which the per-pixel trace shares
+        // with the RT-reflection resolve, and what the reduced glass reflection
+        // reprojects its history by; only consumed on the RT path.
+        effects: &EffectBlocks,
         reactive: ReactiveWrite,
     ) -> RenderResult<()> {
         let Some(transparent) = &self.transparent else {
             return Ok(());
         };
+        let rt_params = effects.rt.as_ref();
         let cam = [view.camera_pos[0], view.camera_pos[1], view.camera_pos[2]];
 
         // Trace per pixel when `rt_transparent_active`, the same predicate the graph
@@ -1378,10 +1410,24 @@ impl DxContext {
         let mesh_draws = plan.meshes();
         // The glass reflection pre-pass runs when RT is live, the reduced layers
         // exist, and a traced glass surface draws this frame.
-        let reflection_layers = transparent
-            .reflection
-            .as_ref()
-            .filter(|_| plan.reflection_prepass(true));
+        let reflection = match (
+            &transparent.reflection,
+            &transparent.accumulate,
+            rt_params,
+            &effects.reflection_denoise,
+        ) {
+            (Some(layers), Some(accumulate), Some(rt), Some(denoise))
+                if plan.reflection_prepass(true) =>
+            {
+                Some(GlassReflectionFrame {
+                    layers,
+                    accumulate,
+                    denoise,
+                    origin: prepass_origin(rt),
+                })
+            }
+            _ => None,
+        };
 
         // Upload this frame's view UBO.
         // SAFETY: the destination is the persistent mapping of an UPLOAD-heap constant buffer that
@@ -1400,19 +1446,12 @@ impl DxContext {
         // the shared RtParams ring: the plan's block, which
         // `encode_rt_reflections` binds too.
         let rt_params_gva = if rt_live {
-            let params = *rt_params.ok_or_else(|| {
+            let params = rt_params.ok_or_else(|| {
                 RenderError::Other("transparent rt_live without an RT reflection block".to_string())
             })?;
             // Traced glass reads the reduced layers back only when the pre-pass
             // below fills them this frame; otherwise it traces in place.
-            let params = RtParams {
-                trace_divisor: if reflection_layers.is_some() {
-                    params.trace_divisor
-                } else {
-                    1.0
-                },
-                ..params
-            };
+            let params = glass_params(params, reflection.is_some());
             // SAFETY: the destination is the persistent mapping of an UPLOAD-heap constant buffer
             // that init sized for this payload, and the source is a separate live value, so the
             // ranges cannot overlap.
@@ -1474,164 +1513,34 @@ impl DxContext {
 
         let w = self.targets.extent.render_width;
         let h = self.targets.extent.render_height;
-        // SAFETY: the list is recording; setting the topology names no resource.
-        unsafe { cmd.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) };
-        // SAFETY: the list is recording, and the SRV heap is owned by `self.descriptors`.
-        unsafe { cmd.SetDescriptorHeaps(&[Some(self.descriptors.srv_heap.clone())]) };
-
-        // Frame-constant reflection sources: prefilter cube (t2), probe array (t20),
-        // ProbeSet (b4) and records (t21), and the cluster grid (b6, t22).
-        let prefilter_srv = self.prefilter_cube_srv_gpu();
-        let probes = self.probe_bindings(frame_idx);
-
-        // The one per-record binding whose root parameter moves between the two
-        // signatures (the RT one appends it past the trace's inputs).
-        let (planar_root, probe_records_root, body_light_root, ocean_root, cloud_root, far_root) =
-            if rt_live {
-                (
-                    PLANAR_ROOT_RT,
-                    PROBE_RECORDS_ROOT_RT,
-                    BODY_LIGHT_ROOT_RT,
-                    OCEAN_ROOT_RT,
-                    CLOUD_SHADOW_ROOT_RT,
-                    FAR_SHADOW_ROOT_RT,
-                )
-            } else {
-                (
-                    PLANAR_ROOT_BASE,
-                    PROBE_RECORDS_ROOT_BASE,
-                    BODY_LIGHT_ROOT_BASE,
-                    OCEAN_ROOT_BASE,
-                    CLOUD_SHADOW_ROOT_BASE,
-                    FAR_SHADOW_ROOT_BASE,
-                )
-            };
-        let air_root = if rt_live { AIR_ROOT_RT } else { AIR_ROOT_BASE };
-        let shadow_gva = com::gpu_va(&self.uniforms.shadow_ubo_resources[frame_idx]);
-        // The two producers share their root signature, so it binds once and only
-        // the pipeline changes across the draw loop.
-        let root_sig = if rt_live {
-            transparent
-                .rt_root_sig
-                .as_ref()
-                .expect("rt_live built the rt root sig")
-        } else {
-            &transparent.root_sig
-        };
-        // SAFETY: the list is recording, and the chosen root signature is owned by `transparent`.
-        unsafe { cmd.SetGraphicsRootSignature(root_sig) };
-        // SAFETY: both signatures declare the view CBV at 0, and this frame's view block is live.
-        unsafe { cmd.SetGraphicsRootConstantBufferView(0, view_gva) };
-        // SAFETY: the SRV heap is set above, and the scene snapshot's descriptor is live.
-        unsafe { cmd.set_graphics_srv_table(2, transparent.scene_copy_srv_gpu) };
-        // SAFETY: the SRV heap is set above, and the depth descriptor `transparent` holds is live.
-        unsafe { cmd.set_graphics_srv_table(3, transparent.depth_srv_gpu) };
-        // SAFETY: the SRV heap is set above, and the sky prefilter cube's descriptor is live.
-        unsafe { cmd.set_graphics_srv_table(4, prefilter_srv) };
-        // SAFETY: the SRV heap is set above, and the probe cube array's descriptor is live.
-        unsafe { cmd.set_graphics_srv_table(5, probes.cube_table) };
-        // SAFETY: the list is recording, and this frame's ProbeSet constant buffer is live.
-        unsafe { cmd.SetGraphicsRootConstantBufferView(6, probes.set_cbv) };
-        // SAFETY: the list is recording, and this frame's probe records buffer is live.
-        unsafe { cmd.SetGraphicsRootShaderResourceView(probe_records_root, probes.records) };
-        // SAFETY: the list is recording, and this frame's `ClusterParams` buffer is live.
-        unsafe {
-            cmd.SetGraphicsRootConstantBufferView(probe_records_root + 1, probes.cluster_cbv);
-        }
-        // SAFETY: the list is recording, and the per-cluster probe lists are live for the frame.
-        unsafe {
-            cmd.SetGraphicsRootShaderResourceView(probe_records_root + 2, probes.cluster_list);
-        }
-        // SAFETY: the SRV heap is set above, and the body light tables this context owns are live.
-        unsafe { cmd.set_graphics_srv_table(body_light_root, self.body_light_srvs_gpu()) };
-        // SAFETY: the list is recording, and this frame's shadow constant buffer is live.
-        unsafe { cmd.SetGraphicsRootConstantBufferView(body_light_root + 1, shadow_gva) };
-        // SAFETY: the SRV heap is set above, and the clouds' shadow map SRV (or its stand-in) is
-        // a static slot in it.
-        unsafe { cmd.set_graphics_srv_table(cloud_root, self.cloud_shadow_srv()) };
-        // SAFETY: the SRV heap is set above, and the far shadow map's SRV (null without one) is a
-        // static slot in it.
-        unsafe { cmd.set_graphics_srv_table(far_root, self.shadow.far_srv_gpu) };
-        // The air in front of what the producers draw. Without an atmosphere the
-        // view's air flag is off, so a zeroed block and a null table stand in.
-        let stand_in = &transparent.air_stand_in;
-        let (air_gva, air_table) = self
-            .transparent_air(frame_idx)
-            .unwrap_or_else(|| (com::gpu_va(&stand_in.block), stand_in.table));
-        // SAFETY: the list is recording, and the atmosphere's constant buffer for this frame (or
-        // the zeroed stand-in block) is live.
-        unsafe { cmd.SetGraphicsRootConstantBufferView(air_root, air_gva) };
-        // SAFETY: the SRV heap is set above, and the atmosphere's four table SRVs (or the run of
-        // four null views) are contiguous slots in it.
-        unsafe { cmd.set_graphics_srv_table(air_root + 1, air_table) };
-        // The oceans' arrays, which exist wherever water does.
-        if let Some(ocean) = &self.water_sim {
-            // SAFETY: the SRV heap is set above, and the ocean's array table is live.
-            unsafe { cmd.set_graphics_srv_table(ocean_root, ocean.srv_table()) };
-        }
-        if rt_live {
-            // Sharp per-pixel trace. Bind the RT inputs once before the draw loop
-            // (mirrors `encode_rt_reflections`); no per-record planar, since the RT
-            // root sig has no planar slot -- planar is the RT-off sharp path.
-            let rt_params_gva = rt_params_gva.expect("rt_live uploaded RtParams");
-            let accel = self.rt.accel.as_ref().expect("rt_reflections_active");
-            // SAFETY: the RT signature declares the params CBV at 7, and this frame's `RtParams`
-            // buffer is live.
-            unsafe { cmd.SetGraphicsRootConstantBufferView(7, rt_params_gva) };
-            // SAFETY: the list is recording, and the TLAS `accel` holds is live for the frame.
-            unsafe { cmd.SetGraphicsRootShaderResourceView(8, accel.tlas_gva()) };
-            let vertex_gva = com::gpu_va(&self.scene.geometry.vertex_buffer);
-            // SAFETY: the list is recording, and `self.scene.geometry` owns the vertex buffer.
-            unsafe { cmd.SetGraphicsRootShaderResourceView(9, vertex_gva) };
-            let index_gva = com::gpu_va(&self.scene.geometry.index_buffer);
-            // SAFETY: the list is recording, and `self.scene.geometry` owns the index buffer.
-            unsafe { cmd.SetGraphicsRootShaderResourceView(10, index_gva) };
-            // SAFETY: the list is recording, and the geometry table `accel` holds is live.
-            unsafe { cmd.SetGraphicsRootShaderResourceView(11, accel.geom_table_gva()) };
-            // SAFETY: the deformed vertex GVA is always a live buffer, a dummy without skinning.
-            unsafe { cmd.SetGraphicsRootShaderResourceView(12, accel.deformed_verts_gva()) };
-            let skinned_index_gva = self.rt_skinned_index_gva(accel);
-            // SAFETY: the skinned index GVA is always a live buffer, a stand-in without skinning.
-            unsafe { cmd.SetGraphicsRootShaderResourceView(13, skinned_index_gva) };
-            if textured {
-                let pool = self.cull.bindless_pool_gpu[self.current_frame];
-                // SAFETY: the SRV heap is set above, and this frame's bindless pool table is live.
-                unsafe { cmd.set_graphics_srv_table(14, pool) };
-            }
-        }
-
-        // The scene snapshot stands in at the planar table for every draw without a
-        // mirror; the shaders never sample it then.
-        // SAFETY: the command list is in the recording state, and every resource, descriptor and
-        // slice these commands name is live for the call.
-        unsafe { cmd.set_graphics_srv_table(planar_root, transparent.scene_copy_srv_gpu) };
-
         let frame = TransparentFrame {
             cmd,
             frame_idx,
-            planar_root,
+            view_gva,
+            rt_params_gva,
+            planar_root: if rt_live {
+                PLANAR_ROOT_RT
+            } else {
+                PLANAR_ROOT_BASE
+            },
             textured,
+            order,
             mesh_draws,
         };
-        if let Some(layers) = reflection_layers {
-            self.encode_glass_reflection_layers(transparent, layers, &frame, order);
-        }
-        if rt_live {
-            // SAFETY: the command list is in the recording state, and the table names this
-            // context's own reserved descriptors.
-            unsafe {
-                cmd.set_graphics_srv_table(
-                    GLASS_REFLECTION_ROOT_RT,
-                    transparent.reflection_windows.windows[2],
-                );
-            }
-        }
+        let windows = &transparent.reflection_windows;
+        let window = if let Some(reflection) = &reflection {
+            self.encode_glass_reflection_layers(transparent, reflection, &frame)?;
+            windows.current(reflection.layers)
+        } else {
+            windows.empty
+        };
+        self.bind_transparent_roots(transparent, &frame, window);
         let rtvs = [scene_rtv, self.targets.reactive_mask.rtv(reactive)];
         // SAFETY: the list is recording, and `rtvs` is a live local naming the scene target and
         // the reactive mask, both live for the frame.
         unsafe { cmd.OMSetRenderTargets(2, Some(rtvs.as_ptr()), false, None) };
         // SAFETY: the list is recording, which is all `set_viewport` requires.
-        unsafe { set_viewport(cmd, (w, h)) };
+        unsafe { set_viewport(cmd, (w, h), [0.0; 2]) };
 
         let mut bound: Option<&ID3D12PipelineState> = None;
         let mut bind = |pso| {
@@ -1676,51 +1585,200 @@ impl DxContext {
         Ok(())
     }
 
+    // Bind the root signature and everything every transparent draw of a pass
+    // shares, with `reflection_window` as the glass reflection layers the traced
+    // glass reads. Once per pass: a post draw between two passes takes the
+    // root signature with it.
+    fn bind_transparent_roots(
+        &self,
+        transparent: &TransparentResources,
+        frame: &TransparentFrame<'_>,
+        reflection_window: SrvSlot,
+    ) {
+        let cmd = frame.cmd;
+        let rt_live = frame.rt_params_gva.is_some();
+        // SAFETY: the list is recording; setting the topology names no resource.
+        unsafe { cmd.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) };
+        // SAFETY: the list is recording, and the SRV heap is owned by `self.descriptors`.
+        unsafe { cmd.SetDescriptorHeaps(&[Some(self.descriptors.srv_heap.clone())]) };
+
+        // Frame-constant reflection sources: prefilter cube (t2), probe array (t20),
+        // ProbeSet (b4) and records (t21), and the cluster grid (b6, t22).
+        let prefilter_srv = self.prefilter_cube_srv_gpu();
+        let probes = self.probe_bindings(frame.frame_idx);
+
+        // The bindings whose root parameter moves between the two signatures.
+        let (probe_records_root, body_light_root, ocean_root, cloud_root, far_root) = if rt_live {
+            (
+                PROBE_RECORDS_ROOT_RT,
+                BODY_LIGHT_ROOT_RT,
+                OCEAN_ROOT_RT,
+                CLOUD_SHADOW_ROOT_RT,
+                FAR_SHADOW_ROOT_RT,
+            )
+        } else {
+            (
+                PROBE_RECORDS_ROOT_BASE,
+                BODY_LIGHT_ROOT_BASE,
+                OCEAN_ROOT_BASE,
+                CLOUD_SHADOW_ROOT_BASE,
+                FAR_SHADOW_ROOT_BASE,
+            )
+        };
+        let air_root = if rt_live { AIR_ROOT_RT } else { AIR_ROOT_BASE };
+        let shadow_gva = com::gpu_va(&self.uniforms.shadow_ubo_resources[frame.frame_idx]);
+        // The producers share their root signature, so only the pipeline changes
+        // across a pass's draws.
+        let root_sig = if rt_live {
+            transparent
+                .rt_root_sig
+                .as_ref()
+                .expect("rt_live built the rt root sig")
+        } else {
+            &transparent.root_sig
+        };
+        // SAFETY: the list is recording, and the chosen root signature is owned by `transparent`.
+        unsafe { cmd.SetGraphicsRootSignature(root_sig) };
+        // SAFETY: both signatures declare the view CBV at 0, and this frame's view block is live.
+        unsafe { cmd.SetGraphicsRootConstantBufferView(0, frame.view_gva) };
+        // SAFETY: the SRV heap is set above, and the scene snapshot's descriptor is live.
+        unsafe { cmd.set_graphics_srv_table(2, transparent.scene_copy_srv_gpu) };
+        // SAFETY: the SRV heap is set above, and the depth descriptor `transparent` holds is live.
+        unsafe { cmd.set_graphics_srv_table(3, transparent.depth_srv_gpu) };
+        // SAFETY: the SRV heap is set above, and the sky prefilter cube's descriptor is live.
+        unsafe { cmd.set_graphics_srv_table(4, prefilter_srv) };
+        // SAFETY: the SRV heap is set above, and the probe cube array's descriptor is live.
+        unsafe { cmd.set_graphics_srv_table(5, probes.cube_table) };
+        // SAFETY: the list is recording, and this frame's ProbeSet constant buffer is live.
+        unsafe { cmd.SetGraphicsRootConstantBufferView(6, probes.set_cbv) };
+        // SAFETY: the list is recording, and this frame's probe records buffer is live.
+        unsafe { cmd.SetGraphicsRootShaderResourceView(probe_records_root, probes.records) };
+        // SAFETY: the list is recording, and this frame's `ClusterParams` buffer is live.
+        unsafe {
+            cmd.SetGraphicsRootConstantBufferView(probe_records_root + 1, probes.cluster_cbv);
+        }
+        // SAFETY: the list is recording, and the per-cluster probe lists are live for the frame.
+        unsafe {
+            cmd.SetGraphicsRootShaderResourceView(probe_records_root + 2, probes.cluster_list);
+        }
+        // SAFETY: the SRV heap is set above, and the body light tables this context owns are live.
+        unsafe { cmd.set_graphics_srv_table(body_light_root, self.body_light_srvs_gpu()) };
+        // SAFETY: the list is recording, and this frame's shadow constant buffer is live.
+        unsafe { cmd.SetGraphicsRootConstantBufferView(body_light_root + 1, shadow_gva) };
+        // SAFETY: the SRV heap is set above, and the clouds' shadow map SRV (or its stand-in) is
+        // a static slot in it.
+        unsafe { cmd.set_graphics_srv_table(cloud_root, self.cloud_shadow_srv()) };
+        // SAFETY: the SRV heap is set above, and the far shadow map's SRV (null without one) is a
+        // static slot in it.
+        unsafe { cmd.set_graphics_srv_table(far_root, self.shadow.far_srv_gpu) };
+        // The air in front of what the producers draw. Without an atmosphere the
+        // view's air flag is off, so a zeroed block and a null table stand in.
+        let stand_in = &transparent.air_stand_in;
+        let (air_gva, air_table) = self
+            .transparent_air(frame.frame_idx)
+            .unwrap_or_else(|| (com::gpu_va(&stand_in.block), stand_in.table));
+        // SAFETY: the list is recording, and the atmosphere's constant buffer for this frame (or
+        // the zeroed stand-in block) is live.
+        unsafe { cmd.SetGraphicsRootConstantBufferView(air_root, air_gva) };
+        // SAFETY: the SRV heap is set above, and the atmosphere's four table SRVs (or the run of
+        // four null views) are contiguous slots in it.
+        unsafe { cmd.set_graphics_srv_table(air_root + 1, air_table) };
+        // The oceans' arrays, which exist wherever water does.
+        if let Some(ocean) = &self.water_sim {
+            // SAFETY: the SRV heap is set above, and the ocean's array table is live.
+            unsafe { cmd.set_graphics_srv_table(ocean_root, ocean.srv_table()) };
+        }
+        if let Some(rt_params_gva) = frame.rt_params_gva {
+            // The sharp per-pixel trace's inputs, as `encode_rt_reflections` binds them.
+            let accel = self.rt.accel.as_ref().expect("rt_reflections_active");
+            // SAFETY: the RT signature declares the params CBV at 7, and this frame's `RtParams`
+            // buffer is live.
+            unsafe { cmd.SetGraphicsRootConstantBufferView(7, rt_params_gva) };
+            // SAFETY: the list is recording, and the TLAS `accel` holds is live for the frame.
+            unsafe { cmd.SetGraphicsRootShaderResourceView(8, accel.tlas_gva()) };
+            let vertex_gva = com::gpu_va(&self.scene.geometry.vertex_buffer);
+            // SAFETY: the list is recording, and `self.scene.geometry` owns the vertex buffer.
+            unsafe { cmd.SetGraphicsRootShaderResourceView(9, vertex_gva) };
+            let index_gva = com::gpu_va(&self.scene.geometry.index_buffer);
+            // SAFETY: the list is recording, and `self.scene.geometry` owns the index buffer.
+            unsafe { cmd.SetGraphicsRootShaderResourceView(10, index_gva) };
+            // SAFETY: the list is recording, and the geometry table `accel` holds is live.
+            unsafe { cmd.SetGraphicsRootShaderResourceView(11, accel.geom_table_gva()) };
+            // SAFETY: the deformed vertex GVA is always a live buffer, a dummy without skinning.
+            unsafe { cmd.SetGraphicsRootShaderResourceView(12, accel.deformed_verts_gva()) };
+            let skinned_index_gva = self.rt_skinned_index_gva(accel);
+            // SAFETY: the skinned index GVA is always a live buffer, a stand-in without skinning.
+            unsafe { cmd.SetGraphicsRootShaderResourceView(13, skinned_index_gva) };
+            // SAFETY: the RT signature declares the reflection table here, and the window's
+            // descriptors are leased from the post block by the live transparent resources.
+            unsafe { cmd.set_graphics_srv_table(GLASS_REFLECTION_ROOT_RT, reflection_window) };
+            if frame.textured {
+                let pool = self.cull.bindless_pool_gpu[self.current_frame];
+                // SAFETY: the SRV heap is set above, and this frame's bindless pool table is live.
+                unsafe { cmd.set_graphics_srv_table(14, pool) };
+            }
+        }
+
+        // The scene snapshot stands in at the planar table for every draw without a
+        // mirror; the shaders never sample it then.
+        // SAFETY: the command list is in the recording state, and every resource, descriptor and
+        // slice these commands name is live for the call.
+        unsafe { cmd.set_graphics_srv_table(frame.planar_root, transparent.scene_copy_srv_gpu) };
+    }
+
     // Draw the traced glass into the two reduced reflection layers: each layer
-    // clears its color and the shared depth, then draws every glass surface
-    // behind the layer its table window names, keeping the nearest. Water traces
-    // in place and is skipped. Leaves both layers PIXEL_SHADER_RESOURCE.
+    // clears the shared targets, draws every glass surface behind the layer its
+    // table window names, keeping the nearest, and accumulates over frames before
+    // the next peels behind it. Water traces in place and is skipped. Leaves the
+    // targets PIXEL_SHADER_RESOURCE.
     fn encode_glass_reflection_layers(
         &self,
         transparent: &TransparentResources,
-        layers: &GlassReflectionLayers,
+        reflection: &GlassReflectionFrame<'_>,
         frame: &TransparentFrame<'_>,
-        order: &[(Producer, usize)],
-    ) {
+    ) -> RenderResult<()> {
         let cmd = frame.cmd;
+        let layers = reflection.layers;
         let slots = &transparent.reflection_slots;
-        for layer in 0..2 {
-            let target = &layers.layers[layer];
-            let to_rt = transition_barrier(
-                target,
-                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                D3D12_RESOURCE_STATE_RENDER_TARGET,
-            );
-            // SAFETY: the list is recording, and the reflection layer is owned by `layers`.
-            unsafe { cmd.ResourceBarrier(&[to_rt]) };
-            // SAFETY: the list is recording, and the layer's RTV and the shared DSV are slots this
-            // context reserved.
+        let windows = &transparent.reflection_windows;
+        let targets = [&layers.layer, &layers.hits];
+        let [reflection_srv, hits_srv] = windows.targets;
+        let post = self.post_device(frame.frame_idx);
+        for (layer, window) in [windows.empty, windows.current(layers)]
+            .into_iter()
+            .enumerate()
+        {
+            let to_rt = targets.map(|t| {
+                transition_barrier(
+                    t,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    D3D12_RESOURCE_STATE_RENDER_TARGET,
+                )
+            });
+            // SAFETY: the list is recording, and `layers` owns both targets.
+            unsafe { cmd.ResourceBarrier(&to_rt) };
+            // SAFETY: the list is recording, and the two RTVs and the DSV are slots this context
+            // reserved.
             unsafe {
                 cmd.OMSetRenderTargets(
-                    1,
-                    Some(&raw const slots.rtv[layer]),
+                    u32::saturating_from(slots.rtv.len()),
+                    Some(slots.rtv.as_ptr()),
                     false,
                     Some(&raw const slots.dsv),
                 );
             }
-            // SAFETY: the barrier above put the layer in RENDER_TARGET, and its RTV is bound.
-            unsafe { cmd.ClearRenderTargetView(slots.rtv[layer], &[0.0; 4], None) };
+            for rtv in slots.rtv {
+                // SAFETY: the barrier above put the target in RENDER_TARGET, and its RTV is bound.
+                unsafe { cmd.ClearRenderTargetView(rtv, &[0.0; 4], None) };
+            }
             // SAFETY: the list is recording, and the reflection DSV is bound above.
             unsafe {
                 cmd.ClearDepthStencilView(slots.dsv, D3D12_CLEAR_FLAG_DEPTH, DEPTH_CLEAR, 0, None);
             }
             // SAFETY: the list is recording, which is all `set_viewport` requires.
-            unsafe { set_viewport(cmd, layers.extent) };
-            let window = transparent.reflection_windows.windows[layer];
-            // SAFETY: the RT signature declares the reflection table here, and the layer's window
-            // descriptors are leased from the post block by the live transparent resources.
-            unsafe { cmd.set_graphics_srv_table(GLASS_REFLECTION_ROOT_RT, window) };
-            for &(kind, i) in order {
+            unsafe { set_viewport(cmd, layers.extent, reflection.origin) };
+            self.bind_transparent_roots(transparent, frame, window);
+            for &(kind, i) in frame.order {
                 let pso = match kind {
                     Producer::GlassMesh => transparent
                         .glass_mesh
@@ -1738,14 +1796,28 @@ impl DxContext {
                 unsafe { cmd.SetPipelineState(pso) };
                 self.draw_transparent_entry(transparent, frame, kind, i, None);
             }
-            let to_read = transition_barrier(
-                target,
-                D3D12_RESOURCE_STATE_RENDER_TARGET,
-                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-            );
-            // SAFETY: the command list is in the recording state, and the resource is live.
-            unsafe { cmd.ResourceBarrier(&[to_read]) };
+            let to_read = targets.map(|t| {
+                transition_barrier(
+                    t,
+                    D3D12_RESOURCE_STATE_RENDER_TARGET,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                )
+            });
+            // SAFETY: the list is recording, and `layers` owns both targets.
+            unsafe { cmd.ResourceBarrier(&to_read) };
+            layers.history.encode(
+                &post,
+                cmd,
+                reflection.accumulate,
+                layer,
+                &GlassLayerInputs {
+                    reflection: reflection_srv,
+                    hits: hits_srv,
+                    params: reflection.denoise,
+                },
+            )?;
         }
+        Ok(())
     }
 
     // Bind and draw one draw-order entry: a mesh's slice of the scene buffers, or a
@@ -1803,24 +1875,37 @@ impl DxContext {
     }
 }
 
+// What the glass reflection pre-pass runs with, on a frame it runs.
+struct GlassReflectionFrame<'a> {
+    layers: &'a GlassReflectionLayers,
+    accumulate: &'a PostPipeline,
+    denoise: &'a ReflectionDenoiseParams,
+    // Where the layers' viewport sits (`prepass_origin`).
+    origin: [f32; 2],
+}
+
 // One frame's transparent recording state, shared by the reflection pre-pass
 // and the scene pass.
 struct TransparentFrame<'a> {
     cmd: &'a ID3D12GraphicsCommandList,
     frame_idx: usize,
+    // This frame's view block, and its trace block while the pass traces.
+    view_gva: u64,
+    rt_params_gva: Option<u64>,
     planar_root: u32,
     textured: bool,
+    order: &'a [(Producer, usize)],
     mesh_draws: &'a [GlassMeshDraw],
 }
 
-// Set a full-target viewport and scissor over `(width, height)`.
+// Set a `(width, height)` viewport at `origin` and a scissor over the whole target.
 //
 // # Safety
 // `cmd` must be in the recording state.
-unsafe fn set_viewport(cmd: &ID3D12GraphicsCommandList, (w, h): (u32, u32)) {
+unsafe fn set_viewport(cmd: &ID3D12GraphicsCommandList, (w, h): (u32, u32), origin: [f32; 2]) {
     let vp = D3D12_VIEWPORT {
-        TopLeftX: 0.0,
-        TopLeftY: 0.0,
+        TopLeftX: origin[0],
+        TopLeftY: origin[1],
         Width: w as f32,
         Height: h as f32,
         MinDepth: 0.0,

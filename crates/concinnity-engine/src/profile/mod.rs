@@ -1,8 +1,7 @@
 //! Per-frame profiling data. Backend-agnostic: `World::step` records each
-//! system's CPU step time here, the active render backend writes its draw /
-//! GPU stats here, and `StatHud` reads it back to drive the on-screen HUD.
-//! The debug server's `profile` command also reports it for headless
-//! verification.
+//! system's CPU step time here, the active render backend writes its draw / GPU
+//! stats here, and `StatHud` reads it back to drive the on-screen HUD. The
+//! API's `profile` verb also reports it for headless verification.
 
 use alloc::vec::Vec;
 use concinnity_core::math::SaturatingFrom;
@@ -361,8 +360,8 @@ impl FrameProfile {
     }
 
     /// System step times from the last fully completed frame, in step order.
-    /// Read by the runtime debug server's `profile` command (a binary-only
-    /// module), so the lib build sees no caller.
+    /// Read by the API's `profile` verb (a binary-only module), so the lib
+    /// build sees no caller.
     pub fn system_timings(&self) -> &[(&'static str, u32)] {
         &self.last
     }

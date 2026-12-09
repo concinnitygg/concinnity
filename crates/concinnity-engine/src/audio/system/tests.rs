@@ -43,10 +43,6 @@ impl PayloadStore for OneSection {
     }
 
     fn release(&mut self, _blob_index: u32) {}
-
-    fn disk_backed(&self) -> bool {
-        false
-    }
 }
 
 // Accumulates one blob section serving every clip payload handed out, plus

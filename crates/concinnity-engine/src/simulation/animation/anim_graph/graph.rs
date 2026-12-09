@@ -8,7 +8,17 @@ use alloc::vec::Vec;
 /// Comparison operator for a transition condition, evaluated as
 /// `parameter <op> value`. `eq` / `ne` compare exactly and are mainly useful
 /// for flag-like parameters holding whole numbers such as 0 and 1.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::blob::BlobForm,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum CmpOp {
     /// Less than.
@@ -111,7 +121,7 @@ pub struct CompiledGraph {
 }
 
 impl CompiledGraph {
-    /// Index of a parameter by name, for surfaces (debug commands) that still
+    /// Index of a parameter by name, for surfaces (the API's verbs) that still
     /// speak names.
     pub fn param_index(&self, name: &str) -> Option<usize> {
         self.params.iter().position(|p| p.name == name)

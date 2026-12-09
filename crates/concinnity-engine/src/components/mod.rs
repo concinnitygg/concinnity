@@ -139,7 +139,7 @@ pub use crate::resource::ground_look::{DirtLook, GroundMap, SandLook};
 pub use crate::resource::material::Material;
 pub use crate::resource::mesh::{Mesh, VertexData};
 pub use crate::resource::skinned_mesh::{
-    CharacterCapsule, MorphDelta, SkeletonJoint, SkinnedMesh, SkinnedVertexData,
+    CharacterCapsule, MorphDelta, SkeletonJoint, SkinSelector, SkinnedMesh, SkinnedVertexData,
 };
 pub use crate::resource::texture::{Texture, TextureCompression};
 pub use crate::settings::command::{SettingCommand, SettingOp};

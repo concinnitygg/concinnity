@@ -60,7 +60,7 @@ impl LaunchArgs {
         let mut parsed = Self::NONE;
         let mut command = None;
         let mut given: Vec<&'static str> = Vec::new();
-        let mut args = args.into_iter().peekable();
+        let mut args = args.into_iter();
         while let Some(item) = args.next() {
             let arg = item.as_ref();
             if arg == "--help" || arg == "-h" {
@@ -91,17 +91,10 @@ impl LaunchArgs {
                 (None, None) => None,
                 (None, Some(_)) => return Err(LaunchArgsError::UnexpectedValue(flag.name)),
                 (Some(_), Some(value)) => Some(value.to_string()),
-                (Some(_), None) => {
-                    let follows = args.peek().map(AsRef::as_ref).is_some_and(|next| {
-                        flag.missing_value.is_none()
-                            || !(next.starts_with('-') || LaunchCommand::from_name(next).is_some())
-                    });
-                    match (follows, flag.missing_value) {
-                        (true, _) => args.next().map(|next| next.as_ref().to_string()),
-                        (false, Some(missing)) => Some(missing.to_string()),
-                        (false, None) => return Err(LaunchArgsError::MissingValue(flag.name)),
-                    }
-                }
+                (Some(_), None) => match args.next() {
+                    Some(next) => Some(next.as_ref().to_string()),
+                    None => return Err(LaunchArgsError::MissingValue(flag.name)),
+                },
             };
             let name = if on {
                 flag.name.to_string()
@@ -233,9 +226,6 @@ impl LaunchArgs {
             ("limit-fps", Some(value)) => {
                 self.limit_fps = Some(value.parse().map_err(|_| bad(value))?);
             }
-            ("debug-port", Some(value)) => {
-                self.debug_port = Some(value.parse().map_err(|_| bad(value))?);
-            }
             ("start-at", Some(value)) => self.start_at_millis = Some(seconds(value)?),
             ("stop-at", Some(value)) => self.stop_at_millis = Some(seconds(value)?),
             ("screenshot-at", Some(value)) => self
@@ -328,8 +318,6 @@ mod tests {
             "--hide-pass=reactive",
             "--limit-frames",
             "600",
-            "--debug-port",
-            "9001",
             "--start-at=96.5",
             "--stop-at",
             "120",
@@ -367,7 +355,6 @@ mod tests {
                     .with(ShowFlags::REACTIVE, false),
                 limit_frames: Some(600),
                 limit_fps: Some(144),
-                debug_port: Some(9001),
                 start_at_millis: Some(96_500),
                 stop_at_millis: Some(120_000),
                 screenshot_at: alloc::vec![
@@ -411,15 +398,6 @@ mod tests {
             parse(&["--no-quiet"]),
             Err(LaunchArgsError::Unknown("--no-quiet".into()))
         );
-    }
-
-    #[test]
-    fn a_bare_debug_port_takes_the_default() {
-        let port = |args: &[&str]| parse(args).unwrap().debug_port;
-        assert_eq!(port(&["--debug-port"]), Some(8777));
-        assert_eq!(port(&["--debug-port", "--vsync"]), Some(8777));
-        assert_eq!(port(&["--debug-port", "bench"]), Some(8777));
-        assert_eq!(port(&["--debug-port", "9001"]), Some(9001));
     }
 
     #[test]
@@ -473,7 +451,6 @@ mod tests {
             ("dlss-preset", "z"),
             ("fixed-frame-rate", "0"),
             ("hide-pass", "everything"),
-            ("debug-port", "99999"),
         ] {
             assert_eq!(
                 parse(&[&alloc::format!("--{flag}"), value]),

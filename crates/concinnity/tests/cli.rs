@@ -1,6 +1,6 @@
 //! End-to-end tests that drive the built `concinnity` binary through the paths
-//! that never touch the renderer: `--help`, an unknown subcommand, `cn mcp`
-//! pointed at a dead debug port, and every authoring subcommand
+//! that never touch the renderer: `--help`, an unknown subcommand, `cn serve`
+//! with no session open, and every authoring subcommand
 //! (`cook` / `add` / `rm` / `list` / `explain` / `check` / `docs` / `export` /
 //! `init` / `new`). They exercise `fn main()` and the command dispatch (which the
 //! in-crate unit tests cannot, since those never run the binary), plus the
@@ -10,57 +10,21 @@
 //! `cargo llvm-cov` the profile data the spawned binary writes on exit is
 //! merged, so this coverage counts.
 //!
-//! Only the non-engine paths are driven here; `cn run`, `cn bench` and `cn edit`
-//! stand up a renderer + window and are verified by screenshot probes instead.
+//! Only the non-engine paths are driven here; `cn run`, `cn bench` and
+//! `concinnity-editor` stand up a renderer + window and are verified by
+//! screenshot probes instead.
 
 use concinnity_core::math::SaturatingFrom;
-use core::time::Duration;
-use std::io::{ErrorKind, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 
 // Path to the freshly built binary, provided by Cargo to integration tests.
 const BIN: &str = env!("CARGO_BIN_EXE_concinnity");
-
-// Candidate localhost ports for the "no app is running" test. They sit
-// below every platform's ephemeral range (Linux from 32768, macOS/Windows from
-// 49152), which `bind(:0)` never allocates, so no concurrent test can occupy
-// one -- avoiding the race in the older bind-an-ephemeral-port-then-drop-it
-// trick, where the kernel could hand the freed port to a parallel test that
-// then listens on it.
-const DEAD_PORT_CANDIDATES: [u16; 4] = [28470, 28471, 28472, 28473];
-
-// The first candidate that promptly refuses a connection (nothing listening),
-// or `None` when the host refuses none. Callers skip when `None`: the exit-code
-// paths they assert are platform-independent and still run on hosts where the
-// connection is refused.
-fn find_dead_port() -> Option<String> {
-    DEAD_PORT_CANDIDATES
-        .into_iter()
-        .find(|&port| connect_refused(port))
-        .map(|port| port.to_string())
-}
-
-// True when connecting to `127.0.0.1:port` is refused, i.e. nothing is
-// listening. A connect that instead times out (a dropped SYN with no RST, as
-// some firewalled loopback stacks do) returns false: the port is unused but not
-// promptly refused, so it is not a usable dead port and the caller skips rather
-// than wait out the bridge's multi-second connect timeout.
-fn connect_refused(port: u16) -> bool {
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    match TcpStream::connect_timeout(&addr, Duration::from_millis(250)) {
-        Ok(_) => false,
-        Err(e) => e.kind() == ErrorKind::ConnectionRefused,
-    }
-}
-
-// Stable Rust has no runtime "skipped" test state, so a test whose host
-// precondition is unmet prints this and returns (counting as passed). Visible
-// under `cargo test -- --nocapture`.
-fn skip_no_dead_port(test: &str) {
-    eprintln!("[skip] {test}: no localhost port refuses connections on this host");
-}
 
 fn run(args: &[&str]) -> Output {
     Command::new(BIN)
@@ -220,9 +184,14 @@ fn a_bare_invocation_prints_the_help() {
     // The usage line carries the binary name, which Windows spells with its
     // `.exe` suffix.
     assert!(help.contains("Usage: concinnity"), "{help}");
-    for command in ["cook", "check", "run", "bench", "edit"] {
+    for command in ["cook", "check", "run", "bench"] {
         assert!(help.contains(command), "{help}");
     }
+    // The editor is its own binary, not a command.
+    assert!(
+        !help.lines().any(|l| l.trim_start().starts_with("edit ")),
+        "{help}"
+    );
     assert!(!help.contains("[default command]"), "{help}");
 }
 
@@ -235,57 +204,146 @@ fn quiet_keeps_a_commands_own_output() {
     assert!(stdout(&out).contains("passed"), "{}", stdout(&out));
 }
 
-// Drive `cn mcp` over stdin, one JSON-RPC message per line, and collect the
-// lines it answered with.
-fn mcp_session(port: &str, messages: &[&str]) -> String {
+// Drive `cn serve` over stdin in `project`, one JSON-RPC message per line, and
+// collect its replies by id. Every line it prints must be one. The project is
+// also its per-user directory, so a GPU lock held on this machine is not seen.
+fn serve(project: &Project, args: &[&str], messages: &[&str]) -> BTreeMap<u64, Value> {
     let mut child = Command::new(BIN)
-        .args(["mcp", "--debug-port", port])
+        .arg("serve")
+        .args(args)
+        .envs(["HOME", "XDG_DATA_HOME", "LOCALAPPDATA"].map(|key| (key, project.dir.path())))
+        .current_dir(project.dir.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .expect("spawn cn mcp");
-    {
-        let stdin = child.stdin.as_mut().expect("piped stdin");
-        for message in messages {
-            writeln!(stdin, "{message}").expect("write one message");
-        }
+        .expect("spawn cn serve");
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    for message in messages {
+        writeln!(stdin, "{message}").expect("write one message");
     }
-    let out = child
-        .wait_with_output()
-        .expect("concinnity mcp exits on EOF");
-    String::from_utf8_lossy(&out.stdout).to_string()
+    drop(stdin);
+    let out = child.wait_with_output().expect("cn serve exits on EOF");
+    assert!(out.status.success(), "cn serve: {}", out.status);
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|line| {
+            let reply: Value =
+                serde_json::from_str(line).expect("stdout carries only the protocol");
+            (reply["id"].as_u64().expect("an id"), reply)
+        })
+        .collect()
 }
 
-// `cn mcp` answers the catalog methods itself, so a client connects and lists
-// the tools with no app running; only a call needs one, and an app that is not
-// there is a failed tool result naming the commands that start one, never a
-// dead session.
+const INITIALIZE: &str =
+    r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#;
+
+// With no session open the protocol, the tool list and the status answer, and a
+// verb is a failed result naming the tool that opens a session.
 #[test]
-fn mcp_serves_the_catalog_with_no_app_running() {
-    let Some(port) = find_dead_port() else {
-        return skip_no_dead_port("mcp_serves_the_catalog_with_no_app_running");
-    };
-    let session = mcp_session(
-        &port,
+fn serve_answers_with_no_session_open() {
+    let replies = serve(
+        &Project::empty(),
+        &[],
         &[
-            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+            INITIALIZE,
             r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
             r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ping"}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"session-status"}}"#,
         ],
     );
+    assert_eq!(replies.len(), 4, "a notification is not answered");
+    assert!(replies[&1]["result"]["serverInfo"].is_object());
+    let tools = replies[&2]["result"]["tools"].as_array().expect("tools");
+    for name in ["session-open", "ping"] {
+        assert!(tools.iter().any(|tool| tool["name"] == name), "{name}");
+    }
+    assert_eq!(replies[&3]["result"]["isError"], true);
+    let text = |id: u64| replies[&id]["result"]["content"][0]["text"].to_string();
+    assert!(text(3).contains("session-open"), "{}", text(3));
+    assert!(text(4).contains("open"), "{}", text(4));
+}
 
-    let lines: Vec<&str> = session.lines().collect();
-    assert_eq!(lines.len(), 3, "a notification is not answered: {session}");
-    assert!(lines[0].contains(r#""serverInfo""#), "{}", lines[0]);
-    assert!(lines[1].contains(r#""name":"ping""#), "{}", lines[1]);
-    assert!(lines[2].contains(r#""isError":true"#), "{}", lines[2]);
-    assert!(
-        lines[2].contains("concinnity run --debug-port"),
-        "{}",
-        lines[2]
+// A file that does not compile is logged and fails the open, and the server goes
+// on to answer the next call. The log stays off stdout.
+#[test]
+fn serve_outlives_a_session_that_does_not_open() {
+    let project = Project::empty();
+    project.write("broken.jsonl", "[\"NoSuchAsset\",{}]\n");
+    let replies = serve(
+        &project,
+        &[],
+        &[
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"session-open","arguments":{"file":"broken.jsonl"}}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"session-open","arguments":{"file":"missing.jsonl"}}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session-status"}}"#,
+        ],
     );
+    for (id, why) in [(1, "validation failed"), (2, "missing.jsonl")] {
+        let result = &replies[&id]["result"];
+        assert_eq!(result["isError"], true, "{result}");
+        let text = result["content"][0]["text"].to_string();
+        assert!(text.contains(why), "{text}");
+    }
+    assert_ne!(replies[&3]["result"]["isError"], true, "{}", replies[&3]);
+}
+
+// Ends the server however its test returns.
+struct Server(std::process::Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.0.kill().expect("stop the server");
+        self.0.wait().expect("the server ended");
+    }
+}
+
+// Started with no stdin, as a script or a service manager does.
+#[test]
+fn serve_over_http_outlives_a_stdin_with_no_client() {
+    let project = Project::empty();
+    let mut server = Server(
+        Command::new(BIN)
+            .args(["serve", "--http", "0"])
+            .current_dir(project.dir.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn cn serve"),
+    );
+    let mut log = BufReader::new(server.0.stderr.take().expect("piped stderr")).lines();
+    let address = log
+        .find_map(|line| {
+            let line = line.expect("a log line");
+            let (_, url) = line.split_once("http://")?;
+            Some(url.strip_suffix("/mcp")?.to_string())
+        })
+        .expect("the server announces its address");
+
+    // Long past when the end of stdin was read.
+    std::thread::sleep(Duration::from_millis(500));
+    let mut stream = TcpStream::connect(&address).expect("still listening");
+    write!(
+        stream,
+        "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{INITIALIZE}",
+        INITIALIZE.len()
+    )
+    .expect("sent");
+    let mut response = String::new();
+    stream.read_to_string(&mut response).expect("a response");
+    assert!(response.contains("serverInfo"), "{response}");
+    assert!(server.0.try_wait().expect("its status").is_none());
+}
+
+// Metal validation relaunches the process before it answers, with the client's
+// pipes still attached.
+#[cfg(target_os = "macos")]
+#[test]
+fn serve_answers_after_the_metal_validation_relaunch() {
+    let replies = serve(&Project::empty(), &["--graphics-validation"], &[INITIALIZE]);
+    assert!(replies[&1]["result"]["serverInfo"].is_object());
 }
 
 // `concinnity list` with no --file finds the project's application, the branch
@@ -568,12 +626,11 @@ fn docs_writes_the_reference_pages() {
         pages.join("MainMenuItem.md").exists(),
         "no MainMenuItem page"
     );
+    assert!(pages.join("SettingKey.md").exists(), "no SettingKey page");
     let docs = project.path().join("docs");
-    assert!(
-        docs.join("settings").join("graphics.md").exists(),
-        "no settings page"
-    );
+    assert!(!docs.join("settings").exists(), "a settings directory");
     assert!(docs.join("cli.md").exists(), "no command line page");
+    assert!(docs.join("api.md").exists(), "no API page");
 }
 
 // Export refuses a target that is not the host before it builds anything, so
@@ -725,7 +782,7 @@ const SKINNED_MORPH_GLTF: &str = r#"{
 // A minimal skinned `.glb`: one triangle bound to a two-joint skeleton ("root"
 // with child "tip") and two named morph targets. Assembled here rather than
 // checked in as a binary, the way the cook crate builds its own glTF fixtures.
-fn skinned_morph_glb() -> Vec<u8> {
+fn skinned_morph_glb(json: &str) -> Vec<u8> {
     fn f32s(vals: &[f32]) -> Vec<u8> {
         vals.iter().flat_map(|v| v.to_le_bytes()).collect()
     }
@@ -740,7 +797,7 @@ fn skinned_morph_glb() -> Vec<u8> {
     bin.extend(f32s(&[0.2, 0.0, 0.0, 0.2, 0.0, 0.0, 0.2, 0.0, 0.0]));
     bin.extend(f32s(&[0.0, 0.3, 0.0, 0.0, 0.3, 0.0, 0.0, 0.3, 0.0]));
 
-    let mut json = SKINNED_MORPH_GLTF.as_bytes().to_vec();
+    let mut json = json.as_bytes().to_vec();
     while !json.len().is_multiple_of(4) {
         json.push(b' ');
     }
@@ -845,11 +902,35 @@ fn assert_warm_build_reproduces_the_cold_one(project: &Project) {
 #[test]
 fn a_warm_build_reproduces_the_cold_build_byte_for_byte() {
     let project = Project::with_app(SKINNED_APP);
-    project.write_asset("body.glb", &skinned_morph_glb());
+    project.write_asset("body.glb", &skinned_morph_glb(SKINNED_MORPH_GLTF));
     assert_warm_build_reproduces_the_cold_one(&project);
 }
 
 #[test]
 fn a_warm_build_of_generated_payloads_reproduces_the_cold_one() {
     assert_warm_build_reproduces_the_cold_one(&Project::with_app(GENERATED_APP));
+}
+
+// The second cook replays the import's expansion from the build cache, and has
+// to warn about what it leaves out all the same.
+#[test]
+fn every_build_names_what_a_scene_import_leaves_out() {
+    let project = Project::with_app(concat!(
+        r#"["AppConfig",{"name":"Imported"}]"#,
+        "\n",
+        r#"["SceneImport",{"$id":"body","source":"assets/body.glb"}]"#,
+        "\n",
+    ));
+    let json =
+        SKINNED_MORPH_GLTF.replacen('{', r#"{"extensionsUsed": ["KHR_materials_clearcoat"],"#, 1);
+    project.write_asset("body.glb", &skinned_morph_glb(&json));
+    for build in ["cold build", "warm build"] {
+        let out = project.cn(&["cook"]);
+        expect_ok(&out, build);
+        let printed = format!("{}{}", stdout(&out), stderr(&out));
+        assert!(
+            printed.contains("extension KHR_materials_clearcoat is not imported"),
+            "{build}: {printed}"
+        );
+    }
 }

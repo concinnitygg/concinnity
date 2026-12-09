@@ -18,7 +18,6 @@ use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::backend::{DecalPass, RenderBackend};
 use concinnity_engine::render::decal::DecalRecord;
 use concinnity_engine::transform::mat4_inverse;
-use std::cell::Cell;
 // `DecalView` (per-frame, 144 bytes) is the layout struct shared with the other
 // backends; the per-decal `DecalParams` (160 bytes, inside the 256-byte stride
 // slot) rides the set's slots. Both mirror `shaders/decal.hlsl`.
@@ -30,14 +29,13 @@ use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::{Blend, GraphicsPipelineDesc, Raster};
 use super::pipeline_env::VkPipelineEnv;
 use super::rendering::PassFormats;
-use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout, source_set_bindings};
+use super::resources::{create_descriptor_set_layout, source_set_bindings};
 use super::set_writes::SetWrites;
 use super::texture::GpuImage;
 use crate::vulkan::builtin_shaders::CompileProgram;
-use crate::vulkan::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice,
-};
+use crate::vulkan::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice};
 use crate::vulkan::record::Recorder;
+use crate::vulkan::set_pool::{PooledSet, SetPool};
 
 // The descriptor pool reserves a fixed block of `MAX_DECALS` per-decal albedo
 // sets at init.
@@ -58,7 +56,6 @@ pub(in crate::vulkan) struct DecalResources {
     pub(in crate::vulkan) pipeline_layout: OwnedPipelineLayout,
     pub(in crate::vulkan) _view_set_layout: OwnedSetLayout,
     pub(in crate::vulkan) _albedo_set_layout: OwnedSetLayout,
-    pub(in crate::vulkan) _descriptor_pool: OwnedDescriptorPool,
 
     // Unit-cube vertex + index buffers (shared across frames).
     pub(in crate::vulkan) vertex_buffer: PooledBuffer,
@@ -73,16 +70,11 @@ pub(in crate::vulkan) struct DecalResources {
     pub(in crate::vulkan) params_ubos: Vec<PooledBuffer>,
 
     // Per-frame view sets (binding 0 view UBO, 1 params dynamic, 2 depth).
-    pub(in crate::vulkan) view_sets: Vec<vk::DescriptorSet>,
+    pub(in crate::vulkan) view_sets: Vec<PooledSet>,
     // Per-decal albedo sets (binding 0 albedo, 1 its sampler). Indexed by
     // `decal_id`; tombstoned slots keep their last write, but the
     // executor only binds the set for visible records.
-    pub(in crate::vulkan) albedo_sets: Vec<vk::DescriptorSet>,
-
-    // Last-uploaded texture-pool slot per decal id. Used by
-    // `rewrite_texture_slot` to detect which decal albedo sets need
-    // re-writing when a streamed texture pool entry swaps.
-    pub(in crate::vulkan) decal_texture_slots: Cell<[usize; MAX_DECALS]>,
+    pub(in crate::vulkan) albedo_sets: Vec<PooledSet>,
 }
 
 // Vulkan handles needed to create the decal pass's GPU resources
@@ -179,9 +171,8 @@ impl DecalResources {
         let descriptor_pool = create_decal_descriptor_pool(device, frames)?;
 
         // Per-frame view sets (one per frame slot).
-        let view_layouts: Vec<_> = (0..frames).map(|_| view_set_layout.handle()).collect();
-        let view_sets = alloc_descriptor_sets(device, descriptor_pool.handle(), &view_layouts)?;
-        for (i, &set) in view_sets.iter().enumerate() {
+        let view_sets = descriptor_pool.alloc(view_set_layout.handle(), frames)?;
+        for (i, set) in view_sets.iter().enumerate() {
             // The dynamic params binding windows one PARAMS_STRIDE slot at the
             // offset given at bind time.
             SetWrites::new(set)
@@ -198,13 +189,10 @@ impl DecalResources {
         }
 
         // Per-decal albedo sets (MAX_DECALS sets, pre-allocated).
-        let albedo_layouts: Vec<_> = (0..MAX_DECALS)
-            .map(|_| albedo_set_layout.handle())
-            .collect();
-        let albedo_sets = alloc_descriptor_sets(device, descriptor_pool.handle(), &albedo_layouts)?;
+        let albedo_sets = descriptor_pool.alloc(albedo_set_layout.handle(), MAX_DECALS)?;
         // The sampler never changes, so it is written once here; a decal's
         // albedo image is written when the decal takes the slot.
-        for &set in &albedo_sets {
+        for set in &albedo_sets {
             SetWrites::new(set).sampler(1, sampler).apply(device);
         }
 
@@ -213,14 +201,12 @@ impl DecalResources {
             pipeline_layout,
             _view_set_layout: view_set_layout,
             _albedo_set_layout: albedo_set_layout,
-            _descriptor_pool: descriptor_pool,
             vertex_buffer,
             index_buffer,
             view_ubos,
             params_ubos,
             view_sets,
             albedo_sets,
-            decal_texture_slots: Cell::new([usize::MAX; MAX_DECALS]),
         })
     }
 
@@ -231,7 +217,7 @@ impl DecalResources {
         device: &VkDevice,
         depth_views: &[vk::ImageView],
     ) {
-        for (i, &set) in self.view_sets.iter().enumerate() {
+        for (i, set) in self.view_sets.iter().enumerate() {
             SetWrites::new(set)
                 .sampled_image(2, depth_views[i.min(depth_views.len().saturating_sub(1))])
                 .apply(device);
@@ -275,10 +261,7 @@ fn create_decal_pipeline_layout(
         .map_err(|e| super::error::map_vk_result(e, "decal pipeline layout"))
 }
 
-fn create_decal_descriptor_pool(
-    device: &VkDevice,
-    frames: usize,
-) -> RenderResult<OwnedDescriptorPool> {
+fn create_decal_descriptor_pool(device: &VkDevice, frames: usize) -> RenderResult<SetPool> {
     let frames = u32::saturating_from(frames);
     let max_decals = u32::saturating_from(MAX_DECALS);
     let sizes = PoolSizes::default()
@@ -463,14 +446,14 @@ impl VkContext {
                     vk::PipelineBindPoint::GRAPHICS,
                     &decals.pipeline_layout,
                     0,
-                    std::slice::from_ref(&decals.view_sets[frame_idx]),
+                    [&decals.view_sets[frame_idx]],
                     std::slice::from_ref(&dynamic_offset),
                 );
                 rec.bind_descriptor_sets(
                     vk::PipelineBindPoint::GRAPHICS,
                     &decals.pipeline_layout,
                     1,
-                    std::slice::from_ref(&decals.albedo_sets[decal.id]),
+                    [&decals.albedo_sets[decal.id]],
                     &[],
                 );
                 // 36 indices is the cube's full index count.
@@ -487,10 +470,13 @@ impl VkContext {
     // Whether any live decal samples texture-pool `slot`. Decal sets are
     // single-copy and always bound, so a swap of such a slot must drain first.
     pub(in crate::vulkan) fn decal_samples_slot(&self, slot: usize) -> bool {
-        match &self.decal.resources {
-            Some(s) => s.decal_texture_slots.get().contains(&slot),
-            None => false,
-        }
+        self.decal.resources.is_some()
+            && self
+                .state
+                .decals
+                .ids_sampling(slot, self.scene.textures.len())
+                .next()
+                .is_some()
     }
 
     // Re-point every decal albedo set that samples pool `slot` at its new view.
@@ -498,19 +484,21 @@ impl VkContext {
         let Some(decals) = &self.decal.resources else {
             return;
         };
-        let slots = decals.decal_texture_slots.get();
-        let last_tex = self.scene.textures.len().saturating_sub(1);
-        for (id, &tex_slot) in slots.iter().enumerate() {
-            if tex_slot == slot {
-                let view = self.scene.textures[tex_slot.min(last_tex)].view;
-                write_albedo_image(&self.hw.device, decals.albedo_sets[id], view);
+        let view = self.scene.textures[slot].view;
+        for id in self
+            .state
+            .decals
+            .ids_sampling(slot, self.scene.textures.len())
+        {
+            if let Some(set) = decals.albedo_sets.get(id) {
+                write_albedo_image(&self.hw.device, set, view);
             }
         }
     }
 }
 
 // Point a decal's albedo set at `view`. Its sampler was written with the set.
-fn write_albedo_image(device: &VkDevice, set: vk::DescriptorSet, view: vk::ImageView) {
+fn write_albedo_image(device: &VkDevice, set: &PooledSet, view: vk::ImageView) {
     SetWrites::new(set).sampled_image(0, view).apply(device);
 }
 
@@ -561,7 +549,7 @@ impl DecalPass for VkContext {
         let Some(decals) = self.decal.resources.as_ref() else {
             return;
         };
-        let Some(&set) = decals.albedo_sets.get(id) else {
+        let Some(set) = decals.albedo_sets.get(id) else {
             debug_assert!(
                 false,
                 "decal id {id} is past the {} reserved albedo sets",
@@ -571,16 +559,5 @@ impl DecalPass for VkContext {
         };
         let tex_idx = texture_slot.min(self.scene.textures.len().saturating_sub(1));
         write_albedo_image(&self.hw.device, set, self.scene.textures[tex_idx].view);
-        let mut slots = decals.decal_texture_slots.get();
-        slots[id] = tex_idx;
-        decals.decal_texture_slots.set(slots);
-    }
-
-    fn release_decal_texture(&mut self, id: usize) {
-        if let Some(decals) = &self.decal.resources {
-            let mut slots = decals.decal_texture_slots.get();
-            slots[id] = usize::MAX;
-            decals.decal_texture_slots.set(slots);
-        }
     }
 }

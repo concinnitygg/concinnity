@@ -14,6 +14,7 @@ pub static MAIN_BINDLESS_VERT: ShaderProgram = ShaderProgram {
     label: "main_bindless_vert.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `fragment_main_bindless` from `main_bindless.hlsl`.
 pub static MAIN_BINDLESS_FRAG: ShaderProgram = ShaderProgram {
@@ -22,6 +23,7 @@ pub static MAIN_BINDLESS_FRAG: ShaderProgram = ShaderProgram {
     label: "main_bindless_frag.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `fragment_main_bindless` from `main_bindless.hlsl` under `SURFACE_CANOPY`:
 /// the main fragment that shades a far band as grass canopy.
@@ -31,6 +33,7 @@ pub static MAIN_BINDLESS_CANOPY_FRAG: ShaderProgram = ShaderProgram {
     label: "main_bindless_canopy_frag.hlsl",
     gates: &[super::surface::CANOPY_GATE],
     msaa: false,
+    screen_derivatives: true,
 };
 
 /// [`MAIN_BINDLESS_CANOPY_FRAG`] under `SURFACE_DAYLIGHT`: lit from a planet's
@@ -41,6 +44,7 @@ pub static MAIN_BINDLESS_CANOPY_DAYLIGHT_FRAG: ShaderProgram = ShaderProgram {
     label: "main_bindless_canopy_daylight_frag.hlsl",
     gates: &[super::surface::CANOPY_GATE, super::surface::DAYLIGHT_GATE],
     msaa: false,
+    screen_derivatives: true,
 };
 
 /// `fragment_main_bindless` from `main_bindless.hlsl` under
@@ -52,6 +56,7 @@ pub static MAIN_BINDLESS_GROUND_FRAG: ShaderProgram = ShaderProgram {
     label: "main_bindless_ground_frag.hlsl",
     gates: &[super::surface::GROUND_GATE],
     msaa: false,
+    screen_derivatives: true,
 };
 
 /// [`MAIN_BINDLESS_GROUND_FRAG`] under `SURFACE_DAYLIGHT`: lit from a planet's
@@ -62,6 +67,7 @@ pub static MAIN_BINDLESS_GROUND_DAYLIGHT_FRAG: ShaderProgram = ShaderProgram {
     label: "main_bindless_ground_daylight_frag.hlsl",
     gates: &[super::surface::GROUND_GATE, super::surface::DAYLIGHT_GATE],
     msaa: false,
+    screen_derivatives: true,
 };
 
 /// The engine's main fragment that shades `variant`.
@@ -86,6 +92,7 @@ pub static CULL_EARLY: ShaderProgram = ShaderProgram {
     label: "cull_early.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `cull_kernel` from `cull.hlsl` under `CULL_LATE`: the two-pass occlusion
 /// re-test against the rebuilt Hi-Z pyramid.
@@ -95,6 +102,7 @@ pub static CULL_LATE: ShaderProgram = ShaderProgram {
     label: "cull_late.hlsl",
     gates: &["CULL_LATE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `cull_kernel` from `cull.hlsl` under `SHADOW_CULL`: light-frustum only, with
 /// no Hi-Z test, distance cull or status write, so it binds neither the Hi-Z
@@ -105,6 +113,7 @@ pub static CULL_SHADOW: ShaderProgram = ShaderProgram {
     label: "cull_shadow.hlsl",
     gates: &["SHADOW_CULL"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `cull_scan` from `cull_compact.hlsl`: each stream's place per cull group,
 /// and its list's length.
@@ -114,6 +123,7 @@ pub static CULL_SCAN: ShaderProgram = ShaderProgram {
     label: "cull_scan.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `model_history_kernel` from `model_history.hlsl`: this frame's model
 /// snapshot for the next frame's motion vectors.
@@ -123,6 +133,7 @@ pub static MODEL_HISTORY: ShaderProgram = ShaderProgram {
     label: "model_history.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `light_cull_kernel` from `light_cull.hlsl`.
 pub static LIGHT_CULL: ShaderProgram = ShaderProgram {
@@ -131,6 +142,7 @@ pub static LIGHT_CULL: ShaderProgram = ShaderProgram {
     label: "light_cull.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `rt_skin` from `rt_skin.hlsl`.
 pub static RT_SKIN: ShaderProgram = ShaderProgram {
@@ -139,6 +151,7 @@ pub static RT_SKIN: ShaderProgram = ShaderProgram {
     label: "rt_skin.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 
 // The runtime reflection-probe prefilter. One variant per kernel, so each
@@ -150,6 +163,7 @@ pub static PROBE_MIP0: ShaderProgram = ShaderProgram {
     label: "probe_mip0.hlsl",
     gates: &["PROBE_MIP0"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `probe_downsample` from `probe_prefilter.hlsl`.
 pub static PROBE_DOWNSAMPLE: ShaderProgram = ShaderProgram {
@@ -158,6 +172,7 @@ pub static PROBE_DOWNSAMPLE: ShaderProgram = ShaderProgram {
     label: "probe_downsample.hlsl",
     gates: &["PROBE_DOWNSAMPLE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `probe_ggx` from `probe_prefilter.hlsl`.
 pub static PROBE_GGX: ShaderProgram = ShaderProgram {
@@ -166,6 +181,7 @@ pub static PROBE_GGX: ShaderProgram = ShaderProgram {
     label: "probe_ggx.hlsl",
     gates: &["PROBE_GGX"],
     msaa: false,
+    screen_derivatives: true,
 };
 
 /// `vertex_prepass_bindless` from `main_bindless.hlsl`: the G-buffer
@@ -176,6 +192,7 @@ pub static MAIN_PREPASS_VERT: ShaderProgram = ShaderProgram {
     label: "main_prepass_vert.hlsl",
     gates: &[super::surface::PREPASS_GATE],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `fragment_prepass_bindless` from `main_bindless.hlsl`.
 pub static MAIN_PREPASS_FRAG: ShaderProgram = ShaderProgram {
@@ -184,6 +201,7 @@ pub static MAIN_PREPASS_FRAG: ShaderProgram = ShaderProgram {
     label: "main_prepass_frag.hlsl",
     gates: &[super::surface::PREPASS_GATE],
     msaa: false,
+    screen_derivatives: true,
 };
 
 // The sky's share of the G-buffer pre-pass, and the shadow family. Every entry
@@ -195,6 +213,7 @@ pub static GBUFFER_SKY_VERT: ShaderProgram = ShaderProgram {
     label: "gbuffer_sky_vert.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `gbuffer_sky_fragment` from `gbuffer_sky.hlsl`.
 pub static GBUFFER_SKY_FRAG: ShaderProgram = ShaderProgram {
@@ -203,6 +222,7 @@ pub static GBUFFER_SKY_FRAG: ShaderProgram = ShaderProgram {
     label: "gbuffer_sky_frag.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `shadow_vertex_bindless` from `shadow.hlsl`.
 pub static SHADOW_VERT_BINDLESS: ShaderProgram = ShaderProgram {
@@ -211,6 +231,7 @@ pub static SHADOW_VERT_BINDLESS: ShaderProgram = ShaderProgram {
     label: "shadow_vert_bindless.hlsl",
     gates: &["SHADOW_BINDLESS"],
     msaa: false,
+    screen_derivatives: true,
 };
 
 // The environment drawn as the background, at the tail of each opaque scene
@@ -222,6 +243,7 @@ pub static SKY_VERT: ShaderProgram = ShaderProgram {
     label: "sky_vert.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `sky_fragment` from `sky.hlsl`.
 pub static SKY_FRAG: ShaderProgram = ShaderProgram {
@@ -230,6 +252,7 @@ pub static SKY_FRAG: ShaderProgram = ShaderProgram {
     label: "sky_frag.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `sky_atmosphere_fragment` from `sky.hlsl`: the atmosphere's sky.
 pub static SKY_ATMOSPHERE_FRAG: ShaderProgram = ShaderProgram {
@@ -238,6 +261,7 @@ pub static SKY_ATMOSPHERE_FRAG: ShaderProgram = ShaderProgram {
     label: "sky_atmosphere_frag.hlsl",
     gates: &["SKY_ATMOSPHERE"],
     msaa: false,
+    screen_derivatives: true,
 };
 
 // The fullscreen-triangle vertex stage every post pass pairs with, and the post
@@ -249,6 +273,7 @@ pub static FULLSCREEN_VERT: ShaderProgram = ShaderProgram {
     label: "fullscreen_vert.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `taa_fragment_main` from `taa.hlsl`.
 pub static TAA_FRAG: ShaderProgram = ShaderProgram {
@@ -257,6 +282,7 @@ pub static TAA_FRAG: ShaderProgram = ShaderProgram {
     label: "taa_frag.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `bloom_prefilter_fragment` from `bloom.hlsl`.
 pub static BLOOM_PREFILTER: ShaderProgram = ShaderProgram {
@@ -265,6 +291,7 @@ pub static BLOOM_PREFILTER: ShaderProgram = ShaderProgram {
     label: "bloom_prefilter.hlsl",
     gates: &["BLOOM_PREFILTER"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `bloom_downsample_fragment` from `bloom.hlsl`.
 pub static BLOOM_DOWNSAMPLE: ShaderProgram = ShaderProgram {
@@ -273,6 +300,7 @@ pub static BLOOM_DOWNSAMPLE: ShaderProgram = ShaderProgram {
     label: "bloom_downsample.hlsl",
     gates: &["BLOOM_DOWNSAMPLE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `bloom_upsample_fragment` from `bloom.hlsl`.
 pub static BLOOM_UPSAMPLE: ShaderProgram = ShaderProgram {
@@ -281,6 +309,7 @@ pub static BLOOM_UPSAMPLE: ShaderProgram = ShaderProgram {
     label: "bloom_upsample.hlsl",
     gates: &["BLOOM_UPSAMPLE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `composite_fragment` from `composite.hlsl`.
 pub static COMPOSITE_FRAG: ShaderProgram = ShaderProgram {
@@ -289,6 +318,7 @@ pub static COMPOSITE_FRAG: ShaderProgram = ShaderProgram {
     label: "composite_frag.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `ssao_depth_fragment` from `ssao.hlsl`.
 pub static SSAO_DEPTH: ShaderProgram = ShaderProgram {
@@ -297,6 +327,7 @@ pub static SSAO_DEPTH: ShaderProgram = ShaderProgram {
     label: "ssao_depth.hlsl",
     gates: &["SSAO_DEPTH"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `ssao_kernel_fragment` from `ssao.hlsl`.
 pub static SSAO_KERNEL: ShaderProgram = ShaderProgram {
@@ -305,6 +336,7 @@ pub static SSAO_KERNEL: ShaderProgram = ShaderProgram {
     label: "ssao_kernel.hlsl",
     gates: &["SSAO_KERNEL"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `ssao_blur_fragment` from `ssao.hlsl`.
 pub static SSAO_BLUR: ShaderProgram = ShaderProgram {
@@ -313,6 +345,7 @@ pub static SSAO_BLUR: ShaderProgram = ShaderProgram {
     label: "ssao_blur.hlsl",
     gates: &["SSAO_BLUR"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `ssr_resolve_fragment` from `ssr.hlsl`.
 pub static SSR_RESOLVE: ShaderProgram = ShaderProgram {
@@ -321,6 +354,7 @@ pub static SSR_RESOLVE: ShaderProgram = ShaderProgram {
     label: "ssr_resolve.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `ssgi_depth_fragment` from `ssgi.hlsl`.
 pub static SSGI_DEPTH: ShaderProgram = ShaderProgram {
@@ -329,6 +363,7 @@ pub static SSGI_DEPTH: ShaderProgram = ShaderProgram {
     label: "ssgi_depth.hlsl",
     gates: &["SSGI_DEPTH"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `ssgi_reduce_fragment` from `ssgi.hlsl`.
 pub static SSGI_REDUCE: ShaderProgram = ShaderProgram {
@@ -337,6 +372,7 @@ pub static SSGI_REDUCE: ShaderProgram = ShaderProgram {
     label: "ssgi_reduce.hlsl",
     gates: &["SSGI_REDUCE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `ssgi_age_fragment` from `ssgi.hlsl`.
 pub static SSGI_AGE: ShaderProgram = ShaderProgram {
@@ -345,6 +381,7 @@ pub static SSGI_AGE: ShaderProgram = ShaderProgram {
     label: "ssgi_age.hlsl",
     gates: &["SSGI_AGE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `ssgi_trace_fragment` from `ssgi.hlsl`.
 pub static SSGI_TRACE: ShaderProgram = ShaderProgram {
@@ -353,6 +390,7 @@ pub static SSGI_TRACE: ShaderProgram = ShaderProgram {
     label: "ssgi_trace.hlsl",
     gates: &["SSGI_TRACE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `ssgi_accumulate_fragment` from `ssgi.hlsl`.
 pub static SSGI_ACCUMULATE: ShaderProgram = ShaderProgram {
@@ -361,6 +399,7 @@ pub static SSGI_ACCUMULATE: ShaderProgram = ShaderProgram {
     label: "ssgi_accumulate.hlsl",
     gates: &["SSGI_ACCUMULATE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `ssgi_resolve_fragment` from `ssgi.hlsl`.
 pub static SSGI_RESOLVE: ShaderProgram = ShaderProgram {
@@ -369,6 +408,7 @@ pub static SSGI_RESOLVE: ShaderProgram = ShaderProgram {
     label: "ssgi_resolve.hlsl",
     gates: &["SSGI_RESOLVE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `disocclusion_mark_fragment` from `disocclusion.hlsl`.
 pub static DISOCCLUSION_MARK: ShaderProgram = ShaderProgram {
@@ -377,6 +417,7 @@ pub static DISOCCLUSION_MARK: ShaderProgram = ShaderProgram {
     label: "disocclusion_mark.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `motion_snapshot_fragment` from `motion_snapshot.hlsl`.
 pub static MOTION_SNAPSHOT: ShaderProgram = ShaderProgram {
@@ -385,6 +426,7 @@ pub static MOTION_SNAPSHOT: ShaderProgram = ShaderProgram {
     label: "motion_snapshot.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `reflection_surface_fragment` from `reflection.hlsl`.
 pub static REFLECTION_SURFACE: ShaderProgram = ShaderProgram {
@@ -393,6 +435,7 @@ pub static REFLECTION_SURFACE: ShaderProgram = ShaderProgram {
     label: "reflection_surface.hlsl",
     gates: &["REFLECTION_SURFACE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `reflection_temporal_fragment` from `reflection.hlsl`.
 pub static REFLECTION_TEMPORAL: ShaderProgram = ShaderProgram {
@@ -401,6 +444,16 @@ pub static REFLECTION_TEMPORAL: ShaderProgram = ShaderProgram {
     label: "reflection_temporal.hlsl",
     gates: &["REFLECTION_TEMPORAL"],
     msaa: false,
+    screen_derivatives: true,
+};
+/// `reflection_glass_fragment` from `reflection.hlsl`.
+pub static REFLECTION_GLASS: ShaderProgram = ShaderProgram {
+    file: "reflection.hlsl",
+    entry: "reflection_glass_fragment",
+    label: "reflection_glass.hlsl",
+    gates: &["REFLECTION_GLASS"],
+    msaa: false,
+    screen_derivatives: true,
 };
 /// `reflection_blur_fragment` from `reflection.hlsl`.
 pub static REFLECTION_BLUR: ShaderProgram = ShaderProgram {
@@ -409,6 +462,7 @@ pub static REFLECTION_BLUR: ShaderProgram = ShaderProgram {
     label: "reflection_blur.hlsl",
     gates: &["REFLECTION_BLUR"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `reflection_composite_fragment` from `reflection.hlsl`.
 pub static REFLECTION_COMPOSITE: ShaderProgram = ShaderProgram {
@@ -417,6 +471,7 @@ pub static REFLECTION_COMPOSITE: ShaderProgram = ShaderProgram {
     label: "reflection_composite.hlsl",
     gates: &["REFLECTION_COMPOSITE"],
     msaa: false,
+    screen_derivatives: true,
 };
 
 // The fog family, auto-exposure and the particle simulation kernel. The fog
@@ -428,6 +483,7 @@ pub static FOG_FROXEL: ShaderProgram = ShaderProgram {
     label: "fog_froxel.hlsl",
     gates: &["FOG_FROXEL"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `fog_fragment` from `fog.hlsl`.
 pub static FOG_FRAG: ShaderProgram = ShaderProgram {
@@ -436,6 +492,7 @@ pub static FOG_FRAG: ShaderProgram = ShaderProgram {
     label: "fog_frag.hlsl",
     gates: &[],
     msaa: true,
+    screen_derivatives: true,
 };
 // The atmosphere's table kernels and its haze pass. The haze fragment's
 // vertex half is `FULLSCREEN_VERT`.
@@ -446,6 +503,7 @@ pub static ATMOSPHERE_TRANSMITTANCE: ShaderProgram = ShaderProgram {
     label: "atmosphere_transmittance.hlsl",
     gates: &["ATMOSPHERE_TRANSMITTANCE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `atmosphere_multiscatter_kernel` from `atmosphere.hlsl`.
 pub static ATMOSPHERE_MULTISCATTER: ShaderProgram = ShaderProgram {
@@ -454,6 +512,7 @@ pub static ATMOSPHERE_MULTISCATTER: ShaderProgram = ShaderProgram {
     label: "atmosphere_multiscatter.hlsl",
     gates: &["ATMOSPHERE_MULTISCATTER"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `atmosphere_sky_view_kernel` from `atmosphere.hlsl`.
 pub static ATMOSPHERE_SKY_VIEW: ShaderProgram = ShaderProgram {
@@ -462,6 +521,7 @@ pub static ATMOSPHERE_SKY_VIEW: ShaderProgram = ShaderProgram {
     label: "atmosphere_sky_view.hlsl",
     gates: &["ATMOSPHERE_SKY_VIEW"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `atmosphere_aerial_kernel` from `atmosphere.hlsl`.
 pub static ATMOSPHERE_AERIAL: ShaderProgram = ShaderProgram {
@@ -470,6 +530,7 @@ pub static ATMOSPHERE_AERIAL: ShaderProgram = ShaderProgram {
     label: "atmosphere_aerial.hlsl",
     gates: &["ATMOSPHERE_AERIAL"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `atmosphere_irradiance_kernel` from `atmosphere.hlsl`.
 pub static ATMOSPHERE_IRRADIANCE: ShaderProgram = ShaderProgram {
@@ -478,6 +539,7 @@ pub static ATMOSPHERE_IRRADIANCE: ShaderProgram = ShaderProgram {
     label: "atmosphere_irradiance.hlsl",
     gates: &["ATMOSPHERE_IRRADIANCE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `atmosphere_sky_cube_kernel` from `atmosphere.hlsl`.
 pub static ATMOSPHERE_SKY_CUBE: ShaderProgram = ShaderProgram {
@@ -486,6 +548,7 @@ pub static ATMOSPHERE_SKY_CUBE: ShaderProgram = ShaderProgram {
     label: "atmosphere_sky_cube.hlsl",
     gates: &["ATMOSPHERE_SKY_CUBE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `aerial_perspective_fragment` from `atmosphere.hlsl`.
 pub static AERIAL_PERSPECTIVE_FRAG: ShaderProgram = ShaderProgram {
@@ -494,6 +557,7 @@ pub static AERIAL_PERSPECTIVE_FRAG: ShaderProgram = ShaderProgram {
     label: "aerial_perspective_frag.hlsl",
     gates: &["AERIAL_PERSPECTIVE"],
     msaa: true,
+    screen_derivatives: true,
 };
 // The clouds: the noise volume built at load, the march and the
 // reconstruction (which share the haze pass's bindings) and the composite.
@@ -505,6 +569,7 @@ pub static CLOUD_NOISE: ShaderProgram = ShaderProgram {
     label: "cloud_noise.hlsl",
     gates: &["CLOUD_NOISE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `cloud_march_kernel` from `atmosphere.hlsl`.
 pub static CLOUD_MARCH: ShaderProgram = ShaderProgram {
@@ -513,6 +578,7 @@ pub static CLOUD_MARCH: ShaderProgram = ShaderProgram {
     label: "cloud_march.hlsl",
     gates: &["CLOUD_MARCH"],
     msaa: true,
+    screen_derivatives: true,
 };
 /// `cloud_panorama_kernel` from `atmosphere.hlsl`.
 pub static CLOUD_PANORAMA: ShaderProgram = ShaderProgram {
@@ -521,6 +587,7 @@ pub static CLOUD_PANORAMA: ShaderProgram = ShaderProgram {
     label: "cloud_panorama.hlsl",
     gates: &["CLOUD_PANORAMA"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `cloud_shadow_kernel` from `atmosphere.hlsl`.
 pub static CLOUD_SHADOW: ShaderProgram = ShaderProgram {
@@ -529,6 +596,7 @@ pub static CLOUD_SHADOW: ShaderProgram = ShaderProgram {
     label: "cloud_shadow.hlsl",
     gates: &["CLOUD_SHADOW"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `cloud_weather_kernel` from `atmosphere.hlsl`.
 pub static CLOUD_WEATHER: ShaderProgram = ShaderProgram {
@@ -537,6 +605,7 @@ pub static CLOUD_WEATHER: ShaderProgram = ShaderProgram {
     label: "cloud_weather.hlsl",
     gates: &["CLOUD_WEATHER"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `cloud_reconstruct_kernel` from `atmosphere.hlsl`.
 pub static CLOUD_RECONSTRUCT: ShaderProgram = ShaderProgram {
@@ -545,6 +614,7 @@ pub static CLOUD_RECONSTRUCT: ShaderProgram = ShaderProgram {
     label: "cloud_reconstruct.hlsl",
     gates: &["CLOUD_RECONSTRUCT"],
     msaa: true,
+    screen_derivatives: true,
 };
 /// `cloud_reflect_kernel` from `atmosphere.hlsl`.
 pub static CLOUD_REFLECT: ShaderProgram = ShaderProgram {
@@ -553,6 +623,7 @@ pub static CLOUD_REFLECT: ShaderProgram = ShaderProgram {
     label: "cloud_reflect.hlsl",
     gates: &["CLOUD_REFLECT"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `cloud_composite_fragment` from `clouds.hlsl`.
 pub static CLOUD_COMPOSITE_FRAG: ShaderProgram = ShaderProgram {
@@ -561,6 +632,7 @@ pub static CLOUD_COMPOSITE_FRAG: ShaderProgram = ShaderProgram {
     label: "cloud_composite_frag.hlsl",
     gates: &["CLOUD_COMPOSITE"],
     msaa: true,
+    screen_derivatives: true,
 };
 /// `histogram_build` from `auto_exposure.hlsl`.
 pub static AUTO_EXPOSURE_BUILD: ShaderProgram = ShaderProgram {
@@ -569,6 +641,7 @@ pub static AUTO_EXPOSURE_BUILD: ShaderProgram = ShaderProgram {
     label: "auto_exposure_build.hlsl",
     gates: &["AE_BUILD"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `histogram_average` from `auto_exposure.hlsl`.
 pub static AUTO_EXPOSURE_AVERAGE: ShaderProgram = ShaderProgram {
@@ -577,6 +650,7 @@ pub static AUTO_EXPOSURE_AVERAGE: ShaderProgram = ShaderProgram {
     label: "auto_exposure_average.hlsl",
     gates: &["AE_AVERAGE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `receiver_bounds_reduce` from `shadow_receivers.hlsl`.
 pub static SHADOW_RECEIVERS_REDUCE: ShaderProgram = ShaderProgram {
@@ -585,6 +659,7 @@ pub static SHADOW_RECEIVERS_REDUCE: ShaderProgram = ShaderProgram {
     label: "shadow_receivers_reduce.hlsl",
     gates: &["RECEIVERS_REDUCE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `receiver_bounds_merge` from `shadow_receivers.hlsl`.
 pub static SHADOW_RECEIVERS_MERGE: ShaderProgram = ShaderProgram {
@@ -593,6 +668,7 @@ pub static SHADOW_RECEIVERS_MERGE: ShaderProgram = ShaderProgram {
     label: "shadow_receivers_merge.hlsl",
     gates: &["RECEIVERS_MERGE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `view_samples` from `view_samples.hlsl`.
 pub static VIEW_SAMPLES: ShaderProgram = ShaderProgram {
@@ -601,6 +677,7 @@ pub static VIEW_SAMPLES: ShaderProgram = ShaderProgram {
     label: "view_samples.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `particle_simulate` from `particle_simulate.hlsl`.
 pub static PARTICLE_SIMULATE: ShaderProgram = ShaderProgram {
@@ -609,6 +686,7 @@ pub static PARTICLE_SIMULATE: ShaderProgram = ShaderProgram {
     label: "particle_simulate.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 
 // The remaining raster families: particles, decals, lines and the text and
@@ -621,6 +699,7 @@ pub static PARTICLE_VERT: ShaderProgram = ShaderProgram {
     label: "particle_vert.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `particle_fragment` from `particle.hlsl`.
 pub static PARTICLE_FRAG: ShaderProgram = ShaderProgram {
@@ -629,6 +708,7 @@ pub static PARTICLE_FRAG: ShaderProgram = ShaderProgram {
     label: "particle_frag.hlsl",
     gates: &[],
     msaa: true,
+    screen_derivatives: true,
 };
 /// `particle_vertex` from `particle.hlsl`, for a lit emitter.
 pub static PARTICLE_LIT_VERT: ShaderProgram = ShaderProgram {
@@ -637,6 +717,7 @@ pub static PARTICLE_LIT_VERT: ShaderProgram = ShaderProgram {
     label: "particle_lit_vert.hlsl",
     gates: &["PARTICLE_LIT"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `particle_fragment` from `particle.hlsl`, for a lit emitter.
 pub static PARTICLE_LIT_FRAG: ShaderProgram = ShaderProgram {
@@ -645,6 +726,7 @@ pub static PARTICLE_LIT_FRAG: ShaderProgram = ShaderProgram {
     label: "particle_lit_frag.hlsl",
     gates: &["PARTICLE_LIT"],
     msaa: true,
+    screen_derivatives: true,
 };
 /// `decal_vertex` from `decal.hlsl`.
 pub static DECAL_VERT: ShaderProgram = ShaderProgram {
@@ -653,6 +735,7 @@ pub static DECAL_VERT: ShaderProgram = ShaderProgram {
     label: "decal_vert.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `decal_fragment` from `decal.hlsl`.
 pub static DECAL_FRAG: ShaderProgram = ShaderProgram {
@@ -661,6 +744,7 @@ pub static DECAL_FRAG: ShaderProgram = ShaderProgram {
     label: "decal_frag.hlsl",
     gates: &[],
     msaa: true,
+    screen_derivatives: true,
 };
 /// `line_vertex` from `line.hlsl`.
 pub static LINE_VERT: ShaderProgram = ShaderProgram {
@@ -669,6 +753,7 @@ pub static LINE_VERT: ShaderProgram = ShaderProgram {
     label: "line_vert.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `line_fragment` from `line.hlsl`.
 pub static LINE_FRAG: ShaderProgram = ShaderProgram {
@@ -677,6 +762,7 @@ pub static LINE_FRAG: ShaderProgram = ShaderProgram {
     label: "line_frag.hlsl",
     gates: &[],
     msaa: true,
+    screen_derivatives: true,
 };
 /// `text_vertex_main` from `text.hlsl`.
 pub static TEXT_VERT: ShaderProgram = ShaderProgram {
@@ -685,6 +771,7 @@ pub static TEXT_VERT: ShaderProgram = ShaderProgram {
     label: "text_vert.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `text_fragment_main` from `text.hlsl`.
 pub static TEXT_FRAG: ShaderProgram = ShaderProgram {
@@ -693,6 +780,7 @@ pub static TEXT_FRAG: ShaderProgram = ShaderProgram {
     label: "text_frag.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 
 // The ray-traced families. A host builds these pipelines only on a device that
@@ -707,6 +795,7 @@ pub static RT_REFLECTIONS_CLASSIFY: ShaderProgram = ShaderProgram {
     label: "rt_reflections_classify.hlsl",
     gates: &["RT_CLASSIFY"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `rt_reflections_kernel` from `rt_reflections.hlsl`: the trace over the
 /// classify's ray list.
@@ -716,6 +805,7 @@ pub static RT_REFLECTIONS_TRACE: ShaderProgram = ShaderProgram {
     label: "rt_reflections_trace.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// [`RT_REFLECTIONS_TRACE`] shading hits from the bindless pool.
 pub static RT_REFLECTIONS_TRACE_TEXTURED: ShaderProgram = ShaderProgram {
@@ -724,6 +814,7 @@ pub static RT_REFLECTIONS_TRACE_TEXTURED: ShaderProgram = ShaderProgram {
     label: "rt_reflections_trace_textured.hlsl",
     gates: &["RT_TEXTURED"],
     msaa: false,
+    screen_derivatives: true,
 };
 
 // One vertex stage for both glass pipelines: the base pass and the ray-traced
@@ -735,6 +826,7 @@ pub static GLASS_VERT: ShaderProgram = ShaderProgram {
     label: "glass_vert.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `glass_fragment` from `glass.hlsl`.
 pub static GLASS_FRAG: ShaderProgram = ShaderProgram {
@@ -743,6 +835,7 @@ pub static GLASS_FRAG: ShaderProgram = ShaderProgram {
     label: "glass_frag.hlsl",
     gates: &[],
     msaa: true,
+    screen_derivatives: true,
 };
 /// `glass_rt_fragment` from `glass.hlsl`.
 pub static GLASS_FRAG_RT: ShaderProgram = ShaderProgram {
@@ -751,6 +844,7 @@ pub static GLASS_FRAG_RT: ShaderProgram = ShaderProgram {
     label: "glass_frag_rt.hlsl",
     gates: &["GLASS_RT"],
     msaa: true,
+    screen_derivatives: true,
 };
 /// `glass_rt_fragment` from `glass.hlsl`.
 pub static GLASS_FRAG_RT_TEXTURED: ShaderProgram = ShaderProgram {
@@ -759,6 +853,7 @@ pub static GLASS_FRAG_RT_TEXTURED: ShaderProgram = ShaderProgram {
     label: "glass_frag_rt_textured.hlsl",
     gates: &["GLASS_RT", "RT_TEXTURED"],
     msaa: true,
+    screen_derivatives: true,
 };
 /// `glass_rt_reflection_fragment` from `glass.hlsl`.
 pub static GLASS_REFLECTION_FRAG: ShaderProgram = ShaderProgram {
@@ -767,6 +862,7 @@ pub static GLASS_REFLECTION_FRAG: ShaderProgram = ShaderProgram {
     label: "glass_reflection_frag.hlsl",
     gates: &["GLASS_RT"],
     msaa: true,
+    screen_derivatives: true,
 };
 /// `glass_rt_reflection_fragment` from `glass.hlsl`.
 pub static GLASS_REFLECTION_FRAG_TEXTURED: ShaderProgram = ShaderProgram {
@@ -775,6 +871,7 @@ pub static GLASS_REFLECTION_FRAG_TEXTURED: ShaderProgram = ShaderProgram {
     label: "glass_reflection_frag_textured.hlsl",
     gates: &["GLASS_RT", "RT_TEXTURED"],
     msaa: true,
+    screen_derivatives: true,
 };
 
 // The see-through glass mesh family: ray-traced only, with its own vertex
@@ -786,6 +883,7 @@ pub static GLASS_MESH_VERT: ShaderProgram = ShaderProgram {
     label: "glass_mesh_vert.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `glass_mesh_rt_fragment` from `glass_mesh.hlsl`.
 pub static GLASS_MESH_FRAG_RT: ShaderProgram = ShaderProgram {
@@ -794,6 +892,7 @@ pub static GLASS_MESH_FRAG_RT: ShaderProgram = ShaderProgram {
     label: "glass_mesh_frag_rt.hlsl",
     gates: &[],
     msaa: true,
+    screen_derivatives: true,
 };
 /// `glass_mesh_rt_fragment` from `glass_mesh.hlsl`.
 pub static GLASS_MESH_FRAG_RT_TEXTURED: ShaderProgram = ShaderProgram {
@@ -802,6 +901,7 @@ pub static GLASS_MESH_FRAG_RT_TEXTURED: ShaderProgram = ShaderProgram {
     label: "glass_mesh_frag_rt_textured.hlsl",
     gates: &["RT_TEXTURED"],
     msaa: true,
+    screen_derivatives: true,
 };
 /// `glass_mesh_reflection_fragment` from `glass_mesh.hlsl`.
 pub static GLASS_MESH_REFLECTION_FRAG: ShaderProgram = ShaderProgram {
@@ -810,6 +910,7 @@ pub static GLASS_MESH_REFLECTION_FRAG: ShaderProgram = ShaderProgram {
     label: "glass_mesh_reflection_frag.hlsl",
     gates: &[],
     msaa: true,
+    screen_derivatives: true,
 };
 /// `glass_mesh_reflection_fragment` from `glass_mesh.hlsl`.
 pub static GLASS_MESH_REFLECTION_FRAG_TEXTURED: ShaderProgram = ShaderProgram {
@@ -818,6 +919,7 @@ pub static GLASS_MESH_REFLECTION_FRAG_TEXTURED: ShaderProgram = ShaderProgram {
     label: "glass_mesh_reflection_frag_textured.hlsl",
     gates: &["RT_TEXTURED"],
     msaa: true,
+    screen_derivatives: true,
 };
 
 // The water surface family, the transparent pass's other producer. Same shape as
@@ -830,6 +932,7 @@ pub static WATER_VERT: ShaderProgram = ShaderProgram {
     label: "water_vert.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `water_fragment` from `water.hlsl`.
 pub static WATER_FRAG: ShaderProgram = ShaderProgram {
@@ -838,6 +941,7 @@ pub static WATER_FRAG: ShaderProgram = ShaderProgram {
     label: "water_frag.hlsl",
     gates: &[],
     msaa: true,
+    screen_derivatives: false,
 };
 /// `water_rt_fragment` from `water.hlsl`.
 pub static WATER_FRAG_RT: ShaderProgram = ShaderProgram {
@@ -846,6 +950,7 @@ pub static WATER_FRAG_RT: ShaderProgram = ShaderProgram {
     label: "water_frag_rt.hlsl",
     gates: &["WATER_RT"],
     msaa: true,
+    screen_derivatives: false,
 };
 /// `water_rt_fragment` from `water.hlsl`.
 pub static WATER_FRAG_RT_TEXTURED: ShaderProgram = ShaderProgram {
@@ -854,6 +959,7 @@ pub static WATER_FRAG_RT_TEXTURED: ShaderProgram = ShaderProgram {
     label: "water_frag_rt_textured.hlsl",
     gates: &["WATER_RT", "RT_TEXTURED"],
     msaa: true,
+    screen_derivatives: false,
 };
 
 // A planet's sea: the same entries over the sea's own grid, bent onto the
@@ -866,6 +972,7 @@ pub static WATER_SEA_VERT: ShaderProgram = ShaderProgram {
     label: "water_sea_vert.hlsl",
     gates: &["WATER_SEA", super::surface::DAYLIGHT_GATE],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `water_fragment` from `water.hlsl`, for a planet sea.
 pub static WATER_SEA_FRAG: ShaderProgram = ShaderProgram {
@@ -874,6 +981,7 @@ pub static WATER_SEA_FRAG: ShaderProgram = ShaderProgram {
     label: "water_sea_frag.hlsl",
     gates: &["WATER_SEA"],
     msaa: true,
+    screen_derivatives: false,
 };
 /// [`WATER_SEA_FRAG`] under `SURFACE_DAYLIGHT`: lit from the planet's own sky.
 pub static WATER_SEA_DAYLIGHT_FRAG: ShaderProgram = ShaderProgram {
@@ -882,6 +990,7 @@ pub static WATER_SEA_DAYLIGHT_FRAG: ShaderProgram = ShaderProgram {
     label: "water_sea_daylight_frag.hlsl",
     gates: &["WATER_SEA", super::surface::DAYLIGHT_GATE],
     msaa: true,
+    screen_derivatives: false,
 };
 /// `water_rt_fragment` from `water.hlsl`, for a planet sea.
 pub static WATER_SEA_FRAG_RT: ShaderProgram = ShaderProgram {
@@ -890,6 +999,7 @@ pub static WATER_SEA_FRAG_RT: ShaderProgram = ShaderProgram {
     label: "water_sea_frag_rt.hlsl",
     gates: &["WATER_SEA", "WATER_RT"],
     msaa: true,
+    screen_derivatives: false,
 };
 /// [`WATER_SEA_FRAG_RT`] under `SURFACE_DAYLIGHT`: lit from the planet's own sky.
 pub static WATER_SEA_DAYLIGHT_FRAG_RT: ShaderProgram = ShaderProgram {
@@ -898,6 +1008,7 @@ pub static WATER_SEA_DAYLIGHT_FRAG_RT: ShaderProgram = ShaderProgram {
     label: "water_sea_daylight_frag_rt.hlsl",
     gates: &["WATER_SEA", "WATER_RT", super::surface::DAYLIGHT_GATE],
     msaa: true,
+    screen_derivatives: false,
 };
 /// `water_rt_fragment` from `water.hlsl`, for a planet sea.
 pub static WATER_SEA_FRAG_RT_TEXTURED: ShaderProgram = ShaderProgram {
@@ -906,6 +1017,7 @@ pub static WATER_SEA_FRAG_RT_TEXTURED: ShaderProgram = ShaderProgram {
     label: "water_sea_frag_rt_textured.hlsl",
     gates: &["WATER_SEA", "WATER_RT", "RT_TEXTURED"],
     msaa: true,
+    screen_derivatives: false,
 };
 /// [`WATER_SEA_FRAG_RT_TEXTURED`] under `SURFACE_DAYLIGHT`: lit from the planet's own sky.
 pub static WATER_SEA_DAYLIGHT_FRAG_RT_TEXTURED: ShaderProgram = ShaderProgram {
@@ -919,6 +1031,7 @@ pub static WATER_SEA_DAYLIGHT_FRAG_RT_TEXTURED: ShaderProgram = ShaderProgram {
         super::surface::DAYLIGHT_GATE,
     ],
     msaa: true,
+    screen_derivatives: false,
 };
 
 // The simulated ocean's kernels: the row and column halves of its FFT and the
@@ -930,6 +1043,7 @@ pub static WATER_FFT_ROWS: ShaderProgram = ShaderProgram {
     label: "water_fft_rows.hlsl",
     gates: &["WATER_FFT_ROWS"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `water_fft_columns` from `water_fft.hlsl`.
 pub static WATER_FFT_COLUMNS: ShaderProgram = ShaderProgram {
@@ -938,6 +1052,7 @@ pub static WATER_FFT_COLUMNS: ShaderProgram = ShaderProgram {
     label: "water_fft_columns.hlsl",
     gates: &["WATER_FFT_COLUMNS"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `water_fft_columns` from `water_fft.hlsl`, stepping the whitecap foam too.
 pub static WATER_FFT_COLUMNS_FOAM: ShaderProgram = ShaderProgram {
@@ -946,6 +1061,7 @@ pub static WATER_FFT_COLUMNS_FOAM: ShaderProgram = ShaderProgram {
     label: "water_fft_columns_foam.hlsl",
     gates: &["WATER_FFT_COLUMNS", "WATER_FOAM"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `water_mip` from `water_fft.hlsl`.
 pub static WATER_MIP: ShaderProgram = ShaderProgram {
@@ -954,6 +1070,7 @@ pub static WATER_MIP: ShaderProgram = ShaderProgram {
     label: "water_mip.hlsl",
     gates: &["WATER_MIP"],
     msaa: false,
+    screen_derivatives: true,
 };
 
 // The water's wake: its rows in, its columns turned, its rows back, its
@@ -965,6 +1082,7 @@ pub static WATER_WAKE_ROWS: ShaderProgram = ShaderProgram {
     label: "water_wake_rows.hlsl",
     gates: &["WATER_WAKE_ROWS"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `water_wake_columns` from `water_wake.hlsl`.
 pub static WATER_WAKE_COLUMNS: ShaderProgram = ShaderProgram {
@@ -973,6 +1091,7 @@ pub static WATER_WAKE_COLUMNS: ShaderProgram = ShaderProgram {
     label: "water_wake_columns.hlsl",
     gates: &["WATER_WAKE_COLUMNS"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `water_wake_inverse` from `water_wake.hlsl`.
 pub static WATER_WAKE_INVERSE: ShaderProgram = ShaderProgram {
@@ -981,6 +1100,7 @@ pub static WATER_WAKE_INVERSE: ShaderProgram = ShaderProgram {
     label: "water_wake_inverse.hlsl",
     gates: &["WATER_WAKE_INVERSE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `water_wake_shade` from `water_wake.hlsl`.
 pub static WATER_WAKE_SHADE: ShaderProgram = ShaderProgram {
@@ -989,6 +1109,7 @@ pub static WATER_WAKE_SHADE: ShaderProgram = ShaderProgram {
     label: "water_wake_shade.hlsl",
     gates: &["WATER_WAKE_SHADE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `water_wake_mip` from `water_wake.hlsl`.
 pub static WATER_WAKE_MIP: ShaderProgram = ShaderProgram {
@@ -997,6 +1118,7 @@ pub static WATER_WAKE_MIP: ShaderProgram = ShaderProgram {
     label: "water_wake_mip.hlsl",
     gates: &["WATER_WAKE_MIP"],
     msaa: false,
+    screen_derivatives: true,
 };
 
 // Grass: the blade kernel, the bend pass and the cascade's depth-only draw, then
@@ -1009,6 +1131,7 @@ pub static GRASS_GENERATE: ShaderProgram = ShaderProgram {
     label: "grass_generate.hlsl",
     gates: &["GRASS_GENERATE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `grass_bend` from `grass.hlsl`.
 pub static GRASS_BEND: ShaderProgram = ShaderProgram {
@@ -1017,6 +1140,7 @@ pub static GRASS_BEND: ShaderProgram = ShaderProgram {
     label: "grass_bend.hlsl",
     gates: &["GRASS_BEND"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `grass_shadow_vertex` from `grass.hlsl`.
 pub static GRASS_SHADOW_VERT: ShaderProgram = ShaderProgram {
@@ -1025,6 +1149,7 @@ pub static GRASS_SHADOW_VERT: ShaderProgram = ShaderProgram {
     label: "grass_shadow_vert.hlsl",
     gates: &["GRASS_SHADOW"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `grass_prepass_vertex` from `grass.hlsl`.
 pub static GRASS_PREPASS_VERT: ShaderProgram = ShaderProgram {
@@ -1033,6 +1158,7 @@ pub static GRASS_PREPASS_VERT: ShaderProgram = ShaderProgram {
     label: "grass_prepass_vert.hlsl",
     gates: &[super::surface::PREPASS_GATE],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `grass_prepass_fragment` from `grass.hlsl`.
 pub static GRASS_PREPASS_FRAG: ShaderProgram = ShaderProgram {
@@ -1041,6 +1167,7 @@ pub static GRASS_PREPASS_FRAG: ShaderProgram = ShaderProgram {
     label: "grass_prepass_frag.hlsl",
     gates: &[super::surface::PREPASS_GATE],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `grass_prepass_fragment` from `grass.hlsl` for the blades handing the field
 /// to the canopy: it discards the pixels that show the canopy instead.
@@ -1050,6 +1177,7 @@ pub static GRASS_PREPASS_CROSSFADE_FRAG: ShaderProgram = ShaderProgram {
     label: "grass_prepass_crossfade_frag.hlsl",
     gates: &[super::surface::PREPASS_GATE, "GRASS_CROSSFADE"],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `grass_vertex` from `grass.hlsl`.
 pub static GRASS_VERT: ShaderProgram = ShaderProgram {
@@ -1058,6 +1186,7 @@ pub static GRASS_VERT: ShaderProgram = ShaderProgram {
     label: "grass_vert.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `grass_fragment` from `grass.hlsl`.
 pub static GRASS_FRAG: ShaderProgram = ShaderProgram {
@@ -1066,6 +1195,7 @@ pub static GRASS_FRAG: ShaderProgram = ShaderProgram {
     label: "grass_frag.hlsl",
     gates: &[],
     msaa: false,
+    screen_derivatives: true,
 };
 /// `grass_fragment` from `grass.hlsl` for the blades handing the field to the
 /// canopy: it discards the pixels that show the canopy instead.
@@ -1075,6 +1205,7 @@ pub static GRASS_CROSSFADE_FRAG: ShaderProgram = ShaderProgram {
     label: "grass_crossfade_frag.hlsl",
     gates: &["GRASS_CROSSFADE"],
     msaa: false,
+    screen_derivatives: true,
 };
 
 /// Every program in this module.
@@ -1123,6 +1254,7 @@ pub static ALL: &[&ShaderProgram] = &[
     &MOTION_SNAPSHOT,
     &REFLECTION_SURFACE,
     &REFLECTION_TEMPORAL,
+    &REFLECTION_GLASS,
     &REFLECTION_BLUR,
     &REFLECTION_COMPOSITE,
     &FOG_FROXEL,

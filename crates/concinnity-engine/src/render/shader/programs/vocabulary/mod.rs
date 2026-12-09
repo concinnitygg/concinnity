@@ -216,6 +216,11 @@ pub const ENTRIES: &[Entry] = &[
         "The diffuse environment light arriving along a normal.",
     ),
     helper(
+        "light_distance_attenuation",
+        "float light_distance_attenuation(float dist, float range)",
+        "The share of a point light's intensity left dist meters away.",
+    ),
+    helper(
         "SKY_DIR",
         "float3 SKY_DIR(float3 d)",
         "A world direction in the environment map's frame.",

@@ -205,7 +205,7 @@ impl SkinnedDraws for VkContext {
         if let Some(skin) = self.skinned.skin.as_ref() {
             let dummy = skin.morph_dummy;
             for (f, frame_sets) in skin.sets.iter().enumerate() {
-                for (o, &set) in frame_sets.iter().enumerate() {
+                for (o, set) in frame_sets.iter().enumerate() {
                     let delta_buf = match delta_buffers.get(o) {
                         Some(&b) if b != vk::Buffer::null() => b,
                         _ => dummy,

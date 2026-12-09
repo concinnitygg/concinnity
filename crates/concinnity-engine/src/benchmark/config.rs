@@ -79,6 +79,7 @@ const DEFAULT_PHASE_NAME: &str = "run";
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct BenchmarkConfig {
@@ -139,7 +140,16 @@ pub struct BenchmarkConfig {
 
 /// Which way a [`BenchmarkConfig`](#benchmarkconfig)'s run goes.
 #[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, Vocabulary,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    Vocabulary,
+    crate::blob::BlobForm,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum BenchmarkRoute {
@@ -191,7 +201,14 @@ impl BenchmarkConfig {
 /// BenchmarkPhase { name: "orbit".into(), seconds: 14.0 };
 /// ```
 #[derive(
-    Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields,
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct BenchmarkPhase {
@@ -220,6 +237,7 @@ pub struct BenchmarkPhase {
     serde::Serialize,
     serde::Deserialize,
     crate::ecs::AssetFields,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct CameraPose {

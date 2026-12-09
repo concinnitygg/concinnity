@@ -186,11 +186,14 @@ pub mod player {
     };
 }
 
-/// Development-time setup a binary run from a checkout can ask for. Requires
-/// the `editor` feature.
+/// Development-time setup a binary run from a checkout can ask for, and the
+/// in-process session a test drives. Requires the `editor` feature.
 #[cfg(feature = "editor")]
 pub mod dev {
-    pub use concinnity_dev::{use_vendored, vendored_layer_path};
+    pub use concinnity_dev::session::{
+        Driver, LoggedError, Ran, Session, SessionEnd, SessionSpec, Source, Ui,
+    };
+    pub use concinnity_dev::{GpuLock, use_vendored};
 }
 
 /// The heap figures the counting allocator keeps. `stats` is `None` in a

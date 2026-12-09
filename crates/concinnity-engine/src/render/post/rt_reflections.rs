@@ -67,7 +67,7 @@ pub fn classify_groups(width: u32, height: u32) -> (u32, u32) {
 
 /// Whether `params` has the trace list its sharp sky misses for the sky's pass.
 pub fn sky_listed(params: &RtParams) -> bool {
-    params.sky[0] > 0.5
+    params.sky_listed > 0.5
 }
 
 /// Whether `params` has the trace leave a mirror's sky to a later frame on
@@ -83,7 +83,7 @@ pub fn fit_to_frame(params: &RtParams, sky_shaded: bool, denoised: bool) -> Opti
     let unlist = sky_listed(params) && !sky_shaded;
     let unturn = sky_turns(params) && !denoised;
     (unlist || unturn).then(|| RtParams {
-        sky: if unlist { [0.0; 4] } else { params.sky },
+        sky_listed: if unlist { 0.0 } else { params.sky_listed },
         frame: if unturn {
             [params.frame[0], 0, params.frame[2], params.frame[3]]
         } else {
@@ -165,6 +165,9 @@ pub struct RtParamsInputs {
     /// Whether a mirror's sky marches on its turn only, the denoiser carrying
     /// it between.
     pub sky_turns: bool,
+    /// The pixel of its block each trace texel traces from
+    /// ([`block_offset`](super::trace_block::block_offset)).
+    pub trace_offset: [f32; 2],
 }
 
 impl RtReflectionSettings {
@@ -220,6 +223,7 @@ impl RtReflectionSettings {
             sky_listed,
             frame,
             sky_turns,
+            trace_offset,
         } = inputs;
         let inv_view = camera_to_world(view, cam_pos);
         let (tan_half_fov_y, aspect) = view_ray_scale(fov_y_radians, aspect);
@@ -238,7 +242,9 @@ impl RtReflectionSettings {
             inv_view,
             sky_rot,
             level,
-            sky: [if sky_listed { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            sky_listed: if sky_listed { 1.0 } else { 0.0 },
+            _pad: 0.0,
+            trace_offset,
             frame: [frame, u32::from(sky_turns), 0, 0],
             ground,
             scope: ReflectionScopeGpu::FULL,
@@ -375,6 +381,7 @@ mod tests {
             sky_listed: false,
             frame: 0,
             sky_turns: false,
+            trace_offset: [0.0; 2],
         };
         let on = RtReflectionSettings::resolve(0.7, 40.0);
         assert_eq!(on.params(inputs).sun_shadows, 1.0);
@@ -403,6 +410,7 @@ mod tests {
             sky_listed: false,
             frame: 0,
             sky_turns: false,
+            trace_offset: [0.0; 2],
         };
         let full = RtReflectionSettings::resolve(0.7, 40.0);
         assert_eq!(full.params(inputs).trace_divisor, 1.0);
@@ -428,6 +436,7 @@ mod tests {
             sky_listed: false,
             frame: 0,
             sky_turns: false,
+            trace_offset: [0.0; 2],
         };
         let s = RtReflectionSettings::resolve(0.7, 40.0);
         assert_eq!(s.params(inputs).cam_pos, [1.0, 2.0, 3.0, 7.0]);
@@ -468,11 +477,12 @@ mod tests {
             sky_listed: true,
             frame: 0,
             sky_turns: false,
+            trace_offset: [0.0; 2],
         };
         let p = RtReflectionSettings::resolve(0.7, 40.0).params(inputs);
         assert_eq!(p.level, inputs.level);
         assert_eq!(p.ground, inputs.ground);
-        assert_eq!(p.sky, [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(p.sky_listed, 1.0);
     }
 
     #[test]
@@ -512,6 +522,7 @@ mod tests {
             sky_listed: false,
             frame: 0,
             sky_turns: false,
+            trace_offset: [0.0; 2],
         });
         assert_eq!(p.intensity, 0.8);
         assert_eq!(p.max_distance, 40.0);
@@ -545,6 +556,7 @@ mod tests {
             sky_listed: false,
             frame: 0,
             sky_turns: false,
+            trace_offset: [0.0; 2],
         });
         assert_eq!(p.inv_view[3], [3.0, 4.0, 5.0, 1.0]);
         // The rotation columns are untouched.
@@ -570,6 +582,7 @@ mod tests {
             sky_listed: false,
             frame: 0,
             sky_turns: false,
+            trace_offset: [0.0; 2],
         });
         assert!(p.aspect >= MIN_ASPECT);
     }
@@ -593,6 +606,7 @@ mod tests {
             sky_listed: true,
             frame: 7,
             sky_turns: true,
+            trace_offset: [0.0; 2],
         });
         assert!(sky_listed(&listed) && sky_turns(&listed));
         assert_eq!(listed.frame, [7, 1, 0, 0]);
@@ -600,7 +614,7 @@ mod tests {
         let unlisted = fit_to_frame(&listed, false, true).expect("unlisted");
         assert!(!sky_listed(&unlisted) && sky_turns(&unlisted));
         let restored = RtParams {
-            sky: listed.sky,
+            sky_listed: listed.sky_listed,
             ..unlisted
         };
         assert_eq!(bytemuck::bytes_of(&restored), bytemuck::bytes_of(&listed));

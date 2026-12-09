@@ -17,7 +17,7 @@ use crate::components::Vocabulary;
 /// data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[derive(Default, Vocabulary)]
+#[derive(Default, Vocabulary, crate::blob::BlobForm)]
 pub enum ShadowUpdate {
     /// Re-render every cascade every frame.
     #[vocab("every_frame")]

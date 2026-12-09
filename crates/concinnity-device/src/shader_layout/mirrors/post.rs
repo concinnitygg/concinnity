@@ -202,7 +202,8 @@ pub(in crate::shader_layout) fn reflection_env() -> Vec<Case> {
             aspect,
             prefilter_mip_count,
             pre_exposure,
-            [_pad] => ["_pad0", "_pad1", "_pad2"],
+            _pad,
+            trace_offset,
             inv_view,
             sky_rot,
             [scope] => ["scope_rect", "scope_whole", "scope_prop", "scope_ramp"],
@@ -214,7 +215,12 @@ pub(in crate::shader_layout) fn reflection_denoise() -> Vec<Case> {
     vec![everywhere(
         mirror!(ReflectionDenoiseParams => "ReflectionDenoiseParams" {
             reproject,
-            view_to_world,
+            world_x,
+            trace_offset_x,
+            world_y,
+            trace_offset_y,
+            world_z,
+            trace_divisor,
             tan_half_fov_y,
             aspect,
             history_valid,

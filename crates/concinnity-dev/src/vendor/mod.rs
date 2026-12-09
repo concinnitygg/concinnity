@@ -31,8 +31,8 @@ mod unpack;
 use std::fmt::{self, Display};
 
 pub(crate) use command::{
-    VendorRequest, use_staged_runtime, use_vendored_layers, use_vendored_tools, vendor,
-    vendored_layer_path,
+    VendorRequest, use_staged_runtime, use_staged_runtime_from, use_vendored_layers,
+    use_vendored_tools, use_vendored_tools_from, vendor,
 };
 #[cfg(any(test, not(target_os = "macos")))]
 pub(crate) use command::{staged_runtime, vendor_root};

@@ -49,6 +49,7 @@ pub use set::{DecalSet, VisibleDecal};
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct Decal {

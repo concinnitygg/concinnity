@@ -394,13 +394,13 @@ mod tests {
     fn settings_cbor_roundtrip() {
         let s = StoredSettings {
             graphics: UserGraphicsSettings {
-                quality_preset: Some(QualityPreset::High),
+                graphics_quality: Some(QualityPreset::High),
                 vsync: Some(true),
                 fps_cap: Some(144),
                 resolution: Some([1920, 1080, 120]),
                 upscale_backend: Some(UpscalerBackend::Xess),
                 dlss_preset: Some(DlssPreset::M),
-                exposure_ev: Some(-1.5),
+                exposure: Some(-1.5),
                 shadow_update: Some(ShadowUpdate::EveryFrame),
                 ssgi_resolution: Some(PassResolution::Quarter),
                 fov: Some(90.0),

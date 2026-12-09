@@ -11,7 +11,7 @@ use super::WidgetStyle;
 /// The mark a [`MenuEntry`] shows beside it while a boolean is true:
 /// `{"check": "state:grid"}`, or `{"radio": "state:lit"}` for one of a set of
 /// choices.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, crate::blob::BlobForm)]
 #[serde(rename_all = "lowercase")]
 pub enum EntryMark {
     /// A check, while the boolean this binding names is true.
@@ -65,6 +65,7 @@ static MARK: crate::ecs::schema::TypeSchema = {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct MenuEntry {
@@ -125,6 +126,7 @@ pub struct MenuEntry {
     serde::Deserialize,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
+    crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct Menu {

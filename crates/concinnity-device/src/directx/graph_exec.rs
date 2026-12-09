@@ -1134,7 +1134,7 @@ impl DxContext {
                     cmd,
                     params.frame_idx,
                     &view,
-                    params.plan.effects.rt.as_ref(),
+                    &params.plan.effects,
                     params.plan.reactive.transparent,
                 )?;
             }

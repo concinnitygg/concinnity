@@ -3,12 +3,24 @@
 // belongs on the other side of it, where the `concinnity` package's
 // `tests/cli.rs` and this crate's own tests can reach it.
 
+use super::value_enums::RunPlatformArg;
 use super::{Cli, Commands};
 use crate::command;
 use crate::command::export::ExportOptions;
 use concinnity_engine::launch::LaunchArgs;
 use concinnity_host::store::paths::StateTree;
 use std::path::Path;
+
+// The page a browser runs takes its launch from the browser, not from here.
+fn refuse_launch_flags(args: &LaunchArgs) -> std::io::Result<()> {
+    if *args == LaunchArgs::NONE {
+        return Ok(());
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        "--platform web takes no graphics or run flags: the browser runs the application",
+    ))
+}
 
 pub(super) fn dispatch(cli: &Cli, tree: &StateTree) -> std::io::Result<()> {
     // A command that launches an application installs its own logging as it starts.
@@ -38,21 +50,16 @@ pub(super) fn dispatch(cli: &Cli, tree: &StateTree) -> std::io::Result<()> {
             },
         ),
         Commands::Check(args) => command::check(args.file.as_deref()),
-        Commands::Run(args) => {
-            crate::run_app(args.target.target(), launch(&args.launch.args), tree)
-        }
+        Commands::Run(args) => match args.platform {
+            Some(RunPlatformArg::Web) => {
+                refuse_launch_flags(&args.launch.args)?;
+                crate::run_web(args.target.target(), args.from.as_deref())
+            }
+            None => crate::run_app(args.target.target(), launch(&args.launch.args), tree),
+        },
         Commands::Bench(args) => {
+            let _gpu = crate::GpuLock::take()?;
             crate::run_app(args.target.target(), launch(&args.launch.args), tree)
-        }
-        Commands::Edit(args) => {
-            let launch = launch(&args.launch.args);
-            crate::run::select_graphics_api(&launch, tree);
-            let file = args
-                .target
-                .target()
-                .named()?
-                .map(|path| path.to_string_lossy().into_owned());
-            crate::run_editor(launch, file.as_deref())
         }
         Commands::Add(args) => command::add(
             args.target.target(),
@@ -73,8 +80,7 @@ pub(super) fn dispatch(cli: &Cli, tree: &StateTree) -> std::io::Result<()> {
             format: args.format.into(),
             dmg: args.dmg,
         }),
-        Commands::Serve(args) => command::serve(&args.dir, args.port),
-        Commands::Mcp(args) => crate::run_mcp(args.debug_port),
+        Commands::Serve(args) => crate::serve(args.http, launch(&args.launch.args), tree),
         Commands::Vendor(args) => crate::vendor::vendor(&crate::vendor::VendorRequest {
             components: &args.components,
             force: args.force,

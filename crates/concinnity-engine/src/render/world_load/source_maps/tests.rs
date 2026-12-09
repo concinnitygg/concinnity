@@ -93,12 +93,13 @@ fn procedural_mesh_source_map_omits_meshes_without_draws() {
 fn a_skinned_entry_reads_its_source() {
     let entry = SkinnedMeshSourceEntry {
         source: "assets/fox.glb".to_string(),
-        skin_index: 0,
+        selector: SkinSelector::default(),
         skinned_index: SkinnedIndex(0),
         vertex_base: 0,
         vertex_count: 3,
         index_count: 3,
         joint_count: 1,
+        joints: Vec::new(),
     };
     assert_eq!(entry.source(), "assets/fox.glb");
 }

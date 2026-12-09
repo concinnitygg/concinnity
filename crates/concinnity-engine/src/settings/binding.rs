@@ -44,11 +44,6 @@ impl SettingGroup {
             Self::Controls => "Controls",
         }
     }
-
-    /// Whether the group's settings change how the scene is rendered or shown.
-    pub const fn is_graphics(self) -> bool {
-        matches!(self, Self::Display | Self::Quality | Self::Image)
-    }
 }
 
 /// An authored asset field a setting overrides: the asset's registry name and
@@ -237,21 +232,5 @@ mod tests {
             assert!(slider.key.field().is_some(), "{:?}", slider.key);
             assert_eq!(slider.key.group(), SettingGroup::Image, "{:?}", slider.key);
         }
-    }
-
-    #[test]
-    fn only_display_quality_and_image_are_graphics() {
-        let graphics: alloc::vec::Vec<_> = SettingGroup::ALL
-            .into_iter()
-            .filter(|g| g.is_graphics())
-            .collect();
-        assert_eq!(
-            graphics,
-            [
-                SettingGroup::Display,
-                SettingGroup::Quality,
-                SettingGroup::Image
-            ]
-        );
     }
 }

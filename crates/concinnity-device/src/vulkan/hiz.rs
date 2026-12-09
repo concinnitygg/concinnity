@@ -46,15 +46,14 @@ use super::allocator::{DeviceAllocator, PooledBuffer, PooledImage};
 use super::descriptor_layout::{Binding, PoolSizes};
 use super::pipeline_desc::compute_pipeline;
 use super::pipeline_env::VkPipelineEnv;
-use super::resources::{alloc_descriptor_sets, create_descriptor_set_layout};
+use super::resources::create_descriptor_set_layout;
 use super::set_writes::SetWrites;
 use super::texture::{
     LayoutTransition, SubresourceRange, one_shot_submit, transition_image_layout_range,
 };
-use crate::vulkan::owned::{
-    OwnedDescriptorPool, OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice,
-};
+use crate::vulkan::owned::{OwnedPipeline, OwnedPipelineLayout, OwnedSetLayout, VkDevice};
 use crate::vulkan::record::Recorder;
+use crate::vulkan::set_pool::{PooledSet, SetPool};
 
 use crate::vulkan::builtin_shaders::CompileProgram;
 use concinnity_engine::render::hiz::spd::{self, Plan};
@@ -78,9 +77,6 @@ pub(super) struct HiZResources {
     // pipeline layout, and the layout survives a resize.
     pub(super) read_set_layout: OwnedSetLayout,
 
-    // Dedicated descriptor pool for every Hi-Z set (build + cull-read).
-    descriptor_pool: OwnedDescriptorPool,
-
     // The R32F mip chain, written in GENERAL and sampled by the cull. Its views
     // ride the lease, so a resize retires them together.
     pub(super) pyramid: PooledImage,
@@ -91,10 +87,10 @@ pub(super) struct HiZResources {
     mip_views: Vec<vk::ImageView>,
     // Build sets: one phase-1 set per frame (depth differs per frame slot) and
     // one tail set (frame-independent, Hi-Z mips only).
-    spd_sets: Vec<vk::DescriptorSet>,
-    spd_tail_sets: Vec<vk::DescriptorSet>,
+    spd_sets: Vec<PooledSet>,
+    spd_tail_set: Option<PooledSet>,
     // Cull-read sets, one per frame (the UBO differs per frame slot).
-    pub(super) read_sets: Vec<vk::DescriptorSet>,
+    pub(super) read_sets: Vec<PooledSet>,
     // Per-frame CullHiz uniform buffers (host-mapped), bound in
     // `read_sets[i]` binding 1 and written by `encode_cull`.
     pub(super) cull_ubos: Vec<PooledBuffer>,
@@ -102,7 +98,7 @@ pub(super) struct HiZResources {
     // `CullLate`'s read sets and their own per-frame UBOs: phase 1 and phase 2 read
     // different VPs at different times in one frame, so one buffer would be
     // clobbered. Empty unless two-pass occlusion is active.
-    pub(super) read_sets_late: Vec<vk::DescriptorSet>,
+    pub(super) read_sets_late: Vec<PooledSet>,
     pub(super) cull_ubos_late: Vec<PooledBuffer>,
 
     pub(super) width: u32,
@@ -276,9 +272,6 @@ impl HiZResources {
         let pipelines = build_hiz_pipelines(env, &layouts, hot_reload)?;
         let sample_count = env.msaa_samples.as_raw();
 
-        // Dedicated descriptor pool, sized for the worst-case mip count.
-        let descriptor_pool = create_pool(device, frames, two_pass)?;
-
         // Per-frame cull-read uniform buffers (host-mapped). The phase-2 set
         // gets its own ring (`cull_ubos_late`) when two-pass occlusion is active.
         let ubo_size = size_of::<CullHiz>() as u64;
@@ -303,12 +296,11 @@ impl HiZResources {
             spd_set_layout,
             spd_tail_set_layout,
             read_set_layout,
-            descriptor_pool,
             pyramid: PooledImage::null(),
             sampled_view: vk::ImageView::null(),
             mip_views: Vec::new(),
             spd_sets: Vec::new(),
-            spd_tail_sets: Vec::new(),
+            spd_tail_set: None,
             read_sets: Vec::new(),
             cull_ubos,
             read_sets_late: Vec::new(),
@@ -322,10 +314,10 @@ impl HiZResources {
         Ok(res)
     }
 
-    // (Re)create the mip-chain image + views and (re)allocate every set bound
-    // to it. Resets the descriptor pool, so all Hi-Z sets are freshly
-    // allocated; the cull-read UBO buffers themselves survive (only their
-    // descriptors are rewritten). The caller must have idled the GPU.
+    // (Re)create the mip-chain image + views, and every set bound to it from a
+    // fresh descriptor pool; the old pool retires with its sets. The cull-read
+    // UBO buffers themselves survive (only their descriptors are rewritten).
+    // The caller must have idled the GPU.
     fn create_image_and_sets(
         &mut self,
         ctx: HiZDeviceCtx<'_>,
@@ -374,34 +366,16 @@ impl HiZResources {
             mip_views.push(view);
         }
 
-        // Reset the pool and reallocate every set (phase 1 / tail / read).
-        // SAFETY: `descriptor_pool` was created from this device and every set allocated from it is
-        // dropped here; the caller has already idled the device, so none is still in use.
-        unsafe {
-            device
-                .reset_descriptor_pool(
-                    self.descriptor_pool.handle(),
-                    vk::DescriptorPoolResetFlags::empty(),
-                )
-                .map_err(|e| super::error::map_vk_result(e, "reset hiz pool"))?;
-        }
         let frames = self.cull_ubos.len();
-        let spd_layouts: Vec<_> = (0..frames).map(|_| self.spd_set_layout.handle()).collect();
-        let spd_sets = alloc_descriptor_sets(device, self.descriptor_pool.handle(), &spd_layouts)?;
-        let spd_tail_layouts = [self.spd_tail_set_layout.handle()];
-        let spd_tail_sets =
-            alloc_descriptor_sets(device, self.descriptor_pool.handle(), &spd_tail_layouts)?;
-        let read_layouts: Vec<_> = (0..frames).map(|_| self.read_set_layout.handle()).collect();
-        let read_sets =
-            alloc_descriptor_sets(device, self.descriptor_pool.handle(), &read_layouts)?;
+        let two_pass = !self.cull_ubos_late.is_empty();
+        let pool = create_pool(device, frames, two_pass)?;
+        let spd_sets = pool.alloc(self.spd_set_layout.handle(), frames)?;
+        let spd_tail_set = pool.alloc_one(self.spd_tail_set_layout.handle())?;
+        let read_sets = pool.alloc(self.read_set_layout.handle(), frames)?;
         // Phase-2 cull-read sets (two-pass occlusion), one per frame, only when
         // the phase-2 UBO ring was allocated.
-        let two_pass = !self.cull_ubos_late.is_empty();
-        let read_layouts_late: Vec<_> = (0..if two_pass { frames } else { 0 })
-            .map(|_| self.read_set_layout.handle())
-            .collect();
-        let read_sets_late =
-            alloc_descriptor_sets(device, self.descriptor_pool.handle(), &read_layouts_late)?;
+        let late = if two_pass { frames } else { 0 };
+        let read_sets_late = pool.alloc(self.read_set_layout.handle(), late)?;
 
         // The mip array each dispatch binds. Elements past the last live mip
         // repeat it so the array is fully populated even where the kernel's
@@ -417,7 +391,7 @@ impl HiZResources {
         };
         // Phase-1 sets: binding 0 = that frame's main depth, binding 1 = mips 0..6.
         let phase1_mips = bound(0);
-        for (i, &set) in spd_sets.iter().enumerate() {
+        for (i, set) in spd_sets.iter().enumerate() {
             let depth = depth_views[i.min(depth_views.len().saturating_sub(1))];
             SetWrites::new(set)
                 .sampled_image(0, depth)
@@ -426,18 +400,16 @@ impl HiZResources {
         }
         // Tail set: mips 6..12, the first of which is the level it reduces.
         let tail_mips = bound(spd::LEVELS - 1);
-        for &set in &spd_tail_sets {
-            SetWrites::new(set)
-                .images(0, vk::DescriptorType::STORAGE_IMAGE, &tail_mips)
-                .apply(device);
-        }
+        SetWrites::new(&spd_tail_set)
+            .images(0, vk::DescriptorType::STORAGE_IMAGE, &tail_mips)
+            .apply(device);
         // Read sets: the all-mips Hi-Z view and the per-frame cull UBO; the
         // phase-2 sets bind the phase-2 ring.
         let ubo_size = size_of::<CullHiz>() as u64;
-        for (&set, ubo) in read_sets.iter().zip(&self.cull_ubos) {
+        for (set, ubo) in read_sets.iter().zip(&self.cull_ubos) {
             write_read_set(device, set, sampled_view, ubo.buffer(), ubo_size);
         }
-        for (&set, ubo) in read_sets_late.iter().zip(&self.cull_ubos_late) {
+        for (set, ubo) in read_sets_late.iter().zip(&self.cull_ubos_late) {
             write_read_set(device, set, sampled_view, ubo.buffer(), ubo_size);
         }
 
@@ -447,7 +419,7 @@ impl HiZResources {
         self.sampled_view = sampled_view;
         self.mip_views = mip_views;
         self.spd_sets = spd_sets;
-        self.spd_tail_sets = spd_tail_sets;
+        self.spd_tail_set = Some(spd_tail_set);
         self.read_sets = read_sets;
         self.read_sets_late = read_sets_late;
         self.width = width;
@@ -495,13 +467,13 @@ impl crate::vulkan::context::VkContext {
         );
 
         // Phase 1: main depth into mips 0..6.
-        let spd_set = hiz.spd_sets[frame_idx.min(hiz.spd_sets.len().saturating_sub(1))];
+        let spd_set = &hiz.spd_sets[frame_idx.min(hiz.spd_sets.len().saturating_sub(1))];
         rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, &hiz.pipelines.spd);
         rec.bind_descriptor_sets(
             vk::PipelineBindPoint::COMPUTE,
             &hiz.layouts.spd,
             0,
-            std::slice::from_ref(&spd_set),
+            [spd_set],
             &[],
         );
         rec.push_constants(
@@ -512,7 +484,7 @@ impl crate::vulkan::context::VkContext {
         );
         rec.dispatch(plan.phase1.groups.0, plan.phase1.groups.1, 1);
 
-        let (Some(tail), Some(&tail_set)) = (plan.tail, hiz.spd_tail_sets.first()) else {
+        let (Some(tail), Some(tail_set)) = (plan.tail, hiz.spd_tail_set.as_ref()) else {
             return;
         };
         // The tail reduces the mip 6 phase 1 just wrote, so the pyramid needs
@@ -533,7 +505,7 @@ impl crate::vulkan::context::VkContext {
             vk::PipelineBindPoint::COMPUTE,
             &hiz.layouts.tail,
             0,
-            std::slice::from_ref(&tail_set),
+            [tail_set],
             &[],
         );
         rec.push_constants(
@@ -594,11 +566,7 @@ fn create_pipeline_layout(
         .map_err(|e| super::error::map_vk_result(e, "hiz pipeline layout"))
 }
 
-fn create_pool(
-    device: &VkDevice,
-    frames: usize,
-    two_pass: bool,
-) -> RenderResult<OwnedDescriptorPool> {
+fn create_pool(device: &VkDevice, frames: usize, two_pass: bool) -> RenderResult<SetPool> {
     let f = u32::saturating_from(frames);
     // Two-pass occlusion adds one extra cull-read set per frame (phase 2),
     // each with an image + a UBO descriptor.
@@ -625,10 +593,10 @@ fn create_pool(
 pub(super) fn off_camera_read_set(
     alloc: &DeviceAllocator,
     device: &VkDevice,
-    pool: vk::DescriptorPool,
+    pool: &SetPool,
     layout: vk::DescriptorSetLayout,
     view: vk::ImageView,
-) -> RenderResult<(vk::DescriptorSet, PooledBuffer)> {
+) -> RenderResult<(PooledSet, PooledBuffer)> {
     let params = CullHiz {
         prev_view_proj: [[0.0; 4]; 4],
         hiz_size: [1.0, 1.0],
@@ -642,25 +610,21 @@ pub(super) fn off_camera_read_set(
         vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
     )?;
     ubo.write_val(0, &params);
-    let set = alloc_descriptor_sets(device, pool, std::slice::from_ref(&layout))?[0];
-    write_read_set(device, set, view, ubo.buffer(), size);
+    let set = pool.alloc_one(layout)?;
+    write_read_set(device, &set, view, ubo.buffer(), size);
     Ok((set, ubo))
 }
 
 // Re-point an off-camera read set at a rebuilt pyramid view: resize retires
 // the view it captured, and the set must not dangle even though it is never
 // sampled.
-pub(super) fn rewrite_read_set_view(
-    device: &VkDevice,
-    set: vk::DescriptorSet,
-    view: vk::ImageView,
-) {
+pub(super) fn rewrite_read_set_view(device: &VkDevice, set: &PooledSet, view: vk::ImageView) {
     SetWrites::new(set).sampled_image(0, view).apply(device);
 }
 
 fn write_read_set(
     device: &VkDevice,
-    set: vk::DescriptorSet,
+    set: &PooledSet,
     view: vk::ImageView,
     ubo: vk::Buffer,
     ubo_size: u64,

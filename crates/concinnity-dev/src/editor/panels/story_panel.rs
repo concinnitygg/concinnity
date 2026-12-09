@@ -3,13 +3,13 @@
 //! for the actions). The header carries the source path and the Apply button,
 //! a status line shows parse / IO errors, and the body is a code text area,
 //! whose editor the hook lends the panel each frame. A world with no
-//! `StoryImport` shows a "+ Create story" button instead.
+//! `StoryImport` shows a "+ Create story" button instead, and one whose source
+//! could not be loaded shows only the status line.
 
 use concinnity_engine::components::{
     Button, LineMark, TextAlign, TextArea, TextLabel, TextLanguage, UiEvent,
 };
 use concinnity_engine::ecs::World;
-use concinnity_engine::presentation::text_edit::TextEditor;
 
 use super::registry::PanelKey;
 use crate::editor::text_area::markers::{GutterMarker, Severity};
@@ -36,7 +36,7 @@ const SAVE: &str = "editor.story.save";
 const CREATE: &str = "editor.story.create";
 
 // The panel's slots.
-const AREA_SLOT: usize = 0;
+pub(crate) const AREA_SLOT: usize = 0;
 const APPLY_SLOT: usize = 1;
 const CREATE_SLOT: usize = 2;
 const STATUS_SLOT: usize = 3;
@@ -97,20 +97,30 @@ pub(crate) fn build(ui: &mut UiBuilder<'_>) -> Option<BuiltPanel> {
     Some(panel)
 }
 
+// What fills the panel below its status line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StoryBody {
+    // No StoryImport in the world: the create button.
+    Create,
+    // An import with no source loaded: nothing to edit or apply.
+    NotLoaded,
+    // The loaded source's text, with Apply.
+    Text,
+}
+
 // What the panel shows this frame.
 pub(crate) struct StoryView<'a> {
     // Whether the text area holds the keyboard.
     pub focus: bool,
     // Whether the source has edits not yet applied.
     pub dirty: bool,
-    // The story source path shown in the header; empty in create mode.
+    // The loaded source's path, shown in the header; empty when none is.
     pub path: &'a str,
-    // Parse / IO error from the last Apply (or load).
+    // Parse / IO error from the last Apply (or load), or why nothing shows.
     pub status: Option<&'a str>,
     // Lines the last Apply's parse error names.
     pub markers: &'a [GutterMarker],
-    // No StoryImport in the world: show the create button instead of the text.
-    pub create: bool,
+    pub body: StoryBody,
 }
 
 fn mark_color(severity: Severity) -> [f32; 3] {
@@ -122,14 +132,15 @@ fn mark_color(severity: Severity) -> [f32; 3] {
 
 // Show the path, status, and mode, and the area's focus and marks.
 pub(crate) fn sync(view: &StoryView<'_>, world: &mut World, built: &BuiltPanel) {
+    let text = view.body == StoryBody::Text;
     let title = if view.dirty { "Story *" } else { "Story" };
     state::set_text(world, TITLE, format_args!("{title}"));
     state::set_text(world, PATH, format_args!("{}", view.path));
     state::set_text(world, STATUS, format_args!("{}", view.status.unwrap_or("")));
     let slot = |i: usize| built.slots.get(i).copied();
     if let Some(area) = slot(AREA_SLOT).and_then(|id| world.get_mut_by_id::<TextArea>(id)) {
-        area.visible = !view.create;
-        area.focused = view.focus && !view.create;
+        area.visible = text;
+        area.focused = view.focus && text;
         let marks = view.markers.iter().map(|m| LineMark {
             line: m.line,
             color: mark_color(m.severity),
@@ -140,39 +151,16 @@ pub(crate) fn sync(view: &StoryView<'_>, world: &mut World, built: &BuiltPanel) 
         }
     }
     if let Some(b) = slot(APPLY_SLOT).and_then(|id| world.get_mut_by_id::<Button>(id)) {
-        b.visible = !view.create;
+        b.visible = text;
     }
     if let Some(b) = slot(CREATE_SLOT).and_then(|id| world.get_mut_by_id::<Button>(id)) {
-        b.visible = view.create;
+        b.visible = view.body == StoryBody::Create;
         b.style.text = ADD_LABEL;
     }
     if let Some(l) = slot(STATUS_SLOT).and_then(|id| world.get_mut_by_id::<TextLabel>(id)) {
         l.wrap_width = STORY_W - 16.0;
         l.max_lines = 2;
     }
-}
-
-// Whether the text area holds the keyboard, as the widget last showed it.
-pub(crate) fn area_focused(world: &World, built: &BuiltPanel) -> bool {
-    built
-        .slots
-        .get(AREA_SLOT)
-        .and_then(|&id| world.get_by_id::<TextArea>(id))
-        .is_some_and(|a| a.focused)
-}
-
-// Swap `editor` with the text area's: lending it to the area, or taking it
-// back.
-pub(crate) fn swap_editor(editor: &mut TextEditor, world: &mut World, built: &BuiltPanel) -> bool {
-    let Some(area) = built
-        .slots
-        .get(AREA_SLOT)
-        .and_then(|&id| world.get_mut_by_id::<TextArea>(id))
-    else {
-        return false;
-    };
-    std::mem::swap(editor, &mut *area.editor);
-    true
 }
 
 #[cfg(test)]
@@ -185,39 +173,36 @@ mod tests {
         build(&mut ui).unwrap()
     }
 
-    fn view(create: bool) -> StoryView<'static> {
+    fn view(body: StoryBody) -> StoryView<'static> {
         StoryView {
             focus: true,
             dirty: true,
             path: "story.md",
             status: None,
             markers: &[],
-            create,
+            body,
         }
     }
 
     #[test]
-    fn create_mode_shows_the_create_button_alone() {
+    fn each_body_shows_only_its_own_controls() {
         let mut world = World::new();
         let panel = built(&mut world);
-        sync(&view(true), &mut world, &panel);
-        let area = world.get_by_id::<TextArea>(panel.slots[AREA_SLOT]).unwrap();
-        assert!(!area.visible && !area.focused);
-        assert!(
-            world
-                .get_by_id::<Button>(panel.slots[CREATE_SLOT])
-                .unwrap()
-                .visible
-        );
-        sync(&view(false), &mut world, &panel);
-        let area = world.get_by_id::<TextArea>(panel.slots[AREA_SLOT]).unwrap();
-        assert!(area.visible && area.focused);
-        assert!(
-            !world
-                .get_by_id::<Button>(panel.slots[CREATE_SLOT])
-                .unwrap()
-                .visible
-        );
+        for (body, text, create) in [
+            (StoryBody::Create, false, true),
+            (StoryBody::NotLoaded, false, false),
+            (StoryBody::Text, true, false),
+        ] {
+            sync(&view(body), &mut world, &panel);
+            let area = world.get_by_id::<TextArea>(panel.slots[AREA_SLOT]).unwrap();
+            assert_eq!((area.visible, area.focused), (text, text), "{body:?}");
+            let shown = |slot: usize| {
+                let button = world.get_by_id::<Button>(panel.slots[slot]).unwrap();
+                button.visible
+            };
+            assert_eq!(shown(APPLY_SLOT), text, "{body:?}");
+            assert_eq!(shown(CREATE_SLOT), create, "{body:?}");
+        }
     }
 
     #[test]
@@ -232,24 +217,12 @@ mod tests {
         }];
         let v = StoryView {
             markers: &markers,
-            ..view(false)
+            ..view(StoryBody::Text)
         };
         sync(&v, &mut world, &panel);
         let area = world.get_by_id::<TextArea>(panel.slots[AREA_SLOT]).unwrap();
         assert_eq!(area.marks.len(), 1);
         assert_eq!(area.marks[0].line, 4);
-    }
-
-    #[test]
-    fn the_editor_lends_and_comes_back_whole() {
-        let mut world = World::new();
-        let panel = built(&mut world);
-        let mut editor = TextEditor::from_text("# hi");
-        assert!(swap_editor(&mut editor, &mut world, &panel));
-        let area = world.get_by_id::<TextArea>(panel.slots[AREA_SLOT]).unwrap();
-        assert_eq!(area.editor.text(), "# hi");
-        assert!(swap_editor(&mut editor, &mut world, &panel));
-        assert_eq!(editor.text(), "# hi");
     }
 
     #[test]

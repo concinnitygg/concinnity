@@ -342,12 +342,13 @@ pub(super) fn add_reflections_and_transparent(
 
     // `scene_pre_taa` is its own texture only when a resolve writes it;
     // otherwise it is `hdr_resolve`, threaded through as one resource.
-    if inputs.rt_reflections_enabled || inputs.ssr_enabled {
+    let resolves = inputs.rt_reflections_enabled || inputs.ssr_enabled;
+    let current = if resolves {
         let scene_pre_taa = b.import_texture("scene_pre_taa", scene_color_desc(inputs));
         // RT takes precedence over SSR; only one is inserted. Both read the
         // pre-pass normal, depth and roughness, which keeps the G-buffer's
         // modeled lifetime honest.
-        let mut current = if inputs.rt_reflections_enabled {
+        if inputs.rt_reflections_enabled {
             // The classify and trace kernels read the scene and the G-buffer in
             // compute, the composite after them in its fragment.
             let screen = ReadStages::COMPUTE | ReadStages::FRAGMENT;
@@ -390,76 +391,51 @@ pub(super) fn add_reflections_and_transparent(
                 ssr.read_buffer(h);
             }
             ssr.write_texture(scene_pre_taa)
-        };
-        if inputs.transparent_enabled {
-            let mut trans = b.add_pass(PassId::Transparent, PassKind::Render);
-            // Pin Transparent after the whole post-decoration hdr_resolve chain
-            // (Main → Decals → Fog → ParticlesDraw), which the scene_pre_taa
-            // edge below does not imply.
-            trans.read_texture(hdr_resolve_cur);
-            // Depth is read at its latest version, not the imported v0:
-            // reading v0 would be a WAR against Main's write and pin
-            // Transparent *before* Main, closing a cycle.
-            trans.read_texture(depth_cur);
-            if let Some(h) = cluster_lists {
-                trans.read_buffer(h);
-            }
-            if let Some(h) = planar_mirrors {
-                trans.read_texture(h);
-            }
-            // The water body is lit through the sun's cascaded and far shadows.
-            if let Some(h) = shadow_v1 {
-                trans.read_texture(h);
-            }
-            if let Some(h) = far_shadow_v1 {
-                trans.read_texture(h);
-            }
-            if let Some(h) = water_cascades {
-                trans.read_texture_in_stage(h, ReadStages::VERTEX | ReadStages::FRAGMENT);
-            }
-            // The producers haze what they draw by the air in front of it.
-            if let Some(h) = atmosphere_luts {
-                trans.read_texture(h);
-            }
-            // RMW the resolve output. The read declares the sample dependency
-            // (translucents sample the resolved scene for refraction); the
-            // write produces the blended version downstream passes consume.
-            trans.read_texture(current);
-            current = trans.write_texture(current);
-            *reactive_mask = reactive_mask.map(|m| trans.write_texture(m));
         }
-        current
-    } else if inputs.transparent_enabled {
-        // With no reflection resolve the pre-TAA scene *is* `hdr_resolve` and
-        // glass blends straight into it, so Transparent extends the hdr_resolve
-        // chain by one version instead of branching a second resource onto the
-        // same object.
-        let mut trans = b.add_pass(PassId::Transparent, PassKind::Render);
-        trans.read_texture(depth_cur);
-        if let Some(h) = cluster_lists {
-            trans.read_buffer(h);
-        }
-        if let Some(h) = planar_mirrors {
-            trans.read_texture(h);
-        }
-        if let Some(h) = shadow_v1 {
-            trans.read_texture(h);
-        }
-        if let Some(h) = far_shadow_v1 {
-            trans.read_texture(h);
-        }
-        if let Some(h) = water_cascades {
-            trans.read_texture_in_stage(h, ReadStages::VERTEX | ReadStages::FRAGMENT);
-        }
-        if let Some(h) = atmosphere_luts {
-            trans.read_texture(h);
-        }
-        trans.read_texture(hdr_resolve_cur);
-        *reactive_mask = reactive_mask.map(|m| trans.write_texture(m));
-        trans.write_texture(hdr_resolve_cur)
     } else {
         hdr_resolve_cur
+    };
+    if !inputs.transparent_enabled {
+        return current;
     }
+
+    let mut trans = b.add_pass(PassId::Transparent, PassKind::Render);
+    if resolves {
+        // Pin Transparent after the whole post-decoration hdr_resolve chain
+        // (Main → Decals → Fog → ParticlesDraw), which the scene_pre_taa edge
+        // below does not imply.
+        trans.read_texture(hdr_resolve_cur);
+    }
+    // Depth is read at its latest version, not the imported v0: reading v0
+    // would be a WAR against Main's write and pin Transparent *before* Main,
+    // closing a cycle.
+    trans.read_texture(depth_cur);
+    if let Some(h) = cluster_lists {
+        trans.read_buffer(h);
+    }
+    if let Some(h) = planar_mirrors {
+        trans.read_texture(h);
+    }
+    // The water body is lit through the sun's cascaded and far shadows.
+    if let Some(h) = shadow_v1 {
+        trans.read_texture(h);
+    }
+    if let Some(h) = far_shadow_v1 {
+        trans.read_texture(h);
+    }
+    if let Some(h) = water_cascades {
+        trans.read_texture_in_stage(h, ReadStages::VERTEX | ReadStages::FRAGMENT);
+    }
+    // The producers haze what they draw by the air in front of it.
+    if let Some(h) = atmosphere_luts {
+        trans.read_texture(h);
+    }
+    // RMW the pre-TAA scene. The read declares the sample dependency
+    // (translucents sample the scene for refraction); the write produces the
+    // blended version downstream passes consume.
+    trans.read_texture(current);
+    *reactive_mask = reactive_mask.map(|m| trans.write_texture(m));
+    trans.write_texture(current)
 }
 
 // `scene_color` is the post-TAA scene and TAA's history, so it stays imported.

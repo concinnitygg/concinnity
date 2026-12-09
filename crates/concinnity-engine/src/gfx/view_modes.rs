@@ -122,7 +122,7 @@ impl ShowFlags {
         (Self::REACTIVE, "Reactive mask"),
     ];
 
-    /// Every flag, paired with the name a command line or debug verb gives it,
+    /// Every flag, paired with the name a command line or the API gives it,
     /// in `LABELED` order.
     pub const NAMED: [(Self, &'static str); 7] = [
         (Self::SHADOWS, "shadows"),

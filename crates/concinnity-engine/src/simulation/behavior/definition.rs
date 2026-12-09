@@ -37,7 +37,15 @@ use crate::ecs::{AnyAsset, AudioClipHandle, Ref};
 /// {"set_transform": {"entity": {"named": "cam"}, "position": {"vec3": [0, 2, 8]},
 ///   "rotation_deg": {"vec3": [-10, 90, 0]}, "cut": true}}
 /// ```
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct Behavior {
     /// The event that fires this behavior.
@@ -72,7 +80,9 @@ pub struct Behavior {
 }
 
 /// The event that fires a [Behavior](#behavior).
-#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize, crate::blob::BlobForm,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum BehaviorSource {
     /// Fires once when the world starts.
@@ -112,7 +122,15 @@ impl crate::components::Vocabulary for BehaviorSource {
 
 /// A per-entity state slot declared by a [Behavior](#behavior). The declared
 /// value fixes both the slot's type and its starting value.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct BehaviorLocal {
     /// The name nodes read the slot by.
@@ -123,7 +141,15 @@ pub struct BehaviorLocal {
 
 /// A world read declared by a [Behavior](#behavior), resolved once per tick
 /// into the entities carrying every named component.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct BehaviorQuery {
     /// The name expressions read the result by.
@@ -139,7 +165,7 @@ pub struct BehaviorQuery {
 }
 
 /// A typed literal in a [Behavior](#behavior).
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, crate::blob::BlobForm)]
 #[serde(rename_all = "lowercase")]
 pub enum BehaviorLiteral {
     /// A boolean.
@@ -163,7 +189,7 @@ impl Default for BehaviorLiteral {
 /// Expressions are pure: they read state, entities, and the clock, and never
 /// change the world. Arithmetic works on both scalars and vectors, and mixing
 /// the two is a build error.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, crate::blob::BlobForm)]
 #[serde(rename_all = "lowercase")]
 pub enum BehaviorExpr {
     /// A boolean literal.
@@ -277,7 +303,7 @@ impl Default for BehaviorExpr {
 ///
 /// Nodes are the only way a behavior changes the world. There is no unbounded
 /// loop and no recursion, so a behavior body always terminates.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, crate::blob::BlobForm)]
 #[serde(rename_all = "snake_case")]
 pub enum BehaviorNode {
     /// Runs `then` when `cond` holds, `else` otherwise.

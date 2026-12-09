@@ -12,7 +12,7 @@ use crate::ecs::Ref;
 /// How a scene jump reaches the new scene. The single accepted vocabulary for
 /// a [Behavior](#behavior) scene node's `transition` and a `{"scene": "<name>"}`
 /// UI action.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Vocabulary)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Vocabulary, crate::blob::BlobForm)]
 pub enum SceneTransition {
     /// Fade the whole composited image to black, swap scenes at the bottom of
     /// the fade, then fade back in.
@@ -48,7 +48,15 @@ impl SceneTransition {
 /// [`KeyBinding`](#keybinding)) or a [Behavior](#behavior) scene node jumps to
 /// the named scene, with the transition ("Cut" or "`FadeBlack`") declared on the
 /// jump.
-#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[derive(
+    Debug,
+    Default,
+    Clone,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::ecs::AssetFields,
+    crate::blob::BlobForm,
+)]
 #[serde(default)]
 pub struct Scene {
     /// A [`CameraShot`](#camerashot) or [`Camera3D`](#camera3d) to activate when

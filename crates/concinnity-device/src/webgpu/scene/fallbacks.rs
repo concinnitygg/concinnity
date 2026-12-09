@@ -32,6 +32,7 @@ impl FallbackBindings {
                 device,
                 wgpu::TextureFormat::Depth32Float,
                 1,
+                dimension,
                 wgpu::TextureUsages::TEXTURE_BINDING,
             )
             .create_view(&wgpu::TextureViewDescriptor {
@@ -44,6 +45,7 @@ impl FallbackBindings {
                 device,
                 wgpu::TextureFormat::Rgba8Unorm,
                 layers,
+                dimension,
                 wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             );
             let texels = texel.repeat(layers as usize);
@@ -103,11 +105,12 @@ impl FallbackBindings {
     }
 }
 
-// A one-texel texture of `layers` layers.
+// A one-texel texture of `layers` layers, bound as `view_dimension`.
 fn single_texel(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     layers: u32,
+    view_dimension: wgpu::TextureViewDimension,
     usage: wgpu::TextureUsages,
 ) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
@@ -123,5 +126,6 @@ fn single_texel(
         format,
         usage,
         view_formats: &[],
+        texture_binding_view_dimension: Some(view_dimension),
     })
 }

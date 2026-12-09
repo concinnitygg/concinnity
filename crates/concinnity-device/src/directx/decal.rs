@@ -467,23 +467,56 @@ impl DecalPass for DxContext {
     // encoder reads it next frame. A slot reused from a prior tombstone just
     // has its old descriptor overwritten.
     fn bind_decal_texture(&mut self, id: usize, texture_slot: usize) {
-        let Some(state) = self.decal.state.as_ref() else {
-            return;
-        };
         debug_assert!(
             id < MAX_DECALS,
             "decal id {id} is past the {MAX_DECALS} reserved albedo SRVs"
         );
         let tex_idx = texture_slot.min(self.scene.textures.len().saturating_sub(1));
-        let srv_cpu = D3D12_CPU_DESCRIPTOR_HANDLE {
-            // SAFETY: a property query on a live descriptor heap; it only reads.
-            ptr: unsafe {
-                self.descriptors
-                    .srv_heap
-                    .GetCPUDescriptorHandleForHeapStart()
-            }
-            .ptr + (state.decal_srv_base_slot + id) * self.descriptors.srv_descriptor_size,
+        if let Some(srv_cpu) = self.decal_albedo_srv(id) {
+            write_texture_srv(&self.hw.device, &self.scene.textures[tex_idx], srv_cpu);
+        }
+    }
+}
+
+impl DxContext {
+    // CPU handle of decal slot `id`'s albedo SRV, when the pass exists.
+    fn decal_albedo_srv(&self, id: usize) -> Option<D3D12_CPU_DESCRIPTOR_HANDLE> {
+        let state = self.decal.state.as_ref()?;
+        // SAFETY: a property query on a live descriptor heap; it only reads.
+        let base = unsafe {
+            self.descriptors
+                .srv_heap
+                .GetCPUDescriptorHandleForHeapStart()
         };
-        write_texture_srv(&self.hw.device, &self.scene.textures[tex_idx], srv_cpu);
+        Some(D3D12_CPU_DESCRIPTOR_HANDLE {
+            ptr: base.ptr + (state.decal_srv_base_slot + id) * self.descriptors.srv_descriptor_size,
+        })
+    }
+
+    // Whether any live decal samples texture-pool `slot`. Decal SRVs are
+    // single-copy, so a swap of such a slot must drain first.
+    pub(in crate::directx) fn decal_samples_slot(&self, slot: usize) -> bool {
+        self.decal.state.is_some()
+            && self
+                .state
+                .decals
+                .ids_sampling(slot, self.scene.textures.len())
+                .next()
+                .is_some()
+    }
+
+    // Re-point every decal albedo SRV that samples pool `slot` at its
+    // swapped-in texture. Only legal under a device drain.
+    pub(in crate::directx) fn rewrite_decal_albedo_slot(&self, slot: usize) {
+        let resource = &self.scene.textures[slot];
+        for id in self
+            .state
+            .decals
+            .ids_sampling(slot, self.scene.textures.len())
+        {
+            if let Some(srv_cpu) = self.decal_albedo_srv(id) {
+                write_texture_srv(&self.hw.device, resource, srv_cpu);
+            }
+        }
     }
 }

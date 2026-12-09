@@ -26,7 +26,8 @@ pub(super) static ACTION: TypeSchema = TypeSchema {
           \n\
           An action that names nothing is written as its name; one that names\n\
           something is an object with the action as its only key, e.g.\n\
-          `{\"show\": \"pause\"}`.",
+          `{\"show\": \"pause\"}`. A `setting:` binding names a\n\
+          [SettingKey](#settingkey), e.g. `setting:vsync`.",
     body: Body::Variants(&[
         bare("quit", "Stop the application."),
         keyed(

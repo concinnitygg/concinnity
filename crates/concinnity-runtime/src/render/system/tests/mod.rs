@@ -478,6 +478,7 @@ fn skinned_payload_with_morphs(
         translation: [0.0; 3],
         rotation_deg: [0.0; 3],
         scale: [1.0; 3],
+        inverse_bind: None,
     };
     serialize_skinned_with_lods(
         &vertices,

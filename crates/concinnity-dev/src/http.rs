@@ -1,5 +1,6 @@
 //! The head of an HTTP/1.1 request, read with bounded lines and fields, for the
-//! local servers this crate runs: the MCP endpoint and `concinnity serve`.
+//! local servers this crate runs: the MCP endpoint and the web run's static
+//! server.
 
 use std::io::{BufRead, Read};
 

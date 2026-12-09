@@ -23,6 +23,8 @@
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::render_types;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::post::glass_reflection::{GLASS_LAYERS, GlassLayerInputs};
+use concinnity_engine::render::post::trace_block::{glass_params, prepass_origin};
 use concinnity_engine::render::shader::programs::abi::transparent::metal as slots;
 use concinnity_engine::render::temporal::reactive_mask::ReactiveWrite;
 use concinnity_engine::render::transparent;
@@ -35,7 +37,7 @@ use objc2_foundation::{NSString, ns_string};
 use objc2_metal::{
     MTLBlitCommandEncoder as _, MTLBuffer, MTLClearColor, MTLCommandBuffer as _,
     MTLCommandEncoder as _, MTLIndexType, MTLLoadAction, MTLPrimitiveType, MTLRenderCommandEncoder,
-    MTLRenderPassDescriptor, MTLRenderPipelineState, MTLStoreAction, MTLTexture,
+    MTLRenderPassDescriptor, MTLRenderPipelineState, MTLStoreAction, MTLTexture, MTLViewport,
 };
 
 use super::context::MtlContext;
@@ -122,8 +124,18 @@ pub(in crate::metal) struct TransparentScratch {
 pub(in crate::metal) struct TransparentFrame<'a> {
     pub(in crate::metal) view: &'a TransparentView,
     pub(in crate::metal) rt_params: Option<&'a render_types::RtParams>,
+    // What the reduced glass reflection reprojects its history by.
+    pub(in crate::metal) denoise: Option<&'a render_types::ReflectionDenoiseParams>,
     pub(in crate::metal) bindless_tex_args: Option<&'a Retained<ProtocolObject<dyn MTLBuffer>>>,
     pub(in crate::metal) reactive: ReactiveWrite,
+}
+
+// What the reduced glass reflection pre-pass runs with, on a frame it runs.
+struct GlassReflectionFrame<'a> {
+    targets: &'a super::glass::GlassReflectionTargets,
+    accumulate: &'a super::post::post_device::PostPipeline,
+    denoise: &'a render_types::ReflectionDenoiseParams,
+    viewport: MTLViewport,
 }
 
 // The per-frame inputs every transparent encoder binds before its draws.
@@ -361,6 +373,7 @@ impl MtlContext {
         let TransparentFrame {
             view,
             rt_params,
+            denoise,
             bindless_tex_args,
             reactive,
         } = frame;
@@ -397,16 +410,19 @@ impl MtlContext {
             .glass
             .reflection_targets
             .as_ref()
-            .filter(|_| rt_params.is_some())
             .filter(|_| draws.iter().any(|d| d.reflection_pipeline.is_some()));
-        let rt_params = rt_params.map(|p| render_types::RtParams {
-            trace_divisor: if reflection.is_some() {
-                p.trace_divisor
-            } else {
-                1.0
-            },
-            ..*p
-        });
+        let reflection = match (reflection, &self.glass.accumulate, rt_params, denoise) {
+            (Some(targets), Some(accumulate), Some(p), Some(denoise)) => {
+                Some(GlassReflectionFrame {
+                    targets,
+                    accumulate,
+                    denoise,
+                    viewport: targets.viewport(prepass_origin(p)),
+                })
+            }
+            _ => None,
+        };
+        let rt_params = rt_params.map(|p| glass_params(p, reflection.is_some()));
         let inputs = TransparentInputs {
             view,
             rt_params: rt_params.as_ref(),
@@ -414,54 +430,8 @@ impl MtlContext {
         };
         let timing = self.diagnostics.pass_timing.as_ref();
 
-        if let Some(targets) = reflection {
-            // Layer 0 peels behind the empty layer, so it keeps the nearest
-            // glass; layer 1 peels behind layer 0.
-            let fronts: [&ProtocolObject<dyn MTLTexture>; 2] =
-                [targets.empty.as_ref(), targets.layers[0].as_ref()];
-            for (layer, front) in fronts.into_iter().enumerate() {
-                let desc = MTLRenderPassDescriptor::new();
-                // SAFETY: plain descriptor property setters; the subscripted slots are ones
-                // this descriptor declares.
-                unsafe {
-                    let ca = desc.colorAttachments().objectAtIndexedSubscript(0);
-                    ca.setTexture(Some(targets.layers[layer].as_ref()));
-                    ca.setLoadAction(MTLLoadAction::Clear);
-                    ca.setClearColor(MTLClearColor {
-                        red: 0.0,
-                        green: 0.0,
-                        blue: 0.0,
-                        alpha: 0.0,
-                    });
-                    ca.setStoreAction(MTLStoreAction::Store);
-                    let da = desc.depthAttachment();
-                    da.setTexture(Some(targets.depth.as_ref()));
-                    da.setLoadAction(MTLLoadAction::Clear);
-                    da.setClearDepth(CLEAR_DEPTH);
-                    da.setStoreAction(MTLStoreAction::DontCare);
-                }
-                if layer == 0
-                    && let Some(t) = timing
-                {
-                    t.attach_render_first(&desc, super::pass_timing::PassId::Transparent);
-                }
-                let enc = ScopedEncoder::new(
-                    cmd_buf
-                        .renderCommandEncoderWithDescriptor(&desc)
-                        .ok_or_else(|| {
-                            RenderError::Other("failed to get glass reflection encoder".to_string())
-                        })?,
-                    ns_string!("glass reflection"),
-                );
-                self.bind_transparent_inputs(&enc, &inputs);
-                enc.setDepthStencilState(Some(&targets.depth_state));
-                enc.set_fragment_texture(front, slots::GLASS_REFLECTION.index);
-                for &i in order {
-                    if let Some(pipeline) = &draws[i].reflection_pipeline {
-                        encode_transparent_draw(&enc, &draws[i], pipeline);
-                    }
-                }
-            }
+        if let Some(reflection) = &reflection {
+            self.encode_glass_reflection_layers(cmd_buf, reflection, &inputs, draws, order)?;
         }
 
         let pass_desc = MTLRenderPassDescriptor::new();
@@ -493,12 +463,17 @@ impl MtlContext {
             ns_string!("transparent"),
         );
         self.bind_transparent_inputs(&enc, &inputs);
-        // The reduced reflection layers the traced glass reads back, or the scene
-        // snapshot as a stand-in so the slots are always bound: with no pre-pass
-        // the shaders see `trace_divisor` 1 and never read them.
+        // The accumulated reflection layers the traced glass reads back, or the
+        // scene snapshot as a stand-in so the slots are always bound: with no
+        // pre-pass the shaders see `trace_divisor` 1 and never read them.
         let stand_in = &self.targets.hdr.transparent_scene_copy;
-        let (front, back) =
-            reflection.map_or((stand_in, stand_in), |t| (&t.layers[0], &t.layers[1]));
+        let (front, back) = match &reflection {
+            Some(r) => {
+                let [front, back] = r.targets.history.current()?;
+                (front.texture(), back.texture())
+            }
+            None => (stand_in, stand_in),
+        };
         enc.set_fragment_texture(front.as_ref(), slots::GLASS_REFLECTION.index);
         enc.set_fragment_texture(back.as_ref(), slots::GLASS_REFLECTION_BACK.index);
 
@@ -511,5 +486,81 @@ impl MtlContext {
         }
 
         Ok(u32::saturating_from(order.len()))
+    }
+
+    // Draw the traced glass into the two reduced reflection layers, accumulating
+    // each over frames before the next peels behind it. Water traces in place and
+    // is skipped.
+    fn encode_glass_reflection_layers(
+        &self,
+        cmd_buf: &ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
+        reflection: &GlassReflectionFrame<'_>,
+        inputs: &TransparentInputs<'_>,
+        draws: &[TransparentDraw],
+        order: &[usize],
+    ) -> RenderResult<()> {
+        let targets = reflection.targets;
+        let [first, _] = targets.history.current()?;
+        // Layer 0 peels behind the empty layer, so it keeps the nearest glass;
+        // layer 1 peels behind layer 0.
+        let fronts: [&ProtocolObject<dyn MTLTexture>; GLASS_LAYERS] =
+            [targets.empty.as_ref(), first.texture().as_ref()];
+        let post = self.post_device();
+        for (layer, front) in fronts.into_iter().enumerate() {
+            let desc = MTLRenderPassDescriptor::new();
+            for (i, texture) in [&targets.layer, &targets.hits].into_iter().enumerate() {
+                // SAFETY: the pre-pass pipeline declares both color slots.
+                let ca = unsafe { desc.colorAttachments().objectAtIndexedSubscript(i) };
+                ca.setTexture(Some(texture.as_ref()));
+                ca.setLoadAction(MTLLoadAction::Clear);
+                ca.setClearColor(MTLClearColor {
+                    red: 0.0,
+                    green: 0.0,
+                    blue: 0.0,
+                    alpha: 0.0,
+                });
+                ca.setStoreAction(MTLStoreAction::Store);
+            }
+            let da = desc.depthAttachment();
+            da.setTexture(Some(targets.depth.as_ref()));
+            da.setLoadAction(MTLLoadAction::Clear);
+            da.setClearDepth(CLEAR_DEPTH);
+            da.setStoreAction(MTLStoreAction::DontCare);
+            if layer == 0
+                && let Some(t) = &self.diagnostics.pass_timing
+            {
+                t.attach_render_first(&desc, super::pass_timing::PassId::Transparent);
+            }
+            let enc = ScopedEncoder::new(
+                cmd_buf
+                    .renderCommandEncoderWithDescriptor(&desc)
+                    .ok_or_else(|| {
+                        RenderError::Other("failed to get glass reflection encoder".to_string())
+                    })?,
+                ns_string!("glass reflection"),
+            );
+            self.bind_transparent_inputs(&enc, inputs);
+            enc.setDepthStencilState(Some(&targets.depth_state));
+            enc.setViewport(reflection.viewport);
+            enc.set_fragment_texture(front, slots::GLASS_REFLECTION.index);
+            for &i in order {
+                if let Some(pipeline) = &draws[i].reflection_pipeline {
+                    encode_transparent_draw(&enc, &draws[i], pipeline);
+                }
+            }
+            drop(enc);
+            targets.history.encode(
+                &post,
+                cmd_buf,
+                reflection.accumulate,
+                layer,
+                &GlassLayerInputs {
+                    reflection: targets.layer.as_ref(),
+                    hits: targets.hits.as_ref(),
+                    params: reflection.denoise,
+                },
+            )?;
+        }
+        Ok(())
     }
 }

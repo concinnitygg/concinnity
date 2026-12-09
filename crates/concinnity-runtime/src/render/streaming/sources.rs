@@ -3,7 +3,7 @@
 use hashbrown::HashMap;
 
 use concinnity_engine::ecs::PayloadLocator;
-use concinnity_host::store::blob::{BlobLoadError, blob_path, payload_section_start};
+use concinnity_host::store::blob::{BlobLayout, BlobLoadError, payload_section_start};
 
 use concinnity_engine::render::streaming::pools::DeferredMeshPayload;
 
@@ -17,20 +17,21 @@ pub(crate) struct PayloadSectionError {
     source: BlobLoadError,
 }
 
-// Blob `blob_index`'s file and where its payload section starts in it, so a
-// locator's payload-section offset becomes an absolute file offset.
+// Blob `blob_index`'s file in `layout` and where its payload section starts in
+// it, so a locator's payload-section offset becomes an absolute file offset.
 pub(crate) fn blob_payload_section(
+    layout: &BlobLayout,
     blob_index: u32,
 ) -> Result<(std::path::PathBuf, u64), PayloadSectionError> {
-    let error = |source| PayloadSectionError { blob_index, source };
-    let path = blob_path(blob_index).ok_or_else(|| error(BlobLoadError::NoStateRoot))?;
-    let start = payload_section_start(&path).map_err(error)?;
+    let path = layout.path(blob_index);
+    let start = payload_section_start(&path)
+        .map_err(|source| PayloadSectionError { blob_index, source })?;
     Ok((path, start))
 }
 
 // Build the payload source for a streamed texture pool (albedo or normal-map).
 //
-// When `disk_backed`, each locator's payload-section offset is turned into an
+// With a `layout`, each locator's payload-section offset is turned into an
 // absolute file offset (the blob file's payload section starts past its header
 // and defs) so the streamer can re-read payloads from disk without a RAM copy.
 // Otherwise the retained `payloads` are wrapped RAM-resident. Used by the
@@ -38,20 +39,20 @@ pub(crate) fn blob_payload_section(
 pub(crate) fn build_texture_payload_source(
     payloads: Vec<Vec<u8>>,
     locators: &[PayloadLocator],
-    disk_backed: bool,
+    layout: Option<&BlobLayout>,
 ) -> Result<std::sync::Arc<dyn super::texture::PayloadSource>, PayloadSectionError> {
-    if !disk_backed {
+    let Some(layout) = layout else {
         return Ok(std::sync::Arc::new(super::texture::MemPayloadSource::new(
             payloads,
         )));
-    }
+    };
     let mut sections: HashMap<u32, (std::path::PathBuf, u64)> = HashMap::new();
     let mut disk_locators = Vec::with_capacity(locators.len());
     for loc in locators {
         let (path, start) = if let Some(section) = sections.get(&loc.blob_index) {
             section.clone()
         } else {
-            let section = blob_payload_section(loc.blob_index)?;
+            let section = blob_payload_section(layout, loc.blob_index)?;
             sections.insert(loc.blob_index, section.clone());
             section
         };
@@ -67,9 +68,12 @@ pub(crate) fn build_texture_payload_source(
 }
 
 // A deferred mesh payload's absolute byte range in its blob file, or None
-// (logged) when the blob has no layout or its header cannot be read.
-pub(crate) fn disk_mesh_payload(locator: &PayloadLocator) -> Option<DeferredMeshPayload> {
-    match blob_payload_section(locator.blob_index) {
+// (logged) when the blob's header cannot be read.
+pub(crate) fn disk_mesh_payload(
+    layout: &BlobLayout,
+    locator: &PayloadLocator,
+) -> Option<DeferredMeshPayload> {
+    match blob_payload_section(layout, locator.blob_index) {
         Ok((path, start)) => Some(DeferredMeshPayload::Disk {
             path: path.to_string_lossy().into_owned(),
             offset: start + locator.offset,
@@ -124,7 +128,7 @@ mod tests {
             vec![0x11, 0x22, 0x33, 0xFF],
         ));
 
-        let src = build_texture_payload_source(vec![payload], &[], false).expect("mem source");
+        let src = build_texture_payload_source(vec![payload], &[], None).expect("mem source");
         let decoded = src.fetch(0).expect("decodes item 0");
         assert_eq!((decoded.width(), decoded.height()), (1, 1));
         assert_eq!(decoded.mips[0].data, vec![0x11, 0x22, 0x33, 0xFF]);

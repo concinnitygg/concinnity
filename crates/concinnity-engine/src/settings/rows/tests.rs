@@ -161,7 +161,7 @@ fn the_exposure_slider_sets_clamped_stops() {
     assert_eq!((exposure.apply)(-100.0), -EV_LIMIT);
     let mut user = UserGraphicsSettings::default();
     *(exposure.persisted.get_mut)(&mut user) = Some(0.5);
-    assert_eq!(user.exposure_ev, Some(0.5));
+    assert_eq!(user.exposure, Some(0.5));
     let mut graphics = ResolvedGraphics::default();
     *(exposure.field.get_mut)(&mut graphics) = (exposure.apply)(0.5);
     assert_eq!(graphics.exposure.ev, 0.5);

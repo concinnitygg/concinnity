@@ -6,6 +6,7 @@
 use super::bloom::{self, BloomPipelines};
 use super::device::PostPassDevice;
 use super::disocclusion::{self, DisocclusionPipelines};
+use super::glass_reflection;
 use super::reflection_composite::{self, ReflectionCompositePipelines};
 use super::ssao::{self, SsaoPipelines};
 use super::ssgi::{self, SsgiPipelines};
@@ -31,10 +32,12 @@ pub enum PostPass {
     Disocclusion,
     /// The reflection blur and composite.
     ReflectionComposite,
+    /// The reduced glass reflection's accumulation.
+    GlassReflection,
 }
 
 /// Every engine-owned post pass, in the order a rebuild builds them.
-pub const POST_PASSES: [PostPass; 7] = [
+pub const POST_PASSES: [PostPass; 8] = [
     PostPass::Taa,
     PostPass::Bloom,
     PostPass::Ssao,
@@ -42,6 +45,7 @@ pub const POST_PASSES: [PostPass; 7] = [
     PostPass::Ssgi,
     PostPass::Disocclusion,
     PostPass::ReflectionComposite,
+    PostPass::GlassReflection,
 ];
 
 /// One post pass's rebuilt pipelines.
@@ -60,6 +64,8 @@ pub enum PostPipelines<P> {
     Disocclusion(DisocclusionPipelines<P>),
     /// [`PostPass::ReflectionComposite`]'s.
     ReflectionComposite(ReflectionCompositePipelines<P>),
+    /// [`PostPass::GlassReflection`]'s.
+    GlassReflection(P),
 }
 
 #[cfg(test)]
@@ -74,6 +80,7 @@ impl<P> PostPipelines<P> {
             Self::Ssgi(_) => PostPass::Ssgi,
             Self::Disocclusion(_) => PostPass::Disocclusion,
             Self::ReflectionComposite(_) => PostPass::ReflectionComposite,
+            Self::GlassReflection(_) => PostPass::GlassReflection,
         }
     }
 }
@@ -94,6 +101,9 @@ fn build<D: PostPassDevice>(
         }
         PostPass::ReflectionComposite => {
             PostPipelines::ReflectionComposite(reflection_composite::build_pipelines(device)?)
+        }
+        PostPass::GlassReflection => {
+            PostPipelines::GlassReflection(glass_reflection::build_pipeline(device)?)
         }
     })
 }

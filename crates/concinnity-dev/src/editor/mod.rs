@@ -1,14 +1,13 @@
-//! The `cn edit` run path. Like `cn run -f`, the editor compiles .jsonl in
-//! memory: the session boots from the authored entries, not from the blobs a
-//! build left under the state tree, so what opens is always what the file
-//! says. It sets its own UI up in that world and persists edits by writing
-//! .jsonl. The blobs are refreshed only by an explicit build (`cn cook`,
-//! or the console's cook command). An optional debug port reuses the existing
-//! debug server so an MCP client can inspect and drive a session.
+//! The `concinnity-editor` run path. Like `cn run -f`, the editor compiles
+//! .jsonl in memory: the session boots from the authored entries, not from the
+//! blobs a build left under the state tree, so what opens is always what the
+//! file says. It sets its own UI up in that world and persists edits by writing
+//! .jsonl. The blobs are refreshed only by an explicit build (`cn cook`, or the
+//! console's cook command). An in-process [`Session`](crate::session::Session)
+//! runs the editor beside the API, so a caller can drive it.
 //!
-//! `cn edit -f <world>` opens that world. With no world named the session
-//! opens an empty scene under the Worlds panel (`editor/worlds/`), which lists
-//! the project's worlds and opens, creates, or deletes one.
+//! A project opens on an empty scene under the Worlds panel (`editor/worlds/`),
+//! which lists the project's worlds and opens, creates, or deletes one.
 //!
 //! The subsystem splits in one place and splits there all the way down. `hook/`
 //! is the editor as a single per-frame drive: it holds every piece of session
@@ -88,6 +87,12 @@ mod planet_tools;
 // Every floating panel: its layout half, its data half, and the registry
 // each panel is one entry in.
 mod panels;
+// The per-user directory a project opened from the app writes to, the list of
+// recently opened projects it keeps, and moving the app into a project.
+pub(crate) mod projects;
+// How the `concinnity-editor` binary starts, with no arguments: on the
+// recent-projects screen, or on the project that screen asked for.
+pub(crate) mod app;
 // The precision authored values are written at.
 mod round;
 // Pure resolution for the /select console command.
@@ -99,7 +104,7 @@ mod session_store;
 // The Play / Pause / Step / Stop transport over the preview world. Pure
 // state; the hook drives it.
 mod sim;
-// A multi-line code text surface: its pure editing model and its layout.
+// What the panels holding a code text area share.
 mod text_area;
 // The chrome's shared palette and metrics, so every surface reads as one.
 mod theme;
@@ -128,35 +133,91 @@ use concinnity_runtime::Runtime;
 use hook::EditorHook;
 
 use crate::frame_hook::FrameHook;
+use crate::log::SessionLog;
+
+pub(crate) use panels::console::ConsoleSink;
 
 // A lone Window booted when there is nothing renderable to load, so the editor
 // still opens. Never added to the authored entries.
 const SEED_WINDOW: &str = "[\"Window\",{\"$id\":\"editor_default_window\"}]";
 
-/// Editor entry point (`cn edit`). Compiles the authored world in memory,
-/// sets the editor up in it, and runs the world loop driven by the editor hook
-/// (plus the debug server when the launch names a port).
-pub(crate) fn run_editor(args: LaunchArgs, json_path: Option<&str>) -> std::io::Result<()> {
-    let debug_port = args.debug_port;
-    // Every editor session hot-reloads, with or without a debug port.
+/// Editor entry point (`concinnity-editor`) on the open project: its start
+/// screen, then the world picked there, compiled in memory with the editor set
+/// up in it, and the world loop driven by the editor hook.
+pub(crate) fn run_editor(args: LaunchArgs) -> std::io::Result<()> {
+    run_alone(args, Start::World(None))
+}
+
+/// The editor on its recent-projects screen, where `concinnity-editor` opens:
+/// the projects listed in `home`, and a button that creates one. Opening
+/// either restarts the process on that project.
+pub(crate) fn run_project_picker(args: LaunchArgs, home: &std::path::Path) -> std::io::Result<()> {
+    run_alone(args, Start::Projects(home))
+}
+
+// The editor as the process's own app, driven by nothing but its window. The
+// log is attached before the build, so even boot-time errors reach the Console
+// panel. A subscriber already installed takes precedence.
+fn run_alone(args: LaunchArgs, start: Start<'_>) -> std::io::Result<()> {
+    crate::log::install(args.quiet);
+    let log = SessionLog::default();
+    let console = log.console.clone();
+    let _attached = crate::log::attach(log);
+    let (runtime, hook) = build_editor(args, start, console, None)?;
+    crate::run::start_app(runtime, Some(hook)).map(drop)
+}
+
+// What a session opens on.
+#[derive(Clone, Copy)]
+enum Start<'a> {
+    // The world at this path, else the project's start screen.
+    World(Option<&'a str>),
+    // The recent-projects screen over the projects listed in this per-user
+    // directory. There is no project, so nothing is watched or saved.
+    Projects(&'a std::path::Path),
+}
+
+/// The editor over `json_path` for a session run in this process, as
+/// `concinnity-editor` builds it, with `api` beside it and its Console panel
+/// showing `console`.
+pub(crate) fn build_session_editor(
+    args: LaunchArgs,
+    json_path: &str,
+    console: ConsoleSink,
+    api: crate::api::ApiHook,
+) -> std::io::Result<(Runtime, Box<dyn FrameHook>)> {
+    build_editor(args, Start::World(Some(json_path)), console, Some(api))
+}
+
+// The editor over `json_path`, ready to start: the runtime holding the
+// compiled world with the editor set up in it, and the hook that drives the
+// editor each frame, beside `api` when there is one.
+fn build_editor(
+    args: LaunchArgs,
+    start: Start<'_>,
+    console: ConsoleSink,
+    api: Option<crate::api::ApiHook>,
+) -> std::io::Result<(Runtime, Box<dyn FrameHook>)> {
+    // Every editor session hot-reloads, with or without the API.
     let launch = LaunchRequest {
         dev_loop: true,
         args,
     };
-    // Instead of the engine's plain `init_logging`: the same stderr formatter
-    // plus a layer mirroring this crate's events into the Console panel's log.
-    // The sink exists first so even boot-time errors reach the panel.
-    let console_sink = panels::console::ConsoleSink::default();
-    panels::console::install_tracing(console_sink.clone(), launch.args.quiet);
 
     // Resolve the edit target -- the .jsonl file where readable names live and
     // where SAVE writes -- and whether the session opens on the Worlds panel
     // instead of a world.
+    let json_path = match start {
+        Start::World(path) => path,
+        Start::Projects(_) => None,
+    };
     let (world_path, pick_a_world) = resolve_edit_target(json_path);
 
     // Parse the entries up front. A start-screen session boots on nothing and
     // compiles the most recent world behind the listing a few frames later.
-    let (entries, previewing) = if pick_a_world {
+    let (entries, previewing) = if let Start::Projects(_) = start {
+        (entry_list::EntryList::default(), None)
+    } else if pick_a_world {
         (entry_list::EntryList::default(), start_screen_pick())
     } else {
         let entries = worlds::files::read_entries(
@@ -182,29 +243,33 @@ pub(crate) fn run_editor(args: LaunchArgs, json_path: Option<&str>) -> std::io::
     // tick drives its UI each frame.
     install::editor_ui(runtime.world_mut());
 
-    // One hot-reload driver per session: the DebugServer's with a debug port,
+    // One hot-reload driver per session: the ApiHook's when there is one,
     // else its own hook.
     let mut editor_hook = EditorHook::new(world_path, entries)
-        .with_console_sink(console_sink)
+        .with_console_sink(console)
         .with_app_menu();
-    if pick_a_world {
+    if let Start::Projects(home) = start {
+        editor_hook = editor_hook.with_projects_screen(home.to_path_buf());
+    } else if pick_a_world {
         editor_hook = editor_hook.with_start_screen(previewing);
     }
-    let hook: Box<dyn FrameHook> = if let Some(port) = debug_port {
-        let server = crate::debug::DebugServer::start(port)?
+    let hook: Box<dyn FrameHook> = if let Some(api) = api {
+        let api = api
             .with_notifier(editor_hook.notifier())
             .with_world_path(editor_hook.world_path_handle())
             .with_reload_reports(editor_hook.reload_reports());
-        MultiHook::boxed(vec![Box::new(editor_hook), Box::new(server)])
+        MultiHook::boxed(vec![Box::new(editor_hook), Box::new(api)])
+    } else if let Start::Projects(_) = start {
+        // No project, so no files to watch.
+        MultiHook::boxed(vec![Box::new(editor_hook)])
     } else {
-        let reload = crate::debug::hot_reload::HotReloadDriver::new()
+        let reload = crate::hot_reload::HotReloadDriver::new()
             .with_notifier(editor_hook.notifier())
             .with_world_path(editor_hook.world_path_handle())
             .with_reload_reports(editor_hook.reload_reports());
         MultiHook::boxed(vec![Box::new(editor_hook), Box::new(reload)])
     };
-
-    crate::run::start_app(runtime, Some(hook))
+    Ok((runtime, hook))
 }
 
 // The world the editor opens and whether it opens on the Worlds panel. An
@@ -272,13 +337,13 @@ fn seeded_content(base: &str) -> String {
 }
 
 // Fan a single per-frame drive out to several hooks. Lets the editor run its own
-// hook and the debug server side by side without either owning the other.
-struct MultiHook {
+// hook and the API's side by side without either owning the other.
+pub(crate) struct MultiHook {
     hooks: Vec<Box<dyn FrameHook>>,
 }
 
 impl MultiHook {
-    fn boxed(hooks: Vec<Box<dyn FrameHook>>) -> Box<dyn FrameHook> {
+    pub(crate) fn boxed(hooks: Vec<Box<dyn FrameHook>>) -> Box<dyn FrameHook> {
         Box::new(Self { hooks })
     }
 }
@@ -388,7 +453,7 @@ mod tests {
     // the one the entry list describes, and no build output is read or written.
     #[test]
     fn boot_compiles_the_authored_entries_without_touching_the_build_root() {
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
         let build_root = open_project(dir.path());
 
@@ -414,7 +479,7 @@ mod tests {
     // that output is left exactly as the build wrote it.
     #[test]
     fn boot_ignores_blobs_that_no_longer_match_the_entries() {
-        let _guard = crate::test_support::lock();
+        crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
         let build_root = open_project(dir.path());
 
@@ -451,7 +516,6 @@ mod tests {
     // boots the seeded render marker.
     #[test]
     fn boot_seeds_a_render_marker_for_an_empty_entry_list() {
-        let _guard = crate::test_support::lock();
         crate::test_support::isolate_state_dir();
 
         let mut runtime = crate::project::runtime();
@@ -473,7 +537,6 @@ mod tests {
     // guessing which of the project's worlds the user meant.
     #[test]
     fn resolve_edit_target_without_a_path_opens_the_worlds_panel() {
-        let _guard = crate::test_support::lock();
         crate::test_support::isolate_state_dir();
 
         let (path, pick) = resolve_edit_target(None);
@@ -485,8 +548,6 @@ mod tests {
     // where the application `init` starts would.
     #[test]
     fn an_unsaved_world_is_named_at_the_project_root() {
-        // Reading the session's project; opening one is what the guard covers.
-        let _guard = crate::test_support::lock();
         crate::test_support::isolate_state_dir();
 
         let root = crate::project::content_root().expect("the harness opened a project");

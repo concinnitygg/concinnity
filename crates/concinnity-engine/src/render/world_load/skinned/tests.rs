@@ -1,19 +1,8 @@
 use super::*;
 use crate::components::SkeletonPose;
 use crate::ecs::World;
+use crate::test_support::skinned_vertex as vertex;
 use alloc::vec;
-
-fn vertex(pos: [f32; 3]) -> SkinnedVertex {
-    SkinnedVertex {
-        pos,
-        normal: [0.0, 1.0, 0.0],
-        tangent: [1.0, 0.0, 0.0],
-        color: [1.0; 3],
-        uv: [0.0; 2],
-        joints: [0; 4],
-        weights: [1.0, 0.0, 0.0, 0.0],
-    }
-}
 
 fn geometry(handle: u32, max_instances: u32, material: Option<MaterialHandle>) -> SkinnedGeometry {
     SkinnedGeometry {
@@ -79,7 +68,24 @@ fn a_mesh_naming_an_unknown_material_fails_the_load() {
 
 #[test]
 fn an_empty_mesh_has_zero_bounds() {
-    assert_eq!(bind_pose_bounds(&[]), ([0.0; 3], [0.0; 3]));
+    let skeleton = Skeleton::from_joint_defs(&[SkeletonJoint::default()]);
+    assert_eq!(bind_pose_bounds(&[], &skeleton), ([0.0; 3], [0.0; 3]));
+}
+
+// Vertices given in joint space are drawn where the joint rests, so that is
+// where the bounds have to be.
+#[test]
+fn bounds_follow_vertices_bound_away_from_the_rest_pose() {
+    let mut mesh = geometry(0, 0, None);
+    mesh.joint_defs = vec![SkeletonJoint {
+        translation: [0.0, 10.0, 0.0],
+        inverse_bind: Some(crate::transform::IDENTITY),
+        ..Default::default()
+    }];
+    let out = assemble_skinned(&[mesh], &HashMap::new()).expect("assembles");
+    let expected = ([-1.0, 10.0, -4.0], [2.0, 13.0, 0.0]);
+    assert_eq!(out.templates[0].local_bounds, expected);
+    assert_eq!(out.draw_objects[0].local_bb_min, expected.0);
 }
 
 // Each template becomes an identified posed entity; one with a capsule gets a

@@ -46,8 +46,8 @@ pub(super) fn blobs_in(dir: &Path) -> io::Result<Vec<(u32, PathBuf)>> {
     Ok(blobs)
 }
 
-// A blob file is named by its integer index with no extension (blob_path uses
-// `index.to_string()`); everything else in data/ is build scratch.
+// A blob file is named by its integer index with no extension (see
+// `BlobLayout::path`); everything else in data/ is build scratch.
 pub(super) fn blob_index(name: &str) -> Option<u32> {
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_digit()) {
         return None;

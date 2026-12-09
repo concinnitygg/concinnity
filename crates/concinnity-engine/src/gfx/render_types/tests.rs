@@ -409,6 +409,7 @@ fn reflection_env_params_layout_matches_shaders() {
     assert_eq!(offset_of!(ReflectionEnvParams, prefilter_mip_count), 12);
     assert_eq!(offset_of!(ReflectionEnvParams, pre_exposure), 16);
     assert_eq!(offset_of!(ReflectionEnvParams, _pad), 20);
+    assert_eq!(offset_of!(ReflectionEnvParams, trace_offset), 24);
     assert_eq!(offset_of!(ReflectionEnvParams, inv_view), 32);
     assert_eq!(offset_of!(ReflectionEnvParams, sky_rot), 96);
     assert_eq!(offset_of!(ReflectionEnvParams, scope), 144);
@@ -473,7 +474,9 @@ fn rt_params_layout_matches_shaders() {
     assert_eq!(offset_of!(RtParams, inv_view), 80);
     assert_eq!(offset_of!(RtParams, sky_rot), 144);
     assert_eq!(offset_of!(RtParams, level), 192);
-    assert_eq!(offset_of!(RtParams, sky), 816);
+    assert_eq!(offset_of!(RtParams, sky_listed), 816);
+    assert_eq!(offset_of!(RtParams, _pad), 820);
+    assert_eq!(offset_of!(RtParams, trace_offset), 824);
     assert_eq!(offset_of!(RtParams, frame), 832);
     assert_eq!(offset_of!(RtParams, ground), 848);
     assert_eq!(offset_of!(RtParams, scope), 880);
@@ -484,7 +487,12 @@ fn rt_params_layout_matches_shaders() {
 fn reflection_denoise_params_layout_matches_shaders() {
     assert_eq!(size_of::<ReflectionDenoiseParams>(), 128);
     assert_eq!(offset_of!(ReflectionDenoiseParams, reproject), 0);
-    assert_eq!(offset_of!(ReflectionDenoiseParams, view_to_world), 64);
+    assert_eq!(offset_of!(ReflectionDenoiseParams, world_x), 64);
+    assert_eq!(offset_of!(ReflectionDenoiseParams, trace_offset_x), 76);
+    assert_eq!(offset_of!(ReflectionDenoiseParams, world_y), 80);
+    assert_eq!(offset_of!(ReflectionDenoiseParams, trace_offset_y), 92);
+    assert_eq!(offset_of!(ReflectionDenoiseParams, world_z), 96);
+    assert_eq!(offset_of!(ReflectionDenoiseParams, trace_divisor), 108);
     assert_eq!(offset_of!(ReflectionDenoiseParams, tan_half_fov_y), 112);
     assert_eq!(offset_of!(ReflectionDenoiseParams, aspect), 116);
     assert_eq!(offset_of!(ReflectionDenoiseParams, history_valid), 120);

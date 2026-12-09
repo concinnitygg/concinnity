@@ -9,13 +9,16 @@
 
 use concinnity_cook::authoring::registry::RegisteredType;
 use concinnity_engine::ecs::World;
+use concinnity_host::store::atomic;
+use std::path::Path;
 
 use super::story_state::story_area;
 use crate::editor::hook::{EditorHook, entry_type, short_status};
 use crate::editor::notify;
 use crate::editor::panels::registry::PanelKey;
 use crate::editor::panels::story;
-use crate::editor::panels::story_panel::{self, StoryAction, StoryView};
+use crate::editor::panels::story_panel::{self, StoryAction, StoryBody, StoryView};
+use crate::editor::text_area;
 use crate::editor::ui::BuiltPanel;
 
 impl EditorHook {
@@ -27,34 +30,39 @@ impl EditorHook {
     }
 
     // The import's source path, if an import with a source exists.
-    pub(super) fn story_source(&self) -> Option<String> {
+    pub(super) fn story_source(&self) -> Option<&str> {
         let idx = self.story_import_index()?;
         self.entries[idx]
             .get("args")
             .and_then(|a| a.get("source"))
             .and_then(|s| s.as_str())
             .filter(|s| !s.is_empty())
-            .map(String::from)
     }
 
-    // (Re)load the story from its source file: on panel open, after Create,
-    // and never implicitly in between (in-progress edits are not clobbered).
+    // Report a failure: the start of `reason` on the status line, all of it in
+    // a notification.
+    fn story_failed(&mut self, what: &str, reason: &str) {
+        self.story.status = Some(short_status(reason));
+        self.notifier
+            .error_with(&format!("{what}: {reason}"), notify::Action::OpenConsole);
+    }
+
+    // (Re)load the story from its source file: on panel open, after Create, on
+    // a world switch, and never implicitly in between (in-progress edits are
+    // not clobbered). A source that cannot be read leaves no file loaded, with
+    // the reason on the status line.
     pub(in crate::editor::hook) fn load_story(&mut self) {
-        self.story.status = None;
-        self.story.markers.clear();
-        self.story.focus = false;
-        let text = if let Some(path) = self.story_source() {
-            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
-                self.story.status = Some(short_status(&format!("{path}: {e}")));
-                String::new()
-            });
-            self.story.path = path;
-            text
-        } else {
-            self.story.path = String::new();
-            String::new()
+        self.story.reset();
+        let Some(path) = self.story_source().map(String::from) else {
+            return;
         };
-        self.story.area = story_area(&text);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                self.story.area = story_area(&text);
+                self.story.path = path;
+            }
+            Err(e) => self.story_failed("Story not loaded", &format!("{path}: {e}")),
+        }
     }
 
     // Whether the text area holds the keyboard: focused by a press and the
@@ -66,21 +74,34 @@ impl EditorHook {
     }
 
     pub(in crate::editor::hook) fn story_view(&self) -> StoryView<'_> {
-        let create = self.story_import_index().is_none();
+        let body = if self.story_import_index().is_none() {
+            StoryBody::Create
+        } else if self.story.path.is_empty() {
+            StoryBody::NotLoaded
+        } else {
+            StoryBody::Text
+        };
+        let hint = match (body, self.story_source()) {
+            (StoryBody::NotLoaded, Some(_)) => Some("No story loaded; reopen the panel to load it"),
+            (StoryBody::NotLoaded, None) => {
+                Some("The StoryImport has no source; set one, then reopen the panel")
+            }
+            _ => None,
+        };
         StoryView {
             focus: self.story_typing(),
-            dirty: !create && self.story.area.is_dirty(),
+            dirty: body == StoryBody::Text && self.story.area.is_dirty(),
             path: &self.story.path,
-            status: self.story.status.as_deref(),
+            status: self.story.status.as_deref().or(hint),
             markers: &self.story.markers,
-            create,
+            body,
         }
     }
 
     // Take in a press that focused the text area, or left it: its focus
     // differs from what was last shown.
     pub(in crate::editor::hook) fn observe_story(&mut self, world: &World, built: &BuiltPanel) {
-        let focused = story_panel::area_focused(world, built);
+        let focused = text_area::focused(world, built, story_panel::AREA_SLOT);
         if focused != self.story_view().focus {
             self.story.focus = focused;
         }
@@ -94,30 +115,35 @@ impl EditorHook {
     }
 
     // Validate the story and, if it parses, write its source and refresh the
-    // preview. The cook reads stories from disk, so this saves at once.
+    // preview. The cook reads stories from disk, so this saves at once. Only
+    // the file the text was loaded from is written.
     pub(in crate::editor::hook) fn apply_story(&mut self) {
-        let Some(path) = self.story_source() else {
+        let Some(path) = self.story_source().map(String::from) else {
             return;
         };
+        if path != self.story.path {
+            self.notifier.error_with(
+                &format!(
+                    "Story not applied: {path} is not loaded; reopening the panel loads it \
+                     and discards the current edits"
+                ),
+                notify::Action::OpenConsole,
+            );
+            return;
+        }
         self.story.status = None;
         self.story.markers.clear();
         let content = self.story.area.text();
         if let Err(e) = concinnity_cook::build_only::validate_story_source(&content) {
-            self.story.status = Some(short_status(&e));
+            self.story_failed("Story rejected", &e);
             if let Some(marker) = story::error_marker(&e) {
                 self.story.area.go_to(marker.line, 0);
                 self.story.markers.push(marker);
             }
-            self.notifier
-                .error_with(&format!("Story rejected: {e}"), notify::Action::OpenConsole);
             return;
         }
-        if let Err(e) = std::fs::write(&path, content) {
-            self.story.status = Some(short_status(&format!("{path}: {e}")));
-            self.notifier.error_with(
-                &format!("Story write failed: {path}: {e}"),
-                notify::Action::OpenConsole,
-            );
+        if let Err(e) = atomic::replace_durable(Path::new(&path), content.as_bytes()) {
+            self.story_failed("Story write failed", &format!("{path}: {e}"));
             return;
         }
         self.notifier.success(&format!("Applied story {path}"));
@@ -136,7 +162,7 @@ impl EditorHook {
         }
         let path = free_story_path();
         if let Err(e) = std::fs::write(&path, story::STARTER_STORY) {
-            self.story.status = Some(short_status(&format!("{path}: {e}")));
+            self.story_failed("Story not created", &format!("{path}: {e}"));
             return;
         }
         let name = self.unique_name("story");
@@ -152,13 +178,13 @@ impl EditorHook {
 // The first unused `story.md` / `story_<n>.md` name in the project root (the
 // directory story sources resolve against).
 fn free_story_path() -> String {
-    if !std::path::Path::new("story.md").exists() {
+    if !Path::new("story.md").exists() {
         return "story.md".to_string();
     }
     let mut i = 1;
     loop {
         let candidate = format!("story_{i}.md");
-        if !std::path::Path::new(&candidate).exists() {
+        if !Path::new(&candidate).exists() {
             return candidate;
         }
         i += 1;

@@ -303,7 +303,6 @@ fn cube_world() -> Result<World, Box<dyn std::error::Error>> {
 // One layer of the cube, at the cube's transform.
 fn place_on_cube(world: &mut World, id: AssetId, mesh: MeshHandle, material: MaterialHandle) {
     world.add_identified(
-        id,
         Prop {
             mesh: Some(mesh),
             material: Some(material),
@@ -311,6 +310,7 @@ fn place_on_cube(world: &mut World, id: AssetId, mesh: MeshHandle, material: Mat
             rotation_deg: CUBE_TILT_DEGREES,
             ..Default::default()
         },
+        id,
     );
 }
 

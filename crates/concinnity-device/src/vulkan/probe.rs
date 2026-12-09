@@ -45,13 +45,13 @@ use super::draw::ViewUniforms;
 use super::global_set::{GlobalBindings, GlobalSetContents};
 use super::material_params::{self, MATERIAL_PARAMS_BINDING, MESH_VERTICES_BINDING};
 use super::probe_prefilter::PrefilterGpu;
-use super::resources::alloc_descriptor_sets;
 use super::set_writes::SetWrites;
 use super::texture::{GpuImage, ImageSpec, create_image, create_image_view};
 use crate::vulkan::main_pass::{self, MainAttachments, MainClose, MainOpen, Target};
-use crate::vulkan::owned::{OwnedDescriptorPool, VkDevice};
+use crate::vulkan::owned::VkDevice;
 use crate::vulkan::record::Recorder;
 use crate::vulkan::rendering::ImageUse;
+use crate::vulkan::set_pool::PooledSet;
 use concinnity_engine::render::uniforms::cull::CullView;
 use concinnity_engine::render::uniforms::{DaylightBlock, FaceShading};
 
@@ -114,13 +114,13 @@ fn capture_compact_params(n_cull: u32, skinned_base: u32) -> GpuCompactParams {
 // A probe face's or a mirror plane's own packing: its set, its lists, and the
 // records its buffers hold.
 #[derive(Clone, Copy)]
-pub(in crate::vulkan) struct FacePacking {
-    pub(in crate::vulkan) set: vk::DescriptorSet,
+pub(in crate::vulkan) struct FacePacking<'a> {
+    pub(in crate::vulkan) set: &'a PooledSet,
     pub(in crate::vulkan) lists: DrawLists,
     pub(in crate::vulkan) records: usize,
 }
 
-impl FacePacking {
+impl FacePacking<'_> {
     // The records a cull of `live` records covers: no more than the buffers
     // hold.
     fn culled(&self, live: usize) -> u32 {
@@ -157,7 +157,7 @@ impl VkContext {
     // Write the whole live texture pool (binding 1) and the shared vertex
     // stream into a bake face's bindless set. Called right before the face
     // records, so the face reads both as they stand this frame.
-    fn write_probe_face_pool(&self, set: vk::DescriptorSet) {
+    fn write_probe_face_pool(&self, set: &PooledSet) {
         // Every slot the layout declares, padded with the last reserved fallback
         // across the unused tail exactly as init fills the frame's own sets.
         let mut pool_infos: Vec<vk::DescriptorImageInfo> = self
@@ -196,14 +196,14 @@ impl VkContext {
         let eye = capture.eye;
         let b = &capture.bake;
         let (cull_set, hiz_set, global_set, bindless_set, copy_src) = (
-            b.cull_set,
-            b.hiz_set,
-            b.global_sets[face],
-            b.bindless_sets[face],
+            &b.cull_set,
+            b.hiz_set.as_ref(),
+            &b.global_sets[face],
+            &b.bindless_sets[face],
             b.copy_source(),
         );
         let packing = FacePacking {
-            set: b.compact_set,
+            set: &b.compact_set,
             lists: DrawLists {
                 buffer: b.indirect_buf.buffer(),
                 commands: b.records,
@@ -439,9 +439,9 @@ impl VkContext {
     pub(in crate::vulkan) fn encode_probe_cull(
         &self,
         rec: &Recorder<'_>,
-        cull_set: vk::DescriptorSet,
-        hiz_set: Option<vk::DescriptorSet>,
-        packing: FacePacking,
+        cull_set: &PooledSet,
+        hiz_set: Option<&PooledSet>,
+        packing: FacePacking<'_>,
         view: CaptureCull<'_>,
     ) {
         let Some(kernels) = self.cull.cull_kernels.as_ref() else {
@@ -452,21 +452,9 @@ impl VkContext {
         let skinned_base = u32::saturating_from(self.state.draw.skinned_record_base());
         let params = capture_cull_params(view, records, skinned_base);
         rec.bind_pipeline(vk::PipelineBindPoint::COMPUTE, pipeline);
-        rec.bind_descriptor_sets(
-            vk::PipelineBindPoint::COMPUTE,
-            layout,
-            0,
-            std::slice::from_ref(&cull_set),
-            &[],
-        );
+        rec.bind_descriptor_sets(vk::PipelineBindPoint::COMPUTE, layout, 0, [cull_set], &[]);
         if let Some(hs) = hiz_set {
-            rec.bind_descriptor_sets(
-                vk::PipelineBindPoint::COMPUTE,
-                layout,
-                1,
-                std::slice::from_ref(&hs),
-                &[],
-            );
+            rec.bind_descriptor_sets(vk::PipelineBindPoint::COMPUTE, layout, 1, [hs], &[]);
         }
         rec.push_constants(layout, vk::ShaderStageFlags::COMPUTE, 0, &params);
         rec.dispatch_threads([records, 1, 1], CULL_GROUP);
@@ -500,9 +488,9 @@ impl VkContext {
         rec: &Recorder<'_>,
         at: &MainAttachments,
         extent: vk::Extent2D,
-        view: FaceView,
-        bindless_set: vk::DescriptorSet,
-        packing: FacePacking,
+        view: FaceView<'_>,
+        bindless_set: &PooledSet,
+        packing: FacePacking<'_>,
     ) {
         let FaceView {
             global_set,
@@ -546,7 +534,7 @@ impl VkContext {
             vk::PipelineBindPoint::GRAPHICS,
             layout,
             0,
-            &[global_set, bindless_set],
+            [global_set, bindless_set],
             &[],
         );
         let records = packing.culled(self.state.draw.record_count());
@@ -775,8 +763,8 @@ impl ProbeBakeDevice for VkContext {
 // block, the scale that block writes the face at, which its clear follows, and
 // what it shows behind its geometry.
 #[derive(Clone, Copy)]
-pub(in crate::vulkan) struct FaceView {
-    pub(in crate::vulkan) global_set: vk::DescriptorSet,
+pub(in crate::vulkan) struct FaceView<'a> {
+    pub(in crate::vulkan) global_set: &'a PooledSet,
     pub(in crate::vulkan) storage: FaceStorage,
     pub(in crate::vulkan) background: FaceBackground,
 }
@@ -816,7 +804,7 @@ impl RenderingBake {
         bindings: &GlobalBindings<'_>,
         binding: u32,
     ) {
-        for (face, &set) in self.bake.global_sets.iter().enumerate() {
+        for (face, set) in self.bake.global_sets.iter().enumerate() {
             self.bake
                 .global_contents(bindings, face)
                 .write_binding(device, set, binding);
@@ -826,7 +814,7 @@ impl RenderingBake {
     // Re-point this bake's Hi-Z set at a rebuilt pyramid view; unsampled, but it
     // must not dangle.
     pub(super) fn rewrite_hiz_view(&self, device: &VkDevice, view: vk::ImageView) {
-        if let Some(set) = self.bake.hiz_set {
+        if let Some(set) = &self.bake.hiz_set {
             super::hiz::rewrite_read_set_view(device, set, view);
         }
     }
@@ -901,20 +889,19 @@ struct BakeResources {
     // The records the cull buffers hold, the face's packing set and its
     // group-count scratch.
     records: usize,
-    compact_set: vk::DescriptorSet,
+    compact_set: PooledSet,
     _group_counts: PooledBuffer,
     // The material parameter table as the bake started; every face's set binds it.
     _params_buf: PooledBuffer,
-    _pool: OwnedDescriptorPool,
-    cull_set: vk::DescriptorSet,
+    cull_set: PooledSet,
     // One texture-pool set per face, written from the live pool right before
     // that face records. A face's set is never touched after its submit, so a
     // streamed texture swap mid-bake needs no rewrite of pending sets (and no
     // device drain): the next face simply snapshots the current pool.
-    bindless_sets: Vec<vk::DescriptorSet>,
-    hiz_set: Option<vk::DescriptorSet>,
+    bindless_sets: Vec<PooledSet>,
+    hiz_set: Option<PooledSet>,
     _hiz_ubo: Option<PooledBuffer>,
-    global_sets: Vec<vk::DescriptorSet>,
+    global_sets: Vec<PooledSet>,
     view_bufs: Vec<PooledBuffer>,
     light: PooledBuffer,
     shadow: PooledBuffer,
@@ -1095,18 +1082,14 @@ impl BakeResources {
             ctx.cull.cull_kernels.as_ref().ok_or_else(|| {
                 RenderError::Other("probe: the GPU cull is not initialized".into())
             })?;
-        let cull_set = alloc_descriptor_sets(
-            device,
-            pool.handle(),
-            std::slice::from_ref(&cull_kernels.set_layout.handle()),
-        )?[0];
+        let cull_set = pool.alloc_one(cull_kernels.set_layout.handle())?;
         let variants = ctx
             .cull
             .variant_buffers
             .first()
             .ok_or_else(|| RenderError::Other("probe: no cull variant buffer".into()))?
             .buffer();
-        SetWrites::new(cull_set)
+        SetWrites::new(&cull_set)
             .storage_buffer(0, object_buf.buffer(), object_size)
             .storage_buffer(1, draw_args_buf.buffer(), args_size)
             .storage_buffer(2, group_counts.buffer(), group_count_size)
@@ -1120,11 +1103,10 @@ impl BakeResources {
             .ok_or_else(|| RenderError::Other("probe: the cull packing is not initialized".into()))?
             .set_layout
             .handle();
-        let compact_set =
-            alloc_descriptor_sets(device, pool.handle(), std::slice::from_ref(&compact_layout))?[0];
+        let compact_set = pool.alloc_one(compact_layout)?;
         super::compact::write_compact_set(
             device,
-            compact_set,
+            &compact_set,
             &super::compact::CompactBuffers {
                 variants: (variants, super::init::VARIANT_BUFFER_BYTES),
                 draw_args: (draw_args_buf.buffer(), args_size),
@@ -1148,16 +1130,15 @@ impl BakeResources {
         // Per-face bindless sets: the object SSBO and parameter table are written now;
         // the pool array and vertex stream are written right before each face records,
         // so a mid-bake streamed swap needs no rewrite.
-        let bindless_layouts = vec![
+        let bindless_sets = pool.alloc(
             ctx.cull
                 .bindless_set_layout
                 .as_ref()
                 .expect("bindless descriptor set layout exists once culling is initialized")
-                .handle();
-            CAPTURE_FACES
-        ];
-        let bindless_sets = alloc_descriptor_sets(device, pool.handle(), &bindless_layouts)?;
-        for &set in &bindless_sets {
+                .handle(),
+            CAPTURE_FACES,
+        )?;
+        for set in &bindless_sets {
             SetWrites::new(set)
                 .storage_buffer(0, object_buf.buffer(), object_size)
                 .storage_buffer(MATERIAL_PARAMS_BINDING, params_buf.buffer(), vk::WHOLE_SIZE)
@@ -1170,7 +1151,7 @@ impl BakeResources {
                 let (set, ubo) = super::hiz::off_camera_read_set(
                     alloc,
                     device,
-                    pool.handle(),
+                    &pool,
                     hiz.read_set_layout.handle(),
                     hiz.read_set_view(),
                 )?;
@@ -1182,8 +1163,7 @@ impl BakeResources {
         // Six per-face global sets (set 0 of the bindless main pass): the face view
         // and the snapshot lighting, reading no probe so a face reflects only the
         // sky.
-        let layouts = vec![ctx.descriptors.global_set_layout.handle(); CAPTURE_FACES];
-        let global_sets = alloc_descriptor_sets(device, pool.handle(), &layouts)?;
+        let global_sets = pool.alloc(ctx.descriptors.global_set_layout.handle(), CAPTURE_FACES)?;
 
         let bake = Self {
             color,
@@ -1197,7 +1177,6 @@ impl BakeResources {
             compact_set,
             _group_counts: group_counts,
             _params_buf: params_buf,
-            _pool: pool,
             cull_set,
             bindless_sets,
             hiz_set,
@@ -1210,7 +1189,7 @@ impl BakeResources {
             canopy_tables,
         };
         let bindings = ctx.global_bindings();
-        for (face, &set) in bake.global_sets.iter().enumerate() {
+        for (face, set) in bake.global_sets.iter().enumerate() {
             bake.global_contents(&bindings, face).write(device, set);
         }
         Ok(bake)

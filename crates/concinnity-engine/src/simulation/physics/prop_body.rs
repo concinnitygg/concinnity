@@ -14,7 +14,12 @@ use crate::ecs::Ref;
 /// ["PropBody", { "prop_name": "crate_a", "mass": 4.0, "friction": 0.6 }]
 /// ```
 #[derive(
-    Debug, Clone, crate::ecs::AssetFields, crate::ecs::AssetDefault, crate::ecs::ReadableSerde,
+    Debug,
+    Clone,
+    crate::ecs::AssetFields,
+    crate::ecs::AssetDefault,
+    crate::ecs::ReadableSerde,
+    crate::blob::BlobForm,
 )]
 pub struct PropBody {
     /// The [Prop](#prop) this body drives. Must match a Prop declared in the
