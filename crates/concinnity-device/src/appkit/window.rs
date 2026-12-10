@@ -198,12 +198,9 @@ impl AppKitWindow {
         self.recapture_on_click = false;
     }
 
-    // Per-frame bookkeeping for an in-engine UI cursor (a menu): report whether
-    // the real cursor has left the window so the renderer can stop drawing the
-    // cursor in windowed / borderless modes, and confine the cursor to the
-    // active screen while in fullscreen so it cannot stray onto another display.
-    // A no-op while the cursor is captured (a gameplay camera owns the pointer)
-    // or with no host window (embedded preview).
+    // Per-frame bookkeeping for an in-engine UI cursor: report whether the real
+    // cursor left the window, and confine it to the screen in fullscreen. A no-op
+    // while captured or embedded.
     fn update_ui_cursor_confinement(&mut self, mtm: objc2::MainThreadMarker) {
         if self.cursor_captured {
             self.keys.cursor_outside_window = false;
@@ -388,22 +385,12 @@ impl AppKitWindow {
         self.update_ui_cursor_confinement(mtm);
     }
 
-    // The live cursor position in view points with a top-left origin, for UI
-    // hit-testing and the in-engine pointer. The Y flip is about the live
-    // `view.bounds()` height -- the exact view the renderer draws the overlay
-    // + cursor against (`logical_size`) -- and the conversion goes through that
-    // view (not `window.contentView()`, which in embedded play-in-view mode is
-    // the host's content view rather than our subview), so pointer and draw
-    // share one reference in every window mode.
+    // The live cursor position in view points with a top-left origin, converted
+    // through our own view so pointer and overlay share one reference in every
+    // window mode.
     fn cursor_in_content(&self) -> (f32, f32) {
-        // Source the pointer from the GLOBAL cursor position, NOT from a mouse
-        // event's `locationInWindow`. When macOS auto-reveals the menu bar over a
-        // native-fullscreen window it shrinks the window and delivers the move
-        // events relative to a transient system window, so `locationInWindow`
-        // collapses to a bogus value (measured: cursor pinned at the physical
-        // screen top -> loc.y jumps from ~1060 to 64 in a 1084-tall window,
-        // flinging the pointer to the bottom). `NSEvent::mouseLocation()` stays
-        // correct throughout, so convert THAT through our own window + view.
+        // Use the global cursor position, not an event's `locationInWindow`, which is
+        // wrong while macOS reveals the menu bar over a fullscreen window.
         let glob = NSEvent::mouseLocation();
         let Some(window) = self.host_window() else {
             return (narrow_f32(glob.x), 0.0);
@@ -414,13 +401,8 @@ impl AppKitWindow {
         (narrow_f32(p.x), narrow_f32(h - p.y))
     }
 
-    // Returns true when the event's click position is inside the view's
-    // drawable area (below the title bar). Title-bar clicks (traffic lights,
-    // drag area) land above the view and return false so they don't trigger
-    // cursor recapture. Uses the view's own coordinate system + bounds (the
-    // same reference as cursor_in_content) rather than
-    // `contentRectForFrameRect(frame)`, which diverges during a fullscreen
-    // title-bar reveal.
+    // Whether the event's click lands inside the view's drawable area, so title-bar
+    // clicks do not recapture the cursor.
     fn in_content_area(&self, event: &NSEvent) -> bool {
         let loc = event.locationInWindow();
         let p = self.view.convertPoint_fromView(loc, None);
@@ -536,13 +518,9 @@ impl WindowControl for AppKitWindow {
         (narrow_f32(s.width), narrow_f32(s.height))
     }
 
-    // How much of the frame's top edge the window chrome sits over, in the same
-    // points as `logical_size`. A title-bar-less window uses a full-size content
-    // view, so the traffic lights float over the render; `contentLayoutRect` is
-    // the part of that content the chrome leaves clear, and the shortfall is
-    // what UI anchored to the top has to start below. Zero for a window whose
-    // title bar is drawn above its content, for a borderless window whose
-    // buttons are hidden, and in embedded mode, where the host owns the window.
+    // How far the window chrome overlaps the top of the frame, in `logical_size`
+    // points: what top-anchored UI must start below. Zero when the title bar sits
+    // above the content, its buttons are hidden, or the window is embedded.
     fn top_content_inset(&self) -> f32 {
         let Some(window) = self.window.as_ref() else {
             return 0.0;
@@ -661,12 +639,8 @@ impl WindowControl for AppKitWindow {
                 }
             }
             WindowMode::Fullscreen => {
-                // Native fullscreen animates from a windowed window and keeps
-                // its authored chrome: macOS hides the title bar while
-                // fullscreen regardless, and preserving the style here means an
-                // OS-driven exit (the green button, which set_window_mode never
-                // sees) lands back on the style the world asked for rather than
-                // reinstating a title bar it turned off.
+                // Native fullscreen keeps the authored style, so an OS-driven exit returns
+                // to it.
                 window.setStyleMask(windowed_style_mask(self.title_bar));
                 apply_title_bar(window, self.title_bar);
                 if !is_fullscreen {

@@ -3,6 +3,7 @@
 
 use ash::vk;
 
+use crate::vulkan::allocator::DeviceAllocator;
 use crate::vulkan::owned::{DebugMessenger, DeviceCaps, DeviceLoader, VkDevice};
 
 // A headless instance and device for GPU-gated tests, or None where no
@@ -31,7 +32,57 @@ impl Drop for TestGpu {
 // retire through it. The device field drops before the lease.
 pub(in crate::vulkan) struct TestDevice {
     pub device: VkDevice,
+    instance: ash::Instance,
+    physical_device: vk::PhysicalDevice,
     _lease: concinnity_testing::GpuLease,
+}
+
+// An allocator, a command pool and the device's one queue, for tests that
+// upload or submit work on a test device.
+pub(in crate::vulkan) struct TestQueue {
+    pub alloc: DeviceAllocator,
+    pub pool: vk::CommandPool,
+    pub queue: vk::Queue,
+}
+
+impl TestQueue {
+    fn new(
+        instance: &ash::Instance,
+        physical_device: vk::PhysicalDevice,
+        device: &ash::Device,
+    ) -> Self {
+        let alloc = DeviceAllocator::new(instance, physical_device, device, 2);
+        let info = vk::CommandPoolCreateInfo::default()
+            .queue_family_index(0)
+            .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
+        // SAFETY: the create-info is live for the call and names this device's queue family.
+        let pool = unsafe { device.create_command_pool(&info, None) }.expect("pool");
+        // SAFETY: family 0, index 0 is the one queue every test device creates.
+        let queue = unsafe { device.get_device_queue(0, 0) };
+        Self { alloc, pool, queue }
+    }
+
+    // Wait for the queue, then free the allocator's blocks and the pool. Every
+    // pooled resource must be dropped first.
+    pub(in crate::vulkan) fn destroy(self, device: &ash::Device) {
+        // SAFETY: the queue belongs to this device; the wait takes no borrowed state.
+        unsafe { device.queue_wait_idle(self.queue) }.expect("wait");
+        self.alloc.destroy();
+        // SAFETY: the queue idled above, so no command buffer from the pool is in flight.
+        unsafe { device.destroy_command_pool(self.pool, None) };
+    }
+}
+
+impl TestGpu {
+    pub(in crate::vulkan) fn queue(&self) -> TestQueue {
+        TestQueue::new(&self.instance, self.physical_device, &self.device)
+    }
+}
+
+impl TestDevice {
+    pub(in crate::vulkan) fn queue(&self) -> TestQueue {
+        TestQueue::new(&self.instance, self.physical_device, &self.device)
+    }
 }
 
 // What a test device is built from, owned by nothing yet.
@@ -48,6 +99,7 @@ pub(in crate::vulkan) fn test_device(frames_in_flight: usize) -> Option<TestDevi
         eprintln!("skipped: no Vulkan driver");
         return None;
     };
+    let instance = raw.instance.clone();
     let device = VkDevice::new(
         DeviceLoader {
             entry: raw.entry,
@@ -69,6 +121,8 @@ pub(in crate::vulkan) fn test_device(frames_in_flight: usize) -> Option<TestDevi
     );
     Some(TestDevice {
         device,
+        instance,
+        physical_device: raw.physical_device,
         _lease: raw.lease,
     })
 }

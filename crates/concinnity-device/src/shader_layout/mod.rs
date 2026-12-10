@@ -56,13 +56,8 @@ fn compiles_for(program: &Program, target: Platform) -> bool {
             .any(|row| core::ptr::eq(row, program.row))
 }
 
-// Reflect `program` on every target its mirrors name and compare each against
-// what that target's layout rules produced. Skipped when dxc is absent.
-//
-// A target no mirror names is not compiled at all. That is how a program opts
-// out of a target it cannot build on, which is otherwise indistinguishable from
-// a layout failure. WebGPU is also skipped for a program it does not compile
-// (`compiles_for`).
+// Reflect `program` on every target its mirrors name and compare each layout.
+// Skipped when dxc is absent. A target no mirror names is not compiled.
 fn check(program: &Program, cases: &[Case]) {
     concinnity_shader::require_dxc!();
     let mut drift = Vec::new();
@@ -182,12 +177,8 @@ fn grass_ground_layouts_match_the_shader() {
 }
 
 // The Metal main pass reaches every texture and sampler through the argument
-// buffers at buffer(7) and buffer(10), never through a discrete slot: an
-// indirect command carries no texture binding, so a discrete one would be
-// unreachable from the ICB-executed draws the pass is made of. The Metal
-// encoder binds buffers only (`bind_main_pass_shared` in metal/draw/main.rs),
-// so a texture or sampler added to the CN_BACKEND_METAL block would compile to a
-// parameter nothing fills and sample undefined contents.
+// buffers at buffer(7) and buffer(10), since ICB draws carry no texture bindings.
+// A discrete texture or sampler slot would never be filled.
 #[test]
 fn the_metal_main_pass_declares_no_discrete_texture_or_sampler() {
     concinnity_shader::require_dxc!();

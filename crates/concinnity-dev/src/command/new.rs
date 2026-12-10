@@ -3,14 +3,8 @@ use std::path::Path;
 
 use crate::command::app::apps_under;
 
-// The starter application's assets after its AppConfig. Everything else a
-// running application needs (window, renderer, debug HUD) is injected at build
-// time and recorded in cook-lock.json; `cn list --expanded` shows the effective
-// set.
-//
-// The label names no Font, so it draws with the engine's built-in face. It asks
-// for `centered` itself rather than leaning on a default: unset, the greeting
-// lands at the label's default x/y, under the HUD chips in the top-left corner.
+// The starter application's assets after its AppConfig. Everything else is
+// injected at build time.
 const STARTER_ASSETS: &str = r#"["TextLabel",{"$id":"hello_world","content":"Hello, world!","centered":true}]
 "#;
 

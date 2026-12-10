@@ -1,9 +1,5 @@
-// Replacing a live volume's raymarch pipelines from a hot-reloaded field.
-//
-// A Vulkan pipeline may not be destroyed while a submitted command buffer still
-// references it, so the frames in flight finish before the old pipelines drop.
-// A save is a developer's edit, not a frame a player sees, so the wait costs
-// nothing that matters.
+// Replace a live volume's raymarch pipelines from a hot-reloaded field, after
+// the frames in flight finish.
 
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::backend::{PipelineSwap, PreparedPipelines};

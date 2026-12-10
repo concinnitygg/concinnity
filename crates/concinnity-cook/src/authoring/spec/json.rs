@@ -1,9 +1,4 @@
-// The JSON bridge for typed specs.
-//
-// Turns `AssetSpec` / `ArgValue` data into the engine's `serde_json::Value`, so
-// a consumer never parses a JSON string: the cook pipeline builds UI assets from
-// the shared `asset::` builders, and authoring consumers turn a spec into a
-// world-line value.
+// Converts typed `AssetSpec` / `ArgValue` data into `serde_json::Value`.
 
 use serde_json::{Map, Number, Value};
 

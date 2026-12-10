@@ -90,15 +90,13 @@ jobs:
 
   coverage:
     name: Coverage
-    # The validation layer is vendored, so nothing ties this job to an Ubuntu release.
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
-      # Nightly, so code marked `coverage(off)` (the vendor upscaler glue CI
-      # cannot load) stays out of the report.
+      # Nightly, for `coverage(off)`.
       - name: Install Rust Toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
@@ -108,8 +106,6 @@ jobs:
       - name: Install System Dependencies
         uses: ./.github/actions/deps
 
-      # Tint lets the WebGPU backend's scene tests run, and the validation layer
-      # lets the debug build's Vulkan instance start.
       - name: Vendor Third-Party Binaries
         uses: ./.github/actions/vendor
         with:

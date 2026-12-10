@@ -1,10 +1,5 @@
-// The glyph atlas of the engine's bundled face, baked into the binary by
-// `build.rs` at the native size text naming no Font lays out at.
-//
-// Two callers need a face with no compiled world data behind it: the startup
-// error screen, which runs when loading that data is exactly what failed, and
-// the renderer's fallback for any TextLabel or TextField naming no Font, which
-// is the engine's one answer to that whichever way the world was assembled.
+// The glyph atlas of the engine's bundled face, baked in by `build.rs`. Used by
+// the startup error screen and by any text that names no Font.
 
 use concinnity_engine::ecs::FontHandle;
 use concinnity_engine::render::overlay::text::LoadedFont;

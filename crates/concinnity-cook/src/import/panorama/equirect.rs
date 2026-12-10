@@ -1,26 +1,7 @@
 // Turns the image embedded in a panorama sphere into the linear-light
-// equirectangular source the EnvironmentMap bake consumes.
-//
-// Range. A panorama shipped inside a `.glb` is a display-encoded PNG or JPEG,
-// so its brightest value is white and nothing in it exceeds it. This decode
-// reads it literally: the sRGB transfer curve is inverted so the values become
-// scene-linear, and white lands at 1.0 radiance. Nothing invents range beyond
-// that -- no inverse tonemapping, no guessed sun multiplier -- because a made-up
-// range bakes an error into the irradiance and reflection cubemaps that no
-// later setting can undo.
-//
-// What that costs. A Radiance `.hdr` carries a sun some thousands of times
-// brighter than the sky around it, and the prefilter convolution turns that
-// into a bright key light and a hot specular highlight. A panorama capped at
-// white cannot: its image-based lighting is a faithful but low-contrast ambient
-// whose irradiance never exceeds pi. That makes it an exact backdrop and a soft
-// fill light, not a key light. `IndirectLighting.ambient_intensity` scales the
-// ambient term at render time and is the knob for raising it; the bake stays
-// honest about what the file actually contains.
-//
-// Bit depth is preserved: 16-bit-per-channel PNGs, which these panoramas often
-// are, keep their precision through the float conversion, so a dark sky
-// gradient does not band.
+// equirectangular source the EnvironmentMap bake consumes. The sRGB curve is
+// inverted with white at 1.0 radiance and no range invented beyond it. 16-bit
+// PNGs keep their precision.
 
 use crate::codec::hdr::HdrImage;
 use crate::import::gltf_source::GltfDoc;

@@ -1,12 +1,6 @@
-//! CBV/SRV/UAV heap slot layout for the DirectX backend. The shader-visible
-//! descriptor heap is a flat array of fixed slots assigned in a positional
-//! cascade: each block's base is the previous block's base plus its
-//! reservation. Keeping the cascade in one function (instead of two dozen
-//! inline `let x_slot = prev_slot + prev_extra` bindings) lets a unit test
-//! assert it stays gap-free and that the total matches the created heap size,
-//! so a stray offset edit fails a test instead of silently misbinding a
-//! descriptor at shader time (a visual glitch or an out-of-bounds heap write
-//! with no compile-time signal).
+//! CBV/SRV/UAV heap slot layout for the DirectX backend: fixed slots assigned in
+//! one positional cascade, so a test can assert it is gap-free and matches the
+//! heap size.
 //!
 //! Heap order:
 //! ```text

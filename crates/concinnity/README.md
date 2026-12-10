@@ -8,11 +8,7 @@ An agent-friendly graphics application SDK.
 
 ```bash
 cargo install --locked concinnity
-```
-
-```toml
-[dependencies]
-concinnity = "0.20"
+cargo add concinnity
 ```
 
 ```rust,no_run
@@ -29,7 +25,7 @@ world.add_component(TextLabel {
 App::from_world(world).run().expect("the app runs");
 ```
 
-This opens a window displaying "Hello, world!" in large, white, centered text.
+This opens a window showing "Hello, world!".
 
 ## Features
 
@@ -40,13 +36,9 @@ This opens a window displaying "Hello, world!" in large, white, centered text.
 | `editor` | ✅      | The dev CLI and editor (implies `cook`)                          |
 | `vulkan` |         | Vulkan beside Metal or DirectX 12                                |
 
-A build that wants a smaller graph turns the defaults off and names what it
-keeps; see the [Build Guide][build-guide].
-
 [crates-img]: https://img.shields.io/crates/v/concinnity.svg?logo=rust
 [crates-link]: https://crates.io/crates/concinnity
 [docs-img]: https://img.shields.io/docsrs/concinnity?logo=docsdotrs
 [docs-link]: https://docs.rs/concinnity
 [license-img]: https://img.shields.io/crates/l/concinnity.svg
 [license-link]: https://github.com/concinnitygg/concinnity/blob/main/LICENSE
-[build-guide]: https://github.com/concinnitygg/concinnity/blob/main/docs/building.md

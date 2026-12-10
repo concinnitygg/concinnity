@@ -369,13 +369,8 @@ pub(crate) fn fields_for(ty: &str, seed: Option<&Map<String, Value>>) -> Vec<For
     fields_for_with(ty, seed, &std::collections::HashSet::new())
 }
 
-// The editable fields for a type in declaration order, seeded with current
-// values but kinds from the defaults, nested objects flattened into dotted
-// paths.
-//
-// `fields_for` with a set of expanded (disclosed) non-color vector paths: each
-// expanded vector is followed by an editable leaf per element (`position.0` ..)
-// so its components edit one at a time; a collapsed vector is just its header row.
+// The editable fields for a type in declaration order, with nested objects
+// flattened into dotted paths. Expanded vectors list one leaf per element.
 pub(crate) fn fields_for_with(
     ty: &str,
     seed: Option<&Map<String, Value>>,

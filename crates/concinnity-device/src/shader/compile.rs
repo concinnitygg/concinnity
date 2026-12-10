@@ -1,10 +1,5 @@
-// The runtime half of the single-source shader compile: one call into dxc per
-// target, and spirv-cross after it on the Metal leg.
-//
-// Every backend reaches the compiler the same way -- assemble the source, then
-// hand it to dxc -- so the call is made once, here, rather than three times.
-// An export's shipped artifacts come from this same call, which is what lets a
-// player take one whenever its source digest matches.
+// The runtime half of the single-source shader compile: dxc per target, then
+// spirv-cross on the Metal leg. Exports use this same call.
 
 use concinnity_core::platform::Platform;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};

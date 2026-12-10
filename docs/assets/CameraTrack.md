@@ -5,43 +5,19 @@
 Drives the world's [`Camera3D`](Camera3D.md) along a scripted path, so a
 fly-through visits the same poses on every machine that runs it.
 
-One per world, and its presence takes the camera away from the input
-controller: a world declaring a track is driven by the track, whatever
-`controller` the camera carries. Nor does the physics collide the camera
-while a track drives it, so the path is flown exactly as written.
+One per world. While it drives, the camera ignores its `controller` and
+physics.
 
-The track has two independent lists played against one clock. `travel` is
-where the camera goes and `turn` is where it looks, so a leg of each runs
-at the same time and the camera can turn toward one thing while traveling
-toward another. Each list runs from the camera's authored pose; when one
-runs out the camera holds that list's last value while the other finishes.
+`travel` is where the camera goes and `turn` is where it looks, played
+against one clock from the camera's authored pose. A list that runs out
+holds its last value. A leg marked `cut` jumps instead of moving.
 
-A leg marked `cut` jumps rather than runs, which is how a track changes
-shot: the frame drawn from the new pose does not blend with the old one.
+With a `subject`, the track films an unparented [Prop](Prop.md) in third
+person: `travel` carries the prop, `turn` aims the camera, and `boom` sets
+the camera's distance and framing.
 
-A track with a `subject` films a [Prop](Prop.md) from behind a boom, as a
-third-person camera does. `travel` then carries the subject rather than the
-camera, `turn` is still where the camera looks, and a third list, `boom`,
-sets how far back the camera sits and where in the frame the subject
-appears. The camera is placed from the subject on every frame, so the
-subject holds its place in the frame exactly while either moves, and a
-sweep of `turn` circles the camera round it. Without boom legs the camera
-is placed at its authored distance from the subject, on the line of view
-through it, from the first frame.
-
-The subject must be a Prop with no `parent`, since travel writes its
-position in world space. The track owns its position: a subject with a
-[`PropBody`](PropBody.md) moves kinematically along the track while the
-track has it, still pushing whatever it runs into, and no
-[`RollingDrive`](RollingDrive.md) steers it. A subject that is missing,
-parented or later removed leaves the track driving the camera itself from
-wherever it stands, with a warning.
-
-The clock is the fixed simulation step, not the frame delta. A machine that
-renders half as fast visits the same poses at the same track times and
-simply samples fewer of them, which is what makes two runs comparable. The
-track freezes while a world-pausing screen is open, like the rest of the
-simulation.
+The clock is the fixed simulation step, and it freezes while a world-pausing
+screen is open.
 
 ## Parameters
 

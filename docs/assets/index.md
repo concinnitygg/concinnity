@@ -19,7 +19,7 @@
 - [Canvas](Canvas.md) - An area that draws a named list of shapes, clipped to itself, such as a chart of cards and wires or marks laid over a view. The app writes the shape list into its UI state at runtime.
 - [CharacterModel](CharacterModel.md) - A character body that conforms to a [`CharacterSchema`](CharacterSchema.md).
 - [CharacterSchema](CharacterSchema.md) - The contract between a character body and everything that uses it.
-- [CharacterShape](CharacterShape.md) - Shape sliders and joint proportions applied to one [`SkinnedMesh`](SkinnedMesh.md).
+- [CharacterShape](CharacterShape.md) - Shape sliders and joint proportions applied to one [`SkinnedMesh`](SkinnedMesh.md) or [`CharacterModel`](CharacterModel.md).
 - [Checkbox](Checkbox.md) - A box that shows and flips a boolean, with a caption beside it and an optional dimmer note under the caption.
 - [Cloud](Cloud.md) - A layer of clouds in the sky: fair-weather cumulus, a gray stratus sheet, towering heaps or anything between, drawn as a volume that can be seen from below, flown through and seen from above.
 - [ColorLut](ColorLut.md) - A 3D color-grading lookup table applied as a final post-process step. The build bakes the source into a color cube; the graded result is blended over the image by `strength`.
@@ -29,7 +29,7 @@
 - [DirectionalLight](DirectionalLight.md) - An infinitely distant directional light (sun, moon, or sky fill).
 - [Dirt](Dirt.md) - A dirt surface, drawn by the cook into seamless one-meter textures.
 - [EngineDefaults](EngineDefaults.md) - Opts a world out of individual engine-injected defaults.
-- [EnvironmentMap](EnvironmentMap.md) - A baked lighting environment built from an equirectangular source (or a built-in generator). It provides the scene's ambient image-based lighting (soft diffuse fill plus glossy reflections that follow surface roughness) and the on-screen sky.
+- [EnvironmentMap](EnvironmentMap.md) - A baked lighting environment built from an equirectangular source or a built-in generator. It provides the scene's image-based lighting and, unless `background` is `false`, the sky behind it.
 - [File](File.md) - References a source file by path.
 - [Font](Font.md) - Rasterizes a TrueType font into a glyph atlas at build time.
 - [FpsCounter](FpsCounter.md) - Requests a frames-per-second counter; optionally writes it to a [`TextLabel`](TextLabel.md).
@@ -46,7 +46,7 @@
 - [List](List.md) - A scrolling list of the items of a list in the app's [`UiStateValues`](UiStateValues.md), drawing only the rows in view, so it stays cheap at thousands of items.
 - [LoadingOverlay](LoadingOverlay.md) - Requests the scene-loading overlay: a full-window backdrop with a progress bar, shown while a scene jump waits for its streamed content and faded out once the destination scene is fully resident.
 - [MainMenu](MainMenu.md) - A ready-made menu declared in a single line.
-- [Material](Material.md) - A Material bundles the surface parameters that control how a [Prop](Prop.md) is lit and shaded.
+- [Material](Material.md) - The surface parameters that control how a [Prop](Prop.md) is lit and shaded.
 - [MaterialPalette](MaterialPalette.md) - A named set of [Material](Material.md) entries with short aliases.
 - [Menu](Menu.md) - A popup menu: a column of entries drawn over the rest of its [Screen](Screen.md) while the boolean `open` names is true.
 - [Mesh](Mesh.md) - Raw geometry. Supply `vertices` and `indices` directly, or import them from a binary glTF file with `source` + `primitive_index`.
@@ -65,29 +65,29 @@
 - [ProceduralMesh](ProceduralMesh.md) - Geometry built by a named generator at compile time. Use for standard shapes.
 - [Prop](Prop.md) - A scene object: places geometry at a world-space transform.
 - [PropBody](PropBody.md) - Makes a companion [Prop](Prop.md) a dynamic physics body.
-- [PropReflectionProbe](PropReflectionProbe.md) - A reflection probe that rides on a [Prop](Prop.md) and is captured again all the time, so a mirror-like prop (a chrome ball, a car's paint) reflects what is around it wherever it goes: the ground it rolls over, the shore and the sea, the props it passes.
+- [PropReflectionProbe](PropReflectionProbe.md) - A reflection probe that rides on a [Prop](Prop.md) and is captured every frame, so a mirror-like prop such as a chrome ball reflects its surroundings wherever it goes.
 - [RectAreaLight](RectAreaLight.md) - A rectangular area light: a glowing panel that lights the scene from its whole surface rather than from a single point.
-- [ReflectionProbe](ReflectionProbe.md) - A localized reflection probe. The renderer captures the surrounding scene into a cubemap from `position` and uses it for the specular reflection on glossy surfaces within the influence box (`position` plus or minus `half_extents`). The box is also the parallax-correction volume, so a reflection stays anchored to the surrounding geometry as the camera moves.
+- [ReflectionProbe](ReflectionProbe.md) - A localized reflection probe. The renderer captures the scene into a cubemap from `position` and uses it for reflections on glossy surfaces inside the influence box (`position` plus or minus `half_extents`), parallax-corrected to that box.
 - [RigidBody](RigidBody.md) - Gives a player [`Camera3D`](Camera3D.md) gravity, jumping, and a grounded character body.
 - [RollingDrive](RollingDrive.md) - Rolls a companion [Prop](Prop.md)'s body the way it is steered.
 - [Room](Room.md) - A self-contained room (floor, ceiling, four walls), with optional texturing.
 - [Sand](Sand.md) - A sand surface, drawn by the cook into seamless one-meter textures.
 - [Scene](Scene.md) - A named group of world content.
-- [SceneImport](SceneImport.md) - Imports a 3D scene file as a single declaration.
+- [SceneImport](SceneImport.md) - Imports a `.fbx`, `.glb` or `.gltf` scene file as a single declaration.
 - [Screen](Screen.md) - A named full-screen layer of UI drawn over the world: a pause menu, a settings page, a console, a score overlay.
 - [Screenshot](Screenshot.md) - Saves the frame drawn at a moment of the run as a PNG image, in a run that takes screenshots.
 - [ScrollPanel](ScrollPanel.md) - Runtime model that makes a band of UI rows scrollable and (optionally) collapsible.
-- [SdfVolume](SdfVolume.md) - A raymarched signed-distance-field volume. It occupies a world-space bounding box; a user-authored fragment shader sphere-traces an SDF inside the box, composites correctly with the surrounding scene through the depth buffer, and shades hits with the engine's lighting helpers.
-- [Shader](Shader.md) - Replaces how surfaces are shaded, and optionally how vertices are placed, with functions of your own. Written in HLSL, one source for every backend.
+- [SdfVolume](SdfVolume.md) - A raymarched signed-distance-field volume. A user-authored HLSL field is sphere-traced inside a world-space box, composited with the scene through the depth buffer, and shaded with the engine's lighting.
+- [Shader](Shader.md) - Replaces how surfaces are shaded, and optionally how vertices are placed, with HLSL functions of your own. One source serves every backend.
 - [SkinnedMesh](SkinnedMesh.md) - A skeletally animated mesh placed directly in the world.
 - [SkyRotation](SkyRotation.md) - Turns the whole celestial sphere: the sky, the image-based lighting it casts, every [`DirectionalLight`](DirectionalLight.md), and any [Prop](Prop.md) hung on it.
 - [Slider](Slider.md) - A settings row that sets a continuous value by dragging a handle along a track.
 - [Spawner](Spawner.md) - Periodically instantiates copies of an existing placement at this entity's position.
 - [SpotLight](SpotLight.md) - A cone-shaped local light: a point light restricted to the cone around `direction`, with a soft edge between `inner_angle` and `outer_angle`.
 - [Sprite](Sprite.md) - Screen-space 2D rectangle drawn as a UI overlay each frame.
-- [StatHud](StatHud.md) - Requests the default on-screen stats HUD: two rows of [`TextLabel`](TextLabel.md) chips with live engine stats, refreshed on a fixed interval and packed at the top-left of the window.
+- [StatHud](StatHud.md) - Requests the on-screen stats HUD: rows of [`TextLabel`](TextLabel.md) chips with live engine stats, packed at the top-left of the window.
 - [Story](Story.md) - A compiled branching story graph, played at runtime by the story system.
-- [StoryImport](StoryImport.md) - Imports a Markdown story file as a single declaration.
+- [StoryImport](StoryImport.md) - Imports a Markdown story file as a branching, click-through story (a visual-novel flow).
 - [StreamingConfig](StreamingConfig.md) - Enables and tunes asset streaming.
 - [Tabs](Tabs.md) - A strip of tabs sharing its width, one of them selected.
 - [Terrain](Terrain.md) - A rectangle of ground shaped by a height grid: rendered as a mesh with `material`, collided by physics, and covered by grass `layers`.

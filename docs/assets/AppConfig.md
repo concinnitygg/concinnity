@@ -4,37 +4,16 @@
 
 Names, identifies, and sizes the application.
 
-A `.jsonl` file that declares an `AppConfig` line of its own is an
-application. The file and what it includes declare at most one. It supplies the display
-name, bundle identifier, version, author, and icon that the export step
-reads when it packages the application for distribution (the archive and
-executable name, and on macOS the `.app` bundle metadata and icon). When
-the application declares no [Window](Window.md) title of its own, `name` also
-fills the window title, so it shows its own name in the title bar.
+A `.jsonl` file that declares an `AppConfig` is an application, and it
+declares at most one. Export reads its name, identifier, version, author and
+icon to package the application, and `name` is the default [Window](Window.md)
+title. Empty string fields mean unset.
 
-`icon` is a path to a source image (a square PNG, 512x512 or larger)
-relative to the root of the file holding the line; it is read by the
-packaging step and is not compiled into the world's data. `id` is a reverse-DNS bundle identifier
-(e.g. `gg.studio.mygame`); when left empty the export derives one from
-`name`. Empty string fields mean "unset".
+`home` sets where the application writes settings, saves, crash reports and
+caches: beside its data by default, or relative to it, or an absolute path.
 
-`home` chooses where the running application keeps what it writes: the
-settings file, the save files, crash reports, and the shader caches. Leave
-it empty and those sit beside the application's data, which is what a
-portable install wants. A relative path resolves against that same content
-directory, so `"state"` puts them in a `state/` subfolder; an absolute path
-is used verbatim. A read-only install that sets no `home` relocates them to
-a per-user directory on its own.
-
-`max_memory_mb` and `job_threads` are `0` for "auto", where the engine sizes
-both from the host machine. A non-zero value overrides that choice, clamped
-to what the machine can safely give.
-
-`frame_priority` decides which frame threads run ahead of the other
-applications on the machine; see [`FramePriority`].
-
-`headless` keeps an application that could draw from opening a window. One
-that draws nothing runs that way already.
+`max_memory_mb` and `job_threads` are `0` for auto. `headless` keeps the
+application from opening a window.
 
 ## Parameters
 

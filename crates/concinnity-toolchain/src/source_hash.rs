@@ -1,12 +1,5 @@
-// FNV-1a over a set of Rust sources, for a cache or container whose stored
-// bytes are a function of the code that produced them. Folding the hash into a
-// key means a change to any of those sources changes the key, so a stale entry
-// misses instead of being replayed, with no manually maintained version number.
-// Over-sensitivity (a comment edit invalidates entries) is deliberate: it can
-// only force a recompile, never a stale replay.
-//
-// Pure walk + hash; the environment reading and the `cargo::` directives live
-// in lib.rs.
+// FNV-1a over a set of Rust sources, folded into cache keys so any source change
+// misses instead of replaying stale entries.
 
 use std::path::{Path, PathBuf};
 

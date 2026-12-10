@@ -1,10 +1,6 @@
-// Pinning a step's heap allocations under a harness that runs other tests on
-// parallel threads.
-//
-// The allocation counters are process-wide, so one step's delta is only an
-// upper bound on its own cost. Concurrency can only add allocations, never hide
-// them, so stepping until one delta lands at or under the budget proves the
-// step's own cost is within it, while a regression never produces such a step.
+// Pinning a step's heap allocations while other tests run in parallel.
+// Concurrency only adds allocations, so stepping until one delta is within budget
+// proves the step's own cost is.
 
 use std::time::{Duration, Instant};
 

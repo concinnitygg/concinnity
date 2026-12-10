@@ -1,44 +1,13 @@
-//! DXR (DirectX Raytracing) acceleration structures for the hardware ray-traced
-//! reflection pass. Builds, from the shared static vertex / index buffers and the
-//! `DrawObject` + `InstancedCluster` lists, the bottom- and top-level
-//! acceleration structures (BLAS / TLAS) the inline-`RayQuery` reflection shader
-//! traces against, plus a per-instance geometry table the shader uses to fetch
-//! the hit triangle and shade it.
+//! DXR acceleration structures for the ray-traced reflection pass: a BLAS per
+//! static object and instanced cluster, a TLAS over their instances, and a
+//! geometry table the shader uses to fetch and shade hits. Rigid motion only
+//! moves TLAS instances. Mirrors `metal/raytrace.rs`.
 //!
-//! One triangle BLAS per participating static object (over its slice of the
-//! shared buffers) and one per instanced cluster; one TLAS instance per object
-//! and one per cluster instance (transform = the object/instance model matrix,
-//! `InstanceID` = the geometry-table index). The BLAS describe object-space
-//! geometry and never change for a rigid transform; only the TLAS instance
-//! transforms (and the geometry table's per-instance model matrices the shader
-//! shades with) move when a prop moves.
-//!
-//! Mirrors `metal/raytrace.rs`. Skinned geometry is added per frame
-//! (`rebuild_skinned`): a compute pass deforms each skinned object's bind-pose
-//! vertices into a model-space buffer, one BLAS per skinned object is
-//! built or refit over it, and the TLAS + geometry table are rebuilt over the
-//! persistent static/cluster BLAS plus the skinned tail.
-//!
-//! Every resource those two per-frame paths write lives in a ring rather than
-//! being allocated fresh: `skinned_ring` is one slot per frame in flight, keyed on
-//! `frame_idx`, `static_ring` advances a cursor one slot per dynamic-transform
-//! rebuild, and the build scratch both paths record over is one buffer per frame
-//! in flight too (see `ScratchRing`). All are rewritten in place and grown only on
-//! demand, so a steady scene allocates nothing after warm-up. The ring rule they
-//! rest on is that the frame-begin fence wait retires a slot's previous writer
-//! before the next one touches it -- sound for the skinned path because it runs on
-//! EVERY frame, and for the static path because its cursor advances per rebuild
-//! rather than per frame (a sparsely-moving scene traces one TLAS across many
-//! frames, so a frame-keyed slot could be reused while a live trace still reads
-//! it). See `SkinnedFrameRing` / `StaticFrameRing`. A topology refresh records
-//! over its own per-frame scratch ring and builds its new BLAS into spares its
-//! earlier orphans left in a `BlasPool`, allocating only when none fits; orphans
-//! the pool has no room for go to the allocator's deferred free (orphans waiting,
-//! when the refresh built no TLAS, for the next TLAS to publish). The static
-//! update refits the live TLAS while its instance layout holds, with a periodic
-//! full rebuild. The bookkeeping over all of it -- which draws
-//! and clusters the BLAS cover, the instance and geometry-table order, and when
-//! to update -- is the shared `AccelBook`.
+//! Skinned geometry is deformed and its BLAS built or refit each frame
+//! (`rebuild_skinned`). Everything the per-frame paths write lives in rings
+//! (`SkinnedFrameRing`, `StaticFrameRing`, `ScratchRing`), so a steady scene
+//! allocates nothing. Orphaned BLAS are reused through a `BlasPool`. The shared
+//! `AccelBook` tracks which draws the BLAS cover and when to update.
 
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::gfx::render_types::{DrawObject, InstancedCluster, SkinnedDrawObject};

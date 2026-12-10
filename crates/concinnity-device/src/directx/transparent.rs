@@ -912,12 +912,9 @@ pub(in crate::directx) struct TransparentSceneTargets {
     pub reflection_slots: GlassReflectionSlots,
 }
 
-// The world's transparent content: the pane and water assets with their
-// per-record planar slot assignment (aligned with each slice; `None` records
-// keep the probe/sky reflection, from `assign_planar_slots`, which numbers water
-// first), plus the draw slots carrying a see-through material. A mesh has no
-// planar slot -- it is curved, and the RT trace it takes is sharper than a
-// mirror render anyway.
+// The world's transparent content: pane and water assets with their planar
+// slot per record (`None` keeps probe or sky reflection), plus the draw slots
+// with see-through materials.
 #[derive(Clone, Copy)]
 pub(in crate::directx) struct TransparentContent<'a> {
     pub glass_panels: &'a [GlassPanel],
@@ -1225,22 +1222,14 @@ impl TransparentResources {
         }
     }
 
-    // True when the per-pixel RT pipelines are built (DXR-capable GPU + the DXC
-    // compile + RT root sig succeeded) for every live producer. Single-sources
-    // the "the transparent pass can trace" half of
-    // `DxContext::rt_transparent_active`: gating on the whole set is what keeps
-    // the RT choice a per-frame one rather than a per-producer one, so the planar
-    // mirror render the graph skips is never one a producer still needs.
+    // True when every live producer built its RT pipelines, so the RT choice stays
+    // per frame rather than per producer.
     pub(in crate::directx) fn rt_pipelines_ready(&self) -> bool {
         self.rt_root_sig.is_some() && self.producers.traces(false)
     }
 
-    // True when every live producer also built its textured RT pipeline, so the
-    // whole pass can take the bindless hit-shading variant. Like the flat gate
-    // this is all-or-nothing across producers: the two variants are built against
-    // the same root signature but the textured one additionally reads the pool
-    // table, and a per-producer split would leave one drawing under a pipeline
-    // the encoder's bind sequence does not match.
+    // True when every live producer also built its textured RT pipeline. All or
+    // nothing, so every producer matches the encoder's bind sequence.
     pub(in crate::directx) fn rt_textured_ready(&self) -> bool {
         self.producers.traces(true)
     }

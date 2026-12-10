@@ -195,12 +195,8 @@ pub(crate) fn start_runtime(mut runtime: Runtime) -> Result<(), WorldError> {
     Ok(())
 }
 
-// Report a renderer that refused, or a world that needs one this machine
-// cannot give it, on screen where one can be stood up. A machine with a GPU
-// reaches here when its driver refused, so the driver is what is actionable.
-//
-// The screen draws through the same backend that just failed, so it may well
-// fail too; that is the console fallback, matching the blob-load path.
+// Report a refused renderer on screen where possible, falling back to the
+// console if the screen fails too.
 fn report_render_failure(cause: &RenderError) {
     let message = format!(
         "This app could not start its renderer.\n\n{cause}\n\n\
@@ -226,6 +222,9 @@ fn finish_frame_captures(runtime: &mut Runtime) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use concinnity_engine::ecs::{Phase, PipelineContext, StepResult, System};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn default_directive_matches_build_profile() {
@@ -268,6 +267,44 @@ mod tests {
         assert!(
             matches!(&error, StartupError::MissingData { blob } if *blob == file),
             "{error:?}"
+        );
+    }
+
+    // Stops the world on its first step, counting the steps it saw.
+    #[derive(Debug)]
+    struct StopsAfterOne(Arc<AtomicUsize>);
+
+    impl System for StopsAfterOne {
+        fn step(&mut self, _: &mut PipelineContext<'_>) -> StepResult {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            StepResult::Stop
+        }
+    }
+
+    // A world with nothing to render takes the serial loop, which returns once
+    // a system stops the world rather than waiting for a window to close.
+    #[test]
+    fn a_world_that_draws_nothing_runs_serially_until_it_stops() {
+        let steps = Arc::default();
+        let mut runtime = Runtime::new();
+        runtime.world_mut().add_system(
+            Phase::Late,
+            "StopsAfterOne",
+            StopsAfterOne(Arc::clone(&steps)),
+        );
+        assert!(!runtime.render_mode().renders());
+
+        runtime.run().expect("the run ends cleanly");
+        assert_eq!(steps.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_refused_start_names_the_cause() {
+        let error = start_failure(&WorldError::AlreadyStarted);
+        assert_eq!(error.kind(), std::io::ErrorKind::Other);
+        assert!(
+            error.to_string().starts_with("failed to start app: "),
+            "{error}"
         );
     }
 

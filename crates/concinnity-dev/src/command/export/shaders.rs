@@ -30,9 +30,12 @@ pub(super) fn compile_shipped_shaders(
     Ok(bytes)
 }
 
-/// Write the compiled shaders into the bundle whose state tree is rooted at
-/// `root`.
-pub(super) fn write_shipped_shaders(shaders: &[u8], root: &Path) -> io::Result<()> {
+/// Write the compiled shaders, if the export compiled any, into the bundle
+/// whose state tree is rooted at `root`.
+pub(super) fn write_shipped_shaders(shaders: Option<&[u8]>, root: &Path) -> io::Result<()> {
+    let Some(shaders) = shaders else {
+        return Ok(());
+    };
     let path = StateTree::at(root).shipped_shaders_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;

@@ -20,20 +20,9 @@ use std::path::Path;
 
 use crate::authoring::world::WorldJsonlAsset;
 
-// The on-disk inputs an asset's `compile_payload` reads, and how they relate to
-// the payload cache's generic walk of the args JSON.
-//
-// `Extra` adds to what the walk finds: the walk stays a conservative safety net
-// that over-approximates the input set, and the asset contributes only the
-// paths the walk would miss.
-//
-// `Only` replaces the walk entirely and is the complete input set. Use it when
-// the walk over-approximates in a way that matters -- a Shader stage declaring
-// both an `.hlsl` and a `.glsl` source reads exactly one of them, so hashing
-// both makes an edit to the unused variant invalidate the other backend's
-// cached payload. The tradeoff is that the safety net is gone: an input this
-// list omits is not hashed at all, and a stale payload replays silently. Cover
-// each `Only` impl with a test asserting the set it reports.
+// The on-disk inputs an asset's `compile_payload` reads. `Extra` adds to what the
+// payload cache's args walk finds; `Only` replaces it and must be complete, so
+// cover each `Only` impl with a test.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SourceFiles {
     Extra(Vec<std::path::PathBuf>),
@@ -80,33 +69,14 @@ impl<'a> BuildCtx<'a> {
 pub(crate) trait BuildAsset {
     fn compile_payload(args: &serde_json::Value, ctx: &BuildCtx<'_>) -> std::io::Result<Vec<u8>>;
 
-    // The part of the compile target the payload depends on, as the cache key
-    // carries it, or `None` when identical inputs compile to one payload for
-    // any target. `Shader` and `SdfVolume` key on the whole set: one `.hlsl`
-    // file compiles to MSL text on one backend, DXIL on another and SPIR-V on
-    // the third. A scene `Texture` keys on how size classes are shaped where
-    // its targets take them.
-    //
-    // Assets that transport their source verbatim leave this `None`: identical
-    // bytes yield an identical payload and two backends may correctly share one
-    // cache entry.
+    // The part of the compile target the payload depends on, or `None` when
+    // identical inputs compile to one payload for any target.
     fn target_key(_ctx: &BuildCtx<'_>) -> Option<String> {
         None
     }
 
-    // The inputs this asset's `compile_payload` reads, relative to the payload
-    // cache's generic walk of the args JSON. The cache layer mixes a hash of
-    // each input into the per-asset cache key so an edit to one of them
-    // invalidates the cached payload.
-    //
-    // Default is `Extra(vec![])`: appropriate for assets whose only inputs are
-    // the args themselves, or whose source paths the generic walk already
-    // resolves. Override with `Extra` when `compile_payload` reads a file at a
-    // path the walk would miss, or with `Only` when the walk over-approximates
-    // (see `SourceFiles`).
-    //
-    // Return only paths that exist on disk. The cache silently drops paths it
-    // can't read, so returning a placeholder is safe but pointless.
+    // The inputs this asset's `compile_payload` reads, hashed into its cache key.
+    // Defaults to `Extra(vec![])`; see `SourceFiles`.
     fn source_files(_args: &serde_json::Value, _ctx: &BuildCtx<'_>) -> SourceFiles {
         SourceFiles::Extra(Vec::new())
     }

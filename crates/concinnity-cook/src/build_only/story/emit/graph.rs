@@ -12,12 +12,8 @@ use crate::build_only::story::model::{Gate, ImageDims, Stage, Story, VarOp};
 const WRAP_COLUMNS: usize = 72;
 
 // The compiled stage entry for a page or choice menu: the backdrop and
-// portrait images with their on-canvas rectangles, ready for the story
-// system to apply without any probing of its own. Portraits show at the
-// image's own pixel size against the reference canvas (scaled down only if
-// taller than the canvas), anchored to the canvas bottom; with cover fit the
-// canvas bottom sits at or below the window bottom at any aspect ratio, so
-// the image's bottom edge is never visibly cut off mid-air.
+// portraits with their canvas rectangles. Portraits are bottom-anchored at their
+// own pixel size, scaled down only if taller than the canvas.
 const PORTRAIT_LEFT_CENTER_X: f32 = 320.0;
 const PORTRAIT_CENTER_X: f32 = 640.0;
 const PORTRAIT_RIGHT_CENTER_X: f32 = 960.0;

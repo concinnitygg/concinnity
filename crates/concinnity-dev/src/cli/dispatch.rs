@@ -79,6 +79,7 @@ pub(super) fn dispatch(cli: &Cli, tree: &StateTree) -> std::io::Result<()> {
             out: args.out.clone(),
             format: args.format.into(),
             dmg: args.dmg,
+            no_shaders: args.no_shaders,
         }),
         Commands::Serve(args) => crate::serve(args.http, launch(&args.launch.args), tree),
         Commands::Vendor(args) => crate::vendor::vendor(&crate::vendor::VendorRequest {

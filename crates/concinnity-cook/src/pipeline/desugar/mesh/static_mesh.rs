@@ -47,12 +47,8 @@ impl ParsedSource {
     }
 }
 
-// Expand source-backed static Mesh assets in place: primitive `primitive_index`
-// of the source, or chunk `chunk_index` of its u16 split, lands in the asset's
-// inline `vertices` / `indices` args. A Mesh whose source is no format an
-// importer reads is left untouched. Each file is parsed once and each
-// primitive split once, since a large scene fans thousands of Mesh assets out
-// of one file.
+// Expand source-backed static Mesh assets in place into inline `vertices` and
+// `indices`. Each file is parsed once and each primitive split once.
 pub(in crate::pipeline) fn desugar_meshes(
     assets: &mut [WorldJsonlAsset],
     mesh_cache: &HashMap<String, MeshCacheEntry>,

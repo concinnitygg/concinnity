@@ -1,16 +1,7 @@
-// Per-asset cross-reference declarations for what a field type cannot state:
-// the polymorphic mesh sources, references inside enum variants (a behavior's
-// nodes, a blendspace's members), and required-ness (a missing mandatory field
-// is an authoring error, not an absent optional). Each such asset implements
-// `CrossReferenced`; the validator in `cross_reference.rs` resolves each
-// `RefKind` to the matching set of asset names and detects Prop parent cycles.
-// A field typed `Ref<T>` or with a resource handle is validated generically
-// from the registry's derived table instead (`validate_registry_refs`); an impl
-// here must not re-check one, or the problem reports twice.
-//
-// This is build-time-only authoring logic; the asset data structs it operates
-// on, and their runtime `Component` impls, live in
-// concinnity-engine.
+// Cross-reference declarations a field type cannot state: polymorphic mesh
+// sources, references inside enum variants, and required fields. `Ref<T>` and
+// handle fields are checked generically by `validate_registry_refs`, so an impl
+// here must not check them again.
 
 use crate::world_builder::Diagnostic;
 use concinnity_engine::components::{

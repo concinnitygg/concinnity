@@ -168,14 +168,9 @@ impl Schedule {
     }
 }
 
-// Assign queues, place each read run's transition, derive the cross-queue sync
-// points, and return the schedule relations. `dag[i]` lists pass `i`'s
-// successors.
-//
-// Assignment and placement depend on each other, so they are resolved as the
-// greatest fixed point: start with every compute pass that can overlap graphics
-// on the async queue and take passes back off until nothing moves. Each round
-// shrinks the async set, so it runs at most `n` times.
+// Assign queues, place each read run's transition, and derive the cross-queue
+// sync points. Resolved as a greatest fixed point that only shrinks the async
+// set, so it runs at most `n` rounds.
 pub(crate) fn schedule(
     passes: &mut [CompiledPass],
     dag: &[Vec<usize>],

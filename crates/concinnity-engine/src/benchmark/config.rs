@@ -20,40 +20,19 @@ const DEFAULT_PHASE_NAME: &str = "run";
 
 /// Customizes how a world is benchmarked.
 ///
-/// A world is benchmarked when it is launched with `bench`, whether it
-/// declares one of these or not. Without one the camera holds the pose the
-/// world starts it at for ten seconds after the warm-up, or, on a world with
-/// a [`Planet`](#planet), tours the planet as [`PlanetTour`](#planettour)
-/// describes. A config that authors any of its route (`start`, `travel`,
-/// `turn`, `boom`, `phases`, `drive`, `carry_from_seconds` or
-/// `carry_until_seconds`) keeps it unless
-/// it asks for the tour by `route`. The run says which route it took as it starts. Declaring one
-/// does nothing on an ordinary launch, so a world can ship its benchmark
-/// beside it.
+/// A world launched with `bench` is benchmarked whether or not it declares one.
+/// Without one the camera holds its starting pose for ten seconds, or on a
+/// world with a [`Planet`](#planet), tours it as [`PlanetTour`](#planettour)
+/// describes. Declaring one does nothing on an ordinary launch.
 ///
-/// A benchmarked run takes the camera away from the player: it holds still
-/// through the warm-up, then follows `travel` and `turn` from where it stood.
-/// The legs are the same ones a [`CameraTrack`](#cameratrack) takes, and played
-/// on the same fixed simulation clock, so a slower machine visits the same
-/// poses at the same times and simply samples fewer of them.
+/// After a warm-up the camera follows `travel` and `turn`, the same legs a
+/// [`CameraTrack`](#cameratrack) takes, on a fixed clock so every machine
+/// visits the same poses. With a `subject`, `travel` carries that [Prop](#prop)
+/// and `boom` frames it.
 ///
-/// With a `subject` the run films a [Prop](#prop) in third person, as a track
-/// with a subject does: `travel` carries the prop, `turn` aims the camera and
-/// `boom` frames the prop. `start` then places the prop, and the camera is
-/// framed from it as the boom says from the first frame.
-///
-/// The run is cut into `phases`, named stretches of time that the report
-/// gives one by one as well as whole, so a cost that belongs to one stretch
-/// says so instead of spreading itself thinly over the average. The run ends
-/// when the last phase does: a path shorter than that holds its last pose, and
-/// a longer one is cut off.
-///
-/// The report leads with frame time, because that is the number a player
-/// feels, and gives its median and tail percentiles rather than its mean: a
-/// mean hides exactly the stutter that matters. Beside it are the frame's CPU
-/// work and its GPU time, so a phase reads as CPU-bound or GPU-bound at a
-/// glance, and under it the render passes and the systems that owned each,
-/// with their shares.
+/// The run is cut into named `phases`, and ends when the last one does. The
+/// report gives frame time percentiles, CPU and GPU time, and per-pass costs
+/// for each phase and the whole run.
 ///
 /// ```rust
 /// # use concinnity_engine::components::{BenchmarkConfig, BenchmarkPhase, CameraTravel};

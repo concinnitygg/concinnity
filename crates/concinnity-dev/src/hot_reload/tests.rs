@@ -2176,11 +2176,6 @@ fn story_source_dirs_of_a_missing_world_is_empty() {
 }
 
 // decode backend-rejection sub-branches (poll_pending_assets)
-//
-// The static-mesh in-place and rebuild error paths are driven purely by the
-// RecordingBackend's failure toggles, so no real model file is needed. The
-// ColorLut and in-place skinned rejection paths have no matching toggle on the
-// shared RecordingBackend and are left uncovered here.
 
 #[test]
 fn poll_pending_assets_survives_an_in_place_mesh_rejection() {

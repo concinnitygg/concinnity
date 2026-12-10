@@ -1,13 +1,6 @@
-// The extern "C" surface cbindgen turns into the workspace's include/concinnity.h.
-//
-// A world's lifecycle inside a view the host owns: open, step, close. That is
-// the shape a platform whose OS owns the run loop needs, because the engine
-// never gets to run a loop of its own there. The host creates the view, opens
-// a world into it, and calls `cn_world_step` once per display refresh.
-//
-// Every cn_* function must be called from one thread, the one that owns the
-// view. GPU objects inside the world are not thread-safe; the mutex here stops
-// re-entrancy, it does not lift that requirement.
+// The extern "C" surface cbindgen turns into `include/concinnity.h`: open, step
+// and close a world inside a host-owned view. Every cn_* function must be called
+// from the thread that owns the view.
 
 use core::ffi::{CStr, c_void};
 use core::ptr::NonNull;

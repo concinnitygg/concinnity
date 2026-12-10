@@ -243,13 +243,7 @@ pub(super) fn story_source_dirs(world_jsonl_path: &Path) -> BTreeSet<PathBuf> {
     dirs
 }
 
-// Filter notify events down to those that should kick a reload. We don't
-// peek at the exact path against the map here because notify often reports
-// paths via temp files / rename sidecars; a coarse extension match is good
-// enough. `.cube` covers ColorLut sources, `.hdr` covers EnvironmentMap sources,
-// `.jsonl` covers the world file, `.md` covers StoryImport sources, `.bin`
-// covers a text `.gltf`'s external buffers, alongside the texture / mesh
-// extensions.
+// Filter notify events to those that should trigger a reload, by extension.
 pub(super) fn is_asset_event(event: &Event) -> bool {
     if !matches!(
         event.kind,

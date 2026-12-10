@@ -1,7 +1,5 @@
 # Tutorials
 
-Each tutorial uses the `concinnity` CLI and assumes it is installed.
+Each tutorial assumes the `concinnity` CLI is [installed](../install.md).
 
-- [From scene file to running app](import-a-scene.md): turn a downloaded
-  scene and an HDR sky into a running app with one `concinnity add` and one
-  `concinnity run`, using the Amazon Lumberyard Bistro.
+- [From scene file to running app](import-a-scene.md)

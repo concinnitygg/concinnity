@@ -1,11 +1,7 @@
-// The packing kernels as Vulkan runs them, on the path a device without
-// `VK_KHR_draw_indirect_count` takes: the commands zeroed, then the scan and
-// the scatter over status words and group counts laid out as the cull leaves
-// them. Every stream's list must be the one `render_types::compact` builds,
-// in record order, its count in its slot, and every command past the count a
-// zeroed no-op. A large cull scans more groups per stream than one scan pass
-// holds, carrying each pass's total into the next. The shadow cull ahead of
-// them must leave the status words and group counts the spec does.
+// The packing kernels on a device without `VK_KHR_draw_indirect_count`: every
+// stream's list must match `render_types::compact`, with its count in its slot
+// and every later command a zeroed no-op, including scans spanning several
+// passes.
 
 use ash::vk;
 use concinnity_engine::gfx::cull_status::CullStatus;
@@ -145,7 +141,7 @@ fn pack_and_check(records: u32) {
         return;
     };
     let device = &gpu.device;
-    let alloc = DeviceAllocator::new(&gpu.instance, gpu.physical_device, device, 2);
+    let queue = gpu.queue();
     let variants = variants(records);
     let status = status(records);
     let layout = StreamLayout {
@@ -161,14 +157,18 @@ fn pack_and_check(records: u32) {
         .map(|r| r.len() as usize)
         .sum::<usize>();
     let storage = vk::BufferUsageFlags::STORAGE_BUFFER;
-    let variants_buf = buffer(&alloc, bytemuck::bytes_of(&variants), storage);
-    let args_buf = buffer(&alloc, bytemuck::cast_slice(&draw_args(records)), storage);
+    let variants_buf = buffer(&queue.alloc, bytemuck::bytes_of(&variants), storage);
+    let args_buf = buffer(
+        &queue.alloc,
+        bytemuck::cast_slice(&draw_args(records)),
+        storage,
+    );
     let counts = group_counts(&status, CullStatus::DRAWN, &layout);
-    let counts_buf = buffer(&alloc, bytemuck::cast_slice(&counts), storage);
-    let status_buf = buffer(&alloc, bytemuck::cast_slice(&status), storage);
+    let counts_buf = buffer(&queue.alloc, bytemuck::cast_slice(&counts), storage);
+    let status_buf = buffer(&queue.alloc, bytemuck::cast_slice(&status), storage);
     let lists_bytes = indirect_buffer_bytes(commands);
     let lists_buf = buffer(
-        &alloc,
+        &queue.alloc,
         &vec![0xAB; usize::try_from(lists_bytes).expect("bytes")],
         super::compact::INDIRECT_USAGE,
     );
@@ -270,19 +270,11 @@ fn pack_and_check(records: u32) {
     // SAFETY: the writes name the live set and buffers above.
     unsafe { device.update_descriptor_sets(&writes, &[]) };
 
-    // SAFETY: family 0 is the one queue family `test_gpu` created a queue in.
-    let cmd_pool = unsafe {
-        device.create_command_pool(
-            &vk::CommandPoolCreateInfo::default().queue_family_index(0),
-            None,
-        )
-    }
-    .expect("command pool");
     // SAFETY: the pool is live.
     let cmd = unsafe {
         device.allocate_command_buffers(
             &vk::CommandBufferAllocateInfo::default()
-                .command_pool(cmd_pool)
+                .command_pool(queue.pool)
                 .command_buffer_count(1),
         )
     }
@@ -361,14 +353,12 @@ fn pack_and_check(records: u32) {
     unsafe { device.cmd_dispatch(cmd, records.div_ceil(64), 1, 1) };
     // SAFETY: as above.
     unsafe { device.end_command_buffer(cmd) }.expect("end");
-    // SAFETY: family 0, index 0 is the one queue `test_gpu` created.
-    let queue = unsafe { device.get_device_queue(0, 0) };
     let commands_to_run = [cmd];
     let submit = vk::SubmitInfo::default().command_buffers(&commands_to_run);
     // SAFETY: as above; the submit info borrows a live command buffer.
-    unsafe { device.queue_submit(queue, &[submit], vk::Fence::null()) }.expect("submit");
+    unsafe { device.queue_submit(queue.queue, &[submit], vk::Fence::null()) }.expect("submit");
     // SAFETY: the queue belongs to this device.
-    unsafe { device.queue_wait_idle(queue) }.expect("wait");
+    unsafe { device.queue_wait_idle(queue.queue) }.expect("wait");
 
     let read = |buffer: &PooledBuffer, offset: u64, len: usize| -> Vec<u32> {
         let offset = usize::try_from(offset).expect("offset");
@@ -433,8 +423,6 @@ fn pack_and_check(records: u32) {
 
     // SAFETY: the queue idled, so nothing created above is in use; each handle is destroyed
     // once.
-    unsafe { device.destroy_command_pool(cmd_pool, None) };
-    // SAFETY: as above.
     unsafe { device.destroy_descriptor_pool(pool, None) };
     // SAFETY: as above.
     unsafe { device.destroy_pipeline(scan, None) };
@@ -445,7 +433,7 @@ fn pack_and_check(records: u32) {
     // SAFETY: as above.
     unsafe { device.destroy_descriptor_set_layout(set_layout, None) };
     drop((variants_buf, args_buf, counts_buf, status_buf, lists_buf));
-    alloc.destroy();
+    queue.destroy(device);
 }
 
 // Records along x, a unit box each from `r - 150`, some hidden and some never
@@ -483,7 +471,7 @@ fn the_shadow_cull_counts_what_it_keeps_as_the_spec_does_on_gpu() {
         return;
     };
     let device = &gpu.device;
-    let alloc = DeviceAllocator::new(&gpu.instance, gpu.physical_device, device, 2);
+    let queue = gpu.queue();
     let records = 300;
     let (objects, args, expected) = shadow_records(records);
     let layout = StreamLayout {
@@ -494,15 +482,15 @@ fn the_shadow_cull_counts_what_it_keeps_as_the_spec_does_on_gpu() {
     };
     let storage = vk::BufferUsageFlags::STORAGE_BUFFER;
     let words = group_count_words(records);
-    let objects_buf = buffer(&alloc, bytemuck::cast_slice(&objects), storage);
-    let args_buf = buffer(&alloc, bytemuck::cast_slice(&args), storage);
+    let objects_buf = buffer(&queue.alloc, bytemuck::cast_slice(&objects), storage);
+    let args_buf = buffer(&queue.alloc, bytemuck::cast_slice(&args), storage);
     let counts_buf = buffer(
-        &alloc,
+        &queue.alloc,
         bytemuck::cast_slice(&vec![u32::MAX; words]),
         storage,
     );
     let status_buf = buffer(
-        &alloc,
+        &queue.alloc,
         bytemuck::cast_slice(&vec![u32::MAX; records as usize]),
         storage,
     );
@@ -604,19 +592,11 @@ fn the_shadow_cull_counts_what_it_keeps_as_the_spec_does_on_gpu() {
         exclude_end: 0,
         cam_pos: [0.0; 3],
     };
-    // SAFETY: family 0 is the one queue family `test_gpu` created a queue in.
-    let cmd_pool = unsafe {
-        device.create_command_pool(
-            &vk::CommandPoolCreateInfo::default().queue_family_index(0),
-            None,
-        )
-    }
-    .expect("command pool");
     // SAFETY: the pool is live.
     let cmd = unsafe {
         device.allocate_command_buffers(
             &vk::CommandBufferAllocateInfo::default()
-                .command_pool(cmd_pool)
+                .command_pool(queue.pool)
                 .command_buffer_count(1),
         )
     }
@@ -653,14 +633,12 @@ fn the_shadow_cull_counts_what_it_keeps_as_the_spec_does_on_gpu() {
     unsafe { device.cmd_dispatch(cmd, records.div_ceil(64), 1, 1) };
     // SAFETY: as above.
     unsafe { device.end_command_buffer(cmd) }.expect("end");
-    // SAFETY: family 0, index 0 is the one queue `test_gpu` created.
-    let queue = unsafe { device.get_device_queue(0, 0) };
     let commands_to_run = [cmd];
     let submit = vk::SubmitInfo::default().command_buffers(&commands_to_run);
     // SAFETY: as above; the submit info borrows a live command buffer.
-    unsafe { device.queue_submit(queue, &[submit], vk::Fence::null()) }.expect("submit");
+    unsafe { device.queue_submit(queue.queue, &[submit], vk::Fence::null()) }.expect("submit");
     // SAFETY: the queue belongs to this device.
-    unsafe { device.queue_wait_idle(queue) }.expect("wait");
+    unsafe { device.queue_wait_idle(queue.queue) }.expect("wait");
 
     let read = |buffer: &PooledBuffer, len: usize| -> Vec<u32> {
         // SAFETY: the queue idled, so the GPU no longer writes the host-visible, coherent buffer,
@@ -693,8 +671,6 @@ fn the_shadow_cull_counts_what_it_keeps_as_the_spec_does_on_gpu() {
 
     // SAFETY: the queue idled, so nothing created above is in use; each handle is destroyed
     // once.
-    unsafe { device.destroy_command_pool(cmd_pool, None) };
-    // SAFETY: as above.
     unsafe { device.destroy_descriptor_pool(pool, None) };
     // SAFETY: as above.
     unsafe { device.destroy_pipeline(cull, None) };
@@ -703,5 +679,5 @@ fn the_shadow_cull_counts_what_it_keeps_as_the_spec_does_on_gpu() {
     // SAFETY: as above.
     unsafe { device.destroy_descriptor_set_layout(set_layout, None) };
     drop((objects_buf, args_buf, counts_buf, status_buf));
-    alloc.destroy();
+    queue.destroy(device);
 }

@@ -1,9 +1,6 @@
-// The device's ID3D12PipelineLibrary, persisted across launches: loaded from
-// the runtime cache's per-adapter entry and consulted by every PSO creation.
-// Each PSO is stored under a hash of its bytecode, fixed-function state and
-// root signature, so any edit simply misses; a stale blob the driver rejects
-// is dropped and the launch runs cold. A thread-local, since every PSO build
-// funnels through here and a reload reuses the device.
+// The device's ID3D12PipelineLibrary, persisted per adapter across launches. Each
+// PSO is stored under a hash of its bytecode, state and root signature; a blob
+// the driver rejects is dropped.
 
 use concinnity_core::math::SaturatingFrom;
 use sha2::{Digest, Sha256};
@@ -317,11 +314,8 @@ fn hash_root(h: &mut Sha256, digest: Option<&[u8; ROOT_DIGEST_LEN]>) {
     }
 }
 
-// The library name for a graphics desc built over a root signature of digest
-// `root`: a hash over the stage bytecode, every fixed-function discriminator
-// the backend varies and the root signature, so any change to shaders, state
-// or bindings is a different name and misses rather than loading a PSO built
-// for others.
+// The library name for a graphics desc over a root signature of digest `root`: a
+// hash of its bytecode, fixed-function state and root signature.
 //
 // # Safety
 //

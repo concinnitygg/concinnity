@@ -741,12 +741,8 @@ impl VkContext {
         });
     }
 
-    // Copy each record's model into this frame's history slot. That slot was read
-    // by the G-buffer passes `frames_in_flight - 1` frames ago, so the write waits
-    // on those vertex reads and is released to the next frame's. The executor
-    // encodes it after the last G-buffer pass that reads the previous slot, which
-    // is what keeps a single frame in flight (one slot, read then rewritten)
-    // correct.
+    // Copy each record's model into this frame's history slot, after the last
+    // G-buffer pass that reads the previous slot.
     pub(in crate::vulkan) fn encode_model_history(&self, rec: &Recorder<'_>, frame_idx: usize) {
         let Some(history) = self.cull.model_history.as_ref() else {
             return;

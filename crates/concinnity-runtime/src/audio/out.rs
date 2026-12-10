@@ -78,7 +78,7 @@ pub(crate) struct KiraOut<B: Backend = DefaultBackend> {
 impl<B: Backend> std::fmt::Debug for KiraOut<B> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("KiraOut")
-            .field("emitters", &self.emitters.len())
+            .field("emitters", &self.emitters.iter().flatten().count())
             .field("voices", &self.voices.len())
             .finish_non_exhaustive()
     }

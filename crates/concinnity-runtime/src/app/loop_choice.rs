@@ -148,7 +148,64 @@ fn headless(world: World) -> Box<dyn Driver> {
 mod tests {
     use super::App;
     use concinnity_engine::components::{AppConfig, PhysicsConfig, TextLabel, Window};
-    use concinnity_engine::ecs::World;
+    use concinnity_engine::ecs::{Phase, PipelineContext, StepResult, System, World};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // Counts the steps it saw, stopping the world on its first when `stops`.
+    #[derive(Debug)]
+    struct Counts {
+        steps: Arc<AtomicUsize>,
+        stops: bool,
+    }
+
+    impl Counts {
+        fn new(steps: &Arc<AtomicUsize>, stops: bool) -> Self {
+            Self {
+                steps: Arc::clone(steps),
+                stops,
+            }
+        }
+    }
+
+    impl System for Counts {
+        fn step(&mut self, _: &mut PipelineContext<'_>) -> StepResult {
+            self.steps.fetch_add(1, Ordering::Relaxed);
+            if self.stops {
+                StepResult::Stop
+            } else {
+                StepResult::Continue
+            }
+        }
+    }
+
+    // A system added before the loop is chosen and one added after both land in
+    // the world the chosen loop runs.
+    #[test]
+    fn systems_join_the_world_before_and_after_the_loop_is_chosen() {
+        let before = Arc::default();
+        let after = Arc::default();
+        App::from_world(World::new())
+            .with_system(Phase::Late, "Before", Counts::new(&before, false))
+            .into_headless()
+            .with_system(Phase::Late, "After", Counts::new(&after, true))
+            .run()
+            .expect("the run ends");
+        assert_eq!(before.load(Ordering::Relaxed), 1);
+        assert_eq!(after.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_repeated_system_name_fails_the_run() {
+        let steps = Arc::default();
+        let result = App::from_world(World::new())
+            .into_headless()
+            .with_system(Phase::Late, "Twice", Counts::new(&steps, true))
+            .with_system(Phase::Late, "Twice", Counts::new(&steps, true))
+            .run();
+        assert!(result.is_err());
+        assert_eq!(steps.load(Ordering::Relaxed), 0, "nothing stepped");
+    }
 
     fn hello() -> TextLabel {
         TextLabel {

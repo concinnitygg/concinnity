@@ -1,16 +1,6 @@
-// OptionSelect expansion: a settings row. A setting with more than
-// two options expands to a dropdown (name + current value + a downward chevron
-// under one click region firing the setting's `open`, which opens a floating
-// option list at runtime); a setting with two options (an Off/On toggle) expands
-// to a `<`/`>` stepper (name + `<` + value + `>` over two regions stepping the
-// setting back and forward). The option count is read from the shared
-// registry in `concinnity_engine::settings`, so the row form always matches
-// the setting the engine will apply.
-//
-// The value label shows a placeholder here and is bound to the setting, so the
-// runtime shows the live value from the first frame. Names are prefixed with the OptionSelect's own name
-// so generated elements never collide with hand-authored assets, and every
-// element joins the OptionSelect's `screen`.
+// OptionSelect expansion: a settings row bound to its setting. More than two
+// options expand to a dropdown, two to a `<`/`>` stepper. Names are prefixed with
+// the OptionSelect's name.
 
 use crate::world_builder::Diagnostic;
 use concinnity_engine::components::{Binding, NamedAction, SettingVerb};
@@ -58,12 +48,8 @@ impl Expand for OptionSelect {
     }
 }
 
-// The Sprite/TextLabel child names an OptionSelect named `base` (for `setting`)
-// expands to (the elements a scroll panel reflows + clips with its row). The
-// HitRegions are excluded: they have no asset id and are reflowed by position.
-// The child set depends on the row form (dropdown vs stepper), so it takes the
-// setting key too. Locked to the expansion output by
-// `element_names_match_expansion`.
+// The Sprite and TextLabel names an OptionSelect expands to, for scroll panel
+// reflow. Locked by `element_names_match_expansion`.
 pub(in crate::ui) fn element_names(base: &str, setting: SettingKey) -> Vec<String> {
     if is_dropdown(setting) {
         vec![
@@ -150,13 +136,8 @@ fn expand_one(name: &str, s: &OptionSelect, setting: SettingKey, font_px: f32) -
         ];
     }
 
-    // Two options: a `<`/`>` stepper. Layout, left to right: the name fills the
-    // left part; then a `<` button, the value (left-aligned and display-only),
-    // and a `>` at the far right. Two non-overlapping click regions only -- `<`
-    // steps to the previous option, and everything to its right (value + `>`)
-    // steps to the next. Overlapping regions must be avoided: UiInputSystem
-    // keeps scanning after a setting action fires (it returns no StepResult), so
-    // two regions hit by one click would both fire and cancel out.
+    // Two options: a `<`/`>` stepper. The two click regions must not overlap, since
+    // one click would fire both and cancel out.
     let sw = s.stepper_width;
     let next_x = ctrl_x + sw;
 

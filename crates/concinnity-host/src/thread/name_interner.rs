@@ -1,20 +1,6 @@
-// The build-time name -> dense id table, storing each name's bytes once.
-//
-// The obvious shape -- a `Vec<String>` for id -> name beside a
-// `HashMap<String, u32>` for name -> id -- holds every name twice and charges
-// two heap blocks for it. On a twenty thousand asset world that is forty
-// thousand live blocks, and it was half of the engine's small-block footprint.
-//
-// Here the names are concatenated into one blob and addressed by span, so
-// id -> name is an index and the heap holds a fixed handful of blocks whatever
-// the name count. The map cannot key on a borrow into the blob without making
-// the struct self-referential, so it keys on the name's hash and resolves the
-// rest by comparing against the blob: a bucket is the ids whose names hash
-// alike, which is one id except on a true hash collision. `InlineVec` keeps
-// that ordinary case off the heap too.
-//
-// Ids are handed out in insertion order and never derived from a hash, so the
-// declaration order a build depends on does not move with the hasher.
+// The build-time name -> dense id table, storing every name once in a single
+// blob addressed by span. The map keys on the name's hash and compares against
+// the blob. Ids follow insertion order, never the hash.
 
 use concinnity_core::math::SaturatingFrom;
 use std::collections::HashMap;

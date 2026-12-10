@@ -19,27 +19,16 @@ use super::state::{
     DecodedTexture,
 };
 
-// Trigger a hot-reload pass. Spawns at most two worker threads: one for the
-// IBL convolution (when an EnvironmentMap is declared) and one for the rest
-// of the captured catalog (textures, ColorLut, file-backed Mesh /
-// SkinnedMesh decode). The decode work is CPU-bound (PNG/JPEG inflate, glTF
-// parse, vertex normalization) and used to stall the render thread for
-// several seconds on a 43-texture / 14-mesh world; moving it off-thread lets
-// the render loop keep drawing while the worker runs. [`poll_pending_assets`]
-// + [`poll_pending_envmap`] drain the workers' results on a later frame and
-// dispatch them through the matching backend `update_*` calls (those are
-// fast, single MTL buffer / texture swaps).
+// Trigger a hot-reload pass on up to two worker threads, one for the IBL
+// convolution and one for everything else. `poll_pending_assets` and
+// `poll_pending_envmap` apply the results on a later frame.
 pub(crate) fn reload_assets(state: &AssetHotReloadState) {
     spawn_asset_decode_worker(state);
     spawn_envmap_worker(state);
 }
 
-// Spawn the texture + ColorLut + Mesh + SkinnedMesh decode worker if any
-// source catalog carries entries. The previous batch's receiver is
-// consulted first: if a decode is already in flight, this pass logs and
-// skips. Sources are cloned into the worker closure so the worker has no
-// reference back to AssetHotReloadState's storage and the render thread keeps
-// mutating its own copies freely.
+// Spawn the asset decode worker if any source is captured, unless one is already
+// in flight.
 #[expect(
     clippy::let_underscore_must_use,
     reason = "a dropped receiver means the asset state went away and no longer wants the batch"
@@ -169,14 +158,9 @@ fn spawn_envmap_worker(state: &AssetHotReloadState) {
     }
 }
 
-// Worker body: re-decode every captured source from disk and pack the
-// results into a `DecodedAssetBatch`. Per-entry failures are logged at
-// `error` and counted in `decode_failures` but never abort the rest of the
-// batch: a half-written file is picked up on the next reload when the
-// writer finishes. `parsed_glb_cache` amortizes `parse_glb` across every
-// texture / mesh / skinned mesh that shares the same `.glb` (the showcase
-// world fans 43 textures + 35 meshes out of a single 43 MB ABeautifulGame
-// chess set, so without the cache the parse cost dominates the worker).
+// Worker body: re-decode every captured source into a `DecodedAssetBatch`.
+// Failures are logged and counted without aborting the batch, and each `.glb` is
+// parsed once.
 pub(super) fn decode_asset_batch(
     textures: &[TextureSourceEntry],
     color_lut: Option<ColorLutSource>,
@@ -381,14 +365,8 @@ pub(super) fn decode_asset_batch(
     batch
 }
 
-// Refresh `SkinnedMeshSourceEntry`s' captured `vertex_base` / `vertex_count`
-// / `index_count` from the post-rebuild layouts returned by
-// [`concinnity_engine::render::backend::RenderBackend::rebuild_skinned_geometry`]. Entries
-// whose `skinned_index` is not in `layouts` are left untouched (the backend
-// did not include them in the rebuild), but a typical Metal rebuild
-// returns one layout per slot since the whole shared buffer is re-laid out,
-// so every entry gets refreshed. Extracted from the apply path so the
-// (testable) mutation is independent of the backend call.
+// Refresh skinned entries' captured vertex and index ranges from the post-rebuild
+// layouts. Entries missing from `layouts` are left alone.
 pub(super) fn apply_skinned_layouts_to_entries(
     entries: &mut [SkinnedMeshSourceEntry],
     layouts: &[backend::SkinnedSlotLayout],
@@ -406,29 +384,9 @@ pub(super) fn apply_skinned_layouts_to_entries(
     }
 }
 
-// Try to receive a completed off-thread asset decode batch and push every
-// item through the matching backend `update_*` call. Called every frame from
-// `GraphicsSystem::step`; cheap when nothing is in flight (a Mutex lock +
-// `None` check). Per-item dispatches:
-//
-// - Textures → `update_texture_slot` / `update_normal_map_slot`.
-// - ColorLut → `update_color_lut`.
-// - Static Meshes → `update_mesh_geometry` per draw slot when the slot's
-//   init-time vertex / index counts (and per-LOD counts) still match the
-//   re-imported geometry; otherwise the whole entry's
-//   `DrawGeometryUpdate`s are accumulated and applied in a single
-//   `rebuild_static_geometry` call after the in-place loop.
-// - SkinnedMeshes → `update_skinned_mesh_geometry` per slot when the
-//   slot's init-time vertex / index counts still match the re-imported
-//   geometry; otherwise the whole entry's
-//   `SkinnedDrawGeometryUpdate`s are accumulated and applied in a single
-//   `rebuild_skinned_geometry` call after the in-place loop. Joint-count
-//   changes resize the backend's per-slot joint-matrix buffers via
-//   `update_skinned_skeleton` and queue a `PendingSkeletonUpdate` for the
-//   next `GraphicsSystem::step` to refresh the ECS-owned `SkeletonPose`.
-//
-// Returns `true` when a batch was applied (success or failure), `false`
-// when still waiting or nothing scheduled.
+// Apply a completed asset decode batch through the backend's `update_*` calls,
+// rebuilding geometry where sizes changed and queueing skeleton changes for the
+// ECS. Returns `true` when a batch was applied.
 pub(crate) fn poll_pending_assets(
     state: &mut AssetHotReloadState,
     backend: &mut dyn backend::RenderBackend,
@@ -483,12 +441,8 @@ pub(crate) fn poll_pending_assets(
     true
 }
 
-// Try to receive a completed off-thread EnvironmentMap convolution and push
-// the payload to the backend. Called every frame from `GraphicsSystem::step`;
-// cheap when nothing is in flight (a Mutex lock + `None` check). Returns
-// `true` when something was consumed (success or failure) so the caller can
-// log a single line per result; `false` when still waiting or nothing
-// scheduled.
+// Push a completed EnvironmentMap convolution to the backend. Returns `true` when
+// a result was consumed.
 pub(crate) fn poll_pending_envmap(
     state: &AssetHotReloadState,
     backend: &mut dyn backend::TextureUploads,

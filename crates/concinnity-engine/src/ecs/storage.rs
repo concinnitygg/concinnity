@@ -1,13 +1,6 @@
-// The closed-world component-storage macro. From `field => type, id` triples it
-// generates the column-backed storage struct, the access trait resolving a type
-// to its column and id, and the generic operations.
-//
-// The struct owns the `JoinIndex` by entity id, kept in sync by every
-// structural edit; a swap-remove must patch the moved row's owner.
-//
-// `define_components!` calls this for the storage half. A type the list does
-// not name gets its column from `ExtColumns` under the same `ComponentId`, so
-// `column` is fallible and a read treats a missing column as empty.
+// The closed-world component-storage macro: from `field => type, id` triples, the
+// column-backed storage struct, its access trait and generic operations. Types the
+// list does not name live in `ExtColumns`, so `column` is fallible.
 
 /// Generate a component storage for a fixed set of component types: one
 /// `Column<T>` per type, the entity allocator, the shared change tick, the join

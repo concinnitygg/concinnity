@@ -14,13 +14,8 @@ const BUILTIN_LAYERS: [&str; 4] = ["world", "prop", "character", "trigger"];
 // An interaction group is 32 bits: the built-ins plus at most 28 more.
 const MAX_USER_LAYERS: usize = 32 - BUILTIN_LAYERS.len();
 
-// A `collider` object's `shape`, when present, must be a recognized shape
-// name. Shared by the Prop and TriggerVolume checks.
-//
-// Typing the field means the bake rejects an unknown name on its own, but only
-// as one aborted deserialize naming neither the asset nor the aliases. This
-// runs in the batch check instead, so a world hears about every bad shape at
-// once and in the words an author can act on.
+// A `collider`'s `shape`, when present, must be a recognized name. Checked here so
+// every bad shape reports at once with the asset named.
 pub(crate) fn check_collider_shape(
     ty: &str,
     name: &str,

@@ -1,13 +1,5 @@
-// The `SettingKey` reference page: every setting a player can change at
-// runtime, grouped as the settings menu groups them, with its options, what it
-// needs, the asset field it overrides (whose documented meaning, default and
-// apply timing it takes), and what each quality preset allows.
-//
-// The settings come from `SettingKey` and the settings registry, the prose from
-// the rustdoc of the engine types the page describes, the field descriptions
-// from the asset reference pages, and the preset table from the
-// `QualityCeiling` tiers, so the page follows the engine without a hand-kept
-// list.
+// The `SettingKey` reference page: every runtime setting, grouped as the settings
+// menu groups them, with its options, overridden field and preset limits.
 
 use concinnity_core::platform::Platform;
 use concinnity_engine::ecs::schema::{Body, Documented, Schema};

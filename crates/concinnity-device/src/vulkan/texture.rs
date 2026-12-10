@@ -1615,3 +1615,6 @@ pub(super) fn create_hdr_snapshot(
     )?;
     Ok(GpuImage::from_pooled(pooled, view))
 }
+
+#[cfg(test)]
+mod tests;

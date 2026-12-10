@@ -1,11 +1,5 @@
-// Where a built-in program's artifact comes from: the copy an export shipped
-// when it was compiled from this exact source, else the shader cache's, else a
-// compile, which the cache then keeps for the next launch. Every backend
-// fetches its built-ins through this one path.
-//
-// The match is on the source digest rather than on hot-reload being off: an
-// unedited shader takes the shipped artifact whichever way it was assembled,
-// and an edited one is recompiled.
+// Where a built-in program's artifact comes from: the exported copy when its
+// source digest matches, else the shader cache, else a fresh compile.
 
 use std::borrow::Cow;
 

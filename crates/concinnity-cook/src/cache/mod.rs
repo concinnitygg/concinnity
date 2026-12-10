@@ -1,44 +1,14 @@
-//! The build cache: what a cook produced for its own later runs, all of it in
-//! the one segment a host anchors.
+//! The build cache: expensive, deterministic cook outputs (IBL convolutions,
+//! scene imports, asset [`thumbnails`]) stored under a hash of their inputs
+//! (`key`) in the one segment a host anchors.
 //!
-//! Some assets are expensive to compile -- the `EnvironmentMap` IBL convolution
-//! alone is hundreds of millions of float ops per build -- and a scene import
-//! re-parses a source file that may run to gigabytes. Both are deterministic
-//! functions of a small set of inputs, so the inputs are hashed into a key
-//! (`key`) and the output is stored under it. A later build that produces the
-//! same key reuses what is stored instead of doing the work again. The baked
-//! asset previews ([`thumbnails`]) ride the same segment on the same terms:
-//! cook renders them, so cook stores them, though the editor is what reads
-//! them back.
+//! A build writes only this segment, so it never touches a running app's. The
+//! index is read on first lookup and the segment replaced by `flush`, so stores
+//! land in memory and the file is written once. The cook binary's identity rides
+//! the segment header (`identity`), so a segment from another binary is dropped.
 //!
-//! One file per writer role is the rule the layout is built on. A build writes
-//! this segment and nothing else, the running application writes its own, so a
-//! cook against a live editor never touches the file that editor is writing.
-//! Two builds may still share this one, and the segment survives that: an index
-//! reads from the file it indexed, so the loser of a race loses entries rather
-//! than publishing the wrong bytes under the right key.
-//!
-//! The file is touched at the two moments the design allows and no others: the
-//! index is read when the first lookup needs it, and the segment is replaced by
-//! `flush` when the work producing it finishes. In between, a hit seeks to
-//! the one entry it wants and a store lands in memory, so a compile that stores
-//! for every asset costs one write rather than one per asset. That is also what
-//! makes the concurrent-store race structurally impossible: nothing writes the
-//! file while the compile is running.
-//!
-//! What produced an entry is not part of its key. The identity of the cook
-//! binary rides the segment header instead (`identity`), so a segment an
-//! older binary wrote is dropped whole rather than replayed against code that
-//! moved.
-//!
-//! Every operation is best-effort: a miss, an unreadable segment, or a failed
-//! write all leave the caller to compile normally, so the cache can never break
-//! or corrupt a build. Deleting `cache/` at any point costs recomputation and
-//! nothing else.
-//!
-//! Which file the segment is is not this module's business: a host [anchors]
-//! the one it resolved from its own state tree. Until one does, every operation
-//! here is a miss and every asset compiles.
+//! Every operation is best-effort, and deleting `cache/` only costs
+//! recomputation. Until a host [anchors] a segment, every lookup misses.
 //!
 //! [anchors]: anchor
 

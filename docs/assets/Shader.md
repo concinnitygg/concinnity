@@ -3,91 +3,69 @@
 # Shader
 
 Replaces how surfaces are shaded, and optionally how vertices are placed,
-with functions of your own. Written in HLSL, one source for every
-backend.
+with HLSL functions of your own. One source serves every backend.
 
-**A Shader is entirely optional.** The engine ships its own lighting and
-projection and uses them for every draw a Shader does not claim, so a world
-that wants standard lighting declares no Shader at all. The shadow pass and
-the depth pre-pass are engine-internal and take no Shader stage; enable or
-size shadows with `map_size` in [Shadows](Shadows.md).
+A Shader is optional: draws it does not claim use the engine's own lighting
+and projection.
 
 # The two hooks
 
-A Shader file defines a function, not an entry point. The engine owns every
-entry point, binding and pipeline on every backend, and calls the world's
-functions from inside its own:
+Each file defines a function, not an entry point; the engine calls it from
+its own pipeline:
 
 ```hlsl
 // the `fragment` file, required
 float4 shade(VertexOut v, GpuObjectData od);
 
-// the `vertex` file, optional; without one the engine projects the vertex itself
+// the `vertex` file, optional
 VertexOut transform(float4x4 model, float3 pos, float3 normal, float3 tangent,
                     float3 color, float2 uv);
 ```
 
-`shade` returns the surface's linear-light color with alpha. `od` is the
-surface's material record whichever path drew it: `tint_roughness`,
-`emissive_metallic`, `albedo_index`, `normal_index`, `emissive_map_index`,
-`orm_map_index` and `bb_max_alpha_cutoff.w` are the fields a surface
-reads. `transform` receives the model matrix and the model-space
-attributes, after skinning for a [`SkinnedMesh`](SkinnedMesh.md) and per
-instance for an [`InstancedProp`](InstancedProp.md), and returns the projected
-vertex; the engine's own is `project_vertex`, so a displacement is
+`shade` returns linear color with alpha. `od` is the surface's material
+record: `tint_roughness`, `emissive_metallic`, `albedo_index`,
+`normal_index`, `emissive_map_index`, `orm_map_index` and
+`bb_max_alpha_cutoff.w`. `transform` receives model-space attributes and
+returns the projected vertex, so a displacement is
 `return project_vertex(model, pos + offset, normal, tangent, color, uv);`.
-The same `transform` places the surface's depth, normal and motion for the
-screen-space effects. Its motion comes from the returned `world_pos`, not
-its clip-space `position`, found by running it again with the previous
-frame's model, position, `VIEW.elapsed` and camera position, so a
-displacement should depend on nothing else that changes between frames.
+Motion vectors rerun `transform` with the previous frame's inputs, so a
+displacement should depend only on those inputs and `VIEW.elapsed`.
 
-Those effects (ambient occlusion, screen-space reflections and global
-illumination, and an upscaler's depth) see the surface the material
-record describes: its alpha cutout, normal map and roughness. A `discard`
-or a normal or roughness of `shade`'s own changes the lit color only.
+Both files compile inside the engine's main-pass source, so they declare no
+bindings, registers, attributes or varyings of their own. A `shade` must not
+read `v.object_id`; the record is `od`. The screen-space effects see the
+material record's cutout, normal map and roughness, so a `discard` or a
+custom normal or roughness changes only the lit color.
 
-Both files are compiled inside the engine's own main-pass source, so they
-see the same vocabulary the engine's shading uses and declare no layout,
-binding, register, attribute or varying of their own:
+Both hooks can call:
 
-- `shade_surface(v, od)`: the engine's PBR lighting, so
-  `return shade_surface(v, od) * tint;` starts from it.
+- `shade_surface(v, od)`: the engine's PBR lighting.
 - `project_vertex(model, pos, normal, tangent, color, uv)`: the engine's
   projection.
-- `material_param(index)`: parameter `index`, 0 to 7, of the `params` the
-  surface's [Material](Material.md) sets, from either hook; 0 for a surface
-  drawn without a material.
-- `pool_sample(index, uv)`: a texture from the world's pool by the record's
-  index.
+- `material_param(index)`: parameter `index`, 0 to 7, of the
+  [Material](Material.md)'s `params`.
+- `pool_sample(index, uv)`: a texture from the world's pool.
 - `decode_normal_map(rg)`: a tangent-space normal from a normal-map texel.
 - `shadow_factor_cascaded(world_pos, view_depth, screen_xy)`: the sun's
-  cascaded shadow term.
+  shadow term.
 - `environment_specular(probe_mask_all(), world_pos, reflected, roughness,
-  radiance)`: the reflection environment for a surface of `roughness` into
-  `radiance`, false where the world has neither a reflection probe nor an
-  environment map.
+  radiance)`: the reflection environment.
 - `irradiance_sample(normal)`: the diffuse environment.
-- `light_distance_attenuation(dist, range)`: the share of a point light's
-  intensity left `dist` meters away.
+- `light_distance_attenuation(dist, range)`: point light falloff.
 - `VIEW`: the view block, with `vp`, `view_mat`, `elapsed`, `cam_x` /
   `cam_y` / `cam_z` and `sky_rot`.
 - `LIGHTS`: the light block, with `dir[]`, `pt[]`, `num_dir`, `num_pt` and
   `ambient_intensity`.
 - `SKY_DIR(d)`: a world direction in the environment map's frame.
 
-`VertexOut` is the engine's varying block: `position` (clip), `world_pos`,
-`normal`, `tangent`, `bitangent`, `uv`, `view_depth` and `color`. A `shade`
-must not read `v.object_id`; the record is `od`.
+`VertexOut` holds `position`, `world_pos`, `normal`, `tangent`, `bitangent`,
+`uv`, `view_depth` and `color`.
 
 # Parameters from the Material
 
-A Shader declares no inputs of its own. Each [Material](Material.md) instead
-carries eight numbers, its `params`, which `material_param(0)` through
-`material_param(7)` read for the surface being drawn, so one Shader can be
-set up differently by every material that uses it. What each parameter
-means is the Shader's to decide, and worth a comment at the top of its
-file:
+Each [Material](Material.md) carries eight `params`, read with
+`material_param(0)` through `material_param(7)`, so one Shader can be set up
+differently by each material:
 
 ```hlsl
 // material_param(0): glow strength, material_param(1): pulses per second
@@ -100,39 +78,17 @@ float4 shade(VertexOut v, GpuObjectData od)
 
 # More than one Shader
 
-The first declared Shader is the world's default: everything renders with it
-unless a [Material](Material.md) names another one through its `shader` field.
-A world draws with at most 64 shader buckets: one per Shader, the default
-included, plus the grass variants below.
+The first declared Shader is the world's default; a [Material](Material.md)
+names another through its `shader` field. A world has at most 64 shader
+buckets, and a Shader whose ground grows grass takes 2 to 4 extra.
 
-- **Instanced, skinned, and voxel-chunk draws always use the world default.**
-  A Material naming a Shader cannot be used by an
-  [`InstancedProp`](InstancedProp.md), a [`SkinnedMesh`](SkinnedMesh.md), or a
-  [`VoxelWorld`](VoxelWorld.md); give those a Material without one.
-- **Grass takes variants of its Shader.** A Shader whose ground grows grass
-  (a [Terrain](Terrain.md) with `layers`, or any [Planet](Planet.md), whose ground
-  draws with the world default) takes 2 more buckets: the ground and grass
-  canopy seen far away, and the ground alone. In a world with a Planet it takes
-  4: each of those with and without the planet's own sky. The renderer picks
-  between them per draw, and only where they look the same.
+[`InstancedProp`](InstancedProp.md), [`SkinnedMesh`](SkinnedMesh.md) and
+[`VoxelWorld`](VoxelWorld.md) draws always use the world default, so the build
+fails if their Material names a Shader. Planar reflections also draw with the
+world default.
 
-Planar reflections are the one case with no build-time signal: a surface
-reflected in a mirror is drawn with the world default Shader regardless of
-its Material. Reflection probe cubes capture it the same way.
-
-A Shader referenced only by materials belonging to one [Scene](Scene.md) is
-owned by that scene: its pipeline is built when the scene loads (behind the
-loading screen, alongside that scene's textures and meshes) and released when
-the scene unloads. A Shader used across scenes, or by the world default,
-loads at startup.
-
-# Compilation
-
-`cn cook` compiles both files for the backend it cooks for and stores the
-result in the world; a player needs no shader compiler. A file that fails
-to compile, or omits its hook, fails the build naming the Shader and the
-hook, with each compiler error reported at its file and line; a compiler
-warning is logged the same way and the build goes on.
+`cn cook` compiles both files, so a player needs no shader compiler. A file
+that fails to compile fails the build with each error at its file and line.
 
 ## Parameters
 

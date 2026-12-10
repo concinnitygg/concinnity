@@ -1,10 +1,5 @@
-// Bindings checked against the world: each one names a value the world has,
-// and each use fits that value. A `var:` binding names a declared variable (or,
-// in a world without a `Variables` table, one a behavior uses); a `state:`
-// binding names a value a `UiStateValues` declares; a setting is stepped and
-// set as its row allows. An action's op, a slider's value, and what a widget
-// selects, shows, or edits must fit the value's type, and a slider region
-// fires no action. A list a widget shows is one a `UiStateValues` names.
+// Bindings checked against the world: each names a value the world has, and each
+// use fits that value's type.
 
 use std::collections::{HashMap, HashSet};
 

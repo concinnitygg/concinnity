@@ -1,11 +1,6 @@
-// A standalone window that reports a fatal startup error and offers a Quit
-// button, for failures the user can act on but the log cannot reach them with.
-//
-// It deliberately depends on nothing but the device layer and an embedded glyph
-// atlas: no world, no schedule, no blob, no compiled assets. The errors it
-// reports are failures to load exactly that data, so anything it needed from
-// there would be unavailable at the moment it is needed. When the window cannot
-// be created the caller keeps its original console-and-exit path.
+// A standalone window that reports a fatal startup error with a Quit button. It
+// depends only on the device layer and an embedded atlas, since the errors it
+// reports are failures to load world data.
 
 use concinnity_engine::components::Window;
 use concinnity_engine::ecs::FontHandle;
@@ -98,5 +93,107 @@ fn run_loop(backend: &mut dyn RenderBackend, message: &str, fonts: &FontSet) {
         if dismissed(&input, hovered) {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use concinnity_engine::components::{InputKey, KeyEvent};
+    use concinnity_engine::input::snapshot::InputSnapshot;
+    use concinnity_engine::render::backend::error::RenderError;
+    use concinnity_engine::render::backend::recording::{Call, SharedRecording, recording_backend};
+
+    const MESSAGE: &str = "world data is missing";
+
+    fn fonts() -> FontSet {
+        let builtin = crate::render::builtin_font::load(FONT_HANDLE).expect("baked atlas");
+        let mut fonts = FontSet::default();
+        fonts.insert(FONT_HANDLE, builtin.loaded);
+        fonts
+    }
+
+    // Run the loop until it returns, after `state` primes the backend, and
+    // count the frames it drew.
+    fn run(state: impl FnOnce(&SharedRecording)) -> usize {
+        let (recorded, mut backend) = recording_backend();
+        state(&recorded);
+        run_loop(&mut backend, MESSAGE, &fonts());
+        recorded.lock().draw_frames()
+    }
+
+    fn with_input(input: InputSnapshot) -> usize {
+        run(|r| r.lock().next_input = input)
+    }
+
+    #[test]
+    fn a_closed_window_ends_the_screen_before_it_draws() {
+        assert_eq!(run(|r| r.lock().window_closed = true), 0);
+    }
+
+    // The frame is drawn before the input is read, so a dismissal still shows
+    // the screen once, with the message on it.
+    #[test]
+    fn escape_and_enter_dismiss_after_one_frame() {
+        let escape = InputSnapshot {
+            escape: true,
+            ..Default::default()
+        };
+        assert_eq!(with_input(escape), 1);
+        let enter = InputSnapshot {
+            key_events: vec![KeyEvent::press(InputKey::Enter)],
+            ..Default::default()
+        };
+        assert_eq!(with_input(enter), 1);
+    }
+
+    #[test]
+    fn the_frame_carries_the_message_text_without_a_camera() {
+        let (recorded, mut backend) = recording_backend();
+        recorded.lock().next_input = InputSnapshot {
+            escape: true,
+            ..Default::default()
+        };
+        run_loop(&mut backend, MESSAGE, &fonts());
+        let s = recorded.lock();
+        assert!(s.saw(&Call::UpdateView(concinnity_engine::transform::IDENTITY)));
+        let Some(Call::DrawFrame { text_calls, .. }) = s.last_draw_frame() else {
+            panic!("one frame was drawn");
+        };
+        assert!(text_calls > 0, "the header, message and Quit draw as text");
+    }
+
+    // A click is tested against the Quit button this frame laid out, so a
+    // click over it dismisses on the frame it lands.
+    #[test]
+    fn a_click_on_quit_dismisses() {
+        let fonts = fonts();
+        let (w, h) = (1280.0, 720.0);
+        let screen = error_screen::build(MESSAGE, w, h, &fonts, FONT_HANDLE, false);
+        let (x, y) = (0..720)
+            .flat_map(|y| (0..1280).map(move |x| (x as f32, y as f32)))
+            .find(|&(x, y)| screen.quit_hit(x, y))
+            .expect("the Quit button is on screen");
+        let click = InputSnapshot {
+            left_click: true,
+            mouse_x: x,
+            mouse_y: y,
+            ..Default::default()
+        };
+        let frames = run(|r| {
+            let mut s = r.lock();
+            s.logical_size = (w, h);
+            s.next_input = click;
+        });
+        assert_eq!(frames, 1);
+    }
+
+    // A screen that cannot draw closes instead of spinning on the failure.
+    #[test]
+    fn a_failed_draw_ends_the_screen() {
+        let frames = run(|r| {
+            r.lock().fail_draw = Some(RenderError::Other("gone".to_string()));
+        });
+        assert_eq!(frames, 1);
     }
 }

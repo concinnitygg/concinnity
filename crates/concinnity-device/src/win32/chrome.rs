@@ -7,13 +7,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_THICKFRAME,
 };
 
-// Style for a windowed window. Dropping the title bar means dropping
-// `WS_CAPTION`, and Windows draws the close / minimize / maximize buttons
-// inside it, so they go too -- unlike macOS, where the traffic lights float
-// over the content and survive. `WS_THICKFRAME` keeps the resize border and
-// `WS_SYSMENU` keeps the taskbar / Alt+Space close route, so the window is
-// still resizable and closable even though it cannot be dragged by a caption
-// it no longer has.
+// Style for a windowed window. Without a title bar Windows also drops the caption
+// buttons; `WS_THICKFRAME` and `WS_SYSMENU` keep it resizable and closable.
 pub(crate) fn windowed_style(title_bar: bool) -> WINDOW_STYLE {
     if title_bar {
         WS_OVERLAPPEDWINDOW

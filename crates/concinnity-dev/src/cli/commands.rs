@@ -460,6 +460,10 @@ pub(crate) struct ExportArgs {
     /// Also produce a .dmg wrapping the .app (macOS-only)
     #[arg(long)]
     pub(crate) dmg: bool,
+
+    /// Ship no precompiled shaders, leaving a native player to compile them
+    #[arg(long, hide = true)]
+    pub(crate) no_shaders: bool,
 }
 
 // Argument-parsing tests. The engine-launching dispatch and the Metal re-exec
@@ -704,6 +708,7 @@ mod tests {
         assert_eq!(e.out, "dist");
         assert_eq!(e.format, BundleFormatArg::Zip);
         assert!(!e.dmg);
+        assert!(!e.no_shaders);
     }
 
     #[test]
@@ -907,6 +912,7 @@ mod tests {
             "--format",
             "dir",
             "--dmg",
+            "--no-shaders",
         ])
         .unwrap();
         let Commands::Export(e) = &cli.command else {
@@ -919,5 +925,6 @@ mod tests {
         assert_eq!(e.out, "build");
         assert_eq!(e.format, BundleFormatArg::Dir);
         assert!(e.dmg);
+        assert!(e.no_shaders);
     }
 }

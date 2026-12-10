@@ -1,18 +1,6 @@
 // World-shape rules: structural constraints over the expanded world that no
-// single asset's args can express. Stage-B validation (`check_world`)
-// runs every rule here after expansion, so the checks see the world exactly as
-// it will be baked: a rule that a build-time pass fills (the renderable
-// contract, filled by companion injection) holds for any world that triggers
-// the fill, and a violation always means the declared assets themselves
-// conflict. Each rule documents its filler; a rule with no filler is a pure
-// authoring constraint.
-//
-// The rules are driven by the registry's structural metadata (the `singleton`
-// flag), so the expansion passes, the editor, and these assertions share one
-// source of truth. Reference RESOLUTION is not a shape rule: every reference
-// field the registry derives is resolved generically by the cross-reference
-// validator (`validate_registry_refs`); the rules here judge relationships
-// between assets that already resolve.
+// single asset's args can express. Reference resolution lives in the
+// cross-reference validator.
 
 use crate::world_builder::Diagnostic;
 use std::collections::HashSet;
@@ -100,12 +88,7 @@ fn check_initial_screens(assets: &[WorldJsonlAsset], errors: &mut Vec<Diagnostic
     }
 }
 
-// A Screen's `focus` must reference a TextField on that same screen: an input
-// on another screen is not even visible while this one is up, so focusing it
-// would send keystrokes off-screen. An unowned (global) input is allowed. No
-// filler. Existence of the focus target is covered by the generic registry-ref
-// resolution in the cross-reference validator; this rule only judges
-// ownership, so a dangling focus reports once.
+// A Screen's `focus` must name a TextField on that screen or a global one.
 fn check_focus_ownership(assets: &[WorldJsonlAsset], errors: &mut Vec<Diagnostic>) {
     let screens = names_of_type(assets, RegisteredType::Screen);
     for screen in assets
@@ -160,13 +143,8 @@ fn check_renderable_contract(assets: &[WorldJsonlAsset], errors: &mut Vec<Diagno
     }
 }
 
-// The renderer gives every shader bucket its own pipeline and its own indirect
-// command region per draw pass. Every Shader is a bucket, and one under which a
-// surface grows grass (a Terrain's layers, a Planet's ground, which streams
-// under the default) takes its grass variants too: the canopy and the ground,
-// each with and without a Planet's sky in a world with a Planet. Mirrors the
-// renderer's `BucketPlan`. No filler: the count is exactly what the world
-// declares.
+// Each Shader is a renderer bucket, plus its grass variants where grass grows
+// under it. Mirrors the renderer's `BucketPlan`.
 fn check_shader_budget(assets: &[WorldJsonlAsset], errors: &mut Vec<Diagnostic>) {
     let shaders: Vec<&str> = assets
         .iter()

@@ -130,12 +130,8 @@ pub(crate) fn primary_display_probe() -> Option<DisplayProbe> {
     })
 }
 
-// Holds the monitor on the user's chosen mode while the window is in
-// (borderless) fullscreen. Owned by each backend's context; `reconcile` runs
-// once per frame from `window::frame_tick` (after the message pump), so a
-// mode chosen in any window mode, a later fullscreen entry, and a menu-driven
-// exit all converge on the right monitor state. Cheap when nothing changed
-// (two field compares).
+// Holds the monitor on the chosen mode while the window is fullscreen.
+// `reconcile` runs once per frame and is cheap when nothing changed.
 pub(crate) struct FullscreenDisplayMode {
     // The user's chosen mode, or None to leave the monitor alone.
     desired: Option<DisplayMode>,

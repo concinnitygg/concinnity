@@ -84,6 +84,9 @@ pub(crate) struct ExportOptions<'a> {
     pub format: BundleFormat,
     /// Also wrap the `.app` in a `.dmg` (macOS only).
     pub dmg: bool,
+    /// Ship no precompiled shaders, leaving a native player to compile them.
+    /// The browser player has no compiler, so a web export refuses this.
+    pub no_shaders: bool,
 }
 
 /// Package a built application into a distributable bundle: the player and the
@@ -97,11 +100,13 @@ pub(crate) fn export(options: &ExportOptions<'_>) -> io::Result<()> {
         out,
         format,
         dmg,
+        no_shaders,
     } = options;
     let app = AppChoice {
         target,
         name: name.as_deref(),
         version: version.as_deref(),
+        shaders: !*no_shaders,
     };
     let out_dir = Path::new(out);
     let make_zip = *format == BundleFormat::Zip;
@@ -109,6 +114,12 @@ pub(crate) fn export(options: &ExportOptions<'_>) -> io::Result<()> {
     let destination = export_destination(platform.as_deref())?;
     if dmg && destination == Destination::Web {
         return Err(dmg_unsupported());
+    }
+    if *no_shaders && destination == Destination::Web {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "--no-shaders cannot export for the web: the browser player has no shader compiler",
+        ));
     }
     match destination {
         Destination::Web => web::export(&app, out_dir, make_zip).map(drop),
@@ -123,15 +134,18 @@ pub(crate) fn export_web_folder(target: &Target<'_>, out_dir: &Path) -> io::Resu
         target,
         name: None,
         version: None,
+        shaders: true,
     };
     web::export(&app, out_dir, false)
 }
 
-// The application an export builds, and the name and version overrides.
+// The application an export builds, the name and version overrides, and
+// whether its shaders are precompiled.
 struct AppChoice<'a> {
     target: &'a Target<'a>,
     name: Option<&'a str>,
     version: Option<&'a str>,
+    shaders: bool,
 }
 
 // What building an application for an export produced.
@@ -139,8 +153,8 @@ struct Built {
     meta: AppMeta,
     // The project's data directory, holding the built blobs.
     data_dir: PathBuf,
-    // The shaders compiled for the player's platforms.
-    shaders: Vec<u8>,
+    // The shaders compiled for the player's platforms, unless the export skipped them.
+    shaders: Option<Vec<u8>>,
 }
 
 // Build `app` like `cn cook` (validating, compiling, writing the blobs and
@@ -155,7 +169,14 @@ fn build_app(app: &AppChoice<'_>, targets: PlatformSet) -> io::Result<Built> {
             "no project state directory to read the built blobs from",
         )
     })?;
-    let shaders = compile_shipped_shaders(targets, &read_world_programs(&data_dir)?)?;
+    let shaders = if app.shaders {
+        Some(compile_shipped_shaders(
+            targets,
+            &read_world_programs(&data_dir)?,
+        )?)
+    } else {
+        None
+    };
 
     let content = fs::read_to_string(&world_path)?;
     let root = crate::project::content_root();

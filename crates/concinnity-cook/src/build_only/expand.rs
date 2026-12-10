@@ -192,12 +192,8 @@ impl ExpandReport {
     }
 }
 
-// Run all expansion passes in order. Mutates the asset list in place and
-// reports what the injection passes added. `root` is the content root a
-// scene import's source resolves against; presets are looked up by name under
-// its `assets/`.
-// Returns an error only when a hard failure occurs (e.g. prefab cycle or
-// missing prefab reference).
+// Run all expansion passes in order, reporting what the injection passes added.
+// `root` is the content root imports and presets resolve against.
 pub(crate) fn expand_world(
     assets: &mut Vec<serde_json::Value>,
     root: Option<&Path>,

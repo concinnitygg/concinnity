@@ -30,12 +30,8 @@ pub(super) struct RuntimeHandoff<'a> {
 }
 
 impl GraphicsSystem {
-    // Build the backend for this world. A live editor swap may have parked the
-    // pre-edit world's backend as a `PendingBackend`: it reloads the new world
-    // in place, keeping the window and device, when it can hot-swap and the
-    // swapchain config (pixel format, frames in flight, EDR) is unchanged.
-    // Otherwise it is idled and dropped, and a new backend is built (a rare
-    // one-frame flash). DirectX and Vulkan report no hot-swap config.
+    // Build the backend for this world, reusing an editor swap's `PendingBackend` in
+    // place when it can hot-swap with an unchanged swapchain config.
     #[cfg_attr(
         not(test),
         expect(

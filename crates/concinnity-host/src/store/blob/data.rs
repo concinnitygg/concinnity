@@ -10,12 +10,8 @@ use concinnity_engine::error::PayloadError;
 
 use super::BlobLayout;
 
-// State of one blob file's payload section.
-//
-// `Unloaded` is the lazy state of an overflow blob: its file is on disk but has
-// not been read yet. `Loaded` holds the resident bytes. `Released` means a
-// system deliberately freed the payload after consuming it -- reads then error
-// rather than reload, since the data is known to be no longer needed.
+// State of one blob file's payload section: `Unloaded` (on disk, not yet read),
+// `Loaded`, or `Released` (freed after use; reads error).
 enum BlobSlot {
     // overflow blob not yet read, at this file path
     Unloaded(std::path::PathBuf),

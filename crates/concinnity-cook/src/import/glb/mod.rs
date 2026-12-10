@@ -170,13 +170,9 @@ struct SkinnedNode<'a> {
     pub skin: gltf::Skin<'a>,
 }
 
-// The `skin_index`-th node in `doc` carrying both a mesh and a skin, counted
-// in node declaration order. Shared by the skinned-mesh and animation
-// importers so both resolve against the same skeleton.
-//
-// The selector counts skinned NODES, not entries in the glTF `skins` array:
-// exporters share one skin across every mesh bound to an armature, so a
-// character's body and hair typically differ only by node.
+// The `skin_index`-th node carrying both a mesh and a skin, in declaration order.
+// It counts nodes, not `skins` entries, since exporters share one skin across an
+// armature's meshes.
 fn skinned_node<'a>(
     doc: &'a GltfDoc,
     source: &str,

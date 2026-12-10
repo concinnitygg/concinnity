@@ -80,15 +80,10 @@ unsafe impl Send for SendableCmdList {}
 // keeps the `ParallelCtxRef<'a>` spelling at the directx call sites.
 pub(super) type ParallelCtxRef<'a> = parallel_ctx::ParallelCtxRef<'a, DxContext>;
 
-// SAFETY: see the module doc above for the complete audit of interior-mutable
-// state reachable during `encode_pass_into`: atomics (draw-call accumulator,
-// deformed-primed gate), state touched only on the main thread around the
-// fan-out (model history, particle state, frame-stage cells, cloud schedule),
-// and state a single pass owns during the fan-out (G-buffer previous VP,
-// upscaler cells, the cloud noise-build latch).
-// The upload rings and the device allocator stay on the main thread. D3D12
-// device-derived objects are thread-safe for shared read, and each worker
-// records into a distinct command list from a distinct allocator.
+// SAFETY: the module doc audits the interior-mutable state reachable during
+// `encode_pass_into`: atomics, state touched only on the main thread around the
+// fan-out, and state a single pass owns. D3D12 device objects are thread-safe for
+// shared read, and each worker records into its own command list and allocator.
 unsafe impl parallel_ctx::ParallelEncodeCtx for DxContext {}
 
 // Index into the per-pass `pass_allocators` / `pass_cmd_lists` pools

@@ -28,12 +28,8 @@ fn job_resource_kind(rt: RegisteredType) -> concinnity_engine::ecs::ResourceKind
         .expect("a resource job carries a resource type")
 }
 
-// Per-asset state recorded by `probe_mesh_payload_cache`. `key` is the cache key
-// computed from the asset's pre-desugar args; `bytes` is `Some` when the
-// cache already held a compiled payload for that key. On a hit, the desugar
-// pass skips the .glb parse for this asset; on a miss, compile_and_pack
-// stores the freshly compiled payload under the same `key` so the next
-// build's probe can re-use it.
+// Per-asset state from `probe_mesh_payload_cache`: the cache `key`, and the cached
+// `bytes` on a hit.
 #[derive(Clone)]
 pub(in crate::pipeline) struct MeshCacheEntry {
     pub(in crate::pipeline) key: String,
@@ -228,12 +224,8 @@ pub(in crate::pipeline) fn compile_and_pack_payloads(
         })
         .collect();
 
-    // Compile component and resource payloads in parallel, both streams at
-    // once, on a pool sharing this thread's name and handle tables. Each job is
-    // independent (it reads only its own args and produces its own payload
-    // bytes) and the payload cache is content-addressed, so concurrent hits and
-    // stores never collide. Each collect follows its job order, so packing
-    // below stays deterministic.
+    // Compile component and resource payloads in parallel. Jobs are independent and
+    // the cache is content-addressed, and each collect keeps job order.
     let cache_hits = AtomicUsize::new(0);
     let stage = progress.stage(
         BuildStage::Compile,
@@ -348,13 +340,8 @@ pub(in crate::pipeline) fn compile_and_pack_payloads(
         });
     }
 
-    // Pack payloads by ownership group: the global set first (blob 0 onward),
-    // then each scene's exclusive set starting at a fresh blob, so a scene's
-    // payloads are contiguous and stay unread until the scene loads. Within a
-    // group, component payloads pack before resource payloads, both in their
-    // stream order. One packer, so every group addresses the same blob space;
-    // record order in the metadata streams is unchanged (locators are
-    // per-record, so packing order is independent).
+    // Pack payloads by ownership group: the global set first, then each scene's set
+    // from a fresh blob so it stays unread until the scene loads.
     let mut packer = PayloadPacker::new(max_blob_bytes);
     let mut resource_locators: Vec<Option<concinnity_engine::ecs::PayloadLocator>> =
         vec![None; resource_pending.len()];

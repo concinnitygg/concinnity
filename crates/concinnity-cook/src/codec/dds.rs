@@ -1,11 +1,5 @@
-// Decodes a DDS container. Only the legacy (non-DX10) header and the three
-// fourCC formats the asset set uses are handled: DXT1 (BC1), DXT5 (BC3), and
-// ATI2 (BC5). A DX10 extended header is rejected with a clear message rather
-// than silently misread.
-//
-// `decode_dds` returns the top mip decoded to RGBA8 (the legacy path).
-// `decode_dds_blocks` reads the container's block-compressed mip chain for
-// passthrough into the compressed texture payload.
+// Decodes a legacy DDS container in DXT1, DXT5 or ATI2. DX10 headers are
+// rejected.
 
 use concinnity_engine::bake::block_decode;
 use concinnity_engine::bake::texture::{MAX_MIP_LEVELS, TextureFormat, TextureMip};

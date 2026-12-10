@@ -1,10 +1,6 @@
-// Regions that record what is inside them and resist nothing. The sweep hands
-// this stage their pairs sorted by slot; it measures each (`overlap`),
-// remembers last step's answers (`track`), and adds pass-throughs (`swept`).
-//
-// A pair is re-measured only when a body moved or was edited since, so a
-// settled world stays cheap; the marks start set. The queues are reserved and
-// capped, and overflow is counted rather than grown.
+// Regions that record what is inside them and resist nothing. A pair is
+// re-measured only when a body moved or changed, and queue overflow is counted
+// rather than grown.
 
 mod overlap;
 pub(super) mod swept;

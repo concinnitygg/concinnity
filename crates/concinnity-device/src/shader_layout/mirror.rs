@@ -205,12 +205,9 @@ fn check_coverage(mirror: &Mirror, shader: &StructLayout, out: &mut Vec<String>)
     }
 }
 
-// The CPU upload has to cover the block the shader binds: no shader member may
-// sit past the bytes the CPU uploads. Two shapes pass besides an exact match:
-// the shader's declared extent stops short of a longer Rust struct (the DirectX
-// leg reports blocks unrounded, and some declarations are partial views), and
-// a block rounded up to 16 bytes over a Rust struct that is exactly the
-// members' extent.
+// The CPU upload must cover the block the shader binds. Besides an exact match,
+// the shader's extent may stop short of a longer Rust struct, or round up to 16
+// bytes over one that is exactly the members' extent.
 fn check_size(mirror: &Mirror, shader: &StructLayout, out: &mut Vec<String>) {
     let block = shader.size;
     let extent = shader.extent();
@@ -298,5 +295,122 @@ mod tests {
     #[test]
     fn a_shader_that_stops_short_of_the_rust_struct_passes() {
         assert!(size_findings(288, 276, 276).is_empty());
+    }
+
+    // The CPU side keeps `pos` and `near` apart where the shader packs them
+    // into one float4, and carries a tail the shader never reads.
+    #[repr(C)]
+    struct Probe {
+        pos: [f32; 3],
+        near: f32,
+        color: [f32; 4],
+        tail: [f32; 4],
+    }
+
+    fn declared(fields: &[(&str, usize, usize)]) -> StructLayout {
+        StructLayout {
+            fields: fields
+                .iter()
+                .map(|&(name, offset, size)| Field {
+                    name: name.to_string(),
+                    offset,
+                    size,
+                })
+                .collect(),
+            size: fields.iter().map(|&(_, o, s)| o + s).max().unwrap_or(0),
+        }
+    }
+
+    fn packed() -> StructLayout {
+        declared(&[("pos_near", 0, 16), ("color", 16, 16)])
+    }
+
+    // One finding, containing `needle`.
+    fn assert_finds(findings: &[String], needle: &str) {
+        assert!(
+            findings.iter().any(|f| f.contains(needle)),
+            "no finding mentions `{needle}`: {findings:?}"
+        );
+    }
+
+    #[test]
+    fn a_packed_mirror_with_an_unread_tail_matches() {
+        let m = mirror!(Probe => "Probe" { [pos, near] => ["pos_near"], color, [tail] => [], });
+        assert_eq!(drift(&m, &packed()), Vec::<String>::new());
+    }
+
+    // A lane list that skips a field leaves those bytes unchecked, and one that
+    // stops early leaves the struct's tail unaccounted for.
+    #[test]
+    fn lanes_that_do_not_tile_the_struct_are_reported() {
+        let skips = mirror!(Probe => "Probe" { [pos, near] => ["pos_near"], [tail] => [], });
+        let findings = drift(&skips, &packed());
+        assert_finds(
+            &findings,
+            "Probe.tail sits at 32 but the previous field ends at 16",
+        );
+        assert_finds(
+            &findings,
+            "Probe.color is declared in the shader but no Probe field",
+        );
+
+        let short = mirror!(Probe => "Probe" { [pos, near] => ["pos_near"], color, });
+        let findings = drift(&short, &packed());
+        assert_eq!(
+            findings,
+            vec!["Probe is 48 bytes but its lanes account for 32".to_string()]
+        );
+    }
+
+    // Bytes marked as beyond the shader must really be beyond every member it
+    // declares, or a shader-side addition there would go unchecked.
+    #[test]
+    fn an_unread_tail_the_shader_now_declares_is_reported() {
+        let m = mirror!(Probe => "Probe" { [pos, near] => ["pos_near"], color, [tail] => [], });
+        let grown = declared(&[("pos_near", 0, 16), ("color", 16, 16), ("extra", 32, 16)]);
+        let findings = drift(&m, &grown);
+        assert_finds(
+            &findings,
+            "Probe.tail is marked as bytes the shader does not cover",
+        );
+        assert_finds(
+            &findings,
+            "Probe.extra is declared in the shader but no Probe field",
+        );
+    }
+
+    #[test]
+    fn a_lane_naming_an_undeclared_member_is_reported() {
+        let m = mirror!(Probe => "Probe" { [pos, near] => ["pos_near"], color, [tail] => [], });
+        let renamed = declared(&[("pos_near", 0, 16), ("tint", 16, 16)]);
+        let findings = drift(&m, &renamed);
+        assert_finds(
+            &findings,
+            "Probe.color maps to `color`, which Probe does not declare",
+        );
+        assert_finds(
+            &findings,
+            "Probe.tint is declared in the shader but no Probe field",
+        );
+    }
+
+    // A lane's shader run must be one contiguous span of members.
+    #[test]
+    fn a_shader_run_with_a_gap_is_reported() {
+        let m = mirror!(Probe => "Probe" {
+            [pos, near] => ["pos", "near"],
+            color,
+            [tail] => [],
+        });
+        let gapped = declared(&[("pos", 0, 12), ("near", 16, 4), ("color", 20, 12)]);
+        let findings = drift(&m, &gapped);
+        assert_finds(
+            &findings,
+            "Probe members `pos`..`near` are not contiguous: `near` sits at 16 after byte 12",
+        );
+        assert_finds(
+            &findings,
+            "Probe.color covers bytes 16..32 but Probe.color covers 20..32",
+        );
     }
 }

@@ -1,12 +1,5 @@
-// A manifold's normal constraints solved together instead of one after
-// another. An impulse at one corner of a box changes the approach speed at the
-// others, and under an impact a point-at-a-time sweep hands the first corner
-// the whole approach speed and throws the body.
-//
-// `Coupling` holds what a unit impulse at each point does to the approach
-// speed at every point, turning the manifold into one small system with
-// non-negative impulses. Projected passes run until the manifold agrees with
-// itself, and only the settled totals are applied.
+// A manifold's normal constraints solved together, so an impact does not throw a
+// body by resolving one corner at a time. Only the settled totals are applied.
 
 use super::contact::MAX_MANIFOLD_POINTS;
 use super::math::Vec3;

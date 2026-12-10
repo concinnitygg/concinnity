@@ -76,16 +76,8 @@ fn radius((min, max): Bounds) -> Option<f32> {
     (radius.is_finite() && radius > 0.0).then_some(radius)
 }
 
-// Build a Camera3D framed to look at the center of `bounds` from slightly above
-// and in front. Returns `None` for a degenerate (empty) scene: there is
-// nothing to frame, so the runtime falls back to whatever Camera3D the world
-// authored (or none at all).
-//
-// FOV is fixed at 60 degrees vertical and the orbit distance fits the bounding
-// sphere at that FOV, with a 1.4x margin so the scene doesn't touch the frame
-// edges. Works for any scale: a 0.5 m chess board and a 50 m building both land
-// in view from a sensible viewpoint. The near plane keeps the Camera3D default so
-// the camera can fly up close, and the fly speed scales with the scene.
+// Build a Camera3D framed on `bounds` at a 60 degree vertical FOV with a 1.4x
+// margin, or `None` for an empty scene. Fly speed scales with the scene.
 pub(super) fn framed_camera(prefix: &str, bounds: Option<Bounds>) -> Option<serde_json::Value> {
     let (min, max) = bounds?;
     let radius = radius((min, max))?;

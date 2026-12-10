@@ -330,12 +330,8 @@ impl Runtime {
         self.launch_args().graphics_api
     }
 
-    // Point the runtime-writable state (`settings`, `saves/`, the
-    // shader caches) at the world's `AppConfig.home`. Runs before
-    // `world.start(SYSTEMS)`, which is where the systems that capture a save
-    // directory are built, and before anything reads the settings file. An
-    // empty `home` leaves the tree the host built, which is what keeps the
-    // writability redirect a shipped player performs for itself in force.
+    // Point runtime-writable state at the world's `AppConfig.home`, before systems
+    // start or settings are read. An empty `home` keeps the host's tree.
     fn install_home(&mut self) {
         match self.home_dir() {
             Ok(None) => {}
@@ -396,12 +392,9 @@ impl Runtime {
         self.world.insert_resource(tree);
     }
 
-    // Compute the process thread + memory budgets from the host machine and the
-    // world's `AppConfig` overrides, size the shared job pool, and publish both
-    // as world resources (read by the API and, later, the streaming
-    // budget enforcement). Runs before `world.start(SYSTEMS)` so the pool is sized
-    // before the first system uses it. Idempotent: a second start (the editor's
-    // live rebuild) recomputes the same values and the pool sizing no-ops.
+    // Compute the thread and memory budgets from the machine and `AppConfig`, size
+    // the job pool, and publish both as world resources before systems start.
+    // Idempotent across an editor rebuild.
     fn install_budgets(&mut self) {
         let config = self
             .world

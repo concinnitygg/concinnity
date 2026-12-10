@@ -1,9 +1,5 @@
-// Renders an asset type's doc body: field type phrases, parameter bullets,
-// enum value lists, and cross-reference link rewriting.
-//
-// Works on plain descriptors, so the prose rendering is unit-testable away from
-// the schema walk that produces them. Page assembly from the finished bodies
-// lives in `page.rs`.
+// Renders an asset type's doc body: field type phrases, parameter bullets, enum
+// value lists, and link rewriting.
 
 use concinnity_engine::ecs::asset_fields::{ApplyClass, ParamMeta};
 use std::collections::HashMap;
@@ -243,13 +239,8 @@ pub(super) fn render_values(values: &[EnumValue]) -> String {
     s
 }
 
-// Rewrite a doc body's cross-references to documented types into the relative
-// `](Name.md)` form, so they cross-link when browsed as plain markdown. Two
-// source forms are recognized, resolving through `name_for_slug`:
-//   - a hand-written `[Text](#slug)` anchor (the single-page workaround), and
-//   - an idiomatic rustdoc shortcut link `[Type]` (no target), where `Type` is
-//     a documented name.
-// Anything that does not resolve to a documented type is left untouched.
+// Rewrite `[Text](#slug)` and bare `[Type]` links to documented types into the
+// relative `](Name.md)` form. Anything unresolved is left alone.
 pub(super) fn rewrite_doc_links(doc: &str, name_for_slug: &HashMap<String, String>) -> String {
     let names: std::collections::HashSet<&str> =
         name_for_slug.values().map(String::as_str).collect();

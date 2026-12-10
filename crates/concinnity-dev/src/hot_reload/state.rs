@@ -59,13 +59,8 @@ pub(crate) struct DecodedColorLut {
     pub source: String,
 }
 
-// One decoded static `Mesh`, ready for the render thread to dispatch into
-// either an in-place [`concinnity_engine::render::backend::RenderBackend::update_mesh_geometry`]
-// per draw slot or a queued
-// [`concinnity_engine::render::backend::RenderBackend::rebuild_static_geometry`] when any
-// LOD slice's size changed. `entry_idx` indexes into the entries of the source
-// map it came from (file-backed or procedural) so the applier can look up its
-// draws, for fan-out to every `Prop` that shares the mesh.
+// One decoded static `Mesh`, applied in place per draw slot or by a geometry
+// rebuild when a size changed. `entry_idx` indexes its source map.
 #[derive(Debug)]
 pub(crate) struct DecodedMesh {
     pub entry_idx: usize,
@@ -144,25 +139,9 @@ pub(crate) struct AssetHotReloadState {
     // The driver's reload signals, raised by the `notify` watcher and the
     // `reload-assets` verb and taken by [`run_frame`].
     pub signals: Arc<ReloadSignals>,
-    // In-flight EnvironmentMap convolution. `Some(receiver)` while a
-    // worker thread is computing the irradiance + prefilter payload;
-    // [`poll_pending_envmap`] picks the result up on a later frame and
-    // pushes it through `backend.update_environment_map`. The convolution
-    // is CPU-bound and takes seconds at default sizes: running it on the
-    // render thread previously stalled the frame loop, so the reload now
-    // spawns a worker and the render thread keeps drawing while it runs.
-    // `Mutex` for interior mutability behind the `&AssetHotReloadState`
-    // access pattern; contention is none in practice (single-threaded
-    // reads from the render thread).
+    // In-flight EnvironmentMap convolution, picked up by `poll_pending_envmap`.
     pub env_map_inflight: Inflight<Result<Vec<u8>, String>>,
-    // In-flight texture + ColorLut + Mesh + SkinnedMesh decode batch.
-    // `Some(receiver)` while a `cn-asset-reload` worker is re-decoding
-    // every captured source from disk; [`poll_pending_assets`] picks the
-    // batch up on a later frame and pushes each entry through the matching
-    // backend `update_*` call. Decoding 43 textures + 14 meshes from a
-    // shared 43 MB `.glb` used to take ~3 s on the render thread; with the
-    // worker the render loop keeps drawing while the decode runs and only
-    // stalls for the (fast) GPU upload pass.
+    // In-flight asset decode batch, picked up by `poll_pending_assets`.
     pub asset_batch_inflight: Inflight<DecodedAssetBatch>,
     // The compiled args of every `Story` the last story-reload pass handed
     // over, keyed by asset name. Lets the pass skip stories whose graphs
@@ -170,25 +149,16 @@ pub(crate) struct AssetHotReloadState {
     // others. Starts empty: the first pass after a `.md` event sends every
     // story once.
     pub story_snapshots: std::collections::HashMap<String, serde_json::Value>,
-    // SkinnedMesh skeleton-shape changes queued by [`poll_pending_assets`]
-    // for the next step to apply to ECS-owned `SkeletonPose` components.
-    // The reload helper has no ECS access, so it stashes the (skinned_index,
-    // new skeleton) pair here and `GraphicsSystem::step` drains it
-    // post-`poll_pending_assets` (via [`drain_pending_skeleton_updates`])
-    // and rebuilds the matching pose component. Empty in steady state;
-    // non-empty for at most one frame after a skeleton-shape reload.
+    // Skeleton-shape changes for the next step to apply to `SkeletonPose`
+    // components.
     pub pending_skeleton_updates: Vec<PendingSkeletonUpdate>,
     // Watcher kept alive purely for its drop semantics; events are delivered
     // via the closure registered at construction.
     watcher: Option<notify::RecommendedWatcher>,
 }
 
-// One skeleton-shape update produced by a skinned hot-reload pass that
-// detected a joint change. [`poll_pending_assets`] queues these on
-// `AssetHotReloadState.pending_skeleton_updates`; the next
-// `GraphicsSystem::step` drains them and rebuilds the matching
-// `SkeletonPose` component in the ECS so `AnimationSystem` produces the
-// right-sized output going forward.
+// One skeleton-shape update from a skinned reload, applied to the matching
+// `SkeletonPose`.
 #[derive(Debug)]
 pub(crate) struct PendingSkeletonUpdate {
     // Backend slot the new skeleton belongs to. Used to find the matching
@@ -234,13 +204,8 @@ impl AssetHotReloadState {
         running(&self.asset_batch_inflight) || running(&self.env_map_inflight)
     }
 
-    // Build the state from the init-captured [`HotReloadSources`] bundle and
-    // the host's .jsonl path, and (best-effort) spawn the `notify` watcher
-    // over every unique parent directory of those paths, raising `signals`.
-    // Watcher creation is best-effort: a missing path or notify error logs and
-    // continues; the `reload-assets` verb still raises the same
-    // signals. The driver calls this on each tick that finds freshly parked
-    // sources.
+    // Build the state from the captured sources and spawn a best-effort `notify`
+    // watcher over their directories.
     pub(crate) fn from_sources(
         sources: HotReloadSources,
         world_jsonl_path: Option<std::path::PathBuf>,
@@ -303,14 +268,8 @@ impl AssetHotReloadState {
     }
 }
 
-// ECS-side effects a single hot-reload pass produced that the caller must
-// apply to the `World` after dropping its `&mut GraphicsSystem` borrow:
-// skeleton-shape changes to splice into `SkeletonPose` components, and Props
-// a .jsonl file reload added that must enter the ECS so subsequent systems
-// see them. Returned by [`run_frame`] instead of applied in place because the
-// reload passes hold the backend + Prop-tracking borrow and have no `World`
-// access: the `FrameHook::tick` drive applies these once the
-// system borrow is released.
+// ECS effects of a reload pass, applied to the `World` once the system borrow is
+// released: skeleton changes and newly added Props.
 pub(crate) struct FrameHotReloadEffects {
     pub skeleton_updates: Vec<PendingSkeletonUpdate>,
     // Freshly re-compiled story graphs from a `.md` save, to be sent as
@@ -321,14 +280,8 @@ pub(crate) struct FrameHotReloadEffects {
     pub reload_reports: Vec<ReloadReport>,
 }
 
-// Run every asset / shader / .jsonl reload pass for one frame and return the
-// ECS side-effects. `state` is the debug-owned reload catalog + in-flight
-// handles; `backend` and `fog` are the world's parked backend and the fog it
-// last pushed (see `crate::api::handoff::render_handoff`). This is the
-// per-frame entry point the `FrameHook::tick` drive calls; it holds the logic
-// that previously sat at the top of `GraphicsSystem::run_step`, minus the ECS
-// mutation: the caller applies that from the returned `FrameHotReloadEffects`
-// once the system borrow is released.
+// Run every reload pass for one frame and return the ECS effects for the caller
+// to apply.
 pub(crate) fn run_frame(
     state: &mut AssetHotReloadState,
     backend: &mut dyn RenderBackend,

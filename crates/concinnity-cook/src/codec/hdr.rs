@@ -1,19 +1,15 @@
-// Build-time HDR source primitives shared by the CubemapTexture and
-// EnvironmentMap compilers: a Radiance `.hdr` (RGBE) decoder, an
-// equirectangular-to-cubemap resampler, and the raw six-face cube payload
-// format (magic / header / `deserialize`). All build-only: the runtime plays
-// the compiled payloads and never decodes an HDR source or an equirect.
+// HDR source primitives for the CubemapTexture and EnvironmentMap compilers: a
+// Radiance `.hdr` decoder, an equirect-to-cube resampler, and the cube payload
+// format.
 //
-// Cube payload format (little-endian), written by the CubemapTexture compiler:
+// Cube payload (little-endian):
 //   u32  magic     = b"CUBE" = 0x45425543
 //   u32  face_size
 //   u32  mip_count = 1
 //   u32  format_id = 0  (RGBA32F)
 //   6 * face_size * face_size * 4 * 4 bytes  raw RGBA32F, face-major
 //
-// Face order matches the standard cube convention used by Metal / Vulkan / DX:
-//   0: +X, 1: -X, 2: +Y, 3: -Y, 4: +Z, 5: -Z. The equirect is resampled into
-// six cube faces using bilinear interpolation in HDR space.
+// Face order: +X, -X, +Y, -Y, +Z, -Z.
 
 #[cfg(test)]
 use concinnity_engine::codec::{ByteReader, checked_product};

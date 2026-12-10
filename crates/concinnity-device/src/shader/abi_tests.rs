@@ -13,12 +13,8 @@ use concinnity_engine::render::shader::programs::abi::{METAL_ENTRY_ABI, MetalAbi
 #[cfg(backend_metal)]
 use concinnity_shader::HlslTarget;
 
-// The Metal main-pass binding layout is what the encoders in `metal/draw/`
-// write, and a world Shader's stages compile from the same declarations. The
-// sources pin every slot with a register(), and the table that turns those into
-// Metal indices is generated (concinnity-shader's `metal_bindings`), so the
-// MSL each program compiles to is checked: a slot that moves fails here instead
-// of binding garbage at draw time.
+// The Metal main-pass binding layout the `metal/draw/` encoders write, checked in
+// the compiled MSL so a moved slot fails here rather than at draw time.
 #[cfg(backend_metal)]
 #[test]
 fn every_metal_entry_binds_the_slots_its_encoder_writes() {

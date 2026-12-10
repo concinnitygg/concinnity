@@ -2,75 +2,39 @@
 
 # StatHud
 
-Requests the default on-screen stats HUD: two rows of
-[`TextLabel`](TextLabel.md) chips with live engine stats, refreshed on a fixed
-interval and packed at the top-left of the window.
+Requests the on-screen stats HUD: rows of [`TextLabel`](TextLabel.md) chips
+with live engine stats, packed at the top-left of the window.
 
-The top row is the run's health, left to right:
-- `fps_label`: the frame rate, averaged over the refresh interval.
-- `worst_frame_label`: the longest frame of that interval (`MAX 23.4 ms`),
-  which shows a hitch the average hides.
-- `cpu_label`: the CPU work per frame: every system's step plus the render
-  side's submission, with any wait on the GPU left out.
-- `gpu_label`: the GPU time per frame.
-- `allocs_label`: heap allocations per frame, and the most any one frame
-  of the interval made (`ALLOC 3/f max 40`). Counted across the whole
-  process, background loading included. Blank in a program built without
-  the counting allocator.
-- `vram_label`: the GPU-memory use. On unified-memory hardware (Apple
-  Silicon) that is the device's share of system memory.
-- `ram_label`: the process resident set size, against the memory budget
-  when it is known.
-- `streaming_label`: loads in flight across the streaming pools (textures,
-  meshes, chunks, planet tiles).
-- `ev_label`: the adapted auto-exposure value.
-- `edr_label`: the HDR panel's headroom multiplier (`EDR x2.0` on an
-  HDR400 panel).
+- `fps_label`: the average frame rate.
+- `worst_frame_label`: the longest recent frame.
+- `cpu_label`: CPU work per frame, excluding waits on the GPU.
+- `gpu_label`: GPU time per frame.
+- `allocs_label`: heap allocations per frame.
+- `vram_label`: GPU memory use.
+- `ram_label`: process resident memory.
+- `streaming_label`: loads in flight.
+- `ev_label`: the auto-exposure value.
+- `edr_label`: the HDR panel's headroom.
 
-Comparing `CPU` with `GPU` tells which side bounds the frame: the larger
-one is near the frame time and the other has headroom. Both are averaged
-over the same frames as `FPS`.
+A benchmarked run (one with a [`BenchmarkConfig`](BenchmarkConfig.md)) adds a
+second row:
 
-The second row appears in a benchmarked run (one armed with a
-[`BenchmarkConfig`](BenchmarkConfig.md)):
-- `time_label`: how far the [`CameraTrack`](CameraTrack.md) has run, on the
-  clock the benchmark report times its frames on, so a moment seen on
-  screen (`TIME 47.3 s`) can be found in the report.
-- `phase_label`: the benchmark phase and how far into it the run is
-  (`PHASE ground 12.4/60.0 s`).
-- `api_label`: the graphics API the run renders with.
-- `resolution_label`: the size the scene renders at and, when it is
-  upscaled, the size it is shown at and the upscaler
-  (`RES 1280x720 -> 2560x1440 MetalFX`).
-- `objects_label`: the renderable objects in the scene.
-- `draws_label`: the draw calls the CPU issued. Draws the GPU culls and
-  issues for itself are not counted.
+- `time_label`: how far the [`CameraTrack`](CameraTrack.md) has run.
+- `phase_label`: the benchmark phase and progress.
+- `api_label`: the graphics API.
+- `resolution_label`: the render and output size, and the upscaler.
+- `objects_label`: renderable objects in the scene.
+- `draws_label`: CPU-issued draw calls.
 
-A third row shows how the subject moves:
-- `speed_label`: how fast the prop the follow camera follows is moving,
-  in any direction, read from its [`RollingDrive`](RollingDrive.md)
-  (`SPEED 12.4 m/s`, then `SPEED 3.25 km/s` from a thousand meters per
-  second). Blank in a benchmarked run.
+A third row shows `speed_label`, the followed prop's speed from its
+[`RollingDrive`](RollingDrive.md).
 
-`time_label` also shows in a run without a benchmark whenever a track is
-running. A row with no chip showing takes no room, so the next one moves
-up into its place. Chips whose stat is unavailable stay blank, and a blank chip
-reserves no width. The chips' on-screen position is fixed by the engine
-rather than the authored coordinates.
+Chips whose stat is unavailable stay blank and take no room. The in-game
+video settings show or hide the performance chips, and a `toggle_hud` action
+hides the whole HUD. Developer readouts live on the [`DebugHud`](DebugHud.md).
 
-The frame-rate, frame-time, allocation, and GPU-memory chips are shown or
-hidden from the in-game video settings ("Display performance stats"). A
-`toggle_hud` action hides and shows the whole HUD.
-
-Developer-facing readouts (per-pass GPU timings, cursor position, live
-camera pose) live on the separate [`DebugHud`](DebugHud.md), toggled with F1.
-
-A world that declares a [`MainMenu`](MainMenu.md) receives a `StatHud` from the
-build when it declares none, since the menu's performance-stats toggles
-drive the chips, and any label field left unset receives a chip at start.
-So the example below is only needed to restyle the chips or run a HUD
-without a menu. Declare an [`EngineDefaults`](EngineDefaults.md) with
-`"hud": false` to leave the chips unfilled.
+A world with a [`MainMenu`](MainMenu.md) gets a `StatHud` by default. Declare
+an [`EngineDefaults`](EngineDefaults.md) with `"hud": false` to leave it out.
 
 ```jsonl
 ["Font",{"$id":"hud_font","size_px":20}]

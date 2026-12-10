@@ -1,7 +1,5 @@
-// BehaviorSystem's per-frame cost, with the private `gather` measured
-// directly. The two `tick` rows at one behavior count and two world sizes must
-// stay close, or cost tracks world size again. The `swarm` row's cost should
-// track each token's neighbors, not the corridor's props.
+// BehaviorSystem's per-frame cost. The two `tick` rows must stay close, or cost
+// tracks world size again.
 //
 //     cargo test -p concinnity-engine --release -- --ignored --nocapture \
 //         --test-threads=1 behavior_tick

@@ -1,19 +1,6 @@
-// Inject companion assets implied by the presence of other assets.
-//
-// Each renderable asset's companions are declared in `companion_specs` and
-// dispatched there by type. This module applies the resulting
-// specs to a .jsonl file value list.
-//
-// Injection runs to a fixed point. Each round snapshots the current world, asks
-// every declared asset for its companion specs, then filters out specs whose
-// `asset_type` already appears in the world or whose `name` was already
-// collected this round (by-name dedup within a round so a single asset can
-// request multiple companions of the same type, e.g. GraphicsSystem's default
-// Shader).
-//
-// Text naming no Font gets no companion: the renderer draws it with the face
-// baked into the binary, so a world that wants no particular face compiles no
-// atlas for one.
+// Inject companion assets implied by the presence of other assets, to a fixed
+// point. Each round skips specs whose type already exists in the world or whose
+// name was already collected that round.
 
 use std::collections::HashSet;
 
@@ -21,12 +8,9 @@ use super::companion_specs::{CompanionSpec, companions_for};
 use super::expand::{ExpandReport, registered_type};
 use crate::authoring::registry::RegisteredType;
 
-// Record a skipped companion the world provides itself under the spec's own
-// name: that asset is the user's patch of the companion, so the spec's args
-// are merged under it and a listing can say so rather than leave the companion
-// unaccounted for. A spec skipped because the world has that type under some
-// OTHER name is not an override of this asset, and an injection from an
-// earlier round is our own, so neither counts.
+// Record a skipped companion the world declares under the spec's own name, so its
+// args merge under the user's patch. A same-typed asset under another name is not
+// a patch.
 fn record_if_overridden(
     assets: &mut [serde_json::Value],
     claimed_names: &HashSet<String>,

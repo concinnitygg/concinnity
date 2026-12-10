@@ -143,3 +143,58 @@ fn emitter_clips_keep_no_voice_handles() {
     }
     assert!(out.voices.is_empty());
 }
+
+// A bus with no room for another spatial track refuses the emitter rather than
+// recording a slot that cannot play, and a positioned sound on that bus is
+// dropped the same way.
+#[test]
+fn a_full_bus_refuses_emitters_and_positioned_sounds() {
+    let mut out = mock_out();
+    out.ready(1, pcm16_mono(44_100, &[0; 64])).expect("decodes");
+    let refused = (0..1024)
+        .map(EmitterId)
+        .find(|&id| !out.add_emitter(id, [0.0; 3], &ACOUSTICS, OPEN))
+        .expect("the sfx bus fills up");
+    assert!(
+        out.play(1, PlayOn::Emitter(refused), 0.0, false).is_none(),
+        "a refused emitter has no track to play on"
+    );
+    assert!(out.play(1, PlayOn::At([0.0; 3]), 0.0, false).is_none());
+    assert!(
+        out.play(1, PlayOn::Bus(AudioBus::Music), 0.0, false)
+            .is_some(),
+        "other buses keep playing"
+    );
+}
+
+// Volume and listener changes leave a playing voice playing.
+#[test]
+fn volume_and_listener_changes_leave_voices_playing() {
+    let mut out = mock_out();
+    out.ready(1, pcm16_mono(44_100, &[0; 64])).expect("decodes");
+    let voice = out
+        .play(1, PlayOn::Bus(AudioBus::Music), 0.0, true)
+        .expect("plays");
+    for target in [
+        AudioTarget::Master,
+        AudioTarget::Music,
+        AudioTarget::Sfx,
+        AudioTarget::Voice,
+    ] {
+        out.set_volume(target, -60.0);
+    }
+    out.set_listener([1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 1.0]);
+    out.pump();
+    assert!(!out.finished(voice), "a looping voice is still playing");
+    assert_eq!(out.bus_sounds(AudioBus::Music), 1);
+}
+
+// Emitter 3 takes the fourth slot, but Debug counts only the emitters present.
+#[test]
+fn debug_counts_live_emitters_not_their_slots() {
+    let mut out = mock_out();
+    assert!(out.add_emitter(EmitterId(3), [0.0; 3], &ACOUSTICS, OPEN));
+    let text = format!("{out:?}");
+    assert!(text.contains("emitters: 1"), "{text}");
+    assert!(text.contains("voices: 0"), "{text}");
+}

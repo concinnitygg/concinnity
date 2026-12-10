@@ -1,14 +1,5 @@
-// The JSON front half of mesh compilation: per-generator arg parsing and the
-// `compile_*_payload` functions that pack generator output into the binary
-// blob. The generators themselves (room, extrude, primitives, water grid)
-// and the payload tail (tangents, LOD alternates, serialization)
-// live in `concinnity_engine::geometry` / `concinnity_engine::bake::mesh`; this
-// module parses .jsonl args and calls down into them.
-//
-// Adding a new generator
-// 1. Add the build_* geometry function in `concinnity_engine::geometry`.
-// 2. Add a pub(super) parsing wrapper in the appropriate submodule here.
-// 3. Add a branch to the match in compile_mesh_payload().
+// Mesh compilation: per-generator arg parsing and payload packing. The
+// generators live in `concinnity_engine::geometry`.
 
 mod extrude;
 mod json_args;
@@ -343,12 +334,7 @@ fn parse_u32x3(v: Option<&serde_json::Value>, label: &str) -> Result<[u32; 3], S
     Ok([f(0)?, f(1)?, f(2)?])
 }
 
-// Compile a Room component's JSON args into a packed binary payload.
-//
-// Handles the `size: [width, depth, height]` shorthand in addition to the
-// `half_width` / `half_depth` / `ceiling_height` fields. Texture references
-// in the args are ignored here; they are resolved by the build pipeline and
-// GraphicsSystem at load time.
+// Compile a Room's args, including the `size` shorthand, into a payload.
 pub(crate) fn compile_room_payload(args: &serde_json::Value) -> Result<Vec<u8>, String> {
     let (half_width, half_depth, ceiling_height) = if let Some(size) = args
         .get("size")

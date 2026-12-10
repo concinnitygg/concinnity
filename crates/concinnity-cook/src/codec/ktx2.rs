@@ -1,21 +1,7 @@
-// Compiles a `.ktx2` texture container into the tagged multi-mip payload the
-// runtime uploads. Build-only, like the other source decoders in this crate.
-//
-// KTX2 arrives in two shapes:
-//   - A real block-compressed format (`vkFormat` set to a BCn block format).
-//     The blocks pass straight through into the payload, one mip level at a
-//     time, inflating any zstd supercompression first.
-//   - Basis Universal (`vkFormat` = VK_FORMAT_UNDEFINED). ETC1S transcodes to
-//     BC1 (BC3 when the texture carries alpha); UASTC LDR transcodes to BC7.
-//     Every container mip level is transcoded.
-//
-// A compressed source without a mip chain (a single level) decodes or
-// transcodes to RGBA8 instead, so the runtime mip generator restores full
-// minification quality. There is no cook-time BCn encoder, so RGBA8 sources
-// (PNG / JPEG) are never compressed here.
-//
-// Cubemaps, texture arrays, and 3D textures are rejected: the payload and the
-// runtime upload path handle single-layer 2D textures only.
+// Compiles a `.ktx2` container into the runtime's multi-mip texture payload.
+// BCn formats pass through; Basis ETC1S transcodes to BC1 or BC3 and UASTC to
+// BC7. A source without mips decodes to RGBA8 so the runtime generates them.
+// Only single-layer 2D textures are supported.
 
 use basisu::{DecodeFlags, SourceFormat, TargetFormat, Transcoder};
 use concinnity_core::math::SaturatingFrom;

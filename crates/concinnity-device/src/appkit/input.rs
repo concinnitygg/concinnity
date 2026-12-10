@@ -8,12 +8,9 @@ use concinnity_engine::components::{InputKey, KeyEvent, KeyMods, KeyPress};
 use concinnity_engine::input::held_keys::HeldKeys;
 use objc2_app_kit::{NSEvent, NSEventModifierFlags};
 
-// Persistent key state tracked across frames. Held keys are set on KeyDown
-// and cleared on KeyUp; they are never reset between frames so that held keys
-// remain active even when no repeat event arrives (avoiding the OS key-repeat
-// delay gap). Mouse deltas are accumulated here and cleared by take_input().
-// Pulse fields are set on KeyDown and cleared after one take_input() call so
-// callers see exactly one true frame per press.
+// Persistent key state across frames. Held keys clear only on KeyUp, mouse
+// deltas accumulate until `take_input()`, and pulse fields stay true for exactly
+// one `take_input()` per press.
 #[derive(Default)]
 #[expect(
     clippy::struct_excessive_bools,

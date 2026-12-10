@@ -236,37 +236,18 @@ pub struct LayoutChild {
 /// hand-position every piece.
 ///
 /// Each child is sized per axis: to its content (`fit`), to a fixed size, or to
-/// a share of the space its siblings leave (`fill`). A label fits its measured
-/// text, so the layout reflows as live text changes width. A hidden child, or a
-/// label with no text, takes no space, and a layout with nothing to show takes
-/// none either. The layout owns its children's position, and the size of a
-/// [Sprite](#sprite) or [`TextField`](#textfield) it sizes; a label keeps the
-/// size of its text.
+/// a share of the remaining space (`fill`). Hidden children and empty labels
+/// take no space.
 ///
 /// A layout no other layout holds is a root: `width` and `height` size it, and
-/// `anchor` and `margin` place it on its [Screen](#screen), the reference
-/// canvas or the window by the screen's `space`.
+/// `anchor` and `margin` place it on its [Screen](#screen).
 ///
-/// A `movable` root is a floating panel: a press on the band `grab` tall
-/// across its top drags it about its screen. A `resizable` one is sized by
-/// dragging its right or bottom edge or its corner, never smaller than
-/// `min_size`. Floating panels overlap: a press on one brings it in front of
-/// the others, and the pointer reaches only the frontmost panel under it.
-///
-/// A `front` root stays in front of the floating panels on its screen, such
-/// as a toolbar: a press never brings a panel over it, and a panel under it is
-/// covered where it lies.
-///
-/// A layout that names an `on_dismiss` event is a transient one, such as a
-/// palette or a picker: while it shows, a press outside it sends the event, so
-/// the app can close it. A press outside every such layout goes no further,
-/// so it never acts on what lies under them; one inside another of them stays
-/// that layout's own.
-///
-/// A `scroll` column holds children taller than it: they scroll with the wheel
-/// and a scrollbar along its right edge, and draw and take input only inside
-/// it. It asks its parent for no height of its own, so it is sized to fill or
-/// to a fixed height.
+/// - `movable`: a floating panel dragged by the `grab` band across its top.
+/// - `resizable`: sized by dragging its edges, down to `min_size`.
+/// - `front`: stays in front of floating panels, such as a toolbar.
+/// - `on_dismiss`: an event sent by a press outside it, for palettes and
+///   pickers.
+/// - `scroll`: a column that scrolls children taller than it.
 ///
 /// ```rust
 /// # use concinnity_engine::components::{Layout, LayoutAnchor, LayoutDirection};

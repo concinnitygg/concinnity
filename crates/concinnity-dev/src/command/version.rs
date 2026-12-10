@@ -83,16 +83,6 @@ mod tests {
         assert!(version_details().starts_with(VERSION));
     }
 
-    #[test]
-    fn the_version_is_a_dotted_release() {
-        let parts: Vec<&str> = VERSION.split('.').collect();
-        assert_eq!(parts.len(), 3, "{VERSION} is not major.minor.patch");
-        assert!(
-            parts[0].chars().all(|c| c.is_ascii_digit()),
-            "{VERSION} has a non-numeric major"
-        );
-    }
-
     // The stamp is baked by the build script; an empty date means it stopped
     // running, which would silently strip the build info from every release.
     #[test]

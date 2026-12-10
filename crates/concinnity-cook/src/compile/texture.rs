@@ -333,12 +333,7 @@ fn load_png(source: &str) -> Result<(u32, u32, Vec<u8>), CompileError> {
     decode_png_bytes(&bytes).map_err(|e| CompileError::Invalid(format!("'{source}': {e}")))
 }
 
-// Decode a JPEG file to RGBA. The `jpeg-decoder` crate (already on the
-// dep tree for glb image fallback) handles baseline + progressive JPEGs
-// in RGB / Grayscale / CMYK color modes; we normalize to RGBA so the
-// pipeline downstream of this function doesn't need a per-format branch.
-// Used for PolyHaven-style PBR sets where the diffuse + roughness
-// channels ship as `.jpg`.
+// Decode a JPEG file to RGBA.
 fn load_jpg(source: &str) -> Result<(u32, u32, Vec<u8>), CompileError> {
     use jpeg_decoder::PixelFormat;
     let bytes = read_source(source, "JPEG texture")?;
@@ -617,15 +612,8 @@ fn generate_concrete(resolution: u32) -> (u32, u32, Vec<u8>) {
     (size, size, pixels)
 }
 
-// Natural grass: short blade-like strokes of varied green over a dark soil base.
-//
-// Two layers:
-//   1. A soil base using low-frequency noise in earthy brown-green tones.
-//   2. Blade strokes: thin near-vertical bright green lines placed at
-//      deterministic positions, varying in height and hue between blades.
-//
-// No RNG is used; all variation comes from lcg_hash so the output is identical
-// across builds.
+// Natural grass: green blade strokes over a noisy soil base, deterministic per
+// build.
 fn generate_grass(resolution: u32) -> (u32, u32, Vec<u8>) {
     let size = resolution.max(64);
     let mut pixels = vec![0u8; (size * size * 4) as usize];
@@ -689,17 +677,8 @@ fn generate_grass(resolution: u32) -> (u32, u32, Vec<u8>) {
     (size, size, pixels)
 }
 
-// Sky gradient: a vertical band from deep azure at the zenith to a
-// warm pale blue-white at the horizon.
-//
-// The texture is 4 pixels wide and `resolution` pixels tall. Metal maps
-// V = 0 to the first row stored in memory and V = 1 to the last row, with
-// V = 0 at the top of the image. Row 0 is therefore the zenith color (deep
-// azure) and the last row is the horizon color (pale blue-white), so a surface
-// mapping V = 0 to its top edge shows the gradient upright.
-//
-// Width 4 is sufficient because the gradient varies only in V; any
-// horizontal filtering artifacts are invisible on a featureless sky.
+// Sky gradient, 4 pixels wide, from azure at the zenith (row 0) to pale
+// blue-white at the horizon.
 fn generate_sky(resolution: u32) -> (u32, u32, Vec<u8>) {
     let height = resolution.max(64);
     let width = 4u32;
@@ -854,12 +833,8 @@ fn generate_metal(resolution: u32) -> (u32, u32, Vec<u8>) {
     (size, size, pixels)
 }
 
-// Natural terrain ground: earthy soil and rock blended via smooth noise.
-//
-// The terrain mesh assigns UV = [world_x, world_z], so this texture tiles
-// across the surface at roughly one repeat per meter. Two noise octaves produce
-// broad color zones (sand → earthy brown → rocky gray) with finer variation
-// layered on top for ground-level detail.
+// Natural terrain ground: soil and rock blended by two noise octaves, about one
+// repeat per meter.
 fn generate_terrain(resolution: u32) -> (u32, u32, Vec<u8>) {
     let size = resolution.max(64);
     let mut pixels = Vec::with_capacity((size * size * 4) as usize);
@@ -1194,12 +1169,7 @@ mod tests {
         );
     }
 
-    // JPEG decode
-    //
-    // Hand-assembled 1x1 JPEGs whose every coefficient is zero, so each decoded
-    // sample sits at the mid-point of the sample precision. `jpeg-decoder`
-    // derives its output pixel format from the component count (1 luminance,
-    // 3 RGB, 4 CMYK) and the precision, so these drive every loader branch.
+    // JPEG decode: zeroed 1x1 JPEGs covering every component count and precision.
     fn jpeg_1x1(components: usize, lossless: bool) -> Vec<u8> {
         let (sof, precision) = if lossless { (0xC3u8, 16u8) } else { (0xC0, 8) };
         let mut v = vec![0xFF, 0xD8]; // SOI

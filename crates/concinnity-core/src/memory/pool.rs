@@ -1,14 +1,5 @@
-// A fixed-capacity pool for objects of one type: storage reserved once, slots
-// handed out and taken back through a free list.
-//
-// The case it exists for is a population that churns but never grows without
-// bound -- spawned entities, in-flight loads, voices. Each of those costs an
-// allocation and a free per item from the global allocator, and the frees leave
-// holes behind; a pool pays for the whole population once and reuses the same
-// slots forever.
-//
-// Handles carry a generation, so a handle to a removed object reads as absent
-// rather than silently addressing whatever took its slot.
+// A fixed-capacity pool for one type, with generational handles so a stale
+// handle reads as absent.
 
 use crate::math::SaturatingFrom;
 use alloc::vec::Vec;

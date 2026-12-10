@@ -536,13 +536,9 @@ impl DxContext {
         }
     }
 
-    // Dispatch the model-history snapshot: one thread per cull record copying
-    // `objects[i].model` into this frame's history slot, or into every slot when
-    // `prime` is set. The slot rests as a shader resource (the G-buffer passes
-    // read it through a root SRV) and is transitioned to a UAV for the write and
-    // back. The executor encodes it after the last G-buffer pass that reads the
-    // previous slot, which is what keeps a single frame in flight (one slot,
-    // read then rewritten) correct.
+    // Dispatch the model-history snapshot, copying each record's model into this
+    // frame's history slot (every slot when `prime` is set). Encoded after the last
+    // G-buffer pass that reads the previous slot.
     pub(in crate::directx) fn encode_model_history(
         &self,
         cmd: &ID3D12GraphicsCommandList,

@@ -1,9 +1,5 @@
-// Build-time expansion: CharacterModel -> a SkinnedMesh of the same name. The
-// placement, material, capsule, LOD request and spawn reserve move across as
-// they are; the schema (resolved here, so an unknown one fails the
-// expansion) and the source ride in a `character_model` arg the skinned-mesh
-// import pass turns into geometry. Naming the mesh after the model is what lets a
-// CharacterShape or Animation target either.
+// Build-time expansion: CharacterModel -> a SkinnedMesh of the same name, so a
+// CharacterShape or Animation can target either.
 
 use crate::authoring::registry::RegisteredType;
 use crate::authoring::registry::build_only::CharacterModel;

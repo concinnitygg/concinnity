@@ -14,13 +14,9 @@ use concinnity_engine::resource::MeshBlock;
 
 use crate::authoring::registry::RegisteredType;
 
-// The mesh-source handle space is shared across every geometry-producing kind
-// (Mesh, ProceduralMesh, VoxelChunk, and mesh-kind File), so it is not assigned
-// through the type-name classifier above: File is polymorphic (only a mesh-kind
-// File is geometry, which the type name alone cannot tell), and the four kinds
-// must draw from one dense space in a fixed order. The assignment itself is
-// `concinnity_engine::resource::ResourceHandles`, shared with the typed bake
-// builder; what lives here is the classifier that reads authored args.
+// Every geometry-producing kind shares one mesh-source handle space, assigned by
+// `concinnity_engine::resource::ResourceHandles`. Only a mesh-kind File is
+// geometry, so the type name alone cannot classify it.
 
 // True when a `File`'s args name a mesh-kind file (the only File that produces
 // geometry).

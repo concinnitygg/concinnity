@@ -19,23 +19,22 @@ An agent-friendly graphics application SDK.
 
 ## Installation
 
-This project is in **early development** and may not build reliably
-depending on which platform requirements are installed. See the
-[Build Guide][build-guide] for support options.
+On macOS or Linux:
 
-#### From crates.io
-
-```bash
-cargo install --locked concinnity
+```sh
+curl -fsSL https://concinnity.gg/install.sh | bash
 ```
 
-#### From Source
+On Windows, in PowerShell:
 
-```bash
-git clone https://github.com/concinnitygg/concinnity.git
-cd concinnity
-cargo install --locked --path crates/concinnity
+```powershell
+irm https://concinnity.gg/install.ps1 | iex
 ```
+
+Or download the zip for your platform from the [Releases][releases] page, unzip
+it, and put the extracted directory on your `PATH`.
+
+For all install options, see [Installation][install].
 
 ## Quick Start
 
@@ -49,7 +48,7 @@ Where to go next:
 
 - [Tutorials][tutorials]
 - [CLI Reference][cli-reference]
-- [Technical Specification][spec]
+- [Contributing][contributing]
 
 [crates-img]: https://img.shields.io/crates/v/concinnity.svg?logo=rust
 [crates-link]: https://crates.io/crates/concinnity
@@ -63,7 +62,8 @@ Where to go next:
 [codecov-link]: https://codecov.io/gh/concinnitygg/concinnity
 [license-img]: https://img.shields.io/crates/l/concinnity.svg
 [license-link]: https://github.com/concinnitygg/concinnity/blob/main/LICENSE
-[build-guide]: docs/building.md
+[install]: docs/install.md
+[releases]: https://github.com/concinnitygg/concinnity/releases
 [cli-reference]: docs/cli.md
 [tutorials]: docs/tutorials/index.md
-[spec]: docs/spec.md
+[contributing]: CONTRIBUTING.md

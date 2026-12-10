@@ -68,13 +68,7 @@ use super::context::VkContext;
 // alias keeps the `ParallelCtxRef<'a>` spelling at the vulkan call sites.
 pub(super) type ParallelCtxRef<'a> = parallel_ctx::ParallelCtxRef<'a, VkContext>;
 
-// SAFETY: see the module doc above for the complete audit of interior-mutable
-// state reachable during `encode_pass_into` (atomic draw-call accumulator,
-// atomic deformed-primed priming gate, particle Cell state hoisted before the
-// fan-out, the RefCell device allocator and the RefCell text-upload ring
-// touched only by the main-thread Composite pass, the cloud schedule stepped
-// before the fan-out and written there by the atmosphere pass alone). Vulkan handles are safe for
-// concurrent shared read, and
-// each worker records into a distinct command buffer from a distinct command
-// pool.
+// SAFETY: the module doc audits the interior-mutable state reachable during
+// `encode_pass_into`. Vulkan handles are safe for concurrent shared read, and each
+// worker records into its own command buffer from its own pool.
 unsafe impl parallel_ctx::ParallelEncodeCtx for VkContext {}

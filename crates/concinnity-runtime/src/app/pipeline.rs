@@ -49,12 +49,9 @@ pub(crate) struct PipelineChannels {
     pub(crate) feedback_rx: Receiver<FrameFeedback>,
 }
 
-// Drive a started Runtime with pipelined frames until it stops. Evicts the
-// backend from the world onto this (main) thread, publishes the channel pair,
-// moves the Runtime to the sim thread, and runs the render half here. A world
-// that never built a backend (headless) falls back to the serial loop. A
-// panic on the sim thread is re-raised here after the render half drains, so
-// the process fails the same way a serial panic does.
+// Drive a started Runtime with pipelined frames: the sim runs on its own thread
+// and the render half here. A headless world falls back to the serial loop, and a
+// sim panic is re-raised here.
 pub(crate) fn run_pipelined(mut runtime: Runtime) {
     let Some(mut backend) = runtime.take_render_backend() else {
         crate::app::runloop::run_loop(&mut runtime, false, |_| {});
@@ -139,15 +136,9 @@ fn join_sim(
     sim.join()
 }
 
-// Drive frames until a stop or the sim side closes a channel. While frames
-// wait on the GPU, each one reserves its GPU slot first, pumps and samples the
-// window input, and only then lets the simulation step,
-// so the tick reads input taken just before its frame is recorded; the time
-// spent reserving is the frame's wait on the GPU too. While they do not wait,
-// the next step goes as soon as a snapshot arrives and overlaps its submit
-// (`GoTiming`). Each frame then replays its ops, submits, and sends the
-// feedback. Returns whether the stop was a device loss, and how many frames
-// reached the backend.
+// Drive frames until a stop or a closed channel. A GPU-bound frame reserves its
+// slot and samples input before the sim steps; otherwise the next step overlaps
+// the submit. Returns whether the stop was a device loss, and the frame count.
 #[expect(
     clippy::let_underscore_must_use,
     reason = "a send fails only once the sim has stopped, with nothing left to tell"
@@ -265,6 +256,7 @@ fn wait_for_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use concinnity_engine::render::backend::error::{DeviceLostReason, RenderError};
     use concinnity_engine::render::backend::recording::{Call, recording_backend};
 
     // The input a go-ahead carries is sampled after the window's events are
@@ -282,6 +274,71 @@ mod tests {
             pumped.is_some() && pumped < sampled,
             "pump before sample: {calls:?}"
         );
+    }
+
+    // The render half's ends over a snapshot channel with room for `queued`
+    // snapshots, all sent before it runs, and the gate it lets steps through.
+    fn ends_with(queued: usize) -> (RenderEnds, crate::app::frame_gate::FrameGate) {
+        let (go, gate) = crate::app::frame_gate::frame_gate();
+        let (snapshot_tx, snapshot_rx) = std::sync::mpsc::sync_channel(queued);
+        for _ in 0..queued {
+            snapshot_tx
+                .send(RenderSnapshot::default())
+                .expect("room for it");
+        }
+        let (feedback_tx, _feedback_rx) = std::sync::mpsc::channel();
+        let ends = RenderEnds {
+            go,
+            snapshot_rx,
+            feedback_tx,
+        };
+        (ends, gate)
+    }
+
+    // A shutdown asked for before the loop starts prepares no frame at all.
+    #[test]
+    fn a_canceled_run_stops_before_preparing_a_frame() {
+        let (state, mut backend) = recording_backend();
+        let (ends, _gate) = ends_with(0);
+        let shutdown = ShutdownToken::new();
+        shutdown.cancel();
+        let outcome = render_half(&mut backend, &ends, &shutdown);
+        assert_eq!(outcome.submitted, 0);
+        assert!(!outcome.device_lost);
+        assert!(state.lock().calls.is_empty());
+    }
+
+    // A simulation that is gone, whether it stopped taking go-aheads or stopped
+    // sending snapshots, ends the render half without a submit.
+    #[test]
+    fn a_departed_simulation_ends_the_render_half() {
+        let (_state, mut backend) = recording_backend();
+        let (ends, gate) = ends_with(0);
+        drop(gate);
+        let outcome = render_half(&mut backend, &ends, &ShutdownToken::new());
+        assert_eq!(outcome.submitted, 0);
+
+        let (_state, mut backend) = recording_backend();
+        let (ends, _gate) = ends_with(0);
+        let outcome = render_half(&mut backend, &ends, &ShutdownToken::new());
+        assert_eq!(outcome.submitted, 0);
+        assert!(!outcome.device_lost);
+    }
+
+    // A frame that loses the device stops the loop on that frame and says so,
+    // so the caller never waits on a queue that can no longer signal.
+    #[test]
+    fn a_device_lost_on_submit_stops_on_that_frame() {
+        let (state, mut backend) = recording_backend();
+        state.lock().fail_draw = Some(RenderError::DeviceLost {
+            reason: DeviceLostReason::Removed,
+            detail: "unplugged".to_string(),
+        });
+        let (ends, _gate) = ends_with(2);
+        let outcome = render_half(&mut backend, &ends, &ShutdownToken::new());
+        assert_eq!(outcome.submitted, 1);
+        assert!(outcome.device_lost);
+        assert_eq!(state.lock().draw_frames(), 1);
     }
 
     // A sim blocked on its go-ahead or on its snapshot send ends once the

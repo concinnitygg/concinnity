@@ -17,14 +17,8 @@ use concinnity_host::store::blob::BlobData;
 
 use crate::build_status::{BuildStatus, Verbosity};
 
-// Load, validate, and (when server credentials are present) fetch the missing
-// source files for a world. The returned LoadedWorld has passed the full
-// validation front half and is ready for concinnity_cook::build_compiled.
-//
-// This is the shared front half of every in-memory build: `build_world_from_path`
-// (the interpreted `cn run -f` run) funnels through here so
-// validation and asset fetching behave identically. The `cn cook` blob path
-// prepares through concinnity_cook directly and does not use this.
+// Load, validate, and fetch any missing sources for a world, ready for
+// `concinnity_cook::build_compiled`. Shared front half of every in-memory build.
 pub(crate) fn prepare(source: WorldSource<'_>) -> std::io::Result<LoadedWorld> {
     // A world named without a root builds under the open project's.
     let root = crate::project::content_root();
@@ -91,12 +85,8 @@ fn scan_environment_map_source(
 /// Compile a prepared world and assemble it into an in-memory World, ready to
 /// run without touching any blob files on disk.
 fn world_from_loaded(loaded: LoadedWorld) -> std::io::Result<World> {
-    // Capture the dev-only hot-reload source info for the singleton ColorLut and
-    // EnvironmentMap resources BEFORE `build_compiled` consumes the asset list.
-    // These kinds are authored (never injected by an expansion pass), so the raw
-    // world list carries every one; the renderer's `capture_sources` path reads
-    // these to seed the file-reload watcher now that the drained `source` field is
-    // gone. Only the first of each is used (the runtime uses handle 0).
+    // Capture the hot-reload sources for the first ColorLut and EnvironmentMap before
+    // `build_compiled` consumes the asset list.
     let color_lut_source = scan_color_lut_source(&loaded.assets);
     let environment_map_source = scan_environment_map_source(&loaded.assets);
 

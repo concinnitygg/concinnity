@@ -10,17 +10,17 @@ keywords = ["gamedev", "graphics", "engine", "rendering", "3d"]
 categories = ["game-engines", "graphics", "rendering::engine"]
 
 [workspace.dependencies]
-concinnity-cook = { path = "crates/concinnity-cook", version = "0.20" }
-concinnity-core = { path = "crates/concinnity-core", version = "0.20" }
-concinnity-derive = { path = "crates/concinnity-derive", version = "0.20" }
-concinnity-dev = { path = "crates/concinnity-dev", version = "0.20" }
-concinnity-device = { path = "crates/concinnity-device", version = "0.20" }
-concinnity-engine = { path = "crates/concinnity-engine", version = "0.20" }
-concinnity-host = { path = "crates/concinnity-host", version = "0.20" }
-concinnity-runtime = { path = "crates/concinnity-runtime", version = "0.20" }
-concinnity-shader = { path = "crates/concinnity-shader", version = "0.20" }
+concinnity-cook = { path = "crates/concinnity-cook", version = "=0.20.0" }
+concinnity-core = { path = "crates/concinnity-core", version = "=0.20.0" }
+concinnity-derive = { path = "crates/concinnity-derive", version = "=0.20.0" }
+concinnity-dev = { path = "crates/concinnity-dev", version = "=0.20.0" }
+concinnity-device = { path = "crates/concinnity-device", version = "=0.20.0" }
+concinnity-engine = { path = "crates/concinnity-engine", version = "=0.20.0" }
+concinnity-host = { path = "crates/concinnity-host", version = "=0.20.0" }
+concinnity-runtime = { path = "crates/concinnity-runtime", version = "=0.20.0" }
+concinnity-shader = { path = "crates/concinnity-shader", version = "=0.20.0" }
 concinnity-testing = { path = "crates/concinnity-testing" }
-concinnity-toolchain = { path = "crates/concinnity-toolchain", version = "0.20" }
+concinnity-toolchain = { path = "crates/concinnity-toolchain", version = "=0.20.0" }
 
 anstyle-query = "1"
 ash = "0.38"

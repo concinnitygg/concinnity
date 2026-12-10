@@ -1,14 +1,6 @@
-// The reflection-probe set as Vulkan binds it: one cube-map array holding every
-// probe's prefiltered radiance, a cube per probe, and per-frame storage buffers
-// of parallax records, one `ProbeUniforms` per installed probe. The global set
-// carries all three bindings (the count UBO, the array, the records), so every
-// pass that binds it -- forward, SSR, the RT resolve, the transparent pass --
-// reads the same set.
-//
-// The array lives in GENERAL for its whole life: the convolution writes one
-// probe's cube through storage views while frames sample the cubes installed
-// before it, and the view a frame binds covers every cube, so a per-cube layout
-// transition would leave that view spanning two layouts.
+// The reflection-probe set as Vulkan binds it: a cube-map array of every probe's
+// radiance, a count UBO, and per-frame parallax records. The array stays in
+// GENERAL, since frames sample it while the convolution writes other cubes.
 
 use ash::vk;
 use concinnity_core::math::SaturatingFrom;

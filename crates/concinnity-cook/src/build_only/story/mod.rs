@@ -1,9 +1,5 @@
-// Build-time expansion: StoryImport -> Story / Font / Screen / Sprite /
-// TextLabel / HitRegion. A Markdown story file (frontmatter + headings +
-// paragraphs + link lists) becomes a compiled node graph that plays inside one
-// stage screen the story system fills page by page, beside generated title and
-// ending screens. The whole graph is validated here, so a dangling jump or an
-// undeclared speaker fails the build rather than the playthrough.
+// Build-time expansion: StoryImport -> a compiled Story graph and the screens
+// that play it.
 
 use crate::world_builder::Diagnostic;
 use std::collections::HashSet;

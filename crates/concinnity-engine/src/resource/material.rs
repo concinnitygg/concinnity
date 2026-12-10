@@ -3,8 +3,7 @@
 use crate::ecs::{ShaderHandle, TextureHandle};
 use crate::gfx::render_types::MATERIAL_PARAM_COUNT;
 
-/// A Material bundles the surface parameters that control how a [Prop](#prop) is
-/// lit and shaded.
+/// The surface parameters that control how a [Prop](#prop) is lit and shaded.
 ///
 /// Reference it from a [Prop](#prop)'s `material` field.
 ///
@@ -19,19 +18,9 @@ use crate::gfx::render_types::MATERIAL_PARAM_COUNT;
 ///
 /// # Shader parameters
 ///
-/// `params` holds eight numbers of your own for a [Shader](#shader) to read.
-/// The engine gives them no meaning and its own lighting ignores them; they
-/// exist so that one Shader can be shared by many materials that each set it
-/// up differently: a stripe count, a pulse speed, a blend amount. Every
-/// parameter defaults to 0.
-///
-/// A Shader's `shade` and `transform` read them with `material_param(i)`,
-/// where `i` runs from 0 to 7 and picks `params[i]` of the material the
-/// surface being drawn uses. A surface drawn without a material reads 0 for
-/// all eight.
-///
-/// A Shader's `fragment` file reading a stripe count from `params[0]` and a
-/// scroll speed from `params[1]`:
+/// `params` holds eight numbers for a [Shader](#shader) to read with
+/// `material_param(0)` through `material_param(7)`, so one Shader can be set up
+/// differently by each material. The engine's own lighting ignores them.
 ///
 /// ```hlsl
 /// float4 shade(VertexOut v, GpuObjectData od)

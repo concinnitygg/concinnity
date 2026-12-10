@@ -42,18 +42,10 @@ unsafe impl Send for SendableCmdBuf {}
 // buffers, textures and pipelines are thread-safe for shared reads.
 pub(super) type ParallelCtxRef<'a> = parallel_ctx::ParallelCtxRef<'a, MtlContext>;
 
-// SAFETY: see the type-level safety contract above. Workers reach `&MtlContext`
-// for strictly read-only encode work; the lone `&mut self` mutations
-// (`diagnostics.frame_stats.draw_calls`, `particle.last_elapsed`, `particle.frame_index`,
-// the per-emitter `spawn_state`, the clouds' `CloudSchedule` step) all happen
-// on the main thread before the fan-out. During it the cloud passes only read
-// the schedule's `Cell`s, except `take_noise_build`, which the atmosphere pass
-// alone writes. Apple's Metal device, queue, buffers, textures, and pipeline
-// states are thread-safe for shared read. Two pieces of state are not
-// thread-safe and are never touched from a worker: `state.model_history` is a
-// `RefCell` reached only through `get_mut` from `&mut self` before the fan-out,
-// so a worker must never `borrow`/`borrow_mut` it; and the device allocator's
-// `Rc<RefCell<Inner>>`, which creating, cloning or dropping a pooled resource
-// mutates, so a pass that changes a pooled resource's lifetime must stay off
-// the fan-out.
+// SAFETY: see the type-level contract above. Workers only read through
+// `&MtlContext`; every `&mut self` mutation happens on the main thread before the
+// fan-out, and during it only the atmosphere pass writes the cloud noise latch.
+// `state.model_history` and the device allocator's `Rc<RefCell<Inner>>` are not
+// thread-safe and are never touched from a worker, so a pass that changes a
+// pooled resource's lifetime must stay off the fan-out.
 unsafe impl parallel_ctx::ParallelEncodeCtx for MtlContext {}

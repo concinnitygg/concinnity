@@ -238,12 +238,8 @@ pub(crate) fn validate_cross_references(assets: &[WorldJsonlAsset]) -> Result<()
     }
 }
 
-// AnimationGraph ownership rules. A graph owns its target mesh's animation set:
-// at most one graph per SkinnedMesh, every clip a graph references must
-// actually target that mesh, and every Animation targeting a graph-driven
-// mesh must be referenced by the graph (a loose clip would silently never
-// play, since the graph decides what runs). These need the whole world, so
-// they live here rather than in the per-asset checks.
+// AnimationGraph ownership: at most one graph per SkinnedMesh, and every clip
+// targeting a graph-driven mesh is referenced by that graph.
 fn check_graph_ownership(assets: &[WorldJsonlAsset], errors: &mut Vec<Diagnostic>) {
     let graphs: Vec<&WorldJsonlAsset> = assets
         .iter()
@@ -328,13 +324,8 @@ fn check_graph_ownership(assets: &[WorldJsonlAsset], errors: &mut Vec<Diagnostic
     }
 }
 
-// Third-person follow rules. The followed SkinnedMesh must declare a
-// `capsule` (the controller moves its character capsule), and an explicitly
-// named speed parameter must exist on an AnimationGraph driving that mesh. An
-// omitted `speed_parameter` (the "speed" default) is not enforced, so a
-// graph-less direct-drive character still builds; the runtime warns and
-// skips the writes instead. These need the whole world, so they live here
-// rather than in the per-asset checks.
+// Third-person follow rules: the followed SkinnedMesh declares a `capsule`, and
+// an explicitly named speed parameter exists on its AnimationGraph.
 fn check_follow_targets(assets: &[WorldJsonlAsset], errors: &mut Vec<Diagnostic>) {
     for camera in assets
         .iter()

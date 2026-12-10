@@ -1,10 +1,5 @@
-// Parses Wavefront .obj content into deduplicated mesh vertices and indices
-// suitable for a Mesh asset. Normals are omitted: the build pipeline computes
-// them from the geometry.
-//
-// Supported directives: v, vt, vn (ignored), f, o, g, s, mtllib, usemtl, #
-// Face vertices may be v, v/vt, v/vt/vn, or v//vn.
-// Polygons with more than 3 vertices are triangulated with a fan.
+// Parses Wavefront .obj content into deduplicated vertices and indices. Normals
+// are recomputed by the build, and polygons are fan-triangulated.
 
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::components::VertexData;

@@ -122,4 +122,25 @@ mod tests {
         );
         assert_eq!(refusal(), None);
     }
+
+    // An export that shipped no file, or one the process cannot read, leaves
+    // every program to the cache and a compile without counting as a refusal;
+    // a file that is there is read and loaded.
+    #[test]
+    fn only_a_readable_file_is_loaded_and_a_missing_one_is_no_refusal() {
+        concinnity_testing::own_process();
+        let tmp = concinnity_testing::TempTree::new();
+        use_shipped_shaders(&tmp.join("absent.bin"));
+        use_shipped_shaders(tmp.path());
+        assert_eq!(refusal(), None);
+        assert!(lookup(Platform::Vulkan, "file.hlsl").is_none());
+
+        let mut set = ShippedSet::default();
+        set.insert(Platform::Vulkan, "file.hlsl".into(), 3, b"spirv".to_vec());
+        use_shipped_shaders(&tmp.write("shaders.bin", set.encode()));
+        assert_eq!(
+            lookup(Platform::Vulkan, "file.hlsl"),
+            Some((3, b"spirv".as_slice()))
+        );
+    }
 }

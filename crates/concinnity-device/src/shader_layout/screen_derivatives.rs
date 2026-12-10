@@ -10,31 +10,38 @@ use super::programs::{self, Program};
 
 #[test]
 fn a_program_without_screen_derivatives_compiles_to_none() {
+    use rayon::prelude::*;
     concinnity_shader::require_dxc!();
-    let rows: Vec<_> = ENGINE
+    let ruled_out: Vec<_> = ENGINE
         .iter()
         .copied()
         .flatten()
         .filter(|row| !row.screen_derivatives)
+        .map(|row| Program { row, splices: &[] })
         .collect();
-    assert!(!rows.is_empty(), "no program rules them out");
-    let mut failures = Vec::new();
-    for row in rows {
-        let program = Program { row, splices: &[] };
-        for platform in Platform::ALL
-            .into_iter()
-            .filter(|platform| super::compiles_for(&program, *platform))
-        {
+    assert!(!ruled_out.is_empty(), "no program rules them out");
+    let jobs: Vec<_> = ruled_out
+        .iter()
+        .flat_map(|program| {
+            Platform::ALL
+                .into_iter()
+                .filter(|platform| super::compiles_for(program, *platform))
+                .map(move |platform| (program, platform))
+        })
+        .collect();
+    let failures: Vec<String> = jobs
+        .par_iter()
+        .filter_map(|&(program, platform)| {
             let target = programs::layout_target(platform);
-            let found = programs::compiled(&program, platform, target)
+            let found = programs::compiled(program, platform, target)
                 .and_then(|spirv| screen_derivatives(&spirv));
-            let at = format!("{} ({})", row.label, platform.key());
+            let at = format!("{} ({})", program.row.label, platform.key());
             match found {
-                Ok(found) if found.is_empty() => {}
-                Ok(found) => failures.push(format!("{at}: {}", found.join(", "))),
-                Err(e) => failures.push(format!("{at}: {e}")),
+                Ok(found) if found.is_empty() => None,
+                Ok(found) => Some(format!("{at}: {}", found.join(", "))),
+                Err(e) => Some(format!("{at}: {e}")),
             }
-        }
-    }
+        })
+        .collect();
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }

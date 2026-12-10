@@ -1,17 +1,5 @@
-// The runtime cache segment (`cache/0`) as this crate sees it: the compiled
-// shader binaries and driver pipeline blobs a renderer init produces, and the
-// moments they reach disk.
-//
-// The segment is read once, on the first lookup, and written at a checkpoint.
-// Nothing here writes per entry: an init that compiles fifty shaders stores
-// fifty times into memory and touches the file once, which is what keeps the
-// cache cheaper than the compiles it saves.
-//
-// Both producers route through this module rather than through
-// `concinnity_host` directly, so the cargo-test opt-out sits in one place:
-// under test nothing is read and nothing is written, which keeps the suite out
-// of a developer's state directory and keeps a previous run's artifact from
-// masking a compile change.
+// The runtime cache segment (`cache/0`): compiled shaders and pipeline blobs,
+// read once and written at checkpoints. Nothing is read or written under test.
 
 use concinnity_engine::blob::CacheEntryKind;
 use concinnity_host::store::cache;

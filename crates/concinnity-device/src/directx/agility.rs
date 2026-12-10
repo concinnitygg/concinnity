@@ -1,9 +1,7 @@
-// The Agility SDK: Microsoft's newer D3D12 runtime, which FSR on DirectX
-// needs. Where a `D3D12/` directory holding `D3D12Core.dll` sits beside the
-// executable or in the runtime library directory, the process's D3D12 is
-// switched to it through a device factory before any device exists; elsewhere,
-// or on a system whose `d3d12.dll` does not expose `ID3D12SDKConfiguration1`
-// (which the device factory needs), the OS runtime stays.
+// The Agility SDK, which FSR on DirectX needs. When `D3D12/D3D12Core.dll` sits
+// beside the executable or in the runtime library directory, and the system
+// supports `ID3D12SDKConfiguration1`, D3D12 switches to it before any device
+// exists.
 
 use std::ffi::CString;
 use std::path::{Path, PathBuf};

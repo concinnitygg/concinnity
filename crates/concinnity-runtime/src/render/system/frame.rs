@@ -112,12 +112,8 @@ impl GraphicsSystem {
         }
         ctx.profile
             .record_render_handoff(extract_us.saturating_add(micros_since(sent)));
-        // The rendezvous send completed, so the render half has this snapshot
-        // and submits it unconditionally: count the frame here, once per world
-        // step, the way the serial path and StreamingSystem's clock do. Counting
-        // drained feedback instead would tie the count to a non-blocking
-        // `try_recv`, and a frame-capped run would render `max` or `max + 1`
-        // frames depending on which side won the race.
+        // The render half has this snapshot, so count the frame here, once per step.
+        // Counting drained feedback would race and over-render a capped run.
         let mut stop = self.frames.count();
 
         while let Ok(feedback) = pipe.feedback_rx.try_recv() {

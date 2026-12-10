@@ -1,20 +1,5 @@
-// `concinnity docs`: write the asset reference pages under docs/assets/, the
-// command line reference and the API reference.
-//
-// The prose, keys, types and defaults all come from the schema the derives
-// compile into the engine (`concinnity_engine::ecs::schema`, behind the
-// `schema` feature): `reference` walks it from the authoring registry and
-// renders each body, `defaults` serializes what an omitted key reads as, and
-// `page` assembles the pages. The `SettingKey` page's body comes from
-// `settings`, which reads the rustdoc of the engine types it describes, the
-// command line page reads the clap tree its derives build from rustdoc, and the
-// API page reads the API verb table. Nothing is read from the engine's sources,
-// so any build of `concinnity` regenerates the same pages.
-//
-// The pages are committed to the repository. Whether they still match the
-// sources is a question about a checkout, not about this code, so it belongs to
-// a repository check rather than a unit test: a test that reads the committed
-// pages passes or fails on files no test wrote.
+// `concinnity docs`: write the asset, command line and API reference pages, all
+// generated from what this build compiled in.
 
 mod api;
 mod cli;
@@ -155,13 +140,8 @@ mod tests {
     };
     use std::collections::BTreeMap as Map;
 
-    // A vocabulary the test wrote, in the shape the derives emit: a doc on the
-    // type and on each field, and serde's defaults for the parameter table.
-    //
-    // The engine's own schema instead would tie these to whichever assets it
-    // happens to declare, and would assert nothing a doc edit could not
-    // silently satisfy: the anchor-link check below only means something
-    // because this vocabulary contains an anchor link.
+    // A test vocabulary in the shape the derives emit. It carries an anchor link, so
+    // the link check below asserts something.
     static WIDGET: TypeSchema = TypeSchema {
         name: "Widget",
         doc: "A widget in the world.\n\nThe shape it embeds is a [collider](#widgetcollider).",
@@ -504,14 +484,8 @@ mod tests {
         assert!(!page.contains("\n## Values\n"), "{page}");
     }
 
-    // No `](#anchor)` cross-reference survives into a page's prose: every one is
-    // rewritten to a relative `Name.md` link. Code spans and fenced blocks are
-    // exempt, since they never render as links and a doc may legitimately show
-    // anchor syntax verbatim (StoryImport documents its own Markdown dialect).
-    //
-    // The synthetic vocabulary contains such a link, so this fails if the
-    // rewriting stops happening -- not only if some asset's prose happens to
-    // carry one.
+    // Every `](#anchor)` in prose is rewritten to a relative `Name.md` link. Code
+    // spans and fences are exempt.
     #[test]
     fn no_in_page_anchor_links_remain() {
         let docs = synthetic_reference();

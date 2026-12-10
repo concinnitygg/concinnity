@@ -92,12 +92,8 @@ fn mesh_streaming_reuploads_evicted_geometry() {
     assert_eq!((resident, pending, unloaded), (1, 0, 0));
 }
 
-// A VoxelWorld rebases the draw's view + camera onto the chunk render origin:
-// StreamingSystem publishes the camera-relative pair and GraphicsSystem submits
-// it. Exercises the view-rebase timing across the StreamingSystem/GraphicsSystem
-// split (a non-voxel world leaves the absolute view untouched -- see
-// `camera_state_reaches_the_backend_each_frame`). No chunk needs to be resident:
-// the rebase is a function of the camera position alone.
+// A VoxelWorld rebases the view and camera onto the chunk render origin across
+// the StreamingSystem/GraphicsSystem split. No chunk needs to be resident.
 #[test]
 fn voxel_world_rebases_the_draw_view_onto_the_chunk_origin() {
     use concinnity_engine::components::VoxelWorld;

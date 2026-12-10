@@ -42,12 +42,7 @@ use std::path::Path;
 
 use crate::codec::hdr::HdrImage;
 
-// Validation + entry point
-//
-// The three tunables (prefilter/irradiance face size, prefilter sample count)
-// have a single source of truth: the `EnvironmentMap` `Default` impl in
-// concinnity-engine. Args are deserialized through that struct, so a field absent
-// from the JSONL inherits that default instead of a constant duplicated here.
+// Validation + entry point. Defaults come from the engine's `EnvironmentMap`.
 
 fn resolve_args(args: &serde_json::Value) -> Result<EnvironmentMap, String> {
     let params: EnvironmentMap =

@@ -165,18 +165,8 @@ pub(crate) fn apply_id_override(entries: &mut [serde_json::Value], id: &str) {
     }
 }
 
-// If `entries` is a single TextLabel whose name matches an existing
-// TextLabel in `assets`, overwrite only the existing entry's `args.content`
-// from the new entry and return the name. Returns `None` otherwise: the
-// caller falls back to the normal "append, error on duplicate" flow.
-//
-// Scope is intentionally narrow:
-//   - Single-entry only, so a `.glb` re-add (which fans into many entries)
-//     doesn't accidentally clobber one of the existing materials/meshes.
-//   - Same name AND same type, so a TextLabel never overwrites an
-//     unrelated asset that happens to share a name.
-//   - Only `content` is copied across; the user's edits to font, x/y,
-//     color, scale, centered, background, padding, visible, view all stay.
+// If `entries` is a single TextLabel matching an existing TextLabel by name,
+// overwrite only that entry's `content` and return the name. `None` otherwise.
 fn try_refresh_text_label(
     assets: &mut [serde_json::Value],
     entries: &[serde_json::Value],
@@ -201,14 +191,8 @@ fn try_refresh_text_label(
 }
 
 // If `entries` is a single EnvironmentMap and `assets` already declares one,
-// point that existing entry at the new source and return its handle plus the
-// source. Returns `None` otherwise: the caller falls back to the normal
-// "append, error on duplicate" flow.
-//
-// The runtime binds the first EnvironmentMap it finds and ignores the rest, so
-// appending a second would leave the just-added `.hdr` dark. Only `source` (and
-// the `generator` it displaces, since the two are mutually exclusive) is
-// written; the existing prefilter / irradiance / clamp tuning survives.
+// repoint the existing one at the new source, since the runtime uses only the
+// first. `None` otherwise.
 pub(crate) fn try_retarget_environment_map(
     assets: &mut [serde_json::Value],
     entries: &[serde_json::Value],
@@ -238,20 +222,9 @@ pub(crate) fn try_retarget_environment_map(
     Some((name, new_source))
 }
 
-// Decide which scaffold entries the patch closure should inject. Returns
-// empty when no scaffolding is needed: no target bootstraps a world, the world
-// already has a renderer-trigger asset (a TextLabel, a Window, or any other
-// type that renders), or the targets provide their own renderer trigger (e.g. a
-// text target's TextLabel). Errors when the file is missing and no target
-// can bootstrap one: only scene (`.glb`, `.gltf`, `.fbx`) and text (`.txt`,
-// `.md`) targets may create a world from nothing.
-//
-// `template` picks which scaffold flavor to inject. Unknown names error
-// out before any file I/O so the user sees the typo immediately. An unknown
-// template is treated as an error even when scaffolding wouldn't fire
-// (e.g. existing world with a renderer trigger), since silently ignoring
-// `--template foo` would mask the typo. `--template` needs a scene target:
-// passing it with none is also rejected so the typo doesn't survive.
+// Decide which scaffold entries to inject, if any. Only scene and text targets
+// can create a world from nothing. An unknown `template`, or one without a scene
+// target, is an error even when no scaffold would fire.
 fn scaffold_to_inject<T: AsRef<str>>(
     world_path: &Path,
     targets: &[T],
@@ -325,12 +298,8 @@ fn available_templates() -> String {
         .join(", ")
 }
 
-// Whether the JSONL file at `world_path` already renders on its own: it
-// declares a type flagged `renders` in the registry, the same flag the runtime
-// resolves a windowed run from. When true the world will start the
-// GraphicsSystem without any scaffold. Malformed lines are skipped silently:
-// the regular load path will surface any parse problems with full
-// diagnostics.
+// Whether the file at `world_path` already declares a type flagged `renders`.
+// Malformed lines are skipped; the load path reports them.
 fn has_renderer_trigger(world_path: &Path) -> std::io::Result<bool> {
     let content = std::fs::read_to_string(world_path)?;
     Ok(jsonl_has_renderer_trigger(&content))
@@ -616,14 +585,7 @@ pub(crate) fn entry_from_path_in(
             )?])
         }
 
-        // Text files become a TextLabel carrying the file contents. The label
-        // is its own renderer trigger (the registry's `renders` flag) and
-        // companion injection adds GraphicsSystem, so a fresh `cn add notes.txt`
-        // lands a renderable world without a scaffold. Naming no Font draws it
-        // with the built-in face.
-        //
-        // `centered: true` keeps the contents off the HUD chips in the top-left
-        // corner, and matches what `cn init` writes.
+        // Text files become a centered TextLabel, which renders on its own.
         "txt" => Ok(vec![text_label_entry(&stem, &disk)?]),
 
         // Markdown: a file opening with a frontmatter fence is a story and
@@ -637,13 +599,8 @@ pub(crate) fn entry_from_path_in(
             }
         }
 
-        // 3D scene files: one SceneImport line. The build expands it into
-        // Textures / Materials / Meshes / Models / Props at compile time, so
-        // the authored file stays compact (see concinnity_engine::bake::import).
-        //
-        // A `.glb` is checked for the panorama-sphere packaging first: those
-        // files carry an environment image, not geometry, and importing one as
-        // a mesh puts a ball in the scene where a sky belongs.
+        // 3D scene files: one SceneImport line, unless a `.glb` is a panorama sphere,
+        // which becomes an environment instead.
         "glb" | "gltf" => Ok(vec![scene_or_panorama_entry(&stem, path_str, &disk)?]),
         "fbx" => Ok(vec![import_entry("SceneImport", &stem, path_str)?]),
 
@@ -732,12 +689,8 @@ fn unreadable(path: &Path, e: &std::io::Error) -> std::io::Error {
 // the .jsonl file and the per-frame layout pass.
 const TEXT_LABEL_MAX_BYTES: usize = 64 * 1024;
 
-// Read a `.txt` / `.md` file for use as TextLabel `content`. Strips a single
-// trailing `\n` (and a preceding `\r`, in case the file is CRLF) so labels
-// don't render with a stray blank line at the bottom, but otherwise preserves
-// internal whitespace and newlines verbatim. Files larger than
-// `TEXT_LABEL_MAX_BYTES` are rejected up front rather than truncated, so the
-// user knows the contents weren't silently clipped.
+// Read a `.txt` / `.md` file for TextLabel `content`, without its trailing
+// newline. Files over `TEXT_LABEL_MAX_BYTES` are rejected, not truncated.
 fn read_text_content(path: &Path) -> std::io::Result<String> {
     let metadata = std::fs::metadata(path).map_err(|e| unreadable(path, &e))?;
     if usize::saturating_from(metadata.len()) > TEXT_LABEL_MAX_BYTES {

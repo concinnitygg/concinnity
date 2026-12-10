@@ -62,13 +62,9 @@ fn vulkan_from_cargo() -> bool {
     std::env::var("CARGO_FEATURE_VULKAN").is_ok()
 }
 
-// Resolve the backends from the target OS, family and vendor: the one each target
-// renders with, native first, plus Vulkan beside it when asked for. Linux
-// renders with Vulkan alone, and a web browser (WebAssembly with no OS) with
-// WebGPU alone. Android, other WebAssembly targets and every Apple target but
-// macOS have no window layer yet, so they build no backend and run headless.
-// macOS Vulkan runs over MoltenVK and exists for cross-backend testing, not for
-// shipping.
+// Resolve the backends from the target: its native one, plus Vulkan when asked.
+// Linux is Vulkan only, the web WebGPU only, and targets without a window layer
+// build none.
 pub(crate) fn resolve_backends(
     target_os: &str,
     target_family: &str,

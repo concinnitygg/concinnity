@@ -1,20 +1,5 @@
-// Where the churn is: live blocks and lifetime allocation counts per size
-// class, behind the `detail` cargo feature.
-//
-// This is the tier a shipped build does not pay for. The global counters and
-// the tagged ledger both stay on everywhere -- a console budget is fixed and the
-// engine's own streaming already makes residency decisions from byte budgets --
-// but a per-allocation histogram is a development instrument, so the feature is
-// off unless a dev binary asks for it.
-//
-// Size classes rather than call sites: a class is one shift on the allocation
-// path, where a call site would mean capturing a stack, and a class already
-// answers the questions that matter at a glance. A live count that climbs and
-// never comes back down is a leak in that class; a lifetime count far above the
-// live one is churn.
-//
-// The reading side is always present and reports `None` when the feature is
-// off, so nothing downstream has to be compiled twice.
+// Per-size-class live and lifetime allocation counts, behind the `detail`
+// feature. Readers get `None` when it is off.
 
 // Class `c` above zero holds allocations of `2^(c-1) .. 2^c - 1` bytes. The top
 // class is a catch-all, so a 64-bit size cannot run off the end of the table.

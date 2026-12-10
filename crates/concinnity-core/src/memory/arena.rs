@@ -1,19 +1,5 @@
-// A linear (bump) allocator for working memory that is thrown away wholesale.
-//
-// Per-frame scratch is the case it exists for: a list built to be walked once
-// and dropped costs a heap allocation and a free every frame, and a thousand of
-// those is a thousand trips through the global allocator plus the churn they
-// leave behind. An arena hands out slices of one buffer by moving a cursor, and
-// `reset` gives the whole frame back at once.
-//
-// Everything stored must be `Copy`. The arena never runs a destructor -- `reset`
-// only rewinds the cursor -- so a type that owns anything would silently leak
-// what it owns. `Copy` makes that a compile error instead of a slow leak.
-//
-// `alloc` takes `&self` while `reset` takes `&mut self`: handing out memory is
-// what a frame does from many call sites, and giving it back is only legal once
-// every borrow has ended, which is exactly what the borrow checker already
-// proves.
+// A bump allocator for per-frame scratch, given back at once by `reset`. Stored
+// types must be `Copy` since no destructor ever runs.
 
 use core::alloc::Layout;
 use core::cell::Cell;

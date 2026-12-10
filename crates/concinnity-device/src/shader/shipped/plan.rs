@@ -186,6 +186,29 @@ mod tests {
         }
     }
 
+    // The file an export ships holds one artifact per planned program, under
+    // the names the player looks them up by.
+    #[test]
+    fn the_shipped_file_holds_every_planned_web_program() {
+        concinnity_shader::require_tint!();
+        let (bytes, count) =
+            precompile_shipped_shaders(&[Platform::WebGpu], &WorldPrograms::default())
+                .expect("the web programs compile");
+        let plan = plan(Platform::WebGpu).expect("the web plan");
+        assert_eq!(count, plan.len());
+        let artifacts =
+            super::super::format::decode(&bytes, crate::shader::stamp::SHIPPED_SHADER_STAMP)
+                .expect("the shipped file decodes");
+        let mut shipped: Vec<_> = artifacts.keys().cloned().collect();
+        let mut planned: Vec<_> = plan
+            .iter()
+            .map(|p| (Platform::WebGpu.key().to_string(), p.name.clone()))
+            .collect();
+        shipped.sort_unstable();
+        planned.sort_unstable();
+        assert_eq!(shipped, planned);
+    }
+
     // Each web program compiles to WGSL text naming its entry point, at the
     // offsets its layout was checked at.
     #[test]

@@ -1,45 +1,18 @@
-//! DirectX-side executor for the render graph. `DxContext::execute_graph` walks
-//! the `CompiledGraph` produced by the shared
-//! `concinnity_engine::render::render_graph::build_frame_graph` and dispatches
-//! each pass to its `encode_*` method. Every backend drives the same builder.
+//! DirectX executor for the render graph. `DxContext::execute_graph` walks the
+//! `CompiledGraph` from `build_frame_graph` and dispatches each pass to its
+//! `encode_*` method. Mirrors `metal/graph_exec.rs`.
 //!
-//! **Per-pass command lists.** Each non-composite pass records into its
-//! own `ID3D12GraphicsCommandList` (drawn from the `pass_cmd_lists` pool
-//! on `DxContext`). The fan-out runs on `jobs::pool()` through the shared
-//! `execute_passes`, so workers encode in parallel; each worker resets its assigned
-//! allocator + cmd list, brackets the encode with start/end TIMESTAMP
-//! queries, encodes the pass, and closes the cmd list. The main thread
-//! then submits every closed cmd list in topological pass order via
-//! `ExecuteCommandLists`. The Composite pass keeps using the outer
-//! "end" cmd list that `draw_frame` owns (so the final timestamp +
-//! `ResolveQueryData` ride the same submission). Mirrors
-//! `metal/graph_exec.rs`.
+//! Each non-composite pass records into its own command list on a `jobs::pool()`
+//! worker, bracketed by timestamp queries, and the main thread submits them in
+//! topological order. Composite uses the outer list `draw_frame` owns.
 //!
-//! Both of a pass's barrier lists are consumed for every resource the registry
-//! resolves: `emit_pass_prologue` translates their graph state transitions into
-//! `D3D12_RESOURCE_BARRIER` transitions at the start of each pass's own command
-//! list -- batched, so a pass costs one `ResourceBarrier` call -- and
-//! `emit_graph_restores` returns any that the frame left off their resting state
-//! at the end of the outer "end" list. Every other resource still owns its
-//! transitions inline in its encoder; `audit/barrier.rs` classifies each
-//! remaining site.
+//! `emit_pass_prologue` turns each pass's graph transitions into one batched
+//! `ResourceBarrier` call, and `emit_graph_restores` returns resources to their
+//! resting state at frame end. Other transitions stay inline in their encoders
+//! (`audit/barrier.rs` classifies them).
 //!
-//! The registry decides two things per resource: which D3D12 resource backs it,
-//! and what state it rests in between frames. Its class -- what a `Write` means --
-//! comes from the usage the graph declares, so this executor and the Vulkan one
-//! cannot disagree about it. Resting cannot: `shadow_map` and `hdr_depth` are both
-//! depth targets, and the first rests sampled while the second rests `DEPTH_WRITE`.
-//!
-//! Bundled passes:
-//!   * `PassId::SsaoBlur` dispatches the bundled `encode_ssao` (which
-//!     internally encodes the GTAO depth copy, kernel and depth-aware
-//!     blur), timing its sub-passes as `GpuSpan::SsaoDepth` /
-//!     `GpuSpan::SsaoKernel`.
-//!
-//! `PassId::ParticlesSim` and `PassId::ParticlesDraw` are two nodes with their
-//! own command lists: the sim integrates every live emitter's pool and the draw
-//! reads those pools in its vertex stage, with the transition between them
-//! derived from the graph rather than emitted inline.
+//! `PassId::SsaoBlur` dispatches the bundled `encode_ssao`, timing its sub-passes
+//! as `GpuSpan::SsaoDepth` / `GpuSpan::SsaoKernel`.
 
 use concinnity_core::math::narrow_f32;
 use concinnity_engine::profile::FrameSpans;

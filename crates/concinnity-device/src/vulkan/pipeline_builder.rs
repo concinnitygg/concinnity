@@ -1,11 +1,6 @@
-// World Shader and SdfVolume pipelines built on a hot-reload worker.
-//
-// `vkCreateGraphicsPipelines` may run on any thread, and the device's pipeline
-// cache is internally synchronized. What a worker cannot own is the render
-// passes and layouts a pipeline is created against: they are raw handles the
-// context destroys when it tears down. The builder therefore passes a
-// `PipelineGate` the context closes before that teardown, and every build
-// holds the gate open for as long as it reads the handles.
+// World Shader and SdfVolume pipelines built on a hot-reload worker. Each build
+// holds a `PipelineGate` open while it reads the context's render passes and
+// layouts, and the context closes the gate before destroying them.
 
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 

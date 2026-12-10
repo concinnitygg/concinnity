@@ -182,13 +182,8 @@ fn list_expanded(source: WorldSource<'_>, json_path: &Path) -> std::io::Result<(
     Ok(())
 }
 
-// Print the system schedule this world runs: the manifest gates (the same ones
-// `World::start` runs) applied to the built world, each system paired with the
-// condition from its registry entry. The world is built exactly as the runtime
-// would, so the reported schedule cannot drift from what actually runs.
-//
-// The render band gates on the published run mode, which `manifest_lines`
-// supplies from the world's content alone.
+// Print the system schedule this world runs, gated exactly as `World::start`
+// gates it.
 fn list_systems(source: WorldSource<'_>, json_path: &Path) -> std::io::Result<()> {
     let mut world = crate::authoring::build_world_from_str(source)?;
     complete(&mut world)?;
@@ -221,15 +216,8 @@ fn complete(world: &mut concinnity_engine::ecs::World) -> std::io::Result<()> {
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
 }
 
-// One "<name>  <phase>  <present_when>" row per system the world's content gates
-// in, in run order. Split out from the printing so it is unit-testable without
-// capturing stdout. The phase and reason columns come from the static schedule
-// table (`ecs::SYSTEMS`), keyed by the manifest's system name; the phase is what
-// a system written outside the engine anchors to.
-//
-// Publishes the run mode the render band gates on before taking the manifest,
-// from the world's content rather than from a GPU probe: a listing describes
-// the world, so it must not change with the machine that runs `cn list`.
+// One "<name>  <phase>  <present_when>" row per system the world gates in, in run
+// order. The run mode comes from the world's content, not the machine.
 fn manifest_lines(world: &mut concinnity_engine::ecs::World) -> Vec<String> {
     let mode = concinnity_engine::render::backend::render_mode::from_content(world);
     world.insert_resource(mode);

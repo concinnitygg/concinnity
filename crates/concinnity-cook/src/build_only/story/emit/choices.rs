@@ -12,12 +12,8 @@ use crate::authoring::spec::{asset, spec_to_value};
 pub(super) const CHOICE_BOX_COLOR: [f32; 3] = [0.16, 0.20, 0.35];
 pub(in crate::build_only::story) const CHOICE_BOX_RADIUS: f32 = 10.0;
 
-// Choice furniture, sized for the widest menu in the story: one rounded box
-// + label per option, hidden until the story system reaches a choice (each
-// box is re-tinted visible with its slot). The buttons stay hit-active the
-// whole time; the story system ignores a choose action outside a menu (and
-// an advance inside one), so the overlap with the full-canvas advance region
-// resolves by mode.
+// Choice buttons, sized for the widest menu in the story and hidden until a
+// choice is reached. The story system ignores actions that do not fit its mode.
 pub(super) fn emit_choice_furniture(names: &StoryNames) -> Vec<serde_json::Value> {
     let (win_w, win_h) = (UI_REFERENCE_SIZE[0], UI_REFERENCE_SIZE[1]);
     let options = &names.stage.options;

@@ -1,10 +1,6 @@
-// Benchmarks over the rigid-body simulation: solver cost, sleeping islands,
-// integration, construction, churn, and the queries. Each stepping bench
-// rebuilds and steps the same world a fixed count, so the work is identical run
-// to run. `physics/step_ccd/*` is the continuous-collision worst case, and the
-// stacked entries beside it must not move when that stage changes. Queries run
-// on a stepped world. Each contact- or joint-bound entry has a `_serial` twin,
-// checked deterministic by `assert_deterministic`.
+// Benchmarks over the rigid-body simulation: solving, sleeping, integration,
+// construction, churn and queries, each over identical work per run.
+// `_serial` twins are checked deterministic by `assert_deterministic`.
 
 use alloc::format;
 use alloc::vec::Vec;

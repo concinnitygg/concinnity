@@ -1,12 +1,5 @@
-// The editor's per-user directory: where a project opened from the app keeps
-// what it writes, and the list of projects the editor has opened.
-//
-// The editor takes no arguments. It opens on the recent-projects screen, and a
-// project opened from there keeps its content where it is but writes its
-// settings, saves, crash log, editor session and caches to a folder of its own
-// under here, so the read-only bundle and the project hold none of them, and
-// no two projects share any. Nothing is written anywhere else unless the person
-// names the folder a new app goes in.
+// The editor's per-user directory: the recent-projects list, and a folder per
+// project for its settings, saves, logs, session and caches.
 
 use std::path::{Path, PathBuf};
 
@@ -197,12 +190,8 @@ pub(crate) fn open_folder() -> std::io::Result<Option<PathBuf>> {
     project_of(&dir, documents.as_deref()).map(Some)
 }
 
-// The project a picked folder opens: the nearest folder at or above it holding
-// a `.concinnity` marker, as `concinnity` finds a library's root, so a folder
-// inside a project opens the whole project and its paths resolve. Without a
-// marker, the folder itself, which must then hold an application directly. A
-// marker at or above `documents`, such as one in the home folder, never makes
-// the whole of it a project. Nothing below a folder is searched.
+// The project a picked folder opens: the nearest folder at or above it holding a
+// `.concinnity` marker, stopping below `documents`, or else the folder itself.
 fn project_of(dir: &Path, documents: Option<&Path>) -> std::io::Result<PathBuf> {
     use concinnity_host::store::source::LIBRARY_MARKER;
 

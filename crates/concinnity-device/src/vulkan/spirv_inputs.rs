@@ -1,9 +1,5 @@
-// The vertex-input locations a SPIR-V module declares.
-//
-// dxc drops a vertex input the entry never reads, and a pipeline that binds an
-// attribute its module does not declare draws a validation warning. A program
-// spliced from a world's vertex hook reads whichever attributes that hook
-// reads, so a pipeline over one binds what the module declares.
+// The vertex-input locations a SPIR-V module declares, so a pipeline binds only
+// those. dxc drops inputs the entry never reads.
 
 const OP_DECORATE: u32 = 71;
 const OP_VARIABLE: u32 = 59;

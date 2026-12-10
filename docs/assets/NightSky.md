@@ -2,45 +2,26 @@
 
 # NightSky
 
-The sky beyond the air: stars, the Milky Way, distant galaxies and the
-moon, fixed to the celestial sphere so they rise and set as a
+The sky beyond the air: stars, the Milky Way, distant galaxies and the moon,
+fixed to the celestial sphere so they rise and set as a
 [`SkyRotation`](SkyRotation.md) turns it.
 
-Under an [Atmosphere](Atmosphere.md) the night sky is seen through the air:
-it dims and hides toward the horizon, and the daylight sky outshines it,
-so it comes out as the sun sets and the twilight fades. Without one it is
-seen as from airless ground: black between the stars, with the sun's disc
-in it by day, and it lights the scene in place of an
-[`EnvironmentMap`](EnvironmentMap.md).
+Under an [Atmosphere](Atmosphere.md) it comes out as the daylight fades.
+Without one it is seen as from airless ground and lights the scene in place
+of an [`EnvironmentMap`](EnvironmentMap.md). `seed` places the stars and
+galaxies.
 
-The celestial pole is the [`SkyRotation`](SkyRotation.md)'s axis (straight up
-without one). The Milky Way is a band around the sky whose own pole leans
-`milky_way_tilt_deg` away from the celestial pole, toward the side
-`milky_way_turn_deg` around the pole from the sun, with its bright core
-`milky_way_core_deg` along the band. Stars and galaxies are placed by
-`seed`: each seed is a different sky.
+The moon circles the sky every `moon_period_days` days and shows phases
+relative to the sun. At night it is a second, dim
+[`DirectionalLight`](DirectionalLight.md) that takes over shadows once the sun
+has set.
 
-The moon circles the sky once every `moon_period_days` days (a day being
-one full turn of the sky), drifting east against the stars, so it rises
-a little later each day. Its lit side faces the sun, so its phase follows
-its angle from the sun: new beside it, full opposite it. At night it is a
-second, dim [`DirectionalLight`](DirectionalLight.md), dimmed and reddened by
-the air like the sun. Only one directional light casts shadows: once the
-sun has fully set the moon takes them over, its light fading in over the
-next 6 degrees of the sun's descent, and it hands them back the same way
-before sunrise, so neither light pops.
+Brightnesses are relative to the sunlight and default to the real sky's, so
+a world that should adapt to the night needs an [Exposure](Exposure.md) that
+allows it, such as `auto_max_ev` 24, `auto_night_ev` -3 and `night_vision`
+1.
 
-The defaults are the real sky's: a full moon lights the ground about
-400000 times less than the sun, and the Milky Way is fainter still. A
-world with auto-exposure that should adapt to the night needs its
-[Exposure](Exposure.md) to allow it: an `auto_max_ev` of 24, since a moonlit
-or starlit scene adapts at around 19 to 20, an `auto_night_ev` of about
--3, so moonlit ground reads while the night stays darker than day, and a
-`night_vision` of 1, so a moonlit scene loses its color as the eye's
-rods take over.
-
-One per world. Brightnesses are relative to the sunlight, so the night
-keeps its balance with any sun.
+One per world.
 
 ## Parameters
 

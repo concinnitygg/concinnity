@@ -1,9 +1,5 @@
-// Measures the allocation layer: the frame arena against the heap path it
-// replaces, pool churn, the inline-vec single-element case, the tracking
-// wrapper's per-allocation price, and the tagged ledger's report cost.
-//
-// The counters are process-global, so `--test-threads=1` is required rather
-// than tidy.
+// Measures the allocation layer. The counters are process-global, so
+// `--test-threads=1` is required.
 //
 //     cargo test -p concinnity-core --release -- --ignored --nocapture \
 //         --test-threads=1 memory::bench

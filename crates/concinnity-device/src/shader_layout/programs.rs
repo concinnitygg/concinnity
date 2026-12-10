@@ -22,16 +22,9 @@ use concinnity_engine::render::shader::programs::{ShaderProgram, hiz_chain, shar
 use concinnity_engine::render::shader::source::Splice;
 use concinnity_shader::layout::StructLayout;
 
-// The module whose decorations state `platform`'s layout. The split is the
-// point: MSL sizes a `float3` at 16 bytes where SPIR-V and DXIL pack a scalar
-// after it, so a mirror has to be checked against each. The Vulkan and Metal
-// legs read one compiled under the Vulkan artifact's layout rules --
-// spirv-cross pads the MSL it emits to the offsets the module declares, so the
-// two cannot differ -- and the DirectX leg one compiled under DirectX packing
-// rules, which is what `-fvk-use-dx-layout` is for. Nothing on a non-Windows
-// host can read a DXIL container's own reflection. The WebGPU leg compiles
-// under WGSL's own layout rules, which align a `float3` to 16 bytes, and is
-// read back under the same.
+// The module whose decorations state `platform`'s layout. Vulkan and Metal share
+// one compiled under Vulkan rules, since spirv-cross pads MSL to match; DirectX
+// uses `-fvk-use-dx-layout`, and WebGPU its own WGSL rules.
 pub(super) fn layout_target(platform: Platform) -> concinnity_shader::HlslTarget {
     match platform {
         Platform::Metal | Platform::Vulkan => concinnity_shader::HlslTarget::SpirvWithVulkanLayout,

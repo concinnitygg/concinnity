@@ -48,13 +48,9 @@ pub(crate) fn translate(spirv: &[u8], source: &str, stage: Stage) -> Result<Stri
     let mut compiler =
         Compiler::<Msl>::new(Module::from_words(&words)).map_err(|e| format!("hlsl: {e}"))?;
 
-    // dxc kept every declared resource in this module and in the entry's
-    // interface (see `dxc::Emit`), so the reflection below sees each one.
-    // spirv-cross narrows what it emits to the resources the entry uses, and
-    // `force_active_argument_buffer_resources` exempts the members of an
-    // argument buffer: Metal lays the buffer out by the members the function
-    // declares, and the host encodes all of them. The binding table follows
-    // the same split.
+    // dxc kept every declared resource (see `dxc::Emit`). spirv-cross emits only
+    // what the entry uses, except argument buffer members, which Metal lays out by
+    // declaration.
     let declarations = resource_declarations(source);
     let used = compiler
         .active_interface_variables()
@@ -91,13 +87,9 @@ pub(crate) fn translate(spirv: &[u8], source: &str, stage: Stage) -> Result<Stri
             .map_err(|e| format!("hlsl: {e}"))?;
     }
 
-    // A set declared `[[cn::metal_argument_buffer(n)]]` is bound as one buffer
-    // at `n`; every other set stays discrete, which is what the Metal encoders
-    // write. spirv-cross has no per-set opt-IN, only a global switch plus a
-    // per-set opt-OUT, so a module with one argument buffer turns the switch on
-    // and names every other set discrete -- including a declared argument
-    // buffer this entry uses nothing from, which would otherwise be forced
-    // active into a parameter its encoder never binds.
+    // A set declared `[[cn::metal_argument_buffer(n)]]` binds as one buffer at `n`,
+    // and every other set stays discrete. spirv-cross only offers a global switch
+    // with per-set opt-outs, so every other set is named discrete.
     for set in &argument_buffers {
         compiler
             .add_resource_binding(

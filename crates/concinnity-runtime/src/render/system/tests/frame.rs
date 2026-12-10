@@ -221,13 +221,9 @@ fn max_frames_stops_the_run() {
     assert_eq!(step(&mut gs, &mut world), StepResult::Stop);
 }
 
-// The pipelined cap counts frames handed to the render half, not feedback
-// drained back from it. The drain is a non-blocking `try_recv`, so a
-// feedback-driven count lags by however many frames the render half has not
-// reported yet, and a capped run renders `max` or `max + 1` frames depending on
-// which side wins the race -- which on a temporal world is a different image.
-// The render half here never answers, so a lagging count would never reach the
-// cap at all.
+// The pipelined cap counts frames handed to the render half, not drained
+// feedback. The render half here never answers, so a feedback count would never
+// reach the cap.
 #[test]
 fn pipelined_max_frames_counts_frames_sent() {
     let (_state, hooks) = recording_hooks();

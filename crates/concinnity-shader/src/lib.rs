@@ -411,13 +411,9 @@ pub(crate) fn run(cmd: &mut Command, what: &str, source: &str) -> Result<String,
     Err(format!("hlsl: {what} failed for {source}:\n{printed}"))
 }
 
-// Every invocation gets its own subdirectory: two compiles of the same
-// `file_name` can run at once (one shared source serves several programs), and
-// a shared path means one deletes the artifact the other is still reading. dxc
-// runs inside that directory and is given bare file names, because the `#line`
-// directives of the text targets quote the path exactly as passed: an absolute
-// one would stamp the process-unique directory into the artifact and make it
-// differ per compile.
+// Each invocation gets its own subdirectory so concurrent compiles of one file
+// cannot collide. dxc gets bare file names there, so `#line` directives do not
+// stamp the unique directory into the artifact.
 fn produce(
     job: &HlslJob<'_>,
     dxc: &Path,

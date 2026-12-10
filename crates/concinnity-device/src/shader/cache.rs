@@ -1,29 +1,9 @@
-// Content-addressed cache for the shader binaries compiled after build time.
-//
-// Every backend carries its built-in shaders in the binary and takes them
-// whenever the source digest matches, so what reaches this cache is the source
-// no build could have compiled ahead of time: an edited shader under
-// hot-reload, and the Metal libraries assembled around world-authored Shader
-// and SdfVolume programs (see `metal::msl_cache`). The output is a pure
-// function of the source text, the entry point, the compile target, and the
-// compiler, none of which change between runs of an unedited binary -- so the
-// second run of a given build has no reason to compile any of them twice.
-//
-// Each artifact is stored under the hex digest of those inputs, which makes the
-// entry self-validating: a shader edit, a flag change, or a debug/release switch
-// all produce a different key and simply miss rather than replaying stale bytes.
-// Keying on the *assembled* source covers every define variant and every world
-// Shader's spliced hooks without enumerating them.
-//
-// Artifacts live in the runtime cache segment, so an init that misses fifty
-// times writes one file at its checkpoint rather than fifty as it goes -- see
-// `crate::shader::runtime_cache`. The segment is read once, so every lookup
-// after the first is a memory lookup.
-//
-// Every operation is best-effort: a miss, an unreadable entry, or a failed write
-// all fall back to compiling normally, so the cache can never break a run.
-// Deleting `cache/` is the way to force a full recompile, and is what a host
-// toolchain upgrade whose output differs for identical source wants.
+// Content-addressed cache for shader binaries compiled at run time: edited
+// shaders under hot-reload, and Metal libraries around world Shader and SdfVolume
+// programs. Entries are keyed on the assembled source, entry point, target and
+// compiler, and live in the runtime cache segment (see
+// `crate::shader::runtime_cache`). Every operation is best-effort; delete `cache/`
+// to force a recompile.
 
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::blob::CacheEntryKind;
@@ -122,13 +102,8 @@ fn enabled() -> bool {
     crate::shader::runtime_cache::enabled()
 }
 
-// Discard the segment's artifacts when the shader toolchain changes. An entry
-// is a function of its source, not of what compiled it, and dxc is an external
-// binary that can be upgraded -- or shadowed by another install earlier on
-// PATH -- without a byte of source moving; without this, that upgrade never
-// takes effect and the old compiler's output is replayed forever.
-//
-// Costs one `--version` per process, which is why it is a `OnceLock`.
+// Discard the segment's artifacts when the dxc version changes, since an
+// upgrade moves no source byte. One `--version` per process.
 fn verify_toolchain() {
     static ONCE: OnceLock<()> = OnceLock::new();
     ONCE.get_or_init(|| {

@@ -341,18 +341,9 @@ fn expand_glb(
             .clone()
     };
 
-    // Meshes: one entry per primitive, flattened across glTF meshes in
-    // declaration order. Every Mesh entry references the `.glb` by path with
-    // no inline vertex/index data; the build's desugar pass parses the file
-    // and fills the geometry in. A primitive that exceeds Concinnity's u16
-    // index limit needs one Mesh per u16-safe chunk; we count the chunks
-    // here (one geometry read per oversized primitive) and emit named
-    // entries carrying the `chunk_index` the desugar pass will slice on.
-    //
-    // A mesh drawn only by skinned nodes expands as a SkinnedMesh instead, so
-    // its primitives emit no static entries; the counter still advances over
-    // them because `primitive_index` addresses the file's flattened primitive
-    // list, which the desugar pass re-derives from the source.
+    // Meshes: one source-referencing entry per primitive, or per u16-safe chunk of an
+    // oversized one. Skinned-only meshes emit nothing here but still advance
+    // `primitive_index`, which addresses the file's flattened primitive list.
     let skinned_nodes: Vec<gltf::Node<'_>> = doc
         .doc
         .document

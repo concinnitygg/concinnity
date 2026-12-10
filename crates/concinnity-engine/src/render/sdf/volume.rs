@@ -15,21 +15,11 @@ use alloc::string::String;
 /// colors, foam params, ...) without forcing schema design.
 pub const SDF_PARAMS_LEN: usize = 32;
 
-/// A raymarched signed-distance-field volume. It occupies a world-space
-/// bounding box; a user-authored fragment shader sphere-traces an SDF inside
-/// the box, composites correctly with the surrounding scene through the depth
-/// buffer, and shades hits with the engine's lighting helpers.
+/// A raymarched signed-distance-field volume. A user-authored HLSL field is
+/// sphere-traced inside a world-space box, composited with the scene through
+/// the depth buffer, and shaded with the engine's lighting.
 ///
-/// A surface volume (not `volumetric`) also writes the normals, depth,
-/// roughness and motion the screen-space effects read, so ambient occlusion,
-/// screen-space reflections and temporal anti-aliasing treat it like any other
-/// surface. Its motion is the camera's alone: the volume stays where it is
-/// declared, and a field animated by `time` changes shape with no motion to show
-/// for it.
-///
-/// The distance field is one `.hlsl` file for every backend. The build
-/// compiles it, so a field that does not compile fails `cn cook` rather than
-/// the renderer, and a shipped player needs no shader compiler of its own.
+/// The build compiles the field, so one that does not compile fails `cn cook`.
 ///
 /// ```rust
 /// # use concinnity_engine::components::SdfVolume;
@@ -45,9 +35,8 @@ pub const SDF_PARAMS_LEN: usize = 32;
 ///
 /// # The distance field
 ///
-/// A field file defines functions, not an entry point. The engine owns the
-/// march, the lighting and every binding, and calls the field from inside its
-/// own pass. A surface volume's file defines the shape and its material:
+/// A field file defines functions, not an entry point. A surface volume defines
+/// the shape and its material:
 ///
 /// ```hlsl
 /// float map(float3 p, SdfParams params, float time);
@@ -55,15 +44,14 @@ pub const SDF_PARAMS_LEN: usize = 32;
 ///                  float2 frag_uv);
 /// ```
 ///
-/// and a volumetric one defines the medium instead:
+/// and a `volumetric` one defines the medium instead:
 ///
 /// ```hlsl
 /// VolumeSample sampleVolume(float3 p, SdfParams params, float time);
 /// ```
 ///
-/// `p` is a world-space point. Volumes may share one field file, so a field
-/// that places its shape at `volume_center()` draws it in whichever volume
-/// reads it:
+/// `p` is a world-space point. Placing the shape at `volume_center()` lets
+/// volumes share one field file:
 ///
 /// ```hlsl
 /// float map(float3 p, SdfParams params, float time)
@@ -72,26 +60,21 @@ pub const SDF_PARAMS_LEN: usize = 32;
 /// }
 /// ```
 ///
-/// Besides its own functions, a field can call:
+/// A field can call:
 ///
-/// - `sdf_param(params, i)`: parameter `i`, 0 to 31, of this volume's
-///   `params`.
+/// - `sdf_param(params, i)`: parameter `i`, 0 to 31, of the volume's `params`.
 /// - `volume_center()`: the world-space center of the volume being drawn.
 /// - `volume_extent()`: its half-widths.
 /// - `sdSphere(p, r)`, `sdBox(p, b)`, `sdRoundBox(p, b, r)`, `sdTorus(p, t)`,
-///   `sdCapsule(p, a, b, r)` and `sdPlane(p, n, h)`: distances to primitives
-///   around the origin.
+///   `sdCapsule(p, a, b, r)` and `sdPlane(p, n, h)`: primitive distances.
 /// - `opSmoothUnion(a, b, k)`, `opSmoothSubtraction(d1, d2, k)` and
-///   `opSmoothIntersection(a, b, k)`: two distances combined with a blend of
-///   width `k`.
+///   `opSmoothIntersection(a, b, k)`: smooth combinations.
 /// - `sampleSceneRefracted(frag_uv, normal, strength)`: the scene behind the
-///   surface, bent by the normal, for a refractive `shade`.
+///   surface, for refraction.
 ///
 /// `shade` returns an `SdfSurface`: `albedo`, `roughness`, `metallic`,
-/// `emissive`, and `transmitted`, a color shown through the surface on top of
-/// its lighting (zero for an opaque one). `sampleVolume` returns a
-/// `VolumeSample`: `density` (0 is empty), `scattering`, which the sun's
-/// light multiplies, and `emission`.
+/// `emissive`, and `transmitted` (zero for an opaque surface). `sampleVolume`
+/// returns a `VolumeSample`: `density`, `scattering` and `emission`.
 #[derive(
     Debug,
     Clone,

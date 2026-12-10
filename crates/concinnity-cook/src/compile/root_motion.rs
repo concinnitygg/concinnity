@@ -6,12 +6,8 @@
 use concinnity_engine::components::Animation;
 use concinnity_engine::simulation::animation::root_motion::RootKey;
 
-// Strip the root joint's travel out of `tracks` and bake it into
-// `root_track`, per the `root_motion` / `root_motion_y` flags. Runs once
-// after any glTF import (a non-empty `root_track` marks the strip as already
-// done, so re-running a build pass is a no-op). The root joint is joint 0
-// (skeletons are parents-before-children); a clip with no track on it gains
-// an empty curve and a warning upstream.
+// Move the root joint's travel from `tracks` into `root_track` per the
+// `root_motion` flags. Idempotent: a non-empty `root_track` means already done.
 pub(crate) fn bake_root_motion(anim: &mut Animation) {
     if !anim.root_motion || !anim.root_track.is_empty() {
         return;

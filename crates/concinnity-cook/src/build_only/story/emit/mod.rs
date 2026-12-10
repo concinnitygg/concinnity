@@ -35,14 +35,8 @@ const TITLE_FONT_PX: u32 = 56;
 const MENU_FONT_PX: u32 = 28;
 const DIALOG_FONT_PX: u32 = 22;
 
-// Emit the runtime assets for one parsed story: the compiled Story graph
-// plus the stage scaffolding the story system drives at runtime. The whole
-// story plays inside one stage screen whose labels and sprites are mutated
-// page by page; the title and ending screens stay build-generated. Stages are
-// emitted in draw order. `prefix` is the sanitized import name; every generated
-// name starts with it. `image_dims` reads an image file's pixel size
-// (portrait layout needs the aspect ratio); tests stub it so emission stays
-// free of file IO.
+// Emit the runtime assets for one parsed story: the Story graph and the stage,
+// title and ending screens, in draw order. `image_dims` is stubbed in tests.
 pub(crate) fn emit_story(
     prefix: &str,
     story: &Story,

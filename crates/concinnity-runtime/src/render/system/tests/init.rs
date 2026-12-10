@@ -1,4 +1,5 @@
 use super::*;
+use concinnity_host::store::blob::BlobLayout;
 use concinnity_host::store::paths::StateTree;
 
 // A first launch (no persisted preset, no launch request) seeds `Auto`, and the
@@ -451,4 +452,101 @@ fn first_declared_scene_applies_start_visibility() {
     let s = lock(&state);
     assert_eq!(s.visibility.get(&DrawIndex(0)), Some(&false));
     assert_eq!(s.visibility.get(&DrawIndex(1)), Some(&true));
+}
+
+const SCENE_A: AssetId = AssetId(20);
+const SCENE_B: AssetId = AssetId(21);
+const SCENE_SHADER: AssetId = AssetId(31);
+
+// A streamed world whose second Shader only scene B (not the start scene)
+// uses, read from the blob files `layout` names when given.
+fn scene_shader_world(layout: Option<BlobLayout>) -> World {
+    let mut b = scene_builder();
+    b.push(StreamingConfig::default());
+    let scene_shader = b.shader(&["vertex_main_bindless", "fragment_main_bindless"]);
+    b.push_identified(SCENE_SHADER, scene_shader);
+    b.push_identified(SCENE_A, Scene { camera_shot: None });
+    b.push_identified(SCENE_B, Scene { camera_shot: None });
+    let mut world = b.build();
+    world.insert_resource(concinnity_engine::protocol::BlobSceneGroups(vec![
+        concinnity_engine::blob::SceneGroup {
+            scene: SCENE_B,
+            resources: Vec::new(),
+            defs: vec![SCENE_SHADER],
+        },
+    ]));
+    if let Some(layout) = layout {
+        world.insert_resource(layout);
+    }
+    world
+}
+
+fn program_counts(state: &SharedRecording) -> Vec<usize> {
+    lock(state)
+        .init
+        .as_ref()
+        .expect("backend constructed")
+        .shader_program_counts
+        .clone()
+}
+
+// A bucket only a later scene uses is left undecoded at init, for the
+// streaming pump to build when that scene pins.
+#[test]
+fn a_shader_only_a_later_scene_uses_is_deferred_past_init() {
+    let (state, hooks) = recording_hooks();
+    let mut world = scene_shader_world(None);
+    let gs = init_graphics(&mut world, hooks);
+
+    assert!(!gs.failed);
+    assert!(gs.shader_deferral.is_deferred(1));
+    assert_eq!(program_counts(&state), vec![2, 0]);
+}
+
+// A file-backed world keeps the bucket's place in its blob rather than a copy
+// of the bytes, so it is deferred the same way.
+#[test]
+fn a_file_backed_world_defers_a_scene_shader_by_its_blob_range() {
+    use concinnity_host::store::blob::{BlobMeta, world_stamp};
+    let tmp = concinnity_testing::TempTree::new();
+    let image = concinnity_engine::blob::encode_cnb(world_stamp(), &BlobMeta::default(), b"x")
+        .expect("encodes");
+    let primary = tmp.write("0", image);
+    let (state, hooks) = recording_hooks();
+    let mut world = scene_shader_world(Some(BlobLayout::at(&primary)));
+    let gs = init_graphics(&mut world, hooks);
+
+    assert!(!gs.failed);
+    assert!(gs.shader_deferral.is_deferred(1));
+    assert_eq!(program_counts(&state), vec![2, 0]);
+}
+
+// A deferred bucket whose blob cannot be read back later still has to render,
+// so init builds it after all.
+#[test]
+fn a_scene_shader_that_cannot_be_reread_is_built_at_init() {
+    let (state, hooks) = recording_hooks();
+    let missing = BlobLayout::at(std::path::Path::new("/nonexistent/cn/data/0"));
+    let mut world = scene_shader_world(Some(missing));
+    let gs = init_graphics(&mut world, hooks);
+
+    assert!(!gs.failed);
+    assert!(!gs.shader_deferral.is_deferred(1));
+    assert_eq!(program_counts(&state), vec![2, 2]);
+}
+
+// An unreadable Shader payload fails the world build rather than drawing with
+// a missing program.
+#[test]
+fn a_shader_payload_that_does_not_decode_fails_the_build() {
+    let (_state, hooks) = recording_hooks();
+    let mut b = scene_builder();
+    let locator = b.payload(b"not a shader container");
+    b.push(Shader {
+        locator: Some(locator),
+        ..Default::default()
+    });
+    let mut world = b.build();
+    let gs = init_graphics(&mut world, hooks);
+    assert!(gs.failed);
 }

@@ -1,12 +1,5 @@
-// Companion-asset declarations. Some assets imply others must exist to
-// function: anything that renders needs a Window to render into, and a Window
-// the GraphicsConfig its renderer is configured by. Which types render is the
-// registry's `renders` flag, the same one the runtime resolves a windowed run
-// from. The injection pass in `companion.rs` applies the resulting specs to
-// the world.
-//
-// This is build-time-only authoring logic; the asset data structs live in
-// concinnity-engine alongside their runtime `Component` impls.
+// Companion-asset declarations: anything that renders needs a Window, and a
+// Window needs a GraphicsConfig. `companion.rs` applies them.
 
 use crate::authoring::registry::RegisteredType;
 

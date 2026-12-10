@@ -147,39 +147,22 @@ pub struct JointProportion {
     pub length: f32,
 }
 
-/// Shape sliders and joint proportions applied to one [`SkinnedMesh`](#skinnedmesh).
+/// Shape sliders and joint proportions applied to one
+/// [`SkinnedMesh`](#skinnedmesh) or [`CharacterModel`](#charactermodel).
 ///
-/// Every characteristic of the shape is data on the mesh, not code: a slider
-/// drives one or two of the mesh's morph targets, and a proportion scales or
-/// lengthens one joint of its skeleton. The deformation is static and sits
-/// under any [Animation](#animation) playing on the same mesh: clip morph
-/// tracks are added on top of the slider weights, and clip poses are
-/// re-proportioned every frame.
+/// The deformation sits under any [Animation](#animation) playing on the same
+/// mesh.
 ///
-/// **Sliders** resolve to morph targets by name. A target named exactly
-/// `name` is unipolar and receives the slider value clamped to `[0, 1]`. A
-/// pair named `name+` / `name-` is bipolar: a positive value drives `name+`,
-/// a negative value drives `name-` by its magnitude. A slider with no matching
-/// target is reported as a build warning and ignored.
+/// **Sliders** drive morph targets by name. A target named `name` takes the
+/// value clamped to `[0, 1]`; a `name+` / `name-` pair takes positive and
+/// negative values. A slider with no matching target is a build warning.
 ///
-/// **Proportions** resolve to joints by name. `scale` is uniform (the
-/// skinning shaders transform normals with the plain joint matrix, so a
-/// non-uniform scale would shade incorrectly) and propagates to the joint's
-/// descendants; `length` moves only the joint's children along the bone, so a
-/// longer thigh does not also stretch the shin. Proportions change the posed
-/// skeleton, not the bind pose, so clips with translation tracks on the
-/// affected joints fight them; keep such rigs rotation-only. When the mesh
-/// declares a `capsule`, the capsule's half-height follows the skeleton's
-/// height change and its radius follows the root joint's scale.
+/// **Proportions** scale (uniformly) or lengthen joints by name. Clips with
+/// translation tracks on those joints fight them, so keep such rigs
+/// rotation-only. A mesh's `capsule` follows the change.
 ///
-/// `target` may name a [`CharacterModel`](#charactermodel) as well as a
-/// `SkinnedMesh`; the model's emitted mesh is what the shape deforms.
-///
-/// **Baking.** With `bake` set, the build flattens the shape into its target:
-/// the sliders' deformation is applied to the vertices and the morph targets
-/// dropped, the bind pose is rewritten through the proportions, the capsule
-/// is resized, and this asset is consumed. The result is a plain `SkinnedMesh`
-/// with no per-frame shape work, for characters that never change shape.
+/// With `bake` set, the build flattens the shape into a plain `SkinnedMesh`,
+/// for characters that never change shape.
 ///
 /// ```rust
 /// # use concinnity_engine::components::{CharacterShape, JointProportion, ShapeSlider};

@@ -1,14 +1,6 @@
-// Sequential impulses over substeps, with soft contacts and warm starting.
-// Substeps re-measure contacts where the bodies now are; soft contacts make the
-// correction an implicit spring; warm starting begins each point from last
-// step's impulse. A relax pass after each biased pass removes the correction's
-// velocity, so restitution uses the approach speed measured before the step.
-//
-// Velocities are gathered into a dense array indexed by pool slot. The solve
-// splits by island (`partition`), which never changes the answer.
-//
-// A point's held impulse is one substep's worth, for warm starting; the
-// delivered impulse is the whole step's, for impact reporting.
+// Sequential impulses over substeps, with soft contacts and warm starting. A relax
+// pass after each biased pass removes the correction's velocity. Islands solve in
+// parallel (`partition`) without changing the result.
 
 mod bodies;
 mod chunk;
@@ -288,13 +280,9 @@ fn share_out<'a>(out: &mut [Chunk<'a>], split: Split<'a>) -> usize {
         let (own_joints, rest) = core::mem::take(&mut joints).split_at_mut(to.joints - from.joints);
         joints = rest;
         *chunk = Chunk {
-            // SAFETY: every chunk writes only the body slots in the islands it
-            // was given, and the partition puts each slot the step moves in
-            // exactly one island, so no two chunks write the same entry. The
-            // slots several chunks do reach -- the immovable and sleeping
-            // bodies a contact leans on -- are refused by
-            // `SolverBody::apply_impulse` and never integrated, so they are
-            // read by all and written by none.
+            // SAFETY: each chunk writes only its own islands' body slots, and the partition
+            // puts every moving slot in exactly one island. Immovable and sleeping bodies are
+            // shared but never written.
             bodies: unsafe { whole.share() },
             active: own_active,
             constraints: own_constraints,

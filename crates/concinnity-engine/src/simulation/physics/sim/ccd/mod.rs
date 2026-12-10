@@ -1,12 +1,6 @@
-// Continuous collision: a motion clamp after the solve that puts a body that
-// passed through something back where it first met it. It mints no contact and
-// leaves velocity alone, so next step's narrow phase builds the real manifold.
-// The stop is half the speculative margin short of the surface, so the contact
-// is built open and resolves without a lurch.
-//
-// Not covered: tunneling by rotation, bodies already touching what they went
-// through, and the rest of a stopped body's travel. Ordered by slot with the
-// working set reserved up front.
+// Continuous collision: after the solve, put a body that passed through something
+// back where it first met it, half the speculative margin short. Rotational
+// tunneling is not covered.
 
 mod gate;
 mod toi;

@@ -1,9 +1,5 @@
-// The split of a step's solve into islands that can run at once. Sequential
-// impulses must stay sequential within an island, but islands share no moving
-// body, so the split is bit-identical to a single-threaded solve.
-//
-// Islands are numbered by their lowest body, counted, and laid out as runs,
-// then cut where the running cost passes each worker's share.
+// The split of a step's solve into islands that share no moving body, so a
+// parallel solve is bit-identical to a serial one.
 
 use alloc::vec::Vec;
 use concinnity_core::math::SaturatingFrom;

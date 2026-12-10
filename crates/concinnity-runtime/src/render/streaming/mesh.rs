@@ -154,6 +154,23 @@ pub(crate) fn spawn_worker(
     Worker::spawn("cn-mesh-stream", 1, move |id| (id, source.fetch(id)))
 }
 
+// A compiled mesh payload as a scene-owned mesh's blob holds it: two vertices,
+// the first at `x`.
+#[cfg(test)]
+pub(in crate::render) fn compiled_payload(x: f32) -> Vec<u8> {
+    let v = |x: f32| {
+        (
+            [x, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 0.0],
+        )
+    };
+    concinnity_engine::gfx::mesh_payload::serialize(&[v(x), v(x + 1.0)], &[0, 1, 0])
+        .expect("serializes")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,6 +249,71 @@ mod tests {
         assert!(Path::new(&path).exists());
         drop(source);
         assert!(!Path::new(&path).exists());
+    }
+
+    fn base() -> Arc<dyn MeshPayloadSource> {
+        Arc::new(MemMeshSource::new(vec![DecodedMesh {
+            vertices: vec![mk_vertex(7.0)],
+            indices: vec![0],
+        }]))
+    }
+
+    // Ids with no deferred payload fall through to the base source; deferred
+    // ids decode their compiled payload, held in RAM or read back from a file.
+    #[test]
+    fn scene_deferred_source_decodes_deferred_ids_and_defers_the_rest() {
+        let tmp = concinnity_testing::TempTree::new();
+        let mut file = vec![0xEE; 5];
+        file.extend(compiled_payload(4.0));
+        let path = tmp.write_path("0", &file);
+        let deferred = hashbrown::HashMap::from([
+            (1, DeferredMeshPayload::Bytes(compiled_payload(2.0))),
+            (
+                2,
+                DeferredMeshPayload::Disk {
+                    path,
+                    offset: 5,
+                    len: (file.len() - 5) as u64,
+                },
+            ),
+        ]);
+        let source = SceneDeferredMeshSource::new(base(), deferred);
+
+        assert_eq!(source.fetch(0).expect("base").vertices[0].pos[0], 7.0);
+        let in_ram = source.fetch(1).expect("bytes decode");
+        assert_eq!(in_ram.vertices[1].pos[0], 3.0);
+        assert_eq!(in_ram.indices, vec![0, 1, 0]);
+        let on_disk = source.fetch(2).expect("disk decode");
+        assert_eq!(on_disk.vertices[0].pos[0], 4.0);
+        assert!(source.fetch(3).is_err(), "neither deferred nor in the base");
+    }
+
+    #[test]
+    fn scene_deferred_source_reports_unreadable_payloads() {
+        let deferred = hashbrown::HashMap::from([
+            (0, DeferredMeshPayload::Bytes(vec![1, 2, 3])),
+            (
+                1,
+                DeferredMeshPayload::Disk {
+                    path: "/nonexistent/cn/mesh/0".to_string(),
+                    offset: 0,
+                    len: 8,
+                },
+            ),
+        ]);
+        let source = SceneDeferredMeshSource::new(base(), deferred);
+        assert!(source.fetch(0).is_err(), "a truncated payload");
+        let missing = source.fetch(1).expect_err("a missing file");
+        assert!(missing.contains("/nonexistent/cn/mesh/0"), "{missing}");
+    }
+
+    #[test]
+    fn a_scratch_file_that_cannot_be_created_names_its_path() {
+        let path = "/nonexistent/cn/mesh-stream.bin".to_string();
+        let Err(error) = write_mesh_scratch(path.clone(), &[]) else {
+            panic!("the directory does not exist");
+        };
+        assert!(error.starts_with(&format!("create {path}: ")), "{error}");
     }
 
     #[test]

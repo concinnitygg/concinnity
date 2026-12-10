@@ -947,12 +947,8 @@ fn occluded(
     .map(|(texels, commands)| (texels, listed(&commands)))
 }
 
-// The first frame has no pyramid and lists both squares; a later one culls
-// the hidden square against the pyramid the earlier frames built and draws
-// the same image. A resize drops the history, so the frame after it lists
-// both again. The frames after a resize cull against the rebuilt pyramid:
-// before it the world was hidden, so the old pyramid holds only the far
-// plane and a cull still reading it would keep the square.
+// Occlusion culling across frames: the first frame lists both squares, later
+// frames cull the hidden one, and a resize drops the history and rebuilds it.
 #[test]
 fn a_later_frame_culls_what_the_pyramid_hides_on_gpu() {
     let (Some(first), Some(later), Some(resized), Some(rebuilt)) = (

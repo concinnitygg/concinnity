@@ -2,52 +2,26 @@
 
 # SceneImport
 
-Imports a 3D scene file as a single declaration.
+Imports a `.fbx`, `.glb` or `.gltf` scene file as a single declaration.
 
-One `SceneImport` stands in for the whole asset graph a scene file
-describes: its [Texture](Texture.md)s, [Material](Material.md)s,
-[Mesh](Mesh.md)es, [Model](Model.md)s, and [Prop](Prop.md)s, plus a
-[`SkinnedMesh`](SkinnedMesh.md) and its [Animation](Animation.md)s for each
-rigged part. A glTF file's lights and repeated meshes become
-[`DirectionalLight`](DirectionalLight.md)s, [`PointLight`](PointLight.md)s,
-[`SpotLight`](SpotLight.md)s and [`InstancedProp`](InstancedProp.md)s. The build
-expands the import into those concrete assets, so the authored file stays
-small and human-editable while the full graph lives in the lock file and
-compiled blob. Geometry and texture pixels are never inlined into a .jsonl
-file.
+The build expands the import into the [Texture](Texture.md)s,
+[Material](Material.md)s, [Mesh](Mesh.md)es, [Model](Model.md)s and [Prop](Prop.md)s
+it describes, plus a [`SkinnedMesh`](SkinnedMesh.md) and its
+[Animation](Animation.md)s for each rigged part. A glTF file's lights and
+repeated meshes become lights and [`InstancedProp`](InstancedProp.md)s.
+Generated names are prefixed with the import's `name`. The build warns about
+each glTF feature it leaves out.
 
-Supported `source` formats: `.fbx`, `.glb` and `.gltf`. The build warns about
-each feature of a glTF file it leaves out.
+Props keep the file's hierarchy, and hidden glTF nodes are left out. Set
+`scene` to the [Scene](Scene.md) the props belong to; left empty, they show in
+every scene.
 
-**Generated names** are prefixed with the import's own asset `name`
-(`<name>_mat_0`, `<name>_prim_0`, `<name>_model_0`, ...), so they never
-clash with hand-authored assets. Because they only appear in the lock file
-and blob, you never reference them by hand.
+Imported light intensities are the file's own, times
+`light_intensity_scale`.
 
-**Hierarchy:** each prop keeps its place under its `parent`, so moving one
-moves everything the file hung from it. A node that only groups others becomes
-a prop that draws nothing.
-
-**Scene:** set `scene` to the [Scene](Scene.md) the imported props belong to.
-Left empty they belong to no scene, which makes them visible in every one.
-Imported lights and instanced props belong to no scene either way.
-
-**Lights:** a light's `intensity` is the file's own number, in lux for a
-directional light and candela for the others, times `light_intensity_scale`.
-A file lit in real-world units can look far too bright; a scale below 1 dims
-its lights and leaves the rest of the world alone. A light the file gives no
-range reaches until it has faded to 0.01 lux, and at most twice its distance
-to the scene's farthest corner.
-
-**Hidden nodes:** the geometry and lights of a node a glTF file hides, and of
-every node under it, are left out. A camera there still counts.
-
-**Camera:** the first perspective camera of a glTF file becomes the
-[`Camera3D`](Camera3D.md). For any other file the import frames one to the
-scene's bounds, so a freshly imported scene is immediately viewable. Either
-way the fly speed is scaled to the scene's size. The camera is suppressed when
-the world already declares a `Camera3D` (yours wins) or when `emit_camera` is
-set to `false`.
+The first perspective camera of a glTF file becomes the
+[`Camera3D`](Camera3D.md); otherwise one is framed to the scene's bounds. No
+camera is made when the world declares its own or `emit_camera` is `false`.
 
 ## Parameters
 

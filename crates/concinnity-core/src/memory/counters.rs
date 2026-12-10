@@ -1,20 +1,6 @@
-// The tracked heap's global counters, sharded so concurrent allocation does not
-// serialize on one cache line.
-//
-// A job system has every worker allocating at once, and a single atomic block
-// turns each allocation into a contended read-modify-write on the same line. The
-// counters are split across cache-line-sized shards picked by the calling
-// thread, and summed only when something reads them.
-//
-// Threads are told apart by a stack address: every thread has its own stack, and
-// reading one costs nothing. Thread-local storage would say it directly but is
-// not available in a `no_std` crate, and is unwelcome underneath a global
-// allocator in any case -- its lazy initialization allocates, which re-enters
-// the allocator. The mapping is approximate: a deep call stack can land a thread
-// in a neighboring shard, and a block allocated on one thread is often freed on
-// another. `live` is therefore a wrapping counter, which leaves the individual
-// shards free to disagree and their sum exact -- and the sum is the only figure
-// anyone reads.
+// The tracked heap's global counters, sharded by stack address so concurrent
+// allocation does not contend on one cache line. Shards may disagree; only their
+// wrapping sum is read.
 
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -190,12 +176,8 @@ impl Default for Counters {
     }
 }
 
-// Which shard an address on the calling thread's stack belongs to.
-//
-// Hashed rather than masked. Thread stacks are laid out at a fixed stride, and
-// a stride that is a multiple of the table size would put every thread on one
-// shard -- which is the failure this whole file exists to avoid. Multiplying by
-// the golden ratio and keeping the high bits spreads any stride.
+// Which shard an address on the calling thread's stack belongs to. Hashed, since
+// thread stacks sit at a fixed stride that masking could collapse onto one shard.
 const fn shard_of(stack_addr: usize) -> usize {
     const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
     let key = (stack_addr >> STACK_SHIFT) as u64;

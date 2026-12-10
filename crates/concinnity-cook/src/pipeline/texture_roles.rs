@@ -1,9 +1,5 @@
-// How a world uses each texture, from what names it. A terrain decodes its
-// heightmap and its layers' density masks into its own payload, so a texture
-// only terrains name never needs a GPU copy. A Sprite or a Story stage draws
-// its image flat, so a texture only those name keeps its own shape where the
-// scene's textures take a fixed few. Anything else that names a texture
-// samples it in the scene.
+// How a world uses each texture. Terrain-only textures need no GPU copy, and
+// textures only Sprites or Story stages draw keep their own shape.
 
 use std::collections::{HashMap, HashSet};
 

@@ -32,12 +32,8 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-// The unsplit tree rooted at the directory the command was run from: the
-// authored `assets/` and .jsonl files, and everything a build or run writes,
-// side by side. Resolved once so every subcommand addresses the same tree.
-//
-// Falls back to the working directory as a relative path when it cannot be
-// read, which keeps the layout correct for the process already sitting in it.
+// The project tree rooted at the working directory, resolved once for every
+// subcommand. Falls back to a relative path if it cannot be read.
 fn project_tree() -> player::StateTree {
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     player::StateTree::at(root)

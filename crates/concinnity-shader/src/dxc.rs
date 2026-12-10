@@ -35,12 +35,8 @@ pub(crate) enum Emit {
 }
 
 impl Emit {
-    // Whether every declared resource stays in the module, read or not. The MSL
-    // leg needs it because Metal lays an argument buffer out by the members a
-    // function declares, and the layout legs because a block the entry never
-    // reads still has a layout to check. The shipped Vulkan and WebGPU
-    // artifacts do not take it: they would name bindings the pipeline layout
-    // they are created against has no reason to carry.
+    // Whether every declared resource stays in the module, read or not. The MSL and
+    // layout legs need it; shipped Vulkan and WebGPU artifacts must not.
     fn preserves_bindings(self) -> bool {
         match self {
             Self::Dxil | Self::SpirvForVulkan | Self::SpirvForWgsl => false,
@@ -60,12 +56,8 @@ impl Emit {
         matches!(self, Self::SpirvForWgsl | Self::SpirvWithWgslLayout)
     }
 
-    // Whether an entry of `stage` keeps every input it declares, read or not.
-    // A Vulkan fragment stage has to: the vertex stage writes every varying of
-    // the shared block, and one the fragment dropped is an output nothing
-    // consumes. WebGPU allows such an output, so its fragment keeps only what
-    // it reads. A vertex stage must not, since every input it kept would need
-    // a vertex attribute the pipeline feeds.
+    // Whether an entry of `stage` keeps every declared input. Vulkan fragment stages
+    // must, to consume every varying; WebGPU fragments and all vertex stages must not.
     fn preserves_interface(self, stage: Stage) -> bool {
         self == Self::SpirvForVulkan && stage == Stage::Pixel
     }

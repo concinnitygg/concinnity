@@ -58,12 +58,8 @@ mod tests {
     // The classification tests (which types are resources, mesh-source blocks)
     // live in `crate::authoring::resource_type` with the classifiers.
 
-    // The load-bearing invariant of the shared mesh-source handle space: handles
-    // are assigned across all four producer kinds in the fixed block order the
-    // runtime enumerates them (Mesh, ProceduralMesh, VoxelChunk, mesh-kind File),
-    // each in declaration order. Non-mesh Files and non-geometry assets get no
-    // mesh handle. The runtime derives the same order while decoding geometry, so
-    // a `.mesh` reference resolves to the mesh source the runtime loaded there.
+    // Mesh-source handles span the four producer kinds in the runtime's fixed order
+    // (Mesh, ProceduralMesh, VoxelChunk, mesh-kind File), each in declaration order.
     #[test]
     fn mesh_source_handles_are_block_ordered_across_kinds() {
         let a = |name: &str, asset_type: RegisteredType, args: serde_json::Value| WorldJsonlAsset {

@@ -192,15 +192,8 @@ pub fn check_variables(name: &str, args: &Value) -> Result<(), Diagnostic> {
     Ok(())
 }
 
-// Whether a behavior can match entities by this component name, and what to say
-// when it cannot. Returns the tail of the complaint, so `scope` and `queries`
-// share one account of why a name is unmatchable.
-//
-// A world declares far more types than a running world holds: the build expands
-// some away, compiles others into the resource stream, and a load-time pass
-// drains the rest during `World::start`. Only a surviving column can be matched
-// once the world runs, and a name that cannot be is silently empty forever,
-// which is what this rejects at build time.
+// Whether a behavior can match entities by this component name, and if not, why.
+// Only types that survive into the running world can be matched.
 fn unmatchable(component: &str) -> Option<String> {
     let Some(ty) = RegisteredType::parse(component) else {
         return Some(format!("unknown component '{component}'"));

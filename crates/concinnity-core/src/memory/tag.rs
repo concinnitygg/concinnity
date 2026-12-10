@@ -1,11 +1,4 @@
-// The vocabulary subsystems account against: what a block of memory is for, and
-// which memory it sits in.
-//
-// It is deliberately a small closed set rather than an open string registry. A
-// fixed set indexes straight into a flat array of counters, which is what lets
-// the ledger stay allocation-free and readable from a global allocator's
-// neighborhood; it also keeps a readout's rows stable frame to frame instead of
-// appearing and reordering as strings are interned.
+// The closed set of memory tags and realms subsystems account against.
 
 /// Which memory a report is about. The two are counted separately because they
 /// are separately budgeted and separately exhausted: a host allocation and a

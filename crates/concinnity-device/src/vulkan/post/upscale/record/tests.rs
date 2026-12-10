@@ -9,10 +9,9 @@ use concinnity_engine::transform::IDENTITY;
 use super::super::{OutputGpu, OutputWrites, UpscaleOutput};
 use super::*;
 use crate::upscale_sdk::UpscaleExtent;
-use crate::vulkan::allocator::DeviceAllocator;
 use crate::vulkan::context::HDR_FORMAT;
 use crate::vulkan::reactive_mask::REACTIVE_MASK_FORMAT;
-use crate::vulkan::test_gpu::{TestGpu, test_gpu};
+use crate::vulkan::test_gpu::{TestGpu, TestQueue, test_gpu};
 use crate::vulkan::texture::{
     GpuImage, ImageSpec, create_image, create_image_view, one_shot_submit,
 };
@@ -132,31 +131,19 @@ impl UpscaleBackend for ClearingUpscaler {
 // The device, its allocator and a queue to submit each frame on.
 struct Harness {
     gpu: TestGpu,
-    alloc: DeviceAllocator,
-    pool: vk::CommandPool,
-    queue: vk::Queue,
+    queue: TestQueue,
 }
 
 impl Harness {
     fn new(gpu: TestGpu) -> Self {
-        let alloc = DeviceAllocator::new(&gpu.instance, gpu.physical_device, &gpu.device, 2);
-        let info = vk::CommandPoolCreateInfo::default().queue_family_index(0);
-        // SAFETY: the create-info is live for the call and names this device's queue family.
-        let pool = unsafe { gpu.device.create_command_pool(&info, None) }.expect("pool");
-        // SAFETY: family 0, index 0 is the one queue `test_gpu` created.
-        let queue = unsafe { gpu.device.get_device_queue(0, 0) };
-        Self {
-            gpu,
-            alloc,
-            pool,
-            queue,
-        }
+        let queue = gpu.queue();
+        Self { gpu, queue }
     }
 
     fn image(&self, format: vk::Format, usage: vk::ImageUsageFlags) -> GpuImage {
         let aspect = aspect_of(format);
         let pooled = create_image(
-            &self.alloc,
+            &self.queue.alloc,
             &ImageSpec {
                 width: RENDER.0,
                 height: RENDER.1,
@@ -174,14 +161,12 @@ impl Harness {
     }
 
     fn submit(&self, record: impl FnOnce(&Recorder<'_>)) {
-        one_shot_submit(&self.gpu.device, self.pool, self.queue, record).expect("submit");
+        one_shot_submit(&self.gpu.device, self.queue.pool, self.queue.queue, record)
+            .expect("submit");
     }
 
     fn destroy(self) {
-        self.alloc.destroy();
-        // SAFETY: every submit waited for the queue, so no command buffer from the pool is in
-        // flight.
-        unsafe { self.gpu.device.destroy_command_pool(self.pool, None) };
+        self.queue.destroy(&self.gpu.device);
     }
 }
 
@@ -247,10 +232,10 @@ fn each_frame_hands_the_backend_its_inputs_and_leaves_the_output_sampled_on_gpu(
     );
     let output = UpscaleOutput::create(
         OutputGpu {
-            alloc: &harness.alloc,
+            alloc: &harness.queue.alloc,
             device: &harness.gpu.device,
-            command_pool: harness.pool,
-            queue: harness.queue,
+            command_pool: harness.queue.pool,
+            queue: harness.queue.queue,
         },
         OUTPUT,
         OutputWrites::storage_and_clear(),

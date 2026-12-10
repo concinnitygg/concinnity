@@ -1,23 +1,13 @@
 // Reflection-probe schema.
 
-/// A localized reflection probe. The renderer captures the surrounding scene
-/// into a cubemap from `position` and uses it for the specular reflection on
-/// glossy surfaces within the influence box (`position` plus or minus
-/// `half_extents`). The box is also the parallax-correction volume, so a
-/// reflection stays anchored to the surrounding geometry as the camera moves.
+/// A localized reflection probe. The renderer captures the scene into a cubemap
+/// from `position` and uses it for reflections on glossy surfaces inside the
+/// influence box (`position` plus or minus `half_extents`), parallax-corrected
+/// to that box.
 ///
-/// Place several across a level so reflections stay accurate as a first-person
-/// camera moves between areas (a room, a courtyard, a corridor): each surface
-/// uses the probe whose box it sits deepest inside, and cross-fades into the
-/// neighboring box near a shared boundary so reflections don't pop as the camera
-/// crosses between them. When a world declares no `ReflectionProbe`, the renderer
-/// auto-seeds a small grid of probes from the scene bounds, so existing scenes
-/// still get local reflections without authoring.
-///
-/// Reflections are most accurate near `position`; a tighter box around a
-/// distinct space (a room) parallax-corrects better than one large box. Boxes may
-/// overlap freely: a surface inside several boxes blends all of them, so reflections
-/// cross-fade smoothly as the camera moves between probes.
+/// Place several across a level, each with a tight box around a distinct space.
+/// Overlapping boxes cross-fade. A world with no `ReflectionProbe` gets a small
+/// grid of probes seeded from the scene bounds.
 ///
 /// ```rust
 /// # use concinnity_engine::components::ReflectionProbe;
@@ -28,54 +18,18 @@
 /// };
 /// ```
 ///
-/// By default a probe captures everything it can see, however far away.
-/// Setting `capture_distance` limits that, which suits a probe inside a room:
-/// it skips the geometry beyond the walls, which it could not reflect anyway,
-/// and its capture costs less.
+/// `capture_distance` limits how far a probe captures, which suits a room.
+/// `blend_distance` widens the fade past the box, for neighbors that meet in
+/// open space. `sky_fallback` off keeps the probe's capture, not the sky, for
+/// surfaces far past an enclosed space's box.
 ///
 /// ```rust
 /// # use concinnity_engine::components::ReflectionProbe;
-/// // A 6 m room whose probe captures nothing past 10 m on any axis.
+/// // A 6 m room that captures nothing past 10 m and never falls back to the sky.
 /// ReflectionProbe {
 ///     position: [0.0, 1.5, 0.0],
 ///     half_extents: [3.0, 1.5, 3.0],
 ///     capture_distance: Some(10.0),
-///     ..Default::default()
-/// };
-/// ```
-///
-/// A probe's influence fades out across its box surface rather than stopping
-/// at it, reaching `blend_distance` past the box on every axis. By default
-/// that is a fifth of the box's smallest half-extent, which keeps a room's
-/// reflection from leaking far into the next room through a shared wall.
-/// Raise it where neighboring boxes meet in open space (two halves of a
-/// courtyard, a hall opening into a corridor) so the hand-off between them is
-/// a gradual cross-fade instead of a visible step.
-///
-/// ```rust
-/// # use concinnity_engine::components::ReflectionProbe;
-/// // A long hall that cross-fades with its neighbors over 2 m.
-/// ReflectionProbe {
-///     position: [0.0, 1.7, 0.0],
-///     half_extents: [12.0, 3.0, 4.0],
-///     blend_distance: Some(2.0),
-///     ..Default::default()
-/// };
-/// ```
-///
-/// A surface outside every probe's influence reflects the nearest probe's
-/// capture close to its box, fading to the sky one largest half-extent of the
-/// box further out, so far-off open ground reflects the sky rather than a
-/// distant capture. Turn `sky_fallback` off for a probe covering an enclosed
-/// space (a room, a cave, a tunnel), where no sky is visible: a surface past
-/// its box then keeps that probe's capture however far away it is.
-///
-/// ```rust
-/// # use concinnity_engine::components::ReflectionProbe;
-/// // A hall the sky never reaches, even past the probe's box.
-/// ReflectionProbe {
-///     position: [0.0, 1.7, 0.0],
-///     half_extents: [6.0, 2.0, 4.0],
 ///     sky_fallback: false,
 ///     ..Default::default()
 /// };

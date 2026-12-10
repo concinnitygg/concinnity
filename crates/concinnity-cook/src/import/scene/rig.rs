@@ -1,13 +1,6 @@
-// The rig half of a scene expansion: `SkinnedMesh` and `Animation` entries for
-// a source file's skinned meshes and animation clips. Format-agnostic; the
-// `.fbx` and `.glb` arms of `super` each discover their own parts and clips
-// and hand them here so both containers generate identically shaped entries.
-//
-// A part is one skinned mesh, or one primitive or chunk of a mesh that a single
-// `SkinnedMesh` cannot hold. Every part of a file gets its own `SkinnedMesh` (a
-// character is commonly body + hair + clothes bound to one skeleton) and its
-// own copy of every clip: an `Animation` drives exactly one `SkinnedMesh`, so a
-// single clip entry would leave the other parts standing in bind pose.
+// SkinnedMesh and Animation entries for a source file's skinned parts and clips,
+// shared by the `.fbx` and `.glb` paths. Every part gets its own copy of every
+// clip, since an Animation drives exactly one SkinnedMesh.
 
 use super::sanitize_name;
 use concinnity_engine::components::SkinSelector;

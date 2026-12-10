@@ -1,9 +1,5 @@
-// Measures the world cook and blob load path: the front half (parse + expand
-// + validate), the full in-memory compile, and the blob encode / parse pair
-// the shipped load path pays. The fixture is a procedural prop world in the
-// shape of the CPU stress worlds: one mesh, one texture, one material, N
-// props. No payload cache is anchored, so the mesh and texture payloads
-// compile every iteration beside the per-prop work that dominates the cook.
+// Measures the cook front half, the full compile, and blob encode/parse on a
+// procedural N-prop world.
 //
 //     cargo test -p concinnity-cook --release -- --ignored --nocapture \
 //         --test-threads=1 bench_cook

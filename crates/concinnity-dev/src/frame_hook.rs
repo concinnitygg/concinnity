@@ -12,12 +12,8 @@ pub(crate) trait FrameHook: Send {
     // Receives the live world so the hook can inspect (and later mutate) it.
     fn tick(&mut self, world: &mut World);
 
-    // Called once per frame right after `tick`, handing the hook the whole runtime.
-    // Lets a hook perform a Runtime-level world swap -- replace the world and
-    // re-`start` it -- which `tick`'s `&mut World` cannot reach. The
-    // `concinnity-editor` live SAVE uses it to install the recompiled world
-    // (carrying the render backend transplanted out of the pre-edit world)
-    // without recreating the OS window. Default: no swap.
+    // Called once per frame after `tick` with the whole runtime, so a hook can swap
+    // the world without recreating the window. Default: no swap.
     fn apply_world_swap(&mut self, _app: &mut Runtime) {}
 
     // Called once before the run loop starts, handing the hook the runtime's

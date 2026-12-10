@@ -128,13 +128,9 @@ macro_rules! __meta_validate {
     ($val:expr; $t:tt $($r:tt)*) => { __meta_validate!($val; $($r)*) };
 }
 
-// The bare structural flags: `singleton` (at most one instance belongs to a
-// world), `useful_blank` (meaningful when declared with only default args, so
-// authoring tools offer a plain add), and `renders` (presence implies the
-// world renders). `__meta_useful_blank` / `__meta_renders` are shared with the
-// resource-asset registry in `resource_type`.
-// The recursive arms are path-qualified so the shared scanners also expand
-// from other modules (`resource_type` invokes them by path).
+// The structural flags: `singleton`, `useful_blank` (authoring tools offer a
+// plain add) and `renders`. The recursive arms are path-qualified so
+// `resource_type` can invoke them.
 macro_rules! __meta_singleton {
     () => { false };
     (singleton $($r:tt)*) => { true };
@@ -243,15 +239,9 @@ macro_rules! __meta_is_data {
     ($t:tt $($r:tt)*) => { __meta_is_data!($($r)*) };
 }
 
-// Hand a callback the whole declarable vocabulary: concinnity-engine's `stored`
-// and `resource` groups plus the `build_only` group this crate owns, in one
-// invocation shaped like a single list.
-//
-// Core's list is the outer one (it cannot name the group this crate holds), so
-// the composition goes through an adapter: core passes its groups to
-// `__append_build_only`, which forwards them as the prefix of
-// `for_each_build_only_type!`, which appends its own group and calls the real
-// callback.
+// Hand a callback the whole declarable vocabulary: the engine's `stored` and
+// `resource` groups plus this crate's `build_only` group. The engine cannot name
+// this crate's group, so `__append_build_only` appends it.
 macro_rules! __append_build_only {
     ($cb:ident; $($core_groups:tt)*) => {
         $crate::for_each_build_only_type!($cb, $($core_groups)*);
@@ -265,11 +255,7 @@ macro_rules! for_each_authored_type {
 }
 
 // Generate `RegisteredType` and its authoring methods from the composed
-// vocabulary. Invoked once, below, via `for_each_authored_type!`. The authoring
-// metadata (origin, payload, args schema, validators) derives from each entry's
-// `{ ... }` metadata block, and the reference and vocabulary fields from the
-// args schema's `AssetFields` impl; the runtime `Component` trait carries none
-// of it.
+// vocabulary.
 macro_rules! define_registered_type {
     // Every registered type is here, whichever group it came from: one registry
     // means one `parse`, so a caller asking "what type is this?" cannot miss a
@@ -1337,13 +1323,8 @@ mod tests {
         }
     }
 
-    // The structural flags mark the curated sets: the world-config singletons,
-    // the render-implying types (which must match the companion pass's Window
-    // triggers, and the set the runtime resolves a windowed run from), and the
-    // blank-useful addables. Flag rules: a
-    // flagged type must be declarable (singletons and blank-addables are
-    // authored), and the two picker sets stay disjoint (a singleton uses the
-    // edit-or-add flow, never the plain add).
+    // Flagged types must be declarable, and singletons and blank-addables stay
+    // disjoint.
     #[test]
     fn structural_flags_mark_the_curated_sets() {
         let flagged = |f: fn(RegisteredType) -> bool| -> Vec<&'static str> {

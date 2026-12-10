@@ -632,12 +632,8 @@ impl ProbeState {
     }
 }
 
-// Stall-free texture streaming. A slot swap re-points each frame's bindless
-// pool copy after that frame's fence wait (`pool_rewrites`), and parks the old
-// image and upload resources on `retires` for `retire_depth` ticks, so nothing
-// a pending frame or the upload still reads is freed. A swap lands between
-// frames, so the first fence covering the upload is the next draw's; hence one
-// tick past frames in flight.
+// Stall-free texture streaming: a slot swap re-points each frame's bindless pool
+// after its fence wait, and retires old resources after `retire_depth` ticks.
 pub(super) struct StreamState {
     pub pool_rewrites: rewrites::SlotRewriteQueue,
     pub frame: u64,

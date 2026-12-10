@@ -1,11 +1,6 @@
-// Disk-cached compilation for MSL: world Shader and SdfVolume programs, and the
-// cull encode kernel, where no export shipped them. A cold launch compiles through
-// `concinnity_shader::metallib` and stores the metallib content-addressed; a
-// warm launch loads it directly.
-// Without the toolchain every path uses `newLibraryWithSource`.
-//
-// The toolchain's id is part of the key, since a metallib from a superseded
-// toolchain still loads.
+// Disk-cached MSL compilation for world Shader and SdfVolume programs and the cull
+// encode kernel. Metallibs are stored content-addressed, keyed on the toolchain
+// id; without a toolchain every path uses `newLibraryWithSource`.
 
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_shader::HlslTarget;

@@ -1,11 +1,5 @@
-// Slider expansion: a name TextLabel + a value TextLabel bound to the setting +
-// a track Sprite + a handle Sprite + a HitRegion whose `slider` is the setting
-// (carrying the handle so the runtime can place it).
-//
-// The handle and value label show a placeholder here; the runtime places them
-// from the setting's live value. Names
-// are prefixed with the Slider's own name so generated elements never collide
-// with hand-authored assets, and every element joins the Slider's `screen`.
+// Slider expansion: name and value labels, a track and handle Sprite, and a
+// HitRegion bound to the setting. Names are prefixed with the Slider's name.
 
 use crate::world_builder::Diagnostic;
 use concinnity_engine::components::Binding;

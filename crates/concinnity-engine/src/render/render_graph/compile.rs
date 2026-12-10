@@ -544,12 +544,8 @@ impl GraphBuilder {
 }
 
 // Derive each pass's `barriers_before` from the per-resource Undefined, Read,
-// Write state machine. A pass that writes a resource leaves it in `Write`, even
-// if it also reads it.
-//
-// A barrier into a read run carries the stage union of the whole run, and one
-// out of it carries that run's union, so one producer barrier makes a write
-// visible to every reading stage. That is why this works per resource.
+// Write state machine. Barriers into and out of a read run carry the run's whole
+// stage union.
 fn derive_barriers(passes: &mut [CompiledPass], rests: &[Option<ReadStages>]) {
     let n_resources = rests.len();
     // Per-pass effective access to one resource: a write (which wins over any

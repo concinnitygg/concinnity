@@ -1,9 +1,6 @@
-// The draw cull as the GPU runs it, against its CPU specs: the early kernel
-// routes synthetic records under several views, and every record's bucket in
-// its status word must be the one `GpuCullVariants::bucket` picks; the scan
-// then lays out each stream's list, and the group counts it leaves and the
-// execution ranges it writes must be the ones `streams` computes. The shadow
-// variant keeps exactly the casters its view's size floor allows.
+// The GPU draw cull against its CPU specs: each record's bucket must match
+// `GpuCullVariants::bucket`, and the scan's group counts and ranges must match
+// `streams`.
 
 use concinnity_core::math::cos;
 use concinnity_engine::gfx::cull_status::CullStatus;

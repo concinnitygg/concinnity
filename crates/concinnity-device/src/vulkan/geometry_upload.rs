@@ -236,7 +236,7 @@ fn record_copies(rec: &Recorder<'_>, queued: &[StagedCopy], dest: GeometryDest) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vulkan::test_gpu::{TestGpu, test_gpu};
+    use crate::vulkan::test_gpu::{TestGpu, TestQueue, test_gpu};
     use concinnity_core::math::SaturatingFrom;
     use concinnity_engine::render::buffers::staging::STAGING_MIN_CAPACITY;
 
@@ -248,25 +248,17 @@ mod tests {
     // Host-visible stand-ins for the shared buffers, so a test reads the
     // copies back through their mappings.
     struct Harness {
-        alloc: DeviceAllocator,
-        pool: vk::CommandPool,
-        queue: vk::Queue,
+        queue: TestQueue,
         vertex: PooledBuffer,
         index: PooledBuffer,
     }
 
     impl Harness {
         fn new(gpu: &TestGpu, bytes: u64) -> Self {
-            let alloc = DeviceAllocator::new(&gpu.instance, gpu.physical_device, &gpu.device, 2);
-            let info = vk::CommandPoolCreateInfo::default()
-                .queue_family_index(0)
-                .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
-            // SAFETY: the create-info is live for the call and names this device's queue family.
-            let pool = unsafe { gpu.device.create_command_pool(&info, None) }.expect("pool");
-            // SAFETY: family 0, index 0 is the one queue `test_gpu` created.
-            let queue = unsafe { gpu.device.get_device_queue(0, 0) };
+            let queue = gpu.queue();
             let dest = || {
-                let buffer = alloc
+                let buffer = queue
+                    .alloc
                     .create_buffer(bytes, vk::BufferUsageFlags::TRANSFER_DST, HOST)
                     .expect("destination");
                 buffer.zero_bytes(0, usize::saturating_from(bytes));
@@ -274,8 +266,6 @@ mod tests {
             };
             let (vertex, index) = (dest(), dest());
             Self {
-                alloc,
-                pool,
                 queue,
                 vertex,
                 index,
@@ -284,8 +274,8 @@ mod tests {
 
         fn flush(&self, gpu: &TestGpu, uploads: &mut GeometryUploads) {
             let submit_on = CopySubmit {
-                command_pool: self.pool,
-                queue: self.queue,
+                command_pool: self.queue.pool,
+                queue: self.queue.queue,
             };
             let dest = GeometryDest {
                 vertex: self.vertex.buffer(),
@@ -293,7 +283,7 @@ mod tests {
             };
             uploads.flush(&gpu.device, submit_on, dest).expect("flush");
             // SAFETY: the queue belongs to this device; the wait takes no borrowed state.
-            unsafe { gpu.device.queue_wait_idle(self.queue) }.expect("wait");
+            unsafe { gpu.device.queue_wait_idle(self.queue.queue) }.expect("wait");
         }
 
         fn read(buffer: &PooledBuffer, offset: usize, len: usize) -> Vec<u8> {
@@ -309,10 +299,7 @@ mod tests {
         // allocator's blocks and the pool.
         fn destroy(self, gpu: &TestGpu, uploads: GeometryUploads) {
             drop((uploads, self.vertex, self.index));
-            self.alloc.destroy();
-            // SAFETY: the queue idled after the last flush, so no command buffer from the pool is
-            // in flight.
-            unsafe { gpu.device.destroy_command_pool(self.pool, None) };
+            self.queue.destroy(&gpu.device);
         }
     }
 
@@ -331,10 +318,10 @@ mod tests {
         let mut uploads = GeometryUploads::new(2);
         let (verts, idxs) = (pattern(300, 7), pattern(120, 99));
         uploads
-            .stage(&harness.alloc, GeometryTarget::Vertex, 1024, &verts)
+            .stage(&harness.queue.alloc, GeometryTarget::Vertex, 1024, &verts)
             .expect("stage vertices");
         uploads
-            .stage(&harness.alloc, GeometryTarget::Index, 64, &idxs)
+            .stage(&harness.queue.alloc, GeometryTarget::Index, 64, &idxs)
             .expect("stage indices");
         harness.flush(&gpu, &mut uploads);
         assert_eq!(Harness::read(&harness.vertex, 1024, 300), verts);
@@ -355,12 +342,19 @@ mod tests {
         };
         let harness = Harness::new(&gpu, 4096);
         let mut uploads = GeometryUploads::new(2);
-        uploads.reserve(&harness.alloc, 0).expect("reserve");
+        uploads.reserve(&harness.queue.alloc, 0).expect("reserve");
         let ring = uploads.staging.buffer().expect("ring").buffer();
         assert_eq!(uploads.staging.capacity(), STAGING_MIN_CAPACITY);
-        uploads.reserve(&harness.alloc, 0).expect("reserve again");
         uploads
-            .stage(&harness.alloc, GeometryTarget::Vertex, 0, &pattern(64, 1))
+            .reserve(&harness.queue.alloc, 0)
+            .expect("reserve again");
+        uploads
+            .stage(
+                &harness.queue.alloc,
+                GeometryTarget::Vertex,
+                0,
+                &pattern(64, 1),
+            )
             .expect("stage");
         assert_eq!(uploads.staging.buffer().expect("ring").buffer(), ring);
         harness.flush(&gpu, &mut uploads);
@@ -377,12 +371,12 @@ mod tests {
         let mut uploads = GeometryUploads::new(2);
         let small = pattern(256, 3);
         uploads
-            .stage(&harness.alloc, GeometryTarget::Vertex, 0, &small)
+            .stage(&harness.queue.alloc, GeometryTarget::Vertex, 0, &small)
             .expect("stage small");
         let first_ring = uploads.staging.buffer().expect("ring").buffer();
         let large = pattern(big, 11);
         uploads
-            .stage(&harness.alloc, GeometryTarget::Vertex, 4096, &large)
+            .stage(&harness.queue.alloc, GeometryTarget::Vertex, 4096, &large)
             .expect("stage large");
         let grown = uploads.staging.buffer().expect("ring");
         assert_ne!(grown.buffer(), first_ring, "the large write grew the ring");
@@ -402,7 +396,7 @@ mod tests {
         let mut uploads = GeometryUploads::new(2);
         let chunk = pattern(usize::saturating_from(STAGING_MIN_CAPACITY) / 2, 5);
         uploads
-            .stage(&harness.alloc, GeometryTarget::Vertex, 0, &chunk)
+            .stage(&harness.queue.alloc, GeometryTarget::Vertex, 0, &chunk)
             .expect("stage");
         harness.flush(&gpu, &mut uploads);
         let ring = uploads.staging.buffer().expect("ring").buffer();
@@ -418,7 +412,7 @@ mod tests {
         for (offset, seed) in [(0, 6), (half, 7)] {
             uploads
                 .stage(
-                    &harness.alloc,
+                    &harness.queue.alloc,
                     GeometryTarget::Index,
                     offset as u64,
                     &pattern(half, seed),

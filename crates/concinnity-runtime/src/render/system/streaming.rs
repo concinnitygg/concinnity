@@ -240,14 +240,8 @@ impl GraphicsSystem {
         self.stream_workers.texture = Some(worker);
     }
 
-    // Stand up the mesh-geometry streaming pool when a StreamingConfig was
-    // declared. The streamer brings each streamed draw's geometry resident over
-    // the next frames, nearest first.
-    //
-    // The payload source depends on where the world came from: a disk-backed
-    // `cn run` world writes the streamed geometry to a scratch file and
-    // re-reads it from there (no persistent RAM copy), an in-memory `cn run -f`
-    // world keeps the geometry RAM-resident.
+    // Stand up mesh-geometry streaming when a StreamingConfig is declared. A disk
+    // world re-reads geometry from a scratch file; an in-memory world keeps it in RAM.
     pub(super) fn setup_mesh_streaming(
         &mut self,
         config: Option<StreamingConfig>,

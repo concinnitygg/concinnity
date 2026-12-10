@@ -1,16 +1,5 @@
-// The parity oracle between the two ways a world gets its computed data.
-//
-// A payload baked by the engine's `bake::payload` functions and handed to the
-// world's data-entry methods must be the same bytes, at the same handle, as
-// the cook pipeline compiles for the same typed declaration. The two run
-// different code -- the cook goes through an authored JSON form, its expansion passes, and the
-// payload cache; the bake functions work from the typed values directly -- so
-// nothing but a test holds them to each other.
-//
-// The reference declarations are the cube example's, with the image-based
-// lighting at a fraction of the example's cube-face size so the test is cheap;
-// the convolution, the payload format, and the code path either side reaches
-// are the same at any size.
+// Parity between the engine's `bake::payload` functions and the cook pipeline:
+// both must produce the same bytes at the same handle for the same declaration.
 
 use concinnity_core::fanout::Inline;
 use concinnity_core::platform::Platform;

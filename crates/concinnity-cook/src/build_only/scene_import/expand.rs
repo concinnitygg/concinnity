@@ -1,9 +1,6 @@
-// Build-time expansion: SceneImport -> Texture / Material / Mesh / Model /
-// Prop / InstancedProp / lights / Camera3D. The heavy lifting (parsing, triangulation, transform
-// composition) lives in `crate::import::scene`; this pass reads the import's
-// args, threads them through, and substitutes each SceneImport entry with its
-// generated entry list. The result is content-addressed by source contents +
-// options, so an unchanged source skips the parse entirely on a rebuild.
+// Build-time expansion: SceneImport -> the assets its source file describes.
+// Parsing lives in `crate::import::scene`; the result is cached by source
+// contents and options.
 
 use crate::world_builder::Diagnostic;
 use std::collections::{HashMap, HashSet};
@@ -19,14 +16,8 @@ use crate::import::scene::{ImportOptions, SceneExpansion, expand_scene, sanitize
 // keeps them out of the payloads sharing that file.
 const EXPANSION: crate::cache::CacheEntryKind = crate::cache::CacheEntryKind::Expansion;
 
-// Replace every SceneImport asset with the asset entries its source file
-// expands to. Generated names are prefixed with the import's (unique) asset
-// name, so they only meet a hand-authored asset when the user declared a patch
-// of a generated entry in a .jsonl file; the authored fields win and the rest
-// keep the generated values (`shadow::merge_args`). The same name held by a
-// different type cannot be such a patch, so it stays a hard error. The
-// Camera3D is emitted only when the world declares no camera of its own (yours
-// always wins) and `emit_camera` is not disabled.
+// Replace every SceneImport with the entries its source expands to. An authored
+// entry with a generated name patches it; one of a different type is an error.
 pub(crate) fn expand_scene_imports(
     assets: &mut Vec<serde_json::Value>,
     report: &mut ExpandReport,

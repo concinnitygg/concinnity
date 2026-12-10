@@ -147,12 +147,9 @@ pub(crate) struct Bodies<'a> {
     owner: PhantomData<&'a mut [SolverBody]>,
 }
 
-// SAFETY: `Bodies` is a `&mut [SolverBody]` that has been split by a rule the
-// type system cannot express. It carries no interior mutability of its own and
-// hands out no reference that outlives the borrow it was made from, so sending
-// one to another thread is sound exactly when that thread reaches slots no
-// other holder writes -- which is the invariant `share` documents and the
-// solver's partition establishes.
+// SAFETY: `Bodies` is a split `&mut [SolverBody]` with no interior mutability,
+// so sending it is sound when the receiving thread reaches only slots no other
+// holder writes, as `share` documents and the partition establishes.
 unsafe impl Send for Bodies<'_> {}
 
 impl Default for Bodies<'_> {

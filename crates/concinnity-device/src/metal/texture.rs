@@ -461,14 +461,10 @@ pub(super) fn create_far_shadow_map(
         .ok_or_else(|| allocation_failed("far shadow map texture"))
 }
 
-// Off-screen HDR targets. The main pass renders into `hdr_color` (MSAA) and
-// resolves into `hdr_resolve`; at one sample there is no `hdr_color` or
-// `depth`, and Main writes the resolve pair directly.
-//
-// `depth` stays alive after Main for the Hi-Z build. `depth_resolve` (resolved
-// with `Sample0`) is the scene depth the raymarch pass writes and later passes
-// sample. `hdr_resolve_copy` is the raymarch pass's scene snapshot for
-// refraction, since it writes `hdr_resolve`.
+// Off-screen HDR targets. Main renders into `hdr_color` (MSAA) and resolves into
+// `hdr_resolve`, or writes the resolve pair directly at one sample. `depth`
+// outlives Main for the Hi-Z build, and `hdr_resolve_copy` is the raymarch pass's
+// refraction snapshot.
 pub(super) struct HdrTargets {
     // The multisample color attachment, or `None` when the world resolved to
     // one sample: there is then no resolve step and `hdr_resolve` is both the

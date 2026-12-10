@@ -40,7 +40,7 @@ runs:
       shell: bash
       run: cargo run --locked --all-features --bin concinnity -- vendor ${{ inputs.components }}
 
-    # Saved before the build so a failing test does not throw away a source build.
+    # Saved before the build so a failing test keeps the cache.
     - name: Save Vendored Tools
       if: steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4

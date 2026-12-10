@@ -1,19 +1,8 @@
 // Filesystem identity for memoizing repeated reads of a source file.
 //
-// A build reads one source file from many assets -- every Mesh imported from a
-// single `.fbx`, every sibling lookup for one `.gltf` -- so the readers memoize
-// on a cheap stat instead of re-reading. The stat alone is not a sound key:
-// filesystem timestamps advance in discrete ticks (~3ms on NTFS, and the
-// Windows system timer is coarser), so two writes landing in one tick carry the
-// same mtime. When such a rewrite also preserves length -- retargeting a glTF
-// buffer URI from `a.bin` to `b.bin`, say -- the stamp repeats across different
-// contents and a memo keyed on it serves stale data.
-//
-// `settled` closes that window. Once wall-clock has advanced past the tick a
-// file was written in, every later write must land on a different mtime, so the
-// stamp becomes sound. Callers memoize only settled observations and re-read
-// the rest, paying a repeat read for at most `SETTLE_WINDOW` after a write and
-// nothing after that.
+// A stat alone is unsound: two same-length writes in one mtime tick look
+// identical. Callers memoize only `settled` stamps, whose tick has passed, and
+// re-read the rest for at most `SETTLE_WINDOW`.
 
 use concinnity_core::math::SaturatingFrom;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

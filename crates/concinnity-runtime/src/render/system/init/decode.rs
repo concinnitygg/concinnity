@@ -111,19 +111,11 @@ pub(super) struct TextAtlases {
 }
 
 impl GraphicsSystem {
-    // Drain the world's Shader components, read every compiled stage
-    // container, and split each into the per-stage byte sets the backend's
-    // pipeline table consumes. Drain order matches cook's shader handle
-    // assignment (both walk the declaration-ordered asset list), so a baked
-    // `ShaderHandle` indexes the returned list directly; entry 0 drives the
-    // world default pipeline. Under hot-reload capture also records every
-    // Shader's resolved on-disk files so the asset hot-reload watcher can
-    // recompile it and rebuild its pipeline on a save. Returns
-    // None, failing init, if any payload is missing or unreadable.
-    //
-    // A world that declares no Shader is the common case: it gets a single
-    // bucket carrying no bytes, which every backend reads as "use the engine's
-    // own main-pass program".
+    // Drain the world's Shader components into the per-stage byte sets the backend's
+    // pipeline table consumes, in cook's handle order; entry 0 is the world default.
+    // Under hot-reload, also capture each Shader's source files. A world with no
+    // Shader gets one empty bucket for the engine's own program. Returns `None` on a
+    // missing or unreadable payload.
     pub(super) fn decode_shaders(
         &mut self,
         ctx: &mut PipelineContext<'_>,
@@ -294,14 +286,10 @@ impl GraphicsSystem {
         Some((color_lut_bytes, color_lut_source))
     }
 
-    // Build the shared text/sprite atlas pool: deserialize each Font's atlas +
-    // metrics into `self.loaded_fonts` (its FontHandle == its dense atlas slot),
-    // add the built-in fallback face when any text names no Font, then append
-    // each distinct Sprite / Story-stage texture (resolved through
-    // `texture_locators`) into `self.sprite_texture_slots`. An unresolved sprite
-    // texture demotes to its tint (warned, not fatal). Returns the RGBA atlases +
-    // the font payloads' blob indices, or None, failing init, on a Font decode
-    // or read failure.
+    // Build the shared text and sprite atlas pool: each Font's atlas (plus the
+    // built-in face when needed), then each distinct Sprite and Story-stage texture.
+    // An unresolved sprite texture falls back to its tint. Returns `None` on a Font
+    // read or decode failure.
     pub(super) fn decode_text_atlases(
         &mut self,
         ctx: &mut PipelineContext<'_>,

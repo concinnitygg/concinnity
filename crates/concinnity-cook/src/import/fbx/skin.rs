@@ -1,12 +1,7 @@
-// Skinned-mesh import from binary FBX: reads Deformer(Skin) / SubDeformer
-// (Cluster) objects, builds a parents-before-children skeleton, and assembles
-// skinned vertices with top-4 normalized weights per control point.
-//
-// The runtime recomputes inverse-bind matrices from the SkeletonJoint chain, so a
-// weighted joint's locals must multiply out to exactly the bind world its
-// weights were bound against -- the cluster's `TransformLink`. Joints without
-// a cluster (unweighted parents in the chain) extend the chain with their
-// scene-pose transform instead.
+// Skinned-mesh import from binary FBX: a parents-before-children skeleton and
+// vertices with the top 4 normalized weights per control point. Weighted joints
+// reproduce their cluster's `TransformLink` exactly, since the runtime rebuilds
+// inverse-bind matrices from the joint chain.
 
 use concinnity_core::math::{SaturatingFrom, narrow_f32};
 use concinnity_engine::components::{SkeletonJoint, SkinnedVertexData, VertexData};
@@ -133,14 +128,9 @@ fn skeleton_order(clusters: &[Cluster], model_parent: &HashMap<i64, i64>) -> Vec
     order
 }
 
-// The skeleton's joints in `order`, with each bone's joint index.
-//
-// A cluster bone's bind world is its TransformLink verbatim; a joint without
-// one (an unweighted parent) extends the chain with its scene pose. The whole
-// rig is then normalized to meters by left-multiplying `unit_scale`, which only
-// alters ROOT joint locals: every child local (and therefore every authored
-// animation curve) stays exactly as the file expressed it, while weighted
-// joints reproduce their bind worlds regardless of what the scene pose says.
+// The skeleton's joints in `order`, with each bone's joint index. Unit scaling
+// touches only root joint locals, so child locals and animation curves stay as
+// authored.
 fn bind_pose(
     graph: &ObjectGraph<'_>,
     clusters: &[Cluster],

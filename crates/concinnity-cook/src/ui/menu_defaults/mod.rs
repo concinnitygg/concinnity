@@ -1,15 +1,6 @@
-// The engine defaults that need the authoring vocabulary, and so cannot wait
-// for the runtime pass that injects the rest (`concinnity_engine::defaults`): a
-// StatHud for a world with a MainMenu, whose performance-stats toggles drive
-// its chips, and an Escape-toggled pause MainMenu for a story world that
-// declares none. Both are stated in terms of MainMenu, which the build expands
-// away, so the runtime cannot see the condition either one keys off.
-//
-// The chips and font of the StatHud injected here are filled in at world
-// start, alongside every other injected default.
-//
-// An `EngineDefaults` entry turns either one off. It is read rather than
-// consumed: it is a stored component now, and the runtime pass drains it.
+// Engine defaults that depend on MainMenu, which the runtime cannot see: a StatHud
+// for a world with a MainMenu, and a pause MainMenu for a story world that has
+// none. An `EngineDefaults` entry turns either off.
 
 use crate::authoring::world::args_with_id;
 use crate::world_builder::Diagnostic;
@@ -167,13 +158,8 @@ fn inject_story_pause_menu(
     }
     items.push(serde_json::json!({ "label": "Quit", "action": NamedAction::Quit }));
 
-    // The story system drives the pause and settings navigation (Resume /
-    // Settings / the settings Back), so closing returns to the stage instead of
-    // dismissing to an empty screen. A translucent backdrop rather than the
-    // opaque MainMenu default, so the menu reads as an overlay. `toggle_key` is
-    // empty: Escape is a separate story-driven binding (below), not the
-    // MainMenu's own screen toggle. `settings_back_action` both routes Back
-    // through the story and forces the settings screen to be generated.
+    // The story system drives this menu's navigation, so closing returns to the
+    // stage. Escape is a separate story binding, so `toggle_key` is empty.
     let args = serde_json::json!({
         "toggle_key": "",
         "dim": [0.0, 0.0, 0.0, 0.6],

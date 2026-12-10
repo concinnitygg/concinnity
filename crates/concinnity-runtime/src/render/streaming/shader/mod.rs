@@ -1,13 +1,7 @@
-// Scene-resident shader programs: the deferred payload source for each shader
-// bucket a scene exclusively owns, plus the install / evict work the streaming
-// pump applies to the backend as scenes pin and unpin.
-//
-// An install is built off the frame thread. The pump records a dispatch that,
-// when the frame thread replays it, takes the backend's pipeline builder and
-// starts a build thread; that thread reads and decodes the payload and builds
-// the pipeline. The pump records the install once the build comes back, so the
-// frame thread only swaps a finished pipeline in. A bucket counts as resident
-// when its install is recorded, which keeps its scene loading until then.
+// Scene-resident shader programs: the payload source for each bucket a scene owns,
+// and the install and evict work the streaming pump applies as scenes pin and
+// unpin. Pipelines build off the frame thread, and a bucket is resident once its
+// install is recorded.
 
 mod build;
 #[cfg(test)]

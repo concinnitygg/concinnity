@@ -1,10 +1,5 @@
-// Queries that do not step the world: rays and shape sweeps. The broad phase's
-// sorted order gives a window of candidates, filtered by layer and excluded
-// body (and sensors), then measured exactly. Nothing allocates, and the nearest
-// hit breaks ties by body slot, so answers are deterministic.
-//
-// One sorted axis bounds the window, so a ray longer than the scene, or a
-// proxy spanning it, tests nearly every body.
+// Rays and shape sweeps over the broad phase's sorted order. Allocation-free and
+// deterministic, with ties broken by body slot.
 
 pub(super) mod field;
 pub(super) mod gjk;

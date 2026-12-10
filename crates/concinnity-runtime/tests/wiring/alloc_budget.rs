@@ -1,11 +1,6 @@
-// The per-frame allocation-regression gate: these tests pin the steady-state
-// heap churn of a world under the runtime's table, so a change that
-// reintroduces per-frame allocation (a rebuilt HashMap, a fresh Vec per tick)
-// fails loudly instead of eroding it back. The extraction pass's own pin sits
-// beside the engine's `FrameExtractor`.
-//
-// Each pin steps through `quietest_allocs`, since other test threads allocate
-// against the same process-wide counters.
+// The per-frame allocation gate: pins steady-state heap churn so a change that
+// reintroduces per-frame allocation fails. Each pin uses `quietest_allocs`, since
+// other test threads share the counters.
 
 use concinnity_engine::components::{
     Behavior, BehaviorExpr, BehaviorLiteral, BehaviorNode, BehaviorSource, Binding, Collider,
@@ -16,12 +11,8 @@ use concinnity_runtime::SYSTEMS;
 
 const WARMUP_FRAMES: usize = 64;
 
-// The pinned steady-state heap cost of one `World::step` of the static world
-// below. Zero: every system reserves its working memory at init and reuses it,
-// and the simulation reserves the world's whole body budget the same way, so a
-// frame that changes nothing allocates nothing. Re-pin (with a commit-message
-// explanation) only when a change legitimately moves it; a bump without one is
-// the regression this gate exists to catch.
+// The pinned heap cost of one `World::step` of the static world below: zero.
+// Re-pin only with an explanation in the commit message.
 const STATIC_WORLD_ALLOCS_PER_FRAME: u64 = 0;
 
 // A headless static world: nothing moves, nothing spawns, nothing streams.

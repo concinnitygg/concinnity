@@ -1,14 +1,5 @@
-// Which binary wrote a build segment, folded to the u32 the container header
-// carries as its validity token.
-//
-// A cached payload is a function of its inputs and of the code that compiled
-// them. The key covers the inputs; this covers the code, once for the whole
-// segment rather than per entry: a segment stamped by another binary is dropped
-// whole and regenerated. Modification time and length of the running executable
-// are what stand for that binary, which is coarse on purpose -- any relink of
-// the engine drops the build cache. A user never rebuilds the binary, so their
-// cache always holds, and a developer who just changed a compiler wants exactly
-// this invalidation.
+// The binary that wrote a build segment, folded to the header's u32 validity
+// token. Any relink drops the build cache.
 
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;

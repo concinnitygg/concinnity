@@ -383,55 +383,19 @@ pub struct WaterWave {
 
 /// A translucent animated water surface.
 ///
-/// A flat, subdivided horizontal surface moved by the world's `Wind`. The wind
-/// raises a field of waves of many lengths, mostly running downwind with some
-/// crossing it, each traveling at the speed deep water carries a wave of its
-/// length, plus fine ripples that roughen the surface. Gusts roll across it in
-/// step with the grass: rough dark patches where a gust touches down, glassier
-/// water in the lulls. A stronger wind and a longer `fetch_meters` (the open
-/// water the wind blows across) build longer, taller waves; with no `Wind`
-/// the water lies almost mirror-still. Authored `waves` add swell on top.
+/// A flat rectangle, positioned by `center` and sized by `extent`, moved by
+/// waves the world's `Wind` raises. A stronger wind and a longer `fetch_meters`
+/// build longer, taller waves; with no `Wind` the water lies almost still.
+/// Authored `waves` add swell on top.
 ///
-/// Large open water, a surface hundreds of meters to kilometers across, is a
-/// simulated ocean: its wind waves rise, cross and fade continuously over the
-/// whole surface with no repeating pattern, crests sharpen and troughs
-/// broaden, and the water stays as detailed beside the camera as anywhere,
-/// however large the surface or far from the world origin. Pools, ponds and
-/// small lakes keep a lighter sum of waves. The graphics quality setting
-/// trades the ocean's finest detail for speed.
+/// A surface hundreds of meters or more across is simulated as an ocean, which
+/// can whitecap as strongly as `whitecaps` asks. Smaller water keeps a lighter
+/// sum of waves and never whitecaps.
 ///
-/// A simulated ocean can whitecap, as strongly as `whitecaps` asks (none by
-/// default): where a crest grows steep enough to break, a patch of white foam
-/// appears on it and stays behind as the wave runs on, thinning into lacy
-/// streaks over a few seconds. How much of the sea is white follows the wind
-/// as at sea: almost none below about 4 m/s, about one percent at 10 m/s, a
-/// few percent at 14 m/s and more in a gale. Whitecaps hide the reflection
-/// and the sun's glint beneath them. Smaller water never whitecaps.
-///
-/// Far off, waves too fine to draw fold into a rougher surface, so the sun or
-/// moon spreads into a glittering path instead of shimmering.
-///
-/// It refracts and reflects the scene, and its body is lit like any
-/// other surface: the sun or moon (in shadow where the scene casts one) and the
-/// sky's light scatter back out of the water, off a reflectance that blends
-/// from `shallow_color` to `deep_color` as the water deepens. Shoreline foam
-/// and whitecaps are a lit white surface.
-///
-/// A [`PropBody`](#propbody) with `buoyancy` floats in the water on the waves
-/// it draws, buoyed by the water's `density`.
-///
-/// The surface is a rectangle positioned by `center` and sized by `extent` (XZ
-/// half-widths). The mesh itself is flat; all height variation comes from the
-/// animated waves.
-///
-/// A [`PlanetSea`](#planetsea) takes its look from the surface it names, and
-/// that surface is drawn as the sea rather than as a rectangle.
-///
-/// Its sun glint rides the waves, and its reflection and refraction move with
-/// neither the surface nor what they show, so temporal anti-aliasing and
-/// upscaling favor the current frame where the glint shows and, within about
-/// 16 meters of the camera, where the reflection is strong. Farther off they
-/// keep their history, which holds distant waves still.
+/// The water reflects and refracts the scene, and its color blends from
+/// `shallow_color` to `deep_color` as it deepens. A [`PropBody`](#propbody)
+/// with `buoyancy` floats on it. A [`PlanetSea`](#planetsea) takes its look
+/// from the surface it names.
 ///
 /// ```rust
 /// # use concinnity_engine::components::WaterSurface;

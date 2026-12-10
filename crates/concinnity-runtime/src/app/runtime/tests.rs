@@ -379,3 +379,52 @@ fn unusable_blobs_in_memory_report_unreadable_data() {
 fn a_runtime_without_a_backend_yields_none() {
     assert!(Runtime::new().take_render_backend().is_none());
 }
+
+fn with_home(mut runtime: Runtime, home: &str) -> Runtime {
+    runtime.world_mut().add_component(AppConfig {
+        home: home.to_string(),
+        ..Default::default()
+    });
+    runtime
+}
+
+// A `home` needs a tree to resolve against: with none, or a relative one over a
+// tree with no root, the runtime says why and keeps writing where it was.
+#[test]
+fn a_home_that_cannot_be_resolved_says_why() {
+    let error = with_home(Runtime::new(), "state")
+        .home_dir()
+        .expect_err("no tree");
+    assert!(error.contains("no state tree"), "{error}");
+
+    let rootless = Runtime::new().in_tree(StateTree::at(""));
+    let error = with_home(rootless, "state")
+        .home_dir()
+        .expect_err("a relative home over no root");
+    assert!(error.contains("is relative"), "{error}");
+}
+
+#[test]
+fn an_absolute_home_needs_no_root_and_an_empty_one_is_no_home() {
+    let absolute = if cfg!(windows) {
+        r"C:\saves\MyGame"
+    } else {
+        "/saves/MyGame"
+    };
+    let rootless = Runtime::new().in_tree(StateTree::at(""));
+    assert_eq!(
+        with_home(rootless, absolute).home_dir(),
+        Ok(Some(PathBuf::from(absolute)))
+    );
+    assert_eq!(with_home(Runtime::new(), "").home_dir(), Ok(None));
+}
+
+// An unusable home is a warning, not a refusal: the world still starts, and
+// its state tree keeps the writable root it had.
+#[test]
+fn a_world_with_an_unusable_home_still_starts() {
+    let tree = StateTree::at("");
+    let mut runtime = with_home(Runtime::new().in_tree(tree.clone()), "state");
+    runtime.start().expect("the world starts");
+    assert_eq!(runtime.state_tree(), Some(&tree));
+}

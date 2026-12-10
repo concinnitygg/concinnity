@@ -250,13 +250,8 @@ fn compile_world(
     // The build's tables, which the passes below resolve references through.
     let tables = asset_id::begin_build();
 
-    // Cache probe runs before desugar. For every glTF-sourced Mesh /
-    // SkinnedMesh, hash the un-desugared args + referenced .glb and look up
-    // the compiled payload by that key. On a hit, we hold the bytes and skip
-    // the .glb parse entirely (the original goal: an unchanged source file
-    // means no work). On a miss, the recorded key is used when the compile
-    // step stores the freshly produced payload, so the next build's probe
-    // can re-use it.
+    // Probe the payload cache for glTF-sourced meshes before desugar, so a hit skips
+    // the parse and a miss stores under the same key.
     let mesh_cache = probe_mesh_payload_cache(&assets, root, targets);
     let imports = match pending_imports(&assets, &mesh_cache) {
         0 => StageProgress::silent(BuildStage::Import),
@@ -283,15 +278,8 @@ fn compile_world(
 
     assign_asset_ids(&tables, &assets);
 
-    // Assign each resource its dense per-kind handle in declaration order and
-    // install the map so resource references resolve during the reserialize pass
-    // below: texture references (Material.albedo, Room.*_texture,
-    // Decal/ParticleEmitter.texture) to a `TextureHandle`, and audio-clip
-    // references (AudioEmitter.clip, AudioCue.clip, Story music/sounds) to an
-    // `AudioClipHandle`. The assignment walks this same `assets` list that the
-    // blob is emitted from, so a resource's handle equals the position the
-    // runtime encounters it (a texture's albedo pool slot, an audio clip's drain
-    // index / resource-table slot).
+    // Assign each resource its dense per-kind handle in declaration order, matching
+    // the order the runtime loads them, so references resolve during reserialize.
     let resource_assets = assets.iter().enumerate().filter_map(|(i, a)| {
         crate::authoring::resource_type::asset_resource_kind(a.asset_type)
             .map(|kind| (AssetId(u32::saturating_from(i)), kind))
@@ -382,12 +370,8 @@ fn compile_world(
     })
 }
 
-// Give every asset its dense id: its position in the expanded list, whether it
-// declares a `$id` or not. The interner is the side table beside it, recording
-// each position's handle so a name-string reference resolves to the position
-// and a dev tool can print one. An anonymous asset's handle is its label,
-// which no reference can name: validation resolves references against the
-// declared ids.
+// Give every asset its dense id, its position in the expanded list. The interner
+// records each position's handle; references resolve only against declared ids.
 fn assign_asset_ids(tables: &asset_id::BuildTables, assets: &[WorldJsonlAsset]) {
     let handles: Vec<(u32, String)> = assets
         .iter()

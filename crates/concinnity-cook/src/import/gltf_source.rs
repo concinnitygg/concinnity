@@ -185,12 +185,8 @@ fn mime_from_uri(uri: &str) -> Option<String> {
     }
 }
 
-// External files a `.gltf` reads beyond itself: URI-referenced buffers and
-// images, resolved against the source's directory. Used to fold sibling-file
-// contents into cache keys, so the result is best-effort: a source that is
-// missing or fails to parse contributes nothing (the compile will surface the
-// real error). Memoized by `FileStamp` like `cache::file_content_hash`, since
-// cache-key computation calls this once per asset sharing the file.
+// External buffers and images a `.gltf` references, for cache keys. Best effort:
+// a missing or unparsable source contributes nothing. Memoized by `FileStamp`.
 pub(crate) fn referenced_files(source: &str, root: Option<&Path>) -> Vec<PathBuf> {
     use crate::file_stamp::FileStamp;
     use std::collections::HashMap;

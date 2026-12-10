@@ -179,13 +179,9 @@ pub(crate) fn baking_shape_args(
         .map(|a| a.args.clone())
 }
 
-// Run every `bake: true` CharacterShape against its target and drop the
-// shape from the list. Runs after the mesh import passes. A target whose
-// payload the cache already holds (so no geometry is inline) was baked when
-// that payload was compiled; only its capsule, which rides the args rather than
-// the payload, is redone, by replaying the scaling that bake recorded. Applying
-// the proportion layer again instead would compound it, since the payload's
-// bind pose already carries it.
+// Apply every `bake: true` CharacterShape to its target and drop the shape. A
+// target served from cache only has its capsule rescaled, since its bind pose
+// already carries the bake.
 pub(crate) fn bake_shapes(
     assets: &mut Vec<WorldJsonlAsset>,
     cache: impl Fn(&str) -> Option<TargetCache>,

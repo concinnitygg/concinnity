@@ -1,16 +1,6 @@
-// Where a world Shader's compiled program comes from.
-//
-// The cook compiles a Shader's two files into every main-pass entry the host
-// consumes and stores what the compiler emitted, so a shipped player needs no
-// shader compiler. This resolves that: the stored artifact when the engine
-// template it was built against still matches, and a compile here when it does
-// not.
-//
-// The mismatch case is not an error path. It is what makes editing
-// `main_shading.hlsl` with a world Shader loaded possible at all: a hot-reload
-// build assembles from the checkout, digests differently, and recompiles. A
-// machine with no compiler says so, naming the Shader, rather than drawing
-// nothing. The sibling of `raymarch_source`.
+// Where a world Shader's compiled program comes from: the artifact the cook
+// stored when its template digest still matches, else a compile here. The
+// sibling of `raymarch_source`.
 
 use concinnity_core::platform::Platform;
 use concinnity_engine::components::ShaderPrograms;

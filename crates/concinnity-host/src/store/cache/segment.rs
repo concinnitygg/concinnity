@@ -1,16 +1,5 @@
-// One cache segment, held in memory between its two moments of file I/O: the
-// read that loads it and the write that replaces it.
-//
-// A container is written whole while a cache accumulates, so the segment is
-// read once, every lookup and every store lands in the `Segment` below, and the
-// file is replaced at a flush. A producer that stores in a loop -- a renderer
-// init compiling fifty shaders -- therefore costs one read and one write rather
-// than fifty of each, and the read it does costs less than the first compile it
-// saves.
-//
-// Every function here takes the path, so the segment machinery is exercised
-// without the process-global state root; `super` resolves which file a caller
-// means.
+// One cache segment, held in memory between the read that loads it and the
+// flush that replaces it, so a loop of stores costs one write.
 
 use std::fs;
 use std::io::Write;

@@ -270,15 +270,8 @@ pub(super) fn settings_body_rows(
                 }],
             )
         }
-        // Video: the three core rows, then a "Quality" group holding the
-        // render-feature toggles, then an "Advanced" group holding the
-        // render-scale row + the live sliders. Both groups collapsed by default
-        // so the top of the tab stays uncrowded.
-        //
-        // A group's `gid` is used at runtime as an index into the panel's groups
-        // list, so each group's gid MUST equal its position in the `GroupSpec`
-        // vec below (and a row's group tag references that same gid). Quality is
-        // declared first, so it is gid 0; Advanced second, so gid 1.
+        // Video: the core rows, then collapsed "Quality" and "Advanced" groups. Each
+        // group's `gid` must equal its position in the `GroupSpec` vec.
         _ => {
             // The graphics API leads the tab, then the master "Graphics Quality"
             // preset (both ungrouped, so always visible). The runtime lists the

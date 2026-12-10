@@ -1,9 +1,6 @@
 """Build and zip a release of `concinnity` and `concinnity-player` for this machine.
 
-Stages the two binaries, the vendored dxc, LICENSE, the release README and the
-crates' license notices (generated with cargo-about) into
-`dist/concinnity-<version>-<os>-<arch>/`, then writes that directory's `.zip`
-and a `.zip.sha256` beside it. `--help` lists the options.
+Writes `dist/concinnity-<version>-<os>-<arch>.zip` and its `.sha256`.
 """
 
 import argparse
@@ -95,11 +92,7 @@ def find_dxc(vendor, slug):
 
 
 def stage_dxc(release, dest):
-    """Copy a vendored dxc release to `dest`, keeping its executable at `dest/bin/`.
-
-    The engine looks for `dxc/bin/<exe>` beside the running binary. Microsoft's
-    Windows archive keeps it under `bin/x64/`, so that level is lifted.
-    """
+    """Copy a vendored dxc release to `dest`, flattening Windows' `bin/x64/` into `bin/`."""
     shutil.copytree(release, dest)
     arch_dir = dest / "bin" / "x64"
     if arch_dir.is_dir():
@@ -109,7 +102,7 @@ def stage_dxc(release, dest):
 
 
 def strip_dxc(dest, slug):
-    """Strip the debug information Microsoft's Linux dxc ships with, over 300 MB of it."""
+    """Strip debug information from Linux dxc."""
     if not slug.startswith("linux"):
         return
     for file in sorted(p for p in dest.rglob("*") if p.is_file() and _is_elf(p)):

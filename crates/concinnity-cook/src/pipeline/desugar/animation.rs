@@ -22,14 +22,8 @@ fn skin_index_by_target(assets: &[WorldJsonlAsset]) -> std::collections::HashMap
         .collect()
 }
 
-// Expand file-sourced `Animation` assets in place, dispatching on the source
-// extension: `.fbx` clips bake through the FBX importer (at the asset's
-// `sample_rate`), everything else parses as glTF. The clip is picked by
-// `animation_name` (preferred) or `animation_index` and the asset's
-// `duration` + `tracks` are replaced with the imported data. An Animation
-// with no `source` is left untouched, so inline-authored clips are
-// byte-for-byte unchanged. Channels targeting non-joint nodes are dropped
-// silently by the importers.
+// Expand file-sourced `Animation` assets in place from `.fbx` or glTF, picking the
+// clip by `animation_name` or `animation_index`. Inline clips are untouched.
 pub(in crate::pipeline) fn desugar_animation_imports(
     assets: &mut [WorldJsonlAsset],
     root: Option<&Path>,
@@ -190,12 +184,8 @@ pub(in crate::pipeline) fn desugar_animation_imports(
     Ok(())
 }
 
-// Bake root motion on every Animation that opted in: strip the root joint's
-// travel out of the pose tracks into the asset's `root_track` (see
-// `root_motion::bake_root_motion`). Runs after the glTF pass so imported
-// tracks are already inline; an Animation without `root_motion` is
-// untouched. A root-motion clip whose root joint has no track produces an
-// empty curve, which would silently never move a character, so it warns.
+// Bake root motion on every Animation that opted in, warning when the root joint
+// has no track.
 pub(in crate::pipeline) fn desugar_root_motion(
     assets: &mut [WorldJsonlAsset],
 ) -> std::io::Result<()> {

@@ -1,17 +1,6 @@
-// Disk persistence for driver pipeline blobs: a serialized VkPipelineCache or
-// a D3D12 pipeline library, one entry per adapter in the runtime cache segment.
-//
-// These blobs are machine code tied to one GPU and driver, so there is no
-// cross-machine reuse and nothing a package could ship: the entry key is the
-// adapter the blob was built on, and the driver (or the backend's own header
-// check) rejects a stale blob so the launch falls back to building pipelines
-// cold. Every operation here is best-effort: an unreadable, oversized, or
-// rejected entry is dropped and treated as absent, never surfaced as an init
-// failure.
-//
-// A store lands in the segment held in memory and reaches disk at the next
-// checkpoint, so the two serializations a session makes (end of init, then
-// teardown) cost one write between them rather than one each.
+// Disk persistence for driver pipeline blobs (a VkPipelineCache or a D3D12
+// pipeline library), one entry per adapter in the runtime cache segment. Every
+// operation is best-effort: a rejected entry is dropped and the launch runs cold.
 
 use concinnity_engine::blob::CacheEntryKind;
 use std::sync::atomic::{AtomicU64, Ordering};

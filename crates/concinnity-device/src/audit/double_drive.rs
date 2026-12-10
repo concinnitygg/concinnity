@@ -43,12 +43,9 @@ const EXECUTOR: &str = "graph_exec.rs";
 struct BackendRegistry {
     backend: &'static str,
     root: &'static str,
-    // (graph label, the text a barrier on that resource contains). The token is
-    // how an *encoder* names the target, which is not always how the resolver
-    // does: an encoder usually binds a local first (`hiz.texture`) where the
-    // resolver walks from `self` (`self.cull.hiz`). It has to be distinctive
-    // enough not to match unrelated code -- a bare field name like `resource`
-    // matches half the backend.
+    // (graph label, the text a barrier on that resource contains). The token must
+    // match how the encoder names the target and be distinctive enough not to match
+    // unrelated code.
     fields: &'static [(&'static str, &'static str)],
     // Text that introduces a barrier target. Everything from the marker to the
     // end of the statement is searched for a registry field.
@@ -199,49 +196,80 @@ fn double_driven(registry: &BackendRegistry) -> BTreeSet<(String, &'static str)>
     found
 }
 
+// Every double drive in `found` that `allowed` does not excuse for this
+// backend, and every allowance with no barrier left to excuse.
+fn redundant(
+    registry: &BackendRegistry,
+    found: &BTreeSet<(String, &'static str)>,
+    allowed: &[(&str, &str, &str)],
+) -> Vec<String> {
+    let backend = registry.backend;
+    let allowed: BTreeSet<(String, &str)> = allowed
+        .iter()
+        .filter(|(b, ..)| *b == backend)
+        .map(|(_, file, field)| (file.to_string(), *field))
+        .collect();
+    let mut failures = Vec::new();
+    for (file, field) in found {
+        if allowed.contains(&(file.clone(), *field)) {
+            continue;
+        }
+        let label = registry
+            .fields
+            .iter()
+            .find(|(_, f)| f == field)
+            .map_or("?", |(l, _)| *l);
+        failures.push(format!(
+            "{backend}/{file}: emits a barrier targeting `{field}`, which the graph executor \
+             already drives as `{label}`. Both will run every frame and the second will name a \
+             state the resource has already left. Remove the inline transition, or add it to \
+             ALLOWED with the reason it is finer than the graph can express."
+        ));
+    }
+    for (file, field) in &allowed {
+        if !found.contains(&(file.clone(), *field)) {
+            failures.push(format!(
+                "{backend}/{file}: ALLOWED lists `{field}` but no barrier there targets it; \
+                 drop the entry"
+            ));
+        }
+    }
+    failures
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn no_encoder_transitions_a_graph_driven_resource() {
-        let mut failures = Vec::new();
-        for registry in REGISTRIES {
-            let found = double_driven(registry);
-            let allowed: BTreeSet<(String, &str)> = ALLOWED
-                .iter()
-                .filter(|(b, ..)| *b == registry.backend)
-                .map(|(_, file, field)| (file.to_string(), *field))
-                .collect();
-
-            for (file, field) in &found {
-                if allowed.contains(&(file.clone(), *field)) {
-                    continue;
-                }
-                let label = registry
-                    .fields
-                    .iter()
-                    .find(|(_, f)| f == field)
-                    .map_or("?", |(l, _)| *l);
-                failures.push(format!(
-                    "{}/{file}: emits a barrier targeting `{field}`, which the graph executor \
-                     already drives as `{label}`. Both will run every frame and the second will \
-                     name a state the resource has already left. Remove the inline transition, \
-                     or add it to ALLOWED with the reason it is finer than the graph can express.",
-                    registry.backend
-                ));
-            }
-            for (file, field) in &allowed {
-                if !found.contains(&(file.clone(), *field)) {
-                    failures.push(format!(
-                        "{}/{file}: ALLOWED lists `{field}` but no barrier there targets it; \
-                         drop the entry",
-                        registry.backend
-                    ));
-                }
-            }
-        }
+        let failures: Vec<String> = REGISTRIES
+            .iter()
+            .flat_map(|registry| redundant(registry, &double_driven(registry), ALLOWED))
+            .collect();
         assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn a_planted_double_drive_and_a_stale_allowance_are_reported() {
+        // Negative control for the comparison: a finding outside `ALLOWED` and an
+        // allowance with nothing left to excuse both fail.
+        let registry = &REGISTRIES[0];
+        let (label, token) = registry.fields[0];
+        let found = BTreeSet::from([("encoder.rs".to_string(), token)]);
+        let allowed = [(registry.backend, "stale.rs", token)];
+        let failures = redundant(registry, &found, &allowed);
+        assert_eq!(failures.len(), 2, "{failures:#?}");
+        assert!(
+            failures[0].contains(&format!("encoder.rs: emits a barrier targeting `{token}`")),
+            "{}",
+            failures[0]
+        );
+        assert!(failures[0].contains(&format!("already drives as `{label}`")));
+        assert!(failures[1].contains("stale.rs: ALLOWED lists"));
+
+        let excused = [(registry.backend, "encoder.rs", token)];
+        assert!(redundant(registry, &found, &excused).is_empty());
     }
 
     #[test]

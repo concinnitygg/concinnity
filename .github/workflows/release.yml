@@ -1,9 +1,7 @@
 name: Release
 
-# A pushed `v*` tag packages every host and drafts a GitHub Release with the
-# zips: a pre-release for a tag with a suffix (v0.20.0-alpha), else a release
-# that becomes Latest once published. A manual run packages without drafting,
-# as a dry run.
+# A `v*` tag packages, drafts a GitHub Release and publishes the crates.
+# A manual run only packages.
 on:
   push:
     tags: ["v*"]
@@ -18,7 +16,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # The floor the Rust toolchain already sets for aarch64 macOS, stated so the C++ dependencies match it.
   MACOSX_DEPLOYMENT_TARGET: "11.0"
 
 jobs:
@@ -31,7 +28,7 @@ jobs:
         include:
           - os: macos-latest
             slug: macos-aarch64
-          # The oldest supported runner, so the binaries need the oldest glibc.
+          # Oldest runner, for the oldest glibc.
           - os: ubuntu-22.04
             slug: linux-x86_64
           - os: windows-latest
@@ -81,7 +78,7 @@ jobs:
             dist/*.zip.sha256
           if-no-files-found: error
 
-  publish:
+  draft:
     name: Draft Release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     needs: package
@@ -96,8 +93,7 @@ jobs:
           path: dist
           merge-multiple: true
 
-      # A re-run replaces the assets of the draft an earlier run made, and
-      # refuses to touch a release that has been published.
+      # A re-run replaces a draft's assets but never touches a published release.
       - name: Create Draft Release
         working-directory: dist
         env:
@@ -112,8 +108,6 @@ jobs:
             false)
               echo "::error::$TAG is already published" && exit 1 ;;
             *)
-              # A semver pre-release tag such as v0.20.0-alpha drafts a pre-release,
-              # which GitHub never makes Latest.
               kind=(--latest)
               notes=""
               if [[ "$TAG" == *-* ]]; then
@@ -128,3 +122,53 @@ jobs:
                 "${kind[@]}" --notes "$notes" \
                 *.zip SHA256SUMS.txt ;;
           esac
+
+  verify-crates:
+    name: Verify Crates
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Install Rust Toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: 1.100.0
+          cache: false
+
+      - name: Install System Dependencies
+        uses: ./.github/actions/deps
+
+      - name: Package and Build Crates
+        run: cargo publish --workspace --locked --dry-run
+
+  # Runs last, held for approval by the `crates-io` environment.
+  publish-crates:
+    name: Publish Crates
+    needs: [draft, verify-crates]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Install Rust Toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: 1.100.0
+          cache: false
+
+      - name: Authenticate with crates.io
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --workspace --locked --no-verify

@@ -2,6 +2,7 @@ use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::ecs::Ref;
 use concinnity_engine::gfx::render_types::TextureSlot;
 use concinnity_engine::gfx::render_types::{MaterialUniforms, NO_NORMAL_MAP_SLOT};
+use concinnity_engine::render::backend::error::RenderError;
 use concinnity_engine::render::backend::recording::{Call, SharedRecording, recording_backend};
 use std::path::Path;
 
@@ -369,4 +370,94 @@ fn chunk_streaming_is_count_only_when_the_gpu_reports_no_memory() {
         gs.stream_pools.chunks.as_ref().unwrap().pool.byte_budget(),
         None
     );
+}
+
+// A failed eviction leaves that slot as built: the pool still streams the
+// rest, so one stubborn slot never turns streaming off.
+#[test]
+fn a_failed_texture_eviction_still_builds_the_pool() {
+    let (recorded, mut gs) = system_with_backend();
+    recorded.lock().fail_texture_evict = Some(RenderError::Other("busy".to_string()));
+    gs.setup_texture_streaming(
+        Some(StreamingConfig::default()),
+        texture_payloads(2),
+        &[],
+        None,
+        centers(2),
+    );
+    assert_eq!(
+        gs.stream_pools.texture.as_ref().map(StreamPool::len),
+        Some(2)
+    );
+    assert!(recorded.lock().saw(&Call::EvictTextureSlot(TextureSlot(1))));
+}
+
+fn marked_mesh(x: f32) -> DecodedMesh {
+    DecodedMesh {
+        vertices: vec![concinnity_engine::gfx::mesh_payload::Vertex {
+            pos: [x, 0.0, 0.0],
+            normal: [0.0, 1.0, 0.0],
+            tangent: [1.0, 0.0, 0.0],
+            color: [1.0; 3],
+            uv: [0.0; 2],
+        }],
+        indices: vec![0, 0, 0],
+    }
+}
+
+// The geometry the mesh worker answers a load of `id` with.
+fn load_mesh(gs: &mut GraphicsSystem, id: usize) -> DecodedMesh {
+    let worker = gs.stream_workers.mesh.as_mut().expect("mesh worker");
+    worker.send(id).expect("the worker is running");
+    let (answered, mesh) = worker.recv().expect("an answer").expect("not keyed");
+    assert_eq!(answered, id);
+    mesh.expect("the load decodes")
+}
+
+// A disk-backed world's geometry is written to a scratch file once and read
+// back from it on each load.
+#[test]
+fn disk_backed_mesh_streaming_reloads_geometry_from_its_scratch_file() {
+    let (_recorded, mut gs) = system_with_backend();
+    gs.setup_mesh_streaming(
+        Some(StreamingConfig::default()),
+        MeshStreamSetup {
+            payloads: vec![marked_mesh(1.0), marked_mesh(2.0)],
+            disk_backed: true,
+            ..mesh_setup(2, vec![DrawIndex(0), DrawIndex(1)])
+        },
+    );
+    assert_eq!(load_mesh(&mut gs, 1).vertices[0].pos[0], 2.0);
+    assert_eq!(load_mesh(&mut gs, 0).vertices[0].pos[0], 1.0);
+}
+
+// A scene-owned mesh has no copy in the base source: its load decodes the
+// compiled payload it was deferred with.
+#[test]
+fn deferred_meshes_load_from_their_payload() {
+    let payload = mesh::compiled_payload(5.0);
+    let (_recorded, mut gs) = system_with_backend();
+    gs.setup_mesh_streaming(
+        Some(StreamingConfig::default()),
+        MeshStreamSetup {
+            payloads: vec![marked_mesh(1.0), DecodedMesh::default()],
+            deferred_payloads: HashMap::from([(1, DeferredMeshPayload::Bytes(payload))]),
+            ..mesh_setup(2, vec![DrawIndex(0), DrawIndex(1)])
+        },
+    );
+    assert_eq!(load_mesh(&mut gs, 0).vertices[0].pos[0], 1.0);
+    assert_eq!(load_mesh(&mut gs, 1).vertices[0].pos[0], 5.0);
+}
+
+#[test]
+fn planet_setup_grows_the_chunk_buffers_and_builds_the_tile_pool() {
+    let (recorded, mut gs) = system_with_backend();
+    gs.setup_planet_streaming(&Planet::default(), None, &HashMap::new());
+    assert!(gs.stream_pools.planet.is_some());
+    assert!(gs.stream_workers.planet.is_some());
+    assert!(recorded.lock().saw(&Call::SetupChunkStreaming));
+
+    let mut headless = GraphicsSystem::new(None);
+    headless.setup_planet_streaming(&Planet::default(), None, &HashMap::new());
+    assert!(headless.stream_pools.planet.is_none(), "no backend");
 }

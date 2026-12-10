@@ -1,32 +1,9 @@
-// Assembles the asset reference: one documented entry per authorable asset,
-// plus the reference types their fields reach.
+// Assembles the asset reference: one entry per authorable asset and per reference
+// type its fields reach, from the derived schema.
 //
-// Everything comes from the schema the derives emit (`concinnity_engine::ecs::schema`),
-// reached through the authoring registry: each registered type names its args
-// schema, and a field's type names the nested struct or enum it holds.
-//
-// For each asset (and each nested value type) the entry contains:
-//
-// - `summary`: first paragraph of the type's rustdoc.
-// - `full_doc`: the rustdoc (hand-written table lines stripped) followed by a
-//   `## Parameters` bullet list of the type's fields. Each bullet states the
-//   field's JSON type in prose (so no Rust type name, enum, struct, or
-//   otherwise, ever reaches the user), folds in the field's own rustdoc, and
-//   appends the default unless the prose already covers it.
-//
-// Which types get a page is discovered, not listed: every registered type
-// whose origin is anything other than RuntimeOnly is an authorable asset and
-// gets a page. Nested objects a field embeds (a Prop's collider, the element
-// type of an array) and documented string enums a field uses (AaMode, ...)
-// each get their own page too and are linked from the fields that use them,
-// the way a JSON schema separates `$defs` from the objects that reference
-// them.
-//
-// A documented page links cross-references as relative markdown:
-// `[AaMode](AaMode.md)`, so the docs cross-link correctly when browsed as plain
-// markdown. Hand-written `](#anchor)` links in the rustdoc are rewritten to the
-// same relative form. A docs viewer rewrites the `.md` suffix to its own
-// routes at render time.
+// Each entry has a `summary` (the first rustdoc paragraph) and a `full_doc` (the
+// rustdoc plus a `## Parameters` list). Cross-references become relative
+// `Name.md` links.
 
 use std::collections::{BTreeMap, HashMap};
 

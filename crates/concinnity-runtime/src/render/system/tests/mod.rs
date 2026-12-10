@@ -124,6 +124,12 @@ impl WorldBuilder {
     // One Shader whose payload carries the given compiled programs, one per
     // entry. The artifact bytes are opaque to the mock, so any bytes serve.
     fn push_shader(&mut self, entries: &[&str]) {
+        let shader = self.shader(entries);
+        self.push(shader);
+    }
+
+    // The Shader `push_shader` adds, for a test that adds it itself.
+    fn shader(&mut self, entries: &[&str]) -> Shader {
         let container = ShaderPrograms {
             name: "shader".into(),
             vertex: None,
@@ -141,10 +147,10 @@ impl WorldBuilder {
                 .collect(),
         };
         let locator = self.payload(&container.encode().expect("encode shader payload"));
-        self.push(Shader {
+        Shader {
             locator: Some(locator),
             ..Default::default()
-        });
+        }
     }
 
     // A Shader with the two programs a world default needs.
@@ -309,15 +315,8 @@ fn backend_parked(world: &World) -> bool {
         .is_some_and(|slot| slot.0.is_some())
 }
 
-// One frame the way the schedule runs it: OverlaySystem builds the draw list,
-// SpawnSystem applies the entity churn, SettingsSystem applies the settings /
-// scene command batches, StreamingSystem drives the streaming pools + publishes
-// the camera-relative view, GraphicsSystem submits, then InputSystem publishes
-// the FrameInput snapshot. A hard Stop from graphics aborts the tick before
-// input, exactly like `World::step`. Fresh overlay / spawn / settings /
-// streaming / input instances per step mirror persistent ones here: each reads
-// its persistent state / cursors from parked resources, and these tests never
-// leave a drained event in retention across a second step.
+// One frame in schedule order: overlay, spawn, settings, streaming, graphics,
+// then input. A hard Stop from graphics aborts before input, as in `World::step`.
 fn step(gs: &mut GraphicsSystem, world: &mut World) -> StepResult {
     use concinnity_engine::ecs::System;
     let mut ctx = world.context();

@@ -103,36 +103,17 @@ pub struct SkeletonJoint {
 
 /// A skeletally animated mesh placed directly in the world.
 ///
-/// Unlike a [Mesh](#mesh), a `SkinnedMesh` carries its own world transform and a
-/// `skeleton` (a joint hierarchy with a bind pose). Each vertex is bound to up
-/// to four joints; an [Animation](#animation) targeting this mesh deforms it at
-/// runtime. With no animation the mesh renders in its bind pose.
+/// Unlike a [Mesh](#mesh), it carries its own transform and a `skeleton`, and
+/// each vertex is bound to up to four joints. An [Animation](#animation)
+/// targeting it deforms it; without one it renders in its bind pose.
 ///
-/// The geometry + skeleton may be authored inline (`vertices` / `indices` /
-/// `skeleton`) or imported with `source` from a glTF (`.glb` / `.gltf`) or
-/// binary `.fbx` file. The import fills the mesh, the skeleton bind pose,
-/// and (for glTF) any morph targets; animations are imported separately by
-/// [Animation](#animation) assets referencing the same file.
+/// Geometry and skeleton are authored inline (`vertices`, `indices`,
+/// `skeleton`) or imported with `source` from a `.glb`, `.gltf` or binary
+/// `.fbx` file, along with glTF morph targets. A
+/// [`CharacterModel`](#charactermodel) is the usual way to declare a character.
 ///
-/// The `customize_character` example ships a neutral unclothed body
-/// (`base_humanoid.glb`, about 21k vertices, A-pose bind) with a 25-joint
-/// skeleton (`root`, `hips`, `spine`, `chest`,
-/// `upper_chest`, `neck`, `head`, and `clavicle` / `upper_arm` / `forearm` /
-/// `hand` / `thumb` / `thigh` / `shin` / `foot` / `toe` with an `_l` / `_r`
-/// suffix), the morph targets a [`CharacterShape`](#charactershape) slider set
-/// names (`weight+/-`, `muscle`, `shoulders+/-`, `hips+/-`, `chest+/-`,
-/// `belly`, `head+/-`, `jaw+/-`, `nose+/-`, `brow`, `cheeks+/-`,
-/// `chin+/-`, `eyes+/-`, `lips+/-`, `mouth_width+/-`, `ears+/-`,
-/// `cheekbones+/-`), and a rotation-only `idle` clip an Animation can import from
-/// the same file; a [`CharacterModel`](#charactermodel) is the usual way to
-/// declare it.
-///
-/// The `skeleton` (joint hierarchy and bind pose) is provided as an arg
-/// (authored inline alongside `vertices`/`indices`, or filled in from the
-/// imported `.glb`) and is baked into the mesh at build time.
-///
-/// A vertex that gives no `normal` takes the average of the triangles sharing
-/// it. Tangents are always computed at build time.
+/// A vertex with no `normal` takes the average of its triangles'. Tangents are
+/// computed at build time.
 ///
 /// ```rust
 /// # use concinnity_engine::components::SkinnedMesh;

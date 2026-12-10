@@ -1,14 +1,5 @@
-// The key half of the cache: what an entry is a function of.
-//
-// Every key is a SHA-256 over the inputs the stored bytes were produced from --
-// the args JSON, the contents of every source file those args reach, and the
-// compile target where one applies. Content addressing is what makes a hit
-// safe: an entry is served only to a compile whose inputs hash to the same
-// value.
-//
-// What produced the bytes is not hashed here. That is the identity of the cook
-// binary, which the segment's header carries once for every entry it holds
-// (see `identity`), so a key covers the inputs and the header covers the code.
+// Cache keys: SHA-256 over an entry's args, source contents and compile target.
+// The segment header covers the binary that produced it (see `identity`).
 
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -18,12 +9,8 @@ use std::sync::{Mutex, OnceLock};
 use crate::asset::{BuildCtx, CacheInputs, SourceFiles};
 use crate::file_stamp::FileStamp;
 
-// SHA-256 a source file's contents, memoized by path within the process. A
-// single build can reference one large source file from hundreds of assets
-// (e.g. every Mesh imported from one `.fbx`), and hashing it once per asset
-// dominates the build; the memo reads + hashes each unique file once. Keyed by
-// `FileStamp` so a file edited between in-process rebuilds (the `cn run -f`
-// hot-reload path) is re-hashed rather than served stale.
+// SHA-256 a source file's contents, memoized per `FileStamp` so a shared source
+// is hashed once and an edited one is rehashed.
 fn file_content_hash(path: impl AsRef<Path>) -> Option<[u8; 32]> {
     let path = path.as_ref();
     type HashMemo = Mutex<HashMap<PathBuf, (FileStamp, [u8; 32])>>;
@@ -53,17 +40,8 @@ fn file_content_hash(path: impl AsRef<Path>) -> Option<[u8; 32]> {
     Some(hash)
 }
 
-// Compute the cache key for one compiled asset. The key folds in the
-// component discriminant, the args JSON, a hash of every input the compile
-// reads, and -- for assets that compile rather than transport their source --
-// the shader platform the build cooks for.
-//
-// The key is content-addressed with no namespacing prefix: an asset that
-// compiles identically on every backend (a mesh, a texture, a font) produces
-// one entry shared by a DirectX and a Vulkan cook rather than a copy each.
-// Assets whose payload really does differ per backend separate themselves
-// through their inputs -- a differing source file, or the compile target when
-// `CacheInputs::target` is set.
+// Compute the cache key for one compiled asset. Keys carry no backend prefix, so
+// backend-independent payloads share one entry.
 pub(crate) fn payload_key(
     discriminant: u8,
     args: &serde_json::Value,
@@ -98,12 +76,8 @@ pub(crate) fn payload_key(
     key_from_parts(discriminant, &args, &files, target.as_deref())
 }
 
-// Cache key for a SceneImport expansion. The generated asset-entry list is a
-// deterministic function of the source file's contents and the import options,
-// so editing the source file or changing an option busts the entry. Like
-// `payload_key` this is platform-independent: the entries are plain JSON with
-// no per-backend branching. The two share one segment, and it is the entry
-// kind that keeps their key spaces apart rather than anything in the preimage.
+// Cache key for a SceneImport expansion, from the source contents and import
+// options.
 pub(crate) fn expand_key(source: &str, args: &serde_json::Value, root: Option<&Path>) -> String {
     let mut hasher = Sha256::new();
     if let Some(h) = file_content_hash(source) {

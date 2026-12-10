@@ -39,17 +39,9 @@ fn run(args: &[&str]) -> Output {
 const HELLO_APP: &str = "[\"AppConfig\",{\"name\":\"Hello\"}]\n\
      [\"TextLabel\",{\"$id\":\"hello_world\",\"content\":\"Hello, world!\"}]\n";
 
-// An isolated project for one test: a temp directory the spawned binary runs
-// in, so the project it anchors to its working directory -- authored `.jsonl`
-// files and `assets/`, and everything derived beside them -- resolves inside it. Isolation is
-// per-process rather than per-thread, which is what makes these tests safe to
-// run in parallel: the path anchors they steer are process-global, so an
-// in-crate unit test could not do the same without racing every other test in
-// its binary.
-//
-// A temp root also keeps application discovery honest: it reads every `.jsonl`
-// file under the working directory, so running from a temp directory means an
-// "empty project" really is empty.
+// An isolated project for one test: a temp directory the spawned binary runs in.
+// Per process, so tests can run in parallel, and an empty project really is
+// empty.
 struct Project {
     dir: tempfile::TempDir,
 }
@@ -653,11 +645,12 @@ fn export_rejects_a_foreign_platform() {
 }
 
 // Export builds the application and writes the player beside its data, as a
-// bundle and a zip of it.
+// bundle and a zip of it. It skips the shader precompile, which
+// `the_shipped_file_holds_every_planned_web_program` in concinnity-device covers.
 #[test]
 fn export_packages_the_player_beside_the_built_data() {
     let project = Project::with_app(HELLO_APP);
-    let out = project.cn(&["export", "--out", "dist"]);
+    let out = project.cn(&["export", "--out", "dist", "--no-shaders"]);
     expect_ok(&out, "concinnity export");
     let dist = project.path().join("dist");
     let (player, data) = if cfg!(target_os = "macos") {
@@ -673,6 +666,7 @@ fn export_packages_the_player_beside_the_built_data() {
     };
     assert!(player.is_file(), "no player at {}", player.display());
     assert!(data.is_dir(), "no data at {}", data.display());
+    assert!(!data.join("shaders").exists(), "shaders were compiled");
     let zipped = std::fs::read_dir(&dist)
         .expect("read the output directory")
         .filter_map(Result::ok)

@@ -65,7 +65,7 @@ fn write_bundle(
         fs::copy(player.join(file), bundle.join(file))?;
     }
     let blobs = copy_blobs(&built.data_dir, &StateTree::at(&bundle).data_dir())?;
-    write_shipped_shaders(&built.shaders, &bundle)?;
+    write_shipped_shaders(built.shaders.as_deref(), &bundle)?;
     report_export(&built.meta.display_name, &bundle, blobs);
 
     if make_zip {
@@ -136,7 +136,7 @@ mod tests {
         }
         tree.write("data/0", b"blob0");
         let mut built = super::super::tests::built_my_game(tree.join("data"));
-        built.shaders = b"wgsl".to_vec();
+        built.shaders = Some(b"wgsl".to_vec());
         let bundle = write_bundle(&built, &tree.join("player"), &tree.join("out"), true).unwrap();
 
         assert_eq!(bundle, tree.join("out/My-Game-web"));

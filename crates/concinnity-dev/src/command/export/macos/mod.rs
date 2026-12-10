@@ -38,7 +38,7 @@ pub(super) fn export_app(
     make_executable(&exe_dst)?;
 
     let blobs = copy_blobs(&built.data_dir, &StateTree::at(&resources).data_dir())?;
-    write_shipped_shaders(&built.shaders, &resources)?;
+    write_shipped_shaders(built.shaders.as_deref(), &resources)?;
 
     // Build the .icns from the AppConfig's icon, falling back to the bundled
     // engine default so every macOS bundle carries an icon.

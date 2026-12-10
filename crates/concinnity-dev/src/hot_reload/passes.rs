@@ -46,19 +46,8 @@ pub(crate) struct FogReloadResult {
     pub updated: bool,
 }
 
-// Push the first `VolumetricFog` the world's `entries` declare through
-// [`RenderBackend::update_fog_settings`]. Disabled / missing assets push
-// `None`. Each authored asset runs through the same clamp chain as init:
-// [`concinnity_engine::components::VolumetricFog::from_args`] (asset-side
-// floors) then
-// [`concinnity_engine::render::environment::volumetric_fog::FogSettings::resolve`]
-// (gfx-side ceilings), so a reload cannot land out-of-range values.
-//
-// `last_pushed` is the dedupe state owned by the caller; the function
-// compares the freshly-resolved value against it and only fires the trait
-// call (and reports `updated = true`) on a real change. Backend-agnostic:
-// rides on the `update_fog_settings` trait, which has a default no-op on
-// backends that have not yet implemented runtime fog mutation.
+// Push the first `VolumetricFog` through `update_fog_settings`, clamped as at init,
+// only when it differs from `last_pushed`.
 pub(super) fn reload_volumetric_fog(
     entries: &[serde_json::Value],
     last_pushed: &mut Option<volumetric_fog::FogSettings>,
@@ -242,20 +231,8 @@ pub(super) fn reload_procedural_meshes(
     result
 }
 
-// Return every compiled `Story` in the world's `entries` whose graph changed
-// since the last pass. The expansion behind them includes the StoryImport pass,
-// so the graphs match what a fresh `cn run -f` would compile; `cn run -f` only,
-// where the interner is warm and re-interning the generated names yields the
-// ids the running world already carries. `snapshots` is the caller-owned name
-// -> compiled-args map used to skip unchanged stories (a save of one story's
-// `.md` must not re-render the others); it starts empty, so the first pass
-// after a `.md` event hands over every story once.
-//
-// Limits, by design: the pass re-reads the graph only. Stage furniture is
-// fixed at init, so a story whose widest menu grew renders (and accepts
-// clicks for) only the buttons the world was built with, and a new image or
-// audio file needs a restart (the sprite atlas pool and clip cache are
-// init-time; a swapped-in id that was never pooled falls back with a warn).
+// Every compiled `Story` whose graph changed since the last pass (`snapshots`).
+// Only the graph reloads; stage furniture, images and audio need a restart.
 pub(super) fn reload_stories(
     entries: &[serde_json::Value],
     snapshots: &mut std::collections::HashMap<String, serde_json::Value>,

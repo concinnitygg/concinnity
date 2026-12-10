@@ -1,13 +1,10 @@
-// The `GlobalAlloc` wrapper that counts what the Rust heap is holding.
-//
-// Installing it is the binary's call, since `#[global_allocator]` is a
-// per-program item and an embedder may want an allocator of its own:
+// The `GlobalAlloc` wrapper that counts what the Rust heap holds. A binary
+// installs it:
 //
 //     #[global_allocator]
 //     static ALLOC: TrackingAlloc<System> = TrackingAlloc::new(System);
 //
-// Until some binary does, `stats()` reports `None` rather than a zero that would
-// read as "the heap is empty".
+// Until one does, `stats()` reports `None`.
 
 use core::alloc::{GlobalAlloc, Layout};
 

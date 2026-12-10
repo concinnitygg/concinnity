@@ -46,7 +46,7 @@ pub(super) fn export_folder(
     copy_runtime_sidecars(runtime_libraries.as_deref(), runtime_platforms, &bundle_dir)?;
 
     let blobs = copy_blobs(&built.data_dir, &StateTree::at(&bundle_dir).data_dir())?;
-    write_shipped_shaders(&built.shaders, &bundle_dir)?;
+    write_shipped_shaders(built.shaders.as_deref(), &bundle_dir)?;
     report_export(&meta.display_name, &bundle_dir, blobs);
 
     if make_zip {
@@ -58,13 +58,8 @@ pub(super) fn export_folder(
     Ok(())
 }
 
-// Copy the vendored runtime libraries into the bundle beside the exe, so the
-// bundle carries the upscalers and the Agility runtime the player loads, and
-// their license notices under `licenses/`. They come from `runtime_libraries`,
-// the runtime directory `concinnity vendor` staged (`None` when nothing is
-// staged, as on macOS and Linux, which load none).
-// The Agility SDK's `D3D12/` goes in only for a player that renders with
-// DirectX (or is unstamped, so unknown): a Vulkan or Metal player never opens it.
+// Copy the staged runtime libraries and their license notices beside the exe.
+// The Agility SDK's `D3D12/` goes in only for a DirectX (or unstamped) player.
 pub(super) fn copy_runtime_sidecars(
     runtime_libraries: Option<&Path>,
     runtime_platforms: Option<PlatformSet>,

@@ -1,15 +1,6 @@
-// Where a raymarched volume's compiled shader comes from.
-//
-// The cook compiles a world's distance field and stores what the compiler
-// emitted, so a shipped player needs no shader compiler for the one asset whose
-// source is only complete once a world is loaded. This resolves that: the
-// stored artifact when the engine template it was built against still matches,
-// and a compile here when it does not.
-//
-// The mismatch case is not an error path. It is what makes editing
-// `raymarch.hlsl` possible at all: a hot-reload build assembles from the
-// checkout, digests differently, and recompiles. A machine with no compiler
-// says so, naming the volume, rather than drawing nothing.
+// Where a raymarched volume's compiled shader comes from: the artifact the cook
+// stored when its template digest still matches, else a compile here, which is
+// how edits to `raymarch.hlsl` take effect.
 
 use concinnity_core::platform::Platform;
 #[cfg(any(backend_dx, backend_vk))]
@@ -352,17 +343,8 @@ VolumeSample sampleVolume(float3 p, SdfParams params, float time)
 }
 ";
 
-    // Every entry of every family compiles, on every backend this host has the
-    // compilers for, from the same source the renderer assembles.
-    //
-    // This is the whole compile coverage for the pass. It replaces the
-    // per-backend guards the hand-written templates had, and it covers strictly
-    // more: those compiled one backend's copy, this one compiles the shared
-    // source for every backend, so a spelling that only one
-    // target rejects fails here rather than when that renderer boots. A
-    // volumetric field defines no `map` and a surface field no `sampleVolume`,
-    // which is the other thing it proves: each variant reaches only the entries
-    // its family declares.
+    // Every entry of every family compiles on every backend this host can compile
+    // for, and each variant reaches only the entries its family declares.
     #[test]
     fn every_raymarch_entry_compiles_on_every_backend() {
         concinnity_shader::require_dxc!();

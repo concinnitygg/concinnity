@@ -1,11 +1,5 @@
-// Build-time count of a world's physics content, shipped in the blob so the
-// runtime reserves exactly what the world needs and refuses to exceed it.
-//
-// The counting rules mirror what the driver actually builds at init: a Prop
-// only becomes a body if it carries a collider, a joint only wires if both its
-// ends resolve to one, and only the first declared camera can own the player
-// capsule. Where the two sides disagree the runtime's debug assert trips, so
-// this module tracks the driver, not the authoring schema.
+// Build-time count of a world's physics content, so the runtime reserves exactly
+// what it needs. Mirrors what the physics driver builds, not the schema.
 
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::blob::PhysicsBudgetRecord;

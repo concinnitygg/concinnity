@@ -1,19 +1,5 @@
-// A sequence that keeps its first element inline.
-//
-// Some populations hold exactly one item almost everywhere: an entity's draw
-// slots (one per mesh, and most props are one mesh), a parent's children. A
-// `Vec` charges each of those a heap block -- twenty thousand entities, twenty
-// thousand blocks of four bytes -- and a pointer chase to reach it on every
-// frame that walks them. Holding the first element inline removes both for the
-// common case while keeping the heap for the rest, so a caller does not have to
-// know which case it is in.
-//
-// Capacity one rather than a general N: one is expressible as an enum, which is
-// why this file contains no `unsafe`. A general inline capacity needs
-// `MaybeUninit` and a hand-written drop, and nothing has asked for it.
-//
-// Equality reads the contents, never the representation: a one-element inline
-// value equals a one-element spilled one.
+// A sequence that keeps its first element inline, for populations that almost
+// always hold one item.
 
 use alloc::vec::Vec;
 use core::fmt;

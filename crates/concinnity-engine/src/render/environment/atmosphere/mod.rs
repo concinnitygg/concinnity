@@ -77,50 +77,24 @@ pub use surface::{
     band_depression_deg,
 };
 
-/// The air above the ground: a physically based sky that scatters sunlight
-/// into blue overhead, white haze at the horizon and red at sunset, and that
-/// looks right from the ground to high above it.
+/// The air above the ground: a physically based sky that scatters sunlight into
+/// blue overhead, white haze at the horizon and red at sunset, and that looks
+/// right from the ground to high above it.
 ///
-/// The air is a shell `height_km` thick around the planet. With a
-/// [`Planet`](#planet) in the world it wraps that planet, at its center and
-/// radius. Without one, it wraps a sphere of `planet_radius_km` whose top is at
-/// height 0, so a flat world sits on a gently curved ground far below it.
+/// The air is a shell `height_km` thick around the world's [`Planet`](#planet),
+/// or without one, around a sphere of `planet_radius_km` whose top is at height
+/// 0. Rayleigh, Mie and ozone coefficients are per kilometer at the ground. The
+/// defaults are Earth's.
 ///
-/// Two kinds of particle scatter the light. Air molecules (Rayleigh) scatter
-/// short wavelengths most, which makes the sky blue and the low sun red; they
-/// thin by a factor of e every `rayleigh_scale_height_km` up. Haze and dust
-/// (Mie) scatter all colors alike, mostly forward, which whitens the horizon
-/// and draws a glow around the sun; they hug the ground more closely. An ozone
-/// layer `ozone_center_km` up absorbs a little orange, which keeps the
-/// twilight sky blue rather than gray. Coefficients are per kilometer of air
-/// at the ground (for ozone, at the layer's center).
+/// The sun is the first [`DirectionalLight`](#directionallight), and the light
+/// that reaches the scene is dimmed and reddened by the air it crossed. A
+/// [`SkyRotation`](#skyrotation) drives the day cycle.
 ///
-/// The sun is the first [`DirectionalLight`](#directionallight): its direction
-/// is where the sun is, and its `color * intensity` is the sunlight above the
-/// air. The light that reaches the camera is that sunlight dimmed and
-/// reddened by the air it crossed, and that is what lights the scene: white at
-/// noon, orange and weak at sunset, gone once the sun is below the horizon. A
-/// [`SkyRotation`](#skyrotation) is the day cycle: with its axis along the
-/// planet's pole the sun rises and sets as the sky turns, and on a planet its
-/// height also follows where on the planet the camera stands.
+/// The sky is drawn behind everything and lights the scene in place of an
+/// [`EnvironmentMap`](#environmentmap). Distant surfaces fade into it, behind
+/// any [`VolumetricFog`](#volumetricfog). Its `clouds` are drawn in the air.
 ///
-/// On a [`Planet`](#planet), its ground and sea are lit point by point: each
-/// takes the sun (and a [`NightSky`](#nightsky)'s moon) through the air above
-/// it and the light of its own sky, so seen from high above, the day side is
-/// lit, a reddened band runs along the terminator and the night side is dark,
-/// lit by the moon where it is up.
-///
-/// The sky is drawn behind everything, with the sun's disc in it. Distant
-/// surfaces fade into the air's color (aerial perspective), behind any
-/// [`VolumetricFog`](#volumetricfog), which stays the nearer layer. The sky
-/// lights the scene in place of an [`EnvironmentMap`](#environmentmap): its
-/// light fills the shadows, and shiny surfaces reflect it, following the sun
-/// through the day.
-///
-/// Its `clouds` are drawn in the air: lit by the sun through it, hazed by
-/// it with distance, and over the sky and the scene behind them.
-///
-/// One per world. The defaults are Earth's.
+/// One per world.
 ///
 /// ```rust
 /// # use concinnity_engine::components::Atmosphere;

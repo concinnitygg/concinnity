@@ -58,13 +58,8 @@ pub(crate) struct GraphicsSystem {
     frame_policy: FramePolicy,
     // The cross-frame state the frame's extraction keeps.
     extractor: FrameExtractor,
-    // The render backend while init constructs and wires it. Boxed
-    // `dyn RenderBackend` so the setup logic in init.rs and streaming.rs runs
-    // as one cfg-free path across Metal, DirectX, and Vulkan, and bound to the
-    // thread that built it.
-    // At the end of a successful init it is parked in the world's
-    // `ActiveRenderBackend` resource, where this system's frame step takes and
-    // returns it; `None` from then on.
+    // The render backend during init, as a `dyn RenderBackend` so setup is cfg-free.
+    // Parked in `ActiveRenderBackend` after a successful init; `None` from then on.
     backend: Option<OwnedBackend>,
     // active scene-flow bookkeeping while init builds it; handed to the shared
     // `ActiveSceneFlow` resource at the end of init (SettingsSystem jumps it,

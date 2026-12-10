@@ -1,26 +1,7 @@
-// The build segment on disk, read once at the start of a build and replaced
-// once at the end of it.
-//
-// The runtime segment holds its entries in memory whole, which its 64 MB budget
-// makes reasonable. A build cache carries no such ceiling -- one world's meshes
-// and textures run to hundreds of megabytes -- so this one keeps only the index
-// resident and seeks to the single entry a lookup asks for, the way `data/`
-// locates a payload through its `PayloadLocator`. The write side follows: the
-// entries a build produced are held in memory, everything the previous segment
-// held is copied through from it, and neither is ever materialized whole.
-//
-// An index is a set of byte offsets, so it addresses the file it was read from
-// and no other. A second process replacing that file between the read and the
-// use is routine -- an editor and a build share a cache root -- and the offsets
-// then land somewhere else in a file of the same name. So the file is opened
-// once, when the index is read, and every span the index serves comes from that
-// handle: a lookup, and the carry-through a write does. A replaced segment
-// costs the entries the other process added, never the wrong bytes under the
-// right key.
-//
-// Which file the segment is arrives as an argument and is never resolved here,
-// so the machinery is exercised without the process-global state root and no
-// name a state tree chose appears in this module.
+// The build segment on disk, read once at the start of a build and replaced once
+// at the end. Only the index stays resident; entries are read on demand from the
+// handle the index was read through, so a segment another process replaces never
+// serves the wrong bytes.
 
 use concinnity_engine::blob::{
     CacheEntry, CacheEntryKind, CacheMeta, HEADER_SIZE, encode_cnb_prefix, parse_cnb,

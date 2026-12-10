@@ -1,9 +1,5 @@
-// The state tree as a value: a content root, the three roots that may be split
-// away from it, and the layout hanging off all four.
-//
-// Every directory and file name the tree is made of is spelled once, here. A
-// caller asks for `saves_dir()` or `build_cache_path()`; that `cache/1` is a
-// build's segment is this module's knowledge and nobody else's.
+// The state tree as a value: a content root, three roots that may split from it,
+// and every file and directory name in its layout.
 
 use std::path::{Path, PathBuf};
 

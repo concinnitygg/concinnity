@@ -39,21 +39,9 @@ pub fn world_from(blob: BlobData) -> World {
     world
 }
 
-// Load the primary blob, resolve every stored def to a `ComponentAsset`, and
-// return the resource stream, the world manifest, and `BlobData` alongside
-// them. The blob carries a component stream (systems are internal and
-// constructed at runtime), a resource stream (compiled resources addressed by
-// a per-kind handle, which the caller loads into per-kind tables), and the
-// manifest summarizing both (the caller pre-sizes ECS columns from its
-// per-type counts).
-//
-// Each component that has a compiled payload carries its `PayloadLocator`
-// injected into it (see `ComponentAsset::inject_locator`). From files, only blob
-// 0's payload section is read into memory by `load_raw_at` and overflow blobs are
-// read from disk lazily on first access; blobs handed over in memory are all
-// resident.
-// A loaded component paired with its def's name id, so the caller can index
-// the entity it mints for it (the world's name -> entity map).
+// Load the primary blob and return its components, resource stream, manifest and
+// `BlobData`. Blob 0's payloads are read up front; overflow blobs load lazily.
+// A loaded component paired with its def's name id.
 type NamedComponent = (Option<AssetId>, ComponentAsset);
 
 // The decoded primary blob: resolved components, the resource stream, the

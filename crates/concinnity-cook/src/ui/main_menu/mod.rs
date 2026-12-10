@@ -1,12 +1,6 @@
-// MainMenu expansion: Screen + Sprite (backdrop) + TextLabel +
-// HitRegion per item + an optional Escape KeyBinding + an optional in-engine
-// cursor Sprite, plus a generated settings sub-screen when an item asks for one.
-//
-// Everything is prefixed with the menu's own name so a generated element never
-// collides with a hand-authored asset, and each element names the Screen it
-// belongs to. The menu shows/hides at runtime purely as a Screen visibility
-// flip; this pass adds no runtime behavior, only the assets the existing UI
-// systems already drive.
+// MainMenu expansion: a Screen with a backdrop, labels, a HitRegion per item, an
+// optional Escape binding and cursor, and an optional settings sub-screen. Every
+// name is prefixed with the menu's name.
 
 mod rows;
 pub(super) mod schema;

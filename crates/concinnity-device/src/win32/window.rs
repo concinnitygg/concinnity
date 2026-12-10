@@ -15,17 +15,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use super::chrome::windowed_style;
 use super::input::{KeyState, MouseSnapshot, hi_word, lo_word, vk_from_wparam};
 
-// The `concinnity-editor` live world-swap drops the old render backend and
-// builds a new one on the same thread (see graphics init's `PendingBackend`
-// fallback). A full rebuild would otherwise call `create_window` again and pop
-// a brand-new OS window every edit, leaking the old one (nothing ever
-// `DestroyWindow`s it). Instead the outgoing `WindowState` parks its HWND here
-// on drop, and the next `create_window` adopts it -- so the reload keeps the
-// exact same window (no flash, no reposition), matching the Metal backend's
-// window-preserving reload.
-//
-// Thread-local because the whole swap runs on the render/main thread; a shipped
-// game never drops its backend mid-run, so this is inert outside the editor.
+// The editor's live world-swap rebuilds the backend on the same thread. The
+// outgoing `WindowState` parks its HWND here and the next `create_window` adopts
+// it, so the swap keeps the same OS window.
 thread_local! {
     static PARKED_WINDOW: std::cell::Cell<Option<HWND>> = const { std::cell::Cell::new(None) };
 }
@@ -108,15 +100,8 @@ pub(crate) struct WindowState {
 
 impl Drop for WindowState {
     fn drop(&mut self) {
-        // Park this HWND for the next `create_window` to adopt instead of
-        // destroying it, so the editor's live world-swap keeps the same OS
-        // window (see the module note on `PARKED_WINDOW`). Clear the userdata
-        // pointer first so a stray message dispatched between park and adopt
-        // cannot dereference this `WindowState` after it frees; the whole swap is
-        // synchronous, so in practice no message runs in that gap. If nothing
-        // adopts it (e.g. the process is exiting, or a rebuild failed), the HWND
-        // stays parked until the next `create_window` or is reclaimed by the OS
-        // at process exit -- never presented to, so it is harmless.
+        // Park this HWND for the next `create_window` to adopt. Clear the userdata
+        // pointer first so no message can reach this freed `WindowState`.
         // SAFETY: `self.hwnd` is this window's live handle, and the call only stores an integer in
         // a per-window slot.
         unsafe { SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0) };
@@ -128,15 +113,8 @@ impl Drop for WindowState {
 // context methods. Both callers need them, and the wnd_proc cannot reach the
 // context because it only has the WindowState pointer stored in GWLP_USERDATA.
 pub(crate) fn capture_cursor(hwnd: HWND, state: &mut WindowState) {
-    // Capture only while the window is foreground. Engaging from the
-    // background half-works: RIDEV_INPUTSINK raw input flows (the camera
-    // moves) but the OS ignores a background ClipCursor and the keyboard
-    // stays with the foreground app, leaving a "captured" window whose
-    // cursor still wanders. Declining (without setting cursor_captured)
-    // makes the callers converge instead: the menu-driven
-    // set_camera_capture retries every frame until focus arrives, and the
-    // click-to-capture path is always foreground by the time the button
-    // message is delivered.
+    // Capture only while foreground: the OS ignores a background ClipCursor. Callers
+    // retry until focus arrives.
     // SAFETY: a read of the foreground window handle; it borrows nothing.
     if unsafe { GetForegroundWindow() } != hwnd {
         return;
@@ -244,18 +222,9 @@ pub(crate) fn update_ui_cursor_confinement(state: &mut WindowState) {
         return;
     };
     if matches!(state.window_mode, WindowMode::Fullscreen) {
-        // Confine the cursor to the fullscreen window so a menu pointer cannot
-        // wander onto another monitor -- but ONLY while this window is the
-        // foreground window. ClipCursor is a global per-desktop resource: Windows
-        // drops our clip when the window is deactivated, and the render loop keeps
-        // ticking while backgrounded (run_loop_default never blocks on the message
-        // pump), so re-asserting the clip unconditionally would yank the cursor
-        // away from whatever app the user Alt+Tabbed to. When not foreground we
-        // just clear our flag: Windows already released the clip, and issuing our
-        // own ClipCursor(None) from the background could stomp the foreground app's
-        // clip. It is a hard OS confine (no visible snap-back), re-applied each
-        // frame while foreground; released once when the condition ends
-        // (see `release_menu_clip`).
+        // Confine the cursor to the fullscreen window only while it is foreground, since
+        // ClipCursor is desktop-global and Windows drops it on deactivation. Released by
+        // `release_menu_clip`.
         // SAFETY: a read of the foreground window handle; it borrows nothing.
         if unsafe { GetForegroundWindow() } == state.hwnd {
             set_cursor_clip(Some(&rect));
@@ -297,17 +266,12 @@ fn set_cursor_clip(rect: Option<&RECT>) {
     let _ = unsafe { ClipCursor(rect.map(core::ptr::from_ref)) };
 }
 
-// NOTE: the window-mode / window-size helpers below mirror the Metal
-// implementation (`metal/input.rs`) for cross-backend parity but are written on
-// macOS and have NOT been built or run on Windows; verify the exact `windows`
-// crate signatures and the borderless/resize behavior on a Windows host.
+// NOTE: the window-mode and window-size helpers below mirror `metal/input.rs` but
+// have not been run on Windows.
 //
-// Switch the window between windowed / borderless / fullscreen by swapping the
-// window style and repositioning. Borderless and fullscreen both map to a
-// borderless window covering the current monitor: exclusive DXGI fullscreen
-// (SetFullscreenState) is deliberately avoided -- it is documented as fraught
-// with alt-tab, multi-display, and resolution-change issues. SetWindowPos fires
-// WM_SIZE, which the resize path turns into a ResizeBuffers.
+// Switch between windowed, borderless and fullscreen by restyling and
+// repositioning. Fullscreen is a borderless window over the monitor, not
+// exclusive DXGI fullscreen.
 #[expect(
     clippy::let_underscore_must_use,
     reason = "ShowWindow returns the previous visibility, not an error"
@@ -469,12 +433,8 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_KEYDOWN => {
             let vk = vk_from_wparam(wparam.0);
-            // In menu mode (a MainMenu over a captured camera) Escape always
-            // pulses so UiInputSystem can toggle the menu and GraphicsSystem
-            // drives capture from there. Otherwise: a captured-cursor world
-            // releases the cursor (the safe exit; the window stays in front
-            // and a click recaptures), and a free-cursor world pulses for
-            // UiInputSystem. Same split as `metal/input.rs`.
+            // Escape pulses for the menu in menu mode; otherwise it releases a captured
+            // cursor or pulses for UiInputSystem. Same split as `metal/input.rs`.
             if vk == VK_ESCAPE {
                 if state.menu_mode || !state.cursor_captured {
                     state.key.on_escape_uncaptured();
@@ -492,12 +452,8 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         WM_SYSKEYDOWN | WM_SYSKEYUP => {
-            // Alt arrives here rather than through WM_KEYDOWN/WM_KEYUP.
-            // Track the modifier, then swallow it: DefWindowProc treats a
-            // bare Alt press/release as window-menu activation and enters a
-            // modal loop that stalls the message pump (and so the render
-            // loop) until the next click. Every other system key still goes
-            // to DefWindowProc, so Alt+F4 and Alt+Enter are unaffected.
+            // Track Alt, then swallow it: DefWindowProc would enter the window-menu modal
+            // loop and stall the render loop. Other system keys still reach DefWindowProc.
             let vk = vk_from_wparam(wparam.0);
             state.key.on_sys_key(vk, msg == WM_SYSKEYDOWN);
             if vk == VK_MENU {
@@ -538,15 +494,8 @@ unsafe extern "system" fn wnd_proc(
             let x = f32::from(lo_word(lparam.0.cast_unsigned()).cast_signed());
             let y = f32::from(hi_word(lparam.0.cast_unsigned()).cast_signed());
             if !state.cursor_captured {
-                // Track the cursor position for UI hit-testing only. Camera-look
-                // deltas come solely from raw input while the cursor is captured
-                // (WM_INPUT below), mirroring metal/input.rs (which accumulates
-                // mouse_dx only when captured) and the GLFW path. Accumulating an
-                // absolute-position delta here yanked the camera on the first
-                // move: mouse_x/mouse_y start at 0, so the first delta was the
-                // full cursor coordinate -- a ~90-degree yaw plus a pitch slammed
-                // to the floor at scene start (gameplay input is gated on the
-                // menu, not on capture, so it reached the camera controller).
+                // Track the cursor for UI hit-testing only. Camera-look deltas come from raw input
+                // while captured (WM_INPUT below).
                 state.mouse_x = x;
                 state.mouse_y = y;
             }
@@ -705,12 +654,8 @@ fn install_window_state(hwnd: HWND, win_state: &mut WindowState) {
     };
 }
 
-// Adopt a window parked by a prior `WindowState::drop` (the editor live-swap
-// path): reuse the existing HWND with a fresh `WindowState` instead of creating
-// a new OS window. Its actual client size is queried so the rebuilt swapchain
-// matches a window the user may have resized. The window is already shown +
-// focused, so no ShowWindow / SetForegroundWindow is needed (and skipping them
-// avoids a flicker).
+// Adopt a window parked by a prior `WindowState::drop`, querying its client size
+// for the rebuilt swapchain.
 fn adopt_parked_window(hwnd: HWND, title_bar: bool) -> (HWND, Box<WindowState>) {
     let (width, height) = {
         let mut rect = RECT::default();
@@ -825,12 +770,8 @@ pub(crate) fn create_window(
 
     // SAFETY: `hwnd` is the window just created and still owned here; showing it borrows nothing.
     let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
-    // Explicitly take foreground + keyboard focus. SW_SHOW alone can
-    // leave the launching terminal focused (the OS foreground lock),
-    // which used to start the engine keyboard-less: the camera moved
-    // (raw input is INPUTSINK) while keystrokes went to the old app.
-    // Best-effort: when Windows denies the foreground switch this
-    // no-ops and the first click into the window focuses + captures.
+    // Take foreground and keyboard focus explicitly, since SW_SHOW can leave the
+    // launching terminal focused. Best-effort.
     // SAFETY: the same freshly created live handle; the request borrows nothing.
     let _ = unsafe { SetForegroundWindow(hwnd) };
     // SAFETY: `hwnd` belongs to this thread, the one `SetFocus` requires.
@@ -850,15 +791,9 @@ pub(crate) fn create_window(
     Ok((hwnd, win_state))
 }
 
-// Per-frame window service shared by both backends, called once at the top of
-// each frame (`window_closed`): drain the message pump, refresh the in-engine
-// cursor's window-exit / fullscreen-confinement state (read by GraphicsSystem
-// later the same frame), and converge the monitor on the chosen Resolution
-// mode (held while the window is in borderless fullscreen, restored
-// otherwise). When the monitor mode just changed under a monitor-covering
-// window (a fullscreen switch, or a restore on the way out to borderless),
-// re-cover the monitor's new bounds; a windowed window keeps its own rect.
-// Returns whether the window was closed.
+// Per-frame window service at the top of each frame: pump messages, refresh the
+// UI cursor state, and converge the monitor's display mode, re-covering it when
+// the mode changed under a fullscreen window. Returns whether the window closed.
 pub(crate) fn frame_tick(
     state: &mut WindowState,
     display: &mut super::display_mode::FullscreenDisplayMode,

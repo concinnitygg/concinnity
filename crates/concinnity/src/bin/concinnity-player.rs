@@ -20,17 +20,9 @@ use std::path::{Path, PathBuf};
 
 use concinnity::player;
 
-// Backend stamp read back by `cn export`.
-//
-// A shipped player consumes shaders in the formats of the backends it carries:
-// Metal `.metallib`, DirectX DXIL, Vulkan SPIR-V. `cn` and this runtime compile
-// independently, so the runtime bakes a fixed marker plus the shader-platform
-// keys of every backend it can render with (`metal` / `directx` / `vulkan`,
-// comma-separated, matching `concinnity_core::platform::Platform::key`); `cn
-// export` scans these bytes, refuses a player it cannot cook for, and cooks the
-// blobs for exactly those platforms. `main` takes the static's address through
-// a `black_box` so no linker dead-strips it. A build with no backend stamps an
-// empty list, which the export treats as an unstamped runtime.
+// Backend stamp read back by `cn export`: a fixed marker plus the comma-separated
+// shader platform keys this player renders with, so export cooks for exactly
+// those. An empty list means unstamped.
 #[used]
 static CN_RUNTIME_PLATFORM: &[u8] =
     concat!("cn-runtime-platform:", env!("CN_RUNTIME_PLATFORMS"), "\0").as_bytes();

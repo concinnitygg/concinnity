@@ -128,14 +128,8 @@ fn cube_world() -> Result<World, Box<dyn std::error::Error>> {
         pitch: CAMERA_PITCH,
         controller: None,
     }));
-    // Grading for a frame that is deliberately almost all black: the ambient
-    // fill stays low over a sky that is nearly black to begin with, so the
-    // sun alone carries the cube, and bloom catches only the edge frame, the
-    // sun's disc and the brightest stars. Auto-exposure stays off (its
-    // default) for the same reason -- an average-brightness meter would lift
-    // this frame to gray. With a fixed exposure the scene is written at that
-    // exposure, so the grading here is the grading on screen. Which effects
-    // run is not decided here; the quality preset picks those from the GPU.
+    // Grading for a mostly black frame: low ambient, the sun carrying the cube, and
+    // fixed exposure so the sky is not lifted to gray.
     world.add_component(GraphicsConfig {
         background: BackgroundOverrides {
             color: Some([0.0, 0.0, 0.0, 1.0]),
@@ -194,12 +188,8 @@ fn cube_world() -> Result<World, Box<dyn std::error::Error>> {
         angle_deg: 0.0,
     });
 
-    // The sun: one green light, starting high behind the camera and rising
-    // over it as the sky turns. The one directional light in the world, which
-    // also keeps the engine's neutral fallback light out. Bright enough that
-    // its specular lobe reads as a glitter path on the water and as a hard
-    // highlight on whichever cube face is turned to it. Its disc sets into the
-    // pool and meets its reflection at the horizon.
+    // The sun: one green light rising over the camera as the sky turns. Its specular
+    // reads as a glitter path on the water.
     world.add_component(DirectionalLight {
         direction: SUN_DIRECTION,
         color: [0.52, 0.95, 0.70],
@@ -216,22 +206,9 @@ fn cube_world() -> Result<World, Box<dyn std::error::Error>> {
         gust_scale: 30.0,
     });
 
-    // Near-black water. The renderer mirrors the scene across the surface's
-    // plane and renders it again into it, so the cube reflects in the pool;
-    // the breeze's waves and ripples then bend that reflection. The wind
-    // raises them over the pool's own width (`fetch_meters`), so they stay
-    // small, and every one is finer than the grid: they shade the surface
-    // rather than move it, evaluated per fragment, which is what lets a pool
-    // this wide keep a grid of 255 cells a side (the cap its 16-bit indices
-    // set). The foam a shoreline would carry is turned off. A low
-    // `fresnel_power` keeps the reflection strong head-on instead of only at
-    // grazing angles. The roughness is the surface's floor: the ripples too
-    // fine for a pixel widen it further, which is what spreads the sun's
-    // specular lobe into the glitter path running back toward the camera. The
-    // body colors are reflectances lit by the sun, so the water darkens as the
-    // sun sinks and is black once it has set; they lean blue against the
-    // green light. The grid itself is the engine's to build: the backends
-    // tessellate it at start from nothing but this component.
+    // Near-black water that mirrors the cube. A short `fetch_meters` keeps the waves
+    // small, a low `fresnel_power` keeps the reflection strong head-on, and the
+    // shoreline foam is off.
     world.add_component(WaterSurface {
         center: [0.0, 0.0, 0.0],
         extent: [WATER_HALF_EXTENT, WATER_HALF_EXTENT],

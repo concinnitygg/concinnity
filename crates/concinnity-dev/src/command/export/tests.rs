@@ -344,6 +344,20 @@ fn export_rejects_dmg_off_macos() {
     assert_eq!(err.kind(), io::ErrorKind::Unsupported);
 }
 
+// The browser player cannot compile what a web export left out.
+#[test]
+fn export_rejects_no_shaders_for_the_web() {
+    let options = ExportOptions {
+        platform: Some("web".to_string()),
+        out: "out".to_string(),
+        no_shaders: true,
+        ..ExportOptions::default()
+    };
+    let err = export(&options).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+    assert!(err.to_string().contains("--no-shaders"), "{err}");
+}
+
 #[test]
 fn derive_identifier_reduces_names_to_bundle_id_form() {
     assert_eq!(derive_identifier("My Game"), "gg.concinnity.my-game");
@@ -602,6 +616,14 @@ fn export_portable_assembles_folder_and_zip() {
     assert!(out.join(format!("{stem}.zip")).exists(), "zip missing");
 }
 
+// An export that skipped the shaders leaves no shader file in the bundle.
+#[test]
+fn a_bundle_without_shaders_ships_no_shader_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    shaders::write_shipped_shaders(None, tmp.path()).unwrap();
+    assert!(!StateTree::at(tmp.path()).shipped_shaders_path().exists());
+}
+
 // "My Game" built into `data`, with "shaders" as its compiled shaders.
 pub(super) fn built_my_game(data_dir: PathBuf) -> Built {
     Built {
@@ -612,7 +634,7 @@ pub(super) fn built_my_game(data_dir: PathBuf) -> Built {
             icon: None,
         },
         data_dir,
-        shaders: b"shaders".to_vec(),
+        shaders: Some(b"shaders".to_vec()),
     }
 }
 

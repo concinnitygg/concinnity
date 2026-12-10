@@ -1,16 +1,7 @@
-// Animation import from binary FBX: AnimationStack / AnimationLayer /
-// AnimationCurveNode / AnimationCurve objects are resolved onto the skeleton
-// of the file's first skinned mesh, evaluated, and baked at a uniform sample
-// rate into the same `ImportedAnimation` form the glTF importer produces, so
-// everything downstream (desugar, runtime clips, root motion) is shared.
-//
-// Curve keys are interpolated linearly. Blender and Mixamo exports bake dense
-// per-frame keys, so tangent shaping carries no extra information there; a
-// sparsely keyed cubic curve from another tool bakes with linear error.
-//
-// Rotations honor each node's RotationOrder and PreRotation. Nonzero
-// pivots / offsets / PostRotation are outside the supported envelope and log
-// a warning instead of silently mis-posing.
+// Animation import from binary FBX, resolved onto the first skinned mesh's
+// skeleton and baked at a uniform rate into the shared `ImportedAnimation` form.
+// Keys interpolate linearly. Nonzero pivots, offsets and PostRotation log a
+// warning.
 
 use concinnity_core::math::{SaturatingFrom, narrow_f32};
 use concinnity_engine::components::SkeletonJoint;

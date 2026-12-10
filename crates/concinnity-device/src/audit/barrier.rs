@@ -71,17 +71,9 @@ enum Reason {
     ScopeLayout,
 }
 
-// One backend's barrier surface: every call that emits a barrier, and the exact
-// per-(file, call) count with its justification. Paths are relative to the
+// One backend's barrier surface: every barrier-emitting call, with an exact
+// per-(file, call) count and its justification. Paths are relative to the
 // backend root.
-//
-// `calls` is a list because a backend emits frame-path transitions through more
-// than one API, and counting only the obvious one exempts the rest from the
-// audit: Vulkan has `cmd_pipeline_barrier` and the synchronization2 moves a
-// rendering scope makes around its attachments. The table is keyed by (file,
-// call) rather than by file, because one file legitimately holds several kinds
-// for different reasons -- `record.rs` holds the recording surface's
-// `cmd_pipeline_barrier` and the shared scope helper's moves.
 struct BackendAudit {
     backend: &'static str,
     root: &'static str,
@@ -488,47 +480,76 @@ fn scan(audit: &BackendAudit) -> BTreeMap<(String, &'static str), usize> {
     found
 }
 
+// Every way `found` disagrees with the audit table `sites` for `backend`: a
+// call site the table does not list, a count that moved, or a row whose sites
+// are gone.
+fn unclassified(
+    backend: &str,
+    found: &BTreeMap<(String, &'static str), usize>,
+    sites: &[(&str, &str, usize, Reason)],
+) -> Vec<String> {
+    let expected: BTreeMap<(String, &str), (usize, Reason)> = sites
+        .iter()
+        .map(|&(path, call, n, reason)| ((path.to_string(), call), (n, reason)))
+        .collect();
+    let mut failures = Vec::new();
+    for ((path, call), &n) in found {
+        match expected.get(&(path.clone(), *call)) {
+            None => failures.push(format!(
+                "{backend}/{path}: {n} `{call}` site(s) with no entry in the audit table; \
+                 classify them (or move them into the graph executor)"
+            )),
+            Some(&(want, _)) if want != n => failures.push(format!(
+                "{backend}/{path}: audit table says {want} `{call}` site(s), found {n}; \
+                 update the table"
+            )),
+            Some(_) => {}
+        }
+    }
+    for ((path, call), (want, reason)) in &expected {
+        if !found.contains_key(&(path.clone(), *call)) {
+            failures.push(format!(
+                "{backend}/{path}: audit table says {want} `{call}` site(s) ({reason:?}), \
+                 found none; drop the entry"
+            ));
+        }
+    }
+    failures
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn every_barrier_call_site_is_classified() {
-        let mut failures = Vec::new();
-        for audit in AUDITS {
-            let found = scan(audit);
-            let expected: BTreeMap<(String, &str), (usize, Reason)> = audit
-                .sites
-                .iter()
-                .map(|&(path, call, n, reason)| ((path.to_string(), call), (n, reason)))
-                .collect();
-
-            for ((path, call), &n) in &found {
-                match expected.get(&(path.clone(), *call)) {
-                    None => failures.push(format!(
-                        "{}/{path}: {n} `{call}` site(s) with no entry in the audit table; \
-                         classify them (or move them into the graph executor)",
-                        audit.backend
-                    )),
-                    Some(&(want, _)) if want != n => failures.push(format!(
-                        "{}/{path}: audit table says {want} `{call}` site(s), found {n}; \
-                         update the table",
-                        audit.backend
-                    )),
-                    Some(_) => {}
-                }
-            }
-            for ((path, call), (want, reason)) in &expected {
-                if !found.contains_key(&(path.clone(), *call)) {
-                    failures.push(format!(
-                        "{}/{path}: audit table says {want} `{call}` site(s) ({reason:?}), \
-                         found none; drop the entry",
-                        audit.backend
-                    ));
-                }
-            }
-        }
+        let failures: Vec<String> = AUDITS
+            .iter()
+            .flat_map(|audit| unclassified(audit.backend, &scan(audit), audit.sites))
+            .collect();
         assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn a_table_out_of_step_with_the_source_is_reported() {
+        // Negative control for the comparison: each way the table can drift from
+        // the scan must produce a finding, or a stale table would read as clean.
+        let found = BTreeMap::from([
+            (("new.rs".to_string(), ".ResourceBarrier("), 1),
+            (("moved.rs".to_string(), ".ResourceBarrier("), 3),
+            (("kept.rs".to_string(), ".ResourceBarrier("), 2),
+        ]);
+        let sites = [
+            ("moved.rs", ".ResourceBarrier(", 2, Reason::Ungraphed),
+            ("kept.rs", ".ResourceBarrier(", 2, Reason::Ungraphed),
+            ("gone.rs", ".ResourceBarrier(", 1, Reason::Inline),
+        ];
+        let failures = unclassified("directx", &found, &sites);
+        assert_eq!(failures.len(), 3, "{failures:#?}");
+        assert!(failures[0].starts_with("directx/moved.rs: audit table says 2"));
+        assert!(failures[1].starts_with("directx/new.rs: 1 `.ResourceBarrier(` site(s) with no"));
+        assert!(failures[2].starts_with("directx/gone.rs: audit table says 1"));
+        assert!(failures[2].ends_with("found none; drop the entry"));
     }
 
     #[test]

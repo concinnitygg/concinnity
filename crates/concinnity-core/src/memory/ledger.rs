@@ -1,16 +1,5 @@
-// Tagged byte accounting: who is holding memory, in which realm, against what
-// budget.
-//
-// The global counters say how much the heap holds; they cannot say what for. A
-// `GlobalAlloc` only ever sees a `Layout`, so attribution has to come from the
-// subsystems that know what they are holding -- the streaming pools know their
-// resident bytes, a GPU backend knows what it placed on the device -- and they
-// report it here. Host and device reports share one vocabulary so a readout can
-// show RAM and VRAM through the same lens.
-//
-// Reports are per-pool events (a load, an eviction, a budget change), not
-// per-allocation, so one atomic per tag is not a hot line and needs none of the
-// sharding the global counters use.
+// Tagged byte accounting: who holds memory, in which realm, against what budget.
+// Subsystems report per-pool events here, since a `GlobalAlloc` cannot attribute.
 
 use core::num::NonZeroU64;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
