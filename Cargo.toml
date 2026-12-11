@@ -1,5 +1,5 @@
 [workspace.package]
-version = "0.20.2"
+version = "0.20.3"
 description = "An agent-friendly graphics application SDK"
 authors = ["Grant Wilkes <grant@concinnity.gg>"]
 edition = "2024"
@@ -10,17 +10,17 @@ keywords = ["gamedev", "graphics", "engine", "rendering", "3d"]
 categories = ["game-engines", "graphics", "rendering::engine"]
 
 [workspace.dependencies]
-concinnity-cli = { path = "crates/concinnity-cli", version = "=0.20.2" }
-concinnity-cook = { path = "crates/concinnity-cook", version = "=0.20.2" }
-concinnity-core = { path = "crates/concinnity-core", version = "=0.20.2" }
-concinnity-derive = { path = "crates/concinnity-derive", version = "=0.20.2" }
-concinnity-device = { path = "crates/concinnity-device", version = "=0.20.2" }
-concinnity-engine = { path = "crates/concinnity-engine", version = "=0.20.2" }
-concinnity-host = { path = "crates/concinnity-host", version = "=0.20.2" }
-concinnity-runtime = { path = "crates/concinnity-runtime", version = "=0.20.2" }
-concinnity-shader = { path = "crates/concinnity-shader", version = "=0.20.2" }
+concinnity-cli = { path = "crates/concinnity-cli", version = "=0.20.3" }
+concinnity-cook = { path = "crates/concinnity-cook", version = "=0.20.3" }
+concinnity-core = { path = "crates/concinnity-core", version = "=0.20.3" }
+concinnity-derive = { path = "crates/concinnity-derive", version = "=0.20.3" }
+concinnity-device = { path = "crates/concinnity-device", version = "=0.20.3" }
+concinnity-engine = { path = "crates/concinnity-engine", version = "=0.20.3" }
+concinnity-host = { path = "crates/concinnity-host", version = "=0.20.3" }
+concinnity-runtime = { path = "crates/concinnity-runtime", version = "=0.20.3" }
+concinnity-shader = { path = "crates/concinnity-shader", version = "=0.20.3" }
 concinnity-testing = { path = "crates/concinnity-testing" }
-concinnity-toolchain = { path = "crates/concinnity-toolchain", version = "=0.20.2" }
+concinnity-toolchain = { path = "crates/concinnity-toolchain", version = "=0.20.3" }
 
 anstyle-query = "1"
 ash = "0.38"

@@ -23,7 +23,7 @@ use concinnity_engine::gfx::render_types::{
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::post::rt_reflections::{
     MISS_ARGS_RESET, RAY_ARGS_RESET, RtReflectionSettings, classify_groups, fit_to_frame,
-    ray_list_len, sky_listed,
+    miss_list_len, ray_list_len, sky_listed,
 };
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_R16G16_FLOAT};
@@ -201,6 +201,11 @@ pub(in crate::directx) struct RetiredRtOutput {
     _targets: RtTargets,
 }
 
+// The upper bound on a Direct3D 12 buffer's size, which a device with little
+// VRAM may lower; the miss list is read through a root view, which binds no
+// range of its own.
+const MAX_BUFFER_BYTES: u64 = (D3D12_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_C_TERM as u64) << 20;
+
 // What the trace resolution sizes: the output, its SRV (slot 0) and UAV (slot
 // 1) from the post block, and the ray list with one entry per output texel.
 struct RtTargets {
@@ -214,9 +219,12 @@ struct RtTargets {
     hits_srv: SrvSlot,
     hits_uav: SrvSlot,
     ray_list: ID3D12Resource,
-    // The rays the trace lists for the sky's own pass, one per texel at most;
-    // resting in UNORDERED_ACCESS like the ray list.
+    // The rays the trace lists for the sky's own pass, one per texel at most
+    // and no more than one buffer holds; resting in UNORDERED_ACCESS like the
+    // ray list.
     misses: ID3D12Resource,
+    // The entries `misses` holds, which each frame's `RtParams` carries.
+    miss_capacity: u64,
 }
 
 impl RtTargets {
@@ -247,9 +255,10 @@ impl RtTargets {
         // trace's read and the transition back keep it in UNORDERED_ACCESS
         // between frames.
         let ray_list = create_uav_buffer(device, ray_list_len(extent.0, extent.1) * 4)?;
+        let miss_capacity = miss_list_len(extent.0, extent.1, MAX_BUFFER_BYTES);
         let misses = create_uav_buffer(
             device,
-            ray_list_len(extent.0, extent.1) * size_of::<ReflectionMissGpu>() as u64,
+            miss_capacity * size_of::<ReflectionMissGpu>() as u64,
         )?;
         Ok(Self {
             output,
@@ -261,6 +270,7 @@ impl RtTargets {
             hits_uav,
             ray_list,
             misses,
+            miss_capacity,
         })
     }
 }
@@ -503,14 +513,7 @@ impl DxContext {
                 .reflection_composite
                 .as_ref()
                 .is_some_and(DxReflectionCompositePass::denoises);
-        let fitted;
-        let params = match fit_to_frame(params, sky.is_some(), denoised) {
-            Some(p) => {
-                fitted = p;
-                &fitted
-            }
-            None => params,
-        };
+        let params = &fit_to_frame(params, sky.is_some(), denoised, targets.miss_capacity);
         // Upload this frame's RtParams.
         // SAFETY: the destination is the persistent mapping of an UPLOAD-heap constant buffer that
         // init sized for this payload, and the source is a separate live value, so the ranges

@@ -17,7 +17,8 @@ use concinnity_engine::gfx::render_types;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::post::reflection_composite::DenoiseFrame;
 use concinnity_engine::render::post::rt_reflections::{
-    MISS_ARGS_RESET, RAY_ARGS_RESET, classify_groups, fit_to_frame, ray_list_len, sky_listed,
+    MISS_ARGS_RESET, RAY_ARGS_RESET, classify_groups, fit_to_frame, miss_list_len, ray_list_len,
+    sky_listed,
 };
 use concinnity_engine::render::shader::programs::abi::rt_reflections::metal as rt;
 use concinnity_engine::render::shader::programs::abi::rt_reflections::{
@@ -78,11 +79,14 @@ pub(crate) struct RtRays {
     args: Buffer,
     reset: Buffer,
     // The rays the trace lists for the sky's own pass, one entry per texel at
-    // most, and that list's indirect arguments with the block it starts from.
+    // most and no more than one buffer holds, and that list's indirect
+    // arguments with the block it starts from.
     misses: Buffer,
     miss_args: Buffer,
     miss_reset: Buffer,
     entries: u64,
+    // The entries `misses` holds, which each frame's `RtParams` carries.
+    miss_entries: u64,
     hits: Texture,
 }
 
@@ -125,14 +129,20 @@ impl RtRays {
             crate::metal::raytrace::upload_buffer(device, &MISS_ARGS_RESET, "rt miss reset")?;
         let args_bytes = u64::saturating_from(size_of_val(&RAY_ARGS_RESET));
         let miss_bytes = u64::saturating_from(size_of::<render_types::ReflectionMissGpu>());
+        let miss_entries = miss_list_len(
+            extent.0,
+            extent.1,
+            u64::saturating_from(device.maxBufferLength()),
+        );
         Ok(Self {
             list: private(entries * 4, "rt ray list")?,
             args: private(args_bytes, "rt ray arguments")?,
             reset,
-            misses: private(entries * miss_bytes, "rt miss list")?,
+            misses: private(miss_entries * miss_bytes, "rt miss list")?,
             miss_args: private(args_bytes, "rt miss arguments")?,
             miss_reset,
             entries,
+            miss_entries,
             hits: hits_target(device, extent)?,
         })
     }
@@ -216,14 +226,7 @@ impl MtlContext {
                 .composite
                 .as_ref()
                 .is_some_and(MtlReflectionCompositePass::denoises);
-        let fitted;
-        let rt_params = match fit_to_frame(rt_params, sky.is_some(), denoised) {
-            Some(p) => {
-                fitted = p;
-                &fitted
-            }
-            None => rt_params,
-        };
+        let rt_params = &fit_to_frame(rt_params, sky.is_some(), denoised, rays.miss_entries);
         let screen = RtScreen {
             reflection,
             normal_depth: gb_normal_depth,

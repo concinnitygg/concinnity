@@ -31,7 +31,7 @@ use concinnity_engine::gfx::render_types::{
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::post::rt_reflections::{
     MISS_ARGS_RESET, RAY_ARGS_RESET, RtReflectionSettings, classify_groups, fit_to_frame,
-    ray_list_len, sky_listed,
+    miss_list_len, ray_list_len, sky_listed,
 };
 use concinnity_engine::render::rt_accel::seed_wanted;
 
@@ -123,10 +123,14 @@ pub(in crate::vulkan) struct RtReflectionsResources {
     // trace's indirect dispatch arguments.
     ray_list: PooledBuffer,
     ray_args: PooledBuffer,
-    // The rays the trace lists for the sky's own pass, one per texel at most,
-    // and that list's indirect arguments.
+    // The rays the trace lists for the sky's own pass, one per texel at most
+    // and no more than one binding spans, and that list's indirect arguments.
     misses: PooledBuffer,
     miss_args: PooledBuffer,
+    // The entries `misses` holds, which each frame's `RtParams` carries.
+    miss_capacity: u64,
+    // `maxStorageBufferRange`, which `misses` is sized under.
+    max_storage_range: u64,
     // Bumped whenever the output and the lists are rebuilt, so a set memoized
     // on their handles is rewritten even when a handle value repeats.
     generation: u64,
@@ -271,6 +275,9 @@ pub(in crate::vulkan) struct RtBuild<'a> {
     pub width: u32,
     pub height: u32,
     pub frames: usize,
+    // `maxStorageBufferRange`: the most bytes one storage binding may span,
+    // which bounds the miss list.
+    pub max_storage_range: u64,
 }
 
 // The resolution-independent static resolve inputs the pass samples every frame:
@@ -328,6 +335,7 @@ impl RtReflectionsResources {
             width,
             height,
             frames,
+            max_storage_range,
         } = build;
         let RtLayoutConfig {
             bindless_set_layout,
@@ -436,6 +444,8 @@ impl RtReflectionsResources {
             ray_args,
             misses: PooledBuffer::null(),
             miss_args,
+            miss_capacity: 0,
+            max_storage_range,
             generation: 0,
             _set_layout: set_layout,
             layouts: rt_layouts,
@@ -515,8 +525,9 @@ impl RtReflectionsResources {
             vk::BufferUsageFlags::STORAGE_BUFFER,
             vk::MemoryPropertyFlags::DEVICE_LOCAL,
         )?;
+        self.miss_capacity = miss_list_len(w, h, self.max_storage_range);
         self.misses = alloc.create_buffer(
-            ray_list_len(w, h) * size_of::<ReflectionMissGpu>() as u64,
+            self.miss_capacity * size_of::<ReflectionMissGpu>() as u64,
             vk::BufferUsageFlags::STORAGE_BUFFER,
             vk::MemoryPropertyFlags::DEVICE_LOCAL,
         )?;
@@ -663,6 +674,7 @@ impl RtReflectionsResources {
         }
         self.ray_list = PooledBuffer::null();
         self.misses = PooledBuffer::null();
+        self.miss_capacity = 0;
     }
 
     // Rebuild the resolution-dependent output target at a new extent and re-wire
@@ -973,14 +985,7 @@ impl VkContext {
                 .gbuffer_targets()
                 .and_then(|gb| gb.frame(frame_idx))
                 .is_some();
-        let fitted;
-        let params = match fit_to_frame(params, sky_clouds.is_some(), denoised) {
-            Some(p) => {
-                fitted = p;
-                &fitted
-            }
-            None => params,
-        };
+        let params = &fit_to_frame(params, sky_clouds.is_some(), denoised, rt.miss_capacity);
         rt.params_buffers[frame_idx].write_val(0, params);
 
         // Textured hit shading needs the bindless albedo/normal pool, which only

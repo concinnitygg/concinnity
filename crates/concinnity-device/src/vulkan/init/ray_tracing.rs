@@ -103,6 +103,7 @@ pub(super) fn build_rt_reflections(
                 width: render_extent.width,
                 height: render_extent.height,
                 frames,
+                max_storage_range: hw.max_storage_buffer_range(),
             },
             graphics
                 .rt_reflections()

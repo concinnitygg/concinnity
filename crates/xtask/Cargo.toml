@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 description = "Workspace tasks run through `cargo xtask`: regenerating the checked-in reference docs"
 publish = false
+version = "0.0.1"
 
 [dependencies]
 clap = { workspace = true, features = ["derive"] }

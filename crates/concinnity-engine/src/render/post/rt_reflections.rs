@@ -15,7 +15,9 @@
 use crate::components::Reflections;
 use crate::gfx::camera::{camera_to_world, view_ray_scale};
 
-use crate::gfx::render_types::{GroundBoundGpu, LevelSurfacesGpu, ReflectionScopeGpu, RtParams};
+use crate::gfx::render_types::{
+    GroundBoundGpu, LevelSurfacesGpu, ReflectionMissGpu, ReflectionScopeGpu, RtParams,
+};
 
 // Upper bound on `intensity`. The composite adds the reflection by a
 // Fresnel-weighted amount, so a value above 1.0 would just over-brighten
@@ -77,26 +79,44 @@ pub fn sky_turns(params: &RtParams) -> bool {
 }
 
 /// `params` fit to what a backend runs this frame: listed sky only when the
-/// sky's pass can shade it (`sky_shaded`), and sky turns only while the
-/// denoiser keeps an accumulation (`denoised`). `None` when it already fits.
-pub fn fit_to_frame(params: &RtParams, sky_shaded: bool, denoised: bool) -> Option<RtParams> {
+/// sky's pass can shade it (`sky_shaded`), sky turns only while the denoiser
+/// keeps an accumulation (`denoised`), and as many listed misses as the
+/// backend's miss list holds (`miss_capacity`, from [`miss_list_len`]).
+pub fn fit_to_frame(
+    params: &RtParams,
+    sky_shaded: bool,
+    denoised: bool,
+    miss_capacity: u64,
+) -> RtParams {
     let unlist = sky_listed(params) && !sky_shaded;
     let unturn = sky_turns(params) && !denoised;
-    (unlist || unturn).then(|| RtParams {
+    let [index, turns, _, w] = params.frame;
+    RtParams {
         sky_listed: if unlist { 0.0 } else { params.sky_listed },
-        frame: if unturn {
-            [params.frame[0], 0, params.frame[2], params.frame[3]]
-        } else {
-            params.frame
-        },
+        frame: [
+            index,
+            if unturn { 0 } else { turns },
+            u32::try_from(miss_capacity).unwrap_or(u32::MAX),
+            w,
+        ],
         ..*params
-    })
+    }
 }
 
 /// Entries the ray list holds for a `width` x `height` trace target: one per
 /// texel, enough for a frame in which every pixel is owed a ray.
 pub fn ray_list_len(width: u32, height: u32) -> u64 {
     u64::from(width.max(1)) * u64::from(height.max(1))
+}
+
+/// Entries the miss list holds for a `width` x `height` trace target on a
+/// device that binds at most `max_binding` bytes of one storage buffer: one per
+/// texel, or as many as one binding holds when that is fewer. The trace shades
+/// a miss the list cannot hold itself: a far hit from its own light, and the
+/// sky from the prefiltered cube.
+pub fn miss_list_len(width: u32, height: u32, max_binding: u64) -> u64 {
+    let stride = size_of::<ReflectionMissGpu>() as u64;
+    ray_list_len(width, height).min(max_binding / stride).max(1)
 }
 
 /// Clamped RT-reflection tunables resolved from the authored asset fields. Held
@@ -610,16 +630,44 @@ mod tests {
         });
         assert!(sky_listed(&listed) && sky_turns(&listed));
         assert_eq!(listed.frame, [7, 1, 0, 0]);
-        assert!(fit_to_frame(&listed, true, true).is_none());
-        let unlisted = fit_to_frame(&listed, false, true).expect("unlisted");
+        let fitted = fit_to_frame(&listed, true, true, 0);
+        assert_eq!(bytemuck::bytes_of(&fitted), bytemuck::bytes_of(&listed));
+        let unlisted = fit_to_frame(&listed, false, true, 0);
         assert!(!sky_listed(&unlisted) && sky_turns(&unlisted));
         let restored = RtParams {
             sky_listed: listed.sky_listed,
             ..unlisted
         };
         assert_eq!(bytemuck::bytes_of(&restored), bytemuck::bytes_of(&listed));
-        let unturned = fit_to_frame(&listed, true, false).expect("unturned");
+        let unturned = fit_to_frame(&listed, true, false, 0);
         assert!(sky_listed(&unturned) && !sky_turns(&unturned));
         assert_eq!(unturned.frame, [7, 0, 0, 0]);
+        assert_eq!(
+            fit_to_frame(&listed, true, true, 4096).frame,
+            [7, 1, 4096, 0]
+        );
+        assert_eq!(
+            fit_to_frame(&listed, true, true, u64::MAX).frame[2],
+            u32::MAX
+        );
+    }
+
+    #[test]
+    fn the_miss_list_fits_one_storage_binding() {
+        // Vulkan guarantees 128 MiB a storage binding; a 2560x1440 target owes
+        // more misses than that holds.
+        let floor = 128u64 << 20;
+        let stride = size_of::<ReflectionMissGpu>() as u64;
+        assert_eq!(miss_list_len(1280, 720, floor), ray_list_len(1280, 720));
+        let held = miss_list_len(2560, 1440, floor);
+        assert!(held < ray_list_len(2560, 1440));
+        assert!(held * stride <= floor);
+        assert_eq!(held, floor / stride);
+        assert_eq!(
+            miss_list_len(2560, 1440, u64::MAX),
+            ray_list_len(2560, 1440)
+        );
+        // A binding too small for even one miss still sizes a buffer.
+        assert_eq!(miss_list_len(16, 16, 0), 1);
     }
 }

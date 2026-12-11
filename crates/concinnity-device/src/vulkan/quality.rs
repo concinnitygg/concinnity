@@ -262,6 +262,7 @@ impl VkContext {
                 width: self.targets.render_extent.width,
                 height: self.targets.render_extent.height,
                 frames: self.frames_in_flight,
+                max_storage_range: self.hw.max_storage_buffer_range(),
             },
             settings,
             super::post::rt_reflections::RtStaticInputs {

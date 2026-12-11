@@ -761,21 +761,36 @@ bool rt_far_ground_possible(float3 origin, float3 dir)
 // landing in the texel by `weight`: the sky (`kind` REFLECTION_MISS_SKY), or a
 // far hit `reach` along it whose light is `rest` and `sunlit` (see
 // `ReflectionMiss`). The wave's listing lanes take their slots with one add
-// and grow the group count with one max.
-void rt_list_miss(float3 dir, uint2 p, float3 weight, float spread, uint kind, float reach,
+// and grow the group count with one max. The list holds `rt_params.frame.z`
+// misses, as many as one storage binding can on this device: a wave that runs
+// past the end pulls the count back to it, so the sky's pass reads only held
+// slots, and a lane left without one returns false for its caller to shade.
+bool rt_list_miss(float3 dir, uint2 p, float3 weight, float spread, uint kind, float reach,
                   float3 rest, float3 sunlit)
 {
+    uint capacity = rt_params.frame.z;
     uint lanes = WaveActiveCountBits(true);
     uint first = 0u;
     if (WaveIsFirstLane())
     {
         InterlockedAdd(reflection_miss_args[3], lanes, first);
-        uint groups = min((first + lanes + REFLECTION_MISS_GROUP - 1u) / REFLECTION_MISS_GROUP,
+        uint held = min(first + lanes, capacity);
+        uint groups = min((held + REFLECTION_MISS_GROUP - 1u) / REFLECTION_MISS_GROUP,
                           REFLECTION_MISS_MAX_GROUPS);
         uint before;
         InterlockedMax(reflection_miss_args[0], groups, before);
+        // Every add past the end is followed by its own wave's min, so the
+        // count the frame ends on is at most the capacity.
+        if (first + lanes > capacity)
+        {
+            InterlockedMin(reflection_miss_args[3], capacity, before);
+        }
     }
     uint slot = WaveReadLaneFirst(first) + WavePrefixCountBits(true);
+    if (slot >= capacity)
+    {
+        return false;
+    }
     ReflectionMiss miss;
     miss.pixel = (p.y << 16) | p.x;
     miss.dir = dir;
@@ -786,6 +801,7 @@ void rt_list_miss(float3 dir, uint2 p, float3 weight, float spread, uint kind, f
     miss.sunlit = sunlit;
     miss.kind = kind;
     reflection_misses[slot] = miss;
+    return true;
 }
 
 // Trace the listed pixel `p` of a `size` target and add its owed share.
@@ -877,8 +893,18 @@ void rt_trace_listed(uint2 p, float2 size)
     if (listed > 0.0)
     {
         float3 tint = rt_resolve_out(s, (float3)(1.0)).rgb;
-        rt_list_miss(s.mirror_w, p, tint * (settled.a * listed * rt_params.pre_exposure), cone.spread, kind,
-                     reach, far_rest, far_sunlit);
+        float3 weight = tint * (settled.a * listed * rt_params.pre_exposure);
+        if (!rt_list_miss(s.mirror_w, p, weight, cone.spread, kind, reach, far_rest, far_sunlit))
+        {
+            // The list is full: a far hit brings its own light without the air
+            // and clouds the sky's pass adds, and the sky comes from the cube.
+            float3 brought = kind == REFLECTION_MISS_FAR
+                ? far_rest + far_sunlit
+                : env_sky(s.mirror_w, s.roughness, rt_params.prefilter_mip_count,
+                          s.base / rt_params.pre_exposure);
+            float4 shaded = output[p];
+            output[p] = float4(shaded.rgb + weight * brought, shaded.a);
+        }
     }
     // A far hit past the denoiser's escaped distance reprojects as a direction.
     hit_out[p] = float2(min(reach, REFLECTION_HIT_ESCAPED), marker);

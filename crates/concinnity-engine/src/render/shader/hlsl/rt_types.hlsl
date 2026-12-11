@@ -67,7 +67,8 @@ struct RtParams
     // the block's center to the traced pixel's.
     float2 trace_offset;
     // x: the frame's index, which the sampled directions and the sky's turns
-    // advance by.
+    // advance by; y: nonzero when a mirror's sky turns; z: the entries
+    // `reflection_misses` holds.
     uint4 frame;
     // The sphere a planet's ground stays under.
     GroundBound ground;

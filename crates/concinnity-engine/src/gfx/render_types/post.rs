@@ -458,7 +458,10 @@ pub struct RtParams {
     /// ([`block_offset`](crate::render::post::trace_block::block_offset)).
     pub trace_offset: [f32; 2],
     /// `x`: the frame's index, which the sampled reflection directions and
-    /// the sky's turns advance by; `yzw` unused.
+    /// the sky's turns advance by; `y`: nonzero when a mirror's sky turns;
+    /// `z`: the entries the miss list holds
+    /// ([`fit_to_frame`](crate::render::post::rt_reflections::fit_to_frame));
+    /// `w` unused.
     pub frame: [u32; 4],
     /// The sphere a planet's ground stays under.
     pub ground: GroundBoundGpu,

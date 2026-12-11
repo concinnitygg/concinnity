@@ -826,6 +826,16 @@ pub(super) struct VkHardware {
 }
 
 impl VkHardware {
+    // `maxStorageBufferRange`: the most bytes one storage-buffer binding may span.
+    pub(super) fn max_storage_buffer_range(&self) -> u64 {
+        // SAFETY: a property query on a live handle; it only reads.
+        let props = unsafe {
+            self.instance
+                .get_physical_device_properties(self.physical_device)
+        };
+        u64::from(props.limits.max_storage_buffer_range)
+    }
+
     // The hardware handed to a successor on `reload_world`, with the window and
     // timestamp pool moved out.
     pub(super) fn hand_over(
