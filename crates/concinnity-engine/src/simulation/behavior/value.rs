@@ -102,6 +102,10 @@ pub enum Arith {
     Mul,
     /// Quotient.
     Div,
+    /// The smaller.
+    Min,
+    /// The larger.
+    Max,
 }
 
 /// How two values compare.

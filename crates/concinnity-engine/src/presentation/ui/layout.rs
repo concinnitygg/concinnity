@@ -162,7 +162,7 @@ impl crate::ecs::schema::Described for LayoutSize {
 
 #[cfg(feature = "schema")]
 static SIZE: crate::ecs::schema::TypeSchema = {
-    use crate::ecs::schema::{Body, FieldType, TypeSchema, VariantSchema};
+    use crate::ecs::schema::{Body, FieldType, TypeSchema, VariantPayload, VariantSchema};
     TypeSchema {
         name: "LayoutSize",
         doc: "How one axis of a [Layout](#layout) child is sized.",
@@ -170,17 +170,17 @@ static SIZE: crate::ecs::schema::TypeSchema = {
             VariantSchema {
                 name: "fit",
                 doc: "To its content: a label to its measured text, an element to its own size, a layout to its children.",
-                payload: None,
+                payload: VariantPayload::Bare,
             },
             VariantSchema {
                 name: "fixed",
                 doc: "This many pixels.",
-                payload: Some(|| FieldType::Float),
+                payload: VariantPayload::Value(|| FieldType::Float),
             },
             VariantSchema {
                 name: "fill",
                 doc: "A share of the space its siblings leave, by this weight.",
-                payload: Some(|| FieldType::Float),
+                payload: VariantPayload::Value(|| FieldType::Float),
             },
         ]),
         default: None,

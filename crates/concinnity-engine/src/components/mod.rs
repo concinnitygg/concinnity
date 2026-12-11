@@ -129,7 +129,7 @@ pub use crate::render::scene::{Scene, SceneTransition};
 pub use crate::render::sdf::volume::SdfVolume;
 pub use crate::render::shader::world_shader::{Shader, ShaderPrograms, ShaderSource, ShaderStage};
 pub use crate::render::transparent::glass_panel::GlassPanel;
-pub use crate::resource::audio_clip::AudioClip;
+pub use crate::resource::audio_clip::{AudioClip, Tone, Waveform};
 pub use crate::resource::color_lut::ColorLut;
 pub use crate::resource::cubemap_texture::CubemapTexture;
 pub use crate::resource::environment_map::EnvironmentMap;

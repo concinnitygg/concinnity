@@ -52,6 +52,8 @@ pub(super) struct FieldEntry {
 pub(super) struct EnumValue {
     pub value: String,
     pub doc: String,
+    // The fields of the object under the name, for a variant that holds one.
+    pub fields: Vec<FieldEntry>,
 }
 
 // In-page-safe slug for a type name (lowercase, alphanumerics and hyphens).
@@ -235,6 +237,11 @@ pub(super) fn render_values(values: &[EnumValue]) -> String {
             }
         }
         s.push('\n');
+        for f in &v.fields {
+            s.push_str("  ");
+            s.push_str(&render_field_bullet(f));
+            s.push('\n');
+        }
     }
     s
 }
@@ -501,16 +508,39 @@ mod tests {
             EnumValue {
                 value: "left".into(),
                 doc: "Pack against the left edge".into(),
+                fields: Vec::new(),
             },
             EnumValue {
                 value: "center".into(),
                 doc: String::new(),
+                fields: Vec::new(),
             },
         ];
         let s = render_values(&vals);
         assert!(s.starts_with("## Values\n\n"));
         assert!(s.contains("- `left`: Pack against the left edge."));
         assert!(s.contains("- `center`\n"));
+    }
+
+    // A variant holding an object lists that object's fields beneath it.
+    #[test]
+    fn a_variant_lists_its_fields_beneath_it() {
+        let vals = vec![EnumValue {
+            value: "{\"wait\": {...}}".into(),
+            doc: "Wait".into(),
+            fields: vec![field(
+                "seconds",
+                FieldType::Float,
+                false,
+                Some("1.0"),
+                "How long",
+            )],
+        }];
+        let s = render_values(&vals);
+        assert!(
+            s.contains("- `{\"wait\": {...}}`: Wait.\n  - `seconds`: A float. How long. Defaults to `1.0`.\n"),
+            "{s}"
+        );
     }
 
     #[test]

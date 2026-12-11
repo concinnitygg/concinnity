@@ -122,8 +122,12 @@
 - [AntiAliasing](AntiAliasing.md) - Anti-aliasing and temporal upscaling: how edges are smoothed, and whether the scene renders below native resolution and is reconstructed to full. The `anti_aliasing` section of [`GraphicsConfig`](GraphicsConfig.md); a field left unset takes the default below.
 - [AudioBus](AudioBus.md) - A mix bus grouping related sounds under one user volume.
 - [Background](Background.md) - What the frame shows where no surface is drawn and no [`EnvironmentMap`](EnvironmentMap.md) serves as the backdrop. The `background` section of [`GraphicsConfig`](GraphicsConfig.md); left unset, the default below applies.
+- [BehaviorExpr](BehaviorExpr.md) - A value expression in a [Behavior](Behavior.md).
+- [BehaviorLiteral](BehaviorLiteral.md) - A typed literal in a [Behavior](Behavior.md).
 - [BehaviorLocal](BehaviorLocal.md) - A per-entity state slot declared by a [Behavior](Behavior.md). The declared value fixes both the slot's type and its starting value.
+- [BehaviorNode](BehaviorNode.md) - One node run by a firing [Behavior](Behavior.md).
 - [BehaviorQuery](BehaviorQuery.md) - A world read declared by a [Behavior](Behavior.md), resolved once per tick into the entities carrying every named component.
+- [BehaviorSource](BehaviorSource.md) - The event that fires a [Behavior](Behavior.md).
 - [BenchmarkPhase](BenchmarkPhase.md) - One named stretch of a [`BenchmarkConfig`](BenchmarkConfig.md)'s run.
 - [BenchmarkRoute](BenchmarkRoute.md) - Which way a [`BenchmarkConfig`](BenchmarkConfig.md)'s run goes.
 - [Bloom](Bloom.md) - Bloom: light from the brightest parts of the image spilling softly into their surroundings. The `bloom` section of [`GraphicsConfig`](GraphicsConfig.md); a field left unset takes the default below.
@@ -155,6 +159,7 @@
 - [IconPart](IconPart.md) - One rounded rectangle of an [Icon](Icon.md), in units of the icon's side.
 - [IndirectLighting](IndirectLighting.md) - Indirect (ambient) lighting: how strong the environment's ambient term is, and whether a screen-space bounce lets nearby lit surfaces bleed color onto one another. The `indirect_lighting` section of [`GraphicsConfig`](GraphicsConfig.md); a field left unset takes the default below.
 - [IndirectTechnique](IndirectTechnique.md) - Indirect-diffuse lighting technique for `GraphicsConfig.indirect_lighting.technique`. `Ibl` is the image-based-lighting-only ambient term; `Ssgi` layers a screen-space global-illumination bounce on top.
+- [InputKey](InputKey.md) - A keyboard key, by the case-sensitive name a [KeyBinding](KeyBinding.md) binds and a [Behavior](Behavior.md)'s `held` expression reads, e.g. `"Up"`, `"W"`, `"Space"`, `"Escape"`.
 - [InstanceTransform](InstanceTransform.md) - Per-instance transform within an `InstancedProp`.
 - [JointProportion](JointProportion.md) - One joint's proportion change.
 - [KeyMods](KeyMods.md) - The modifier keys held with a key press.
@@ -187,6 +192,7 @@
 - [Relevance](Relevance.md) - When an effect stops contributing to what the camera sees, so its passes can stand down. The `relevance` section of [`GraphicsConfig`](GraphicsConfig.md); a field left unset takes the default below.
 - [Rolloff](Rolloff.md) - How an [`AudioEmitter`](AudioEmitter.md)'s volume falls with distance.
 - [SandLook](SandLook.md) - The look of a patch of sand, one meter across and repeating seamlessly: wind ripples over loose grains, dark mineral grains, and scattered shell fragments.
+- [SceneTransition](SceneTransition.md) - How a scene jump reaches the new scene. The single accepted vocabulary for a [Behavior](Behavior.md) scene node's `transition` and a `{"scene": "<name>"}` UI action.
 - [SchemaJoint](SchemaJoint.md) - One joint the schema expects in a conforming skeleton.
 - [SchemaKey](SchemaKey.md) - One shape key the schema knows, authored on the source or synthesized.
 - [SchemaRegion](SchemaRegion.md) - A named group of joints. A vertex belongs to a region by the skin weight it gives the region's joints.
@@ -211,6 +217,7 @@
 - [StoryNode](StoryNode.md) - One jump target in a [Story](Story.md): a run of pages optionally ending in a choice menu.
 - [StoryOp](StoryOp.md) - One variable operation in a [Story](Story.md)'s script. All story state is named integer variables, starting at `0` each playthrough: a plain flag is a variable set to `1` and cleared to `0`.
 - [StoryPage](StoryPage.md) - One click-through page of a [`StoryNode`](StoryNode.md).
+- [StoryPlayback](StoryPlayback.md) - The [Story](Story.md) playback command a [Behavior](Behavior.md) node sends.
 - [StoryScaffold](StoryScaffold.md) - The stage scaffolding a [Story](Story.md)'s build expansion generated: the [Screen](Screen.md)s, [Sprite](Sprite.md)s, and [`TextLabel`](TextLabel.md)s the story system mutates page by page.
 - [StorySpeaker](StorySpeaker.md) - A resolved speaker attribution on a [`StoryPage`](StoryPage.md).
 - [StoryStage](StoryStage.md) - The stage dressing current at a page or choice menu: the backdrop and the character portraits standing on stage.
@@ -222,6 +229,7 @@
 - [TextLanguage](TextLanguage.md) - The language a [`TextArea`](TextArea.md) colors its text as.
 - [TextureCompression](TextureCompression.md) - How a [Texture](Texture.md) is stored where the platform takes it in a fixed set of sizes and formats.
 - [TextureFiltering](TextureFiltering.md) - How the scene's surface textures (albedo and normal maps) are filtered. The `texture_filtering` section of [`GraphicsConfig`](GraphicsConfig.md); a field left unset takes the default below, capped by the quality tier.
+- [Tone](Tone.md) - A tone an [`AudioClip`](AudioClip.md) is synthesized as: one pitch, held for a moment, faded in and out so it starts and stops without a click.
 - [TriggerFilter](TriggerFilter.md) - What a [`TriggerVolume`](TriggerVolume.md) senses.
 - [UiStateList](UiStateList.md) - One list the app's UI state holds: its name and the rows it starts with.
 - [UiStateValue](UiStateValue.md) - One value the UI state starts with: its name and its starting value, whose type the value fixes.
@@ -231,5 +239,6 @@
 - [VertexData](VertexData.md) - A single vertex as supplied in raw Mesh args.
 - [Vignette](Vignette.md) - Darkening toward the corners of the frame. The `vignette` section of [`GraphicsConfig`](GraphicsConfig.md); left unset, there is no vignette.
 - [WaterWave](WaterWave.md) - One authored swell wave on a water surface, on top of the waves the wind raises. Swell is the long, regular motion left by distant weather: it rolls along `direction`, rising and falling `amplitude` around the rest height, `wavelength` between crests, at the speed deep water carries a wave that long (about 1.25 m/s times the square root of the wavelength in meters). `steepness` in [0, 1] pinches the crests and broadens the troughs.
+- [Waveform](Waveform.md) - The shape of a [Tone](Tone.md)'s wave.
 - [WidgetStyle](WidgetStyle.md) - How a widget draws: its font, its text colors, and the fills of its background, frame, and highlights. Every field has a default, so a widget that sets none draws in the engine's dark UI theme.
 - [WindowMode](WindowMode.md) - How the application window is presented.

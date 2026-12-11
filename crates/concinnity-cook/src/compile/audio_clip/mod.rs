@@ -1,14 +1,17 @@
-// Compile an AudioClip's source file into a blob payload. The payload is the
-// encoded audio file bytes verbatim; the runtime decodes them with kira. The
-// build decodes the file once and discards the result, so a clip the engine
+// Compile an AudioClip into a blob payload: its source file's bytes verbatim,
+// or the WAV its tone synthesizes. The runtime decodes either with kira. The
+// build decodes a source once and discards the result, so a clip the engine
 // cannot read fails the build instead of the render loop.
 
+mod tone;
+
 use crate::compile::CompileError;
+use concinnity_engine::components::Tone;
 use kira::sound::static_sound::StaticSoundData;
 use std::io::Cursor;
 
-// Read and validate the audio file named by `args["source"]` under `root`,
-// returning its bytes for the world blob.
+// The payload for an AudioClip's args: its `source` file under `root`, or its
+// synthesized `tone`.
 pub(crate) fn compile_audio_clip_payload(
     args: &serde_json::Value,
     root: Option<&std::path::Path>,
@@ -16,8 +19,23 @@ pub(crate) fn compile_audio_clip_payload(
     let source = args
         .get("source")
         .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "AudioClip: missing 'source'".to_string())?;
+        .filter(|s| !s.is_empty());
+    let tone = args.get("tone").filter(|v| !v.is_null());
+    match (source, tone) {
+        (Some(_), Some(_)) => Err("AudioClip: give a 'source' file or a 'tone', not both"
+            .to_string()
+            .into()),
+        (None, None) => Err("AudioClip: missing 'source' or 'tone'".to_string().into()),
+        (None, Some(tone)) => {
+            let tone: Tone = serde_json::from_value(tone.clone())
+                .map_err(|e| CompileError::Invalid(format!("AudioClip: bad 'tone': {e}")))?;
+            tone::wav(&tone)
+        }
+        (Some(source), None) => source_payload(source, root),
+    }
+}
+
+fn source_payload(source: &str, root: Option<&std::path::Path>) -> Result<Vec<u8>, CompileError> {
     let bytes = CompileError::read(
         concinnity_host::store::source::resolve(source, root),
         "AudioClip: failed to read",
@@ -64,6 +82,20 @@ mod tests {
     fn missing_source_errors() {
         assert!(compile_audio_clip_payload(&serde_json::json!({}), None).is_err());
         assert!(compile_audio_clip_payload(&serde_json::json!({ "source": "" }), None).is_err());
+    }
+
+    #[test]
+    fn a_tone_compiles_to_a_decodable_clip() {
+        let args = serde_json::json!({ "tone": { "frequency_hz": 660.0, "seconds": 0.05 } });
+        let payload = compile_audio_clip_payload(&args, None).expect("a tone compiles");
+        StaticSoundData::from_cursor(Cursor::new(payload)).expect("the engine decodes it");
+    }
+
+    #[test]
+    fn a_source_and_a_tone_together_are_refused() {
+        let args = serde_json::json!({ "source": "a.wav", "tone": {} });
+        let err = compile_audio_clip_payload(&args, None).expect_err("both is ambiguous");
+        assert!(err.to_string().contains("not both"), "{err}");
     }
 
     #[test]

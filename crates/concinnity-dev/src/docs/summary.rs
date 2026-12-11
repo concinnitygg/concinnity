@@ -29,7 +29,7 @@ pub(crate) fn type_summaries() -> &'static BTreeMap<&'static str, String> {
 // Markdown a rustdoc summary can carry, reduced to the words a label shows:
 // `[text](link)` and `[text]` become `text`, and code spans lose their
 // backticks.
-fn plain_text(doc: &str) -> String {
+pub(super) fn plain_text(doc: &str) -> String {
     let mut out = String::with_capacity(doc.len());
     let mut rest = doc;
     while let Some(open) = rest.find('[') {

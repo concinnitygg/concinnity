@@ -9,7 +9,7 @@ mod value_enums;
 
 use clap::{Command, CommandFactory, FromArgMatches, Parser};
 
-pub(crate) use commands::Commands;
+pub(crate) use commands::{Commands, DEFAULT_EXPORT_DIR};
 
 const BANNER: &str = r"
    ______                                

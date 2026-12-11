@@ -19,6 +19,12 @@ impl Defaults {
         }
     }
 
+    /// Defaults for fields with no container to fall back on, such as a
+    /// tagged-union variant's.
+    pub(super) fn none() -> Self {
+        Self { container: None }
+    }
+
     /// The whole type's default, when it has one that serializes.
     pub(super) fn container(&self) -> Option<&Value> {
         self.container.as_ref()

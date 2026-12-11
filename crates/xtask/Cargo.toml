@@ -1,0 +1,18 @@
+[package]
+name = "xtask"
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Workspace tasks run through `cargo xtask`: regenerating the checked-in reference docs"
+publish = false
+
+[dependencies]
+clap = { workspace = true, features = ["derive"] }
+concinnity-dev = { workspace = true }
+
+[dev-dependencies]
+concinnity-testing = { workspace = true }
+
+[lints]
+workspace = true

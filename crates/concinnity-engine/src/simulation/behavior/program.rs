@@ -6,7 +6,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use concinnity_core::math::SaturatingFrom;
 
-use crate::components::{Behavior, CueKind, SceneTransition, StoryPlayback};
+use crate::components::{Behavior, CueKind, InputKey, SceneTransition, StoryPlayback};
 use crate::ecs::{AudioClipHandle, asset_id::AssetId};
 use crate::protocol::TracePath;
 use crate::simulation::behavior::value::{Arith, Cmp, Val};
@@ -30,6 +30,14 @@ pub enum CExpr {
     Dt,
     /// Seconds of simulated time so far.
     Elapsed,
+    /// Whether a key is held down.
+    Held(InputKey),
+    /// One component of a vector: 0 for `x`, 1 for `y`, 2 for `z`.
+    Component(u8, Box<Self>),
+    /// A vector built from three numbers.
+    MakeVec(Box<[Self; 3]>),
+    /// The absolute value of a number or of each component of a vector.
+    Abs(Box<Self>),
     /// An entity's world position.
     Position(Box<Self>),
     /// Distance between two entities.

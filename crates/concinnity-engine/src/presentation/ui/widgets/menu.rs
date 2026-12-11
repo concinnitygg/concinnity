@@ -37,7 +37,7 @@ impl crate::ecs::schema::Described for EntryMark {
 
 #[cfg(feature = "schema")]
 static MARK: crate::ecs::schema::TypeSchema = {
-    use crate::ecs::schema::{Body, FieldType, TypeSchema, VariantSchema};
+    use crate::ecs::schema::{Body, FieldType, TypeSchema, VariantPayload, VariantSchema};
     TypeSchema {
         name: "EntryMark",
         doc: "The mark a menu entry shows beside it while a boolean is true.",
@@ -45,12 +45,12 @@ static MARK: crate::ecs::schema::TypeSchema = {
             VariantSchema {
                 name: "check",
                 doc: "A check, while the boolean this binding names is true.",
-                payload: Some(|| FieldType::Str),
+                payload: VariantPayload::Value(|| FieldType::Str),
             },
             VariantSchema {
                 name: "radio",
                 doc: "A dot, while the boolean this binding names is true.",
-                payload: Some(|| FieldType::Str),
+                payload: VariantPayload::Value(|| FieldType::Str),
             },
         ]),
         default: None,

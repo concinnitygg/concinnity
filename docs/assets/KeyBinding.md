@@ -19,7 +19,7 @@ fires whatever is held. So `P` and Shift+`P` can do different things.
 
 ## Parameters
 
-- `key`: A string. The key name to bind (e.g. `"Escape"`). Defaults to `""`.
+- `key`: A string. The [`InputKey`](InputKey.md) name to bind (e.g. `"Escape"`). Defaults to `""`.
 - `mods`: A [KeyMods](KeyMods.md) object. The modifiers that must be held, exactly. Unset, any are allowed.
 - `action`: A string or single-key object (see [Action](Action.md)). What a press of the key fires. Unset fires nothing.
 - `screen`: A string. [Screen](Screen.md) this binding is scoped to: the binding only fires while that screen is on top of the stack. Unset, the binding is global.

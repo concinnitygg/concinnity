@@ -8,6 +8,12 @@ pub(crate) enum RunPlatformArg {
     Web,
 }
 
+// The coding agent `install-skill` writes a skill for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum SkillTargetArg {
+    Claude,
+}
+
 // The argv face of the export `BundleFormat`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum BundleFormatArg {

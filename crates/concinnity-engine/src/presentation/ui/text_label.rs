@@ -154,8 +154,10 @@ pub struct TextLabel {
     #[serde(default)]
     pub screen: Option<Ref<Screen>>,
     /// A binding whose value the label shows in place of `content`, kept
-    /// current as the value changes: a `setting:` shows the setting's display
-    /// text, such as `"On"` or `"+0.5 EV"`. Unset, the label shows `content`.
+    /// current as the value changes: a `var:` or `state:` shows its value, such
+    /// as a score from `"var:score"`, and a `setting:` shows the setting's
+    /// display text, such as `"On"` or `"+0.5 EV"`. Unset, the label shows
+    /// `content`.
     #[serde(default)]
     pub text_binding: Option<Binding>,
 }

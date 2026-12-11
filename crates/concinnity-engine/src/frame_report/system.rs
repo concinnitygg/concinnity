@@ -73,6 +73,7 @@ pub(crate) struct FrameReportSystem {
     hidden: HiddenFrames,
     // The display the run presented to, once the renderer has published it.
     display: Option<DisplayRefresh>,
+    stall: StallWatch,
 }
 
 // What one step knows about its frame before the profile rotates in the
@@ -112,6 +113,7 @@ impl FrameReportSystem {
             pickup: None,
             hidden: HiddenFrames::default(),
             display: None,
+            stall: StallWatch::default(),
         }
     }
 
@@ -180,10 +182,8 @@ impl System for FrameReportSystem {
         if let Some(pickup) = status.and_then(|s| s.pickup) {
             self.pickup = Some(pickup);
         }
-        let run_seconds = status.map_or_else(
-            || narrow_f32(now.saturating_sub(started) as f64 * 1e-6),
-            |s| s.elapsed_seconds,
-        );
+        let wall_seconds = narrow_f32(now.saturating_sub(started) as f64 * 1e-6);
+        let run_seconds = status.map_or(wall_seconds, |s| s.elapsed_seconds);
         let rebases = ctx
             .resource::<FrameRebases>()
             .map_or(0, FrameRebases::count);
@@ -246,12 +246,44 @@ impl System for FrameReportSystem {
             ));
         }
 
-        if run_seconds >= self.benchmark.stop_seconds() {
+        let stop = self.benchmark.stop_seconds();
+        let stalled = self.stall.stalled(run_seconds, wall_seconds);
+        if run_seconds >= stop || stalled {
+            if run_seconds < stop {
+                tracing::warn!(
+                    "the benchmark's clock stopped at {run_seconds:.1} s (an open menu pauses \
+                     it), so the run ends early"
+                );
+            }
             self.run.completed = run_seconds >= self.benchmark.end_seconds();
             self.emit();
             return StepResult::Stop;
         }
         StepResult::Continue
+    }
+}
+
+// Wall-clock seconds the run's clock may stand still before the run ends: a
+// menu that pauses the world also pauses that clock, which would otherwise
+// never reach the stop.
+const STALL_SECONDS: f32 = 10.0;
+
+// When the run's clock last moved, on the wall clock.
+#[derive(Debug, Default)]
+struct StallWatch {
+    run_seconds: f32,
+    moved_at: f32,
+}
+
+impl StallWatch {
+    // Whether the run's clock has stood still for `STALL_SECONDS`. A slow run
+    // still advances, so only a frozen clock counts.
+    fn stalled(&mut self, run_seconds: f32, wall_seconds: f32) -> bool {
+        if run_seconds > self.run_seconds {
+            self.run_seconds = run_seconds;
+            self.moved_at = wall_seconds;
+        }
+        wall_seconds - self.moved_at >= STALL_SECONDS
     }
 }
 
@@ -573,6 +605,41 @@ mod tests {
         assert_eq!(system.step(&mut world.context()), StepResult::Stop);
         assert!(!system.run().completed);
         assert!(system.reported);
+    }
+
+    // A paused world freezes the run's clock, so the run ends once that clock
+    // has stood still for the stall limit.
+    #[test]
+    fn a_run_whose_clock_stops_ends_on_the_wall_clock() {
+        use core::sync::atomic::{AtomicU64, Ordering};
+        static NOW: AtomicU64 = AtomicU64::new(0);
+        fn tick() -> u64 {
+            NOW.fetch_add(1_000_000, Ordering::Relaxed)
+        }
+
+        let mut world = World::new();
+        world.insert_resource(Clock(tick));
+        world.insert_resource(CameraTrackStatus::default());
+        let mut system = report(&benchmark(&[("a", 60.0)]).with_stop_at(Some(2.0)));
+        system.init(&mut world.context());
+        let steps = (0..30)
+            .position(|_| system.step(&mut world.context()) == StepResult::Stop)
+            .expect("the wall clock ends the run");
+        assert_eq!(steps, 10);
+        assert!(!system.run().completed);
+    }
+
+    #[test]
+    fn a_slow_run_that_still_advances_never_stalls() {
+        let mut watch = StallWatch::default();
+        // A run clock at a tenth of wall speed, for far longer than the limit.
+        for wall in 0..600 {
+            let wall = wall as f32;
+            assert!(!watch.stalled(wall * 0.1, wall), "{wall}");
+        }
+        // Then the clock freezes at the last step's time.
+        assert!(!watch.stalled(59.9, 599.0 + STALL_SECONDS - 0.5));
+        assert!(watch.stalled(59.9, 599.0 + STALL_SECONDS));
     }
 
     #[test]

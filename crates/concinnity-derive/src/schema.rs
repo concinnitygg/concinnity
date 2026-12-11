@@ -78,7 +78,10 @@ pub(crate) fn schema_path() -> TokenStream {
     quote!(::concinnity_engine::ecs::schema)
 }
 
-fn field_entry(f: &AuthoredField<'_>, container: &ContainerAttrs) -> syn::Result<TokenStream> {
+pub(crate) fn field_entry(
+    f: &AuthoredField<'_>,
+    container: &ContainerAttrs,
+) -> syn::Result<TokenStream> {
     let schema = schema_path();
     let key = &f.key;
     let doc = doc_text(&f.field.attrs);

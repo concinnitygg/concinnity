@@ -15,7 +15,7 @@
 use crate::world_builder::Diagnostic;
 use serde_json::Value;
 
-use concinnity_engine::components::SceneTransition;
+use concinnity_engine::components::{InputKey, SceneTransition};
 
 use crate::authoring::registry::{RegisteredType, ScopeResolution};
 use crate::check::fault::{Fault, Locate, Step, field};
@@ -600,6 +600,36 @@ fn expr_ty(expr: Option<&Value>, scope: &Scope<'_>) -> Result<Ty, Fault> {
             expect(Some(body), Ty::Vec3, "`normalize` operand", scope)?;
             Ok(Ty::Vec3)
         }
+        "held" => match serde_json::from_value::<InputKey>(body.clone()) {
+            Ok(_) => Ok(Ty::Bool),
+            Err(_) => Err(Fault::new(format!(
+                "`held` names unknown key {body}; see InputKey for the key names"
+            ))),
+        },
+        "x" | "y" | "z" => {
+            expect(Some(body), Ty::Vec3, &format!("`{verb}` operand"), scope)?;
+            Ok(Ty::Float)
+        }
+        "vec" => {
+            let parts = body
+                .as_array()
+                .filter(|parts| parts.len() == 3)
+                .ok_or_else(|| Fault::new("`vec` takes exactly three numbers"))?;
+            for part in parts {
+                expect(Some(part), Ty::Float, "`vec` component", scope)?;
+            }
+            Ok(Ty::Vec3)
+        }
+        "abs" => {
+            let ty = expr_ty(Some(body), scope).map_err(|f| f.about("`abs` operand"))?;
+            if !ty.is_numeric() {
+                return Err(Fault::new(format!(
+                    "`abs` needs a number, found {}",
+                    ty.name()
+                )));
+            }
+            Ok(ty)
+        }
         "not" => {
             expect(Some(body), Ty::Bool, "`not` operand", scope)?;
             Ok(Ty::Bool)
@@ -613,7 +643,7 @@ fn expr_ty(expr: Option<&Value>, scope: &Scope<'_>) -> Result<Ty, Fault> {
             }
             Ok(Ty::Bool)
         }
-        "add" | "sub" | "mul" | "div" => {
+        "add" | "sub" | "mul" | "div" | "min" | "max" => {
             let (a, b) = pair(body, verb)?;
             let lhs = expr_ty(Some(a), scope)?;
             let rhs = expr_ty(Some(b), scope)?;
@@ -1114,6 +1144,49 @@ mod tests {
         assert_eq!(
             fault_at(r#"{"on":"start","do":[{"wake":{"target":{"float":1.0}}}]}"#),
             at(&["do", "0", "wake", "target"]),
+        );
+    }
+
+    // A paddle's tick: a held key steers it, its height is read out of its
+    // position, clamped with min and max, and written back as a built vector.
+    #[test]
+    fn held_keys_and_vector_parts_type_check() {
+        check_json(
+            r#"{"on":"tick","scope":["Prop"],
+                "do":[{"let":{"name":"y","value":{"y":{"position":"self"}}}},
+                      {"if":{"cond":{"held":"Up"},"then":[{"set_transform":{"entity":"self",
+                        "position":{"vec":[{"float":0.0},
+                          {"min":[{"max":[{"bind":"y"},{"float":-4.0}]},{"float":4.0}]},
+                          {"abs":{"float":-1.0}}]}}}]}}]}"#,
+        )
+        .expect("a held-key paddle type checks");
+    }
+
+    #[test]
+    fn the_new_expressions_reject_the_wrong_operands() {
+        expect_err(
+            r#"{"do":[{"if":{"cond":{"held":"Upp"}}}]}"#,
+            "`held` names unknown key \"Upp\"",
+        );
+        expect_err(
+            r#"{"do":[{"let":{"name":"a","value":{"x":{"float":1.0}}}}]}"#,
+            "`x` operand must be vec3, found float",
+        );
+        expect_err(
+            r#"{"do":[{"let":{"name":"a","value":{"vec":[{"float":1.0},{"float":2.0}]}}}]}"#,
+            "`vec` takes exactly three numbers",
+        );
+        expect_err(
+            r#"{"do":[{"let":{"name":"a","value":{"vec":[{"float":1.0},{"int":2},{"float":3.0}]}}}]}"#,
+            "`vec` component must be float, found int",
+        );
+        expect_err(
+            r#"{"do":[{"let":{"name":"a","value":{"abs":{"bool":true}}}}]}"#,
+            "`abs` needs a number, found bool",
+        );
+        expect_err(
+            r#"{"do":[{"let":{"name":"a","value":{"min":[{"float":1.0},{"int":2}]}}}]}"#,
+            "`min` cannot mix float and int",
         );
     }
 

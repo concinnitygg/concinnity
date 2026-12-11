@@ -1,4 +1,5 @@
 use crate::components::{InputKey, KeyEvent, KeyPress};
+use crate::input::held_keys::HeldKeys;
 use alloc::vec::Vec;
 
 /// Per-frame keyboard and mouse input state.
@@ -133,6 +134,10 @@ pub struct FrameInput {
     /// while a menu is up, the settings menu can capture a key for rebinding,
     /// and scrollable menu lists react to the arrow keys.
     pub key_events: Vec<KeyEvent>,
+    /// Every key held down right now, whatever it is bound to. Empty while
+    /// gameplay input is frozen, like the gameplay keys above.
+    #[serde(skip)]
+    pub held: HeldKeys,
 }
 
 impl FrameInput {

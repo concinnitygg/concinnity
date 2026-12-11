@@ -125,13 +125,24 @@ concinnity vendor dxc vulkan-validation
 
 ## Before opening a pull request
 
-CI runs these on macOS, Linux and Windows:
+CI runs these on macOS, Linux and Windows, the docs check on Linux only:
 
 ```sh
 cargo fmt --all --check
 cargo clippy --locked --all-features --all-targets --workspace
 cargo nextest run --locked --all-features --all-targets --workspace
 cargo test --locked --all-features --doc --workspace
+cargo xtask docs --check
+```
+
+## Reference docs
+
+The asset, command line and API pages under `docs/` are generated from the
+rustdoc and tables compiled into the engine. After changing any of them,
+regenerate the pages:
+
+```sh
+cargo xtask docs
 ```
 
 ## Testing

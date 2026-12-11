@@ -4,9 +4,12 @@
 use concinnity_engine::launch::LaunchArgs;
 
 use super::launch_args::{BenchScope, LaunchArgsArg, RunScope, ServeScope};
-use super::value_enums::{BundleFormatArg, RunPlatformArg};
+use super::value_enums::{BundleFormatArg, RunPlatformArg, SkillTargetArg};
 use crate::api::DEFAULT_HTTP_PORT;
 use crate::command::Target;
+
+/// Where `concinnity export` writes when no `--out` is given.
+pub(crate) const DEFAULT_EXPORT_DIR: &str = "dist";
 
 // Each command's rustdoc is its `--help` text and its section of the command
 // line reference: the first line is the summary, and the ```sh block lists
@@ -15,24 +18,29 @@ use crate::command::Target;
 pub(crate) enum Commands {
     /// Create a new application in the current directory
     ///
-    /// Writes a starter application to `app.jsonl`, named after the directory,
-    /// and cooks it. A directory that already holds an application is left
-    /// alone.
+    /// Writes a starter application to `app.jsonl`, named after the
+    /// directory, and a `.gitignore` for what the tools write, and cooks it.
+    /// A directory that already holds an application is left alone.
+    /// `--claude` also installs the Claude Code skill, as `install-skill
+    /// claude` does.
     ///
     /// ```sh
     /// concinnity init
+    /// concinnity init --claude
     /// ```
     #[command(name = "init", verbatim_doc_comment)]
-    Init,
+    Init(InitArgs),
 
     /// Create a new application in a new directory
     ///
     /// Creates the directory, writes a starter application to `app.jsonl` in
-    /// it, named after the directory, and cooks it. A directory that already
-    /// holds an application is refused.
+    /// it, named after the directory, and a `.gitignore` for what the tools
+    /// write, and cooks it. A directory that already holds an application is
+    /// refused.
     ///
     /// ```sh
     /// concinnity new my-app
+    /// concinnity new my-app --claude
     /// ```
     #[command(name = "new", verbatim_doc_comment)]
     New(NewArgs),
@@ -160,17 +168,32 @@ pub(crate) enum Commands {
     #[command(name = "explain", verbatim_doc_comment)]
     Explain(ExplainArgs),
 
-    /// Regenerate the reference pages
+    /// Print the reference: the topic list, one page, or a search
     ///
-    /// Writes the asset, command line and API references from what is compiled
-    /// into this build, so it needs no source tree.
+    /// The asset, command line and API references come from what is compiled
+    /// into this build, so they need no source tree and match it exactly.
+    /// Without a TOPIC, lists every topic with a one-line summary. With one,
+    /// prints that page. `--search` lists the pages that mention a word.
     ///
     /// ```sh
     /// concinnity docs
-    /// concinnity docs --root ../engine
+    /// concinnity docs PointLight
+    /// concinnity docs assets
+    /// concinnity docs cli
+    /// concinnity docs --search collider
     /// ```
     #[command(name = "docs", verbatim_doc_comment)]
     Docs(DocsArgs),
+
+    /// Install a skill that teaches a coding agent how to use Concinnity
+    ///
+    /// Run it again after upgrading to refresh the skill.
+    ///
+    /// ```sh
+    /// concinnity install-skill claude
+    /// ```
+    #[command(name = "install-skill", verbatim_doc_comment)]
+    InstallSkill(InstallSkillArgs),
 
     /// Package an application for distribution
     ///
@@ -379,15 +402,46 @@ pub(crate) struct ExplainArgs {
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct DocsArgs {
-    /// Directory to write the docs/ pages under
-    #[arg(long, default_value = ".")]
-    pub(crate) root: Option<String>,
+    /// The page to print: an asset type such as `PointLight`, `assets` for
+    /// the index of every type, `cli` or `api`
+    ///
+    /// Case is ignored, and a link read off a page, such as `AppConfig.md`,
+    /// names its target.
+    #[arg(conflicts_with = "search")]
+    pub(crate) topic: Option<String>,
+
+    /// List the pages that mention WORD, ignoring case
+    #[arg(long, value_name = "WORD")]
+    pub(crate) search: Option<String>,
+}
+
+#[derive(Debug, clap::Args)]
+pub(crate) struct InstallSkillArgs {
+    /// The coding agent to write the skill for
+    #[arg(value_enum)]
+    pub(crate) target: SkillTargetArg,
+}
+
+#[derive(Debug, clap::Args)]
+pub(crate) struct InitArgs {
+    #[command(flatten)]
+    pub(crate) claude: ClaudeArg,
 }
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct NewArgs {
     /// Directory to create the project in
     pub(crate) path: String,
+
+    #[command(flatten)]
+    pub(crate) claude: ClaudeArg,
+}
+
+#[derive(Debug, clap::Args)]
+pub(crate) struct ClaudeArg {
+    /// Also install a skill that teaches Claude Code how to use Concinnity
+    #[arg(long = "claude")]
+    pub(crate) enabled: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -450,7 +504,7 @@ pub(crate) struct ExportArgs {
     pub(crate) platform: Option<String>,
 
     /// Output directory for the exported app
-    #[arg(long, default_value = "dist")]
+    #[arg(long, default_value = DEFAULT_EXPORT_DIR)]
     pub(crate) out: String,
 
     /// Output format
@@ -729,9 +783,16 @@ mod tests {
     }
 
     #[test]
-    fn init_takes_no_arguments() {
-        let cli = Cli::try_parse_from(["concinnity", "init"]).unwrap();
-        assert!(matches!(cli.command, Commands::Init));
+    fn init_takes_only_the_claude_flag() {
+        let claude = |argv: &[&str]| {
+            let cli = Cli::try_parse_from(argv).unwrap();
+            let Commands::Init(a) = &cli.command else {
+                panic!("expected init");
+            };
+            a.claude.enabled
+        };
+        assert!(!claude(&["concinnity", "init"]));
+        assert!(claude(&["concinnity", "init", "--claude"]));
         assert!(Cli::try_parse_from(["concinnity", "init", "extra"]).is_err());
     }
 
@@ -743,6 +804,17 @@ mod tests {
             panic!("expected new");
         };
         assert_eq!(a.path, "my-app");
+        assert!(!a.claude.enabled);
+    }
+
+    #[test]
+    fn new_takes_the_claude_flag() {
+        let cli = Cli::try_parse_from(["concinnity", "new", "my-app", "--claude"]).unwrap();
+        let Commands::New(a) = &cli.command else {
+            panic!("expected new");
+        };
+        assert_eq!(a.path, "my-app");
+        assert!(a.claude.enabled);
     }
 
     // Every command that reads one file takes the same optional `--file` or
@@ -880,18 +952,40 @@ mod tests {
     }
 
     #[test]
-    fn docs_root_defaults_to_the_current_directory() {
+    fn docs_takes_no_arguments_or_a_search() {
         let cli = Cli::try_parse_from(["concinnity", "docs"]).unwrap();
         let Commands::Docs(a) = &cli.command else {
             panic!("expected docs");
         };
-        assert_eq!(a.root.as_deref(), Some("."));
+        assert_eq!((a.topic.as_deref(), a.search.as_deref()), (None, None));
 
-        let cli = Cli::try_parse_from(["concinnity", "docs", "--root", "/engine"]).unwrap();
+        let cli = Cli::try_parse_from(["concinnity", "docs", "--search", "collider"]).unwrap();
         let Commands::Docs(a) = &cli.command else {
             panic!("expected docs");
         };
-        assert_eq!(a.root.as_deref(), Some("/engine"));
+        assert_eq!(a.search.as_deref(), Some("collider"));
+        assert!(Cli::try_parse_from(["concinnity", "docs", "--root", "."]).is_err());
+    }
+
+    #[test]
+    fn install_skill_requires_a_known_target() {
+        let cli = Cli::try_parse_from(["concinnity", "install-skill", "claude"]).unwrap();
+        let Commands::InstallSkill(a) = &cli.command else {
+            panic!("expected install-skill");
+        };
+        assert_eq!(a.target, SkillTargetArg::Claude);
+        assert!(Cli::try_parse_from(["concinnity", "install-skill"]).is_err());
+        assert!(Cli::try_parse_from(["concinnity", "install-skill", "codex"]).is_err());
+    }
+
+    #[test]
+    fn docs_takes_a_topic_but_not_with_a_search() {
+        let cli = Cli::try_parse_from(["concinnity", "docs", "PointLight"]).unwrap();
+        let Commands::Docs(a) = &cli.command else {
+            panic!("expected docs");
+        };
+        assert_eq!(a.topic.as_deref(), Some("PointLight"));
+        assert!(Cli::try_parse_from(["concinnity", "docs", "cli", "--search", "x"]).is_err());
     }
 
     #[test]

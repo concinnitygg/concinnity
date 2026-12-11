@@ -71,7 +71,7 @@ pub mod cli;
 pub(crate) mod command;
 /// The asset, command line and API references, generated from what this build
 /// compiled in.
-pub(crate) mod docs;
+pub mod docs;
 mod gpu_lock;
 pub mod project;
 pub mod session;

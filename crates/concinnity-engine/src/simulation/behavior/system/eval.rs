@@ -7,6 +7,7 @@ use super::BehaviorSystem;
 use super::instance::{self, Instance};
 use super::neighbors::Neighbors;
 use crate::ecs::{ComponentStorage, Entity, EntityById, PipelineContext};
+use crate::input::held_keys::HeldKeys;
 use crate::simulation::behavior::{Effect, Program, Spatial, Val, View, exec, position, spatial};
 
 // One worker's share of a tick's evaluation, or the whole of a tick kept on the
@@ -46,6 +47,7 @@ pub(super) struct EvalCtx<'a> {
     pub(super) vars: &'a [Val],
     pub(super) dt: f32,
     pub(super) elapsed: f32,
+    pub(super) held: HeldKeys,
     pub(super) tracing: bool,
 }
 
@@ -82,6 +84,7 @@ pub(super) fn eval_one(
     let mut view = View {
         dt: ec.dt,
         elapsed: ec.elapsed,
+        held: ec.held,
         vars: ec.vars,
         locals,
         bindings: bindings.as_mut_slice(),

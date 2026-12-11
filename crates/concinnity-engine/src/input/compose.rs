@@ -4,6 +4,7 @@
 use crate::components::{FrameInput, GamepadButton, GamepadMap, InputKey, KeyEvent, NavDirection};
 use crate::protocol::FrameTime;
 
+use super::held_keys::HeldKeys;
 use super::keymap::KeyMap;
 use super::pad::PadSnapshot;
 use super::snapshot::InputSnapshot;
@@ -109,6 +110,7 @@ pub fn compose_frame_input(
         nav,
         confirm: pad.pressed(GamepadButton::South),
         back: pad.pressed(GamepadButton::East),
+        held: if gameplay { raw.held } else { HeldKeys::NONE },
     }
 }
 
@@ -116,7 +118,6 @@ pub fn compose_frame_input(
 mod tests {
     use super::*;
     use crate::components::{GamepadAction, KeyMods, KeyPress};
-    use crate::input::held_keys::HeldKeys;
     use crate::input::pad::{PadAxis, PadEvent, PadState};
 
     fn press_key(key: InputKey, repeat: bool) -> KeyEvent {
@@ -343,6 +344,20 @@ mod tests {
         // precedes Start in declaration order, so it is the captured button.
         assert_eq!(input.captured_button, Some(GamepadMap::DEFAULT.jump));
         assert!(input.escape);
+    }
+
+    // Every held key publishes during play, bound or not, and none behind a menu.
+    #[test]
+    fn held_keys_publish_during_play_and_freeze_behind_the_menu() {
+        let raw = InputSnapshot {
+            held: HeldKeys::NONE.with(InputKey::Up),
+            ..Default::default()
+        };
+        let pad = PadSnapshot::default();
+        let play = compose_frame_input(&raw, &pad, Bindings::DEFAULT, None, true);
+        assert!(play.held.contains(InputKey::Up));
+        let menu = compose_frame_input(&raw, &pad, Bindings::DEFAULT, None, false);
+        assert_eq!(menu.held, HeldKeys::NONE);
     }
 
     #[test]

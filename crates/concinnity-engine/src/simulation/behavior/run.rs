@@ -8,6 +8,7 @@ use concinnity_core::math::vec3::length;
 
 use crate::components::{PlayCue, SceneTransition, StoryPlayback, Transform};
 use crate::ecs::{Entity, asset_id::AssetId};
+use crate::input::held_keys::HeldKeys;
 use crate::simulation::behavior::program::{CExpr, CNode, COp};
 use crate::simulation::behavior::value::{Arith, Cmp, Val};
 
@@ -17,6 +18,8 @@ pub struct View<'a> {
     pub dt: f32,
     /// Seconds of simulated time so far.
     pub elapsed: f32,
+    /// The keys held down this tick.
+    pub held: HeldKeys,
     /// The world's variables, in slot order.
     pub vars: &'a [Val],
     /// This instance's locals, in slot order.
@@ -181,6 +184,24 @@ fn eval(expr: &CExpr, view: &View<'_>) -> Option<Val> {
         CExpr::SelfEntity => view.self_entity.map(Val::Entity),
         CExpr::Dt => Some(Val::Float(view.dt)),
         CExpr::Elapsed => Some(Val::Float(view.elapsed)),
+        CExpr::Held(key) => Some(Val::Bool(view.held.contains(*key))),
+        CExpr::Component(axis, e) => Some(Val::Float(
+            *eval(e, view)?.as_vec3()?.get(usize::from(*axis))?,
+        )),
+        CExpr::MakeVec(parts) => {
+            let [x, y, z] = parts.as_ref();
+            Some(Val::Vec3([
+                eval(x, view)?.as_f32()?,
+                eval(y, view)?.as_f32()?,
+                eval(z, view)?.as_f32()?,
+            ]))
+        }
+        CExpr::Abs(e) => match eval(e, view)? {
+            Val::Int(i) => Some(Val::Int(i.saturating_abs())),
+            Val::Float(f) => Some(Val::Float(f.abs())),
+            Val::Vec3(v) => Some(Val::Vec3(v.map(f32::abs))),
+            Val::Bool(_) | Val::Entity(_) => None,
+        },
         CExpr::Position(e) => {
             let entity = eval(e, view)?.as_entity()?;
             Some(Val::Vec3((view.positions)(entity)?))
@@ -301,6 +322,8 @@ fn arith(op: Arith, a: Val, b: Val) -> Option<Val> {
                 0.0
             }
         }
+        Arith::Min => x.min(y),
+        Arith::Max => x.max(y),
     };
     match (a, b) {
         (Val::Int(x), Val::Int(y)) => {
@@ -548,6 +571,7 @@ mod tests {
     struct Run {
         dt: f32,
         elapsed: f32,
+        held: HeldKeys,
         vars: Vec<Val>,
         locals: Vec<Val>,
         queries: Vec<Vec<Entity>>,
@@ -581,6 +605,7 @@ mod tests {
             let mut view = View {
                 dt: self.dt,
                 elapsed: self.elapsed,
+                held: self.held,
                 vars: &self.vars,
                 locals: &self.locals,
                 bindings: &mut bindings,
@@ -652,6 +677,67 @@ mod tests {
     )]
     fn lit(v: Val) -> Box<CExpr> {
         Box::new(CExpr::Lit(v))
+    }
+
+    #[test]
+    fn held_reads_the_tick_s_held_keys() {
+        use crate::components::InputKey;
+        let run = Run {
+            held: HeldKeys::NONE.with(InputKey::Up),
+            ..Run::default()
+        };
+        assert_eq!(run.eval(&CExpr::Held(InputKey::Up)), Some(Val::Bool(true)));
+        assert_eq!(
+            run.eval(&CExpr::Held(InputKey::Down)),
+            Some(Val::Bool(false))
+        );
+    }
+
+    #[test]
+    fn a_vector_splits_into_components_and_builds_back_up() {
+        let run = Run::default();
+        let v = || lit(Val::Vec3([1.0, -2.0, 3.0]));
+        for (axis, want) in [(0, 1.0), (1, -2.0), (2, 3.0)] {
+            assert_eq!(
+                run.eval(&CExpr::Component(axis, v())),
+                Some(Val::Float(want))
+            );
+        }
+        assert_eq!(run.eval(&CExpr::Component(1, lit(Val::Float(1.0)))), None);
+        let built = CExpr::MakeVec(Box::new([
+            CExpr::Component(1, v()),
+            CExpr::Lit(Val::Float(5.0)),
+            CExpr::Lit(Val::Int(2)),
+        ]));
+        assert_eq!(run.eval(&built), Some(Val::Vec3([-2.0, 5.0, 2.0])));
+    }
+
+    #[test]
+    fn abs_min_and_max_keep_their_operands_type() {
+        let run = Run::default();
+        assert_eq!(run.eval(&CExpr::Abs(lit(Val::Int(-3)))), Some(Val::Int(3)));
+        assert_eq!(
+            run.eval(&CExpr::Abs(lit(Val::Vec3([-1.0, 2.0, -0.5])))),
+            Some(Val::Vec3([1.0, 2.0, 0.5]))
+        );
+        assert_eq!(run.eval(&CExpr::Abs(lit(Val::Bool(true)))), None);
+        let pair = |op| {
+            run.eval(&CExpr::Arith(
+                op,
+                lit(Val::Vec3([1.0, 5.0, -2.0])),
+                lit(Val::Vec3([3.0, 4.0, -1.0])),
+            ))
+        };
+        assert_eq!(pair(Arith::Min), Some(Val::Vec3([1.0, 4.0, -2.0])));
+        assert_eq!(pair(Arith::Max), Some(Val::Vec3([3.0, 5.0, -1.0])));
+        assert_eq!(
+            run.eval(&CExpr::Arith(
+                Arith::Min,
+                lit(Val::Int(7)),
+                lit(Val::Int(2))
+            )),
+            Some(Val::Int(2))
+        );
     }
 
     // The spatial expressions: each resolves its query slot to that query's

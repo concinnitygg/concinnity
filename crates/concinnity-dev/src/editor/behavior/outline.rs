@@ -457,8 +457,8 @@ fn expr_rows(
     let d = depth + 1;
     match palette::shape(verb) {
         Shape::Unary => expr_rows(body, "a", d, b, false, out),
-        Shape::Binary => {
-            for (i, name) in ["a", "b"].iter().enumerate() {
+        Shape::Positional(names) => {
+            for (i, name) in names.iter().enumerate() {
                 let operand = body.and_then(|v| v.get(i));
                 expr_rows(operand, name, d, child(&b, Step::Index(i)), false, out);
             }

@@ -111,7 +111,7 @@ fn an_action_field_reports_its_target_references() {
 #[cfg(feature = "schema")]
 #[test]
 fn the_schema_documents_every_variant() {
-    use crate::ecs::schema::{Body, FieldType, VariantSchema};
+    use crate::ecs::schema::{Body, FieldType, VariantPayload, VariantSchema};
 
     fn variants(ty: FieldType) -> &'static [VariantSchema] {
         match ty {
@@ -123,7 +123,7 @@ fn the_schema_documents_every_variant() {
         }
     }
     fn example(v: &VariantSchema) -> serde_json::Value {
-        let Some(payload) = v.payload else {
+        let VariantPayload::Value(payload) = v.payload else {
             return json!(v.name);
         };
         let value = match (v.name, payload()) {
@@ -145,7 +145,10 @@ fn the_schema_documents_every_variant() {
     let story = variants(actions
         .iter()
         .find(|v| v.name == "story")
-        .and_then(|v| v.payload)
+        .and_then(|v| match v.payload {
+            VariantPayload::Value(payload) => Some(payload),
+            _ => None,
+        })
         .unwrap()());
     for v in actions {
         named(&example(v));

@@ -3,7 +3,7 @@
 // belongs on the other side of it, where the `concinnity` package's
 // `tests/cli.rs` and this crate's own tests can reach it.
 
-use super::value_enums::RunPlatformArg;
+use super::value_enums::{RunPlatformArg, SkillTargetArg};
 use super::{Cli, Commands};
 use crate::command;
 use crate::command::export::ExportOptions;
@@ -39,8 +39,8 @@ pub(super) fn dispatch(cli: &Cli, tree: &StateTree) -> std::io::Result<()> {
         crate::vendor::use_staged_runtime();
     }
     match &cli.command {
-        Commands::Init => command::init(),
-        Commands::New(args) => command::new(Path::new(&args.path)),
+        Commands::Init(args) => command::init(args.claude.enabled),
+        Commands::New(args) => command::new(Path::new(&args.path), args.claude.enabled),
         Commands::Cook(args) => command::cook(
             args.target.target(),
             if args.verbose {
@@ -70,7 +70,10 @@ pub(super) fn dispatch(cli: &Cli, tree: &StateTree) -> std::io::Result<()> {
         Commands::Rm(args) => command::rm(args.target.target(), &args.id),
         Commands::List(args) => command::list(args.target.target(), args.expanded, args.systems),
         Commands::Explain(args) => command::explain(&args.id, args.target.target()),
-        Commands::Docs(args) => crate::docs::docs(args.root.as_deref()),
+        Commands::Docs(args) => command::docs(args.topic.as_deref(), args.search.as_deref()),
+        Commands::InstallSkill(args) => match args.target {
+            SkillTargetArg::Claude => command::write_claude_skill(Path::new(".")),
+        },
         Commands::Export(args) => command::export::export(&ExportOptions {
             target: args.target.target(),
             name: args.name.clone(),

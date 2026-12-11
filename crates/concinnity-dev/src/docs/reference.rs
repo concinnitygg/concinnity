@@ -5,10 +5,10 @@
 // rustdoc plus a `## Parameters` list). Cross-references become relative
 // `Name.md` links.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use concinnity_engine::ecs::schema::{
-    self, Body, FieldSchema, TypeSchema, ValueSchema, VariantSchema,
+    self, Body, FieldSchema, TypeSchema, ValueSchema, VariantPayload, VariantSchema,
 };
 
 use super::defaults::{Defaults, default_text};
@@ -79,22 +79,28 @@ pub(super) fn build(assets: &[AssetEntry]) -> Vec<AssetDoc> {
         })
         .collect();
 
-    // Reference types: value-type structs to a fixpoint (one may embed another
-    // or reference an enum), then the documented enums those passes reached.
+    // Reference types, to a fixpoint: rendering a struct or a union reaches the
+    // types its fields and payloads hold, and each of those is owed a page.
     let mut ref_types: Vec<Entry> = Vec::new();
-    let mut done: Vec<&str> = Vec::new();
+    let mut done: HashSet<&str> = HashSet::new();
     loop {
-        let pending: Vec<&'static TypeSchema> = ctx
+        let structs: Vec<&'static TypeSchema> = ctx
             .value_types
             .values()
-            .filter(|s| !done.contains(&s.name))
+            .filter(|s| !done.contains(s.name))
             .copied()
             .collect();
-        if pending.is_empty() {
+        let enums: Vec<&'static TypeSchema> = ctx
+            .enums
+            .values()
+            .filter(|s| !done.contains(s.name))
+            .copied()
+            .collect();
+        if structs.is_empty() && enums.is_empty() {
             break;
         }
-        for s in pending {
-            done.push(s.name);
+        for s in structs {
+            done.insert(s.name);
             let (summary, full_doc, fields) = render_struct(s, &mut ctx);
             ref_types.push(Entry {
                 name: s.name.to_string(),
@@ -103,15 +109,16 @@ pub(super) fn build(assets: &[AssetEntry]) -> Vec<AssetDoc> {
                 fields,
             });
         }
-    }
-    for s in ctx.enums.values() {
-        let (summary, full_doc) = render_enum(s);
-        ref_types.push(Entry {
-            name: s.name.to_string(),
-            summary: or_fallback(summary, "A set of named string values."),
-            full_doc,
-            fields: Vec::new(),
-        });
+        for s in enums {
+            done.insert(s.name);
+            let (summary, full_doc) = render_enum(s, &mut ctx);
+            ref_types.push(Entry {
+                name: s.name.to_string(),
+                summary: or_fallback(summary, "A set of named string values."),
+                full_doc,
+                fields: Vec::new(),
+            });
+        }
     }
 
     // Rewrite hand-written `](#anchor)` cross-references in every doc body to
@@ -196,14 +203,15 @@ fn render_struct(s: &'static TypeSchema, ctx: &mut Ctx) -> (String, String, Vec<
 
 // Render a documented enum's page body: its enum-level rustdoc followed by a
 // `## Values` list, one bullet per authored name with its own doc.
-fn render_enum(s: &TypeSchema) -> (String, String) {
+fn render_enum(s: &'static TypeSchema, ctx: &mut Ctx) -> (String, String) {
     let values: Vec<EnumValue> = match s.body {
-        Body::Variants(variants) => variants.iter().map(variant_value).collect(),
+        Body::Variants(variants) => variants.iter().map(|v| variant_value(v, s, ctx)).collect(),
         _ => enum_values(s)
             .iter()
             .map(|v| EnumValue {
                 value: v.name.to_string(),
                 doc: collapse_doc(v.doc),
+                fields: Vec::new(),
             })
             .collect(),
     };
@@ -299,10 +307,7 @@ fn resolve_type(ty: schema::FieldType, ctx: &mut Ctx) -> FieldType {
             }
         }
         schema::FieldType::Enum(s) if matches!(s.body, Body::Variants(_)) => {
-            if !ctx.enums.contains_key(s.name) {
-                ctx.enums.insert(s.name, s);
-                reach_payloads(s, ctx);
-            }
+            ctx.enums.entry(s.name).or_insert(s);
             FieldType::Tagged(s.name.to_string())
         }
         schema::FieldType::Enum(s) => {
@@ -330,46 +335,73 @@ fn enum_is_documented(s: &TypeSchema) -> bool {
 }
 
 // A tagged-union variant as its written form: the bare name, or the one-key
-// object with a placeholder for what goes under it. A payload with its own
-// page is linked from the doc line.
-fn variant_value(v: &VariantSchema) -> EnumValue {
+// object with a placeholder for what goes under it, and a struct variant's
+// fields beneath it. A payload with a page of its own, other than `owner`'s,
+// is linked from the doc line.
+fn variant_value(v: &VariantSchema, owner: &TypeSchema, ctx: &mut Ctx) -> EnumValue {
     let mut doc = collapse_doc(v.doc);
-    let Some(payload) = v.payload else {
-        return EnumValue {
-            value: format!("\"{}\"", v.name),
-            doc,
-        };
+    let (under, fields) = match v.payload {
+        VariantPayload::Bare => {
+            return EnumValue {
+                value: format!("\"{}\"", v.name),
+                doc,
+                fields: Vec::new(),
+            };
+        }
+        VariantPayload::Value(payload) => {
+            let ty = payload();
+            let linked =
+                |page: &str| page == owner.name || doc.contains(&format!("(#{})", slug(page)));
+            if let Some(page) = page_of(&resolve_type(ty, ctx)).filter(|p| !linked(p)) {
+                doc = format!("{doc} See [{page}]({page}.md).");
+            }
+            (placeholder(ty), Vec::new())
+        }
+        VariantPayload::Fields(fields) => {
+            let defaults = Defaults::none();
+            let fields = fields
+                .iter()
+                .map(|f| field_entry(f, &defaults, ctx))
+                .collect();
+            ("{...}".to_string(), fields)
+        }
     };
-    let placeholder = match payload() {
+    EnumValue {
+        value: format!("{{\"{}\": {under}}}", v.name),
+        doc,
+        fields,
+    }
+}
+
+// The documented type a resolved payload names, through any arrays around it.
+fn page_of(ty: &FieldType) -> Option<&str> {
+    match ty {
+        FieldType::Named(name) | FieldType::NamedEnum(name) | FieldType::Tagged(name) => Some(name),
+        FieldType::Array { elem, .. } => page_of(elem),
+        _ => None,
+    }
+}
+
+// What an example writes in place of a payload of type `ty`.
+fn placeholder(ty: schema::FieldType) -> String {
+    match ty {
         schema::FieldType::Reference(targets) if !targets.is_empty() => {
             format!("\"<{} name>\"", targets.join(" or "))
         }
         schema::FieldType::Reference(_) | schema::FieldType::Str => "\"<name>\"".to_string(),
         schema::FieldType::Integer => "<integer>".to_string(),
         schema::FieldType::Float => "<number>".to_string(),
-        schema::FieldType::Enum(inner) => {
-            doc = format!("{doc} See [{0}]({0}.md).", inner.name);
-            format!("<{}>", inner.name)
+        schema::FieldType::Bool => "<true or false>".to_string(),
+        schema::FieldType::Optional(inner) => placeholder(inner()),
+        schema::FieldType::Enum(inner) if matches!(inner.body, Body::Values(_)) => {
+            format!("\"<{}>\"", inner.name)
         }
-        _ => "{...}".to_string(),
-    };
-    EnumValue {
-        value: format!("{{\"{}\": {placeholder}}}", v.name),
-        doc,
-    }
-}
-
-// Every tagged union a union's payloads reach, so each gets its own page.
-fn reach_payloads(s: &'static TypeSchema, ctx: &mut Ctx) {
-    let Body::Variants(variants) = s.body else {
-        return;
-    };
-    for payload in variants.iter().filter_map(|v| v.payload) {
-        if let schema::FieldType::Enum(inner) = payload()
-            && !ctx.enums.contains_key(inner.name)
-        {
-            ctx.enums.insert(inner.name, inner);
-            reach_payloads(inner, ctx);
-        }
+        schema::FieldType::Enum(inner) => format!("<{}>", inner.name),
+        schema::FieldType::Array {
+            elem,
+            len: Some(n @ 1..=4),
+        } => format!("[{}]", vec![placeholder(elem()); n].join(", ")),
+        schema::FieldType::Array { elem, .. } => format!("[{}, ...]", placeholder(elem())),
+        schema::FieldType::Nested(_) | schema::FieldType::Object => "{...}".to_string(),
     }
 }

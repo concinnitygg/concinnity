@@ -22,8 +22,8 @@
 //! through `concinnity_testing::source::workspace_root`. Walking out of a
 //! package anywhere else is what goes wrong: a test that walks up out of its
 //! own crate reads files no test wrote, so it passes or fails on a checkout's
-//! state. Two of those read pages `cn docs` generates, and were removed rather
-//! than repaired.
+//! state. Two of those read pages `cargo xtask docs` generates, and were removed
+//! rather than repaired.
 //!
 //! This is a source scan for the same reason the others are: nothing fails when
 //! a test leaks a directory, so there is no runtime moment to assert at.

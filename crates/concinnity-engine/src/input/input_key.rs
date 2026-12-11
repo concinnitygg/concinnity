@@ -25,6 +25,7 @@ macro_rules! define_keys {
         /// build.
         #[derive(
             Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+            crate::blob::BlobForm,
         )]
         // Each variant is one key name; the vocabulary is described above
         // rather than restated per variant.
@@ -57,6 +58,25 @@ macro_rules! define_keys {
                 }
             }
         }
+
+        #[cfg(feature = "schema")]
+        impl crate::ecs::schema::Described for InputKey {
+            const TYPE: crate::ecs::schema::FieldType =
+                crate::ecs::schema::FieldType::Enum(&INPUT_KEY_SCHEMA);
+        }
+
+        #[cfg(feature = "schema")]
+        static INPUT_KEY_SCHEMA: crate::ecs::schema::TypeSchema = crate::ecs::schema::TypeSchema {
+            name: "InputKey",
+            doc: "A keyboard key, by the case-sensitive name a [KeyBinding](#keybinding)\n\
+                  binds and a [Behavior](#behavior)'s `held` expression reads, e.g.\n\
+                  `\"Up\"`, `\"W\"`, `\"Space\"`, `\"Escape\"`.",
+            body: crate::ecs::schema::Body::Values(&[$(crate::ecs::schema::ValueSchema {
+                name: stringify!($variant),
+                doc: "",
+            }),*]),
+            default: None,
+        };
     };
 }
 

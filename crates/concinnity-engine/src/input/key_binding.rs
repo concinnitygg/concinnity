@@ -54,7 +54,7 @@ use alloc::string::String;
 )]
 #[serde(default)]
 pub struct KeyBinding {
-    /// The key name to bind (e.g. `"Escape"`).
+    /// The [`InputKey`](#inputkey) name to bind (e.g. `"Escape"`).
     pub key: String,
     /// The modifiers that must be held, exactly. Unset, any are allowed.
     pub mods: Option<KeyMods>,

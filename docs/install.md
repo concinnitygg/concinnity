@@ -27,11 +27,11 @@ irm https://concinnity.gg/install.ps1 | iex
 To install a specific release, such as a pre-release, pass its version:
 
 ```sh
-curl -fsSL https://concinnity.gg/install.sh | bash -s 0.20.0
+curl -fsSL https://concinnity.gg/install.sh | bash -s 0.20.1
 ```
 
 ```powershell
-& ([scriptblock]::Create((irm https://concinnity.gg/install.ps1))) 0.20.0
+& ([scriptblock]::Create((irm https://concinnity.gg/install.ps1))) 0.20.1
 ```
 
 To uninstall, delete the install directory and remove it from your `PATH`: on

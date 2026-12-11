@@ -18,24 +18,26 @@ use crate::resource::ColorLutTable;
 /// How a world holds the cursor from its first frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CursorPolicy {
-    /// A camera world with UI the cursor is freed for (a `HitRegion` or a
+    /// A steered camera with UI the cursor is freed for (a `HitRegion` or a
     /// Screen): capture follows the menu frame by frame.
     pub menu_mode: bool,
-    /// A plain first-person world captures the cursor at startup, unless a
+    /// A plain first-person world, whose camera has a controller to steer with
+    /// the mouse, captures the cursor at startup, unless a
     /// menu or editor driver (a `MenuOverride`) owns capture: an editor reruns
     /// the load on every rebuild, and a grab each time would re-hide its cursor.
     pub capture_at_start: bool,
 }
 
 /// The cursor policy for the world. `KeyBindings` alone need no free cursor,
-/// and a UI-only world (no camera) stays free-cursor.
+/// and a world whose camera nothing steers (no camera, or one with no
+/// controller) stays free-cursor.
 pub fn cursor_policy(ctx: &PipelineContext<'_>) -> CursorPolicy {
     let has_ui =
         ctx.query::<HitRegion>().next().is_some() || ctx.query::<Screen>().next().is_some();
-    let has_camera = ctx.query::<Camera3D>().next().is_some();
+    let steered = ctx.query::<Camera3D>().any(|c| c.controller.is_some());
     CursorPolicy {
-        menu_mode: has_camera && has_ui,
-        capture_at_start: has_camera && !has_ui && ctx.resource::<MenuOverride>().is_none(),
+        menu_mode: steered && has_ui,
+        capture_at_start: steered && !has_ui && ctx.resource::<MenuOverride>().is_none(),
     }
 }
 
@@ -108,8 +110,8 @@ mod tests {
     use crate::ecs::{Ref, World};
     use alloc::vec;
 
-    // A camera alone captures at start; UI beside it makes menu mode; a menu
-    // driver keeps the cursor free; a UI-only world neither.
+    // A steered camera alone captures at start; UI beside it makes menu mode;
+    // a menu driver keeps the cursor free; a UI-only world neither.
     #[test]
     fn the_cursor_follows_camera_ui_and_driver() {
         let policy = |camera: bool, ui: bool, driven: bool| {
@@ -137,6 +139,24 @@ mod tests {
                 capture_at_start: false
             }
         );
+    }
+
+    // A camera with no controller has nothing for the mouse to steer, so the
+    // cursor stays with the OS, UI or not.
+    #[test]
+    fn a_fixed_camera_leaves_the_cursor_free() {
+        for ui in [false, true] {
+            let mut world = World::new();
+            world.push(Camera3D::bake(crate::components::cook::Camera3D {
+                controller: None,
+                ..Default::default()
+            }));
+            if ui {
+                world.push(Screen::default());
+            }
+            let policy = cursor_policy(&world.context());
+            assert!(!policy.capture_at_start && !policy.menu_mode);
+        }
     }
 
     #[test]

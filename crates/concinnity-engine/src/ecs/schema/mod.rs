@@ -56,9 +56,19 @@ pub struct VariantSchema {
     pub name: &'static str,
     /// The variant's documentation, one line per doc line.
     pub doc: &'static str,
-    /// The type of the value under the name, or `None` for a variant written
-    /// as its bare name.
-    pub payload: Option<fn() -> FieldType>,
+    /// What is written under the name.
+    pub payload: VariantPayload,
+}
+
+/// What a [`VariantSchema`] holds under its name.
+#[derive(Clone, Copy)]
+pub enum VariantPayload {
+    /// Nothing: the variant is written as its bare name.
+    Bare,
+    /// A value of this type.
+    Value(fn() -> FieldType),
+    /// An object of these fields, in declaration order.
+    Fields(&'static [FieldSchema]),
 }
 
 /// One authored field of a struct.

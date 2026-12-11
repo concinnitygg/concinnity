@@ -3,7 +3,7 @@
 //! Internal to the engine: `concinnity-engine` and `concinnity-cook` derive with
 //! it, and nothing re-exports it past them.
 //!
-//! `AssetFields` and `Vocabulary` also emit the type's static schema (`concinnity_engine::ecs::schema`)
+//! `AssetFields`, `Vocabulary` and `TaggedUnion` emit the type's static schema (`concinnity_engine::ecs::schema`)
 //! behind `#[cfg(feature = "schema")]`, which resolves in the deriving crate:
 //! a crate that derives declares a `schema` feature enabling the engine's.
 
@@ -17,6 +17,7 @@ mod readable_serde;
 mod schema;
 mod section;
 mod serde_attrs;
+mod tagged_union;
 mod vocabulary;
 
 use proc_macro::TokenStream;
@@ -84,6 +85,19 @@ pub fn derive_documented(input: TokenStream) -> TokenStream {
 pub fn derive_vocabulary(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
     vocabulary::expand(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Generate the schema of an enum serde writes externally tagged: a unit
+/// variant as its bare name, any other as an object with the name as its only
+/// key, holding the one field's value, an array of a wider tuple's, or an
+/// object of a struct variant's fields. Variant names follow serde's `rename`
+/// and `rename_all`, and each variant's rustdoc is its documentation.
+#[proc_macro_derive(TaggedUnion, attributes(serde))]
+pub fn derive_tagged_union(input: TokenStream) -> TokenStream {
+    let input = syn::parse_macro_input!(input as syn::DeriveInput);
+    tagged_union::expand(&input)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

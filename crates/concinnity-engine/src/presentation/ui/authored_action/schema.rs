@@ -2,13 +2,13 @@
 // and the generated reference.
 
 use crate::components::{AuthoredAction, UiAction};
-use crate::ecs::schema::{Body, Described, FieldType, TypeSchema, VariantSchema};
+use crate::ecs::schema::{Body, Described, FieldType, TypeSchema, VariantPayload, VariantSchema};
 
 const fn bare(name: &'static str, doc: &'static str) -> VariantSchema {
     VariantSchema {
         name,
         doc,
-        payload: None,
+        payload: VariantPayload::Bare,
     }
 }
 
@@ -16,7 +16,7 @@ const fn keyed(name: &'static str, doc: &'static str, payload: fn() -> FieldType
     VariantSchema {
         name,
         doc,
-        payload: Some(payload),
+        payload: VariantPayload::Value(payload),
     }
 }
 

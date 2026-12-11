@@ -20,8 +20,8 @@ pub(crate) enum Shape {
     Name,
     // One nested expression.
     Unary,
-    // Exactly two nested expressions.
-    Binary,
+    // A fixed run of nested expressions, by the names their positions read as.
+    Positional(&'static [&'static str]),
     // Any number of nested expressions.
     List,
     // Named operands, the way a node's settings are: the spatial expressions,
@@ -222,6 +222,10 @@ pub(crate) const EXPRS: &[Entry] = &[
         hint: "seconds since the world started",
     },
     Entry {
+        verb: "held",
+        hint: "whether a key is held down",
+    },
+    Entry {
         verb: "position",
         hint: "an entity's world position",
     },
@@ -272,6 +276,34 @@ pub(crate) const EXPRS: &[Entry] = &[
     Entry {
         verb: "normalize",
         hint: "a vector rescaled to unit length",
+    },
+    Entry {
+        verb: "x",
+        hint: "a vector's x component",
+    },
+    Entry {
+        verb: "y",
+        hint: "a vector's y component",
+    },
+    Entry {
+        verb: "z",
+        hint: "a vector's z component",
+    },
+    Entry {
+        verb: "vec",
+        hint: "a vector built from three numbers",
+    },
+    Entry {
+        verb: "abs",
+        hint: "absolute value",
+    },
+    Entry {
+        verb: "min",
+        hint: "the smaller of two values",
+    },
+    Entry {
+        verb: "max",
+        hint: "the larger of two values",
     },
     Entry {
         verb: "eq",
@@ -355,11 +387,12 @@ pub(crate) fn shape(verb: &str) -> Shape {
     match verb {
         "self" | "dt" | "elapsed" => Shape::Unit,
         "bool" | "int" | "float" | "vec3" => Shape::Literal,
-        "var" | "local" | "bind" | "named" | "first" | "count" => Shape::Name,
+        "var" | "local" | "bind" | "named" | "first" | "count" | "held" => Shape::Name,
         "nearest" | "count_within" | "raycast" => Shape::Fields,
-        "position" | "alive" | "normalize" | "not" => Shape::Unary,
+        "position" | "alive" | "normalize" | "not" | "x" | "y" | "z" | "abs" => Shape::Unary,
         "all" | "any" => Shape::List,
-        _ => Shape::Binary,
+        "vec" => Shape::Positional(&["x", "y", "z"]),
+        _ => Shape::Positional(&["a", "b"]),
     }
 }
 
@@ -423,10 +456,12 @@ pub(crate) fn expr_default(verb: &str) -> Value {
     match shape(verb) {
         Shape::Unit => json!(verb),
         Shape::Literal => literal_default(verb),
+        // A key name is never blank, so a fresh `held` starts on a real key.
+        Shape::Name if verb == "held" => single(verb, json!("Space")),
         Shape::Name => single(verb, name_body(verb, "")),
         Shape::Unary => single(verb, unary_operand(verb)),
         Shape::List => single(verb, json!([])),
-        Shape::Binary => single(verb, binary_operands(verb)),
+        Shape::Positional(_) => single(verb, positional_operands(verb)),
         Shape::Fields => single(verb, named_operands(verb)),
     }
 }
@@ -451,14 +486,16 @@ fn named_operands(verb: &str) -> Value {
 fn unary_operand(verb: &str) -> Value {
     match verb {
         "position" | "alive" => json!("self"),
-        "normalize" => json!({"vec3": [0.0, 0.0, 0.0]}),
+        "normalize" | "x" | "y" | "z" => json!({"vec3": [0.0, 0.0, 0.0]}),
+        "abs" => json!({"float": 0.0}),
         _ => json!({"bool": true}),
     }
 }
 
-fn binary_operands(verb: &str) -> Value {
+fn positional_operands(verb: &str) -> Value {
     match verb {
         "distance" => json!(["self", "self"]),
+        "vec" => json!([{"float": 0.0}, {"float": 0.0}, {"float": 0.0}]),
         _ => json!([{"float": 0.0}, {"float": 0.0}]),
     }
 }
@@ -469,8 +506,9 @@ pub(crate) fn swap_expr(current: &Value, verb: &str) -> Value {
     let (from, to) = (shape(verb_of(current)), shape(verb));
     // A named-operand expression keys its operands differently from every
     // other, so swapping to or from one starts fresh rather than carrying keys
-    // the new verb does not read.
-    if from != to || to == Shape::Fields {
+    // the new verb does not read. A key name means nothing as any other name.
+    let held_changes = (verb_of(current) == "held") != (verb == "held");
+    if from != to || to == Shape::Fields || held_changes {
         return expr_default(verb);
     }
     let body = body_of(current);
@@ -658,6 +696,54 @@ mod tests {
         assert_eq!(verb_of(&serde_json::json!({"int": 3})), "int");
         assert_eq!(verb_of(&serde_json::json!({"a": 1, "b": 2})), "");
         assert_eq!(verb_of(&Value::Null), "");
+    }
+
+    // The palette offers exactly the vocabulary the schema declares, so a
+    // verb added to the engine cannot be missing from the editor.
+    #[test]
+    fn the_palette_offers_every_verb_the_schema_declares() {
+        use concinnity_engine::ecs::schema::{Body, Described, FieldType};
+
+        fn names(ty: FieldType) -> Vec<&'static str> {
+            let FieldType::Enum(schema) = ty else {
+                panic!("not a described enum");
+            };
+            let Body::Variants(variants) = schema.body else {
+                panic!("{} is not a tagged union", schema.name);
+            };
+            variants.iter().map(|v| v.name).collect()
+        }
+        fn assert_offers(entries: &[Entry], ty: FieldType) {
+            let mut declared = names(ty);
+            let mut offered: Vec<_> = entries.iter().map(|e| e.verb).collect();
+            declared.sort_unstable();
+            offered.sort_unstable();
+            assert_eq!(offered, declared);
+        }
+        assert_offers(SOURCES, BehaviorSource::TYPE);
+        assert_offers(NODES, BehaviorNode::TYPE);
+        assert_offers(EXPRS, BehaviorExpr::TYPE);
+    }
+
+    // A vector always holds three components, so its operands are fixed rather
+    // than a list the editor can grow or shrink, and swapping it for a binary
+    // verb starts fresh.
+    #[test]
+    fn a_swap_to_or_from_held_starts_fresh() {
+        let held = swap_expr(&json!({"var": "score"}), "held");
+        assert_eq!(held, json!({"held": "Space"}));
+        let var = swap_expr(&json!({"held": "Up"}), "var");
+        assert_eq!(var, expr_default("var"));
+        let local = swap_expr(&json!({"var": "score"}), "local");
+        assert_eq!(local, json!({"local": "score"}));
+    }
+
+    #[test]
+    fn a_vector_takes_exactly_three_positional_operands() {
+        assert_eq!(shape("vec"), Shape::Positional(&["x", "y", "z"]));
+        assert_eq!(expr_default("vec")["vec"].as_array().map(Vec::len), Some(3));
+        let swapped = swap_expr(&expr_default("vec"), "add");
+        assert_eq!(swapped, expr_default("add"));
     }
 
     // Every entry carries a hint, so no palette row draws a bare verb.

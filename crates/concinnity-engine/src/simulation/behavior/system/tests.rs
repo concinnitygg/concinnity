@@ -2223,3 +2223,28 @@ fn ui_variable_commands_apply_and_republish() {
     assert_eq!(published(&world, "score"), Some(UiValue::Int(3)));
     assert_eq!(published(&world, "on"), Some(UiValue::Bool(true)));
 }
+
+// A tick reads the keys the frame's input holds, and none without input.
+#[test]
+fn a_tick_reads_the_held_keys_the_frame_input_publishes() {
+    use crate::components::{FrameInput, InputKey};
+    use crate::input::held_keys::HeldKeys;
+
+    let mut world = world_with(vec![Behavior {
+        on: BehaviorSource::Tick,
+        body: vec![BehaviorNode::If {
+            cond: BehaviorExpr::Held(InputKey::Up),
+            then: vec![set_var("up", 1, true)],
+            otherwise: Vec::new(),
+        }],
+        ..Default::default()
+    }]);
+    let mut sys = system(&mut world);
+    tick(&mut sys, &mut world, 0.016);
+    world.insert_resource(FrameInput {
+        held: HeldKeys::NONE.with(InputKey::Up),
+        ..Default::default()
+    });
+    tick(&mut sys, &mut world, 0.016);
+    assert_eq!(var(&sys, "up"), 1);
+}

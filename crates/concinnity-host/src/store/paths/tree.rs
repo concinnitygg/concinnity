@@ -27,6 +27,18 @@ const CACHE_DIR: &str = "cache";
 const RUNTIME_CACHE_SEGMENT: &str = "0";
 const BUILD_CACHE_SEGMENT: &str = "1";
 
+/// Every name a build or a run writes beside the authored files, in a tree that
+/// keeps its roots together: what a project's version control leaves out.
+pub const GENERATED: [&str; 7] = [
+    DATA_DIR,
+    COOK_LOCK_FILE,
+    CACHE_DIR,
+    SAVES_DIR,
+    SETTINGS_FILE,
+    CRASH_LOG_FILE,
+    EDITOR_SESSION_FILE,
+];
+
 /// Where a project's state lives, and what hangs off it.
 ///
 /// Built by whatever runs the process -- the dev CLI from its project

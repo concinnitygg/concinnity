@@ -287,6 +287,19 @@ fn compile_expr(expr: &BehaviorExpr, names: &mut Names<'_>, vars: &mut VarTable)
         BehaviorExpr::SelfEntity => CExpr::SelfEntity,
         BehaviorExpr::Dt => CExpr::Dt,
         BehaviorExpr::Elapsed => CExpr::Elapsed,
+        BehaviorExpr::Held(key) => CExpr::Held(*key),
+        BehaviorExpr::X(e) => CExpr::Component(0, Box::new(compile_expr(e, names, vars))),
+        BehaviorExpr::Y(e) => CExpr::Component(1, Box::new(compile_expr(e, names, vars))),
+        BehaviorExpr::Z(e) => CExpr::Component(2, Box::new(compile_expr(e, names, vars))),
+        BehaviorExpr::MakeVec(parts) => {
+            let [x, y, z] = parts.as_ref();
+            CExpr::MakeVec(Box::new([
+                compile_expr(x, names, vars),
+                compile_expr(y, names, vars),
+                compile_expr(z, names, vars),
+            ]))
+        }
+        BehaviorExpr::Abs(e) => CExpr::Abs(Box::new(compile_expr(e, names, vars))),
         BehaviorExpr::Position(e) => CExpr::Position(Box::new(compile_expr(e, names, vars))),
         BehaviorExpr::Alive(e) => CExpr::Alive(Box::new(compile_expr(e, names, vars))),
         BehaviorExpr::Normalize(e) => CExpr::Normalize(Box::new(compile_expr(e, names, vars))),
@@ -341,6 +354,14 @@ fn compile_expr(expr: &BehaviorExpr, names: &mut Names<'_>, vars: &mut VarTable)
         BehaviorExpr::Div(a, b) => {
             let (a, b) = binary(a, b, names, vars);
             CExpr::Arith(Arith::Div, a, b)
+        }
+        BehaviorExpr::Min(a, b) => {
+            let (a, b) = binary(a, b, names, vars);
+            CExpr::Arith(Arith::Min, a, b)
+        }
+        BehaviorExpr::Max(a, b) => {
+            let (a, b) = binary(a, b, names, vars);
+            CExpr::Arith(Arith::Max, a, b)
         }
         BehaviorExpr::Eq(a, b) => {
             let (a, b) = binary(a, b, names, vars);
@@ -602,6 +623,40 @@ mod tests {
             CExpr::Normalize(_)
         ));
         assert!(matches!(expr(BehaviorExpr::Not(int(1))), CExpr::Not(_)));
+        assert!(matches!(expr(BehaviorExpr::Abs(int(1))), CExpr::Abs(_)));
+        assert!(matches!(
+            expr(BehaviorExpr::X(int(1))),
+            CExpr::Component(0, _)
+        ));
+        assert!(matches!(
+            expr(BehaviorExpr::Y(int(1))),
+            CExpr::Component(1, _)
+        ));
+        assert!(matches!(
+            expr(BehaviorExpr::Z(int(1))),
+            CExpr::Component(2, _)
+        ));
+    }
+
+    #[test]
+    fn a_held_key_and_a_built_vector_compile_in_place() {
+        use crate::components::InputKey;
+        assert!(matches!(
+            expr(BehaviorExpr::Held(InputKey::Up)),
+            CExpr::Held(InputKey::Up)
+        ));
+        let built = expr(BehaviorExpr::MakeVec(Box::new([
+            BehaviorExpr::Dt,
+            BehaviorExpr::Elapsed,
+            BehaviorExpr::Float(1.0),
+        ])));
+        let CExpr::MakeVec(parts) = built else {
+            panic!("expected a built vector, got {built:?}");
+        };
+        assert!(matches!(
+            parts.as_ref(),
+            [CExpr::Dt, CExpr::Elapsed, CExpr::Lit(Val::Float(_))]
+        ));
     }
 
     #[test]
@@ -625,6 +680,14 @@ mod tests {
         assert!(matches!(
             arith(BehaviorExpr::Div(int(1), int(2))),
             Arith::Div
+        ));
+        assert!(matches!(
+            arith(BehaviorExpr::Min(int(1), int(2))),
+            Arith::Min
+        ));
+        assert!(matches!(
+            arith(BehaviorExpr::Max(int(1), int(2))),
+            Arith::Max
         ));
     }
 

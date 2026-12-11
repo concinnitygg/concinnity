@@ -58,8 +58,9 @@ use resolve::{Resolved, SourceTicks};
 pub use state::{BehaviorState, BehaviorStore, def_hash};
 
 use crate::components::{
-    Behavior, BehaviorSource, Identity, InteractEvent, Variables, VolumeEvent,
+    Behavior, BehaviorSource, FrameInput, Identity, InteractEvent, Variables, VolumeEvent,
 };
+use crate::input::held_keys::HeldKeys;
 use crate::simulation::behavior::{Program, Val, VarTable};
 use concinnity_core::fanout::{FanOut, Lent, Pooled};
 
@@ -504,6 +505,9 @@ impl BehaviorSystem {
                 vars: &self.vars,
                 dt,
                 elapsed,
+                held: ctx
+                    .resource::<FrameInput>()
+                    .map_or(HeldKeys::NONE, |i| i.held),
                 tracing,
             };
             let jobs = &jobs;

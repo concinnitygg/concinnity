@@ -12,31 +12,39 @@
 
 Create a new application in the current directory
 
-Writes a starter application to `app.jsonl`, named after the directory,
-and cooks it. A directory that already holds an application is left
-alone.
+Writes a starter application to `app.jsonl`, named after the
+directory, and a `.gitignore` for what the tools write, and cooks it.
+A directory that already holds an application is left alone.
+`--claude` also installs the Claude Code skill, as `install-skill
+claude` does.
 
 ```sh
 concinnity init
+concinnity init --claude
 ```
 
 Usage: `concinnity init [OPTIONS]`
+
+- `--claude`: Also install a skill that teaches Claude Code how to use Concinnity.
 
 ## `concinnity new`
 
 Create a new application in a new directory
 
 Creates the directory, writes a starter application to `app.jsonl` in
-it, named after the directory, and cooks it. A directory that already
-holds an application is refused.
+it, named after the directory, and a `.gitignore` for what the tools
+write, and cooks it. A directory that already holds an application is
+refused.
 
 ```sh
 concinnity new my-app
+concinnity new my-app --claude
 ```
 
 Usage: `concinnity new [OPTIONS] <PATH>`
 
 - `<PATH>`: Directory to create the project in.
+- `--claude`: Also install a skill that teaches Claude Code how to use Concinnity.
 
 ## `concinnity cook`
 
@@ -259,19 +267,39 @@ Usage: `concinnity explain [OPTIONS] <ID>`
 
 ## `concinnity docs`
 
-Regenerate the reference pages
+Print the reference: the topic list, one page, or a search
 
-Writes the asset, command line and API references from what is compiled
-into this build, so it needs no source tree.
+The asset, command line and API references come from what is compiled
+into this build, so they need no source tree and match it exactly.
+Without a TOPIC, lists every topic with a one-line summary. With one,
+prints that page. `--search` lists the pages that mention a word.
 
 ```sh
 concinnity docs
-concinnity docs --root ../engine
+concinnity docs PointLight
+concinnity docs assets
+concinnity docs cli
+concinnity docs --search collider
 ```
 
-Usage: `concinnity docs [OPTIONS]`
+Usage: `concinnity docs [OPTIONS] [TOPIC]`
 
-- `--root <ROOT>`: Directory to write the docs/ pages under. Defaults to `.`.
+- `<TOPIC>`: The page to print: an asset type such as `PointLight`, `assets` for the index of every type, `cli` or `api`. Case is ignored, and a link read off a page, such as `AppConfig.md`, names its target.
+- `--search <WORD>`: List the pages that mention WORD, ignoring case.
+
+## `concinnity install-skill`
+
+Install a skill that teaches a coding agent how to use Concinnity
+
+Run it again after upgrading to refresh the skill.
+
+```sh
+concinnity install-skill claude
+```
+
+Usage: `concinnity install-skill [OPTIONS] <TARGET>`
+
+- `<TARGET>`: The coding agent to write the skill for. One of `claude`.
 
 ## `concinnity export`
 

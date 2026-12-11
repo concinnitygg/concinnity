@@ -25,7 +25,10 @@ use super::chrome::{
     windowed_style_mask,
 };
 use super::display_mode::{self, FullscreenDisplayMode};
-use super::input::{KeyState, event_mods, key_from_mac, printable_char};
+use super::input::{
+    FocusCapture, KeyState, capture_changes, event_mods, focus_capture, key_from_mac,
+    printable_char,
+};
 use super::window_delegate::WindowSignals;
 
 unsafe extern "C" {
@@ -59,6 +62,9 @@ pub(crate) struct AppKitWindow {
     // for the preview (which lets the host own input dispatch).
     pump_events: bool,
     cursor_captured: bool,
+    // A capture asked for while the window was not key, taken once it is: a
+    // capture without focus would freeze the cursor over another application.
+    capture_pending: bool,
     // Set when the cursor is released via Escape so a subsequent left-click
     // recaptures it rather than firing a UI click event.
     recapture_on_click: bool,
@@ -114,6 +120,7 @@ impl AppKitWindow {
             title_bar,
             pump_events,
             cursor_captured: false,
+            capture_pending: false,
             recapture_on_click: false,
             ui_cursor_hidden: false,
             menu_mode: false,
@@ -176,9 +183,14 @@ impl AppKitWindow {
         if !self.pump_events {
             return;
         }
-        if self.host_window().is_none() {
+        let Some(window) = self.host_window() else {
+            return;
+        };
+        if !window.isKeyWindow() {
+            self.capture_pending = true;
             return;
         }
+        self.capture_pending = false;
         NSCursor::hide();
         // Decouple cursor position from hardware movement so deltaX/deltaY are
         // pure hardware deltas and the OS cursor stays frozen where the user
@@ -259,8 +271,20 @@ impl AppKitWindow {
             !cursor_in_client_area(cursor, window.frame(), window.contentLayoutRect());
     }
 
+    // Hold the cursor only while the window has keyboard focus: let go when
+    // focus leaves, and take a pending capture once focus arrives.
+    fn follow_focus(&mut self) {
+        let focused = self.host_window().is_some_and(|w| w.isKeyWindow());
+        match focus_capture(self.cursor_captured, self.capture_pending, focused) {
+            FocusCapture::Release => self.release_cursor(),
+            FocusCapture::Capture => self.capture_cursor(),
+            FocusCapture::Keep => {}
+        }
+    }
+
     // Show the cursor and stop accumulating mouse deltas.
     pub(crate) fn release_cursor(&mut self) {
+        self.capture_pending = false;
         if !self.cursor_captured {
             return;
         }
@@ -380,6 +404,7 @@ impl AppKitWindow {
                 }
             }
         }
+        self.follow_focus();
         // After draining this frame's events, refresh the in-engine cursor's
         // window-exit / fullscreen-confinement state.
         self.update_ui_cursor_confinement(mtm);
@@ -575,7 +600,7 @@ impl WindowControl for AppKitWindow {
     // Edge-triggered capture: capture for camera control, release while a menu
     // is open. GraphicsSystem calls this each frame in menu mode.
     fn set_camera_capture(&mut self, capture: bool) {
-        if capture == self.cursor_captured {
+        if !capture_changes(capture, self.cursor_captured, self.capture_pending) {
             return;
         }
         if capture {

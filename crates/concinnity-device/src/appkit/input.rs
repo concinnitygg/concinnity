@@ -181,6 +181,29 @@ impl KeyState {
     }
 }
 
+// What focus asks of the cursor capture this frame: a captured cursor lets go
+// when the window loses focus, and a pending capture waits for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FocusCapture {
+    Keep,
+    Capture,
+    Release,
+}
+
+pub(super) fn focus_capture(captured: bool, pending: bool, focused: bool) -> FocusCapture {
+    match (captured, pending, focused) {
+        (true, _, false) => FocusCapture::Release,
+        (false, true, true) => FocusCapture::Capture,
+        _ => FocusCapture::Keep,
+    }
+}
+
+// Whether a capture request changes anything: a pending capture counts as
+// held, so a release while it waits cancels it.
+pub(super) fn capture_changes(capture: bool, captured: bool, pending: bool) -> bool {
+    capture != (captured || pending)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,6 +229,24 @@ mod tests {
         ks.modifiers_changed(NSEventModifierFlags::empty());
         assert!(!ks.held.contains(InputKey::Control) && !ks.held.contains(InputKey::Alt));
         assert_eq!(presses(&ks).len(), 2);
+    }
+
+    #[test]
+    fn the_cursor_is_held_only_while_the_window_has_focus() {
+        assert_eq!(focus_capture(true, false, false), FocusCapture::Release);
+        assert_eq!(focus_capture(true, false, true), FocusCapture::Keep);
+        assert_eq!(focus_capture(false, true, false), FocusCapture::Keep);
+        assert_eq!(focus_capture(false, true, true), FocusCapture::Capture);
+        assert_eq!(focus_capture(false, false, true), FocusCapture::Keep);
+    }
+
+    #[test]
+    fn a_release_cancels_a_pending_capture() {
+        assert!(capture_changes(false, false, true));
+        assert!(!capture_changes(true, false, true));
+        assert!(capture_changes(true, false, false));
+        assert!(!capture_changes(false, false, false));
+        assert!(capture_changes(false, true, false));
     }
 
     #[test]

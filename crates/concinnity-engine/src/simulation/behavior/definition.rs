@@ -5,7 +5,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::components::{Scene, Screen, StoryPlayback, TriggerVolume};
+use crate::components::{InputKey, Scene, Screen, StoryPlayback, TriggerVolume};
 use crate::ecs::{AnyAsset, AudioClipHandle, Ref};
 
 /// A unit of world logic: an event source, the entities it runs against, its
@@ -81,7 +81,14 @@ pub struct Behavior {
 
 /// The event that fires a [Behavior](#behavior).
 #[derive(
-    Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize, crate::blob::BlobForm,
+    Debug,
+    Clone,
+    PartialEq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::blob::BlobForm,
+    crate::ecs::TaggedUnion,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum BehaviorSource {
@@ -165,7 +172,15 @@ pub struct BehaviorQuery {
 }
 
 /// A typed literal in a [Behavior](#behavior).
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, crate::blob::BlobForm)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::blob::BlobForm,
+    crate::ecs::TaggedUnion,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum BehaviorLiteral {
     /// A boolean.
@@ -187,9 +202,19 @@ impl Default for BehaviorLiteral {
 /// A value expression in a [Behavior](#behavior).
 ///
 /// Expressions are pure: they read state, entities, and the clock, and never
-/// change the world. Arithmetic works on both scalars and vectors, and mixing
-/// the two is a build error.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, crate::blob::BlobForm)]
+/// change the world. Arithmetic works on both scalars and vectors. Its two
+/// operands share a type, except that `mul` and `div` scale a vector by a
+/// float, so an int and a float never mix: write `{"float": 2.0}` beside a
+/// float, not `{"int": 2}`.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::blob::BlobForm,
+    crate::ecs::TaggedUnion,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum BehaviorExpr {
     /// A boolean literal.
@@ -215,11 +240,24 @@ pub enum BehaviorExpr {
     Dt,
     /// Seconds elapsed since the world started.
     Elapsed,
+    /// Whether a key is held down right now, by its [`InputKey`](#inputkey)
+    /// name (e.g. `"Up"`, `"W"`, `"Space"`). No key reads as held while a
+    /// menu freezes the world.
+    Held(InputKey),
+    /// A vector's `x` component.
+    X(Box<Self>),
+    /// A vector's `y` component.
+    Y(Box<Self>),
+    /// A vector's `z` component.
+    Z(Box<Self>),
+    /// A vector built from three float expressions, `[x, y, z]`.
+    #[serde(rename = "vec")]
+    MakeVec(Box<[Self; 3]>),
     /// World-space position of an entity. A camera answers from its own
     /// pose, everything else from its transform.
     Position(Box<Self>),
-    /// Distance between two entities, each located the way
-    /// [`Position`](BehaviorExpr::Position) locates one.
+    /// Distance between two entities, each located the way `position` locates
+    /// one.
     Distance(Box<Self>, Box<Self>),
     /// The first entity of a declared query, or none when it is empty.
     First(String),
@@ -273,6 +311,12 @@ pub enum BehaviorExpr {
     Div(Box<Self>, Box<Self>),
     /// A vector rescaled to unit length; a zero vector stays zero.
     Normalize(Box<Self>),
+    /// The absolute value of a number, or of each component of a vector.
+    Abs(Box<Self>),
+    /// The smaller of two values of the same type, per component for vectors.
+    Min(Box<Self>, Box<Self>),
+    /// The larger of two values of the same type, per component for vectors.
+    Max(Box<Self>, Box<Self>),
     /// Equality test.
     Eq(Box<Self>, Box<Self>),
     /// Inequality test.
@@ -303,7 +347,14 @@ impl Default for BehaviorExpr {
 ///
 /// Nodes are the only way a behavior changes the world. There is no unbounded
 /// loop and no recursion, so a behavior body always terminates.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, crate::blob::BlobForm)]
+#[derive(
+    Debug,
+    Clone,
+    serde::Serialize,
+    serde::Deserialize,
+    crate::blob::BlobForm,
+    crate::ecs::TaggedUnion,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum BehaviorNode {
     /// Runs `then` when `cond` holds, `else` otherwise.
@@ -474,7 +525,7 @@ pub enum BehaviorNode {
         /// The scene jumped to.
         #[serde(default)]
         scene: Option<Ref<Scene>>,
-        /// The transition. See [`SceneTransition`](crate::components::SceneTransition).
+        /// The transition.
         #[serde(default)]
         transition: crate::components::SceneTransition,
     },

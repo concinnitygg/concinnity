@@ -335,13 +335,14 @@ pub(crate) fn expr_text(value: &Value, depth: usize) -> String {
                 format!("{verb}({operand})")
             }
         }
-        Shape::Binary => {
+        Shape::Positional(names) => {
             let items = array(body);
-            let a = operand(items.first(), depth);
-            let b = operand(items.get(1), depth);
-            match infix(verb) {
-                Some(op) => format!("{a} {op} {b}"),
-                None => format!("{verb}({a}, {b})"),
+            let operands: Vec<String> = (0..names.len())
+                .map(|i| operand(items.get(i), depth))
+                .collect();
+            match (infix(verb), operands.as_slice()) {
+                (Some(op), [a, b]) => format!("{a} {op} {b}"),
+                _ => format!("{verb}({})", operands.join(", ")),
             }
         }
         Shape::Fields => {

@@ -530,7 +530,7 @@ runtime never performs it.
 | Cubemap / environment map | Equirectangular-to-cube projection, irradiance and GGX prefilter convolution, or procedural sky and star fields.          |
 | Color LUT                 | `.cube` parse into a 3D lookup payload.                                                                                  |
 | Font                      | Signed-distance-field glyph atlas rasterization with real metrics.                                                       |
-| Audio clip                | Decode and re-encode into the runtime clip payload.                                                                      |
+| Audio clip                | Validate the source decodes and store its bytes unchanged, or synthesize a `tone` into a WAV clip.                       |
 | Shader / SDF volume       | Splicing of the world's HLSL hooks into engine templates and compilation for the target backend (section 13.3).          |
 | Voxel chunk               | Palette resolution and hidden-face meshing.                                                                              |
 
@@ -2305,8 +2305,9 @@ raycast) use a per-query neighbor index rebuilt each tick: a linear scan for
 light use, a k-d tree once asks and candidates justify it, with identical answers.
 
 **Expressions:** variables, locals, bindings, named entities, self, frame delta,
-elapsed time, positions, distances, first, count, alive; arithmetic, comparison,
-and boolean logic.
+elapsed time, held keys, positions, distances, first, count, alive; vector
+components and construction; arithmetic, abs, min, max, comparison, and boolean
+logic.
 
 **Nodes:** conditionals, loops, sequencing (`after`), bindings, variable and local
 assignment, transform writes (optionally marked as a camera cut), spawn, despawn,
@@ -2892,25 +2893,34 @@ reproducible across hosts.
 
 ### 26.1 CLI
 
-| Command   | Purpose                                                            |
-| --------- | ------------------------------------------------------------------ |
-| `init`    | Create a new application in the current directory.                 |
-| `new`     | Create a new application in a new directory.                       |
-| `cook`    | Cook the application, or `-f` one file, into blobs.                |
-| `check`   | Validate every `.jsonl` file under the directory, or `-f` one.     |
-| `run`     | Cook the application first, then run it, or `-f` in memory.        |
-| `bench`   | Benchmark an application, found the way `run` finds it (25.3).     |
-| `add`     | Append assets to the application, or `-f` one file.                |
-| `rm`      | Remove an asset by handle from the application, or `-f` one file.  |
-| `list`    | List declared assets, or the systems they build.                   |
-| `explain` | Print an asset's effective entry from the expanded assets.         |
-| `export`  | Package one application for distribution (section 28).             |
-| `docs`    | Regenerate the reference pages.                                    |
-| `serve`   | Serve the API over stdio, and over HTTP with `--http` (26.2).      |
-| `version` | Print the version.                                                 |
+| Command         | Purpose                                                           |
+| --------------- | ----------------------------------------------------------------- |
+| `init`          | Create a new application in the current directory.                |
+| `new`           | Create a new application in a new directory.                      |
+| `cook`          | Cook the application, or `-f` one file, into blobs.               |
+| `check`         | Validate every `.jsonl` file under the directory, or `-f` one.    |
+| `run`           | Cook the application first, then run it, or `-f` in memory.       |
+| `bench`         | Benchmark an application, found the way `run` finds it (25.3).    |
+| `add`           | Append assets to the application, or `-f` one file.               |
+| `rm`            | Remove an asset by handle from the application, or `-f` one file. |
+| `list`          | List declared assets, or the systems they build.                  |
+| `explain`       | Print an asset's effective entry from the expanded assets.        |
+| `export`        | Package one application for distribution (section 28).            |
+| `docs`          | List the reference topics, print one, or `--search` them.         |
+| `install-skill` | Install or refresh a coding agent's skill (`claude`).             |
+| `serve`         | Serve the API over stdio, and over HTTP with `--http` (26.2).     |
+| `version`       | Print the version.                                                |
 
 A bare `cn` prints its help. `-q` / `--quiet` on any command installs no log
 output and leaves the command's own output.
+
+`install-skill claude` installs a skill that teaches Claude Code how to use
+Concinnity, and `init --claude` and `new --claude` install it as they scaffold.
+Running it again refreshes it. The skill sends Claude to `cn docs` for the
+reference, which lists the topics, prints one page or searches them, all from
+what the build compiled in, so it never goes stale against the installed CLI.
+`cn docs` only prints. The pages checked in under `docs/` come from the same
+generator through `cargo xtask docs`, a workspace task that is not shipped.
 
 Every command that works on one file takes `-f FILE`, or `--app NAME` to pick
 among several applications (5.1); with neither it uses the only application.

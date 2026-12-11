@@ -3,7 +3,7 @@
 
 /// Leading marker on every generated page. A docs viewer strips it before
 /// rendering; it warns a human (or an AI) editing the file by hand.
-pub(crate) const AUTOGEN_MARKER: &str = "<!-- Auto-generated - do not edit. -->";
+pub const AUTOGEN_MARKER: &str = "<!-- Auto-generated - do not edit. -->";
 
 // An entry in the index table of contents: a type's name (and route) plus its
 // one-line summary.

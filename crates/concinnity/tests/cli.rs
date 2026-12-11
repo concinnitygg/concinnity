@@ -601,28 +601,23 @@ fn add_without_an_application_names_app_jsonl() {
 }
 
 // `concinnity docs` renders the rustdoc compiled into the binary, so it needs
-// neither an application nor the engine's sources: an empty directory gets the whole
-// reference.
+// neither an application nor the engine's sources, and it only ever prints.
 #[test]
-fn docs_writes_the_reference_pages() {
+fn docs_lists_and_searches_the_topics_without_writing() {
     let project = Project::empty();
-    let root = project.path().to_string_lossy().into_owned();
-    let out = project.cn(&["docs", "--root", &root]);
+    let out = project.cn(&["docs"]);
     expect_ok(&out, "concinnity docs");
+    let list = stdout(&out);
+    for row in ["\n  TextLabel ", "\n  SettingKey ", "\n  cli ", "\n  api "] {
+        assert!(list.contains(row), "no {row:?} row in:\n{list}");
+    }
 
-    assert!(stdout(&out).contains("asset pages in"), "{}", stdout(&out));
-    let pages = project.path().join("docs").join("assets");
-    assert!(pages.join("TextLabel.md").exists(), "no TextLabel page");
-    assert!(pages.join("Window.md").exists(), "no Window page");
-    assert!(
-        pages.join("MainMenuItem.md").exists(),
-        "no MainMenuItem page"
-    );
-    assert!(pages.join("SettingKey.md").exists(), "no SettingKey page");
-    let docs = project.path().join("docs");
-    assert!(!docs.join("settings").exists(), "a settings directory");
-    assert!(docs.join("cli.md").exists(), "no command line page");
-    assert!(docs.join("api.md").exists(), "no API page");
+    let out = project.cn(&["docs", "--search", "collider"]);
+    expect_ok(&out, "concinnity docs --search");
+    assert!(stdout(&out).contains("\n  Prop "), "{}", stdout(&out));
+
+    let entries = std::fs::read_dir(project.path()).expect("read the project");
+    assert_eq!(entries.count(), 0, "docs wrote into the project");
 }
 
 // Export refuses a target that is not the host before it builds anything, so
@@ -684,6 +679,61 @@ fn init_skips_a_directory_that_already_has_an_application() {
     let out = project.cn(&["init"]);
     expect_ok(&out, "concinnity init");
     assert!(stdout(&out).contains("skipping init"), "{}", stdout(&out));
+}
+
+// `--claude` writes the skill even when the application step is skipped, which
+// is how an existing project gets it.
+#[test]
+fn init_with_claude_writes_the_skill_beside_an_existing_application() {
+    let project = Project::empty();
+    project.write("apps/hello.jsonl", HELLO_APP);
+
+    let out = project.cn(&["init", "--claude"]);
+    expect_ok(&out, "concinnity init --claude");
+    let skill = std::fs::read_to_string(project.path().join(".claude/skills/concinnity/SKILL.md"))
+        .expect("no skill written");
+    assert!(skill.starts_with("---\nname: concinnity\n"), "{skill}");
+    assert!(stdout(&out).contains("skipping init"), "{}", stdout(&out));
+
+    let out = project.cn(&["init", "--claude"]);
+    expect_ok(&out, "concinnity init --claude again");
+    assert!(stdout(&out).contains("up to date"), "{}", stdout(&out));
+}
+
+// `install-skill claude` installs the skill in any directory, application or not, and
+// a second run leaves it as it is.
+#[test]
+fn install_skill_claude_writes_the_skill_without_an_application() {
+    let project = Project::empty();
+
+    let out = project.cn(&["install-skill", "claude"]);
+    expect_ok(&out, "concinnity install-skill claude");
+    assert!(stdout(&out).contains("Created"), "{}", stdout(&out));
+    assert!(
+        project
+            .path()
+            .join(".claude/skills/concinnity/SKILL.md")
+            .is_file()
+    );
+    assert!(!project.path().join("app.jsonl").exists());
+
+    let out = project.cn(&["install-skill", "claude"]);
+    expect_ok(&out, "concinnity install-skill claude again");
+    assert!(stdout(&out).contains("up to date"), "{}", stdout(&out));
+}
+
+// One page goes to stdout, and nothing is written.
+#[test]
+fn docs_prints_one_topic() {
+    let project = Project::empty();
+    let out = project.cn(&["docs", "appconfig"]);
+    expect_ok(&out, "concinnity docs appconfig");
+    assert!(stdout(&out).contains("\n# AppConfig\n"), "{}", stdout(&out));
+    assert!(!project.path().join("docs").exists());
+
+    let out = project.cn(&["docs", "NoSuchPage"]);
+    assert!(!out.status.success(), "an unknown topic should fail");
+    assert!(stderr(&out).contains("NoSuchPage"), "{}", stderr(&out));
 }
 
 // The full scaffold: a new directory, the starter application written into it,
