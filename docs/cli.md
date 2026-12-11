@@ -362,8 +362,8 @@ the workspace's `vendor/` directory, or a per-user one outside a
 workspace. A source build needs git, cmake and ninja, and Tint's build
 also needs python3. dxc compiles the engine's shaders on first use and
 for `export`, and Tint translates them to WGSL for WebGPU; the SDKs'
-libraries are staged into the runtime directory that `run`, `bench` and
-`concinnity-editor` load from and `export` bundles. A component whose
+libraries are staged into the runtime directory that `run` and `bench`
+load from and `export` bundles. A component whose
 terms are an agreement asks for them to be accepted first;
 `--accept-licenses` accepts them without asking.
 

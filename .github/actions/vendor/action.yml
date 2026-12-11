@@ -18,7 +18,7 @@ runs:
           vendor
           !vendor/.build
           !vendor/vulkan-validation-*
-        key: vendor-${{ runner.os }}-${{ runner.arch }}-${{ inputs.components }}-${{ hashFiles('crates/concinnity-dev/src/vendor/tools.rs', 'crates/concinnity-dev/src/vendor/source_build.rs') }}
+        key: vendor-${{ runner.os }}-${{ runner.arch }}-${{ inputs.components }}-${{ hashFiles('crates/concinnity-cli/src/vendor/tools.rs', 'crates/concinnity-cli/src/vendor/source_build.rs') }}
 
     - name: Restore Vendored Layers
       id: restore-layers
@@ -26,7 +26,7 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: vendor/vulkan-validation-*
-        key: vendor-layers-${{ runner.os }}-${{ runner.arch }}-${{ inputs.layers }}-${{ hashFiles('crates/concinnity-dev/src/vendor/layers.rs') }}
+        key: vendor-layers-${{ runner.os }}-${{ runner.arch }}-${{ inputs.layers }}-${{ hashFiles('crates/concinnity-cli/src/vendor/layers.rs') }}
 
     - name: Install Ninja
       if: runner.os != 'Windows' && steps.restore.outputs.cache-hit != 'true'

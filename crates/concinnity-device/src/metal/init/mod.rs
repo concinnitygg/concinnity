@@ -458,10 +458,9 @@ impl WorldReload for MtlContext {
     }
 
     // The swapchain config this live context can hot-swap a new world onto: the
-    // ring depth plus the HDR-output request it was built with. A live
-    // `concinnity-editor` reload reuses this backend (via `reload_world`) only
-    // when the new world's `swapchain_config` matches; otherwise the swap does
-    // a full rebuild.
+    // ring depth plus the HDR-output request it was built with. A live world
+    // swap reuses this backend (via `reload_world`) only when the new world's
+    // `swapchain_config` matches; otherwise the swap does a full rebuild.
     fn hot_swap_config(&self) -> Option<SwapchainConfig> {
         Some(self.hw.swapchain_config)
     }

@@ -1,4 +1,4 @@
-//! Reading the verbs the editor serves from their `tools/list` entries.
+//! Reading the verbs the session serves from their `tools/list` entries.
 
 use serde_json::{Map, Value};
 

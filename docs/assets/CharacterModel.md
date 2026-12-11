@@ -13,7 +13,7 @@ model by this name exactly as it would a `SkinnedMesh`. Lower levels of
 detail come from `lod_levels`, as on a `SkinnedMesh`.
 
 The source's extra shape keys (ones the schema does not list) are
-imported and appear under the editor panel's "Other" section.
+imported and appear under the shape panel's trailing "Other" section.
 
 ## Parameters
 

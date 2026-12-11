@@ -384,7 +384,7 @@ struct Reservation {
 }
 
 // The allocator behind every pooled buffer and image. See the module comment.
-// Clone is handle semantics: clones share one pool, so a live editor reload
+// Clone is handle semantics: clones share one pool, so a live world swap
 // hands the outgoing context's allocator to its successor and the rebuilt
 // world places into the blocks the old world's leases release.
 #[derive(Clone)]

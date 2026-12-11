@@ -1,12 +1,12 @@
-//! The clapper-board mark from the editor's icon, laid on every face of a box
-//! as raw geometry: eight slats in two rows over the board below them. The
-//! polygons are the icon's own, in its units, and are re-laid per face onto
-//! the box's surface, along with a frame that traces the box's edges.
+//! A clapper-board mark, laid on every face of a box as raw geometry: eight
+//! slats in two rows over the board below them. The polygons are the mark's
+//! own, in its units, and are re-laid per face onto the box's surface, along
+//! with a frame that traces the box's edges.
 
 use concinnity::bake::{Mesh, VertexData};
 use concinnity_core::math::SaturatingFrom;
 
-// The mark's polygons in the icon's units, y down: the upper and lower rows
+// The mark's polygons in its own units, y down: the upper and lower rows
 // of slats, then the board. Every polygon is convex.
 const SLATS: [[[f32; 2]; 4]; 8] = [
     [[14.0, 92.0], [37.0, 102.0], [23.0, 109.0], [0.0, 99.0]],
@@ -77,7 +77,7 @@ pub(crate) fn mark_on_box(half_extent: f32, span: f32, lift: f32) -> Mesh {
         f32::midpoint(MARK_MIN[0], MARK_MAX[0]),
         f32::midpoint(MARK_MIN[1], MARK_MAX[1]),
     ];
-    // The icon's y runs down the page; the face's runs up it.
+    // The mark's y runs down the page; the face's runs up it.
     let on_face = |p: [f32; 2]| [(p[0] - center[0]) * scale, (center[1] - p[1]) * scale];
 
     let mut sheet = FaceSheet::new(half_extent, lift);

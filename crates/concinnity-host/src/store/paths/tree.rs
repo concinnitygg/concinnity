@@ -22,21 +22,19 @@ pub const SAVES_DIR: &str = "saves";
 /// The settings record's name, a file in the writable root.
 pub const SETTINGS_FILE: &str = "settings";
 const CRASH_LOG_FILE: &str = "crash.log";
-const EDITOR_SESSION_FILE: &str = "editor";
 const CACHE_DIR: &str = "cache";
 const RUNTIME_CACHE_SEGMENT: &str = "0";
 const BUILD_CACHE_SEGMENT: &str = "1";
 
 /// Every name a build or a run writes beside the authored files, in a tree that
 /// keeps its roots together: what a project's version control leaves out.
-pub const GENERATED: [&str; 7] = [
+pub const GENERATED: [&str; 6] = [
     DATA_DIR,
     COOK_LOCK_FILE,
     CACHE_DIR,
     SAVES_DIR,
     SETTINGS_FILE,
     CRASH_LOG_FILE,
-    EDITOR_SESSION_FILE,
 ];
 
 /// Where a project's state lives, and what hangs off it.
@@ -185,12 +183,6 @@ impl StateTree {
         self.writable_root().join(CRASH_LOG_FILE)
     }
 
-    /// The editor's session store: the per-project state an editor run carries
-    /// between launches, which is state rather than cache.
-    pub fn editor_session_path(&self) -> PathBuf {
-        self.writable_root().join(EDITOR_SESSION_FILE)
-    }
-
     /// The segment a running application writes: one container holding every
     /// regenerable artifact it produces for its own later launches, indexed by
     /// producer and key.
@@ -266,7 +258,6 @@ mod tests {
         assert_eq!(tree.saves_dir(), root.join("saves"));
         assert_eq!(tree.settings_path(), root.join("settings"));
         assert_eq!(tree.crash_log_path(), root.join("crash.log"));
-        assert_eq!(tree.editor_session_path(), root.join("editor"));
         assert_eq!(tree.runtime_cache_path(), root.join("cache").join("0"));
         assert_eq!(tree.build_cache_path(), root.join("cache").join("1"));
     }
@@ -303,7 +294,6 @@ mod tests {
         assert_eq!(tree.saves_dir(), writable.join("saves"));
         assert_eq!(tree.settings_path(), writable.join("settings"));
         assert_eq!(tree.crash_log_path(), writable.join("crash.log"));
-        assert_eq!(tree.editor_session_path(), writable.join("editor"));
         assert_eq!(tree.runtime_cache_path(), writable.join("cache").join("0"));
 
         assert_eq!(tree.data_dir(), content.join("data"));
@@ -364,7 +354,6 @@ mod tests {
         assert_eq!(tree.cook_lock_path(), out.join(COOK_LOCK_FILE));
         assert_eq!(tree.settings_path(), out.join("settings"));
         assert_eq!(tree.saves_dir(), out.join("saves"));
-        assert_eq!(tree.editor_session_path(), out.join("editor"));
         // Both segments follow without a cache root of their own, which is what
         // keeps a `cache/` out of the project root.
         assert_eq!(tree.runtime_cache_path(), out.join("cache").join("0"));

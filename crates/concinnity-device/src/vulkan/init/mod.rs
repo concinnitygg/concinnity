@@ -745,14 +745,14 @@ impl WorldReload for VkContext {
     }
 
     // The swapchain config this live backend can hot-swap a world onto. A live
-    // editor reload reuses this backend in place (via `reload_world`) only when
-    // the new world's `swapchain_config` matches; otherwise the swap does a full
-    // rebuild (recreating the window).
+    // world swap reuses this backend in place (via `reload_world`) only when
+    // the new world's `swapchain_config` matches; otherwise the swap does a
+    // full rebuild (recreating the window).
     fn hot_swap_config(&self) -> Option<SwapchainConfig> {
         Some(self.hw.swapchain_config)
     }
 
-    // Rebuild this world's content in place for a live editor edit: free the old
+    // Rebuild this world's content in place for a live world edit: free the old
     // content into the shared allocator, build a successor on the same hardware and
     // swapchain, and replace `self` with it. Only called when the swapchain config
     // matches. On failure the old world is already gone and `self` keeps the

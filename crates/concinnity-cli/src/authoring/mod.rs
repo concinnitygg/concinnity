@@ -1,0 +1,20 @@
+// In-memory world authoring + build orchestration.
+//
+// The add / rm / check / build operations on a .jsonl file, plus the templates
+// bridge, used by this crate's `command` layer and the API.
+
+mod add;
+mod build;
+mod check;
+mod rm;
+mod template_spec;
+
+pub(crate) use add::add_to_path;
+pub(crate) use build::{
+    build_world_file, build_world_file_as, build_world_file_for, build_world_from_path,
+    build_world_from_str,
+};
+pub(crate) use check::{
+    ValidationFailed, check_at_path, report_validation_errors, validation_failed,
+};
+pub(crate) use rm::rm_at_path;

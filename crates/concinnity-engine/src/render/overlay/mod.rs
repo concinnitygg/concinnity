@@ -375,9 +375,9 @@ impl OverlaySystem {
             .any(|s| s.follow_cursor && s.visible && s.tint[3] > 0.0);
         let want_ui_cursor = menu_cursor && !cursor.outside_window;
         if want_ui_cursor {
-            // The `concinnity-editor` HUD switches the silhouette to a resize
-            // cursor over a panel edge; every other cursor stays the arrow (the
-            // default absence).
+            // An external driver such as an editor HUD switches the silhouette
+            // to a resize cursor over a panel edge; every other cursor stays
+            // the arrow (the default absence).
             let cursor_shape = ctx.resource::<DesiredCursor>().map_or_default(|c| c.0);
             cursor::build_cursor_calls_into(
                 &mut self.buffer,

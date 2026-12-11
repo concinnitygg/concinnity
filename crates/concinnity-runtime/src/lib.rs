@@ -7,7 +7,7 @@
 //! gilrs gamepads and the file stores behind saves and settings. It also
 //! installs crash capture and the allocator. Depends on concinnity-engine,
 //! concinnity-host and concinnity-device (no concinnity-cook, no image
-//! decoders). A host that edits a running world (concinnity-dev) does it
+//! decoders). A host that edits a running world (concinnity-cli) does it
 //! through [`live_edit`]; everything else it drives is the ordinary host API.
 
 // The run loop, its frame drivers and the `cn run` / shipped-player entry.

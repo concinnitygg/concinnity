@@ -1,4 +1,4 @@
-//! The tour's cases, each one part of the pass over the editor's verbs.
+//! The tour's cases, each one part of the pass over the session's verbs.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,7 +46,7 @@ const STEPPED: [&str; 10] = [
     "shutdown",
 ];
 
-/// The editor the cases drive, and what its verbs offer.
+/// The session the cases drive, and what its verbs offer.
 pub(crate) struct Tour<'a> {
     driver: &'a Driver,
     project: &'a TempTree,

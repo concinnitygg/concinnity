@@ -1,8 +1,8 @@
-//! concinnity: the dev CLI binary, built by the `editor` feature.
+//! concinnity: the dev CLI binary, built by the `cli` feature.
 //!
 //! One file, owning what a process owns -- where the project keeps its state,
 //! and the crash hooks. The command line it reads and every command's actual
-//! work live in concinnity-dev.
+//! work live in concinnity-cli.
 
 use std::path::PathBuf;
 
@@ -12,14 +12,14 @@ fn main() -> std::process::ExitCode {
     // Parses argv, and on macOS may replace this process image to bring up
     // Metal validation, so nothing above it may spawn a thread.
     // SAFETY: the first thing `main` does, before any thread starts.
-    let invocation = unsafe { concinnity_dev::cli::Invocation::from_args() };
+    let invocation = unsafe { concinnity_cli::cli::Invocation::from_args() };
 
     // Where this run reads and writes. Resolved before the crash hooks, so a
     // report written from here on lands in the project rather than nowhere,
     // and handed to the dev library, which builds and runs against it.
     let tree = project_tree();
     player::install_crash_hooks(Some(&tree.crash_log_path()));
-    concinnity_dev::project::open(tree.clone());
+    concinnity_cli::project::open(tree.clone());
 
     // Printed with Display rather than the Debug a returned error gets, so a
     // multi-line report such as a shader diagnostic reads as written.
@@ -41,10 +41,10 @@ fn project_tree() -> player::StateTree {
 
 #[cfg(test)]
 mod tests {
-    // `cn run -f` and `concinnity-editor` report heap figures through the
-    // editor's health output, which the probe harness reads. They come from the
-    // library's counting allocator; without it the CLI would run correctly
-    // while reporting no memory at all.
+    // `cn serve` reports heap figures through the API's memory and profile
+    // verbs, which the probe harness reads. They come from the library's
+    // counting allocator; without it the CLI would run correctly while
+    // reporting no memory at all.
     #[test]
     fn the_dev_cli_tracks_its_own_heap() {
         const MIB: usize = 1 << 20;
@@ -90,7 +90,6 @@ mod tests {
         assert_eq!(tree.cook_lock_path().parent(), Some(root));
         assert_eq!(tree.settings_path(), root.join("settings"));
         assert_eq!(tree.crash_log_path(), root.join("crash.log"));
-        assert_eq!(tree.editor_session_path(), root.join("editor"));
         assert_eq!(tree.build_cache_path(), root.join("cache").join("1"));
         assert_eq!(tree.runtime_cache_path(), root.join("cache").join("0"));
     }

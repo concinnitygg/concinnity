@@ -13,7 +13,7 @@ An agent-friendly graphics application SDK.
 
 #### Client SDK
 
-- Editor with graphical, command-line, and MCP interfaces
+- Command-line and MCP interfaces
 - DirectX 12, Metal, and Vulkan rendering
 - DLSS, FSR, XeSS, and MetalFX upscaling
 

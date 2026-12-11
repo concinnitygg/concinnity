@@ -204,16 +204,16 @@ pub fn name_of(id: AssetId) -> Option<String> {
 
 /// Snapshot every interned name on the current thread, indexed by `AssetId`.
 /// Because ids are assigned in a .jsonl file declaration order, `table[id]` is
-/// the declared name for that id. Used by the editor's debug module to remap
-/// runtime `AssetId`s back to their declared names.
+/// the declared name for that id. The API reads it to remap runtime
+/// `AssetId`s back to their declared names.
 pub fn name_table() -> Vec<String> {
     with_table(|i| i.names().map(str::to_string).collect())
 }
 
 /// Install a recorded (id, name) table into an EMPTY interner, so a process
-/// that loads prebuilt blobs (the editor booting without an in-process cook)
-/// resolves names to the ids the build baked. Ids may be sparse; unrecorded
-/// slots hold an empty name, which no authored asset can carry. Returns false
+/// that loads prebuilt blobs (without an in-process cook) resolves names to
+/// the ids the build baked. Ids may be sparse; unrecorded slots hold an empty
+/// name, which no authored asset can carry. Returns false
 /// (and changes nothing) when the interner already holds names -- an in-process
 /// cook has primed it authoritatively.
 pub fn prime_name_table(pairs: &[(u32, String)]) -> bool {

@@ -407,11 +407,11 @@ dependencies = [
 
 [[package]]
 name = "concinnity"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
+ "concinnity-cli",
  "concinnity-cook",
  "concinnity-core",
- "concinnity-dev",
  "concinnity-engine",
  "concinnity-host",
  "concinnity-runtime",
@@ -422,8 +422,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "concinnity-cli"
+version = "0.20.2"
+dependencies = [
+ "anstyle-query",
+ "clap",
+ "concinnity-cook",
+ "concinnity-core",
+ "concinnity-device",
+ "concinnity-engine",
+ "concinnity-host",
+ "concinnity-runtime",
+ "concinnity-shader",
+ "concinnity-testing",
+ "concinnity-toolchain",
+ "flate2",
+ "libc",
+ "lzma-rust2",
+ "notify",
+ "png",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "terminal_size",
+ "tracing",
+ "tracing-subscriber",
+ "zip",
+]
+
+[[package]]
 name = "concinnity-cook"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "basisu",
  "bytemuck",
@@ -455,7 +487,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-core"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "libm",
  "serde",
@@ -465,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-derive"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -473,45 +505,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "concinnity-dev"
-version = "0.20.1"
-dependencies = [
- "anstyle-query",
- "clap",
- "concinnity-cook",
- "concinnity-core",
- "concinnity-device",
- "concinnity-engine",
- "concinnity-host",
- "concinnity-runtime",
- "concinnity-shader",
- "concinnity-testing",
- "concinnity-toolchain",
- "flate2",
- "libc",
- "lzma-rust2",
- "notify",
- "objc2 0.6.5",
- "objc2-app-kit",
- "objc2-foundation",
- "png",
- "rayon",
- "rfd",
- "serde",
- "serde_json",
- "sha2",
- "tar",
- "tempfile",
- "terminal_size",
- "tracing",
- "tracing-subscriber",
- "windows",
- "zip",
-]
-
-[[package]]
 name = "concinnity-device"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "ash",
  "block2",
@@ -549,7 +544,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-engine"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "bcdec_rs",
  "bytemuck",
@@ -573,7 +568,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-ffi"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "cbindgen",
  "concinnity-engine",
@@ -587,7 +582,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-host"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "ciborium",
  "concinnity-core",
@@ -607,7 +602,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-runtime"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "concinnity-core",
  "concinnity-device",
@@ -640,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-shader"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "concinnity-core",
  "concinnity-testing",
@@ -659,7 +654,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-toolchain"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "concinnity-core",
  "concinnity-testing",
@@ -668,7 +663,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-web"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "concinnity-engine",
  "concinnity-host",
@@ -1932,7 +1927,6 @@ dependencies = [
  "objc2-core-video",
  "objc2-foundation",
  "objc2-quartz-core",
- "objc2-uniform-type-identifiers",
 ]
 
 [[package]]
@@ -2191,16 +2185,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "objc2-uniform-type-identifiers"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7902ac02859fc1f7045f8b598c63f1ae0cc7efeaa06a9bc9f3d9a3c955974fa4"
-dependencies = [
- "objc2 0.6.5",
- "objc2-foundation",
-]
-
-[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2249,12 +2233,6 @@ name = "pastey"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
-
-[[package]]
-name = "percent-encoding"
-version = "2.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pin-project-lite"
@@ -2500,31 +2478,6 @@ name = "renderdoc-sys"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
-
-[[package]]
-name = "rfd"
-version = "0.18.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4b9d4857b10297ffb0f64cae711e983a7aeaee561848d56d429d3858bd8ed93"
-dependencies = [
- "block2",
- "dispatch2",
- "js-sys",
- "libc",
- "log",
- "objc2 0.6.5",
- "objc2-app-kit",
- "objc2-core-foundation",
- "objc2-foundation",
- "objc2-uniform-type-identifiers",
- "percent-encoding",
- "pollster",
- "raw-window-handle",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "windows-sys",
-]
 
 [[package]]
 name = "rle-decode-fast"
@@ -3746,7 +3699,7 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "clap",
- "concinnity-dev",
+ "concinnity-cli",
  "concinnity-testing",
 ]
 

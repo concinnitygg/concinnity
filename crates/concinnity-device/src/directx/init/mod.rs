@@ -476,7 +476,7 @@ impl DxContext {
     }
 }
 
-// A live editor reload hands over the hardware and swapchain (HDR was already
+// A live world swap hands over the hardware and swapchain (HDR was already
 // negotiated on the unchanged swapchain, so `setup` is skipped). Otherwise
 // `setup` negotiates HDR: a capable adapter + a `true` toggle yields a
 // `RGBA16Float` scRGB swapchain, else `hw.hdr_mode` is `Sdr`.
@@ -540,10 +540,9 @@ impl WorldReload for DxContext {
         self.hot_reload.flag()
     }
 
-    // The swapchain config this live context was built with. A live
-    // `concinnity-editor` reload reuses this backend (via `reload_world`) only
-    // when the new world's `swapchain_config` matches; otherwise the swap does
-    // a full rebuild.
+    // The swapchain config this live context was built with. A live world swap
+    // reuses this backend (via `reload_world`) only when the new world's
+    // `swapchain_config` matches; otherwise the swap does a full rebuild.
     fn hot_swap_config(&self) -> Option<SwapchainConfig> {
         Some(self.hw.swapchain_config)
     }

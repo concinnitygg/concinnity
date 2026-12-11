@@ -1,8 +1,8 @@
 //! End to end: one process opening and closing sessions, the way
-//! `concinnity serve` does. A world is opened bare and under the editor, stepped,
-//! asked a few verbs and closed, over and over; then an application is cooked and
-//! played, a session loses its device, and another opens after it. Last, a
-//! spawned server does the same over its pipes.
+//! `concinnity serve` does. A world is opened, stepped, asked a few verbs and
+//! closed, over and over; then an application is cooked and played, a session
+//! loses its device, and another opens after it. Last, a spawned server does
+//! the same over its pipes.
 //!
 //! Each session must log no errors and leave the process no project, and the heap
 //! must settle once the first round has filled the process's caches. A host that
@@ -16,7 +16,7 @@ use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
-use concinnity::dev::{Driver, Session, SessionEnd, SessionSpec, Source, Ui};
+use concinnity::dev::{Driver, Session, SessionEnd, SessionSpec, Source};
 use concinnity_engine::render::frame::submit::lose_device_on_next_draw;
 use concinnity_testing::TempTree;
 use concinnity_testing::suite::{self, Report};
@@ -51,7 +51,7 @@ fn run() -> Report {
     let project = TempTree::new();
     project.write(APP, WORLD.as_bytes());
     let mut report = Report::default();
-    if let Err(e) = Session::open(spec(project.path(), Ui::Bare)).and_then(|s| s.run(|_| ()))
+    if let Err(e) = Session::open(spec(project.path())).and_then(|s| s.run(|_| ()))
         && let Some(why) = no_renderer(&e)
     {
         return Report::skipped(why);
@@ -59,10 +59,8 @@ fn run() -> Report {
 
     let mut settled = None;
     for round in 1..=ROUNDS {
-        for (ui, name) in [(Ui::Bare, "bare"), (Ui::Editor, "editor")] {
-            let ran = visit(spec(project.path(), ui));
-            report.check(format!("round_{round}_{name}"), ran);
-        }
+        let ran = visit(spec(project.path()));
+        report.check(format!("round_{round}"), ran);
         let live = concinnity::memory::stats().map(|stats| stats.live_bytes);
         let settled = *settled.get_or_insert(live);
         report.check(format!("round_{round}_heap"), heap_held(settled, live));
@@ -70,15 +68,15 @@ fn run() -> Report {
     let app = SessionSpec::new(project.path(), Source::App(None));
     report.check("cooks_and_plays_the_application", visit(app));
     report.check("loses_its_device", lose_device(project.path()));
-    let next = visit(spec(project.path(), Ui::Bare));
+    let next = visit(spec(project.path()));
     report.check("opens_after_a_lost_device", next);
     report.check("a_spawned_server", server::drive(project.path()));
     report.check("one_session_per_gpu", one_per_gpu(project.path()));
     report
 }
 
-fn spec(project: &Path, ui: Ui) -> SessionSpec {
-    SessionSpec::new(project, Source::File(APP.into())).with_ui(ui)
+fn spec(project: &Path) -> SessionSpec {
+    SessionSpec::new(project, Source::File(APP.into()))
 }
 
 // Open a session, draw, call verbs that read and one that writes, and close it.
@@ -106,7 +104,7 @@ fn use_session(driver: &Driver) -> Result<(), String> {
 }
 
 fn lose_device(project: &Path) -> Result<(), String> {
-    let ran = Session::open(spec(project, Ui::Bare))
+    let ran = Session::open(spec(project))
         .and_then(|session| {
             session.run(|driver| {
                 driver.frames(1)?;
@@ -129,14 +127,14 @@ fn lose_device(project: &Path) -> Result<(), String> {
 // GPU in turn, until the server is killed with it open.
 fn one_per_gpu(project: &Path) -> Result<(), String> {
     let mut server = server::Spawned::start(project)?;
-    let refused = Session::open(spec(project, Ui::Bare))
+    let refused = Session::open(spec(project))
         .and_then(|session| session.run(|_| server.open()))
         .map_err(|e| did_not_run(&e))?;
     in_use(refused.value)?;
     server.open()?;
-    in_use(Session::open(spec(project, Ui::Bare)).map_err(|e| e.to_string()))?;
+    in_use(Session::open(spec(project)).map_err(|e| e.to_string()))?;
     server.kill()?;
-    visit(spec(project, Ui::Bare))
+    visit(spec(project))
 }
 
 fn in_use<T>(opened: Result<T, String>) -> Result<(), String> {
@@ -152,7 +150,7 @@ fn did_not_run(e: &io::Error) -> String {
 }
 
 fn no_project() -> Result<(), String> {
-    match concinnity_dev::project::tree() {
+    match concinnity_cli::project::tree() {
         None => Ok(()),
         Some(tree) => Err(format!("a project is still open: {tree:?}")),
     }

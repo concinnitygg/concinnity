@@ -1,4 +1,4 @@
-//! End to end: the editor over a world that turns on every optional render
+//! End to end: a session over a world that turns on every optional render
 //! feature, driven through its verbs. Each quality toggle and knob is
 //! stepped through a full cycle of its options, every view mode is shown,
 //! every show flag is turned off and back on, the window is presented in each
@@ -7,7 +7,7 @@
 //! frames are captured along the way. The verbs and their choices come from the
 //! app's own `tools/list`, so a new one joins the tour as it is added.
 //!
-//! A suite: the editor runs once, in this process on its main thread, in a
+//! A suite: the session runs once, in this process on its main thread, in a
 //! temp project holding the world, so it starts from default settings and the
 //! ones it persists stay there. Frames draw only when a case asks for them.
 //! Each part of the tour is a case reported by name, and any error the app logs
@@ -23,7 +23,7 @@ mod world;
 
 use std::process::ExitCode;
 
-use concinnity::dev::{Session, SessionSpec, Source, Ui};
+use concinnity::dev::{Session, SessionSpec, Source};
 use concinnity_testing::TempTree;
 use concinnity_testing::suite::{self, Report};
 use session_support::{no_errors, no_renderer};
@@ -43,7 +43,7 @@ fn run() -> Report {
 
     let project = TempTree::new();
     let world = world::write(&project);
-    let spec = SessionSpec::new(project.path(), Source::File(world)).with_ui(Ui::Editor);
+    let spec = SessionSpec::new(project.path(), Source::File(world));
     let ran = Session::open(spec).and_then(|session| {
         session.run(|driver| match driver.frames(WARMUP_FRAMES) {
             Ok(()) => {
@@ -66,7 +66,7 @@ fn run() -> Report {
         Err(e) => no_renderer(&e).map_or_else(
             || {
                 let mut report = Report::default();
-                report.check("starts", Err(format!("the editor did not start: {e}")));
+                report.check("starts", Err(format!("the session did not start: {e}")));
                 report
             },
             Report::skipped,

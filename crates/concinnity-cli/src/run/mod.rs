@@ -1,0 +1,207 @@
+//! The `cn run` / `cn bench` paths: a file named with `-f` compiled fully in
+//! memory and hot-reloaded, or the project's application cooked and its blobs
+//! played back. `web` runs the application's web build in a browser instead.
+
+pub(crate) mod web;
+
+use concinnity_engine::launch::{LaunchArgs, LaunchRequest};
+use concinnity_host::store::paths::StateTree;
+use concinnity_runtime::Runtime;
+use concinnity_runtime::runloop::RunEnd;
+
+use crate::command::{Target, Verbosity};
+use crate::frame_hook::FrameHook;
+use crate::hot_reload::HotReloadDriver;
+use std::path::{Path, PathBuf};
+
+/// Where a run's assets come from.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RunSource {
+    /// The named file, compiled in memory.
+    Named(PathBuf),
+    /// The blobs a cook left in the project's `data/`, with no application to
+    /// cook.
+    Cooked,
+    /// The project's application, cooked into `data/` before it plays.
+    CookFirst(PathBuf),
+}
+
+impl RunSource {
+    /// What `target` names in the open project `tree`.
+    pub(crate) fn find(target: Target<'_>, tree: &StateTree) -> std::io::Result<Self> {
+        Self::of(
+            target,
+            concinnity_host::store::blob::primary_in(&tree.data_dir()).is_file(),
+        )
+    }
+
+    // An application always cooks first, so the run plays what it says. Blobs
+    // play as they are only when there is no application to cook them from.
+    fn of(target: Target<'_>, cooked: bool) -> std::io::Result<Self> {
+        match target.find()? {
+            Some(path) if target.file.is_some() => Ok(Self::Named(path)),
+            Some(path) => Ok(Self::CookFirst(path)),
+            None if cooked => Ok(Self::Cooked),
+            None => Err(crate::command::no_application()),
+        }
+    }
+
+    /// The .jsonl file behind the run, if there is one.
+    pub(crate) fn file(&self) -> Option<&Path> {
+        match self {
+            Self::Named(path) | Self::CookFirst(path) => Some(path),
+            Self::Cooked => None,
+        }
+    }
+
+    /// A runtime holding this source's world, cooked first when it is an
+    /// application, and ready to start.
+    pub(crate) fn load(&self, launch: LaunchRequest, tree: &StateTree) -> std::io::Result<Runtime> {
+        if let Self::Named(path) = self {
+            return interpreted(launch, path);
+        }
+        self.cook()?;
+        let mut runtime = Runtime::new().in_tree(tree.clone()).with_launch(launch);
+        runtime.load_blob()?;
+        Ok(runtime)
+    }
+
+    fn cook(&self) -> std::io::Result<()> {
+        match self {
+            Self::CookFirst(path) => crate::command::cook_path(path, Verbosity::Normal),
+            Self::Named(_) | Self::Cooked => Ok(()),
+        }
+    }
+}
+
+/// Fix the graphics API this process renders with: the launch's, else the
+/// player's settings-menu choice in `tree`. Runs before anything cooks or
+/// probes the device, so an application's shaders are built for the API that
+/// draws them.
+pub(crate) fn select_graphics_api(args: &LaunchArgs, tree: &StateTree) {
+    match args.graphics_api {
+        Some(api) => {
+            concinnity_runtime::platform::select(Some(api));
+        }
+        None => {
+            concinnity_runtime::platform::select_persisted(Some(tree));
+        }
+    }
+}
+
+/// `cn run` and `cn bench`: run the file `-f` names, compiled in memory and
+/// reloaded as its files change, else cook the project's application and play
+/// its blobs, else play the blobs already in place.
+pub(crate) fn run_app(
+    target: Target<'_>,
+    args: LaunchArgs,
+    tree: &StateTree,
+) -> std::io::Result<()> {
+    select_graphics_api(&args, tree);
+    let source = RunSource::find(target, tree)?;
+    let launch = |dev_loop| LaunchRequest { dev_loop, args };
+    if let RunSource::Named(path) = &source {
+        let launch = launch(true);
+        concinnity_runtime::install_logging(launch.args.quiet);
+        let reload = HotReloadDriver::new().with_world_path(path);
+        let runtime = interpreted(launch, path)?;
+        return start_app(runtime, Some(Box::new(reload))).map(drop);
+    }
+    source.cook()?;
+    concinnity_runtime::run(tree, launch(false))
+}
+
+// A runtime over the file at `path`, compiled fully in memory -- shaders,
+// meshes, textures, and all -- with no blob files read or written.
+fn interpreted(launch: LaunchRequest, path: &Path) -> std::io::Result<Runtime> {
+    let mut runtime = crate::project::runtime().with_launch(launch);
+    *runtime.world_mut() = crate::authoring::build_world_from_path(path).map_err(|e| {
+        tracing::error!("Could not build {}: {e}", path.display());
+        e
+    })?;
+    Ok(runtime)
+}
+
+// Shared startup and loop entry once the Runtime's world is populated. The
+// runtime is dropped, with its systems, GPU resources and window, before this
+// returns how the run ended. The world loop itself (and the platform event-pump +
+// window activation) is the shared `concinnity_runtime::runloop` driver; the
+// interpreted path's only addition is ticking the frame hook each frame.
+pub(crate) fn start_app(
+    mut runtime: Runtime,
+    mut hook: Option<Box<dyn FrameHook>>,
+) -> std::io::Result<RunEnd> {
+    use concinnity_runtime::runloop;
+
+    let shutdown = runtime.shutdown_token();
+    let _interrupts = concinnity_runtime::cancel_on_interrupt(shutdown.clone());
+
+    // Hand the shutdown token to the hook so a caller can request a clean exit
+    // (the `shutdown` verb). No-op when no hook is present.
+    if let Some(hook) = hook.as_mut() {
+        hook.attach_shutdown(shutdown);
+    }
+
+    // Resolved before `start()`, which is where the columns the resolution
+    // reads are drained. The runtime caches it, so `start()` publishes this
+    // same answer. Only the macOS path branches on it.
+    #[cfg(target_os = "macos")]
+    let renders = runtime.render_mode().renders();
+
+    // On macOS, NSApplication is a per-process singleton. Activate it once
+    // before the first NSWindow is created.
+    #[cfg(target_os = "macos")]
+    if renders {
+        runloop::activate_app_macos();
+    }
+
+    if let Err(e) = runtime.start() {
+        // Returned rather than exiting the process, so the world's systems
+        // (and the GPU resources they hold) still drop on the way out.
+        tracing::error!("failed to start app: {e}");
+        return Err(std::io::Error::other(format!("failed to start app: {e}")));
+    }
+
+    // The interpreted path ticks its hook each frame before the world step.
+    let on_tick = |runtime: &mut Runtime| {
+        if let Some(hook) = hook.as_deref_mut() {
+            hook.tick(runtime.world_mut());
+        }
+    };
+
+    #[cfg(not(target_os = "macos"))]
+    let renders = false;
+    Ok(runloop::run_loop(&mut runtime, renders, on_tick))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A named file compiles in memory; an application cooks before it plays,
+    // even over existing blobs; blobs play as they are only with no
+    // application to cook, and with neither the run reports the missing one.
+    #[test]
+    fn a_run_is_named_cooked_first_or_cooked() {
+        crate::test_support::own_process();
+        let dir = concinnity_testing::TempTree::new();
+        crate::project::open(StateTree::at(dir.path()));
+        let file = dir.path().join("scene.jsonl");
+        std::fs::write(&file, "").unwrap();
+        let named = file.to_string_lossy().into_owned();
+        let none = (
+            RunSource::of(Target::default(), true).unwrap(),
+            RunSource::of(Target::default(), false).unwrap_err().kind(),
+        );
+        let app = dir.path().join("app.jsonl");
+        std::fs::write(&app, "[\"AppConfig\"]\n").unwrap();
+        let sources = [
+            RunSource::of(Target::file(&named), false).unwrap(),
+            RunSource::of(Target::default(), true).unwrap(),
+        ];
+        crate::test_support::isolate_state_dir();
+
+        assert_eq!(none, (RunSource::Cooked, std::io::ErrorKind::NotFound));
+        assert_eq!(sources, [RunSource::Named(file), RunSource::CookFirst(app)]);
+    }
+}

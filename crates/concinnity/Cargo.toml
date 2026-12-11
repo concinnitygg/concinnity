@@ -20,12 +20,7 @@ categories.workspace = true
 
 [[bin]]
 name = "concinnity"
-required-features = ["editor"]
-doc = false
-
-[[bin]]
-name = "concinnity-editor"
-required-features = ["editor"]
+required-features = ["cli"]
 doc = false
 
 [[bin]]
@@ -34,27 +29,27 @@ required-features = ["std"]
 
 [[test]]
 name = "cli"
-required-features = ["editor"]
+required-features = ["cli"]
 
 [[test]]
 name = "render_tour"
 harness = false
-required-features = ["editor"]
+required-features = ["cli"]
 
 [[test]]
 name = "session_rounds"
 harness = false
-required-features = ["editor"]
+required-features = ["cli"]
 
 [[example]]
 name = "cube"
 path = "examples/cube/main.rs"
-required-features = ["editor"]
+required-features = ["cli"]
 
 [[example]]
 name = "planet"
 path = "examples/planet/main.rs"
-required-features = ["editor"]
+required-features = ["cli"]
 
 [package.metadata.docs.rs]
 no-default-features = true
@@ -63,11 +58,11 @@ default-target = "x86_64-apple-darwin"
 targets = ["x86_64-apple-darwin", "x86_64-pc-windows-msvc"]
 
 [features]
-default = ["std", "cook", "editor"]
+default = ["std", "cook", "cli"]
 std = ["dep:concinnity-runtime", "dep:concinnity-host", "dep:concinnity-toolchain"]
-editor = ["cook", "dep:concinnity-dev"]
+cli = ["cook", "dep:concinnity-cli"]
 cook = ["std", "dep:concinnity-cook"]
-vulkan = ["std", "concinnity-runtime/vulkan", "concinnity-dev?/vulkan"]
+vulkan = ["std", "concinnity-runtime/vulkan", "concinnity-cli?/vulkan"]
 
 [dependencies]
 concinnity-core = { workspace = true }
@@ -75,7 +70,7 @@ concinnity-engine = { workspace = true }
 concinnity-runtime = { workspace = true, optional = true }
 concinnity-host = { workspace = true, optional = true }
 concinnity-cook = { workspace = true, optional = true }
-concinnity-dev = { workspace = true, optional = true }
+concinnity-cli = { workspace = true, optional = true }
 
 [dev-dependencies]
 concinnity-engine = { workspace = true, features = ["test-support"] }

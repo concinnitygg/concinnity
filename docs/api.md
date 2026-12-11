@@ -39,7 +39,6 @@ Open a session and draw its first frame: a .jsonl file compiled in memory and re
 - `file`: A string. A .jsonl file to open, relative to the project. Defaults to the project's application.
 - `app`: A string. The application to open, by its [`AppConfig`](assets/AppConfig.md) name. Defaults to the project's only one.
 - `project`: A string. The project's folder. Defaults to the folder the server was started in.
-- `editor`: True or false. Open the editor over the world. Defaults to false.
 - `width`: A non-negative integer. The window's width, given with `height`. Defaults to the world's own.
 - `height`: A non-negative integer. The window's height, given with `width`. Defaults to the world's own.
 - `window_mode`: One of `windowed`, `fullscreen`, `borderless`. How the window is presented. Defaults to the saved choice, else the world's own.
@@ -190,13 +189,13 @@ Present the window as a desktop window, a borderless window filling the display,
 
 ### `view-set`
 
-Show one stage of the frame in place of the lit image, the way the editor's View menu does.
+Show one stage of the frame in place of the lit image.
 
 - `mode`: One of `lit`, `unlit`, `wireframe`, `normals`, `roughness`, `occlusion`, `depth`, `motion`, `reactive`. View mode; lit restores the shipping image. Required.
 
 ### `show-set`
 
-Turn one feature pass on or off for the frame, the way the editor's View menu does.
+Turn one feature pass on or off for the frame.
 
 - `flag`: One of `shadows`, `fog`, `bloom`, `ssgi`, `reflections`, `lines`, `reactive`. Show flag. Required.
 - `state`: One of `on`, `off`. Whether it shows. Required.

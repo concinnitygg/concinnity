@@ -23,7 +23,7 @@ pub struct AssetRequest {
 ///
 /// Does not perform payload compilation (shaders, images, etc.). The cook
 /// pipeline (entry, pack, and validate) calls this first, then runs its
-/// compilation pass over the resulting defs; concinnity-dev's asset-adding path
+/// compilation pass over the resulting defs; concinnity-cli's asset-adding path
 /// (`cn add` and its FFI entry) calls it to validate each entry before writing it.
 ///
 /// # Errors

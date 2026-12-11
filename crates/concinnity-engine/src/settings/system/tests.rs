@@ -1649,8 +1649,8 @@ fn step_without_a_parked_state_is_a_noop() {
     );
 }
 
-// With a state but no backend (the editor transplanted it away) the state is
-// parked again untouched rather than dropped.
+// With a state but no backend (a live world swap transplanted it away) the
+// state is parked again untouched rather than dropped.
 #[test]
 fn step_without_a_backend_puts_the_state_back() {
     let mut f = Fixture::new();

@@ -63,16 +63,16 @@ pub trait WorldShaders {
     }
 
     /// Rebuild one world Shader's pipeline from freshly compiled programs.
-    /// Driven by asset hot-reload (`cn run -f` and `concinnity-editor`) when
-    /// one of the Shader's files is saved or a `reload-assets` verb
-    /// fires. Bucket 0 is the world default program; any other bucket is a
-    /// Material-named Shader. The backend builds the replacement first and only
-    /// swaps when the build succeeds, so a compile error never overwrites a
-    /// live pipeline. A bucket whose pipeline is not installed (its scene is
-    /// not loaded) builds nothing and reports [`PipelineSwap::NotResident`].
-    /// `prepared` is the pipeline a [`Self::pipeline_builder`] already built
-    /// from `programs`; the backend swaps it in rather than building, unless it
-    /// was built against targets the backend no longer draws into.
+    /// Driven by asset hot-reload (`cn run -f` and `cn serve`) when one of the
+    /// Shader's files is saved or a `reload-assets` verb fires. Bucket 0 is the
+    /// world default program; any other bucket is a Material-named Shader. The
+    /// backend builds the replacement first and only swaps when the build
+    /// succeeds, so a compile error never overwrites a live pipeline. A bucket
+    /// whose pipeline is not installed (its scene is not loaded) builds nothing
+    /// and reports [`PipelineSwap::NotResident`]. `prepared` is the pipeline a
+    /// [`Self::pipeline_builder`] already built from `programs`; the backend
+    /// swaps it in rather than building, unless it was built against targets
+    /// the backend no longer draws into.
     ///
     /// # Errors
     ///
@@ -102,9 +102,8 @@ pub trait WorldShaders {
 /// The raymarched `SdfVolume` pipelines, rebuilt when a volume's field changes.
 pub trait SdfVolumeShaders {
     /// Rebuild one raymarched `SdfVolume`'s pipelines from a freshly compiled
-    /// field. Driven by asset hot-reload (`cn run -f` and `concinnity-editor`)
-    /// when the volume's field file is saved. `volume` is the volume's position
-    /// in
+    /// field. Driven by asset hot-reload (`cn run -f` and `cn serve`) when the
+    /// volume's field file is saved. `volume` is the volume's position in
     /// [`WorldFx::sdf_volumes`](crate::render::backend::init::WorldFx::sdf_volumes),
     /// the order the backend built them in. Every pipeline the volume draws
     /// with is rebuilt from `programs`: its surface or volumetric pipeline, and

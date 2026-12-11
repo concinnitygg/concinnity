@@ -30,8 +30,9 @@ pub(super) struct RuntimeHandoff<'a> {
 }
 
 impl GraphicsSystem {
-    // Build the backend for this world, reusing an editor swap's `PendingBackend` in
-    // place when it can hot-swap with an unchanged swapchain config.
+    // Build the backend for this world, reusing a live world swap's
+    // `PendingBackend` in place when it can hot-swap with an unchanged
+    // swapchain config.
     #[cfg_attr(
         not(test),
         expect(

@@ -1,5 +1,5 @@
 //! The world the tour drives: one of each optional render feature, written
-//! into the project the editor opens.
+//! into the project the session opens.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;

@@ -83,7 +83,7 @@ fn init_builds_draw_list_and_render_handles() {
     assert_eq!(globals[0][3][0], 1.0);
 }
 
-// The built backend can be taken exactly once (the `concinnity-editor`
+// The built backend can be taken exactly once (a live world swap's
 // transplant).
 #[test]
 fn take_backend_yields_the_backend_once() {
@@ -103,7 +103,7 @@ fn take_backend_yields_the_backend_once() {
 // A world carrying a transplanted backend whose swapchain config matches reuses
 // it (calls reload_world) instead of building a fresh one, and the reused
 // backend ends up carrying the new world's content -- proving the same instance
-// was swapped over (the `concinnity-editor` live SAVE hot path).
+// was swapped over (the live world swap hot path).
 #[test]
 fn pending_backend_reuses_instance_and_ends_with_new_world() {
     // World A builds its own backend (the factory records into state_a).

@@ -16,7 +16,7 @@ use super::character_schema::CharacterSchema;
 /// detail come from `lod_levels`, as on a `SkinnedMesh`.
 ///
 /// The source's extra shape keys (ones the schema does not list) are
-/// imported and appear under the editor panel's "Other" section.
+/// imported and appear under the shape panel's trailing "Other" section.
 ///
 /// ```rust
 /// # use concinnity_cook::authoring::registry::build_only::CharacterModel;

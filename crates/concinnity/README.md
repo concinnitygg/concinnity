@@ -33,7 +33,7 @@ This opens a window showing "Hello, world!".
 | -------- | ------- | ---------------------------------------------------------------- |
 | `std`    | ✅      | The engine, the target's render backend, and `concinnity-player` |
 | `cook`   | ✅      | Build worlds into blobs in process                               |
-| `editor` | ✅      | The dev CLI and editor (implies `cook`)                          |
+| `cli`    | ✅      | The `concinnity` dev CLI (implies `cook`)                        |
 | `vulkan` |         | Vulkan beside Metal or DirectX 12                                |
 
 [crates-img]: https://img.shields.io/crates/v/concinnity.svg?logo=rust

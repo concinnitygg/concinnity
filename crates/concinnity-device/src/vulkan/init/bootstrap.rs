@@ -41,7 +41,7 @@ impl HardwareRequest<'_> {
     }
 }
 
-// Adopt the hardware an outgoing context handed over on a live editor reload.
+// Adopt the hardware an outgoing context handed over on a live world swap.
 // The swapchain is inherited, but its image views are this context's own (the
 // outgoing context frees its views), and the vsync and swap settings are the
 // incoming world's.

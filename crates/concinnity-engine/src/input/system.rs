@@ -113,8 +113,8 @@ impl System for InputSystem {
                 }
             }
         }
-        // No deposited packet (graphics failed, the editor transplanted the
-        // backend away, or the frame stopped before sampling): nothing to
+        // No deposited packet (graphics failed, a live world swap transplanted
+        // the backend away, or the frame stopped before sampling): nothing to
         // consume; consumers keep the last snapshot.
         let Some((packet, sampled_us)) = ctx
             .resource_mut::<InputMailbox>()

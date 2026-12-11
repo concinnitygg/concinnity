@@ -219,15 +219,15 @@ mod tests {
         let left = ensure(&family, "1234");
         std::fs::create_dir_all(left.join("data")).expect("data dir");
         std::fs::write(left.join("data").join("0"), b"blob").expect("blob");
-        std::fs::write(left.join("editor"), b"session").expect("session");
+        std::fs::write(left.join("settings"), b"settings").expect("settings");
 
         let mine = claim(&family, "1234");
 
         assert_eq!(mine, left, "the pid names the root, whoever held it before");
         assert!(!mine.join("data").exists(), "build output is not a cache");
         assert!(
-            !mine.join("editor").exists(),
-            "session state is not a cache"
+            !mine.join("settings").exists(),
+            "saved state is not a cache"
         );
         assert!(mine.is_dir(), "the root itself is there to be written to");
     }

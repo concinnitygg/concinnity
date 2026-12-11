@@ -1,5 +1,5 @@
 [workspace.package]
-version = "0.20.1"
+version = "0.20.2"
 description = "An agent-friendly graphics application SDK"
 authors = ["Grant Wilkes <grant@concinnity.gg>"]
 edition = "2024"
@@ -10,17 +10,17 @@ keywords = ["gamedev", "graphics", "engine", "rendering", "3d"]
 categories = ["game-engines", "graphics", "rendering::engine"]
 
 [workspace.dependencies]
-concinnity-cook = { path = "crates/concinnity-cook", version = "=0.20.1" }
-concinnity-core = { path = "crates/concinnity-core", version = "=0.20.1" }
-concinnity-derive = { path = "crates/concinnity-derive", version = "=0.20.1" }
-concinnity-dev = { path = "crates/concinnity-dev", version = "=0.20.1" }
-concinnity-device = { path = "crates/concinnity-device", version = "=0.20.1" }
-concinnity-engine = { path = "crates/concinnity-engine", version = "=0.20.1" }
-concinnity-host = { path = "crates/concinnity-host", version = "=0.20.1" }
-concinnity-runtime = { path = "crates/concinnity-runtime", version = "=0.20.1" }
-concinnity-shader = { path = "crates/concinnity-shader", version = "=0.20.1" }
+concinnity-cli = { path = "crates/concinnity-cli", version = "=0.20.2" }
+concinnity-cook = { path = "crates/concinnity-cook", version = "=0.20.2" }
+concinnity-core = { path = "crates/concinnity-core", version = "=0.20.2" }
+concinnity-derive = { path = "crates/concinnity-derive", version = "=0.20.2" }
+concinnity-device = { path = "crates/concinnity-device", version = "=0.20.2" }
+concinnity-engine = { path = "crates/concinnity-engine", version = "=0.20.2" }
+concinnity-host = { path = "crates/concinnity-host", version = "=0.20.2" }
+concinnity-runtime = { path = "crates/concinnity-runtime", version = "=0.20.2" }
+concinnity-shader = { path = "crates/concinnity-shader", version = "=0.20.2" }
 concinnity-testing = { path = "crates/concinnity-testing" }
-concinnity-toolchain = { path = "crates/concinnity-toolchain", version = "=0.20.1" }
+concinnity-toolchain = { path = "crates/concinnity-toolchain", version = "=0.20.2" }
 
 anstyle-query = "1"
 ash = "0.38"
@@ -54,7 +54,7 @@ libm = "0.2"
 lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz"] }
 minidump-writer = "0.13"
 mint = "0.5"
-# 9.0 shares windows-sys 0.61 with ctrlc, rfd and tempfile.
+# 9.0 shares windows-sys 0.61 with ctrlc and tempfile.
 notify = { version = "9.0.0", default-features = false }
 # The debug-build encoding checks allocate on every message sent.
 objc2 = { version = "0.6.4", features = ["disable-encoding-assertions"] }
@@ -73,7 +73,6 @@ proc-macro2 = "1"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 quote = "1"
 rayon = "1"
-rfd = { version = "0.18", default-features = false }
 ruzstd = { version = "0.9", default-features = false }
 serde = { version = "1", default-features = false }
 serde_bytes = { version = "0.11", default-features = false }

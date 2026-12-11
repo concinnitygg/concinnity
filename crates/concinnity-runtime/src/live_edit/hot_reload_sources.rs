@@ -18,7 +18,7 @@ use std::path::Path;
 use super::shader_overrides::ShaderOverrides;
 
 /// Bundle of every captured source catalog, parked as a world resource by
-/// `GraphicsSystem` init and taken once by concinnity-dev's hot-reload drive,
+/// `GraphicsSystem` init and taken once by concinnity-cli's hot-reload drive,
 /// which builds the filesystem watcher + `AssetHotReloadState` from it. Never
 /// parked when the launch does not arm the dev loop.
 #[derive(Default)]

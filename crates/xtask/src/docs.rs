@@ -1,4 +1,4 @@
-// `cargo xtask docs`: write the reference pages concinnity-dev generates into
+// `cargo xtask docs`: write the reference pages concinnity-cli generates into
 // the checkout's docs/ tree, or check that the tree already holds them.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -6,7 +6,7 @@ use std::fmt;
 use std::path::Path;
 use std::{fs, io};
 
-use concinnity_dev::docs::{AUTOGEN_MARKER, reference_pages};
+use concinnity_cli::docs::{AUTOGEN_MARKER, reference_pages};
 
 /// Bring the reference pages under `root` up to date, or with `check`, fail
 /// listing each page that is not.

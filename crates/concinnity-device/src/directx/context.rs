@@ -506,7 +506,7 @@ pub(super) struct DxHardware {
     // The resolved HDR-output mode. (The DXGI format is in `swapchain.format`.)
     pub hdr_mode: hdr::HdrOutputMode,
     // The swapchain config (ring depth + HDR request) this context was built
-    // with, reported by `hot_swap_config` so a live editor reload reuses this
+    // with, reported by `hot_swap_config` so a live world swap reuses this
     // hardware only when the new world's config still matches.
     pub swapchain_config: init::SwapchainConfig,
     // The window, lent to the successor context on `reload_world` and returned
@@ -515,10 +515,11 @@ pub(super) struct DxHardware {
 }
 
 impl DxHardware {
-    // The hardware an outgoing context hands its successor on a live editor
-    // `reload_world`: COM clones of the device, queue, adapter and info queue,
-    // with the window and fullscreen restore state moved out. The successor
-    // places into a fresh allocator; the outgoing world releases into its own.
+    // The hardware an outgoing context hands its successor on a live world
+    // swap's `reload_world`: COM clones of the device, queue, adapter and info
+    // queue, with the window and fullscreen restore state moved out. The
+    // successor places into a fresh allocator; the outgoing world releases into
+    // its own.
     pub(super) fn hand_over(&mut self) -> RenderResult<(Self, WindowLoan<Win32Window>)> {
         let (window, loan) = self
             .window

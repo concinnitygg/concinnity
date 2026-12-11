@@ -158,7 +158,7 @@ fn voxel_world_rebases_the_draw_view_onto_the_chunk_origin() {
     );
 }
 
-// The hot-reload seams concinnity-dev drives through. The library never reads
+// The hot-reload seams concinnity-cli drives through. The library never reads
 // them, so they are exercised here: init parks the pushed fog beside the backend,
 // while the source catalogs and the texture-name map are captured only under
 // `cn run -f` (this world is a plain build, so neither is parked).

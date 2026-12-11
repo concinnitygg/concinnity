@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
-concinnity-dev = { workspace = true }
+concinnity-cli = { workspace = true }
 
 [dev-dependencies]
 concinnity-testing = { workspace = true }

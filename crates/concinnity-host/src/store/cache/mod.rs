@@ -3,7 +3,8 @@
 //!
 //! One file per writer role is the rule the layout is built on. The application
 //! writes this segment and nothing else, a build writes its own, so a build
-//! running against a live editor never touches the file the editor is writing.
+//! running against a live session never touches the file the session is
+//! writing.
 //! Within the segment an index keyed by producer and key separates the entries,
 //! which is what lets two adapters of one producer share a file, and the shader
 //! cache share it with the driver pipeline blobs.

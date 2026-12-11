@@ -10,9 +10,8 @@
 //! `cargo llvm-cov` the profile data the spawned binary writes on exit is
 //! merged, so this coverage counts.
 //!
-//! Only the non-engine paths are driven here; `cn run`, `cn bench` and
-//! `concinnity-editor` stand up a renderer + window and are verified by
-//! screenshot probes instead.
+//! Only the non-engine paths are driven here; `cn run` and `cn bench` stand up
+//! a renderer + window and are verified by screenshot probes instead.
 
 use concinnity_core::math::SaturatingFrom;
 use serde_json::Value;
@@ -179,7 +178,7 @@ fn a_bare_invocation_prints_the_help() {
     for command in ["cook", "check", "run", "bench"] {
         assert!(help.contains(command), "{help}");
     }
-    // The editor is its own binary, not a command.
+    // The editor is retired: it is no command.
     assert!(
         !help.lines().any(|l| l.trim_start().starts_with("edit ")),
         "{help}"

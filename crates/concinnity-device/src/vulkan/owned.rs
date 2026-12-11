@@ -25,7 +25,7 @@
 //!
 //! [`VkDevice`] owns the logical device, so the device outlives every handle by
 //! construction rather than by field ordering: the last owner to drop drains the
-//! retire queue and only then calls `vkDestroyDevice`. A live editor
+//! retire queue and only then calls `vkDestroyDevice`. A live world swap's
 //! `reload_world` inherits the device by cloning the handle, so the outgoing
 //! context's retiring objects are drained by its successor.
 
@@ -324,7 +324,7 @@ impl VkDevice {
     }
 
     // Destroy everything queued without waiting out the window. The caller must
-    // have idled the device; used by the live editor reload, which idles before
+    // have idled the device; used by the live world swap, which idles before
     // it frees the old world so the successor rebuilds into freed memory.
     pub(in crate::vulkan) fn reclaim_idle(&self) {
         let due = self.inner.queue().drain();

@@ -15,9 +15,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use super::chrome::windowed_style;
 use super::input::{KeyState, MouseSnapshot, hi_word, lo_word, vk_from_wparam};
 
-// The editor's live world-swap rebuilds the backend on the same thread. The
-// outgoing `WindowState` parks its HWND here and the next `create_window` adopts
-// it, so the swap keeps the same OS window.
+// A live world swap rebuilds the backend on the same thread. The outgoing
+// `WindowState` parks its HWND here and the next `create_window` adopts it, so
+// the swap keeps the same OS window.
 thread_local! {
     static PARKED_WINDOW: std::cell::Cell<Option<HWND>> = const { std::cell::Cell::new(None) };
 }
@@ -687,8 +687,9 @@ pub(crate) fn create_window(
 ) -> Result<(HWND, Box<WindowState>), String> {
     concinnity_engine::window::policy::assert_windows_allowed("the Win32 window");
 
-    // Reuse a window parked by a prior backend's drop (editor live-swap) rather
-    // than popping a new one, so a world reload keeps the same OS window.
+    // Reuse a window parked by a prior backend's drop (a live world swap)
+    // rather than popping a new one, so a world reload keeps the same OS
+    // window.
     if let Some(hwnd) = take_parked_window() {
         let (hwnd, state) = adopt_parked_window(hwnd, title_bar);
         // The adopted window carries the outgoing world's style, and the state
@@ -859,9 +860,9 @@ mod tests {
     use super::*;
 
     // The parked-window handoff (`WindowState::drop` parks; the next
-    // `create_window` adopts) is what keeps the editor live-swap on one OS
-    // window instead of popping a new one each edit. Exercise the pure slot
-    // logic; the HWND is a fake handle since no real window is created here.
+    // `create_window` adopts) is what keeps a live world swap on one OS window
+    // instead of popping a new one each edit. Exercise the pure slot logic; the
+    // HWND is a fake handle since no real window is created here.
     #[test]
     fn park_then_take_round_trips_and_is_consumed_once() {
         // Clear any residue from a reused test thread first.

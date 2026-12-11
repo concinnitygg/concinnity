@@ -1,4 +1,4 @@
-//! A spinning black cube over a dark pool ruffled by a light breeze, the editor's clapper-board
+//! A spinning black cube over a dark pool ruffled by a light breeze, a clapper-board
 //! mark on each face and its edges picked out in light, under a green sun that
 //! rises behind the viewpoint, crosses the frame, and sets into the water. The
 //! sky is airless: black between sharp stars, a Milky Way and a few faint

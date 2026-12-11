@@ -381,9 +381,9 @@ pub(super) struct MtlHardware {
 }
 
 impl MtlHardware {
-    // The hardware an outgoing context hands its successor on a live editor
-    // `reload_world`: clones of the device and command queue, with the window
-    // and the graph queues moved out. The successor places into a fresh
+    // The hardware an outgoing context hands its successor on a live world
+    // swap's `reload_world`: clones of the device and command queue, with the
+    // window and the graph queues moved out. The successor places into a fresh
     // allocator; the outgoing world releases into its own.
     pub(super) fn hand_over(&mut self) -> error::RenderResult<(Self, WindowLoan<WindowState>)> {
         let (window, loan) = self.window.lend().ok_or_else(|| {

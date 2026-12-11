@@ -1,0 +1,410 @@
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write, pipe};
+use std::net::TcpStream;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use concinnity_engine::launch::LaunchArgs;
+use concinnity_runtime::runloop::StopCause;
+use concinnity_testing::TempTree;
+
+use super::running::PANICKED;
+use super::*;
+use crate::api::serve::attend;
+use crate::api::transport::listen;
+use crate::api::transport::server::Server;
+use crate::gpu_lock::GpuLock;
+use crate::session::FakeApp;
+
+const LONG: Duration = Duration::from_secs(20);
+
+// A host on its own thread, opening one fake app after another.
+struct Hosted {
+    calls: Calls,
+    thread: JoinHandle<()>,
+    // Removed with the host.
+    _project: TempTree,
+}
+
+impl Hosted {
+    fn opening(apps: impl Into<VecDeque<FakeApp>>) -> Self {
+        let mut apps = apps.into();
+        let project = TempTree::new();
+        let host = Host::new(
+            Defaults {
+                project: project.path().to_path_buf(),
+                launch: LaunchArgs::NONE,
+            },
+            move |_| {
+                apps.pop_front()
+                    .map(Session::fake)
+                    .ok_or_else(|| io::Error::other("no such file"))
+            },
+        );
+        let calls = host.calls();
+        let thread = std::thread::spawn(move || host.run());
+        Self {
+            calls,
+            thread,
+            _project: project,
+        }
+    }
+
+    fn send(&self, name: &str, arguments: &Value) -> Receiver<Value> {
+        let (sender, replies) = channel();
+        let arguments = arguments.as_object().cloned().unwrap_or_default();
+        let reply = Reply::new(move |result| sender.send(result).expect("the test waits"));
+        self.calls.call(name, arguments, reply);
+        replies
+    }
+
+    fn call(&self, name: &str) -> Result<Value, String> {
+        self.call_with(name, &json!({}))
+    }
+
+    fn call_with(&self, name: &str, arguments: &Value) -> Result<Value, String> {
+        outcome(&self.send(name, arguments))
+    }
+
+    fn hang_up(self) {
+        self.calls.hang_up();
+        self.thread.join().expect("the host returned");
+    }
+}
+
+// A call's reply fields, or its error.
+fn outcome(replies: &Receiver<Value>) -> Result<Value, String> {
+    let result = replies.recv_timeout(LONG).expect("an answer");
+    let text = result["content"][0]["text"].as_str().expect("text");
+    let reply: Value = serde_json::from_str(text).expect("JSON");
+    if result["isError"] == true {
+        Err(reply["error"].as_str().expect("an error").to_string())
+    } else {
+        Ok(reply)
+    }
+}
+
+fn stopping(frame: u64, cause: StopCause) -> FakeApp {
+    FakeApp {
+        stops: Some((frame, cause)),
+        ..FakeApp::default()
+    }
+}
+
+#[test]
+fn with_no_session_only_status_and_open_answer() {
+    let host = Hosted::opening([]);
+    assert_eq!(host.call("session-status").expect("status")["open"], false);
+    for name in ["state", "session-step", "session-close"] {
+        assert_eq!(host.call(name), Err(NO_SESSION.to_string()), "{name}");
+    }
+    let refused = host.call_with("session-status", &json!({ "extra": 1 }));
+    assert!(refused.unwrap_err().contains("extra"));
+    let failed = host.call("session-open").unwrap_err();
+    assert_eq!(failed, "the session did not open: no such file");
+    host.hang_up();
+}
+
+#[test]
+fn a_session_opens_steps_answers_verbs_and_closes_and_another_opens() {
+    let host = Hosted::opening([FakeApp::default(), FakeApp::default()]);
+    for _ in 0..2 {
+        let opened = host.call("session-open").expect("opened");
+        assert_eq!(opened["world"], "fake.jsonl");
+
+        let before = host.call("session-status").expect("status");
+        assert_eq!(before["open"], true);
+        let step = host
+            .call_with("session-step", &json!({ "frames": 150 }))
+            .expect("stepped");
+        assert_eq!(step["frames"], 150);
+        let drawn = |v: &Value| v["frame"].as_u64().expect("a frame");
+        assert!(drawn(&step) >= drawn(&before) + 150, "{before} {step}");
+        assert!(host.call("state").expect("a verb")["frame"].is_u64());
+
+        let again = host.call("session-open").unwrap_err();
+        assert!(again.contains("already open on fake.jsonl"), "{again}");
+
+        let closed = host.call("session-close").expect("closed");
+        assert_eq!(closed["end"], "closed");
+        assert_eq!(closed["errors"], json!([]));
+        assert_eq!(host.call("session-close"), Err(NO_SESSION.to_string()));
+    }
+    host.hang_up();
+}
+
+#[test]
+fn an_app_that_cannot_start_fails_the_open_and_leaves_the_host_idle() {
+    let refuses = FakeApp {
+        refuses: Some("no window platform"),
+        ..FakeApp::default()
+    };
+    let host = Hosted::opening([refuses, FakeApp::default()]);
+    let failed = host.call("session-open").unwrap_err();
+    assert_eq!(failed, "the session did not start: no window platform");
+    host.call("session-open").expect("the next one opens");
+    host.hang_up();
+}
+
+#[test]
+fn hanging_up_during_a_session_shuts_the_app_down_and_returns() {
+    let host = Hosted::opening([FakeApp::default()]);
+    host.call("session-open").expect("opened");
+    host.hang_up();
+}
+
+#[test]
+fn an_app_that_ends_by_itself_returns_the_host_to_idle() {
+    let host = Hosted::opening([FakeApp::default(), FakeApp::default()]);
+    host.call("session-open").expect("opened");
+    host.call("shutdown").expect("the verb answers");
+
+    // Whether it arrives before or after the app is gone, the next step fails.
+    while host.call("session-step").is_ok() {}
+    let status = host.call("session-status").expect("status");
+    assert_eq!(status["open"], false);
+    let ended = status["ended"].as_str().expect("how it ended");
+    assert!(ended.starts_with("the app shut down"), "{ended}");
+
+    host.call("session-open").expect("another opens");
+    let status = host.call("session-status").expect("status");
+    assert_eq!(status["open"], true);
+    host.hang_up();
+}
+
+#[test]
+fn a_lost_device_fails_the_call_in_flight_and_is_reported_until_the_next_open() {
+    let lost = StopCause::DeviceLost("removed".to_string());
+    let host = Hosted::opening([stopping(10, lost), FakeApp::default()]);
+    host.call("session-open").expect("opened");
+
+    let step = host.call_with("session-step", &json!({ "frames": 1000 }));
+    let failed = step.unwrap_err();
+    assert!(failed.starts_with("device lost (removed)"), "{failed}");
+    assert!(failed.contains("session-open"), "{failed}");
+    assert_eq!(host.call("state").unwrap_err(), failed);
+    assert_eq!(
+        host.call("session-status").expect("status")["ended"],
+        failed
+    );
+
+    host.call("session-open").expect("the next one opens");
+    host.call("session-close").expect("closed");
+    let status = host.call("session-status").expect("status");
+    assert_eq!(status, json!({ "ok": true, "open": false }));
+    host.hang_up();
+}
+
+#[test]
+fn an_app_that_ends_on_its_first_frame_fails_the_open_with_the_reason() {
+    let host = Hosted::opening([stopping(1, StopCause::WindowClosed)]);
+    let failed = host.call("session-open").unwrap_err();
+    assert!(failed.starts_with("the window was closed"), "{failed}");
+    host.hang_up();
+}
+
+fn shut_down_after_an_error(frame: Duration) -> Hosted {
+    let host = Hosted::opening([FakeApp {
+        frame,
+        logs: Some("a texture is missing"),
+        ..FakeApp::default()
+    }]);
+    host.call("session-open").expect("opened");
+    host.call("shutdown").expect("the verb answers");
+    host
+}
+
+// The close that follows a shutdown answers the same, and once.
+fn close_reports_the_shutdown(host: Hosted) {
+    let closed = host.call("session-close").expect("closed");
+    assert_eq!(closed["end"], "the app shut down");
+    assert_eq!(closed["errors"][0]["message"], "a texture is missing");
+    assert_eq!(host.call("session-close"), Err(NO_SESSION.to_string()));
+    let status = host.call("session-status").expect("status");
+    assert_eq!(status, json!({ "ok": true, "open": false }));
+    host.hang_up();
+}
+
+#[test]
+fn closing_while_the_app_shuts_down_reports_the_shutdown() {
+    // The app is still in its last frame when the close arrives.
+    close_reports_the_shutdown(shut_down_after_an_error(Duration::from_millis(200)));
+}
+
+#[test]
+fn closing_after_the_app_has_shut_down_reports_the_shutdown() {
+    let host = shut_down_after_an_error(Duration::ZERO);
+    while host.call("session-status").expect("status")["open"] == true {
+        std::thread::yield_now();
+    }
+    close_reports_the_shutdown(host);
+}
+
+#[test]
+fn a_failed_open_keeps_the_last_sessions_report() {
+    let lost = FakeApp {
+        logs: Some("a texture is missing"),
+        ..stopping(10, StopCause::DeviceLost("removed".to_string()))
+    };
+    let refuses = FakeApp {
+        refuses: Some("no window platform"),
+        ..FakeApp::default()
+    };
+    let host = Hosted::opening([lost, refuses]);
+    host.call("session-open").expect("opened");
+    let step = host.call_with("session-step", &json!({ "frames": 1000 }));
+    step.expect_err("the device is lost");
+
+    let failed = host.call("session-open").unwrap_err();
+    assert!(failed.contains("did not start"), "{failed}");
+    let failed = host.call("session-open").unwrap_err();
+    assert!(failed.contains("did not open"), "{failed}");
+
+    let closed = host.call("session-close").expect("closed");
+    assert_eq!(closed["end"], "device lost (removed)");
+    assert_eq!(closed["errors"][0]["message"], "a texture is missing");
+    host.hang_up();
+}
+
+// A panic is fatal: the host unwinds, which ends the process, rather than wait
+// for a call, and the GPU is free again.
+#[test]
+fn an_app_that_panics_ends_the_host_and_frees_the_gpu() {
+    for call in [
+        None,
+        Some("session-status"),
+        Some("session-open"),
+        Some("session-close"),
+    ] {
+        let dir = TempTree::new();
+        let gpu = dir.join("gpu.lock");
+        let host = Hosted::opening([FakeApp {
+            panics: Some(10),
+            gpu: Some(gpu.clone()),
+            ..FakeApp::default()
+        }]);
+        host.call("session-open").expect("opened");
+        GpuLock::take_at(&gpu).expect_err("the session holds it");
+
+        let step = host.send("session-step", &json!({ "frames": 1000 }));
+        let next = call.map(|name| host.send(name, &json!({})));
+        assert_eq!(outcome(&step), Err(PANICKED.to_string()));
+        // Answered the same, or dropped with the host when the wake came first.
+        if let Some(next) = next {
+            match next.recv_timeout(LONG) {
+                Ok(result) => assert!(result.to_string().contains(PANICKED), "{result}"),
+                Err(e) => assert_eq!(e, RecvTimeoutError::Disconnected, "{call:?}"),
+            }
+        }
+        host.thread.join().expect_err("the panic ends the host");
+        drop(GpuLock::take_at(&gpu).expect("the GPU is free"));
+    }
+}
+
+#[test]
+fn frames_that_keep_failing_are_named_as_the_end() {
+    let host = Hosted::opening([stopping(10, StopCause::FramesFailed)]);
+    host.call("session-open").expect("opened");
+    let step = host.call_with("session-step", &json!({ "frames": 1000 }));
+    let failed = step.unwrap_err();
+    assert!(failed.starts_with("rendering failed"), "{failed}");
+    let closed = host.call("session-close").expect("closed");
+    assert_eq!(closed["end"], SessionEnd::FramesFailed.to_string());
+    host.hang_up();
+}
+
+// With HTTP also serving, a stdin that ends before any message had no client to
+// lose; without it nothing could reach the server again.
+#[test]
+fn a_silent_stdin_ends_only_a_server_nothing_else_reaches() {
+    let host = Hosted::opening([]);
+    let server = Server::new(tools::list(), host.calls.clone());
+    attend(&server, &host.calls, io::empty(), io::sink(), true);
+    assert_eq!(host.call("session-status").expect("status")["open"], false);
+
+    attend(&server, &host.calls, io::empty(), io::sink(), false);
+    host.thread.join().expect("the host returned");
+}
+
+// A client on the stdio transport, over pipes.
+struct Piped {
+    input: PipeWriter,
+    output: BufReader<PipeReader>,
+}
+
+impl Piped {
+    fn connect(server: &Arc<Server<Calls>>, calls: &Calls) -> Self {
+        let (read, input) = pipe().expect("stdin");
+        let (output, write) = pipe().expect("stdout");
+        let (server, calls) = (Arc::clone(server), calls.clone());
+        std::thread::spawn(move || attend(&server, &calls, BufReader::new(read), write, true));
+        Self {
+            input,
+            output: BufReader::new(output),
+        }
+    }
+
+    fn send(&mut self, id: u64, method: &str, params: &Value) {
+        let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        writeln!(self.input, "{message}").expect("sent");
+    }
+
+    fn receive(&mut self) -> Value {
+        let mut line = String::new();
+        self.output.read_line(&mut line).expect("a line");
+        serde_json::from_str(&line).expect("JSON")
+    }
+}
+
+fn post(port: u16, message: &Value) -> Value {
+    let body = message.to_string();
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connected");
+    write!(
+        stream,
+        "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .expect("sent");
+    let mut response = String::new();
+    stream.read_to_string(&mut response).expect("a response");
+    let (_, body) = response.split_once("\r\n\r\n").expect("a body");
+    serde_json::from_str(body).expect("JSON")
+}
+
+// While a long step runs the protocol still answers, and a call made over HTTP
+// and one made over stdio each get their own reply.
+#[test]
+fn each_transport_gets_its_replies_and_a_long_call_holds_up_no_protocol_message() {
+    let slow = FakeApp {
+        frame: Duration::from_millis(5),
+        ..FakeApp::default()
+    };
+    let host = Hosted::opening([slow]);
+    let server = Arc::new(Server::new(tools::list(), host.calls.clone()));
+    let listener = listen::bind(0).expect("a free port");
+    let port = listener.local_addr().expect("its address").port();
+    listen::spawn(listener, Arc::clone(&server)).expect("listening");
+    let mut client = Piped::connect(&server, &host.calls);
+
+    client.send(1, "tools/call", &json!({ "name": "session-open" }));
+    assert_eq!(client.receive()["id"], 1);
+
+    let step = json!({ "name": "session-step", "arguments": { "frames": 100 } });
+    client.send(2, "tools/call", &step);
+    client.send(3, "ping", &Value::Null);
+    assert_eq!(client.receive()["id"], 3, "the ping overtakes the step");
+
+    let status = json!({
+        "jsonrpc": "2.0", "id": "over-http", "method": "tools/call",
+        "params": { "name": "session-status" },
+    });
+    let reply = post(port, &status);
+    assert_eq!(reply["id"], "over-http");
+    assert_eq!(client.receive()["id"], 2);
+
+    // The client closing its end ends the host, with the session still open.
+    drop(client);
+    host.thread.join().expect("the host returned");
+}

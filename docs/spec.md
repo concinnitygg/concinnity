@@ -77,16 +77,16 @@ flowchart LR
 ```
 
 1. **Author.** Assets are written as line-oriented JSON (section 5), by hand,
-   through the CLI, through the in-engine editor, or programmatically. A file
-   that declares an `AppConfig` is an application.
+   through the CLI, or programmatically. A file that declares an `AppConfig` is
+   an application.
 2. **Cook.** The build expands, validates, and compiles an application and
    every source file it references into binary blobs (sections 6 and 7).
 3. **Run.** The runtime loads the blobs, constructs the systems the content
    implies, and steps them in a fixed-timestep loop while a GPU backend renders
    each frame (sections 9 to 21).
 
-A development session can skip the on-disk blobs: `cn run -f` and
-`concinnity-editor` cook a file in memory and run it directly.
+A development session can skip the on-disk blobs: `cn run -f` cooks a file in
+memory and runs it directly.
 
 ---
 
@@ -153,7 +153,7 @@ does and a shipped player carries none of the build machinery.
 | **Device**          | The hardware-facing layer: the Metal, DirectX 12, and Vulkan backends, windowing, presentation, upscaler SDK integration, and GPU memory allocation.                                   |
 | **Shader toolchain** | Compiles the engine's single-source HLSL into each backend's format. Used at engine build time, by the renderer for hot reload, and by the cook for world shaders.                     |
 | **Cook**            | The build side: parsing, expansion, validation, source import, payload compilation, packing, thumbnail baking.                                                                         |
-| **Developer tooling** | Everything the developer CLI does: project scaffolding, build orchestration, the API, the in-engine editor, export packaging, documentation generation.                             |
+| **Developer tooling** | Everything the developer CLI does: project scaffolding, build orchestration, the API, export packaging, documentation generation.                                                     |
 | **Embedding layer** | A C ABI through which a host application drives a world inside its own view (section 29).                                                                                              |
 
 The public framework is one library facade over these parts. It is tiered:
@@ -163,23 +163,21 @@ The public framework is one library facade over these parts. It is tiered:
 | Minimal       | The asset vocabulary, a `World` to build from it, and a headless app that steps it on a virtual fixed clock. No operating system, no GPU. |
 | Standard      | The full runtime: windowing, the native render backend, audio, input, streaming.                              |
 | Cook          | Adds in-process cooking, so a host can build a world from authored entries without the CLI.                   |
-| Editor        | Adds the developer CLI and the editor.                                                                        |
+| CLI           | Adds the developer CLI.                                                                                       |
 
 ### 3.2 Products
 
 | Product                       | Purpose                                                                                                                                       |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `concinnity` (alias `cn`)     | Developer CLI: `init`, `new`, `cook`, `check`, `run`, `bench`, `add`, `rm`, `list`, `explain`, `export`, `docs`, `serve`, `vendor`, `version`. |
-| `concinnity-editor`           | The in-engine editor (section 26.3), and the executable a packaged Concinnity app runs. Takes no arguments.                                   |
-| `concinnity-player`           | The shipped player. Loads compiled blobs relative to its own executable and plays them. No API, no compiler, no editor.                       |
+| `concinnity-player`           | The shipped player. Loads compiled blobs relative to its own executable and plays them. No API, no compiler.                                  |
 | Library                       | The framework facade, for applications that construct and run worlds in code.                                                                 |
 | C library                     | Static and dynamic builds of the embedding layer, with a generated header.                                                                    |
 
 `cn run` and the player drive the same loop; they differ in where the state root
 is anchored and how missing content is reported. `cn run -f` cooks a file in
-memory and hot-reloads it, `cn serve` runs sessions an outside caller opens and
-drives through the API, and `concinnity-editor` cooks in memory and overlays the
-in-engine editor. None of these paths exists in a shipped player.
+memory and hot-reloads it, and `cn serve` runs sessions an outside caller opens
+and drives through the API. None of these paths exists in a shipped player.
 
 ### 3.3 Platforms and backends
 
@@ -364,15 +362,14 @@ than an asset that silently has no identity.
 
 An entry without a `$id` is anonymous, which is the common case. Nothing can
 reference it, and wherever a handle must be printed or typed (the CLI, the lock
-file, the API, the editor) it is addressed as `<Type>#<ordinal>`, its
+file, the API) it is addressed as `<Type>#<ordinal>`, its
 position among the anonymous entries of its type (`Prop#3`). A label is stable
 within a build and moves when an anonymous entry of the same type is added or
 removed before it. An anonymous build-only entry expands under its label, so its
 generated assets are named `MainMenu#0_title` and so on.
 
 Line-oriented JSON is deliberate: it diffs cleanly, appends cheaply, and makes
-tooling (`cn add`, `cn rm`, the editor's save-back) a line edit rather than a
-document rewrite.
+tooling (`cn add`, `cn rm`) a line edit rather than a document rewrite.
 
 **Applications.** A file that declares an `AppConfig` line of its own is an
 application: the unit `cn run`, `cn bench`, `cn cook` and `cn export` work on
@@ -399,9 +396,6 @@ resolve straight after parsing, before labeling, validation, and expansion, so
 an included entry is indistinguishable from an inline one: it counts toward the
 `<Type>#<ordinal>` labels where it lands, and its `$id` must be unique across
 everything the build loads. `Include` takes no `$id`.
-
-The editor shows included entries in place and read-only; a save writes only the
-open file itself, `Include` line included.
 
 ### 5.3 File paths
 
@@ -447,7 +441,7 @@ behaviors).
 
 The **cook** turns an authored file, with what it includes, and its source files into blobs. It has a
 front half (load, expand, validate) and a back half (compile, pack, write).
-`cn cook` runs it; `cn run -f`, `concinnity-editor`, and `cn export` run it too.
+`cn cook` runs it; `cn run -f` and `cn export` run it too.
 
 ```mermaid
 flowchart TD
@@ -550,8 +544,8 @@ source is not recompiled. A cook reports how many payloads were reused versus
 compiled.
 
 **Thumbnail bake.** A disk build closes by rendering an asset thumbnail set with
-a CPU rasterizer, for the editor's content browser. A thumbnail failure never
-fails a cook that produced valid blobs.
+a CPU rasterizer. A thumbnail failure never fails a cook that produced valid
+blobs.
 
 ### 6.3 cook-lock.json
 
@@ -583,8 +577,7 @@ Written beside the blobs. Provenance metadata, not part of the container format.
 | `shadowed`       | Generated assets the files declared their own copy of, with the pre-merge args.      |
 
 The recorded ids let a process that loads pre-cooked blobs without an in-process
-cook (the editor booting cold) rebuild the handle table exactly as the cook
-recorded it.
+cook rebuild the handle table exactly as the cook recorded it.
 
 ---
 
@@ -798,7 +791,7 @@ startup and relocates only when needed; an authored `home` takes precedence.
 
 `cache/` holds only what can be regenerated. A user may delete it at any time and
 whatever is missing is recomputed. It is segmented by writer, so two processes
-never write one file even when a build runs against a live editor.
+never write one file even when a build runs against a live session.
 
 **`cache/0`, the runtime segment.** A `CNC\0` container written by the running
 application. Its index keys each entry by producer and by the key the entry is
@@ -817,8 +810,7 @@ valid for:
 payloads and scene-import expansions keyed by a digest of their args and source
 files, plus the baked thumbnails and a map from asset name to thumbnail key. Its
 header carries the identity of the cook executable that wrote it, so a segment an
-older binary wrote is dropped whole. The editor stamps its loaded thumbnail set
-on the map's digest rather than the file, which every build rewrites.
+older binary wrote is dropped whole.
 
 Each segment is read once, at the first lookup, and written once when the work
 producing its entries finishes (renderer init and teardown for `cache/0`; the end
@@ -924,8 +916,8 @@ the lesser of 16 GiB and 70% of physical RAM, or an `AppConfig.max_memory_mb`
 override capped at 85% of physical RAM. When the RAM query fails, the hard
 ceiling (or the bare override) stands.
 
-Budget installation is idempotent: the editor's live rebuild recomputes the same
-values and pool sizing does nothing.
+Budget installation is idempotent: a rebuild recomputes the same values and pool
+sizing does nothing.
 
 ### 9.6 Decomposition
 
@@ -1100,8 +1092,7 @@ The feedback channel returns render stats, op-replay results, and the consumed
 snapshot for buffer reuse. A crash on the sim thread is re-raised on
 the main thread after the render half drains.
 
-**Serial.** Both halves step on the main thread. This is the editor's mode and
-the headless mode.
+**Serial.** Both halves step on the main thread. This is the headless mode.
 
 On macOS the loop pumps the Cocoa run loop on the main thread each tick so AppKit
 callbacks and drawable presentation fire. In the pipelined driver the render
@@ -2314,7 +2305,7 @@ assignment, transform writes (optionally marked as a camera cut), spawn, despawn
 reparent, show, hide, wake, sound, scene and screen changes, story control, save.
 
 Editing a behavior in a dev session re-resolves it in place, keeping unchanged
-instances and variables; tracing is recorded only when the editor asks.
+instances and variables; tracing is recorded only when asked for.
 
 ### 16.2 Actions
 
@@ -2461,8 +2452,7 @@ stack: it is open from load, no navigation reaches it, and its elements keep the
 own visibility. Only the top capturing screen's hit regions fire, and with none
 open, those of the persistent screens; a persistent screen layered above the
 capturing one takes input and key bindings as well, since nothing covers it. An element spawned later without a screen
-behaves as the HUD's do. The editor draws everything it adds on one persistent
-screen of its own. Without a cursor, navigation moves focus by directional
+behaves as the HUD's do. Without a cursor, navigation moves focus by directional
 scoring.
 
 ### 20.3 Elements
@@ -2930,8 +2920,7 @@ cooks `FILE` in memory and hot-reloads it. `run --platform web` exports the
 application's web build into a temporary folder and serves it to a browser on
 this machine; `--from DIR` serves an export made earlier.
 
-`add` given a source file chooses the asset from its extension, the same mapping
-the editor's Import panel offers:
+`add` given a source file chooses the asset from its extension:
 
 | Extension                                                       | Asset                                                                                           |
 | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -2981,9 +2970,9 @@ An open session holds this machine's GPU, as does a `cn bench`: while one does,
 or its process does, and a server with no session open holds nothing.
 
 The server holds one **session** at a time: `session-open` starts a `.jsonl` file
-or an application, bare or under the editor; `session-step` draws frames;
-`session-status` reports on it; `session-close` tears it down and returns how it
-ended and every error it logged. Frames are gated: the app draws while a call is
+or an application; `session-step` draws frames; `session-status` reports on it;
+`session-close` tears it down and returns how it ended and every error it
+logged. Frames are gated: the app draws while a call is
 in flight or when a step asks, and waits in between. A session that ends by itself
 (the window closed, the app shut down, rendering kept failing, the device was
 lost) fails the call in flight with the reason and leaves the server ready to open
@@ -3000,34 +2989,7 @@ with its parameters; it is generated from the tables that check every call.
 
 A shipped player has no API and cannot be inspected or driven remotely.
 
-### 26.3 Editor
-
-`concinnity-editor` is its own binary, not a `cn` command, and takes no
-arguments or environment variables. It opens on the projects it opened
-recently, listed in the per-user application directory, with buttons that
-open an existing app's folder and create an app in a new folder the person
-names. A project opened from there
-keeps its content in place, and its settings, saves, crash log, editor session
-and caches in a folder of its own in the per-user directory. The
-editor cooks a world in memory, runs it serially, and injects an editor overlay
-at reserved ids that is never saved. Saving writes the authored entry list back
-to that file.
-
-- **Simulation control:** play, pause, step, stop.
-- **Undo and redo:** bounded whole-list snapshots.
-- **Viewport:** selection (ordered, last active), marquee, transform gizmo, snapping,
-  orbit, framing, group transforms, and outlines for invisible extents (trigger
-  volumes, light ranges, frusta, probes, colliders).
-- **Live edits:** components, materials, lighting, placement, and shape changes apply
-  to the running world without a rebuild.
-- **Panels:** asset tree and list, property forms, content browser with thumbnails,
-  console, health, import, lighting, character shape, shaders (source, reference,
-  diagnostics, templates), SDF fields, story, templates, variables, view, behaviors
-  (chart, graph, trace, faults), and a command palette.
-- **World map:** an overhead chart of a world's places and the moves between them,
-  one card per place.
-
-### 26.4 Hot reload
+### 26.3 Hot reload
 
 In dev sessions a file watcher raises reload signals for textures, LUTs, environment
 maps, mesh payloads, procedural meshes, fog, animations, stories, world shaders, and

@@ -91,11 +91,11 @@
 //! `--no-default-features --features std`.
 //!
 //! `std` builds `concinnity-player`, the standalone binary that plays a
-//! compiled world, along with the `player` module it is made of. `editor`
-//! adds the `concinnity` command-line tool and is on by default, so the crate
-//! is the whole toolchain: `cargo install concinnity` installs both binaries.
-//! `editor` adds no library API, so a build that wants a smaller graph can
-//! turn the defaults off and keep only what it uses.
+//! compiled world, along with the `player` module it is made of. `cli` adds
+//! the `concinnity` command-line tool and is on by default, so the crate is
+//! the whole toolchain: `cargo install concinnity` installs both binaries.
+//! `cli` adds no library API beyond the `dev` module, so a build that wants a
+//! smaller graph can turn the defaults off and keep only what it uses.
 //!
 //! `std` also installs the counting allocator as the program's
 //! `#[global_allocator]`, so every application gets heap figures (the stats
@@ -187,13 +187,13 @@ pub mod player {
 }
 
 /// Development-time setup a binary run from a checkout can ask for, and the
-/// in-process session a test drives. Requires the `editor` feature.
-#[cfg(feature = "editor")]
+/// in-process session a test drives. Requires the `cli` feature.
+#[cfg(feature = "cli")]
 pub mod dev {
-    pub use concinnity_dev::session::{
-        Driver, LoggedError, Ran, Session, SessionEnd, SessionSpec, Source, Ui,
+    pub use concinnity_cli::session::{
+        Driver, LoggedError, Ran, Session, SessionEnd, SessionSpec, Source,
     };
-    pub use concinnity_dev::{GpuLock, use_vendored};
+    pub use concinnity_cli::{GpuLock, use_vendored};
 }
 
 /// The heap figures the counting allocator keeps. `stats` is `None` in a

@@ -1,6 +1,6 @@
 //! Replacing a file whole, for the state tree's regenerable containers.
 //!
-//! A cache segment is read by one process while another writes it -- an editor
+//! A cache segment is read by one process while another writes it -- a session
 //! showing a world while a build cooks it is routine -- so a writer must never
 //! be observed part-way through. The bytes go to a temp file unique to the write
 //! beside the target and are renamed over it, which the filesystem publishes
