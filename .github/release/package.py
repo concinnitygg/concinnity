@@ -80,40 +80,6 @@ def build(profile):
     subprocess.run(cmd, cwd=ROOT, check=True)
 
 
-def find_dxc(vendor, slug):
-    """The one dxc release vendored for `slug` under `vendor`."""
-    found = sorted(p for p in vendor.glob(f"dxc-*-{slug}") if p.is_dir())
-    if not found:
-        raise ReleaseError(f"no dxc vendored for {slug} in {vendor}; run `concinnity vendor dxc`")
-    if len(found) > 1:
-        names = ", ".join(p.name for p in found)
-        raise ReleaseError(f"several dxc releases vendored in {vendor} ({names}); keep only the pinned one")
-    return found[0]
-
-
-def stage_dxc(release, dest):
-    """Copy a vendored dxc release to `dest`, flattening Windows' `bin/x64/` into `bin/`."""
-    shutil.copytree(release, dest)
-    arch_dir = dest / "bin" / "x64"
-    if arch_dir.is_dir():
-        for item in arch_dir.iterdir():
-            item.rename(dest / "bin" / item.name)
-        arch_dir.rmdir()
-
-
-def strip_dxc(dest, slug):
-    """Strip debug information from Linux dxc."""
-    if not slug.startswith("linux"):
-        return
-    for file in sorted(p for p in dest.rglob("*") if p.is_file() and _is_elf(p)):
-        _run(["strip", "--strip-debug", str(file)])
-
-
-def _is_elf(path):
-    with path.open("rb") as f:
-        return f.read(4) == b"\x7fELF"
-
-
 def write_notices(path, slug):
     """Write the licenses of every crate the binaries link for `slug` to `path`, with cargo-about."""
     if shutil.which("cargo-about") is None:
@@ -129,7 +95,7 @@ def write_notices(path, slug):
     ])
 
 
-def stage(out, name, bin_dir, slug, dxc):
+def stage(out, name, bin_dir, slug):
     """Assemble the release directory `out/name` and return it."""
     root = out / name
     if root.exists():
@@ -138,8 +104,6 @@ def stage(out, name, bin_dir, slug, dxc):
     for binary in BINARIES:
         exe = exe_name(binary, slug)
         shutil.copy2(bin_dir / exe, root / exe)
-    stage_dxc(dxc, root / "dxc")
-    strip_dxc(root / "dxc", slug)
     shutil.copy2(ROOT / "LICENSE", root / "LICENSE")
     shutil.copy2(README, root / "README.md")
     write_notices(root / NOTICES, slug)
@@ -172,7 +136,6 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, default=ROOT / "dist", help="output directory (default: dist/)")
     parser.add_argument("--profile", default="release", help="Cargo profile to build (default: release)")
-    parser.add_argument("--vendor", type=Path, default=ROOT / "vendor", help="where dxc is vendored (default: vendor/)")
     parser.add_argument("--tag", help="fail unless this tag is v<workspace version>")
     parser.add_argument("--skip-build", action="store_true", help="package binaries already built")
     args = parser.parse_args(argv)
@@ -182,12 +145,11 @@ def main(argv=None):
         version, target = workspace()
         if args.tag:
             check_tag(args.tag, version)
-        dxc = find_dxc(args.vendor, slug)
         if not args.skip_build:
             build(args.profile)
         name = release_name(version, slug)
         args.out.mkdir(parents=True, exist_ok=True)
-        root = stage(args.out, name, target / profile_dir(args.profile), slug, dxc)
+        root = stage(args.out, name, target / profile_dir(args.profile), slug)
         archive = args.out / f"{name}.zip"
         write_zip(root, archive)
         digest = write_checksum(archive)

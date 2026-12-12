@@ -3,8 +3,8 @@
 //!
 //! Each program compiles a file under `src/render/shader/hlsl/` to a signed DXIL
 //! container on first use, cached in the content-addressed shader cache, unless
-//! an export shipped it. dxc resolves dxil.dll itself, so the containers it
-//! emits are already signed for D3D12.
+//! an export shipped it. dxc validates and signs the containers it emits
+//! itself, so they are ready for D3D12.
 //!
 //! The bindless main pair's `CN_BACKEND_DIRECTX` branch reproduces the bindless
 //! main root signature in `init/pipelines.rs` slot for slot: that layout is a

@@ -228,19 +228,10 @@ pub(crate) enum Commands {
     #[command(name = "serve", verbatim_doc_comment)]
     Serve(ServeArgs),
 
-    /// Fetch the shader compiler and the runtime SDKs an application loads
+    /// Fetch the pinned third-party binaries the engine uses
     ///
-    /// Downloads the pinned dxc release (built from source on macOS), builds
-    /// Tint from a pinned Dawn commit (Linux and macOS), and downloads the
-    /// Agility, FidelityFX, XeSS and Streamline releases (Windows only) into
-    /// the workspace's `vendor/` directory, or a per-user one outside a
-    /// workspace. A source build needs git, cmake and ninja, and Tint's build
-    /// also needs python3. dxc compiles the engine's shaders on first use and
-    /// for `export`, and Tint translates them to WGSL for WebGPU; the SDKs'
-    /// libraries are staged into the runtime directory that `run` and `bench`
-    /// load from and `export` bundles. A component whose
-    /// terms are an agreement asks for them to be accepted first;
-    /// `--accept-licenses` accepts them without asking.
+    /// Downloads them into the workspace's `vendor/` directory, or a per-user
+    /// one outside a workspace.
     ///
     /// ```sh
     /// concinnity vendor
@@ -460,7 +451,7 @@ pub(crate) struct VendorArgs {
     #[arg(value_parser = clap::builder::PossibleValuesParser::new(crate::vendor::NAMES))]
     pub(crate) components: Vec<String>,
 
-    /// Re-download or rebuild over an existing copy
+    /// Download again over an existing copy
     #[arg(long, conflicts_with = "status")]
     pub(crate) force: bool,
 

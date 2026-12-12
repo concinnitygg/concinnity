@@ -310,9 +310,8 @@ fn probe_dxc() -> Result<Dxc, String> {
     }
     Err(format!(
         "dxc not found: the engine's single-source shaders need the DirectX \
-         Shader Compiler. `concinnity vendor dxc` vendors the pinned release \
-         (building it from source on macOS, which Microsoft publishes no binary \
-         for). Otherwise install a release \
+         Shader Compiler. `concinnity vendor dxc` vendors the pinned release. \
+         Otherwise install a release \
          (https://github.com/microsoft/DirectXShaderCompiler/releases) and put \
          its `{}` first on PATH.",
         locate::DXC.exe

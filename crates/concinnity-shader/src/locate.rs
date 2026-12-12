@@ -12,8 +12,9 @@ use std::sync::OnceLock;
 
 /// A shader tool and where its releases keep it.
 pub(crate) struct Tool {
-    /// The directory a release stages the tool in beside the binaries, and the
-    /// name a vendored release directory starts with, before `-<version>-<slug>`.
+    /// The directory beside the running executable a copy of the tool may sit
+    /// in (`<name>/bin/`), and the name a vendored release directory starts
+    /// with, before `-<version>-<slug>`.
     name: &'static str,
     /// The tool's file name on this platform.
     pub(crate) exe: &'static str,
@@ -252,14 +253,14 @@ mod tests {
     }
 
     // `vendor/` holds every other pinned SDK too, a half-synced release can
-    // carry its licenses without its binaries, and a build directory sits
-    // beside them while one is being built.
+    // carry its licenses without its binaries, and a release is unpacked
+    // beside them before it moves into place.
     #[test]
     fn a_directory_without_an_executable_or_another_components_is_ignored() {
         let tree = TempTree::new();
         tree.write("dxc-1.9.2607-linux-x86_64/LICENSE-MS.txt", b"");
         tree.dir("xess-3.0.1-windows-x86_64");
-        tree.dir(".build/dxc-1.9.2607");
+        tree.dir(".dxc-1.9.2607-linux-x86_64.incoming");
         release(&tree, "dxcx-1.9.2607-linux-x86_64", "linux-x86_64");
 
         assert!(DXC.vendored_in(tree.path(), "linux-x86_64").is_empty());

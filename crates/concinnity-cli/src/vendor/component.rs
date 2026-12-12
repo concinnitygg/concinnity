@@ -38,18 +38,13 @@ pub(crate) struct Component {
     pub(crate) licenses: &'static [License],
 }
 
-/// Where a host gets a component from.
-pub(crate) enum Source {
-    /// An upstream archive, unpacked whole or cut to the members `keep` names.
-    Download {
-        /// The archive's address.
-        url: String,
-        /// The members to unpack, as shell globs; `None` unpacks all of them.
-        keep: Option<&'static [&'static str]>,
-    },
-    /// Built from source by the tool that vendors it, from what no upstream
-    /// publishes for the host.
-    Built,
+/// Where a host downloads a component from: an archive, unpacked whole or cut
+/// to the members `keep` names.
+pub(crate) struct Source {
+    /// The archive's address.
+    pub(crate) url: String,
+    /// The members to unpack, as shell globs; `None` unpacks all of them.
+    pub(crate) keep: Option<&'static [&'static str]>,
 }
 
 /// A file an app ships with: where it sits in the component's release, and
@@ -87,7 +82,7 @@ impl Component {
         let host = current.filter(|host| self.hosts.contains(host));
         if host.is_none() && named {
             return fail(format!(
-                "{} has no release or build for {}/{}",
+                "{} has no release for {}/{}",
                 self.name,
                 std::env::consts::OS,
                 std::env::consts::ARCH
@@ -113,11 +108,6 @@ impl Component {
     /// Every file an app ships from it: its libraries, then its notices.
     pub(crate) fn shipped(&self) -> impl Iterator<Item = &'static RuntimeFile> {
         self.runtime.iter().chain(self.notices)
-    }
-
-    /// Whether `host` builds it from source rather than downloading it.
-    pub(crate) fn is_built(&self, host: Host) -> bool {
-        matches!((self.source)(host), Source::Built)
     }
 
     /// The sha256 `host`'s download is pinned to, if it is.

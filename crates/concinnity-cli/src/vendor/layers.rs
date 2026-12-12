@@ -27,7 +27,7 @@ pub(crate) const VULKAN_VALIDATION: Component = Component {
     hosts: &[Host::LinuxX64],
     source: |_| {
         let release = VULKAN_VALIDATION.release;
-        Source::Download {
+        Source {
             url: format!(
                 "https://sdk.lunarg.com/sdk/download/{release}/linux/vulkansdk-linux-x86_64-{release}.tar.xz"
             ),
@@ -76,9 +76,7 @@ mod tests {
 
     #[test]
     fn the_sdk_is_cut_to_the_layer_its_manifest_and_license() {
-        let Source::Download { keep, .. } = (VULKAN_VALIDATION.source)(Host::LinuxX64) else {
-            panic!("the layer is downloaded");
-        };
+        let Source { keep, .. } = (VULKAN_VALIDATION.source)(Host::LinuxX64);
         let release = VULKAN_VALIDATION.release;
         let members = [
             (format!("{release}/{LIBRARY}"), true),

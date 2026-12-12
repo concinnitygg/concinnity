@@ -222,24 +222,15 @@ mod tests {
     use super::*;
     use std::io::Write;
 
-    const LINUX_DXC: &[&str] = &[
-        "bin/dxc",
-        "lib/libdxcompiler.so",
-        "lib/libdxil.so",
-        "LICEN[CS]E*",
-    ];
-    const WINDOWS_DXC: &[&str] = &[
-        "bin/x64/dxc.exe",
-        "bin/x64/dxcompiler.dll",
-        "bin/x64/dxil.dll",
-        "LICEN[CS]E*",
-    ];
+    const LINUX_DXC: &[&str] = &["bin/dxc", "lib/libdxcompiler.so", "LICEN[CS]E*"];
+    const WINDOWS_DXC: &[&str] = &["bin/x64/dxc.exe", "bin/x64/dxcompiler.dll", "LICEN[CS]E*"];
 
     #[test]
     fn the_linux_dxc_archive_is_cut_to_the_compiler() {
         let members = [
             ("linux_dxc_2026_07_29.x86_x64/bin/dxc", true),
             ("linux_dxc_2026_07_29.x86_x64/lib/libdxcompiler.so", true),
+            ("linux_dxc_2026_07_29.x86_x64/lib/libdxil.so", false),
             ("linux_dxc_2026_07_29.x86_x64/LICENCE-MIT.txt", true),
             ("linux_dxc_2026_07_29.x86_x64/LICENSE-LLVM.txt", true),
             ("linux_dxc_2026_07_29.x86_x64/lib/libLLVMSupport.a", false),
@@ -255,7 +246,8 @@ mod tests {
     fn the_windows_dxc_archive_is_cut_to_the_compiler() {
         let members = [
             ("bin\\x64\\dxc.exe", true),
-            ("bin\\x64\\dxil.dll", true),
+            ("bin\\x64\\dxcompiler.dll", true),
+            ("bin\\x64\\dxil.dll", false),
             ("bin\\arm64\\dxc.exe", false),
             ("inc\\hlsl\\LICENCE.txt", false),
             ("LICENSE-MS.txt", true),

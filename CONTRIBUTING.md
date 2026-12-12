@@ -38,11 +38,12 @@ cargo run --bin concinnity -- vendor --status
 Engine shaders are HLSL, compiled at run time by
 [`dxc`](https://github.com/microsoft/DirectXShaderCompiler) to DXIL and SPIR-V,
 then on macOS through spirv-cross and the [Metal toolchain](#macos-metal), and
-for WebGPU through Tint. `concinnity vendor dxc` fetches the pinned release (on
-macOS it builds from source, which needs `git`, `cmake` and `ninja`).
-`concinnity vendor tint` builds Tint from a pinned Dawn commit. Without
-vendoring, put a [DXC release](https://github.com/microsoft/DirectXShaderCompiler/releases)
-on `PATH`. `cn cook` also needs `dxc` for assets that declare a `Shader` or
+for WebGPU through Tint. `concinnity vendor dxc` fetches the pinned release
+(on macOS, one built by [concinnitygg/deps](https://github.com/concinnitygg/deps)).
+`concinnity vendor tint` fetches Tint, which the same repository builds from a
+pinned Dawn commit. Without vendoring, put a
+[DXC release](https://github.com/microsoft/DirectXShaderCompiler/releases) on
+`PATH`. `cn cook` also needs `dxc` for assets that declare a `Shader` or
 an `SdfVolume`.
 
 ### Environment variables
@@ -67,7 +68,7 @@ an `SdfVolume`.
    xcodebuild -downloadComponent MetalToolchain
    ```
 
-3. Build `dxc` with `concinnity vendor dxc` (`brew install cmake ninja`).
+3. Fetch `dxc` with `concinnity vendor dxc`.
 
 ## macOS (Vulkan)
 
