@@ -57,9 +57,6 @@ jobs:
       - name: Install System Dependencies
         uses: ./.github/actions/deps
 
-      - name: Vendor Third-Party Binaries
-        uses: ./.github/actions/vendor
-
       - name: Install cargo-about
         uses: taiki-e/install-action@cargo-about
 

@@ -8,7 +8,6 @@ An agent-friendly graphics application SDK.
 | ------------------------ | ------------------------------------------------------------- |
 | `concinnity`             | The CLI: create, cook, run, serve and export apps.            |
 | `concinnity-player`      | The player `concinnity export` ships. Keep it beside the CLI. |
-| `dxc/`                   | Microsoft's DirectX Shader Compiler.                          |
 | `LICENSE`                | The Concinnity license.                                       |
 | `THIRD-PARTY-NOTICES.md` | Licenses of the open-source crates the binaries include.      |
 

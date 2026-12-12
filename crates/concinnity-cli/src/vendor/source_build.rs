@@ -1,4 +1,5 @@
-//! Building a component no upstream publishes for this host.
+//! Building a component no upstream publishes for this host. Only Tint is
+//! still built here; dxc comes from a concinnitygg/deps release.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -10,19 +11,15 @@ use super::component::Component;
 use super::files::{install, remove_dir_quietly, staging_dir};
 use super::host::Host;
 use super::process::{output, require, run};
-use super::tools::{DAWN_REPO, DXC, DXC_COMMIT, DXC_REPO, TINT, TINT_COMMIT};
+use super::tools::{DAWN_REPO, TINT, TINT_COMMIT};
 use super::{Context, Result, fail};
 
 /// Build `component` for `host` into `vendor`, returning its directory.
 pub(crate) fn build(component: &Component, host: Host, vendor: &Path) -> Result<PathBuf> {
-    let (recipe, tools): (Recipe, &[&str]) = if component.name == DXC.name {
-        (dxc, &BUILD_TOOLS)
-    } else if component.name == TINT.name {
-        (tint, &TINT_BUILD_TOOLS)
-    } else {
+    if component.name != TINT.name {
         return fail(format!("{} has no source build", component.name));
-    };
-    for tool in tools {
+    }
+    for tool in TINT_BUILD_TOOLS {
         require(tool)?;
     }
     println!(
@@ -36,7 +33,7 @@ pub(crate) fn build(component: &Component, host: Host, vendor: &Path) -> Result<
     let target = component.install_dir(vendor, host);
     let staging = staging_dir(&target);
     remove_dir_quietly(&staging);
-    recipe(component, host, &work, &staging)?;
+    tint(component, host, &work, &staging)?;
     remove_dir_quietly(&target);
     fs::rename(&staging, &target).context(target.display())?;
 
@@ -54,9 +51,6 @@ pub(crate) fn build(component: &Component, host: Host, vendor: &Path) -> Result<
     Ok(target)
 }
 
-type Recipe = fn(&Component, Host, &Path, &Path) -> Result;
-
-const BUILD_TOOLS: [&str; 3] = ["git", "cmake", "ninja"];
 // Dawn's configure fetches its third-party sources with a Python script.
 const TINT_BUILD_TOOLS: [&str; 4] = ["git", "cmake", "ninja", "python3"];
 
@@ -120,66 +114,6 @@ fn build_targets(tree: &Path, targets: &[&str]) -> Result {
         .arg(tree)
         .arg("--target")
         .args(targets))
-}
-
-// The submodules a compiler build needs. The tests' googletest is the fourth,
-// and nothing here builds a test.
-const DXC_SUBMODULES: [&str; 3] = [
-    "external/SPIRV-Headers",
-    "external/SPIRV-Tools",
-    "external/DirectX-Headers",
-];
-const DXC_SOURCE_LICENSES: [&str; 2] = ["LICENSE.TXT", "ThirdPartyNotices.txt"];
-
-// The macOS floor is the one Rust sets for Apple silicon, so a dxc shipped
-// beside the binaries never needs a newer macOS than they do.
-const DXC_OPTIONS: [&str; 5] = [
-    "-DHLSL_INCLUDE_TESTS=OFF",
-    "-DSPIRV_BUILD_TESTS=OFF",
-    "-DLLVM_INCLUDE_TESTS=OFF",
-    "-DCLANG_INCLUDE_TESTS=OFF",
-    "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0",
-];
-
-// Build dxc from the commit its release tags and three submodules: `dxc`,
-// `dxcompiler` and `dxildll` in Release. That costs a compile measured in
-// minutes (3.5 on a 12-core Apple silicon Mac), once per pin.
-fn dxc(component: &Component, host: Host, work: &Path, staging: &Path) -> Result {
-    let (src, tree) = trees(work);
-    check_out(DXC_REPO, DXC_COMMIT, &src)?;
-    run(Command::new("git")
-        .arg("-C")
-        .arg(&src)
-        .args(["submodule", "update", "--init", "--depth", "1", "--"])
-        .args(DXC_SUBMODULES))?;
-
-    // Explicit values before `-C`: the cache script never overrides one.
-    let cache = src.join("cmake/caches/PredefinedParams.cmake");
-    let mut options: Vec<&OsStr> = DXC_OPTIONS.iter().map(OsStr::new).collect();
-    options.extend([OsStr::new("-C"), cache.as_os_str()]);
-    configure(&src, &tree, &options)?;
-    build_targets(&tree, &["dxc", "dxildll"])?;
-
-    let suffix = if host == Host::MacosArm64 {
-        ".dylib"
-    } else {
-        ".so"
-    };
-    install(
-        &tree.join("bin/dxc"),
-        &staging.join((component.payload)(host)),
-    )?;
-    for library in ["libdxcompiler", "libdxil"] {
-        let file = format!("{library}{suffix}");
-        // The real file under the name the executable loads, not a symlink to it.
-        let built = tree.join("lib").join(&file);
-        let real = fs::canonicalize(&built).context(built.display())?;
-        install(&real, &staging.join("lib").join(&file))?;
-    }
-    for name in DXC_SOURCE_LICENSES {
-        install(&src.join(name), &staging.join(name))?;
-    }
-    Ok(())
 }
 
 // Only the SPIR-V reader and the WGSL writer: the engine hands Tint SPIR-V and

@@ -12,8 +12,9 @@ use std::sync::OnceLock;
 
 /// A shader tool and where its releases keep it.
 pub(crate) struct Tool {
-    /// The directory a release stages the tool in beside the binaries, and the
-    /// name a vendored release directory starts with, before `-<version>-<slug>`.
+    /// The directory beside the running executable a copy of the tool may sit
+    /// in (`<name>/bin/`), and the name a vendored release directory starts
+    /// with, before `-<version>-<slug>`.
     name: &'static str,
     /// The tool's file name on this platform.
     pub(crate) exe: &'static str,

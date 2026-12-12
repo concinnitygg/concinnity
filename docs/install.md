@@ -19,10 +19,10 @@ On Windows, in PowerShell:
 irm https://concinnity.gg/install.ps1 | iex
 ```
 
-| Platform     | Installs to                     | Adds it to `PATH` in                                       |
-| ------------ | ------------------------------- | ---------------------------------------------------------- |
+| Platform     | Installs to                     | Adds it to `PATH` in                                                         |
+| ------------ | ------------------------------- | ---------------------------------------------------------------------------- |
 | macOS, Linux | `~/.local/share/concinnity/bin` | `~/.zshrc`, `~/.bashrc` (`~/.bash_profile` on macOS) or fish's `config.fish` |
-| Windows      | `%LOCALAPPDATA%\concinnity\bin` | The user `PATH`                                            |
+| Windows      | `%LOCALAPPDATA%\concinnity\bin` | The user `PATH`                                                              |
 
 To install a specific release, such as a pre-release, pass its version:
 
@@ -70,19 +70,5 @@ git clone https://github.com/concinnitygg/concinnity.git
 cd concinnity
 cargo install --locked --path crates/concinnity
 ```
-
-## After a Cargo install
-
-Building with Cargo needs Rust 1.100 or newer and the platform prerequisites in
-[CONTRIBUTING.md](../CONTRIBUTING.md#common-prerequisites). Running an app also
-needs the [shader compiler](../CONTRIBUTING.md#shader-compiler), which the
-release zips include and a Cargo install does not. Vendor it once into the
-per-user vendor directory:
-
-```sh
-concinnity vendor
-```
-
-`concinnity vendor --status` reports what is vendored.
 
 [releases]: https://github.com/concinnitygg/concinnity/releases

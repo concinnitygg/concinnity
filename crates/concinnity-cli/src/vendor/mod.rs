@@ -103,6 +103,24 @@ impl<T, E: Display> Context<T> for std::result::Result<T, E> {
 mod tests {
     use super::*;
 
+    // A pin is a real sha256: 64 lowercase hex digits, and not a placeholder.
+    #[test]
+    fn every_pinned_digest_is_a_real_sha256() {
+        for component in COMPONENTS {
+            for (host, digest) in component.sha256.unwrap_or_default() {
+                let what = format!("{} {}", component.name, host.slug());
+                assert_eq!(digest.len(), 64, "{what}");
+                assert!(
+                    digest
+                        .bytes()
+                        .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+                    "{what}: {digest}"
+                );
+                assert!(digest.bytes().any(|b| b != b'0'), "{what} is a placeholder");
+            }
+        }
+    }
+
     #[test]
     fn names_follow_the_table() {
         let names: Vec<&str> = COMPONENTS.iter().map(|c| c.name).collect();
