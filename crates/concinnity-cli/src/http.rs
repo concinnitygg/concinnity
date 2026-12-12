@@ -1,8 +1,8 @@
-//! The head of an HTTP/1.1 request, read with bounded lines and fields, for the
-//! local servers this crate runs: the MCP endpoint and the web run's static
-//! server.
+//! The heads of HTTP/1.1 messages, read with bounded lines and fields, for the
+//! local servers this crate runs and the client that forwards to one.
 
-use std::io::{BufRead, Read};
+use std::io::{self, BufRead, Read, Write};
+use std::path::Path;
 
 /// Longest request or header line accepted, terminator included.
 const MAX_LINE: usize = 8 << 10;
@@ -21,11 +21,29 @@ pub(crate) struct Head {
 impl Head {
     /// The value of the field called `name` (lowercase), if the request has one.
     pub(crate) fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(field, _)| field == name)
-            .map(|(_, value)| value.as_str())
+        field(&self.headers, name)
     }
+}
+
+/// A response's status code and header fields, names lowercased.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Status {
+    pub(crate) code: u16,
+    pub(crate) headers: Vec<(String, String)>,
+}
+
+impl Status {
+    /// The value of the field called `name` (lowercase), if the response has one.
+    pub(crate) fn header(&self, name: &str) -> Option<&str> {
+        field(&self.headers, name)
+    }
+}
+
+fn field<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|(field, _)| field == name)
+        .map(|(_, value)| value.as_str())
 }
 
 /// Why a request head was not read.
@@ -48,23 +66,43 @@ pub(crate) fn read_head<R: BufRead>(input: &mut R) -> Result<Option<Head>, HeadE
     let (Some(method), Some(target)) = (fields.next(), fields.next()) else {
         return Err(HeadError::Malformed);
     };
-    let mut head = Head {
+    Ok(Some(Head {
         method: method.to_string(),
         target: target.to_string(),
-        headers: Vec::new(),
+        headers: read_fields(input)?,
+    }))
+}
+
+/// Read a response head, up to the blank line before its body.
+pub(crate) fn read_status<R: BufRead>(input: &mut R) -> Result<Status, HeadError> {
+    let start = read_line(input)?;
+    let mut fields = start.split_whitespace();
+    let code = match (fields.next(), fields.next()) {
+        (Some(version), Some(code)) if version.starts_with("HTTP/") => {
+            code.parse().map_err(|_| HeadError::Malformed)?
+        }
+        _ => return Err(HeadError::Malformed),
     };
+    Ok(Status {
+        code,
+        headers: read_fields(input)?,
+    })
+}
+
+// Header fields up to the blank line that ends them.
+fn read_fields<R: BufRead>(input: &mut R) -> Result<Vec<(String, String)>, HeadError> {
+    let mut headers = Vec::new();
     loop {
         let line = read_line(input)?;
         let line = line.trim_end_matches(['\r', '\n']);
         if line.is_empty() {
-            return Ok(Some(head));
+            return Ok(headers);
         }
-        if head.headers.len() == MAX_HEADERS {
+        if headers.len() == MAX_HEADERS {
             return Err(HeadError::TooLarge);
         }
         let (name, value) = line.split_once(':').ok_or(HeadError::Malformed)?;
-        head.headers
-            .push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
+        headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
     }
 }
 
@@ -109,6 +147,84 @@ pub(crate) fn is_local_host(authority: &str) -> bool {
         None => authority.split(':').next().unwrap_or(authority),
     };
     host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+}
+
+/// What the tool's server names itself in every response.
+pub(crate) const SERVER: &str = "concinnity";
+
+// Sent with every response the tool's server writes: its name, no sniffing a
+// body as another type, no referrer leaving the page, and no page framing it.
+const COMMON_FIELDS: &str = "X-Content-Type-Options: nosniff\r\n\
+     Referrer-Policy: no-referrer\r\n\
+     X-Frame-Options: DENY\r\n";
+
+/// Write a response head for a body of `length` bytes, which the caller writes
+/// after it. `fields` are header lines, each ended, beside the usual ones.
+pub(crate) fn write_head<W: Write>(
+    output: &mut W,
+    code: u16,
+    fields: &str,
+    length: usize,
+) -> io::Result<()> {
+    write!(
+        output,
+        "HTTP/1.1 {code} {}\r\nServer: {SERVER}\r\n{COMMON_FIELDS}{fields}\
+         Content-Length: {length}\r\nConnection: close\r\n\r\n",
+        reason(code)
+    )
+}
+
+/// Write a whole response whose body is `text`, plain text for a person.
+pub(crate) fn write_text<W: Write>(
+    output: &mut W,
+    code: u16,
+    fields: &str,
+    text: &str,
+) -> io::Result<()> {
+    let fields = format!("{fields}Content-Type: text/plain; charset=utf-8\r\n");
+    write_head(output, code, &fields, text.len())?;
+    output.write_all(text.as_bytes())?;
+    output.flush()
+}
+
+fn reason(code: u16) -> &'static str {
+    match code {
+        200 => "OK",
+        202 => "Accepted",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        411 => "Length Required",
+        413 => "Payload Too Large",
+        431 => "Request Header Fields Too Large",
+        503 => "Service Unavailable",
+        _ => "Error",
+    }
+}
+
+/// The media type a browser needs for a file, by its extension. A module must be
+/// `application/wasm` for the browser to compile it as it downloads.
+pub(crate) fn content_type(path: &Path) -> &'static str {
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "wasm" => "application/wasm",
+        "json" | "map" => "application/json",
+        "css" => "text/css; charset=utf-8",
+        "txt" => "text/plain; charset=utf-8",
+        "png" => "image/png",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
+        _ => "application/octet-stream",
+    }
 }
 
 #[cfg(test)]
@@ -184,6 +300,55 @@ mod tests {
         ] {
             assert!(!is_local_host(remote), "{remote}");
         }
+    }
+
+    #[test]
+    fn a_response_head_carries_its_status_and_fields() {
+        let read = read_status(&mut Cursor::new(
+            "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n".to_string(),
+        ))
+        .unwrap();
+        assert_eq!(read.code, 401);
+        assert_eq!(read.header("content-length"), Some("0"));
+        for start in ["", "GET / HTTP/1.1\r\n\r\n", "HTTP/1.1 OK\r\n\r\n"] {
+            assert_eq!(
+                read_status(&mut Cursor::new(start.to_string())),
+                Err(HeadError::Malformed),
+                "{start}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_response_carries_its_reason_length_and_the_security_fields() {
+        let mut output = Vec::new();
+        write_text(&mut output, 401, "WWW-Authenticate: Bearer\r\n", "no token").unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.starts_with("HTTP/1.1 401 Unauthorized\r\n"), "{text}");
+        for field in [
+            "WWW-Authenticate: Bearer\r\n",
+            "Server: concinnity\r\n",
+            "Content-Length: 8\r\n",
+            "X-Content-Type-Options: nosniff\r\n",
+            "X-Frame-Options: DENY\r\n",
+        ] {
+            assert!(text.contains(field), "{field}: {text}");
+        }
+        assert!(text.ends_with("\r\n\r\nno token"), "{text}");
+    }
+
+    #[test]
+    fn a_module_is_served_as_wasm() {
+        assert_eq!(content_type(Path::new("a/b_bg.wasm")), "application/wasm");
+        assert_eq!(
+            content_type(Path::new("INDEX.HTML")),
+            "text/html; charset=utf-8"
+        );
+        assert_eq!(content_type(Path::new("font.woff2")), "font/woff2");
+        assert_eq!(
+            content_type(Path::new("data/0")),
+            "application/octet-stream"
+        );
     }
 
     #[test]

@@ -305,7 +305,7 @@ mod tests {
         }
         assert!(page.contains("- `--[no-]vsync`: "), "{page}");
         assert!(!page.contains("## `concinnity edit`"), "{page}");
-        assert!(page.contains("- `--http [<PORT>]`: "), "{page}");
+        assert!(page.contains("- `--port <PORT>`: "), "{page}");
     }
 
     // The lines of the doc's ```sh blocks.

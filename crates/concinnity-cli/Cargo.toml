@@ -14,6 +14,8 @@ include = [
     "/README.md",
     "/src",
     "/build.rs",
+    "/ui/placeholder",
+    "/ui/dist",
 ]
 
 [features]
@@ -29,6 +31,7 @@ concinnity-core = { workspace = true }
 concinnity-host = { workspace = true }
 concinnity-shader = { workspace = true }
 flate2 = { workspace = true }
+getrandom = { workspace = true }
 libc = { workspace = true }
 lzma-rust2 = { workspace = true }
 notify = { workspace = true, features = ["macos_fsevent"] }
@@ -53,6 +56,7 @@ tempfile = { workspace = true }
 
 [build-dependencies]
 concinnity-toolchain = { workspace = true }
+flate2 = { workspace = true }
 
 [lints]
 workspace = true

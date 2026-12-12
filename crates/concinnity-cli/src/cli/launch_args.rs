@@ -34,9 +34,9 @@ impl LaunchScope for BenchScope {
 // What a process that runs one session after another fixes for all of them. The
 // rest of a launch is each session's own.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct ServeScope;
+pub(crate) struct HostScope;
 
-impl LaunchScope for ServeScope {
+impl LaunchScope for HostScope {
     const COMMAND: LaunchCommand = LaunchCommand::Run;
 
     fn offers(flag: &LaunchFlag) -> bool {
@@ -197,13 +197,13 @@ mod tests {
     }
 
     #[test]
-    fn serve_offers_only_the_flags_every_session_shares() {
-        let names: Vec<_> = LaunchArgsArg::<ServeScope>::flags()
+    fn a_host_offers_only_the_flags_every_session_shares() {
+        let names: Vec<_> = LaunchArgsArg::<HostScope>::flags()
             .map(|flag| flag.name)
             .collect();
         assert_eq!(names.len(), 2, "{names:?}");
-        assert!(parse::<ServeScope>(&["--limit-frames", "5"]).is_err());
-        let args = parse::<ServeScope>(&["--no-graphics-validation"]).unwrap();
+        assert!(parse::<HostScope>(&["--limit-frames", "5"]).is_err());
+        let args = parse::<HostScope>(&["--no-graphics-validation"]).unwrap();
         assert_eq!(args.graphics_validation, Some(false));
     }
 

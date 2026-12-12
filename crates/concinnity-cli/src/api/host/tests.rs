@@ -10,10 +10,14 @@ use concinnity_engine::launch::LaunchArgs;
 use concinnity_runtime::runloop::StopCause;
 use concinnity_testing::TempTree;
 
+use super::projects::Projects;
 use super::running::PANICKED;
 use super::*;
-use crate::api::serve::attend;
-use crate::api::transport::listen;
+use crate::api::instance::attend;
+use crate::api::router::Router;
+use crate::api::router::gate::Gate;
+use crate::api::router::listen::{self, Port};
+use crate::api::router::token::Token;
 use crate::api::transport::server::Server;
 use crate::gpu_lock::GpuLock;
 use crate::session::FakeApp;
@@ -36,6 +40,7 @@ impl Hosted {
             Defaults {
                 project: project.path().to_path_buf(),
                 launch: LaunchArgs::NONE,
+                projects: Projects::new([project.path().to_path_buf()]),
             },
             move |_| {
                 apps.pop_front()
@@ -315,16 +320,12 @@ fn frames_that_keep_failing_are_named_as_the_end() {
     host.hang_up();
 }
 
-// With HTTP also serving, a stdin that ends before any message had no client to
-// lose; without it nothing could reach the server again.
+// The client that spawned `concinnity mcp` closing stdin ends the host.
 #[test]
-fn a_silent_stdin_ends_only_a_server_nothing_else_reaches() {
+fn a_stdin_that_ends_ends_the_host() {
     let host = Hosted::opening([]);
     let server = Server::new(tools::list(), host.calls.clone());
-    attend(&server, &host.calls, io::empty(), io::sink(), true);
-    assert_eq!(host.call("session-status").expect("status")["open"], false);
-
-    attend(&server, &host.calls, io::empty(), io::sink(), false);
+    attend(&server, &host.calls, io::empty(), io::sink());
     host.thread.join().expect("the host returned");
 }
 
@@ -339,7 +340,7 @@ impl Piped {
         let (read, input) = pipe().expect("stdin");
         let (output, write) = pipe().expect("stdout");
         let (server, calls) = (Arc::clone(server), calls.clone());
-        std::thread::spawn(move || attend(&server, &calls, BufReader::new(read), write, true));
+        std::thread::spawn(move || attend(&server, &calls, BufReader::new(read), write));
         Self {
             input,
             output: BufReader::new(output),
@@ -358,12 +359,14 @@ impl Piped {
     }
 }
 
-fn post(port: u16, message: &Value) -> Value {
+fn post(port: u16, token: &Token, message: &Value) -> Value {
     let body = message.to_string();
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connected");
     write!(
         stream,
-        "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST /mcp HTTP/1.1\r\nHost: localhost:{port}\r\nAuthorization: Bearer {}\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        token.as_str(),
         body.len()
     )
     .expect("sent");
@@ -383,9 +386,17 @@ fn each_transport_gets_its_replies_and_a_long_call_holds_up_no_protocol_message(
     };
     let host = Hosted::opening([slow]);
     let server = Arc::new(Server::new(tools::list(), host.calls.clone()));
-    let listener = listen::bind(0).expect("a free port");
+    let listener = listen::bind(Port::Exact(0)).expect("a free port");
     let port = listener.local_addr().expect("its address").port();
-    listen::spawn(listener, Arc::clone(&server)).expect("listening");
+    let token = Token::generate().expect("a token");
+    let router = Router::new(
+        Gate::new(port, token.clone(), false),
+        &token,
+        Server::new(tools::list(), host.calls.clone()),
+        true,
+        Projects::default(),
+    );
+    listen::spawn(listener, Arc::new(router)).expect("listening");
     let mut client = Piped::connect(&server, &host.calls);
 
     client.send(1, "tools/call", &json!({ "name": "session-open" }));
@@ -400,7 +411,7 @@ fn each_transport_gets_its_replies_and_a_long_call_holds_up_no_protocol_message(
         "jsonrpc": "2.0", "id": "over-http", "method": "tools/call",
         "params": { "name": "session-status" },
     });
-    let reply = post(port, &status);
+    let reply = post(port, &token, &status);
     assert_eq!(reply["id"], "over-http");
     assert_eq!(client.receive()["id"], 2);
 

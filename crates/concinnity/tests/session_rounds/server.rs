@@ -1,4 +1,4 @@
-//! A spawned `concinnity serve`, driven over its pipes.
+//! A spawned `concinnity mcp --standalone`, driven over its pipes.
 
 use std::io::{BufRead, BufReader, Lines, Write};
 use std::path::Path;
@@ -37,13 +37,13 @@ pub(crate) struct Spawned {
 impl Spawned {
     pub(crate) fn start(project: &Path) -> Result<Self, String> {
         let mut child = Command::new(BIN)
-            .arg("serve")
+            .args(["mcp", "--standalone"])
             .current_dir(project)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("concinnity serve did not start: {e}"))?;
+            .map_err(|e| format!("concinnity mcp did not start: {e}"))?;
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
             return Err("the server has no pipes".to_string());
         };

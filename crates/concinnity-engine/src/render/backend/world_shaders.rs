@@ -63,7 +63,7 @@ pub trait WorldShaders {
     }
 
     /// Rebuild one world Shader's pipeline from freshly compiled programs.
-    /// Driven by asset hot-reload (`cn run -f` and `cn serve`) when one of the
+    /// Driven by asset hot-reload (`cn run -f` and `cn mcp`) when one of the
     /// Shader's files is saved or a `reload-assets` verb fires. Bucket 0 is the
     /// world default program; any other bucket is a Material-named Shader. The
     /// backend builds the replacement first and only swaps when the build
@@ -102,7 +102,7 @@ pub trait WorldShaders {
 /// The raymarched `SdfVolume` pipelines, rebuilt when a volume's field changes.
 pub trait SdfVolumeShaders {
     /// Rebuild one raymarched `SdfVolume`'s pipelines from a freshly compiled
-    /// field. Driven by asset hot-reload (`cn run -f` and `cn serve`) when the
+    /// field. Driven by asset hot-reload (`cn run -f` and `cn mcp`) when the
     /// volume's field file is saved. `volume` is the volume's position in
     /// [`WorldFx::sdf_volumes`](crate::render::backend::init::WorldFx::sdf_volumes),
     /// the order the backend built them in. Every pipeline the volume draws

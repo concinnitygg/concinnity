@@ -3,7 +3,7 @@
 //! the errors.
 //!
 //! The subscriber is installed once and never replaced, so a process can run
-//! one session after another. stdout is left alone: under `cn serve` it carries
+//! one session after another. stdout is left alone: under `cn mcp` it carries
 //! the protocol.
 
 use std::io::IsTerminal;

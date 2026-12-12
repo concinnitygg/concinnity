@@ -9,7 +9,7 @@ const INTRO: &str = "Reference pages. `concinnity docs TOPIC` prints one, and\n\
                      `concinnity docs assets` prints the asset types as one page.\n";
 
 const CLI_SUMMARY: &str = "Every command and its options.";
-const API_SUMMARY: &str = "Every tool concinnity serve serves, by topic.";
+const API_SUMMARY: &str = "Every tool the concinnity server serves, by topic.";
 
 // A group's heading and its topics, each with a summary.
 type Group<'a> = (&'a str, Vec<(&'a str, String)>);
@@ -83,7 +83,7 @@ mod tests {
              \nCommand line\n\
              \x20 cli         Every command and its options.\n\
              \nAPI\n\
-             \x20 api         Every tool concinnity serve serves, by topic.\n"
+             \x20 api         Every tool the concinnity server serves, by topic.\n"
         );
     }
 

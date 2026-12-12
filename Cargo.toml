@@ -39,6 +39,7 @@ erased-serde = { version = "0.4", default-features = false }
 fbxcel = { version = "0.9.0", default-features = false }
 flate2 = "1"
 fontdue = { version = "0.9", default-features = false }
+getrandom = "0.4"
 gilrs = "0.11.2"
 glfw = { version = "0.63.0", default-features = false }
 gltf = { version = "1", default-features = false }

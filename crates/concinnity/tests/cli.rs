@@ -1,6 +1,6 @@
 //! End-to-end tests that drive the built `concinnity` binary through the paths
-//! that never touch the renderer: `--help`, an unknown subcommand, `cn serve`
-//! with no session open, and every authoring subcommand
+//! that never touch the renderer: `--help`, an unknown subcommand, `cn mcp` and
+//! `cn ui` with no session open, and every authoring subcommand
 //! (`cook` / `add` / `rm` / `list` / `explain` / `check` / `docs` / `export` /
 //! `init` / `new`). They exercise `fn main()` and the command dispatch (which the
 //! in-crate unit tests cannot, since those never run the binary), plus the
@@ -20,7 +20,6 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
-use std::time::Duration;
 
 // Path to the freshly built binary, provided by Cargo to integration tests.
 const BIN: &str = env!("CARGO_BIN_EXE_concinnity");
@@ -167,7 +166,8 @@ fn an_unknown_subcommand_is_a_usage_error() {
     assert!(stderr(&out).contains("edtior"), "{}", stderr(&out));
 }
 
-// A bare invocation runs nothing: it prints the help, as `--help` does.
+// A bare invocation without a terminal runs nothing: it prints the help, as
+// `--help` does.
 #[test]
 fn a_bare_invocation_prints_the_help() {
     let out = run(&[]);
@@ -195,28 +195,37 @@ fn quiet_keeps_a_commands_own_output() {
     assert!(stdout(&out).contains("passed"), "{}", stdout(&out));
 }
 
-// Drive `cn serve` over stdin in `project`, one JSON-RPC message per line, and
-// collect its replies by id. Every line it prints must be one. The project is
-// also its per-user directory, so a GPU lock held on this machine is not seen.
-fn serve(project: &Project, args: &[&str], messages: &[&str]) -> BTreeMap<u64, Value> {
+// Every per-user folder a platform names, pointed at `dir`, so a run sees no
+// GPU lock, server record or config of this machine's.
+fn per_user(dir: &Path) -> [(&'static str, &Path); 3] {
+    ["HOME", "XDG_DATA_HOME", "LOCALAPPDATA"].map(|key| (key, dir))
+}
+
+// Drive `cn mcp --standalone` over stdin in `project`, one JSON-RPC message per
+// line, and collect its replies by id. Every line it prints must be one.
+fn mcp(project: &Project, args: &[&str], messages: &[&str]) -> BTreeMap<u64, Value> {
     let mut child = Command::new(BIN)
-        .arg("serve")
+        .args(["mcp", "--standalone"])
         .args(args)
-        .envs(["HOME", "XDG_DATA_HOME", "LOCALAPPDATA"].map(|key| (key, project.dir.path())))
+        .envs(per_user(project.dir.path()))
         .current_dir(project.dir.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .expect("spawn cn serve");
+        .expect("spawn cn mcp");
     let mut stdin = child.stdin.take().expect("piped stdin");
     for message in messages {
         writeln!(stdin, "{message}").expect("write one message");
     }
     drop(stdin);
-    let out = child.wait_with_output().expect("cn serve exits on EOF");
-    assert!(out.status.success(), "cn serve: {}", out.status);
-    String::from_utf8_lossy(&out.stdout)
+    let out = child.wait_with_output().expect("cn mcp exits on EOF");
+    assert!(out.status.success(), "cn mcp: {}", out.status);
+    replies(&out.stdout)
+}
+
+fn replies(stdout: &[u8]) -> BTreeMap<u64, Value> {
+    String::from_utf8_lossy(stdout)
         .lines()
         .map(|line| {
             let reply: Value =
@@ -232,8 +241,8 @@ const INITIALIZE: &str =
 // With no session open the protocol, the tool list and the status answer, and a
 // verb is a failed result naming the tool that opens a session.
 #[test]
-fn serve_answers_with_no_session_open() {
-    let replies = serve(
+fn mcp_answers_with_no_session_open() {
+    let replies = mcp(
         &Project::empty(),
         &[],
         &[
@@ -257,27 +266,34 @@ fn serve_answers_with_no_session_open() {
 }
 
 // A file that does not compile is logged and fails the open, and the server goes
-// on to answer the next call. The log stays off stdout.
+// on to answer the next call. A project the server does not know is refused.
+// The log stays off stdout.
 #[test]
-fn serve_outlives_a_session_that_does_not_open() {
+fn mcp_outlives_a_session_that_does_not_open() {
     let project = Project::empty();
     project.write("broken.jsonl", "[\"NoSuchAsset\",{}]\n");
-    let replies = serve(
+    project.write("elsewhere/app.jsonl", HELLO_APP);
+    let replies = mcp(
         &project,
         &[],
         &[
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"session-open","arguments":{"file":"broken.jsonl"}}}"#,
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"session-open","arguments":{"file":"missing.jsonl"}}}"#,
-            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session-status"}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session-open","arguments":{"project":"elsewhere"}}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"session-status"}}"#,
         ],
     );
-    for (id, why) in [(1, "validation failed"), (2, "missing.jsonl")] {
+    for (id, why) in [
+        (1, "validation failed"),
+        (2, "missing.jsonl"),
+        (3, "not a project this server knows"),
+    ] {
         let result = &replies[&id]["result"];
         assert_eq!(result["isError"], true, "{result}");
         let text = result["content"][0]["text"].to_string();
         assert!(text.contains(why), "{text}");
     }
-    assert_ne!(replies[&3]["result"]["isError"], true, "{}", replies[&3]);
+    assert_ne!(replies[&4]["result"]["isError"], true, "{}", replies[&4]);
 }
 
 // Ends the server however its test returns.
@@ -290,41 +306,89 @@ impl Drop for Server {
     }
 }
 
-// Started with no stdin, as a script or a service manager does.
-#[test]
-fn serve_over_http_outlives_a_stdin_with_no_client() {
-    let project = Project::empty();
-    let mut server = Server(
-        Command::new(BIN)
-            .args(["serve", "--http", "0"])
-            .current_dir(project.dir.path())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn cn serve"),
-    );
-    let mut log = BufReader::new(server.0.stderr.take().expect("piped stderr")).lines();
-    let address = log
-        .find_map(|line| {
-            let line = line.expect("a log line");
-            let (_, url) = line.split_once("http://")?;
-            Some(url.strip_suffix("/mcp")?.to_string())
-        })
-        .expect("the server announces its address");
-
-    // Long past when the end of stdin was read.
-    std::thread::sleep(Duration::from_millis(500));
-    let mut stream = TcpStream::connect(&address).expect("still listening");
+// Post `body` to `/mcp` at `address` with the extra header `fields`, and return
+// the response.
+fn post(address: &str, fields: &str, body: &str) -> String {
+    let mut stream = TcpStream::connect(address).expect("listening");
     write!(
         stream,
-        "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{INITIALIZE}",
-        INITIALIZE.len()
+        "POST /mcp HTTP/1.1\r\nHost: {address}\r\n{fields}Content-Length: {}\r\n\r\n{body}",
+        body.len()
     )
     .expect("sent");
     let mut response = String::new();
     stream.read_to_string(&mut response).expect("a response");
-    assert!(response.contains("serverInfo"), "{response}");
+    response
+}
+
+// `cn ui` started with no stdin, as a script does, serves until it is stopped.
+// Its MCP answers only its token; a second `cn ui` finds it rather than starting
+// another, and a `cn mcp` carries its client to it.
+#[test]
+fn ui_serves_its_token_holders_and_is_found_by_the_next_command() {
+    let project = Project::empty();
+    let start = |args: &[&str]| {
+        Command::new(BIN)
+            .args(args)
+            .envs(per_user(project.dir.path()))
+            .current_dir(project.dir.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn cn ui")
+    };
+    let mut server = Server(start(&["ui", "--no-open", "--port", "0"]));
+    let mut out = BufReader::new(server.0.stdout.take().expect("piped stdout")).lines();
+    let page = out
+        .find_map(|line| {
+            let line = line.expect("an output line");
+            Some(
+                line.split_once("http://")?
+                    .1
+                    .split_whitespace()
+                    .next()?
+                    .to_string(),
+            )
+        })
+        .expect("the server prints its page");
+    let (address, token) = page.split_once("/#t=").expect("the page carries the token");
+
+    let refused = post(address, "", INITIALIZE);
+    assert!(refused.starts_with("HTTP/1.1 401 "), "{refused}");
+    let bearer = format!("Authorization: Bearer {token}\r\n");
+    let answered = post(address, &bearer, INITIALIZE);
+    assert!(answered.contains("serverInfo"), "{answered}");
+    let foreign = post(
+        address,
+        &format!("{bearer}Origin: http://localhost:3000\r\n"),
+        INITIALIZE,
+    );
+    assert!(foreign.starts_with("HTTP/1.1 403 "), "{foreign}");
+
+    let again = start(&["ui", "--no-open"])
+        .wait_with_output()
+        .expect("ends");
+    assert!(again.status.success(), "{}", again.status);
+    assert!(stdout(&again).contains(&page), "{}", stdout(&again));
+
+    let mut client = Command::new(BIN)
+        .arg("mcp")
+        .envs(per_user(project.dir.path()))
+        .current_dir(project.dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn cn mcp");
+    let mut stdin = client.stdin.take().expect("piped stdin");
+    writeln!(stdin, "{INITIALIZE}").expect("sent");
+    drop(stdin);
+    let carried = client
+        .wait_with_output()
+        .expect("cn mcp ends with its client");
+    assert!(carried.status.success(), "{}", carried.status);
+    assert!(replies(&carried.stdout)[&1]["result"]["serverInfo"].is_object());
     assert!(server.0.try_wait().expect("its status").is_none());
 }
 
@@ -332,8 +396,8 @@ fn serve_over_http_outlives_a_stdin_with_no_client() {
 // pipes still attached.
 #[cfg(target_os = "macos")]
 #[test]
-fn serve_answers_after_the_metal_validation_relaunch() {
-    let replies = serve(&Project::empty(), &["--graphics-validation"], &[INITIALIZE]);
+fn mcp_answers_after_the_metal_validation_relaunch() {
+    let replies = mcp(&Project::empty(), &["--graphics-validation"], &[INITIALIZE]);
     assert!(replies[&1]["result"]["serverInfo"].is_object());
 }
 

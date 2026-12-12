@@ -1,4 +1,4 @@
-//! The host behind `concinnity serve`: opens sessions, hands the open one its
+//! The host behind `concinnity ui` and `concinnity mcp`: opens sessions, hands the open one its
 //! calls, and closes it, one session at a time.
 //!
 //! Every transport puts its calls on one queue. The host's thread, which on
@@ -8,6 +8,7 @@
 //! driving thread returns without polling. Each call carries its own way back to
 //! the client that made it.
 
+pub(in crate::api) mod projects;
 mod running;
 #[cfg(test)]
 mod tests;
@@ -133,6 +134,11 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
     /// The end of the queue a transport puts its calls on.
     pub(super) fn calls(&self) -> Calls {
         self.calls.clone()
+    }
+
+    /// The folders its sessions may open.
+    pub(super) fn projects(&self) -> projects::Projects {
+        self.defaults.projects.clone()
     }
 
     /// Have every session render with `api`.

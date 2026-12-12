@@ -437,6 +437,7 @@ dependencies = [
  "concinnity-testing",
  "concinnity-toolchain",
  "flate2",
+ "getrandom 0.4.4",
  "libc",
  "lzma-rust2",
  "notify",
