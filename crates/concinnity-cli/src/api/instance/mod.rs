@@ -136,11 +136,14 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, tree: &StateTree) -> io::
         crate::per_user::dir().map(|dir| dir.join(record::FILE))
     };
     let startup = record.as_deref().map(record::startup).transpose()?;
-    if let Some(running) = record.as_deref().and_then(record::running) {
+    if let Some(mut running) = record.as_deref().and_then(record::running) {
         drop(startup);
-        // Each message names the folder, so the server takes it with the first.
+        // Named once, so the calls that follow do not need the folder to last.
+        if let Err(e) = running.join(&folder) {
+            eprintln!("The running server did not take {}: {e}", folder.display());
+        }
         let mut client = running.client;
-        client.project = Some(folder.clone());
+        client.project = None;
         let post = move |message: &str| client.post(message, None);
         forward::serve(post, &folder, io::stdin().lock(), io::stdout());
         return Ok(());

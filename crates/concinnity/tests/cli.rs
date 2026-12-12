@@ -389,10 +389,13 @@ fn a_server_serves_its_token_holders_and_is_found_by_the_next_command() {
     let known = post(address, &bearer, &open_levels);
     assert!(known.contains("not both"), "{known}");
 
+    // A client started in another folder joins the server with it.
+    let tools = project.dir.path().join("tools");
+    std::fs::create_dir(&tools).expect("a subfolder");
     let mut client = Command::new(BIN)
         .arg("mcp")
         .envs(per_user(project.dir.path()))
-        .current_dir(project.dir.path())
+        .current_dir(&tools)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -406,6 +409,15 @@ fn a_server_serves_its_token_holders_and_is_found_by_the_next_command() {
         .expect("cn mcp ends with its client");
     assert!(carried.status.success(), "{}", carried.status);
     assert!(replies(&carried.stdout)[&1]["result"]["serverInfo"].is_object());
+    let open_tools = json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": { "name": "session-open", "arguments": {
+            "project": tools, "file": "a.jsonl", "app": "A",
+        }},
+    })
+    .to_string();
+    let joined = post(address, &bearer, &open_tools);
+    assert!(joined.contains("not both"), "{joined}");
     assert!(server.0.try_wait().expect("its status").is_none());
 }
 
