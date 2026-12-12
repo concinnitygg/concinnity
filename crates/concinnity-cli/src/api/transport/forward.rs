@@ -384,6 +384,10 @@ mod tests {
     fn a_ping_is_answered_while_a_call_runs() {
         let (pinged, ping) = mpsc::channel();
         let (pinged, ping) = (Mutex::new(pinged), Mutex::new(ping));
+        // Checked once `serve` returns, since a panic on the thread posting
+        // the call is only logged.
+        let waited = Arc::new(Mutex::new(None));
+        let call_waited = Arc::clone(&waited);
         let input = format!(
             "{}\n{}\n",
             call(1, "session-step"),
@@ -392,11 +396,9 @@ mod tests {
         serve(
             move |message: &str| {
                 if id_of(message) == 1 {
-                    let waited = ping
-                        .lock()
-                        .unwrap()
-                        .recv_timeout(std::time::Duration::from_secs(10));
-                    assert!(waited.is_ok(), "the ping waited behind the call");
+                    let patience = std::time::Duration::from_secs(10);
+                    let ping = ping.lock().unwrap().recv_timeout(patience);
+                    *call_waited.lock().unwrap() = Some(ping.is_ok());
                 } else {
                     pinged.lock().unwrap().send(()).unwrap();
                 }
@@ -405,6 +407,11 @@ mod tests {
             &folder(),
             Cursor::new(input),
             io::sink(),
+        );
+        assert_eq!(
+            *waited.lock().unwrap(),
+            Some(true),
+            "the ping waited behind the call"
         );
     }
 

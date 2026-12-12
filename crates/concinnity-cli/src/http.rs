@@ -230,20 +230,20 @@ pub(crate) fn content_type(path: &Path) -> &'static str {
     }
 }
 
-/// `text` as a field value can carry it: `%`, space and the ASCII control
-/// characters written as `%` and two hex digits, so nothing ends the line or
-/// is trimmed. Every other character is kept, so text grows only by what it
-/// escapes.
+/// `text` as a field value can carry it: `%`, whitespace and the ASCII
+/// control characters written as `%` and two hex digits per byte, so nothing
+/// ends the line or is trimmed. Every other character is kept, so text grows
+/// only by what it escapes.
 pub(crate) fn encode_field(text: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut encoded = String::with_capacity(text.len());
     for c in text.chars() {
-        if let Ok(byte) = u8::try_from(c)
-            && (byte == b'%' || byte == b' ' || byte.is_ascii_control())
-        {
-            encoded.push('%');
-            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-            encoded.push(char::from(HEX[usize::from(byte & 0xf)]));
+        if c == '%' || c.is_whitespace() || c.is_ascii_control() {
+            for &byte in c.encode_utf8(&mut [0; 4]).as_bytes() {
+                encoded.push('%');
+                encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+                encoded.push(char::from(HEX[usize::from(byte & 0xf)]));
+            }
         } else {
             encoded.push(c);
         }
@@ -416,10 +416,11 @@ mod tests {
             "/tmp/50%",
             "/caf\u{e9}",
             " /work/arena ",
+            "/tmp/arena\u{a0}",
         ] {
             let encoded = encode_field(text);
             assert!(
-                !encoded.contains(|c: char| c == ' ' || c.is_ascii_control()),
+                !encoded.contains(|c: char| c.is_whitespace() || c.is_ascii_control()),
                 "{encoded}"
             );
             assert_eq!(decode_field(&encoded).as_deref(), Some(text));
@@ -427,8 +428,13 @@ mod tests {
         assert_eq!(encode_field("/work/arena"), "/work/arena");
         assert_eq!(encode_field("/tmp/a\nb"), "/tmp/a%0Ab");
         assert_eq!(encode_field("/work/arena "), "/work/arena%20");
+        assert_eq!(encode_field("/tmp/arena\u{a0}"), "/tmp/arena%C2%A0");
         let long = format!("/{}", "\u{e9}".repeat(3000));
-        assert_eq!(encode_field(&long), long, "only ASCII is escaped");
+        assert_eq!(
+            encode_field(&long),
+            long,
+            "only what HTTP cannot carry is escaped"
+        );
         for broken in ["%", "%4", "%zz", "%FF"] {
             assert_eq!(decode_field(broken), None, "{broken}");
         }
