@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use concinnity_engine::shutdown::ShutdownToken;
 
-use crate::http::{HeadError, is_local_host, path_of, read_head};
+use crate::http::{HeadError, content_type, is_local_host, path_of, read_head};
 
 // The port to serve on, unless something else is on it.
 const PORT: u16 = 8000;
@@ -176,26 +176,6 @@ fn percent_decode(text: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-// The media type a browser needs for a file, by its extension. A module must be
-// `application/wasm` for the browser to compile it as it downloads.
-fn content_type(path: &Path) -> &'static str {
-    let extension = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    match extension.as_str() {
-        "html" | "htm" => "text/html; charset=utf-8",
-        "js" | "mjs" => "text/javascript; charset=utf-8",
-        "wasm" => "application/wasm",
-        "json" => "application/json",
-        "css" => "text/css; charset=utf-8",
-        "png" => "image/png",
-        "svg" => "image/svg+xml",
-        _ => "application/octet-stream",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
@@ -296,18 +276,5 @@ mod tests {
         std::os::unix::fs::symlink(outside.join("secret"), tree.join("link")).unwrap();
         let response = get(&root, "GET /link HTTP/1.1\r\n\r\n");
         assert!(response.starts_with("HTTP/1.1 404"), "{response}");
-    }
-
-    #[test]
-    fn a_module_is_served_as_wasm() {
-        assert_eq!(content_type(Path::new("a/b_bg.wasm")), "application/wasm");
-        assert_eq!(
-            content_type(Path::new("INDEX.HTML")),
-            "text/html; charset=utf-8"
-        );
-        assert_eq!(
-            content_type(Path::new("data/0")),
-            "application/octet-stream"
-        );
     }
 }

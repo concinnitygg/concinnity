@@ -10,15 +10,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use super::server::{Executor, Server};
 
-/// Serve until `input` ends, and return whether any message came. A call still
-/// running then is answered on `output` when it finishes.
-pub(in crate::api) fn serve<E, R, W>(server: &Server<E>, input: R, output: &Arc<Mutex<W>>) -> bool
+/// Serve until `input` ends. A call still running then is answered on `output`
+/// when it finishes.
+pub(in crate::api) fn serve<E, R, W>(server: &Server<E>, input: R, output: &Arc<Mutex<W>>)
 where
     E: Executor,
     R: BufRead,
     W: Write + Send + 'static,
 {
-    let mut spoke = false;
     for line in input.lines() {
         let line = match line {
             Ok(line) => line,
@@ -30,7 +29,6 @@ where
         if line.trim().is_empty() {
             continue;
         }
-        spoke = true;
         let output = Arc::clone(output);
         server.handle(&line, move |reply| {
             if let Some(reply) = reply
@@ -40,12 +38,11 @@ where
             }
         });
     }
-    spoke
 }
 
-// Replies come from the reading thread and from whichever one ran a call, so
-// each is written whole under the lock.
-fn write_line<W: Write>(output: &Mutex<W>, line: &str) -> std::io::Result<()> {
+/// Write one message as a line. Replies come from the reading thread and from
+/// whichever one ran a call, so each is written whole under the lock.
+pub(super) fn write_line<W: Write>(output: &Mutex<W>, line: &str) -> std::io::Result<()> {
     let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
     writeln!(output, "{line}")?;
     output.flush()
@@ -72,8 +69,7 @@ mod tests {
     fn transcript(input: &str) -> Vec<Value> {
         let server = Server::new(Vec::new(), Never);
         let output = Arc::new(Mutex::new(Vec::new()));
-        let spoke = serve(&server, Cursor::new(input.to_string()), &output);
-        assert_eq!(spoke, !input.trim().is_empty());
+        serve(&server, Cursor::new(input.to_string()), &output);
         let written = output.lock().expect("the output").clone();
         String::from_utf8(written)
             .expect("output is utf-8")

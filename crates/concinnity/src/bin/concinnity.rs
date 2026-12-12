@@ -41,7 +41,7 @@ fn project_tree() -> player::StateTree {
 
 #[cfg(test)]
 mod tests {
-    // `cn serve` reports heap figures through the API's memory and profile
+    // `cn mcp` reports heap figures through the API's memory and profile
     // verbs, which the probe harness reads. They come from the library's
     // counting allocator; without it the CLI would run correctly while
     // reporting no memory at all.

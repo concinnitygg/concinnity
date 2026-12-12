@@ -1,5 +1,5 @@
 //! Asset / shader / .jsonl hot-reload machinery for dev sessions (`cn run -f`
-//! and `cn serve`). The watcher, off-thread decode, and the
+//! and `cn ui` / `cn mcp`). The watcher, off-thread decode, and the
 //! reload passes are driven once per frame from a `FrameHook::tick` (see
 //! `driver::HotReloadDriver`). The passive source catalogs these consume are
 //! captured by graphics init and reached through the engine's live-edit

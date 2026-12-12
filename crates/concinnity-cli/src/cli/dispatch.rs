@@ -5,8 +5,10 @@
 
 use super::value_enums::{RunPlatformArg, SkillTargetArg};
 use super::{Cli, Commands};
+use crate::api::Hosting;
 use crate::command;
 use crate::command::export::ExportOptions;
+use crate::config::ToolConfig;
 use concinnity_engine::launch::LaunchArgs;
 use concinnity_host::store::paths::StateTree;
 use std::path::Path;
@@ -22,7 +24,7 @@ fn refuse_launch_flags(args: &LaunchArgs) -> std::io::Result<()> {
     ))
 }
 
-pub(super) fn dispatch(cli: &Cli, tree: &StateTree) -> std::io::Result<()> {
+pub(super) fn dispatch(cli: &Cli, config: &ToolConfig, tree: &StateTree) -> std::io::Result<()> {
     // A command that launches an application installs its own logging as it starts.
     if cli.quiet && cli.command.launch_args(cli.quiet).is_none() {
         concinnity_runtime::install_logging(true);
@@ -30,6 +32,11 @@ pub(super) fn dispatch(cli: &Cli, tree: &StateTree) -> std::io::Result<()> {
     let launch = |args: &LaunchArgs| LaunchArgs {
         quiet: cli.quiet,
         ..args.clone()
+    };
+    let hosting = |port: Option<u16>, args: &LaunchArgs| Hosting {
+        launch: launch(args),
+        port,
+        config: config.clone(),
     };
     // Shaders compile with the dxc `concinnity vendor` pinned, and a launch
     // loads the runtime SDKs it staged, which the renderer has to know of
@@ -84,7 +91,17 @@ pub(super) fn dispatch(cli: &Cli, tree: &StateTree) -> std::io::Result<()> {
             dmg: args.dmg,
             no_shaders: args.no_shaders,
         }),
-        Commands::Serve(args) => crate::serve(args.http, launch(&args.launch.args), tree),
+        Commands::Ui(args) => crate::api::ui(
+            &hosting(args.port, &args.launch.args),
+            config.open_browser && !args.no_open,
+            args.dev,
+            tree,
+        ),
+        Commands::Mcp(args) => crate::api::mcp(
+            &hosting(args.port, &args.launch.args),
+            args.standalone,
+            tree,
+        ),
         Commands::Vendor(args) => crate::vendor::vendor(&crate::vendor::VendorRequest {
             components: &args.components,
             force: args.force,

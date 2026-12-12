@@ -1,14 +1,15 @@
-// The API reference page: every tool `concinnity serve` serves, by topic, with
+// The API reference page: every tool the server serves, by topic, with
 // its description and parameters, read off the tables each call is checked
 // against.
 
 use super::page::AUTOGEN_MARKER;
 use super::prose::sentence;
 use super::reference::AssetDoc;
+use crate::api::catalog;
 use crate::api::host::tools::SESSION_TOOLS;
 use crate::api::topic::Topic;
 use crate::api::verb::{Param, Tool};
-use crate::api::{DEFAULT_HTTP_PORT, catalog};
+use crate::config::DEFAULT_PORT;
 
 // Where the page lands, relative to the directory given on the command line.
 pub(super) const PAGE: &str = "docs/api.md";
@@ -41,31 +42,39 @@ fn sections() -> impl Iterator<Item = (Topic, String)> {
 
 fn intro() -> String {
     let posts = EXAMPLES
-        .map(|call| format!("curl http://127.0.0.1:{DEFAULT_HTTP_PORT}/mcp -d '{call}'"))
+        .map(|call| {
+            format!(
+                "curl -H \"Authorization: Bearer $TOKEN\" http://127.0.0.1:{DEFAULT_PORT}/mcp -d '{call}'"
+            )
+        })
         .join("\n");
     format!(
         "{AUTOGEN_MARKER}
 
 # Concinnity API
 
-The tools [`concinnity serve`](cli.md#concinnity-serve) serves, for opening an
-application and inspecting, editing and driving it from outside. Only this
-machine can reach them, and an exported application serves none.
+The tools the Concinnity server serves, which
+[`concinnity ui`](cli.md#concinnity-ui) or [`concinnity mcp`](cli.md#concinnity-mcp)
+runs, for opening an application and inspecting, editing and driving it from
+outside.
+Only this machine can reach them, and an exported application serves none.
 
 Each is a Model Context Protocol (MCP) tool. An MCP client spawns
-`concinnity serve` and speaks to it over stdin and stdout, or connects to
-`http://127.0.0.1:{DEFAULT_HTTP_PORT}/mcp` when it was started with `--http`. Any HTTP
-client can post a call:
+[`concinnity mcp`](cli.md#concinnity-mcp) and speaks to it over stdin and
+stdout. Any HTTP client can post a call to `http://127.0.0.1:{DEFAULT_PORT}/mcp`
+with the server's token, which changes each time it starts and is kept in
+`server.json` in the tool's per-user folder:
 
 ```sh
 {posts}
 ```
 
-The server holds one session at a time. `session-open` starts one, and every tool
-outside [Sessions](#sessions) needs it open. The application draws only while a
-call is in flight, or when `session-step` asks for frames, so nothing moves
-between calls. A session that ends by itself, because its window closed or the
-GPU was lost, leaves the server ready to open another.
+The server holds one session at a time. `session-open` starts one in a project
+folder the server knows, and every tool outside [Sessions](#sessions) needs it
+open. The application draws only while a call is in flight, or when
+`session-step` asks for frames, so nothing moves between calls. A session that
+ends by itself, because its window closed or the GPU was lost, leaves the server
+ready to open another.
 
 The result's text is a JSON object: `{{\"ok\":true}}` with the tool's own fields,
 or `{{\"ok\":false,\"error\":\"...\"}}`.

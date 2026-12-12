@@ -92,12 +92,12 @@ Run `concinnity run` again to play the new version.
 
 ## Let Claude see the game
 
-`concinnity serve` is an MCP server that opens the application, steps frames,
+`concinnity mcp` is an MCP server that opens the application, steps frames,
 takes screenshots and moves the camera. Register it for this folder, then start
 a new session (or run `/mcp` to reconnect) so Claude picks it up:
 
 ```sh
-claude mcp add concinnity -- concinnity serve
+claude mcp add concinnity -- concinnity mcp
 ```
 
 ```text

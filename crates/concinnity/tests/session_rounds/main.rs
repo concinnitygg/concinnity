@@ -1,5 +1,5 @@
 //! End to end: one process opening and closing sessions, the way
-//! `concinnity serve` does. A world is opened, stepped, asked a few verbs and
+//! `concinnity mcp` does. A world is opened, stepped, asked a few verbs and
 //! closed, over and over; then an application is cooked and played, a session
 //! loses its device, and another opens after it. Last, a spawned server does
 //! the same over its pipes.

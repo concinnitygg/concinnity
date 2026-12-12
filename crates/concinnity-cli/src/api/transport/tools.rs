@@ -50,7 +50,7 @@ pub(in crate::api) fn call_result(reply: Result<Value, String>) -> Value {
 }
 
 /// A tool result carrying one text block.
-pub(super) fn text_result(text: &str, is_error: bool) -> Value {
+pub(in crate::api) fn text_result(text: &str, is_error: bool) -> Value {
     json!({
         "content": [{ "type": "text", "text": text }],
         "isError": is_error,

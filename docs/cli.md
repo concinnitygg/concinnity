@@ -139,7 +139,7 @@ Usage: `concinnity run [OPTIONS]`
 Benchmark an application and print what its frames cost
 
 Finds its application the way `run` does, and prints the frame costs
-when the run ends. It is refused while a `serve` session or another
+when the run ends. It is refused while a session is open or another
 benchmark holds the GPU.
 
 ```sh
@@ -327,27 +327,55 @@ Usage: `concinnity export [OPTIONS]`
 - `--format <FORMAT>`: Output format. One of `zip`, `dir`. Defaults to `zip`.
 - `--dmg`: Also produce a .dmg wrapping the .app (macOS-only).
 
-## `concinnity serve`
+## `concinnity ui`
 
-Serve the Concinnity API
+Open the Concinnity UI in a browser
 
-An MCP client spawns it as a child process and speaks JSON-RPC to it over
-stdin and stdout; it ends when the client closes stdin. `--http` also
-listens on this machine, with MCP at `/mcp`, and then a server nothing
-spoke to over stdin runs until it is stopped. Its tools open, inspect,
-edit and drive an application, one session at a time, and `docs/api.md`
-lists them. The graphics flags hold for every session.
+Starts the server that hosts sessions on this machine and opens its
+page, or opens the page of the one already running. A bare
+`concinnity` on a terminal runs it. MCP clients reach the same server
+through `concinnity mcp`, so the page shows the sessions they drive.
+Only this machine reaches the server, and only with the token in the
+page's address. The graphics flags hold for every session.
 
 ```sh
-concinnity serve
-concinnity serve --http
-concinnity serve --http 9100
-concinnity serve --graphics-api vulkan --no-graphics-validation
+concinnity ui
+concinnity ui --no-open
+concinnity ui --port 9100
+concinnity ui --graphics-api vulkan --no-graphics-validation
 ```
 
-Usage: `concinnity serve [OPTIONS]`
+Usage: `concinnity ui [OPTIONS]`
 
-- `--http [<PORT>]`: Also serve over HTTP on this machine, on port 8777 unless PORT names another.
+- `--port <PORT>`: Listen on this port alone. Without it, the port in the tool's config or 8777, else the next free one after it.
+- `--no-open`: Do not open a browser.
+- `--dev`: Also answer the page Vite's dev server serves, and open no browser.
+- `--graphics-api <API>`: Render with this graphics API. One of `metal`, `directx`, `vulkan`.
+- `--[no-]graphics-validation`: Turn the graphics API's validation layer on or off (default: on in debug builds).
+
+## `concinnity mcp`
+
+Serve the Concinnity API to an MCP client
+
+An MCP client spawns it and speaks JSON-RPC to it over stdin and
+stdout; it ends when the client closes stdin. It drives the server
+`concinnity ui` runs, so the page shows what the client does, or hosts
+sessions itself when none is running. A session opens the folder it
+was started in unless it names another the server knows. Its tools
+open, inspect, edit and drive an application, one session at a time,
+and `docs/api.md` lists them. The graphics flags hold for the sessions
+it hosts itself.
+
+```sh
+concinnity mcp
+concinnity mcp --standalone
+concinnity mcp --graphics-api vulkan --no-graphics-validation
+```
+
+Usage: `concinnity mcp [OPTIONS]`
+
+- `--standalone`: Host sessions here over stdio alone, apart from any running server.
+- `--port <PORT>`: Listen on this port alone when no server is running.
 - `--graphics-api <API>`: Render with this graphics API. One of `metal`, `directx`, `vulkan`.
 - `--[no-]graphics-validation`: Turn the graphics API's validation layer on or off (default: on in debug builds).
 

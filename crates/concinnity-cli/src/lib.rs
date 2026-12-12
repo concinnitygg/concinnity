@@ -3,8 +3,8 @@
 //! Everything the `concinnity` binary is, apart from the process it runs in:
 //! the command line it parses, the world authoring / in-memory build code, the
 //! implementations behind each subcommand, the asset-reference generator,
-//! bundle packaging, the API `cn serve` serves, and the `cn run` / `cn bench`
-//! run loop.
+//! bundle packaging, the server `cn ui` and `cn mcp` run, and the `cn run` /
+//! `cn bench` run loop.
 //!
 //! The binary declares the global allocator, resolves the project's state
 //! tree, installs the crash hooks, and hands the rest to [`cli::Invocation`].
@@ -29,10 +29,12 @@ mod build_status;
 // The API and the transports it is served over, hot reload, the session log,
 // and the run loop.
 mod api;
+mod config;
 mod frame_hook;
 mod hot_reload;
 mod http;
 mod log;
+mod per_user;
 mod run;
 mod vendor;
 
@@ -77,8 +79,7 @@ mod test_support;
 #[cfg(test)]
 concinnity_core::install_global_allocator!();
 
-// Dev-session entry points: the world run (`cn run`, `cn bench`) and the API
-// server (`cn serve`).
-pub(crate) use api::serve;
+// Dev-session entry points: the world run (`cn run`, `cn bench`) and the
+// server that hosts sessions (`cn ui`, `cn mcp`).
 pub(crate) use run::run_app;
 pub(crate) use run::web::run_web;

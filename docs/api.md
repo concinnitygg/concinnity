@@ -2,25 +2,29 @@
 
 # Concinnity API
 
-The tools [`concinnity serve`](cli.md#concinnity-serve) serves, for opening an
-application and inspecting, editing and driving it from outside. Only this
-machine can reach them, and an exported application serves none.
+The tools the Concinnity server serves, which
+[`concinnity ui`](cli.md#concinnity-ui) or [`concinnity mcp`](cli.md#concinnity-mcp)
+runs, for opening an application and inspecting, editing and driving it from
+outside.
+Only this machine can reach them, and an exported application serves none.
 
 Each is a Model Context Protocol (MCP) tool. An MCP client spawns
-`concinnity serve` and speaks to it over stdin and stdout, or connects to
-`http://127.0.0.1:8777/mcp` when it was started with `--http`. Any HTTP
-client can post a call:
+[`concinnity mcp`](cli.md#concinnity-mcp) and speaks to it over stdin and
+stdout. Any HTTP client can post a call to `http://127.0.0.1:8777/mcp`
+with the server's token, which changes each time it starts and is kept in
+`server.json` in the tool's per-user folder:
 
 ```sh
-curl http://127.0.0.1:8777/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"session-open","arguments":{"file":"arena.jsonl"}}}'
-curl http://127.0.0.1:8777/mcp -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"camera-set","arguments":{"position":[0,2,5]}}}'
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8777/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"session-open","arguments":{"file":"arena.jsonl"}}}'
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8777/mcp -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"camera-set","arguments":{"position":[0,2,5]}}}'
 ```
 
-The server holds one session at a time. `session-open` starts one, and every tool
-outside [Sessions](#sessions) needs it open. The application draws only while a
-call is in flight, or when `session-step` asks for frames, so nothing moves
-between calls. A session that ends by itself, because its window closed or the
-GPU was lost, leaves the server ready to open another.
+The server holds one session at a time. `session-open` starts one in a project
+folder the server knows, and every tool outside [Sessions](#sessions) needs it
+open. The application draws only while a call is in flight, or when
+`session-step` asks for frames, so nothing moves between calls. A session that
+ends by itself, because its window closed or the GPU was lost, leaves the server
+ready to open another.
 
 The result's text is a JSON object: `{"ok":true}` with the tool's own fields,
 or `{"ok":false,"error":"..."}`.
@@ -38,7 +42,7 @@ Open a session and draw its first frame: a .jsonl file compiled in memory and re
 
 - `file`: A string. A .jsonl file to open, relative to the project. Defaults to the project's application.
 - `app`: A string. The application to open, by its [`AppConfig`](assets/AppConfig.md) name. Defaults to the project's only one.
-- `project`: A string. The project's folder. Defaults to the folder the server was started in.
+- `project`: A string. The project's folder, one the server knows: the folder it was started in, one listed in the tool's config, or the one an MCP client was started in. Defaults to the folder the server was started in.
 - `width`: A non-negative integer. The window's width, given with `height`. Defaults to the world's own.
 - `height`: A non-negative integer. The window's height, given with `width`. Defaults to the world's own.
 - `window_mode`: One of `windowed`, `fullscreen`, `borderless`. How the window is presented. Defaults to the saved choice, else the world's own.

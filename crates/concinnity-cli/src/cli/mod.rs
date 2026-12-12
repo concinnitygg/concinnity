@@ -7,9 +7,14 @@ mod dispatch;
 mod launch_args;
 mod value_enums;
 
+use std::ffi::OsString;
+use std::io::IsTerminal;
+
 use clap::{Command, CommandFactory, FromArgMatches, Parser};
 
 pub(crate) use commands::{Commands, DEFAULT_EXPORT_DIR};
+
+use crate::config::ToolConfig;
 
 const BANNER: &str = r"
    ______                                
@@ -19,13 +24,19 @@ const BANNER: &str = r"
 \____/\____/_/ /_/\___/_/_/ /_/_/ /_/_/ /_/  \__, /
                                             /____/";
 
-/// One run of the `concinnity` command line: the arguments it was given, and
-/// the command they name.
-pub struct Invocation(Cli);
+/// One run of the `concinnity` command line: the arguments it was given, the
+/// command they name, and the tool's config for a command that reads it.
+pub struct Invocation {
+    cli: Cli,
+    config: ToolConfig,
+}
 
 impl Invocation {
     /// Parse this process's arguments, exiting the process on a parse error or
     /// a `--help` / `--version` request the way a command line is expected to.
+    /// A bare `concinnity` on a terminal is `concinnity ui`. A command that
+    /// hosts sessions reads the tool's config here, under its flags, and exits
+    /// the process when the config cannot be read.
     ///
     /// On macOS a command that asks for graphics validation replaces this
     /// process image here: Metal reads its validation switch out of the
@@ -39,15 +50,24 @@ impl Invocation {
     /// It may set an environment variable, so call it before the process starts
     /// a thread, and before anything touches Metal.
     pub unsafe fn from_args() -> Self {
+        let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+        let argv = with_default_command(std::env::args_os().collect(), terminal);
         let mut command = terminal_help(Cli::command());
-        let cli = Cli::from_arg_matches_mut(&mut command.get_matches_mut())
+        let mut matches = command
+            .try_get_matches_from_mut(argv)
+            .unwrap_or_else(|e| e.exit());
+        let mut cli = Cli::from_arg_matches_mut(&mut matches)
             .unwrap_or_else(|e| e.format(&mut command).exit());
+        let config = settle_config(&mut cli).unwrap_or_else(|e| {
+            eprintln!("Error: {e}");
+            std::process::exit(1)
+        });
         if let Some(args) = cli.command.launch_args(cli.quiet) {
             concinnity_runtime::reexec_with_metal_validation(args.graphics_validation);
             // SAFETY: the caller guarantees no other thread is running.
             unsafe { crate::vendor::use_vendored_layers() };
         }
-        Self(cli)
+        Self { cli, config }
     }
 
     /// Run the command the arguments named, against `tree`.
@@ -56,8 +76,30 @@ impl Invocation {
     ///
     /// Returns the error the command failed with.
     pub fn dispatch(&self, tree: &concinnity_host::store::paths::StateTree) -> std::io::Result<()> {
-        dispatch::dispatch(&self.0, tree)
+        dispatch::dispatch(&self.cli, &self.config, tree)
     }
+}
+
+// A bare `concinnity` on a terminal opens the UI. Anywhere else it asks for a
+// command, so a script never starts a server by accident.
+fn with_default_command(mut argv: Vec<OsString>, terminal: bool) -> Vec<OsString> {
+    if argv.len() == 1 && terminal {
+        argv.push("ui".into());
+    }
+    argv
+}
+
+// The tool's config for a command that hosts sessions, with its launch flags
+// over the config's. Any other command reads none.
+fn settle_config(cli: &mut Cli) -> std::io::Result<ToolConfig> {
+    let Some(launch) = cli.command.host_launch_mut() else {
+        return Ok(ToolConfig::default());
+    };
+    let config = ToolConfig::load()?;
+    *launch = config
+        .launch_under(launch)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    Ok(config)
 }
 
 #[derive(Parser, Debug)]
@@ -120,14 +162,21 @@ mod tests {
         Cli::command().debug_assert();
     }
 
-    // A bare invocation prints the help rather than running anything.
+    // A bare invocation opens the UI on a terminal, and elsewhere prints the
+    // help rather than running anything.
     #[test]
-    fn a_bare_invocation_asks_for_a_command() {
-        let err = Cli::try_parse_from(["concinnity"]).unwrap_err();
+    fn a_bare_invocation_asks_for_a_command_only_without_a_terminal() {
+        let bare = || vec![OsString::from("concinnity")];
+        let cli = Cli::try_parse_from(with_default_command(bare(), true)).unwrap();
+        assert!(matches!(cli.command, Commands::Ui(_)));
+
+        let err = Cli::try_parse_from(with_default_command(bare(), false)).unwrap_err();
         assert_eq!(
             err.kind(),
             clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
         );
+        let named = with_default_command(vec!["concinnity".into(), "cook".into()], true);
+        assert_eq!(named, ["concinnity", "cook"]);
     }
 
     #[test]

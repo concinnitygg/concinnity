@@ -2,7 +2,7 @@
 //! session. They are listed ahead of the verbs a session answers, whether or not
 //! one is open, so a client sees one stable surface.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use concinnity_engine::launch::{LaunchArgs, QUALITY_PRESET_VALUES, WINDOW_MODE_VALUES};
 use serde_json::Value;
@@ -12,7 +12,10 @@ use crate::api::topic::Topic;
 use crate::api::transport::tools::descriptor;
 use crate::api::verb::{Access, Args, Kind, Tool, optional};
 use crate::api::verbs::render::check_window_size;
+use crate::config;
 use crate::session::{SessionSpec, Source};
+
+use super::projects::Projects;
 
 /// Which session tool a call is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +49,7 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
             optional(
                 "project",
                 Kind::Name,
-                "The project's folder. Defaults to the folder the server was started in.",
+                "The project's folder, one the server knows: the folder it was started in, one listed in the tool's config, or the one an MCP client was started in. Defaults to the folder the server was started in.",
             ),
             optional(
                 "width",
@@ -122,12 +125,13 @@ pub(super) fn find(name: &str) -> Option<&'static SessionTool> {
     SESSION_TOOLS.iter().find(|tool| tool.name == name)
 }
 
-/// What every session starts from: the folder the server was started in, and
-/// the launch fixed for the process.
+/// What every session starts from: the folder the server was started in, the
+/// launch fixed for the process, and the folders a session may open.
 #[derive(Debug, Clone)]
 pub(in crate::api) struct Defaults {
     pub(in crate::api) project: PathBuf,
     pub(in crate::api) launch: LaunchArgs,
+    pub(in crate::api) projects: Projects,
 }
 
 #[derive(Default, serde::Deserialize)]
@@ -151,7 +155,7 @@ pub(super) fn spec(args: Args, defaults: &Defaults) -> Result<SessionSpec, Strin
         (Some(_), Some(_)) => {
             return Err("session-open: takes 'file' or 'app', not both".to_string());
         }
-        (Some(file), None) => Source::File(file),
+        (Some(file), None) => Source::File(in_project(file)?),
         (None, app) => Source::App(app),
     };
     let window_size = match (args.width, args.height) {
@@ -176,21 +180,47 @@ pub(super) fn spec(args: Args, defaults: &Defaults) -> Result<SessionSpec, Strin
         }
     }
     Ok(SessionSpec {
-        project: project(args.project.as_deref(), &defaults.project)?,
+        project: project(args.project.as_deref(), defaults)?,
         source,
         window_size,
         launch,
     })
 }
 
-fn project(asked: Option<&Path>, default: &Path) -> Result<PathBuf, String> {
-    let project = asked.map_or_else(|| default.to_path_buf(), |path| default.join(path));
-    if project.is_dir() {
-        Ok(project)
-    } else {
-        Err(format!(
+// The project folder asked for, one the server knows.
+fn project(asked: Option<&Path>, defaults: &Defaults) -> Result<PathBuf, String> {
+    let project = asked.map_or_else(
+        || defaults.project.clone(),
+        |path| defaults.project.join(path),
+    );
+    if !project.is_dir() {
+        return Err(format!(
             "session-open: no project folder at {}",
             project.display()
+        ));
+    }
+    if !defaults.projects.admits(&project) {
+        return Err(format!(
+            "session-open: {} is not a project this server knows; start `concinnity mcp` \
+             in it, or list it under `projects` in the tool's {}",
+            project.display(),
+            config::FILE
+        ));
+    }
+    Ok(project)
+}
+
+// A file named relative to the project, which no part of it leaves.
+fn in_project(file: PathBuf) -> Result<PathBuf, String> {
+    if file
+        .components()
+        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+    {
+        Ok(file)
+    } else {
+        Err(format!(
+            "session-open: 'file' names a file in the project, and {} leaves it",
+            file.display()
         ))
     }
 }
@@ -229,12 +259,15 @@ mod tests {
 
     fn open(value: Value) -> Result<SessionSpec, String> {
         let project = TempTree::new();
+        project.write("known/app.jsonl", b"");
+        project.write("unknown/app.jsonl", b"");
         let defaults = Defaults {
             project: project.path().to_path_buf(),
             launch: LaunchArgs {
                 graphics_validation: Some(true),
                 ..LaunchArgs::NONE
             },
+            projects: Projects::new([project.path().to_path_buf(), project.join("known")]),
         };
         spec(arguments("session-open", value), &defaults)
     }
@@ -284,11 +317,28 @@ mod tests {
             (json!({ "width": 640 }), "go together"),
             (json!({ "width": 0, "height": 360 }), "must be 1 to"),
             (json!({ "project": "no/such/folder" }), "no project folder"),
+            (
+                json!({ "project": "unknown" }),
+                "not a project this server knows",
+            ),
+            (json!({ "file": "../a.jsonl" }), "leaves it"),
+            (json!({ "file": "/etc/a.jsonl" }), "leaves it"),
         ] {
             let refused = open(arguments).expect_err(needle);
             assert!(refused.starts_with("session-open: "), "{refused}");
             assert!(refused.contains(needle), "{refused}");
         }
+    }
+
+    #[test]
+    fn a_project_the_server_knows_is_opened() {
+        let spec = open(json!({ "project": "known", "file": "./app.jsonl" })).expect("a session");
+        assert!(
+            spec.project.ends_with("known"),
+            "{}",
+            spec.project.display()
+        );
+        assert_eq!(spec.source, Source::File("./app.jsonl".into()));
     }
 
     #[test]

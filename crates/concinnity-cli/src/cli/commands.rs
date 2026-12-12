@@ -3,9 +3,8 @@
 // `dispatch`.
 use concinnity_engine::launch::LaunchArgs;
 
-use super::launch_args::{BenchScope, LaunchArgsArg, RunScope, ServeScope};
+use super::launch_args::{BenchScope, HostScope, LaunchArgsArg, RunScope};
 use super::value_enums::{BundleFormatArg, RunPlatformArg, SkillTargetArg};
-use crate::api::DEFAULT_HTTP_PORT;
 use crate::command::Target;
 
 /// Where `concinnity export` writes when no `--out` is given.
@@ -97,7 +96,7 @@ pub(crate) enum Commands {
     /// Benchmark an application and print what its frames cost
     ///
     /// Finds its application the way `run` does, and prints the frame costs
-    /// when the run ends. It is refused while a `serve` session or another
+    /// when the run ends. It is refused while a session is open or another
     /// benchmark holds the GPU.
     ///
     /// ```sh
@@ -210,23 +209,42 @@ pub(crate) enum Commands {
     #[command(name = "export", verbatim_doc_comment)]
     Export(ExportArgs),
 
-    /// Serve the Concinnity API
+    /// Open the Concinnity UI in a browser
     ///
-    /// An MCP client spawns it as a child process and speaks JSON-RPC to it over
-    /// stdin and stdout; it ends when the client closes stdin. `--http` also
-    /// listens on this machine, with MCP at `/mcp`, and then a server nothing
-    /// spoke to over stdin runs until it is stopped. Its tools open, inspect,
-    /// edit and drive an application, one session at a time, and `docs/api.md`
-    /// lists them. The graphics flags hold for every session.
+    /// Starts the server that hosts sessions on this machine and opens its
+    /// page, or opens the page of the one already running. A bare
+    /// `concinnity` on a terminal runs it. MCP clients reach the same server
+    /// through `concinnity mcp`, so the page shows the sessions they drive.
+    /// Only this machine reaches the server, and only with the token in the
+    /// page's address. The graphics flags hold for every session.
     ///
     /// ```sh
-    /// concinnity serve
-    /// concinnity serve --http
-    /// concinnity serve --http 9100
-    /// concinnity serve --graphics-api vulkan --no-graphics-validation
+    /// concinnity ui
+    /// concinnity ui --no-open
+    /// concinnity ui --port 9100
+    /// concinnity ui --graphics-api vulkan --no-graphics-validation
     /// ```
-    #[command(name = "serve", verbatim_doc_comment)]
-    Serve(ServeArgs),
+    #[command(name = "ui", verbatim_doc_comment)]
+    Ui(UiArgs),
+
+    /// Serve the Concinnity API to an MCP client
+    ///
+    /// An MCP client spawns it and speaks JSON-RPC to it over stdin and
+    /// stdout; it ends when the client closes stdin. It drives the server
+    /// `concinnity ui` runs, so the page shows what the client does, or hosts
+    /// sessions itself when none is running. A session opens the folder it
+    /// was started in unless it names another the server knows. Its tools
+    /// open, inspect, edit and drive an application, one session at a time,
+    /// and `docs/api.md` lists them. The graphics flags hold for the sessions
+    /// it hosts itself.
+    ///
+    /// ```sh
+    /// concinnity mcp
+    /// concinnity mcp --standalone
+    /// concinnity mcp --graphics-api vulkan --no-graphics-validation
+    /// ```
+    #[command(name = "mcp", verbatim_doc_comment)]
+    Mcp(McpArgs),
 
     /// Fetch the pinned third-party binaries the engine uses
     ///
@@ -258,13 +276,26 @@ impl Commands {
         let args = match self {
             Self::Run(a) => &a.launch.args,
             Self::Bench(a) => &a.launch.args,
-            Self::Serve(a) => &a.launch.args,
+            Self::Ui(a) => &a.launch.args,
+            Self::Mcp(a) => &a.launch.args,
             _ => return None,
         };
         Some(LaunchArgs {
             quiet,
             ..args.clone()
         })
+    }
+}
+
+impl Commands {
+    // The launch of a command that hosts sessions, which the tool's config
+    // fills in under its flags.
+    pub(crate) fn host_launch_mut(&mut self) -> Option<&mut LaunchArgs> {
+        match self {
+            Self::Ui(a) => Some(&mut a.launch.args),
+            Self::Mcp(a) => Some(&mut a.launch.args),
+            _ => None,
+        }
     }
 }
 
@@ -465,15 +496,38 @@ pub(crate) struct VendorArgs {
 }
 
 #[derive(Debug, clap::Args)]
-pub(crate) struct ServeArgs {
-    /// Also serve over HTTP on this machine, on port 8777 unless PORT names
-    /// another
-    #[arg(long, value_name = "PORT", num_args = 0..=1,
-          default_missing_value = DEFAULT_HTTP_PORT.to_string())]
-    pub(crate) http: Option<u16>,
+pub(crate) struct UiArgs {
+    /// Listen on this port alone
+    ///
+    /// Without it, the port in the tool's config or 8777, else the next free
+    /// one after it.
+    #[arg(long)]
+    pub(crate) port: Option<u16>,
+
+    /// Do not open a browser
+    #[arg(long)]
+    pub(crate) no_open: bool,
+
+    /// Also answer the page Vite's dev server serves, and open no browser
+    #[arg(long)]
+    pub(crate) dev: bool,
 
     #[command(flatten)]
-    pub(crate) launch: LaunchArgsArg<ServeScope>,
+    pub(crate) launch: LaunchArgsArg<HostScope>,
+}
+
+#[derive(Debug, clap::Args)]
+pub(crate) struct McpArgs {
+    /// Host sessions here over stdio alone, apart from any running server
+    #[arg(long)]
+    pub(crate) standalone: bool,
+
+    /// Listen on this port alone when no server is running
+    #[arg(long, conflicts_with = "standalone")]
+    pub(crate) port: Option<u16>,
+
+    #[command(flatten)]
+    pub(crate) launch: LaunchArgsArg<HostScope>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -636,8 +690,8 @@ mod tests {
             &["concinnity", "run", "--upscaling", "on"],
             &["concinnity", "run", "--debug-port"],
             &["concinnity", "bench", "--debug-port", "9100"],
-            &["concinnity", "serve", "dist"],
-            &["concinnity", "serve", "--port", "9000"],
+            &["concinnity", "ui", "--http"],
+            &["concinnity", "mcp", "--standalone", "--port", "9000"],
         ] {
             assert!(Cli::try_parse_from(argv).is_err(), "{argv:?}");
         }
@@ -645,7 +699,7 @@ mod tests {
 
     #[test]
     fn the_retired_commands_are_unknown() {
-        for command in ["build", "test", "debug", "editor", "edit", "mcp"] {
+        for command in ["build", "test", "debug", "editor", "edit", "serve"] {
             assert!(
                 Cli::try_parse_from(["concinnity", command]).is_err(),
                 "{command}"
@@ -714,24 +768,22 @@ mod tests {
     }
 
     #[test]
-    fn serve_takes_an_http_port_and_the_process_wide_graphics_flags() {
-        let http = |argv: &[&str]| {
-            let cli = Cli::try_parse_from(argv).unwrap();
-            let Commands::Serve(a) = cli.command else {
-                panic!("expected serve");
-            };
-            a.http
+    fn ui_takes_a_port_its_browser_switches_and_the_process_wide_graphics_flags() {
+        let cli = Cli::try_parse_from(["concinnity", "ui"]).unwrap();
+        let Commands::Ui(a) = cli.command else {
+            panic!("expected ui");
         };
-        assert_eq!(http(&["concinnity", "serve"]), None);
-        assert_eq!(
-            http(&["concinnity", "serve", "--http"]),
-            Some(DEFAULT_HTTP_PORT)
-        );
-        assert_eq!(http(&["concinnity", "serve", "--http", "9100"]), Some(9100));
+        assert_eq!((a.port, a.no_open, a.dev), (None, false, false));
+        let cli = Cli::try_parse_from(["concinnity", "ui", "--port", "9100", "--no-open", "--dev"])
+            .unwrap();
+        let Commands::Ui(a) = cli.command else {
+            panic!("expected ui");
+        };
+        assert_eq!((a.port, a.no_open, a.dev), (Some(9100), true, true));
 
         let args = launch(&[
             "concinnity",
-            "serve",
+            "ui",
             "--graphics-api",
             "vulkan",
             "--no-graphics-validation",
@@ -741,7 +793,22 @@ mod tests {
             Some(concinnity_core::platform::Platform::Vulkan)
         );
         assert_eq!(args.graphics_validation, Some(false));
-        assert!(Cli::try_parse_from(["concinnity", "serve", "--vsync"]).is_err());
+        assert!(Cli::try_parse_from(["concinnity", "ui", "--vsync"]).is_err());
+    }
+
+    #[test]
+    fn mcp_stands_alone_or_takes_a_port() {
+        let cli = Cli::try_parse_from(["concinnity", "mcp", "--standalone"]).unwrap();
+        let Commands::Mcp(a) = cli.command else {
+            panic!("expected mcp");
+        };
+        assert!(a.standalone);
+        assert!(Cli::try_parse_from(["concinnity", "mcp", "--port", "9100"]).is_ok());
+        assert!(
+            launch(&["concinnity", "mcp", "--graphics-validation"])
+                .graphics_validation
+                .is_some()
+        );
     }
 
     #[test]

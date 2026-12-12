@@ -6,7 +6,7 @@ An agent-friendly graphics application SDK.
 
 | Path                     | What it is                                                    |
 | ------------------------ | ------------------------------------------------------------- |
-| `concinnity`             | The CLI: create, cook, run, serve and export apps.            |
+| `concinnity`             | The CLI: create, cook, run and export apps, and open the UI.  |
 | `concinnity-player`      | The player `concinnity export` ships. Keep it beside the CLI. |
 | `LICENSE`                | The Concinnity license.                                       |
 | `THIRD-PARTY-NOTICES.md` | Licenses of the open-source crates the binaries include.      |

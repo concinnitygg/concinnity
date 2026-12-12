@@ -57,8 +57,7 @@ impl GpuLock {
 }
 
 fn path() -> Option<PathBuf> {
-    let base = concinnity_host::store::paths::per_user_base()?;
-    Some(base.join("concinnity").join("gpu.lock"))
+    Some(crate::per_user::dir()?.join("gpu.lock"))
 }
 
 #[cfg(test)]
