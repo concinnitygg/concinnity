@@ -1,9 +1,12 @@
-//! A spawned `concinnity mcp --standalone`, driven over its pipes.
+//! A spawned `concinnity mcp --standalone`, driven over its pipes. It reads a
+//! config of its own, so the person's leaves it alone, and shares the per-user
+//! GPU lock with this process.
 
 use std::io::{BufRead, BufReader, Lines, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+use concinnity_testing::TempTree;
 use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_concinnity");
@@ -14,6 +17,7 @@ pub(crate) fn drive(project: &Path) -> Result<(), String> {
     let Spawned {
         mut child,
         mut client,
+        ..
     } = Spawned::start(project)?;
     let driven = client.session();
     let rest = client.hang_up();
@@ -32,12 +36,17 @@ pub(crate) fn drive(project: &Path) -> Result<(), String> {
 pub(crate) struct Spawned {
     child: Child,
     client: Client,
+    // Holds the server's config.
+    _config: TempTree,
 }
 
 impl Spawned {
     pub(crate) fn start(project: &Path) -> Result<Self, String> {
+        let config = TempTree::new();
+        config.write("config.json", b"{}");
         let mut child = Command::new(BIN)
-            .args(["mcp", "--standalone"])
+            .args(["mcp", "--standalone", "--config"])
+            .arg(config.join("config.json"))
             .current_dir(project)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -52,7 +61,11 @@ impl Spawned {
             output: BufReader::new(output).lines(),
             sent: 0,
         };
-        Ok(Self { child, client })
+        Ok(Self {
+            child,
+            client,
+            _config: config,
+        })
     }
 
     pub(crate) fn open(&mut self) -> Result<(), String> {

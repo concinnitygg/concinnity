@@ -11,26 +11,30 @@ use std::process::{Command, Stdio};
 // The page the browser is handed, in the tool's per-user folder.
 const FILE: &str = "open.html";
 
-/// Open `url` in the default browser.
+/// Open `url` in the default browser, without waiting for the opener, which
+/// may stay with the browser it starts.
 ///
 /// # Errors
 ///
-/// When the page cannot be written or no browser could be started.
+/// When the page cannot be written or no opener could be started.
 pub(super) fn open(url: &str) -> io::Result<()> {
     let page = crate::per_user::file(FILE)?;
     crate::per_user::write_private(&page, redirect(url).as_bytes())?;
-    let status = opener(&page)
+    let mut opener = opener(&page)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!(
-            "the browser did not open ({status})"
-        )))
-    }
+        .spawn()?;
+    std::thread::Builder::new()
+        .name("browser-opener".to_string())
+        .spawn(move || match opener.wait() {
+            Ok(status) if !status.success() => {
+                eprintln!("The browser did not open ({status}); open the address above");
+            }
+            Ok(_) => {}
+            Err(e) => tracing::debug!("the browser's opener: {e}"),
+        })?;
+    Ok(())
 }
 
 // A page that moves straight on to `url`.

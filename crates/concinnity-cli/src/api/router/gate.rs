@@ -50,12 +50,16 @@ impl Gate {
     }
 }
 
+// HTTP's port, which an authority leaves out.
+const HTTP_PORT: u16 = 80;
+
 // Whether `authority` is this machine's loopback name or address with `port`.
 fn is_loopback(authority: &str, port: u16) -> bool {
-    let Some((host, named)) = authority.rsplit_once(':') else {
-        return false;
+    let (host, named) = match authority.rsplit_once(':') {
+        Some((host, named)) => (host, named.parse().ok()),
+        None => (authority, Some(HTTP_PORT)),
     };
-    named.parse() == Ok(port) && (host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost"))
+    named == Some(port) && (host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost"))
 }
 
 #[cfg(test)]
@@ -87,6 +91,11 @@ mod tests {
             assert!(!gate.admits_host(Some(host)), "{host}");
         }
         assert!(!gate.admits_host(None));
+        let http = Gate::new(HTTP_PORT, Token::generate().unwrap(), false);
+        for host in ["127.0.0.1", "localhost:80"] {
+            assert!(http.admits_host(Some(host)), "{host}");
+        }
+        assert!(http.admits_origin(Some("http://localhost")));
     }
 
     // Another server on this machine is another page: a dev server on another

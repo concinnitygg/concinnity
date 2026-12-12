@@ -9,7 +9,6 @@ use crate::api::catalog;
 use crate::api::host::tools::SESSION_TOOLS;
 use crate::api::topic::Topic;
 use crate::api::verb::{Param, Tool};
-use crate::config::DEFAULT_PORT;
 
 // Where the page lands, relative to the directory given on the command line.
 pub(super) const PAGE: &str = "docs/api.md";
@@ -44,7 +43,7 @@ fn intro() -> String {
     let posts = EXAMPLES
         .map(|call| {
             format!(
-                "curl -H \"Authorization: Bearer $TOKEN\" http://127.0.0.1:{DEFAULT_PORT}/mcp -d '{call}'"
+                "curl -H \"Authorization: Bearer $TOKEN\" http://127.0.0.1:$PORT/mcp -d '{call}'"
             )
         })
         .join("\n");
@@ -54,18 +53,20 @@ fn intro() -> String {
 # Concinnity API
 
 The tools the Concinnity server serves, which
-[`concinnity ui`](cli.md#concinnity-ui) or [`concinnity mcp`](cli.md#concinnity-mcp)
-runs, for opening an application and inspecting, editing and driving it from
-outside.
+[`concinnity serve`](cli.md#concinnity-serve) or
+[`concinnity mcp`](cli.md#concinnity-mcp) runs, for opening an application and
+inspecting, editing and driving it from outside.
 Only this machine can reach them, and an exported application serves none.
 
 Each is a Model Context Protocol (MCP) tool. An MCP client spawns
 [`concinnity mcp`](cli.md#concinnity-mcp) and speaks to it over stdin and
-stdout. Any HTTP client can post a call to `http://127.0.0.1:{DEFAULT_PORT}/mcp`
-with the server's token, which changes each time it starts and is kept in
-`server.json` in the tool's per-user folder:
+stdout. Any HTTP client can post a call to the server's `/mcp` with its token.
+The server records its port and token in `server.json` in the tool's per-user
+folder, and the token changes each time it starts:
 
 ```sh
+PORT=$(jq .port server.json)
+TOKEN=$(jq -r .token server.json)
 {posts}
 ```
 

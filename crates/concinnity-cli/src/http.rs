@@ -227,6 +227,39 @@ pub(crate) fn content_type(path: &Path) -> &'static str {
     }
 }
 
+/// `text` as a field value can carry it: `%`, space and every byte outside
+/// printable ASCII written as `%` and two hex digits, so nothing is trimmed.
+pub(crate) fn encode_field(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte == b'%' || !(b'!'..=b'~').contains(&byte) {
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            encoded.push('%');
+            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+            encoded.push(char::from(HEX[usize::from(byte & 0xf)]));
+        } else {
+            encoded.push(char::from(byte));
+        }
+    }
+    encoded
+}
+
+/// The text `encode_field` wrote as `field`, `None` when it is not one.
+pub(crate) fn decode_field(field: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(field.len());
+    let mut rest = field.bytes();
+    while let Some(byte) = rest.next() {
+        if byte == b'%' {
+            let digits = [rest.next()?, rest.next()?];
+            let digits = std::str::from_utf8(&digits).ok()?;
+            bytes.push(u8::from_str_radix(digits, 16).ok()?);
+        } else {
+            bytes.push(byte);
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
@@ -357,5 +390,30 @@ mod tests {
         assert_eq!(path_of("/a#frag"), "/a");
         assert_eq!(path_of("http://127.0.0.1:8777/mcp"), "/mcp");
         assert_eq!(path_of("http://127.0.0.1:8777"), "/");
+    }
+
+    #[test]
+    fn a_field_carries_any_text_and_gives_it_back() {
+        for text in [
+            "/work/arena",
+            "C:\\work\\a b",
+            "/tmp/a\nb",
+            "/tmp/50%",
+            "/caf\u{e9}",
+            " /work/arena ",
+        ] {
+            let encoded = encode_field(text);
+            assert!(
+                encoded.bytes().all(|b| (b'!'..=b'~').contains(&b)),
+                "{encoded}"
+            );
+            assert_eq!(decode_field(&encoded).as_deref(), Some(text));
+        }
+        assert_eq!(encode_field("/work/arena"), "/work/arena");
+        assert_eq!(encode_field("/tmp/a\nb"), "/tmp/a%0Ab");
+        assert_eq!(encode_field("/work/arena "), "/work/arena%20");
+        for broken in ["%", "%4", "%zz", "%FF"] {
+            assert_eq!(decode_field(broken), None, "{broken}");
+        }
     }
 }

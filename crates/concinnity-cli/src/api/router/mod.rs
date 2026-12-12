@@ -1,4 +1,4 @@
-//! The local HTTP server `concinnity ui` and `concinnity mcp` run: one
+//! The local HTTP server `concinnity serve` and `concinnity mcp` run: one
 //! request per connection, checked by the gate and then routed to MCP at
 //! `/mcp` or to the UI's own files.
 //!
@@ -22,7 +22,7 @@ use token::Token;
 
 use super::host::projects::Projects;
 use super::transport::server::{Executor, Server};
-use crate::http::{HeadError, path_of, read_head, write_text};
+use crate::http::{HeadError, decode_field, path_of, read_head, write_text};
 
 /// The path MCP is served at.
 pub(in crate::api) const MCP_PATH: &str = "/mcp";
@@ -107,10 +107,13 @@ impl<E: Executor> Router<E> {
             let fields = format!("{proven}Allow: POST\r\n");
             return write_text(output, 405, &fields, "MCP takes a POST");
         }
-        if let Some(folder) = head.header(PROJECT_HEADER)
-            && let Err(e) = self.projects.add(Path::new(folder))
-        {
-            tracing::warn!("an MCP client's folder {folder} is not a project: {e}");
+        if let Some(named) = head.header(PROJECT_HEADER) {
+            let added = decode_field(named)
+                .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
+                .and_then(|folder| self.projects.add(Path::new(&folder)));
+            if let Err(e) = added {
+                tracing::warn!("an MCP client's folder {named} is not a project: {e}");
+            }
         }
         super::transport::http::serve(&self.mcp, &head, proven, input, output)
     }
@@ -261,7 +264,8 @@ mod tests {
         let fixture = fixture(true);
         let dir = TempTree::new();
         dir.write("arena/app.jsonl", b"");
-        let named = format!("{PROJECT_HEADER}: {}\r\n", dir.join("arena").display());
+        let folder = crate::http::encode_field(&dir.join("arena").to_string_lossy());
+        let named = format!("{PROJECT_HEADER}: {folder}\r\n");
         fixture.post(&named);
         assert!(!fixture.projects.admits(&dir.join("arena")));
         fixture.post(&format!("{}{named}", fixture.bearer()));

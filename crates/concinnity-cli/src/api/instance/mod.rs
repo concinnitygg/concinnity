@@ -1,4 +1,4 @@
-//! `concinnity ui` and `concinnity mcp`: the server that hosts sessions on this
+//! `concinnity serve` and `concinnity mcp`: the server that hosts sessions on this
 //! machine, one per user, and the two ways in.
 //!
 //! The host runs on this thread, since a session's window needs the main one.
@@ -6,7 +6,7 @@
 //! the server's token. `concinnity mcp` speaks MCP over stdio to the client
 //! that spawned it, carried to the running server when there is one, so a
 //! person watches the session the client drives; otherwise it hosts sessions
-//! itself, and records itself so `concinnity ui` can open its page.
+//! itself, and records itself so a bare `concinnity` can open its page.
 //!
 //!   record   server.json, how a command finds the running server
 //!   browser  opening the page
@@ -50,24 +50,26 @@ impl Hosting {
     }
 }
 
-/// Run the server and open its page in a browser when `open`, or open the
-/// page of the one already running. `dev` also answers the page Vite's dev
-/// server serves, and opens no browser. Call it from the main thread, before
+/// Run the server for the folder `tree` names and open its page in a browser
+/// when `open`, or let the one already running open sessions in that folder
+/// and open its page. `dev` also answers the page Vite's dev server serves,
+/// and opens no browser. Call it from the main thread, before
 /// the process starts another.
 ///
 /// # Errors
 ///
 /// When the server's port cannot be bound or its record cannot be written, or
 /// `dev` asks a running server that does not answer Vite's dev server.
-pub(crate) fn ui(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) -> io::Result<()> {
+pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) -> io::Result<()> {
     crate::log::install(hosting.launch.quiet);
     let record = crate::per_user::file(record::FILE)?;
-    if let Some(running) = record::running(&record) {
+    let startup = record::startup(&record)?;
+    if let Some(running) = record::running(&record, tree.content_root()) {
         let (port, token) = (running.client.port, &running.client.secrets.token);
         if dev && !running.dev {
             return Err(io::Error::other(format!(
                 "the Concinnity server running on port {port} does not answer Vite's dev \
-                 server; stop it and run `concinnity ui --dev`"
+                 server; stop it and run `concinnity serve --dev`"
             )));
         }
         let url = page(port, token, dev);
@@ -80,9 +82,10 @@ pub(crate) fn ui(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) -> 
     let listener = listen::bind(hosting.port())?;
     let port = listener.local_addr()?.port();
     let secrets = Secrets::generate()?;
-    let _claim = record::claim(&record, port, &secrets, dev)?;
     let host = host(hosting, tree);
     serve_http(listener, &secrets, dev, hosting, &host)?;
+    let _claim = record::claim(&record, port, &secrets, dev)?;
+    drop(startup);
 
     let url = page(port, &secrets.token, dev);
     println!("Concinnity is running at {url} (Ctrl+C stops it)");
@@ -103,7 +106,7 @@ pub(crate) fn ui(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) -> 
 pub(crate) fn mcp(hosting: &Hosting, standalone: bool, tree: &StateTree) -> io::Result<()> {
     if io::stdin().is_terminal() {
         return Err(io::Error::other(
-            "no client on stdin: an MCP client spawns `concinnity mcp`, and `concinnity ui` \
+            "no client on stdin: an MCP client spawns `concinnity mcp`, and `concinnity` \
              opens the UI",
         ));
     }
@@ -120,9 +123,13 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, tree: &StateTree) -> io::
     } else {
         crate::per_user::dir().map(|dir| dir.join(record::FILE))
     };
-    if let Some(running) = record.as_deref().and_then(record::running) {
-        let mut client = running.client;
-        client.project = Some(folder.clone());
+    let startup = record.as_deref().map(record::startup).transpose()?;
+    if let Some(running) = record
+        .as_deref()
+        .and_then(|record| record::running(record, &folder))
+    {
+        drop(startup);
+        let client = running.client;
         let post = move |message: &str| client.post(message, None);
         forward::serve(post, &folder, io::stdin().lock(), io::stdout());
         return Ok(());
@@ -138,15 +145,16 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, tree: &StateTree) -> io::
         (Some(listener), Some(record)) => {
             let port = listener.local_addr()?.port();
             let secrets = Secrets::generate()?;
-            let claim = record::claim(record, port, &secrets, false)?;
             serve_http(listener, &secrets, false, hosting, &host)?;
+            let claim = record::claim(record, port, &secrets, false)?;
             // stderr, since stdout is the protocol's. The token stays out of
             // the client's log.
-            eprintln!("Serving the Concinnity API on port {port}; `concinnity ui` opens its page");
+            eprintln!("Serving the Concinnity API on port {port}; `concinnity` opens its page");
             Some(claim)
         }
         _ => None,
     };
+    drop(startup);
     let server = Server::new(tools::list(), host.calls());
     let calls = host.calls();
     std::thread::Builder::new()

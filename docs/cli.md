@@ -327,29 +327,29 @@ Usage: `concinnity export [OPTIONS]`
 - `--format <FORMAT>`: Output format. One of `zip`, `dir`. Defaults to `zip`.
 - `--dmg`: Also produce a .dmg wrapping the .app (macOS-only).
 
-## `concinnity ui`
+## `concinnity serve`
 
-Open the Concinnity UI in a browser
+Run the Concinnity server for this folder
 
-Starts the server that hosts sessions on this machine and opens its
-page, or opens the page of the one already running. A bare
-`concinnity` on a terminal runs it. MCP clients reach the same server
-through `concinnity mcp`, so the page shows the sessions they drive.
-Only this machine reaches the server, and only with the token in the
-page's address. The graphics flags hold for every session.
+Starts the server that hosts sessions on this machine and prints its
+page's address, or the address of the one already running. A bare
+`concinnity` on a terminal does the same and opens the page in a
+browser. MCP clients reach the same server through `concinnity mcp`,
+so the page shows the sessions they drive. Only this machine reaches
+the server, and only with the token in the page's address. The
+graphics flags hold for every session.
 
 ```sh
-concinnity ui
-concinnity ui --no-open
-concinnity ui --port 9100
-concinnity ui --graphics-api vulkan --no-graphics-validation
+concinnity serve
+concinnity serve --port 9100
+concinnity serve --graphics-api vulkan --no-graphics-validation
 ```
 
-Usage: `concinnity ui [OPTIONS]`
+Usage: `concinnity serve [OPTIONS]`
 
 - `--port <PORT>`: Listen on this port alone. Without it, the port in the tool's config or 8777, else the next free one after it.
-- `--no-open`: Do not open a browser.
-- `--dev`: Also answer the page Vite's dev server serves, and open no browser.
+- `--dev`: Also answer the page Vite's dev server serves.
+- `--config <FILE>`: Read the tool's config from this file instead of the per-user one.
 - `--graphics-api <API>`: Render with this graphics API. One of `metal`, `directx`, `vulkan`.
 - `--[no-]graphics-validation`: Turn the graphics API's validation layer on or off (default: on in debug builds).
 
@@ -359,7 +359,7 @@ Serve the Concinnity API to an MCP client
 
 An MCP client spawns it and speaks JSON-RPC to it over stdin and
 stdout; it ends when the client closes stdin. It drives the server
-`concinnity ui` runs, so the page shows what the client does, or hosts
+`concinnity` runs, so the page shows what the client does, or hosts
 sessions itself when none is running. A session opens the folder it
 was started in unless it names another the server knows. Its tools
 open, inspect, edit and drive an application, one session at a time,
@@ -376,6 +376,7 @@ Usage: `concinnity mcp [OPTIONS]`
 
 - `--standalone`: Host sessions here over stdio alone, apart from any running server.
 - `--port <PORT>`: Listen on this port alone when no server is running.
+- `--config <FILE>`: Read the tool's config from this file instead of the per-user one.
 - `--graphics-api <API>`: Render with this graphics API. One of `metal`, `directx`, `vulkan`.
 - `--[no-]graphics-validation`: Turn the graphics API's validation layer on or off (default: on in debug builds).
 

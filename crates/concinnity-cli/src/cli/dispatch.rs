@@ -24,7 +24,14 @@ fn refuse_launch_flags(args: &LaunchArgs) -> std::io::Result<()> {
     ))
 }
 
-pub(super) fn dispatch(cli: &Cli, config: &ToolConfig, tree: &StateTree) -> std::io::Result<()> {
+// Run the command `cli` names. `open` asks `serve` to open its page in a
+// browser.
+pub(super) fn dispatch(
+    cli: &Cli,
+    config: &ToolConfig,
+    open: bool,
+    tree: &StateTree,
+) -> std::io::Result<()> {
     // A command that launches an application installs its own logging as it starts.
     if cli.quiet && cli.command.launch_args(cli.quiet).is_none() {
         concinnity_runtime::install_logging(true);
@@ -91,14 +98,14 @@ pub(super) fn dispatch(cli: &Cli, config: &ToolConfig, tree: &StateTree) -> std:
             dmg: args.dmg,
             no_shaders: args.no_shaders,
         }),
-        Commands::Ui(args) => crate::api::ui(
-            &hosting(args.port, &args.launch.args),
-            config.open_browser && !args.no_open,
+        Commands::Serve(args) => crate::api::serve(
+            &hosting(args.port, &args.host.launch.args),
+            open && config.open_browser,
             args.dev,
             tree,
         ),
         Commands::Mcp(args) => crate::api::mcp(
-            &hosting(args.port, &args.launch.args),
+            &hosting(args.port, &args.host.launch.args),
             args.standalone,
             tree,
         ),

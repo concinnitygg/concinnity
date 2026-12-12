@@ -1,5 +1,5 @@
-//! The tool's config: the person's settings for the server `concinnity ui` and
-//! `concinnity mcp` run, in `config.json` in the per-user directory. A flag on
+//! The tool's config: the person's settings for the server `concinnity serve`
+//! and `concinnity mcp` run, in `config.json` in the per-user directory. A flag on
 //! the command line wins over it, and it wins over the defaults.
 
 use std::io;
@@ -21,7 +21,7 @@ pub(crate) struct ToolConfig {
     pub(crate) mcp: bool,
     /// The port the server listens on, or the next free one after it.
     pub(crate) port: u16,
-    /// Whether `concinnity ui` opens the page in a browser.
+    /// Whether a bare `concinnity` opens the page in a browser.
     pub(crate) open_browser: bool,
     /// The graphics API sessions render with, as `--graphics-api` names it.
     pub(crate) graphics_api: Option<String>,
@@ -58,13 +58,23 @@ impl ToolConfig {
         }
     }
 
-    pub(crate) fn load_from(path: &Path) -> io::Result<Self> {
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
-            Err(e) => return Err(at(path, &e)),
-        };
+    /// The config in the file at `path`, which has to be there.
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be read or is not a config.
+    pub(crate) fn load_named(path: &Path) -> io::Result<Self> {
+        let text = std::fs::read_to_string(path).map_err(|e| at(path, &e))?;
         serde_json::from_str(&text).map_err(|e| at(path, &e))
+    }
+
+    // The config at `path`, or the defaults when there is no file.
+    fn load_from(path: &Path) -> io::Result<Self> {
+        if path.try_exists().map_err(|e| at(path, &e))? {
+            Self::load_named(path)
+        } else {
+            Ok(Self::default())
+        }
     }
 
     /// The launch `flags` asks for, with what they leave out taken from here.
@@ -111,6 +121,7 @@ mod tests {
         let dir = TempTree::new();
         let config = ToolConfig::load_from(&dir.join(FILE)).unwrap();
         assert_eq!(config, ToolConfig::default());
+        assert!(ToolConfig::load_named(&dir.join(FILE)).is_err());
         assert!(config.mcp && config.open_browser);
         assert_eq!(config.port, DEFAULT_PORT);
     }

@@ -4,11 +4,12 @@
 //!
 //! A `session-open` that names no project, or names one relative to where it
 //! is, is given the folder this process was started in, which is where the
-//! person started the client.
+//! person started the client. Once an answer comes from anything but the
+//! server this joined, no more messages are posted.
 
 use std::io::{self, BufRead, Write};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 
 use serde_json::Value;
@@ -16,6 +17,12 @@ use serde_json::Value;
 use super::client::Answer;
 use super::jsonrpc::{self, INTERNAL_ERROR, Incoming};
 use super::stdio::write_line;
+
+const RESTARTED: &str = "the Concinnity server has restarted since this MCP server joined it; \
+                         restart the MCP server";
+
+const SQUATTED: &str =
+    "another server answered on the Concinnity server's port; restart the MCP server";
 
 /// Post each message on `input` with `post`, and write what answers it to
 /// `output`, until `input` ends and every message is answered.
@@ -27,6 +34,8 @@ where
 {
     let post = Arc::new(post);
     let output = Arc::new(Mutex::new(output));
+    // Why the server is no longer trusted with a message, once it is not.
+    let distrust: Arc<OnceLock<&'static str>> = Arc::default();
     let mut running: Vec<JoinHandle<()>> = Vec::new();
     for line in input.lines() {
         let line = match line {
@@ -39,20 +48,33 @@ where
         if line.trim().is_empty() {
             continue;
         }
-        let message = in_folder(&line, folder);
-        let (post, output) = (Arc::clone(&post), Arc::clone(&output));
+        let message: Arc<str> = in_folder(&line, folder).into();
+        let (sent, post, written) = (Arc::clone(&message), Arc::clone(&post), Arc::clone(&output));
+        let distrust = Arc::clone(&distrust);
         let spawned = std::thread::Builder::new()
             .name("api-forward".to_string())
             .spawn(move || {
-                if let Some(reply) = reply(&message, post(&message))
-                    && let Err(e) = write_line(&output, &reply)
-                {
-                    tracing::debug!("forward: the client went away: {e}");
+                let reply = if let Some(why) = distrust.get() {
+                    failed(&sent, why)
+                } else {
+                    let answered = post(&sent);
+                    if let Some(why) = distrusted(&answered) {
+                        distrust.get_or_init(|| why);
+                    }
+                    reply(&sent, answered)
+                };
+                if let Some(reply) = reply {
+                    answer(&written, &reply);
                 }
             });
         match spawned {
             Ok(handle) => running.push(handle),
-            Err(e) => tracing::warn!("forward: could not post a message: {e}"),
+            Err(e) => {
+                tracing::warn!("forward: could not post a message: {e}");
+                if let Some(reply) = failed(&message, &format!("could not post the message: {e}")) {
+                    answer(&output, &reply);
+                }
+            }
         }
         running.retain(|handle| !handle.is_finished());
     }
@@ -63,19 +85,28 @@ where
     }
 }
 
+fn answer<W: Write>(output: &Mutex<W>, reply: &str) {
+    if let Err(e) = write_line(output, reply) {
+        tracing::debug!("forward: the client went away: {e}");
+    }
+}
+
+// Why `answer` shows the server this joined is gone, when it does.
+fn distrusted(answer: &io::Result<Answer>) -> Option<&'static str> {
+    match answer {
+        Ok(Answer { code: 401, .. }) => Some(RESTARTED),
+        Ok(Answer { proven: false, .. }) => Some(SQUATTED),
+        _ => None,
+    }
+}
+
 // What the client is told for `message`: the server's reply, an error naming
 // why there is none, or nothing for a notification.
 fn reply(message: &str, answer: io::Result<Answer>) -> Option<String> {
+    if let Some(why) = distrusted(&answer) {
+        return failed(message, why);
+    }
     let failure = match answer {
-        Ok(Answer { code: 401, .. }) => {
-            "the Concinnity server has restarted since this MCP server joined it; restart \
-             the MCP server"
-                .to_string()
-        }
-        Ok(Answer { proven: false, .. }) => {
-            "another server answered on the Concinnity server's port; restart the MCP server"
-                .to_string()
-        }
         Ok(Answer {
             code: 200, body, ..
         }) => return Some(body),
@@ -88,11 +119,17 @@ fn reply(message: &str, answer: io::Result<Answer>) -> Option<String> {
              the MCP server"
         ),
     };
+    failed(message, &failure)
+}
+
+// The error the client is told `message` failed with, or nothing for a
+// notification.
+fn failed(message: &str, why: &str) -> Option<String> {
     let id = match jsonrpc::parse(message) {
         Incoming::Call { id, .. } | Incoming::Invalid { id, .. } => id,
         Incoming::Silent => return None,
     };
-    Some(jsonrpc::error(&id, INTERNAL_ERROR, &failure).to_string())
+    Some(jsonrpc::error(&id, INTERNAL_ERROR, why).to_string())
 }
 
 // `message`, with a `session-open` it carries opened in `folder` unless it names
@@ -110,6 +147,9 @@ fn in_folder(message: &str, folder: &Path) -> String {
     let arguments = params
         .entry("arguments")
         .or_insert_with(|| Value::Object(serde_json::Map::new()));
+    if arguments.is_null() {
+        *arguments = Value::Object(serde_json::Map::new());
+    }
     let Some(arguments) = arguments.as_object_mut() else {
         return message.to_string();
     };
@@ -163,6 +203,7 @@ mod tests {
     fn an_open_is_in_this_folder_unless_it_names_another_absolutely() {
         let here = folder().to_string_lossy().into_owned();
         assert_eq!(opened_in(&json!({})), json!(here));
+        assert_eq!(opened_in(&Value::Null), json!(here));
         assert_eq!(
             opened_in(&json!({ "project": "levels" })),
             json!(folder().join("levels").to_string_lossy())
@@ -256,5 +297,54 @@ mod tests {
         let lines: Vec<&str> = written.lines().collect();
         assert_eq!(lines.len(), 1, "{written}");
         assert!(lines[0].contains(r#""id":1"#), "{written}");
+    }
+
+    #[test]
+    fn once_another_server_answers_nothing_more_is_posted() {
+        // Each line the client is written, sent on as it is flushed.
+        struct Lines(Vec<u8>, std::sync::mpsc::Sender<String>);
+        impl Write for Lines {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                let line = String::from_utf8(std::mem::take(&mut self.0)).unwrap();
+                self.1.send(line).unwrap();
+                Ok(())
+            }
+        }
+        let posted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&posted);
+        let (sent, lines) = std::sync::mpsc::channel();
+        let (reader, mut writer) = io::pipe().unwrap();
+        let forwarding = std::thread::spawn(move || {
+            let squatter = move |_: &str| {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(Answer {
+                    code: 200,
+                    proven: false,
+                    body: "{}".to_string(),
+                })
+            };
+            serve(
+                squatter,
+                &folder(),
+                io::BufReader::new(reader),
+                Lines(Vec::new(), sent),
+            );
+        });
+        let call = |id: u32| format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"ping"}}"#);
+        writeln!(writer, "{}", call(1)).unwrap();
+        let first = lines.recv().unwrap();
+        writeln!(writer, "{}\n{}", call(2), call(3)).unwrap();
+        drop(writer);
+        forwarding.join().unwrap();
+        let rest: Vec<String> = lines.iter().collect();
+        assert_eq!(rest.len(), 2, "{rest:?}");
+        for line in std::iter::once(first).chain(rest) {
+            assert!(line.contains("another server"), "{line}");
+        }
+        assert_eq!(posted.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }

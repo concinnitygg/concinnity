@@ -102,9 +102,9 @@ export` packages the application when the user asks for a build.
 ## When the user asks you to look
 
 `concinnity mcp` is an MCP server whose tools open an application, step
-frames and take screenshots; `concinnity docs api` lists them. While
-`concinnity ui` runs, the user watches the sessions it opens there. Close every
-session you open. Without the server, a short benchmark saves a screenshot:
+frames and take screenshots; `concinnity docs api` lists them. While the
+user runs `concinnity`, they watch the sessions it opens in its page. Close
+every session you open. Without the server, a short benchmark saves a screenshot:
 
 ```sh
 concinnity bench --stop-at 6 --screenshot-at 5:shot.png

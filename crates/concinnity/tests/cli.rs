@@ -1,6 +1,6 @@
 //! End-to-end tests that drive the built `concinnity` binary through the paths
 //! that never touch the renderer: `--help`, an unknown subcommand, `cn mcp` and
-//! `cn ui` with no session open, and every authoring subcommand
+//! `cn serve` with no session open, and every authoring subcommand
 //! (`cook` / `add` / `rm` / `list` / `explain` / `check` / `docs` / `export` /
 //! `init` / `new`). They exercise `fn main()` and the command dispatch (which the
 //! in-crate unit tests cannot, since those never run the binary), plus the
@@ -14,7 +14,7 @@
 //! a renderer + window and are verified by screenshot probes instead.
 
 use concinnity_core::math::SaturatingFrom;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -321,24 +321,25 @@ fn post(address: &str, fields: &str, body: &str) -> String {
     response
 }
 
-// `cn ui` started with no stdin, as a script does, serves until it is stopped.
-// Its MCP answers only its token; a second `cn ui` finds it rather than starting
-// another, and a `cn mcp` carries its client to it.
+// `cn serve` started with no stdin, as a script does, serves until it is stopped.
+// Its MCP answers only its token; a second `cn serve` finds it rather than starting
+// another and lets it open sessions in its own folder, and a `cn mcp` carries its
+// client to it.
 #[test]
-fn ui_serves_its_token_holders_and_is_found_by_the_next_command() {
+fn a_server_serves_its_token_holders_and_is_found_by_the_next_command() {
     let project = Project::empty();
-    let start = |args: &[&str]| {
+    let start = |dir: &Path, args: &[&str]| {
         Command::new(BIN)
             .args(args)
             .envs(per_user(project.dir.path()))
-            .current_dir(project.dir.path())
+            .current_dir(dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .expect("spawn cn ui")
+            .expect("spawn cn serve")
     };
-    let mut server = Server(start(&["ui", "--no-open", "--port", "0"]));
+    let mut server = Server(start(project.dir.path(), &["serve", "--port", "0"]));
     let mut out = BufReader::new(server.0.stdout.take().expect("piped stdout")).lines();
     let page = out
         .find_map(|line| {
@@ -366,11 +367,27 @@ fn ui_serves_its_token_holders_and_is_found_by_the_next_command() {
     );
     assert!(foreign.starts_with("HTTP/1.1 403 "), "{foreign}");
 
-    let again = start(&["ui", "--no-open"])
-        .wait_with_output()
-        .expect("ends");
+    // Naming both a file and an app is refused only once the project is known.
+    let levels = project.dir.path().join("levels");
+    std::fs::create_dir(&levels).expect("a subfolder");
+    let open_levels = json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": { "name": "session-open", "arguments": {
+            "project": levels, "file": "a.jsonl", "app": "A",
+        }},
+    })
+    .to_string();
+    let unknown = post(address, &bearer, &open_levels);
+    assert!(
+        unknown.contains("not a project this server knows"),
+        "{unknown}"
+    );
+
+    let again = start(&levels, &["serve"]).wait_with_output().expect("ends");
     assert!(again.status.success(), "{}", again.status);
     assert!(stdout(&again).contains(&page), "{}", stdout(&again));
+    let known = post(address, &bearer, &open_levels);
+    assert!(known.contains("not both"), "{known}");
 
     let mut client = Command::new(BIN)
         .arg("mcp")

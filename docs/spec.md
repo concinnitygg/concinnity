@@ -167,16 +167,16 @@ The public framework is one library facade over these parts. It is tiered:
 
 ### 3.2 Products
 
-| Product                   | Purpose                                                                                                                                            |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `concinnity` (alias `cn`) | Developer CLI: `init`, `new`, `cook`, `check`, `run`, `bench`, `add`, `rm`, `list`, `explain`, `export`, `docs`, `ui`, `mcp`, `vendor`, `version`. |
-| `concinnity-player`       | The shipped player. Loads compiled blobs relative to its own executable and plays them. No API, no compiler.                                       |
-| Library                   | The framework facade, for applications that construct and run worlds in code.                                                                      |
-| C library                 | Static and dynamic builds of the embedding layer, with a generated header.                                                                         |
+| Product                   | Purpose                                                                                                                                               |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `concinnity` (alias `cn`) | Developer CLI: `init`, `new`, `cook`, `check`, `run`, `bench`, `add`, `rm`, `list`, `explain`, `export`, `docs`, `serve`, `mcp`, `vendor`, `version`. |
+| `concinnity-player`       | The shipped player. Loads compiled blobs relative to its own executable and plays them. No API, no compiler.                                          |
+| Library                   | The framework facade, for applications that construct and run worlds in code.                                                                         |
+| C library                 | Static and dynamic builds of the embedding layer, with a generated header.                                                                            |
 
 `cn run` and the player drive the same loop; they differ in where the state root
 is anchored and how missing content is reported. `cn run -f` cooks a file in
-memory and hot-reloads it, and `cn ui` and `cn mcp` run sessions an outside
+memory and hot-reloads it, and `cn serve` and `cn mcp` run sessions an outside
 caller opens and drives through the API. None of these paths exists in a shipped
 player.
 
@@ -2899,13 +2899,13 @@ reproducible across hosts.
 | `export`        | Package one application for distribution (section 28).            |
 | `docs`          | List the reference topics, print one, or `--search` them.         |
 | `install-skill` | Install or refresh a coding agent's skill (`claude`).             |
-| `ui`            | Run the server that hosts sessions and open its page (26.2).      |
+| `serve`         | Run the server that hosts sessions (26.2).                        |
 | `mcp`           | Serve the API to an MCP client over stdio (26.2).                 |
 | `version`       | Print the version.                                                |
 
-A bare `cn` on a terminal runs `cn ui`; anywhere else it prints its help. `-q` /
-`--quiet` on any command installs no log output and leaves the command's own
-output.
+A bare `cn` on a terminal runs `cn serve` and opens its page in a browser;
+anywhere else it prints its help. `-q` / `--quiet` on any command installs no
+log output and leaves the command's own output.
 
 `install-skill claude` installs a skill that teaches Claude Code how to use
 Concinnity, and `init --claude` and `new --claude` install it as they scaffold.
@@ -2959,8 +2959,8 @@ a benchmark, never reached, or due while the window is hidden is reported.
 
 ### 26.2 API
 
-One server per user is the way to drive the engine from outside. `cn ui` runs it
-until it is stopped, listening on `127.0.0.1` (8777, or the next free port): `/`
+One server per user is the way to drive the engine from outside. `cn serve` runs
+it until it is stopped, listening on `127.0.0.1` (8777, or the next free port): `/`
 serves the UI's page, built into the binary, and `/mcp` serves MCP over HTTP.
 `cn mcp` speaks MCP over stdio to a client that spawns it, and carries each
 message to the running server, so the person watches the sessions the client
@@ -2969,17 +2969,20 @@ closes stdin. Every transport feeds one request queue, and each reply goes back
 on the transport its call came in on. Under `cn mcp` stdout carries only the
 protocol; the log goes to stderr.
 
-The server makes a random token each time it starts and records its port and
-token in `concinnity/server.json` in the per-user directory, readable by that
-user alone; a second `cn ui` or a `cn mcp` finds the server there. A request must
-name the server itself as its `Host`, and a page's `Origin` must be the server's
-own. `/mcp` answers only a bearer of the token, and the page receives it in its
-address's fragment, which a browser never sends. `session-open` opens only a
-project the server knows: the folder it started in, the folders listed under
-`projects` in the tool's `concinnity/config.json`, and the folder each joining
-`cn mcp` started in. That config also holds whether MCP is on, the port, whether
-`cn ui` opens a browser, and the default graphics API and validation; a flag on
-the command line wins over it.
+The server makes a random token and a random proof each time it starts and
+records them with its port in `concinnity/server.json` in the per-user
+directory, readable by that user alone; a second `cn serve` or a `cn mcp` finds
+the server there, and trusts it only once it answers with the proof. A request
+must name the server itself as its `Host`, and a page's `Origin` must be the
+server's own. `/mcp` answers only a bearer of the token, and the page receives
+it in its address's fragment, which a browser never sends. `session-open` opens
+only a project the server knows: the folder it started in, the folders listed
+under `projects` in the tool's `concinnity/config.json`, and any folder a bearer
+of the token names in its `Concinnity-Project` header, as each joining `cn mcp`
+names the folder it started in. That config also holds whether MCP is on, the
+port, whether a bare `cn` opens a browser, and the default graphics API and
+validation; a flag on the command line wins over it, and `--config` reads
+another file in its place.
 
 An open session holds this machine's GPU, as does a `cn bench`: while one does,
 `session-open` and `cn bench` are refused. The hold is an operating system lock on
