@@ -14,10 +14,10 @@ use super::projects::Projects;
 use super::running::PANICKED;
 use super::*;
 use crate::api::instance::attend;
-use crate::api::router::Router;
 use crate::api::router::gate::Gate;
 use crate::api::router::listen::{self, Port};
 use crate::api::router::token::Token;
+use crate::api::router::{Router, Services};
 use crate::api::transport::server::Server;
 use crate::gpu_lock::GpuLock;
 use crate::session::FakeApp;
@@ -28,6 +28,7 @@ const LONG: Duration = Duration::from_secs(20);
 struct Hosted {
     calls: Calls,
     thread: JoinHandle<()>,
+    feed: Feed,
     // Removed with the host.
     _project: TempTree,
 }
@@ -36,6 +37,7 @@ impl Hosted {
     fn opening(apps: impl Into<VecDeque<FakeApp>>) -> Self {
         let mut apps = apps.into();
         let project = TempTree::new();
+        let feed = Feed::default();
         let host = Host::new(
             Defaults {
                 project: project.path().to_path_buf(),
@@ -47,12 +49,14 @@ impl Hosted {
                     .map(Session::fake)
                     .ok_or_else(|| io::Error::other("no such file"))
             },
+            feed.clone(),
         );
         let calls = host.calls();
         let thread = std::thread::spawn(move || host.run());
         Self {
             calls,
             thread,
+            feed,
             _project: project,
         }
     }
@@ -137,6 +141,44 @@ fn a_session_opens_steps_answers_verbs_and_closes_and_another_opens() {
         assert_eq!(closed["errors"], json!([]));
         assert_eq!(host.call("session-close"), Err(NO_SESSION.to_string()));
     }
+    host.hang_up();
+}
+
+// The page hears of each session as it opens and as it ends, however it ends.
+#[test]
+fn the_feed_hears_each_session_open_and_end() {
+    let refuses = FakeApp {
+        refuses: Some("no window platform"),
+        ..FakeApp::default()
+    };
+    let host = Hosted::opening([FakeApp::default(), FakeApp::default(), refuses]);
+    host.call("session-open").expect("opened");
+    host.call("session-close").expect("closed");
+    host.call("session-open").expect("opened");
+    host.call("shutdown").expect("the verb answers");
+    while host.call("session-step").is_ok() {}
+    host.call("session-open").expect_err("refused");
+    let statuses: Vec<Value> = host
+        .feed
+        .subscribe()
+        .backlog
+        .iter()
+        .map(|text| serde_json::from_str::<Value>(text).expect("JSON")["status"].clone())
+        .collect();
+    let opened: Vec<&Value> = statuses.iter().map(|status| &status["open"]).collect();
+    assert_eq!(
+        opened,
+        [true, false, true, false, true, false],
+        "{statuses:?}"
+    );
+    assert_eq!(statuses[0]["world"], "fake.jsonl");
+    assert_eq!(statuses[1]["end"], "closed");
+    let ended = statuses[3]["end"].as_str().expect("how it ended");
+    assert!(ended.starts_with("the app shut down"), "{ended}");
+    assert_eq!(
+        statuses[5]["end"],
+        "the session did not start: no window platform"
+    );
     host.hang_up();
 }
 
@@ -390,11 +432,12 @@ fn each_transport_gets_its_replies_and_a_long_call_holds_up_no_protocol_message(
     let port = listener.local_addr().expect("its address").port();
     let token = Token::generate().expect("a token");
     let router = Router::new(
-        Gate::new(port, token.clone(), false),
+        Gate::new(port, token.clone(), Token::generate().unwrap(), false),
         &token,
-        Server::new(tools::list(), host.calls.clone()),
-        true,
-        Projects::default(),
+        Services::admitting(
+            Server::new(tools::list(), host.calls.clone()),
+            Server::new(tools::list(), host.calls.clone()),
+        ),
     );
     listen::spawn(listener, Arc::new(router)).expect("listening");
     let mut client = Piped::connect(&server, &host.calls);

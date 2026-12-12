@@ -2960,29 +2960,46 @@ a benchmark, never reached, or due while the window is hidden is reported.
 ### 26.2 API
 
 One server per user is the way to drive the engine from outside. `cn serve` runs
-it until it is stopped, listening on `127.0.0.1` (8777, or the next free port): `/`
-serves the UI's page, built into the binary, and `/mcp` serves MCP over HTTP.
-`cn mcp` speaks MCP over stdio to a client that spawns it, and carries each
-message to the running server, so every client shares its sessions; when none
-is running it hosts sessions itself and ends when the client closes stdin. Every
-transport feeds one request queue, and each reply goes back on the transport its
-call came in on. Under `cn mcp` stdout carries only the protocol; the log goes
-to stderr.
+it until it is stopped, listening on `127.0.0.1` (8777, or the next free port):
+`/` serves the UI's page, built into the binary, `/mcp` serves MCP over HTTP,
+`/api` takes the page's calls (the tools, and methods of its own for the tool's
+config, its projects and the docs), `/events` streams the page a feed of calls,
+answers, sessions, log lines, MCP clients and config changes as server-sent
+events, `/open` asks the server to open its page in a browser, and `/claim`
+swaps the code the page was opened with for the page's token. `cn mcp` speaks
+MCP over stdio to a client that spawns it, and carries each message to the
+running server, so every client shares its sessions; when none is running it
+hosts sessions itself and ends when the client closes stdin. Every transport
+feeds one request queue, and each reply goes back on the transport its call
+came in on. Under `cn mcp` stdout carries only the protocol; the log goes to
+stderr.
 
 The server makes a random token and a random proof each time it starts and
 records them with its port in `concinnity/server.json` in the per-user
 directory, readable by that user alone; a second `cn serve` or a `cn mcp` finds
 the server there, and trusts it only once it answers with the proof. A request
 must name the server itself as its `Host`, and a page's `Origin` must be the
-server's own. `/mcp` answers only a bearer of the token, and the page receives
-it in its address's fragment, which a browser never sends. `session-open` opens
-only a project the server knows: the folder it started in, the folders listed
-under `projects` in the tool's `concinnity/config.json`, and any folder a bearer
-of the token names in its `Concinnity-Project` header, as each joining `cn mcp`
-names the folder it started in. That config also holds whether MCP is on, the
-port, whether a bare `cn` opens a browser, and the default graphics API and
-validation; a flag on the command line wins over it, and `--config` reads
-another file in its place.
+server's own. `/mcp` and `/open` answer only a bearer of that token. `/api` and
+`/events` answer only a bearer of a second token, the page's, which
+`server.json` does not hold, so no MCP client reaches the page's methods. The
+server prints the page's address with that token in its fragment, which a
+browser never sends, when it starts. When it opens the page, at its start or
+when a bare `cn` that finds it running asks at `/open`, it hands the browser a
+redirect page in the per-user directory instead, whose address carries a
+one-time code. The page swaps the code at `/claim` for its token; the redirect
+page goes with the swap or a minute later, and a code already swapped is
+refused, so a page opened with a stolen code shows that it was refused.
+
+`session-open` opens only a project the server knows: the folder it started in,
+the folders listed under `projects` in the tool's `concinnity/config.json`, and
+any folder a bearer of the token names in its `Concinnity-Project` header, as
+each joining `cn mcp` names the folder it started in. That config also holds
+whether MCP is on, the port, whether a bare `cn` opens a browser, and the
+default graphics API and validation; a flag on the command line wins over it,
+and `--config` reads another file in its place. The page changes that config,
+and whether MCP is on and any project it adds apply at once; the rest apply at
+the next start. Turning MCP off refuses every call to `/mcp`, but not the client
+a `cn mcp` that hosts its own sessions serves over stdio.
 
 An open session holds this machine's GPU, as does a `cn bench`: while one does,
 `session-open` and `cn bench` are refused. The hold is an operating system lock on

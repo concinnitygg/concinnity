@@ -5,7 +5,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use concinnity_engine::launch::LaunchArgs;
+use concinnity_engine::launch::{GRAPHICS_API_VALUES, LaunchArgs};
 
 /// The file the config is kept in, in the tool's per-user folder.
 pub(crate) const FILE: &str = "config.json";
@@ -14,7 +14,7 @@ pub(crate) const FILE: &str = "config.json";
 pub(crate) const DEFAULT_PORT: u16 = 8777;
 
 /// The tool's settings, each at its default when the file leaves it out.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct ToolConfig {
     /// Whether the server admits MCP clients.
@@ -45,6 +45,93 @@ impl Default for ToolConfig {
     }
 }
 
+/// How a setting is edited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "type", content = "choices", rename_all = "snake_case")]
+pub(crate) enum FieldKind {
+    /// On or off.
+    Flag,
+    /// On, off, or left to the default.
+    MaybeFlag,
+    /// A port number.
+    Port,
+    /// One of these, or left to the default.
+    MaybeChoice(&'static [&'static str]),
+    /// A list of folders.
+    Folders,
+}
+
+/// One setting of the config, as a form shows it.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub(crate) struct Field {
+    /// Its key in the file.
+    pub(crate) name: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) description: &'static str,
+    pub(crate) kind: FieldKind,
+    /// Whether a running server takes a change at once, rather than at its
+    /// next start.
+    pub(crate) live: bool,
+}
+
+/// Every setting of the config, in the order a form shows them.
+pub(crate) const FIELDS: &[Field] = &[
+    Field {
+        name: "mcp",
+        label: "MCP clients",
+        description: "Admit MCP clients, such as an agent that runs concinnity mcp.",
+        kind: FieldKind::Flag,
+        live: true,
+    },
+    Field {
+        name: "port",
+        label: "Port",
+        description: "The port the server listens on, or the next free one after it.",
+        kind: FieldKind::Port,
+        live: false,
+    },
+    Field {
+        name: "open_browser",
+        label: "Open a browser",
+        description: "Open this page when a bare concinnity starts the server.",
+        kind: FieldKind::Flag,
+        live: false,
+    },
+    Field {
+        name: "graphics_api",
+        label: "Graphics API",
+        description: "The graphics API sessions render with. Defaults to this machine's own.",
+        kind: FieldKind::MaybeChoice(GRAPHICS_API_VALUES),
+        live: false,
+    },
+    Field {
+        name: "graphics_validation",
+        label: "Graphics validation",
+        description: "Turn the graphics API's validation on or off. Defaults to on in debug builds.",
+        kind: FieldKind::MaybeFlag,
+        live: false,
+    },
+    Field {
+        name: "projects",
+        label: "Projects",
+        description: "Project folders a session may open, beside the one the server started in.",
+        kind: FieldKind::Folders,
+        live: true,
+    },
+];
+
+/// Where the person's config is kept, `None` when this machine has no
+/// per-user directory.
+pub(crate) fn path() -> Option<PathBuf> {
+    crate::per_user::dir().map(|dir| dir.join(FILE))
+}
+
+/// Where the config is kept: the file `named` on the command line, else the
+/// person's.
+pub(crate) fn kept_at(named: Option<&Path>) -> Option<PathBuf> {
+    named.map(Path::to_path_buf).or_else(path)
+}
+
 impl ToolConfig {
     /// The person's config, or the defaults when there is none.
     ///
@@ -52,10 +139,21 @@ impl ToolConfig {
     ///
     /// When the file is there but cannot be read or is not a config.
     pub(crate) fn load() -> io::Result<Self> {
-        match crate::per_user::dir() {
-            Some(dir) => Self::load_from(&dir.join(FILE)),
+        match path() {
+            Some(path) => Self::load_from(&path),
             None => Ok(Self::default()),
         }
+    }
+
+    /// Keep this config in the file at `path`.
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be written.
+    pub(crate) fn save(&self, path: &Path) -> io::Result<()> {
+        let mut text = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
+        text.push('\n');
+        crate::per_user::write_private(path, text.as_bytes()).map_err(|e| at(path, &e))
     }
 
     /// The config in the file at `path`, which has to be there.
@@ -158,6 +256,30 @@ mod tests {
             .launch_under(&LaunchArgs::NONE)
             .unwrap();
         assert_eq!(none, LaunchArgs::NONE);
+    }
+
+    #[test]
+    fn a_saved_config_loads_as_it_was() {
+        let dir = TempTree::new();
+        let config = load(r#"{"port":9100,"graphics_validation":true}"#).unwrap();
+        config.save(&dir.join("nested").join(FILE)).unwrap();
+        assert_eq!(
+            ToolConfig::load_named(&dir.join("nested").join(FILE)).unwrap(),
+            config
+        );
+    }
+
+    #[test]
+    fn every_setting_has_one_field_in_the_files_order() {
+        let values = serde_json::to_value(ToolConfig::default()).unwrap();
+        let keys: Vec<&str> = values
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let named: Vec<&str> = FIELDS.iter().map(|field| field.name).collect();
+        assert_eq!(keys, named);
     }
 
     #[test]

@@ -44,6 +44,7 @@ pub(super) fn dispatch(
         launch: launch(args),
         port,
         config: config.clone(),
+        config_path: crate::config::kept_at(cli.command.host().and_then(|h| h.config.as_deref())),
     };
     // Shaders compile with the dxc `concinnity vendor` pinned, and a launch
     // loads the runtime SDKs it staged, which the renderer has to know of

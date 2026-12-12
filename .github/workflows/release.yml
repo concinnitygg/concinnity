@@ -60,6 +60,9 @@ jobs:
       - name: Install cargo-about
         uses: taiki-e/install-action@cargo-about
 
+      - name: Build the Web UI
+        uses: ./.github/actions/ui
+
       - name: Package
         shell: bash
         env:
@@ -138,6 +141,9 @@ jobs:
       - name: Install System Dependencies
         uses: ./.github/actions/deps
 
+      - name: Build the Web UI
+        uses: ./.github/actions/ui
+
       - name: Package and Build Crates
         run: cargo publish --workspace --locked --dry-run
 
@@ -160,6 +166,9 @@ jobs:
         with:
           toolchain: 1.100.0
           cache: false
+
+      - name: Build the Web UI
+        uses: ./.github/actions/ui
 
       - name: Authenticate with crates.io
         id: auth

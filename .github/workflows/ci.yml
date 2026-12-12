@@ -41,6 +41,21 @@ jobs:
         with:
           command: check
 
+  ui:
+    name: Web UI
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Build the Web UI
+        uses: ./.github/actions/ui
+
+      - name: Lint, Typecheck & Test
+        working-directory: apps/web
+        run: npm run check
+
   build:
     name: Clippy, Build & Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

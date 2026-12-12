@@ -1,31 +1,53 @@
 //! The local HTTP server `concinnity serve` and `concinnity mcp` run: one
 //! request per connection, checked by the gate and then routed to MCP at
-//! `/mcp` or to the UI's own files.
+//! `/mcp`, a client's ask to open the page at `/open`, the opened page's swap
+//! of its one-time code for its token at `/claim`, the page's calls at `/api`,
+//! its feed at `/events`, or the UI's own files.
 //!
 //! Everything here works over a `BufRead` / `Write` pair, so the whole surface
 //! is exercised without a socket:
 //!   gate    the Host, Origin and token checks
 //!   token   the secrets each server start makes
 //!   assets  the UI's files, built into the binary
+//!   events  the feed, streamed to the page
 //!   listen  the loopback listener that hands each connection here
 
 mod assets;
+mod events;
 pub(in crate::api) mod gate;
 pub(in crate::api) mod listen;
 pub(in crate::api) mod token;
 
 use std::io::{self, BufRead, Write};
 use std::path::Path;
+use std::sync::Arc;
 
-use gate::Gate;
+use gate::{Gate, Holder};
 use token::Token;
 
+use super::console::announce;
+use super::console::config::LiveConfig;
+use super::feed::Feed;
 use super::host::projects::Projects;
+use super::transport::http::read_body;
 use super::transport::server::{Executor, Server};
-use crate::http::{HeadError, decode_field, path_of, read_head, write_text};
+use crate::http::{Head, HeadError, decode_field, path_of, read_head, write_text};
 
 /// The path MCP is served at.
 pub(in crate::api) const MCP_PATH: &str = "/mcp";
+
+/// The path a client asks the server to open its page at.
+pub(in crate::api) const OPEN_PATH: &str = "/open";
+
+/// The path the page the server opened swaps its one-time code for its token
+/// at.
+pub(in crate::api) const CLAIM_PATH: &str = "/claim";
+
+/// The path the page makes its calls at.
+pub(in crate::api) const API_PATH: &str = "/api";
+
+/// The path the page reads the feed at.
+pub(in crate::api) const EVENTS_PATH: &str = "/events";
 
 /// The header a `concinnity mcp` that joined the server names the folder it
 /// was started in with, so sessions may open it.
@@ -35,31 +57,76 @@ pub(in crate::api) const PROJECT_HEADER: &str = "concinnity-project";
 /// token.
 pub(in crate::api) const PROOF_HEADER: &str = "concinnity-proof";
 
+/// The server's page, opened with a one-time code it swaps for its token.
+pub(in crate::api) trait Page: Send + Sync {
+    /// Open the page in the person's browser with a new code.
+    ///
+    /// # Errors
+    ///
+    /// When no browser could be started.
+    fn show(&self) -> io::Result<()>;
+
+    /// Whether `code` is the page's current one, which it uses up.
+    fn claim(&self, code: &str) -> bool;
+}
+
+/// What the router serves once a request is past the gate.
+pub(in crate::api) struct Services<E> {
+    /// The tools, for MCP clients.
+    pub(in crate::api) mcp: Server<E>,
+    /// The tools and the page's own methods, for the page.
+    pub(in crate::api) console: Server<E>,
+    pub(in crate::api) feed: Feed,
+    /// Whether MCP clients are admitted, among the rest of the tool's config.
+    pub(in crate::api) config: Arc<LiveConfig>,
+    pub(in crate::api) projects: Projects,
+    pub(in crate::api) page: Arc<dyn Page>,
+}
+
+#[cfg(test)]
+pub(in crate::api) struct NoPage;
+
+#[cfg(test)]
+impl Page for NoPage {
+    fn show(&self) -> io::Result<()> {
+        Err(io::Error::other("no browser here"))
+    }
+
+    fn claim(&self, _code: &str) -> bool {
+        false
+    }
+}
+
+#[cfg(test)]
+impl<E> Services<E> {
+    /// `mcp` and `console` with MCP admitted, no folder known, and the default
+    /// config kept nowhere.
+    pub(in crate::api) fn admitting(mcp: Server<E>, console: Server<E>) -> Self {
+        Self {
+            mcp,
+            console,
+            feed: Feed::default(),
+            config: Arc::new(LiveConfig::new(crate::config::ToolConfig::default(), None)),
+            projects: Projects::default(),
+            page: Arc::new(NoPage),
+        }
+    }
+}
+
 /// What the server answers each request with.
 pub(in crate::api) struct Router<E> {
     gate: Gate,
     // The proof header's line, sent with every answer to a token holder.
     proven: String,
-    mcp: Server<E>,
-    // Whether MCP clients are admitted at all.
-    mcp_on: bool,
-    projects: Projects,
+    services: Services<E>,
 }
 
 impl<E: Executor> Router<E> {
-    pub(in crate::api) fn new(
-        gate: Gate,
-        proof: &Token,
-        mcp: Server<E>,
-        mcp_on: bool,
-        projects: Projects,
-    ) -> Self {
+    pub(in crate::api) fn new(gate: Gate, proof: &Token, services: Services<E>) -> Self {
         Self {
             gate,
             proven: format!("{PROOF_HEADER}: {}\r\n", proof.as_str()),
-            mcp,
-            mcp_on,
-            projects,
+            services,
         }
     }
 
@@ -83,33 +150,112 @@ impl<E: Executor> Router<E> {
         if !self.gate.admits_origin(head.header("origin")) {
             return write_text(output, 403, "", "a page from another origin");
         }
-        if path_of(&head.target) != MCP_PATH {
-            return assets::respond(assets::FILES, &head, output);
+        let path = path_of(&head.target);
+        let needs = match path {
+            CLAIM_PATH => return self.claim(&head, input, output),
+            MCP_PATH | OPEN_PATH => Holder::Client,
+            API_PATH | EVENTS_PATH => Holder::Page,
+            _ => return assets::respond(assets::FILES, &head, output),
+        };
+        if self.gate.holder(head.header("authorization")) != Some(needs) {
+            let message = match needs {
+                Holder::Client => "this needs the server's token",
+                Holder::Page => "this needs the token of the page the server opened",
+            };
+            return write_text(output, 401, "WWW-Authenticate: Bearer\r\n", message);
         }
-        if !self.gate.authorizes(head.header("authorization")) {
+        match path {
+            MCP_PATH => self.mcp(&head, input, output),
+            OPEN_PATH => self.open(&head, output),
+            API_PATH if head.method == "POST" => {
+                super::transport::http::serve(&self.services.console, &head, "", input, output)
+            }
+            API_PATH => write_text(output, 405, "Allow: POST\r\n", "the API takes a POST"),
+            _ if head.method == "GET" => {
+                events::serve(&self.services.feed, "", events::KEEP_ALIVE, output)
+            }
+            _ => write_text(output, 405, "Allow: GET\r\n", "the events take a GET"),
+        }
+    }
+
+    // The page the server opened, swapping its one-time code for its token.
+    fn claim<R: BufRead, W: Write>(
+        &self,
+        head: &Head,
+        input: &mut R,
+        output: &mut W,
+    ) -> io::Result<()> {
+        if head.method != "POST" {
             return write_text(
                 output,
-                401,
-                "WWW-Authenticate: Bearer\r\n",
-                "MCP needs this server's token",
+                405,
+                "Allow: POST\r\n",
+                "a code is swapped by a POST",
             );
         }
+        let code = match read_body(head, input) {
+            Ok(code) => code,
+            Err((status, why)) => return write_text(output, status, "", why),
+        };
+        if self.services.page.claim(code.trim()) {
+            let token = self.gate.page_token().as_str();
+            write_text(output, 200, "Cache-Control: no-store\r\n", token)
+        } else {
+            write_text(
+                output,
+                403,
+                "",
+                "this code was used or has expired; run `concinnity` to open the page again",
+            )
+        }
+    }
+
+    // A client's ask to open the page, whether or not MCP is on.
+    fn open<W: Write>(&self, head: &Head, output: &mut W) -> io::Result<()> {
+        let proven = self.proven.as_str();
+        if head.method != "POST" {
+            let fields = format!("{proven}Allow: POST\r\n");
+            return write_text(output, 405, &fields, "opening the page takes a POST");
+        }
+        match self.services.page.show() {
+            Ok(()) => write_text(output, 200, proven, "the page is opening"),
+            Err(e) => write_text(
+                output,
+                500,
+                proven,
+                &format!("could not open a browser: {e}"),
+            ),
+        }
+    }
+
+    // A request at `/mcp` from a token holder.
+    fn mcp<R: BufRead, W: Write>(
+        &self,
+        head: &Head,
+        input: &mut R,
+        output: &mut W,
+    ) -> io::Result<()> {
         let proven = self.proven.as_str();
         // Naming a folder is for any token holder, whether or not MCP is on.
         if let Some(named) = head.header(PROJECT_HEADER) {
+            let projects = &self.services.projects;
             let added = decode_field(named)
                 .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
-                .and_then(|folder| self.projects.add(Path::new(&folder)));
-            if let Err(e) = added {
-                return write_text(
-                    output,
-                    400,
-                    proven,
-                    &format!("the folder cannot be opened: {e}"),
-                );
+                .and_then(|folder| projects.add(Path::new(&folder)));
+            match added {
+                Ok(true) => announce(&self.services.feed, projects),
+                Ok(false) => {}
+                Err(e) => {
+                    return write_text(
+                        output,
+                        400,
+                        proven,
+                        &format!("the folder cannot be opened: {e}"),
+                    );
+                }
             }
         }
-        if !self.mcp_on {
+        if !self.services.config.admits_mcp() {
             return write_text(
                 output,
                 403,
@@ -121,7 +267,7 @@ impl<E: Executor> Router<E> {
             let fields = format!("{proven}Allow: POST\r\n");
             return write_text(output, 405, &fields, "MCP takes a POST");
         }
-        super::transport::http::serve(&self.mcp, &head, proven, input, output)
+        super::transport::http::serve(&self.services.mcp, head, proven, input, output)
     }
 }
 
@@ -132,10 +278,12 @@ mod tests {
     use concinnity_testing::TempTree;
     use serde_json::{Map, Value, json};
 
+    use super::super::console::Console;
     use super::super::transport::server::Reply;
     use super::super::transport::tools::text_result;
     use super::token::Secrets;
     use super::*;
+    use crate::config::ToolConfig;
 
     struct Always;
 
@@ -147,26 +295,73 @@ mod tests {
 
     const PING: &str = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
 
+    // Counts the asks to open the page, and takes the code `CODE` once.
+    #[derive(Clone, Default)]
+    struct Shown(Arc<std::sync::Mutex<(u32, bool)>>);
+
+    const CODE: &str = "c0de";
+
+    impl Page for Shown {
+        fn show(&self) -> io::Result<()> {
+            self.0.lock().unwrap().0 += 1;
+            Ok(())
+        }
+
+        fn claim(&self, code: &str) -> bool {
+            let mut shown = self.0.lock().unwrap();
+            let fresh = code == CODE && !shown.1;
+            shown.1 |= fresh;
+            fresh
+        }
+    }
+
     struct Fixture {
         router: Router<Always>,
         secrets: Secrets,
+        page: Token,
         projects: Projects,
+        shown: Shown,
     }
 
     fn fixture(mcp_on: bool) -> Fixture {
         let secrets = Secrets::generate().unwrap();
         let projects = Projects::default();
-        let router = Router::new(
-            Gate::new(8777, secrets.token.clone(), false),
-            &secrets.proof,
-            Server::new(vec![json!({ "name": "ping" })], Always),
-            mcp_on,
+        let feed = Feed::default();
+        let config = Arc::new(LiveConfig::new(
+            ToolConfig {
+                mcp: mcp_on,
+                ..ToolConfig::default()
+            },
+            None,
+        ));
+        let console = Console::new(
+            Arc::clone(&config),
             projects.clone(),
+            feed.clone(),
+            "/home".into(),
+        );
+        let tools = || vec![json!({ "name": "ping" })];
+        let shown = Shown::default();
+        let services = Services {
+            mcp: Server::new(tools(), Always),
+            console: Server::new(tools(), Always).with_methods(console),
+            feed,
+            config,
+            projects: projects.clone(),
+            page: Arc::new(shown.clone()),
+        };
+        let page = Token::generate().unwrap();
+        let router = Router::new(
+            Gate::new(8777, secrets.token.clone(), page.clone(), false),
+            &secrets.proof,
+            services,
         );
         Fixture {
             router,
             secrets,
+            page,
             projects,
+            shown,
         }
     }
 
@@ -180,14 +375,26 @@ mod tests {
         }
 
         fn post(&self, headers: &str) -> String {
+            self.post_to(MCP_PATH, headers, PING)
+        }
+
+        fn post_to(&self, path: &str, headers: &str, body: &str) -> String {
             self.answer(&format!(
-                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:8777\r\n{headers}Content-Length: {}\r\n\r\n{PING}",
-                PING.len()
+                "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:8777\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+                body.len()
             ))
         }
 
         fn bearer(&self) -> String {
             format!("Authorization: Bearer {}\r\n", self.secrets.token.as_str())
+        }
+
+        // The page's own token, from the page the server's origin serves.
+        fn page(&self) -> String {
+            format!(
+                "Authorization: Bearer {}\r\nOrigin: http://127.0.0.1:8777\r\n",
+                self.page.as_str()
+            )
         }
 
         fn proven(&self, response: &str) -> bool {
@@ -299,6 +506,117 @@ mod tests {
             assert_eq!(status(&response), "400", "{response}");
             assert!(fixture.proven(&response), "{response}");
         }
+    }
+
+    #[test]
+    fn the_page_calls_its_methods_and_the_tools_with_its_token_even_with_mcp_off() {
+        let fixture = fixture(false);
+        let info = r#"{"jsonrpc":"2.0","id":1,"method":"server/info"}"#;
+        let response = fixture.post_to(API_PATH, &fixture.page(), info);
+        assert_eq!(status(&response), "200", "{response}");
+        assert!(response.contains(r#""folder":"/home""#), "{response}");
+        assert!(!fixture.proven(&response), "{response}");
+        let call = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ping"}}"#;
+        let response = fixture.post_to(API_PATH, &fixture.page(), call);
+        assert!(response.contains(r#"\"ok\":true"#), "{response}");
+
+        let from_elsewhere = fixture.page().replace("127.0.0.1:8777", "localhost:3000");
+        assert_eq!(
+            status(&fixture.post_to(API_PATH, &from_elsewhere, info)),
+            "403"
+        );
+    }
+
+    // A client token is for MCP alone: it neither turns MCP back on through
+    // the page's methods nor reads the feed.
+    #[test]
+    fn the_page_needs_its_own_token_and_mcp_the_clients() {
+        let fixture = fixture(false);
+        let set =
+            r#"{"jsonrpc":"2.0","id":1,"method":"config/set","params":{"values":{"mcp":true}}}"#;
+        for headers in [String::new(), fixture.bearer()] {
+            let response = fixture.post_to(API_PATH, &headers, set);
+            assert_eq!(status(&response), "401", "{response}");
+            let events = fixture.answer(&format!(
+                "GET {EVENTS_PATH} HTTP/1.1\r\nHost: localhost:8777\r\n{headers}\r\n"
+            ));
+            assert_eq!(status(&events), "401", "{events}");
+        }
+        assert!(!fixture.router.services.config.admits_mcp());
+        let response = fixture.post(&fixture.page());
+        assert_eq!(status(&response), "401", "{response}");
+        assert!(!fixture.proven(&response), "{response}");
+    }
+
+    #[test]
+    fn a_client_asks_the_server_to_open_its_page_even_with_mcp_off() {
+        let fixture = fixture(false);
+        let response = fixture.post_to(OPEN_PATH, &fixture.bearer(), "");
+        assert_eq!(status(&response), "200", "{response}");
+        assert!(fixture.proven(&response), "{response}");
+        assert_eq!(fixture.shown.0.lock().unwrap().0, 1);
+        for headers in [String::new(), fixture.page()] {
+            let response = fixture.post_to(OPEN_PATH, &headers, "");
+            assert_eq!(status(&response), "401", "{response}");
+        }
+        let get = fixture.answer(&format!(
+            "GET {OPEN_PATH} HTTP/1.1\r\nHost: localhost:8777\r\n{}\r\n",
+            fixture.bearer()
+        ));
+        assert_eq!(status(&get), "405", "{get}");
+        assert_eq!(fixture.shown.0.lock().unwrap().0, 1);
+    }
+
+    #[test]
+    fn the_page_only_posts_to_the_api_and_reads_the_events_with_its_token() {
+        let fixture = fixture(true);
+        let get = |path: &str, headers: &str| {
+            fixture.answer(&format!(
+                "GET {path} HTTP/1.1\r\nHost: localhost:8777\r\n{headers}\r\n"
+            ))
+        };
+        assert_eq!(status(&get(API_PATH, &fixture.page())), "405");
+        assert_eq!(status(&get(EVENTS_PATH, "")), "401");
+        let posted = fixture.post_to(EVENTS_PATH, &fixture.page(), "{}");
+        assert_eq!(status(&posted), "405", "{posted}");
+    }
+
+    #[test]
+    fn the_opened_page_swaps_its_code_once_for_its_token() {
+        let fixture = fixture(false);
+        let origin = "Origin: http://127.0.0.1:8777\r\n";
+        let wrong = fixture.post_to(CLAIM_PATH, origin, "nope");
+        assert_eq!(status(&wrong), "403", "{wrong}");
+        let elsewhere = fixture.post_to(CLAIM_PATH, "Origin: http://localhost:3000\r\n", CODE);
+        assert_eq!(status(&elsewhere), "403", "{elsewhere}");
+        let swapped = fixture.post_to(CLAIM_PATH, origin, CODE);
+        assert_eq!(status(&swapped), "200", "{swapped}");
+        assert!(swapped.ends_with(fixture.page.as_str()), "{swapped}");
+        assert!(swapped.contains("Cache-Control: no-store\r\n"), "{swapped}");
+        let again = fixture.post_to(CLAIM_PATH, origin, CODE);
+        assert_eq!(status(&again), "403", "{again}");
+        let get = fixture.answer(&format!(
+            "GET {CLAIM_PATH} HTTP/1.1\r\nHost: localhost:8777\r\n\r\n"
+        ));
+        assert_eq!(status(&get), "405", "{get}");
+    }
+
+    #[test]
+    fn a_folder_a_client_names_is_announced_once() {
+        let fixture = fixture(true);
+        let dir = TempTree::new();
+        dir.write("arena/app.jsonl", b"");
+        let folder = crate::http::encode_field(&dir.join("arena").to_string_lossy());
+        let named = format!("{}{PROJECT_HEADER}: {folder}\r\n", fixture.bearer());
+        fixture.post(&named);
+        fixture.post(&named);
+        let announced = fixture.router.services.feed.subscribe().backlog;
+        assert_eq!(announced.len(), 1);
+        assert!(
+            announced[0].contains(r#""kind":"projects""#),
+            "{}",
+            announced[0]
+        );
     }
 
     #[test]

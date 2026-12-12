@@ -1,26 +1,98 @@
 //! Opening the server's page in the person's browser.
 //!
-//! The page's address carries the token, and a command line is readable by
-//! every user of this machine, so the browser is handed a page in the per-user
-//! folder, readable by this user alone, that moves on to the address.
+//! A command line is readable by every user of this machine, so the browser is
+//! handed a page in the per-user folder, readable by this user alone, that
+//! moves on to the server's page. That address carries a one-time code the
+//! page swaps for its token, and the redirect page goes with the swap or once
+//! the code expires, so one left behind opens nothing.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
-// The page the browser is handed, in the tool's per-user folder.
-const FILE: &str = "open.html";
+use crate::api::router;
+use crate::api::router::token::Token;
 
-/// Open `url` in the default browser, without waiting for the opener, which
-/// may stay with the browser it starts.
-///
-/// # Errors
-///
-/// When the page cannot be written or no opener could be started.
-pub(super) fn open(url: &str) -> io::Result<()> {
-    let page = crate::per_user::file(FILE)?;
-    crate::per_user::write_private(&page, redirect(url).as_bytes())?;
-    let mut opener = opener(&page)
+/// The page the browser is handed, in the tool's per-user folder.
+pub(super) const FILE: &str = "open.html";
+
+// How long the browser has to reach the page with its code.
+const CODE_LIFETIME: Duration = Duration::from_secs(60);
+
+/// The server's page, and the code it was last opened with.
+pub(super) struct Page {
+    // The page's address, without a fragment.
+    origin: String,
+    // The page that moves the browser on to the page with its code.
+    redirect: PathBuf,
+    code: Arc<Mutex<Option<Token>>>,
+}
+
+impl Page {
+    /// The page at `origin`, handed to the browser through `redirect`.
+    pub(super) fn new(origin: String, redirect: PathBuf) -> Self {
+        Self {
+            origin,
+            redirect,
+            code: Arc::default(),
+        }
+    }
+
+    // Write the redirect page to the page with a new code, in place of any
+    // earlier one. The code and the redirect page go after `lifetime`, on the
+    // thread returned, unless the page swaps the code first.
+    fn issue(&self, lifetime: Duration) -> io::Result<JoinHandle<()>> {
+        let code = Token::generate()?;
+        let url = format!("{}#c={}", self.origin, code.as_str());
+        crate::per_user::write_private(&self.redirect, redirect(&url).as_bytes())?;
+        *lock(&self.code) = Some(code.clone());
+        let (slot, path) = (Arc::clone(&self.code), self.redirect.clone());
+        std::thread::Builder::new()
+            .name("page-code".to_string())
+            .spawn(move || {
+                std::thread::sleep(lifetime);
+                spend(&slot, &path, |current| *current == code);
+            })
+    }
+}
+
+impl router::Page for Page {
+    fn show(&self) -> io::Result<()> {
+        // The thread expires the code by itself.
+        drop(self.issue(CODE_LIFETIME)?);
+        open(&self.redirect)
+    }
+
+    fn claim(&self, code: &str) -> bool {
+        spend(&self.code, &self.redirect, |current| current.matches(code))
+    }
+}
+
+// Forget the code in `slot` and remove the redirect page at `path`, when `is`
+// says the code is the one meant. Returns whether it was.
+fn spend(slot: &Mutex<Option<Token>>, path: &Path, is: impl FnOnce(&Token) -> bool) -> bool {
+    let mut code = lock(slot);
+    if !code.as_ref().is_some_and(is) {
+        return false;
+    }
+    *code = None;
+    if let Err(e) = std::fs::remove_file(path) {
+        tracing::debug!("the browser's redirect page: {e}");
+    }
+    true
+}
+
+fn lock(slot: &Mutex<Option<Token>>) -> MutexGuard<'_, Option<Token>> {
+    slot.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+// Open the page at `redirect` in the default browser, without waiting for the
+// opener, which may stay with the browser it starts.
+fn open(redirect: &Path) -> io::Result<()> {
+    let mut opener = opener(redirect)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -29,7 +101,7 @@ pub(super) fn open(url: &str) -> io::Result<()> {
         .name("browser-opener".to_string())
         .spawn(move || match opener.wait() {
             Ok(status) if !status.success() => {
-                eprintln!("The browser did not open ({status}); open the address above");
+                eprintln!("The browser did not open ({status})");
             }
             Ok(_) => {}
             Err(e) => tracing::debug!("the browser's opener: {e}"),
@@ -70,7 +142,74 @@ fn opener(page: &Path) -> Command {
 
 #[cfg(test)]
 mod tests {
+    use concinnity_testing::TempTree;
+
     use super::*;
+    use crate::api::router::Page as _;
+
+    const LONG: Duration = Duration::from_secs(3600);
+
+    fn page(dir: &TempTree) -> Page {
+        Page::new("http://127.0.0.1:8777/".to_string(), dir.join(FILE))
+    }
+
+    // The code the redirect page carries.
+    fn code(dir: &TempTree) -> String {
+        let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        let start = text.find("#c=").unwrap() + 3;
+        text[start..]
+            .chars()
+            .take_while(char::is_ascii_hexdigit)
+            .collect()
+    }
+
+    #[test]
+    fn the_code_is_swapped_once_and_takes_the_redirect_page_with_it() {
+        let dir = TempTree::new();
+        let page = page(&dir);
+        assert!(!page.claim("anything"), "nothing was issued yet");
+        drop(page.issue(LONG).unwrap());
+        let code = code(&dir);
+        assert!(!page.claim("nope"));
+        assert!(dir.join(FILE).exists());
+        assert!(page.claim(&code));
+        assert!(!dir.join(FILE).exists());
+        assert!(!page.claim(&code));
+    }
+
+    #[test]
+    fn a_new_code_replaces_the_last() {
+        let dir = TempTree::new();
+        let page = page(&dir);
+        drop(page.issue(LONG).unwrap());
+        let first = code(&dir);
+        drop(page.issue(LONG).unwrap());
+        assert!(!page.claim(&first));
+        assert!(page.claim(&code(&dir)));
+    }
+
+    #[test]
+    fn an_unswapped_code_expires_with_its_redirect_page() {
+        let dir = TempTree::new();
+        let page = page(&dir);
+        let issued = page.issue(Duration::ZERO).unwrap();
+        let code = code(&dir);
+        issued.join().unwrap();
+        assert!(!dir.join(FILE).exists());
+        assert!(!page.claim(&code));
+    }
+
+    // An earlier code's expiry leaves a later one and its page alone.
+    #[test]
+    fn an_old_codes_expiry_leaves_the_new_one() {
+        let dir = TempTree::new();
+        let page = page(&dir);
+        let old = page.issue(Duration::from_millis(50)).unwrap();
+        drop(page.issue(LONG).unwrap());
+        old.join().unwrap();
+        assert!(dir.join(FILE).exists());
+        assert!(page.claim(&code(&dir)));
+    }
 
     #[test]
     fn the_page_moves_on_to_the_address_with_its_fragment() {

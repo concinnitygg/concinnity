@@ -128,8 +128,8 @@ mod tests {
 
     use serde_json::{Map, Value};
 
-    use super::super::super::host::projects::Projects;
     use super::super::super::transport::server::{Reply, Server};
+    use super::super::Services;
     use super::super::gate::Gate;
     use super::super::token::Token;
     use super::*;
@@ -146,11 +146,12 @@ mod tests {
 
     fn router(port: u16, token: &Token) -> Router<Never> {
         Router::new(
-            Gate::new(port, token.clone(), false),
+            Gate::new(port, token.clone(), Token::generate().unwrap(), false),
             token,
-            Server::new(Vec::new(), Never),
-            true,
-            Projects::default(),
+            Services::admitting(
+                Server::new(Vec::new(), Never),
+                Server::new(Vec::new(), Never),
+            ),
         )
     }
 

@@ -1,0 +1,18 @@
+name: Build the web UI
+description: Builds the web UI in apps/web into crates/concinnity-cli/ui/dist, which the concinnity-cli build embeds
+runs:
+  using: composite
+  steps:
+    - name: Install Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: apps/web/package-lock.json
+
+    - name: Build
+      shell: bash
+      working-directory: apps/web
+      run: |
+        npm ci
+        npm run build

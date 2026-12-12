@@ -11,17 +11,23 @@ const INTRO: &str = "Reference pages. `concinnity docs TOPIC` prints one, and\n\
 const CLI_SUMMARY: &str = "Every command and its options.";
 const API_SUMMARY: &str = "Every tool the concinnity server serves, by topic.";
 
-// A group's heading and its topics, each with a summary.
-type Group<'a> = (&'a str, Vec<(&'a str, String)>);
+/// A group's heading and its topics, each with a summary.
+pub(super) type Group<'a> = (&'a str, Vec<(&'a str, String)>);
 
-/// The topic list for the types in `docs`.
-pub(super) fn render(docs: &[AssetDoc]) -> String {
-    let groups: [Group<'_>; 4] = [
+/// Every topic for the types in `docs`, grouped by kind under a heading, each
+/// with its summary in plain text.
+pub(super) fn groups(docs: &[AssetDoc]) -> [Group<'_>; 4] {
+    [
         ("Asset types", rows(docs, false)),
         ("Reference types", rows(docs, true)),
         ("Command line", vec![("cli", CLI_SUMMARY.to_string())]),
         ("API", vec![("api", API_SUMMARY.to_string())]),
-    ];
+    ]
+}
+
+/// The topic list for the types in `docs`.
+pub(super) fn render(docs: &[AssetDoc]) -> String {
+    let groups = groups(docs);
     let width = groups
         .iter()
         .flat_map(|(_, rows)| rows.iter().map(|(name, _)| name.len()))

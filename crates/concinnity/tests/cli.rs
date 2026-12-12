@@ -321,10 +321,25 @@ fn post(address: &str, fields: &str, body: &str) -> String {
     response
 }
 
+// The token the running server recorded for its clients, in the per-user
+// folder `dir` stands in for on every platform.
+fn recorded_token(dir: &Path) -> String {
+    let record = [
+        dir.join("Library/Application Support/concinnity/server.json"),
+        dir.join("concinnity/server.json"),
+    ]
+    .into_iter()
+    .find(|path| path.exists())
+    .expect("the server records itself");
+    let text = std::fs::read_to_string(record).expect("the record reads");
+    let fields: Value = serde_json::from_str(&text).expect("the record is JSON");
+    fields["token"].as_str().expect("a token").to_string()
+}
+
 // `cn serve` started with no stdin, as a script does, serves until it is stopped.
-// Its MCP answers only its token; a second `cn serve` finds it rather than starting
-// another and lets it open sessions in its own folder, and a `cn mcp` carries its
-// client to it.
+// Its MCP answers only the token it recorded, not the page's it prints; a second
+// `cn serve` finds it rather than starting another and lets it open sessions in
+// its own folder, and a `cn mcp` carries its client to it.
 #[test]
 fn a_server_serves_its_token_holders_and_is_found_by_the_next_command() {
     let project = Project::empty();
@@ -353,10 +368,15 @@ fn a_server_serves_its_token_holders_and_is_found_by_the_next_command() {
             )
         })
         .expect("the server prints its page");
-    let (address, token) = page.split_once("/#t=").expect("the page carries the token");
+    let (address, page_token) = page.split_once("/#t=").expect("the page carries its token");
+    let token = recorded_token(project.dir.path());
+    assert_ne!(token, page_token);
 
     let refused = post(address, "", INITIALIZE);
     assert!(refused.starts_with("HTTP/1.1 401 "), "{refused}");
+    let page_bearer = format!("Authorization: Bearer {page_token}\r\n");
+    let not_mcp = post(address, &page_bearer, INITIALIZE);
+    assert!(not_mcp.starts_with("HTTP/1.1 401 "), "{not_mcp}");
     let bearer = format!("Authorization: Bearer {token}\r\n");
     let answered = post(address, &bearer, INITIALIZE);
     assert!(answered.contains("serverInfo"), "{answered}");
@@ -385,7 +405,9 @@ fn a_server_serves_its_token_holders_and_is_found_by_the_next_command() {
 
     let again = start(&levels, &["serve"]).wait_with_output().expect("ends");
     assert!(again.status.success(), "{}", again.status);
-    assert!(stdout(&again).contains(&page), "{}", stdout(&again));
+    let port = address.rsplit_once(':').expect("a port").1;
+    let running = format!("already running on port {port}");
+    assert!(stdout(&again).contains(&running), "{}", stdout(&again));
     let known = post(address, &bearer, &open_levels);
     assert!(known.contains("not both"), "{known}");
 

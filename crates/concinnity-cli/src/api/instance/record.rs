@@ -11,6 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::api::router::OPEN_PATH;
 use crate::api::router::token::{Secrets, Token};
 use crate::api::transport::client::{Answer, Client};
 
@@ -60,6 +61,21 @@ impl Running {
                 ..
             } => Err(io::Error::other(body)),
             Answer { .. } => Ok(()),
+        }
+    }
+
+    /// Ask the server to open its page in the person's browser, since only
+    /// the server holds the page's token.
+    ///
+    /// # Errors
+    ///
+    /// When the server cannot be reached, no longer proves itself, or could
+    /// not open a browser.
+    pub(super) fn show_page(&self) -> io::Result<()> {
+        match self.client.post_to(OPEN_PATH, "", Some(PATIENCE))? {
+            Answer { proven: false, .. } => Err(io::Error::other("another server answered")),
+            Answer { code: 200, .. } => Ok(()),
+            Answer { body, .. } => Err(io::Error::other(body)),
         }
     }
 }
@@ -276,6 +292,26 @@ mod tests {
         let gone = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let gone = gone.local_addr().unwrap().port();
         assert!(!joins(gone));
+    }
+
+    #[test]
+    fn the_server_is_asked_to_open_its_page() {
+        let secrets = Secrets::generate().unwrap();
+        let shows = |status: &'static str, fields: String| {
+            let (port, _heads) = answering(status, fields);
+            let running = Running {
+                client: Client {
+                    port,
+                    secrets: secrets.clone(),
+                    project: None,
+                },
+                dev: false,
+            };
+            running.show_page().is_ok()
+        };
+        assert!(shows("200 OK", proof(&secrets)));
+        assert!(!shows("500 Internal Server Error", proof(&secrets)));
+        assert!(!shows("200 OK", String::new()));
     }
 
     #[test]

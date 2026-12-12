@@ -34,10 +34,15 @@
 //   handoff    borrows of the parked render backend
 //   host       the sessions the server opens, and the session tools
 //   transport  the protocol calls arrive in
-//   router     the local HTTP server: its checks, the UI's files and MCP
+//   router     the local HTTP server: its checks, the UI's files, the page's
+//              calls and feed, and MCP
+//   console    the page's own methods: the config, projects and docs
+//   feed       what the page is told as it happens
 //   instance   `concinnity serve` and `concinnity mcp`: the host with its transports
 mod call;
 pub(crate) mod catalog;
+mod console;
+mod feed;
 pub(crate) mod handoff;
 mod hook;
 pub(crate) mod host;
