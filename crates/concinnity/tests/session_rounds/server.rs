@@ -14,10 +14,11 @@ const BIN: &str = env!("CARGO_BIN_EXE_concinnity");
 /// Open a session in `project`, have it log, and close it, holding every line
 /// the server prints to being the reply to the last call.
 pub(crate) fn drive(project: &Path) -> Result<(), String> {
+    // The config is bound, so it lives as long as the server that reads it.
     let Spawned {
         mut child,
         mut client,
-        ..
+        _config,
     } = Spawned::start(project)?;
     let driven = client.session();
     let rest = client.hang_up();
