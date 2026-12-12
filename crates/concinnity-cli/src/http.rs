@@ -102,7 +102,10 @@ fn read_fields<R: BufRead>(input: &mut R) -> Result<Vec<(String, String)>, HeadE
             return Err(HeadError::TooLarge);
         }
         let (name, value) = line.split_once(':').ok_or(HeadError::Malformed)?;
-        headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
+        // A value loses only the spaces and tabs around it, so text another
+        // alphabet counts as space is kept.
+        let value = value.trim_matches([' ', '\t']);
+        headers.push((name.trim().to_ascii_lowercase(), value.to_string()));
     }
 }
 
@@ -227,18 +230,22 @@ pub(crate) fn content_type(path: &Path) -> &'static str {
     }
 }
 
-/// `text` as a field value can carry it: `%`, space and every byte outside
-/// printable ASCII written as `%` and two hex digits, so nothing is trimmed.
+/// `text` as a field value can carry it: `%`, space and the ASCII control
+/// characters written as `%` and two hex digits, so nothing ends the line or
+/// is trimmed. Every other character is kept, so text grows only by what it
+/// escapes.
 pub(crate) fn encode_field(text: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut encoded = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte == b'%' || !(b'!'..=b'~').contains(&byte) {
-            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    for c in text.chars() {
+        if let Ok(byte) = u8::try_from(c)
+            && (byte == b'%' || byte == b' ' || byte.is_ascii_control())
+        {
             encoded.push('%');
             encoded.push(char::from(HEX[usize::from(byte >> 4)]));
             encoded.push(char::from(HEX[usize::from(byte & 0xf)]));
         } else {
-            encoded.push(char::from(byte));
+            encoded.push(c);
         }
     }
     encoded
@@ -281,6 +288,14 @@ mod tests {
         );
         assert_eq!(read.header("accept-encoding"), Some("gzip"));
         assert_eq!(read.header("origin"), None);
+    }
+
+    #[test]
+    fn a_value_loses_only_the_spaces_and_tabs_around_it() {
+        let read = head("GET / HTTP/1.1\r\nX-Folder: \t/a\u{a0} \r\n\r\n")
+            .unwrap()
+            .unwrap();
+        assert_eq!(read.header("x-folder"), Some("/a\u{a0}"));
     }
 
     #[test]
@@ -404,7 +419,7 @@ mod tests {
         ] {
             let encoded = encode_field(text);
             assert!(
-                encoded.bytes().all(|b| (b'!'..=b'~').contains(&b)),
+                !encoded.contains(|c: char| c == ' ' || c.is_ascii_control()),
                 "{encoded}"
             );
             assert_eq!(decode_field(&encoded).as_deref(), Some(text));
@@ -412,6 +427,8 @@ mod tests {
         assert_eq!(encode_field("/work/arena"), "/work/arena");
         assert_eq!(encode_field("/tmp/a\nb"), "/tmp/a%0Ab");
         assert_eq!(encode_field("/work/arena "), "/work/arena%20");
+        let long = format!("/{}", "\u{e9}".repeat(3000));
+        assert_eq!(encode_field(&long), long, "only ASCII is escaped");
         for broken in ["%", "%4", "%zz", "%FF"] {
             assert_eq!(decode_field(broken), None, "{broken}");
         }

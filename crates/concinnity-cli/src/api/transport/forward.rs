@@ -9,7 +9,7 @@
 
 use std::io::{self, BufRead, Write};
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread::JoinHandle;
 
 use serde_json::Value;
@@ -26,17 +26,32 @@ const SQUATTED: &str =
 
 /// Post each message on `input` with `post`, and write what answers it to
 /// `output`, until `input` ends and every message is answered.
+///
+/// Tool calls are posted one after another, so the server runs them in the
+/// order the client wrote them. Every other message is posted at once.
 pub(in crate::api) fn serve<P, R, W>(post: P, folder: &Path, input: R, output: W)
 where
     P: Fn(&str) -> io::Result<Answer> + Send + Sync + 'static,
     R: BufRead,
     W: Write + Send + 'static,
 {
-    let post = Arc::new(post);
-    let output = Arc::new(Mutex::new(output));
-    // Why the server is no longer trusted with a message, once it is not.
-    let distrust: Arc<OnceLock<&'static str>> = Arc::default();
+    let forwarder = Arc::new(Forwarder {
+        post,
+        output: Mutex::new(output),
+        distrust: OnceLock::new(),
+    });
     let mut running: Vec<JoinHandle<()>> = Vec::new();
+    let (calls, queued) = mpsc::channel::<Arc<str>>();
+    let lane = Arc::clone(&forwarder);
+    match spawn("api-forward-calls", move || {
+        for message in queued {
+            lane.forward(&message);
+        }
+    }) {
+        Ok(handle) => running.push(handle),
+        // The queue is closed, so each call is refused as it comes.
+        Err(e) => tracing::warn!("forward: could not start posting calls: {e}"),
+    }
     for line in input.lines() {
         let line = match line {
             Ok(line) => line,
@@ -49,35 +64,20 @@ where
             continue;
         }
         let message: Arc<str> = in_folder(&line, folder).into();
-        let (sent, post, written) = (Arc::clone(&message), Arc::clone(&post), Arc::clone(&output));
-        let distrust = Arc::clone(&distrust);
-        let spawned = std::thread::Builder::new()
-            .name("api-forward".to_string())
-            .spawn(move || {
-                let reply = if let Some(why) = distrust.get() {
-                    failed(&sent, why)
-                } else {
-                    let answered = post(&sent);
-                    if let Some(why) = distrusted(&answered) {
-                        distrust.get_or_init(|| why);
-                    }
-                    reply(&sent, answered)
-                };
-                if let Some(reply) = reply {
-                    answer(&written, &reply);
-                }
-            });
-        match spawned {
-            Ok(handle) => running.push(handle),
-            Err(e) => {
-                tracing::warn!("forward: could not post a message: {e}");
-                if let Some(reply) = failed(&message, &format!("could not post the message: {e}")) {
-                    answer(&output, &reply);
-                }
+        if is_tool_call(&message) {
+            if let Err(mpsc::SendError(message)) = calls.send(message) {
+                forwarder.refuse(&message, "could not post the call");
             }
+            continue;
+        }
+        let (sent, posting) = (Arc::clone(&message), Arc::clone(&forwarder));
+        match spawn("api-forward", move || posting.forward(&sent)) {
+            Ok(handle) => running.push(handle),
+            Err(e) => forwarder.refuse(&message, &format!("could not post the message: {e}")),
         }
         running.retain(|handle| !handle.is_finished());
     }
+    drop(calls);
     for handle in running {
         if handle.join().is_err() {
             tracing::warn!("forward: a message's thread panicked");
@@ -85,10 +85,56 @@ where
     }
 }
 
-fn answer<W: Write>(output: &Mutex<W>, reply: &str) {
-    if let Err(e) = write_line(output, reply) {
-        tracing::debug!("forward: the client went away: {e}");
+fn spawn(name: &str, run: impl FnOnce() + Send + 'static) -> io::Result<JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name(name.to_string())
+        .spawn(run)
+}
+
+// What carries each message to the server and its answer to the client.
+struct Forwarder<P, W> {
+    post: P,
+    output: Mutex<W>,
+    // Why the server is no longer trusted with a message, once it is not.
+    distrust: OnceLock<&'static str>,
+}
+
+impl<P, W> Forwarder<P, W>
+where
+    P: Fn(&str) -> io::Result<Answer>,
+    W: Write,
+{
+    fn forward(&self, message: &str) {
+        let reply = if let Some(why) = self.distrust.get() {
+            failed(message, why)
+        } else {
+            let answered = (self.post)(message);
+            if let Some(why) = distrusted(&answered) {
+                self.distrust.get_or_init(|| why);
+            }
+            reply(message, answered)
+        };
+        if let Some(reply) = reply {
+            self.answer(&reply);
+        }
     }
+
+    fn refuse(&self, message: &str, why: &str) {
+        tracing::warn!("forward: {why}");
+        if let Some(reply) = failed(message, why) {
+            self.answer(&reply);
+        }
+    }
+
+    fn answer(&self, reply: &str) {
+        if let Err(e) = write_line(&self.output, reply) {
+            tracing::debug!("forward: the client went away: {e}");
+        }
+    }
+}
+
+fn is_tool_call(message: &str) -> bool {
+    matches!(jsonrpc::parse(message), Incoming::Call { method, .. } if method == "tools/call")
 }
 
 // Why `answer` shows the server this joined is gone, when it does.
@@ -299,10 +345,73 @@ mod tests {
         assert!(lines[0].contains(r#""id":1"#), "{written}");
     }
 
+    fn call(id: u32, name: &str) -> String {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"{name}"}}}}"#
+        )
+    }
+
+    fn id_of(message: &str) -> Value {
+        serde_json::from_str::<Value>(message).unwrap()["id"].clone()
+    }
+
+    fn ok(message: &str) -> Answer {
+        let reply = json!({ "jsonrpc": "2.0", "id": id_of(message), "result": {} });
+        answer(200, &reply.to_string())
+    }
+
+    #[test]
+    fn calls_reach_the_server_in_the_order_they_were_written() {
+        let posted = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&posted);
+        let input = format!("{}\n{}\n", call(1, "session-open"), call(2, "session-step"));
+        serve(
+            move |message: &str| {
+                if id_of(message) == 1 {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                seen.lock().unwrap().push(id_of(message));
+                Ok(ok(message))
+            },
+            &folder(),
+            Cursor::new(input),
+            io::sink(),
+        );
+        assert_eq!(*posted.lock().unwrap(), [json!(1), json!(2)]);
+    }
+
+    #[test]
+    fn a_ping_is_answered_while_a_call_runs() {
+        let (pinged, ping) = mpsc::channel();
+        let (pinged, ping) = (Mutex::new(pinged), Mutex::new(ping));
+        let input = format!(
+            "{}\n{}\n",
+            call(1, "session-step"),
+            r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#
+        );
+        serve(
+            move |message: &str| {
+                if id_of(message) == 1 {
+                    let waited = ping
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(std::time::Duration::from_secs(10));
+                    assert!(waited.is_ok(), "the ping waited behind the call");
+                } else {
+                    pinged.lock().unwrap().send(()).unwrap();
+                }
+                Ok(ok(message))
+            },
+            &folder(),
+            Cursor::new(input),
+            io::sink(),
+        );
+    }
+
     #[test]
     fn once_another_server_answers_nothing_more_is_posted() {
         // Each line the client is written, sent on as it is flushed.
-        struct Lines(Vec<u8>, std::sync::mpsc::Sender<String>);
+        struct Lines(Vec<u8>, mpsc::Sender<String>);
         impl Write for Lines {
             fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
                 self.0.extend_from_slice(bytes);
@@ -316,7 +425,7 @@ mod tests {
         }
         let posted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = Arc::clone(&posted);
-        let (sent, lines) = std::sync::mpsc::channel();
+        let (sent, lines) = mpsc::channel();
         let (reader, mut writer) = io::pipe().unwrap();
         let forwarding = std::thread::spawn(move || {
             let squatter = move |_: &str| {

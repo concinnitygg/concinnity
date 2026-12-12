@@ -2963,11 +2963,11 @@ One server per user is the way to drive the engine from outside. `cn serve` runs
 it until it is stopped, listening on `127.0.0.1` (8777, or the next free port): `/`
 serves the UI's page, built into the binary, and `/mcp` serves MCP over HTTP.
 `cn mcp` speaks MCP over stdio to a client that spawns it, and carries each
-message to the running server, so the person watches the sessions the client
-drives; when none is running it hosts sessions itself and ends when the client
-closes stdin. Every transport feeds one request queue, and each reply goes back
-on the transport its call came in on. Under `cn mcp` stdout carries only the
-protocol; the log goes to stderr.
+message to the running server, so every client shares its sessions; when none
+is running it hosts sessions itself and ends when the client closes stdin. Every
+transport feeds one request queue, and each reply goes back on the transport its
+call came in on. Under `cn mcp` stdout carries only the protocol; the log goes
+to stderr.
 
 The server makes a random token and a random proof each time it starts and
 records them with its port in `concinnity/server.json` in the per-user
