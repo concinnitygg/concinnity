@@ -253,14 +253,14 @@ mod tests {
     }
 
     // `vendor/` holds every other pinned SDK too, a half-synced release can
-    // carry its licenses without its binaries, and a build directory sits
-    // beside them while one is being built.
+    // carry its licenses without its binaries, and a release is unpacked
+    // beside them before it moves into place.
     #[test]
     fn a_directory_without_an_executable_or_another_components_is_ignored() {
         let tree = TempTree::new();
         tree.write("dxc-1.9.2607-linux-x86_64/LICENSE-MS.txt", b"");
         tree.dir("xess-3.0.1-windows-x86_64");
-        tree.dir(".build/dxc-1.9.2607");
+        tree.dir(".dxc-1.9.2607-linux-x86_64.incoming");
         release(&tree, "dxcx-1.9.2607-linux-x86_64", "linux-x86_64");
 
         assert!(DXC.vendored_in(tree.path(), "linux-x86_64").is_empty());

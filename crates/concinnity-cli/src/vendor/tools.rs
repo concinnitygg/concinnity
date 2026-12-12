@@ -84,72 +84,100 @@ fn dxc_source(host: Host) -> Source {
             "linux_dxc_2026_07_29.x86_x64.tar.gz",
             &["bin/dxc", "lib/libdxcompiler.so", DXC_LICENSES],
         ),
-        Host::MacosArm64 => {
-            let tag = format!("{}-{}", DXC.name, DXC.release);
-            return Source::Download {
-                url: format!(
-                    "{DEPS_REPO}/releases/download/{tag}/{tag}-{}.tar.xz",
-                    host.slug()
-                ),
-                keep: None,
-            };
-        }
+        Host::MacosArm64 => return deps_release(&DXC, host),
     };
-    Source::Download {
+    Source {
         url: format!("{DXC_REPO}/releases/download/v{}/{asset}", DXC.release),
         keep: Some(keep),
+    }
+}
+
+// The archive the concinnitygg/deps release of `component` holds for `host`,
+// which holds only what is vendored.
+fn deps_release(component: &Component, host: Host) -> Source {
+    let tag = format!("{}-{}", component.name, component.release);
+    Source {
+        url: format!(
+            "{DEPS_REPO}/releases/download/{tag}/{tag}-{}.tar.xz",
+            host.slug()
+        ),
+        keep: None,
     }
 }
 
 /// Tint, Dawn's shader compiler, which translates the SPIR-V dxc writes for
 /// WebGPU into WGSL.
 ///
-/// Dawn publishes no release of its command-line tool, so every host builds it
-/// from one pinned Dawn commit (see `source_build::tint`), named by that
-/// commit's date.
+/// Dawn publishes no release of its command-line tool, so every host takes the
+/// build the concinnitygg/deps repository made from one pinned Dawn commit,
+/// named by that commit's date. The license link names the commit.
 pub(crate) const TINT: Component = Component {
     name: "tint",
     release: "2026.11.30",
     summary: "Dawn's Tint, which translates WebGPU shaders to WGSL",
     hosts: &[Host::LinuxX64, Host::MacosArm64],
-    source: |_| Source::Built,
+    source: |host| deps_release(&TINT, host),
     payload: |_| "bin/tint",
-    sha256: None,
+    sha256: Some(&[
+        (
+            Host::LinuxX64,
+            "37d368777e4de010cc5587121ddd09b4643974513f2d6b596de017d7bf086de8",
+        ),
+        (
+            Host::MacosArm64,
+            "5e29e3a73dc857e48b447c7c2f5c75bbc4a361825d6d06abc899d08b8bad23f4",
+        ),
+    ]),
     // Tint reports no version.
     tool: false,
     strip: &[],
     runtime: &[],
     notices: &[],
-    licenses: &[],
+    licenses: &[License {
+        name: "BSD 3-Clause License (Dawn)",
+        url: "https://github.com/google/dawn/blob/edffdfe2e0882c95187a0db7f5c3b26e3fa8ddda/LICENSE",
+        agreement: false,
+    }],
 };
-
-/// The Dawn commit `TINT.release` names.
-pub(crate) const TINT_COMMIT: &str = "edffdfe2e0882c95187a0db7f5c3b26e3fa8ddda";
-pub(crate) const DAWN_REPO: &str = "https://github.com/google/dawn";
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn every_host_downloads_a_pinned_dxc() {
-        for &host in DXC.hosts {
-            assert!(!DXC.is_built(host), "{}", host.slug());
-            assert!(DXC.pinned_digest(host).is_some(), "{}", host.slug());
+    fn every_host_downloads_pinned_shader_tools() {
+        for tool in [&DXC, &TINT] {
+            for &host in tool.hosts {
+                assert!(tool.pinned_digest(host).is_some(), "{}", host.slug());
+            }
         }
     }
 
     #[test]
     fn a_mac_downloads_dxc_from_the_deps_release() {
-        let Source::Download { url, keep } = dxc_source(Host::MacosArm64) else {
-            panic!("a Mac builds dxc");
-        };
+        let Source { url, keep } = dxc_source(Host::MacosArm64);
         assert_eq!(
             url,
             "https://github.com/concinnitygg/deps/releases/download/dxc-1.9.2607/\
              dxc-1.9.2607-macos-aarch64.tar.xz"
         );
         assert!(keep.is_none());
+    }
+
+    #[test]
+    fn tint_downloads_from_the_deps_release() {
+        for &host in TINT.hosts {
+            let Source { url, keep } = (TINT.source)(host);
+            assert_eq!(
+                url,
+                format!(
+                    "https://github.com/concinnitygg/deps/releases/download/tint-2026.11.30/\
+                     tint-2026.11.30-{}.tar.xz",
+                    host.slug()
+                )
+            );
+            assert!(keep.is_none());
+        }
     }
 
     // A license link names the release it was read for, so a bumped pin that
@@ -165,7 +193,7 @@ mod tests {
     #[test]
     fn no_host_vendors_the_dxil_validator() {
         for &host in DXC.hosts {
-            if let Source::Download {
+            if let Source {
                 keep: Some(keep), ..
             } = dxc_source(host)
             {
@@ -175,13 +203,6 @@ mod tests {
                     host.slug()
                 );
             }
-        }
-    }
-
-    #[test]
-    fn every_tint_host_builds_it() {
-        for &host in TINT.hosts {
-            assert!(TINT.is_built(host), "{}", host.slug());
         }
     }
 

@@ -40,9 +40,10 @@ Engine shaders are HLSL, compiled at run time by
 then on macOS through spirv-cross and the [Metal toolchain](#macos-metal), and
 for WebGPU through Tint. `concinnity vendor dxc` fetches the pinned release
 (on macOS, one built by [concinnitygg/deps](https://github.com/concinnitygg/deps)).
-`concinnity vendor tint` builds Tint from a pinned Dawn commit. Without
-vendoring, put a [DXC release](https://github.com/microsoft/DirectXShaderCompiler/releases)
-on `PATH`. `cn cook` also needs `dxc` for assets that declare a `Shader` or
+`concinnity vendor tint` fetches Tint, which the same repository builds from a
+pinned Dawn commit. Without vendoring, put a
+[DXC release](https://github.com/microsoft/DirectXShaderCompiler/releases) on
+`PATH`. `cn cook` also needs `dxc` for assets that declare a `Shader` or
 an `SdfVolume`.
 
 ### Environment variables

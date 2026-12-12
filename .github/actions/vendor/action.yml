@@ -16,9 +16,8 @@ runs:
       with:
         path: |
           vendor
-          !vendor/.build
           !vendor/vulkan-validation-*
-        key: vendor-${{ runner.os }}-${{ runner.arch }}-${{ inputs.components }}-${{ hashFiles('crates/concinnity-cli/src/vendor/tools.rs', 'crates/concinnity-cli/src/vendor/source_build.rs') }}
+        key: vendor-${{ runner.os }}-${{ runner.arch }}-${{ inputs.components }}-${{ hashFiles('crates/concinnity-cli/src/vendor/tools.rs') }}
 
     - name: Restore Vendored Layers
       id: restore-layers
@@ -27,13 +26,6 @@ runs:
       with:
         path: vendor/vulkan-validation-*
         key: vendor-layers-${{ runner.os }}-${{ runner.arch }}-${{ inputs.layers }}-${{ hashFiles('crates/concinnity-cli/src/vendor/layers.rs') }}
-
-    - name: Install Ninja
-      if: runner.os != 'Windows' && steps.restore.outputs.cache-hit != 'true'
-      shell: bash
-      run: |
-        command -v ninja && exit 0
-        if [ "$RUNNER_OS" = macOS ]; then brew install ninja; else sudo apt-get install -y ninja-build; fi
 
     - name: Vendor Tools
       if: steps.restore.outputs.cache-hit != 'true'
@@ -47,7 +39,6 @@ runs:
       with:
         path: |
           vendor
-          !vendor/.build
           !vendor/vulkan-validation-*
         key: ${{ steps.restore.outputs.cache-primary-key }}
 

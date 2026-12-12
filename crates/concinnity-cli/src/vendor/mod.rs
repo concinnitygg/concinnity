@@ -3,9 +3,9 @@
 //!
 //! A [`Component`] is pinned to one release. Fetching downloads it, checks the
 //! archive against its pinned sha256, and unpacks it into
-//! `<vendor>/<name>-<version>-<os>-<arch>/`; what no upstream publishes for a
-//! host is built from the pinned source instead. Nothing here runs during a
-//! Cargo build: a build that reached the network could not build offline, and
+//! `<vendor>/<name>-<version>-<os>-<arch>/`. What no upstream publishes for a
+//! host comes from a build the concinnitygg/deps repository released, pinned
+//! the same way. Nothing here runs during a Cargo build: a build that reached the network could not build offline, and
 //! would pull a dependency past Cargo.lock and cargo-deny.
 //!
 //! The shader tools in [`tools`] compile the engine's shaders on first use and
@@ -24,7 +24,6 @@ mod process;
 mod root;
 mod runtime;
 mod sdks;
-mod source_build;
 mod tools;
 mod unpack;
 

@@ -1,4 +1,4 @@
-//! `concinnity vendor`, which fetches or builds every component and stages the
+//! `concinnity vendor`, which fetches every component and stages the
 //! runtime SDKs' libraries, and where `run`, `bench` and `export` find what it
 //! left.
 
@@ -7,9 +7,7 @@ use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use super::sdks::SDKS;
-use super::{
-    COMPONENTS, Component, Host, fetch, find, layers, process, root, runtime, source_build,
-};
+use super::{COMPONENTS, Component, Host, fetch, find, layers, process, root, runtime};
 
 /// What `concinnity vendor` was asked to do.
 pub(crate) struct VendorRequest<'a> {
@@ -142,7 +140,7 @@ pub(crate) fn vendor(request: &VendorRequest<'_>) -> io::Result<()> {
     for component in chosen {
         let name = component.name;
         let Some(host) = component.host_for(host, named).map_err(io::Error::other)? else {
-            println!("{name}: no release or build for this host, skipped");
+            println!("{name}: no release for this host, skipped");
             continue;
         };
         if component.installed(&vendor, host) && !request.force {
@@ -163,12 +161,8 @@ pub(crate) fn vendor(request: &VendorRequest<'_>) -> io::Result<()> {
                 }
             }
         }
-        let installed = if component.is_built(host) {
-            source_build::build(component, host, &vendor)
-        } else {
-            fetch::fetch(component, host, &vendor, request.force)
-        }
-        .map_err(io::Error::other)?;
+        let installed =
+            fetch::fetch(component, host, &vendor, request.force).map_err(io::Error::other)?;
         if component.tool {
             println!(
                 "  reports   {}",
@@ -248,9 +242,8 @@ fn status(chosen: &[&Component], vendor: &Path, host: Option<Host>) {
     for component in chosen {
         let host = host.filter(|host| component.hosts.contains(host));
         let state = match host {
-            None => "no release or build for this host",
+            None => "no release for this host",
             Some(host) if component.installed(vendor, host) => "vendored",
-            Some(host) if component.is_built(host) => "not vendored (built from source here)",
             Some(_) => "not vendored",
         };
         println!(

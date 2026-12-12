@@ -10,7 +10,7 @@ pub(crate) const SDKS: [&Component; 4] = [&AGILITY, &FIDELITYFX, &XESS, &STREAML
 const WINDOWS: &[Host] = &[Host::WindowsX64];
 
 fn download(url: String) -> Source {
-    Source::Download { url, keep: None }
+    Source { url, keep: None }
 }
 
 /// Microsoft's D3D12 Agility SDK, a package from Microsoft's own feed: a zip
@@ -76,7 +76,7 @@ pub(crate) const FIDELITYFX: Component = Component {
     hosts: WINDOWS,
     source: |_| {
         let release = FIDELITYFX.release;
-        Source::Download {
+        Source {
             url: format!(
                 "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/archive/refs/tags/v{release}.zip"
             ),
@@ -277,11 +277,8 @@ mod tests {
     }
 
     #[test]
-    fn every_sdk_is_downloaded_and_ships_libraries_under_its_terms() {
+    fn every_sdk_ships_libraries_under_its_terms() {
         for sdk in SDKS {
-            for &host in sdk.hosts {
-                assert!(!sdk.is_built(host), "{}", sdk.name);
-            }
             assert!(!sdk.runtime.is_empty(), "{}", sdk.name);
             assert!(!sdk.licenses.is_empty(), "{}", sdk.name);
             for file in sdk.runtime {
@@ -336,9 +333,7 @@ mod tests {
 
     #[test]
     fn the_fidelityfx_archive_is_cut_to_the_runtimes() {
-        let Source::Download { keep, .. } = (FIDELITYFX.source)(Host::WindowsX64) else {
-            panic!("fidelityfx is downloaded");
-        };
+        let Source { keep, .. } = (FIDELITYFX.source)(Host::WindowsX64);
         let root = "FidelityFX-SDK-2.4.0/";
         let members = [
             (

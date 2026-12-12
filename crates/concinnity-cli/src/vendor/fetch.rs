@@ -20,8 +20,8 @@ use super::{Context, Result, fail, process, unpack};
 ///
 /// # Errors
 ///
-/// When the host builds it from source, the download fails, the archive does
-/// not match its pinned sha256, or it does not hold the payload.
+/// When the download fails, the archive does not match its pinned sha256, or
+/// it does not hold the payload.
 pub(crate) fn fetch(
     component: &Component,
     host: Host,
@@ -29,12 +29,7 @@ pub(crate) fn fetch(
     force: bool,
 ) -> Result<PathBuf> {
     let name = component.name;
-    let Source::Download { url, keep } = (component.source)(host) else {
-        return fail(format!(
-            "{name} is built from source for {}, not downloaded",
-            host.slug()
-        ));
-    };
+    let Source { url, keep } = (component.source)(host);
     let target = component.install_dir(vendor, host);
     let payload = (component.payload)(host);
     if component.installed(vendor, host) && !force {
