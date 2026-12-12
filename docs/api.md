@@ -3,20 +3,22 @@
 # Concinnity API
 
 The tools the Concinnity server serves, which
-[`concinnity ui`](cli.md#concinnity-ui) or [`concinnity mcp`](cli.md#concinnity-mcp)
-runs, for opening an application and inspecting, editing and driving it from
-outside.
+[`concinnity serve`](cli.md#concinnity-serve) or
+[`concinnity mcp`](cli.md#concinnity-mcp) runs, for opening an application and
+inspecting, editing and driving it from outside.
 Only this machine can reach them, and an exported application serves none.
 
 Each is a Model Context Protocol (MCP) tool. An MCP client spawns
 [`concinnity mcp`](cli.md#concinnity-mcp) and speaks to it over stdin and
-stdout. Any HTTP client can post a call to `http://127.0.0.1:8777/mcp`
-with the server's token, which changes each time it starts and is kept in
-`server.json` in the tool's per-user folder:
+stdout. Any HTTP client can post a call to the server's `/mcp` with its token.
+The server records its port and token in `server.json` in the tool's per-user
+folder, and the token changes each time it starts:
 
 ```sh
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8777/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"session-open","arguments":{"file":"arena.jsonl"}}}'
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8777/mcp -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"camera-set","arguments":{"position":[0,2,5]}}}'
+PORT=$(jq .port server.json)
+TOKEN=$(jq -r .token server.json)
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"session-open","arguments":{"file":"arena.jsonl"}}}'
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/mcp -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"camera-set","arguments":{"position":[0,2,5]}}}'
 ```
 
 The server holds one session at a time. `session-open` starts one in a project

@@ -1,5 +1,5 @@
 //! A dev session run in this process and driven from another thread, the way
-//! `concinnity ui`, `concinnity mcp` and a test drive one.
+//! `concinnity serve`, `concinnity mcp` and a test drive one.
 //!
 //! A session is the world `concinnity run` runs, with its verbs answered in
 //! process. Its run loop draws a frame only when the [`Driver`] asks for one,

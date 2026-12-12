@@ -151,11 +151,12 @@ struct OpenArgs {
 /// The session a `session-open` call asks for.
 pub(super) fn spec(args: Args, defaults: &Defaults) -> Result<SessionSpec, String> {
     let args: OpenArgs = args.parse()?;
+    let project = project(args.project.as_deref(), defaults)?;
     let source = match (args.file, args.app) {
         (Some(_), Some(_)) => {
             return Err("session-open: takes 'file' or 'app', not both".to_string());
         }
-        (Some(file), None) => Source::File(in_project(file)?),
+        (Some(file), None) => Source::File(in_project(&project, file)?),
         (None, app) => Source::App(app),
     };
     let window_size = match (args.width, args.height) {
@@ -180,7 +181,7 @@ pub(super) fn spec(args: Args, defaults: &Defaults) -> Result<SessionSpec, Strin
         }
     }
     Ok(SessionSpec {
-        project: project(args.project.as_deref(), defaults)?,
+        project,
         source,
         window_size,
         launch,
@@ -210,12 +211,18 @@ fn project(asked: Option<&Path>, defaults: &Defaults) -> Result<PathBuf, String>
     Ok(project)
 }
 
-// A file named relative to the project, which no part of it leaves.
-fn in_project(file: PathBuf) -> Result<PathBuf, String> {
-    if file
+// A file named relative to `project`, which neither its path nor a link on it
+// leaves.
+fn in_project(project: &Path, file: PathBuf) -> Result<PathBuf, String> {
+    let relative = file
         .components()
-        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
-    {
+        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+    // A file that is not there fails the open later, as missing.
+    let linked_out = match (project.canonicalize(), project.join(&file).canonicalize()) {
+        (Ok(root), Ok(real)) => !real.starts_with(root),
+        _ => false,
+    };
+    if relative && !linked_out {
         Ok(file)
     } else {
         Err(format!(
@@ -258,7 +265,10 @@ mod tests {
     }
 
     fn open(value: Value) -> Result<SessionSpec, String> {
-        let project = TempTree::new();
+        open_in(&TempTree::new(), value)
+    }
+
+    fn open_in(project: &TempTree, value: Value) -> Result<SessionSpec, String> {
         project.write("known/app.jsonl", b"");
         project.write("unknown/app.jsonl", b"");
         let defaults = Defaults {
@@ -328,6 +338,22 @@ mod tests {
             assert!(refused.starts_with("session-open: "), "{refused}");
             assert!(refused.contains(needle), "{refused}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_project_is_refused() {
+        let tree = TempTree::new();
+        tree.write("outside.jsonl", b"");
+        tree.write("known/app.jsonl", b"");
+        std::os::unix::fs::symlink(tree.join("outside.jsonl"), tree.join("known/linked.jsonl"))
+            .unwrap();
+        std::os::unix::fs::symlink(tree.join("known/app.jsonl"), tree.join("known/near.jsonl"))
+            .unwrap();
+        let refused = open_in(&tree, json!({ "project": "known", "file": "linked.jsonl" }))
+            .expect_err("a link out");
+        assert!(refused.contains("leaves it"), "{refused}");
+        assert!(open_in(&tree, json!({ "project": "known", "file": "near.jsonl" })).is_ok());
     }
 
     #[test]

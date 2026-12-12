@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::api::router::token::Secrets;
 use crate::api::router::{MCP_PATH, PROJECT_HEADER, PROOF_HEADER};
-use crate::http::read_status;
+use crate::http::{encode_field, read_status};
 
 /// What a server answered one message with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,7 +49,8 @@ impl Client {
         };
         stream.set_read_timeout(patience)?;
         let project = self.project.as_ref().map_or_else(String::new, |folder| {
-            format!("{PROJECT_HEADER}: {}\r\n", folder.display())
+            let folder = encode_field(&folder.to_string_lossy());
+            format!("{PROJECT_HEADER}: {folder}\r\n")
         });
         write!(
             stream,
@@ -63,17 +64,28 @@ impl Client {
         let mut input = BufReader::new(stream);
         let status = read_status(&mut input)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{e:?}")))?;
-        let length = status
-            .header("content-length")
-            .and_then(|length| length.parse().ok())
-            .unwrap_or(0);
+        let proven = status
+            .header(PROOF_HEADER)
+            .is_some_and(|proof| self.secrets.proof.matches(proof));
+        // A body from another server is never read, so it cannot be made
+        // large enough to matter.
         let mut body = String::new();
-        input.take(length).read_to_string(&mut body)?;
+        if proven {
+            let length = status
+                .header("content-length")
+                .and_then(|length| length.parse().ok())
+                .unwrap_or(0);
+            let read = input.take(length).read_to_string(&mut body)?;
+            if u64::try_from(read).ok() != Some(length) {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "the server's answer ended early",
+                ));
+            }
+        }
         Ok(Answer {
             code: status.code,
-            proven: status
-                .header(PROOF_HEADER)
-                .is_some_and(|proof| self.secrets.proof.matches(proof)),
+            proven,
             body,
         })
     }
@@ -86,40 +98,68 @@ mod tests {
     use super::*;
     use crate::http::read_head;
 
-    fn answered(client: &Client, proof: &str) -> Answer {
+    // What `client` reads when a server answers with `fields` and `body`,
+    // then hangs up.
+    fn answered(client: &Client, fields: &str, body: &str) -> io::Result<Answer> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let client = Client {
             port: listener.local_addr().unwrap().port(),
             ..client.clone()
         };
-        let proof = proof.to_string();
+        let response = format!("HTTP/1.1 200 OK\r\n{fields}\r\n{body}");
         std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            read_head(&mut BufReader::new(stream.try_clone().unwrap())).unwrap();
+            // The whole request is read, so hanging up resets nothing.
+            let mut input = BufReader::new(stream.try_clone().unwrap());
+            let head = read_head(&mut input).unwrap().unwrap();
+            let length = head.header("content-length").unwrap().parse().unwrap();
+            input.read_exact(&mut vec![0; length]).unwrap();
             let mut output = stream;
-            write!(
-                output,
-                "HTTP/1.1 200 OK\r\n{proof}Content-Length: 0\r\n\r\n"
-            )
-            .unwrap();
+            output.write_all(response.as_bytes()).unwrap();
         });
-        client.post("ping", Some(Duration::from_secs(5))).unwrap()
+        client.post("ping", Some(Duration::from_secs(5)))
+    }
+
+    fn client() -> Client {
+        Client {
+            port: 0,
+            secrets: Secrets::generate().unwrap(),
+            project: None,
+        }
+    }
+
+    fn proof(secrets: &Secrets) -> String {
+        format!("{PROOF_HEADER}: {}\r\n", secrets.proof.as_str())
     }
 
     #[test]
     fn only_the_recorded_proof_proves_the_server() {
-        let client = Client {
-            port: 0,
-            secrets: Secrets::generate().unwrap(),
-            project: None,
-        };
-        let ours = format!("{PROOF_HEADER}: {}\r\n", client.secrets.proof.as_str());
-        assert!(answered(&client, &ours).proven);
-        let other = Secrets::generate().unwrap();
-        let theirs = format!("{PROOF_HEADER}: {}\r\n", other.proof.as_str());
-        for proof in ["", theirs.as_str()] {
-            assert!(!answered(&client, proof).proven, "{proof}");
+        let client = client();
+        let ours = format!("{}Content-Length: 2\r\n", proof(&client.secrets));
+        let answer = answered(&client, &ours, "{}").unwrap();
+        assert!(answer.proven);
+        assert_eq!(answer.body, "{}");
+        let theirs = proof(&Secrets::generate().unwrap());
+        for fields in ["", theirs.as_str()] {
+            let answer = answered(&client, fields, "").unwrap();
+            assert!(!answer.proven, "{fields}");
         }
+    }
+
+    #[test]
+    fn another_servers_body_is_never_read() {
+        let client = client();
+        let answer = answered(&client, "Content-Length: 99999999999\r\n", "{}").unwrap();
+        assert!(!answer.proven);
+        assert!(answer.body.is_empty());
+    }
+
+    #[test]
+    fn an_answer_that_ends_early_is_an_error() {
+        let client = client();
+        let fields = format!("{}Content-Length: 10\r\n", proof(&client.secrets));
+        let ended = answered(&client, &fields, "{}").unwrap_err();
+        assert_eq!(ended.kind(), io::ErrorKind::UnexpectedEof);
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! The host behind `concinnity ui` and `concinnity mcp`: opens sessions, hands the open one its
-//! calls, and closes it, one session at a time.
+//! The host behind `concinnity serve` and `concinnity mcp`: opens sessions,
+//! hands the open one its calls, and closes it, one session at a time.
 //!
 //! Every transport puts its calls on one queue. The host's thread, which on
 //! macOS must be the main one, waits on the queue while no session is open. While

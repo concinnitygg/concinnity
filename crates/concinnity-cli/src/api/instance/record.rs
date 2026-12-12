@@ -1,9 +1,12 @@
 //! The record of the running server, `server.json` in the tool's per-user
 //! folder: the port it listens on, its process, its secrets and whether it
 //! answers Vite's dev server, readable by this user alone. A second
-//! `concinnity ui` and every `concinnity mcp` read it to find the server, so
-//! one runs per user.
+//! `concinnity serve` and every `concinnity mcp` read it to find the server, so
+//! one runs per user. A server finds no other, starts and records itself under
+//! the startup lock, and removes its record under it, so two starting at once
+//! never both run.
 
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -37,11 +40,12 @@ pub(super) struct Running {
 }
 
 /// The server the record at `path` names, when it is running: it takes the
-/// recorded token and answers with the recorded proof.
-pub(super) fn running(path: &Path) -> Option<Running> {
+/// recorded token and answers with the recorded proof. Once it has, its
+/// sessions may open `folder`, the one this command was started in.
+pub(super) fn running(path: &Path, folder: &Path) -> Option<Running> {
     let text = std::fs::read_to_string(path).ok()?;
     let fields: Fields = serde_json::from_str(&text).ok()?;
-    let client = Client {
+    let mut client = Client {
         port: fields.port,
         secrets: Secrets {
             token: Token::from_hex(fields.token),
@@ -49,11 +53,46 @@ pub(super) fn running(path: &Path) -> Option<Running> {
         },
         project: None,
     };
-    let answer = client.post(PING, Some(PATIENCE)).ok()?;
-    answer.proven.then_some(Running {
+    // The folder goes only to the server that proved itself.
+    if !client.post(PING, Some(PATIENCE)).ok()?.proven {
+        return None;
+    }
+    client.project = Some(folder.to_path_buf());
+    if let Err(e) = client.post(PING, Some(PATIENCE)) {
+        tracing::warn!("the running server did not take {}: {e}", folder.display());
+    }
+    Some(Running {
         client,
         dev: fields.dev,
     })
+}
+
+/// The lock a server holds from finding no other until it has recorded itself.
+#[derive(Debug)]
+#[must_use = "the lock is held only while this lives"]
+pub(super) struct Startup(#[expect(dead_code, reason = "open for the lock it carries")] File);
+
+/// Take the startup lock beside the record at `path`, waiting while another
+/// server starts.
+///
+/// # Errors
+///
+/// When the lock's file cannot be opened or locked.
+pub(super) fn startup(path: &Path) -> io::Result<Startup> {
+    let lock = path.with_extension("lock");
+    let failed = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", lock.display()));
+    if let Some(dir) = lock.parent() {
+        std::fs::create_dir_all(dir).map_err(failed)?;
+    }
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock)
+        .map_err(failed)?;
+    file.lock().map_err(failed)?;
+    Ok(Startup(file))
 }
 
 /// This server's record, which goes when it is dropped unless another server
@@ -90,6 +129,11 @@ pub(super) fn claim(path: &Path, port: u16, secrets: &Secrets, dev: bool) -> io:
 
 impl Drop for Claim {
     fn drop(&mut self) {
+        // Under the lock, so no server starting now records itself between the
+        // check and the removal.
+        let _startup = startup(&self.path)
+            .inspect_err(|e| tracing::debug!("{e}"))
+            .ok();
         let ours = std::fs::read_to_string(&self.path)
             .ok()
             .and_then(|text| serde_json::from_str::<Fields>(&text).ok())
@@ -102,31 +146,50 @@ impl Drop for Claim {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufReader, Write};
+    use std::io::{BufReader, Read, Write};
     use std::net::TcpListener;
+    use std::sync::mpsc::Receiver;
 
     use concinnity_testing::TempTree;
 
     use super::*;
-    use crate::api::router::PROOF_HEADER;
-    use crate::http::{SERVER, read_head};
+    use crate::api::router::{PROJECT_HEADER, PROOF_HEADER};
+    use crate::http::{SERVER, encode_field, read_head};
 
-    // A server on a free port that answers one request with `status` and the
-    // header lines `fields`.
-    fn answering(status: &'static str, fields: String) -> u16 {
+    // A server on a free port that answers every request with `status` and
+    // the header lines `fields`, and hands on the folder each request named.
+    fn answering(status: &'static str, fields: String) -> (u16, Receiver<Option<String>>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
+        let (heads, received) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            read_head(&mut BufReader::new(stream.try_clone().unwrap())).unwrap();
-            let mut output = stream;
-            write!(
-                output,
-                "HTTP/1.1 {status}\r\nServer: {SERVER}\r\n{fields}Content-Length: 0\r\n\r\n"
-            )
-            .unwrap();
+            for stream in listener.incoming() {
+                let stream = stream.unwrap();
+                // The whole request is read, so hanging up resets nothing.
+                let mut input = BufReader::new(stream.try_clone().unwrap());
+                let head = read_head(&mut input).unwrap().unwrap();
+                let length = head.header("content-length").unwrap().parse().unwrap();
+                input.read_exact(&mut vec![0; length]).unwrap();
+                // Handed on before the answer, so it is here once the client
+                // has its answer.
+                let named = head.header(PROJECT_HEADER).map(str::to_string);
+                if heads.send(named).is_err() {
+                    break;
+                }
+                let mut output = stream;
+                write!(
+                    output,
+                    "HTTP/1.1 {status}\r\nServer: {SERVER}\r\n{fields}Content-Length: 0\r\n\r\n"
+                )
+                .unwrap();
+            }
         });
-        port
+        (port, received)
+    }
+
+    // The folders the requests so far named.
+    fn folders(named: &Receiver<Option<String>>) -> Vec<Option<String>> {
+        named.try_iter().collect()
     }
 
     fn proof(secrets: &Secrets) -> String {
@@ -138,13 +201,15 @@ mod tests {
         let dir = TempTree::new();
         let path = dir.join(FILE);
         let secrets = Secrets::generate().unwrap();
-        let port = answering("200 OK", proof(&secrets));
+        let (port, heads) = answering("200 OK", proof(&secrets));
         let claim = claim(&path, port, &secrets, true).unwrap();
-        let running = running(&path).expect("the server answers");
+        let running = running(&path, dir.path()).expect("the server answers");
         assert_eq!(
             (running.client.port, running.client.secrets, running.dev),
             (port, secrets, true)
         );
+        let folder = encode_field(&dir.path().to_string_lossy());
+        assert_eq!(folders(&heads), [None, Some(folder)]);
         drop(claim);
         assert!(!path.exists());
     }
@@ -160,10 +225,32 @@ mod tests {
             ("200 OK", proof(&other)),
             ("401 Unauthorized", String::new()),
         ] {
-            let _claim = claim(&path, answering(status, fields.clone()), &secrets, false).unwrap();
-            assert!(running(&path).is_none(), "{status} with {fields:?}");
+            let (port, heads) = answering(status, fields.clone());
+            let _claim = claim(&path, port, &secrets, false).unwrap();
+            assert!(
+                running(&path, dir.path()).is_none(),
+                "{status} with {fields:?}"
+            );
+            assert_eq!(folders(&heads), [None], "the folder never reaches it");
         }
-        assert!(running(&dir.join("missing.json")).is_none());
+        assert!(running(&dir.join("missing.json"), dir.path()).is_none());
+    }
+
+    #[test]
+    fn one_server_starts_at_a_time() {
+        let dir = TempTree::new();
+        let path = dir.join(FILE);
+        let held = startup(&path).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let waiting = std::thread::spawn(move || {
+            let next = startup(&path).unwrap();
+            tx.send(()).unwrap();
+            next
+        });
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+        drop(held);
+        rx.recv().unwrap();
+        drop(waiting.join().unwrap());
     }
 
     #[test]

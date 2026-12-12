@@ -209,29 +209,29 @@ pub(crate) enum Commands {
     #[command(name = "export", verbatim_doc_comment)]
     Export(ExportArgs),
 
-    /// Open the Concinnity UI in a browser
+    /// Run the Concinnity server for this folder
     ///
-    /// Starts the server that hosts sessions on this machine and opens its
-    /// page, or opens the page of the one already running. A bare
-    /// `concinnity` on a terminal runs it. MCP clients reach the same server
-    /// through `concinnity mcp`, so the page shows the sessions they drive.
-    /// Only this machine reaches the server, and only with the token in the
-    /// page's address. The graphics flags hold for every session.
+    /// Starts the server that hosts sessions on this machine and prints its
+    /// page's address, or the address of the one already running. A bare
+    /// `concinnity` on a terminal does the same and opens the page in a
+    /// browser. MCP clients reach the same server through `concinnity mcp`,
+    /// so the page shows the sessions they drive. Only this machine reaches
+    /// the server, and only with the token in the page's address. The
+    /// graphics flags hold for every session.
     ///
     /// ```sh
-    /// concinnity ui
-    /// concinnity ui --no-open
-    /// concinnity ui --port 9100
-    /// concinnity ui --graphics-api vulkan --no-graphics-validation
+    /// concinnity serve
+    /// concinnity serve --port 9100
+    /// concinnity serve --graphics-api vulkan --no-graphics-validation
     /// ```
-    #[command(name = "ui", verbatim_doc_comment)]
-    Ui(UiArgs),
+    #[command(name = "serve", verbatim_doc_comment)]
+    Serve(ServeArgs),
 
     /// Serve the Concinnity API to an MCP client
     ///
     /// An MCP client spawns it and speaks JSON-RPC to it over stdin and
     /// stdout; it ends when the client closes stdin. It drives the server
-    /// `concinnity ui` runs, so the page shows what the client does, or hosts
+    /// `concinnity` runs, so the page shows what the client does, or hosts
     /// sessions itself when none is running. A session opens the folder it
     /// was started in unless it names another the server knows. Its tools
     /// open, inspect, edit and drive an application, one session at a time,
@@ -276,8 +276,8 @@ impl Commands {
         let args = match self {
             Self::Run(a) => &a.launch.args,
             Self::Bench(a) => &a.launch.args,
-            Self::Ui(a) => &a.launch.args,
-            Self::Mcp(a) => &a.launch.args,
+            Self::Serve(a) => &a.host.launch.args,
+            Self::Mcp(a) => &a.host.launch.args,
             _ => return None,
         };
         Some(LaunchArgs {
@@ -288,12 +288,12 @@ impl Commands {
 }
 
 impl Commands {
-    // The launch of a command that hosts sessions, which the tool's config
-    // fills in under its flags.
-    pub(crate) fn host_launch_mut(&mut self) -> Option<&mut LaunchArgs> {
+    // The flags of a command that hosts sessions, whose launch the tool's
+    // config fills in.
+    pub(crate) fn host_mut(&mut self) -> Option<&mut HostArgs> {
         match self {
-            Self::Ui(a) => Some(&mut a.launch.args),
-            Self::Mcp(a) => Some(&mut a.launch.args),
+            Self::Serve(a) => Some(&mut a.host),
+            Self::Mcp(a) => Some(&mut a.host),
             _ => None,
         }
     }
@@ -496,7 +496,7 @@ pub(crate) struct VendorArgs {
 }
 
 #[derive(Debug, clap::Args)]
-pub(crate) struct UiArgs {
+pub(crate) struct ServeArgs {
     /// Listen on this port alone
     ///
     /// Without it, the port in the tool's config or 8777, else the next free
@@ -504,13 +504,20 @@ pub(crate) struct UiArgs {
     #[arg(long)]
     pub(crate) port: Option<u16>,
 
-    /// Do not open a browser
-    #[arg(long)]
-    pub(crate) no_open: bool,
-
-    /// Also answer the page Vite's dev server serves, and open no browser
+    /// Also answer the page Vite's dev server serves
     #[arg(long)]
     pub(crate) dev: bool,
+
+    #[command(flatten)]
+    pub(crate) host: HostArgs,
+}
+
+/// The flags of every command that hosts sessions.
+#[derive(Debug, clap::Args)]
+pub(crate) struct HostArgs {
+    /// Read the tool's config from this file instead of the per-user one
+    #[arg(long, value_name = "FILE")]
+    pub(crate) config: Option<std::path::PathBuf>,
 
     #[command(flatten)]
     pub(crate) launch: LaunchArgsArg<HostScope>,
@@ -527,7 +534,7 @@ pub(crate) struct McpArgs {
     pub(crate) port: Option<u16>,
 
     #[command(flatten)]
-    pub(crate) launch: LaunchArgsArg<HostScope>,
+    pub(crate) host: HostArgs,
 }
 
 #[derive(Debug, clap::Args)]
@@ -690,7 +697,7 @@ mod tests {
             &["concinnity", "run", "--upscaling", "on"],
             &["concinnity", "run", "--debug-port"],
             &["concinnity", "bench", "--debug-port", "9100"],
-            &["concinnity", "ui", "--http"],
+            &["concinnity", "serve", "--http"],
             &["concinnity", "mcp", "--standalone", "--port", "9000"],
         ] {
             assert!(Cli::try_parse_from(argv).is_err(), "{argv:?}");
@@ -699,7 +706,7 @@ mod tests {
 
     #[test]
     fn the_retired_commands_are_unknown() {
-        for command in ["build", "test", "debug", "editor", "edit", "serve"] {
+        for command in ["build", "test", "debug", "editor", "edit", "ui"] {
             assert!(
                 Cli::try_parse_from(["concinnity", command]).is_err(),
                 "{command}"
@@ -768,22 +775,37 @@ mod tests {
     }
 
     #[test]
-    fn ui_takes_a_port_its_browser_switches_and_the_process_wide_graphics_flags() {
-        let cli = Cli::try_parse_from(["concinnity", "ui"]).unwrap();
-        let Commands::Ui(a) = cli.command else {
-            panic!("expected ui");
+    fn serve_takes_a_port_a_config_and_the_process_wide_graphics_flags() {
+        let cli = Cli::try_parse_from(["concinnity", "serve"]).unwrap();
+        let Commands::Serve(a) = cli.command else {
+            panic!("expected serve");
         };
-        assert_eq!((a.port, a.no_open, a.dev), (None, false, false));
-        let cli = Cli::try_parse_from(["concinnity", "ui", "--port", "9100", "--no-open", "--dev"])
-            .unwrap();
-        let Commands::Ui(a) = cli.command else {
-            panic!("expected ui");
+        assert_eq!((a.port, a.dev, a.host.config), (None, false, None));
+        let cli = Cli::try_parse_from([
+            "concinnity",
+            "serve",
+            "--port",
+            "9100",
+            "--dev",
+            "--config",
+            "tool.json",
+        ])
+        .unwrap();
+        let Commands::Serve(a) = cli.command else {
+            panic!("expected serve");
         };
-        assert_eq!((a.port, a.no_open, a.dev), (Some(9100), true, true));
+        assert_eq!(
+            (a.port, a.dev, a.host.config),
+            (
+                Some(9100),
+                true,
+                Some(std::path::PathBuf::from("tool.json"))
+            )
+        );
 
         let args = launch(&[
             "concinnity",
-            "ui",
+            "serve",
             "--graphics-api",
             "vulkan",
             "--no-graphics-validation",
@@ -793,7 +815,7 @@ mod tests {
             Some(concinnity_core::platform::Platform::Vulkan)
         );
         assert_eq!(args.graphics_validation, Some(false));
-        assert!(Cli::try_parse_from(["concinnity", "ui", "--vsync"]).is_err());
+        assert!(Cli::try_parse_from(["concinnity", "serve", "--vsync"]).is_err());
     }
 
     #[test]

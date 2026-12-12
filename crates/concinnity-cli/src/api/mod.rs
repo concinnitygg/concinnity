@@ -1,5 +1,5 @@
 //! The Concinnity API: the tools an outside caller opens, inspects and drives a
-//! world with, and the server `concinnity ui` and `concinnity mcp` run, which
+//! world with, and the server `concinnity serve` and `concinnity mcp` run, which
 //! serves them.
 //!
 //! The host answers the session tools itself and hands every other call to the
@@ -35,7 +35,7 @@
 //   host       the sessions the server opens, and the session tools
 //   transport  the protocol calls arrive in
 //   router     the local HTTP server: its checks, the UI's files and MCP
-//   instance   `concinnity ui` and `concinnity mcp`: the host with its transports
+//   instance   `concinnity serve` and `concinnity mcp`: the host with its transports
 mod call;
 pub(crate) mod catalog;
 pub(crate) mod handoff;
@@ -52,4 +52,4 @@ pub(crate) mod verb;
 mod verbs;
 
 pub(crate) use hook::ApiHook;
-pub(crate) use instance::{Hosting, mcp, ui};
+pub(crate) use instance::{Hosting, mcp, serve};
