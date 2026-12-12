@@ -25,9 +25,7 @@ impl ErrorLog {
     /// Keep `event` if it is an error.
     pub(crate) fn record(&self, event: &tracing::Event<'_>) {
         if *event.metadata().level() == tracing::Level::ERROR {
-            let mut message = Message::default();
-            event.record(&mut message);
-            self.push(&message.text());
+            self.push(&crate::log::text_of(event));
         }
     }
 
@@ -63,41 +61,6 @@ impl ErrorLog {
 
     fn lock(&self) -> MutexGuard<'_, Vec<LoggedError>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-// An error event's message, or its other fields when it carries none.
-#[derive(Default)]
-struct Message {
-    message: String,
-    fields: Vec<String>,
-}
-
-impl Message {
-    fn text(self) -> String {
-        if self.message.is_empty() {
-            self.fields.join(" ")
-        } else {
-            self.message
-        }
-    }
-}
-
-impl tracing::field::Visit for Message {
-    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-        if field.name() == "message" {
-            value.clone_into(&mut self.message);
-        } else {
-            self.fields.push(format!("{}={value}", field.name()));
-        }
-    }
-
-    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-        if field.name() == "message" {
-            self.message = format!("{value:?}");
-        } else {
-            self.fields.push(format!("{}={value:?}", field.name()));
-        }
     }
 }
 

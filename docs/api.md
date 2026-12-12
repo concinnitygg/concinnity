@@ -24,6 +24,15 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/mcp -d '{"jsonrpc"
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/mcp -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"camera-set","arguments":{"position":[0,2,5]}}}'
 ```
 
+The server's page calls the same tools at `/api`, with methods of its own that
+read and change the tool's config and projects and serve these docs, and reads a
+live feed of calls, sessions and log lines at `/events`. Both take only the
+page's own token, which `server.json` does not hold, so no MCP client reaches
+them: the server prints it in the page's address when it starts, and a page it
+opens swaps a one-time code for it. The page can turn MCP off, which refuses
+every call to `/mcp`, and add projects; both apply at once and are kept in the
+tool's `config.json`.
+
 The server holds one session at a time. `session-open` starts one in a project
 folder the server knows, and every tool outside [Sessions](#sessions) needs it
 open. The application draws only while a call is in flight, or when

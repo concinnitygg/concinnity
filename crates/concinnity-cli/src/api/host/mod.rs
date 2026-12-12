@@ -22,6 +22,7 @@ use concinnity_core::platform::Platform;
 use concinnity_engine::launch::LaunchRequest;
 use serde_json::{Map, Value, json};
 
+use super::feed::{Event as FeedEvent, Feed};
 use super::transport::server::{Executor, Reply};
 use super::transport::tools::call_result;
 use crate::session::{LoggedError, Session, SessionEnd, SessionSpec};
@@ -110,17 +111,19 @@ struct Past {
     errors: Vec<LoggedError>,
 }
 
-/// Opens sessions with `open` and answers calls until it is hung up on.
+/// Opens sessions with `open` and answers calls until it is hung up on, telling
+/// the feed as each session opens and ends.
 pub(super) struct Host<O> {
     events: Receiver<Event>,
     calls: Calls,
     defaults: Defaults,
     open: O,
     past: Option<Past>,
+    feed: Feed,
 }
 
 impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
-    pub(super) fn new(defaults: Defaults, open: O) -> Self {
+    pub(super) fn new(defaults: Defaults, open: O, feed: Feed) -> Self {
         let (sender, events) = channel();
         Self {
             events,
@@ -128,6 +131,7 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
             defaults,
             open,
             past: None,
+            feed,
         }
     }
 
@@ -219,6 +223,9 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
             graphics_api: concinnity_runtime::platform::current().key(),
             graphics_validation,
         };
+        let mut status = opened.fields();
+        status["open"] = json!(true);
+        self.announce(&status);
 
         let mut opening = Some(opening);
         let calls = self.calls.clone();
@@ -229,12 +236,19 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
         let ran = match ran {
             Ok(ran) => ran,
             Err(e) => {
+                let why = format!("the session did not start: {e}");
+                self.announce(&json!({ "open": false, "end": why }));
                 if let Some(opening) = opening {
-                    opening.answer(Err(format!("the session did not start: {e}")));
+                    opening.answer(Err(why));
                 }
                 return After::Idle;
             }
         };
+        if !matches!(ran.value, Done::Hangup) {
+            let mut status = closed(&ran.end, &ran.errors);
+            status["open"] = json!(false);
+            self.announce(&status);
+        }
         match ran.value {
             Done::Close(call) => {
                 self.past = None;
@@ -250,6 +264,10 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
                 call.map_or(After::Idle, After::Call)
             }
         }
+    }
+
+    fn announce(&self, status: &Value) {
+        self.feed.publish(&FeedEvent::Session { status });
     }
 
     fn no_session(&self) -> String {

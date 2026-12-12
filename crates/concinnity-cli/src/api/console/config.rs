@@ -1,0 +1,200 @@
+//! The tool's config while the server runs: read and changed by the page, kept
+//! in its file, and applied at once where the server can take it.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use concinnity_engine::launch::LaunchArgs;
+use serde_json::{Value, json};
+
+use crate::config::{FIELDS, ToolConfig};
+
+/// The config the server runs with, and the file it is kept in.
+pub(in crate::api) struct LiveConfig {
+    // `None` when this machine has nowhere to keep it.
+    path: Option<PathBuf>,
+    config: Mutex<ToolConfig>,
+    mcp: AtomicBool,
+}
+
+impl LiveConfig {
+    pub(in crate::api) fn new(config: ToolConfig, path: Option<PathBuf>) -> Self {
+        Self {
+            path,
+            mcp: AtomicBool::new(config.mcp),
+            config: Mutex::new(config),
+        }
+    }
+
+    /// Whether MCP clients are admitted now.
+    pub(in crate::api) fn admits_mcp(&self) -> bool {
+        self.mcp.load(Ordering::Relaxed)
+    }
+
+    /// The config's values, as its file holds them.
+    pub(in crate::api) fn values(&self) -> Value {
+        serde_json::to_value(&*self.lock()).unwrap_or_default()
+    }
+
+    /// The config as a form shows it: where it is kept, its fields and their
+    /// values.
+    pub(in crate::api) fn describe(&self) -> Value {
+        json!({
+            "path": self.path.as_deref().map(Path::to_string_lossy),
+            "fields": FIELDS,
+            "values": self.values(),
+        })
+    }
+
+    /// Change the settings `patch` names, keep the config in its file, and
+    /// apply what the server takes at once. Returns the config changed.
+    ///
+    /// # Errors
+    ///
+    /// When `patch` names a setting the config has not, or a value it cannot
+    /// take, or the file cannot be written.
+    pub(in crate::api) fn change(&self, patch: &Value) -> Result<ToolConfig, String> {
+        let patch = patch
+            .as_object()
+            .ok_or("the settings to change must be an object")?;
+        let mut config = self.lock();
+        let mut values = serde_json::to_value(&*config).map_err(|e| e.to_string())?;
+        if let Value::Object(values) = &mut values {
+            values.extend(patch.clone());
+        }
+        let mut changed: ToolConfig = serde_json::from_value(values).map_err(|e| e.to_string())?;
+        changed.launch_under(&LaunchArgs::NONE)?;
+        for project in &mut changed.projects {
+            *project = folder(project)?;
+        }
+        self.keep(&changed)?;
+        self.mcp.store(changed.mcp, Ordering::Relaxed);
+        *config = changed.clone();
+        Ok(changed)
+    }
+
+    /// Add `folder` to the config's projects, unless it lists it already.
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be written.
+    pub(in crate::api) fn remember(&self, folder: &Path) -> Result<(), String> {
+        let mut config = self.lock();
+        if config.projects.iter().any(|known| known == folder) {
+            return Ok(());
+        }
+        let mut changed = config.clone();
+        changed.projects.push(folder.to_path_buf());
+        self.keep(&changed)?;
+        *config = changed;
+        Ok(())
+    }
+
+    fn keep(&self, config: &ToolConfig) -> Result<(), String> {
+        let path = self
+            .path
+            .as_deref()
+            .ok_or("this machine has no per-user folder to keep the config in")?;
+        config.save(path).map_err(|e| e.to_string())
+    }
+
+    fn lock(&self) -> MutexGuard<'_, ToolConfig> {
+        self.config.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// `path` as a project is kept: the folder's canonical path.
+///
+/// # Errors
+///
+/// When `path` is no folder.
+pub(in crate::api) fn folder(path: &Path) -> Result<PathBuf, String> {
+    let folder = path
+        .canonicalize()
+        .map_err(|e| format!("{} cannot be opened: {e}", path.display()))?;
+    if folder.is_dir() {
+        Ok(folder)
+    } else {
+        Err(format!("{} is not a folder", path.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use concinnity_testing::TempTree;
+
+    use super::*;
+    use crate::config::FILE;
+
+    fn live(dir: &TempTree) -> LiveConfig {
+        LiveConfig::new(ToolConfig::default(), Some(dir.join(FILE)))
+    }
+
+    #[test]
+    fn a_change_is_kept_and_mcp_follows_it_at_once() {
+        let dir = TempTree::new();
+        let config = live(&dir);
+        assert!(config.admits_mcp());
+        let changed = config
+            .change(&json!({ "mcp": false, "graphics_api": "vulkan" }))
+            .unwrap();
+        assert!(!changed.mcp && !config.admits_mcp());
+        assert_eq!(ToolConfig::load_named(&dir.join(FILE)).unwrap(), changed);
+        assert_eq!(config.values()["graphics_api"], "vulkan");
+    }
+
+    #[test]
+    fn a_change_the_config_cannot_take_leaves_it_as_it_was() {
+        let dir = TempTree::new();
+        let config = live(&dir);
+        for patch in [
+            json!({ "prot": 9000 }),
+            json!({ "mcp": "no" }),
+            json!({ "graphics_api": "glide" }),
+            json!({ "projects": [dir.join("missing")] }),
+            json!(["mcp"]),
+        ] {
+            assert!(config.change(&patch).is_err(), "{patch}");
+        }
+        assert_eq!(
+            config.values(),
+            serde_json::to_value(ToolConfig::default()).unwrap()
+        );
+        assert!(!dir.join(FILE).exists());
+    }
+
+    #[test]
+    fn projects_are_kept_by_their_canonical_folders() {
+        let dir = TempTree::new();
+        dir.write("arena/app.jsonl", b"");
+        let config = live(&dir);
+        let roundabout = dir.join("arena").join("..").join("arena");
+        let changed = config.change(&json!({ "projects": [roundabout] })).unwrap();
+        let arena = dir.join("arena").canonicalize().unwrap();
+        assert_eq!(changed.projects, std::slice::from_ref(&arena));
+        let kept = ToolConfig::load_named(&dir.join(FILE)).unwrap();
+        assert_eq!(kept.projects, [arena]);
+        let file = json!({ "projects": [dir.join("arena/app.jsonl")] });
+        assert!(config.change(&file).is_err());
+    }
+
+    #[test]
+    fn a_project_is_remembered_once() {
+        let dir = TempTree::new();
+        let config = live(&dir);
+        config.remember(&dir.join("arena")).unwrap();
+        config.remember(&dir.join("arena")).unwrap();
+        let kept = ToolConfig::load_named(&dir.join(FILE)).unwrap();
+        assert_eq!(kept.projects, [dir.join("arena")]);
+    }
+
+    #[test]
+    fn with_nowhere_to_keep_it_nothing_changes() {
+        let config = LiveConfig::new(ToolConfig::default(), None);
+        assert!(config.change(&json!({ "mcp": false })).is_err());
+        assert!(config.admits_mcp());
+        assert!(config.describe()["path"].is_null());
+        assert_eq!(config.describe()["fields"][0]["name"], "mcp");
+    }
+}

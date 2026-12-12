@@ -1,0 +1,155 @@
+// What the page knows from the server's feed: the calls every client made, the
+// log, the session, the MCP clients that greeted the server, the config and the
+// project folders. Each event the server sends is folded in by `reduce`.
+
+export type Source = "ui" | "mcp";
+
+export interface LoggedError {
+  key: string;
+  message: string;
+  count: number;
+}
+
+// A session as `session-status` reports it.
+export interface SessionStatus {
+  open: boolean;
+  world?: string;
+  project?: string;
+  graphics_api?: string;
+  graphics_validation?: boolean;
+  frame?: number;
+  end?: string;
+  ended?: string;
+  errors?: LoggedError[];
+}
+
+export type FeedEvent =
+  | {
+      kind: "call";
+      id: number;
+      source: Source;
+      name: string;
+      arguments: Record<string, unknown>;
+      at: number;
+    }
+  | { kind: "answer"; id: number; ok: boolean; reply: unknown; ms: number }
+  | { kind: "session"; status: SessionStatus }
+  | { kind: "log"; level: string; target: string; message: string; at: number }
+  | { kind: "client"; name: string; version: string; at: number }
+  | { kind: "config"; values: Record<string, unknown> }
+  | { kind: "projects"; folders: string[] };
+
+export interface CallEntry {
+  id: number;
+  source: Source;
+  name: string;
+  arguments: Record<string, unknown>;
+  at: number;
+  answer?: { ok: boolean; reply: unknown; ms: number };
+}
+
+export interface LogEntry {
+  seq: number;
+  level: string;
+  target: string;
+  message: string;
+  at: number;
+}
+
+export interface ClientEntry {
+  name: string;
+  version: string;
+  first: number;
+  last: number;
+  greetings: number;
+}
+
+export interface FeedState {
+  calls: CallEntry[];
+  logs: LogEntry[];
+  clients: ClientEntry[];
+  session: SessionStatus | null;
+  config: Record<string, unknown> | null;
+  projects: string[] | null;
+  seq: number;
+}
+
+export const MAX_CALLS = 500;
+export const MAX_LOGS = 1000;
+
+export const EMPTY: FeedState = {
+  calls: [],
+  logs: [],
+  clients: [],
+  session: null,
+  config: null,
+  projects: null,
+  seq: 0,
+};
+
+export type Action =
+  | { type: "event"; event: FeedEvent }
+  // A new connection, which replays the server's kept events.
+  | { type: "fresh" }
+  // What the page read itself, outside the feed.
+  | { type: "known"; patch: Partial<Pick<FeedState, "session" | "config" | "projects">> };
+
+export function reduce(state: FeedState, action: Action): FeedState {
+  switch (action.type) {
+    case "fresh":
+      return { ...state, calls: [], logs: [], clients: [] };
+    case "known":
+      return { ...state, ...action.patch };
+    case "event":
+      return apply(state, action.event);
+  }
+}
+
+function apply(state: FeedState, event: FeedEvent): FeedState {
+  switch (event.kind) {
+    case "call": {
+      const call = { id: event.id, source: event.source, name: event.name, arguments: event.arguments, at: event.at };
+      return { ...state, calls: capped([...state.calls, call], MAX_CALLS) };
+    }
+    case "answer": {
+      const at = state.calls.findLastIndex((call) => call.id === event.id);
+      if (at === -1) return state;
+      const calls = state.calls.slice();
+      calls[at] = { ...calls[at], answer: { ok: event.ok, reply: event.reply, ms: event.ms } };
+      return { ...state, calls };
+    }
+    case "session":
+      return { ...state, session: event.status };
+    case "log": {
+      const line = { seq: state.seq, level: event.level, target: event.target, message: event.message, at: event.at };
+      const logs = capped([...state.logs, line], MAX_LOGS);
+      return { ...state, logs, seq: state.seq + 1 };
+    }
+    case "client":
+      return { ...state, clients: greeted(state.clients, event) };
+    case "config":
+      return { ...state, config: event.values };
+    case "projects":
+      return { ...state, projects: event.folders };
+  }
+}
+
+function greeted(clients: ClientEntry[], event: { name: string; version: string; at: number }) {
+  const known = clients.find((c) => c.name === event.name && c.version === event.version);
+  if (!known) {
+    const client = { name: event.name, version: event.version, first: event.at, last: event.at, greetings: 1 };
+    return [...clients, client];
+  }
+  return clients.map((c) =>
+    c === known ? { ...c, last: event.at, greetings: c.greetings + 1 } : c,
+  );
+}
+
+function capped<T>(items: T[], max: number): T[] {
+  return items.length > max ? items.slice(items.length - max) : items;
+}
+
+// The log lines a reload wrote, newest last.
+export function reloads(logs: LogEntry[]): LogEntry[] {
+  return logs.filter((line) => line.target.includes("hot_reload"));
+}

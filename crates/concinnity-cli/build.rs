@@ -6,7 +6,8 @@
 //! read the commit and date baked in here.
 //!
 //! And gathers the UI's files for the server to serve, gzipped: the built UI in
-//! `ui/dist`, or the placeholder page when the checkout has none.
+//! `ui/dist` (written there by the app in `apps/web`), or the placeholder page
+//! when the checkout has none.
 
 use std::fmt::Write as _;
 use std::io::Write as _;

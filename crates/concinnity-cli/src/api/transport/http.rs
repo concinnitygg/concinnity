@@ -67,7 +67,10 @@ fn answer<E: Executor>(server: &Server<E>, body: &str) -> Result<Option<Value>, 
 }
 
 /// The JSON-RPC message a request carries, or the status that refuses it.
-fn read_body<R: BufRead>(head: &Head, input: &mut R) -> Result<String, (u16, &'static str)> {
+pub(in crate::api) fn read_body<R: BufRead>(
+    head: &Head,
+    input: &mut R,
+) -> Result<String, (u16, &'static str)> {
     let length = match head.header("content-length").map(str::parse::<usize>) {
         Some(Ok(length)) => length,
         Some(Err(_)) => return Err((400, "the Content-Length is not a number")),

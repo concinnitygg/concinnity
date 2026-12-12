@@ -1,0 +1,187 @@
+//! What the server tells the UI as it happens: each tool call and its answer,
+//! the session opening and closing, the log, and the MCP clients that greet it.
+//! Each event goes to every subscriber, and the most recent are kept for one
+//! that subscribes later.
+//!
+//!   event    the events, as each subscriber reads them
+//!   watched  an executor that reports every call it carries out
+
+mod event;
+mod watched;
+
+use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+pub(in crate::api) use event::{Event, Source, now};
+pub(in crate::api) use watched::Watched;
+
+// How many events a new subscriber is handed first, and at most how many bytes
+// they hold.
+const BACKLOG: usize = 1000;
+const BACKLOG_BYTES: usize = 4 << 20;
+
+// How many events wait for a subscriber before it is dropped as too slow.
+const QUEUE: usize = 1024;
+
+/// One event, as JSON.
+pub(in crate::api) type Text = Arc<str>;
+
+/// The events, handed to everything that subscribed. Copies share them.
+#[derive(Clone, Default)]
+pub(in crate::api) struct Feed(Arc<Mutex<Hub>>);
+
+#[derive(Default)]
+struct Hub {
+    backlog: VecDeque<Text>,
+    backlog_bytes: usize,
+    subscribers: Vec<SyncSender<Text>>,
+    calls: u64,
+}
+
+/// What a subscriber is handed: the events kept from before, then each new one.
+pub(in crate::api) struct Subscription {
+    pub(in crate::api) backlog: Vec<Text>,
+    pub(in crate::api) events: Receiver<Text>,
+}
+
+impl Feed {
+    /// Hand `event` to every subscriber. One that has fallen too far behind is
+    /// dropped, and finds its events end.
+    pub(in crate::api) fn publish(&self, event: &Event<'_>) {
+        let text: Text = match serde_json::to_string(event) {
+            Ok(text) => text.into(),
+            // An event is plain data; it cannot fail to serialize.
+            Err(_) => return,
+        };
+        let mut hub = self.lock();
+        hub.keep(Arc::clone(&text));
+        hub.subscribers
+            .retain(|subscriber| match subscriber.try_send(Arc::clone(&text)) {
+                Ok(()) => true,
+                Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
+            });
+    }
+
+    /// The events kept so far, and each one published from now on.
+    pub(in crate::api) fn subscribe(&self) -> Subscription {
+        let (sender, events) = sync_channel(QUEUE);
+        let mut hub = self.lock();
+        hub.subscribers.push(sender);
+        Subscription {
+            backlog: hub.backlog.iter().cloned().collect(),
+            events,
+        }
+    }
+
+    /// A number no other call this feed reported has.
+    pub(in crate::api) fn next_call(&self) -> u64 {
+        let mut hub = self.lock();
+        hub.calls += 1;
+        hub.calls
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Hub> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Hub {
+    // Keep `text` for later subscribers, letting the oldest go past either cap.
+    fn keep(&mut self, text: Text) {
+        self.backlog_bytes += text.len();
+        self.backlog.push_back(text);
+        while self.backlog.len() > BACKLOG || self.backlog_bytes > BACKLOG_BYTES {
+            let Some(oldest) = self.backlog.pop_front() else {
+                break;
+            };
+            self.backlog_bytes -= oldest.len();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn config(port: u16) -> Event<'static> {
+        Event::Config {
+            values: json!({ "port": port }),
+        }
+    }
+
+    fn port(text: &Text) -> Value {
+        serde_json::from_str::<Value>(text).unwrap()["values"]["port"].clone()
+    }
+
+    #[test]
+    fn a_subscriber_gets_what_was_kept_and_then_each_new_event() {
+        let feed = Feed::default();
+        feed.publish(&config(1));
+        let subscription = feed.subscribe();
+        feed.publish(&config(2));
+        let kept: Vec<Value> = subscription.backlog.iter().map(port).collect();
+        assert_eq!(kept, [json!(1)]);
+        assert_eq!(port(&subscription.events.try_recv().unwrap()), json!(2));
+        assert!(subscription.events.try_recv().is_err());
+    }
+
+    #[test]
+    fn only_the_most_recent_events_are_kept() {
+        let feed = Feed::default();
+        for n in 0..=BACKLOG {
+            feed.publish(&config(u16::try_from(n).unwrap()));
+        }
+        let backlog = feed.subscribe().backlog;
+        assert_eq!(backlog.len(), BACKLOG);
+        assert_eq!(port(&backlog[0]), json!(1));
+    }
+
+    #[test]
+    fn the_kept_events_fit_in_their_bytes() {
+        let feed = Feed::default();
+        let large = |n: u8| Event::Config {
+            values: json!({ "port": n, "pad": "x".repeat(BACKLOG_BYTES / 3) }),
+        };
+        for n in 0..4 {
+            feed.publish(&large(n));
+        }
+        let backlog = feed.subscribe().backlog;
+        let ports: Vec<Value> = backlog.iter().map(port).collect();
+        assert_eq!(ports, [json!(2), json!(3)]);
+        assert_eq!(
+            feed.lock().backlog_bytes,
+            backlog.iter().map(|text| text.len()).sum::<usize>()
+        );
+        feed.publish(&Event::Config {
+            values: json!("x".repeat(BACKLOG_BYTES)),
+        });
+        assert!(feed.subscribe().backlog.is_empty(), "too large to keep");
+    }
+
+    #[test]
+    fn a_subscriber_that_falls_behind_or_leaves_is_dropped() {
+        let feed = Feed::default();
+        let slow = feed.subscribe();
+        let gone = feed.subscribe();
+        drop(gone.events);
+        for _ in 0..=QUEUE {
+            feed.publish(&config(0));
+        }
+        assert!(feed.lock().subscribers.is_empty());
+        let mut received = 0;
+        while slow.events.recv().is_ok() {
+            received += 1;
+        }
+        assert_eq!(received, QUEUE, "its events end once it is dropped");
+    }
+
+    #[test]
+    fn each_call_is_numbered_once() {
+        let feed = Feed::default();
+        let copy = feed.clone();
+        assert_eq!([feed.next_call(), copy.next_call()], [1, 2]);
+    }
+}

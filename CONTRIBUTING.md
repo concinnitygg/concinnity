@@ -136,6 +136,28 @@ cargo test --locked --all-features --doc --workspace
 cargo xtask docs --check
 ```
 
+It also checks and builds the web UI, which needs Node:
+
+```sh
+npm --prefix apps/web ci
+npm --prefix apps/web run check
+```
+
+## Web UI
+
+The browser UI that `concinnity` serves is a React app in `apps/web`. Its build
+lands in `crates/concinnity-cli/ui/dist`, which the CLI embeds; a build without
+it serves a placeholder page. To build it in:
+
+```sh
+npm --prefix apps/web ci
+npm --prefix apps/web run build
+```
+
+To work on it with hot reload, run `npm --prefix apps/web run dev` and
+`concinnity serve --dev` on the default port, then open the address the server
+prints.
+
 ## Reference docs
 
 The asset, command line and API pages under `docs/` are generated from the

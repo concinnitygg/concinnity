@@ -1,0 +1,73 @@
+/* A rendered reference page. */
+
+.doc-article {
+  max-width: 860px;
+  line-height: 1.65;
+}
+
+.doc-article h1,
+.doc-article h2,
+.doc-article h3 {
+  color: var(--text-bright);
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.doc-article h1 {
+  font-size: 24px;
+  margin: 0 0 16px;
+}
+
+.doc-article h2 {
+  font-size: 18px;
+  margin: 28px 0 10px;
+}
+
+.doc-article h3 {
+  font-size: 15px;
+  margin: 20px 0 8px;
+}
+
+.doc-article a {
+  color: #93bda1;
+}
+
+.doc-article a:hover {
+  color: var(--accent);
+}
+
+.doc-article :not(pre) > code {
+  padding: 1px 5px;
+  background: var(--code-bg);
+  border-radius: 4px;
+}
+
+.doc-article pre {
+  padding: 12px 14px;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-x: auto;
+}
+
+.doc-article table {
+  margin: 12px 0;
+}
+
+.doc-article-toolbar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.doc-copy-btn {
+  font-size: 12px;
+  border-radius: 999px;
+}
+
+.doc-copy-btn.is-copied {
+  color: var(--accent);
+}
+
+.doc-copy-btn.is-error {
+  color: var(--error);
+}

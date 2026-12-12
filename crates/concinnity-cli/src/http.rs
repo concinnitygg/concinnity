@@ -177,6 +177,16 @@ pub(crate) fn write_head<W: Write>(
     )
 }
 
+/// Write a response head for a body that goes on until the connection closes,
+/// which the caller writes after it.
+pub(crate) fn write_open_head<W: Write>(output: &mut W, fields: &str) -> io::Result<()> {
+    write!(
+        output,
+        "HTTP/1.1 200 OK\r\nServer: {SERVER}\r\n{COMMON_FIELDS}{fields}Connection: close\r\n\r\n"
+    )?;
+    output.flush()
+}
+
 /// Write a whole response whose body is `text`, plain text for a person.
 pub(crate) fn write_text<W: Write>(
     output: &mut W,
@@ -202,6 +212,7 @@ fn reason(code: u16) -> &'static str {
         411 => "Length Required",
         413 => "Payload Too Large",
         431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
         503 => "Service Unavailable",
         _ => "Error",
     }

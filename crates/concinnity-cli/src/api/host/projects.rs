@@ -25,21 +25,27 @@ impl Projects {
         projects
     }
 
-    /// Let sessions open `folder`.
+    /// Let sessions open `folder`, and say whether they could not before.
     ///
     /// # Errors
     ///
     /// When `folder` is not a folder.
-    pub(in crate::api) fn add(&self, folder: &Path) -> io::Result<()> {
+    pub(in crate::api) fn add(&self, folder: &Path) -> io::Result<bool> {
         let folder = folder.canonicalize()?;
         if !folder.is_dir() {
             return Err(io::Error::new(io::ErrorKind::NotADirectory, "not a folder"));
         }
         let mut known = self.lock();
-        if !known.contains(&folder) {
+        let new = !known.contains(&folder);
+        if new {
             known.push(folder);
         }
-        Ok(())
+        Ok(new)
+    }
+
+    /// Every folder a session may open, in the order each was added.
+    pub(in crate::api) fn folders(&self) -> Vec<PathBuf> {
+        self.lock().clone()
     }
 
     /// Whether a session may open `folder`: it is one of these, not a folder
@@ -87,8 +93,16 @@ mod tests {
         dir.write("arena/app.jsonl", b"");
         let projects = Projects::new([dir.join("missing")]);
         let shared = projects.clone();
-        shared.add(&dir.join("arena")).unwrap();
+        assert!(shared.add(&dir.join("arena")).unwrap());
+        assert!(
+            !shared.add(&dir.join("arena/../arena")).unwrap(),
+            "known already"
+        );
         assert!(projects.admits(&dir.join("arena")));
+        assert_eq!(
+            projects.folders(),
+            [dir.join("arena").canonicalize().unwrap()]
+        );
         assert!(shared.add(&dir.join("arena/app.jsonl")).is_err());
         assert!(shared.add(&dir.join("missing")).is_err());
     }

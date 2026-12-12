@@ -1,6 +1,6 @@
 //! The client end of the HTTP transport: one message posted to a running
-//! server's `/mcp`, with its token and the folder this process was started in,
-//! and the answer checked for the server's proof.
+//! server's `/mcp` or `/open`, with its token and the folder this process was
+//! started in, and the answer checked for the server's proof.
 
 use std::io::{self, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -31,14 +31,28 @@ pub(in crate::api) struct Client {
 }
 
 impl Client {
-    /// Post `message` and read the answer, waiting at most `patience` for the
-    /// connection and each read when it is given.
+    /// Post `message` to MCP and read the answer, waiting at most `patience`
+    /// for the connection and each read when it is given.
     ///
     /// # Errors
     ///
     /// When the server cannot be reached or its answer cannot be read.
     pub(in crate::api) fn post(
         &self,
+        message: &str,
+        patience: Option<Duration>,
+    ) -> io::Result<Answer> {
+        self.post_to(MCP_PATH, message, patience)
+    }
+
+    /// Post `message` to `path`, as `post` does to MCP.
+    ///
+    /// # Errors
+    ///
+    /// When the server cannot be reached or its answer cannot be read.
+    pub(in crate::api) fn post_to(
+        &self,
+        path: &str,
         message: &str,
         patience: Option<Duration>,
     ) -> io::Result<Answer> {
@@ -54,7 +68,7 @@ impl Client {
         });
         write!(
             stream,
-            "POST {MCP_PATH} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\n\
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\n\
              {project}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{message}",
             self.port,
             self.secrets.token.as_str(),

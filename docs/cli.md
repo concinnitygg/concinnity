@@ -333,10 +333,11 @@ Run the Concinnity server for this folder
 
 Starts the server that hosts sessions on this machine and prints its
 page's address. When one is already running, this folder joins it
-instead and its address is printed. A bare `concinnity` on a terminal
-does the same and opens the page in a browser. MCP clients reach the
-same server through `concinnity mcp`. Only this machine reaches the
-server, and only with the token in the page's address. The graphics
+instead. A bare `concinnity` on a terminal does the same and has the
+server open its page in a browser. MCP clients reach the same server
+through `concinnity mcp`. Only this machine reaches the server, and
+only the page it opens or the address it prints reaches the page's
+calls. The graphics
 flags hold for every session of a server this starts; one already
 running keeps its own until it is restarted.
 
