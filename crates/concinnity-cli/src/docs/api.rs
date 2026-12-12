@@ -62,11 +62,14 @@ Each is a Model Context Protocol (MCP) tool. An MCP client spawns
 [`concinnity mcp`](cli.md#concinnity-mcp) and speaks to it over stdin and
 stdout. Any HTTP client can post a call to the server's `/mcp` with its token.
 The server records its port and token in `server.json` in the tool's per-user
-folder, and the token changes each time it starts:
+folder: `~/Library/Application Support/concinnity` on macOS,
+`${{XDG_DATA_HOME:-~/.local/share}}/concinnity` on Linux and
+`%LOCALAPPDATA%\\concinnity` on Windows. The token changes each time it starts:
 
 ```sh
-PORT=$(jq .port server.json)
-TOKEN=$(jq -r .token server.json)
+RECORD=\"$HOME/Library/Application Support/concinnity/server.json\"
+PORT=$(jq .port \"$RECORD\")
+TOKEN=$(jq -r .token \"$RECORD\")
 {posts}
 ```
 

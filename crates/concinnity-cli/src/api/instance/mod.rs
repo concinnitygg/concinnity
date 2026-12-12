@@ -4,9 +4,9 @@
 //! The host runs on this thread, since a session's window needs the main one.
 //! The router answers HTTP beside it: the UI's page, and MCP for a client with
 //! the server's token. `concinnity mcp` speaks MCP over stdio to the client
-//! that spawned it, carried to the running server when there is one, so a
-//! person watches the session the client drives; otherwise it hosts sessions
-//! itself, and records itself so a bare `concinnity` can open its page.
+//! that spawned it, carried to the running server when there is one, so every
+//! client shares its sessions; otherwise it hosts sessions itself, and records
+//! itself so a bare `concinnity` can open its page.
 //!
 //!   record   server.json, how a command finds the running server
 //!   browser  opening the page
@@ -58,21 +58,33 @@ impl Hosting {
 ///
 /// # Errors
 ///
-/// When the server's port cannot be bound or its record cannot be written, or
-/// `dev` asks a running server that does not answer Vite's dev server.
+/// When the server's port cannot be bound or its record cannot be written,
+/// `dev` asks a running server that does not answer Vite's dev server, or the
+/// running server does not take the folder.
 pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) -> io::Result<()> {
     crate::log::install(hosting.launch.quiet);
     let record = crate::per_user::file(record::FILE)?;
     let startup = record::startup(&record)?;
-    if let Some(running) = record::running(&record, tree.content_root()) {
-        let (port, token) = (running.client.port, &running.client.secrets.token);
+    if let Some(mut running) = record::running(&record) {
+        drop(startup);
+        let port = running.client.port;
         if dev && !running.dev {
             return Err(io::Error::other(format!(
                 "the Concinnity server running on port {port} does not answer Vite's dev \
                  server; stop it and run `concinnity serve --dev`"
             )));
         }
-        let url = page(port, token, dev);
+        let folder = tree.content_root();
+        running.join(folder).map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                format!(
+                    "the Concinnity server running on port {port} did not take {}: {e}",
+                    folder.display()
+                ),
+            )
+        })?;
+        let url = page(port, &running.client.secrets.token, dev);
         println!("Concinnity is already running at {url}");
         if open && !dev {
             show(&url);
@@ -124,12 +136,11 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, tree: &StateTree) -> io::
         crate::per_user::dir().map(|dir| dir.join(record::FILE))
     };
     let startup = record.as_deref().map(record::startup).transpose()?;
-    if let Some(running) = record
-        .as_deref()
-        .and_then(|record| record::running(record, &folder))
-    {
+    if let Some(running) = record.as_deref().and_then(record::running) {
         drop(startup);
-        let client = running.client;
+        // Each message names the folder, so the server takes it with the first.
+        let mut client = running.client;
+        client.project = Some(folder.clone());
         let post = move |message: &str| client.post(message, None);
         forward::serve(post, &folder, io::stdin().lock(), io::stdout());
         return Ok(());

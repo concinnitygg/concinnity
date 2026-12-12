@@ -212,12 +212,13 @@ pub(crate) enum Commands {
     /// Run the Concinnity server for this folder
     ///
     /// Starts the server that hosts sessions on this machine and prints its
-    /// page's address, or the address of the one already running. A bare
-    /// `concinnity` on a terminal does the same and opens the page in a
-    /// browser. MCP clients reach the same server through `concinnity mcp`,
-    /// so the page shows the sessions they drive. Only this machine reaches
-    /// the server, and only with the token in the page's address. The
-    /// graphics flags hold for every session.
+    /// page's address. When one is already running, this folder joins it
+    /// instead and its address is printed. A bare `concinnity` on a terminal
+    /// does the same and opens the page in a browser. MCP clients reach the
+    /// same server through `concinnity mcp`. Only this machine reaches the
+    /// server, and only with the token in the page's address. The graphics
+    /// flags hold for every session of a server this starts; one already
+    /// running keeps its own until it is restarted.
     ///
     /// ```sh
     /// concinnity serve
@@ -231,12 +232,11 @@ pub(crate) enum Commands {
     ///
     /// An MCP client spawns it and speaks JSON-RPC to it over stdin and
     /// stdout; it ends when the client closes stdin. It drives the server
-    /// `concinnity` runs, so the page shows what the client does, or hosts
-    /// sessions itself when none is running. A session opens the folder it
-    /// was started in unless it names another the server knows. Its tools
-    /// open, inspect, edit and drive an application, one session at a time,
-    /// and `docs/api.md` lists them. The graphics flags hold for the sessions
-    /// it hosts itself.
+    /// `concinnity` runs, or hosts sessions itself when none is running. A
+    /// session opens the folder it was started in unless it names another the
+    /// server knows. Its tools open, inspect, edit and drive an application,
+    /// one session at a time, and `docs/api.md` lists them. The graphics
+    /// flags hold for the sessions it hosts itself.
     ///
     /// ```sh
     /// concinnity mcp

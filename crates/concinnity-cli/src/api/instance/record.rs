@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::api::router::token::{Secrets, Token};
-use crate::api::transport::client::Client;
+use crate::api::transport::client::{Answer, Client};
 
 /// The record's file, in the tool's per-user folder.
 pub(super) const FILE: &str = "server.json";
@@ -21,6 +21,9 @@ pub(super) const FILE: &str = "server.json";
 const PATIENCE: Duration = Duration::from_secs(2);
 
 const PING: &str = r#"{"jsonrpc":"2.0","id":0,"method":"ping"}"#;
+
+// The status a server answers a folder it will not take with.
+const REFUSED: u16 = 400;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Fields {
@@ -39,13 +42,34 @@ pub(super) struct Running {
     pub(super) dev: bool,
 }
 
+impl Running {
+    /// Let the server's sessions open `folder`, the one this command was
+    /// started in.
+    ///
+    /// # Errors
+    ///
+    /// When the server cannot be reached, no longer proves itself, or refuses
+    /// the folder.
+    pub(super) fn join(&mut self, folder: &Path) -> io::Result<()> {
+        self.client.project = Some(folder.to_path_buf());
+        match self.client.post(PING, Some(PATIENCE))? {
+            Answer { proven: false, .. } => Err(io::Error::other("another server answered")),
+            Answer {
+                code: REFUSED,
+                body,
+                ..
+            } => Err(io::Error::other(body)),
+            Answer { .. } => Ok(()),
+        }
+    }
+}
+
 /// The server the record at `path` names, when it is running: it takes the
-/// recorded token and answers with the recorded proof. Once it has, its
-/// sessions may open `folder`, the one this command was started in.
-pub(super) fn running(path: &Path, folder: &Path) -> Option<Running> {
+/// recorded token and answers with the recorded proof.
+pub(super) fn running(path: &Path) -> Option<Running> {
     let text = std::fs::read_to_string(path).ok()?;
     let fields: Fields = serde_json::from_str(&text).ok()?;
-    let mut client = Client {
+    let client = Client {
         port: fields.port,
         secrets: Secrets {
             token: Token::from_hex(fields.token),
@@ -53,15 +77,8 @@ pub(super) fn running(path: &Path, folder: &Path) -> Option<Running> {
         },
         project: None,
     };
-    // The folder goes only to the server that proved itself.
-    if !client.post(PING, Some(PATIENCE)).ok()?.proven {
-        return None;
-    }
-    client.project = Some(folder.to_path_buf());
-    if let Err(e) = client.post(PING, Some(PATIENCE)) {
-        tracing::warn!("the running server did not take {}: {e}", folder.display());
-    }
-    Some(Running {
+    let answer = client.post(PING, Some(PATIENCE)).ok()?;
+    answer.proven.then_some(Running {
         client,
         dev: fields.dev,
     })
@@ -203,13 +220,15 @@ mod tests {
         let secrets = Secrets::generate().unwrap();
         let (port, heads) = answering("200 OK", proof(&secrets));
         let claim = claim(&path, port, &secrets, true).unwrap();
-        let running = running(&path, dir.path()).expect("the server answers");
+        let mut running = running(&path).expect("the server answers");
         assert_eq!(
-            (running.client.port, running.client.secrets, running.dev),
-            (port, secrets, true)
+            (running.client.port, &running.client.secrets, running.dev),
+            (port, &secrets, true)
         );
+        assert_eq!(folders(&heads), [None], "finding it names no folder");
+        running.join(dir.path()).unwrap();
         let folder = encode_field(&dir.path().to_string_lossy());
-        assert_eq!(folders(&heads), [None, Some(folder)]);
+        assert_eq!(folders(&heads), [Some(folder)]);
         drop(claim);
         assert!(!path.exists());
     }
@@ -227,13 +246,36 @@ mod tests {
         ] {
             let (port, heads) = answering(status, fields.clone());
             let _claim = claim(&path, port, &secrets, false).unwrap();
-            assert!(
-                running(&path, dir.path()).is_none(),
-                "{status} with {fields:?}"
-            );
-            assert_eq!(folders(&heads), [None], "the folder never reaches it");
+            assert!(running(&path).is_none(), "{status} with {fields:?}");
+            assert_eq!(folders(&heads), [None]);
         }
-        assert!(running(&dir.join("missing.json"), dir.path()).is_none());
+        assert!(running(&dir.join("missing.json")).is_none());
+    }
+
+    #[test]
+    fn a_folder_is_taken_unless_it_is_refused_or_the_server_is_gone() {
+        let dir = TempTree::new();
+        let secrets = Secrets::generate().unwrap();
+        let joins = |port: u16| {
+            let mut running = Running {
+                client: Client {
+                    port,
+                    secrets: secrets.clone(),
+                    project: None,
+                },
+                dev: false,
+            };
+            running.join(dir.path()).is_ok()
+        };
+        let (mcp_off, _heads) = answering("403 Forbidden", proof(&secrets));
+        assert!(joins(mcp_off), "a server with MCP off still takes it");
+        let (refusing, _refused) = answering("400 Bad Request", proof(&secrets));
+        assert!(!joins(refusing));
+        let (squatter, _squatted) = answering("200 OK", String::new());
+        assert!(!joins(squatter));
+        let gone = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let gone = gone.local_addr().unwrap().port();
+        assert!(!joins(gone));
     }
 
     #[test]

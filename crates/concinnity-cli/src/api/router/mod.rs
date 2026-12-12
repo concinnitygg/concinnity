@@ -95,6 +95,20 @@ impl<E: Executor> Router<E> {
             );
         }
         let proven = self.proven.as_str();
+        // Naming a folder is for any token holder, whether or not MCP is on.
+        if let Some(named) = head.header(PROJECT_HEADER) {
+            let added = decode_field(named)
+                .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
+                .and_then(|folder| self.projects.add(Path::new(&folder)));
+            if let Err(e) = added {
+                return write_text(
+                    output,
+                    400,
+                    proven,
+                    &format!("the folder cannot be opened: {e}"),
+                );
+            }
+        }
         if !self.mcp_on {
             return write_text(
                 output,
@@ -106,14 +120,6 @@ impl<E: Executor> Router<E> {
         if head.method != "POST" {
             let fields = format!("{proven}Allow: POST\r\n");
             return write_text(output, 405, &fields, "MCP takes a POST");
-        }
-        if let Some(named) = head.header(PROJECT_HEADER) {
-            let added = decode_field(named)
-                .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
-                .and_then(|folder| self.projects.add(Path::new(&folder)));
-            if let Err(e) = added {
-                tracing::warn!("an MCP client's folder {named} is not a project: {e}");
-            }
         }
         super::transport::http::serve(&self.mcp, &head, proven, input, output)
     }
@@ -270,6 +276,29 @@ mod tests {
         assert!(!fixture.projects.admits(&dir.join("arena")));
         fixture.post(&format!("{}{named}", fixture.bearer()));
         assert!(fixture.projects.admits(&dir.join("arena")));
+    }
+
+    #[test]
+    fn a_folder_is_taken_with_mcp_off_and_a_bad_one_refused() {
+        let fixture = fixture(false);
+        let dir = TempTree::new();
+        dir.write("arena/app.jsonl", b"");
+        let folder = crate::http::encode_field(&dir.join("arena").to_string_lossy());
+        let response = fixture.post(&format!(
+            "{}{PROJECT_HEADER}: {folder}\r\n",
+            fixture.bearer()
+        ));
+        assert_eq!(status(&response), "403", "{response}");
+        assert!(fixture.projects.admits(&dir.join("arena")));
+        for bad in [
+            dir.join("missing").to_string_lossy().into_owned(),
+            "%zz".to_string(),
+        ] {
+            let named = format!("{PROJECT_HEADER}: {bad}\r\n");
+            let response = fixture.post(&format!("{}{named}", fixture.bearer()));
+            assert_eq!(status(&response), "400", "{response}");
+            assert!(fixture.proven(&response), "{response}");
+        }
     }
 
     #[test]
