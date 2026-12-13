@@ -33,7 +33,7 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
     Tool {
         name: "session-open",
         topic: Topic::Session,
-        description: "Open a session and draw its first frame: a .jsonl file compiled in memory and reloaded as its files change, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks.",
+        description: "Open a session and draw its first frame: a .jsonl file compiled in memory and reloaded as its files change, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, unless `play` is set.",
         access: Access::Mutating,
         params: &[
             optional(
@@ -80,6 +80,11 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
                 "hud",
                 Kind::Flag,
                 "Show the stats HUD. Defaults to the world's own.",
+            ),
+            optional(
+                "play",
+                Kind::Flag,
+                "Draw frames freely, as `concinnity run` does, for a person to play. Defaults to false.",
             ),
         ],
         run: SessionCall::Open,
@@ -146,6 +151,7 @@ struct OpenArgs {
     graphics_quality: Option<String>,
     vsync: Option<bool>,
     hud: Option<bool>,
+    play: Option<bool>,
 }
 
 /// The session a `session-open` call asks for.
@@ -185,6 +191,7 @@ pub(super) fn spec(args: Args, defaults: &Defaults) -> Result<SessionSpec, Strin
         source,
         window_size,
         launch,
+        play: args.play.unwrap_or(false),
     })
 }
 
@@ -297,6 +304,7 @@ mod tests {
         let spec = open(json!({})).expect("a session");
         assert_eq!(spec.source, Source::App(None));
         assert_eq!(spec.window_size, None);
+        assert!(!spec.play);
         assert_eq!(spec.launch.graphics_validation, Some(true));
     }
 
@@ -310,6 +318,7 @@ mod tests {
             "graphics_quality": "low",
             "vsync": false,
             "hud": false,
+            "play": true,
         }))
         .expect("a session");
         assert_eq!(spec.source, Source::File("arena.jsonl".into()));
@@ -318,6 +327,7 @@ mod tests {
         assert_eq!(spec.launch.graphics_quality, Some(QualityPreset::Low));
         assert_eq!(spec.launch.vsync, Some(false));
         assert_eq!(spec.launch.hud, Some(false));
+        assert!(spec.play);
     }
 
     #[test]

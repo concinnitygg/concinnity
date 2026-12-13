@@ -5,7 +5,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use concinnity_engine::launch::{GRAPHICS_API_VALUES, LaunchArgs};
+use concinnity_engine::launch::LaunchArgs;
 
 /// The file the config is kept in, in the tool's per-user folder.
 pub(crate) const FILE: &str = "config.json";
@@ -47,18 +47,12 @@ impl Default for ToolConfig {
 
 /// How a setting is edited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(tag = "type", content = "choices", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum FieldKind {
     /// On or off.
     Flag,
-    /// On, off, or left to the default.
-    MaybeFlag,
     /// A port number.
     Port,
-    /// One of these, or left to the default.
-    MaybeChoice(&'static [&'static str]),
-    /// A list of folders.
-    Folders,
 }
 
 /// One setting of the config, as a form shows it.
@@ -74,7 +68,7 @@ pub(crate) struct Field {
     pub(crate) live: bool,
 }
 
-/// Every setting of the config, in the order a form shows them.
+/// The settings a form shows, in its order.
 pub(crate) const FIELDS: &[Field] = &[
     Field {
         name: "mcp",
@@ -96,27 +90,6 @@ pub(crate) const FIELDS: &[Field] = &[
         description: "Open this page when a bare concinnity starts the server.",
         kind: FieldKind::Flag,
         live: false,
-    },
-    Field {
-        name: "graphics_api",
-        label: "Graphics API",
-        description: "The graphics API sessions render with. Defaults to this machine's own.",
-        kind: FieldKind::MaybeChoice(GRAPHICS_API_VALUES),
-        live: false,
-    },
-    Field {
-        name: "graphics_validation",
-        label: "Graphics validation",
-        description: "Turn the graphics API's validation on or off. Defaults to on in debug builds.",
-        kind: FieldKind::MaybeFlag,
-        live: false,
-    },
-    Field {
-        name: "projects",
-        label: "Projects",
-        description: "Project folders a session may open, beside the one the server started in.",
-        kind: FieldKind::Folders,
-        live: true,
     },
 ];
 
@@ -285,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn every_setting_has_one_field_in_the_files_order() {
+    fn each_field_names_a_setting_in_the_files_order() {
         let values = serde_json::to_value(ToolConfig::default()).unwrap();
         let keys: Vec<&str> = values
             .as_object()
@@ -294,7 +267,7 @@ mod tests {
             .map(String::as_str)
             .collect();
         let named: Vec<&str> = FIELDS.iter().map(|field| field.name).collect();
-        assert_eq!(keys, named);
+        assert_eq!(keys[..named.len()], named);
     }
 
     #[test]

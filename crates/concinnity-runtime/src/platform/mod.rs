@@ -17,6 +17,7 @@ mod choice;
 pub(crate) mod device;
 
 use concinnity_engine::presentation::text_edit::KeyConvention;
+use concinnity_engine::render::backend::DeviceProbe;
 use std::sync::OnceLock;
 
 use concinnity_core::platform::select::{native_platform, resolve};
@@ -53,6 +54,18 @@ pub fn compiled_set() -> PlatformSet {
 /// useful answer.
 pub fn current() -> Platform {
     CHOICE.current(native())
+}
+
+/// The graphics API [`select`] chose, or `None` before it has. Unlike
+/// [`current`], an early read here is not reported.
+pub fn chosen() -> Option<Platform> {
+    CHOICE.chosen()
+}
+
+/// What the GPU `platform` renders on is and can run, without building the
+/// renderer. `None` when the machine has no GPU `platform` can use.
+pub fn device(platform: Platform) -> Option<DeviceProbe> {
+    device::probe_device_on(platform)
 }
 
 /// Choose the graphics API this process renders with, from `requested` (the
@@ -98,7 +111,7 @@ pub(crate) fn api_status() -> GraphicsApiStatus {
 /// it; when the last launch on it never did, this launch starts on the native
 /// API and drops the choice.
 pub fn select_persisted(tree: Option<&StateTree>) -> Platform {
-    if CHOICE.is_chosen() {
+    if CHOICE.chosen().is_some() {
         return current();
     }
     select(persisted_request(tree))

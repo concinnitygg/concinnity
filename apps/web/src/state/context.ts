@@ -6,7 +6,8 @@ import { EMPTY, type FeedState, type Patch } from "./feed";
 export interface ServerInfo {
   version: string;
   folder: string;
-  mcp: boolean;
+  // When it started, in milliseconds since the epoch.
+  started: number;
 }
 
 export interface Feed {

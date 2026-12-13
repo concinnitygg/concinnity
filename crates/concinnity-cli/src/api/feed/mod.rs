@@ -1,20 +1,17 @@
-//! What the server tells the UI as it happens: each tool call and its answer,
-//! the session opening and closing, the log, and the MCP clients that greet it.
-//! Each event goes to every subscriber, numbered in the order it was published,
-//! and the most recent are kept for one that subscribes later.
+//! What the server tells the UI as it happens: the session opening and closing,
+//! the log, and changes to the config and the projects. Each event goes to
+//! every subscriber, numbered in the order it was published, and the most
+//! recent are kept for one that subscribes later.
 //!
 //!   event    the events, as each subscriber reads them
-//!   watched  an executor that reports every call it carries out
 
 mod event;
-mod watched;
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-pub(in crate::api) use event::{Event, Source, now};
-pub(in crate::api) use watched::Watched;
+pub(in crate::api) use event::{Event, now};
 
 // How many events a new subscriber is handed first, and at most how many bytes
 // they hold.
@@ -36,7 +33,6 @@ struct Hub {
     backlog: VecDeque<Text>,
     backlog_bytes: usize,
     subscribers: Vec<SyncSender<Text>>,
-    calls: u64,
     published: u64,
     // The number of the last event that reported state the page also reads.
     state: u64,
@@ -96,13 +92,6 @@ impl Feed {
     /// numbered up to it.
     pub(in crate::api) fn state_seq(&self) -> u64 {
         self.lock().state
-    }
-
-    /// A number no other call this feed reported has.
-    pub(in crate::api) fn next_call(&self) -> u64 {
-        let mut hub = self.lock();
-        hub.calls += 1;
-        hub.calls
     }
 
     fn lock(&self) -> MutexGuard<'_, Hub> {
@@ -217,51 +206,25 @@ mod tests {
         assert_eq!(first["kind"], "config");
     }
 
-    // Calls, answers and log lines leave the state's number alone, so a read
-    // of the state is not made again for them.
+    // Log lines leave the state's number alone, so a read of the state is not
+    // made again for them.
     #[test]
     fn only_state_events_move_the_state_number() {
         let feed = Feed::default();
         assert_eq!(feed.state_seq(), 0);
         feed.publish(&config(1));
         assert_eq!(feed.state_seq(), 1);
-        let arguments = serde_json::Map::new();
-        feed.publish(&Event::Call {
-            id: 1,
-            source: Source::Ui,
-            name: "session-status",
-            arguments: &arguments,
-            at: 0,
-        });
-        feed.publish(&Event::Answer {
-            id: 1,
-            ok: true,
-            reply: json!({}),
-            ms: 0,
-        });
         feed.publish(&Event::Log {
             level: "INFO",
             target: "t",
             message: "m",
             at: 0,
         });
-        feed.publish(&Event::Client {
-            name: "c",
-            version: "1",
-            at: 0,
-        });
         assert_eq!(feed.state_seq(), 1);
         let status = json!({ "open": false });
         feed.publish(&Event::Session { status: &status });
-        assert_eq!(feed.state_seq(), 6);
+        assert_eq!(feed.state_seq(), 3);
         feed.publish(&Event::Projects { folders: &[] });
-        assert_eq!(feed.state_seq(), 7);
-    }
-
-    #[test]
-    fn each_call_is_numbered_once() {
-        let feed = Feed::default();
-        let copy = feed.clone();
-        assert_eq!([feed.next_call(), copy.next_call()], [1, 2]);
+        assert_eq!(feed.state_seq(), 4);
     }
 }

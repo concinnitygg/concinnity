@@ -1,57 +1,73 @@
 /* A rendered reference page. */
 
 .doc-article {
-  max-width: 860px;
-  line-height: 1.65;
+  max-width: 820px;
+  line-height: 1.7;
+  color: var(--text-dim);
 }
 
 .doc-article h1,
 .doc-article h2,
-.doc-article h3 {
-  color: var(--text-bright);
-  text-transform: none;
-  letter-spacing: normal;
+.doc-article h3,
+.doc-article strong {
+  color: var(--text);
 }
 
 .doc-article h1 {
-  font-size: 24px;
+  font-size: 28px;
+  letter-spacing: -0.03em;
   margin: 0 0 16px;
 }
 
 .doc-article h2 {
-  font-size: 18px;
-  margin: 28px 0 10px;
+  font-size: 19px;
+  margin: 36px 0 10px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
 }
 
 .doc-article h3 {
   font-size: 15px;
-  margin: 20px 0 8px;
+  margin: 24px 0 8px;
 }
 
-.doc-article a {
-  color: #93bda1;
-}
-
-.doc-article a:hover {
-  color: var(--accent);
+.doc-article p {
+  margin: 12px 0;
 }
 
 .doc-article :not(pre) > code {
-  padding: 1px 5px;
-  background: var(--code-bg);
-  border-radius: 4px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface-raised);
+  color: var(--text);
 }
 
 .doc-article pre {
-  padding: 12px 14px;
-  background: var(--code-bg);
+  padding: 14px 16px;
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-small);
+  color: var(--text);
   overflow-x: auto;
 }
 
 .doc-article table {
-  margin: 12px 0;
+  width: 100%;
+  margin: 16px 0;
+  border-collapse: collapse;
+}
+
+.doc-article th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--text-faint);
+}
+
+.doc-article th,
+.doc-article td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
 }
 
 .doc-article-toolbar {
@@ -60,12 +76,14 @@
 }
 
 .doc-copy-btn {
-  font-size: 12px;
+  padding: 3px 12px;
   border-radius: 999px;
+  font-size: 12px;
+  color: var(--text-dim);
 }
 
 .doc-copy-btn.is-copied {
-  color: var(--accent);
+  color: var(--accent-bright);
 }
 
 .doc-copy-btn.is-error {

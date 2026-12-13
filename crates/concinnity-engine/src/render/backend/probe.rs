@@ -65,8 +65,11 @@ impl DeviceCapabilities {
 
 /// What the pre-backend probe learns about the GPU a run would render on,
 /// before the settings that size the renderer resolve.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceProbe {
+    /// The name the driver reports, such as "Apple M3 Max". Empty when it
+    /// reports none.
+    pub name: String,
     /// The coarse performance class the quality tier follows.
     pub profile: GpuProfile,
     /// What the device can run, which clamps the resolved settings.
@@ -76,6 +79,7 @@ pub struct DeviceProbe {
 impl DeviceProbe {
     /// A GPU that classifies as nothing: it clamps nothing.
     pub const UNKNOWN: Self = Self {
+        name: String::new(),
         profile: GpuProfile::UNKNOWN,
         capabilities: DeviceCapabilities::ALL,
     };
@@ -144,9 +148,8 @@ pub enum GpuTier {
 /// A coarse, Copy snapshot of the active GPU's class, queried from the backend
 /// once it is built (mirrors `DeviceCapabilities`). Read at init to choose
 /// sensible default graphics quality; never persisted, re-queried each launch so
-/// it is always correct for the current device + driver. The GPU *name* is
-/// deliberately omitted (it is not `Copy`); a backend exposes the name separately
-/// when a UI needs it.
+/// it is always correct for the current device + driver. The GPU's name is on
+/// [`DeviceProbe`], since it is not `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GpuProfile {
     /// The GPU's vendor.

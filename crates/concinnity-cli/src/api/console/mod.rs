@@ -1,20 +1,22 @@
 //! What the page asks the server beside the tools: the server itself, the
-//! tool's config, the project folders sessions may open, and the reference
-//! docs. MCP clients never reach these, so an agent cannot change what it is
-//! allowed.
+//! machine it runs on, the tool's config, the project folders sessions may
+//! open, and the reference docs. MCP clients never reach these, so an agent
+//! cannot change what it is allowed.
 //!
 //!   config  the tool's config, kept in its file and applied as it changes
 //!   docs    the reference pages this build generates
+//!   host    the machine: its OS, CPU, memory and GPU
 
 pub(in crate::api) mod config;
 mod docs;
+mod host;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::feed::{Event, Feed};
+use super::feed::{Event, Feed, now};
 use super::host::projects::{Grant, Projects};
 use super::transport::server::Methods;
 use crate::config::ToolConfig;
@@ -27,6 +29,8 @@ pub(in crate::api) struct Console {
     feed: Feed,
     // The folder the server started in.
     folder: PathBuf,
+    // When the server started, in milliseconds since the epoch.
+    started: u64,
 }
 
 impl Console {
@@ -41,6 +45,7 @@ impl Console {
             projects,
             feed,
             folder,
+            started: now(),
         }
     }
 
@@ -48,7 +53,7 @@ impl Console {
         json!({
             "version": env!("CARGO_PKG_VERSION"),
             "folder": self.folder.to_string_lossy(),
-            "mcp": self.config.admits_mcp(),
+            "started": self.started,
         })
     }
 
@@ -137,6 +142,7 @@ impl Methods for Console {
     fn answer(&self, method: &str, params: &Value) -> Option<Result<Value, String>> {
         Some(match method {
             "server/info" => Ok(self.info()),
+            "host/info" => Ok(host::info()),
             "feed/state-seq" => Ok(json!(self.feed.state_seq())),
             "config/get" => Ok(self.config.describe()),
             "config/set" => self.set_config(params),
@@ -221,14 +227,14 @@ mod tests {
     }
 
     #[test]
-    fn the_server_says_where_it_started_and_whether_mcp_is_admitted() {
+    fn the_server_says_where_and_when_it_started() {
         let fixture = fixture();
         let info = fixture.ask("server/info", &Value::Null).unwrap();
         assert_eq!(
             info["folder"],
             fixture.dir.join("home").to_string_lossy().as_ref()
         );
-        assert_eq!(info["mcp"], true);
+        assert!(info["started"].as_u64().unwrap() <= now());
     }
 
     #[test]

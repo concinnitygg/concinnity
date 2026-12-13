@@ -1,4 +1,5 @@
-// The page: a bar of tabs and the server's state over the tab the route names.
+// The page: a bar with the brand and the few places to go, over the view the
+// route names.
 
 import { codeRefused, pageToken } from "./api/token";
 import { DOCS } from "./docs/links";
@@ -6,19 +7,16 @@ import { RouterProvider, useRouter } from "./router";
 import { useFeed } from "./state/context";
 import { FeedProvider } from "./state/FeedProvider";
 import { DocsView } from "./views/DocsView";
-import { LogView } from "./views/LogView";
-import { McpView } from "./views/McpView";
-import { SessionView } from "./views/SessionView";
+import { HomeView } from "./views/HomeView";
 import { SettingsView } from "./views/SettingsView";
 import "./App.css";
 import "./docs.css";
 
-const TABS = [
-  { path: "/", label: "Session" },
-  { path: "/log", label: "Log" },
-  { path: "/clients", label: "MCP" },
+const SETTINGS = "/settings";
+
+const LINKS = [
   { path: DOCS, label: "Docs" },
-  { path: "/settings", label: "Settings" },
+  { path: SETTINGS, label: "Settings" },
 ];
 
 export default function App() {
@@ -40,59 +38,37 @@ function Shell() {
     <div className="app">
       <header className="topbar">
         <a className="brand" href="/">
-          <img src="/favicon.svg" alt="" width={20} height={20} />
+          <img src="/favicon.svg" alt="" width={22} height={22} />
           Concinnity
         </a>
-        <nav className="tabs">
-          {TABS.map((tab) => (
-            <a key={tab.path} href={tab.path} className={active(path, tab.path) ? "is-active" : undefined}>
-              {tab.label}
+        <nav className="nav">
+          {LINKS.map((to) => (
+            <a key={to.path} href={to.path} aria-current={within(path, to.path) ? "page" : undefined}>
+              {to.label}
             </a>
           ))}
         </nav>
-        <StatusBar />
       </header>
       <View path={path} />
     </div>
   );
 }
 
-function active(path: string, tab: string): boolean {
-  return tab === "/" ? path === "/" : path === tab || path.startsWith(`${tab}/`);
+function within(path: string, root: string): boolean {
+  return path === root || path.startsWith(`${root}/`);
 }
 
 function View({ path }: { path: string }) {
-  if (path === "/log") return <LogView />;
-  if (path === "/clients") return <McpView />;
-  if (path === DOCS || path.startsWith(`${DOCS}/`)) return <DocsView path={path} />;
-  if (path === "/settings") return <SettingsView />;
-  return <SessionView />;
-}
-
-// The link to the server, the session and the errors logged, at a glance.
-function StatusBar() {
-  const { state, link, server } = useFeed();
-  const errors = state.logs.filter((line) => line.level === "ERROR").length;
-  const session = state.session;
-  const mcp = (state.config?.mcp as boolean | undefined) ?? server?.mcp;
-  return (
-    <div className="status">
-      <span className={`pill link-${link}`}>{link === "live" ? "Connected" : link === "lost" ? "Reconnecting" : "Connecting"}</span>
-      <span className="pill">{session?.open ? `Open: ${session.world ?? ""}` : "No session"}</span>
-      {mcp === false && <span className="pill">MCP off</span>}
-      {errors > 0 && (
-        <a className="pill pill-error" href="/log">
-          {errors} {errors === 1 ? "error" : "errors"}
-        </a>
-      )}
-    </div>
-  );
+  if (within(path, DOCS)) return <DocsView path={path} />;
+  if (path === SETTINGS) return <SettingsView />;
+  return <HomeView />;
 }
 
 // A page without the server's token, or with one from an earlier start.
 function Locked() {
   return (
     <div className="locked">
+      <img src="/favicon.svg" alt="" width={40} height={40} />
       <h1>Concinnity</h1>
       {codeRefused() && (
         <p>The code this page was opened with was already used or has expired.</p>

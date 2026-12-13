@@ -49,7 +49,7 @@ use super::view_samples::ViewSamplesGpu;
 
 mod adapter;
 
-pub(in crate::directx) use adapter::select as select_adapter;
+pub(in crate::directx) use adapter::{adapter_name, select as select_adapter};
 mod bloom;
 mod bootstrap;
 mod commands;

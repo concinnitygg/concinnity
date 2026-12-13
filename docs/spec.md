@@ -2963,9 +2963,9 @@ One server per user is the way to drive the engine from outside. `cn serve` runs
 it until it is stopped, listening on `127.0.0.1` (8777, or the next free port):
 `/` serves the UI's page, built into the binary, `/mcp` serves MCP over HTTP,
 `/api` takes the page's calls (the tools, and methods of its own for the tool's
-config, its projects and the docs), `/events` streams the page a feed of calls,
-answers, sessions, log lines, MCP clients and config changes as server-sent
-events, `/open` asks the server to open its page in a browser, and `/claim`
+config, its projects, the docs and the machine the server runs on), `/events`
+streams the page a feed of sessions, log lines and config and project changes as
+server-sent events, `/open` asks the server to open its page in a browser, and `/claim`
 swaps the code the page was opened with for the page's token. `cn mcp` speaks
 MCP over stdio to a client that spawns it, and carries each message to the
 running server, so every client shares its sessions; when none is running it
@@ -2996,10 +2996,10 @@ any folder a bearer of the token names in its `Concinnity-Project` header, as
 each joining `cn mcp` names the folder it started in. That config also holds
 whether MCP is on, the port, whether a bare `cn` opens a browser, and the
 default graphics API and validation; a flag on the command line wins over it,
-and `--config` reads another file in its place. The page changes that config,
-and whether MCP is on and any project it adds apply at once; the rest apply at
-the next start. Turning MCP off refuses every call to `/mcp`, but not the client
-a `cn mcp` that hosts its own sessions serves over stdio.
+and `--config` reads another file in its place. The page changes whether MCP is
+on, which applies at once, and the port and whether a browser opens, which apply
+at the next start. Turning MCP off refuses every call to `/mcp`, but not the
+client a `cn mcp` that hosts its own sessions serves over stdio.
 
 An open session holds this machine's GPU, as does a `cn bench`: while one does,
 `session-open` and `cn bench` are refused. The hold is an operating system lock on
@@ -3010,7 +3010,8 @@ The server holds one **session** at a time: `session-open` starts a `.jsonl` fil
 or an application; `session-step` draws frames; `session-status` reports on it;
 `session-close` tears it down and returns how it ended and every error it
 logged. Frames are gated: the app draws while a call is
-in flight or when a step asks, and waits in between. A session that ends by itself
+in flight or when a step asks, and waits in between, unless `session-open` asked
+it to `play`, which draws freely as a run does. A session that ends by itself
 (the window closed, the app shut down, rendering kept failing, the device was
 lost) fails the call in flight with the reason and leaves the server ready to open
 another; `session-close` still returns its end and errors. A panic ends the

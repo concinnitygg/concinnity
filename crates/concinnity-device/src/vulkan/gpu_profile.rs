@@ -79,7 +79,10 @@ fn pick_and_classify(instance: &ash::Instance) -> Option<DeviceProbe> {
         .copied()
         .find(|&pd| renderer_eligible(instance, pd))
         .or_else(|| devices.first().copied())?;
+    // SAFETY: a property query on a live handle; it only reads.
+    let props = unsafe { instance.get_physical_device_properties(chosen) };
     Some(DeviceProbe {
+        name: device_name(&props),
         profile: device_profile(instance, chosen),
         capabilities: capabilities(super::device::ray_query_supported(instance, chosen)),
     })

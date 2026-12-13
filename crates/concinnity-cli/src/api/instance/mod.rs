@@ -26,7 +26,7 @@ use concinnity_host::thread::{ThreadRole, set_current_thread_role};
 
 use super::console::Console;
 use super::console::config::LiveConfig;
-use super::feed::{Event, Feed, Source, Watched, now};
+use super::feed::{Event, Feed, now};
 use super::host::projects::Projects;
 use super::host::tools::{self, Defaults};
 use super::host::{Calls, Host};
@@ -221,7 +221,7 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, tree: &StateTree) -> io::
         _ => None,
     };
     drop(startup);
-    let server = Server::new(tools::list(), Watched::new(host.calls(), Source::Mcp, feed));
+    let server = Server::new(tools::list(), host.calls());
     let calls = host.calls();
     std::thread::Builder::new()
         .name("api-stdio".to_string())
@@ -293,21 +293,19 @@ fn watch_log(feed: &Feed) -> Watching {
     })
 }
 
-// What the router serves for `host`: each call reported to `feed` as made by
-// an MCP client or by `page`. The page's methods name `folder` as the one the
-// server started in.
+// What the router serves for `host`. The page's methods name `folder` as the
+// one the server started in.
 fn services<O: FnMut(SessionSpec) -> io::Result<Session>>(
     hosting: &Hosting,
     host: &Host<O>,
     feed: &Feed,
     folder: &Path,
     page: Arc<dyn Page>,
-) -> Services<Watched<Calls>> {
+) -> Services<Calls> {
     let config = Arc::new(LiveConfig::new(
         hosting.config.clone(),
         hosting.config_path.clone(),
     ));
-    let watched = |source| Watched::new(host.calls(), source, feed.clone());
     let console = Console::new(
         Arc::clone(&config),
         host.projects(),
@@ -315,8 +313,8 @@ fn services<O: FnMut(SessionSpec) -> io::Result<Session>>(
         folder.to_path_buf(),
     );
     Services {
-        mcp: Server::new(tools::list(), watched(Source::Mcp)),
-        console: Server::new(tools::list(), watched(Source::Ui)).with_methods(console),
+        mcp: Server::new(tools::list(), host.calls()),
+        console: Server::new(tools::list(), host.calls()).with_methods(console),
         feed: feed.clone(),
         config,
         projects: host.projects(),
@@ -331,7 +329,7 @@ fn serve_http(
     secrets: &Secrets,
     page: Token,
     dev: bool,
-    services: Services<Watched<Calls>>,
+    services: Services<Calls>,
 ) -> io::Result<()> {
     let port = listener.local_addr()?.port();
     let router = Router::new(

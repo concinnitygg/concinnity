@@ -61,13 +61,3 @@ export function parseReply(text: string): Reply {
     return { ok: false, error: text };
   }
 }
-
-// A tool as `tools/list` declares it.
-export interface ToolInfo {
-  name: string;
-  description: string;
-  inputSchema: {
-    properties?: Record<string, { type?: string; enum?: string[]; description?: string }>;
-    required?: string[];
-  };
-}
