@@ -33,6 +33,14 @@ pub(crate) fn update() -> io::Result<()> {
     let host = Host::current()
         .ok_or_else(|| io::Error::other("no Concinnity release is built for this machine"))?;
     let dir = install_dir()?;
+    if let Some(root) = install::cargo_root(&dir) {
+        return Err(io::Error::other(format!(
+            "{} was installed by cargo; update cn with \
+             `cargo install --locked --root {} concinnity`",
+            dir.display(),
+            root.display()
+        )));
+    }
     if let Some(entry) = install::foreign_entry(&dir)? {
         return Err(io::Error::other(format!(
             "{} is not a release install (it holds {}); update cn the way it was installed, \
@@ -42,8 +50,10 @@ pub(crate) fn update() -> io::Result<()> {
         )));
     }
     let aside = Aside::of(&dir);
+    let _lock = install::lock(&aside.lock)?;
     install::clear(&aside.old)?;
     install::clear(&aside.new)?;
+    install::clear_scratch(&aside.incoming)?;
 
     println!("Downloading Concinnity {latest} for {}...", host.slug());
     let zip = format!("{}.zip", release::asset_name(&latest, host));

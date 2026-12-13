@@ -24,27 +24,66 @@ fn is_release_entry(name: &OsStr) -> bool {
     FILES.contains(&name) || PROGRAMS.contains(&name.strip_suffix(".exe").unwrap_or(name))
 }
 
-/// The directories beside an install that an update stages the new release
+/// The paths beside an install that an update locks, stages the new release
 /// in and moves the old one aside to.
 pub(super) struct Aside {
+    pub(super) lock: PathBuf,
     pub(super) new: PathBuf,
+    pub(super) incoming: PathBuf,
     pub(super) old: PathBuf,
 }
 
 impl Aside {
-    /// The staging directories for the install in `dir`: `<dir>.new` and
-    /// `<dir>.old`, as the install scripts name theirs.
+    /// The paths for the install in `dir`: `<dir>.new` and `<dir>.old`, as the
+    /// install scripts name theirs, the directory the unpacker assembles
+    /// `<dir>.new` in, and `<dir>.lock`.
     pub(super) fn of(dir: &Path) -> Self {
         let beside = |suffix: &str| {
             let mut path = OsString::from(dir.as_os_str());
             path.push(suffix);
             PathBuf::from(path)
         };
+        let new = beside(".new");
         Self {
-            new: beside(".new"),
+            lock: beside(".lock"),
+            incoming: crate::vendor::staging_dir(&new),
+            new,
             old: beside(".old"),
         }
     }
+}
+
+/// Hold `path` locked for as long as the returned file is open, so two
+/// updates of one install never clear each other's files.
+///
+/// # Errors
+///
+/// When another update holds the lock, or the file cannot be opened.
+pub(super) fn lock(path: &Path) -> io::Result<fs::File> {
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .map_err(|e| with_path(&e, path))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(fs::TryLockError::WouldBlock) => Err(io::Error::other(format!(
+            "another cn update is replacing this install ({} is locked)",
+            path.display()
+        ))),
+        Err(fs::TryLockError::Error(e)) => Err(with_path(&e, path)),
+    }
+}
+
+/// The `cargo install` root whose `bin` directory `dir` is, found by the
+/// records cargo keeps beside `bin`.
+pub(super) fn cargo_root(dir: &Path) -> Option<&Path> {
+    let root = dir.parent()?;
+    let recorded = [".crates.toml", ".crates2.json"]
+        .iter()
+        .any(|record| root.join(record).is_file());
+    (dir.file_name() == Some(OsStr::new("bin")) && recorded).then_some(root)
 }
 
 /// An entry of `dir` that no release installs, if it has one.
@@ -64,10 +103,35 @@ pub(super) fn foreign_entry(dir: &Path) -> io::Result<Option<OsString>> {
 ///
 /// When `path` holds anything a release does not, or cannot be removed.
 pub(super) fn clear(path: &Path) -> io::Result<()> {
+    clear_if(path, |dir| Ok(foreign_entry(dir)?.is_none()))
+}
+
+/// Remove the folder a release is unpacked in, if an interrupted update left
+/// it there. It may also hold the release's own named folder.
+///
+/// # Errors
+///
+/// When `path` holds anything a release does not, or cannot be removed.
+pub(super) fn clear_scratch(path: &Path) -> io::Result<()> {
+    clear_if(path, |dir| {
+        for name in names(dir)? {
+            let entry = dir.join(&name);
+            let release_folder = fs::symlink_metadata(&entry).is_ok_and(|meta| meta.is_dir())
+                && foreign_entry(&entry)?.is_none();
+            if name != FOLDER_METADATA && !is_release_entry(&name) && !release_folder {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    })
+}
+
+// Remove the directory at `path` when `owned` says an update left it.
+fn clear_if(path: &Path, owned: impl Fn(&Path) -> io::Result<bool>) -> io::Result<()> {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return Ok(());
     };
-    if !meta.is_dir() || foreign_entry(path)?.is_some() {
+    if !meta.is_dir() || !owned(path)? {
         return Err(io::Error::other(format!(
             "{} is in the way and holds files that are not part of a Concinnity release; \
              move it aside and try again",
@@ -206,13 +270,49 @@ mod tests {
     fn staging_sits_beside_the_install() {
         let aside = Aside::of(Path::new("/home/me/.local/share/concinnity/bin"));
         assert_eq!(
+            aside.lock,
+            Path::new("/home/me/.local/share/concinnity/bin.lock")
+        );
+        assert_eq!(
             aside.new,
             Path::new("/home/me/.local/share/concinnity/bin.new")
+        );
+        assert_eq!(
+            aside.incoming,
+            Path::new("/home/me/.local/share/concinnity/.bin.new.incoming")
         );
         assert_eq!(
             aside.old,
             Path::new("/home/me/.local/share/concinnity/bin.old")
         );
+    }
+
+    #[test]
+    fn a_second_update_of_one_install_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bin.lock");
+        let held = lock(&path).unwrap();
+        let refused = lock(&path).unwrap_err();
+        assert!(
+            refused.to_string().contains("another cn update"),
+            "{refused}"
+        );
+        drop(held);
+        lock(&path).unwrap();
+    }
+
+    #[test]
+    fn a_cargo_install_root_is_recognized_by_its_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        tree(&bin, &[("cn", ""), ("concinnity", "")]);
+        assert_eq!(cargo_root(&bin), None);
+        fs::write(dir.path().join(".crates2.json"), "{}").unwrap();
+        assert_eq!(cargo_root(&bin), Some(dir.path()));
+
+        let elsewhere = dir.path().join("tools");
+        tree(&elsewhere, &[("cn", "")]);
+        assert_eq!(cargo_root(&elsewhere), None);
     }
 
     #[test]
@@ -250,6 +350,28 @@ mod tests {
         let refused = clear(&foreign).unwrap_err();
         assert!(refused.to_string().contains("is in the way"), "{refused}");
         assert!(foreign.join("notes.txt").exists());
+    }
+
+    #[test]
+    fn clearing_the_scratch_folder_accepts_a_release_s_named_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let scratch = dir.path().join(".bin.new.incoming");
+        tree(
+            &scratch.join("concinnity-0.21.0-linux-x86_64"),
+            &[("cn", ""), ("LICENSE", "")],
+        );
+        clear_scratch(&scratch).unwrap();
+        assert!(!scratch.exists());
+
+        tree(&scratch, &[("notes.txt", "mine")]);
+        let refused = clear_scratch(&scratch).unwrap_err();
+        assert!(refused.to_string().contains("is in the way"), "{refused}");
+        assert!(scratch.join("notes.txt").exists());
+
+        let nested = dir.path().join(".tools.new.incoming");
+        tree(&nested.join("project"), &[("notes.txt", "mine")]);
+        assert!(clear_scratch(&nested).is_err());
+        assert!(nested.join("project").join("notes.txt").exists());
     }
 
     #[test]

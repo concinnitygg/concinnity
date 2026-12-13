@@ -37,6 +37,7 @@ pub(crate) use command::{staged_runtime, vendor_root};
 pub(crate) use component::Component;
 pub(crate) use host::Host;
 // `cn update` unpacks and moves a release into place the same way.
+pub(crate) use files::staging_dir;
 pub(crate) use unpack::{rename, unpack};
 
 /// Every component's name, for the command line to offer.
