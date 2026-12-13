@@ -11,7 +11,7 @@ An agent-friendly graphics application SDK.
 
 ## Features
 
-#### Client Engine
+### Client engine
 
 - Command-line and MCP interfaces
 - DirectX 12, Metal, and Vulkan rendering
@@ -31,13 +31,12 @@ Or on Windows, in PowerShell:
 irm https://concinnity.gg/install.ps1 | iex
 ```
 
-Run `cn` to start and open the web app.
+Then run `cn` to start the server and open the web app in your browser.
 
 Where to go next:
 
-- [Other install options][install]
 - [Tutorials][tutorials]
-- [CLI Reference][cli-reference]
+- [CLI reference][cli-reference]
 - [Contributing][contributing]
 
 [crates-img]: https://img.shields.io/crates/v/concinnity.svg?logo=rust
@@ -52,7 +51,6 @@ Where to go next:
 [codecov-link]: https://codecov.io/gh/concinnitygg/concinnity
 [license-img]: https://img.shields.io/crates/l/concinnity.svg
 [license-link]: https://github.com/concinnitygg/concinnity/blob/main/LICENSE
-[install]: docs/install.md
 [cli-reference]: docs/cli.md
 [tutorials]: docs/tutorials/index.md
 [contributing]: CONTRIBUTING.md
