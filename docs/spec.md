@@ -2955,7 +2955,10 @@ clock, named for the moment to the millisecond when `FILE` is left out and given
 `.png` extension when it has none. `--screenshots-dir DIR` puts them all under
 `DIR` (default `screenshots`). A shot whose file would leave that directory, or
 that writes a file another shot writes, is refused at startup; one past the end of
-a benchmark, never reached, or due while the window is hidden is reported.
+a benchmark, never reached, or due while the window is hidden is reported. Every
+shot is saved as a PNG: a `--screenshot-at` `FILE` with an extension other than
+`.png` is refused, and a world's `Screenshot` whose `file` does not end in `.png`
+is refused by `cn check` and not taken.
 
 ### 26.2 API
 

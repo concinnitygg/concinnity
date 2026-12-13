@@ -4,7 +4,7 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::asset::{is_contained_file, normal_file, screenshot_path};
+use super::asset::{is_contained_file, is_png_file, normal_file, screenshot_path};
 use super::schedule::{Shot, ShotSchedule};
 use crate::benchmark::BenchmarkRun;
 use crate::ecs::{PipelineContext, StepResult, System};
@@ -22,8 +22,9 @@ pub(crate) struct ScreenshotSystem {
 
 impl ScreenshotSystem {
     /// The system taking `shots` into `dir`, or `None` when none of them can
-    /// be taken. A shot whose file leaves the directory, or writes the file an
-    /// earlier one writes, is dropped with a warning.
+    /// be taken. A shot whose file leaves the directory, is not named as a
+    /// PNG, or writes the file an earlier one writes, is dropped with a
+    /// warning.
     pub(crate) fn new(dir: &str, shots: impl IntoIterator<Item = Shot>) -> Option<Self> {
         let shots = takeable(shots);
         (!shots.is_empty()).then(|| Self {
@@ -40,7 +41,7 @@ impl ScreenshotSystem {
     }
 }
 
-// The shots that can be taken, each with a file inside the screenshot
+// The shots that can be taken, each with a PNG file inside the screenshot
 // directory and none writing a file an earlier one writes.
 fn takeable(shots: impl IntoIterator<Item = Shot>) -> Vec<Shot> {
     let mut files = BTreeSet::new();
@@ -50,6 +51,13 @@ fn takeable(shots: impl IntoIterator<Item = Shot>) -> Vec<Shot> {
             if !is_contained_file(&shot.file) {
                 tracing::warn!(
                     "screenshot: {:?} is not a file inside the screenshot directory, so it is not taken",
+                    shot.file
+                );
+                return false;
+            }
+            if !is_png_file(&shot.file) {
+                tracing::warn!(
+                    "screenshot: {:?} does not end in .png, so it is not taken",
                     shot.file
                 );
                 return false;
@@ -177,17 +185,20 @@ mod tests {
     }
 
     // A shot fires on the first frame the simulation clock reaches its moment,
-    // under the directory, with its HUD choice; one leaving the directory or
-    // writing a file another writes is dropped, and none left takes nothing.
+    // under the directory, with its HUD choice; one leaving the directory,
+    // not named as a PNG or writing a file another writes is dropped, and none
+    // left takes nothing.
     #[test]
     fn shots_fire_on_the_simulation_clock() {
         assert!(ScreenshotSystem::new("shots", [shot(1.0, "../out.png", true)]).is_none());
+        assert!(ScreenshotSystem::new("shots", [shot(1.0, "out.sh", true)]).is_none());
         let mut world = World::new();
         let mut system = ScreenshotSystem::new(
             "shots",
             [
                 shot(1.0, "clean.png", false),
                 shot(1.5, "../out.png", true),
+                shot(1.6, "out.sh", true),
                 shot(1.8, "./Clean.png", true),
                 shot(2.5, "later.png", true),
             ],

@@ -12,10 +12,10 @@ same moment on every machine, so a screenshot shows the same thing however
 fast the machine draws. The frame saved is the first one drawn at or after
 the moment. A moment the run never reaches is reported when the run ends.
 
-`file` is a relative path under the run's screenshot directory. It cannot
-leave that directory or name a directory: an absolute path, one with a
-`..` part or a `:`, or one ending in `/` is refused, and so are two
-screenshots naming the same file.
+`file` is a relative path under the run's screenshot directory, ending in
+`.png`. It cannot leave that directory or name a directory: an absolute
+path, one with a `..` part or a `:`, or one ending in `/` is refused, and
+so are two screenshots naming the same file.
 
 ```json
 ["Screenshot",{"seconds":25.0,"file":"beach.png","hud":false}]

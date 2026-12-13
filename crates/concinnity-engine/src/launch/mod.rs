@@ -168,7 +168,8 @@ impl ScreenshotAt {
 
     // `SECONDS[:FILE]`, the file named for the moment when left out and given
     // a `.png` extension when it has none. `None` for a moment that is not a
-    // number or a file that would leave the screenshot directory.
+    // number, or a file that would leave the screenshot directory or has
+    // another extension.
     fn parse(value: &str) -> Option<Self> {
         let (seconds, file) = match value.split_once(':') {
             Some((seconds, file)) => (seconds, Some(file)),
@@ -183,6 +184,9 @@ impl ScreenshotAt {
                     .next()
                     .is_some_and(|f| f.contains('.')) =>
             {
+                if !crate::presentation::screenshot::is_png_file(file) {
+                    return None;
+                }
                 file.to_string()
             }
             Some(file) => alloc::format!("{file}.png"),

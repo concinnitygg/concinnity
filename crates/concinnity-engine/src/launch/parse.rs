@@ -476,6 +476,8 @@ mod tests {
             "3:",
             "3:shots/",
             "3:a.png:stream",
+            "3:out.sh",
+            "3:shots/.png",
         ] {
             assert_eq!(
                 parse(&["bench", "--screenshot-at", value]),

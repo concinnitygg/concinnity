@@ -13,10 +13,10 @@ use alloc::string::{String, ToString};
 /// fast the machine draws. The frame saved is the first one drawn at or after
 /// the moment. A moment the run never reaches is reported when the run ends.
 ///
-/// `file` is a relative path under the run's screenshot directory. It cannot
-/// leave that directory or name a directory: an absolute path, one with a
-/// `..` part or a `:`, or one ending in `/` is refused, and so are two
-/// screenshots naming the same file.
+/// `file` is a relative path under the run's screenshot directory, ending in
+/// `.png`. It cannot leave that directory or name a directory: an absolute
+/// path, one with a `..` part or a `:`, or one ending in `/` is refused, and
+/// so are two screenshots naming the same file.
 ///
 /// ```json
 /// ["Screenshot", { "seconds": 25.0, "file": "beach.png", "hud": false }]
@@ -54,6 +54,14 @@ pub fn is_contained_file(file: &str) -> bool {
         && !file.starts_with(['/', '\\'])
         && !file.contains(':')
         && !file.split(['/', '\\']).any(|part| part == "..")
+}
+
+/// Whether `file` is named as the PNG image a screenshot is saved as: its
+/// file name has a stem and ends in `.png`, in either case.
+pub fn is_png_file(file: &str) -> bool {
+    let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+    name.rsplit_once('.')
+        .is_some_and(|(stem, extension)| !stem.is_empty() && extension.eq_ignore_ascii_case("png"))
 }
 
 /// `file` as one spelling of the path it names, so two spellings of one file
@@ -138,6 +146,25 @@ mod tests {
             "a\\..\\b.png",
         ] {
             assert!(!is_contained_file(escaping), "{escaping}");
+        }
+    }
+
+    #[test]
+    fn a_screenshot_is_named_as_a_png() {
+        for png in ["beach.png", "shots/Beach.PNG", "a.b.png"] {
+            assert!(is_png_file(png), "{png}");
+        }
+        for other in [
+            "beach",
+            "beach.jpg",
+            "beach.png.sh",
+            "shots.png/beach",
+            "png",
+            ".png",
+            "shots/.png",
+            "shots\\.PNG",
+        ] {
+            assert!(!is_png_file(other), "{other}");
         }
     }
 
