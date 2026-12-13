@@ -147,6 +147,7 @@ impl Gpu {
         let info = self.adapter.get_info();
         DeviceProbe {
             profile: profile(info.vendor, info.device_type),
+            name: info.name,
             capabilities: CAPABILITIES,
         }
     }

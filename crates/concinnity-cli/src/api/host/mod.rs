@@ -91,6 +91,8 @@ struct Opened {
     project: PathBuf,
     graphics_api: &'static str,
     graphics_validation: bool,
+    // Whether its frames draw freely.
+    play: bool,
 }
 
 impl Opened {
@@ -100,6 +102,7 @@ impl Opened {
             "project": self.project.to_string_lossy(),
             "graphics_api": self.graphics_api,
             "graphics_validation": self.graphics_validation,
+            "play": self.play,
         })
     }
 }
@@ -203,6 +206,7 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
     // on this thread.
     fn session(&mut self, spec: SessionSpec, opening: Call) -> After {
         let project = spec.project.clone();
+        let play = spec.play;
         let graphics_validation = LaunchRequest {
             args: spec.launch.clone(),
             ..Default::default()
@@ -220,6 +224,7 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
             project,
             graphics_api: concinnity_runtime::platform::current().key(),
             graphics_validation,
+            play,
         };
         let mut status = opened.fields();
         status["open"] = json!(true);

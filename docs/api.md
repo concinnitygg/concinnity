@@ -25,19 +25,20 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/mcp -d '{"jsonrpc"
 ```
 
 The server's page calls the same tools at `/api`, with methods of its own that
-read and change the tool's config and projects and serve these docs, and reads a
-live feed of calls, sessions and log lines at `/events`. Both take only the
-page's own token, which `server.json` does not hold, so no MCP client reaches
-them: the server prints it in the page's address when it starts, and a page it
-opens swaps a one-time code for it. The page can turn MCP off, which refuses
-every call to `/mcp`, and add projects; both apply at once and are kept in the
-tool's `config.json`. The running server owns that file, so a change made to it
-by hand while the server runs is replaced by the page's next change.
+read and change the tool's config and projects, serve these docs and describe
+the machine the server runs on, and reads a live feed of sessions and log lines
+at `/events`. Both take only the page's own token, which `server.json` does not
+hold, so no MCP client reaches them: the server prints it in the page's address
+when it starts, and a page it opens swaps a one-time code for it. The page can
+turn MCP off, which refuses every call to `/mcp`; that applies at once and is
+kept in the tool's `config.json`. The running server owns that file, so a change
+made to it by hand while the server runs is replaced by the page's next change.
 
 The server holds one session at a time. `session-open` starts one in a project
 folder the server knows, and every tool outside [Sessions](#sessions) needs it
 open. The application draws only while a call is in flight, or when
-`session-step` asks for frames, so nothing moves between calls. A session that
+`session-step` asks for frames, so nothing moves between calls, unless it was
+opened with `play`, which draws freely for a person to play. A session that
 ends by itself, because its window closed or the GPU was lost, leaves the server
 ready to open another.
 
@@ -53,7 +54,7 @@ Opening, stepping and closing the session every other tool acts on.
 
 ### `session-open`
 
-Open a session and draw its first frame: a .jsonl file compiled in memory and reloaded as its files change, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks.
+Open a session and draw its first frame: a .jsonl file compiled in memory and reloaded as its files change, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, unless `play` is set.
 
 - `file`: A string. A .jsonl file to open, relative to the project. Defaults to the project's application.
 - `app`: A string. The application to open, by its [`AppConfig`](assets/AppConfig.md) name. Defaults to the project's only one.
@@ -64,6 +65,7 @@ Open a session and draw its first frame: a .jsonl file compiled in memory and re
 - `graphics_quality`: One of `auto`, `low`, `medium`, `high`, `ultra`, `custom`. The graphics quality preset, unsaved. Defaults to the saved choice.
 - `vsync`: True or false. Wait for the display between frames, unsaved. Defaults to the saved choice.
 - `hud`: True or false. Show the stats HUD. Defaults to the world's own.
+- `play`: True or false. Draw frames freely, as `concinnity run` does, for a person to play. Defaults to false.
 
 ### `session-step`
 

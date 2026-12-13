@@ -25,6 +25,7 @@ pub(crate) fn probe_device() -> Option<DeviceProbe> {
             );
         }
         DeviceProbe {
+            name: device.name().to_string(),
             profile: device_profile(&device),
             capabilities,
         }

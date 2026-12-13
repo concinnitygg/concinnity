@@ -174,7 +174,7 @@ fn compose_refusal(rejections: &[String], agility_dir: Option<String>) -> String
 }
 
 /// The adapter's description string, or a stand-in when the query fails.
-pub(super) fn adapter_name(adapter: &IDXGIAdapter1) -> String {
+pub(in crate::directx) fn adapter_name(adapter: &IDXGIAdapter1) -> String {
     // SAFETY: a property query on a live COM object; it only fills the descriptor it is given.
     let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
         return "this adapter".to_string();

@@ -42,7 +42,9 @@ pub(crate) fn probe_device_on(platform: Platform) -> Option<DeviceProbe> {
         .iter()
         .position(|p| *p == platform)
         .unwrap_or(0);
-    *PROBED[slot].get_or_init(|| concinnity_device::probe_device(platform))
+    PROBED[slot]
+        .get_or_init(|| concinnity_device::probe_device(platform))
+        .clone()
 }
 
 /// Build the backend the runtime draws through, or report why there is none.

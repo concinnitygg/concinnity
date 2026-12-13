@@ -43,6 +43,7 @@ pub(crate) fn probe_device() -> Option<DeviceProbe> {
     // SAFETY: a property query on a live COM object; it only reads.
     let desc = unsafe { selection.adapter.GetDesc1() }.ok()?;
     Some(DeviceProbe {
+        name: super::init::adapter_name(&selection.adapter),
         profile: adapter_profile(&desc),
         capabilities: capabilities(super::raytrace::raytracing_supported(&selection.device)),
     })

@@ -104,6 +104,7 @@ impl GraphicsSystem {
         let backend::DeviceProbe {
             profile: gpu_profile,
             capabilities,
+            ..
         } = self.detect_device();
         ctx.insert_resource(gpu_profile);
         crate::crash::note(

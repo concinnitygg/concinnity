@@ -3,7 +3,8 @@
 //!
 //! A session is the world `concinnity run` runs, with its verbs answered in
 //! process. Its run loop draws a frame only when the [`Driver`] asks for one,
-//! or while a verb call is in flight so the work the verb queued runs.
+//! or while a verb call is in flight so the work the verb queued runs, unless
+//! its spec asks it to play, which draws frames freely.
 //! Everything the session logs at the error level is kept and handed back once
 //! it ends.
 //!
@@ -80,9 +81,14 @@ impl Session {
         let scope = app::Scope::open(tree.clone(), spec.launch.quiet, log.clone())?;
 
         let api = ApiHook::new();
+        let gate = if spec.play {
+            FrameGate::free()
+        } else {
+            FrameGate::default()
+        };
         let driver = Driver {
             shared: api.shared(),
-            gate: Arc::new(FrameGate::default()),
+            gate: Arc::new(gate),
             errors: log.errors,
         };
         let built = app::build(spec, &tree, api)?;

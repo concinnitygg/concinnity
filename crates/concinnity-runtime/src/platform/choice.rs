@@ -81,9 +81,9 @@ impl ApiChoice {
         chosen.platform
     }
 
-    /// Whether a select has chosen.
-    pub(super) fn is_chosen(&self) -> bool {
-        self.chosen.get().is_some()
+    /// The API a select chose, or `None` before one has.
+    pub(super) fn chosen(&self) -> Option<Platform> {
+        self.chosen.get().map(|chosen| chosen.platform)
     }
 
     // What an earlier read was answered, when it is not `chosen`.
@@ -115,9 +115,10 @@ mod tests {
     fn an_early_read_does_not_choose() {
         let choice = ApiChoice::new();
         assert_eq!(choice.current(Platform::Metal), Platform::Metal);
-        assert!(!choice.is_chosen());
+        assert_eq!(choice.chosen(), None);
         let chosen = choice.select(Some(Platform::Vulkan), answer(Platform::Vulkan));
         assert_eq!(chosen, Platform::Vulkan);
+        assert_eq!(choice.chosen(), Some(Platform::Vulkan));
         assert_eq!(choice.current(Platform::Metal), Platform::Vulkan);
     }
 

@@ -28,6 +28,9 @@ pub struct SessionSpec {
     pub window_size: Option<[u32; 2]>,
     /// What its launch asks of the run.
     pub launch: LaunchArgs,
+    /// Whether frames draw freely, as a run's do, rather than only when the
+    /// driver asks for them.
+    pub play: bool,
 }
 
 impl SessionSpec {
@@ -38,6 +41,7 @@ impl SessionSpec {
             source,
             window_size: None,
             launch: LaunchArgs::NONE,
+            play: false,
         }
     }
 }

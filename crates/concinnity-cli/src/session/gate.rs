@@ -19,6 +19,8 @@ struct State {
     demand: u64,
     // Calls in flight, during which frames draw freely so their jobs run.
     open: usize,
+    // Frames draw without being asked for, for the session's whole life.
+    free: bool,
     // How often the run loop reached the gate, and how often it went on. A
     // frame let through as the n-th has finished once the loop reaches the
     // gate an (n+1)-th time.
@@ -50,6 +52,13 @@ impl Drop for Open<'_> {
 }
 
 impl FrameGate {
+    /// A gate that never holds the run loop, so frames draw as a run's do.
+    pub(crate) fn free() -> Self {
+        let gate = Self::default();
+        gate.lock().free = true;
+        gate
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -92,7 +101,11 @@ impl FrameGate {
         self.changed.notify_all();
         // Ctrl+C cancels the token and notifies nobody, so a waiting loop looks.
         let go = |state: &State| {
-            state.ended || state.open > 0 || state.demand > 0 || shutdown.is_canceled()
+            state.ended
+                || state.free
+                || state.open > 0
+                || state.demand > 0
+                || shutdown.is_canceled()
         };
         let mut state = loop {
             let state = self.wait_until(Some(Instant::now() + SHUTDOWN_POLL), go);
@@ -280,6 +293,26 @@ mod tests {
         let closed = drawn.load(Ordering::SeqCst);
         std::thread::sleep(Duration::from_millis(20));
         assert!(drawn.load(Ordering::SeqCst) <= closed + 1);
+
+        gate.end();
+        main.join().expect("the loop ends with the gate");
+    }
+
+    #[test]
+    fn a_free_gate_draws_unasked_and_a_draw_on_it_still_waits() {
+        let gate = Arc::new(FrameGate::free());
+        let drawn = Arc::new(AtomicU64::new(0));
+        let main = run_loop(&gate, &drawn);
+        assert!(gate.ready());
+
+        let deadline = Instant::now() + LONG;
+        while drawn.load(Ordering::SeqCst) < 3 {
+            assert!(Instant::now() < deadline, "frames drew unasked");
+            std::thread::yield_now();
+        }
+        let before = drawn.load(Ordering::SeqCst);
+        gate.draw(2, LONG).expect("two frames");
+        assert!(drawn.load(Ordering::SeqCst) >= before + 2);
 
         gate.end();
         main.join().expect("the loop ends with the gate");

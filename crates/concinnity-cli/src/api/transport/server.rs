@@ -44,9 +44,6 @@ pub(in crate::api) trait Executor {
     /// Answer through `reply`, now or later, with the call's result, failures
     /// included: a rejected call is an error result, never a protocol error.
     fn call(&self, name: &str, arguments: Map<String, Value>, reply: Reply);
-
-    /// A client introduced itself with `initialize`, naming itself in `client`.
-    fn initialized(&self, _client: &Value) {}
 }
 
 /// Methods a server answers beside the protocol's own, each at once.
@@ -98,10 +95,7 @@ impl<E: Executor> Server<E> {
             Incoming::Silent => return respond(None),
         };
         let answered = match method.as_str() {
-            "initialize" => {
-                self.execute.initialized(&params["clientInfo"]);
-                Ok(initialize(&params))
-            }
+            "initialize" => Ok(initialize(&params)),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": self.tools })),
             "tools/call" => match self.requested(&params) {
@@ -407,23 +401,6 @@ mod tests {
         assert_eq!(unknown["error"]["code"], json!(METHOD_NOT_FOUND));
         let ping = answer(&server, r#"{"jsonrpc":"2.0","id":4,"method":"ping"}"#);
         assert_eq!(ping["result"], json!({}));
-    }
-
-    #[test]
-    fn initialize_tells_the_executor_who_the_client_is() {
-        struct Greeted(RefCell<Vec<Value>>);
-        impl Executor for &Greeted {
-            fn call(&self, _name: &str, _arguments: Map<String, Value>, _reply: Reply) {}
-            fn initialized(&self, client: &Value) {
-                self.0.borrow_mut().push(client.clone());
-            }
-        }
-        let greeted = Greeted(RefCell::new(Vec::new()));
-        answer(
-            &serving(&greeted),
-            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"claude"}}}"#,
-        );
-        assert_eq!(*greeted.0.borrow(), [json!({ "name": "claude" })]);
     }
 
     #[test]

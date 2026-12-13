@@ -1,14 +1,12 @@
-// What the page knows from the server's feed: the calls every client made, the
-// log, the session, the MCP clients that greeted the server, the config and the
-// project folders. Each event the server sends is folded in by `reduce`.
+// What the page knows from the server's feed: the log, the session, the config
+// and the project folders. Each event the server sends is folded in by
+// `reduce`.
 //
 // The server numbers its events. What the page reads itself is marked with the
 // number of the last session, config or projects event before the read, and is
 // folded in only when no later event of its kind has been, so an old read never
 // hides a newer event. Reads are also numbered as they begin, so one that began
 // before another of the same kind that has been folded in is dropped.
-
-export type Source = "ui" | "mcp";
 
 export interface LoggedError {
   key: string;
@@ -23,6 +21,7 @@ export interface SessionStatus {
   project?: string;
   graphics_api?: string;
   graphics_validation?: boolean;
+  play?: boolean;
   frame?: number;
   end?: string;
   ended?: string;
@@ -33,29 +32,10 @@ export interface SessionStatus {
 export type FeedEvent = { seq: number } & EventBody;
 
 export type EventBody =
-  | {
-      kind: "call";
-      id: number;
-      source: Source;
-      name: string;
-      arguments: Record<string, unknown>;
-      at: number;
-    }
-  | { kind: "answer"; id: number; ok: boolean; reply: unknown; ms: number }
   | { kind: "session"; status: SessionStatus }
   | { kind: "log"; level: string; target: string; message: string; at: number }
-  | { kind: "client"; name: string; version: string; at: number }
   | { kind: "config"; values: Record<string, unknown> }
   | { kind: "projects"; folders: string[] };
-
-export interface CallEntry {
-  id: number;
-  source: Source;
-  name: string;
-  arguments: Record<string, unknown>;
-  at: number;
-  answer?: { ok: boolean; reply: unknown; ms: number };
-}
 
 export interface LogEntry {
   seq: number;
@@ -65,21 +45,11 @@ export interface LogEntry {
   at: number;
 }
 
-export interface ClientEntry {
-  name: string;
-  version: string;
-  first: number;
-  last: number;
-  greetings: number;
-}
-
 // What the page reads itself, beside the feed.
 export type Known = "session" | "config" | "projects";
 
 export interface FeedState {
-  calls: CallEntry[];
   logs: LogEntry[];
-  clients: ClientEntry[];
   session: SessionStatus | null;
   config: Record<string, unknown> | null;
   projects: string[] | null;
@@ -90,15 +60,12 @@ export interface FeedState {
   seq: number;
 }
 
-export const MAX_CALLS = 500;
 export const MAX_LOGS = 1000;
 
 const UNREAD: Record<Known, number> = { session: -1, config: -1, projects: -1 };
 
 export const EMPTY: FeedState = {
-  calls: [],
   logs: [],
-  clients: [],
   session: null,
   config: null,
   projects: null,
@@ -121,7 +88,7 @@ export type Action =
 export function reduce(state: FeedState, action: Action): FeedState {
   switch (action.type) {
     case "fresh":
-      return { ...state, calls: [], logs: [], clients: [], revs: UNREAD, reads: UNREAD };
+      return { ...state, logs: [], revs: UNREAD, reads: UNREAD };
     case "known":
       return known(state, action.rev, action.read, action.patch);
     case "event":
@@ -149,17 +116,6 @@ function revised(state: FeedState, key: Known, seq: number): Record<Known, numbe
 
 function apply(state: FeedState, event: FeedEvent): FeedState {
   switch (event.kind) {
-    case "call": {
-      const call = { id: event.id, source: event.source, name: event.name, arguments: event.arguments, at: event.at };
-      return { ...state, calls: capped([...state.calls, call], MAX_CALLS) };
-    }
-    case "answer": {
-      const at = state.calls.findLastIndex((call) => call.id === event.id);
-      if (at === -1) return state;
-      const calls = state.calls.slice();
-      calls[at] = { ...calls[at], answer: { ok: event.ok, reply: event.reply, ms: event.ms } };
-      return { ...state, calls };
-    }
     case "session":
       if (event.seq <= state.revs.session) return state;
       return { ...state, session: event.status, revs: revised(state, "session", event.seq) };
@@ -168,8 +124,6 @@ function apply(state: FeedState, event: FeedEvent): FeedState {
       const logs = capped([...state.logs, line], MAX_LOGS);
       return { ...state, logs, seq: state.seq + 1 };
     }
-    case "client":
-      return { ...state, clients: greeted(state.clients, event) };
     case "config":
       if (event.seq <= state.revs.config) return state;
       return { ...state, config: event.values, revs: revised(state, "config", event.seq) };
@@ -179,22 +133,11 @@ function apply(state: FeedState, event: FeedEvent): FeedState {
   }
 }
 
-function greeted(clients: ClientEntry[], event: { name: string; version: string; at: number }) {
-  const known = clients.find((c) => c.name === event.name && c.version === event.version);
-  if (!known) {
-    const client = { name: event.name, version: event.version, first: event.at, last: event.at, greetings: 1 };
-    return [...clients, client];
-  }
-  return clients.map((c) =>
-    c === known ? { ...c, last: event.at, greetings: c.greetings + 1 } : c,
-  );
-}
-
 function capped<T>(items: T[], max: number): T[] {
   return items.length > max ? items.slice(items.length - max) : items;
 }
 
-// The log lines a reload wrote, newest last.
-export function reloads(logs: LogEntry[]): LogEntry[] {
-  return logs.filter((line) => line.target.includes("hot_reload"));
+// How many of the log's lines are errors.
+export function errorCount(logs: LogEntry[]): number {
+  return logs.filter((line) => line.level === "ERROR").length;
 }
