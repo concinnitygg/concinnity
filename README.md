@@ -11,41 +11,31 @@ An agent-friendly graphics application SDK.
 
 ## Features
 
-#### Client SDK
+#### Client Engine
 
 - Command-line and MCP interfaces
 - DirectX 12, Metal, and Vulkan rendering
 - DLSS, FSR, XeSS, and MetalFX upscaling
 
-## Installation
+## Quick start
 
-On macOS or Linux:
+Install the `cn` command on macOS or Linux:
 
 ```sh
 curl -fsSL https://concinnity.gg/install.sh | bash
 ```
 
-On Windows, in PowerShell:
+Or on Windows, in PowerShell:
 
 ```powershell
 irm https://concinnity.gg/install.ps1 | iex
 ```
 
-Or download the zip for your platform from the [Releases][releases] page, unzip
-it, and put the extracted directory on your `PATH`.
-
-For all install options, see [Installation][install].
-
-## Quick Start
-
-```bash
-cn new my-app
-cd my-app
-cn run
-```
+Run `cn` to start and open the web app.
 
 Where to go next:
 
+- [Other install options][install]
 - [Tutorials][tutorials]
 - [CLI Reference][cli-reference]
 - [Contributing][contributing]
@@ -63,7 +53,6 @@ Where to go next:
 [license-img]: https://img.shields.io/crates/l/concinnity.svg
 [license-link]: https://github.com/concinnitygg/concinnity/blob/main/LICENSE
 [install]: docs/install.md
-[releases]: https://github.com/concinnitygg/concinnity/releases
 [cli-reference]: docs/cli.md
 [tutorials]: docs/tutorials/index.md
 [contributing]: CONTRIBUTING.md
