@@ -37,9 +37,10 @@ function ToolConfig() {
   const [failed, setFailed] = useState<string | null>(null);
   const [inactive, setInactive] = useState<string[]>([]);
   const values = state.config ?? described.data?.values ?? {};
-  // Only those the config still lists, so a removed one is no longer named.
+  // Only those the config still lists and sessions still cannot open.
   const listed = (values.projects as string[] | undefined) ?? [];
-  const unopened = inactive.filter((folder) => listed.includes(folder));
+  const open = state.projects ?? [];
+  const unopened = inactive.filter((folder) => listed.includes(folder) && !open.includes(folder));
 
   const change = async (name: string, value: unknown) => {
     setFailed(null);

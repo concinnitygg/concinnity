@@ -370,8 +370,10 @@ fn address(port: u16, token: &Token, dev: bool) -> String {
 
 // The page, as the browser is handed it.
 fn page(port: u16, dev: bool) -> io::Result<Arc<browser::Page>> {
-    let redirect = crate::per_user::file(browser::FILE)?;
-    Ok(Arc::new(browser::Page::new(origin(port, dev), redirect)))
+    let dir = crate::per_user::folder()?;
+    // Named for the port, so two servers' pages never share a name.
+    let stem = format!("open-{port}");
+    Ok(Arc::new(browser::Page::new(origin(port, dev), dir, stem)))
 }
 
 // A crash while a session is open is reported in its project.

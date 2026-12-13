@@ -31,7 +31,8 @@ page's own token, which `server.json` does not hold, so no MCP client reaches
 them: the server prints it in the page's address when it starts, and a page it
 opens swaps a one-time code for it. The page can turn MCP off, which refuses
 every call to `/mcp`, and add projects; both apply at once and are kept in the
-tool's `config.json`.
+tool's `config.json`. The running server owns that file, so a change made to it
+by hand while the server runs is replaced by the page's next change.
 
 The server holds one session at a time. `session-open` starts one in a project
 folder the server knows, and every tool outside [Sessions](#sessions) needs it

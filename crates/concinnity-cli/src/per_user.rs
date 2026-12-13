@@ -13,7 +13,12 @@ pub(crate) fn dir() -> Option<PathBuf> {
 
 /// The file called `name` in the tool's folder.
 pub(crate) fn file(name: &str) -> io::Result<PathBuf> {
-    dir().map(|dir| dir.join(name)).ok_or_else(|| {
+    folder().map(|dir| dir.join(name))
+}
+
+/// The tool's folder, or why there is none.
+pub(crate) fn folder() -> io::Result<PathBuf> {
+    dir().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
             "this machine has no per-user directory",
