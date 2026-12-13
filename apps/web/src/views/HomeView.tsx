@@ -14,33 +14,32 @@ import {
   TAKEN,
   caption,
   cardPhase,
-  liveRun,
   phaseOf,
-  sameRun,
   type Busy,
   type Card,
   type Mode,
   type Run,
 } from "./play";
 
-export function HomeView() {
+export function HomeView({
+  run,
+  onRun,
+}: {
+  // The last run a card had, which the page's shell keeps.
+  run: Run | null;
+  onRun: (run: Run) => void;
+}) {
   const { state, know } = useFeed();
   const session = state.session;
-  // The last run a card had, started from this page or by another client.
-  const [run, setRun] = useState<Run | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
   const [failed, setFailed] = useState<string | null>(null);
 
   const open = session?.open === true;
-  // An open session no card is on takes the last run's place too.
-  const live = open ? liveRun(session) : null;
-  if (open && !sameRun(live, run)) setRun(live);
-
   const phase = phaseOf(session, busy);
   const errors = session?.errors ?? [];
 
   const start = async (card: Card, mode: Mode) => {
-    setRun({ id: card.id, mode });
+    onRun({ id: card.id, mode });
     setBusy("open");
     setFailed(null);
     try {

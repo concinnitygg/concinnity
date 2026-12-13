@@ -48,7 +48,7 @@ export function PlayCard({
       </div>
       <div className="playcard-text">
         <h2>{card.title}</h2>
-        <p className="playcard-caption">{caption}</p>
+        <p className="playcard-caption" role="status">{caption}</p>
       </div>
       <div className="playcard-actions">
         {button("play")}
