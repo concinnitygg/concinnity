@@ -1,4 +1,4 @@
-// The command line reference page: every command `concinnity` takes, with its
+// The command line reference page: every command `cn` takes, with its
 // rustdoc, usage, arguments and examples, read off the clap command tree the
 // derives build from that rustdoc. The launch flags come from the engine's
 // launch table, which feeds the same tree.
@@ -259,7 +259,7 @@ mod tests {
     }
 
     // The examples in the shipped tree: every command has some, and each is a
-    // whole `concinnity` command line the parser accepts.
+    // whole `cn` command line the parser accepts.
     #[test]
     fn every_command_has_examples_that_parse() {
         let mut root = Cli::command();
@@ -274,11 +274,7 @@ mod tests {
             );
             for line in examples {
                 let argv = split_shell_words(&line);
-                assert_eq!(
-                    argv.first().map(String::as_str),
-                    Some("concinnity"),
-                    "{line}"
-                );
+                assert_eq!(argv.first().map(String::as_str), Some("cn"), "{line}");
                 assert_eq!(
                     argv.get(1).map(String::as_str),
                     Some(command.get_name()),
@@ -298,13 +294,13 @@ mod tests {
         root.build();
         for command in commands(&root) {
             assert!(
-                page.contains(&format!("## `concinnity {}`\n", command.get_name())),
+                page.contains(&format!("## `cn {}`\n", command.get_name())),
                 "{}",
                 command.get_name()
             );
         }
         assert!(page.contains("- `--[no-]vsync`: "), "{page}");
-        assert!(!page.contains("## `concinnity edit`"), "{page}");
+        assert!(!page.contains("## `cn edit`"), "{page}");
         assert!(page.contains("- `--port <PORT>`: "), "{page}");
     }
 

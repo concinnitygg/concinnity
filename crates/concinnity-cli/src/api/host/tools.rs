@@ -84,7 +84,7 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
             optional(
                 "play",
                 Kind::Flag,
-                "Draw frames freely, as `concinnity run` does, for a person to play. Defaults to false.",
+                "Draw frames freely, as `cn run` does, for a person to play. Defaults to false.",
             ),
         ],
         run: SessionCall::Open,
@@ -209,7 +209,7 @@ fn project(asked: Option<&Path>, defaults: &Defaults) -> Result<PathBuf, String>
     }
     if !defaults.projects.admits(&project) {
         return Err(format!(
-            "session-open: {} is not a project this server knows; start `concinnity mcp` \
+            "session-open: {} is not a project this server knows; start `cn mcp` \
              in it, or list it under `projects` in the tool's {}",
             project.display(),
             config::FILE

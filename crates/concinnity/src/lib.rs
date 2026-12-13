@@ -90,9 +90,9 @@
 //! plays an already-compiled world can drop it with
 //! `--no-default-features --features std`.
 //!
-//! `std` builds `concinnity-player`, the standalone binary that plays a
+//! `std` builds `concinnity`, the standalone player binary that plays a
 //! compiled world, along with the `player` module it is made of. `cli` adds
-//! the `concinnity` command-line tool and is on by default, so the crate is
+//! the `cn` command-line tool and is on by default, so the crate is
 //! the whole toolchain: `cargo install concinnity` installs both binaries.
 //! `cli` adds no library API beyond the `dev` module, so a build that wants a
 //! smaller graph can turn the defaults off and keep only what it uses.

@@ -1,7 +1,7 @@
 //! The record of the running server, `server.json` in the tool's per-user
 //! folder: the port it listens on, its process, its secrets and whether it
 //! answers Vite's dev server, readable by this user alone. A second
-//! `concinnity serve` and every `concinnity mcp` read it to find the server, so
+//! `cn serve` and every `cn mcp` read it to find the server, so
 //! one runs per user. A server finds no other, starts and records itself under
 //! the startup lock, and removes its record under it, so two starting at once
 //! never both run.

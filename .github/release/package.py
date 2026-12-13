@@ -1,4 +1,4 @@
-"""Build and zip a release of `concinnity` and `concinnity-player` for this machine.
+"""Build and zip a release of `cn` and `concinnity` for this machine.
 
 Writes `dist/concinnity-<version>-<os>-<arch>.zip` and its `.sha256`.
 """
@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 README = Path(__file__).with_name("README.md")
-BINARIES = ("concinnity", "concinnity-player")
+BINARIES = ("cn", "concinnity")
 TRIPLES = {
     "macos-aarch64": "aarch64-apple-darwin",
     "linux-x86_64": "x86_64-unknown-linux-gnu",

@@ -1,4 +1,4 @@
-// The command tree itself: every subcommand `concinnity` accepts and the
+// The command tree itself: every subcommand `cn` accepts and the
 // arguments it takes. Parsing only -- what each command does lives behind
 // `dispatch`.
 use concinnity_engine::launch::LaunchArgs;
@@ -7,7 +7,7 @@ use super::launch_args::{BenchScope, HostScope, LaunchArgsArg, RunScope};
 use super::value_enums::{BundleFormatArg, RunPlatformArg, SkillTargetArg};
 use crate::command::Target;
 
-/// Where `concinnity export` writes when no `--out` is given.
+/// Where `cn export` writes when no `--out` is given.
 pub(crate) const DEFAULT_EXPORT_DIR: &str = "dist";
 
 // Each command's rustdoc is its `--help` text and its section of the command
@@ -24,8 +24,8 @@ pub(crate) enum Commands {
     /// claude` does.
     ///
     /// ```sh
-    /// concinnity init
-    /// concinnity init --claude
+    /// cn init
+    /// cn init --claude
     /// ```
     #[command(name = "init", verbatim_doc_comment)]
     Init(InitArgs),
@@ -38,8 +38,8 @@ pub(crate) enum Commands {
     /// refused.
     ///
     /// ```sh
-    /// concinnity new my-app
-    /// concinnity new my-app --claude
+    /// cn new my-app
+    /// cn new my-app --claude
     /// ```
     #[command(name = "new", verbatim_doc_comment)]
     New(NewArgs),
@@ -51,9 +51,9 @@ pub(crate) enum Commands {
     /// warnings the build raises.
     ///
     /// ```sh
-    /// concinnity cook
-    /// concinnity cook --app Arena
-    /// concinnity cook -f arena.jsonl --verbose
+    /// cn cook
+    /// cn cook --app Arena
+    /// cn cook -f arena.jsonl --verbose
     /// ```
     #[command(name = "cook", verbatim_doc_comment)]
     Cook(CookArgs),
@@ -66,8 +66,8 @@ pub(crate) enum Commands {
     /// check the file that includes it with `-f` instead.
     ///
     /// ```sh
-    /// concinnity check
-    /// concinnity check -f arena.jsonl
+    /// cn check
+    /// cn check -f arena.jsonl
     /// ```
     #[command(name = "check", verbatim_doc_comment)]
     Check(CheckArgs),
@@ -83,12 +83,12 @@ pub(crate) enum Commands {
     /// folder and serves it to a browser on this machine until stopped.
     ///
     /// ```sh
-    /// concinnity run
-    /// concinnity run --app Arena
-    /// concinnity run -f arena.jsonl
-    /// concinnity run --graphics-api vulkan --graphics-quality high --no-vsync
-    /// concinnity run --platform web
-    /// concinnity run --platform web --from dist/Arena-web
+    /// cn run
+    /// cn run --app Arena
+    /// cn run -f arena.jsonl
+    /// cn run --graphics-api vulkan --graphics-quality high --no-vsync
+    /// cn run --platform web
+    /// cn run --platform web --from dist/Arena-web
     /// ```
     #[command(name = "run", verbatim_doc_comment)]
     Run(RunArgs),
@@ -100,8 +100,8 @@ pub(crate) enum Commands {
     /// benchmark holds the GPU.
     ///
     /// ```sh
-    /// concinnity bench
-    /// concinnity bench --start-at 10 --stop-at 40 --screenshot-at 20:mid.png
+    /// cn bench
+    /// cn bench --start-at 10 --stop-at 40 --screenshot-at 20:mid.png
     /// ```
     #[command(name = "bench", verbatim_doc_comment)]
     Bench(BenchArgs),
@@ -123,11 +123,11 @@ pub(crate) enum Commands {
     /// resolves before the file is written, so one bad target adds nothing.
     ///
     /// ```sh
-    /// concinnity add models/scene.glb sky.hdr
-    /// concinnity add models/scene.glb --template minimal-3d-world
-    /// concinnity add PointLight --id lamp
-    /// concinnity add '["Window", {}]'
-    /// concinnity add PointLight --id lamp -f props/lights.jsonl
+    /// cn add models/scene.glb sky.hdr
+    /// cn add models/scene.glb --template minimal-3d-world
+    /// cn add PointLight --id lamp
+    /// cn add '["Window", {}]'
+    /// cn add PointLight --id lamp -f props/lights.jsonl
     /// ```
     #[command(name = "add", verbatim_doc_comment)]
     Add(AddArgs),
@@ -139,8 +139,8 @@ pub(crate) enum Commands {
     /// an anonymous one. Only the file changes; `run` and `cook` compile it.
     ///
     /// ```sh
-    /// concinnity rm lamp
-    /// concinnity rm 'Prop#3' -f props/outdoor.jsonl
+    /// cn rm lamp
+    /// cn rm 'Prop#3' -f props/outdoor.jsonl
     /// ```
     #[command(name = "rm", verbatim_doc_comment)]
     Rm(RmArgs),
@@ -148,8 +148,8 @@ pub(crate) enum Commands {
     /// List all declared assets
     ///
     /// ```sh
-    /// concinnity list
-    /// concinnity list --expanded --systems
+    /// cn list
+    /// cn list --expanded --systems
     /// ```
     #[command(name = "list", verbatim_doc_comment)]
     List(ListArgs),
@@ -161,8 +161,8 @@ pub(crate) enum Commands {
     /// pasted into the file as it stands to override a default.
     ///
     /// ```sh
-    /// concinnity explain lamp
-    /// concinnity explain 'Window#0' -f arena.jsonl
+    /// cn explain lamp
+    /// cn explain 'Window#0' -f arena.jsonl
     /// ```
     #[command(name = "explain", verbatim_doc_comment)]
     Explain(ExplainArgs),
@@ -175,11 +175,11 @@ pub(crate) enum Commands {
     /// prints that page. `--search` lists the pages that mention a word.
     ///
     /// ```sh
-    /// concinnity docs
-    /// concinnity docs PointLight
-    /// concinnity docs assets
-    /// concinnity docs cli
-    /// concinnity docs --search collider
+    /// cn docs
+    /// cn docs PointLight
+    /// cn docs assets
+    /// cn docs cli
+    /// cn docs --search collider
     /// ```
     #[command(name = "docs", verbatim_doc_comment)]
     Docs(DocsArgs),
@@ -189,7 +189,7 @@ pub(crate) enum Commands {
     /// Run it again after upgrading to refresh the skill.
     ///
     /// ```sh
-    /// concinnity install-skill claude
+    /// cn install-skill claude
     /// ```
     #[command(name = "install-skill", verbatim_doc_comment)]
     InstallSkill(InstallSkillArgs),
@@ -202,9 +202,9 @@ pub(crate) enum Commands {
     /// the application's data.
     ///
     /// ```sh
-    /// concinnity export
-    /// concinnity export --app Arena --version 1.2.0 --format dir --out build
-    /// concinnity export --platform web --format dir
+    /// cn export
+    /// cn export --app Arena --version 1.2.0 --format dir --out build
+    /// cn export --platform web --format dir
     /// ```
     #[command(name = "export", verbatim_doc_comment)]
     Export(ExportArgs),
@@ -213,18 +213,18 @@ pub(crate) enum Commands {
     ///
     /// Starts the server that hosts sessions on this machine and prints its
     /// page's address. When one is already running, this folder joins it
-    /// instead. A bare `concinnity` on a terminal does the same and has the
+    /// instead. A bare `cn` on a terminal does the same and has the
     /// server open its page in a browser. MCP clients reach the same server
-    /// through `concinnity mcp`. Only this machine reaches the server, and
+    /// through `cn mcp`. Only this machine reaches the server, and
     /// only the page it opens or the address it prints reaches the page's
     /// calls. The graphics
     /// flags hold for every session of a server this starts; one already
     /// running keeps its own until it is restarted.
     ///
     /// ```sh
-    /// concinnity serve
-    /// concinnity serve --port 9100
-    /// concinnity serve --graphics-api vulkan --no-graphics-validation
+    /// cn serve
+    /// cn serve --port 9100
+    /// cn serve --graphics-api vulkan --no-graphics-validation
     /// ```
     #[command(name = "serve", verbatim_doc_comment)]
     Serve(ServeArgs),
@@ -233,16 +233,16 @@ pub(crate) enum Commands {
     ///
     /// An MCP client spawns it and speaks JSON-RPC to it over stdin and
     /// stdout; it ends when the client closes stdin. It drives the server
-    /// `concinnity` runs, or hosts sessions itself when none is running. A
+    /// `cn` runs, or hosts sessions itself when none is running. A
     /// session opens the folder it was started in unless it names another the
     /// server knows. Its tools open, inspect, edit and drive an application,
     /// one session at a time, and `docs/api.md` lists them. The graphics
     /// flags hold for the sessions it hosts itself.
     ///
     /// ```sh
-    /// concinnity mcp
-    /// concinnity mcp --standalone
-    /// concinnity mcp --graphics-api vulkan --no-graphics-validation
+    /// cn mcp
+    /// cn mcp --standalone
+    /// cn mcp --graphics-api vulkan --no-graphics-validation
     /// ```
     #[command(name = "mcp", verbatim_doc_comment)]
     Mcp(McpArgs),
@@ -253,10 +253,10 @@ pub(crate) enum Commands {
     /// one outside a workspace.
     ///
     /// ```sh
-    /// concinnity vendor
-    /// concinnity vendor dxc tint
-    /// concinnity vendor streamline xess
-    /// concinnity vendor --status
+    /// cn vendor
+    /// cn vendor dxc tint
+    /// cn vendor streamline xess
+    /// cn vendor --status
     /// ```
     #[command(name = "vendor", verbatim_doc_comment)]
     Vendor(VendorArgs),
@@ -264,7 +264,7 @@ pub(crate) enum Commands {
     /// Print the version
     ///
     /// ```sh
-    /// concinnity version
+    /// cn version
     /// ```
     #[command(name = "version", verbatim_doc_comment)]
     Version,
@@ -612,7 +612,7 @@ mod tests {
     fn the_launch_flags_default_to_absent_on_every_launch_command() {
         for (command, expected) in [("run", LaunchCommand::Run), ("bench", LaunchCommand::Bench)] {
             assert_eq!(
-                launch(&["concinnity", command]),
+                launch(&["cn", command]),
                 LaunchArgs {
                     command: expected,
                     ..LaunchArgs::NONE
@@ -620,7 +620,7 @@ mod tests {
                 "{command}"
             );
         }
-        let cli = Cli::try_parse_from(["concinnity", "cook"]).unwrap();
+        let cli = Cli::try_parse_from(["cn", "cook"]).unwrap();
         assert_eq!(cli.command.launch_args(false), None);
     }
 
@@ -628,7 +628,7 @@ mod tests {
     fn the_launch_flags_parse_on_every_launch_command() {
         for command in ["run", "bench"] {
             let args = launch(&[
-                "concinnity",
+                "cn",
                 command,
                 "--graphics-api",
                 "vulkan",
@@ -670,7 +670,7 @@ mod tests {
     #[test]
     fn only_bench_takes_the_bench_flags() {
         let args = launch(&[
-            "concinnity",
+            "cn",
             "bench",
             "--start-at",
             "2",
@@ -684,7 +684,7 @@ mod tests {
         assert_eq!(args.screenshot_at.len(), 1);
         for flag in ["--start-at", "--stop-at", "--screenshot-at"] {
             assert!(
-                Cli::try_parse_from(["concinnity", "run", flag, "1"]).is_err(),
+                Cli::try_parse_from(["cn", "run", flag, "1"]).is_err(),
                 "run {flag}"
             );
         }
@@ -694,21 +694,21 @@ mod tests {
     #[test]
     fn the_retired_flags_are_refused() {
         for argv in [
-            &["concinnity", "run", "--benchmark"][..],
-            &["concinnity", "run", "--serial"],
-            &["concinnity", "run", "--serial-schedule"],
-            &["concinnity", "run", "--screenshot", "a.png"],
-            &["concinnity", "run", "--screenshots"],
-            &["concinnity", "run", "--validation", "true"],
-            &["concinnity", "run", "--fps-cap", "60"],
-            &["concinnity", "run", "--frames", "60"],
-            &["concinnity", "run", "--quality-preset", "ultra"],
-            &["concinnity", "run", "--hide", "fog"],
-            &["concinnity", "run", "--upscaling", "on"],
-            &["concinnity", "run", "--debug-port"],
-            &["concinnity", "bench", "--debug-port", "9100"],
-            &["concinnity", "serve", "--http"],
-            &["concinnity", "mcp", "--standalone", "--port", "9000"],
+            &["cn", "run", "--benchmark"][..],
+            &["cn", "run", "--serial"],
+            &["cn", "run", "--serial-schedule"],
+            &["cn", "run", "--screenshot", "a.png"],
+            &["cn", "run", "--screenshots"],
+            &["cn", "run", "--validation", "true"],
+            &["cn", "run", "--fps-cap", "60"],
+            &["cn", "run", "--frames", "60"],
+            &["cn", "run", "--quality-preset", "ultra"],
+            &["cn", "run", "--hide", "fog"],
+            &["cn", "run", "--upscaling", "on"],
+            &["cn", "run", "--debug-port"],
+            &["cn", "bench", "--debug-port", "9100"],
+            &["cn", "serve", "--http"],
+            &["cn", "mcp", "--standalone", "--port", "9000"],
         ] {
             assert!(Cli::try_parse_from(argv).is_err(), "{argv:?}");
         }
@@ -717,42 +717,35 @@ mod tests {
     #[test]
     fn the_retired_commands_are_unknown() {
         for command in ["build", "test", "debug", "editor", "edit", "ui"] {
-            assert!(
-                Cli::try_parse_from(["concinnity", command]).is_err(),
-                "{command}"
-            );
+            assert!(Cli::try_parse_from(["cn", command]).is_err(), "{command}");
         }
     }
 
     #[test]
     fn quiet_is_taken_before_or_after_the_command() {
-        assert!(launch(&["concinnity", "-q", "run"]).quiet);
-        assert!(launch(&["concinnity", "bench", "--quiet"]).quiet);
-        assert!(!launch(&["concinnity", "run"]).quiet);
-        assert!(
-            Cli::try_parse_from(["concinnity", "cook", "-q"])
-                .unwrap()
-                .quiet
-        );
+        assert!(launch(&["cn", "-q", "run"]).quiet);
+        assert!(launch(&["cn", "bench", "--quiet"]).quiet);
+        assert!(!launch(&["cn", "run"]).quiet);
+        assert!(Cli::try_parse_from(["cn", "cook", "-q"]).unwrap().quiet);
     }
 
     // A rate of 0 would stop the clock, so it is refused at the flag.
     #[test]
     fn a_zero_fixed_frame_rate_is_refused() {
-        let parsed = Cli::try_parse_from(["concinnity", "run", "--fixed-frame-rate", "0"]);
+        let parsed = Cli::try_parse_from(["cn", "run", "--fixed-frame-rate", "0"]);
         assert!(parsed.is_err());
     }
 
     #[test]
     fn run_takes_a_file() {
-        let cli = Cli::try_parse_from(["concinnity", "run", "-f", "app.jsonl"]).unwrap();
+        let cli = Cli::try_parse_from(["cn", "run", "-f", "app.jsonl"]).unwrap();
         let Commands::Run(a) = &cli.command else {
             panic!("expected run");
         };
         assert_eq!(a.target.target(), Target::file("app.jsonl"));
         assert_eq!((a.platform, a.from.as_deref()), (None, None));
         assert_eq!(
-            launch(&["concinnity", "run", "--no-graphics-validation"]).graphics_validation,
+            launch(&["cn", "run", "--no-graphics-validation"]).graphics_validation,
             Some(false)
         );
     }
@@ -761,7 +754,7 @@ mod tests {
     // application to pick.
     #[test]
     fn run_takes_the_web_platform_and_a_folder_to_serve() {
-        let run = |argv: &[&str]| Cli::try_parse_from([&["concinnity", "run"], argv].concat());
+        let run = |argv: &[&str]| Cli::try_parse_from([&["cn", "run"], argv].concat());
         let cli = run(&["--platform", "web", "--from", "dist/a"]).unwrap();
         let Commands::Run(a) = &cli.command else {
             panic!("expected run");
@@ -776,23 +769,20 @@ mod tests {
 
     #[test]
     fn run_takes_no_subcommand() {
-        for argv in [
-            ["concinnity", "run", "send"],
-            ["concinnity", "run", "screenshot"],
-        ] {
+        for argv in [["cn", "run", "send"], ["cn", "run", "screenshot"]] {
             assert!(Cli::try_parse_from(argv).is_err(), "{argv:?}");
         }
     }
 
     #[test]
     fn serve_takes_a_port_a_config_and_the_process_wide_graphics_flags() {
-        let cli = Cli::try_parse_from(["concinnity", "serve"]).unwrap();
+        let cli = Cli::try_parse_from(["cn", "serve"]).unwrap();
         let Commands::Serve(a) = cli.command else {
             panic!("expected serve");
         };
         assert_eq!((a.port, a.dev, a.host.config), (None, false, None));
         let cli = Cli::try_parse_from([
-            "concinnity",
+            "cn",
             "serve",
             "--port",
             "9100",
@@ -814,7 +804,7 @@ mod tests {
         );
 
         let args = launch(&[
-            "concinnity",
+            "cn",
             "serve",
             "--graphics-api",
             "vulkan",
@@ -825,19 +815,19 @@ mod tests {
             Some(concinnity_core::platform::Platform::Vulkan)
         );
         assert_eq!(args.graphics_validation, Some(false));
-        assert!(Cli::try_parse_from(["concinnity", "serve", "--vsync"]).is_err());
+        assert!(Cli::try_parse_from(["cn", "serve", "--vsync"]).is_err());
     }
 
     #[test]
     fn mcp_stands_alone_or_takes_a_port() {
-        let cli = Cli::try_parse_from(["concinnity", "mcp", "--standalone"]).unwrap();
+        let cli = Cli::try_parse_from(["cn", "mcp", "--standalone"]).unwrap();
         let Commands::Mcp(a) = cli.command else {
             panic!("expected mcp");
         };
         assert!(a.standalone);
-        assert!(Cli::try_parse_from(["concinnity", "mcp", "--port", "9100"]).is_ok());
+        assert!(Cli::try_parse_from(["cn", "mcp", "--port", "9100"]).is_ok());
         assert!(
-            launch(&["concinnity", "mcp", "--graphics-validation"])
+            launch(&["cn", "mcp", "--graphics-validation"])
                 .graphics_validation
                 .is_some()
         );
@@ -845,7 +835,7 @@ mod tests {
 
     #[test]
     fn export_defaults() {
-        let cli = Cli::try_parse_from(["concinnity", "export"]).unwrap();
+        let cli = Cli::try_parse_from(["cn", "export"]).unwrap();
         let Commands::Export(e) = &cli.command else {
             panic!("expected export");
         };
@@ -857,14 +847,14 @@ mod tests {
 
     #[test]
     fn export_rejects_an_unknown_format() {
-        let err = Cli::try_parse_from(["concinnity", "export", "--format", "tarball"]).unwrap_err();
+        let err = Cli::try_parse_from(["cn", "export", "--format", "tarball"]).unwrap_err();
         assert_eq!(err.kind(), clap::error::ErrorKind::InvalidValue);
     }
 
     #[test]
     fn add_requires_a_target() {
-        assert!(Cli::try_parse_from(["concinnity", "add"]).is_err());
-        let cli = Cli::try_parse_from(["concinnity", "add", "Logger", "--id", "log"]).unwrap();
+        assert!(Cli::try_parse_from(["cn", "add"]).is_err());
+        let cli = Cli::try_parse_from(["cn", "add", "Logger", "--id", "log"]).unwrap();
         let Commands::Add(a) = &cli.command else {
             panic!("expected add");
         };
@@ -881,15 +871,15 @@ mod tests {
             };
             a.claude.enabled
         };
-        assert!(!claude(&["concinnity", "init"]));
-        assert!(claude(&["concinnity", "init", "--claude"]));
-        assert!(Cli::try_parse_from(["concinnity", "init", "extra"]).is_err());
+        assert!(!claude(&["cn", "init"]));
+        assert!(claude(&["cn", "init", "--claude"]));
+        assert!(Cli::try_parse_from(["cn", "init", "extra"]).is_err());
     }
 
     #[test]
     fn new_requires_a_path() {
-        assert!(Cli::try_parse_from(["concinnity", "new"]).is_err());
-        let cli = Cli::try_parse_from(["concinnity", "new", "my-app"]).unwrap();
+        assert!(Cli::try_parse_from(["cn", "new"]).is_err());
+        let cli = Cli::try_parse_from(["cn", "new", "my-app"]).unwrap();
         let Commands::New(a) = &cli.command else {
             panic!("expected new");
         };
@@ -899,7 +889,7 @@ mod tests {
 
     #[test]
     fn new_takes_the_claude_flag() {
-        let cli = Cli::try_parse_from(["concinnity", "new", "my-app", "--claude"]).unwrap();
+        let cli = Cli::try_parse_from(["cn", "new", "my-app", "--claude"]).unwrap();
         let Commands::New(a) = &cli.command else {
             panic!("expected new");
         };
@@ -939,7 +929,7 @@ mod tests {
             &["explain", "log"],
         ] {
             let argv = |extra: &[&'static str]| {
-                let mut argv = vec!["concinnity"];
+                let mut argv = vec!["cn"];
                 argv.extend_from_slice(command);
                 argv.extend_from_slice(extra);
                 argv
@@ -967,16 +957,16 @@ mod tests {
             };
             a.file
         };
-        assert_eq!(file(&["concinnity", "check"]), None);
+        assert_eq!(file(&["cn", "check"]), None);
         assert_eq!(
-            file(&["concinnity", "check", "-f", "w.jsonl"]).as_deref(),
+            file(&["cn", "check", "-f", "w.jsonl"]).as_deref(),
             Some("w.jsonl")
         );
     }
 
     #[test]
     fn cook_shows_its_messages_when_verbose() {
-        let cli = Cli::try_parse_from(["concinnity", "cook", "-v"]).unwrap();
+        let cli = Cli::try_parse_from(["cn", "cook", "-v"]).unwrap();
         let Commands::Cook(a) = &cli.command else {
             panic!("expected cook");
         };
@@ -985,14 +975,14 @@ mod tests {
 
     #[test]
     fn list_flags_are_independent() {
-        let cli = Cli::try_parse_from(["concinnity", "list"]).unwrap();
+        let cli = Cli::try_parse_from(["cn", "list"]).unwrap();
         let Commands::List(a) = &cli.command else {
             panic!("expected list");
         };
         assert!(!a.expanded);
         assert!(!a.systems);
 
-        let cli = Cli::try_parse_from(["concinnity", "list", "--expanded", "--systems"]).unwrap();
+        let cli = Cli::try_parse_from(["cn", "list", "--expanded", "--systems"]).unwrap();
         let Commands::List(a) = &cli.command else {
             panic!("expected list");
         };
@@ -1002,8 +992,8 @@ mod tests {
 
     #[test]
     fn explain_requires_an_id() {
-        assert!(Cli::try_parse_from(["concinnity", "explain"]).is_err());
-        let cli = Cli::try_parse_from(["concinnity", "explain", "gfx", "-f", "w.jsonl"]).unwrap();
+        assert!(Cli::try_parse_from(["cn", "explain"]).is_err());
+        let cli = Cli::try_parse_from(["cn", "explain", "gfx", "-f", "w.jsonl"]).unwrap();
         let Commands::Explain(a) = &cli.command else {
             panic!("expected explain");
         };
@@ -1013,8 +1003,8 @@ mod tests {
 
     #[test]
     fn rm_requires_an_id() {
-        assert!(Cli::try_parse_from(["concinnity", "rm"]).is_err());
-        let cli = Cli::try_parse_from(["concinnity", "rm", "Prop#3"]).unwrap();
+        assert!(Cli::try_parse_from(["cn", "rm"]).is_err());
+        let cli = Cli::try_parse_from(["cn", "rm", "Prop#3"]).unwrap();
         let Commands::Rm(a) = &cli.command else {
             panic!("expected rm");
         };
@@ -1023,8 +1013,8 @@ mod tests {
 
     #[test]
     fn add_takes_a_scaffold_template() {
-        let cli = Cli::try_parse_from(["concinnity", "add", "scene.glb", "-t", "minimal-3d-world"])
-            .unwrap();
+        let cli =
+            Cli::try_parse_from(["cn", "add", "scene.glb", "-t", "minimal-3d-world"]).unwrap();
         let Commands::Add(a) = &cli.command else {
             panic!("expected add");
         };
@@ -1034,7 +1024,7 @@ mod tests {
 
     #[test]
     fn add_takes_several_targets() {
-        let cli = Cli::try_parse_from(["concinnity", "add", "scene.fbx", "sky.hdr"]).unwrap();
+        let cli = Cli::try_parse_from(["cn", "add", "scene.fbx", "sky.hdr"]).unwrap();
         let Commands::Add(a) = &cli.command else {
             panic!("expected add");
         };
@@ -1043,45 +1033,45 @@ mod tests {
 
     #[test]
     fn docs_takes_no_arguments_or_a_search() {
-        let cli = Cli::try_parse_from(["concinnity", "docs"]).unwrap();
+        let cli = Cli::try_parse_from(["cn", "docs"]).unwrap();
         let Commands::Docs(a) = &cli.command else {
             panic!("expected docs");
         };
         assert_eq!((a.topic.as_deref(), a.search.as_deref()), (None, None));
 
-        let cli = Cli::try_parse_from(["concinnity", "docs", "--search", "collider"]).unwrap();
+        let cli = Cli::try_parse_from(["cn", "docs", "--search", "collider"]).unwrap();
         let Commands::Docs(a) = &cli.command else {
             panic!("expected docs");
         };
         assert_eq!(a.search.as_deref(), Some("collider"));
-        assert!(Cli::try_parse_from(["concinnity", "docs", "--root", "."]).is_err());
+        assert!(Cli::try_parse_from(["cn", "docs", "--root", "."]).is_err());
     }
 
     #[test]
     fn install_skill_requires_a_known_target() {
-        let cli = Cli::try_parse_from(["concinnity", "install-skill", "claude"]).unwrap();
+        let cli = Cli::try_parse_from(["cn", "install-skill", "claude"]).unwrap();
         let Commands::InstallSkill(a) = &cli.command else {
             panic!("expected install-skill");
         };
         assert_eq!(a.target, SkillTargetArg::Claude);
-        assert!(Cli::try_parse_from(["concinnity", "install-skill"]).is_err());
-        assert!(Cli::try_parse_from(["concinnity", "install-skill", "codex"]).is_err());
+        assert!(Cli::try_parse_from(["cn", "install-skill"]).is_err());
+        assert!(Cli::try_parse_from(["cn", "install-skill", "codex"]).is_err());
     }
 
     #[test]
     fn docs_takes_a_topic_but_not_with_a_search() {
-        let cli = Cli::try_parse_from(["concinnity", "docs", "PointLight"]).unwrap();
+        let cli = Cli::try_parse_from(["cn", "docs", "PointLight"]).unwrap();
         let Commands::Docs(a) = &cli.command else {
             panic!("expected docs");
         };
         assert_eq!(a.topic.as_deref(), Some("PointLight"));
-        assert!(Cli::try_parse_from(["concinnity", "docs", "cli", "--search", "x"]).is_err());
+        assert!(Cli::try_parse_from(["cn", "docs", "cli", "--search", "x"]).is_err());
     }
 
     #[test]
     fn export_flags_override_every_default() {
         let cli = Cli::try_parse_from([
-            "concinnity",
+            "cn",
             "export",
             "-f",
             "w.jsonl",

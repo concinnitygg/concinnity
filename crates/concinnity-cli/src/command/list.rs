@@ -178,7 +178,7 @@ fn list_expanded(source: WorldSource<'_>, json_path: &Path) -> std::io::Result<(
         injected,
         json_path.display()
     );
-    println!("Use `concinnity explain <id>` to print an entry for overriding.");
+    println!("Use `cn explain <id>` to print an entry for overriding.");
     Ok(())
 }
 

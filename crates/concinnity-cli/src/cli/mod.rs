@@ -1,4 +1,4 @@
-//! The `concinnity` binary's argv face: the clap command tree, the value enums
+//! The `cn` binary's argv face: the clap command tree, the value enums
 //! that mirror engine types so no other layer carries a clap dependency, and
 //! the dispatch that turns a parsed command into a call.
 
@@ -24,19 +24,19 @@ const BANNER: &str = r"
 \____/\____/_/ /_/\___/_/_/ /_/_/ /_/_/ /_/  \__, /
                                             /____/";
 
-/// One run of the `concinnity` command line: the arguments it was given, the
+/// One run of the `cn` command line: the arguments it was given, the
 /// command they name, and the tool's config for a command that reads it.
 pub struct Invocation {
     cli: Cli,
     config: ToolConfig,
-    // A bare `concinnity`, which opens the server's page in a browser.
+    // A bare `cn`, which opens the server's page in a browser.
     bare: bool,
 }
 
 impl Invocation {
     /// Parse this process's arguments, exiting the process on a parse error or
     /// a `--help` / `--version` request the way a command line is expected to.
-    /// A bare `concinnity` on a terminal is `concinnity serve` that opens the
+    /// A bare `cn` on a terminal is `cn serve` that opens the
     /// page in a browser. A command that hosts sessions reads the tool's config
     /// here, under its flags, and exits the process when the config cannot be
     /// read.
@@ -83,7 +83,7 @@ impl Invocation {
     }
 }
 
-// A bare `concinnity` on a terminal runs the server, and says it was bare.
+// A bare `cn` on a terminal runs the server, and says it was bare.
 // Anywhere else it asks for a command, so a script never starts a server by
 // accident.
 fn with_default_command(mut argv: Vec<OsString>, terminal: bool) -> (Vec<OsString>, bool) {
@@ -112,12 +112,12 @@ fn settle_config(cli: &mut Cli) -> std::io::Result<ToolConfig> {
 }
 
 #[derive(Parser, Debug)]
-#[command(name = "concinnity")]
+#[command(name = "cn")]
 #[command(about = BANNER, long_about = None)]
 #[command(arg_required_else_help = true)]
 // clap renders its own `-V, --version` as "{name} {version}", which is the
-// pair `command::version_line` prints, so `concinnity version` and
-// `concinnity --version` render the same line off one source.
+// pair `command::version_line` prints, so `cn version` and
+// `cn --version` render the same line off one source.
 #[command(version = crate::command::version_details())]
 pub(crate) struct Cli {
     #[command(subcommand)]
@@ -175,7 +175,7 @@ mod tests {
     // the help rather than running anything.
     #[test]
     fn a_bare_invocation_asks_for_a_command_only_without_a_terminal() {
-        let bare = || vec![OsString::from("concinnity")];
+        let bare = || vec![OsString::from("cn")];
         let (argv, opens) = with_default_command(bare(), true);
         assert!(opens);
         let cli = Cli::try_parse_from(argv).unwrap();
@@ -188,35 +188,35 @@ mod tests {
             err.kind(),
             clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
         );
-        let (named, opens) = with_default_command(vec!["concinnity".into(), "cook".into()], true);
-        assert_eq!(named, ["concinnity", "cook"]);
+        let (named, opens) = with_default_command(vec!["cn".into(), "cook".into()], true);
+        assert_eq!(named, ["cn", "cook"]);
         assert!(!opens);
     }
 
     #[test]
     fn the_version_is_upper_case_v_only() {
-        let err = Cli::try_parse_from(["concinnity", "-V"]).unwrap_err();
+        let err = Cli::try_parse_from(["cn", "-V"]).unwrap_err();
         assert_eq!(err.kind(), clap::error::ErrorKind::DisplayVersion);
-        assert!(Cli::try_parse_from(["concinnity", "-v"]).is_err());
-        let cli = Cli::try_parse_from(["concinnity", "version"]).unwrap();
+        assert!(Cli::try_parse_from(["cn", "-v"]).is_err());
+        let cli = Cli::try_parse_from(["cn", "version"]).unwrap();
         assert!(matches!(cli.command, Commands::Version));
     }
 
     #[test]
     fn a_fenced_example_reads_as_indented_lines() {
         assert_eq!(
-            unfenced("Run it\n\n```sh\nconcinnity run\n```\n"),
-            "Run it\n\n  concinnity run"
+            unfenced("Run it\n\n```sh\ncn run\n```\n"),
+            "Run it\n\n  cn run"
         );
         let mut command = terminal_help(Cli::command());
         let run = command.find_subcommand_mut("run").expect("run");
         let help = run.render_long_help().to_string();
-        assert!(help.contains("\n  concinnity run\n"), "{help}");
+        assert!(help.contains("\n  cn run\n"), "{help}");
         assert!(!help.contains("```"), "{help}");
     }
 
     #[test]
     fn an_unknown_subcommand_is_an_error() {
-        assert!(Cli::try_parse_from(["concinnity", "edtior"]).is_err());
+        assert!(Cli::try_parse_from(["cn", "edtior"]).is_err());
     }
 }

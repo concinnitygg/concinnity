@@ -1,6 +1,6 @@
 // `install-skill claude`, and `--claude` on `init` and `new`: the Claude Code
 // skill a project gets for working with Concinnity. It stays small and sends
-// Claude to `concinnity docs` for the reference, so it never copies pages that
+// Claude to `cn docs` for the reference, so it never copies pages that
 // a newer build would change.
 
 use std::path::{Path, PathBuf};
@@ -136,7 +136,7 @@ mod tests {
     fn the_version_is_filled_in() {
         let skill = render();
         assert!(!skill.contains(VERSION_SLOT));
-        assert!(skill.contains(&format!("concinnity {VERSION}.")));
+        assert!(skill.contains(&format!("cn {VERSION}.")));
     }
 
     // Every command line the skill shows, each with whether it is a whole
@@ -149,14 +149,14 @@ mod tests {
             if line.starts_with("```") {
                 fenced = !fenced;
             } else if fenced {
-                if line.starts_with("concinnity ") {
+                if line.starts_with("cn ") {
                     lines.push((line, true));
                 }
             } else {
                 let spans = line.split('`').skip(1).step_by(2);
                 lines.extend(
                     spans
-                        .filter(|span| span.starts_with("concinnity "))
+                        .filter(|span| span.starts_with("cn "))
                         .map(|span| (span, false)),
                 );
             }
@@ -187,7 +187,7 @@ mod tests {
         let (searches, topics): (Vec<&str>, Vec<&str>) = command_lines(TEMPLATE)
             .into_iter()
             .filter(|&(_, example)| example)
-            .filter_map(|(line, _)| line.strip_prefix("concinnity docs "))
+            .filter_map(|(line, _)| line.strip_prefix("cn docs "))
             .partition(|a| a.starts_with("--search "));
         assert!(topics.contains(&"PointLight"), "{topics:?}");
         assert!(!searches.is_empty(), "the skill shows no search");

@@ -4,15 +4,15 @@ This tutorial has [Claude Code](https://code.claude.com/docs) build a small
 first-person 3D game from one prompt and make a change to it with another
 prompt: walk and jump around a lit arena and collect ten glowing orbs before
 the clock runs out. Concinnity has no scripting language, so everything Claude
-writes is `.jsonl` assets and `concinnity` commands, and the reference it reads
+writes is `.jsonl` assets and `cn` commands, and the reference it reads
 comes from the installed CLI itself.
 
 ## Before you start
 
 You need:
 
-- The `concinnity` CLI installed with the [install script](../install.md), so
-  `concinnity` is on your `PATH`. Check with `concinnity version`.
+- The `cn` CLI installed with the [install script](../install.md), so `cn` is
+  on your `PATH`. Check with `cn version`.
 - [Claude Code](https://code.claude.com/docs/en/setup), signed in.
 
 ## Create the OrbHunt app
@@ -20,13 +20,13 @@ You need:
 Create it in a new folder:
 
 ```sh
-concinnity new OrbHunt --claude
+cn new OrbHunt --claude
 cd OrbHunt
 ```
 
 The `--claude` argument installs a skill that teaches Claude how to use
 Concinnity. In a folder that already holds an application, running
-`concinnity install-skill claude` there installs the skill too.
+`cn install-skill claude` there installs the skill too.
 
 ## Start Claude Code
 
@@ -38,7 +38,7 @@ each step. Add them with `/permissions` and save them to project settings:
 
 ```text
 Skill(concinnity)
-Bash(concinnity *)
+Bash(cn *)
 Edit
 mcp__concinnity
 ```
@@ -71,7 +71,7 @@ application.
 In a terminal in the folder:
 
 ```sh
-concinnity run
+cn run
 ```
 
 This cooks the game and opens its window. Click the window so it captures the
@@ -88,16 +88,16 @@ Back in the same session, so Claude remembers what it built:
 play a short chime when one is picked up.
 ```
 
-Run `concinnity run` again to play the new version.
+Run `cn run` again to play the new version.
 
 ## Let Claude see the game
 
-`concinnity mcp` is an MCP server that opens the application, steps frames,
+`cn mcp` is an MCP server that opens the application, steps frames,
 takes screenshots and moves the camera. Register it for this folder, then start
 a new session (or run `/mcp` to reconnect) so Claude picks it up:
 
 ```sh
-claude mcp add concinnity -- concinnity mcp
+claude mcp add concinnity -- cn mcp
 ```
 
 ```text

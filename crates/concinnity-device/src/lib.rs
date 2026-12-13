@@ -81,7 +81,7 @@ mod runtime_libraries;
 pub use runtime_libraries::use_runtime_libraries;
 
 /// The `D3D12SDKVersion` of the Agility D3D12 runtime the DirectX backend
-/// opens: the middle number of the release `concinnity vendor` fetches.
+/// opens: the middle number of the release `cn vendor` fetches.
 pub const AGILITY_SDK_VERSION: u32 = 619;
 
 #[cfg(any(backend_metal, backend_dx, backend_vk))]

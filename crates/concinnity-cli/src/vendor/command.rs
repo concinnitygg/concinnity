@@ -1,4 +1,4 @@
-//! `concinnity vendor`, which fetches every component and stages the
+//! `cn vendor`, which fetches every component and stages the
 //! runtime SDKs' libraries, and where `run`, `bench` and `export` find what it
 //! left.
 
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use super::sdks::SDKS;
 use super::{COMPONENTS, Component, Host, fetch, find, layers, process, root, runtime};
 
-/// What `concinnity vendor` was asked to do.
+/// What `cn vendor` was asked to do.
 pub(crate) struct VendorRequest<'a> {
     /// The components named, every one when empty.
     pub(crate) components: &'a [String],
@@ -31,7 +31,7 @@ pub(crate) fn vendor_root_from(start: &Path) -> Option<PathBuf> {
     root::vendor_root(start, base.as_deref())
 }
 
-/// The staged runtime directory, if `concinnity vendor` staged one.
+/// The staged runtime directory, if `cn vendor` staged one.
 #[cfg(any(test, not(target_os = "macos")))]
 pub(crate) fn staged_runtime() -> Option<PathBuf> {
     staged_runtime_from(&std::env::current_dir().ok()?)
@@ -79,7 +79,7 @@ fn use_vendored_tools_from(start: &Path) {
 // before its standard ones.
 const LAYER_PATH: &str = "VK_ADD_LAYER_PATH";
 
-/// Have a Vulkan instance find the validation layer `concinnity vendor` pinned
+/// Have a Vulkan instance find the validation layer `cn vendor` pinned
 /// ahead of any the machine installed, from the vendor directory this process
 /// works in.
 ///
@@ -103,7 +103,7 @@ pub(crate) unsafe fn use_vendored_layers() {
     unsafe { std::env::set_var(LAYER_PATH, path) };
 }
 
-/// `VK_ADD_LAYER_PATH` with the validation layer `concinnity vendor` pinned
+/// `VK_ADD_LAYER_PATH` with the validation layer `cn vendor` pinned
 /// under `vendor` searched first, ahead of what `existing` already named.
 /// `None` when the layer is not vendored there for this host.
 fn vendored_layer_path(vendor: &Path, existing: Option<&OsStr>) -> Option<OsString> {
@@ -111,7 +111,7 @@ fn vendored_layer_path(vendor: &Path, existing: Option<&OsStr>) -> Option<OsStri
     Some(layers::layer_path(&dir, existing))
 }
 
-/// `concinnity vendor`.
+/// `cn vendor`.
 pub(crate) fn vendor(request: &VendorRequest<'_>) -> io::Result<()> {
     let vendor = vendor_root().ok_or_else(|| {
         io::Error::new(

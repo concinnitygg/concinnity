@@ -18,7 +18,7 @@
 //! renderer's compile must agree on.
 //!
 //! dxc resolves from `dxc/bin` beside the running executable, then the pinned
-//! release `concinnity vendor` fetched, then PATH, then `$VULKAN_SDK/bin` (see
+//! release `cn vendor` fetched, then PATH, then `$VULKAN_SDK/bin` (see
 //! `locate`). A development run compiles the engine's shaders on first use and
 //! caches them; an export compiles them ahead of time and ships them, so an
 //! exported app needs no compiler.
@@ -310,7 +310,7 @@ fn probe_dxc() -> Result<Dxc, String> {
     }
     Err(format!(
         "dxc not found: the engine's single-source shaders need the DirectX \
-         Shader Compiler. `concinnity vendor dxc` vendors the pinned release. \
+         Shader Compiler. `cn vendor dxc` vendors the pinned release. \
          Otherwise install a release \
          (https://github.com/microsoft/DirectXShaderCompiler/releases) and put \
          its `{}` first on PATH.",

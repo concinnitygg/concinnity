@@ -88,7 +88,7 @@ pub(super) fn build(spec: SessionSpec, tree: &StateTree, api: ApiHook) -> io::Re
     Ok(built)
 }
 
-// The app as `concinnity run` builds it, with the API and hot reload beside it.
+// The app as `cn run` builds it, with the API and hot reload beside it.
 fn bare(
     target: Target<'_>,
     args: LaunchArgs,

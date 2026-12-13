@@ -75,7 +75,7 @@ function Locked() {
       )}
       <p>
         This page needs the address the server printed when it started, which carries its token.
-        Run <code>concinnity</code> in a project folder to open it.
+        Run <code>cn</code> in a project folder to open it.
       </p>
     </div>
   );

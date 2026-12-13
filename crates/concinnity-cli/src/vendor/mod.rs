@@ -1,4 +1,4 @@
-//! `concinnity vendor`: the pinned third-party binaries a development run
+//! `cn vendor`: the pinned third-party binaries a development run
 //! compiles shaders with and loads, and an export ships.
 //!
 //! A [`Component`] is pinned to one release. Fetching downloads it, checks the

@@ -106,7 +106,7 @@ pub(crate) fn no_application() -> Error {
     Error::new(
         ErrorKind::NotFound,
         "no application found: declare an AppConfig in a .jsonl file, run \
-         `concinnity init`, or name a file with `-f`",
+         `cn init`, or name a file with `-f`",
     )
 }
 

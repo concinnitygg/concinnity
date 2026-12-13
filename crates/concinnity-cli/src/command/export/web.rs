@@ -1,10 +1,10 @@
 //! A web export: the prebuilt browser player (the page, its loader script and
 //! the wasm-bindgen module) beside the application's `data/`, its blobs and
 //! its engine shaders compiled to WGSL. Any static web server can host the
-//! folder; `concinnity run --platform web` serves one locally.
+//! folder; `cn run --platform web` serves one locally.
 //!
-//! The player ships as a `web-player` folder beside the `concinnity`
-//! executable, the way `concinnity-player` does for a native export.
+//! The player ships as a `web-player` folder beside the `cn`
+//! executable, the way the `concinnity` player does for a native export.
 
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -18,14 +18,14 @@ use super::runtime::verify_runtime_shader_stamp;
 use super::shaders::write_shipped_shaders;
 use super::{AppChoice, Built, build_app, report_export};
 
-// The folder beside the `concinnity` executable that holds the browser player.
+// The folder beside the `cn` executable that holds the browser player.
 const PLAYER_DIR: &str = "web-player";
 
 // The wasm-bindgen module, which carries the player's shader stamp.
 const MODULE: &str = "concinnity_web_bg.wasm";
 
-// How to rebuild the browser player to match this `concinnity`.
-const REBUILD_WEB_PLAYER: &str = "Build the web player from the same source as `concinnity`, as \
+// How to rebuild the browser player to match this `cn`.
+const REBUILD_WEB_PLAYER: &str = "Build the web player from the same source as `cn`, as \
                        crates/concinnity-web/README.md describes.";
 
 // Every file of the browser player: the page, its loader, and the module with
@@ -76,12 +76,12 @@ fn write_bundle(
     Ok(bundle)
 }
 
-// The browser player beside this `concinnity`, refused when any file is missing.
+// The browser player beside this `cn`, refused when any file is missing.
 fn player_dir() -> io::Result<PathBuf> {
     let cn = std::env::current_exe()?;
     let dir = cn
         .parent()
-        .ok_or_else(|| io::Error::other("cannot locate the concinnity executable's directory"))?
+        .ok_or_else(|| io::Error::other("cannot locate the cn executable's directory"))?
         .join(PLAYER_DIR);
     let missing = missing_files(&dir);
     if missing.is_empty() {
@@ -91,7 +91,7 @@ fn player_dir() -> io::Result<PathBuf> {
         io::ErrorKind::NotFound,
         format!(
             "the browser player is incomplete at {}: no {} -- it must sit beside the \
-             `concinnity` executable, and an installed `concinnity` does not bring one yet \
+             `cn` executable, and an installed `cn` does not bring one yet \
              (in a checkout, build it as crates/concinnity-web/README.md describes)",
             dir.display(),
             missing.join(", ")

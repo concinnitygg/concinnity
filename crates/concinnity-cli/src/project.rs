@@ -11,7 +11,7 @@
 //! reach for it from places with no caller to thread it
 //! down from.
 //!
-//! So the session holds it, and the `concinnity` binary [`open`]s it once at
+//! So the session holds it, and the `cn` binary [`open`]s it once at
 //! startup from whatever directory it decided the project lives in. Nothing
 //! here resolves a root: `open` is given one.
 

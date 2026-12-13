@@ -2,7 +2,7 @@
 //!
 //! The tool's directory beside the running executable, then the releases
 //! vendored in the directory the dev CLI named, then those under the checkout's
-//! `vendor/`, then PATH; dxc tries `$VULKAN_SDK/bin` last. `concinnity vendor`
+//! `vendor/`, then PATH; dxc tries `$VULKAN_SDK/bin` last. `cn vendor`
 //! pins one dxc release, so a given revision compiles its shaders with a given
 //! compiler rather than with whatever a machine installed. Each beats PATH,
 //! because each is the answer nearest to the thing being run.

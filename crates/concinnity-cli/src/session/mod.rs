@@ -1,7 +1,7 @@
 //! A dev session run in this process and driven from another thread, the way
-//! `concinnity serve`, `concinnity mcp` and a test drive one.
+//! `cn serve`, `cn mcp` and a test drive one.
 //!
-//! A session is the world `concinnity run` runs, with its verbs answered in
+//! A session is the world `cn run` runs, with its verbs answered in
 //! process. Its run loop draws a frame only when the [`Driver`] asks for one,
 //! or while a verb call is in flight so the work the verb queued runs, unless
 //! its spec asks it to play, which draws frames freely.

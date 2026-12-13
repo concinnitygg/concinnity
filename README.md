@@ -39,9 +39,9 @@ For all install options, see [Installation][install].
 ## Quick Start
 
 ```bash
-concinnity new my-app
+cn new my-app
 cd my-app
-concinnity run
+cn run
 ```
 
 Where to go next:

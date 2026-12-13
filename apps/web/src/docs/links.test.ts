@@ -5,7 +5,7 @@ describe("resolveDocLink", () => {
   it("turns a page's file into its topic's route", () => {
     expect(resolveDocLink("DirectionalLight.md")).toEqual({ to: "/docs/DirectionalLight" });
     expect(resolveDocLink("assets/AppConfig.md")).toEqual({ to: "/docs/AppConfig" });
-    expect(resolveDocLink("../cli.md#concinnity-mcp")).toEqual({ to: "/docs/cli#concinnity-mcp" });
+    expect(resolveDocLink("../cli.md#cn-mcp")).toEqual({ to: "/docs/cli#cn-mcp" });
     expect(resolveDocLink("index.md")).toEqual({ to: "/docs/assets" });
   });
 

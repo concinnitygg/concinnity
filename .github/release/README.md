@@ -4,12 +4,12 @@ An agent-friendly graphics application SDK.
 
 ## Contents
 
-| Path                     | What it is                                                    |
-| ------------------------ | ------------------------------------------------------------- |
-| `concinnity`             | The CLI: create, cook, run and export apps, and open the UI.  |
-| `concinnity-player`      | The player `concinnity export` ships. Keep it beside the CLI. |
-| `LICENSE`                | The Concinnity license.                                       |
-| `THIRD-PARTY-NOTICES.md` | Licenses of the open-source crates the binaries include.      |
+| Path                     | What it is                                                   |
+| ------------------------ | ------------------------------------------------------------ |
+| `cn`                     | The CLI: create, cook, run and export apps, and open the UI. |
+| `concinnity`             | The player `cn export` ships. Keep it beside the CLI.        |
+| `LICENSE`                | The Concinnity license.                                      |
+| `THIRD-PARTY-NOTICES.md` | Licenses of the open-source crates the binaries include.     |
 
 On Windows the executables end in `.exe`.
 
@@ -18,12 +18,12 @@ On Windows the executables end in `.exe`.
 Put this directory on your `PATH`, or run the CLI from it, then:
 
 ```sh
-concinnity new my-app
+cn new my-app
 cd my-app
-concinnity run
+cn run
 ```
 
-`concinnity --help` lists every command.
+`cn --help` lists every command.
 
 ## Requirements
 
@@ -45,8 +45,8 @@ concinnity run
 
 - A DirectX 12 GPU.
 - The [Microsoft Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-- Optional: `concinnity vendor` fetches the FSR, XeSS and DLSS upscalers, and
-  `concinnity export` ships them with your app.
+- Optional: `cn vendor` fetches the FSR, XeSS and DLSS upscalers, and
+  `cn export` ships them with your app.
 
 ## More
 

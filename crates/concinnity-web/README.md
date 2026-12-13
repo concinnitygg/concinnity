@@ -1,10 +1,10 @@
 # concinnity-web
 
 The player that runs a cooked Concinnity application in a web browser over
-WebGPU. `concinnity export --platform web` bundles it beside the app's `data/`
-into a static site, and `concinnity run --platform web` serves one locally.
+WebGPU. `cn export --platform web` bundles it beside the app's `data/`
+into a static site, and `cn run --platform web` serves one locally.
 
-The export takes the player from a `web-player` folder beside the `concinnity`
+The export takes the player from a `web-player` folder beside the `cn`
 executable. In a checkout, build it there:
 
 ```bash

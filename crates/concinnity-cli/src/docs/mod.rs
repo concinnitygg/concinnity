@@ -1,5 +1,5 @@
 // The asset, command line and API references, all generated from what this
-// build compiled in: the pages `concinnity docs` prints and the tree under
+// build compiled in: the pages `cn docs` prints and the tree under
 // `docs/` the checkout carries.
 
 mod api;
@@ -197,8 +197,8 @@ fn unknown_topic(docs: &[AssetDoc], name: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::NotFound,
         format!(
-            "no reference page is named '{name}'.{hint} `concinnity docs` lists every topic, \
-             and `concinnity docs --search WORD` finds the pages that mention a word"
+            "no reference page is named '{name}'.{hint} `cn docs` lists every topic, \
+             and `cn docs --search WORD` finds the pages that mention a word"
         ),
     )
 }
