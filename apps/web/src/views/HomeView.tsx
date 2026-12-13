@@ -1,35 +1,53 @@
-// The page's first screen: one button that plays the chosen project and stops
-// it, over what the session says, beside the system panel. The scene draws in
-// its own window.
+// The page's first screen: the demo's card, which plays it, benchmarks it and
+// stops it, over what the session says, beside the system panel. The scene
+// draws in its own window.
 
 import { useState } from "react";
 import { callTool } from "../api/client";
 import { HostPanel } from "../components/HostPanel";
-import { PlayButton } from "../components/PlayButton";
+import { PlayCard } from "../components/PlayCard";
 import { useFeed } from "../state/context";
 import type { SessionStatus } from "../state/feed";
-import { baseName, why } from "../utils";
-import { caption, phaseOf, type Busy } from "./play";
+import { why } from "../utils";
+import {
+  CARDS,
+  TAKEN,
+  caption,
+  cardPhase,
+  liveRun,
+  phaseOf,
+  sameRun,
+  type Busy,
+  type Card,
+  type Mode,
+  type Run,
+} from "./play";
 
 export function HomeView() {
-  const { state, server, know } = useFeed();
+  const { state, know } = useFeed();
   const session = state.session;
-  const [picked, setPicked] = useState("");
+  // The last run a card had, started from this page or by another client.
+  const [run, setRun] = useState<Run | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
   const [failed, setFailed] = useState<string | null>(null);
 
   const open = session?.open === true;
-  const folders = state.projects ?? (server ? [server.folder] : []);
-  // An open session's project is the one on show, whoever opened it.
-  const project = (open && session.project) || picked || server?.folder || "";
+  // An open session no card is on takes the last run's place too.
+  const live = open ? liveRun(session) : null;
+  if (open && !sameRun(live, run)) setRun(live);
+
   const phase = phaseOf(session, busy);
   const errors = session?.errors ?? [];
 
-  const play = async () => {
+  const start = async (card: Card, mode: Mode) => {
+    setRun({ id: card.id, mode });
     setBusy("open");
     setFailed(null);
     try {
-      const reply = await callTool("session-open", { project, play: true });
+      const reply = await callTool("session-open", {
+        demo: true,
+        ...(mode === "bench" ? { bench: true } : { play: true }),
+      });
       if (!reply.ok) setFailed(reply.error ?? "The session did not open");
       await know(
         async () => ({ session: (await callTool("session-status")) as unknown as SessionStatus }),
@@ -63,28 +81,26 @@ export function HomeView() {
   return (
     <main className="home">
       <div className="stage">
-        <PlayButton phase={phase} disabled={!project} onPress={() => void (open ? stop() : play())} />
-        <div className="stage-title">
-          <h1>{project ? baseName(project) : "Concinnity"}</h1>
-          <p className={`stage-caption is-${phase}`}>{caption(phase, session)}</p>
+        <div className="playcards">
+          {CARDS.map((card) => {
+            const mine = run?.id === card.id;
+            const taken = open && !mine;
+            const shown = cardPhase(card.id, run?.id ?? null, phase);
+            return (
+              <PlayCard
+                key={card.id}
+                card={card}
+                phase={shown}
+                running={mine ? run.mode : "play"}
+                caption={taken ? TAKEN : caption(shown, mine ? session : null)}
+                // One session is open at a time.
+                disabled={busy !== null || taken}
+                onStart={(mode) => void start(card, mode)}
+                onStop={() => void stop()}
+              />
+            );
+          })}
         </div>
-        {folders.length > 1 ? (
-          <select
-            className="stage-project"
-            aria-label="Project"
-            value={project}
-            onChange={(e) => setPicked(e.target.value)}
-            disabled={open || busy !== null}
-          >
-            {folders.map((folder) => (
-              <option key={folder} value={folder}>
-                {folder}
-              </option>
-            ))}
-          </select>
-        ) : (
-          project && <code className="stage-path">{project}</code>
-        )}
         {failed && <p className="notice notice-error">{failed}</p>}
         {errors.length > 0 && (
           <ul className="notice notice-error">

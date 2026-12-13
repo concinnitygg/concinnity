@@ -27,10 +27,12 @@ pub use policy::FramePolicy;
 
 use policy::FrameAction;
 
-/// What ended a run from the submit side. The graphics system leaves it in the
-/// world as a resource when it stops the run.
+/// Why a system stopped the run. The system leaves it in the world as a
+/// resource when it does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StopCause {
+    /// The benchmark ran its course and reported.
+    BenchmarkFinished,
     /// The player closed the window.
     WindowClosed,
     /// Too many frames in a row failed to draw.

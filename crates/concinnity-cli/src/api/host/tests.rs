@@ -24,6 +24,9 @@ use crate::session::FakeApp;
 
 const LONG: Duration = Duration::from_secs(20);
 
+// Where the hosted server keeps the demo. Nothing reads it.
+const DEMO: &str = "kept/demo";
+
 // A host on its own thread, opening one fake app after another.
 struct Hosted {
     calls: Calls,
@@ -43,6 +46,7 @@ impl Hosted {
                 project: project.path().to_path_buf(),
                 launch: LaunchArgs::NONE,
                 projects: Projects::new([project.path().to_path_buf()]),
+                demo: || Ok(DEMO.into()),
             },
             move |_| {
                 apps.pop_front()
@@ -122,6 +126,9 @@ fn a_session_opens_steps_answers_verbs_and_closes_and_another_opens() {
     for _ in 0..2 {
         let opened = host.call("session-open").expect("opened");
         assert_eq!(opened["world"], "fake.jsonl");
+        for pace in ["play", "bench", "demo"] {
+            assert_eq!(opened[pace], false, "{pace}");
+        }
 
         let before = host.call("session-status").expect("status");
         assert_eq!(before["open"], true);
@@ -141,6 +148,28 @@ fn a_session_opens_steps_answers_verbs_and_closes_and_another_opens() {
         assert_eq!(closed["errors"], json!([]));
         assert_eq!(host.call("session-close"), Err(NO_SESSION.to_string()));
     }
+    host.hang_up();
+}
+
+#[test]
+fn a_session_says_when_it_benchmarks_and_when_it_is_the_demos() {
+    let host = Hosted::opening([FakeApp::default(), FakeApp::default()]);
+    let bench = host
+        .call_with("session-open", &json!({ "bench": true }))
+        .expect("opened");
+    assert_eq!(bench["bench"], true);
+    assert_eq!(bench["play"], true, "a benchmark draws freely");
+    assert_eq!(bench["demo"], false);
+    host.call("session-close").expect("closed");
+
+    let demo = host
+        .call_with("session-open", &json!({ "demo": true, "play": true }))
+        .expect("opened");
+    assert_eq!(demo["demo"], true);
+    assert_eq!(demo["project"], DEMO);
+    assert_eq!(demo["play"], true);
+    assert_eq!(demo["bench"], false);
+    host.call("session-close").expect("closed");
     host.hang_up();
 }
 

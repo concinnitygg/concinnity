@@ -35,12 +35,13 @@ kept in the tool's `config.json`. The running server owns that file, so a change
 made to it by hand while the server runs is replaced by the page's next change.
 
 The server holds one session at a time. `session-open` starts one in a project
-folder the server knows, and every tool outside [Sessions](#sessions) needs it
-open. The application draws only while a call is in flight, or when
-`session-step` asks for frames, so nothing moves between calls, unless it was
-opened with `play`, which draws freely for a person to play. A session that
-ends by itself, because its window closed or the GPU was lost, leaves the server
-ready to open another.
+folder the server knows, or in the demo it downloads, and every tool outside
+[Sessions](#sessions) needs it open. The application draws only while a call is
+in flight, or when `session-step` asks for frames, so nothing moves between
+calls, unless it was opened with `play`, which draws freely for a person to
+play, or with `bench`, which benchmarks it. A session that ends by itself,
+because its window closed, its benchmark finished or the GPU was lost, leaves
+the server ready to open another.
 
 The result's text is a JSON object: `{"ok":true}` with the tool's own fields,
 or `{"ok":false,"error":"..."}`.
@@ -54,11 +55,12 @@ Opening, stepping and closing the session every other tool acts on.
 
 ### `session-open`
 
-Open a session and draw its first frame: a .jsonl file compiled in memory and reloaded as its files change, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, unless `play` is set.
+Open a session and draw its first frame: a .jsonl file compiled in memory and reloaded as its files change, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, unless `play` or `bench` is set.
 
 - `file`: A string. A .jsonl file to open, relative to the project. Defaults to the project's application.
 - `app`: A string. The application to open, by its [`AppConfig`](assets/AppConfig.md) name. Defaults to the project's only one.
 - `project`: A string. The project's folder, one the server knows: the folder it was started in, one listed in the tool's config, or the one an MCP client was started in. Defaults to the folder the server was started in.
+- `demo`: True or false. Open the demo in place of a project, downloaded first when this machine does not have it. Defaults to false.
 - `width`: A non-negative integer. The window's width, given with `height`. Defaults to the world's own.
 - `height`: A non-negative integer. The window's height, given with `width`. Defaults to the world's own.
 - `window_mode`: One of `windowed`, `fullscreen`, `borderless`. How the window is presented. Defaults to the saved choice, else the world's own.
@@ -66,6 +68,7 @@ Open a session and draw its first frame: a .jsonl file compiled in memory and re
 - `vsync`: True or false. Wait for the display between frames, unsaved. Defaults to the saved choice.
 - `hud`: True or false. Show the stats HUD. Defaults to the world's own.
 - `play`: True or false. Draw frames freely, as `cn run` does, for a person to play. Defaults to false.
+- `bench`: True or false. Benchmark the world, as `cn bench` does: draw frames freely through its benchmark, print what they cost where the server runs, and end. Defaults to false.
 
 ### `session-step`
 

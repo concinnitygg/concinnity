@@ -27,7 +27,7 @@ use super::transport::server::{Executor, Reply};
 use super::transport::tools::call_result;
 use crate::session::{LoggedError, Session, SessionEnd, SessionSpec};
 use running::{Done, Running};
-use tools::{Defaults, SessionCall};
+use tools::{Asked, Defaults, SessionCall};
 
 const NO_SESSION: &str = "no session is open; call session-open first";
 
@@ -85,14 +85,38 @@ impl Executor for Calls {
     }
 }
 
+/// When a session draws its frames.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pace {
+    /// While a call is in flight or when a step asks.
+    Gated,
+    /// Freely, for a person to play.
+    Play,
+    /// Freely, through its benchmark.
+    Bench,
+}
+
+impl Pace {
+    fn of(spec: &SessionSpec) -> Self {
+        if spec.launch.benchmarks() {
+            Self::Bench
+        } else if spec.play {
+            Self::Play
+        } else {
+            Self::Gated
+        }
+    }
+}
+
 /// What a session was opened on, for its replies.
 struct Opened {
     world: PathBuf,
     project: PathBuf,
     graphics_api: &'static str,
     graphics_validation: bool,
-    // Whether its frames draw freely.
-    play: bool,
+    pace: Pace,
+    // Whether it is the demo's.
+    demo: bool,
 }
 
 impl Opened {
@@ -102,7 +126,9 @@ impl Opened {
             "project": self.project.to_string_lossy(),
             "graphics_api": self.graphics_api,
             "graphics_validation": self.graphics_validation,
-            "play": self.play,
+            "play": self.pace != Pace::Gated,
+            "bench": self.pace == Pace::Bench,
+            "demo": self.demo,
         })
     }
 }
@@ -188,8 +214,8 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
             }
         };
         match tool.run {
-            SessionCall::Open => match tools::spec(args, &self.defaults) {
-                Ok(spec) => return self.session(spec, call),
+            SessionCall::Open => match tools::asked(args, &self.defaults) {
+                Ok(asked) => return self.session(asked, call),
                 Err(e) => call.answer(Err(e)),
             },
             SessionCall::Status => call.answer(Ok(self.idle_status())),
@@ -204,9 +230,10 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
 
     // Open a session, answer `opening` once it has drawn, and run it to its end
     // on this thread.
-    fn session(&mut self, spec: SessionSpec, opening: Call) -> After {
+    fn session(&mut self, asked: Asked, opening: Call) -> After {
+        let Asked { spec, demo } = asked;
         let project = spec.project.clone();
-        let play = spec.play;
+        let pace = Pace::of(&spec);
         let graphics_validation = LaunchRequest {
             args: spec.launch.clone(),
             ..Default::default()
@@ -224,7 +251,8 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
             project,
             graphics_api: concinnity_runtime::platform::current().key(),
             graphics_validation,
-            play,
+            pace,
+            demo,
         };
         let mut status = opened.fields();
         status["open"] = json!(true);

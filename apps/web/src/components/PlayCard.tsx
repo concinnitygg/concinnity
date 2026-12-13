@@ -1,0 +1,59 @@
+// One card on the home page: what it plays, how that is going, and the buttons
+// that play it, benchmark it and stop it.
+
+import { actionOf, type Card, type Mode, type Phase } from "../views/play";
+
+// What the benchmark button says when pointed at.
+const BENCH_HINT = "Runs the benchmark. The frame report prints where cn runs.";
+
+export function PlayCard({
+  card,
+  phase,
+  running,
+  caption,
+  disabled,
+  onStart,
+  onStop,
+}: {
+  card: Card;
+  phase: Phase;
+  // How the card's session runs, or last ran.
+  running: Mode;
+  caption: string;
+  // Whether the card can't act now: a call is in flight, or another session
+  // holds the machine.
+  disabled: boolean;
+  onStart: (mode: Mode) => void;
+  onStop: () => void;
+}) {
+  const button = (mode: Mode) => {
+    const action = actionOf(mode, phase, running);
+    return (
+      <button
+        type="button"
+        className={`playcard-action is-${mode}`}
+        title={mode === "bench" ? BENCH_HINT : undefined}
+        aria-busy={action.busy}
+        disabled={disabled || !action.enabled}
+        onClick={() => (action.stops ? onStop() : onStart(mode))}
+      >
+        {action.label}
+      </button>
+    );
+  };
+  return (
+    <article className={`playcard is-${phase}`} aria-label={card.title}>
+      <div className="playcard-art" aria-hidden="true">
+        <span className="playcard-ring" />
+      </div>
+      <div className="playcard-text">
+        <h2>{card.title}</h2>
+        <p className="playcard-caption">{caption}</p>
+      </div>
+      <div className="playcard-actions">
+        {button("play")}
+        {button("bench")}
+      </div>
+    </article>
+  );
+}

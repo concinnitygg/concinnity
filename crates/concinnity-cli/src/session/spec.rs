@@ -53,6 +53,8 @@ pub enum SessionEnd {
     Closed,
     /// The app shut down: the `shutdown` verb, Ctrl+C, or a stop of its own.
     Shutdown,
+    /// Its benchmark ran to the end.
+    BenchmarkFinished,
     /// The player closed the window.
     WindowClosed,
     /// Too many frames in a row failed to draw.
@@ -66,6 +68,7 @@ impl SessionEnd {
     // had already returned.
     pub(super) fn of(end: RunEnd, closed: bool) -> Self {
         match end {
+            RunEnd::Stopped(Some(StopCause::BenchmarkFinished)) => Self::BenchmarkFinished,
             RunEnd::Stopped(Some(StopCause::DeviceLost(detail))) => Self::DeviceLost(detail),
             RunEnd::Stopped(Some(StopCause::WindowClosed)) => Self::WindowClosed,
             RunEnd::Stopped(Some(StopCause::FramesFailed)) => Self::FramesFailed,
@@ -80,6 +83,7 @@ impl std::fmt::Display for SessionEnd {
         match self {
             Self::Closed => f.write_str("closed"),
             Self::Shutdown => f.write_str("the app shut down"),
+            Self::BenchmarkFinished => f.write_str("the benchmark finished"),
             Self::WindowClosed => f.write_str("the window was closed"),
             Self::FramesFailed => f.write_str("rendering failed too many frames in a row"),
             Self::DeviceLost(detail) => write!(f, "device lost ({detail})"),
@@ -116,5 +120,24 @@ mod tests {
         ] {
             assert_eq!(SessionEnd::of(end, closed), expected);
         }
+    }
+
+    // Only the benchmark's own stop says so: a stop with no cause, as a quit
+    // from a menu is, shut the app down whatever it was running.
+    #[test]
+    fn only_a_benchmarks_own_stop_finished_it() {
+        let finished = RunEnd::Stopped(Some(StopCause::BenchmarkFinished));
+        assert_eq!(
+            SessionEnd::of(finished, false),
+            SessionEnd::BenchmarkFinished
+        );
+        assert_eq!(
+            SessionEnd::BenchmarkFinished.to_string(),
+            "the benchmark finished"
+        );
+        assert_eq!(
+            SessionEnd::of(RunEnd::Stopped(None), false),
+            SessionEnd::Shutdown
+        );
     }
 }

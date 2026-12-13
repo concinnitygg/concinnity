@@ -84,12 +84,13 @@ kept in the tool's `config.json`. The running server owns that file, so a change
 made to it by hand while the server runs is replaced by the page's next change.
 
 The server holds one session at a time. `session-open` starts one in a project
-folder the server knows, and every tool outside [Sessions](#sessions) needs it
-open. The application draws only while a call is in flight, or when
-`session-step` asks for frames, so nothing moves between calls, unless it was
-opened with `play`, which draws freely for a person to play. A session that
-ends by itself, because its window closed or the GPU was lost, leaves the server
-ready to open another.
+folder the server knows, or in the demo it downloads, and every tool outside
+[Sessions](#sessions) needs it open. The application draws only while a call is
+in flight, or when `session-step` asks for frames, so nothing moves between
+calls, unless it was opened with `play`, which draws freely for a person to
+play, or with `bench`, which benchmarks it. A session that ends by itself,
+because its window closed, its benchmark finished or the GPU was lost, leaves
+the server ready to open another.
 
 The result's text is a JSON object: `{{\"ok\":true}}` with the tool's own fields,
 or `{{\"ok\":false,\"error\":\"...\"}}`.

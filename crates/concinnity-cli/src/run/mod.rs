@@ -99,16 +99,29 @@ pub(crate) fn run_app(
 ) -> std::io::Result<()> {
     select_graphics_api(&args, tree);
     let source = RunSource::find(target, tree)?;
-    let launch = |dev_loop| LaunchRequest { dev_loop, args };
     if let RunSource::Named(path) = &source {
-        let launch = launch(true);
+        let launch = dev_launch(args);
         concinnity_runtime::install_logging(launch.args.quiet);
         let reload = HotReloadDriver::new().with_world_path(path);
         let runtime = interpreted(launch, path)?;
         return start_app(runtime, Some(Box::new(reload))).map(drop);
     }
     source.cook()?;
-    concinnity_runtime::run(tree, launch(false))
+    let launch = LaunchRequest {
+        dev_loop: false,
+        args,
+    };
+    concinnity_runtime::run(tree, launch)
+}
+
+/// What a run under the dev tools asks of the runtime: the dev loop, unless it
+/// benchmarks, so a benchmark measures the app's own frames however it is
+/// started.
+pub(crate) fn dev_launch(args: LaunchArgs) -> LaunchRequest {
+    LaunchRequest {
+        dev_loop: !args.benchmarks(),
+        args,
+    }
 }
 
 // A runtime over the file at `path`, compiled fully in memory -- shaders,
@@ -128,11 +141,13 @@ fn interpreted(launch: LaunchRequest, path: &Path) -> std::io::Result<Runtime> {
 // window activation) is the shared `concinnity_runtime::runloop` driver; the
 // interpreted path's only addition is ticking the frame hook each frame.
 pub(crate) fn start_app(
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(unused_mut, reason = "only macOS resolves the render mode here")
+    )]
     mut runtime: Runtime,
     mut hook: Option<Box<dyn FrameHook>>,
 ) -> std::io::Result<RunEnd> {
-    use concinnity_runtime::runloop;
-
     let shutdown = runtime.shutdown_token();
     let _interrupts = concinnity_runtime::cancel_on_interrupt(shutdown.clone());
 
@@ -147,14 +162,40 @@ pub(crate) fn start_app(
     // same answer. Only the macOS path branches on it.
     #[cfg(target_os = "macos")]
     let renders = runtime.render_mode().renders();
+    #[cfg(not(target_os = "macos"))]
+    let renders = false;
 
-    // On macOS, NSApplication is a per-process singleton. Activate it once
-    // before the first NSWindow is created.
+    // On macOS, NSApplication is a per-process singleton. Activate it before
+    // the first NSWindow is created, and retire it once `run_world` has
+    // dropped the runtime and its window, however the run ends.
     #[cfg(target_os = "macos")]
-    if renders {
-        runloop::activate_app_macos();
-    }
+    let _app = renders.then(|| {
+        concinnity_runtime::runloop::activate_app_macos();
+        RetireApp
+    });
 
+    run_world(runtime, hook, renders)
+}
+
+// Gives the Dock icon back when dropped, so a process that runs on after the
+// app, as a server does between sessions, shows none.
+#[cfg(target_os = "macos")]
+struct RetireApp;
+
+#[cfg(target_os = "macos")]
+impl Drop for RetireApp {
+    fn drop(&mut self) {
+        concinnity_runtime::runloop::retire_app_macos();
+    }
+}
+
+// Start `runtime` and loop it to its end, pumping the platform's events when
+// `pump_events`. The runtime is dropped before this returns.
+fn run_world(
+    mut runtime: Runtime,
+    mut hook: Option<Box<dyn FrameHook>>,
+    pump_events: bool,
+) -> std::io::Result<RunEnd> {
     if let Err(e) = runtime.start() {
         // Returned rather than exiting the process, so the world's systems
         // (and the GPU resources they hold) still drop on the way out.
@@ -169,14 +210,28 @@ pub(crate) fn start_app(
         }
     };
 
-    #[cfg(not(target_os = "macos"))]
-    let renders = false;
-    Ok(runloop::run_loop(&mut runtime, renders, on_tick))
+    Ok(concinnity_runtime::runloop::run_loop(
+        &mut runtime,
+        pump_events,
+        on_tick,
+    ))
 }
 
 #[cfg(test)]
 mod tests {
+    use concinnity_engine::launch::LaunchCommand;
+
     use super::*;
+
+    #[test]
+    fn only_a_benchmark_runs_outside_the_dev_loop() {
+        assert!(dev_launch(LaunchArgs::NONE).dev_loop);
+        let bench = LaunchArgs {
+            command: LaunchCommand::Bench,
+            ..LaunchArgs::NONE
+        };
+        assert!(!dev_launch(bench).dev_loop);
+    }
 
     // A named file compiles in memory; an application cooks before it plays,
     // even over existing blobs; blobs play as they are only with no

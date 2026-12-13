@@ -235,7 +235,7 @@ select:disabled {
   background: var(--accent-soft);
 }
 
-/* Home: the play button in the middle, the system panel in the corner. */
+/* Home: the cards in the middle, the system panel in the corner. */
 
 .home {
   position: relative;
@@ -244,152 +244,135 @@ select:disabled {
   overflow-y: auto;
 }
 
+/* The side padding keeps the cards clear of the system panel. */
 .stage {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 22px;
+  gap: 28px;
   min-height: 100%;
-  padding: 24px 24px 72px;
-  text-align: center;
-}
-
-.stage-title h1 {
-  font-size: 30px;
-  letter-spacing: -0.03em;
-}
-
-.stage-caption {
-  margin-top: 4px;
-  color: var(--text-dim);
-}
-
-.stage-caption.is-running {
-  color: var(--accent-bright);
-}
-
-.stage-path {
-  color: var(--text-faint);
-  overflow-wrap: anywhere;
-}
-
-.stage-project {
-  max-width: min(100%, 520px);
-  font-family: var(--mono);
-  font-size: 12.5px;
-  color: var(--text-dim);
+  padding: 24px 360px 72px;
 }
 
 .stage .notice {
   max-width: 560px;
-  text-align: left;
 }
 
-.play {
-  position: relative;
+.playcards {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 20px;
+}
+
+.playcard {
+  display: flex;
+  flex-direction: column;
+  width: 280px;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  transition:
+    border-color 0.18s,
+    box-shadow 0.18s;
+}
+
+.playcard.is-waiting {
+  filter: grayscale(0.7) brightness(0.7);
+}
+
+.playcard.is-running,
+.playcard.is-stopping {
+  border-color: rgba(64, 212, 114, 0.55);
+  box-shadow: 0 0 60px -12px var(--accent-glow);
+}
+
+.playcard-art {
   display: grid;
   place-items: center;
-  width: 184px;
-  height: 184px;
-  margin: 40px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: linear-gradient(160deg, var(--accent-bright), var(--accent) 45%, var(--accent-deep));
-  color: var(--accent-ink);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.4),
-    inset 0 -10px 24px rgba(3, 19, 10, 0.18),
-    0 0 0 1px rgba(64, 212, 114, 0.5),
-    0 24px 70px -12px var(--accent-glow);
-  transition:
-    transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1),
-    box-shadow 0.18s,
-    filter 0.18s;
+  height: 132px;
+  background:
+    radial-gradient(220px 150px at 50% 125%, rgba(64, 212, 114, 0.32), transparent 70%),
+    linear-gradient(180deg, #0a1410, #0f1f17);
+  border-bottom: 1px solid var(--border);
 }
 
-.play svg {
-  width: 84px;
-  height: 84px;
-  fill: currentColor;
-}
-
-/* Two rings around the button, which breathe while a session runs. */
-.play-ring,
-.play-ring::after {
-  content: "";
-  position: absolute;
-  inset: -18px;
+/* A ring that turns while the session starts or stops and breathes while it
+   runs. */
+.playcard-ring {
+  width: 44px;
+  height: 44px;
   border: 1px solid rgba(64, 212, 114, 0.2);
   border-radius: 50%;
-  pointer-events: none;
 }
 
-.play-ring::after {
-  inset: -22px;
-  border-color: rgba(64, 212, 114, 0.09);
-}
-
-.play:hover:not(:disabled) {
-  background: linear-gradient(160deg, var(--accent-bright), var(--accent) 45%, var(--accent-deep));
-  transform: scale(1.03);
-  filter: brightness(1.06);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.4),
-    inset 0 -10px 24px rgba(3, 19, 10, 0.18),
-    0 0 0 1px rgba(64, 212, 114, 0.6),
-    0 28px 90px -10px rgba(64, 212, 114, 0.55);
-}
-
-.play:active:not(:disabled) {
-  transform: scale(0.98);
-}
-
-.play:disabled {
-  opacity: 1;
-}
-
-.play.is-waiting {
-  filter: grayscale(0.7) brightness(0.6);
-  box-shadow: 0 0 0 1px var(--border-strong);
-}
-
-.play.is-running,
-.play.is-stopping,
-.play.is-running:hover:not(:disabled) {
-  background: var(--surface-raised);
-  color: var(--accent-bright);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.05),
-    0 0 0 1px rgba(64, 212, 114, 0.55),
-    0 0 60px -8px var(--accent-glow);
-}
-
-.play.is-running .play-ring {
-  animation: breathe 2.4s ease-in-out infinite;
-}
-
-.play.is-starting,
-.play.is-stopping {
-  cursor: progress;
-}
-
-.play.is-starting .play-ring,
-.play.is-stopping .play-ring {
+.playcard.is-starting .playcard-ring,
+.playcard.is-stopping .playcard-ring {
   border-color: transparent;
   border-top-color: var(--accent-bright);
   animation: spin 0.9s linear infinite;
 }
 
-.play.is-starting svg,
-.play.is-stopping svg {
-  opacity: 0.55;
+.playcard.is-running .playcard-ring {
+  border-color: rgba(64, 212, 114, 0.7);
+  box-shadow:
+    0 0 24px -2px var(--accent-glow),
+    inset 0 0 14px -4px var(--accent-glow);
+  animation: breathe 2.4s ease-in-out infinite;
+}
+
+.playcard-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 16px 0;
+}
+
+.playcard-text h2 {
+  font-size: 17px;
+}
+
+.playcard-caption {
+  color: var(--text-dim);
+}
+
+.playcard.is-running .playcard-caption {
+  color: var(--accent-bright);
+}
+
+.playcard-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+  padding: 16px;
+}
+
+.playcard-action {
+  flex: 1;
+  padding: 8px 11px;
+}
+
+.playcard-action[aria-busy="true"] {
+  cursor: progress;
+}
+
+.playcard-action.is-play:not(:disabled),
+.playcard-action.is-play:hover:not(:disabled) {
+  color: var(--accent-ink);
+  background: linear-gradient(160deg, var(--accent-bright), var(--accent) 45%, var(--accent-deep));
+  border-color: rgba(64, 212, 114, 0.6);
+}
+
+.playcard-action.is-play:hover:not(:disabled) {
+  filter: brightness(1.08);
 }
 
 @keyframes breathe {
   50% {
-    transform: scale(1.06);
+    transform: scale(1.12);
     opacity: 0.45;
   }
 }
@@ -401,8 +384,8 @@ select:disabled {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .play,
-  .play-ring {
+  .playcard,
+  .playcard-ring {
     animation: none !important;
     transition: none;
   }
@@ -506,10 +489,10 @@ select:disabled {
   background: var(--error);
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 1320px) {
   .stage {
     min-height: 0;
-    padding-bottom: 32px;
+    padding: 24px 24px 32px;
   }
 
   .host {
