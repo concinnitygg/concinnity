@@ -30,6 +30,7 @@ mod build_status;
 // and the run loop.
 mod api;
 mod config;
+mod demo;
 mod download;
 mod frame_hook;
 mod hot_reload;

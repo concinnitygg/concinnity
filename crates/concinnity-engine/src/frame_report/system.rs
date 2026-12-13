@@ -13,6 +13,7 @@ use core::fmt::{self, Write};
 use crate::benchmark::BenchmarkRun;
 use crate::environment::planet::FrameRebases;
 use crate::profile::RenderStats;
+use crate::render::frame::submit::StopCause;
 use crate::simulation::camera::track::CameraTrackStatus;
 use crate::simulation::camera::track::status::TrackPickup;
 use crate::window::display_mode::DisplayRefresh;
@@ -257,6 +258,10 @@ impl System for FrameReportSystem {
             }
             self.run.completed = run_seconds >= self.benchmark.end_seconds();
             self.emit();
+            // A stop the renderer made this frame keeps its own cause.
+            if ctx.resource::<StopCause>().is_none() {
+                ctx.insert_resource(StopCause::BenchmarkFinished);
+            }
             return StepResult::Stop;
         }
         StepResult::Continue
@@ -589,6 +594,28 @@ mod tests {
         assert!(system.run().completed);
         // The report went out with the stop, so teardown adds nothing.
         assert!(system.reported);
+        assert_eq!(
+            world.resource::<StopCause>(),
+            Some(&StopCause::BenchmarkFinished)
+        );
+    }
+
+    #[test]
+    fn a_stop_the_renderer_made_keeps_its_cause() {
+        let (mut world, mut camera, mut system) =
+            world_with(track(vec![]), &benchmark(&[("brief", 1.0 / 60.0)]));
+        camera.init(&mut world.context());
+        system.init(&mut world.context());
+        camera.step(&mut world.context());
+        system.step(&mut world.context());
+
+        camera.step(&mut world.context());
+        world.insert_resource(StopCause::WindowClosed);
+        assert_eq!(system.step(&mut world.context()), StepResult::Stop);
+        assert_eq!(
+            world.resource::<StopCause>(),
+            Some(&StopCause::WindowClosed)
+        );
     }
 
     // A launch's stop ends the run early, and its report says it is incomplete.

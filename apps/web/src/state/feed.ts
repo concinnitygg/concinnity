@@ -22,6 +22,8 @@ export interface SessionStatus {
   graphics_api?: string;
   graphics_validation?: boolean;
   play?: boolean;
+  bench?: boolean;
+  demo?: boolean;
   frame?: number;
   end?: string;
   ended?: string;

@@ -179,7 +179,7 @@ fn failed(message: &str, why: &str) -> Option<String> {
 }
 
 // `message`, with a `session-open` it carries opened in `folder` unless it names
-// a project of its own by an absolute path.
+// a project of its own by an absolute path, or the demo.
 fn in_folder(message: &str, folder: &Path) -> String {
     let Ok(mut value) = serde_json::from_str::<Value>(message) else {
         return message.to_string();
@@ -199,6 +199,10 @@ fn in_folder(message: &str, folder: &Path) -> String {
     let Some(arguments) = arguments.as_object_mut() else {
         return message.to_string();
     };
+    // The demo is in no project of the client's.
+    if arguments.get("demo") == Some(&Value::Bool(true)) {
+        return message.to_string();
+    }
     let project = match arguments.get("project") {
         None => folder.to_path_buf(),
         Some(Value::String(named)) => folder.join(named),
@@ -268,6 +272,7 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"state"}}"#,
             r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session-open","arguments":7}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"session-open","arguments":{"demo":true}}}"#,
             "{not json",
         ] {
             assert_eq!(in_folder(message, &folder()), message);

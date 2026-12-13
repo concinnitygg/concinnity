@@ -146,6 +146,7 @@ impl Session {
             world: _,
             held,
         } = self;
+        let start = || start().map(|end| SessionEnd::of(end, driver.gate.closed()));
         let ran = alongside(&driver, &shutdown, start, ended, drive);
         let errors = driver.errors.take();
         drop(held);
@@ -187,7 +188,7 @@ impl Session {
 fn alongside<T: Send>(
     driver: &Driver,
     shutdown: &ShutdownToken,
-    start: impl FnOnce() -> io::Result<RunEnd>,
+    start: impl FnOnce() -> io::Result<SessionEnd>,
     ended: impl FnOnce(),
     drive: impl FnOnce(&Driver) -> T + Send,
 ) -> io::Result<(T, SessionEnd)> {
@@ -206,11 +207,7 @@ fn alongside<T: Send>(
                 gate: &driver.gate,
                 shutdown: None,
             };
-            start().map(|end| {
-                let end = SessionEnd::of(end, driver.gate.closed());
-                driver.gate.finish(end.clone());
-                end
-            })
+            start().inspect(|end| driver.gate.finish(end.clone()))
         };
         let value = driving
             .join()

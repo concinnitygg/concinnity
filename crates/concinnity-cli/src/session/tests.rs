@@ -45,7 +45,7 @@ fn an_app_that_stops_before_its_first_frame_is_an_error() {
     let stopped = alongside(
         &driver,
         &ShutdownToken::new(),
-        || Ok(RunEnd::Stopped(None)),
+        || Ok(SessionEnd::Shutdown),
         || {},
         |_| (),
     );
@@ -63,7 +63,7 @@ fn an_app_that_panics_while_starting_releases_the_driver_and_panics() {
         alongside(
             &driver,
             &shutdown,
-            || -> io::Result<RunEnd> { panic!("a system blew up") },
+            || -> io::Result<SessionEnd> { panic!("a system blew up") },
             || {},
             |_| (),
         )

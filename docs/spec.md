@@ -2993,7 +2993,10 @@ refused, so a page opened with a stolen code shows that it was refused.
 `session-open` opens only a project the server knows: the folder it started in,
 the folders listed under `projects` in the tool's `concinnity/config.json`, and
 any folder a bearer of the token names in its `Concinnity-Project` header, as
-each joining `cn mcp` names the folder it started in. That config also holds
+each joining `cn mcp` names the folder it started in. Asked for the `demo`, it
+opens the application in the concinnitygg/demo repository instead, downloaded
+over HTTPS at the commit the build is pinned to and kept in `concinnity/demo` in
+the per-user directory. That config also holds
 whether MCP is on, the port, whether a bare `cn` opens a browser, and the
 default graphics API and validation; a flag on the command line wins over it,
 and `--config` reads another file in its place. The page changes whether MCP is
@@ -3011,10 +3014,11 @@ or an application; `session-step` draws frames; `session-status` reports on it;
 `session-close` tears it down and returns how it ended and every error it
 logged. Frames are gated: the app draws while a call is
 in flight or when a step asks, and waits in between, unless `session-open` asked
-it to `play`, which draws freely as a run does. A session that ends by itself
-(the window closed, the app shut down, rendering kept failing, the device was
-lost) fails the call in flight with the reason and leaves the server ready to open
-another; `session-close` still returns its end and errors. A panic ends the
+it to `play`, which draws freely as a run does, or to `bench`, which runs its
+benchmark as `cn bench` does and ends. A session that ends by itself
+(the window closed, the app shut down, its benchmark finished, rendering kept
+failing, the device was lost) fails the call in flight with the reason and
+leaves the server ready to open another; `session-close` still returns its end and errors. A panic ends the
 server. The graphics API and graphics validation are the process's, set on the
 command line.
 

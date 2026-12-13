@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use concinnity_core::platform::Platform;
 use concinnity_engine::components::Window;
 use concinnity_engine::ecs::World;
-use concinnity_engine::launch::{LaunchArgs, LaunchRequest};
+use concinnity_engine::launch::LaunchArgs;
 use concinnity_host::store::paths::StateTree;
 use concinnity_runtime::Runtime;
 
@@ -96,11 +96,7 @@ fn bare(
     api: ApiHook,
 ) -> io::Result<BuiltApp> {
     let source = RunSource::find(target, tree)?;
-    let launch = LaunchRequest {
-        dev_loop: true,
-        args,
-    };
-    let runtime = source.load(launch, tree)?;
+    let runtime = source.load(crate::run::dev_launch(args), tree)?;
     let (hook, world) = match source.file() {
         Some(path) => (api.with_world_path(path), path.to_path_buf()),
         None => (api, tree.data_dir()),

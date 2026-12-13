@@ -13,6 +13,9 @@ use ureq::{Agent, ResponseExt};
 /// How many times a request that fails for a passing reason is tried.
 const ATTEMPTS: u32 = 3;
 
+/// How long a request waits on a server that has gone quiet before it fails.
+const STALL: Duration = Duration::from_secs(30);
+
 /// The body at `url`, following redirects.
 ///
 /// # Errors
@@ -56,7 +59,9 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 // HTTPS only, redirects included, verified against the system's certificate
-// store, so a proxy that the machine trusts is trusted here too.
+// store, so a proxy that the machine trusts is trusted here too. Each wait on
+// the network is bounded, so a stalled download fails and no size of download
+// is cut short.
 fn agent() -> Agent {
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
@@ -66,7 +71,10 @@ fn agent() -> Agent {
     Agent::config_builder()
         .tls_config(tls)
         .https_only(true)
-        .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_resolve(Some(STALL))
+        .timeout_connect(Some(STALL))
+        .timeout_per_read(Some(STALL))
+        .timeout_per_write(Some(STALL))
         .build()
         .new_agent()
 }

@@ -4,7 +4,9 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use concinnity_engine::launch::{LaunchArgs, QUALITY_PRESET_VALUES, WINDOW_MODE_VALUES};
+use concinnity_engine::launch::{
+    LaunchArgs, LaunchCommand, QUALITY_PRESET_VALUES, WINDOW_MODE_VALUES,
+};
 use serde_json::Value;
 
 use crate::api::catalog;
@@ -13,6 +15,7 @@ use crate::api::transport::tools::descriptor;
 use crate::api::verb::{Access, Args, Kind, Tool, optional};
 use crate::api::verbs::render::check_window_size;
 use crate::config;
+use crate::demo;
 use crate::session::{SessionSpec, Source};
 
 use super::projects::Projects;
@@ -33,7 +36,7 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
     Tool {
         name: "session-open",
         topic: Topic::Session,
-        description: "Open a session and draw its first frame: a .jsonl file compiled in memory and reloaded as its files change, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, unless `play` is set.",
+        description: "Open a session and draw its first frame: a .jsonl file compiled in memory and reloaded as its files change, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, unless `play` or `bench` is set.",
         access: Access::Mutating,
         params: &[
             optional(
@@ -50,6 +53,11 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
                 "project",
                 Kind::Name,
                 "The project's folder, one the server knows: the folder it was started in, one listed in the tool's config, or the one an MCP client was started in. Defaults to the folder the server was started in.",
+            ),
+            optional(
+                "demo",
+                Kind::Flag,
+                "Open the demo in place of a project, downloaded first when this machine does not have it. Defaults to false.",
             ),
             optional(
                 "width",
@@ -85,6 +93,11 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
                 "play",
                 Kind::Flag,
                 "Draw frames freely, as `cn run` does, for a person to play. Defaults to false.",
+            ),
+            optional(
+                "bench",
+                Kind::Flag,
+                "Benchmark the world, as `cn bench` does: draw frames freely through its benchmark, print what they cost where the server runs, and end. Defaults to false.",
             ),
         ],
         run: SessionCall::Open,
@@ -131,12 +144,22 @@ pub(super) fn find(name: &str) -> Option<&'static SessionTool> {
 }
 
 /// What every session starts from: the folder the server was started in, the
-/// launch fixed for the process, and the folders a session may open.
+/// launch fixed for the process, the folders a session may open, and how the
+/// demo is reached.
 #[derive(Debug, Clone)]
 pub(in crate::api) struct Defaults {
     pub(in crate::api) project: PathBuf,
     pub(in crate::api) launch: LaunchArgs,
     pub(in crate::api) projects: Projects,
+    pub(in crate::api) demo: demo::Fetch,
+}
+
+/// The session a `session-open` call asks for.
+#[derive(Debug)]
+pub(super) struct Asked {
+    pub(super) spec: SessionSpec,
+    /// Whether it is the demo's.
+    pub(super) demo: bool,
 }
 
 #[derive(Default, serde::Deserialize)]
@@ -145,6 +168,7 @@ struct OpenArgs {
     file: Option<PathBuf>,
     app: Option<String>,
     project: Option<PathBuf>,
+    demo: Option<bool>,
     width: Option<u32>,
     height: Option<u32>,
     window_mode: Option<String>,
@@ -152,12 +176,22 @@ struct OpenArgs {
     vsync: Option<bool>,
     hud: Option<bool>,
     play: Option<bool>,
+    bench: Option<bool>,
 }
 
-/// The session a `session-open` call asks for.
-pub(super) fn spec(args: Args, defaults: &Defaults) -> Result<SessionSpec, String> {
+/// The session a `session-open` call asks for, with the demo fetched when it
+/// is the demo's.
+pub(super) fn asked(args: Args, defaults: &Defaults) -> Result<Asked, String> {
     let args: OpenArgs = args.parse()?;
-    let project = project(args.project.as_deref(), defaults)?;
+    let demo = args.demo.unwrap_or(false);
+    let project = match (demo, args.project.as_deref()) {
+        (true, Some(_)) => {
+            return Err("session-open: takes 'demo' or 'project', not both".to_string());
+        }
+        (true, None) => (defaults.demo)()
+            .map_err(|e| format!("session-open: the demo could not be fetched: {e}"))?,
+        (false, asked) => project(asked, defaults)?,
+    };
     let source = match (args.file, args.app) {
         (Some(_), Some(_)) => {
             return Err("session-open: takes 'file' or 'app', not both".to_string());
@@ -173,7 +207,11 @@ pub(super) fn spec(args: Args, defaults: &Defaults) -> Result<SessionSpec, Strin
         }
         _ => return Err("session-open: 'width' and 'height' go together".to_string()),
     };
+    let bench = args.bench.unwrap_or(false);
     let mut launch = defaults.launch.clone();
+    if bench {
+        launch.command = LaunchCommand::Bench;
+    }
     launch.vsync = args.vsync.or(launch.vsync);
     launch.hud = args.hud.or(launch.hud);
     for (flag, value) in [
@@ -186,13 +224,15 @@ pub(super) fn spec(args: Args, defaults: &Defaults) -> Result<SessionSpec, Strin
                 .map_err(|e| format!("session-open: {e}"))?;
         }
     }
-    Ok(SessionSpec {
+    let spec = SessionSpec {
         project,
         source,
         window_size,
         launch,
-        play: args.play.unwrap_or(false),
-    })
+        // A benchmark runs at its own pace.
+        play: bench || args.play.unwrap_or(false),
+    };
+    Ok(Asked { spec, demo })
 }
 
 // The project folder asked for, one the server knows.
@@ -276,6 +316,16 @@ mod tests {
     }
 
     fn open_in(project: &TempTree, value: Value) -> Result<SessionSpec, String> {
+        ask(project, value, THE_DEMO).map(|asked| asked.spec)
+    }
+
+    // Where the demo is, for a server that has it. Nothing reads it.
+    const DEMO: &str = "kept/demo";
+
+    const THE_DEMO: demo::Fetch = || Ok(PathBuf::from(DEMO));
+    const NO_DEMO: demo::Fetch = || Err(std::io::Error::other("offline"));
+
+    fn ask(project: &TempTree, value: Value, demo: demo::Fetch) -> Result<Asked, String> {
         project.write("known/app.jsonl", b"");
         project.write("unknown/app.jsonl", b"");
         let defaults = Defaults {
@@ -285,8 +335,9 @@ mod tests {
                 ..LaunchArgs::NONE
             },
             projects: Projects::new([project.path().to_path_buf(), project.join("known")]),
+            demo,
         };
-        spec(arguments("session-open", value), &defaults)
+        asked(arguments("session-open", value), &defaults)
     }
 
     #[test]
@@ -306,6 +357,30 @@ mod tests {
         assert_eq!(spec.window_size, None);
         assert!(!spec.play);
         assert_eq!(spec.launch.graphics_validation, Some(true));
+    }
+
+    #[test]
+    fn a_benchmark_draws_freely_under_the_bench_command() {
+        let spec = open(json!({ "bench": true })).expect("a session");
+        assert!(spec.launch.benchmarks());
+        assert!(spec.play);
+        assert!(!open(json!({ "play": true })).unwrap().launch.benchmarks());
+    }
+
+    #[test]
+    fn the_demo_is_opened_where_it_was_fetched() {
+        let tree = TempTree::new();
+        let asked = ask(&tree, json!({ "demo": true }), THE_DEMO).expect("a session");
+        assert!(asked.demo);
+        assert_eq!(asked.spec.project, PathBuf::from(DEMO));
+        assert_eq!(asked.spec.source, Source::App(None));
+        assert!(!ask(&tree, json!({}), NO_DEMO).expect("a session").demo);
+
+        let refused = ask(&tree, json!({ "demo": true }), NO_DEMO).expect_err("no demo");
+        assert_eq!(
+            refused,
+            "session-open: the demo could not be fetched: offline"
+        );
     }
 
     #[test]
@@ -334,6 +409,7 @@ mod tests {
     fn arguments_that_do_not_go_together_are_refused() {
         for (arguments, needle) in [
             (json!({ "file": "a.jsonl", "app": "A" }), "not both"),
+            (json!({ "demo": true, "project": "known" }), "not both"),
             (json!({ "width": 640 }), "go together"),
             (json!({ "width": 0, "height": 360 }), "must be 1 to"),
             (json!({ "project": "no/such/folder" }), "no project folder"),

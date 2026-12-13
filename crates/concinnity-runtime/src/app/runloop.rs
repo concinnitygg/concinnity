@@ -33,13 +33,30 @@ pub fn activate_app_macos() {
     ns_app.activate();
 }
 
+/// Give back the Dock icon and menu bar [`activate_app_macos`] took, once the
+/// app's windows are gone, for a process that runs on without one. Call it on
+/// the main thread; off it, nothing changes.
+#[cfg(target_os = "macos")]
+pub fn retire_app_macos() {
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        tracing::warn!("NSApplication not retired: not on the main thread");
+        return;
+    };
+    let ns_app = NSApplication::sharedApplication(mtm);
+    ns_app.deactivate();
+    ns_app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    // The change lands as the run loop turns, and nothing turns it again
+    // until the next window opens.
+    drain_cocoa_events();
+}
+
 /// How a world loop ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunEnd {
     /// The shutdown token was canceled.
     Canceled,
-    /// A system stopped the world, with the renderer's cause when it was the
-    /// one that did.
+    /// A system stopped the world, with its cause when it left one.
     Stopped(Option<StopCause>),
 }
 

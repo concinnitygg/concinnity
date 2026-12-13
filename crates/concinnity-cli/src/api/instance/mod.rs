@@ -274,6 +274,7 @@ fn host(
             project: folder,
             launch: hosting.launch.clone(),
             projects,
+            demo: crate::demo::fetch,
         },
         open,
         feed,
