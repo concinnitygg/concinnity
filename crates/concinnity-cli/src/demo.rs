@@ -2,6 +2,7 @@
 //! at the commit this build is pinned to and kept in the tool's per-user
 //! folder, where a session opens it as it does any project.
 
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -35,6 +36,9 @@ pub(crate) fn fetch() -> io::Result<PathBuf> {
 // it already. A folder that holds another commit is replaced whole, with what
 // was cooked from it.
 fn fetch_into(folder: &Path, get: impl FnOnce(&str) -> io::Result<Vec<u8>>) -> io::Result<()> {
+    // Held until the folder is whole, so a process that fetches meanwhile
+    // waits and then finds it, rather than unpacking over this one.
+    let _lock = lock(&folder.with_extension("lock"))?;
     if fetched(folder) {
         return Ok(());
     }
@@ -42,6 +46,23 @@ fn fetch_into(folder: &Path, get: impl FnOnce(&str) -> io::Result<Vec<u8>>) -> i
     let archive = get(&url)?;
     vendor::unpack(&archive, &url, APP_JSONL, folder, None).map_err(io::Error::other)?;
     std::fs::write(folder.join(MARKER), COMMIT)
+}
+
+// Hold the file at `path` locked for as long as the returned file is open,
+// waiting for a process that holds it.
+fn lock(path: &Path) -> io::Result<File> {
+    let at = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", path.display()));
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(at)?;
+    }
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .map_err(at)?;
+    file.lock().map_err(at)?;
+    Ok(file)
 }
 
 fn fetched(folder: &Path) -> bool {
@@ -102,6 +123,30 @@ mod tests {
         assert_eq!(std::fs::read(folder.join(APP_JSONL)).unwrap(), b"new");
         assert!(!folder.join("data").exists());
         assert!(fetched(&folder));
+    }
+
+    #[test]
+    fn a_fetch_waits_for_one_under_way_and_then_finds_its_demo() {
+        let dir = TempTree::new();
+        let folder = dir.join("demo");
+        let held = lock(&folder.with_extension("lock")).unwrap();
+        let (asked, asks) = std::sync::mpsc::channel();
+        let waiting = std::thread::spawn(move || {
+            fetch_into(&folder, |_| {
+                asked.send(()).unwrap();
+                Err(io::Error::other("fetched again"))
+            })
+        });
+        let waited = asks.recv_timeout(std::time::Duration::from_millis(100));
+        assert!(
+            waited.is_err(),
+            "it downloaded while another fetch held the lock"
+        );
+
+        dir.write("demo/app.jsonl", b"app");
+        dir.write("demo/.commit", COMMIT.as_bytes());
+        drop(held);
+        waiting.join().unwrap().unwrap();
     }
 
     #[test]

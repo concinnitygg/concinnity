@@ -184,21 +184,17 @@ struct OpenArgs {
 pub(super) fn asked(args: Args, defaults: &Defaults) -> Result<Asked, String> {
     let args: OpenArgs = args.parse()?;
     let demo = args.demo.unwrap_or(false);
-    let project = match (demo, args.project.as_deref()) {
+    // A project is known before anything else of the call is refused.
+    let known = match (demo, args.project.as_deref()) {
         (true, Some(_)) => {
             return Err("session-open: takes 'demo' or 'project', not both".to_string());
         }
-        (true, None) => (defaults.demo)()
-            .map_err(|e| format!("session-open: the demo could not be fetched: {e}"))?,
-        (false, asked) => project(asked, defaults)?,
+        (true, None) => None,
+        (false, asked) => Some(project(asked, defaults)?),
     };
-    let source = match (args.file, args.app) {
-        (Some(_), Some(_)) => {
-            return Err("session-open: takes 'file' or 'app', not both".to_string());
-        }
-        (Some(file), None) => Source::File(in_project(&project, file)?),
-        (None, app) => Source::App(app),
-    };
+    if args.file.is_some() && args.app.is_some() {
+        return Err("session-open: takes 'file' or 'app', not both".to_string());
+    }
     let window_size = match (args.width, args.height) {
         (None, None) => None,
         (Some(width), Some(height)) => {
@@ -224,6 +220,16 @@ pub(super) fn asked(args: Args, defaults: &Defaults) -> Result<Asked, String> {
                 .map_err(|e| format!("session-open: {e}"))?;
         }
     }
+    // The demo is fetched only once the arguments alone refuse nothing.
+    let project = match known {
+        Some(project) => project,
+        None => (defaults.demo)()
+            .map_err(|e| format!("session-open: the demo could not be fetched: {e}"))?,
+    };
+    let source = match args.file {
+        Some(file) => Source::File(in_project(&project, file)?),
+        None => Source::App(args.app),
+    };
     let spec = SessionSpec {
         project,
         source,
@@ -381,6 +387,23 @@ mod tests {
             refused,
             "session-open: the demo could not be fetched: offline"
         );
+    }
+
+    #[test]
+    fn arguments_that_refuse_by_themselves_do_so_before_the_demo_is_fetched() {
+        let tree = TempTree::new();
+        for (arguments, refusal) in [
+            (
+                json!({ "file": "a.jsonl", "app": "a" }),
+                "takes 'file' or 'app', not both",
+            ),
+            (json!({ "width": 640 }), "'width' and 'height' go together"),
+        ] {
+            let mut arguments = arguments;
+            arguments["demo"] = json!(true);
+            let refused = ask(&tree, arguments, NO_DEMO).expect_err("refused");
+            assert!(refused.contains(refusal), "{refused}");
+        }
     }
 
     #[test]

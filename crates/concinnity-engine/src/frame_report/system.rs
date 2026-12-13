@@ -258,8 +258,9 @@ impl System for FrameReportSystem {
             }
             self.run.completed = run_seconds >= self.benchmark.end_seconds();
             self.emit();
-            // A stop the renderer made this frame keeps its own cause.
-            if ctx.resource::<StopCause>().is_none() {
+            // A run cut short leaves no cause, and a stop the renderer made
+            // this frame keeps its own.
+            if self.run.completed && ctx.resource::<StopCause>().is_none() {
                 ctx.insert_resource(StopCause::BenchmarkFinished);
             }
             return StepResult::Stop;
@@ -632,6 +633,8 @@ mod tests {
         assert_eq!(system.step(&mut world.context()), StepResult::Stop);
         assert!(!system.run().completed);
         assert!(system.reported);
+        // A run cut short did not finish, so it leaves no cause.
+        assert_eq!(world.resource::<StopCause>(), None);
     }
 
     // A paused world freezes the run's clock, so the run ends once that clock
@@ -654,6 +657,8 @@ mod tests {
             .expect("the wall clock ends the run");
         assert_eq!(steps, 10);
         assert!(!system.run().completed);
+        // A stalled run did not finish, so it leaves no cause.
+        assert_eq!(world.resource::<StopCause>(), None);
     }
 
     #[test]
