@@ -37,7 +37,7 @@ pub(super) fn pick_physical_device(
 }
 
 // Whether `pd` is Vulkan 1.3 with the two 1.3 features every pass records with.
-fn renders_dynamically(instance: &ash::Instance, pd: vk::PhysicalDevice) -> bool {
+pub(super) fn renders_dynamically(instance: &ash::Instance, pd: vk::PhysicalDevice) -> bool {
     // SAFETY: a property query on a live handle; it only reads.
     let api = unsafe { instance.get_physical_device_properties(pd) }.api_version;
     if api < vk::API_VERSION_1_3 {

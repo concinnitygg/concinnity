@@ -1,6 +1,6 @@
 //! Pre-backend GPU performance and capability probe for Vulkan. Loads the Vulkan entry, creates a
 //! throwaway surface-free / extension-free / layer-free instance, picks a physical
-//! device (preferring a discrete GPU), classifies it, and destroys the instance --
+//! device (the first the renderer could use), classifies it, and destroys the instance --
 //! all WITHOUT a surface, swapchain, logical device, or validation layer, so the
 //! auto-config quality ceiling can be resolved before the backend (and its render
 //! targets) are built. Mirrors `VkContext::gpu_profile` exactly (vendor id, device
@@ -88,8 +88,9 @@ fn pick_and_classify(instance: &ash::Instance) -> Option<DeviceProbe> {
     })
 }
 
-// Whether a device has a graphics queue family and exposes `VK_KHR_swapchain`,
-// mirroring `device::pick_physical_device`'s filter without the surface-bound
+// Whether a device has a graphics queue family, exposes `VK_KHR_swapchain` and
+// is the Vulkan 1.3 the renderer needs, mirroring
+// `device::pick_physical_device`'s filter without the surface-bound
 // present-support check.
 fn renderer_eligible(instance: &ash::Instance, pd: vk::PhysicalDevice) -> bool {
     // SAFETY: a property query on a live handle; it only reads.
@@ -103,6 +104,7 @@ fn renderer_eligible(instance: &ash::Instance, pd: vk::PhysicalDevice) -> bool {
     // output vector from the count the driver reports.
     let exts = unsafe { instance.enumerate_device_extension_properties(pd) }.unwrap_or_default();
     super::instance_exts::names_of(&exts).contains(&ash::khr::swapchain::NAME)
+        && super::device::renders_dynamically(instance, pd)
 }
 
 // The device's reported name. Apple silicon's GPU generation is only reachable
