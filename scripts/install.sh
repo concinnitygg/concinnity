@@ -66,8 +66,10 @@ latest_tag() {
 is_release_dir() {
   local entry
   for entry in "$1"/* "$1"/.*; do
+    # An unmatched glob stays as written and names nothing.
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
     case "${entry##*/}" in
-      . | .. | '*' | '.*' | .DS_Store) ;;
+      . | .. | .DS_Store) ;;
       cn | concinnity | concinnity-player | dxc | LICENSE | README.md | THIRD-PARTY-NOTICES.md) ;;
       *) return 1 ;;
     esac

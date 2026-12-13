@@ -116,7 +116,9 @@ pub(super) fn clear_scratch(path: &Path) -> io::Result<()> {
     clear_if(path, |dir| {
         for name in names(dir)? {
             let entry = dir.join(&name);
-            let release_folder = fs::symlink_metadata(&entry).is_ok_and(|meta| meta.is_dir())
+            // The unpacker extracts a release's `concinnity-<version>-<host>` folder here.
+            let release_folder = name.to_str().is_some_and(|n| n.starts_with("concinnity-"))
+                && fs::symlink_metadata(&entry).is_ok_and(|meta| meta.is_dir())
                 && foreign_entry(&entry)?.is_none();
             if name != FOLDER_METADATA && !is_release_entry(&name) && !release_folder {
                 return Ok(false);
@@ -151,7 +153,9 @@ fn clear_if(path: &Path, owned: impl Fn(&Path) -> io::Result<bool>) -> io::Resul
 
 /// Move the release entries of `dir` into a new `old` directory, then every
 /// entry of `staged` into `dir`, with `rename`. When a move fails, the moves
-/// made so far are undone.
+/// made so far are undone, in reverse. `cn` is the last entry moved out and the
+/// last moved in, so an interrupted update never leaves a new `cn` without the
+/// rest of the release.
 ///
 /// # Errors
 ///
@@ -162,11 +166,13 @@ pub(super) fn replace(
     old: &Path,
     mut rename: impl FnMut(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    let outgoing: Vec<OsString> = names(dir)?
+    let mut outgoing: Vec<OsString> = names(dir)?
         .into_iter()
         .filter(|name| is_release_entry(name))
         .collect();
-    let incoming = names(staged)?;
+    let mut incoming = names(staged)?;
+    outgoing.sort_by_key(|name| is_cn(name));
+    incoming.sort_by_key(|name| is_cn(name));
     fs::create_dir(old).map_err(|e| with_path(&e, old))?;
 
     let mut moved_out = Vec::new();
@@ -195,6 +201,10 @@ pub(super) fn replace(
         if stranded.len() == 1 { "is" } else { "are" },
         old.display()
     )))
+}
+
+fn is_cn(name: &OsStr) -> bool {
+    name == "cn" || name == "cn.exe"
 }
 
 fn move_all(
@@ -372,6 +382,33 @@ mod tests {
         tree(&nested.join("project"), &[("notes.txt", "mine")]);
         assert!(clear_scratch(&nested).is_err());
         assert!(nested.join("project").join("notes.txt").exists());
+
+        let unnamed = dir.path().join(".apps.new.incoming");
+        tree(&unnamed.join("game"), &[("README.md", "mine")]);
+        assert!(clear_scratch(&unnamed).is_err());
+        assert!(unnamed.join("game").join("README.md").exists());
+    }
+
+    #[test]
+    fn cn_moves_last_out_and_last_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let install = dir.path().join("bin");
+        let staged = dir.path().join("bin.new");
+        let old = dir.path().join("bin.old");
+        tree(&install, &[("cn", ""), ("concinnity", ""), ("dxc", "")]);
+        tree(&staged, &[("cn", ""), ("concinnity", ""), ("dxc", "")]);
+
+        let mut moves = Vec::new();
+        replace(&install, &staged, &old, |from, to| {
+            moves.push(from.file_name().unwrap().to_string_lossy().into_owned());
+            fs::rename(from, to)
+        })
+        .unwrap();
+
+        assert_eq!(
+            moves,
+            ["concinnity", "dxc", "cn", "concinnity", "dxc", "cn"]
+        );
     }
 
     #[test]
