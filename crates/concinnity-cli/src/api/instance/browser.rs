@@ -4,7 +4,8 @@
 //! handed a page in the per-user folder, readable by this user alone, that
 //! moves on to the server's page. That address carries a one-time code the
 //! page swaps for its token, and the redirect page goes with the swap or once
-//! the code expires, so one left behind opens nothing.
+//! the code expires, so one left behind opens nothing. Each opening has its
+//! own code, so a later one leaves an earlier browser's code to swap.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -22,13 +23,20 @@ pub(super) const FILE: &str = "open.html";
 // How long the browser has to reach the page with its code.
 const CODE_LIFETIME: Duration = Duration::from_secs(60);
 
-/// The server's page, and the code it was last opened with.
+// The most codes waiting to be swapped; a newer one drops the oldest.
+const MAX_CODES: usize = 8;
+
+// The codes not yet swapped or expired, oldest first. The redirect page, while
+// it is there, holds the newest.
+type Codes = Mutex<Vec<Token>>;
+
+/// The server's page, and the codes it was opened with.
 pub(super) struct Page {
     // The page's address, without a fragment.
     origin: String,
     // The page that moves the browser on to the page with its code.
     redirect: PathBuf,
-    code: Arc<Mutex<Option<Token>>>,
+    codes: Arc<Codes>,
 }
 
 impl Page {
@@ -37,36 +45,38 @@ impl Page {
         Self {
             origin,
             redirect,
-            code: Arc::default(),
+            codes: Arc::default(),
         }
     }
 
-    // Write the redirect page to the page with a new code, in place of any
-    // earlier one, and return the code. The code and the redirect page go
-    // after `lifetime`, on the thread returned, unless the page swaps the code
-    // first.
+    // Write the redirect page to the page with a new code and return the
+    // code. The code, and the redirect page while it holds it, go after
+    // `lifetime`, on the thread returned, unless the page swaps the code first.
     fn issue(&self, lifetime: Duration) -> io::Result<(Token, JoinHandle<()>)> {
         let code = Token::generate()?;
         let url = format!("{}#c={}", self.origin, code.as_str());
         {
             // Held across both, so an earlier code's expiry cannot remove the
             // new redirect page before the new code is in place.
-            let mut slot = lock(&self.code);
+            let mut codes = lock(&self.codes);
             crate::per_user::write_private(&self.redirect, redirect(&url).as_bytes())?;
-            *slot = Some(code.clone());
+            if codes.len() == MAX_CODES {
+                codes.remove(0);
+            }
+            codes.push(code.clone());
         }
-        let (slot, path, issued) = (Arc::clone(&self.code), self.redirect.clone(), code.clone());
+        let (codes, path, issued) = (Arc::clone(&self.codes), self.redirect.clone(), code.clone());
         let expiry = std::thread::Builder::new()
             .name("page-code".to_string())
             .spawn(move || {
                 std::thread::sleep(lifetime);
-                spend(&slot, &path, |current| *current == issued);
+                spend(&codes, &path, |current| *current == issued);
             });
         match expiry {
             Ok(expiry) => Ok((code, expiry)),
             // A code nothing would expire is not left to be swapped.
             Err(e) => {
-                spend(&self.code, &self.redirect, |current| *current == code);
+                spend(&self.codes, &self.redirect, |current| *current == code);
                 Err(e)
             }
         }
@@ -81,26 +91,28 @@ impl router::Page for Page {
     }
 
     fn claim(&self, code: &str) -> bool {
-        spend(&self.code, &self.redirect, |current| current.matches(code))
+        spend(&self.codes, &self.redirect, |current| current.matches(code))
     }
 }
 
-// Forget the code in `slot` and remove the redirect page at `path`, when `is`
-// says the code is the one meant. Returns whether it was.
-fn spend(slot: &Mutex<Option<Token>>, path: &Path, is: impl FnOnce(&Token) -> bool) -> bool {
-    let mut code = lock(slot);
-    if !code.as_ref().is_some_and(is) {
+// Forget the code `is` says is the one meant, and remove the redirect page at
+// `path` when it holds that code. Returns whether there was one.
+fn spend(codes: &Codes, path: &Path, is: impl Fn(&Token) -> bool) -> bool {
+    let mut codes = lock(codes);
+    let Some(at) = codes.iter().position(is) else {
         return false;
-    }
-    *code = None;
-    if let Err(e) = std::fs::remove_file(path) {
+    };
+    codes.remove(at);
+    if at == codes.len()
+        && let Err(e) = std::fs::remove_file(path)
+    {
         tracing::debug!("the browser's redirect page: {e}");
     }
     true
 }
 
-fn lock(slot: &Mutex<Option<Token>>) -> MutexGuard<'_, Option<Token>> {
-    slot.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock(codes: &Codes) -> MutexGuard<'_, Vec<Token>> {
+    codes.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 // Open the page at `redirect` in the default browser, without waiting for the
@@ -187,14 +199,28 @@ mod tests {
         assert!(!page.claim(&code));
     }
 
+    // A later opening leaves an earlier browser's code to swap, and the
+    // redirect page goes with the code it holds.
     #[test]
-    fn a_new_code_replaces_the_last() {
+    fn each_opening_keeps_its_own_code() {
         let dir = TempTree::new();
         let page = page(&dir);
         let first = issued(&page);
         let second = issued(&page);
-        assert!(!page.claim(&first));
+        assert!(page.claim(&first));
+        assert!(dir.join(FILE).exists(), "it holds the second code");
         assert!(page.claim(&second));
+        assert!(!dir.join(FILE).exists());
+    }
+
+    #[test]
+    fn only_the_newest_codes_are_kept() {
+        let dir = TempTree::new();
+        let page = page(&dir);
+        let oldest = issued(&page);
+        let rest: Vec<String> = (1..=MAX_CODES).map(|_| issued(&page)).collect();
+        assert!(!page.claim(&oldest));
+        assert!(rest.iter().all(|code| page.claim(code)));
     }
 
     #[test]

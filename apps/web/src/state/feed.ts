@@ -5,7 +5,8 @@
 // The server numbers its events. What the page reads itself is marked with the
 // number of the last session, config or projects event before the read, and is
 // folded in only when no later event of its kind has been, so an old read never
-// hides a newer event.
+// hides a newer event. Reads are also numbered as they begin, so one that began
+// before another of the same kind that has been folded in is dropped.
 
 export type Source = "ui" | "mcp";
 
@@ -84,6 +85,8 @@ export interface FeedState {
   projects: string[] | null;
   // The feed's number as of what each of those last came from.
   revs: Record<Known, number>;
+  // The number of the read each of those was last read by.
+  reads: Record<Known, number>;
   seq: number;
 }
 
@@ -100,6 +103,7 @@ export const EMPTY: FeedState = {
   config: null,
   projects: null,
   revs: UNREAD,
+  reads: UNREAD,
   seq: 0,
 };
 
@@ -110,25 +114,27 @@ export type Action =
   // A new connection, which replays the server's kept events. The server may
   // have started again, numbering its events from the start.
   | { type: "fresh" }
-  // What the page read itself after the feed reached `rev`.
-  | { type: "known"; rev: number; patch: Patch };
+  // What the page's read numbered `read` gave, begun after the feed reached
+  // `rev`.
+  | { type: "known"; rev: number; read: number; patch: Patch };
 
 export function reduce(state: FeedState, action: Action): FeedState {
   switch (action.type) {
     case "fresh":
-      return { ...state, calls: [], logs: [], clients: [], revs: UNREAD };
+      return { ...state, calls: [], logs: [], clients: [], revs: UNREAD, reads: UNREAD };
     case "known":
-      return known(state, action.rev, action.patch);
+      return known(state, action.rev, action.read, action.patch);
     case "event":
       return apply(state, action.event);
   }
 }
 
-function known(state: FeedState, rev: number, patch: Patch): FeedState {
-  const next = { ...state, revs: { ...state.revs } };
+function known(state: FeedState, rev: number, read: number, patch: Patch): FeedState {
+  const next = { ...state, revs: { ...state.revs }, reads: { ...state.reads } };
   for (const key of Object.keys(patch) as Known[]) {
-    if (rev < state.revs[key]) continue;
+    if (rev < state.revs[key] || read < state.reads[key]) continue;
     next.revs[key] = rev;
+    next.reads[key] = read;
     if (key === "session") next.session = patch.session ?? null;
     if (key === "config") next.config = patch.config ?? null;
     if (key === "projects") next.projects = patch.projects ?? null;
