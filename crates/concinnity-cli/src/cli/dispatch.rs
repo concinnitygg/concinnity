@@ -116,6 +116,7 @@ pub(super) fn dispatch(
             accept_licenses: args.accept_licenses,
             status: args.status,
         }),
+        Commands::Update => crate::update::update(),
         Commands::Version => {
             command::version();
             Ok(())

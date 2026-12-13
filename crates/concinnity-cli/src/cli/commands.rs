@@ -261,6 +261,17 @@ pub(crate) enum Commands {
     #[command(name = "vendor", verbatim_doc_comment)]
     Vendor(VendorArgs),
 
+    /// Update cn and the player to the latest release
+    ///
+    /// Replaces both where they are installed, by the install script or from
+    /// a release zip, when a newer stable release is out.
+    ///
+    /// ```sh
+    /// cn update
+    /// ```
+    #[command(name = "update", verbatim_doc_comment)]
+    Update,
+
     /// Print the version
     ///
     /// ```sh

@@ -4,16 +4,13 @@
 //! unpacked, so a release re-tagged in place fails the fetch rather than
 //! reaching a build or an app.
 
-use std::fmt::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
-use sha2::{Digest, Sha256};
 
 use super::component::{Component, Source};
 use super::files::file_name;
 use super::host::Host;
-use super::{Context, Result, fail, process, unpack};
+use super::{Failure, Result, fail, process, unpack};
+use crate::download::{get, sha256_hex};
 
 /// Download `component`'s release for `host` and install it under `vendor`,
 /// unless it is installed already and `force` is off. Returns its directory.
@@ -42,7 +39,7 @@ pub(crate) fn fetch(
     }
 
     println!("{name}: downloading {url}");
-    let archive = download(&url)?;
+    let archive = get(&url).map_err(|e| Failure(e.to_string()))?;
     let digest = sha256_hex(&archive);
     if let Some(reason) = digest_error(component.sha256, host, &digest) {
         return fail(format!("{url}: {reason}"));
@@ -56,7 +53,7 @@ pub(crate) fn fetch(
     let megabytes = archive.len() as f64 / 1e6;
     println!("  {megabytes:.1} MB, sha256 {digest} ({state})");
 
-    unpack::unpack(&archive, &url, payload, &target, keep)?;
+    unpack(&archive, &url, payload, &target, keep)?;
     for library in component.strip {
         if let Err(kept) = process::strip_debug(&target.join(library)) {
             println!("  {library} keeps its debug information: {kept}");
@@ -68,39 +65,6 @@ pub(crate) fn fetch(
         component.release
     );
     Ok(target)
-}
-
-// curl ships with every host this vendors for (Windows since 10), and keeps a
-// TLS stack and its certificate store out of this crate.
-fn download(url: &str) -> Result<Vec<u8>> {
-    let done = Command::new("curl")
-        .args([
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--location",
-            "--retry",
-            "3",
-            url,
-        ])
-        .output()
-        .context("could not run curl")?;
-    if !done.status.success() {
-        return fail(format!(
-            "{url}: {}",
-            String::from_utf8_lossy(&done.stderr).trim()
-        ));
-    }
-    Ok(done.stdout)
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .fold(String::new(), |mut hex, b| {
-            let _infallible = write!(hex, "{b:02x}");
-            hex
-        })
 }
 
 /// Why `digest` is not the archive `host` was pinned to, or `None` if it is.
@@ -136,14 +100,6 @@ mod tests {
         assert!(
             digest_error(Some(pins), Host::MacosArm64, &a)
                 .is_some_and(|reason| reason.contains("no pinned sha256"))
-        );
-    }
-
-    #[test]
-    fn digests_are_lowercase_hex() {
-        assert_eq!(
-            sha256_hex(b"abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
     }
 }

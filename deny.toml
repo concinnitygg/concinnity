@@ -39,6 +39,11 @@ allow = [
 # Apache-2.0 satisfies it without invoking the LGPL option, so LGPL is
 # deliberately absent. A future LGPL-only crate will fail this check loudly.
 confidence-threshold = 0.8
+# Mozilla's root certificates, a data license. Only rustls-platform-verifier's
+# wasm32 build uses them, and cn does not run there.
+exceptions = [
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+]
 
 [bans]
 # The windows-* and rand/getrandom ecosystems legitimately resolve to several

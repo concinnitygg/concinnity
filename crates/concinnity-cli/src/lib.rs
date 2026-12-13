@@ -30,12 +30,14 @@ mod build_status;
 // and the run loop.
 mod api;
 mod config;
+mod download;
 mod frame_hook;
 mod hot_reload;
 mod http;
 mod log;
 mod per_user;
 mod run;
+mod update;
 mod vendor;
 
 /// Have shader compiles use the dxc `cn vendor` pinned, the renderer

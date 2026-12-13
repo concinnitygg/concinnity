@@ -71,4 +71,15 @@ cd concinnity
 cargo install --locked --path crates/concinnity
 ```
 
+## Updating
+
+`cn update` replaces an install from the install script or a release zip with
+the latest stable release, and says so when it is already the latest:
+
+```sh
+cn update
+```
+
+To update an install from crates.io or from source, install it again.
+
 [releases]: https://github.com/concinnitygg/concinnity/releases
