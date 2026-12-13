@@ -29,7 +29,7 @@ export function SessionView() {
     try {
       const reply: Reply = await callTool(name, args);
       if (!reply.ok) setFailed(reply.error ?? `${name} failed`);
-      await know(async () => ({ session: (await callTool("session-status")) as unknown as SessionStatus }));
+      await know(async () => ({ session: (await callTool("session-status")) as unknown as SessionStatus }), true);
     } catch (e) {
       setFailed(why(e));
     } finally {

@@ -7,6 +7,7 @@ import { callTool, rpc } from "../api/client";
 import { follow, type Link } from "../api/events";
 import { FeedContext, type ServerInfo } from "./context";
 import { EMPTY, reduce, type Patch, type SessionStatus } from "./feed";
+import { readKnown } from "./known";
 
 export function FeedProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reduce, EMPTY);
@@ -15,12 +16,10 @@ export function FeedProvider({ children }: { children: ReactNode }) {
   // Counts connections, so a read begun on an earlier one is dropped.
   const connection = useRef(0);
 
-  // Read `patch` and fold it in, marked with how far the feed had published
-  // before the read.
-  const know = async (read: () => Promise<Patch>) => {
+  // Read `patch` and fold it in, unless a new connection began meanwhile.
+  const know = async (read: () => Promise<Patch>, rereadable = false) => {
     const from = connection.current;
-    const rev = await rpc<number>("feed/seq");
-    const patch = await read();
+    const { rev, patch } = await readKnown(read, () => rpc<number>("feed/state-seq"), rereadable);
     if (from === connection.current) dispatch({ type: "known", rev, patch });
   };
 
@@ -35,7 +34,7 @@ export function FeedProvider({ children }: { children: ReactNode }) {
             callTool("session-status"),
           ]);
           return { projects, config: config.values, session: status as unknown as SessionStatus };
-        });
+        }, true);
       } catch {
         // The link reports why; the next connection catches up again.
       }

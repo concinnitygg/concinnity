@@ -38,6 +38,8 @@ struct Hub {
     subscribers: Vec<SyncSender<Text>>,
     calls: u64,
     published: u64,
+    // The number of the last event that reported state the page also reads.
+    state: u64,
 }
 
 // An event as a subscriber reads it: its number, then its own fields.
@@ -67,6 +69,9 @@ impl Feed {
             Err(_) => return,
         };
         hub.published = seq;
+        if event.reports_state() {
+            hub.state = seq;
+        }
         hub.keep(Arc::clone(&text));
         hub.subscribers
             .retain(|subscriber| match subscriber.try_send(Arc::clone(&text)) {
@@ -86,10 +91,11 @@ impl Feed {
         }
     }
 
-    /// The number of the last event published. State read after this is at
-    /// least as new as every event numbered up to it.
-    pub(in crate::api) fn seq(&self) -> u64 {
-        self.lock().published
+    /// The number of the last event that reported the session, the config or
+    /// the projects. Those read after this are at least as new as every event
+    /// numbered up to it.
+    pub(in crate::api) fn state_seq(&self) -> u64 {
+        self.lock().state
     }
 
     /// A number no other call this feed reported has.
@@ -199,7 +205,6 @@ mod tests {
     #[test]
     fn events_are_numbered_in_the_order_they_are_published() {
         let feed = Feed::default();
-        assert_eq!(feed.seq(), 0);
         feed.publish(&config(1));
         feed.publish(&config(2));
         let backlog = feed.subscribe().backlog;
@@ -208,9 +213,49 @@ mod tests {
             .map(|text| serde_json::from_str::<Value>(text).unwrap()["seq"].clone())
             .collect();
         assert_eq!(numbers, [json!(1), json!(2)]);
-        assert_eq!(feed.seq(), 2);
         let first: Value = serde_json::from_str(&backlog[0]).unwrap();
         assert_eq!(first["kind"], "config");
+    }
+
+    // Calls, answers and log lines leave the state's number alone, so a read
+    // of the state is not made again for them.
+    #[test]
+    fn only_state_events_move_the_state_number() {
+        let feed = Feed::default();
+        assert_eq!(feed.state_seq(), 0);
+        feed.publish(&config(1));
+        assert_eq!(feed.state_seq(), 1);
+        let arguments = serde_json::Map::new();
+        feed.publish(&Event::Call {
+            id: 1,
+            source: Source::Ui,
+            name: "session-status",
+            arguments: &arguments,
+            at: 0,
+        });
+        feed.publish(&Event::Answer {
+            id: 1,
+            ok: true,
+            reply: json!({}),
+            ms: 0,
+        });
+        feed.publish(&Event::Log {
+            level: "INFO",
+            target: "t",
+            message: "m",
+            at: 0,
+        });
+        feed.publish(&Event::Client {
+            name: "c",
+            version: "1",
+            at: 0,
+        });
+        assert_eq!(feed.state_seq(), 1);
+        let status = json!({ "open": false });
+        feed.publish(&Event::Session { status: &status });
+        assert_eq!(feed.state_seq(), 6);
+        feed.publish(&Event::Projects { folders: &[] });
+        assert_eq!(feed.state_seq(), 7);
     }
 
     #[test]

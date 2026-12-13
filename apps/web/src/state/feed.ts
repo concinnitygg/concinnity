@@ -3,8 +3,9 @@
 // project folders. Each event the server sends is folded in by `reduce`.
 //
 // The server numbers its events. What the page reads itself is marked with the
-// number the feed had reached before the read, and is folded in only when no
-// later event of its kind has been, so an old read never hides a newer event.
+// number of the last session, config or projects event before the read, and is
+// folded in only when no later event of its kind has been, so an old read never
+// hides a newer event.
 
 export type Source = "ui" | "mcp";
 
