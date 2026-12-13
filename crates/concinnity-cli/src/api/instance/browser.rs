@@ -42,27 +42,34 @@ impl Page {
     }
 
     // Write the redirect page to the page with a new code, in place of any
-    // earlier one. The code and the redirect page go after `lifetime`, on the
-    // thread returned, unless the page swaps the code first.
-    fn issue(&self, lifetime: Duration) -> io::Result<JoinHandle<()>> {
+    // earlier one, and return the code. The code and the redirect page go
+    // after `lifetime`, on the thread returned, unless the page swaps the code
+    // first.
+    fn issue(&self, lifetime: Duration) -> io::Result<(Token, JoinHandle<()>)> {
         let code = Token::generate()?;
         let url = format!("{}#c={}", self.origin, code.as_str());
-        crate::per_user::write_private(&self.redirect, redirect(&url).as_bytes())?;
-        *lock(&self.code) = Some(code.clone());
-        let (slot, path) = (Arc::clone(&self.code), self.redirect.clone());
-        std::thread::Builder::new()
+        {
+            // Held across both, so an earlier code's expiry cannot remove the
+            // new redirect page before the new code is in place.
+            let mut slot = lock(&self.code);
+            crate::per_user::write_private(&self.redirect, redirect(&url).as_bytes())?;
+            *slot = Some(code.clone());
+        }
+        let (slot, path, issued) = (Arc::clone(&self.code), self.redirect.clone(), code.clone());
+        let expiry = std::thread::Builder::new()
             .name("page-code".to_string())
             .spawn(move || {
                 std::thread::sleep(lifetime);
-                spend(&slot, &path, |current| *current == code);
-            })
+                spend(&slot, &path, |current| *current == issued);
+            })?;
+        Ok((code, expiry))
     }
 }
 
 impl router::Page for Page {
     fn show(&self) -> io::Result<()> {
         // The thread expires the code by itself.
-        drop(self.issue(CODE_LIFETIME)?);
+        drop(self.issue(CODE_LIFETIME)?.1);
         open(&self.redirect)
     }
 
@@ -153,14 +160,9 @@ mod tests {
         Page::new("http://127.0.0.1:8777/".to_string(), dir.join(FILE))
     }
 
-    // The code the redirect page carries.
-    fn code(dir: &TempTree) -> String {
-        let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
-        let start = text.find("#c=").unwrap() + 3;
-        text[start..]
-            .chars()
-            .take_while(char::is_ascii_hexdigit)
-            .collect()
+    // A new code, with its expiry left to run.
+    fn issued(page: &Page) -> String {
+        page.issue(LONG).unwrap().0.as_str().to_string()
     }
 
     #[test]
@@ -168,8 +170,9 @@ mod tests {
         let dir = TempTree::new();
         let page = page(&dir);
         assert!(!page.claim("anything"), "nothing was issued yet");
-        drop(page.issue(LONG).unwrap());
-        let code = code(&dir);
+        let code = issued(&page);
+        let redirect = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        assert!(redirect.contains(&format!("#c={code}")), "{redirect}");
         assert!(!page.claim("nope"));
         assert!(dir.join(FILE).exists());
         assert!(page.claim(&code));
@@ -181,22 +184,20 @@ mod tests {
     fn a_new_code_replaces_the_last() {
         let dir = TempTree::new();
         let page = page(&dir);
-        drop(page.issue(LONG).unwrap());
-        let first = code(&dir);
-        drop(page.issue(LONG).unwrap());
+        let first = issued(&page);
+        let second = issued(&page);
         assert!(!page.claim(&first));
-        assert!(page.claim(&code(&dir)));
+        assert!(page.claim(&second));
     }
 
     #[test]
     fn an_unswapped_code_expires_with_its_redirect_page() {
         let dir = TempTree::new();
         let page = page(&dir);
-        let issued = page.issue(Duration::ZERO).unwrap();
-        let code = code(&dir);
-        issued.join().unwrap();
+        let (code, expiry) = page.issue(Duration::ZERO).unwrap();
+        expiry.join().unwrap();
         assert!(!dir.join(FILE).exists());
-        assert!(!page.claim(&code));
+        assert!(!page.claim(code.as_str()));
     }
 
     // An earlier code's expiry leaves a later one and its page alone.
@@ -204,11 +205,11 @@ mod tests {
     fn an_old_codes_expiry_leaves_the_new_one() {
         let dir = TempTree::new();
         let page = page(&dir);
-        let old = page.issue(Duration::from_millis(50)).unwrap();
-        drop(page.issue(LONG).unwrap());
+        let (_, old) = page.issue(Duration::from_millis(50)).unwrap();
+        let code = issued(&page);
         old.join().unwrap();
         assert!(dir.join(FILE).exists());
-        assert!(page.claim(&code(&dir)));
+        assert!(page.claim(&code));
     }
 
     #[test]

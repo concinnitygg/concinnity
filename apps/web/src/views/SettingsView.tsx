@@ -33,8 +33,9 @@ function ToolConfig() {
   const change = async (name: string, value: unknown) => {
     setFailed(null);
     try {
-      const changed = await rpc<Record<string, unknown>>("config/set", { values: { [name]: value } });
-      know({ config: changed });
+      await know(async () => ({
+        config: await rpc<Record<string, unknown>>("config/set", { values: { [name]: value } }),
+      }));
     } catch (e) {
       setFailed(why(e));
     }

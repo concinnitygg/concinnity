@@ -4,7 +4,7 @@
 import { useEffect, useRef } from "react";
 import { useRpc } from "../api/useRpc";
 import { DocArticle } from "../components/DocArticle";
-import { DOCS, stripMarker, topicOf } from "../docs/links";
+import { decoded, DOCS, stripMarker, topicOf } from "../docs/links";
 
 interface Group {
   heading: string;
@@ -22,7 +22,7 @@ export function DocsView({ path }: { path: string }) {
   useEffect(() => {
     if (markdown === null) return;
     const hash = window.location.hash;
-    const target = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
+    const target = hash ? document.getElementById(decoded(hash.slice(1))) : null;
     if (target) {
       target.scrollIntoView();
     } else if (content.current) {

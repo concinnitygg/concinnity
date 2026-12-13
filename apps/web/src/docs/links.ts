@@ -24,10 +24,20 @@ export function resolveDocLink(href: string | undefined): Target {
   return { to: `${DOCS}/${encodeURIComponent(topic)}${hash ? `#${hash}` : ""}` };
 }
 
-// The topic a Docs route names.
+// The topic a Docs route names. A malformed one stays as written, which names
+// no topic.
 export function topicOf(path: string): string {
   const rest = path.slice(DOCS.length).replace(/^\/+|\/+$/g, "");
-  return rest ? decodeURIComponent(rest) : INDEX_TOPIC;
+  return rest ? decoded(rest) : INDEX_TOPIC;
+}
+
+// `text` with its percent escapes decoded, or as it is when they are malformed.
+export function decoded(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
 }
 
 // The page without the marker each generated page opens with.

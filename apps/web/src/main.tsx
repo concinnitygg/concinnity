@@ -5,7 +5,9 @@ import { startToken } from "./api/token";
 
 const root = document.getElementById("root");
 if (root) {
-  void startToken().then(() =>
+  // The page draws whether or not a token was read; without one it says how
+  // to get one.
+  void startToken().finally(() =>
     createRoot(root).render(
       <StrictMode>
         <App />

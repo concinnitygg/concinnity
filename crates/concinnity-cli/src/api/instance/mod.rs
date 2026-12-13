@@ -53,9 +53,24 @@ pub(crate) struct Hosting {
     pub(crate) config_path: Option<PathBuf>,
 }
 
+// The port Vite's dev server sends the page's calls to.
+const PROXIED_PORT: u16 = config::DEFAULT_PORT;
+
 impl Hosting {
     fn port(&self) -> Port {
         self.port.map_or(Port::From(self.config.port), Port::Exact)
+    }
+
+    // The port a server for Vite's dev server listens on: the one Vite sends
+    // the page's calls to and no other, so the page's token reaches no other
+    // listener.
+    fn dev_port(&self) -> io::Result<Port> {
+        match self.port {
+            Some(port) if port != PROXIED_PORT => Err(io::Error::other(format!(
+                "Vite's dev server sends the page's calls to port {PROXIED_PORT}, not {port}"
+            ))),
+            _ => Ok(Port::Exact(PROXIED_PORT)),
+        }
     }
 }
 
@@ -103,7 +118,12 @@ pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) 
         }
         return Ok(());
     }
-    let listener = listen::bind(hosting.port())?;
+    let port = if dev {
+        hosting.dev_port()?
+    } else {
+        hosting.port()
+    };
+    let listener = listen::bind(port)?;
     let port = listener.local_addr()?.port();
     let secrets = Secrets::generate()?;
     let token = Token::generate()?;
@@ -247,12 +267,13 @@ fn host(
 ) -> Host<impl FnMut(SessionSpec) -> io::Result<Session>> {
     crate::project::close();
     let folder = tree.content_root().to_path_buf();
-    let known = std::iter::once(folder.clone()).chain(hosting.config.projects.iter().cloned());
+    let projects = Projects::new([folder.clone()]);
+    projects.configure(&hosting.config.projects);
     Host::new(
         Defaults {
             project: folder,
             launch: hosting.launch.clone(),
-            projects: Projects::new(known),
+            projects,
         },
         open,
         feed,
@@ -384,5 +405,9 @@ mod tests {
         };
         assert_eq!(hosting(Some(9100)).port(), Port::Exact(9100));
         assert_eq!(hosting(None).port(), Port::From(config::DEFAULT_PORT));
+        assert_eq!(hosting(None).dev_port().unwrap(), Port::Exact(PROXIED_PORT));
+        let proxied = hosting(Some(PROXIED_PORT)).dev_port().unwrap();
+        assert_eq!(proxied, Port::Exact(PROXIED_PORT));
+        assert!(hosting(Some(9100)).dev_port().is_err());
     }
 }

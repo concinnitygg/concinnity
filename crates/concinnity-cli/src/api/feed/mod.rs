@@ -1,7 +1,7 @@
 //! What the server tells the UI as it happens: each tool call and its answer,
 //! the session opening and closing, the log, and the MCP clients that greet it.
-//! Each event goes to every subscriber, and the most recent are kept for one
-//! that subscribes later.
+//! Each event goes to every subscriber, numbered in the order it was published,
+//! and the most recent are kept for one that subscribes later.
 //!
 //!   event    the events, as each subscriber reads them
 //!   watched  an executor that reports every call it carries out
@@ -37,6 +37,15 @@ struct Hub {
     backlog_bytes: usize,
     subscribers: Vec<SyncSender<Text>>,
     calls: u64,
+    published: u64,
+}
+
+// An event as a subscriber reads it: its number, then its own fields.
+#[derive(serde::Serialize)]
+struct Numbered<'e, 'a> {
+    seq: u64,
+    #[serde(flatten)]
+    event: &'e Event<'a>,
 }
 
 /// What a subscriber is handed: the events kept from before, then each new one.
@@ -49,12 +58,15 @@ impl Feed {
     /// Hand `event` to every subscriber. One that has fallen too far behind is
     /// dropped, and finds its events end.
     pub(in crate::api) fn publish(&self, event: &Event<'_>) {
-        let text: Text = match serde_json::to_string(event) {
+        // Numbered under the lock, so subscribers read the numbers in order.
+        let mut hub = self.lock();
+        let seq = hub.published + 1;
+        let text: Text = match serde_json::to_string(&Numbered { seq, event }) {
             Ok(text) => text.into(),
             // An event is plain data; it cannot fail to serialize.
             Err(_) => return,
         };
-        let mut hub = self.lock();
+        hub.published = seq;
         hub.keep(Arc::clone(&text));
         hub.subscribers
             .retain(|subscriber| match subscriber.try_send(Arc::clone(&text)) {
@@ -72,6 +84,12 @@ impl Feed {
             backlog: hub.backlog.iter().cloned().collect(),
             events,
         }
+    }
+
+    /// The number of the last event published. State read after this is at
+    /// least as new as every event numbered up to it.
+    pub(in crate::api) fn seq(&self) -> u64 {
+        self.lock().published
     }
 
     /// A number no other call this feed reported has.
@@ -176,6 +194,23 @@ mod tests {
             received += 1;
         }
         assert_eq!(received, QUEUE, "its events end once it is dropped");
+    }
+
+    #[test]
+    fn events_are_numbered_in_the_order_they_are_published() {
+        let feed = Feed::default();
+        assert_eq!(feed.seq(), 0);
+        feed.publish(&config(1));
+        feed.publish(&config(2));
+        let backlog = feed.subscribe().backlog;
+        let numbers: Vec<Value> = backlog
+            .iter()
+            .map(|text| serde_json::from_str::<Value>(text).unwrap()["seq"].clone())
+            .collect();
+        assert_eq!(numbers, [json!(1), json!(2)]);
+        assert_eq!(feed.seq(), 2);
+        let first: Value = serde_json::from_str(&backlog[0]).unwrap();
+        assert_eq!(first["kind"], "config");
     }
 
     #[test]

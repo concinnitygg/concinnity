@@ -106,7 +106,7 @@ mod tests {
         feed.publish(&config(2));
         read_until(&written, &mut text, "{\"port\":2}}\n\n");
         assert!(
-            text.ends_with("data: {\"kind\":\"config\",\"values\":{\"port\":2}}\n\n"),
+            text.ends_with("data: {\"seq\":2,\"kind\":\"config\",\"values\":{\"port\":2}}\n\n"),
             "{text}"
         );
 

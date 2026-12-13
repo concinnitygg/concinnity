@@ -15,8 +15,9 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::feed::{Event, Feed};
-use super::host::projects::Projects;
+use super::host::projects::{Grant, Projects};
 use super::transport::server::Methods;
+use crate::config::ToolConfig;
 use config::LiveConfig;
 
 /// The page's own methods.
@@ -52,15 +53,15 @@ impl Console {
     }
 
     fn set_config(&self, params: &Value) -> Result<Value, String> {
-        let config = self.config.change(&params["values"])?;
-        for folder in &config.projects {
-            self.add(folder)?;
-        }
-        let values = self.config.values();
-        self.feed.publish(&Event::Config {
-            values: values.clone(),
-        });
-        Ok(values)
+        // Applied under the config's lock, so concurrent changes apply in the
+        // order they are kept.
+        let config = self.config.change(&params["values"], |config| {
+            self.publish(config);
+            if self.projects.configure(&config.projects) {
+                announce(&self.feed, &self.projects);
+            }
+        })?;
+        serde_json::to_value(&config).map_err(|e| e.to_string())
     }
 
     fn add_project(&self, params: &Value) -> Result<Value, String> {
@@ -68,22 +69,30 @@ impl Console {
             .as_str()
             .ok_or("projects/add needs a folder")?;
         let folder = config::folder(Path::new(folder))?;
-        // Kept first, so a folder the server cannot keep is not opened either.
-        self.config.remember(&folder)?;
-        self.add(&folder)?;
-        Ok(folders(&self.projects))
+        // Kept first, so a folder the server cannot keep is not opened either,
+        // and opened under the config's lock as `set_config` applies a change.
+        let mut added = Ok(false);
+        self.config.remember(&folder, |config, changed| {
+            if changed {
+                self.publish(config);
+            }
+            added = self.projects.add(&folder, Grant::Config);
+            if matches!(added, Ok(true)) {
+                announce(&self.feed, &self.projects);
+            }
+        })?;
+        added.map_err(|e| format!("{} cannot be opened: {e}", folder.display()))?;
+        Ok(json!({
+            "folder": folder.to_string_lossy(),
+            "folders": folders(&self.projects),
+        }))
     }
 
-    // Let sessions open `folder`, and tell the page when they could not before.
-    fn add(&self, folder: &Path) -> Result<(), String> {
-        let added = self
-            .projects
-            .add(folder)
-            .map_err(|e| format!("{} cannot be opened: {e}", folder.display()))?;
-        if added {
-            announce(&self.feed, &self.projects);
+    // Tell the page the config is now `config`.
+    fn publish(&self, config: &ToolConfig) {
+        if let Ok(values) = serde_json::to_value(config) {
+            self.feed.publish(&Event::Config { values });
         }
-        Ok(())
     }
 }
 
@@ -91,6 +100,7 @@ impl Methods for Console {
     fn answer(&self, method: &str, params: &Value) -> Option<Result<Value, String>> {
         Some(match method {
             "server/info" => Ok(self.info()),
+            "feed/seq" => Ok(json!(self.feed.seq())),
             "config/get" => Ok(self.config.describe()),
             "config/set" => self.set_config(params),
             "projects/list" => Ok(folders(&self.projects)),
@@ -104,12 +114,13 @@ impl Methods for Console {
 
 /// Tell the page which folders sessions may open now.
 pub(in crate::api) fn announce(feed: &Feed, projects: &Projects) {
-    let folders: Vec<String> = projects
-        .folders()
-        .iter()
-        .map(|folder| folder.to_string_lossy().into_owned())
-        .collect();
-    feed.publish(&Event::Projects { folders: &folders });
+    projects.publish_with(|folders| {
+        let folders: Vec<String> = folders
+            .iter()
+            .map(|folder| folder.to_string_lossy().into_owned())
+            .collect();
+        feed.publish(&Event::Projects { folders: &folders });
+    });
 }
 
 fn folders(projects: &Projects) -> Value {
@@ -192,10 +203,12 @@ mod tests {
                 &json!({ "folder": arena.to_string_lossy() }),
             )
             .unwrap();
-        assert_eq!(listed.as_array().unwrap().len(), 2);
+        assert_eq!(listed["folders"].as_array().unwrap().len(), 2);
+        let canonical = arena.canonicalize().unwrap();
+        assert_eq!(listed["folder"], canonical.to_string_lossy().as_ref());
         let kept = ToolConfig::load_named(&fixture.dir.join(FILE)).unwrap();
         assert_eq!(kept.projects, [arena.canonicalize().unwrap()]);
-        assert_eq!(fixture.kinds(), [r#""projects""#]);
+        assert_eq!(fixture.kinds(), [r#""config""#, r#""projects""#]);
 
         let missing = json!({ "folder": fixture.dir.join("missing").to_string_lossy() });
         assert!(fixture.ask("projects/add", &missing).is_err());
@@ -222,6 +235,66 @@ mod tests {
         assert_eq!(fixture.kinds(), [r#""config""#]);
         let refused = fixture.ask("config/set", &json!({ "values": { "mcp": "no" } }));
         assert!(refused.is_err());
+    }
+
+    #[test]
+    fn a_project_the_config_drops_is_closed_at_once() {
+        let fixture = fixture();
+        let arena = fixture.dir.join("arena");
+        fixture
+            .ask(
+                "projects/add",
+                &json!({ "folder": arena.to_string_lossy() }),
+            )
+            .unwrap();
+        fixture
+            .ask("config/set", &json!({ "values": { "projects": [] } }))
+            .unwrap();
+        assert!(!fixture.console.projects.admits(&arena));
+        assert!(fixture.console.projects.admits(&fixture.dir.join("home")));
+        assert_eq!(
+            fixture.kinds(),
+            [
+                r#""config""#,
+                r#""projects""#,
+                r#""config""#,
+                r#""projects""#
+            ]
+        );
+    }
+
+    // A listed folder that has since gone blocks no other change.
+    #[test]
+    fn a_missing_listed_project_leaves_other_settings_changeable() {
+        let fixture = fixture();
+        let gone = fixture.dir.join("gone");
+        std::fs::create_dir(&gone).unwrap();
+        fixture
+            .ask("projects/add", &json!({ "folder": gone.to_string_lossy() }))
+            .unwrap();
+        std::fs::remove_dir(&gone).unwrap();
+        let values = fixture
+            .ask("config/set", &json!({ "values": { "mcp": false } }))
+            .unwrap();
+        assert_eq!(values["mcp"], false);
+        assert_eq!(values["projects"].as_array().unwrap().len(), 1);
+
+        // Listed already, it is opened again once it is back.
+        std::fs::create_dir(&gone).unwrap();
+        fixture
+            .ask("projects/add", &json!({ "folder": gone.to_string_lossy() }))
+            .unwrap();
+        assert!(fixture.console.projects.admits(&gone));
+    }
+
+    #[test]
+    fn the_feed_says_how_far_it_has_published() {
+        let fixture = fixture();
+        assert_eq!(fixture.ask("feed/seq", &Value::Null).unwrap(), 0);
+        fixture
+            .ask("config/set", &json!({ "values": { "mcp": false } }))
+            .unwrap();
+        assert_eq!(fixture.ask("feed/seq", &Value::Null).unwrap(), 1);
     }
 
     #[test]

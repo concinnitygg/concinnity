@@ -33,15 +33,31 @@ export async function takeToken(
   const given = fragment.get("t");
   const code = fragment.get("c");
   if (!given && !code) {
-    return { token: storage.getItem(KEY), refused: false };
+    return { token: attempt(() => storage.getItem(KEY), null), refused: false };
   }
   clear(place.pathname + place.search);
   const token = given ?? (code ? await swap(code) : null);
   if (token) {
-    storage.setItem(KEY, token);
+    // Kept in memory alone when the tab cannot store it.
+    attempt(() => storage.setItem(KEY, token), undefined);
   }
   return { token, refused: token === null };
 }
+
+// What `act` returns, or `otherwise` when it throws, as storage can.
+function attempt<T>(act: () => T, otherwise: T): T {
+  try {
+    return act();
+  } catch {
+    return otherwise;
+  }
+}
+
+// Storage for a tab that cannot store anything.
+const NOWHERE: Pick<Storage, "getItem" | "setItem"> = {
+  getItem: () => null,
+  setItem: () => {},
+};
 
 // The server's answer to a code.
 async function swapCode(code: string): Promise<string | null> {
@@ -59,7 +75,7 @@ let taken: Taken = { token: null, refused: false };
 export async function startToken(): Promise<void> {
   taken = await takeToken(
     window.location,
-    window.sessionStorage,
+    attempt(() => window.sessionStorage, NOWHERE),
     (address) => window.history.replaceState(null, "", address),
     swapCode,
   );

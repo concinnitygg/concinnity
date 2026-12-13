@@ -1,6 +1,10 @@
 // What the page knows from the server's feed: the calls every client made, the
 // log, the session, the MCP clients that greeted the server, the config and the
 // project folders. Each event the server sends is folded in by `reduce`.
+//
+// The server numbers its events. What the page reads itself is marked with the
+// number the feed had reached before the read, and is folded in only when no
+// later event of its kind has been, so an old read never hides a newer event.
 
 export type Source = "ui" | "mcp";
 
@@ -23,7 +27,10 @@ export interface SessionStatus {
   errors?: LoggedError[];
 }
 
-export type FeedEvent =
+// One event, as the server numbers it.
+export type FeedEvent = { seq: number } & EventBody;
+
+export type EventBody =
   | {
       kind: "call";
       id: number;
@@ -64,6 +71,9 @@ export interface ClientEntry {
   greetings: number;
 }
 
+// What the page reads itself, beside the feed.
+export type Known = "session" | "config" | "projects";
+
 export interface FeedState {
   calls: CallEntry[];
   logs: LogEntry[];
@@ -71,11 +81,15 @@ export interface FeedState {
   session: SessionStatus | null;
   config: Record<string, unknown> | null;
   projects: string[] | null;
+  // The feed's number as of what each of those last came from.
+  revs: Record<Known, number>;
   seq: number;
 }
 
 export const MAX_CALLS = 500;
 export const MAX_LOGS = 1000;
+
+const UNREAD: Record<Known, number> = { session: -1, config: -1, projects: -1 };
 
 export const EMPTY: FeedState = {
   calls: [],
@@ -84,25 +98,46 @@ export const EMPTY: FeedState = {
   session: null,
   config: null,
   projects: null,
+  revs: UNREAD,
   seq: 0,
 };
 
+export type Patch = Partial<Pick<FeedState, Known>>;
+
 export type Action =
   | { type: "event"; event: FeedEvent }
-  // A new connection, which replays the server's kept events.
+  // A new connection, which replays the server's kept events. The server may
+  // have started again, numbering its events from the start.
   | { type: "fresh" }
-  // What the page read itself, outside the feed.
-  | { type: "known"; patch: Partial<Pick<FeedState, "session" | "config" | "projects">> };
+  // What the page read itself after the feed reached `rev`.
+  | { type: "known"; rev: number; patch: Patch };
 
 export function reduce(state: FeedState, action: Action): FeedState {
   switch (action.type) {
     case "fresh":
-      return { ...state, calls: [], logs: [], clients: [] };
+      return { ...state, calls: [], logs: [], clients: [], revs: UNREAD };
     case "known":
-      return { ...state, ...action.patch };
+      return known(state, action.rev, action.patch);
     case "event":
       return apply(state, action.event);
   }
+}
+
+function known(state: FeedState, rev: number, patch: Patch): FeedState {
+  const next = { ...state, revs: { ...state.revs } };
+  for (const key of Object.keys(patch) as Known[]) {
+    if (rev < state.revs[key]) continue;
+    next.revs[key] = rev;
+    if (key === "session") next.session = patch.session ?? null;
+    if (key === "config") next.config = patch.config ?? null;
+    if (key === "projects") next.projects = patch.projects ?? null;
+  }
+  return next;
+}
+
+// `state` with `key` as of event `seq`.
+function revised(state: FeedState, key: Known, seq: number): Record<Known, number> {
+  return { ...state.revs, [key]: seq };
 }
 
 function apply(state: FeedState, event: FeedEvent): FeedState {
@@ -119,7 +154,8 @@ function apply(state: FeedState, event: FeedEvent): FeedState {
       return { ...state, calls };
     }
     case "session":
-      return { ...state, session: event.status };
+      if (event.seq <= state.revs.session) return state;
+      return { ...state, session: event.status, revs: revised(state, "session", event.seq) };
     case "log": {
       const line = { seq: state.seq, level: event.level, target: event.target, message: event.message, at: event.at };
       const logs = capped([...state.logs, line], MAX_LOGS);
@@ -128,9 +164,11 @@ function apply(state: FeedState, event: FeedEvent): FeedState {
     case "client":
       return { ...state, clients: greeted(state.clients, event) };
     case "config":
-      return { ...state, config: event.values };
+      if (event.seq <= state.revs.config) return state;
+      return { ...state, config: event.values, revs: revised(state, "config", event.seq) };
     case "projects":
-      return { ...state, projects: event.folders };
+      if (event.seq <= state.revs.projects) return state;
+      return { ...state, projects: event.folders, revs: revised(state, "projects", event.seq) };
   }
 }
 

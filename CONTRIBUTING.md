@@ -155,8 +155,7 @@ npm --prefix apps/web run build
 ```
 
 To work on it with hot reload, run `npm --prefix apps/web run dev` and
-`concinnity serve --dev` on the default port, then open the address the server
-prints.
+`concinnity serve --dev`, then open the address the server prints.
 
 ## Reference docs
 
