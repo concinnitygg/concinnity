@@ -1,28 +1,29 @@
-// `Screenshot` checks: each names a file inside the screenshot directory, and
-// no two name the same one.
+// `Screenshot` checks: each names a PNG file inside the screenshot directory,
+// and no two name the same one.
 
 use crate::world_builder::Diagnostic;
 use std::collections::HashMap;
 
 use crate::authoring::registry::RegisteredType;
 use crate::authoring::world::WorldJsonlAsset;
-use concinnity_engine::presentation::screenshot::{is_contained_file, normal_file};
+use concinnity_engine::presentation::screenshot::{is_contained_file, is_png_file, normal_file};
 
 /// A screenshot's `file` must be a relative path that stays inside the
-/// screenshot directory.
+/// screenshot directory and ends in `.png`.
 pub(crate) fn check(name: &str, args: &serde_json::Value) -> Result<(), Diagnostic> {
     let file = args.get("file").and_then(|v| v.as_str()).unwrap_or("");
-    if is_contained_file(file) {
-        Ok(())
+    let refused = if !is_contained_file(file) {
+        "must be a relative path to a file inside the screenshot directory, with no `..` part or `:`"
+    } else if !is_png_file(file) {
+        "must end in `.png`, as the image is saved as a PNG"
     } else {
-        Err(Diagnostic::asset(
-            "Screenshot",
-            name,
-            format!(
-                "`file` {file:?} must be a relative path to a file inside the screenshot directory, with no `..` part or `:`"
-            ),
-        ))
-    }
+        return Ok(());
+    };
+    Err(Diagnostic::asset(
+        "Screenshot",
+        name,
+        format!("`file` {file:?} {refused}"),
+    ))
 }
 
 /// Two screenshots writing one file would overwrite each other.
@@ -73,6 +74,15 @@ mod tests {
                     .to_string()
                     .contains("inside the screenshot directory")
             );
+        }
+    }
+
+    #[test]
+    fn a_file_must_be_named_as_a_png() {
+        assert!(check("a", &serde_json::json!({"file": "shots/Beach.PNG"})).is_ok());
+        for bad in ["beach", "beach.jpg", "beach.png.sh"] {
+            let refused = check("a", &serde_json::json!({ "file": bad })).unwrap_err();
+            assert!(refused.to_string().contains("must end in `.png`"), "{bad}");
         }
     }
 
