@@ -145,7 +145,7 @@ impl ToolConfig {
         }
     }
 
-    /// Keep this config in the file at `path`.
+    /// Keep this config in the file at `path`, or the one it links to.
     ///
     /// # Errors
     ///
@@ -153,7 +153,9 @@ impl ToolConfig {
     pub(crate) fn save(&self, path: &Path) -> io::Result<()> {
         let mut text = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
         text.push('\n');
-        crate::per_user::write_private(path, text.as_bytes()).map_err(|e| at(path, &e))
+        // Written where a link leads, so the link stays.
+        let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        crate::per_user::write_private(&target, text.as_bytes()).map_err(|e| at(path, &e))
     }
 
     /// The config in the file at `path`, which has to be there.
@@ -267,6 +269,19 @@ mod tests {
             ToolConfig::load_named(&dir.join("nested").join(FILE)).unwrap(),
             config
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_config_is_saved_where_the_link_leads() {
+        let dir = TempTree::new();
+        let target = dir.write("dotfiles/config.json", "{}");
+        let link = dir.join(FILE);
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let config = load(r#"{"port":9100}"#).unwrap();
+        config.save(&link).unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(ToolConfig::load_named(&target).unwrap(), config);
     }
 
     #[test]
