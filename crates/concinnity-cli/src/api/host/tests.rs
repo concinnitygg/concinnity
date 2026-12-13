@@ -158,6 +158,7 @@ fn the_feed_hears_each_session_open_and_end() {
     host.call("shutdown").expect("the verb answers");
     while host.call("session-step").is_ok() {}
     host.call("session-open").expect_err("refused");
+    host.call("session-close").expect("the report is read");
     let statuses: Vec<Value> = host
         .feed
         .subscribe()
@@ -168,17 +169,22 @@ fn the_feed_hears_each_session_open_and_end() {
     let opened: Vec<&Value> = statuses.iter().map(|status| &status["open"]).collect();
     assert_eq!(
         opened,
-        [true, false, true, false, true, false],
+        [true, false, true, false, true, false, false],
         "{statuses:?}"
     );
     assert_eq!(statuses[0]["world"], "fake.jsonl");
     assert_eq!(statuses[1]["end"], "closed");
-    let ended = statuses[3]["end"].as_str().expect("how it ended");
+    // A session that ended by itself is reported as `session-status` does,
+    // and a failed start keeps that report.
+    let ended = statuses[3]["ended"].as_str().expect("how it ended");
     assert!(ended.starts_with("the app shut down"), "{ended}");
+    assert_eq!(statuses[5]["ended"], ended);
+    assert_eq!(statuses[6]["open"], false);
     assert_eq!(
-        statuses[5]["end"],
-        "the session did not start: no window platform"
+        statuses[6]["end"], "the app shut down",
+        "the report as it was read"
     );
+    assert!(statuses[6].get("ended").is_none(), "and then cleared");
     host.hang_up();
 }
 

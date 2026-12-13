@@ -191,12 +191,10 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
             },
             SessionCall::Status => call.answer(Ok(self.idle_status())),
             SessionCall::Step => call.answer(Err(self.no_session())),
-            SessionCall::Close => call.answer(
-                self.past
-                    .take()
-                    .map(|past| closed(&past.end, &past.errors))
-                    .ok_or_else(|| NO_SESSION.to_string()),
-            ),
+            SessionCall::Close => match self.past.take() {
+                Some(past) => self.report_close(call, &past.end, &past.errors),
+                None => call.answer(Err(NO_SESSION.to_string())),
+            },
         }
         After::Idle
     }
@@ -236,23 +234,19 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
         let ran = match ran {
             Ok(ran) => ran,
             Err(e) => {
-                let why = format!("the session did not start: {e}");
-                self.announce(&json!({ "open": false, "end": why }));
+                // The report of any session before stays, as `session-status`
+                // keeps it; the opening call carries why this one failed.
+                self.announce(&self.idle_status());
                 if let Some(opening) = opening {
-                    opening.answer(Err(why));
+                    opening.answer(Err(format!("the session did not start: {e}")));
                 }
                 return After::Idle;
             }
         };
-        if !matches!(ran.value, Done::Hangup) {
-            let mut status = closed(&ran.end, &ran.errors);
-            status["open"] = json!(false);
-            self.announce(&status);
-        }
         match ran.value {
             Done::Close(call) => {
                 self.past = None;
-                call.answer(Ok(closed(&ran.end, &ran.errors)));
+                self.report_close(call, &ran.end, &ran.errors);
                 After::Idle
             }
             Done::Hangup => After::Hangup,
@@ -261,6 +255,7 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
                     end: ran.end,
                     errors: ran.errors,
                 });
+                self.announce(&self.idle_status());
                 call.map_or(After::Idle, After::Call)
             }
         }
@@ -268,6 +263,16 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
 
     fn announce(&self, status: &Value) {
         self.feed.publish(&FeedEvent::Session { status });
+    }
+
+    // Answer `call` with how the session it closed went, and tell the feed the
+    // session is closed with that report.
+    fn report_close(&self, call: Call, end: &SessionEnd, errors: &[LoggedError]) {
+        let report = closed(end, errors);
+        let mut status = report.clone();
+        status["open"] = json!(false);
+        self.announce(&status);
+        call.answer(Ok(report));
     }
 
     fn no_session(&self) -> String {

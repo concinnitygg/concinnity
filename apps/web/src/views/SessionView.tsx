@@ -29,8 +29,25 @@ export function SessionView() {
     try {
       const reply: Reply = await callTool(name, args);
       if (!reply.ok) setFailed(reply.error ?? `${name} failed`);
-      const status = await callTool("session-status");
-      know({ session: status as unknown as SessionStatus });
+      await know(async () => ({ session: (await callTool("session-status")) as unknown as SessionStatus }));
+    } catch (e) {
+      setFailed(why(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Close the session and show its report, which a later status no longer
+  // carries.
+  const close = async () => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      await know(async () => {
+        const reply = await callTool("session-close");
+        if (!reply.ok) throw new Error(reply.error ?? "session-close failed");
+        return { session: { ...reply, open: false } as unknown as SessionStatus };
+      });
     } catch (e) {
       setFailed(why(e));
     } finally {
@@ -85,7 +102,7 @@ export function SessionView() {
           <button type="button" onClick={() => void run("session-step", { frames })} disabled={!open || busy}>
             Step
           </button>
-          <button type="button" onClick={() => void run("session-close")} disabled={!closable || busy}>
+          <button type="button" onClick={() => void close()} disabled={!closable || busy}>
             Close
           </button>
         </form>
@@ -119,8 +136,8 @@ function ProjectPicker({
     e.preventDefault();
     setFailed(null);
     try {
-      const known = await rpc<string[]>("projects/add", { folder: adding.trim() });
-      onChoose(known[known.length - 1] ?? "");
+      const added = await rpc<{ folder: string }>("projects/add", { folder: adding.trim() });
+      onChoose(added.folder);
       setAdding("");
     } catch (error) {
       setFailed(why(error));

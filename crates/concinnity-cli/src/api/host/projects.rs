@@ -5,47 +5,106 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+/// Why sessions may open a folder. A folder stays while anything grants it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::api) enum Grant {
+    /// The server started in it.
+    Start,
+    /// The tool's config lists it.
+    Config,
+    /// A client that joined the server named it.
+    Client,
+}
+
+impl Grant {
+    fn bit(self) -> u8 {
+        match self {
+            Self::Start => 1,
+            Self::Config => 2,
+            Self::Client => 4,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Known {
+    folder: PathBuf,
+    // The grants' bits.
+    grants: u8,
+}
 
 /// The folders a session may open, each canonical, shared by everything that
 /// adds one or asks.
 #[derive(Clone, Debug, Default)]
-pub(in crate::api) struct Projects(Arc<Mutex<Vec<PathBuf>>>);
+pub(in crate::api) struct Projects(Arc<Mutex<Vec<Known>>>);
 
 impl Projects {
-    /// The folders in `folders` that exist. One that does not is left out with
-    /// a warning, since it can hold no project to open.
+    /// The folders in `folders` that exist, granted as the server's start. One
+    /// that does not is left out with a warning, since it can hold no project
+    /// to open.
     pub(in crate::api) fn new(folders: impl IntoIterator<Item = PathBuf>) -> Self {
         let projects = Self::default();
         for folder in folders {
-            if let Err(e) = projects.add(&folder) {
-                tracing::warn!("{} is not a project folder: {e}", folder.display());
-            }
+            projects.grant_or_warn(&folder, Grant::Start);
         }
         projects
     }
 
-    /// Let sessions open `folder`, and say whether they could not before.
+    /// Let sessions open `folder` for `grant`, and say whether they could not
+    /// before.
     ///
     /// # Errors
     ///
     /// When `folder` is not a folder.
-    pub(in crate::api) fn add(&self, folder: &Path) -> io::Result<bool> {
+    pub(in crate::api) fn add(&self, folder: &Path, grant: Grant) -> io::Result<bool> {
         let folder = folder.canonicalize()?;
         if !folder.is_dir() {
             return Err(io::Error::new(io::ErrorKind::NotADirectory, "not a folder"));
         }
         let mut known = self.lock();
-        let new = !known.contains(&folder);
-        if new {
-            known.push(folder);
+        if let Some(entry) = known.iter_mut().find(|entry| entry.folder == folder) {
+            entry.grants |= grant.bit();
+            return Ok(false);
         }
-        Ok(new)
+        known.push(Known {
+            folder,
+            grants: grant.bit(),
+        });
+        Ok(true)
+    }
+
+    /// Grant exactly `folders` as the config's, and say whether that changed
+    /// the folders sessions may open. One that does not exist is left out with
+    /// a warning.
+    pub(in crate::api) fn configure(&self, folders: &[PathBuf]) -> bool {
+        let before = self.folders();
+        let config = Grant::Config.bit();
+        for entry in self.lock().iter_mut() {
+            entry.grants &= !config;
+        }
+        for folder in folders {
+            self.grant_or_warn(folder, Grant::Config);
+        }
+        self.lock().retain(|entry| entry.grants != 0);
+        self.folders() != before
     }
 
     /// Every folder a session may open, in the order each was added.
     pub(in crate::api) fn folders(&self) -> Vec<PathBuf> {
-        self.lock().clone()
+        self.lock()
+            .iter()
+            .map(|entry| entry.folder.clone())
+            .collect()
+    }
+
+    /// Hand `publish` the folders while no other change can come between, so
+    /// what each caller publishes follows the order of the changes.
+    pub(in crate::api) fn publish_with(&self, publish: impl FnOnce(&[&Path])) {
+        let known = self.lock();
+        let folders: Vec<&Path> = known.iter().map(|entry| entry.folder.as_path()).collect();
+        publish(&folders);
     }
 
     /// Whether a session may open `folder`: it is one of these, not a folder
@@ -53,10 +112,16 @@ impl Projects {
     pub(in crate::api) fn admits(&self, folder: &Path) -> bool {
         folder
             .canonicalize()
-            .is_ok_and(|folder| self.lock().contains(&folder))
+            .is_ok_and(|folder| self.lock().iter().any(|entry| entry.folder == folder))
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<PathBuf>> {
+    fn grant_or_warn(&self, folder: &Path, grant: Grant) {
+        if let Err(e) = self.add(folder, grant) {
+            tracing::warn!("{} is not a project folder: {e}", folder.display());
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<Known>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -93,9 +158,11 @@ mod tests {
         dir.write("arena/app.jsonl", b"");
         let projects = Projects::new([dir.join("missing")]);
         let shared = projects.clone();
-        assert!(shared.add(&dir.join("arena")).unwrap());
+        assert!(shared.add(&dir.join("arena"), Grant::Client).unwrap());
         assert!(
-            !shared.add(&dir.join("arena/../arena")).unwrap(),
+            !shared
+                .add(&dir.join("arena/../arena"), Grant::Client)
+                .unwrap(),
             "known already"
         );
         assert!(projects.admits(&dir.join("arena")));
@@ -103,7 +170,33 @@ mod tests {
             projects.folders(),
             [dir.join("arena").canonicalize().unwrap()]
         );
-        assert!(shared.add(&dir.join("arena/app.jsonl")).is_err());
-        assert!(shared.add(&dir.join("missing")).is_err());
+        assert!(
+            shared
+                .add(&dir.join("arena/app.jsonl"), Grant::Client)
+                .is_err()
+        );
+        assert!(shared.add(&dir.join("missing"), Grant::Client).is_err());
+    }
+
+    // A folder the config no longer lists goes, unless something else grants
+    // it too.
+    #[test]
+    fn the_configs_folders_follow_the_config() {
+        let dir = TempTree::new();
+        for folder in ["home", "arena", "joined"] {
+            dir.write(&format!("{folder}/app.jsonl"), b"");
+        }
+        let projects = Projects::new([dir.join("home")]);
+        projects.add(&dir.join("joined"), Grant::Client).unwrap();
+        let listed = [dir.join("home"), dir.join("arena"), dir.join("joined")];
+        assert!(projects.configure(&listed));
+        assert!(!projects.configure(&listed), "nothing changed");
+        assert!(projects.admits(&dir.join("arena")));
+
+        assert!(projects.configure(&[dir.join("missing")]));
+        assert!(!projects.admits(&dir.join("arena")));
+        assert!(projects.admits(&dir.join("home")));
+        assert!(projects.admits(&dir.join("joined")));
+        assert_eq!(projects.folders().len(), 2);
     }
 }

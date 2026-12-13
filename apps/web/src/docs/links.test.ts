@@ -21,6 +21,8 @@ describe("topicOf", () => {
     expect(topicOf("/docs/PointLight")).toBe("PointLight");
     expect(topicOf("/docs/")).toBe("assets");
     expect(topicOf("/docs")).toBe("assets");
+    expect(topicOf("/docs/Point%20Light")).toBe("Point Light");
+    expect(topicOf("/docs/%")).toBe("%");
   });
 });
 

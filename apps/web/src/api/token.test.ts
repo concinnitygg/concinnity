@@ -46,6 +46,21 @@ describe("takeToken", () => {
     expect(taken).toEqual({ token: null, refused: true });
   });
 
+  it("keeps the token without storage that works", async () => {
+    const broken = {
+      getItem: (): string | null => {
+        throw new Error("no storage");
+      },
+      setItem: () => {
+        throw new Error("no storage");
+      },
+    };
+    const place = { hash: "#t=ab12", pathname: "/", search: "" };
+    expect((await takeToken(place, broken, () => {}, never)).token).toBe("ab12");
+    const reload = { hash: "", pathname: "/", search: "" };
+    expect((await takeToken(reload, broken, () => {}, never)).token).toBeNull();
+  });
+
   it("is null when there is none and leaves another fragment alone", async () => {
     const cleared: string[] = [];
     const place = { hash: "#sessions", pathname: "/docs/api", search: "" };

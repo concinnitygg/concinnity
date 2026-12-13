@@ -28,7 +28,7 @@ use token::Token;
 use super::console::announce;
 use super::console::config::LiveConfig;
 use super::feed::Feed;
-use super::host::projects::Projects;
+use super::host::projects::{Grant, Projects};
 use super::transport::http::read_body;
 use super::transport::server::{Executor, Server};
 use crate::http::{Head, HeadError, decode_field, path_of, read_head, write_text};
@@ -241,7 +241,7 @@ impl<E: Executor> Router<E> {
             let projects = &self.services.projects;
             let added = decode_field(named)
                 .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
-                .and_then(|folder| projects.add(Path::new(&folder)));
+                .and_then(|folder| projects.add(Path::new(&folder), Grant::Client));
             match added {
                 Ok(true) => announce(&self.services.feed, projects),
                 Ok(false) => {}

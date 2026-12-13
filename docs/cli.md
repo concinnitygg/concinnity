@@ -350,7 +350,7 @@ concinnity serve --graphics-api vulkan --no-graphics-validation
 Usage: `concinnity serve [OPTIONS]`
 
 - `--port <PORT>`: Listen on this port alone. Without it, the port in the tool's config or 8777, else the next free one after it.
-- `--dev`: Also answer the page Vite's dev server serves.
+- `--dev`: Also answer the page Vite's dev server serves, on port 8777, where it sends the page's calls.
 - `--config <FILE>`: Read the tool's config from this file instead of the per-user one.
 - `--graphics-api <API>`: Render with this graphics API. One of `metal`, `directx`, `vulkan`.
 - `--[no-]graphics-validation`: Turn the graphics API's validation layer on or off (default: on in debug builds).

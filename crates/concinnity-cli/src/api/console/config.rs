@@ -47,14 +47,20 @@ impl LiveConfig {
         })
     }
 
-    /// Change the settings `patch` names, keep the config in its file, and
-    /// apply what the server takes at once. Returns the config changed.
+    /// Change the settings `patch` names, keep the config in its file, apply
+    /// what the server takes at once, and hand the config changed to
+    /// `then` before any other change can come between. Returns it too.
+    /// A project folder must exist unless the config listed it already.
     ///
     /// # Errors
     ///
     /// When `patch` names a setting the config has not, or a value it cannot
     /// take, or the file cannot be written.
-    pub(in crate::api) fn change(&self, patch: &Value) -> Result<ToolConfig, String> {
+    pub(in crate::api) fn change(
+        &self,
+        patch: &Value,
+        then: impl FnOnce(&ToolConfig),
+    ) -> Result<ToolConfig, String> {
         let patch = patch
             .as_object()
             .ok_or("the settings to change must be an object")?;
@@ -66,28 +72,39 @@ impl LiveConfig {
         let mut changed: ToolConfig = serde_json::from_value(values).map_err(|e| e.to_string())?;
         changed.launch_under(&LaunchArgs::NONE)?;
         for project in &mut changed.projects {
-            *project = folder(project)?;
+            if !config.projects.contains(project) {
+                *project = folder(project)?;
+            }
         }
         self.keep(&changed)?;
         self.mcp.store(changed.mcp, Ordering::Relaxed);
         *config = changed.clone();
+        then(&changed);
         Ok(changed)
     }
 
-    /// Add `folder` to the config's projects, unless it lists it already.
+    /// Add `folder` to the config's projects, unless it lists it already, and
+    /// hand the config to `then` as `change` does, saying whether this changed
+    /// it.
     ///
     /// # Errors
     ///
     /// When the file cannot be written.
-    pub(in crate::api) fn remember(&self, folder: &Path) -> Result<(), String> {
+    pub(in crate::api) fn remember(
+        &self,
+        folder: &Path,
+        then: impl FnOnce(&ToolConfig, bool),
+    ) -> Result<(), String> {
         let mut config = self.lock();
         if config.projects.iter().any(|known| known == folder) {
+            then(&config, false);
             return Ok(());
         }
         let mut changed = config.clone();
         changed.projects.push(folder.to_path_buf());
         self.keep(&changed)?;
         *config = changed;
+        then(&config, true);
         Ok(())
     }
 
@@ -137,7 +154,7 @@ mod tests {
         let config = live(&dir);
         assert!(config.admits_mcp());
         let changed = config
-            .change(&json!({ "mcp": false, "graphics_api": "vulkan" }))
+            .change(&json!({ "mcp": false, "graphics_api": "vulkan" }), |_| {})
             .unwrap();
         assert!(!changed.mcp && !config.admits_mcp());
         assert_eq!(ToolConfig::load_named(&dir.join(FILE)).unwrap(), changed);
@@ -155,7 +172,7 @@ mod tests {
             json!({ "projects": [dir.join("missing")] }),
             json!(["mcp"]),
         ] {
-            assert!(config.change(&patch).is_err(), "{patch}");
+            assert!(config.change(&patch, |_| {}).is_err(), "{patch}");
         }
         assert_eq!(
             config.values(),
@@ -170,21 +187,23 @@ mod tests {
         dir.write("arena/app.jsonl", b"");
         let config = live(&dir);
         let roundabout = dir.join("arena").join("..").join("arena");
-        let changed = config.change(&json!({ "projects": [roundabout] })).unwrap();
+        let changed = config
+            .change(&json!({ "projects": [roundabout] }), |_| {})
+            .unwrap();
         let arena = dir.join("arena").canonicalize().unwrap();
         assert_eq!(changed.projects, std::slice::from_ref(&arena));
         let kept = ToolConfig::load_named(&dir.join(FILE)).unwrap();
         assert_eq!(kept.projects, [arena]);
         let file = json!({ "projects": [dir.join("arena/app.jsonl")] });
-        assert!(config.change(&file).is_err());
+        assert!(config.change(&file, |_| {}).is_err());
     }
 
     #[test]
     fn a_project_is_remembered_once() {
         let dir = TempTree::new();
         let config = live(&dir);
-        config.remember(&dir.join("arena")).unwrap();
-        config.remember(&dir.join("arena")).unwrap();
+        config.remember(&dir.join("arena"), |_, _| {}).unwrap();
+        config.remember(&dir.join("arena"), |_, _| {}).unwrap();
         let kept = ToolConfig::load_named(&dir.join(FILE)).unwrap();
         assert_eq!(kept.projects, [dir.join("arena")]);
     }
@@ -192,7 +211,7 @@ mod tests {
     #[test]
     fn with_nowhere_to_keep_it_nothing_changes() {
         let config = LiveConfig::new(ToolConfig::default(), None);
-        assert!(config.change(&json!({ "mcp": false })).is_err());
+        assert!(config.change(&json!({ "mcp": false }), |_| {}).is_err());
         assert!(config.admits_mcp());
         assert!(config.describe()["path"].is_null());
         assert_eq!(config.describe()["fields"][0]["name"], "mcp");

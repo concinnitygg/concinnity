@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY, MAX_LOGS, reduce, reloads, type FeedEvent, type FeedState } from "./feed";
+import { EMPTY, MAX_LOGS, reduce, reloads, type EventBody, type FeedState } from "./feed";
 
-function fold(events: FeedEvent[], state: FeedState = EMPTY): FeedState {
-  return events.reduce((s, event) => reduce(s, { type: "event", event }), state);
+// `events` folded in, numbered from `first`.
+function fold(events: EventBody[], state: FeedState = EMPTY, first = 1): FeedState {
+  return events.reduce(
+    (s, event, n) => reduce(s, { type: "event", event: { seq: first + n, ...event } }),
+    state,
+  );
 }
 
-const call = (id: number, name = "state"): FeedEvent => ({
+const call = (id: number, name = "state"): EventBody => ({
   kind: "call",
   id,
   source: "mcp",
@@ -14,7 +18,7 @@ const call = (id: number, name = "state"): FeedEvent => ({
   at: 1,
 });
 
-const log = (message: string, target = "concinnity"): FeedEvent => ({
+const log = (message: string, target = "concinnity"): EventBody => ({
   kind: "log",
   level: "WARN",
   target,
@@ -70,6 +74,32 @@ describe("reduce", () => {
     expect(fresh.session?.world).toBe("app.jsonl");
     expect(fresh.config).toEqual({ mcp: false });
     expect(fresh.projects).toEqual(["/work/arena"]);
+  });
+});
+
+describe("known", () => {
+  it("never puts an older read over a newer event", () => {
+    const set = fold([{ kind: "config", values: { mcp: false } }], EMPTY, 5);
+    const stale = reduce(set, { type: "known", rev: 4, patch: { config: { mcp: true }, projects: ["/a"] } });
+    expect(stale.config).toEqual({ mcp: false });
+    expect(stale.projects).toEqual(["/a"]);
+    const current = reduce(set, { type: "known", rev: 5, patch: { config: { mcp: true } } });
+    expect(current.config).toEqual({ mcp: true });
+  });
+
+  it("never puts a replayed event over a newer read", () => {
+    const read = reduce(EMPTY, { type: "known", rev: 7, patch: { session: { open: true, frame: 60 } } });
+    const replayed = fold([{ kind: "session", status: { open: true } }], read, 3);
+    expect(replayed.session).toEqual({ open: true, frame: 60 });
+    const later = fold([{ kind: "session", status: { open: false } }], replayed, 8);
+    expect(later.session).toEqual({ open: false });
+  });
+
+  it("takes any read again once a fresh link may number from the start", () => {
+    const set = fold([{ kind: "config", values: { mcp: false } }], EMPTY, 9);
+    const fresh = reduce(set, { type: "fresh" });
+    const read = reduce(fresh, { type: "known", rev: 0, patch: { config: { mcp: true } } });
+    expect(read.config).toEqual({ mcp: true });
   });
 });
 

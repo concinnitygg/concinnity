@@ -513,7 +513,8 @@ pub(crate) struct ServeArgs {
     #[arg(long)]
     pub(crate) port: Option<u16>,
 
-    /// Also answer the page Vite's dev server serves
+    /// Also answer the page Vite's dev server serves, on port 8777, where it
+    /// sends the page's calls
     #[arg(long)]
     pub(crate) dev: bool,
 
