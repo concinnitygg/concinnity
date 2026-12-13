@@ -5,7 +5,8 @@
 //! moves on to the server's page. That address carries a one-time code the
 //! page swaps for its token, and the redirect page goes with the swap or once
 //! the code expires, so one left behind opens nothing. Each opening has its
-//! own code, so a later one leaves an earlier browser's code to swap.
+//! own code and redirect page, so a later one leaves an earlier browser's code
+//! to swap.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -17,66 +18,88 @@ use std::time::Duration;
 use crate::api::router;
 use crate::api::router::token::Token;
 
-/// The page the browser is handed, in the tool's per-user folder.
-pub(super) const FILE: &str = "open.html";
-
 // How long the browser has to reach the page with its code.
 const CODE_LIFETIME: Duration = Duration::from_secs(60);
 
 // The most codes waiting to be swapped; a newer one drops the oldest.
 const MAX_CODES: usize = 8;
 
-// The codes not yet swapped or expired, oldest first. The redirect page, while
-// it is there, holds the newest.
-type Codes = Mutex<Vec<Token>>;
+// A code waiting to be swapped, and the redirect page that holds it.
+struct Code {
+    token: Token,
+    redirect: PathBuf,
+}
+
+#[derive(Default)]
+struct Pending {
+    // Oldest first.
+    codes: Vec<Code>,
+    // How many codes were issued, which numbers each one's redirect page.
+    issued: u64,
+}
+
+// The redirect page that holds a code just issued, and the thread that
+// expires the code.
+struct Issued {
+    redirect: PathBuf,
+    expiry: JoinHandle<()>,
+}
 
 /// The server's page, and the codes it was opened with.
 pub(super) struct Page {
     // The page's address, without a fragment.
     origin: String,
-    // The page that moves the browser on to the page with its code.
-    redirect: PathBuf,
-    codes: Arc<Codes>,
+    // The folder the redirect pages go in, each named from `stem`.
+    dir: PathBuf,
+    stem: String,
+    pending: Arc<Mutex<Pending>>,
 }
 
 impl Page {
-    /// The page at `origin`, handed to the browser through `redirect`.
-    pub(super) fn new(origin: String, redirect: PathBuf) -> Self {
+    /// The page at `origin`, handed to the browser through redirect pages in
+    /// `dir` whose names start with `stem`.
+    pub(super) fn new(origin: String, dir: PathBuf, stem: String) -> Self {
         Self {
             origin,
-            redirect,
-            codes: Arc::default(),
+            dir,
+            stem,
+            pending: Arc::default(),
         }
     }
 
-    // Write the redirect page to the page with a new code and return the
-    // code. The code, and the redirect page while it holds it, go after
-    // `lifetime`, on the thread returned, unless the page swaps the code first.
-    fn issue(&self, lifetime: Duration) -> io::Result<(Token, JoinHandle<()>)> {
-        let code = Token::generate()?;
-        let url = format!("{}#c={}", self.origin, code.as_str());
-        {
-            // Held across both, so an earlier code's expiry cannot remove the
-            // new redirect page before the new code is in place.
-            let mut codes = lock(&self.codes);
-            crate::per_user::write_private(&self.redirect, redirect(&url).as_bytes())?;
-            if codes.len() == MAX_CODES {
-                codes.remove(0);
+    // Write a redirect page of its own to the page with `token`, a new code.
+    // The code and its redirect page go after `lifetime`, on the thread
+    // returned, unless the page swaps the code first.
+    fn issue(&self, token: Token, lifetime: Duration) -> io::Result<Issued> {
+        let url = format!("{}#c={}", self.origin, token.as_str());
+        let redirect = {
+            let mut pending = lock(&self.pending);
+            let number = pending.issued + 1;
+            let redirect = self.dir.join(format!("{}-{number}.html", self.stem));
+            crate::per_user::write_private(&redirect, page_to(&url).as_bytes())?;
+            pending.issued = number;
+            if pending.codes.len() == MAX_CODES {
+                remove(&pending.codes.remove(0));
             }
-            codes.push(code.clone());
-        }
-        let (codes, path, issued) = (Arc::clone(&self.codes), self.redirect.clone(), code.clone());
+            pending.codes.push(Code {
+                token,
+                redirect: redirect.clone(),
+            });
+            redirect
+        };
+        // Each code has a redirect page of its own, which names it here.
+        let (pending, expiring) = (Arc::clone(&self.pending), redirect.clone());
         let expiry = std::thread::Builder::new()
             .name("page-code".to_string())
             .spawn(move || {
                 std::thread::sleep(lifetime);
-                spend(&codes, &path, |current| *current == issued);
+                spend(&pending, |code| code.redirect == expiring);
             });
         match expiry {
-            Ok(expiry) => Ok((code, expiry)),
+            Ok(expiry) => Ok(Issued { redirect, expiry }),
             // A code nothing would expire is not left to be swapped.
             Err(e) => {
-                spend(&self.codes, &self.redirect, |current| *current == code);
+                spend(&self.pending, |code| code.redirect == redirect);
                 Err(e)
             }
         }
@@ -85,34 +108,36 @@ impl Page {
 
 impl router::Page for Page {
     fn show(&self) -> io::Result<()> {
+        let issued = self.issue(Token::generate()?, CODE_LIFETIME)?;
         // The thread expires the code by itself.
-        drop(self.issue(CODE_LIFETIME)?.1);
-        open(&self.redirect)
+        drop(issued.expiry);
+        open(&issued.redirect)
     }
 
     fn claim(&self, code: &str) -> bool {
-        spend(&self.codes, &self.redirect, |current| current.matches(code))
+        spend(&self.pending, |pending| pending.token.matches(code))
     }
 }
 
-// Forget the code `is` says is the one meant, and remove the redirect page at
-// `path` when it holds that code. Returns whether there was one.
-fn spend(codes: &Codes, path: &Path, is: impl Fn(&Token) -> bool) -> bool {
-    let mut codes = lock(codes);
-    let Some(at) = codes.iter().position(is) else {
+// Forget the code `is` says is the one meant, with its redirect page. Returns
+// whether there was one.
+fn spend(pending: &Mutex<Pending>, is: impl Fn(&Code) -> bool) -> bool {
+    let mut pending = lock(pending);
+    let Some(at) = pending.codes.iter().position(is) else {
         return false;
     };
-    codes.remove(at);
-    if at == codes.len()
-        && let Err(e) = std::fs::remove_file(path)
-    {
-        tracing::debug!("the browser's redirect page: {e}");
-    }
+    remove(&pending.codes.remove(at));
     true
 }
 
-fn lock(codes: &Codes) -> MutexGuard<'_, Vec<Token>> {
-    codes.lock().unwrap_or_else(PoisonError::into_inner)
+fn remove(code: &Code) {
+    if let Err(e) = std::fs::remove_file(&code.redirect) {
+        tracing::debug!("the browser's redirect page: {e}");
+    }
+}
+
+fn lock(pending: &Mutex<Pending>) -> MutexGuard<'_, Pending> {
+    pending.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 // Open the page at `redirect` in the default browser, without waiting for the
@@ -136,7 +161,7 @@ fn open(redirect: &Path) -> io::Result<()> {
 }
 
 // A page that moves straight on to `url`.
-fn redirect(url: &str) -> String {
+fn page_to(url: &str) -> String {
     let url = url.replace('&', "&amp;").replace('"', "&quot;");
     format!(
         "<!DOCTYPE html>\n<meta charset=\"utf-8\">\n\
@@ -176,61 +201,74 @@ mod tests {
     const LONG: Duration = Duration::from_secs(3600);
 
     fn page(dir: &TempTree) -> Page {
-        Page::new("http://127.0.0.1:8777/".to_string(), dir.join(FILE))
+        let origin = "http://127.0.0.1:8777/".to_string();
+        Page::new(origin, dir.path().to_path_buf(), "open".to_string())
     }
 
-    // A new code, with its expiry left to run.
-    fn issued(page: &Page) -> String {
-        page.issue(LONG).unwrap().0.as_str().to_string()
+    // A new code and its redirect page, with its expiry left to run.
+    fn issued(page: &Page) -> (String, PathBuf) {
+        let (code, issued) = issue(page, LONG);
+        (code, issued.redirect)
+    }
+
+    fn issue(page: &Page, lifetime: Duration) -> (String, Issued) {
+        let token = Token::generate().unwrap();
+        let code = token.as_str().to_string();
+        (code, page.issue(token, lifetime).unwrap())
     }
 
     #[test]
-    fn the_code_is_swapped_once_and_takes_the_redirect_page_with_it() {
+    fn the_code_is_swapped_once_and_takes_its_redirect_page_with_it() {
         let dir = TempTree::new();
         let page = page(&dir);
         assert!(!page.claim("anything"), "nothing was issued yet");
-        let code = issued(&page);
-        let redirect = std::fs::read_to_string(dir.join(FILE)).unwrap();
-        assert!(redirect.contains(&format!("#c={code}")), "{redirect}");
+        let (code, redirect) = issued(&page);
+        let written = std::fs::read_to_string(&redirect).unwrap();
+        assert!(written.contains(&format!("#c={code}")), "{written}");
         assert!(!page.claim("nope"));
-        assert!(dir.join(FILE).exists());
+        assert!(redirect.exists());
         assert!(page.claim(&code));
-        assert!(!dir.join(FILE).exists());
+        assert!(!redirect.exists());
         assert!(!page.claim(&code));
     }
 
-    // A later opening leaves an earlier browser's code to swap, and the
-    // redirect page goes with the code it holds.
+    // A later opening writes a page of its own, so an earlier browser still
+    // reads its own code.
     #[test]
-    fn each_opening_keeps_its_own_code() {
+    fn each_opening_has_its_own_code_and_redirect_page() {
         let dir = TempTree::new();
         let page = page(&dir);
-        let first = issued(&page);
-        let second = issued(&page);
+        let (first, first_page) = issued(&page);
+        let (second, second_page) = issued(&page);
+        assert_ne!(first_page, second_page);
+        let written = std::fs::read_to_string(&first_page).unwrap();
+        assert!(written.contains(&format!("#c={first}")), "{written}");
         assert!(page.claim(&first));
-        assert!(dir.join(FILE).exists(), "it holds the second code");
+        assert!(!first_page.exists());
+        assert!(second_page.exists());
         assert!(page.claim(&second));
-        assert!(!dir.join(FILE).exists());
+        assert!(!second_page.exists());
     }
 
     #[test]
     fn only_the_newest_codes_are_kept() {
         let dir = TempTree::new();
         let page = page(&dir);
-        let oldest = issued(&page);
-        let rest: Vec<String> = (1..=MAX_CODES).map(|_| issued(&page)).collect();
+        let (oldest, oldest_page) = issued(&page);
+        let rest: Vec<(String, PathBuf)> = (1..=MAX_CODES).map(|_| issued(&page)).collect();
         assert!(!page.claim(&oldest));
-        assert!(rest.iter().all(|code| page.claim(code)));
+        assert!(!oldest_page.exists(), "dropped with its code");
+        assert!(rest.iter().all(|(code, _)| page.claim(code)));
     }
 
     #[test]
     fn an_unswapped_code_expires_with_its_redirect_page() {
         let dir = TempTree::new();
         let page = page(&dir);
-        let (code, expiry) = page.issue(Duration::ZERO).unwrap();
-        expiry.join().unwrap();
-        assert!(!dir.join(FILE).exists());
-        assert!(!page.claim(code.as_str()));
+        let (code, issued) = issue(&page, Duration::ZERO);
+        issued.expiry.join().unwrap();
+        assert!(!issued.redirect.exists());
+        assert!(!page.claim(&code));
     }
 
     // An earlier code's expiry leaves a later one and its page alone.
@@ -238,20 +276,20 @@ mod tests {
     fn an_old_codes_expiry_leaves_the_new_one() {
         let dir = TempTree::new();
         let page = page(&dir);
-        let (_, old) = page.issue(Duration::from_millis(50)).unwrap();
-        let code = issued(&page);
-        old.join().unwrap();
-        assert!(dir.join(FILE).exists());
+        let (_, old) = issue(&page, Duration::from_millis(50));
+        let (code, redirect) = issued(&page);
+        old.expiry.join().unwrap();
+        assert!(redirect.exists());
         assert!(page.claim(&code));
     }
 
     #[test]
     fn the_page_moves_on_to_the_address_with_its_fragment() {
-        let page = redirect("http://127.0.0.1:8777/#t=ab12");
+        let page = page_to("http://127.0.0.1:8777/#t=ab12");
         assert!(
             page.contains(r#"content="0;url=http://127.0.0.1:8777/#t=ab12""#),
             "{page}"
         );
-        assert!(redirect("http://x/?a=\"&b").contains("?a=&quot;&amp;b"));
+        assert!(page_to("http://x/?a=\"&b").contains("?a=&quot;&amp;b"));
     }
 }
