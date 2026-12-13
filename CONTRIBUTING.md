@@ -29,8 +29,8 @@ on Windows the optional [runtime SDKs](#optional-runtime-sdks). Vendor them
 once per checkout:
 
 ```sh
-cargo run --bin cn -- vendor
-cargo run --bin cn -- vendor --status
+cargo run -- vendor
+cargo run -- vendor --status
 ```
 
 ### Shader compiler
