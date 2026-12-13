@@ -15,7 +15,7 @@ On Windows the executables end in `.exe`.
 
 ## Quick start
 
-Put this directory on your `PATH`, or run the CLI from it, then:
+Put this directory on your `PATH`, then, from a folder of your own:
 
 ```sh
 cn new my-app

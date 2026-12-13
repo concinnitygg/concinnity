@@ -138,8 +138,10 @@ main() {
     err "$dir.old is in the way and holds files that are not part of a Concinnity release; move it aside and try again"
   fi
 
-  # Global, so the EXIT trap still sees it after main returns.
-  tmp=$(mktemp -d)
+  # Global, so the EXIT trap still sees it after main returns. Beside the
+  # install, so the release moves into place by a rename, never a copy.
+  mkdir -p "$(dirname "$dir")"
+  tmp=$(mktemp -d "$(dirname "$dir")/.install.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
 
   say "Downloading Concinnity $version for $slug..."
@@ -160,7 +162,6 @@ main() {
 
   # The CLI finds the player beside itself, so the whole release
   # directory is installed as one, replacing any earlier one.
-  mkdir -p "$(dirname "$dir")"
   rm -rf "$dir.old"
   if [ -d "$dir" ]; then mv "$dir" "$dir.old"; fi
   if ! mv "$tmp/$asset" "$dir"; then
