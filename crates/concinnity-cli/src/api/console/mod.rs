@@ -52,16 +52,48 @@ impl Console {
         })
     }
 
+    // The config changed, with the folders it lists that cannot be opened now.
     fn set_config(&self, params: &Value) -> Result<Value, String> {
         // Applied under the config's lock, so concurrent changes apply in the
         // order they are kept.
+        let mut inactive = Vec::new();
         let config = self.config.change(&params["values"], |config| {
             self.publish(config);
-            if self.projects.configure(&config.projects) {
-                announce(&self.feed, &self.projects);
+            inactive = self.apply_projects(config);
+        })?;
+        Ok(json!({
+            "values": serde_json::to_value(&config).map_err(|e| e.to_string())?,
+            "inactive": inactive,
+        }))
+    }
+
+    // Take one folder out of the config's projects, as the config is now, so
+    // a removal made from an older list leaves every other folder alone.
+    fn remove_project(&self, params: &Value) -> Result<Value, String> {
+        let folder = params["folder"]
+            .as_str()
+            .ok_or("projects/remove needs a folder")?;
+        self.config.forget(Path::new(folder), |config, changed| {
+            if changed {
+                self.publish(config);
+                self.apply_projects(config);
             }
         })?;
-        serde_json::to_value(&config).map_err(|e| e.to_string())
+        Ok(folders(&self.projects))
+    }
+
+    // Let sessions open the folders `config` lists, telling the page when that
+    // changes them, and return the listed ones that cannot be opened now.
+    fn apply_projects(&self, config: &ToolConfig) -> Vec<String> {
+        if self.projects.configure(&config.projects) {
+            announce(&self.feed, &self.projects);
+        }
+        config
+            .projects
+            .iter()
+            .filter(|folder| !self.projects.admits(folder))
+            .map(|folder| folder.to_string_lossy().into_owned())
+            .collect()
     }
 
     fn add_project(&self, params: &Value) -> Result<Value, String> {
@@ -110,6 +142,7 @@ impl Methods for Console {
             "config/set" => self.set_config(params),
             "projects/list" => Ok(folders(&self.projects)),
             "projects/add" => self.add_project(params),
+            "projects/remove" => self.remove_project(params),
             "docs/topics" => Ok(docs::topics().clone()),
             "docs/page" => docs::page(params),
             _ => return None,
@@ -232,10 +265,11 @@ mod tests {
     #[test]
     fn a_config_change_is_kept_and_announced() {
         let fixture = fixture();
-        let values = fixture
+        let changed = fixture
             .ask("config/set", &json!({ "values": { "mcp": false } }))
             .unwrap();
-        assert_eq!(values["mcp"], false);
+        assert_eq!(changed["values"]["mcp"], false);
+        assert_eq!(changed["inactive"], json!([]));
         assert!(!fixture.console.config.admits_mcp());
         assert_eq!(fixture.kinds(), [r#""config""#]);
         let refused = fixture.ask("config/set", &json!({ "values": { "mcp": "no" } }));
@@ -268,6 +302,40 @@ mod tests {
         );
     }
 
+    // Each removal takes its own folder out of the config as it is now, so
+    // two made from the same older list both hold.
+    #[test]
+    fn removing_a_project_leaves_the_others() {
+        let fixture = fixture();
+        let listed: Vec<String> = ["arena", "home"]
+            .iter()
+            .map(|name| {
+                let added = fixture
+                    .ask(
+                        "projects/add",
+                        &json!({ "folder": fixture.dir.join(name).to_string_lossy() }),
+                    )
+                    .unwrap();
+                added["folder"].as_str().unwrap().to_string()
+            })
+            .collect();
+        for folder in &listed {
+            fixture
+                .ask("projects/remove", &json!({ "folder": folder }))
+                .unwrap();
+        }
+        let kept = ToolConfig::load_named(&fixture.dir.join(FILE)).unwrap();
+        assert!(kept.projects.is_empty());
+        assert!(!fixture.console.projects.admits(&fixture.dir.join("arena")));
+        assert!(
+            fixture.console.projects.admits(&fixture.dir.join("home")),
+            "the server started in it"
+        );
+        let unknown = json!({ "folder": fixture.dir.join("other").to_string_lossy() });
+        assert!(fixture.ask("projects/remove", &unknown).is_ok());
+        assert!(fixture.ask("projects/remove", &json!({})).is_err());
+    }
+
     // A listed folder that has since gone blocks no other change.
     #[test]
     fn a_missing_listed_project_leaves_other_settings_changeable() {
@@ -277,12 +345,18 @@ mod tests {
         fixture
             .ask("projects/add", &json!({ "folder": gone.to_string_lossy() }))
             .unwrap();
+        let kept = gone.canonicalize().unwrap();
         std::fs::remove_dir(&gone).unwrap();
-        let values = fixture
+        let changed = fixture
             .ask("config/set", &json!({ "values": { "mcp": false } }))
             .unwrap();
-        assert_eq!(values["mcp"], false);
-        assert_eq!(values["projects"].as_array().unwrap().len(), 1);
+        assert_eq!(changed["values"]["mcp"], false);
+        assert_eq!(changed["values"]["projects"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            changed["inactive"],
+            json!([kept.to_string_lossy()]),
+            "kept but not opened"
+        );
 
         // Listed already, it is opened again once it is back.
         std::fs::create_dir(&gone).unwrap();

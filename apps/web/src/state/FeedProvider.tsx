@@ -15,12 +15,15 @@ export function FeedProvider({ children }: { children: ReactNode }) {
   const [server, setServer] = useState<ServerInfo | null>(null);
   // Counts connections, so a read begun on an earlier one is dropped.
   const connection = useRef(0);
+  // Numbers reads as they begin.
+  const reads = useRef(0);
 
   // Read `patch` and fold it in, unless a new connection began meanwhile.
   const know = async (read: () => Promise<Patch>, rereadable = false) => {
     const from = connection.current;
-    const { rev, patch } = await readKnown(read, () => rpc<number>("feed/state-seq"), rereadable);
-    if (from === connection.current) dispatch({ type: "known", rev, patch });
+    const seq = () => rpc<number>("feed/state-seq");
+    const known = await readKnown(read, seq, () => ++reads.current, rereadable);
+    if (from === connection.current) dispatch({ type: "known", ...known });
   };
 
   useEffect(() => {

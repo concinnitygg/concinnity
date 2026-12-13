@@ -80,25 +80,33 @@ describe("reduce", () => {
 describe("known", () => {
   it("never puts an older read over a newer event", () => {
     const set = fold([{ kind: "config", values: { mcp: false } }], EMPTY, 5);
-    const stale = reduce(set, { type: "known", rev: 4, patch: { config: { mcp: true }, projects: ["/a"] } });
+    const stale = reduce(set, { type: "known", rev: 4, read: 1, patch: { config: { mcp: true }, projects: ["/a"] } });
     expect(stale.config).toEqual({ mcp: false });
     expect(stale.projects).toEqual(["/a"]);
-    const current = reduce(set, { type: "known", rev: 5, patch: { config: { mcp: true } } });
+    const current = reduce(set, { type: "known", rev: 5, read: 1, patch: { config: { mcp: true } } });
     expect(current.config).toEqual({ mcp: true });
   });
 
   it("never puts a replayed event over a newer read", () => {
-    const read = reduce(EMPTY, { type: "known", rev: 7, patch: { session: { open: true, frame: 60 } } });
+    const read = reduce(EMPTY, { type: "known", rev: 7, read: 1, patch: { session: { open: true, frame: 60 } } });
     const replayed = fold([{ kind: "session", status: { open: true } }], read, 3);
     expect(replayed.session).toEqual({ open: true, frame: 60 });
     const later = fold([{ kind: "session", status: { open: false } }], replayed, 8);
     expect(later.session).toEqual({ open: false });
   });
 
+  it("never puts an older read over a newer one of the same number", () => {
+    const newer = reduce(EMPTY, { type: "known", rev: 2, read: 5, patch: { session: { open: true, frame: 61 } } });
+    const older = reduce(newer, { type: "known", rev: 2, read: 4, patch: { session: { open: true, frame: 1 } } });
+    expect(older.session?.frame).toBe(61);
+    const event = fold([{ kind: "session", status: { open: false } }], older, 3);
+    expect(event.session).toEqual({ open: false });
+  });
+
   it("takes any read again once a fresh link may number from the start", () => {
     const set = fold([{ kind: "config", values: { mcp: false } }], EMPTY, 9);
     const fresh = reduce(set, { type: "fresh" });
-    const read = reduce(fresh, { type: "known", rev: 0, patch: { config: { mcp: true } } });
+    const read = reduce(fresh, { type: "known", rev: 0, read: 1, patch: { config: { mcp: true } } });
     expect(read.config).toEqual({ mcp: true });
   });
 });

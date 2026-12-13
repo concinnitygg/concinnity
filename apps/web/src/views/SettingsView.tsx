@@ -9,6 +9,13 @@ import { useFeed } from "../state/context";
 import { why } from "../utils";
 import { choiceOf, engineControls, label, UNSET, valueOf, type Field } from "./settings";
 
+// What `config/set` answers: the config as kept, and the folders it lists
+// that cannot be opened now.
+interface Changed {
+  values: Record<string, unknown>;
+  inactive: string[];
+}
+
 interface Described {
   path: string | null;
   fields: Field[];
@@ -28,14 +35,30 @@ function ToolConfig() {
   const { state, know } = useFeed();
   const described = useRpc<Described>("config/get");
   const [failed, setFailed] = useState<string | null>(null);
+  const [inactive, setInactive] = useState<string[]>([]);
   const values = state.config ?? described.data?.values ?? {};
+  // Only those the config still lists, so a removed one is no longer named.
+  const listed = (values.projects as string[] | undefined) ?? [];
+  const unopened = inactive.filter((folder) => listed.includes(folder));
 
   const change = async (name: string, value: unknown) => {
     setFailed(null);
     try {
-      await know(async () => ({
-        config: await rpc<Record<string, unknown>>("config/set", { values: { [name]: value } }),
-      }));
+      await know(async () => {
+        const changed = await rpc<Changed>("config/set", { values: { [name]: value } });
+        setInactive(changed.inactive);
+        return { config: changed.values };
+      });
+    } catch (e) {
+      setFailed(why(e));
+    }
+  };
+
+  // Take one project out of the config as the server has it now.
+  const remove = async (folder: string) => {
+    setFailed(null);
+    try {
+      await rpc("projects/remove", { folder });
     } catch (e) {
       setFailed(why(e));
     }
@@ -60,10 +83,18 @@ function ToolConfig() {
                 {!field.live && " Takes effect when the server next starts."}
               </div>
             </div>
-            <FieldInput field={field} value={values[field.name]} onChange={(v) => void change(field.name, v)} />
+            <FieldInput
+              field={field}
+              value={values[field.name]}
+              onChange={(v) => void change(field.name, v)}
+              onRemove={(folder) => void remove(folder)}
+            />
           </div>
         ))}
       </div>
+      {unopened.length > 0 && (
+        <p className="error">Kept, but these cannot be opened now: {unopened.join(", ")}</p>
+      )}
       {failed && <p className="error">{failed}</p>}
     </section>
   );
@@ -73,10 +104,12 @@ function FieldInput({
   field,
   value,
   onChange,
+  onRemove,
 }: {
   field: Field;
   value: unknown;
   onChange: (value: unknown) => void;
+  onRemove: (folder: string) => void;
 }) {
   const kind = field.kind;
   switch (kind.type) {
@@ -110,7 +143,7 @@ function FieldInput({
     case "port":
       return <PortInput key={String(value)} label={field.label} value={Number(value)} onChange={onChange} />;
     case "folders":
-      return <Folders folders={(value as string[] | undefined) ?? []} onChange={onChange} />;
+      return <Folders folders={(value as string[] | undefined) ?? []} onRemove={onRemove} />;
   }
 }
 
@@ -135,7 +168,7 @@ function PortInput({ label, value, onChange }: { label: string; value: number; o
   );
 }
 
-function Folders({ folders, onChange }: { folders: string[]; onChange: (v: unknown) => void }) {
+function Folders({ folders, onRemove }: { folders: string[]; onRemove: (folder: string) => void }) {
   if (folders.length === 0) {
     return <span className="muted">None; add one from the Session tab.</span>;
   }
@@ -144,7 +177,7 @@ function Folders({ folders, onChange }: { folders: string[]; onChange: (v: unkno
       {folders.map((folder) => (
         <li key={folder}>
           <code>{folder}</code>
-          <button type="button" onClick={() => onChange(folders.filter((f) => f !== folder))}>
+          <button type="button" onClick={() => onRemove(folder)}>
             Remove
           </button>
         </li>

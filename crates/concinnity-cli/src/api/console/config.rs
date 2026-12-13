@@ -108,6 +108,30 @@ impl LiveConfig {
         Ok(())
     }
 
+    /// Take `folder` out of the config's projects, if it lists it, and hand
+    /// the config to `then` as `remember` does.
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be written.
+    pub(in crate::api) fn forget(
+        &self,
+        folder: &Path,
+        then: impl FnOnce(&ToolConfig, bool),
+    ) -> Result<(), String> {
+        let mut config = self.lock();
+        if !config.projects.iter().any(|known| known == folder) {
+            then(&config, false);
+            return Ok(());
+        }
+        let mut changed = config.clone();
+        changed.projects.retain(|known| known != folder);
+        self.keep(&changed)?;
+        *config = changed;
+        then(&config, true);
+        Ok(())
+    }
+
     fn keep(&self, config: &ToolConfig) -> Result<(), String> {
         let path = self
             .path
