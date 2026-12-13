@@ -2,13 +2,13 @@
 
 # Command line
 
-`concinnity <COMMAND> --help` prints a command's section in a terminal.
+`cn <COMMAND> --help` prints a command's section in a terminal.
 
 ## Options every command takes
 
 - `-q, --quiet`: Do not print log messages.
 
-## `concinnity init`
+## `cn init`
 
 Create a new application in the current directory
 
@@ -19,15 +19,15 @@ A directory that already holds an application is left alone.
 claude` does.
 
 ```sh
-concinnity init
-concinnity init --claude
+cn init
+cn init --claude
 ```
 
-Usage: `concinnity init [OPTIONS]`
+Usage: `cn init [OPTIONS]`
 
 - `--claude`: Also install a skill that teaches Claude Code how to use Concinnity.
 
-## `concinnity new`
+## `cn new`
 
 Create a new application in a new directory
 
@@ -37,16 +37,16 @@ write, and cooks it. A directory that already holds an application is
 refused.
 
 ```sh
-concinnity new my-app
-concinnity new my-app --claude
+cn new my-app
+cn new my-app --claude
 ```
 
-Usage: `concinnity new [OPTIONS] <PATH>`
+Usage: `cn new [OPTIONS] <PATH>`
 
 - `<PATH>`: Directory to create the project in.
 - `--claude`: Also install a skill that teaches Claude Code how to use Concinnity.
 
-## `concinnity cook`
+## `cn cook`
 
 Cook assets into binary blobs
 
@@ -55,18 +55,18 @@ loads and writes `cook-lock.json`, showing each step as it runs and the
 warnings the build raises.
 
 ```sh
-concinnity cook
-concinnity cook --app Arena
-concinnity cook -f arena.jsonl --verbose
+cn cook
+cn cook --app Arena
+cn cook -f arena.jsonl --verbose
 ```
 
-Usage: `concinnity cook [OPTIONS]`
+Usage: `cn cook [OPTIONS]`
 
 - `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file under the current directory that declares an `AppConfig`.
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
 - `-v, --verbose`: Also show the cook's informational messages, such as each imported mesh.
 
-## `concinnity check`
+## `cn check`
 
 Validate assets without cooking them
 
@@ -76,15 +76,15 @@ A fragment that relies on what its includer declares fails on its own;
 check the file that includes it with `-f` instead.
 
 ```sh
-concinnity check
-concinnity check -f arena.jsonl
+cn check
+cn check -f arena.jsonl
 ```
 
-Usage: `concinnity check [OPTIONS]`
+Usage: `cn check [OPTIONS]`
 
 - `-f, --file <FILE>`: Path to a .jsonl file. Defaults to every `.jsonl` file under the current directory.
 
-## `concinnity run`
+## `cn run`
 
 Run an application
 
@@ -97,15 +97,15 @@ cooks the named file in memory and reloads it as its files change.
 folder and serves it to a browser on this machine until stopped.
 
 ```sh
-concinnity run
-concinnity run --app Arena
-concinnity run -f arena.jsonl
-concinnity run --graphics-api vulkan --graphics-quality high --no-vsync
-concinnity run --platform web
-concinnity run --platform web --from dist/Arena-web
+cn run
+cn run --app Arena
+cn run -f arena.jsonl
+cn run --graphics-api vulkan --graphics-quality high --no-vsync
+cn run --platform web
+cn run --platform web --from dist/Arena-web
 ```
 
-Usage: `concinnity run [OPTIONS]`
+Usage: `cn run [OPTIONS]`
 
 - `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file under the current directory that declares an `AppConfig`.
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
@@ -134,7 +134,7 @@ Usage: `concinnity run [OPTIONS]`
 - `--limit-frames <N>`: Stop after N frames.
 - `--limit-fps <N>`: Cap the frame rate at N frames a second (0 leaves it uncapped).
 
-## `concinnity bench`
+## `cn bench`
 
 Benchmark an application and print what its frames cost
 
@@ -143,11 +143,11 @@ when the run ends. It is refused while a session is open or another
 benchmark holds the GPU.
 
 ```sh
-concinnity bench
-concinnity bench --start-at 10 --stop-at 40 --screenshot-at 20:mid.png
+cn bench
+cn bench --start-at 10 --stop-at 40 --screenshot-at 20:mid.png
 ```
 
-Usage: `concinnity bench [OPTIONS]`
+Usage: `cn bench [OPTIONS]`
 
 - `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file under the current directory that declares an `AppConfig`.
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
@@ -177,7 +177,7 @@ Usage: `concinnity bench [OPTIONS]`
 - `--stop-at <SECONDS>`: Stop the run SECONDS into it.
 - `--screenshot-at <SECONDS[:FILE]>`: Save the frame SECONDS into the run as FILE under the screenshot directory (repeatable).
 
-## `concinnity add`
+## `cn add`
 
 Add assets to a file
 
@@ -196,14 +196,14 @@ Only the file changes; `run` and `cook` compile it. Every target
 resolves before the file is written, so one bad target adds nothing.
 
 ```sh
-concinnity add models/scene.glb sky.hdr
-concinnity add models/scene.glb --template minimal-3d-world
-concinnity add PointLight --id lamp
-concinnity add '["Window", {}]'
-concinnity add PointLight --id lamp -f props/lights.jsonl
+cn add models/scene.glb sky.hdr
+cn add models/scene.glb --template minimal-3d-world
+cn add PointLight --id lamp
+cn add '["Window", {}]'
+cn add PointLight --id lamp -f props/lights.jsonl
 ```
 
-Usage: `concinnity add [OPTIONS] <TARGET>...`
+Usage: `cn add [OPTIONS] <TARGET>...`
 
 - `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file under the current directory that declares an `AppConfig`.
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
@@ -211,7 +211,7 @@ Usage: `concinnity add [OPTIONS] <TARGET>...`
 - `-i, --id <ID>`: The `$id` written into the file, for a single TARGET. Without one, a file target's id comes from its file name, and a type name or an entry without one is added anonymous.
 - `-t, --template <TEMPLATE>`: Named scaffold preset used when a scene starts a new file. `minimal-3d-world` adds a camera, sun, room and sky to the base scaffold. Ignored when the file already renders.
 
-## `concinnity rm`
+## `cn rm`
 
 Remove an asset from a file by its id
 
@@ -220,33 +220,33 @@ Removes from the file `-f` names, else from the application. ID is the
 an anonymous one. Only the file changes; `run` and `cook` compile it.
 
 ```sh
-concinnity rm lamp
-concinnity rm 'Prop#3' -f props/outdoor.jsonl
+cn rm lamp
+cn rm 'Prop#3' -f props/outdoor.jsonl
 ```
 
-Usage: `concinnity rm [OPTIONS] <ID>`
+Usage: `cn rm [OPTIONS] <ID>`
 
 - `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file under the current directory that declares an `AppConfig`.
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
 - `<ID>`: The asset's `$id`, or the `<Type>#<ordinal>` of an anonymous one.
 
-## `concinnity list`
+## `cn list`
 
 List all declared assets
 
 ```sh
-concinnity list
-concinnity list --expanded --systems
+cn list
+cn list --expanded --systems
 ```
 
-Usage: `concinnity list [OPTIONS]`
+Usage: `cn list [OPTIONS]`
 
 - `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file under the current directory that declares an `AppConfig`.
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
 - `--expanded`: List the expanded assets the cook produces. Cook-time macros are expanded and injected defaults included, each row tagged with where it came from: authored, injected or expanded.
 - `--systems`: List the systems these assets run, in order, each with the condition that includes it.
 
-## `concinnity explain`
+## `cn explain`
 
 Print an asset's effective entry from the expanded assets
 
@@ -255,17 +255,17 @@ only exist through cook-time expansion or injection. The line can be
 pasted into the file as it stands to override a default.
 
 ```sh
-concinnity explain lamp
-concinnity explain 'Window#0' -f arena.jsonl
+cn explain lamp
+cn explain 'Window#0' -f arena.jsonl
 ```
 
-Usage: `concinnity explain [OPTIONS] <ID>`
+Usage: `cn explain [OPTIONS] <ID>`
 
 - `<ID>`: The asset's `$id`, or the `<Type>#<ordinal>` of an anonymous one.
 - `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file under the current directory that declares an `AppConfig`.
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
 
-## `concinnity docs`
+## `cn docs`
 
 Print the reference: the topic list, one page, or a search
 
@@ -275,33 +275,33 @@ Without a TOPIC, lists every topic with a one-line summary. With one,
 prints that page. `--search` lists the pages that mention a word.
 
 ```sh
-concinnity docs
-concinnity docs PointLight
-concinnity docs assets
-concinnity docs cli
-concinnity docs --search collider
+cn docs
+cn docs PointLight
+cn docs assets
+cn docs cli
+cn docs --search collider
 ```
 
-Usage: `concinnity docs [OPTIONS] [TOPIC]`
+Usage: `cn docs [OPTIONS] [TOPIC]`
 
 - `<TOPIC>`: The page to print: an asset type such as `PointLight`, `assets` for the index of every type, `cli` or `api`. Case is ignored, and a link read off a page, such as `AppConfig.md`, names its target.
 - `--search <WORD>`: List the pages that mention WORD, ignoring case.
 
-## `concinnity install-skill`
+## `cn install-skill`
 
 Install a skill that teaches a coding agent how to use Concinnity
 
 Run it again after upgrading to refresh the skill.
 
 ```sh
-concinnity install-skill claude
+cn install-skill claude
 ```
 
-Usage: `concinnity install-skill [OPTIONS] <TARGET>`
+Usage: `cn install-skill [OPTIONS] <TARGET>`
 
 - `<TARGET>`: The coding agent to write the skill for. One of `claude`.
 
-## `concinnity export`
+## `cn export`
 
 Package an application for distribution
 
@@ -311,12 +311,12 @@ export is a folder for any static web server: the page, its player and
 the application's data.
 
 ```sh
-concinnity export
-concinnity export --app Arena --version 1.2.0 --format dir --out build
-concinnity export --platform web --format dir
+cn export
+cn export --app Arena --version 1.2.0 --format dir --out build
+cn export --platform web --format dir
 ```
 
-Usage: `concinnity export [OPTIONS]`
+Usage: `cn export [OPTIONS]`
 
 - `-f, --file <FILE>`: Path to a .jsonl file. Defaults to the application: the .jsonl file under the current directory that declares an `AppConfig`.
 - `--app <NAME>`: The application to use when there are several, by its `AppConfig` name.
@@ -327,27 +327,27 @@ Usage: `concinnity export [OPTIONS]`
 - `--format <FORMAT>`: Output format. One of `zip`, `dir`. Defaults to `zip`.
 - `--dmg`: Also produce a .dmg wrapping the .app (macOS-only).
 
-## `concinnity serve`
+## `cn serve`
 
 Run the Concinnity server for this folder
 
 Starts the server that hosts sessions on this machine and prints its
 page's address. When one is already running, this folder joins it
-instead. A bare `concinnity` on a terminal does the same and has the
+instead. A bare `cn` on a terminal does the same and has the
 server open its page in a browser. MCP clients reach the same server
-through `concinnity mcp`. Only this machine reaches the server, and
+through `cn mcp`. Only this machine reaches the server, and
 only the page it opens or the address it prints reaches the page's
 calls. The graphics
 flags hold for every session of a server this starts; one already
 running keeps its own until it is restarted.
 
 ```sh
-concinnity serve
-concinnity serve --port 9100
-concinnity serve --graphics-api vulkan --no-graphics-validation
+cn serve
+cn serve --port 9100
+cn serve --graphics-api vulkan --no-graphics-validation
 ```
 
-Usage: `concinnity serve [OPTIONS]`
+Usage: `cn serve [OPTIONS]`
 
 - `--port <PORT>`: Listen on this port alone. Without it, the port in the tool's config or 8777, else the next free one after it.
 - `--dev`: Also answer the page Vite's dev server serves, on port 8777, where it sends the page's calls.
@@ -355,25 +355,25 @@ Usage: `concinnity serve [OPTIONS]`
 - `--graphics-api <API>`: Render with this graphics API. One of `metal`, `directx`, `vulkan`.
 - `--[no-]graphics-validation`: Turn the graphics API's validation layer on or off (default: on in debug builds).
 
-## `concinnity mcp`
+## `cn mcp`
 
 Serve the Concinnity API to an MCP client
 
 An MCP client spawns it and speaks JSON-RPC to it over stdin and
 stdout; it ends when the client closes stdin. It drives the server
-`concinnity` runs, or hosts sessions itself when none is running. A
+`cn` runs, or hosts sessions itself when none is running. A
 session opens the folder it was started in unless it names another the
 server knows. Its tools open, inspect, edit and drive an application,
 one session at a time, and `docs/api.md` lists them. The graphics
 flags hold for the sessions it hosts itself.
 
 ```sh
-concinnity mcp
-concinnity mcp --standalone
-concinnity mcp --graphics-api vulkan --no-graphics-validation
+cn mcp
+cn mcp --standalone
+cn mcp --graphics-api vulkan --no-graphics-validation
 ```
 
-Usage: `concinnity mcp [OPTIONS]`
+Usage: `cn mcp [OPTIONS]`
 
 - `--standalone`: Host sessions here over stdio alone, apart from any running server.
 - `--port <PORT>`: Listen on this port alone when no server is running.
@@ -381,7 +381,7 @@ Usage: `concinnity mcp [OPTIONS]`
 - `--graphics-api <API>`: Render with this graphics API. One of `metal`, `directx`, `vulkan`.
 - `--[no-]graphics-validation`: Turn the graphics API's validation layer on or off (default: on in debug builds).
 
-## `concinnity vendor`
+## `cn vendor`
 
 Fetch the pinned third-party binaries the engine uses
 
@@ -389,25 +389,25 @@ Downloads them into the workspace's `vendor/` directory, or a per-user
 one outside a workspace.
 
 ```sh
-concinnity vendor
-concinnity vendor dxc tint
-concinnity vendor streamline xess
-concinnity vendor --status
+cn vendor
+cn vendor dxc tint
+cn vendor streamline xess
+cn vendor --status
 ```
 
-Usage: `concinnity vendor [OPTIONS] [COMPONENTS]...`
+Usage: `cn vendor [OPTIONS] [COMPONENTS]...`
 
 - `<COMPONENTS>`: The components to fetch, every one when none is named. One of `dxc`, `tint`, `vulkan-validation`, `agility`, `fidelityfx`, `xess`, `streamline`.
 - `--force`: Download again over an existing copy.
 - `--accept-licenses`: Accept the components' terms without asking.
 - `--status`: Report what is vendored and staged instead of fetching.
 
-## `concinnity version`
+## `cn version`
 
 Print the version
 
 ```sh
-concinnity version
+cn version
 ```
 
-Usage: `concinnity version [OPTIONS]`
+Usage: `cn version [OPTIONS]`

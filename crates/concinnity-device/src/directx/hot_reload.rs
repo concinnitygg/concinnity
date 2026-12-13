@@ -276,7 +276,7 @@ const RT_REFLECTIONS: Feature<DxContext, RtReflectionsResources, RtPipelines> = 
 // World-Shader runtime hot-swap (RenderBackend::update_world_shader)
 
 // cn-debug-only runtime-mutation surface; dead from the FFI lib crate's roots,
-// live in the concinnity binary. See the note on the analogous block in
+// live in the cn binary. See the note on the analogous block in
 // [directx/particle.rs].
 impl DxContext {
     // Rebuild bucket 0's main and pre-pass PSOs from the world default Shader, or

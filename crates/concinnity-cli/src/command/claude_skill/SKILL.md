@@ -19,35 +19,35 @@ loads and an export ships.
 
 A file that declares an `AppConfig` is an application. The commands below find
 the application under the current directory; with several, pick one with
-`--app NAME`, or name a file with `-f FILE`. With none, `concinnity init`
+`--app NAME`, or name a file with `-f FILE`. With none, `cn init`
 starts one in `app.jsonl`.
 
 ## Look things up first
 
-The reference is compiled into the `concinnity` binary, so it always matches
+The reference is compiled into the `cn` binary, so it always matches
 the installed version. Read the page for a type before writing its entry, and
 never guess a field name.
 
 ```sh
-concinnity docs
-concinnity docs PointLight
-concinnity docs --search collider
-concinnity docs cli
-concinnity docs api
+cn docs
+cn docs PointLight
+cn docs --search collider
+cn docs cli
+cn docs api
 ```
 
-`concinnity docs` lists every topic with a one-line summary, and `--search
+`cn docs` lists every topic with a one-line summary, and `--search
 WORD` lists the pages that mention a word. A page links to another as
-`Foo.md`; read it with `concinnity docs Foo`.
+`Foo.md`; read it with `cn docs Foo`.
 
 Game logic is `Behavior` assets: an event, then nodes that read expressions.
 Read these three pages before writing one, and `InputKey` for key names:
 
 ```sh
-concinnity docs BehaviorSource
-concinnity docs BehaviorNode
-concinnity docs BehaviorExpr
-concinnity docs InputKey
+cn docs BehaviorSource
+cn docs BehaviorNode
+cn docs BehaviorExpr
+cn docs InputKey
 ```
 
 ## Workflow
@@ -55,35 +55,35 @@ concinnity docs InputKey
 Do the least that builds what the user asked for.
 
 1. Read the pages for the types you need, then write the entries straight into
-   the `.jsonl` file. `concinnity add` writes one with the type's defaults, or
+   the `.jsonl` file. `cn add` writes one with the type's defaults, or
    imports a file by its extension (`.glb`, `.png`, `.ogg`, `.ttf` and more).
-2. Run `concinnity check` and fix what it reports. It names the line and field
+2. Run `cn check` and fix what it reports. It names the line and field
    at fault.
-3. Run `concinnity cook` to build it, and stop there. Tell the user to play it
-   with `concinnity run`.
+3. Run `cn cook` to build it, and stop there. Tell the user to play it
+   with `cn run`.
 
 ```sh
-concinnity add PointLight --id lamp
-concinnity add models/scene.glb sky.hdr
-concinnity check
-concinnity cook
-concinnity list --expanded
-concinnity explain lamp
-concinnity rm lamp
-concinnity export --format dir
-concinnity export --platform web --format dir
+cn add PointLight --id lamp
+cn add models/scene.glb sky.hdr
+cn check
+cn cook
+cn list --expanded
+cn explain lamp
+cn rm lamp
+cn export --format dir
+cn export --platform web --format dir
 ```
 
-`concinnity list --expanded` shows the assets the cook makes from yours, and
-`concinnity explain ID` prints one of them as the cook sees it. `concinnity
-export` packages the application when the user asks for a build.
+`cn list --expanded` shows the assets the cook makes from yours, and
+`cn explain ID` prints one of them as the cook sees it. `cn export`
+packages the application when the user asks for a build.
 
 ## Rules
 
-- The commands here need the installed `concinnity` CLI on `PATH`. If it is
+- The commands here need the installed `cn` CLI on `PATH`. If it is
   missing, ask the user to install it (see https://concinnity.gg) rather than
   building it.
-- Never start `concinnity run` or `concinnity bench`, and never open a session
+- Never start `cn run` or `cn bench`, and never open a session
   with the MCP tools, unless the user asks you to look at the running
   application. A run keeps its window open until the user closes it.
 - Write the entries yourself. Do not generate them with scripts or make test
@@ -101,15 +101,15 @@ export` packages the application when the user asks for a build.
 
 ## When the user asks you to look
 
-`concinnity mcp` is an MCP server whose tools open an application, step
-frames and take screenshots; `concinnity docs api` lists them. Close every
+`cn mcp` is an MCP server whose tools open an application, step
+frames and take screenshots; `cn docs api` lists them. Close every
 session you open. Without the server, a short benchmark saves a screenshot:
 
 ```sh
-concinnity bench --stop-at 6 --screenshot-at 5:shot.png
+cn bench --stop-at 6 --screenshot-at 5:shot.png
 ```
 
 That saves the frame five seconds in to `screenshots/shot.png`.
 
-Written by concinnity {version}. Run `concinnity install-skill claude` to
+Written by cn {version}. Run `cn install-skill claude` to
 refresh it after upgrading.

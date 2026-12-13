@@ -2,7 +2,7 @@ import babel from "@rolldown/plugin-babel";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-// `concinnity serve --dev` on its default port, which answers this dev server's
+// `cn serve --dev` on its default port, which answers this dev server's
 // page. The proxy names the server as the host, as the server requires.
 const SERVER = "http://127.0.0.1:8777";
 const proxied = { target: SERVER, changeOrigin: true };

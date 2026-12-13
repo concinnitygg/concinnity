@@ -1,12 +1,12 @@
-// The list a bare `concinnity docs` prints: every topic, grouped by kind, each
+// The list a bare `cn docs` prints: every topic, grouped by kind, each
 // with its one-line summary in plain text.
 
 use super::reference::AssetDoc;
 use super::summary::plain_text;
 
-const INTRO: &str = "Reference pages. `concinnity docs TOPIC` prints one, and\n\
-                     `concinnity docs --search WORD` lists the pages that mention a word.\n\
-                     `concinnity docs assets` prints the asset types as one page.\n";
+const INTRO: &str = "Reference pages. `cn docs TOPIC` prints one, and\n\
+                     `cn docs --search WORD` lists the pages that mention a word.\n\
+                     `cn docs assets` prints the asset types as one page.\n";
 
 const CLI_SUMMARY: &str = "Every command and its options.";
 const API_SUMMARY: &str = "Every tool the concinnity server serves, by topic.";

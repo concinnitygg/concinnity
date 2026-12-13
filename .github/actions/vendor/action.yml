@@ -1,5 +1,5 @@
 name: Vendor third-party binaries
-description: Vendors the shader tools and debug layers with `concinnity vendor`
+description: Vendors the shader tools and debug layers with `cn vendor`
 inputs:
   components:
     description: The shader tools to vendor
@@ -30,7 +30,7 @@ runs:
     - name: Vendor Tools
       if: steps.restore.outputs.cache-hit != 'true'
       shell: bash
-      run: cargo run --locked --all-features --bin concinnity -- vendor ${{ inputs.components }}
+      run: cargo run --locked --all-features --bin cn -- vendor ${{ inputs.components }}
 
     # Saved before the build so a failing test keeps the cache.
     - name: Save Vendored Tools
@@ -45,7 +45,7 @@ runs:
     - name: Vendor Layers
       if: inputs.layers != '' && steps.restore-layers.outputs.cache-hit != 'true'
       shell: bash
-      run: cargo run --locked --all-features --bin concinnity -- vendor ${{ inputs.layers }}
+      run: cargo run --locked --all-features --bin cn -- vendor ${{ inputs.layers }}
 
     - name: Save Vendored Layers
       if: inputs.layers != '' && steps.restore-layers.outputs.cache-hit != 'true'

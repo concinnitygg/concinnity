@@ -91,7 +91,7 @@ fn export_builds_an_app_bundle_with_the_default_icon() {
     fs::create_dir_all(&data).unwrap();
     fs::write(data.join("0"), b"blob0").unwrap();
 
-    let runtime = tmp.path().join("concinnity-player");
+    let runtime = tmp.path().join("concinnity");
     fs::write(&runtime, b"runtime-bin").unwrap();
 
     let out = tmp.path().join("out");

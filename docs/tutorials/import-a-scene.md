@@ -19,19 +19,19 @@ unzip ~/Downloads/Bistro_v5_2.zip
 ## Add the scene and the sky
 
 ```sh
-concinnity add Bistro_v5_2/BistroExterior.fbx Bistro_v5_2/san_giuseppe_bridge_4k.hdr
+cn add Bistro_v5_2/BistroExterior.fbx Bistro_v5_2/san_giuseppe_bridge_4k.hdr
 ```
 
 This creates `app.jsonl` with an [AppConfig](../assets/AppConfig.md), a
 [SceneImport](../assets/SceneImport.md) for the scene, and an
 [EnvironmentMap](../assets/EnvironmentMap.md) for the sky. The cook fills in
 everything else: meshes, materials, a camera, a window and a sun.
-`concinnity list --expanded` shows the result.
+`cn list --expanded` shows the result.
 
 ## Run
 
 ```sh
-concinnity run
+cn run
 ```
 
 The first run imports every mesh and texture, so it takes the longest. Click

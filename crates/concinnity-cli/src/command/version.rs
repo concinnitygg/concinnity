@@ -19,7 +19,7 @@ const STAMP_DATE: &str = env!("CONCINNITY_STAMP_DATE");
 
 // The name the CLI is invoked under, and what clap prefixes its own
 // `--version` output with.
-const NAME: &str = "concinnity";
+const NAME: &str = "cn";
 
 /// Print the version.
 pub(crate) fn version() {
@@ -79,7 +79,7 @@ mod tests {
     // that same pair; nothing else keeps the two spellings identical.
     #[test]
     fn the_line_is_the_name_then_the_details() {
-        assert_eq!(version_line(), format!("concinnity {}", version_details()));
+        assert_eq!(version_line(), format!("cn {}", version_details()));
         assert!(version_details().starts_with(VERSION));
     }
 

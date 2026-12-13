@@ -1,6 +1,6 @@
 //! concinnity-cli: the dev tooling library.
 //!
-//! Everything the `concinnity` binary is, apart from the process it runs in:
+//! Everything the `cn` binary is, apart from the process it runs in:
 //! the command line it parses, the world authoring / in-memory build code, the
 //! implementations behind each subcommand, the asset-reference generator,
 //! bundle packaging, the server `cn serve` and `cn mcp` run, and the `cn run` /
@@ -38,10 +38,10 @@ mod per_user;
 mod run;
 mod vendor;
 
-/// Have shader compiles use the dxc `concinnity vendor` pinned, the renderer
+/// Have shader compiles use the dxc `cn vendor` pinned, the renderer
 /// load the runtime SDKs it staged, and a Vulkan instance find the validation
 /// layer it pinned, for the workspace the process was started in (else the
-/// per-user vendor directory), as `concinnity run` does. Call it first, before
+/// per-user vendor directory), as `cn run` does. Call it first, before
 /// the process starts a thread, compiles a shader or starts a renderer. An
 /// exported app ships its shaders and libraries and does not call this.
 ///

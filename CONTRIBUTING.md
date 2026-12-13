@@ -29,8 +29,8 @@ on Windows the optional [runtime SDKs](#optional-runtime-sdks). Vendor them
 once per checkout:
 
 ```sh
-cargo run --bin concinnity -- vendor
-cargo run --bin concinnity -- vendor --status
+cargo run --bin cn -- vendor
+cargo run --bin cn -- vendor --status
 ```
 
 ### Shader compiler
@@ -38,9 +38,9 @@ cargo run --bin concinnity -- vendor --status
 Engine shaders are HLSL, compiled at run time by
 [`dxc`](https://github.com/microsoft/DirectXShaderCompiler) to DXIL and SPIR-V,
 then on macOS through spirv-cross and the [Metal toolchain](#macos-metal), and
-for WebGPU through Tint. `concinnity vendor dxc` fetches the pinned release
+for WebGPU through Tint. `cn vendor dxc` fetches the pinned release
 (on macOS, one built by [concinnitygg/deps](https://github.com/concinnitygg/deps)).
-`concinnity vendor tint` fetches Tint, which the same repository builds from a
+`cn vendor tint` fetches Tint, which the same repository builds from a
 pinned Dawn commit. Without vendoring, put a
 [DXC release](https://github.com/microsoft/DirectXShaderCompiler/releases) on
 `PATH`. `cn cook` also needs `dxc` for assets that declare a `Shader` or
@@ -68,7 +68,7 @@ an `SdfVolume`.
    xcodebuild -downloadComponent MetalToolchain
    ```
 
-3. Fetch `dxc` with `concinnity vendor dxc`.
+3. Fetch `dxc` with `cn vendor dxc`.
 
 ## macOS (Vulkan)
 
@@ -92,7 +92,7 @@ Studio 2022 or the standalone
 ### Optional: runtime SDKs
 
 The upscalers (FSR, XeSS, DLSS through Streamline) and the D3D12 Agility SDK,
-which FSR on DirectX needs, are loaded at run time and are not needed to build. `concinnity vendor` stages
+which FSR on DirectX needs, are loaded at run time and are not needed to build. `cn vendor` stages
 them into `vendor/runtime-windows-x86_64/`; Streamline's license terms must be
 accepted, or passed with `--accept-licenses`. After updating an SDK, delete any
 stale DLLs left in `target/<profile>/`, since those load first.
@@ -121,7 +121,7 @@ sudo apt install \
 Then vendor `dxc` and the validation layer a debug build needs:
 
 ```sh
-concinnity vendor dxc vulkan-validation
+cn vendor dxc vulkan-validation
 ```
 
 ## Before opening a pull request
@@ -145,7 +145,7 @@ npm --prefix apps/web run check
 
 ## Web UI
 
-The browser UI that `concinnity` serves is a React app in `apps/web`. Its build
+The browser UI that `cn` serves is a React app in `apps/web`. Its build
 lands in `crates/concinnity-cli/ui/dist`, which the CLI embeds; a build without
 it serves a placeholder page. To build it in:
 
@@ -155,7 +155,7 @@ npm --prefix apps/web run build
 ```
 
 To work on it with hot reload, run `npm --prefix apps/web run dev` and
-`concinnity serve --dev`, then open the address the server prints.
+`cn serve --dev`, then open the address the server prints.
 
 ## Reference docs
 
@@ -178,10 +178,11 @@ cargo nextest run --workspace --profile suites
 cargo test --doc --workspace
 ```
 
-The capture, diff and snapshot tools live in the `tools/` submodule. Clone
-with `--recurse-submodules`, or fetch it into an existing checkout:
+The capture, diff and snapshot tools live in the
+[tools](https://github.com/concinnitygg/tools) repository. Clone it into
+`tools/`, which git ignores:
 
 ```sh
-git submodule update --init tools
+git clone https://github.com/concinnitygg/tools.git tools
 python3 tools/cn.py --help
 ```

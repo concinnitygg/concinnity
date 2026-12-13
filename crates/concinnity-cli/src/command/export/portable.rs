@@ -40,7 +40,7 @@ pub(super) fn export_folder(
         );
         println!(
             "note: no runtime SDKs are staged in {searched}, so the export runs without \
-             DLSS, FSR or XeSS; `concinnity vendor` fetches them"
+             DLSS, FSR or XeSS; `cn vendor` fetches them"
         );
     }
     copy_runtime_sidecars(runtime_libraries.as_deref(), runtime_platforms, &bundle_dir)?;

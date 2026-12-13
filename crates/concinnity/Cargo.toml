@@ -1,6 +1,6 @@
 [package]
 name = "concinnity"
-default-run = "concinnity"
+default-run = "cn"
 include = [
     "/src",
     "/build.rs",
@@ -19,13 +19,14 @@ keywords.workspace = true
 categories.workspace = true
 
 [[bin]]
-name = "concinnity"
+name = "cn"
 required-features = ["cli"]
 doc = false
 
 [[bin]]
-name = "concinnity-player"
+name = "concinnity"
 required-features = ["std"]
+doc = false
 
 [[test]]
 name = "cli"

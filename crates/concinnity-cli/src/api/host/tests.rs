@@ -368,7 +368,7 @@ fn frames_that_keep_failing_are_named_as_the_end() {
     host.hang_up();
 }
 
-// The client that spawned `concinnity mcp` closing stdin ends the host.
+// The client that spawned `cn mcp` closing stdin ends the host.
 #[test]
 fn a_stdin_that_ends_ends_the_host() {
     let host = Hosted::opening([]);

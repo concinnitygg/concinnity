@@ -1,4 +1,4 @@
-// `concinnity docs --search`: the topics whose page mentions a word, each with
+// `cn docs --search`: the topics whose page mentions a word, each with
 // an excerpt of the first line that does.
 
 use std::cmp::Reverse;
@@ -39,7 +39,7 @@ pub(super) fn render(pages: &[(String, String)], word: &str) -> io::Result<Strin
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             format!(
-                "no reference page mentions '{}'. `concinnity docs` lists every topic",
+                "no reference page mentions '{}'. `cn docs` lists every topic",
                 word.trim()
             ),
         ));
@@ -139,7 +139,7 @@ mod tests {
     fn the_marker_is_not_searched() {
         let err = render(&pages(), "auto-generated").unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
-        assert!(err.to_string().contains("`concinnity docs`"), "{err}");
+        assert!(err.to_string().contains("`cn docs`"), "{err}");
     }
 
     #[test]

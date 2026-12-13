@@ -1,52 +1,79 @@
-//! concinnity: the dev CLI binary, built by the `cli` feature.
+//! concinnity: the shipped app player, built by the `std` feature.
 //!
-//! One file, owning what a process owns -- where the project keeps its state,
-//! and the crash hooks. The command line it reads and every command's actual
-//! work live in concinnity-cli.
+//! A minimal standalone binary that plays a world's pre-compiled blobs.
+//!
+//! The state root (holding the world's data, plus the `saves/` and `settings`
+//! the app writes at runtime) is anchored to the executable, not the launch
+//! working directory, so the app finds its data whether it is double-clicked,
+//! launched from a shell, or run from inside a macOS `.app` bundle.
+//!
+//! Inside that directory the world is the `data/` directory `cn export` ships,
+//! holding blob `0`, its overflow siblings, and the compiled shaders. A single
+//! positional argument overrides it with a blob file or a directory of blobs;
+//! it moves only what is read, never where the app writes.
+//!
+//! One file, owning what a process owns: the backend and shader stamps `cn
+//! export` reads back. Resolving the layout and loading the world come from
+//! `concinnity::player`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use concinnity::player;
 
-fn main() -> std::process::ExitCode {
-    // Parses argv, and on macOS may replace this process image to bring up
-    // Metal validation, so nothing above it may spawn a thread.
-    // SAFETY: the first thing `main` does, before any thread starts.
-    let invocation = unsafe { concinnity_cli::cli::Invocation::from_args() };
+// Backend stamp read back by `cn export`: a fixed marker plus the comma-separated
+// shader platform keys this player renders with, so export cooks for exactly
+// those. An empty list means unstamped.
+#[used]
+static CN_RUNTIME_PLATFORM: &[u8] =
+    concat!("cn-runtime-platform:", env!("CN_RUNTIME_PLATFORMS"), "\0").as_bytes();
 
-    // Where this run reads and writes. Resolved before the crash hooks, so a
-    // report written from here on lands in the project rather than nowhere,
-    // and handed to the dev library, which builds and runs against it.
-    let tree = project_tree();
+// Shader stamp read back by `cn export`: the stamp of the shaders this player
+// accepts as shipped, as 16 hex digits after a fixed marker, so an export
+// compiled by a `cn` built from other shader sources or flags is refused before
+// it ships rather than when the player cannot find a compiler.
+#[used]
+static CN_SHADER_STAMP: [u8; 33] = player::embedded_shader_stamp(player::SHIPPED_SHADER_STAMP);
+
+fn main() -> std::io::Result<()> {
+    // Keep the stamps in the linked binary (their bytes are what `cn export`
+    // scans); taking their addresses defeats any linker dead-stripping.
+    std::hint::black_box(&CN_RUNTIME_PLATFORM);
+    std::hint::black_box(&CN_SHADER_STAMP);
+
+    let exe = std::env::current_exe()?;
+    let exe_dir = exe.parent().unwrap_or_else(|| Path::new("."));
+    let base = player::per_user_base();
+    let tree = player::tree_for_exe(&exe, exe_dir, base.as_deref());
+
+    // Before anything else can fault: a report written from here on lands
+    // beside the app rather than nowhere.
     player::install_crash_hooks(Some(&tree.crash_log_path()));
-    concinnity_cli::project::open(tree.clone());
 
-    // Printed with Display rather than the Debug a returned error gets, so a
-    // multi-line report such as a shader diagnostic reads as written.
-    match invocation.dispatch(&tree) {
-        Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("Error: {e}");
-            std::process::ExitCode::FAILURE
-        }
-    }
-}
+    // One positional argument names the world instead of the bundled `data`.
+    // It moves only what is read: `saves/` and `settings` stay in the tree
+    // resolved above, so pointing the player at a blob in a read-only place
+    // never relocates a player's saves.
+    let requested = std::env::args_os()
+        .nth(1)
+        .map_or_else(|| tree.data_dir(), PathBuf::from);
+    let blob = player::BlobSource::classify(&requested).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("no world data at {}", requested.display()),
+        )
+    })?;
 
-// The project tree rooted at the working directory, resolved once for every
-// subcommand. Falls back to a relative path if it cannot be read.
-fn project_tree() -> player::StateTree {
-    let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    player::StateTree::at(root)
+    player::run_from(&tree, &blob)
 }
 
 #[cfg(test)]
 mod tests {
-    // `cn mcp` reports heap figures through the API's memory and profile
-    // verbs, which the probe harness reads. They come from the library's
-    // counting allocator; without it the CLI would run correctly while
-    // reporting no memory at all.
+    // The shipped player counts its own heap through the library's
+    // counting allocator. Without it the player would run correctly
+    // while reporting no memory at all, and crash reports would ship without
+    // heap figures.
     #[test]
-    fn the_dev_cli_tracks_its_own_heap() {
+    fn the_shipped_player_tracks_its_own_heap() {
         const MIB: usize = 1 << 20;
 
         let before = concinnity::memory::stats()
@@ -62,35 +89,5 @@ mod tests {
         );
         assert!(after.peak_bytes >= after.live_bytes);
         drop(core::hint::black_box(held));
-    }
-
-    // The project's roots are anchored under the working directory, not left
-    // relative: every subcommand resolves the same tree however it chdirs.
-    #[test]
-    fn the_project_roots_are_anchored_absolutely() {
-        let tree = super::project_tree();
-        assert!(
-            tree.content_root().is_absolute(),
-            "{:?} should be anchored to the cwd",
-            tree.content_root()
-        );
-    }
-
-    // What the CLI's layout is: authored content and every byte a build or run
-    // writes share the working directory.
-    #[test]
-    fn every_output_lands_in_the_working_directory() {
-        let tree = super::project_tree();
-        let root = tree.content_root();
-
-        assert_eq!(tree.build_root(), root);
-        assert_eq!(tree.writable_root(), root);
-        assert_eq!(tree.assets_dir(), root.join("assets"));
-        assert_eq!(tree.data_dir(), root.join("data"));
-        assert_eq!(tree.cook_lock_path().parent(), Some(root));
-        assert_eq!(tree.settings_path(), root.join("settings"));
-        assert_eq!(tree.crash_log_path(), root.join("crash.log"));
-        assert_eq!(tree.build_cache_path(), root.join("cache").join("1"));
-        assert_eq!(tree.runtime_cache_path(), root.join("cache").join("0"));
     }
 }

@@ -1,4 +1,4 @@
-//! The local HTTP server `concinnity serve` and `concinnity mcp` run: one
+//! The local HTTP server `cn serve` and `cn mcp` run: one
 //! request per connection, checked by the gate and then routed to MCP at
 //! `/mcp`, a client's ask to open the page at `/open`, the opened page's swap
 //! of its one-time code for its token at `/claim`, the page's calls at `/api`,
@@ -49,7 +49,7 @@ pub(in crate::api) const API_PATH: &str = "/api";
 /// The path the page reads the feed at.
 pub(in crate::api) const EVENTS_PATH: &str = "/events";
 
-/// The header a `concinnity mcp` that joined the server names the folder it
+/// The header a `cn mcp` that joined the server names the folder it
 /// was started in with, so sessions may open it.
 pub(in crate::api) const PROJECT_HEADER: &str = "concinnity-project";
 
@@ -205,7 +205,7 @@ impl<E: Executor> Router<E> {
                 output,
                 403,
                 "",
-                "this code was used or has expired; run `concinnity` to open the page again",
+                "this code was used or has expired; run `cn` to open the page again",
             )
         }
     }

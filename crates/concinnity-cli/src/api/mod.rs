@@ -1,5 +1,5 @@
 //! The Concinnity API: the tools an outside caller opens, inspects and drives a
-//! world with, and the server `concinnity serve` and `concinnity mcp` run, which
+//! world with, and the server `cn serve` and `cn mcp` run, which
 //! serves them.
 //!
 //! The host answers the session tools itself and hands every other call to the
@@ -38,7 +38,7 @@
 //              calls and feed, and MCP
 //   console    the page's own methods: the config, projects and docs
 //   feed       what the page is told as it happens
-//   instance   `concinnity serve` and `concinnity mcp`: the host with its transports
+//   instance   `cn serve` and `cn mcp`: the host with its transports
 mod call;
 pub(crate) mod catalog;
 mod console;

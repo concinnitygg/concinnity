@@ -1,7 +1,7 @@
 //! The Model Context Protocol, over the ways a client reaches the server:
 //! newline-delimited JSON on stdin and stdout, for a client that spawns
-//! `concinnity mcp`, and the stateless Streamable HTTP transport, for any other
-//! and for a `concinnity mcp` carrying its client to the running server.
+//! `cn mcp`, and the stateless Streamable HTTP transport, for any other
+//! and for a `cn mcp` carrying its client to the running server.
 //!
 //! Nothing here declares a tool or runs one. `Server` is handed the tools it
 //! lists and the executor that carries a call out, and an executor may answer

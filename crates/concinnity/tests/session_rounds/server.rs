@@ -1,4 +1,4 @@
-//! A spawned `concinnity mcp --standalone`, driven over its pipes. It reads a
+//! A spawned `cn mcp --standalone`, driven over its pipes. It reads a
 //! config of its own, so the person's leaves it alone, and shares the per-user
 //! GPU lock with this process.
 
@@ -9,7 +9,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use concinnity_testing::TempTree;
 use serde_json::{Value, json};
 
-const BIN: &str = env!("CARGO_BIN_EXE_concinnity");
+const BIN: &str = env!("CARGO_BIN_EXE_cn");
 
 /// Open a session in `project`, have it log, and close it, holding every line
 /// the server prints to being the reply to the last call.
@@ -53,7 +53,7 @@ impl Spawned {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("concinnity mcp did not start: {e}"))?;
+            .map_err(|e| format!("cn mcp did not start: {e}"))?;
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
             return Err("the server has no pipes".to_string());
         };

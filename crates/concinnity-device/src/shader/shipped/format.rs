@@ -73,7 +73,7 @@ pub(super) fn decode(bytes: &[u8], stamp: u64) -> Result<Artifacts, String> {
     if shipped != stamp {
         return Err(format!(
             "compiled by a build stamped {shipped:016x}, not this player's {stamp:016x}; \
-             export it again with the `concinnity` built beside this player"
+             export it again with the `cn` built beside this player"
         ));
     }
     let count = reader.len()?;

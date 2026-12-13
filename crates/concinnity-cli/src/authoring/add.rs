@@ -132,7 +132,7 @@ fn merge_target(
                 std::io::ErrorKind::AlreadyExists,
                 format!(
                     "an asset with `$id` '{entry_name}' (type: {existing_type}) already exists in the file; \
-                     remove it first with `concinnity rm {entry_name}`"
+                     remove it first with `cn rm {entry_name}`"
                 ),
             ));
         }
@@ -239,7 +239,7 @@ fn scaffold_to_inject<T: AsRef<str>>(
         return Err(std::io::Error::new(
             std::io::ErrorKind::NotFound,
             format!(
-                "no file at '{}': only a scene or text target starts one; create an application with `concinnity init` or `concinnity new`",
+                "no file at '{}': only a scene or text target starts one; create an application with `cn init` or `cn new`",
                 world_path.display()
             ),
         ));
@@ -590,7 +590,7 @@ pub(crate) fn entry_from_path_in(
             std::io::ErrorKind::InvalidInput,
             format!(
                 "unknown extension '.{other}'; pass a type name instead \
-                 (e.g. `concinnity add Logger`) or edit the file directly"
+                 (e.g. `cn add Logger`) or edit the file directly"
             ),
         )),
     }
@@ -771,7 +771,7 @@ fn refuse_build_config(asset_type: &str) -> std::io::Result<()> {
     if asset_type.to_lowercase().replace('_', "") == "buildconfig" {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "BuildConfig cannot be added via `concinnity add`; edit the file directly",
+            "BuildConfig cannot be added via `cn add`; edit the file directly",
         ));
     }
     Ok(())
@@ -837,7 +837,7 @@ pub(crate) fn resolve_add_target(target: &str) -> std::io::Result<Vec<serde_json
         format!(
             "could not resolve '{target}' as any of:\n  \
              - a file path (no such file found)\n  \
-             - a known asset type (use `concinnity list` to see available types)\n  \
+             - a known asset type (use `cn list` to see available types)\n  \
              - an inline entry, a line such as '[\"Window\", {{}}]'"
         ),
     ))

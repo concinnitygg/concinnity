@@ -26,8 +26,8 @@ pub(super) fn export_destination(platform: Option<&str>) -> io::Result<Destinati
         _ => Err(io::Error::new(
             io::ErrorKind::Unsupported,
             format!(
-                "cross-platform export is not supported yet: this `concinnity` targets '{host}' \
-                 and the web. Run `concinnity export` on a {requested} machine to produce a \
+                "cross-platform export is not supported yet: this `cn` targets '{host}' \
+                 and the web. Run `cn export` on a {requested} machine to produce a \
                  {requested} build."
             ),
         )),
@@ -51,14 +51,14 @@ pub(super) fn runtime_binary_path() -> io::Result<PathBuf> {
     let dir = exe
         .parent()
         .ok_or_else(|| io::Error::other("cannot locate this executable's directory"))?;
-    let path = dir.join(exe_file_name("concinnity-player"));
+    let path = dir.join(exe_file_name("concinnity"));
     if path.exists() {
         Ok(path)
     } else {
         Err(io::Error::new(
             io::ErrorKind::NotFound,
             format!(
-                "runtime player not found at {} -- the `concinnity-player` binary must sit \
+                "runtime player not found at {} -- the `concinnity` player must sit \
                  beside this executable (in a dev checkout, build it with `cargo build`)",
                 path.display()
             ),
@@ -66,7 +66,7 @@ pub(super) fn runtime_binary_path() -> io::Result<PathBuf> {
     }
 }
 
-// The fixed prefix of the backend stamp baked into `concinnity-player` (see its
+// The fixed prefix of the backend stamp baked into the `concinnity` player (see its
 // definition in that binary's main.rs); the comma-separated shader-platform
 // keys follow it.
 pub(super) const RUNTIME_PLATFORM_MARKER: &[u8] = b"cn-runtime-platform:";
@@ -81,7 +81,7 @@ pub(super) fn read_runtime_platforms(
     let Some(token) = find_platform_stamp(bytes) else {
         eprintln!(
             "warning: no backend stamp found in {}; skipping the runtime/cook \
-             backend check (rebuild `concinnity-player` to enable it)",
+             backend check (rebuild the `concinnity` player to enable it)",
             runtime.display()
         );
         return Ok(None);
@@ -97,7 +97,7 @@ pub(super) fn parse_runtime_platforms(token: &str) -> io::Result<PlatformSet> {
             Platform::from_key(key).ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("the `concinnity-player` binary names an unknown backend `{key}`"),
+                    format!("the `concinnity` player names an unknown backend `{key}`"),
                 )
             })
         })
@@ -105,7 +105,7 @@ pub(super) fn parse_runtime_platforms(token: &str) -> io::Result<PlatformSet> {
 }
 
 // The platforms the export cooks for: the player's, when this `cn` can cook
-// every one of them. `cn` and `concinnity-player` compile independently, so a `cn`
+// every one of them. `cn` and the `concinnity` player compile independently, so a `cn`
 // built without Vulkan beside a player that renders with it would otherwise ship
 // blobs missing the SPIR-V that player loads. `found` is None for an unstamped
 // runtime (already warned about), which gets everything `cookable` covers.
@@ -125,15 +125,15 @@ pub(super) fn verify_runtime_backend(
         .map(|p| backend_label(p.key()))
         .collect();
     let hint = if missing.len() == 1 && !cookable.contains(Platform::Vulkan) {
-        " Rebuild `concinnity` with the `vulkan` feature (`cargo build --features vulkan`)."
+        " Rebuild `cn` with the `vulkan` feature (`cargo build --features vulkan`)."
     } else {
         ""
     };
     Err(io::Error::new(
         io::ErrorKind::InvalidData,
         format!(
-            "runtime/cook backend mismatch: the `concinnity-player` binary beside this `concinnity` \
-             renders with {}, which this `concinnity` cannot cook blobs for.{hint}",
+            "runtime/cook backend mismatch: the `concinnity` player beside this `cn` \
+             renders with {}, which this `cn` cannot cook blobs for.{hint}",
             missing.join(" and "),
         ),
     ))
@@ -157,9 +157,9 @@ pub(super) fn find_platform_stamp(bytes: &[u8]) -> Option<String> {
     }
 }
 
-/// How to rebuild the native player to match this `concinnity`.
+/// How to rebuild the native player to match this `cn`.
 pub(super) const REBUILD_NATIVE_PLAYER: &str =
-    "Build `concinnity` and `concinnity-player` from the same source (`cargo build`).";
+    "Build `cn` and `concinnity` from the same source (`cargo build`).";
 
 // Refuse a player whose shader stamp is not `ours`: the shaders this `cn`
 // compiles for the bundle would be refused by it, and it carries no compiler to
@@ -181,7 +181,7 @@ pub(super) fn verify_runtime_shader_stamp(
     Err(io::Error::new(
         io::ErrorKind::InvalidData,
         format!(
-            "runtime/export shader mismatch: {} carries {theirs}, but this `concinnity` compiles \
+            "runtime/export shader mismatch: {} carries {theirs}, but this `cn` compiles \
              shaders stamped {ours:016x}. {rebuild}",
             runtime.display()
         ),

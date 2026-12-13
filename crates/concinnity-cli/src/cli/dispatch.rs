@@ -46,7 +46,7 @@ pub(super) fn dispatch(
         config: config.clone(),
         config_path: crate::config::kept_at(cli.command.host().and_then(|h| h.config.as_deref())),
     };
-    // Shaders compile with the dxc `concinnity vendor` pinned, and a launch
+    // Shaders compile with the dxc `cn vendor` pinned, and a launch
     // loads the runtime SDKs it staged, which the renderer has to know of
     // before anything probes a device.
     crate::vendor::use_vendored_tools();

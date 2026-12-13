@@ -1,5 +1,5 @@
-//! The tool's config: the person's settings for the server `concinnity serve`
-//! and `concinnity mcp` run, in `config.json` in the per-user directory. A flag on
+//! The tool's config: the person's settings for the server `cn serve`
+//! and `cn mcp` run, in `config.json` in the per-user directory. A flag on
 //! the command line wins over it, and it wins over the defaults.
 
 use std::io;
@@ -21,7 +21,7 @@ pub(crate) struct ToolConfig {
     pub(crate) mcp: bool,
     /// The port the server listens on, or the next free one after it.
     pub(crate) port: u16,
-    /// Whether a bare `concinnity` opens the page in a browser.
+    /// Whether a bare `cn` opens the page in a browser.
     pub(crate) open_browser: bool,
     /// The graphics API sessions render with, as `--graphics-api` names it.
     pub(crate) graphics_api: Option<String>,
@@ -73,7 +73,7 @@ pub(crate) const FIELDS: &[Field] = &[
     Field {
         name: "mcp",
         label: "MCP clients",
-        description: "Admit MCP clients, such as an agent that runs concinnity mcp.",
+        description: "Admit MCP clients, such as an agent that runs cn mcp.",
         kind: FieldKind::Flag,
         live: true,
     },
@@ -87,7 +87,7 @@ pub(crate) const FIELDS: &[Field] = &[
     Field {
         name: "open_browser",
         label: "Open a browser",
-        description: "Open this page when a bare concinnity starts the server.",
+        description: "Open this page when a bare cn starts the server.",
         kind: FieldKind::Flag,
         live: false,
     },

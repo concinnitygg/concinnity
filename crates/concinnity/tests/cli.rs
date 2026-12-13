@@ -1,4 +1,4 @@
-//! End-to-end tests that drive the built `concinnity` binary through the paths
+//! End-to-end tests that drive the built `cn` binary through the paths
 //! that never touch the renderer: `--help`, an unknown subcommand, `cn mcp` and
 //! `cn serve` with no session open, and every authoring subcommand
 //! (`cook` / `add` / `rm` / `list` / `explain` / `check` / `docs` / `export` /
@@ -22,13 +22,13 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 // Path to the freshly built binary, provided by Cargo to integration tests.
-const BIN: &str = env!("CARGO_BIN_EXE_concinnity");
+const BIN: &str = env!("CARGO_BIN_EXE_cn");
 
 fn run(args: &[&str]) -> Output {
     Command::new(BIN)
         .args(args)
         .output()
-        .expect("spawn concinnity binary")
+        .expect("spawn cn binary")
 }
 
 // The starter application the authoring tests operate on. An AppConfig and a
@@ -82,7 +82,7 @@ impl Project {
             .args(args)
             .current_dir(self.path())
             .output()
-            .expect("spawn concinnity binary")
+            .expect("spawn cn binary")
     }
 
     // Write a source file into the project's `assets/`, which a file names as
@@ -126,16 +126,16 @@ fn help_exits_zero() {
 fn every_version_spelling_prints_the_same_line() {
     let expected = stdout(&run(&["version"]));
     assert!(
-        expected.starts_with(&format!("concinnity {}", env!("CARGO_PKG_VERSION"))),
-        "concinnity version printed {expected:?}"
+        expected.starts_with(&format!("cn {}", env!("CARGO_PKG_VERSION"))),
+        "cn version printed {expected:?}"
     );
     for args in [&["--version"] as &[&str], &["-V"]] {
         let out = run(args);
-        expect_ok(&out, &format!("concinnity {}", args.join(" ")));
+        expect_ok(&out, &format!("cn {}", args.join(" ")));
         assert_eq!(
             stdout(&out),
             expected,
-            "concinnity {} printed a different line",
+            "cn {} printed a different line",
             args.join(" ")
         );
     }
@@ -174,7 +174,7 @@ fn a_bare_invocation_prints_the_help() {
     let help = stderr(&out);
     // The usage line carries the binary name, which Windows spells with its
     // `.exe` suffix.
-    assert!(help.contains("Usage: concinnity"), "{help}");
+    assert!(help.contains("Usage: cn"), "{help}");
     for command in ["cook", "check", "run", "bench"] {
         assert!(help.contains(command), "{help}");
     }
@@ -191,7 +191,7 @@ fn a_bare_invocation_prints_the_help() {
 fn quiet_keeps_a_commands_own_output() {
     let project = Project::with_app(HELLO_APP);
     let out = project.cn(&["-q", "check"]);
-    expect_ok(&out, "concinnity -q check");
+    expect_ok(&out, "cn -q check");
     assert!(stdout(&out).contains("passed"), "{}", stdout(&out));
 }
 
@@ -452,13 +452,13 @@ fn mcp_answers_after_the_metal_validation_relaunch() {
     assert!(replies[&1]["result"]["serverInfo"].is_object());
 }
 
-// `concinnity list` with no --file finds the project's application, the branch
+// `cn list` with no --file finds the project's application, the branch
 // an explicit path never reaches.
 #[test]
 fn list_finds_the_application_and_prints_the_asset_table() {
     let project = Project::with_app(HELLO_APP);
     let out = project.cn(&["list"]);
-    expect_ok(&out, "concinnity list");
+    expect_ok(&out, "cn list");
 
     let printed = stdout(&out);
     assert!(printed.contains("hello_world"), "got: {printed}");
@@ -484,7 +484,7 @@ fn several_applications_are_picked_by_name() {
     assert!(failure.contains("Arena"), "{failure}");
 
     let out = project.cn(&["list", "--app", "Arena"]);
-    expect_ok(&out, "concinnity list --app Arena");
+    expect_ok(&out, "cn list --app Arena");
     assert!(stdout(&out).contains("arena_log"), "{}", stdout(&out));
 
     let out = project.cn(&["list", "--app", "Nope"]);
@@ -512,7 +512,7 @@ fn a_project_without_an_application_is_reported() {
 fn list_expanded_tags_injected_assets_with_their_pass() {
     let project = Project::with_app(HELLO_APP);
     let out = project.cn(&["list", "--expanded"]);
-    expect_ok(&out, "concinnity list --expanded");
+    expect_ok(&out, "cn list --expanded");
 
     let printed = stdout(&out);
     assert!(printed.contains("hello_world"), "got: {printed}");
@@ -527,7 +527,7 @@ fn list_expanded_tags_injected_assets_with_their_pass() {
 fn list_systems_names_each_system_and_its_gate() {
     let project = Project::with_app(HELLO_APP);
     let out = project.cn(&["list", "--systems"]);
-    expect_ok(&out, "concinnity list --systems");
+    expect_ok(&out, "cn list --systems");
 
     let printed = stdout(&out);
     assert!(printed.contains("system(s), in order"), "got: {printed}");
@@ -546,7 +546,7 @@ fn list_systems_names_each_system_and_its_gate() {
 fn explain_prints_an_injected_asset_as_a_pasteable_line() {
     let project = Project::with_app(HELLO_APP);
     let out = project.cn(&["explain", "Window"]);
-    expect_ok(&out, "concinnity explain Window");
+    expect_ok(&out, "cn explain Window");
 
     let printed = stdout(&out);
     assert!(printed.contains("injected:companion"), "got: {printed}");
@@ -571,7 +571,7 @@ fn explain_of_an_unknown_name_fails() {
 fn check_validates_the_files_under_the_directory() {
     let project = Project::with_app(HELLO_APP);
     let out = project.cn(&["check"]);
-    expect_ok(&out, "concinnity check");
+    expect_ok(&out, "cn check");
     assert!(stdout(&out).contains("passed"), "{}", stdout(&out));
 }
 
@@ -590,7 +590,7 @@ fn cook_compiles_the_application_and_an_explicit_file() {
     let project = Project::with_app(HELLO_APP);
 
     let out = project.cn(&["cook"]);
-    expect_ok(&out, "concinnity cook");
+    expect_ok(&out, "cn cook");
     // The blobs and the lock file land in the directory the command ran from,
     // not in the developer's tree, and nothing goes under `.concinnity/`.
     assert!(
@@ -609,7 +609,7 @@ fn cook_compiles_the_application_and_an_explicit_file() {
     );
 
     let out = project.cn(&["cook", "-f", &project.app_path()]);
-    expect_ok(&out, "concinnity cook -f");
+    expect_ok(&out, "cn cook -f");
 }
 
 // Removing a name the file does not declare reports the ones it does, so a typo
@@ -714,20 +714,20 @@ fn add_without_an_application_names_app_jsonl() {
     );
 }
 
-// `concinnity docs` renders the rustdoc compiled into the binary, so it needs
+// `cn docs` renders the rustdoc compiled into the binary, so it needs
 // neither an application nor the engine's sources, and it only ever prints.
 #[test]
 fn docs_lists_and_searches_the_topics_without_writing() {
     let project = Project::empty();
     let out = project.cn(&["docs"]);
-    expect_ok(&out, "concinnity docs");
+    expect_ok(&out, "cn docs");
     let list = stdout(&out);
     for row in ["\n  TextLabel ", "\n  SettingKey ", "\n  cli ", "\n  api "] {
         assert!(list.contains(row), "no {row:?} row in:\n{list}");
     }
 
     let out = project.cn(&["docs", "--search", "collider"]);
-    expect_ok(&out, "concinnity docs --search");
+    expect_ok(&out, "cn docs --search");
     assert!(stdout(&out).contains("\n  Prop "), "{}", stdout(&out));
 
     let entries = std::fs::read_dir(project.path()).expect("read the project");
@@ -760,7 +760,7 @@ fn export_rejects_a_foreign_platform() {
 fn export_packages_the_player_beside_the_built_data() {
     let project = Project::with_app(HELLO_APP);
     let out = project.cn(&["export", "--out", "dist", "--no-shaders"]);
-    expect_ok(&out, "concinnity export");
+    expect_ok(&out, "cn export");
     let dist = project.path().join("dist");
     let (player, data) = if cfg!(target_os = "macos") {
         let contents = dist.join("Hello.app/Contents");
@@ -791,7 +791,7 @@ fn init_skips_a_directory_that_already_has_an_application() {
     project.write("apps/hello.jsonl", HELLO_APP);
 
     let out = project.cn(&["init"]);
-    expect_ok(&out, "concinnity init");
+    expect_ok(&out, "cn init");
     assert!(stdout(&out).contains("skipping init"), "{}", stdout(&out));
 }
 
@@ -803,14 +803,14 @@ fn init_with_claude_writes_the_skill_beside_an_existing_application() {
     project.write("apps/hello.jsonl", HELLO_APP);
 
     let out = project.cn(&["init", "--claude"]);
-    expect_ok(&out, "concinnity init --claude");
+    expect_ok(&out, "cn init --claude");
     let skill = std::fs::read_to_string(project.path().join(".claude/skills/concinnity/SKILL.md"))
         .expect("no skill written");
     assert!(skill.starts_with("---\nname: concinnity\n"), "{skill}");
     assert!(stdout(&out).contains("skipping init"), "{}", stdout(&out));
 
     let out = project.cn(&["init", "--claude"]);
-    expect_ok(&out, "concinnity init --claude again");
+    expect_ok(&out, "cn init --claude again");
     assert!(stdout(&out).contains("up to date"), "{}", stdout(&out));
 }
 
@@ -821,7 +821,7 @@ fn install_skill_claude_writes_the_skill_without_an_application() {
     let project = Project::empty();
 
     let out = project.cn(&["install-skill", "claude"]);
-    expect_ok(&out, "concinnity install-skill claude");
+    expect_ok(&out, "cn install-skill claude");
     assert!(stdout(&out).contains("Created"), "{}", stdout(&out));
     assert!(
         project
@@ -832,7 +832,7 @@ fn install_skill_claude_writes_the_skill_without_an_application() {
     assert!(!project.path().join("app.jsonl").exists());
 
     let out = project.cn(&["install-skill", "claude"]);
-    expect_ok(&out, "concinnity install-skill claude again");
+    expect_ok(&out, "cn install-skill claude again");
     assert!(stdout(&out).contains("up to date"), "{}", stdout(&out));
 }
 
@@ -841,7 +841,7 @@ fn install_skill_claude_writes_the_skill_without_an_application() {
 fn docs_prints_one_topic() {
     let project = Project::empty();
     let out = project.cn(&["docs", "appconfig"]);
-    expect_ok(&out, "concinnity docs appconfig");
+    expect_ok(&out, "cn docs appconfig");
     assert!(stdout(&out).contains("\n# AppConfig\n"), "{}", stdout(&out));
     assert!(!project.path().join("docs").exists());
 
@@ -859,7 +859,7 @@ fn new_scaffolds_and_builds_a_fresh_project() {
     let target_arg = target.to_string_lossy().into_owned();
 
     let out = project.cn(&["new", &target_arg]);
-    expect_ok(&out, "concinnity new");
+    expect_ok(&out, "cn new");
     let app = std::fs::read_to_string(target.join("app.jsonl")).expect("no starter app");
     assert!(
         app.starts_with(r#"["AppConfig",{"name":"fresh"}]"#),
@@ -877,7 +877,7 @@ fn new_accepts_a_pre_existing_empty_directory() {
     std::fs::create_dir_all(&target).expect("create target dir");
 
     let out = project.cn(&["new", &target.to_string_lossy()]);
-    expect_ok(&out, "concinnity new into an empty directory");
+    expect_ok(&out, "cn new into an empty directory");
     assert!(target.join("app.jsonl").exists(), "no starter app");
 }
 

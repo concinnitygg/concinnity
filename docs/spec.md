@@ -167,12 +167,12 @@ The public framework is one library facade over these parts. It is tiered:
 
 ### 3.2 Products
 
-| Product                   | Purpose                                                                                                                                               |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `concinnity` (alias `cn`) | Developer CLI: `init`, `new`, `cook`, `check`, `run`, `bench`, `add`, `rm`, `list`, `explain`, `export`, `docs`, `serve`, `mcp`, `vendor`, `version`. |
-| `concinnity-player`       | The shipped player. Loads compiled blobs relative to its own executable and plays them. No API, no compiler.                                          |
-| Library                   | The framework facade, for applications that construct and run worlds in code.                                                                         |
-| C library                 | Static and dynamic builds of the embedding layer, with a generated header.                                                                            |
+| Product      | Purpose                                                                                                                                               |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cn`         | Developer CLI: `init`, `new`, `cook`, `check`, `run`, `bench`, `add`, `rm`, `list`, `explain`, `export`, `docs`, `serve`, `mcp`, `vendor`, `version`. |
+| `concinnity` | The shipped player. Loads compiled blobs relative to its own executable and plays them. No API, no compiler.                                          |
+| Library      | The framework facade, for applications that construct and run worlds in code.                                                                         |
+| C library    | Static and dynamic builds of the embedding layer, with a generated header.                                                                            |
 
 `cn run` and the player drive the same loop; they differ in where the state root
 is anchored and how missing content is reported. `cn run -f` cooks a file in
@@ -2752,7 +2752,7 @@ dispatches recovery on the class:
 
 | Class            | Condition                               | User message                             | Log line                                                          |
 | ---------------- | --------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------- |
-| Missing data     | The primary blob's path does not exist. | "Failed to find the data blob: `<path>`" | "no cooked data at `<path>`, run `concinnity cook` first" |
+| Missing data     | The primary blob's path does not exist. | "Failed to find the data blob: `<path>`" | "no cooked data at `<path>`, run `cn cook` first" |
 | Unreadable data  | The path exists but the load failed.    | "Failed to read the data blob: `<path>`" | "cooked data at `<path>` failed to load: `<status>`"      |
 | No renderer      | Content that draws, and no backend or GPU. | "This app could not start its renderer." with the cause | "failed to start app: the renderer could not start: `<cause>`" |
 

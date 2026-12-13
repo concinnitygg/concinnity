@@ -1,5 +1,5 @@
 // The reference pages link each other by file (`Prop.md`, `assets/AppConfig.md`,
-// `cli.md#concinnity-mcp`) so they read as plain markdown. In the page each is
+// `cli.md#cn-mcp`) so they read as plain markdown. In the page each is
 // the Docs route of the topic it names.
 
 export const DOCS = "/docs";

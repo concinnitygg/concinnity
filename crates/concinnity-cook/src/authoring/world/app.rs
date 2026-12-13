@@ -2,7 +2,7 @@ use super::line::parse_entry;
 use crate::authoring::registry::RegisteredType;
 use concinnity_engine::components::cook::AppConfig;
 
-/// The file `concinnity init`, and a first `concinnity add` in a directory
+/// The file `cn init`, and a first `cn add` in a directory
 /// with no application, start an application in.
 pub const APP_JSONL: &str = "app.jsonl";
 

@@ -1,13 +1,13 @@
-//! `concinnity serve` and `concinnity mcp`: the server that hosts sessions on this
+//! `cn serve` and `cn mcp`: the server that hosts sessions on this
 //! machine, one per user, and the two ways in.
 //!
 //! The host runs on this thread, since a session's window needs the main one.
 //! The router answers HTTP beside it: the UI's page, which the server alone
 //! opens and hands its own token, and MCP for a client with the token in the
-//! server's record. `concinnity mcp` speaks MCP over stdio to the client that
+//! server's record. `cn mcp` speaks MCP over stdio to the client that
 //! spawned it, carried to the running server when there is one, so every
 //! client shares its sessions; otherwise it hosts sessions itself, and records
-//! itself so a bare `concinnity` can ask it to open its page.
+//! itself so a bare `cn` can ask it to open its page.
 //!
 //!   record   server.json, how a command finds the running server
 //!   browser  opening the page
@@ -95,7 +95,7 @@ pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) 
         if dev && !running.dev {
             return Err(io::Error::other(format!(
                 "the Concinnity server running on port {port} does not answer Vite's dev \
-                 server; stop it and run `concinnity serve --dev`"
+                 server; stop it and run `cn serve --dev`"
             )));
         }
         let folder = tree.content_root();
@@ -114,7 +114,7 @@ pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) 
                 eprintln!("The server could not open its page: {e}");
             }
         } else {
-            println!("Concinnity is already running on port {port}; `concinnity` opens its page");
+            println!("Concinnity is already running on port {port}; `cn` opens its page");
         }
         return Ok(());
     }
@@ -165,7 +165,7 @@ pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) 
 pub(crate) fn mcp(hosting: &Hosting, standalone: bool, tree: &StateTree) -> io::Result<()> {
     if io::stdin().is_terminal() {
         return Err(io::Error::other(
-            "no client on stdin: an MCP client spawns `concinnity mcp`, and `concinnity` \
+            "no client on stdin: an MCP client spawns `cn mcp`, and `cn` \
              opens the UI",
         ));
     }
@@ -215,7 +215,7 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, tree: &StateTree) -> io::
             let claim = record::claim(record, port, &secrets, false)?;
             // stderr, since stdout is the protocol's. The token stays out of
             // the client's log.
-            eprintln!("Serving the Concinnity API on port {port}; `concinnity` opens its page");
+            eprintln!("Serving the Concinnity API on port {port}; `cn` opens its page");
             Some(claim)
         }
         _ => None,
@@ -234,7 +234,7 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, tree: &StateTree) -> io::
     Ok(())
 }
 
-// The listener `concinnity mcp` serves HTTP on beside stdio. Without a port the
+// The listener `cn mcp` serves HTTP on beside stdio. Without a port the
 // command line names, a port it cannot bind leaves stdio alone.
 fn listener(hosting: &Hosting) -> io::Result<Option<TcpListener>> {
     match listen::bind(hosting.port()) {

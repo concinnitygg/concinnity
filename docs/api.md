@@ -3,13 +3,13 @@
 # Concinnity API
 
 The tools the Concinnity server serves, which
-[`concinnity serve`](cli.md#concinnity-serve) or
-[`concinnity mcp`](cli.md#concinnity-mcp) runs, for opening an application and
+[`cn serve`](cli.md#cn-serve) or
+[`cn mcp`](cli.md#cn-mcp) runs, for opening an application and
 inspecting, editing and driving it from outside.
 Only this machine can reach them, and an exported application serves none.
 
 Each is a Model Context Protocol (MCP) tool. An MCP client spawns
-[`concinnity mcp`](cli.md#concinnity-mcp) and speaks to it over stdin and
+[`cn mcp`](cli.md#cn-mcp) and speaks to it over stdin and
 stdout. Any HTTP client can post a call to the server's `/mcp` with its token.
 The server records its port and token in `server.json` in the tool's per-user
 folder: `~/Library/Application Support/concinnity` on macOS,
@@ -65,7 +65,7 @@ Open a session and draw its first frame: a .jsonl file compiled in memory and re
 - `graphics_quality`: One of `auto`, `low`, `medium`, `high`, `ultra`, `custom`. The graphics quality preset, unsaved. Defaults to the saved choice.
 - `vsync`: True or false. Wait for the display between frames, unsaved. Defaults to the saved choice.
 - `hud`: True or false. Show the stats HUD. Defaults to the world's own.
-- `play`: True or false. Draw frames freely, as `concinnity run` does, for a person to play. Defaults to false.
+- `play`: True or false. Draw frames freely, as `cn run` does, for a person to play. Defaults to false.
 
 ### `session-step`
 

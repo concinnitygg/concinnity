@@ -1,6 +1,6 @@
 //! Runs `concinnity_toolchain::setup_graphics_backends` under `std`, for the
 //! backend cfgs, and hands the bins `CN_RUNTIME_PLATFORMS`, the comma-separated
-//! platform keys of every compiled backend, which `concinnity-player` stamps
+//! platform keys of every compiled backend, which the `concinnity` player stamps
 //! into its binary. Without `std` `main` is empty. The rationale lives on
 //! `setup_graphics_backends`.
 

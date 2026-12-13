@@ -1,6 +1,6 @@
 //! The project folders a session may open, so a client of the server cannot
 //! open any folder on this machine: the one the server started in, the ones the
-//! person listed in the tool's config, and the folder each `concinnity mcp`
+//! person listed in the tool's config, and the folder each `cn mcp`
 //! that joined the server was started in.
 
 use std::io;

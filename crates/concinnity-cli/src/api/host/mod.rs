@@ -1,4 +1,4 @@
-//! The host behind `concinnity serve` and `concinnity mcp`: opens sessions,
+//! The host behind `cn serve` and `cn mcp`: opens sessions,
 //! hands the open one its calls, and closes it, one session at a time.
 //!
 //! Every transport puts its calls on one queue. The host's thread, which on

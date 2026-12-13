@@ -29,12 +29,12 @@ This opens a window showing "Hello, world!".
 
 ## Features
 
-| Feature  | Default | Description                                                      |
-| -------- | ------- | ---------------------------------------------------------------- |
-| `std`    | ✅      | The engine, the target's render backend, and `concinnity-player` |
-| `cook`   | ✅      | Build worlds into blobs in process                               |
-| `cli`    | ✅      | The `concinnity` dev CLI (implies `cook`)                        |
-| `vulkan` |         | Vulkan beside Metal or DirectX 12                                |
+| Feature  | Default | Description                                                          |
+| -------- | ------- | -------------------------------------------------------------------- |
+| `std`    | ✅      | The engine, the target's render backend, and the `concinnity` player |
+| `cook`   | ✅      | Build worlds into blobs in process                                   |
+| `cli`    | ✅      | The `cn` dev CLI (implies `cook`)                                    |
+| `vulkan` |         | Vulkan beside Metal or DirectX 12                                    |
 
 [crates-img]: https://img.shields.io/crates/v/concinnity.svg?logo=rust
 [crates-link]: https://crates.io/crates/concinnity

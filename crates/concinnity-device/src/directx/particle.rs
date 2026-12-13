@@ -659,7 +659,7 @@ impl DxContext {
 // Runtime emitters (`RenderBackend::add_emitter` / `remove_emitter`)
 
 // cn-debug-only runtime-mutation surface; dead from the FFI lib crate's roots,
-// live in the concinnity binary. See the note on the analogous block in
+// live in the cn binary. See the note on the analogous block in
 // [directx/decal.rs].
 
 impl EmitterPass for DxContext {

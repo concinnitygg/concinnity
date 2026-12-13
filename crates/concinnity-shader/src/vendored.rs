@@ -1,6 +1,6 @@
 //! Releases unpacked under a vendor directory.
 //!
-//! `concinnity vendor` leaves each one at `<vendor>/<name>-<version>-<slug>/`,
+//! `cn vendor` leaves each one at `<vendor>/<name>-<version>-<slug>/`,
 //! where `<slug>` is the `<os>-<arch>` it was built for.
 
 use std::path::{Path, PathBuf};

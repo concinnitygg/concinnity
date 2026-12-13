@@ -292,7 +292,7 @@ fn the_shader_stamp_is_read_and_checked() {
     let mut player = b"padding".to_vec();
     player.extend_from_slice(b"cn-shader-stamp:00000000000000ff\0tail");
     assert_eq!(find_shader_stamp(&player), Some(0xff));
-    let path = Path::new("concinnity-player");
+    let path = Path::new("concinnity");
     assert!(verify_runtime_shader_stamp(&player, path, 0xff, "rebuild").is_ok());
     let refused = verify_runtime_shader_stamp(&player, path, 0xfe, "rebuild").unwrap_err();
     assert!(
@@ -589,7 +589,7 @@ fn export_portable_assembles_folder_and_zip() {
     fs::write(data.join("1"), b"blob1").unwrap();
     fs::write(data.join("scratch.air"), b"ignored").unwrap();
 
-    let runtime = tmp.path().join(exe_file_name("concinnity-player"));
+    let runtime = tmp.path().join(exe_file_name("concinnity"));
     fs::write(&runtime, b"runtime-bin").unwrap();
 
     let out = tmp.path().join("out");
@@ -641,7 +641,7 @@ pub(super) fn built_my_game(data_dir: PathBuf) -> Built {
 #[test]
 fn runtime_binary_path_errors_when_the_player_is_absent() {
     // The test harness binary lives in `target/<profile>/deps/`, and the
-    // `concinnity-player` binary is built one level up in `target/<profile>/`,
+    // `concinnity` player binary is built one level up in `target/<profile>/`,
     // so it never sits beside the test executable: the lookup must report a
     // clear NotFound rather than pointing at a nonexistent path.
     let err = runtime_binary_path().unwrap_err();

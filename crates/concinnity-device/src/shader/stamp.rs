@@ -15,7 +15,7 @@ pub(crate) const COMPILER_TAG: &str = "hlsl";
 
 /// Names everything a shipped shader file must match to be served: the compile
 /// code here, the compile flags in `concinnity-shader`, the compiler tag and the
-/// embedded engine shaders. An export compiled by a `concinnity` whose stamp
+/// embedded engine shaders. An export compiled by a `cn` whose stamp
 /// differs from the player's is refused.
 pub const SHIPPED_SHADER_STAMP: u64 = {
     let mut hash = Fnv1a::new();

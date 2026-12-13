@@ -53,13 +53,13 @@ fn intro() -> String {
 # Concinnity API
 
 The tools the Concinnity server serves, which
-[`concinnity serve`](cli.md#concinnity-serve) or
-[`concinnity mcp`](cli.md#concinnity-mcp) runs, for opening an application and
+[`cn serve`](cli.md#cn-serve) or
+[`cn mcp`](cli.md#cn-mcp) runs, for opening an application and
 inspecting, editing and driving it from outside.
 Only this machine can reach them, and an exported application serves none.
 
 Each is a Model Context Protocol (MCP) tool. An MCP client spawns
-[`concinnity mcp`](cli.md#concinnity-mcp) and speaks to it over stdin and
+[`cn mcp`](cli.md#cn-mcp) and speaks to it over stdin and
 stdout. Any HTTP client can post a call to the server's `/mcp` with its token.
 The server records its port and token in `server.json` in the tool's per-user
 folder: `~/Library/Application Support/concinnity` on macOS,
