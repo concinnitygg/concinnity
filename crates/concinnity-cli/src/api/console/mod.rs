@@ -81,7 +81,12 @@ impl Console {
                 announce(&self.feed, &self.projects);
             }
         })?;
-        added.map_err(|e| format!("{} cannot be opened: {e}", folder.display()))?;
+        added.map_err(|e| {
+            format!(
+                "{} is kept in the config but cannot be opened: {e}",
+                folder.display()
+            )
+        })?;
         Ok(json!({
             "folder": folder.to_string_lossy(),
             "folders": folders(&self.projects),
@@ -100,7 +105,7 @@ impl Methods for Console {
     fn answer(&self, method: &str, params: &Value) -> Option<Result<Value, String>> {
         Some(match method {
             "server/info" => Ok(self.info()),
-            "feed/seq" => Ok(json!(self.feed.seq())),
+            "feed/state-seq" => Ok(json!(self.feed.state_seq())),
             "config/get" => Ok(self.config.describe()),
             "config/set" => self.set_config(params),
             "projects/list" => Ok(folders(&self.projects)),
@@ -288,13 +293,13 @@ mod tests {
     }
 
     #[test]
-    fn the_feed_says_how_far_it_has_published() {
+    fn the_feed_says_how_far_the_state_it_reported_has_moved() {
         let fixture = fixture();
-        assert_eq!(fixture.ask("feed/seq", &Value::Null).unwrap(), 0);
+        assert_eq!(fixture.ask("feed/state-seq", &Value::Null).unwrap(), 0);
         fixture
             .ask("config/set", &json!({ "values": { "mcp": false } }))
             .unwrap();
-        assert_eq!(fixture.ask("feed/seq", &Value::Null).unwrap(), 1);
+        assert_eq!(fixture.ask("feed/state-seq", &Value::Null).unwrap(), 1);
     }
 
     #[test]

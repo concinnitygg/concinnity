@@ -61,8 +61,15 @@ impl Page {
             .spawn(move || {
                 std::thread::sleep(lifetime);
                 spend(&slot, &path, |current| *current == issued);
-            })?;
-        Ok((code, expiry))
+            });
+        match expiry {
+            Ok(expiry) => Ok((code, expiry)),
+            // A code nothing would expire is not left to be swapped.
+            Err(e) => {
+                spend(&self.code, &self.redirect, |current| *current == code);
+                Err(e)
+            }
+        }
     }
 }
 

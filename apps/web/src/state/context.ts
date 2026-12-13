@@ -14,8 +14,9 @@ export interface Feed {
   link: Link;
   server: ServerInfo | null;
   // Read something the feed also reports, such as a session's status, and fold
-  // it in unless the feed has reported newer since.
-  know: (read: () => Promise<Patch>) => Promise<void>;
+  // it in unless the feed has reported newer since. A `rereadable` read changes
+  // nothing, so it is made again when an event comes during it.
+  know: (read: () => Promise<Patch>, rereadable?: boolean) => Promise<void>;
 }
 
 export const FeedContext = createContext<Feed>({

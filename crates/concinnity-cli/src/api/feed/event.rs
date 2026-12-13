@@ -56,6 +56,15 @@ pub(in crate::api) enum Event<'a> {
 }
 
 impl Event<'_> {
+    /// Whether this reports the session, the config or the projects, which
+    /// the page also reads itself.
+    pub(in crate::api) fn reports_state(&self) -> bool {
+        matches!(
+            self,
+            Self::Session { .. } | Self::Config { .. } | Self::Projects { .. }
+        )
+    }
+
     /// The answer to call `id`: `result` is a `tools/call` result, whose text
     /// is the reply's JSON.
     pub(in crate::api) fn answer(id: u64, result: &Value, took: Duration) -> Event<'static> {
