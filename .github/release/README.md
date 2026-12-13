@@ -24,6 +24,7 @@ cn run
 ```
 
 `cn --help` lists every command.
+`cn update` updates both programs to the latest release.
 
 ## Requirements
 

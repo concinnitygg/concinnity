@@ -35,9 +35,13 @@ pub(crate) fn unpack(
     placed
 }
 
-// A rename that a scanner still holding a just-written file can refuse for a
-// moment on Windows, so a refusal is retried briefly before it stands.
-fn rename(from: &Path, to: &Path) -> io::Result<()> {
+/// A rename that a scanner still holding a just-written file can refuse for a
+/// moment on Windows, so a refusal is retried briefly before it stands.
+///
+/// # Errors
+///
+/// When the rename is still refused after the retries.
+pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
     const ATTEMPTS: u32 = 5;
     let mut attempt = 1;
     loop {

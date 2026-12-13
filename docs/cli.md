@@ -402,6 +402,19 @@ Usage: `cn vendor [OPTIONS] [COMPONENTS]...`
 - `--accept-licenses`: Accept the components' terms without asking.
 - `--status`: Report what is vendored and staged instead of fetching.
 
+## `cn update`
+
+Update cn and the player to the latest release
+
+Replaces both where they are installed, by the install script or from
+a release zip, when a newer stable release is out.
+
+```sh
+cn update
+```
+
+Usage: `cn update [OPTIONS]`
+
 ## `cn version`
 
 Print the version
