@@ -220,6 +220,11 @@ pub(super) fn asked(args: Args, defaults: &Defaults) -> Result<Asked, String> {
                 .map_err(|e| format!("session-open: {e}"))?;
         }
     }
+    if let Some(file) = &args.file
+        && !relative(file)
+    {
+        return Err(leaves(file));
+    }
     // The demo is fetched only once the arguments alone refuse nothing.
     let project = match known {
         Some(project) => project,
@@ -267,22 +272,29 @@ fn project(asked: Option<&Path>, defaults: &Defaults) -> Result<PathBuf, String>
 // A file named relative to `project`, which neither its path nor a link on it
 // leaves.
 fn in_project(project: &Path, file: PathBuf) -> Result<PathBuf, String> {
-    let relative = file
-        .components()
-        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
     // A file that is not there fails the open later, as missing.
     let linked_out = match (project.canonicalize(), project.join(&file).canonicalize()) {
         (Ok(root), Ok(real)) => !real.starts_with(root),
         _ => false,
     };
-    if relative && !linked_out {
+    if relative(&file) && !linked_out {
         Ok(file)
     } else {
-        Err(format!(
-            "session-open: 'file' names a file in the project, and {} leaves it",
-            file.display()
-        ))
+        Err(leaves(&file))
     }
+}
+
+// Whether `file`'s path alone stays in the project it is named in.
+fn relative(file: &Path) -> bool {
+    file.components()
+        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+}
+
+fn leaves(file: &Path) -> String {
+    format!(
+        "session-open: 'file' names a file in the project, and {} leaves it",
+        file.display()
+    )
 }
 
 /// The frames a `session-step` call asks for.
@@ -398,6 +410,7 @@ mod tests {
                 "takes 'file' or 'app', not both",
             ),
             (json!({ "width": 640 }), "'width' and 'height' go together"),
+            (json!({ "file": "../a.jsonl" }), "../a.jsonl leaves it"),
         ] {
             let mut arguments = arguments;
             arguments["demo"] = json!(true);
