@@ -10,7 +10,6 @@
 mod add;
 mod app;
 mod check;
-mod claude_skill;
 mod cook;
 mod data_files;
 mod docs;
@@ -19,18 +18,19 @@ pub(crate) mod export;
 mod list;
 mod new;
 mod rm;
+mod skill;
 mod target;
 mod version;
 
 pub(crate) use add::add;
 pub(crate) use app::no_application;
 pub(crate) use check::check;
-pub(crate) use claude_skill::write as write_claude_skill;
 pub(crate) use cook::{Verbosity, cook, cook_path};
 pub(crate) use docs::docs;
 pub(crate) use explain::explain;
 pub(crate) use list::{list, provenance};
 pub(crate) use new::{init, new};
 pub(crate) use rm::rm;
+pub(crate) use skill::{SkillTarget, write as write_skill};
 pub(crate) use target::Target;
 pub(crate) use version::{version, version_details};

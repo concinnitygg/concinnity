@@ -3,6 +3,7 @@ use std::path::Path;
 
 use crate::cli::DEFAULT_EXPORT_DIR;
 use crate::command::app::apps_under;
+use crate::command::skill::SkillTarget;
 use concinnity_engine::launch::DEFAULT_SCREENSHOTS_DIR;
 use concinnity_host::store::paths::GENERATED;
 
@@ -11,9 +12,9 @@ use concinnity_host::store::paths::GENERATED;
 const STARTER_ASSETS: &str = r#"["TextLabel",{"$id":"hello_world","content":"Hello, world!","centered":true}]
 "#;
 
-/// Create a new project in a new directory at `path`, with the Claude Code
-/// skill when `claude` is set.
-pub(crate) fn new(path: &Path, claude: bool) -> std::io::Result<()> {
+/// Create a new project in a new directory at `path`, with the skill for each
+/// of `skills`.
+pub(crate) fn new(path: &Path, skills: &[SkillTarget]) -> std::io::Result<()> {
     // A pre-existing empty directory is a valid target; one that already holds
     // an application is not.
     if let Some(app) = apps_under(path).first() {
@@ -29,13 +30,13 @@ pub(crate) fn new(path: &Path, claude: bool) -> std::io::Result<()> {
     }
     std::fs::create_dir_all(path)?;
     println!("Created directory '{}'", path.display());
-    init_in_dir(path, claude)
+    init_in_dir(path, skills)
 }
 
-/// Create a new project in the working directory, with the Claude Code skill
-/// when `claude` is set.
-pub(crate) fn init(claude: bool) -> std::io::Result<()> {
-    init_in_dir(Path::new("."), claude)
+/// Create a new project in the working directory, with the skill for each of
+/// `skills`.
+pub(crate) fn init(skills: &[SkillTarget]) -> std::io::Result<()> {
+    init_in_dir(Path::new("."), skills)
 }
 
 /// The `AppConfig` line that starts an application in `dir`, named after it.
@@ -48,11 +49,11 @@ pub(super) fn app_config_line(dir: &Path) -> String {
 }
 
 // Write the starter application into `dir` and run an initial build. The
-// skill goes first, so it lands beside an existing application too and
-// survives a failed build.
-fn init_in_dir(dir: &Path, claude: bool) -> std::io::Result<()> {
-    if claude {
-        super::claude_skill::write(dir)?;
+// skills go first, so they land beside an existing application too and
+// survive a failed build.
+fn init_in_dir(dir: &Path, skills: &[SkillTarget]) -> std::io::Result<()> {
+    for &target in skills {
+        super::skill::write(dir, target)?;
     }
     if let Some(app) = apps_under(dir).first() {
         println!(
@@ -119,7 +120,7 @@ mod tests {
         )
         .unwrap();
 
-        let err = new(dir.path(), true).unwrap_err();
+        let err = new(dir.path(), &SkillTarget::ALL).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
         assert!(err.to_string().contains("Arena"), "got: {err}");
     }
@@ -156,7 +157,7 @@ mod tests {
         let text = "[\"AppConfig\",{\"name\":\"Arena\"}]\n";
         std::fs::write(&app, text).unwrap();
 
-        init_in_dir(dir.path(), false).unwrap();
+        init_in_dir(dir.path(), &[]).unwrap();
         assert_eq!(std::fs::read_to_string(&app).unwrap(), text);
         assert!(!dir.path().join(APP_JSONL).exists());
     }
@@ -170,8 +171,9 @@ mod tests {
         )
         .unwrap();
 
-        assert!(new(dir.path(), true).is_err());
+        assert!(new(dir.path(), &SkillTarget::ALL).is_err());
         assert!(!dir.path().join(".claude").exists());
+        assert!(!dir.path().join(".agents").exists());
     }
 
     #[test]
@@ -183,8 +185,10 @@ mod tests {
         )
         .unwrap();
 
-        init_in_dir(dir.path(), true).unwrap();
-        assert!(crate::command::claude_skill::path_in(dir.path()).is_file());
+        init_in_dir(dir.path(), &SkillTarget::ALL).unwrap();
+        for target in SkillTarget::ALL {
+            assert!(crate::command::skill::path_in(dir.path(), target).is_file());
+        }
         assert!(!dir.path().join(APP_JSONL).exists());
     }
 
@@ -194,7 +198,7 @@ mod tests {
         let app = dir.path().join(APP_JSONL);
         std::fs::write(&app, "[\"Logger\",{\"$id\":\"keep\"}]\n").unwrap();
 
-        init_in_dir(dir.path(), false).unwrap();
+        init_in_dir(dir.path(), &[]).unwrap();
         let content = std::fs::read_to_string(&app).unwrap();
         assert!(content.contains("\"keep\""), "got: {content}");
     }

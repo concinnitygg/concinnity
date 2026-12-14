@@ -2898,7 +2898,7 @@ reproducible across hosts.
 | `explain`       | Print an asset's effective entry from the expanded assets.        |
 | `export`        | Package one application for distribution (section 28).            |
 | `docs`          | List the reference topics, print one, or `--search` them.         |
-| `install-skill` | Install or refresh a coding agent's skill (`claude`).             |
+| `install-skill` | Install or refresh a coding agent's skill (`claude`, `codex`).    |
 | `serve`         | Run the server that hosts sessions (26.2).                        |
 | `mcp`           | Serve the API to an MCP client over stdio (26.2).                 |
 | `version`       | Print the version.                                                |
@@ -2908,12 +2908,14 @@ anywhere else it prints its help. `-q` / `--quiet` on any command installs no
 log output and leaves the command's own output.
 
 `install-skill claude` installs a skill that teaches Claude Code how to use
-Concinnity, and `init --claude` and `new --claude` install it as they scaffold.
-Running it again refreshes it. The skill sends Claude to `cn docs` for the
-reference, which lists the topics, prints one page or searches them, all from
-what the build compiled in, so it never goes stale against the installed CLI.
-`cn docs` only prints. The pages checked in under `docs/` come from the same
-generator through `cargo xtask docs`, a workspace task that is not shipped.
+Concinnity, in `.claude/skills/`, and `install-skill codex` installs the same
+skill for Codex, in `.agents/skills/`. `init` and `new` install it as they
+scaffold with `--claude`, `--codex` or both. Running it again refreshes it. The
+skill sends the agent to `cn docs` for the reference, which lists the topics,
+prints one page or searches them, all from what the build compiled in, so it
+never goes stale against the installed CLI. `cn docs` only prints. The pages
+checked in under `docs/` come from the same generator through `cargo xtask
+docs`, a workspace task that is not shipped.
 
 Every command that works on one file takes `-f FILE`, or `--app NAME` to pick
 among several applications (5.1); with neither it uses the only application.
