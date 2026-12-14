@@ -12,7 +12,7 @@ export function StatusBar() {
   const run = latestRun(state.statuses);
   const latest = run[run.length - 1];
   if (!latest) return null;
-  const errors = runErrors(state.logs, run);
+  const errors = runErrors(state.logs, state.runStarts[latest.run]);
   const width = progressWidth(latest);
 
   return (

@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::component::{Component, License};
 use super::host::Host;
+use super::runtime;
 
 /// What is installed of a component.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -12,6 +13,9 @@ use super::host::Host;
 pub(crate) enum State {
     Missing,
     Installed,
+    /// An SDK whose pinned release is installed but whose libraries are not
+    /// staged where a run loads them.
+    Unstaged,
     /// Another release than the pinned one, older or newer.
     Other {
         release: String,
@@ -50,7 +54,12 @@ pub(crate) fn list(components: &[&'static Component], vendor: &Path, host: Host)
 
 fn installed(component: &Component, vendor: &Path, host: Host) -> State {
     if component.installed(vendor, host) {
-        return State::Installed;
+        let staged = component.runtime.is_empty() || runtime::holds(component, vendor, host);
+        return if staged {
+            State::Installed
+        } else {
+            State::Unstaged
+        };
     }
     other_release(component, vendor, host)
         .map_or(State::Missing, |release| State::Other { release })
@@ -153,6 +162,22 @@ mod tests {
         );
         assert!(release_order("2.0") > release_order("1.99.9"));
         assert!(release_order("1.9") < release_order("1.9.1"));
+    }
+
+    // A staging that failed leaves an installed SDK listed as unstaged, so
+    // there is still something to retry.
+    #[test]
+    fn an_sdk_is_installed_once_its_libraries_are_staged() {
+        let tree = TempTree::new();
+        let host = Host::WindowsX64;
+        let release = format!("xess-{}-{}", XESS.release, host.slug());
+        let files = std::iter::once((XESS.payload)(host)).chain(XESS.shipped().map(|f| f.from));
+        for file in files {
+            tree.write(&format!("{release}/{file}"), file);
+        }
+        assert_eq!(installed(&XESS, tree.path(), host), State::Unstaged);
+        runtime::stage(&[&XESS], tree.path(), host).unwrap();
+        assert_eq!(installed(&XESS, tree.path(), host), State::Installed);
     }
 
     #[test]

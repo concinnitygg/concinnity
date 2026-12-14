@@ -149,9 +149,12 @@ impl Vendoring {
             .iter()
             .map(|tool| (tool.component, &tool.resolves as &dyn Fn() -> bool))
             .collect();
+        // The run goes on to open the session, so the install is a step of it
+        // rather than its end.
         ensure(&tools, install, |component| {
-            let installed = self.fetch(component, false, status)?;
-            finished(component, &installed, status);
+            self.fetch(component, false, status)?;
+            let line = format!("Installed {} {}", component.name, component.release);
+            status.running(&line, None);
             Ok(())
         })
     }

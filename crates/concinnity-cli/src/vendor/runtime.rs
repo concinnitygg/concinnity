@@ -104,6 +104,18 @@ fn swap_in(staging: &Path, target: &Path) -> Result {
     Ok(())
 }
 
+/// Whether the runtime directory for `host` under `vendor` holds every file
+/// `sdk` ships, each the size it is in its release.
+pub(crate) fn holds(sdk: &Component, vendor: &Path, host: Host) -> bool {
+    let dir = runtime_dir(vendor, host);
+    let release = sdk.install_dir(vendor, host);
+    let size = |path: &Path| fs::metadata(path).ok().map(|meta| meta.len());
+    sdk.shipped().all(|file| {
+        let staged = size(&dir.join(file.to));
+        staged.is_some() && staged == size(&release.join(file.from))
+    })
+}
+
 // Whether `dir` holds exactly the files `sdks` ship, each the same bytes as in
 // its release.
 fn holds_exactly(dir: &Path, sdks: &[&Component], vendor: &Path, host: Host) -> bool {
@@ -227,6 +239,23 @@ mod tests {
         let missing = dir.path().join("no-such-staging");
         assert!(swap_in(&missing, &target).is_err());
         assert!(target.join("kept.dll").is_file());
+    }
+
+    #[test]
+    fn an_sdk_is_held_once_staged_from_its_release() {
+        let vendor = tempfile::tempdir().unwrap();
+        let host = Host::WindowsX64;
+        install_release(vendor.path(), &XESS, host);
+        assert!(!holds(&XESS, vendor.path(), host));
+        stage(&[&XESS], vendor.path(), host).unwrap();
+        assert!(holds(&XESS, vendor.path(), host));
+        let shipped = XESS.shipped().next().unwrap();
+        fs::write(
+            runtime_dir(vendor.path(), host).join(shipped.to),
+            b"other release",
+        )
+        .unwrap();
+        assert!(!holds(&XESS, vendor.path(), host));
     }
 
     #[test]

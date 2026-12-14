@@ -68,6 +68,8 @@ export type Known = "session" | "config" | "projects";
 export interface FeedState {
   logs: LogEntry[];
   statuses: StatusLine[];
+  // When each run in `statuses` began, kept as its early lines are dropped.
+  runStarts: Record<number, number>;
   session: SessionStatus | null;
   config: Record<string, unknown> | null;
   projects: string[] | null;
@@ -86,6 +88,7 @@ const UNREAD: Record<Known, number> = { session: -1, config: -1, projects: -1 };
 export const EMPTY: FeedState = {
   logs: [],
   statuses: [],
+  runStarts: {},
   session: null,
   config: null,
   projects: null,
@@ -108,7 +111,7 @@ export type Action =
 export function reduce(state: FeedState, action: Action): FeedState {
   switch (action.type) {
     case "fresh":
-      return { ...state, logs: [], statuses: [], revs: UNREAD, reads: UNREAD };
+      return { ...state, logs: [], statuses: [], runStarts: {}, revs: UNREAD, reads: UNREAD };
     case "known":
       return known(state, action.rev, action.read, action.patch);
     case "event":
@@ -153,7 +156,8 @@ function apply(state: FeedState, event: FeedEvent): FeedState {
         state: event.state,
         at: event.at,
       };
-      return { ...state, statuses: capped([...state.statuses, line], MAX_STATUSES) };
+      const statuses = capped([...state.statuses, line], MAX_STATUSES);
+      return { ...state, statuses, runStarts: runStarts(state.runStarts, line, statuses) };
     }
     case "config":
       if (event.seq <= state.revs.config) return state;
@@ -171,4 +175,14 @@ function capped<T>(items: T[], max: number): T[] {
 // How many of the log's lines are errors.
 export function errorCount(logs: LogEntry[]): number {
   return logs.filter((line) => line.level === "ERROR").length;
+}
+
+// When each run still in `statuses` began, with `line` the newest.
+function runStarts(
+  starts: Record<number, number>,
+  line: StatusLine,
+  statuses: StatusLine[],
+): Record<number, number> {
+  const all = { ...starts, [line.run]: starts[line.run] ?? line.at };
+  return Object.fromEntries(statuses.map((kept) => [kept.run, all[kept.run] ?? kept.at]));
 }

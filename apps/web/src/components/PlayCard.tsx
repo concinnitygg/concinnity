@@ -60,7 +60,7 @@ export function PlayCard({
             type="button"
             className="playcard-action is-play"
             aria-busy={download.busy}
-            disabled={download.busy}
+            disabled={disabled || download.busy}
             onClick={download.onClick}
           >
             {download.busy ? "Downloading" : "Download"}

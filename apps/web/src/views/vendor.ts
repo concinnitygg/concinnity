@@ -11,6 +11,8 @@ export interface License {
 export type Installed =
   | { state: "missing" }
   | { state: "installed" }
+  // An SDK installed but not staged where a run loads it.
+  | { state: "unstaged" }
   // Another release than the pinned one, older or newer.
   | { state: "other"; release: string };
 
@@ -33,6 +35,8 @@ export function actionOf(component: Component): string | null {
       return "Download";
     case "other":
       return `Install ${component.release}`;
+    case "unstaged":
+      return "Stage";
     case "installed":
       return null;
   }
@@ -45,6 +49,8 @@ export function installedText(component: Component): string {
       return "Not installed";
     case "other":
       return `${component.installed.release} installed`;
+    case "unstaged":
+      return "Installed, not staged";
     case "installed":
       return "Installed";
   }

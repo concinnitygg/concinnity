@@ -16,6 +16,7 @@ describe("actionOf", () => {
     expect(actionOf(dxc({ state: "other", release: "1.8.0" }))).toBe("Install 1.9.2607");
     expect(actionOf(dxc({ state: "other", release: "1.10.0" }))).toBe("Install 1.9.2607");
     expect(actionOf(dxc({ state: "installed" }))).toBeNull();
+    expect(actionOf(dxc({ state: "unstaged" }))).toBe("Stage");
   });
 });
 
@@ -24,6 +25,7 @@ describe("installedText", () => {
     expect(installedText(dxc({ state: "missing" }))).toBe("Not installed");
     expect(installedText(dxc({ state: "other", release: "1.8.0" }))).toBe("1.8.0 installed");
     expect(installedText(dxc({ state: "installed" }))).toBe("Installed");
+    expect(installedText(dxc({ state: "unstaged" }))).toBe("Installed, not staged");
   });
 });
 

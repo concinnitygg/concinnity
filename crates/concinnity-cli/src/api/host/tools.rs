@@ -159,13 +159,12 @@ pub(super) fn find(name: &str) -> Option<&'static SessionTool> {
 pub(in crate::api) type EnsureTools =
     fn(&Vendoring, webgpu: bool, install: bool, &Reporter) -> Result<(), MissingTool>;
 
-/// The graphics API a session renders with, choosing the process's when none
-/// is chosen yet.
+/// The graphics API a session would render with, choosing nothing.
 pub(in crate::api) type GraphicsApi = fn(&SessionSpec) -> Platform;
 
 /// What every session starts from: the folder the server was started in, the
 /// launch fixed for the process, the folders a session may open, how the
-/// demo is reached, the config, the graphics API a session settles on, and
+/// demo is reached, the config, the graphics API a session would render with, and
 /// where and how the shader tools are found.
 #[derive(Debug, Clone)]
 pub(in crate::api) struct Defaults {
