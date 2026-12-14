@@ -1,0 +1,251 @@
+/* Docs: the sidebar beside the page. */
+
+.docs-layout {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: 56px;
+  padding-top: calc(var(--topbar-height) + 32px);
+  padding-bottom: 96px;
+}
+
+.docs-nav-toggle {
+  display: none;
+}
+
+.docs-nav {
+  position: sticky;
+  top: calc(var(--topbar-height) + 16px);
+  align-self: start;
+  max-height: calc(100vh - var(--topbar-height) - 32px);
+  overflow-y: auto;
+  font-size: 0.9rem;
+}
+
+.docs-nav section + section {
+  margin-top: 22px;
+}
+
+.docs-nav h2 {
+  max-width: none;
+  margin: 0 0 6px;
+  padding-inline: 10px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.docs-nav a {
+  display: block;
+  padding: 3px 10px;
+  border-radius: 6px;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.docs-nav a:hover {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+
+.docs-nav a[aria-current="page"] {
+  color: var(--accent-bright);
+  background: var(--accent-soft);
+}
+
+/* A rendered page. */
+
+.doc {
+  max-width: 780px;
+  line-height: 1.7;
+  color: var(--text-dim);
+}
+
+.doc-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
+  margin-bottom: 8px;
+  font-size: 0.82rem;
+}
+
+.doc .doc-toolbar a {
+  color: var(--text-faint);
+}
+
+.doc .doc-toolbar a:hover {
+  text-decoration: none;
+  color: var(--text);
+}
+
+.doc h1,
+.doc h2,
+.doc h3,
+.doc h4,
+.doc strong {
+  color: var(--text);
+}
+
+.doc h1 {
+  margin-bottom: 16px;
+  font-size: clamp(2rem, 4vw, 2.6rem);
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+}
+
+.doc h2 {
+  max-width: none;
+  margin: 40px 0 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  font-size: 1.35rem;
+  letter-spacing: -0.01em;
+}
+
+.doc h3 {
+  margin: 28px 0 8px;
+  font-size: 1.08rem;
+}
+
+.doc h4 {
+  margin: 20px 0 6px;
+  font-size: 1rem;
+}
+
+.doc p,
+.doc ul,
+.doc ol,
+.doc pre,
+.doc table,
+.doc blockquote {
+  margin: 0 0 16px;
+}
+
+.doc ul,
+.doc ol {
+  padding-left: 22px;
+}
+
+.doc ul {
+  list-style: disc;
+}
+
+.doc ol {
+  list-style: decimal;
+}
+
+.doc li + li {
+  margin-top: 4px;
+}
+
+.doc a {
+  color: var(--accent-bright);
+}
+
+.doc a:hover {
+  text-decoration: underline;
+}
+
+.doc code {
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  font-size: 0.86em;
+  color: var(--text);
+}
+
+.doc a code {
+  color: inherit;
+}
+
+.doc h1 code,
+.doc h2 code,
+.doc h3 code {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 0.92em;
+}
+
+.doc pre {
+  overflow-x: auto;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  line-height: 1.55;
+}
+
+.doc pre code {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 0.84rem;
+}
+
+.doc table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.doc th,
+.doc td {
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.doc th {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.doc blockquote {
+  padding: 2px 16px;
+  border-left: 3px solid var(--border-strong);
+}
+
+.doc hr {
+  margin: 32px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 900px) {
+  .docs-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .docs-nav-toggle {
+    display: block;
+    justify-self: start;
+    padding: 8px 14px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-small);
+    background: var(--surface-raised);
+    color: var(--text);
+    font: 500 0.88rem var(--sans);
+    cursor: pointer;
+  }
+
+  .docs-nav {
+    display: none;
+    position: static;
+    max-height: 60vh;
+    padding: 12px 6px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+  }
+
+  .docs-nav.is-open {
+    display: block;
+  }
+}

@@ -12,11 +12,11 @@ const CLI_SUMMARY: &str = "Every command and its options.";
 const API_SUMMARY: &str = "Every tool the concinnity server serves, by topic.";
 
 /// A group's heading and its topics, each with a summary.
-pub(super) type Group<'a> = (&'a str, Vec<(&'a str, String)>);
+type Group<'a> = (&'a str, Vec<(&'a str, String)>);
 
 /// Every topic for the types in `docs`, grouped by kind under a heading, each
 /// with its summary in plain text.
-pub(super) fn groups(docs: &[AssetDoc]) -> [Group<'_>; 4] {
+fn groups(docs: &[AssetDoc]) -> [Group<'_>; 4] {
     [
         ("Asset types", rows(docs, false)),
         ("Reference types", rows(docs, true)),

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Concinnity docs</title>
+    <!--docs:head-->
+    <meta name="theme-color" content="#08090a" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/src/docs/docs.css" />
+    <script type="module" src="/src/docs/main.ts"></script>
+  </head>
+  <body class="docs">
+    <svg class="sprite" aria-hidden="true">
+      <symbol id="logo" viewBox="0 46 136 130">
+        <polygon points="14,92 37,102 23,109 0,99" />
+        <polygon points="47,77 70,87 56,94 33,84" />
+        <polygon points="80,62 103,72 89,79 66,69" />
+        <polygon points="113,47 136,57 122,64 99,54" />
+        <polygon points="14,128 37,118 23,111 0,121" />
+        <polygon points="47,143 70,133 56,126 33,136" />
+        <polygon points="80,158 103,148 89,141 66,151" />
+        <polygon points="113,173 136,163 122,156 99,166" />
+        <polygon points="0,124.64 0,174.64 110,174.64" />
+      </symbol>
+      <symbol id="icon-github" viewBox="0 0 16 16">
+        <path
+          d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.01.08-2.11 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.91.08 2.11.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.19c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"
+        />
+      </symbol>
+      <symbol id="icon-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+        <rect x="5.5" y="5.5" width="8" height="8" rx="1.6" />
+        <path d="M10.5 3.2V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.2" />
+      </symbol>
+    </svg>
+
+    <header class="topbar">
+      <div class="wrap topbar-row">
+        <a class="brand" href="/" aria-label="Concinnity home">
+          <svg class="brand-mark" aria-hidden="true"><use href="#logo" /></svg>
+          <span>Concinnity</span>
+        </a>
+        <nav class="topnav" aria-label="Primary">
+          <a href="/docs/" aria-current="page">Docs</a>
+          <a href="/download/">Download</a>
+        </nav>
+        <a class="github" href="https://github.com/concinnitygg/concinnity" aria-label="GitHub">
+          <svg aria-hidden="true"><use href="#icon-github" /></svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </header>
+
+    <div class="wrap docs-layout">
+      <button type="button" class="docs-nav-toggle" aria-controls="docs-nav" aria-expanded="false">
+        Browse the docs
+      </button>
+      <nav class="docs-nav" id="docs-nav" aria-label="Docs"><!--docs:nav--></nav>
+      <main class="doc"><!--docs:article--></main>
+    </div>
+
+    <footer class="footer">
+      <div class="wrap footer-row">
+        <p>&copy; 2026 Grant Wilkes. Released under the MIT license.</p>
+        <nav aria-label="Footer">
+          <a href="https://github.com/concinnitygg/concinnity">GitHub</a>
+          <a href="/docs/">Docs</a>
+          <a href="/download/">Download</a>
+          <a href="https://crates.io/crates/concinnity">crates.io</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

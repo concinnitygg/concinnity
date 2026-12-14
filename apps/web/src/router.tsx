@@ -1,8 +1,7 @@
 // Minimal client-side router. It tracks `location.pathname` and intercepts
-// same-origin link clicks anywhere in the page, since links inside rendered
-// markdown are plain <a> tags. An in-app path navigates without a page load;
-// new-tab links, downloads, other origins and modified clicks are left to the
-// browser.
+// same-origin link clicks anywhere in the page. An in-app path navigates
+// without a page load; new-tab links, downloads, other origins and modified
+// clicks are left to the browser.
 
 import {
   createContext,
@@ -49,8 +48,7 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  // Intercept in-app link clicks anywhere in the tree, including links rendered
-  // from markdown.
+  // Intercept in-app link clicks anywhere in the tree.
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       if (

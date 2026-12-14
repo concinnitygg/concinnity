@@ -18,6 +18,11 @@ async function copy(button: HTMLButtonElement, source: HTMLElement): Promise<voi
     getSelection()?.selectAllChildren(source);
     return;
   }
+  flashCopied(button);
+}
+
+/** Shows "Copied" on `button`'s `.copy-label` for a moment. */
+export function flashCopied(button: HTMLButtonElement): void {
   const label = button.querySelector<HTMLElement>(".copy-label");
   if (!label || button.dataset.copied !== undefined) {
     return;
