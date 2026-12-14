@@ -14,6 +14,27 @@ pub const APP_JSONL: &str = "app.jsonl";
 /// includes another application's file is not an application itself. Lines
 /// that do not parse are skipped; validating them is `check`'s job.
 pub fn declared_app_name(text: &str) -> Option<String> {
+    declared_app(text).map(|args| {
+        if args.name.is_empty() {
+            AppConfig::default().name
+        } else {
+            args.name
+        }
+    })
+}
+
+/// The `preview` image the `AppConfig` line of `text` names, as written. `None`
+/// when no line declares an `AppConfig` or it names no preview. Reads lines as
+/// [`declared_app_name`] does.
+pub fn declared_app_preview(text: &str) -> Option<String> {
+    declared_app(text)
+        .map(|args| args.preview.trim().to_string())
+        .filter(|preview| !preview.is_empty())
+}
+
+// The args of `text`'s own `AppConfig` line, defaulted where they do not
+// parse.
+fn declared_app(text: &str) -> Option<AppConfig> {
     text.lines()
         .filter_map(|line| parse_entry(line.trim()).ok())
         .find(|entry| {
@@ -21,15 +42,10 @@ pub fn declared_app_name(text: &str) -> Option<String> {
                 == Some(RegisteredType::AppConfig.as_str())
         })
         .map(|entry| {
-            let args: AppConfig = entry
+            entry
                 .get("args")
                 .and_then(|args| serde_json::from_value(args.clone()).ok())
-                .unwrap_or_default();
-            if args.name.is_empty() {
-                AppConfig::default().name
-            } else {
-                args.name
-            }
+                .unwrap_or_default()
         })
 }
 
@@ -72,5 +88,26 @@ mod tests {
         let text = "{ not json\n[\"AppConfig\",{\"name\":\"Kept\"}]\n";
         assert_eq!(declared_app_name(text).as_deref(), Some("Kept"));
         assert_eq!(declared_app_name("[\"AppConfig\",{\"name\":\n"), None);
+    }
+
+    #[test]
+    fn the_preview_is_the_app_config_lines_own() {
+        let text = "[\"AppConfig\",{\"name\":\"Arena\",\"preview\":\"art/preview.png\"}]\n";
+        assert_eq!(
+            declared_app_preview(text).as_deref(),
+            Some("art/preview.png")
+        );
+        assert_eq!(
+            declared_app_preview("[\"AppConfig\",{\"name\":\"Arena\"}]\n"),
+            None
+        );
+        assert_eq!(
+            declared_app_preview("[\"AppConfig\",{\"preview\":\" \"}]\n"),
+            None
+        );
+        assert_eq!(
+            declared_app_preview("[\"Include\",{\"path\":\"app.jsonl\"}]\n"),
+            None
+        );
     }
 }

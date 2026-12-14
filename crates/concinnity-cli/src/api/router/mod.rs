@@ -339,6 +339,7 @@ mod tests {
             projects.clone(),
             feed.clone(),
             "/home".into(),
+            || Ok(None),
         );
         let tools = || vec![json!({ "name": "ping" })];
         let shown = Shown::default();
