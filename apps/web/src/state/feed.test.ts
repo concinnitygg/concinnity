@@ -42,13 +42,13 @@ describe("reduce", () => {
 });
 
 describe("status", () => {
-  const status = (run: number, line: string): EventBody => ({
+  const status = (run: number, line: string, at = 1): EventBody => ({
     kind: "status",
     run,
     line,
     progress: null,
     state: "running",
-    at: 1,
+    at,
   });
 
   it("keeps the most recent status lines, and a fresh link forgets them", () => {
@@ -57,6 +57,15 @@ describe("status", () => {
     expect(state.statuses).toHaveLength(MAX_STATUSES);
     expect(state.statuses[0]).toMatchObject({ seq: 2, run: 1, line: "line 1" });
     expect(reduce(state, { type: "fresh" }).statuses).toEqual([]);
+  });
+
+  it("keeps when a run began after its first lines are dropped, and forgets a run with none left", () => {
+    const first = [status(1, "old", 5), status(2, "start", 10)];
+    const later = Array.from({ length: MAX_STATUSES }, (_, n) => status(2, `line ${n}`, 20 + n));
+    const state = fold([...first, ...later]);
+    expect(state.statuses[0].at).toBe(20);
+    expect(state.runStarts).toEqual({ 2: 10 });
+    expect(reduce(state, { type: "fresh" }).runStarts).toEqual({});
   });
 });
 

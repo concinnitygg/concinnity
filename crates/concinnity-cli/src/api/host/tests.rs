@@ -54,8 +54,8 @@ impl Hosted {
         Self::on_api(apps, |_| Platform::Vulkan, tools)
     }
 
-    // A host whose sessions settle on the API `graphics_api` gives and whose
-    // shader tools `tools` checks.
+    // A host whose sessions would render with the API `graphics_api` gives,
+    // and whose shader tools `tools` checks.
     fn on_api(
         apps: impl Into<VecDeque<FakeApp>>,
         graphics_api: GraphicsApi,
@@ -304,7 +304,7 @@ fn a_missing_shader_tool_refuses_the_open_naming_its_component() {
 }
 
 #[test]
-fn a_session_settled_on_webgpu_needs_tint_though_its_open_names_no_api() {
+fn a_session_that_would_render_with_webgpu_needs_tint_though_its_open_names_no_api() {
     let host = Hosted::on_api(
         [FakeApp::default()],
         |spec| {

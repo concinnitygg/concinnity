@@ -24,10 +24,9 @@ describe("latestRun", () => {
 
 describe("runErrors", () => {
   it("holds the errors logged since the run began", () => {
-    const run = [line(1, 1, 20), line(2, 1, 40)];
     const logs = [log(10, "ERROR"), log(20, "ERROR"), log(30, "WARN"), log(50, "ERROR")];
-    expect(runErrors(logs, run).map((l) => l.at)).toEqual([20, 50]);
-    expect(runErrors(logs, [])).toEqual([]);
+    expect(runErrors(logs, 20).map((l) => l.at)).toEqual([20, 50]);
+    expect(runErrors(logs, undefined)).toEqual([]);
   });
 });
 

@@ -10,11 +10,10 @@ export function latestRun(statuses: StatusLine[]): StatusLine[] {
   return statuses.filter((line) => line.run === last.run);
 }
 
-// The errors logged since `run` began.
-export function runErrors(logs: LogEntry[], run: StatusLine[]): LogEntry[] {
-  const first = run[0];
-  if (!first) return [];
-  return logs.filter((line) => line.level === "ERROR" && line.at >= first.at);
+// The errors logged since a run began at `start`.
+export function runErrors(logs: LogEntry[], start: number | undefined): LogEntry[] {
+  if (start === undefined) return [];
+  return logs.filter((line) => line.level === "ERROR" && line.at >= start);
 }
 
 // A progress fraction as a CSS width, or null when the line cannot say.

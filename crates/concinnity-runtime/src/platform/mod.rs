@@ -117,6 +117,29 @@ pub fn select_persisted(tree: Option<&StateTree>) -> Platform {
     select(persisted_request(tree))
 }
 
+/// The graphics API a launch asking for `requested`, else for the choice
+/// persisted in `tree`, renders with: the one this process chose, else the one
+/// [`select`] would. Unlike [`select_persisted`], it chooses nothing and leaves
+/// the persisted choice's trial as it is.
+pub fn planned(requested: Option<Platform>, tree: Option<&StateTree>) -> Platform {
+    if let Some(chosen) = CHOICE.chosen() {
+        return chosen;
+    }
+    let request = requested.or_else(|| planned_request(tree));
+    resolve(request, native(), compiled(), |platform| {
+        device::probe_device_on(platform).is_some()
+    })
+    .platform
+}
+
+// The API the settings in `tree` ask the next launch for, read without moving
+// the choice's trial along.
+fn planned_request(tree: Option<&StateTree>) -> Option<Platform> {
+    let graphics = crate::persist::settings::load(tree).graphics;
+    concinnity_engine::settings::api_trial::plan(graphics.graphics_api, graphics.graphics_api_trial)
+        .request
+}
+
 // The API the settings in `tree` ask this launch for, after moving the choice's
 // trial along (and saving it) the way the launch plan says.
 #[expect(
@@ -172,6 +195,26 @@ mod tests {
         let stored = crate::persist::settings::load(Some(&tree)).graphics;
         assert_eq!(stored.graphics_api, None);
         assert_eq!(stored.graphics_api_trial, None);
+    }
+
+    // Planning an open, as the server does before it may take the GPU, reads
+    // the choice a launch would ask for and leaves its trial untried.
+    #[test]
+    fn planning_reads_the_choice_and_leaves_its_trial_untried() {
+        use concinnity_engine::settings::GraphicsApiTrial;
+
+        let dir = concinnity_testing::TempTree::new();
+        let tree = StateTree::at(dir.path());
+        let mut settings = concinnity_engine::settings::StoredSettings::default();
+        settings.graphics.graphics_api = Some(Platform::WebGpu);
+        settings.graphics.graphics_api_trial = Some(GraphicsApiTrial::Untried);
+        crate::persist::settings::save(&settings, Some(&tree)).unwrap();
+        let before = std::fs::read(tree.settings_path()).unwrap();
+
+        assert_eq!(planned_request(Some(&tree)), Some(Platform::WebGpu));
+        assert_eq!(planned_request(Some(&tree)), Some(Platform::WebGpu));
+        assert_eq!(std::fs::read(tree.settings_path()).unwrap(), before);
+        assert_eq!(CHOICE.chosen(), None);
     }
 
     #[test]

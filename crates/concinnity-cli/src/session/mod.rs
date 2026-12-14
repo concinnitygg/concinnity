@@ -39,12 +39,12 @@ pub use spec::{SessionEnd, SessionSpec, Source};
 
 use gate::{FrameGate, GateHook};
 
-/// The graphics API a session `spec` asks for renders with: the process's,
-/// chosen now when no session has yet from the launch, else the project's saved
-/// choice, as opening the session would.
+/// The graphics API a session `spec` asks for would render with: the
+/// process's, else the launch's or the project's saved choice. It chooses
+/// nothing, so the open still takes the GPU before it settles the API.
 pub(crate) fn graphics_api(spec: &SessionSpec) -> Platform {
-    crate::run::select_graphics_api(&spec.launch, &StateTree::at(&spec.project));
-    concinnity_runtime::platform::current()
+    let tree = StateTree::at(&spec.project);
+    concinnity_runtime::platform::planned(spec.launch.graphics_api, Some(&tree))
 }
 
 /// An app over one world, built and ready to run on this thread.

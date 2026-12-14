@@ -116,7 +116,7 @@ function VendorRow({
             disabled={disabled || (component.accept && !accepted)}
             onClick={onDownload}
           >
-            {busy ? "Downloading" : action}
+            {busy ? (component.installed.state === "unstaged" ? "Staging" : "Downloading") : action}
           </button>
         )}
       </div>

@@ -227,8 +227,15 @@ impl<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>> Host<O> {
         self.defaults.launch.graphics_api = Some(api);
     }
 
-    /// Answer calls on this thread until hung up on.
+    /// Answer calls on this thread until hung up on, then wait for the
+    /// installs still running to answer.
     pub(super) fn run(mut self) {
+        let vendor = self.calls.vendor.clone();
+        self.serve();
+        vendor.settle();
+    }
+
+    fn serve(&mut self) {
         // A call the last session's driver took after its app had ended.
         let mut held = None;
         loop {
@@ -294,8 +301,8 @@ impl<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>> Host<O> {
         self.session(asked, call, &status)
     }
 
-    // Make sure the shader tools `spec` compiles with resolve, once its graphics
-    // API is settled, installing them when the config allows.
+    // Make sure the shader tools `spec` compiles with resolve for the graphics
+    // API it would render with, installing them when the config allows.
     fn ensure_tools(&self, spec: &SessionSpec, status: &Reporter) -> Result<(), MissingTool> {
         let webgpu = (self.defaults.graphics_api)(spec) == Platform::WebGpu;
         let install = self.defaults.config.installs_tools();
