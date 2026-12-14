@@ -68,8 +68,9 @@ export type Known = "session" | "config" | "projects";
 export interface FeedState {
   logs: LogEntry[];
   statuses: StatusLine[];
-  // When each run in `statuses` began, kept as its early lines are dropped.
-  runStarts: Record<number, number>;
+  // When each run began and whether it has ended, kept as its early lines are
+  // dropped.
+  runStarts: Record<number, RunStart>;
   session: SessionStatus | null;
   config: Record<string, unknown> | null;
   projects: string[] | null;
@@ -82,6 +83,14 @@ export interface FeedState {
 
 export const MAX_LOGS = 1000;
 export const MAX_STATUSES = 500;
+// The most runs whose start is kept.
+export const MAX_RUNS = 100;
+
+// When a run began, and whether a done or failed line has ended it.
+export interface RunStart {
+  at: number;
+  ended: boolean;
+}
 
 const UNREAD: Record<Known, number> = { session: -1, config: -1, projects: -1 };
 
@@ -177,12 +186,21 @@ export function errorCount(logs: LogEntry[]): number {
   return logs.filter((line) => line.level === "ERROR").length;
 }
 
-// When each run still in `statuses` began, with `line` the newest.
+// When each run began, with `line` the newest. A run is kept while it has lines
+// in `statuses` or has not ended, up to the latest MAX_RUNS runs.
 function runStarts(
-  starts: Record<number, number>,
+  starts: Record<number, RunStart>,
   line: StatusLine,
   statuses: StatusLine[],
-): Record<number, number> {
-  const all = { ...starts, [line.run]: starts[line.run] ?? line.at };
-  return Object.fromEntries(statuses.map((kept) => [kept.run, all[kept.run] ?? kept.at]));
+): Record<number, RunStart> {
+  const start = {
+    at: starts[line.run]?.at ?? line.at,
+    ended: starts[line.run]?.ended === true || line.state !== "running",
+  };
+  const listed = new Set(statuses.map((kept) => kept.run));
+  const runs = Object.entries({ ...starts, [line.run]: start })
+    .filter(([run, kept]) => listed.has(Number(run)) || !kept.ended)
+    .sort(([a], [b]) => Number(a) - Number(b))
+    .slice(-MAX_RUNS);
+  return Object.fromEntries(runs);
 }

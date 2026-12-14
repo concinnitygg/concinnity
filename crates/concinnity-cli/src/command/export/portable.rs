@@ -32,7 +32,7 @@ pub(super) fn export_folder(
     let exe_dst = bundle_dir.join(&exe_name);
     fs::copy(runtime, &exe_dst)?;
     make_executable(&exe_dst)?;
-    let runtime_libraries = crate::vendor::staged_runtime();
+    let runtime_libraries = crate::vendor::staged_runtime()?;
     if runtime_libraries.is_none() && cfg!(windows) {
         let searched = crate::vendor::vendor_root().map_or_else(
             || "no vendor directory".to_string(),
@@ -43,7 +43,9 @@ pub(super) fn export_folder(
              DLSS, FSR or XeSS; `cn vendor` fetches them"
         );
     }
-    copy_runtime_sidecars(runtime_libraries.as_deref(), runtime_platforms, &bundle_dir)?;
+    let runtime_dir = runtime_libraries.as_ref().map(|held| held.dir.as_path());
+    copy_runtime_sidecars(runtime_dir, runtime_platforms, &bundle_dir)?;
+    drop(runtime_libraries);
 
     let blobs = copy_blobs(&built.data_dir, &StateTree::at(&bundle_dir).data_dir())?;
     write_shipped_shaders(built.shaders.as_deref(), &bundle_dir)?;

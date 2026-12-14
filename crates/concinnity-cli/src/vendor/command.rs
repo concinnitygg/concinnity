@@ -33,10 +33,18 @@ pub(crate) fn vendor_root_from(start: &Path) -> Option<PathBuf> {
     root::vendor_root(start, base.as_deref())
 }
 
-/// The staged runtime directory, if `cn vendor` staged one.
+/// The staged runtime directory, if `cn vendor` staged one, held against
+/// staging while the returned value is kept.
+///
+/// # Errors
+///
+/// When the directory cannot be locked.
 #[cfg(any(test, not(target_os = "macos")))]
-pub(crate) fn staged_runtime() -> Option<PathBuf> {
-    staged_runtime_from(&std::env::current_dir().ok()?)
+pub(crate) fn staged_runtime() -> io::Result<Option<runtime::HeldRuntime>> {
+    match (vendor_root(), Host::current()) {
+        (Some(root), Some(host)) => runtime::held(&root, host),
+        _ => Ok(None),
+    }
 }
 
 // The staged runtime directory for a tool working on `start`.

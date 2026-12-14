@@ -1,7 +1,7 @@
 //! The tools that list and install the pinned third-party components, which
 //! the host answers beside its queue, so a download holds up no session.
 
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Map, Value, json};
@@ -65,6 +65,7 @@ pub(in crate::api) struct Vendor {
     vendoring: Vendoring,
     feed: Feed,
     pending: Pending,
+    worker: Worker,
 }
 
 impl Vendor {
@@ -73,11 +74,12 @@ impl Vendor {
             vendoring,
             feed,
             pending: Pending::default(),
+            worker: Worker::default(),
         }
     }
 
     /// Answer a call to `tool` through `reply`: a list at once, an install
-    /// from a thread of its own once it is done.
+    /// once the one thread installs run on has run it.
     pub(in crate::api) fn call(
         &self,
         tool: &'static VendorTool,
@@ -92,24 +94,29 @@ impl Vendor {
             VendorCall::List => reply.send(call_result(Ok(self.list()))),
             VendorCall::Fetch => match fetched(args) {
                 Ok((component, accept)) => {
+                    let Some(pending) = self.pending.enter() else {
+                        let error = "vendor-fetch: the server is ending".to_string();
+                        return reply.send(call_result(Err(error)));
+                    };
                     let install = Install {
                         component,
                         accept,
                         vendoring: self.vendoring.clone(),
                         status: self.feed.reporter(),
                         reply,
-                        _pending: self.pending.enter(),
+                        _pending: pending,
                     };
-                    start(install, on_a_thread);
+                    start(install, |install| self.worker.push(install));
                 }
                 Err(e) => reply.send(call_result(Err(e))),
             },
         }
     }
 
-    /// Wait until every install started has answered.
+    /// Refuse further installs and wait until every one asked for has
+    /// answered.
     pub(in crate::api) fn settle(&self) {
-        self.pending.wait();
+        self.pending.close_and_wait();
     }
 
     fn list(&self) -> Value {
@@ -132,13 +139,29 @@ struct Install {
 
 impl Install {
     fn run(self) {
-        let installed = self
-            .vendoring
-            .install(self.component, self.accept, &self.status)
-            .map(|installed| reply_of(self.component, &installed))
-            .map_err(|e| format!("vendor-fetch: {e}"));
-        self.reply.send(call_result(installed));
+        let Self {
+            component,
+            accept,
+            vendoring,
+            status,
+            reply,
+            _pending,
+        } = self;
+        answer(reply, || {
+            vendoring
+                .install(component, accept, &status)
+                .map(|installed| reply_of(component, &installed))
+                .map_err(|e| format!("vendor-fetch: {e}"))
+        });
     }
+}
+
+// Answer `reply` with what `work` returns, or with an error when it panics, so
+// the worker lives on to run the installs queued behind it.
+fn answer(reply: Reply, work: impl FnOnce() -> Result<Value, String>) {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+        .unwrap_or_else(|_| Err("vendor-fetch: the install failed unexpectedly".to_string()));
+    reply.send(call_result(result));
 }
 
 // Hand `install` to `spawn`, answering it with an error when no worker takes it.
@@ -149,43 +172,67 @@ fn start(install: Install, spawn: impl FnOnce(Install) -> Result<(), Install>) {
     }
 }
 
-// Run `install` on a thread of its own, or give it back when none starts. The
-// thread waits for it, so `install` is never lost with a thread that failed to
-// start.
-fn on_a_thread(install: Install) -> Result<(), Install> {
-    let (handoff, taken) = channel::<Install>();
-    let spawned = std::thread::Builder::new()
-        .name("vendor-fetch".to_string())
-        .spawn(move || {
-            if let Ok(install) = taken.recv() {
-                install.run();
-            }
-        });
-    match spawned {
-        Ok(_) => handoff.send(install).map_err(|refused| refused.0),
-        Err(_) => Err(install),
+// The one thread installs run on, one after another, started by the first, so
+// many calls hold no more threads than one.
+#[derive(Clone, Default)]
+struct Worker(Arc<Mutex<Option<Sender<Install>>>>);
+
+impl Worker {
+    // Queue `install`, or give it back when no thread can run it.
+    fn push(&self, install: Install) -> Result<(), Install> {
+        let mut queue = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let install = match queue.as_ref() {
+            Some(running) => match running.send(install) {
+                Ok(()) => return Ok(()),
+                Err(refused) => refused.0,
+            },
+            None => install,
+        };
+        let (sender, taken) = channel::<Install>();
+        let spawned = std::thread::Builder::new()
+            .name("vendor-fetch".to_string())
+            .spawn(move || taken.into_iter().for_each(Install::run));
+        if spawned.is_err() {
+            *queue = None;
+            return Err(install);
+        }
+        let queued = sender.send(install).map_err(|refused| refused.0);
+        *queue = Some(sender);
+        queued
     }
 }
 
-// How many installs have yet to answer.
+// How many installs have yet to answer, and whether more are taken.
 #[derive(Clone, Default)]
-struct Pending(Arc<(Mutex<usize>, Condvar)>);
+struct Pending(Arc<(Mutex<Count>, Condvar)>);
+
+#[derive(Default)]
+struct Count {
+    pending: usize,
+    closed: bool,
+}
 
 impl Pending {
-    fn enter(&self) -> Entered {
-        *self.count() += 1;
-        Entered(self.clone())
+    // Count one more install, unless installs are no longer taken.
+    fn enter(&self) -> Option<Entered> {
+        let mut count = self.count();
+        if count.closed {
+            return None;
+        }
+        count.pending += 1;
+        Some(Entered(self.clone()))
     }
 
-    fn wait(&self) {
+    fn close_and_wait(&self) {
         let (_, settled) = &*self.0;
         let mut count = self.count();
-        while *count > 0 {
+        count.closed = true;
+        while count.pending > 0 {
             count = settled.wait(count).unwrap_or_else(PoisonError::into_inner);
         }
     }
 
-    fn count(&self) -> MutexGuard<'_, usize> {
+    fn count(&self) -> MutexGuard<'_, Count> {
         self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -195,7 +242,7 @@ struct Entered(Pending);
 
 impl Drop for Entered {
     fn drop(&mut self) {
-        *self.0.count() -= 1;
+        self.0.count().pending -= 1;
         self.0.0.1.notify_all();
     }
 }
@@ -308,21 +355,78 @@ mod tests {
             },
             status: crate::status::Reporter::none(),
             reply: Reply::new(move |result| sender.send(result).expect("the test waits")),
-            _pending: pending.enter(),
+            _pending: pending.enter().unwrap(),
         };
         start(install, Err);
         let result = replies
             .recv_timeout(Duration::from_secs(5))
             .expect("an answer");
         assert_eq!(result["isError"], true);
-        pending.wait();
+        pending.close_and_wait();
+    }
+
+    // Installs queue on the one worker, which answers each in turn.
+    #[test]
+    fn installs_queue_on_one_worker() {
+        let (sender, replies) = channel();
+        let worker = Worker::default();
+        let pending = Pending::default();
+        for _ in 0..3 {
+            let sender = sender.clone();
+            let install = Install {
+                component: vendor::find("dxc").unwrap(),
+                accept: false,
+                vendoring: Vendoring {
+                    root: None,
+                    host: None,
+                },
+                status: crate::status::Reporter::none(),
+                reply: Reply::new(move |_| {
+                    sender
+                        .send(std::thread::current().id())
+                        .expect("the test waits");
+                }),
+                _pending: pending.enter().unwrap(),
+            };
+            assert!(worker.push(install).is_ok());
+        }
+        let threads: Vec<std::thread::ThreadId> = (0..3)
+            .map(|_| {
+                replies
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("an answer")
+            })
+            .collect();
+        assert_ne!(threads[0], std::thread::current().id());
+        assert!(threads.iter().all(|thread| *thread == threads[0]));
+        pending.close_and_wait();
+    }
+
+    #[test]
+    fn an_install_that_panics_is_answered_with_an_error() {
+        let (sender, replies) = channel();
+        let reply = Reply::new(move |result| sender.send(result).expect("the test waits"));
+        answer(reply, || panic!("install"));
+        let result = replies
+            .recv_timeout(Duration::from_secs(5))
+            .expect("an answer");
+        assert_eq!(result["isError"], true);
+    }
+
+    #[test]
+    fn a_fetch_after_settling_is_refused() {
+        let tree = TempTree::new();
+        let vendor = vendor_in(&tree, Host::LinuxX64);
+        vendor.settle();
+        let refused = ask(&vendor, "vendor-fetch", json!({ "name": "dxc" }));
+        assert_eq!(refused["error"], "vendor-fetch: the server is ending");
     }
 
     #[test]
     fn settling_waits_for_each_pending_install() {
         let pending = Pending::default();
         let answered = Arc::new(Mutex::new(false));
-        let entered = pending.enter();
+        let entered = pending.enter().unwrap();
         let worker = {
             let answered = Arc::clone(&answered);
             std::thread::spawn(move || {
@@ -331,10 +435,10 @@ mod tests {
                 drop(entered);
             })
         };
-        pending.wait();
+        pending.close_and_wait();
         assert!(*answered.lock().unwrap());
         worker.join().unwrap();
-        pending.wait();
+        assert!(pending.enter().is_none(), "settled installs take no more");
     }
 
     // Each refusal comes before anything is downloaded.
