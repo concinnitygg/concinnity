@@ -12,7 +12,7 @@ use crate::status::{DownloadLines, Reporter};
 use crate::{download, per_user, vendor};
 
 /// The commit of the demo this build plays.
-const COMMIT: &str = "b0e593c1241b900cf09162372b659e35896081ee";
+const COMMIT: &str = "cb535b0ed9c68f1de36f204d14c5cc52d633f6a4";
 
 // The file in the demo's folder that names the commit the folder holds.
 const MARKER: &str = ".commit";
