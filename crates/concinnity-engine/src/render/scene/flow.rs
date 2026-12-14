@@ -260,12 +260,52 @@ pub struct ActiveSceneFlow {
     pub flow: Option<SceneFlow>,
     // `FrameTime::elapsed` at the flow's first read.
     epoch: Option<f32>,
+    // Whether the world is still fading in from black as it opens.
+    opening: bool,
 }
 
 impl ActiveSceneFlow {
     /// A flow whose clock starts at its first read.
     pub fn new(flow: Option<SceneFlow>) -> Self {
-        Self { flow, epoch: None }
+        Self {
+            flow,
+            epoch: None,
+            opening: false,
+        }
+    }
+
+    /// [`new`](Self::new), for a world that opens from black and fades in over
+    /// its first frames.
+    pub fn fading_in(flow: Option<SceneFlow>) -> Self {
+        Self {
+            opening: true,
+            ..Self::new(flow)
+        }
+    }
+
+    /// Whether a fade is in flight: the opening one or a scene transition's.
+    pub fn fading(&self) -> bool {
+        self.opening || self.scene_fading()
+    }
+
+    /// Whether a scene transition's fade is in flight.
+    pub fn scene_fading(&self) -> bool {
+        self.flow
+            .as_ref()
+            .is_some_and(|f| !matches!(f.fade, FadePhase::None))
+    }
+
+    /// Advance the opening fade to flow time `elapsed`. A scene transition in
+    /// flight sets the fade itself, so the opening one only runs its clock out.
+    pub fn tick_opening<B: SceneControl + ?Sized>(&mut self, elapsed: f32, backend: &mut B) {
+        if !self.opening {
+            return;
+        }
+        let t = (elapsed / FADE_HALF_SECS).clamp(0.0, 1.0);
+        if !self.scene_fading() {
+            backend.set_fade(1.0 - t);
+        }
+        self.opening = t < 1.0;
     }
 
     /// Seconds on the flow's clock at runtime time `now` (`FrameTime::elapsed`).
@@ -455,6 +495,45 @@ mod tests {
         let mut flow = ActiveSceneFlow::new(None);
         flow.elapsed(10.0);
         assert_eq!(flow.elapsed(4.0), 0.0);
+    }
+
+    // A world without scenes still fades in: black on its first frame, clear
+    // once the fade's time is up, and nothing set after that.
+    #[test]
+    fn an_opening_world_fades_in_from_black() {
+        let mut flow = ActiveSceneFlow::fading_in(None);
+        let mut backend = TestBackend::default();
+        assert!(flow.fading());
+        for at in [
+            0.0,
+            FADE_HALF_SECS * 0.5,
+            FADE_HALF_SECS,
+            FADE_HALF_SECS * 2.0,
+        ] {
+            flow.tick_opening(at, &mut backend);
+        }
+        assert_eq!(backend.fades, vec![1.0, 0.5, 0.0]);
+        assert!(!flow.fading());
+        assert!(!ActiveSceneFlow::new(None).fading());
+    }
+
+    // A scene transition already under way owns the fade while the opening
+    // one runs out.
+    #[test]
+    fn a_scene_fade_owns_the_fade_while_the_world_opens() {
+        let mut flow = ActiveSceneFlow::fading_in(Some(SceneFlow {
+            scenes: vec![AssetId(1), AssetId(2)],
+            current: AssetId(1),
+            fade: FadePhase::ToBlack {
+                started_at: 0.0,
+                next: AssetId(2),
+            },
+        }));
+        let mut backend = TestBackend::default();
+        flow.tick_opening(FADE_HALF_SECS, &mut backend);
+        assert!(backend.fades.is_empty());
+        assert!(flow.fading(), "the scene's fade is still in flight");
+        assert!(!flow.opening);
     }
 
     use alloc::vec;

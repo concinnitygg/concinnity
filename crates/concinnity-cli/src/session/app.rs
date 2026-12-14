@@ -74,6 +74,7 @@ pub(super) fn build(
 ) -> io::Result<BuiltApp> {
     let asked = spec.launch.graphics_api;
     let size = spec.window_size;
+    let loading = spec.loading;
     crate::run::select_graphics_api(&spec.launch, tree);
     check_graphics_api(asked, concinnity_runtime::platform::current())?;
 
@@ -88,11 +89,19 @@ pub(super) fn build(
         file: file.as_deref(),
         app: app.as_deref(),
     };
-    let mut built = bare(target, spec.launch, tree, api, status)?;
+    let mut built = bare(target, spec.launch, tree, api, Shown { status, loading })?;
     if let Some(size) = size {
         size_window(built.runtime.world_mut(), size);
     }
     Ok(built)
+}
+
+// Where a cook's progress is shown: `status`, and a loading window as well when
+// `loading` asks for one and the app cooks first.
+#[derive(Clone, Copy)]
+struct Shown<'a> {
+    status: &'a Reporter,
+    loading: bool,
 }
 
 // The app as `cn run` builds it, with the API and hot reload beside it.
@@ -101,10 +110,15 @@ fn bare(
     args: LaunchArgs,
     tree: &StateTree,
     api: ApiHook,
-    status: &Reporter,
+    shown: Shown<'_>,
 ) -> io::Result<BuiltApp> {
     let source = RunSource::find(target, tree)?;
-    let runtime = source.load(crate::run::dev_launch(args), tree, status)?;
+    let launch = crate::run::dev_launch(args);
+    let runtime = if shown.loading && matches!(source, RunSource::CookFirst(_)) {
+        super::loading::load(&source, launch, tree, shown.status)?
+    } else {
+        source.load(launch, tree, shown.status)?
+    };
     let (hook, world) = match source.file() {
         Some(path) => (api.with_world_path(path), path.to_path_buf()),
         None => (api, tree.data_dir()),

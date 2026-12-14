@@ -752,6 +752,13 @@ impl WorldReload for VkContext {
         Some(self.hw.swapchain_config)
     }
 
+    // DLSS and XeSS extensions are fixed when the device is created, so a world
+    // reloads in place only when it wants the same upscaler SDK.
+    fn reloads(&self, init: &BackendInit<'_>) -> bool {
+        self.hot_swap_config() == Some(init.swapchain_config())
+            && self.hw.upscaler_sdk == crate::vulkan::post::UpscaleSdk::wanted_by(&init.graphics)
+    }
+
     // Rebuild this world's content in place for a live world edit: free the old
     // content into the shared allocator, build a successor on the same hardware and
     // swapchain, and replace `self` with it. Only called when the swapchain config

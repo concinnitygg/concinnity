@@ -637,7 +637,7 @@ mod tests {
 
         let mut backend = NullBackend;
         backend.wait_idle();
-        let frame = crate::render::overlay::error_screen::frame_params(&[], 0.0);
+        let frame = crate::render::overlay::screen::frame_params(&[], 0.0);
         assert!(backend.draw_frame(frame).is_ok());
         let window = backend.window_mut();
         assert!(!window.window_closed());

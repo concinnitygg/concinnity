@@ -301,7 +301,7 @@ impl<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>> Host<O> {
     // reporting how that goes as one run's status.
     fn open(&mut self, args: Args, call: Call) -> After {
         let status = self.feed.reporter();
-        let asked = match tools::asked(args, &self.defaults, &status) {
+        let mut asked = match tools::asked(args, &self.defaults, &status) {
             Ok(asked) => asked,
             Err(e) => {
                 status.failed(&e);
@@ -309,6 +309,9 @@ impl<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>> Host<O> {
                 return After::Idle;
             }
         };
+        // The page's plays and benchmarks show their cook in the window they
+        // open in.
+        asked.spec.loading = call.caller == Caller::Console && asked.spec.play;
         if let Err(missing) = self.ensure_tools(&asked.spec, call.caller, &status) {
             let error = format!("session-open: {}", missing.reason);
             status.failed(&error);

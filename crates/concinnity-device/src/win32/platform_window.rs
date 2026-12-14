@@ -120,6 +120,10 @@ impl WindowControl for Win32Window {
         window::set_window_size(&self.state, width, height);
     }
 
+    fn set_title(&mut self, title: &str) {
+        window::set_title(self.state.hwnd, title);
+    }
+
     fn display_modes(&self) -> Vec<DisplayMode> {
         display_mode::enumerate(self.state.hwnd)
     }

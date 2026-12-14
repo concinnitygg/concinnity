@@ -421,6 +421,14 @@ impl WindowControl for GlfwWindow {
         }
     }
 
+    fn set_title(&mut self, title: &str) {
+        self.window.set_title(title);
+    }
+
+    fn set_resizable(&mut self, resizable: bool) {
+        self.window.set_resizable(resizable);
+    }
+
     // Resize the window in windowed mode; in fullscreen GLFW would change the
     // display mode instead. The framebuffer-size change triggers a swapchain
     // rebuild via OUT_OF_DATE.

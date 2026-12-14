@@ -138,6 +138,14 @@ fn pending_backend_reuses_instance_and_ends_with_new_world() {
         state_b.lock().init.is_none(),
         "world B never built a fresh backend"
     );
+    assert!(
+        !lock(&state_a)
+            .calls
+            .iter()
+            .any(|c| matches!(c, Call::SetWindowSize(..))),
+        "a world swapped in place keeps the window as it is"
+    );
+    assert!(!fades_in(&world_b), "and shows at once");
 }
 
 // A transplanted backend whose swapchain config differs (frames-in-flight, HDR)
@@ -210,6 +218,76 @@ fn pending_backend_hdr_change_forces_full_rebuild() {
         state_b.lock().init.is_some(),
         "a fresh backend is built for the changed HDR output"
     );
+}
+
+// A backend handed over by a loading screen, as a world opens in its window.
+fn opening_transplant(state: &SharedRecording) -> crate::live_edit::PendingBackend {
+    let transplant = RecordingBackend::transplant(
+        Arc::clone(state),
+        Some(SwapchainConfig {
+            frames_in_flight: 2,
+            hdr_display: false,
+            hdr_pq: false,
+        }),
+    );
+    crate::live_edit::PendingBackend::opening(Box::new(transplant), Window::default())
+}
+
+fn fades_in(world: &World) -> bool {
+    use concinnity_engine::render::scene::flow::ActiveSceneFlow;
+    world
+        .resource::<ActiveSceneFlow>()
+        .is_some_and(ActiveSceneFlow::fading)
+}
+
+// A world opening from a loading screen reloads into its window, gives it the
+// world's title and size, and fades in from black.
+#[test]
+fn an_opening_world_takes_the_loading_window_over() {
+    let (state_t, _unused) = recording_hooks();
+    let (state_b, hooks_b) = recording_hooks();
+    let mut world = scene_builder().build();
+    world.insert_resource(opening_transplant(&state_t));
+    let gs = init_graphics(&mut world, hooks_b);
+
+    assert!(!gs.failed);
+    assert!(backend_parked(&world));
+    let t = lock(&state_t);
+    assert!(t.saw(&Call::ReloadWorld), "the loading window is reused");
+    assert!(t.saw(&Call::SetTitle("mock world".to_string())));
+    assert!(t.saw(&Call::SetWindowSize(640, 360)));
+    assert!(t.saw(&Call::SetResizable(false)));
+    drop(t);
+    assert!(state_b.lock().init.is_none(), "no second window is built");
+    assert!(fades_in(&world));
+}
+
+// A world without a title bar gets a window of its own, since a live window
+// keeps the one it opened with, and still fades in.
+#[test]
+fn an_opening_world_without_a_title_bar_gets_its_own_window() {
+    let (state_t, _unused) = recording_hooks();
+    let (state_b, hooks_b) = recording_hooks();
+    let mut world = scene_builder().build();
+    for window in world.query_mut::<Window>() {
+        window.title_bar = false;
+    }
+    world.insert_resource(opening_transplant(&state_t));
+    let gs = init_graphics(&mut world, hooks_b);
+
+    assert!(!gs.failed);
+    let t = lock(&state_t);
+    assert!(t.saw(&Call::WaitIdle), "the loading window is idled");
+    assert!(!t.saw(&Call::ReloadWorld));
+    drop(t);
+    let b = lock(&state_b);
+    assert!(b.init.is_some(), "the world builds its own window");
+    // A rebuilt backend may adopt the loading window as it was, so it is
+    // fitted to the world's too.
+    assert!(b.saw(&Call::SetTitle("mock world".to_string())));
+    assert!(b.saw(&Call::SetWindowSize(640, 360)));
+    drop(b);
+    assert!(fades_in(&world));
 }
 
 // A transplanted backend that reports hot-swap-capable but fails the reload

@@ -440,6 +440,15 @@ pub(crate) fn set_window_size(state: &WindowState, width: u32, height: u32) {
     }
 }
 
+pub(crate) fn set_title(hwnd: HWND, title: &str) {
+    let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: `hwnd` is this window's live handle, and the NUL-terminated
+    // `wide` outlives the call.
+    if let Err(e) = unsafe { SetWindowTextW(hwnd, windows::core::PCWSTR(wide.as_ptr())) } {
+        tracing::warn!("window title: SetWindowTextW failed: {e}");
+    }
+}
+
 // Work-area-inclusive bounds of the monitor the window is mostly on.
 fn monitor_rect(hwnd: HWND) -> Option<RECT> {
     // SAFETY: `hwnd` is this window's live handle, and the query only reads it.

@@ -16,6 +16,7 @@ mod app;
 mod driver;
 mod errors;
 mod gate;
+mod loading;
 mod spec;
 
 use std::any::Any;

@@ -387,26 +387,28 @@ impl FrameExtractor {
         }
     }
 
-    // Advance an in-flight scene fade, recording its fade / visibility effects
-    // for submission. The visibility pairs are rebuilt only while a transition
-    // is actually running.
+    // Advance the opening fade or a scene transition's, recording its fade /
+    // visibility effects for submission. The visibility pairs are rebuilt only
+    // while a transition is actually running.
     fn advance_scene_fade(
         &mut self,
         ctx: &mut PipelineContext<'_>,
         snap: &mut RenderSnapshot,
         elapsed: f32,
     ) {
-        let fading = ctx
+        let (fading, scene_fading) = ctx
             .resource::<ActiveSceneFlow>()
-            .and_then(|f| f.flow.as_ref())
-            .is_some_and(|f| !matches!(f.fade, flow::FadePhase::None));
+            .map_or((false, false), |f| (f.fading(), f.scene_fading()));
         if !fading {
             return;
         }
-        flow::refresh_visibility_snapshot(ctx, &mut self.scene_visibility);
+        if scene_fading {
+            flow::refresh_visibility_snapshot(ctx, &mut self.scene_visibility);
+        }
         if let Some(slot) = ctx.resources.get_mut::<ActiveSceneFlow>() {
             let flow_elapsed = slot.elapsed(elapsed);
             let mut recorder = SceneOpRecorder(&mut snap.scene_ops);
+            slot.tick_opening(flow_elapsed, &mut recorder);
             flow::tick_transitions(
                 &mut slot.flow,
                 &self.scene_visibility.visibility,

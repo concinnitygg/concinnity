@@ -162,6 +162,8 @@ pub enum Call {
     PushVsync(bool),
     SetWindowMode(WindowMode),
     SetWindowSize(u32, u32),
+    SetTitle(String),
+    SetResizable(bool),
     SetDisplayMode(display_mode::DisplayMode),
     SetAmbientIntensity(f32),
     /// The directional lights pushed, as (direction, color, intensity) per light.
@@ -712,6 +714,14 @@ impl WindowControl for RecordingBackend {
 
     fn set_window_size(&mut self, width: u32, height: u32) {
         self.record(Call::SetWindowSize(width, height));
+    }
+
+    fn set_title(&mut self, title: &str) {
+        self.record(Call::SetTitle(title.to_string()));
+    }
+
+    fn set_resizable(&mut self, resizable: bool) {
+        self.record(Call::SetResizable(resizable));
     }
 
     fn set_display_mode(&mut self, mode: display_mode::DisplayMode) {
