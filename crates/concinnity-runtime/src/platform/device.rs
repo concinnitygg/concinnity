@@ -12,6 +12,8 @@ use concinnity_engine::render::backend::init::BackendInit;
 use concinnity_engine::render::backend::{DeviceProbe, RenderBackend};
 use std::sync::OnceLock;
 
+pub(crate) use concinnity_device::KeepWindow;
+
 /// Whether a rendering backend compiles into this build. False leaves the
 /// headless loop as the only one that can run a world.
 pub(crate) const AVAILABLE: bool = !concinnity_device::COMPILED_PLATFORMS.is_empty();

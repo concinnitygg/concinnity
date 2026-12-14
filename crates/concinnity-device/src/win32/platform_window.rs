@@ -50,7 +50,7 @@ impl Win32Window {
 impl Drop for Win32Window {
     // Restore cursor clip and visibility so the OS is not left in a bad state.
     fn drop(&mut self) {
-        window::release_cursor(&mut self.state);
+        window::restore_cursor(&mut self.state);
     }
 }
 

@@ -46,6 +46,9 @@ impl GraphicsSystem {
         ctx: &mut PipelineContext<'_>,
         backend_init: BackendInit<'_>,
     ) -> RenderResult<Box<dyn RenderBackend>> {
+        // A live backend that cannot reload in place drops below, and the
+        // backend built in its place adopts its window.
+        let _keep = crate::platform::device::KeepWindow::hold();
         let reuse_backend = match ctx
             .resources
             .remove::<crate::live_edit::PendingBackend>()
