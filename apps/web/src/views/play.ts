@@ -1,6 +1,7 @@
 // What the home page's cards stand for: what each one plays, where the session
 // is between stopped and playing, and what the page says of it.
 
+import type { Reply } from "../api/client";
 import type { SessionStatus } from "../state/feed";
 
 // What a card plays.
@@ -89,6 +90,18 @@ export function endNote(session: SessionStatus | null): string | null {
   const end = session.ended?.split(";")[0] ?? session.end;
   if (!end || end === "closed") return null;
   return end.charAt(0).toUpperCase() + end.slice(1);
+}
+
+// The component an open was refused for lacking, or null for any other reply.
+export function missingTool(reply: Reply): string | null {
+  return reply.code === "missing_tool" && typeof reply.component === "string" ? reply.component : null;
+}
+
+// What a card says when a shader tool it needs is missing, and while it
+// downloads.
+export function missingNote(component: string, downloading: boolean): string {
+  const tool = component === "tint" ? "WebGPU shader translator" : "shader compiler";
+  return downloading ? `Installing the ${tool}` : `The ${tool} isn't installed`;
 }
 
 // What a card says while a session it is not on holds the machine.

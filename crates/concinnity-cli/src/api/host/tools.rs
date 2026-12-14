@@ -3,13 +3,16 @@
 //! one is open, so a client sees one stable surface.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
+use concinnity_core::platform::Platform;
 use concinnity_engine::launch::{
     LaunchArgs, LaunchCommand, QUALITY_PRESET_VALUES, WINDOW_MODE_VALUES,
 };
 use serde_json::Value;
 
 use crate::api::catalog;
+use crate::api::console::config::LiveConfig;
 use crate::api::topic::Topic;
 use crate::api::transport::tools::descriptor;
 use crate::api::verb::{Access, Args, Kind, Tool, optional};
@@ -17,8 +20,11 @@ use crate::api::verbs::render::check_window_size;
 use crate::config;
 use crate::demo;
 use crate::session::{SessionSpec, Source};
+use crate::status::Reporter;
+use crate::vendor::{MissingTool, Vendoring};
 
 use super::projects::Projects;
+use super::vendor::VENDOR_TOOLS;
 
 /// Which session tool a call is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,7 +141,11 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
 /// Every tool the host serves, as `tools/list` entries.
 pub(in crate::api) fn list() -> Vec<Value> {
     let session = SESSION_TOOLS.iter().map(descriptor);
-    session.chain(catalog::all().map(descriptor)).collect()
+    let vendor = VENDOR_TOOLS.iter().map(descriptor);
+    session
+        .chain(vendor)
+        .chain(catalog::all().map(descriptor))
+        .collect()
 }
 
 /// The session tool named `name`.
@@ -143,15 +153,30 @@ pub(super) fn find(name: &str) -> Option<&'static SessionTool> {
     SESSION_TOOLS.iter().find(|tool| tool.name == name)
 }
 
+/// Makes sure the shader tools a session needs resolve in `vendoring`, Tint
+/// as well when it renders with WebGPU, installing a missing one when allowed
+/// and reporting that to the reporter.
+pub(in crate::api) type EnsureTools =
+    fn(&Vendoring, webgpu: bool, install: bool, &Reporter) -> Result<(), MissingTool>;
+
+/// The graphics API a session renders with, choosing the process's when none
+/// is chosen yet.
+pub(in crate::api) type GraphicsApi = fn(&SessionSpec) -> Platform;
+
 /// What every session starts from: the folder the server was started in, the
-/// launch fixed for the process, the folders a session may open, and how the
-/// demo is reached.
+/// launch fixed for the process, the folders a session may open, how the
+/// demo is reached, the config, the graphics API a session settles on, and
+/// where and how the shader tools are found.
 #[derive(Debug, Clone)]
 pub(in crate::api) struct Defaults {
     pub(in crate::api) project: PathBuf,
     pub(in crate::api) launch: LaunchArgs,
     pub(in crate::api) projects: Projects,
     pub(in crate::api) demo: demo::Fetch,
+    pub(in crate::api) config: Arc<LiveConfig>,
+    pub(in crate::api) graphics_api: GraphicsApi,
+    pub(in crate::api) vendoring: Vendoring,
+    pub(in crate::api) tools: EnsureTools,
 }
 
 /// The session a `session-open` call asks for.
@@ -180,8 +205,8 @@ struct OpenArgs {
 }
 
 /// The session a `session-open` call asks for, with the demo fetched when it
-/// is the demo's.
-pub(super) fn asked(args: Args, defaults: &Defaults) -> Result<Asked, String> {
+/// is the demo's, reporting the download to `status`.
+pub(super) fn asked(args: Args, defaults: &Defaults, status: &Reporter) -> Result<Asked, String> {
     let args: OpenArgs = args.parse()?;
     let demo = args.demo.unwrap_or(false);
     // A project is known before anything else of the call is refused.
@@ -228,7 +253,7 @@ pub(super) fn asked(args: Args, defaults: &Defaults) -> Result<Asked, String> {
     // The demo is fetched only once the arguments alone refuse nothing.
     let project = match known {
         Some(project) => project,
-        None => (defaults.demo)()
+        None => (defaults.demo)(status)
             .map_err(|e| format!("session-open: the demo could not be fetched: {e}"))?,
     };
     let source = match args.file {
@@ -321,6 +346,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::config::ToolConfig;
 
     fn arguments(name: &str, value: Value) -> Args {
         let Value::Object(map) = value else {
@@ -340,8 +366,8 @@ mod tests {
     // Where the demo is, for a server that has it. Nothing reads it.
     const DEMO: &str = "kept/demo";
 
-    const THE_DEMO: demo::Fetch = || Ok(PathBuf::from(DEMO));
-    const NO_DEMO: demo::Fetch = || Err(std::io::Error::other("offline"));
+    const THE_DEMO: demo::Fetch = |_| Ok(PathBuf::from(DEMO));
+    const NO_DEMO: demo::Fetch = |_| Err(std::io::Error::other("offline"));
 
     fn ask(project: &TempTree, value: Value, demo: demo::Fetch) -> Result<Asked, String> {
         project.write("known/app.jsonl", b"");
@@ -354,17 +380,32 @@ mod tests {
             },
             projects: Projects::new([project.path().to_path_buf(), project.join("known")]),
             demo,
+            config: Arc::new(LiveConfig::new(ToolConfig::default(), None)),
+            graphics_api: |_| Platform::Vulkan,
+            vendoring: Vendoring {
+                root: None,
+                host: None,
+            },
+            tools: |_, _, _, _| Ok(()),
         };
-        asked(arguments("session-open", value), &defaults)
+        asked(
+            arguments("session-open", value),
+            &defaults,
+            &Reporter::none(),
+        )
     }
 
     #[test]
     fn the_session_tools_lead_and_no_verb_repeats_one() {
         let listed = list();
-        assert_eq!(listed.len(), SESSION_TOOLS.len() + catalog::all().count());
+        assert_eq!(
+            listed.len(),
+            SESSION_TOOLS.len() + VENDOR_TOOLS.len() + catalog::all().count()
+        );
         assert_eq!(listed[0]["name"], "session-open");
-        for tool in SESSION_TOOLS {
-            assert!(catalog::find(tool.name).is_none(), "{}", tool.name);
+        let host = SESSION_TOOLS.iter().map(|t| t.name);
+        for name in host.chain(VENDOR_TOOLS.iter().map(|t| t.name)) {
+            assert!(catalog::find(name).is_none(), "{name}");
         }
     }
 

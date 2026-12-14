@@ -632,3 +632,164 @@ select:disabled {
   background: var(--surface-raised);
   color: var(--text);
 }
+
+/* The status bar: the latest status line along the bottom, opening upward. */
+
+.statusbar {
+  position: relative;
+  flex-shrink: 0;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12.5px;
+}
+
+.statusbar-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-dim);
+  text-align: left;
+}
+
+.statusbar-line:hover:not(:disabled) {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.statusbar-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.statusbar.is-running .statusbar-dot {
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent-glow);
+}
+
+.statusbar.is-failed .statusbar-dot {
+  background: var(--error);
+}
+
+.statusbar.is-failed .statusbar-text {
+  color: var(--error);
+}
+
+.statusbar-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.statusbar-errors {
+  color: var(--error);
+}
+
+.statusbar-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -1px;
+  height: 2px;
+  overflow: hidden;
+}
+
+.statusbar-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.statusbar-fill.is-unknown {
+  width: 30%;
+  animation: statusbar-sweep 1.2s ease-in-out infinite;
+}
+
+@keyframes statusbar-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+
+.statusbar-history {
+  max-height: 240px;
+  margin: 0;
+  padding: 8px 16px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border);
+  list-style: none;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.statusbar-history li {
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+
+.statusbar-history li.is-failed {
+  color: var(--error);
+}
+
+.statusbar-history li.is-done {
+  color: var(--accent-bright);
+}
+
+/* Settings: the third-party tools. */
+
+.vendor-heading {
+  margin: 16px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.vendor .notice {
+  margin: 8px 0;
+}
+
+.vendor-row {
+  align-items: flex-start;
+}
+
+.vendor-terms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+  font-size: 12.5px;
+}
+
+.vendor-accept {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.vendor-action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+  font-size: 13px;
+}
+
+.vendor-installed {
+  color: var(--accent-bright);
+}

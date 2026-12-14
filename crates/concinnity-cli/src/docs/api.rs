@@ -7,6 +7,7 @@ use super::prose::sentence;
 use super::reference::AssetDoc;
 use crate::api::catalog;
 use crate::api::host::tools::SESSION_TOOLS;
+use crate::api::host::vendor::VENDOR_TOOLS;
 use crate::api::topic::Topic;
 use crate::api::verb::{Param, Tool};
 
@@ -36,7 +37,10 @@ pub(super) fn render(docs: &[AssetDoc]) -> String {
 // Every tool's topic and section, the host's own ahead of the verbs.
 fn sections() -> impl Iterator<Item = (Topic, String)> {
     let session = SESSION_TOOLS.iter().map(|t| (t.topic, tool_section(t)));
-    session.chain(catalog::all().map(|t| (t.topic, tool_section(t))))
+    let vendor = VENDOR_TOOLS.iter().map(|t| (t.topic, tool_section(t)));
+    session
+        .chain(vendor)
+        .chain(catalog::all().map(|t| (t.topic, tool_section(t))))
 }
 
 fn intro() -> String {
@@ -75,13 +79,14 @@ TOKEN=$(jq -r .token \"$RECORD\")
 
 The server's page calls the same tools at `/api`, with methods of its own that
 read and change the tool's config and projects, serve these docs and describe
-the machine the server runs on, and reads a live feed of sessions and log lines
-at `/events`. Both take only the page's own token, which `server.json` does not
-hold, so no MCP client reaches them: the server prints it in the page's address
-when it starts, and a page it opens swaps a one-time code for it. The page can
-turn MCP off, which refuses every call to `/mcp`; that applies at once and is
-kept in the tool's `config.json`. The running server owns that file, so a change
-made to it by hand while the server runs is replaced by the page's next change.
+the machine the server runs on, and reads a live feed of sessions, status
+lines and log lines at `/events`. Both take only the page's own token, which
+`server.json` does not hold, so no MCP client reaches them: the server prints
+it in the page's address when it starts, and a page it opens swaps a one-time
+code for it. The page can turn MCP off, which refuses every call to `/mcp`;
+that applies at once and is kept in the tool's `config.json`. The running
+server owns that file, so a change made to it by hand while the server runs is
+replaced by the page's next change.
 
 The server holds one session at a time. `session-open` starts one in a project
 folder the server knows, or in the demo it downloads, and every tool outside
@@ -90,10 +95,15 @@ in flight, or when `session-step` asks for frames, so nothing moves between
 calls, unless it was opened with `play`, which draws freely for a person to
 play, or with `bench`, which benchmarks it. A session that ends by itself,
 because its window closed, its benchmark finished or the GPU was lost, leaves
-the server ready to open another.
+the server ready to open another. Before it compiles anything, `session-open`
+installs the pinned shader compiler when this machine has none, unless the
+tool's config turns `install_tools` off.
 
 The result's text is a JSON object: `{{\"ok\":true}}` with the tool's own fields,
-or `{{\"ok\":false,\"error\":\"...\"}}`.
+or `{{\"ok\":false,\"error\":\"...\"}}`. A failure a client can act on adds
+fields: `session-open` refused for a missing shader tool adds
+`\"code\":\"missing_tool\"` and the `component` that provides it, which
+`vendor-fetch` installs.
 
 A tool marked read-only leaves the application as it is. A parameter is
 optional unless marked required.
@@ -107,6 +117,10 @@ fn heading(topic: Topic) -> (&'static str, &'static str) {
         Topic::Session => (
             "Sessions",
             "Opening, stepping and closing the session every other tool acts on.",
+        ),
+        Topic::Vendor => (
+            "Third-party tools",
+            "The pinned third-party components this machine can install, as `cn vendor` fetches them.",
         ),
         Topic::App => ("Application", "The running application itself."),
         Topic::Content => (

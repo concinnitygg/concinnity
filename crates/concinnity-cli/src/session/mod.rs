@@ -23,12 +23,14 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use concinnity_core::platform::Platform;
 use concinnity_engine::shutdown::ShutdownToken;
 use concinnity_host::store::paths::StateTree;
 use concinnity_runtime::runloop::RunEnd;
 
 use crate::api::ApiHook;
 use crate::log::SessionLog;
+use crate::status::Reporter;
 
 pub use driver::Driver;
 pub(crate) use errors::ErrorLog;
@@ -36,6 +38,14 @@ pub use errors::LoggedError;
 pub use spec::{SessionEnd, SessionSpec, Source};
 
 use gate::{FrameGate, GateHook};
+
+/// The graphics API a session `spec` asks for renders with: the process's,
+/// chosen now when no session has yet from the launch, else the project's saved
+/// choice, as opening the session would.
+pub(crate) fn graphics_api(spec: &SessionSpec) -> Platform {
+    crate::run::select_graphics_api(&spec.launch, &StateTree::at(&spec.project));
+    concinnity_runtime::platform::current()
+}
 
 /// An app over one world, built and ready to run on this thread.
 pub struct Session {
@@ -76,6 +86,11 @@ impl Session {
     /// another graphics API than the launch asks for, or the world cannot be
     /// read or compiled.
     pub fn open(spec: SessionSpec) -> io::Result<Self> {
+        Self::open_reporting(spec, &Reporter::none())
+    }
+
+    /// [`open`](Self::open), reporting the cook's stages to `status`.
+    pub(crate) fn open_reporting(spec: SessionSpec, status: &Reporter) -> io::Result<Self> {
         let log = SessionLog::default();
         let tree = StateTree::at(&spec.project);
         let scope = app::Scope::open(tree.clone(), spec.launch.quiet, log.clone())?;
@@ -91,7 +106,7 @@ impl Session {
             gate: Arc::new(gate),
             errors: log.errors,
         };
-        let built = app::build(spec, &tree, api)?;
+        let built = app::build(spec, &tree, api, status)?;
         let runtime = built.runtime;
         let shutdown = runtime.shutdown_token();
         let gate = GateHook {

@@ -18,6 +18,7 @@ use crate::frame_hook::FrameHook;
 use crate::gpu_lock::GpuLock;
 use crate::log::{Attached, SessionLog};
 use crate::run::RunSource;
+use crate::status::Reporter;
 
 /// What one session holds while it is open: the process's open project and log
 /// session, and the machine's GPU. Dropping it gives them up, the GPU last.
@@ -63,8 +64,14 @@ pub(super) struct BuiltApp {
     pub(super) world: PathBuf,
 }
 
-/// Build the app `spec` asks for in the open project `tree`, driven by `api`.
-pub(super) fn build(spec: SessionSpec, tree: &StateTree, api: ApiHook) -> io::Result<BuiltApp> {
+/// Build the app `spec` asks for in the open project `tree`, driven by `api`,
+/// reporting its cook to `status`.
+pub(super) fn build(
+    spec: SessionSpec,
+    tree: &StateTree,
+    api: ApiHook,
+    status: &Reporter,
+) -> io::Result<BuiltApp> {
     let asked = spec.launch.graphics_api;
     let size = spec.window_size;
     crate::run::select_graphics_api(&spec.launch, tree);
@@ -81,7 +88,7 @@ pub(super) fn build(spec: SessionSpec, tree: &StateTree, api: ApiHook) -> io::Re
         file: file.as_deref(),
         app: app.as_deref(),
     };
-    let mut built = bare(target, spec.launch, tree, api)?;
+    let mut built = bare(target, spec.launch, tree, api, status)?;
     if let Some(size) = size {
         size_window(built.runtime.world_mut(), size);
     }
@@ -94,9 +101,10 @@ fn bare(
     args: LaunchArgs,
     tree: &StateTree,
     api: ApiHook,
+    status: &Reporter,
 ) -> io::Result<BuiltApp> {
     let source = RunSource::find(target, tree)?;
-    let runtime = source.load(crate::run::dev_launch(args), tree)?;
+    let runtime = source.load(crate::run::dev_launch(args), tree, status)?;
     let (hook, world) = match source.file() {
         Some(path) => (api.with_world_path(path), path.to_path_buf()),
         None => (api, tree.data_dir()),

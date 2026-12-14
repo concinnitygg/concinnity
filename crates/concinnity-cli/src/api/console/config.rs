@@ -11,11 +11,13 @@ use serde_json::{Value, json};
 use crate::config::{FIELDS, ToolConfig};
 
 /// The config the server runs with, and the file it is kept in.
+#[derive(Debug)]
 pub(in crate::api) struct LiveConfig {
     // `None` when this machine has nowhere to keep it.
     path: Option<PathBuf>,
     config: Mutex<ToolConfig>,
     mcp: AtomicBool,
+    install_tools: AtomicBool,
 }
 
 impl LiveConfig {
@@ -23,6 +25,7 @@ impl LiveConfig {
         Self {
             path,
             mcp: AtomicBool::new(config.mcp),
+            install_tools: AtomicBool::new(config.install_tools),
             config: Mutex::new(config),
         }
     }
@@ -30,6 +33,11 @@ impl LiveConfig {
     /// Whether MCP clients are admitted now.
     pub(in crate::api) fn admits_mcp(&self) -> bool {
         self.mcp.load(Ordering::Relaxed)
+    }
+
+    /// Whether a session installs the shader tools it needs now.
+    pub(in crate::api) fn installs_tools(&self) -> bool {
+        self.install_tools.load(Ordering::Relaxed)
     }
 
     /// The config's values, as its file holds them.
@@ -78,6 +86,8 @@ impl LiveConfig {
         }
         self.keep(&changed)?;
         self.mcp.store(changed.mcp, Ordering::Relaxed);
+        self.install_tools
+            .store(changed.install_tools, Ordering::Relaxed);
         *config = changed.clone();
         then(&changed);
         Ok(changed)
@@ -183,6 +193,12 @@ mod tests {
         assert!(!changed.mcp && !config.admits_mcp());
         assert_eq!(ToolConfig::load_named(&dir.join(FILE)).unwrap(), changed);
         assert_eq!(config.values()["graphics_api"], "vulkan");
+
+        assert!(config.installs_tools());
+        config
+            .change(&json!({ "install_tools": false }), |_| {})
+            .unwrap();
+        assert!(!config.installs_tools());
     }
 
     #[test]

@@ -58,7 +58,7 @@ pub(crate) struct RuntimeFile {
 }
 
 /// The terms a component's binaries come under.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct License {
     /// The terms' name.
     pub(crate) name: &'static str,

@@ -49,6 +49,20 @@ pub fn use_vendor_dir(vendor: &Path) {
     let _first = VENDOR_DIR.set(vendor.to_path_buf());
 }
 
+/// The tool in `cell`, else the one `probe` finds, which `cell` then keeps for
+/// the life of the process. A miss is not kept, so a tool installed while the
+/// process runs is found on the next ask.
+pub(crate) fn kept<T>(
+    cell: &'static OnceLock<T>,
+    probe: impl FnOnce() -> Result<T, String>,
+) -> Result<&'static T, String> {
+    if let Some(found) = cell.get() {
+        return Ok(found);
+    }
+    let found = probe()?;
+    Ok(cell.get_or_init(|| found))
+}
+
 /// Every vendored dxc for this machine under `vendor`, newest first.
 pub fn vendored_dxc(vendor: &Path) -> Vec<PathBuf> {
     DXC.vendored(vendor)
@@ -160,6 +174,18 @@ mod tests {
     use concinnity_testing::TempTree;
 
     const EXE: &str = DXC.exe;
+
+    // A tool installed after a miss is found; once found it is kept.
+    #[test]
+    fn a_found_tool_is_kept_and_a_miss_is_looked_for_again() {
+        static CELL: OnceLock<u32> = OnceLock::new();
+        assert_eq!(
+            kept(&CELL, || Err("missing".to_string())),
+            Err("missing".to_string())
+        );
+        assert_eq!(kept(&CELL, || Ok(7)), Ok(&7));
+        assert_eq!(kept(&CELL, || Ok(8)), Ok(&7));
+    }
 
     fn release(tree: &TempTree, name: &str, slug: &str) {
         let exe = dxc_vendored_exe(Path::new(name), slug, EXE);

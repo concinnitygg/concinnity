@@ -12,15 +12,19 @@ use concinnity_testing::TempTree;
 
 use super::projects::Projects;
 use super::running::PANICKED;
+use super::tools::{EnsureTools, GraphicsApi};
 use super::*;
+use crate::api::console::config::LiveConfig;
 use crate::api::instance::attend;
 use crate::api::router::gate::Gate;
 use crate::api::router::listen::{self, Port};
 use crate::api::router::token::Token;
 use crate::api::router::{Router, Services};
 use crate::api::transport::server::Server;
+use crate::config::ToolConfig;
 use crate::gpu_lock::GpuLock;
 use crate::session::FakeApp;
+use crate::vendor::Vendoring;
 
 const LONG: Duration = Duration::from_secs(20);
 
@@ -38,6 +42,25 @@ struct Hosted {
 
 impl Hosted {
     fn opening(apps: impl Into<VecDeque<FakeApp>>) -> Self {
+        // Installing is on, as it is by default.
+        Self::with_tools(apps, |_, _, install, _| {
+            assert!(install);
+            Ok(())
+        })
+    }
+
+    // A host on Vulkan whose shader tools `tools` checks.
+    fn with_tools(apps: impl Into<VecDeque<FakeApp>>, tools: EnsureTools) -> Self {
+        Self::on_api(apps, |_| Platform::Vulkan, tools)
+    }
+
+    // A host whose sessions settle on the API `graphics_api` gives and whose
+    // shader tools `tools` checks.
+    fn on_api(
+        apps: impl Into<VecDeque<FakeApp>>,
+        graphics_api: GraphicsApi,
+        tools: EnsureTools,
+    ) -> Self {
         let mut apps = apps.into();
         let project = TempTree::new();
         let feed = Feed::default();
@@ -46,9 +69,16 @@ impl Hosted {
                 project: project.path().to_path_buf(),
                 launch: LaunchArgs::NONE,
                 projects: Projects::new([project.path().to_path_buf()]),
-                demo: || Ok(DEMO.into()),
+                demo: |_| Ok(DEMO.into()),
+                config: Arc::new(LiveConfig::new(ToolConfig::default(), None)),
+                graphics_api,
+                vendoring: Vendoring {
+                    root: None,
+                    host: None,
+                },
+                tools,
             },
-            move |_| {
+            move |_, _| {
                 apps.pop_front()
                     .map(Session::fake)
                     .ok_or_else(|| io::Error::other("no such file"))
@@ -188,12 +218,9 @@ fn the_feed_hears_each_session_open_and_end() {
     while host.call("session-step").is_ok() {}
     host.call("session-open").expect_err("refused");
     host.call("session-close").expect("the report is read");
-    let statuses: Vec<Value> = host
-        .feed
-        .subscribe()
-        .backlog
+    let statuses: Vec<Value> = events(&host.feed, "session")
         .iter()
-        .map(|text| serde_json::from_str::<Value>(text).expect("JSON")["status"].clone())
+        .map(|event| event["status"].clone())
         .collect();
     let opened: Vec<&Value> = statuses.iter().map(|status| &status["open"]).collect();
     assert_eq!(
@@ -214,6 +241,86 @@ fn the_feed_hears_each_session_open_and_end() {
         "the report as it was read"
     );
     assert!(statuses[6].get("ended").is_none(), "and then cleared");
+    host.hang_up();
+}
+
+// Every event of `kind` the feed has kept.
+fn events(feed: &Feed, kind: &str) -> Vec<Value> {
+    feed.subscribe()
+        .backlog
+        .iter()
+        .map(|text| serde_json::from_str::<Value>(text).expect("JSON"))
+        .filter(|event| event["kind"] == kind)
+        .collect()
+}
+
+// Each open is a run of status lines that ends saying how it went.
+#[test]
+fn the_feed_hears_how_each_open_went() {
+    let host = Hosted::opening([FakeApp::default()]);
+    host.call_with("session-open", &json!({ "play": true }))
+        .expect("opened");
+    host.call("session-close").expect("closed");
+    host.call("session-open").expect_err("no more apps");
+    let lines = events(&host.feed, "status");
+    let ends: Vec<(&Value, &Value)> = lines
+        .iter()
+        .map(|line| (&line["run"], &line["state"]))
+        .collect();
+    assert_eq!(
+        ends,
+        [(&json!(1), &json!("done")), (&json!(2), &json!("failed"))]
+    );
+    let played = lines[0]["line"].as_str().unwrap();
+    assert!(played.starts_with("Playing "), "{played}");
+    assert_eq!(lines[1]["line"], "the session did not open: no such file");
+    host.hang_up();
+}
+
+#[test]
+fn a_missing_shader_tool_refuses_the_open_naming_its_component() {
+    let host = Hosted::with_tools([FakeApp::default()], |_, webgpu, _, _| {
+        assert!(!webgpu);
+        Err(MissingTool {
+            component: "dxc",
+            reason: "dxc is not installed".to_string(),
+        })
+    });
+    let result = host
+        .send("session-open", &json!({}))
+        .recv_timeout(LONG)
+        .expect("an answer");
+    assert_eq!(result["isError"], true);
+    let reply: Value =
+        serde_json::from_str(result["content"][0]["text"].as_str().expect("text")).expect("JSON");
+    assert_eq!(reply["code"], "missing_tool");
+    assert_eq!(reply["component"], "dxc");
+    assert_eq!(reply["error"], "session-open: dxc is not installed");
+    assert_eq!(host.call("session-status").expect("status")["open"], false);
+    let failed = events(&host.feed, "status");
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0]["state"], "failed");
+    host.hang_up();
+}
+
+#[test]
+fn a_session_settled_on_webgpu_needs_tint_though_its_open_names_no_api() {
+    let host = Hosted::on_api(
+        [FakeApp::default()],
+        |spec| {
+            assert_eq!(spec.launch.graphics_api, None);
+            Platform::WebGpu
+        },
+        |_, webgpu, _, _| {
+            assert!(webgpu);
+            Err(MissingTool {
+                component: "tint",
+                reason: "tint is not installed".to_string(),
+            })
+        },
+    );
+    let refused = host.call("session-open").expect_err("tint is missing");
+    assert_eq!(refused, "session-open: tint is not installed");
     host.hang_up();
 }
 

@@ -6,8 +6,10 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
+use super::files::file_name;
 use super::sdks::SDKS;
 use super::{COMPONENTS, Component, Host, fetch, find, layers, process, root, runtime};
+use crate::status::megabytes;
 
 /// What `cn vendor` was asked to do.
 pub(crate) struct VendorRequest<'a> {
@@ -161,8 +163,10 @@ pub(crate) fn vendor(request: &VendorRequest<'_>) -> io::Result<()> {
                 }
             }
         }
-        let installed =
-            fetch::fetch(component, host, &vendor, request.force).map_err(io::Error::other)?;
+        let installed = fetch::fetch(component, host, &vendor, request.force, &mut |note| {
+            print_note(component, &note);
+        })
+        .map_err(io::Error::other)?;
         if component.tool {
             println!(
                 "  reports   {}",
@@ -198,6 +202,33 @@ pub(crate) fn vendor(request: &VendorRequest<'_>) -> io::Result<()> {
         )));
     }
     Ok(())
+}
+
+// What `cn vendor` prints of a fetch of `component`.
+fn print_note(component: &Component, note: &fetch::Note<'_>) {
+    let name = component.name;
+    let release = component.release;
+    match note {
+        fetch::Note::Present { dir } => {
+            println!("{name}: already vendored, {} ({release})", file_name(dir));
+        }
+        fetch::Note::Downloading { url } => println!("{name}: downloading {url}"),
+        fetch::Note::Received(_) => {}
+        fetch::Note::Unpacking {
+            bytes,
+            digest,
+            pinned,
+        } => {
+            let state = if *pinned { "pinned" } else { "unpinned" };
+            println!("  {}, sha256 {digest} ({state})", megabytes(*bytes));
+        }
+        fetch::Note::Unstripped { library, why } => {
+            println!("  {library} keeps its debug information: {why}");
+        }
+        fetch::Note::Installed { dir } => {
+            println!("{name}: vendored {} ({release})", dir.display());
+        }
+    }
 }
 
 // How a request for an SDK's terms was answered.

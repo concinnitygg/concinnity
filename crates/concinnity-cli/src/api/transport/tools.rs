@@ -42,11 +42,19 @@ pub(in crate::api) fn call_result(reply: Result<Value, String>) -> Value {
             }
             text_result(&Value::Object(reply).to_string(), false)
         }
-        Err(error) => {
-            let reply = json!({ "ok": false, "error": error });
-            text_result(&reply.to_string(), true)
-        }
+        Err(error) => error_result(&error, Value::Null),
     }
+}
+
+/// The result of a failed call: why, then `fields` a client can act on.
+pub(in crate::api) fn error_result(error: &str, fields: Value) -> Value {
+    let mut reply = Map::new();
+    reply.insert("ok".to_string(), Value::Bool(false));
+    reply.insert("error".to_string(), Value::String(error.to_string()));
+    if let Value::Object(fields) = fields {
+        reply.extend(fields);
+    }
+    text_result(&Value::Object(reply).to_string(), true)
 }
 
 /// A tool result carrying one text block.
@@ -84,6 +92,16 @@ mod tests {
         assert_eq!(
             failed["content"][0]["text"],
             r#"{"ok":false,"error":"no camera"}"#
+        );
+    }
+
+    #[test]
+    fn a_failure_can_carry_fields_to_act_on() {
+        let failed = error_result("no dxc", json!({ "code": "missing_tool" }));
+        assert_eq!(failed["isError"], json!(true));
+        assert_eq!(
+            failed["content"][0]["text"],
+            r#"{"ok":false,"error":"no dxc","code":"missing_tool"}"#
         );
     }
 

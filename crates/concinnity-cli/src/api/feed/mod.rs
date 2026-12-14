@@ -1,5 +1,6 @@
 //! What the server tells the UI as it happens: the session opening and closing,
-//! the log, and changes to the config and the projects. Each event goes to
+//! the log, the status of long tasks, and changes to the config and the
+//! projects. Each event goes to
 //! every subscriber, numbered in the order it was published, and the most
 //! recent are kept for one that subscribes later.
 //!
@@ -12,6 +13,8 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 pub(in crate::api) use event::{Event, now};
+
+use crate::status::Reporter;
 
 // How many events a new subscriber is handed first, and at most how many bytes
 // they hold.
@@ -36,6 +39,8 @@ struct Hub {
     published: u64,
     // The number of the last event that reported state the page also reads.
     state: u64,
+    // The number of the last run status lines were reported for.
+    runs: u64,
 }
 
 // An event as a subscriber reads it: its number, then its own fields.
@@ -92,6 +97,25 @@ impl Feed {
     /// numbered up to it.
     pub(in crate::api) fn state_seq(&self) -> u64 {
         self.lock().state
+    }
+
+    /// A reporter whose lines this feed carries as the status of a new run.
+    pub(in crate::api) fn reporter(&self) -> Reporter {
+        let run = {
+            let mut hub = self.lock();
+            hub.runs += 1;
+            hub.runs
+        };
+        let feed = self.clone();
+        Reporter::new(move |status| {
+            feed.publish(&Event::Status {
+                run,
+                line: status.line,
+                progress: status.progress,
+                state: status.state,
+                at: now(),
+            });
+        })
     }
 
     fn lock(&self) -> MutexGuard<'_, Hub> {
@@ -204,6 +228,34 @@ mod tests {
         assert_eq!(numbers, [json!(1), json!(2)]);
         let first: Value = serde_json::from_str(&backlog[0]).unwrap();
         assert_eq!(first["kind"], "config");
+    }
+
+    #[test]
+    fn each_reporter_is_a_run_of_its_own() {
+        let feed = Feed::default();
+        let first = feed.reporter();
+        let second = feed.reporter();
+        first.running("Downloading", None);
+        second.done("Installed");
+        first.failed("Offline");
+        let runs: Vec<(Value, Value)> = feed
+            .subscribe()
+            .backlog
+            .iter()
+            .map(|text| {
+                let event: Value = serde_json::from_str(text).unwrap();
+                (event["run"].clone(), event["state"].clone())
+            })
+            .collect();
+        assert_eq!(
+            runs,
+            [
+                (json!(1), json!("running")),
+                (json!(2), json!("done")),
+                (json!(1), json!("failed")),
+            ]
+        );
+        assert_eq!(feed.state_seq(), 0, "status is not state the page reads");
     }
 
     // Log lines leave the state's number alone, so a read of the state is not

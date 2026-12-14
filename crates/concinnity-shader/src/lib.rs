@@ -201,16 +201,16 @@ struct Dxc {
     id: String,
 }
 
-// Resolved once per process.
-fn resolved() -> &'static Result<Dxc, String> {
-    static DXC: OnceLock<Result<Dxc, String>> = OnceLock::new();
-    DXC.get_or_init(probe_dxc)
+// Kept once found; looked for again while it is not.
+fn resolved() -> Result<&'static Dxc, String> {
+    static DXC: OnceLock<Dxc> = OnceLock::new();
+    locate::kept(&DXC, probe_dxc)
 }
 
 /// The dxc to invoke, or `None` when no candidate answered.
 #[must_use]
 pub fn dxc_path() -> Option<&'static Path> {
-    resolved().as_ref().ok().map(|d| d.path.as_path())
+    resolved().ok().map(|d| d.path.as_path())
 }
 
 /// Whether this host can compile `.hlsl` sources.
@@ -263,8 +263,8 @@ macro_rules! require_tint {
 
 /// Why no candidate answered, or `None` when one did.
 #[must_use]
-pub fn unavailable_reason() -> Option<&'static str> {
-    resolved().as_ref().err().map(String::as_str)
+pub fn unavailable_reason() -> Option<String> {
+    resolved().err()
 }
 
 /// Identifies the compiler for the renderer's content-addressed shader cache.
@@ -278,7 +278,7 @@ pub fn unavailable_reason() -> Option<&'static str> {
 /// artifact also depends on Tint, which this id does not identify.
 #[must_use]
 pub fn compiler_id() -> &'static str {
-    resolved().as_ref().map_or("dxc", |d| d.id.as_str())
+    resolved().map_or("dxc", |d| d.id.as_str())
 }
 
 // The `<major>.<minor> <commit>` in a `--version` line such as
@@ -368,10 +368,7 @@ fn with_scratch<T>(
     work_dir: &Path,
     f: impl FnOnce(&Path, &Path) -> Result<T, String>,
 ) -> Result<T, String> {
-    let dxc = match resolved() {
-        Ok(found) => found.path.as_path(),
-        Err(message) => return Err(message.clone()),
-    };
+    let dxc = resolved()?.path.as_path();
     in_scratch(work_dir, |scratch| f(dxc, scratch))
 }
 

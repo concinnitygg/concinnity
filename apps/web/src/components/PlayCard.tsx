@@ -1,5 +1,5 @@
 // One card on the home page: what it plays, how that is going, and the buttons
-// that play it, benchmark it and stop it.
+// that play it, benchmark it and stop it, or download a tool it lacks.
 
 import { actionOf, type Card, type Mode, type Phase } from "../views/play";
 
@@ -14,6 +14,7 @@ export function PlayCard({
   disabled,
   onStart,
   onStop,
+  download,
 }: {
   card: Card;
   phase: Phase;
@@ -25,6 +26,9 @@ export function PlayCard({
   disabled: boolean;
   onStart: (mode: Mode) => void;
   onStop: () => void;
+  // The download that stands in for its buttons while a tool it needs is
+  // missing.
+  download?: { busy: boolean; onClick: () => void };
 }) {
   const button = (mode: Mode) => {
     const action = actionOf(mode, phase, running);
@@ -51,8 +55,22 @@ export function PlayCard({
         <p className="playcard-caption" role="status">{caption}</p>
       </div>
       <div className="playcard-actions">
-        {button("play")}
-        {button("bench")}
+        {download ? (
+          <button
+            type="button"
+            className="playcard-action is-play"
+            aria-busy={download.busy}
+            disabled={download.busy}
+            onClick={download.onClick}
+          >
+            {download.busy ? "Downloading" : "Download"}
+          </button>
+        ) : (
+          <>
+            {button("play")}
+            {button("bench")}
+          </>
+        )}
       </div>
     </article>
   );

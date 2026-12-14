@@ -2,12 +2,12 @@
 //! at the commit this build is pinned to and kept in the tool's per-user
 //! folder, where a session opens it as it does any project.
 
-use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use concinnity_cook::authoring::world::APP_JSONL;
 
+use crate::status::{DownloadLines, Reporter};
 use crate::{download, per_user, vendor};
 
 /// The commit of the demo this build plays.
@@ -16,19 +16,25 @@ const COMMIT: &str = "9d2f1e3f4b384c4dd1e3791085561f1075be8adf";
 // The file in the demo's folder that names the commit the folder holds.
 const MARKER: &str = ".commit";
 
-/// Reaches the demo's project folder, fetching it when needed.
-pub(crate) type Fetch = fn() -> io::Result<PathBuf>;
+/// Reaches the demo's project folder, fetching it when needed and reporting
+/// the download to the reporter.
+pub(crate) type Fetch = fn(&Reporter) -> io::Result<PathBuf>;
 
 /// The demo's project folder, downloaded first unless it already holds the
-/// pinned commit.
+/// pinned commit, reporting the download to `status`.
 ///
 /// # Errors
 ///
 /// When this machine has no per-user directory, the download fails, or the
 /// archive does not hold the application.
-pub(crate) fn fetch() -> io::Result<PathBuf> {
+pub(crate) fn fetch(status: &Reporter) -> io::Result<PathBuf> {
     let folder = per_user::folder()?.join("demo");
-    fetch_into(&folder, download::get)?;
+    fetch_into(&folder, |url| {
+        let mut lines = DownloadLines::start("the demo".to_string(), status);
+        let archive = download::get_reporting(url, &mut |received| lines.received(received))?;
+        status.running("Unpacking the demo", None);
+        Ok(archive)
+    })?;
     Ok(folder)
 }
 
@@ -38,7 +44,7 @@ pub(crate) fn fetch() -> io::Result<PathBuf> {
 fn fetch_into(folder: &Path, get: impl FnOnce(&str) -> io::Result<Vec<u8>>) -> io::Result<()> {
     // Held until the folder is whole, so a process that fetches meanwhile
     // waits and then finds it, rather than unpacking over this one.
-    let _lock = lock(&folder.with_extension("lock"))?;
+    let _lock = vendor::lock(&folder.with_extension("lock"))?;
     if fetched(folder) {
         return Ok(());
     }
@@ -46,23 +52,6 @@ fn fetch_into(folder: &Path, get: impl FnOnce(&str) -> io::Result<Vec<u8>>) -> i
     let archive = get(&url)?;
     vendor::unpack(&archive, &url, APP_JSONL, folder, None).map_err(io::Error::other)?;
     std::fs::write(folder.join(MARKER), COMMIT)
-}
-
-// Hold the file at `path` locked for as long as the returned file is open,
-// waiting for a process that holds it.
-fn lock(path: &Path) -> io::Result<File> {
-    let at = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", path.display()));
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(at)?;
-    }
-    let file = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path)
-        .map_err(at)?;
-    file.lock().map_err(at)?;
-    Ok(file)
 }
 
 fn fetched(folder: &Path) -> bool {
@@ -129,7 +118,7 @@ mod tests {
     fn a_fetch_waits_for_one_under_way_and_then_finds_its_demo() {
         let dir = TempTree::new();
         let folder = dir.join("demo");
-        let held = lock(&folder.with_extension("lock")).unwrap();
+        let held = vendor::lock(&folder.with_extension("lock")).unwrap();
         let (asked, asks) = std::sync::mpsc::channel();
         let waiting = std::thread::spawn(move || {
             fetch_into(&folder, |_| {

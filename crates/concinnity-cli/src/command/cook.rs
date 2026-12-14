@@ -1,16 +1,22 @@
 use crate::command::Target;
+use crate::status::Reporter;
 
 pub(crate) use crate::build_status::Verbosity;
 
 /// Compile the file `target` names to binary blobs and write `cook-lock.json`,
 /// showing each step's progress as it runs and the warnings the build raises.
 pub(crate) fn cook(target: Target<'_>, verbosity: Verbosity) -> std::io::Result<()> {
-    cook_path(&target.resolve()?, verbosity)
+    cook_path(&target.resolve()?, verbosity, &Reporter::none())
 }
 
-/// Compile the file at `path` the way [`cook`] does.
-pub(crate) fn cook_path(path: &std::path::Path, verbosity: Verbosity) -> std::io::Result<()> {
-    crate::authoring::build_world_file_as(path, path, verbosity)
+/// Compile the file at `path` the way [`cook`] does, reporting its stages to
+/// `status`.
+pub(crate) fn cook_path(
+    path: &std::path::Path,
+    verbosity: Verbosity,
+    status: &Reporter,
+) -> std::io::Result<()> {
+    crate::authoring::build_world_file_as(path, path, verbosity, status)
 }
 
 #[cfg(test)]

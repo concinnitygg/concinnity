@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY, errorCount, MAX_LOGS, reduce, type EventBody, type FeedState } from "./feed";
+import { EMPTY, errorCount, MAX_LOGS, MAX_STATUSES, reduce, type EventBody, type FeedState } from "./feed";
 
 // `events` folded in, numbered from `first`.
 function fold(events: EventBody[], state: FeedState = EMPTY, first = 1): FeedState {
@@ -38,6 +38,25 @@ describe("reduce", () => {
     expect(fresh.session?.world).toBe("app.jsonl");
     expect(fresh.config).toEqual({ mcp: false });
     expect(fresh.projects).toEqual(["/work/arena"]);
+  });
+});
+
+describe("status", () => {
+  const status = (run: number, line: string): EventBody => ({
+    kind: "status",
+    run,
+    line,
+    progress: null,
+    state: "running",
+    at: 1,
+  });
+
+  it("keeps the most recent status lines, and a fresh link forgets them", () => {
+    const lines = Array.from({ length: MAX_STATUSES + 1 }, (_, n) => status(1, `line ${n}`));
+    const state = fold(lines);
+    expect(state.statuses).toHaveLength(MAX_STATUSES);
+    expect(state.statuses[0]).toMatchObject({ seq: 2, run: 1, line: "line 1" });
+    expect(reduce(state, { type: "fresh" }).statuses).toEqual([]);
   });
 });
 

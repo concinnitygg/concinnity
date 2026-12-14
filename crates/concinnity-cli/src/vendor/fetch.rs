@@ -7,13 +7,42 @@
 use std::path::{Path, PathBuf};
 
 use super::component::{Component, Source};
-use super::files::file_name;
+use super::files::lock;
 use super::host::Host;
-use super::{Failure, Result, fail, process, unpack};
-use crate::download::{get, sha256_hex};
+use super::{Context, Failure, Result, fail, process, unpack};
+use crate::download::{Received, get_reporting, sha256_hex};
+
+/// What a fetch reports as it goes.
+#[derive(Debug)]
+pub(crate) enum Note<'a> {
+    /// The pinned release was installed already.
+    Present {
+        dir: &'a Path,
+    },
+    Downloading {
+        url: &'a str,
+    },
+    Received(Received),
+    /// The archive matched its pin, and is being unpacked.
+    Unpacking {
+        bytes: u64,
+        digest: &'a str,
+        pinned: bool,
+    },
+    /// A library keeps its debug information, since it could not be stripped.
+    Unstripped {
+        library: &'a str,
+        why: &'a Failure,
+    },
+    Installed {
+        dir: &'a Path,
+    },
+}
 
 /// Download `component`'s release for `host` and install it under `vendor`,
-/// unless it is installed already and `force` is off. Returns its directory.
+/// unless it is installed already and `force` is off, telling `note` how it
+/// goes. Returns its directory. A fetch of the same release by another thread
+/// or process is waited for.
 ///
 /// # Errors
 ///
@@ -24,46 +53,37 @@ pub(crate) fn fetch(
     host: Host,
     vendor: &Path,
     force: bool,
+    note: &mut dyn FnMut(Note<'_>),
 ) -> Result<PathBuf> {
-    let name = component.name;
     let Source { url, keep } = (component.source)(host);
     let target = component.install_dir(vendor, host);
-    let payload = (component.payload)(host);
+    let lock_file = vendor.join(format!(".{}-{}.lock", component.name, host.slug()));
+    let _held = lock(&lock_file).context("lock")?;
     if component.installed(vendor, host) && !force {
-        println!(
-            "{name}: already vendored, {} ({})",
-            file_name(&target),
-            component.release
-        );
+        note(Note::Present { dir: &target });
         return Ok(target);
     }
 
-    println!("{name}: downloading {url}");
-    let archive = get(&url).map_err(|e| Failure(e.to_string()))?;
+    note(Note::Downloading { url: &url });
+    let archive = get_reporting(&url, &mut |received| note(Note::Received(received)))
+        .map_err(|e| Failure(e.to_string()))?;
     let digest = sha256_hex(&archive);
     if let Some(reason) = digest_error(component.sha256, host, &digest) {
         return fail(format!("{url}: {reason}"));
     }
-    let state = if component.sha256.is_some() {
-        "pinned"
-    } else {
-        "unpinned"
-    };
-    #[expect(clippy::cast_precision_loss, reason = "a size to one decimal")]
-    let megabytes = archive.len() as f64 / 1e6;
-    println!("  {megabytes:.1} MB, sha256 {digest} ({state})");
+    note(Note::Unpacking {
+        bytes: archive.len() as u64,
+        digest: &digest,
+        pinned: component.sha256.is_some(),
+    });
 
-    unpack(&archive, &url, payload, &target, keep)?;
+    unpack(&archive, &url, (component.payload)(host), &target, keep)?;
     for library in component.strip {
-        if let Err(kept) = process::strip_debug(&target.join(library)) {
-            println!("  {library} keeps its debug information: {kept}");
+        if let Err(why) = process::strip_debug(&target.join(library)) {
+            note(Note::Unstripped { library, why: &why });
         }
     }
-    println!(
-        "{name}: vendored {} ({})",
-        target.display(),
-        component.release
-    );
+    note(Note::Installed { dir: &target });
     Ok(target)
 }
 
