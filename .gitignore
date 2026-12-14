@@ -4,6 +4,7 @@
 !/.git*
 
 /dist/
+/apps/marketing/dist/
 /crates/concinnity-cli/ui/dist/
 /logs/
 /out/
