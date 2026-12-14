@@ -1,6 +1,7 @@
 //! Where to look for the shader tools, `dxc` and `tint`, in order.
 //!
-//! The tool's directory beside the running executable, then the releases
+//! The tool's directory beside the running executable or in the release the
+//! dev CLI named, then the releases
 //! vendored in the directory the dev CLI named, then those under the checkout's
 //! `vendor/`, then PATH; dxc tries `$VULKAN_SDK/bin` last. `cn vendor`
 //! pins one dxc release, so a given revision compiles its shaders with a given
@@ -41,6 +42,14 @@ pub(crate) const TINT: Tool = Tool {
 include!(concat!(env!("OUT_DIR"), "/workspace_root.rs"));
 
 static VENDOR_DIR: OnceLock<PathBuf> = OnceLock::new();
+static RELEASE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Look for the shader tools a release ships in `release` too, right after
+/// beside the running executable, for the life of the process. Only the first
+/// call counts.
+pub fn use_release_dir(release: &Path) {
+    let _first = RELEASE_DIR.set(release.to_path_buf());
+}
 
 /// Look for the shader tools among the releases vendored in `vendor` before
 /// any other vendored release, for the life of the process. Call it before the
@@ -107,7 +116,11 @@ impl Tool {
                     .map_or_else(Vec::new, |dir| self.vendored(dir)),
             );
         }
-        self.ordered(exe_dir().as_deref(), vendored)
+        let beside: Vec<PathBuf> = exe_dir()
+            .into_iter()
+            .chain(RELEASE_DIR.get().cloned())
+            .collect();
+        self.ordered(&beside, vendored)
     }
 
     // Every vendored release for this machine under `vendor`, newest first.
@@ -117,9 +130,11 @@ impl Tool {
 
     // Split from `candidates` so the order is testable without the running
     // machine's `vendor/` or where the test binary happens to sit.
-    fn ordered(&self, exe_dir: Option<&Path>, vendored: Vec<PathBuf>) -> Vec<PathBuf> {
-        let mut found = Vec::new();
-        found.extend(exe_dir.map(|dir| dir.join(self.name).join("bin").join(self.exe)));
+    fn ordered(&self, beside: &[PathBuf], vendored: Vec<PathBuf>) -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = beside
+            .iter()
+            .map(|dir| dir.join(self.name).join("bin").join(self.exe))
+            .collect();
         found.extend(vendored);
         found.push(PathBuf::from(self.exe));
         found
@@ -195,21 +210,23 @@ mod tests {
     #[test]
     fn what_sits_beside_the_binaries_leads_then_vendor_then_path_then_the_vulkan_sdk() {
         let exe = PathBuf::from("/apps/game");
+        let release = PathBuf::from("/home/me/.local/share/concinnity/release");
         let vendored = PathBuf::from("/checkout/vendor/dxc-1.9.2607-linux-x86_64/bin").join(EXE);
         let found = dxc_ordered(
-            DXC.ordered(Some(&exe), vec![vendored.clone()]),
+            DXC.ordered(&[exe.clone(), release.clone()], vec![vendored.clone()]),
             Some("/sdk/vulkan"),
         );
         assert_eq!(
             found,
             [
                 exe.join("dxc").join("bin").join(EXE),
+                release.join("dxc").join("bin").join(EXE),
                 vendored,
                 PathBuf::from(EXE),
                 Path::new("/sdk/vulkan").join("bin").join(EXE),
             ]
         );
-        assert_eq!(DXC.ordered(None, Vec::new()), [PathBuf::from(EXE)]);
+        assert_eq!(DXC.ordered(&[], Vec::new()), [PathBuf::from(EXE)]);
     }
 
     #[test]
@@ -226,7 +243,7 @@ mod tests {
         let exe = PathBuf::from("/apps/game");
         let vendored = PathBuf::from("/checkout/vendor/tint-1.0-linux-x86_64/bin").join(TINT.exe);
         assert_eq!(
-            TINT.ordered(Some(&exe), vec![vendored.clone()]),
+            TINT.ordered(std::slice::from_ref(&exe), vec![vendored.clone()]),
             [
                 exe.join("tint").join("bin").join(TINT.exe),
                 vendored,

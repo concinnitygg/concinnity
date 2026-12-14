@@ -19,10 +19,21 @@ On Windows, in PowerShell:
 irm https://concinnity.gg/install.ps1 | iex
 ```
 
-| Platform     | Installs to                     | Adds it to `PATH` in                                                         |
-| ------------ | ------------------------------- | ---------------------------------------------------------------------------- |
-| macOS, Linux | `~/.local/share/concinnity/bin` | `~/.zshrc`, `~/.bashrc` (`~/.bash_profile` on macOS) or fish's `config.fish` |
-| Windows      | `%LOCALAPPDATA%\concinnity\bin` | The user `PATH`                                                              |
+It puts `cn` in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows) and the
+rest of the release in `~/.local/share/concinnity/release`
+(`%USERPROFILE%\.local\share\concinnity\release` on Windows). When
+`~/.local/bin` is not on your `PATH`, it adds it: on Windows to the user `PATH`,
+and on macOS and Linux with one line in `~/.zshrc`, `~/.bashrc`
+(`~/.bash_profile` on macOS) or fish's `config.fish`. To leave `PATH` alone,
+pass `--no-modify-path` (`-NoModifyPath` on Windows):
+
+```sh
+curl -fsSL https://concinnity.gg/install.sh | bash -s -- --no-modify-path
+```
+
+```powershell
+& ([scriptblock]::Create((irm https://concinnity.gg/install.ps1))) -NoModifyPath
+```
 
 To install a specific release, such as a pre-release, pass its version:
 
@@ -34,10 +45,10 @@ curl -fsSL https://concinnity.gg/install.sh | bash -s 0.20.1
 & ([scriptblock]::Create((irm https://concinnity.gg/install.ps1))) 0.20.1
 ```
 
-To uninstall, delete the install directory and remove it from your `PATH`: on
-macOS and Linux, delete the `# Concinnity` line and the line after it from your
-shell startup file; on Windows, remove the directory from the user `PATH` in
-Environment Variables.
+To uninstall, delete `cn` from `~/.local/bin` and the
+`~/.local/share/concinnity` folder. On macOS and Linux, also delete the line
+ending in `# Added by the Concinnity installer` from your shell startup file if
+you no longer want `~/.local/bin` on your `PATH`.
 
 ## From a release
 

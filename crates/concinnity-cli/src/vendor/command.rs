@@ -29,8 +29,7 @@ pub(crate) fn vendor_root() -> Option<PathBuf> {
 /// The vendor directory for a tool working on `start`: the workspace enclosing
 /// it, else the per-user one.
 pub(crate) fn vendor_root_from(start: &Path) -> Option<PathBuf> {
-    let base = concinnity_host::store::paths::per_user_base();
-    root::vendor_root(start, base.as_deref())
+    root::vendor_root(start, crate::per_user::dir().as_deref())
 }
 
 /// The staged runtime directory, if `cn vendor` staged one, held against
@@ -49,8 +48,7 @@ pub(crate) fn staged_runtime() -> io::Result<Option<runtime::HeldRuntime>> {
 
 // The staged runtime directory for a tool working on `start`.
 fn staged_runtime_from(start: &Path) -> Option<PathBuf> {
-    let base = concinnity_host::store::paths::per_user_base();
-    runtime::staged_for(start, base.as_deref())
+    runtime::staged_for(start, crate::per_user::dir().as_deref())
 }
 
 /// Have the renderer load the staged runtime libraries. Called before anything
@@ -69,9 +67,12 @@ fn use_staged_runtime_from(start: &Path) {
     }
 }
 
-/// Have the shader compiler look for the tools vendored here first. Called
-/// before anything compiles a shader.
+/// Have the shader compiler look for the tools vendored here first, and in
+/// the installed release. Called before anything compiles a shader.
 pub(crate) fn use_vendored_tools() {
+    if let Some(release) = crate::release_files::installed_dir() {
+        concinnity_shader::use_release_dir(&release);
+    }
     if let Ok(cwd) = std::env::current_dir() {
         use_vendored_tools_from(&cwd);
     }

@@ -6,12 +6,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The vendor directory for a tool started in `cwd`: `vendor/` beside the
-/// manifest of the nearest enclosing Cargo workspace, else `concinnity/vendor`
-/// under `per_user_base`. `None` when neither exists.
-pub(crate) fn vendor_root(cwd: &Path, per_user_base: Option<&Path>) -> Option<PathBuf> {
+/// manifest of the nearest enclosing Cargo workspace, else `vendor/` in the
+/// tool's per-user folder `tool_dir`. `None` when neither exists.
+pub(crate) fn vendor_root(cwd: &Path, tool_dir: Option<&Path>) -> Option<PathBuf> {
     workspace_root(cwd)
         .map(|root| root.join("vendor"))
-        .or_else(|| per_user_base.map(|base| base.join("concinnity").join("vendor")))
+        .or_else(|| tool_dir.map(|dir| dir.join("vendor")))
 }
 
 // The nearest ancestor of `start` whose manifest declares a workspace.
@@ -60,7 +60,7 @@ mod tests {
         let base = dir.path().join("user");
         assert_eq!(
             vendor_root(&project, Some(&base)),
-            Some(base.join("concinnity").join("vendor"))
+            Some(base.join("vendor"))
         );
         assert_eq!(vendor_root(&project, None), None);
     }

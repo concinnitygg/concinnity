@@ -45,13 +45,9 @@ pub(super) fn normalize_platform(p: &str) -> &str {
     }
 }
 
-// Locate the runtime player that ships beside this executable.
+// Locate the runtime player that ships with this `cn`.
 pub(super) fn runtime_binary_path() -> io::Result<PathBuf> {
-    let exe = std::env::current_exe()?;
-    let dir = exe
-        .parent()
-        .ok_or_else(|| io::Error::other("cannot locate this executable's directory"))?;
-    let path = dir.join(exe_file_name("concinnity"));
+    let path = crate::release_files::find(&exe_file_name("concinnity"))?;
     if path.exists() {
         Ok(path)
     } else {
@@ -59,7 +55,7 @@ pub(super) fn runtime_binary_path() -> io::Result<PathBuf> {
             io::ErrorKind::NotFound,
             format!(
                 "runtime player not found at {} -- the `concinnity` player must sit \
-                 beside this executable (in a dev checkout, build it with `cargo build`)",
+                 beside this executable or in the installed release (in a dev checkout, build it with `cargo build`)",
                 path.display()
             ),
         ))
