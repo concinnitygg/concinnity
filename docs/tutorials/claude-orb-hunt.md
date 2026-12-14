@@ -27,6 +27,7 @@ cd OrbHunt
 The `--claude` argument installs a skill that teaches Claude how to use
 Concinnity. In a folder that already holds an application, running
 `cn install-skill claude` there installs the skill too.
+To use Codex instead, see the [Codex Pong tutorial](codex-pong.md).
 
 ## Start Claude Code
 

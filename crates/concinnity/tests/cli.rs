@@ -836,6 +836,49 @@ fn install_skill_claude_writes_the_skill_without_an_application() {
     assert!(stdout(&out).contains("up to date"), "{}", stdout(&out));
 }
 
+// `--codex` writes the Codex skill beside an existing application, naming its
+// own refresh command.
+#[test]
+fn init_with_codex_writes_the_skill_beside_an_existing_application() {
+    let project = Project::empty();
+    project.write("apps/hello.jsonl", HELLO_APP);
+
+    let out = project.cn(&["init", "--codex"]);
+    expect_ok(&out, "cn init --codex");
+    let skill = std::fs::read_to_string(project.path().join(".agents/skills/concinnity/SKILL.md"))
+        .expect("no skill written");
+    assert!(skill.starts_with("---\nname: concinnity\n"), "{skill}");
+    assert!(skill.contains("`cn install-skill codex`"), "{skill}");
+    assert!(!project.path().join(".claude").exists());
+    assert!(stdout(&out).contains("skipping init"), "{}", stdout(&out));
+
+    let out = project.cn(&["init", "--codex"]);
+    expect_ok(&out, "cn init --codex again");
+    assert!(stdout(&out).contains("up to date"), "{}", stdout(&out));
+}
+
+// `install-skill codex` installs the skill in any directory, application or
+// not, and a second run leaves it as it is.
+#[test]
+fn install_skill_codex_writes_the_skill_without_an_application() {
+    let project = Project::empty();
+
+    let out = project.cn(&["install-skill", "codex"]);
+    expect_ok(&out, "cn install-skill codex");
+    assert!(stdout(&out).contains("Created"), "{}", stdout(&out));
+    assert!(
+        project
+            .path()
+            .join(".agents/skills/concinnity/SKILL.md")
+            .is_file()
+    );
+    assert!(!project.path().join("app.jsonl").exists());
+
+    let out = project.cn(&["install-skill", "codex"]);
+    expect_ok(&out, "cn install-skill codex again");
+    assert!(stdout(&out).contains("up to date"), "{}", stdout(&out));
+}
+
 // One page goes to stdout, and nothing is written.
 #[test]
 fn docs_prints_one_topic() {
@@ -866,6 +909,22 @@ fn new_scaffolds_and_builds_a_fresh_project() {
         "{app}"
     );
     assert!(stdout(&out).contains("Created"), "{}", stdout(&out));
+}
+
+// `--claude` and `--codex` together give a new project both agents' skills.
+#[test]
+fn new_with_both_skill_flags_writes_both_skills() {
+    let project = Project::empty();
+    let target = project.path().join("agents");
+    let target_arg = target.to_string_lossy().into_owned();
+
+    let out = project.cn(&["new", &target_arg, "--claude", "--codex"]);
+    expect_ok(&out, "cn new --claude --codex");
+    assert!(target.join("app.jsonl").is_file());
+    for dir in [".claude", ".agents"] {
+        let skill = target.join(dir).join("skills/concinnity/SKILL.md");
+        assert!(skill.is_file(), "no skill at {}", skill.display());
+    }
 }
 
 // A pre-existing but empty directory is a valid target: only an existing

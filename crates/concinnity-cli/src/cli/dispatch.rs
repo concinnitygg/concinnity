@@ -3,7 +3,7 @@
 // belongs on the other side of it, where the `concinnity` package's
 // `tests/cli.rs` and this crate's own tests can reach it.
 
-use super::value_enums::{RunPlatformArg, SkillTargetArg};
+use super::value_enums::RunPlatformArg;
 use super::{Cli, Commands};
 use crate::api::Hosting;
 use crate::command;
@@ -54,8 +54,8 @@ pub(super) fn dispatch(
         crate::vendor::use_staged_runtime();
     }
     match &cli.command {
-        Commands::Init(args) => command::init(args.claude.enabled),
-        Commands::New(args) => command::new(Path::new(&args.path), args.claude.enabled),
+        Commands::Init(args) => command::init(&args.skills.targets()),
+        Commands::New(args) => command::new(Path::new(&args.path), &args.skills.targets()),
         Commands::Cook(args) => command::cook(
             args.target.target(),
             if args.verbose {
@@ -86,9 +86,7 @@ pub(super) fn dispatch(
         Commands::List(args) => command::list(args.target.target(), args.expanded, args.systems),
         Commands::Explain(args) => command::explain(&args.id, args.target.target()),
         Commands::Docs(args) => command::docs(args.topic.as_deref(), args.search.as_deref()),
-        Commands::InstallSkill(args) => match args.target {
-            SkillTargetArg::Claude => command::write_claude_skill(Path::new(".")),
-        },
+        Commands::InstallSkill(args) => command::write_skill(Path::new("."), args.target.into()),
         Commands::Export(args) => command::export::export(&ExportOptions {
             target: args.target.target(),
             name: args.name.clone(),

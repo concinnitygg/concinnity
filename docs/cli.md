@@ -15,17 +15,19 @@ Create a new application in the current directory
 Writes a starter application to `app.jsonl`, named after the
 directory, and a `.gitignore` for what the tools write, and cooks it.
 A directory that already holds an application is left alone.
-`--claude` also installs the Claude Code skill, as `install-skill
-claude` does.
+`--claude` and `--codex` also install the skill for Claude Code or
+Codex, as `install-skill` does.
 
 ```sh
 cn init
 cn init --claude
+cn init --codex
 ```
 
 Usage: `cn init [OPTIONS]`
 
 - `--claude`: Also install a skill that teaches Claude Code how to use Concinnity.
+- `--codex`: Also install a skill that teaches Codex how to use Concinnity.
 
 ## `cn new`
 
@@ -39,12 +41,14 @@ refused.
 ```sh
 cn new my-app
 cn new my-app --claude
+cn new my-app --codex
 ```
 
 Usage: `cn new [OPTIONS] <PATH>`
 
 - `<PATH>`: Directory to create the project in.
 - `--claude`: Also install a skill that teaches Claude Code how to use Concinnity.
+- `--codex`: Also install a skill that teaches Codex how to use Concinnity.
 
 ## `cn cook`
 
@@ -295,11 +299,12 @@ Run it again after upgrading to refresh the skill.
 
 ```sh
 cn install-skill claude
+cn install-skill codex
 ```
 
 Usage: `cn install-skill [OPTIONS] <TARGET>`
 
-- `<TARGET>`: The coding agent to write the skill for. One of `claude`.
+- `<TARGET>`: The coding agent to write the skill for. One of `claude`, `codex`.
 
 ## `cn export`
 

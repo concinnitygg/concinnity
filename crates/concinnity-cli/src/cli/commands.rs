@@ -5,7 +5,7 @@ use concinnity_engine::launch::LaunchArgs;
 
 use super::launch_args::{BenchScope, HostScope, LaunchArgsArg, RunScope};
 use super::value_enums::{BundleFormatArg, RunPlatformArg, SkillTargetArg};
-use crate::command::Target;
+use crate::command::{SkillTarget, Target};
 
 /// Where `cn export` writes when no `--out` is given.
 pub(crate) const DEFAULT_EXPORT_DIR: &str = "dist";
@@ -20,12 +20,13 @@ pub(crate) enum Commands {
     /// Writes a starter application to `app.jsonl`, named after the
     /// directory, and a `.gitignore` for what the tools write, and cooks it.
     /// A directory that already holds an application is left alone.
-    /// `--claude` also installs the Claude Code skill, as `install-skill
-    /// claude` does.
+    /// `--claude` and `--codex` also install the skill for Claude Code or
+    /// Codex, as `install-skill` does.
     ///
     /// ```sh
     /// cn init
     /// cn init --claude
+    /// cn init --codex
     /// ```
     #[command(name = "init", verbatim_doc_comment)]
     Init(InitArgs),
@@ -40,6 +41,7 @@ pub(crate) enum Commands {
     /// ```sh
     /// cn new my-app
     /// cn new my-app --claude
+    /// cn new my-app --codex
     /// ```
     #[command(name = "new", verbatim_doc_comment)]
     New(NewArgs),
@@ -190,6 +192,7 @@ pub(crate) enum Commands {
     ///
     /// ```sh
     /// cn install-skill claude
+    /// cn install-skill codex
     /// ```
     #[command(name = "install-skill", verbatim_doc_comment)]
     InstallSkill(InstallSkillArgs),
@@ -467,7 +470,7 @@ pub(crate) struct InstallSkillArgs {
 #[derive(Debug, clap::Args)]
 pub(crate) struct InitArgs {
     #[command(flatten)]
-    pub(crate) claude: ClaudeArg,
+    pub(crate) skills: SkillFlags,
 }
 
 #[derive(Debug, clap::Args)]
@@ -476,14 +479,31 @@ pub(crate) struct NewArgs {
     pub(crate) path: String,
 
     #[command(flatten)]
-    pub(crate) claude: ClaudeArg,
+    pub(crate) skills: SkillFlags,
 }
 
 #[derive(Debug, clap::Args)]
-pub(crate) struct ClaudeArg {
+pub(crate) struct SkillFlags {
     /// Also install a skill that teaches Claude Code how to use Concinnity
-    #[arg(long = "claude")]
-    pub(crate) enabled: bool,
+    #[arg(long)]
+    pub(crate) claude: bool,
+
+    /// Also install a skill that teaches Codex how to use Concinnity
+    #[arg(long)]
+    pub(crate) codex: bool,
+}
+
+impl SkillFlags {
+    /// The agents whose skill to install, in a fixed order.
+    pub(crate) fn targets(&self) -> Vec<SkillTarget> {
+        [
+            (self.claude, SkillTarget::Claude),
+            (self.codex, SkillTarget::Codex),
+        ]
+        .into_iter()
+        .filter_map(|(on, target)| on.then_some(target))
+        .collect()
+    }
 }
 
 #[derive(Debug, clap::Args)]
@@ -874,16 +894,21 @@ mod tests {
     }
 
     #[test]
-    fn init_takes_only_the_claude_flag() {
-        let claude = |argv: &[&str]| {
+    fn init_takes_only_the_skill_flags() {
+        let targets = |argv: &[&str]| {
             let cli = Cli::try_parse_from(argv).unwrap();
             let Commands::Init(a) = &cli.command else {
                 panic!("expected init");
             };
-            a.claude.enabled
+            a.skills.targets()
         };
-        assert!(!claude(&["cn", "init"]));
-        assert!(claude(&["cn", "init", "--claude"]));
+        assert_eq!(targets(&["cn", "init"]), []);
+        assert_eq!(targets(&["cn", "init", "--claude"]), [SkillTarget::Claude]);
+        assert_eq!(targets(&["cn", "init", "--codex"]), [SkillTarget::Codex]);
+        assert_eq!(
+            targets(&["cn", "init", "--codex", "--claude"]),
+            [SkillTarget::Claude, SkillTarget::Codex]
+        );
         assert!(Cli::try_parse_from(["cn", "init", "extra"]).is_err());
     }
 
@@ -895,17 +920,20 @@ mod tests {
             panic!("expected new");
         };
         assert_eq!(a.path, "my-app");
-        assert!(!a.claude.enabled);
+        assert_eq!(a.skills.targets(), []);
     }
 
     #[test]
-    fn new_takes_the_claude_flag() {
-        let cli = Cli::try_parse_from(["cn", "new", "my-app", "--claude"]).unwrap();
+    fn new_takes_the_skill_flags() {
+        let cli = Cli::try_parse_from(["cn", "new", "my-app", "--claude", "--codex"]).unwrap();
         let Commands::New(a) = &cli.command else {
             panic!("expected new");
         };
         assert_eq!(a.path, "my-app");
-        assert!(a.claude.enabled);
+        assert_eq!(
+            a.skills.targets(),
+            [SkillTarget::Claude, SkillTarget::Codex]
+        );
     }
 
     // Every command that reads one file takes the same optional `--file` or
@@ -1065,8 +1093,13 @@ mod tests {
             panic!("expected install-skill");
         };
         assert_eq!(a.target, SkillTargetArg::Claude);
+        let cli = Cli::try_parse_from(["cn", "install-skill", "codex"]).unwrap();
+        let Commands::InstallSkill(a) = &cli.command else {
+            panic!("expected install-skill");
+        };
+        assert_eq!(a.target, SkillTargetArg::Codex);
         assert!(Cli::try_parse_from(["cn", "install-skill"]).is_err());
-        assert!(Cli::try_parse_from(["cn", "install-skill", "codex"]).is_err());
+        assert!(Cli::try_parse_from(["cn", "install-skill", "copilot"]).is_err());
     }
 
     #[test]

@@ -111,5 +111,5 @@ cn bench --stop-at 6 --screenshot-at 5:shot.png
 
 That saves the frame five seconds in to `screenshots/shot.png`.
 
-Written by cn {version}. Run `cn install-skill claude` to
+Written by cn {version}. Run `cn install-skill {target}` to
 refresh it after upgrading.

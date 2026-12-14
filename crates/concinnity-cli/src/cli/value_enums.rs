@@ -1,5 +1,6 @@
 // The argv mirrors of engine types. The value-enum derives live here so no
 // layer below the command line carries a clap dependency.
+use crate::command::SkillTarget;
 use crate::command::export::BundleFormat;
 
 // Where `run` runs an application other than this machine's own window.
@@ -12,6 +13,16 @@ pub(crate) enum RunPlatformArg {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum SkillTargetArg {
     Claude,
+    Codex,
+}
+
+impl From<SkillTargetArg> for SkillTarget {
+    fn from(t: SkillTargetArg) -> Self {
+        match t {
+            SkillTargetArg::Claude => Self::Claude,
+            SkillTargetArg::Codex => Self::Codex,
+        }
+    }
 }
 
 // The argv face of the export `BundleFormat`.
