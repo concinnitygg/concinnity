@@ -160,7 +160,14 @@ function Install-Concinnity([string]$Version, [bool]$ModifyPath) {
         $cnOld = Join-Path $bin '.cn.old.exe'
         if (Test-Path -LiteralPath $cnOld) { Remove-Item -LiteralPath $cnOld -Force -ErrorAction SilentlyContinue }
         if (Test-Path -LiteralPath $cn) { Move-Item -LiteralPath $cn -Destination $cnOld -Force }
-        Copy-Item -LiteralPath $stagedCn -Destination $cn
+        try {
+            Copy-Item -LiteralPath $stagedCn -Destination $cn
+        } catch {
+            if ((Test-Path -LiteralPath $cnOld) -and -not (Test-Path -LiteralPath $cn)) {
+                Move-Item -LiteralPath $cnOld -Destination $cn
+            }
+            throw "Could not copy cn.exe into $bin`: $($_.Exception.Message)"
+        }
         if (Test-Path -LiteralPath $cnOld) { Remove-Item -LiteralPath $cnOld -Force -ErrorAction SilentlyContinue }
     } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
@@ -174,6 +181,7 @@ function Install-Concinnity([string]$Version, [bool]$ModifyPath) {
     Write-Host ''
 
     $notes = @()
+    $pathChanged = $false
 
     # The user PATH, read and written as the registry holds it: [Environment]'s
     # accessors expand %VARIABLES% in the stored PATH and save it as a plain string.
@@ -188,18 +196,22 @@ function Install-Concinnity([string]$Version, [bool]$ModifyPath) {
     $legacyEntry = $entries | Where-Object { $_.TrimEnd('\') -eq $legacy -or $_ -eq '%LOCALAPPDATA%\concinnity\bin' }
     if ((Test-ReleaseDir $legacy) -or $legacyEntry) {
         if (Test-ReleaseDir $legacy) { Remove-Item -LiteralPath $legacy -Recurse -Force -ErrorAction SilentlyContinue }
-        $entries = @($entries | Where-Object { $legacyEntry -notcontains $_ })
+        if ($legacyEntry) {
+            $entries = @($entries | Where-Object { $legacyEntry -notcontains $_ })
+            $pathChanged = $true
+        }
         $env:Path = (($env:Path -split ';') | Where-Object { $_ -and $_.TrimEnd('\') -ne $legacy }) -join ';'
         $notes += "  Removed the previous install from $(Get-Shown $legacy)."
     }
 
     $onPath = ($env:Path -split ';' | ForEach-Object { $_.TrimEnd('\') }) -contains $bin
     $inUserPath = ($entries | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') }) -contains $bin
-    if (-not $inUserPath -and $ModifyPath) {
+    if (-not $onPath -and -not $inUserPath -and $ModifyPath) {
         $entries = @($bin) + $entries
+        $pathChanged = $true
         $notes += "  Added $(Get-Shown $bin) to your user PATH."
     }
-    if (($entries -join ';') -ne $userPath) {
+    if ($pathChanged) {
         Set-ItemProperty -Path 'HKCU:\Environment' -Name 'Path' -Value ($entries -join ';') -Type ExpandString
         # Setting any user variable through [Environment] broadcasts the
         # change, so new terminals pick up the PATH without signing out.

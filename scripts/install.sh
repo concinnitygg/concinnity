@@ -33,6 +33,9 @@ else
 fi
 
 say() { printf '%s\n' "$*"; }
+# A line under the summary, with a blank line after the last one.
+NOTED=0
+note() { say "  $*"; NOTED=1; }
 err() { printf '%serror:%s %s\n' "$RED" "$ERR_RESET" "$*" >&2; exit 1; }
 need() { command -v "$1" > /dev/null 2>&1 || err "$1 is required but was not found${2:+; $2}"; }
 
@@ -131,26 +134,38 @@ add_to_path() {
   local dir=$1 modify=$2 entry rc line
   entry=$(path_entry "$dir")
   if [ -z "$entry" ]; then
-    say "  Add $(tilde "$dir") to your PATH to run ${ACCENT}cn${RESET} from any directory."
+    note "Add $(tilde "$dir") to your PATH to run ${ACCENT}cn${RESET} from any directory."
     return
   fi
   rc=${entry%%$'\t'*}
   line=${entry#*$'\t'}
   if [ "$modify" = 0 ]; then
-    say "  Add $(tilde "$dir") to your PATH to run ${ACCENT}cn${RESET}: echo '$line' >> $(tilde "$rc")"
+    note "Add $(tilde "$dir") to your PATH to run ${ACCENT}cn${RESET}: echo '$line' >> $(tilde "$rc")"
     return
   fi
   if ! { [ -f "$rc" ] && grep -qF "$line" "$rc"; }; then
-    mkdir -p "$(dirname "$rc")"
-    printf '\n%s %s\n' "$line" "$PATH_COMMENT" >> "$rc"
-    say "  Added $(tilde "$dir") to PATH in $(tilde "$rc")."
+    { mkdir -p "$(dirname "$rc")" && printf '\n%s %s\n' "$line" "$PATH_COMMENT" >> "$rc"; } ||
+      err "could not add $(tilde "$dir") to PATH in $rc; add it yourself or pass --no-modify-path"
+    note "Added $(tilde "$dir") to PATH in $(tilde "$rc")."
   fi
-  say "  Open a new terminal to use ${ACCENT}cn${RESET}."
+  note "Open a new terminal to use ${ACCENT}cn${RESET}."
 }
 
 # Temporary: releases up to 0.20 installed to ~/.local/share/concinnity/bin and
 # put it on PATH in the shell's startup file, where it would shadow the new cn.
 # Remove this once those releases are no longer in use.
+# Rewrite `rc` without the `# Concinnity` comment and the old PATH line after
+# it, through the scratch file `scratch`, keeping `rc` itself (and any link to it).
+drop_old_path_line() {
+  awk '
+    /^# Concinnity$/ { held = $0; next }
+    held != "" { if (index($0, ".local/share/concinnity/bin") == 0) print held; held = "" }
+    index($0, ".local/share/concinnity/bin") { next }
+    { print }
+    END { if (held != "") print held }
+  ' "$1" > "$2" && cat "$2" > "$1"
+}
+
 remove_old_install() {
   local old="$HOME/.local/share/concinnity/bin" rc removed=0
   if [ -d "$old" ] && is_release_dir "$old"; then
@@ -161,17 +176,13 @@ remove_old_install() {
     "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"; do
     if ! { [ -f "$rc" ] && grep -qF '.local/share/concinnity/bin' "$rc"; }; then continue; fi
     # Drop the `# Concinnity` comment and the PATH line after it.
-    awk '
-      /^# Concinnity$/ { held = $0; next }
-      held != "" { if (index($0, ".local/share/concinnity/bin") == 0) print held; held = "" }
-      index($0, ".local/share/concinnity/bin") { next }
-      { print }
-      END { if (held != "") print held }
-    ' "$rc" > "$rc.concinnity-tmp" && cat "$rc.concinnity-tmp" > "$rc" && rm -f "$rc.concinnity-tmp"
+    if ! drop_old_path_line "$rc" "$tmp/rc"; then
+      err "could not remove the old Concinnity PATH line from $rc; delete it yourself"
+    fi
     removed=1
   done
   if [ "$removed" = 1 ]; then
-    say "  Removed the previous install from ~/.local/share/concinnity/bin."
+    note "Removed the previous install from ~/.local/share/concinnity/bin."
   fi
 }
 
@@ -201,7 +212,12 @@ main() {
   asset="concinnity-$version-$slug"
   base="https://github.com/$REPO/releases/download/$tag"
   bin="$HOME/.local/bin"
-  data="${XDG_DATA_HOME:-$HOME/.local/share}/concinnity"
+  # cn reads $XDG_DATA_HOME on Linux only.
+  if [ "$(uname -s)" = Linux ] && [ -n "${XDG_DATA_HOME:-}" ]; then
+    data="$XDG_DATA_HOME/concinnity"
+  else
+    data="$HOME/.local/share/concinnity"
+  fi
   release="$data/release"
 
   if [ -e "$release" ] && ! { [ -d "$release" ] && is_release_dir "$release"; }; then
@@ -223,7 +239,7 @@ main() {
   tmp=$(mktemp -d "$data/.install.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
 
-  if [ -t 2 ]; then
+  if [ -t 2 ] && [ "${TERM:-}" != dumb ]; then
     curl -fSL --progress-bar -o "$tmp/$asset.zip" "$base/$asset.zip" ||
       err "could not download $base/$asset.zip; check that release $tag exists and has a $slug build"
     # Clear the finished progress bar.
@@ -257,7 +273,7 @@ main() {
   rm -rf "$release.old"
   # Copied beside the target first, so the rename that replaces cn is atomic
   # even when $bin is on another volume.
-  cp "$tmp/cn" "$bin/.cn.new"
+  cp "$tmp/cn" "$bin/.cn.new" || err "could not copy cn into $bin"
   mv -f "$bin/.cn.new" "$bin/cn" || err "could not move the new cn into $bin"
 
   say "${GREEN}✔${RESET} Concinnity successfully installed!"
@@ -266,18 +282,12 @@ main() {
   say "  Location: $(tilde "$bin/cn")"
   say ""
 
-  local notes
-  notes=$(
-    remove_old_install
-    case ":$PATH:" in
-      *":$bin:"*) ;;
-      *) add_to_path "$bin" "$modify" ;;
-    esac
-  )
-  if [ -n "$notes" ]; then
-    say "$notes"
-    say ""
-  fi
+  remove_old_install
+  case ":$PATH:" in
+    *":$bin:"*) ;;
+    *) add_to_path "$bin" "$modify" ;;
+  esac
+  if [ "$NOTED" = 1 ]; then say ""; fi
   say "  Next: Run ${ACCENT}cn${RESET} to get started"
 }
 

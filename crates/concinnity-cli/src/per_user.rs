@@ -11,8 +11,8 @@ pub(crate) fn dir() -> Option<PathBuf> {
     Some(data_home()?.join("concinnity"))
 }
 
-// `$XDG_DATA_HOME`, else `~/.local/share`, on every Unix, macOS included.
-#[cfg(unix)]
+// `$XDG_DATA_HOME`, else `~/.local/share`, on Linux and the other Unixes.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[expect(
     clippy::disallowed_methods,
     reason = "the XDG base directories are published as environment variables"
@@ -24,8 +24,8 @@ fn data_home() -> Option<PathBuf> {
         .or_else(|| Some(std::env::home_dir()?.join(".local").join("share")))
 }
 
-// `%USERPROFILE%\.local\share`, the same layout as on Unix.
-#[cfg(not(unix))]
+// `~/.local/share` on macOS, and `%USERPROFILE%\.local\share` on Windows.
+#[cfg(any(target_os = "macos", not(unix)))]
 fn data_home() -> Option<PathBuf> {
     Some(std::env::home_dir()?.join(".local").join("share"))
 }

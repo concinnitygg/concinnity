@@ -7,7 +7,7 @@ mod release;
 use std::cmp::Ordering;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::download;
 use crate::vendor::Host;
@@ -33,8 +33,11 @@ pub(crate) fn update() -> io::Result<()> {
     let host = Host::current()
         .ok_or_else(|| io::Error::other("no Concinnity release is built for this machine"))?;
     let beside = crate::release_files::exe_dir()?;
-    let installed = crate::release_files::installed_dir();
-    let rest = release_dir(&beside, installed.as_deref())?;
+    let installed = Installed {
+        bin: crate::release_files::installed_bin_dir(),
+        release: crate::release_files::installed_dir(),
+    };
+    let rest = release_dir(&beside, &installed)?;
     if let Some(root) = install::cargo_root(rest) {
         return Err(io::Error::other(format!(
             "{} was installed by cargo; update cn with \
@@ -118,22 +121,44 @@ fn program(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
 }
 
+// Where the install script puts `cn` and the rest of the release.
+struct Installed {
+    bin: Option<PathBuf>,
+    release: Option<PathBuf>,
+}
+
 // The directory holding the release's files other than `cn`: the one `cn`
 // runs from when the player sits beside it, as in a release zip, else the
-// release the install script put in the tool's folder.
-fn release_dir<'a>(beside: &'a Path, installed: Option<&'a Path>) -> io::Result<&'a Path> {
+// release the install script put in the tool's folder, but only for the `cn`
+// it put in its bin directory.
+fn release_dir<'a>(beside: &'a Path, installed: &'a Installed) -> io::Result<&'a Path> {
     let player = program("concinnity");
     if beside.join(&player).is_file() {
         return Ok(beside);
     }
+    let from_script = installed
+        .bin
+        .as_deref()
+        .is_some_and(|bin| same_dir(bin, beside));
     installed
-        .filter(|dir| dir.join(&player).is_file())
+        .release
+        .as_deref()
+        .filter(|dir| from_script && dir.join(&player).is_file())
         .ok_or_else(|| {
             io::Error::other(format!(
-                "no {player} beside {} or in the installed release; reinstall Concinnity",
+                "{} holds no {player} and is not where the install script puts cn; \
+                 update cn the way it was installed",
                 beside.display()
             ))
         })
+}
+
+// Whether `a` and `b` name one directory, through any link.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
 }
 
 #[cfg(test)]
@@ -199,11 +224,38 @@ mod tests {
         let release = dir.path().join("release");
         fs::create_dir_all(&bin).unwrap();
         fs::create_dir_all(&release).unwrap();
-        assert!(release_dir(&bin, Some(&release)).is_err());
+        let installed = Installed {
+            bin: Some(bin.clone()),
+            release: Some(release.clone()),
+        };
+        assert!(release_dir(&bin, &installed).is_err());
         fs::write(release.join(program("concinnity")), "").unwrap();
-        assert_eq!(release_dir(&bin, Some(&release)).unwrap(), release);
+        assert_eq!(release_dir(&bin, &installed).unwrap(), release);
         fs::write(bin.join(program("concinnity")), "").unwrap();
-        assert_eq!(release_dir(&bin, Some(&release)).unwrap(), bin);
+        assert_eq!(release_dir(&bin, &installed).unwrap(), bin);
+    }
+
+    #[test]
+    fn a_cn_the_install_script_did_not_place_keeps_the_installed_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        let checkout = dir.path().join("target").join("debug");
+        let release = dir.path().join("release");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(&checkout).unwrap();
+        fs::create_dir_all(&release).unwrap();
+        fs::write(release.join(program("concinnity")), "").unwrap();
+        let installed = Installed {
+            bin: Some(bin),
+            release: Some(release),
+        };
+        let refused = release_dir(&checkout, &installed).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("not where the install script puts cn"),
+            "{refused}"
+        );
     }
 
     #[test]

@@ -11,6 +11,12 @@ pub(crate) fn installed_dir() -> Option<PathBuf> {
     Some(crate::per_user::dir()?.join("release"))
 }
 
+/// The directory the install script puts `cn` in, `None` when this machine
+/// has no home directory.
+pub(crate) fn installed_bin_dir() -> Option<PathBuf> {
+    Some(std::env::home_dir()?.join(".local").join("bin"))
+}
+
 /// The directory holding the running `cn`, through any link to it.
 ///
 /// # Errors
