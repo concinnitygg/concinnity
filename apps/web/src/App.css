@@ -291,22 +291,38 @@ select:disabled {
 }
 
 .playcard-art {
+  position: relative;
   display: grid;
   place-items: center;
-  height: 132px;
+  aspect-ratio: 16 / 9;
   background:
     radial-gradient(220px 150px at 50% 125%, rgba(64, 212, 114, 0.32), transparent 70%),
     linear-gradient(180deg, #0a1410, #0f1f17);
   border-bottom: 1px solid var(--border);
 }
 
+/* The preview fills the art, under the ring. */
+.playcard-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 /* A ring that turns while the session starts or stops and breathes while it
-   runs. */
+   runs, and that a preview hides while idle. */
 .playcard-ring {
+  position: relative;
   width: 44px;
   height: 44px;
   border: 1px solid rgba(64, 212, 114, 0.2);
   border-radius: 50%;
+}
+
+.playcard.is-ready .playcard-image + .playcard-ring,
+.playcard.is-waiting .playcard-image + .playcard-ring {
+  visibility: hidden;
 }
 
 .playcard.is-starting .playcard-ring,

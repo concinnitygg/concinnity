@@ -46,7 +46,8 @@ pub(in crate::api) trait Executor {
     fn call(&self, name: &str, arguments: Map<String, Value>, reply: Reply);
 }
 
-/// Methods a server answers beside the protocol's own, each at once.
+/// Methods a server answers beside the protocol's own, each before its
+/// message's reply is sent, so a slow one holds up the message that asked.
 pub(in crate::api) trait Methods {
     /// The result of `method`, why it failed, or `None` when there is no such
     /// method.

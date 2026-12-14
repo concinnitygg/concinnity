@@ -1,7 +1,7 @@
 //! What the page asks the server beside the tools: the server itself, the
-//! machine it runs on, the tool's config and the project folders sessions may
-//! open. MCP clients never reach these, so an agent cannot change what it is
-//! allowed.
+//! machine it runs on, the tool's config, the project folders sessions may
+//! open and the demo's preview image. MCP clients never reach these, so an
+//! agent cannot change what it is allowed.
 //!
 //!   config  the tool's config, kept in its file and applied as it changes
 //!   host    the machine: its OS, CPU, memory and GPU
@@ -12,12 +12,15 @@ mod host;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Value, json};
 
 use super::feed::{Event, Feed, now};
 use super::host::projects::{Grant, Projects};
 use super::transport::server::Methods;
 use crate::config::ToolConfig;
+use crate::demo;
 use config::LiveConfig;
 
 /// The page's own methods.
@@ -29,6 +32,7 @@ pub(in crate::api) struct Console {
     folder: PathBuf,
     // When the server started, in milliseconds since the epoch.
     started: u64,
+    preview: demo::Preview,
 }
 
 impl Console {
@@ -37,6 +41,7 @@ impl Console {
         projects: Projects,
         feed: Feed,
         folder: PathBuf,
+        preview: demo::Preview,
     ) -> Self {
         Self {
             config,
@@ -44,7 +49,15 @@ impl Console {
             feed,
             folder,
             started: now(),
+            preview,
         }
+    }
+
+    // The demo's preview image, base64-encoded, or null when it has none.
+    fn demo_preview(&self) -> Result<Value, String> {
+        let png = (self.preview)()
+            .map_err(|e| format!("the demo's preview could not be fetched: {e}"))?;
+        Ok(json!({ "png": png.map(|png| BASE64.encode(png)) }))
     }
 
     fn info(&self) -> Value {
@@ -147,6 +160,7 @@ impl Methods for Console {
             "projects/list" => Ok(folders(&self.projects)),
             "projects/add" => self.add_project(params),
             "projects/remove" => self.remove_project(params),
+            "demo/preview" => self.demo_preview(),
             _ => return None,
         })
     }
@@ -201,6 +215,7 @@ mod tests {
             Projects::new([dir.join("home")]),
             feed.clone(),
             dir.join("home"),
+            || Ok(Some(b"png".to_vec())),
         );
         Fixture { console, feed, dir }
     }
@@ -386,5 +401,20 @@ mod tests {
                 .answer("tools/list", &Value::Null)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn the_demos_preview_is_sent_as_base64() {
+        let mut fixture = fixture();
+        let preview = fixture.ask("demo/preview", &Value::Null).unwrap();
+        assert_eq!(preview, json!({ "png": "cG5n" }));
+
+        fixture.console.preview = || Ok(None);
+        let none = fixture.ask("demo/preview", &Value::Null).unwrap();
+        assert_eq!(none, json!({ "png": null }));
+
+        fixture.console.preview = || Err(std::io::Error::other("offline"));
+        let offline = fixture.ask("demo/preview", &Value::Null).unwrap_err();
+        assert!(offline.ends_with("offline"), "{offline}");
     }
 }

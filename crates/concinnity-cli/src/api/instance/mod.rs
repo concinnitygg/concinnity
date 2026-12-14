@@ -316,6 +316,7 @@ fn services<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>>(
         host.projects(),
         feed.clone(),
         folder.to_path_buf(),
+        crate::demo::preview,
     );
     Services {
         mcp: Server::new(tools::list(Caller::Mcp), host.calls(Caller::Mcp)),

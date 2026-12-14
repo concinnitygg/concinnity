@@ -16,6 +16,17 @@ export const DEMO: Card = { id: "demo", title: "Demo" };
 // The cards the page shows.
 export const CARDS: Card[] = [DEMO];
 
+// What `demo/preview` answers: the demo's PNG in base64, or null when it has
+// none.
+export interface PreviewReply {
+  png: string | null;
+}
+
+// The image a card shows for a preview reply, or null for its plain art.
+export function previewSrc(reply: PreviewReply): string | null {
+  return reply.png ? `data:image/png;base64,${reply.png}` : null;
+}
+
 // How a card runs what it plays: for a person to play, or through its
 // benchmark.
 export type Mode = "play" | "bench";
