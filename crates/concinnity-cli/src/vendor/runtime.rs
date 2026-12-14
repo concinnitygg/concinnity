@@ -3,8 +3,12 @@
 //! with their license notices under `licenses/<sdk>/`. A development run loads
 //! from it, and an export copies it beside the player.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use serde::{Deserialize, Serialize};
 
 use super::component::Component;
 use super::files::{install, lock, remove_dir_quietly, staging_dir, write_whole};
@@ -141,31 +145,69 @@ pub(crate) struct HeldRuntime {
 }
 
 /// Whether the last staging for `host` under `vendor` staged `sdk`'s pinned
-/// release, and its files are still there.
+/// release, and its files are still the ones it staged.
 pub(crate) fn holds(sdk: &Component, vendor: &Path, host: Host) -> bool {
-    let dir = runtime_dir(vendor, host);
-    let stamped = read_stamp(vendor, host);
-    stamped.get(sdk.name).and_then(serde_json::Value::as_str) == Some(sdk.release)
-        && sdk.shipped().all(|file| dir.join(file.to).is_file())
+    let now = staged_sdk(sdk, &runtime_dir(vendor, host));
+    now.is_some() && read_stamp(vendor, host).get(sdk.name) == now.as_ref()
 }
 
-// Where staging records the release of each SDK it staged for `host`.
+// What staging recorded for each SDK it staged, by name.
+type Stamp = BTreeMap<String, StagedSdk>;
+
+// An SDK as staging left it: its release, and each file it put in the runtime
+// directory.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct StagedSdk {
+    release: String,
+    files: BTreeMap<String, FileIdentity>,
+}
+
+// What tells a staged file from one replaced since, without reading it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct FileIdentity {
+    size: u64,
+    modified_ns: u64,
+}
+
+// `sdk` as the runtime directory `dir` holds it, `None` when a file is missing.
+fn staged_sdk(sdk: &Component, dir: &Path) -> Option<StagedSdk> {
+    let files = sdk
+        .shipped()
+        .map(|file| Some((file.to.to_string(), identity(&dir.join(file.to))?)))
+        .collect::<Option<_>>()?;
+    Some(StagedSdk {
+        release: sdk.release.to_string(),
+        files,
+    })
+}
+
+fn identity(path: &Path) -> Option<FileIdentity> {
+    let meta = fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    Some(FileIdentity {
+        size: meta.len(),
+        modified_ns: u64::try_from(modified.as_nanos()).ok()?,
+    })
+}
+
+// Where staging records what it staged for `host`.
 fn stamp_path(vendor: &Path, host: Host) -> PathBuf {
     vendor.join(format!(".runtime-{}.staged.json", host.slug()))
 }
 
 // Record that `sdks` are what the runtime directory for `host` now holds.
 fn write_stamp(vendor: &Path, host: Host, sdks: &[&Component]) -> Result {
-    let releases: serde_json::Map<String, serde_json::Value> = sdks
+    let dir = runtime_dir(vendor, host);
+    let stamp: Stamp = sdks
         .iter()
-        .map(|sdk| (sdk.name.to_string(), sdk.release.into()))
+        .filter_map(|sdk| Some((sdk.name.to_string(), staged_sdk(sdk, &dir)?)))
         .collect();
-    let stamp = serde_json::Value::Object(releases).to_string();
-    write_whole(&stamp_path(vendor, host), stamp.as_bytes())
+    let bytes = serde_json::to_vec(&stamp).context("stamp")?;
+    write_whole(&stamp_path(vendor, host), &bytes)
 }
 
-// The releases the last staging for `host` recorded, empty when it recorded none.
-fn read_stamp(vendor: &Path, host: Host) -> serde_json::Map<String, serde_json::Value> {
+// What the last staging for `host` recorded, empty when it recorded none.
+fn read_stamp(vendor: &Path, host: Host) -> Stamp {
     fs::read(stamp_path(vendor, host))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -320,11 +362,29 @@ mod tests {
         let host = Host::WindowsX64;
         install_release(vendor.path(), &XESS, host);
         stage(&[&XESS], vendor.path(), host).unwrap();
+        let mut stamp = read_stamp(vendor.path(), host);
+        stamp.get_mut(XESS.name).unwrap().release = "2.0.0".to_string();
+        let bytes = serde_json::to_vec(&stamp).unwrap();
+        write_whole(&stamp_path(vendor.path(), host), &bytes).unwrap();
+        assert!(!holds(&XESS, vendor.path(), host));
+    }
+
+    // A file replaced in place after staging, at the same size, with the stamp
+    // left as staging wrote it.
+    #[test]
+    fn an_sdk_file_replaced_since_staging_is_not_held() {
+        let vendor = tempfile::tempdir().unwrap();
+        let host = Host::WindowsX64;
+        install_release(vendor.path(), &XESS, host);
+        stage(&[&XESS], vendor.path(), host).unwrap();
         let shipped = XESS.shipped().next().unwrap();
         let staged = runtime_dir(vendor.path(), host).join(shipped.to);
-        let older = vec![b'x'; fs::read(&staged).unwrap().len()];
-        fs::write(&staged, older).unwrap();
-        fs::write(stamp_path(vendor.path(), host), r#"{"xess":"2.0.0"}"#).unwrap();
+        let replaced = vec![b'x'; fs::read(&staged).unwrap().len()];
+        fs::write(&staged, replaced).unwrap();
+        let earlier = UNIX_EPOCH + std::time::Duration::from_secs(1);
+        let file = fs::File::options().write(true).open(&staged).unwrap();
+        file.set_modified(earlier).unwrap();
+        drop(file);
         assert!(!holds(&XESS, vendor.path(), host));
     }
 
