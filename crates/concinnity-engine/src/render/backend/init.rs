@@ -474,10 +474,10 @@ impl<'a> BackendInit<'a> {
     }
 
     /// Whether a backend transplanted from another world can reload this one in
-    /// place, keeping its window: only when it hot-swaps onto exactly this
-    /// world's swapchain configuration. Otherwise it is rebuilt.
+    /// place, keeping its window, as the backend judges it. Otherwise it is
+    /// rebuilt.
     pub fn reloads_into(&self, backend: &dyn RenderBackend) -> bool {
-        backend.hot_swap_config() == Some(self.swapchain_config())
+        backend.reloads(self)
     }
 
     /// The swapchain-level configuration this world needs. Compared against a

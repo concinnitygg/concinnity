@@ -1,13 +1,14 @@
 // The render backend's construction, and the handoff of it and the init-built
 // runtime state to the world's shared resources.
 
+use concinnity_engine::components::{Window, WindowMode};
 use concinnity_engine::ecs::PipelineContext;
 use concinnity_engine::gfx::render_types::SkinnedIndex;
-use concinnity_engine::render::backend::RenderBackend;
 #[cfg(test)]
 use concinnity_engine::render::backend::error::RenderError;
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::backend::init::BackendInit;
+use concinnity_engine::render::backend::{RenderBackend, WindowControl};
 use concinnity_engine::render::environment::volumetric_fog::{FogSettings, PushedFogSettings};
 use concinnity_engine::render::frame::queues::{ActiveRenderQueues, RenderQueues};
 use concinnity_engine::render::overlay::OverlayAssets;
@@ -30,17 +31,10 @@ pub(super) struct RuntimeHandoff<'a> {
 }
 
 impl GraphicsSystem {
-    // Build the backend for this world, reusing a live world swap's
-    // `PendingBackend` in place when it can hot-swap with an unchanged
-    // swapchain config.
-    #[cfg_attr(
-        not(test),
-        expect(
-            clippy::needless_pass_by_ref_mut,
-            clippy::unused_self,
-            reason = "test builds swap in a hook through `self`"
-        )
-    )]
+    // Build the backend for this world, reusing a `PendingBackend` in place
+    // when it can hot-swap with an unchanged swapchain config. A world that
+    // opens from a loading screen fits the window to its own, however its
+    // backend was built, and fades in.
     pub(super) fn build_backend(
         &mut self,
         ctx: &mut PipelineContext<'_>,
@@ -49,25 +43,41 @@ impl GraphicsSystem {
         // A live backend that cannot reload in place drops below, and the
         // backend built in its place adopts its window.
         let _keep = crate::platform::device::KeepWindow::hold();
-        let reuse_backend = match ctx
-            .resources
-            .remove::<crate::live_edit::PendingBackend>()
-            .and_then(crate::live_edit::PendingBackend::into_backend)
-        {
-            Some(backend) if backend_init.reloads_into(backend.as_ref()) => Some(backend),
-            Some(backend) => {
-                backend.wait_idle();
-                None
+        let pending = ctx.resources.remove::<crate::live_edit::PendingBackend>();
+        let opening = pending
+            .as_ref()
+            .is_some_and(crate::live_edit::PendingBackend::opens);
+        self.fades_in = opening;
+        let world_window = backend_init.window;
+        let mut backend = match pending.and_then(|p| p.reusable_for(&backend_init)) {
+            Some(mut backend) => {
+                backend.reload_world(backend_init)?;
+                tracing::info!(
+                    "GraphicsSystem: reused live backend (world reloaded in place, window kept)"
+                );
+                backend
             }
-            None => None,
+            None => self.new_backend(backend_init)?,
         };
-        if let Some(mut backend) = reuse_backend {
-            backend.reload_world(backend_init)?;
-            tracing::info!(
-                "GraphicsSystem: reused live backend (world reloaded in place, window kept)"
-            );
-            return Ok(backend);
+        if opening {
+            fit_window(backend.window_mut(), world_window);
         }
+        Ok(backend)
+    }
+
+    // A backend built fresh for `backend_init`.
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::needless_pass_by_ref_mut,
+            clippy::unused_self,
+            reason = "test builds swap in a hook through `self`"
+        )
+    )]
+    fn new_backend(
+        &mut self,
+        backend_init: BackendInit<'_>,
+    ) -> RenderResult<Box<dyn RenderBackend>> {
         // Tests inject a mock backend factory through `test_hooks`; production
         // always routes to the compile-time-selected real backend.
         #[cfg(test)]
@@ -132,6 +142,21 @@ impl GraphicsSystem {
         }
 
         // SettingsSystem jumps the scene flow and this system ticks it.
-        ctx.insert_resource(ActiveSceneFlow::new(self.scene_flow.take()));
+        let flow = self.scene_flow.take();
+        ctx.insert_resource(if std::mem::take(&mut self.fades_in) {
+            ActiveSceneFlow::fading_in(flow)
+        } else {
+            ActiveSceneFlow::new(flow)
+        });
+    }
+}
+
+// Give a window a loading screen opened the world's title, size and mode.
+fn fit_window(window: &mut dyn WindowControl, world: &Window) {
+    window.set_title(&world.title);
+    window.set_resizable(world.resizable);
+    window.set_window_size(world.width, world.height);
+    if world.mode != WindowMode::Windowed {
+        window.set_window_mode(world.mode);
     }
 }

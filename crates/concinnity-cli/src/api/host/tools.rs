@@ -270,6 +270,7 @@ pub(super) fn asked(args: Args, defaults: &Defaults, status: &Reporter) -> Resul
         launch,
         // A benchmark runs at its own pace.
         play: bench || args.play.unwrap_or(false),
+        loading: false,
     };
     Ok(Asked { spec, demo })
 }

@@ -65,6 +65,9 @@ pub(crate) struct GraphicsSystem {
     // `ActiveSceneFlow` resource at the end of init (SettingsSystem jumps it,
     // this system ticks it). None when no Scene assets were declared.
     scene_flow: Option<flow::SceneFlow>,
+    // Whether the world opens from a loading screen and fades in from black;
+    // read when init hands the scene flow over.
+    fades_in: bool,
     // Overlay build inputs assembled during init() and handed to OverlaySystem
     // (as the `OverlayAssets` resource) at its end; empty afterwards. Fonts is
     // the atlas data keyed by handle; sprite_texture_slots maps a Sprite's
@@ -135,6 +138,7 @@ impl GraphicsSystem {
             extractor: FrameExtractor::default(),
             backend: None,
             scene_flow: None,
+            fades_in: false,
             loaded_fonts: text::FontSet::default(),
             sprite_texture_slots: maps::TextureSlots::new(),
             stream_pools: StreamingPools::default(),

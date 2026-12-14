@@ -26,6 +26,7 @@ use std::sync::OnceLock;
 use ash::vk;
 use concinnity_engine::components::UpscalerBackend;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::config::ResolvedGraphics;
 use concinnity_engine::render::output::dlss::DlssPreset;
 use concinnity_engine::render::output::upscaler::{UpscalerAvailability, VendorUpscaler};
 use concinnity_engine::render::temporal::reactive_mask::ReactiveReader;
@@ -420,6 +421,11 @@ pub(in crate::vulkan) struct UpscaleSdk {
     min_api_version: u32,
 }
 
+// `choice`, when it is an SDK the device enables extensions for.
+fn extension_sdk(choice: ResolvedBackend) -> Option<ResolvedBackend> {
+    matches!(choice, ResolvedBackend::Dlss | ResolvedBackend::Xess).then_some(choice)
+}
+
 impl UpscaleSdk {
     // Resolve which backend's extensions to enable and query the instance
     // extensions for it. Never fails: any SDK miss / query error degrades the
@@ -459,6 +465,23 @@ impl UpscaleSdk {
             );
             self.choice = ResolvedBackend::Fsr;
         }
+    }
+
+    // The SDK whose instance and device extensions this enables, `None` when
+    // the choice needs none.
+    pub(in crate::vulkan) fn device_sdk(&self) -> Option<ResolvedBackend> {
+        extension_sdk(self.choice)
+    }
+
+    // The SDK a device built for `graphics` would enable extensions for, by
+    // the same choice `prepare` makes before any query. Where XeSS's extension
+    // query then fails, `prepare` falls back to FSR and this still says XeSS,
+    // so such a world rebuilds its device instead of reusing it: slower, never
+    // wrong.
+    pub(in crate::vulkan) fn wanted_by(graphics: &ResolvedGraphics) -> Option<ResolvedBackend> {
+        graphics
+            .upscaler_scale()
+            .and_then(|_| extension_sdk(preferred(graphics.anti_aliasing.upscaler, availability())))
     }
 
     // Raw instance-extension name pointers for `create_instance`. Valid as long
@@ -726,5 +749,33 @@ mod tests {
             (64, 32, vk::Format::D32_SFLOAT)
         );
         assert_eq!(ImageViewInfo::empty().subresource_range.layer_count, 0);
+    }
+
+    // Only DLSS and XeSS enable extensions when the device is created, so only
+    // they pin a device to the worlds that want them.
+    #[test]
+    fn only_vendor_sdks_with_extensions_pin_the_device() {
+        assert_eq!(
+            extension_sdk(ResolvedBackend::Dlss),
+            Some(ResolvedBackend::Dlss)
+        );
+        assert_eq!(
+            extension_sdk(ResolvedBackend::Xess),
+            Some(ResolvedBackend::Xess)
+        );
+        assert_eq!(extension_sdk(ResolvedBackend::Fsr), None);
+        assert_eq!(extension_sdk(ResolvedBackend::Native), None);
+    }
+
+    // A world that does not upscale wants no SDK's extensions.
+    #[test]
+    fn a_world_without_upscaling_wants_no_sdk() {
+        let mut graphics = ResolvedGraphics::default();
+        graphics.anti_aliasing.upscaling = false;
+        assert_eq!(UpscaleSdk::wanted_by(&graphics), None);
+        assert_eq!(
+            UpscaleSdk::prepare(false, UpscalerBackend::Dlss).device_sdk(),
+            None
+        );
     }
 }

@@ -395,6 +395,7 @@ pub(super) fn acquire_hardware(
             hdr_mode,
             vsync,
             swapchain_config: req.swapchain_config(),
+            upscaler_sdk: upscale_sdk.device_sdk(),
             window: HeldWindow::new(window),
             entry,
         },

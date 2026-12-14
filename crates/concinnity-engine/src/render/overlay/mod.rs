@@ -34,7 +34,9 @@ mod controls;
 pub(crate) mod cursor;
 pub mod error_screen;
 mod layout_pass;
+pub mod loading_screen;
 pub mod maps;
+pub mod screen;
 pub(crate) mod sprite;
 #[cfg(test)]
 mod test_fonts;

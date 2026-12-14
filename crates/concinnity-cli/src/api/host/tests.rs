@@ -364,6 +364,32 @@ fn a_session_that_would_render_with_webgpu_needs_tint_though_its_open_names_no_a
     host.hang_up();
 }
 
+// Open with `arguments` from the page or an agent on a host that checks
+// whether the session shows a loading window.
+fn opens_loading(from_page: bool, arguments: &Value, checks: GraphicsApi) {
+    let host = Hosted::on_api([FakeApp::default()], checks, |_, _, _, _| Ok(()));
+    let calls = if from_page { &host.calls } else { &host.agent };
+    outcome(&send_on(calls, "session-open", arguments)).expect("it opens");
+    host.hang_up();
+}
+
+// Only the page's plays and benchmarks show their cook in a loading window.
+#[test]
+fn only_the_pages_plays_show_a_loading_window() {
+    fn loading(spec: &SessionSpec) -> Platform {
+        assert!(spec.loading, "{spec:?}");
+        Platform::Vulkan
+    }
+    fn plain(spec: &SessionSpec) -> Platform {
+        assert!(!spec.loading, "{spec:?}");
+        Platform::Vulkan
+    }
+    opens_loading(true, &json!({"play": true}), loading);
+    opens_loading(true, &json!({"bench": true}), loading);
+    opens_loading(true, &json!({}), plain);
+    opens_loading(false, &json!({"play": true}), plain);
+}
+
 #[test]
 fn an_app_that_cannot_start_fails_the_open_and_leaves_the_host_idle() {
     let refuses = FakeApp {

@@ -31,6 +31,9 @@ pub struct SessionSpec {
     /// Whether frames draw freely, as a run's do, rather than only when the
     /// driver asks for them.
     pub play: bool,
+    /// Whether a window shows an application's cook as it runs, and the world
+    /// then opens in it.
+    pub loading: bool,
 }
 
 impl SessionSpec {
@@ -42,6 +45,7 @@ impl SessionSpec {
             window_size: None,
             launch: LaunchArgs::NONE,
             play: false,
+            loading: false,
         }
     }
 }

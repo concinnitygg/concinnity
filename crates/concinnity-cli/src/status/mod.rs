@@ -52,6 +52,17 @@ impl Reporter {
         Self(None)
     }
 
+    /// Report here and to `sink` too.
+    pub(crate) fn also(&self, sink: impl Fn(&Status<'_>) + Send + Sync + 'static) -> Self {
+        let here = self.clone();
+        Self::new(move |status| {
+            if let Some(first) = &here.0 {
+                first(status);
+            }
+            sink(status);
+        })
+    }
+
     pub(crate) fn running(&self, line: &str, progress: Option<f32>) {
         self.report(line, progress, State::Running);
     }
@@ -133,6 +144,20 @@ pub(crate) mod tests {
                 ("Installed".to_string(), Some(1.0), State::Done),
                 ("Offline".to_string(), None, State::Failed),
             ]
+        );
+    }
+
+    #[test]
+    fn a_reporter_can_report_to_a_second_place() {
+        let (reporter, first) = kept();
+        let (second, kept_second) = kept();
+        let both = reporter.also(move |status| second.running(status.line, status.progress));
+        both.running("Compiling", Some(0.5));
+        Reporter::none().also(|_| {}).done("unseen");
+        assert_eq!(first.lock().unwrap().len(), 1);
+        assert_eq!(
+            *kept_second.lock().unwrap(),
+            [("Compiling".to_string(), Some(0.5), State::Running)]
         );
     }
 

@@ -18,7 +18,7 @@ use objc2_app_kit::{
     NSApplication, NSCursor, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSScreen,
     NSView, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility,
 };
-use objc2_foundation::{NSDate, NSPoint, NSSize};
+use objc2_foundation::{NSDate, NSPoint, NSSize, NSString};
 
 use super::chrome::{
     apply_title_bar, cursor_in_client_area, set_window_buttons_hidden, window_buttons_hidden,
@@ -708,6 +708,12 @@ impl WindowControl for AppKitWindow {
     // any window mode takes effect when fullscreen is (or becomes) active.
     fn set_display_mode(&mut self, mode: DisplayMode) {
         self.fullscreen_display.set_desired(mode);
+    }
+
+    fn set_title(&mut self, title: &str) {
+        if let Some(window) = self.window.as_ref() {
+            window.setTitle(&NSString::from_str(title));
+        }
     }
 
     // Resize the engine-created window's content area (windowed mode only).

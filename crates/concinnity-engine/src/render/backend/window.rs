@@ -114,6 +114,18 @@ pub trait WindowControl {
         let _ = mode;
     }
 
+    /// Set the window's title. Default no-op: a backend without a window
+    /// ignores it.
+    fn set_title(&mut self, title: &str) {
+        let _ = title;
+    }
+
+    /// Let the player resize the window, or not. Default no-op: a backend
+    /// without a window, or one whose windows always resize, ignores it.
+    fn set_resizable(&mut self, resizable: bool) {
+        let _ = resizable;
+    }
+
     /// Resize the window's content area at runtime. Drives the same resize path
     /// as a user-dragged resize. A borderless or fullscreen window keeps the
     /// display's size and ignores it. Default no-op: a backend without a window

@@ -123,6 +123,13 @@ pub fn begin_build() -> Arc<BuildTables> {
     tables
 }
 
+/// Make `tables` the calling thread's from now on, for a thread that carries
+/// on from a build another thread ran, so it resolves the names that build
+/// interned.
+pub fn adopt_tables(tables: Arc<BuildTables>) {
+    assign(tables, true);
+}
+
 /// The calling thread's tables, for handing to the threads a build gives work.
 pub fn current_tables() -> Arc<BuildTables> {
     install_resolver();
@@ -410,6 +417,21 @@ mod tests {
         assert_eq!(lookup("provisional"), None);
         assert_eq!(lookup("wall"), Some(AssetId(1)));
         assert_eq!(intern("lamp"), AssetId(2));
+    }
+
+    // A thread that adopts a finished build's tables resolves its names.
+    #[test]
+    fn an_adopted_build_resolves_on_the_adopting_thread() {
+        let tables = std::thread::spawn(|| {
+            begin_build();
+            intern_all(&["floor", "wall"]);
+            current_tables()
+        })
+        .join()
+        .unwrap();
+        adopt_tables(tables);
+        assert_eq!(lookup("wall"), Some(AssetId(1)));
+        assert_eq!(name_of(AssetId(0)).as_deref(), Some("floor"));
     }
 
     // A scope's tables last only as long as the scope: the thread returns to

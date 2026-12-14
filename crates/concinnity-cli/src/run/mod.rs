@@ -68,17 +68,25 @@ impl RunSource {
             return interpreted(launch, path);
         }
         self.cook(status)?;
-        let mut runtime = Runtime::new().in_tree(tree.clone()).with_launch(launch);
-        runtime.load_blob()?;
-        Ok(runtime)
+        cooked(launch, tree)
     }
 
-    fn cook(&self, status: &Reporter) -> std::io::Result<()> {
+    /// Cook the application, when this source is one, reporting its stages to
+    /// `status`.
+    pub(crate) fn cook(&self, status: &Reporter) -> std::io::Result<()> {
         match self {
             Self::CookFirst(path) => crate::command::cook_path(path, Verbosity::Normal, status),
             Self::Named(_) | Self::Cooked => Ok(()),
         }
     }
+}
+
+/// A runtime holding the world the project in `tree` last cooked, ready to
+/// start.
+pub(crate) fn cooked(launch: LaunchRequest, tree: &StateTree) -> std::io::Result<Runtime> {
+    let mut runtime = Runtime::new().in_tree(tree.clone()).with_launch(launch);
+    runtime.load_blob()?;
+    Ok(runtime)
 }
 
 /// Fix the graphics API this process renders with: the launch's, else the

@@ -818,6 +818,9 @@ pub(super) struct VkHardware {
     // The swapchain config this context was built with; a live reload reuses the
     // backend only when the new world's config matches.
     pub(super) swapchain_config: init::SwapchainConfig,
+    // The upscaler SDK whose extensions the instance and device enabled, which
+    // a reloaded world must want too.
+    pub(super) upscaler_sdk: Option<super::post::ResolvedBackend>,
     // The window, lent to the successor context on `reload_world` and returned
     // if that build fails.
     pub(super) window: HeldWindow<super::window::PlatformWindow>,
@@ -866,6 +869,7 @@ impl VkHardware {
             hdr_mode: self.hdr_mode,
             vsync: self.vsync,
             swapchain_config: self.swapchain_config,
+            upscaler_sdk: self.upscaler_sdk,
             entry: self.entry.clone(),
         };
         Ok((hw, loan))

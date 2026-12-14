@@ -30,6 +30,14 @@ pub trait WorldReload {
         None
     }
 
+    /// Whether this live backend can take `init`'s world through
+    /// [`Self::reload_world`]. Default: its [`Self::hot_swap_config`] matches
+    /// the world's. A backend that fixes more at device creation checks that
+    /// too.
+    fn reloads(&self, init: &BackendInit<'_>) -> bool {
+        self.hot_swap_config() == Some(init.swapchain_config())
+    }
+
     /// Re-upload a new world's GPU content onto this already-constructed
     /// backend, reusing the live device + window + swapchain instead of
     /// building a new one. Driven by a live world swap: after a structural edit
