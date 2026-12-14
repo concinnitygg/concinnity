@@ -23,8 +23,8 @@ pub(crate) struct ToolConfig {
     pub(crate) port: u16,
     /// Whether a bare `cn` opens the page in a browser.
     pub(crate) open_browser: bool,
-    /// Whether a session installs the pinned shader tools it needs when this
-    /// machine has none.
+    /// Whether a session opened from the page installs the pinned shader tools
+    /// it needs when this machine has none.
     pub(crate) install_tools: bool,
     /// The graphics API sessions render with, as `--graphics-api` names it.
     pub(crate) graphics_api: Option<String>,
@@ -112,7 +112,7 @@ pub(crate) const FIELDS: &[Field] = &[
     Field {
         name: "install_tools",
         label: "Install shader tools",
-        description: "Download the pinned shader compiler when a session needs it and this machine has none.",
+        description: "Download the pinned shader compiler when a session opened from the page needs it and this machine has none.",
         kind: FieldKind::Flag,
         live: true,
         section: Section::Vendor,

@@ -39,10 +39,20 @@ use vendor::Vendor;
 
 const NO_SESSION: &str = "no session is open; call session-open first";
 
-/// One `tools/call`, and where its result goes.
+/// Who a call comes from, which decides what it may install.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::api) enum Caller {
+    /// The server's own page, which may install the tools a session needs.
+    Console,
+    /// An MCP client, which installs nothing.
+    Mcp,
+}
+
+/// One `tools/call`, who made it, and where its result goes.
 struct Call {
     name: String,
     arguments: Map<String, Value>,
+    caller: Caller,
     reply: Reply,
 }
 
@@ -66,12 +76,13 @@ enum Event {
     Hangup,
 }
 
-/// The transports' end of the host's queue, and the vendor tools answered
-/// beside it.
+/// One caller's end of the host's queue, and the vendor tools answered beside
+/// it.
 #[derive(Clone)]
 pub(super) struct Calls {
     events: Sender<Event>,
     vendor: Vendor,
+    caller: Caller,
 }
 
 impl Calls {
@@ -95,11 +106,12 @@ impl Calls {
 impl Executor for Calls {
     fn call(&self, name: &str, arguments: Map<String, Value>, reply: Reply) {
         if let Some(tool) = vendor::find(name) {
-            return self.vendor.call(tool, arguments, reply);
+            return self.vendor.call(tool, self.caller, arguments, reply);
         }
         self.send(Event::Call(Call {
             name: name.to_string(),
             arguments,
+            caller: self.caller,
             reply,
         }));
     }
@@ -199,6 +211,8 @@ impl<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>> Host<O> {
             calls: Calls {
                 events: sender,
                 vendor,
+                // Only ever wakes the host, so it carries the least trusted caller.
+                caller: Caller::Mcp,
             },
             defaults,
             open,
@@ -207,9 +221,12 @@ impl<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>> Host<O> {
         }
     }
 
-    /// The end of the queue a transport puts its calls on.
-    pub(super) fn calls(&self) -> Calls {
-        self.calls.clone()
+    /// The end of the queue a transport puts `caller`'s calls on.
+    pub(super) fn calls(&self, caller: Caller) -> Calls {
+        Calls {
+            caller,
+            ..self.calls.clone()
+        }
     }
 
     /// The folders its sessions may open.
@@ -292,20 +309,32 @@ impl<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>> Host<O> {
                 return After::Idle;
             }
         };
-        if let Err(missing) = self.ensure_tools(&asked.spec, &status) {
+        if let Err(missing) = self.ensure_tools(&asked.spec, call.caller, &status) {
             let error = format!("session-open: {}", missing.reason);
             status.failed(&error);
-            call.fail_with(&error, missing_tool(&missing));
+            let reply = match call.caller {
+                Caller::Console => error,
+                Caller::Mcp => {
+                    format!("{error}; ask the person to install it from the server's page")
+                }
+            };
+            call.fail_with(&reply, missing_tool(&missing));
             return After::Idle;
         }
         self.session(asked, call, &status)
     }
 
     // Make sure the shader tools `spec` compiles with resolve for the graphics
-    // API it would render with, installing them when the config allows.
-    fn ensure_tools(&self, spec: &SessionSpec, status: &Reporter) -> Result<(), MissingTool> {
+    // API it would render with, installing them for the page when the config
+    // allows.
+    fn ensure_tools(
+        &self,
+        spec: &SessionSpec,
+        caller: Caller,
+        status: &Reporter,
+    ) -> Result<(), MissingTool> {
         let webgpu = (self.defaults.graphics_api)(spec) == Platform::WebGpu;
-        let install = self.defaults.config.installs_tools();
+        let install = caller == Caller::Console && self.defaults.config.installs_tools();
         (self.defaults.tools)(&self.defaults.vendoring, webgpu, install, status)
     }
 

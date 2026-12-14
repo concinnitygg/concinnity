@@ -23,6 +23,7 @@ use crate::session::{SessionSpec, Source};
 use crate::status::Reporter;
 use crate::vendor::{MissingTool, Vendoring};
 
+use super::Caller;
 use super::projects::Projects;
 use super::vendor::VENDOR_TOOLS;
 
@@ -138,10 +139,13 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
     },
 ];
 
-/// Every tool the host serves, as `tools/list` entries.
-pub(in crate::api) fn list() -> Vec<Value> {
+/// Every tool the host serves `caller`, as `tools/list` entries.
+pub(in crate::api) fn list(caller: Caller) -> Vec<Value> {
     let session = SESSION_TOOLS.iter().map(descriptor);
-    let vendor = VENDOR_TOOLS.iter().map(descriptor);
+    let vendor = VENDOR_TOOLS
+        .iter()
+        .filter(|tool| super::vendor::serves(tool, caller))
+        .map(descriptor);
     session
         .chain(vendor)
         .chain(catalog::all().map(descriptor))
@@ -395,8 +399,22 @@ mod tests {
     }
 
     #[test]
+    fn mcp_clients_are_not_offered_vendor_fetch() {
+        let named = |caller| -> Vec<String> {
+            list(caller)
+                .iter()
+                .map(|tool| tool["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert!(named(Caller::Console).contains(&"vendor-fetch".to_string()));
+        let mcp = named(Caller::Mcp);
+        assert!(!mcp.contains(&"vendor-fetch".to_string()));
+        assert!(mcp.contains(&"vendor-list".to_string()));
+    }
+
+    #[test]
     fn the_session_tools_lead_and_no_verb_repeats_one() {
-        let listed = list();
+        let listed = list(Caller::Console);
         assert_eq!(
             listed.len(),
             SESSION_TOOLS.len() + VENDOR_TOOLS.len() + catalog::all().count()

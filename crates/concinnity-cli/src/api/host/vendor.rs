@@ -6,6 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Map, Value, json};
 
+use super::Caller;
 use crate::api::feed::Feed;
 use crate::api::topic::Topic;
 use crate::api::transport::server::Reply;
@@ -35,7 +36,7 @@ pub(crate) const VENDOR_TOOLS: &[VendorTool] = &[
     Tool {
         name: "vendor-fetch",
         topic: Topic::Vendor,
-        description: "Download one component's pinned release, check it against its pinned sha256 and install it, unless it is installed. Its progress is reported as status lines. An SDK applies the next time the server starts: `next_start` says so, and `stage_error` says why its libraries could not be staged.",
+        description: "Download one component's pinned release, check it against its pinned sha256 and install it, unless it is installed. Only the server's page may call it, so MCP clients are not offered it. Its progress is reported as status lines. An SDK applies the next time the server starts: `next_start` says so, and `stage_error` says why its libraries could not be staged.",
         access: Access::Mutating,
         params: &[
             required(
@@ -52,6 +53,12 @@ pub(crate) const VENDOR_TOOLS: &[VendorTool] = &[
         run: VendorCall::Fetch,
     },
 ];
+
+/// Whether `caller` is offered `tool`: listing is anyone's, installing only
+/// the page's.
+pub(in crate::api) fn serves(tool: &VendorTool, caller: Caller) -> bool {
+    tool.run == VendorCall::List || caller == Caller::Console
+}
 
 /// The vendor tool named `name`.
 pub(in crate::api) fn find(name: &str) -> Option<&'static VendorTool> {
@@ -78,14 +85,22 @@ impl Vendor {
         }
     }
 
-    /// Answer a call to `tool` through `reply`: a list at once, an install
-    /// once the one thread installs run on has run it.
+    /// Answer a call to `tool` from `caller` through `reply`: a list at once,
+    /// an install once the one thread installs run on has run it.
     pub(in crate::api) fn call(
         &self,
         tool: &'static VendorTool,
+        caller: Caller,
         arguments: Map<String, Value>,
         reply: Reply,
     ) {
+        if !serves(tool, caller) {
+            let error = format!(
+                "{}: only the server's page installs components; ask the person to install it there",
+                tool.name
+            );
+            return reply.send(call_result(Err(error)));
+        }
         let args = match tool.arguments(arguments) {
             Ok(args) => args,
             Err(e) => return reply.send(call_result(Err(e))),
@@ -288,12 +303,16 @@ mod tests {
     use crate::vendor::Host;
 
     fn ask(vendor: &Vendor, name: &str, arguments: Value) -> Value {
+        ask_as(vendor, Caller::Console, name, arguments)
+    }
+
+    fn ask_as(vendor: &Vendor, caller: Caller, name: &str, arguments: Value) -> Value {
         let (sender, replies) = channel();
         let Value::Object(arguments) = arguments else {
             panic!("arguments are an object");
         };
         let reply = Reply::new(move |result| sender.send(result).expect("the test waits"));
-        vendor.call(find(name).expect(name), arguments, reply);
+        vendor.call(find(name).expect(name), caller, arguments, reply);
         let result = replies
             .recv_timeout(Duration::from_secs(20))
             .expect("an answer");
@@ -411,6 +430,29 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("an answer");
         assert_eq!(result["isError"], true);
+    }
+
+    #[test]
+    fn an_mcp_client_lists_components_but_cannot_install_one() {
+        let tree = TempTree::new();
+        let vendor = vendor_in(&tree, Host::LinuxX64);
+        let listed = ask_as(&vendor, Caller::Mcp, "vendor-list", json!({}));
+        assert_eq!(listed["ok"], true);
+        let refused = ask_as(
+            &vendor,
+            Caller::Mcp,
+            "vendor-fetch",
+            json!({ "name": "dxc" }),
+        );
+        let error = refused["error"].as_str().expect("an error");
+        assert!(
+            error.starts_with("vendor-fetch: only the server's page"),
+            "{error}"
+        );
+        assert!(
+            !tree.path().join("vendor").exists(),
+            "nothing was installed"
+        );
     }
 
     #[test]

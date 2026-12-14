@@ -96,14 +96,15 @@ calls, unless it was opened with `play`, which draws freely for a person to
 play, or with `bench`, which benchmarks it. A session that ends by itself,
 because its window closed, its benchmark finished or the GPU was lost, leaves
 the server ready to open another. Before it compiles anything, `session-open`
-installs the pinned shader compiler when this machine has none, unless the
-tool's config turns `install_tools` off.
+from the server's page installs the pinned shader compiler when this machine
+has none, unless the tool's config turns `install_tools` off. From an MCP
+client it installs nothing, and MCP clients are not offered `vendor-fetch`.
 
 The result's text is a JSON object: `{{\"ok\":true}}` with the tool's own fields,
 or `{{\"ok\":false,\"error\":\"...\"}}`. A failure a client can act on adds
 fields: `session-open` refused for a missing shader tool adds
-`\"code\":\"missing_tool\"` and the `component` that provides it, which
-`vendor-fetch` installs.
+`\"code\":\"missing_tool\"` and the `component` that provides it. An agent
+tells the person, who installs it from the server's page.
 
 A tool marked read-only leaves the application as it is. A parameter is
 optional unless marked required.
