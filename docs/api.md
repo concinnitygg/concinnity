@@ -43,14 +43,15 @@ calls, unless it was opened with `play`, which draws freely for a person to
 play, or with `bench`, which benchmarks it. A session that ends by itself,
 because its window closed, its benchmark finished or the GPU was lost, leaves
 the server ready to open another. Before it compiles anything, `session-open`
-installs the pinned shader compiler when this machine has none, unless the
-tool's config turns `install_tools` off.
+from the server's page installs the pinned shader compiler when this machine
+has none, unless the tool's config turns `install_tools` off. From an MCP
+client it installs nothing, and MCP clients are not offered `vendor-fetch`.
 
 The result's text is a JSON object: `{"ok":true}` with the tool's own fields,
 or `{"ok":false,"error":"..."}`. A failure a client can act on adds
 fields: `session-open` refused for a missing shader tool adds
-`"code":"missing_tool"` and the `component` that provides it, which
-`vendor-fetch` installs.
+`"code":"missing_tool"` and the `component` that provides it. An agent
+tells the person, who installs it from the server's page.
 
 A tool marked read-only leaves the application as it is. A parameter is
 optional unless marked required.
@@ -100,7 +101,7 @@ List the pinned third-party components this machine has a release for: each one'
 
 ### `vendor-fetch`
 
-Download one component's pinned release, check it against its pinned sha256 and install it, unless it is installed. Its progress is reported as status lines. An SDK applies the next time the server starts: `next_start` says so, and `stage_error` says why its libraries could not be staged.
+Download one component's pinned release, check it against its pinned sha256 and install it, unless it is installed. Only the server's page may call it, so MCP clients are not offered it. Its progress is reported as status lines. An SDK applies the next time the server starts: `next_start` says so, and `stage_error` says why its libraries could not be staged.
 
 - `name`: One of `dxc`, `tint`, `vulkan-validation`, `agility`, `fidelityfx`, `xess`, `streamline`. The component, as `vendor-list` names it. Required.
 - `accept`: True or false. Accept the component's terms, which one whose terms are an agreement needs. Defaults to false.

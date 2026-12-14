@@ -29,7 +29,7 @@ use super::console::config::LiveConfig;
 use super::feed::{Event, Feed, now};
 use super::host::projects::Projects;
 use super::host::tools::{self, Defaults};
-use super::host::{Calls, Host};
+use super::host::{Caller, Calls, Host};
 use super::router::gate::{DEV_PORT, Gate};
 use super::router::listen::{self, Port};
 use super::router::token::{Secrets, Token};
@@ -222,8 +222,8 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, tree: &StateTree) -> io::
         _ => None,
     };
     drop(startup);
-    let server = Server::new(tools::list(), host.calls());
-    let calls = host.calls();
+    let server = Server::new(tools::list(Caller::Mcp), host.calls(Caller::Mcp));
+    let calls = host.calls(Caller::Mcp);
     std::thread::Builder::new()
         .name("api-stdio".to_string())
         .spawn(move || {
@@ -318,8 +318,9 @@ fn services<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>>(
         folder.to_path_buf(),
     );
     Services {
-        mcp: Server::new(tools::list(), host.calls()),
-        console: Server::new(tools::list(), host.calls()).with_methods(console),
+        mcp: Server::new(tools::list(Caller::Mcp), host.calls(Caller::Mcp)),
+        console: Server::new(tools::list(Caller::Console), host.calls(Caller::Console))
+            .with_methods(console),
         feed: feed.clone(),
         config,
         projects: host.projects(),

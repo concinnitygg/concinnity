@@ -33,7 +33,10 @@ const DEMO: &str = "kept/demo";
 
 // A host on its own thread, opening one fake app after another.
 struct Hosted {
+    // The page's calls.
     calls: Calls,
+    // An MCP client's.
+    agent: Calls,
     thread: JoinHandle<()>,
     feed: Feed,
     // Removed with the host.
@@ -42,11 +45,7 @@ struct Hosted {
 
 impl Hosted {
     fn opening(apps: impl Into<VecDeque<FakeApp>>) -> Self {
-        // Installing is on, as it is by default.
-        Self::with_tools(apps, |_, _, install, _| {
-            assert!(install);
-            Ok(())
-        })
+        Self::with_tools(apps, |_, _, _, _| Ok(()))
     }
 
     // A host on Vulkan whose shader tools `tools` checks.
@@ -85,10 +84,12 @@ impl Hosted {
             },
             feed.clone(),
         );
-        let calls = host.calls();
+        let calls = host.calls(Caller::Console);
+        let agent = host.calls(Caller::Mcp);
         let thread = std::thread::spawn(move || host.run());
         Self {
             calls,
+            agent,
             thread,
             feed,
             _project: project,
@@ -96,11 +97,7 @@ impl Hosted {
     }
 
     fn send(&self, name: &str, arguments: &Value) -> Receiver<Value> {
-        let (sender, replies) = channel();
-        let arguments = arguments.as_object().cloned().unwrap_or_default();
-        let reply = Reply::new(move |result| sender.send(result).expect("the test waits"));
-        self.calls.call(name, arguments, reply);
-        replies
+        send_on(&self.calls, name, arguments)
     }
 
     fn call(&self, name: &str) -> Result<Value, String> {
@@ -115,6 +112,15 @@ impl Hosted {
         self.calls.hang_up();
         self.thread.join().expect("the host returned");
     }
+}
+
+// `name` called with `arguments` on `calls`.
+fn send_on(calls: &Calls, name: &str, arguments: &Value) -> Receiver<Value> {
+    let (sender, replies) = channel();
+    let arguments = arguments.as_object().cloned().unwrap_or_default();
+    let reply = Reply::new(move |result| sender.send(result).expect("the test waits"));
+    calls.call(name, arguments, reply);
+    replies
 }
 
 // A call's reply fields, or its error.
@@ -300,6 +306,40 @@ fn a_missing_shader_tool_refuses_the_open_naming_its_component() {
     let failed = events(&host.feed, "status");
     assert_eq!(failed.len(), 1);
     assert_eq!(failed[0]["state"], "failed");
+    host.hang_up();
+}
+
+// Installing is on, as it is by default.
+#[test]
+fn the_pages_open_installs_a_missing_tool() {
+    let host = Hosted::with_tools([FakeApp::default()], |_, _, install, _| {
+        assert!(install, "the page installs");
+        Ok(())
+    });
+    host.call("session-open").expect("opened");
+    host.hang_up();
+}
+
+#[test]
+fn an_mcp_open_installs_nothing_and_says_where_to_install() {
+    let host = Hosted::with_tools([FakeApp::default()], |_, _, install, _| {
+        assert!(!install, "an MCP client installs nothing");
+        Err(MissingTool {
+            component: "dxc",
+            reason: "dxc is not installed".to_string(),
+        })
+    });
+    let result = send_on(&host.agent, "session-open", &json!({}))
+        .recv_timeout(LONG)
+        .expect("an answer");
+    let reply: Value =
+        serde_json::from_str(result["content"][0]["text"].as_str().expect("text")).expect("JSON");
+    assert_eq!(reply["code"], "missing_tool");
+    assert_eq!(reply["component"], "dxc");
+    let error = reply["error"].as_str().expect("an error");
+    assert!(error.ends_with("from the server's page"), "{error}");
+    let failed = events(&host.feed, "status");
+    assert_eq!(failed[0]["line"], "session-open: dxc is not installed");
     host.hang_up();
 }
 
@@ -508,8 +548,8 @@ fn frames_that_keep_failing_are_named_as_the_end() {
 #[test]
 fn a_stdin_that_ends_ends_the_host() {
     let host = Hosted::opening([]);
-    let server = Server::new(tools::list(), host.calls.clone());
-    attend(&server, &host.calls, io::empty(), io::sink());
+    let server = Server::new(tools::list(Caller::Mcp), host.agent.clone());
+    attend(&server, &host.agent, io::empty(), io::sink());
     host.thread.join().expect("the host returned");
 }
 
@@ -569,7 +609,7 @@ fn each_transport_gets_its_replies_and_a_long_call_holds_up_no_protocol_message(
         ..FakeApp::default()
     };
     let host = Hosted::opening([slow]);
-    let server = Arc::new(Server::new(tools::list(), host.calls.clone()));
+    let server = Arc::new(Server::new(tools::list(Caller::Mcp), host.agent.clone()));
     let listener = listen::bind(Port::Exact(0)).expect("a free port");
     let port = listener.local_addr().expect("its address").port();
     let token = Token::generate().expect("a token");
@@ -577,12 +617,12 @@ fn each_transport_gets_its_replies_and_a_long_call_holds_up_no_protocol_message(
         Gate::new(port, token.clone(), Token::generate().unwrap(), false),
         &token,
         Services::admitting(
-            Server::new(tools::list(), host.calls.clone()),
-            Server::new(tools::list(), host.calls.clone()),
+            Server::new(tools::list(Caller::Mcp), host.agent.clone()),
+            Server::new(tools::list(Caller::Mcp), host.agent.clone()),
         ),
     );
     listen::spawn(listener, Arc::new(router)).expect("listening");
-    let mut client = Piped::connect(&server, &host.calls);
+    let mut client = Piped::connect(&server, &host.agent);
 
     client.send(1, "tools/call", &json!({ "name": "session-open" }));
     assert_eq!(client.receive()["id"], 1);
