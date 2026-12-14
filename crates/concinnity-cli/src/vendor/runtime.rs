@@ -162,11 +162,12 @@ struct StagedSdk {
     files: BTreeMap<String, FileIdentity>,
 }
 
-// What tells a staged file from one replaced since, without reading it.
+// What tells a staged file from one replaced since, without reading it. The
+// modification time is in nanoseconds from the Unix epoch, negative before it.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 struct FileIdentity {
     size: u64,
-    modified_ns: u64,
+    modified_ns: i128,
 }
 
 // `sdk` as the runtime directory `dir` holds it, `None` when a file is missing.
@@ -183,10 +184,14 @@ fn staged_sdk(sdk: &Component, dir: &Path) -> Option<StagedSdk> {
 
 fn identity(path: &Path) -> Option<FileIdentity> {
     let meta = fs::metadata(path).ok()?;
-    let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    let modified = meta.modified().ok()?;
+    let modified_ns = match modified.duration_since(UNIX_EPOCH) {
+        Ok(after) => i128::try_from(after.as_nanos()).ok()?,
+        Err(before) => -i128::try_from(before.duration().as_nanos()).ok()?,
+    };
     Some(FileIdentity {
         size: meta.len(),
-        modified_ns: u64::try_from(modified.as_nanos()).ok()?,
+        modified_ns,
     })
 }
 
@@ -367,6 +372,30 @@ mod tests {
         let bytes = serde_json::to_vec(&stamp).unwrap();
         write_whole(&stamp_path(vendor.path(), host), &bytes).unwrap();
         assert!(!holds(&XESS, vendor.path(), host));
+    }
+
+    // Staging again records the files as they are, here dated before the epoch.
+    #[test]
+    fn an_sdk_staged_with_a_time_before_the_epoch_is_held() {
+        let vendor = tempfile::tempdir().unwrap();
+        let host = Host::WindowsX64;
+        install_release(vendor.path(), &XESS, host);
+        stage(&[&XESS], vendor.path(), host).unwrap();
+        let before = UNIX_EPOCH - std::time::Duration::from_secs(1);
+        for file in XESS.shipped() {
+            let staged = runtime_dir(vendor.path(), host).join(file.to);
+            let opened = fs::File::options().write(true).open(staged).unwrap();
+            opened.set_modified(before).unwrap();
+        }
+        assert!(stage(&[&XESS], vendor.path(), host).unwrap().unchanged);
+        let stamp = read_stamp(vendor.path(), host);
+        let files = &stamp[XESS.name].files;
+        assert!(
+            files
+                .values()
+                .all(|file| file.modified_ns == -1_000_000_000)
+        );
+        assert!(holds(&XESS, vendor.path(), host));
     }
 
     // A file replaced in place after staging, at the same size, with the stamp

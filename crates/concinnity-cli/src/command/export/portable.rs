@@ -23,15 +23,7 @@ pub(super) fn export_folder(
     out_dir: &Path,
     make_zip: bool,
 ) -> io::Result<()> {
-    let meta = &built.meta;
-    let slug = slug(&meta.display_name);
-    let bundle_dir = out_dir.join(&slug);
-    reset_dir(&bundle_dir)?;
-
-    let exe_name = exe_file_name(&slug);
-    let exe_dst = bundle_dir.join(&exe_name);
-    fs::copy(runtime, &exe_dst)?;
-    make_executable(&exe_dst)?;
+    // Held before the old bundle is touched, so a lock error leaves it whole.
     let runtime_libraries = crate::vendor::staged_runtime()?;
     if runtime_libraries.is_none() && cfg!(windows) {
         let searched = crate::vendor::vendor_root().map_or_else(
@@ -43,6 +35,15 @@ pub(super) fn export_folder(
              DLSS, FSR or XeSS; `cn vendor` fetches them"
         );
     }
+    let meta = &built.meta;
+    let slug = slug(&meta.display_name);
+    let bundle_dir = out_dir.join(&slug);
+    reset_dir(&bundle_dir)?;
+
+    let exe_name = exe_file_name(&slug);
+    let exe_dst = bundle_dir.join(&exe_name);
+    fs::copy(runtime, &exe_dst)?;
+    make_executable(&exe_dst)?;
     let runtime_dir = runtime_libraries.as_ref().map(|held| held.dir.as_path());
     copy_runtime_sidecars(runtime_dir, runtime_platforms, &bundle_dir)?;
     drop(runtime_libraries);
