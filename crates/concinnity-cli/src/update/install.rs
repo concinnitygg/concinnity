@@ -2,7 +2,7 @@
 //!
 //! A running program can be moved on every host, but on Windows the directory
 //! it runs from cannot, so `cn` replaces its own install one entry at a time
-//! rather than swapping the directory whole as the install scripts do.
+//! rather than swapping the directory whole.
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -151,8 +151,22 @@ fn clear_if(path: &Path, owned: impl Fn(&Path) -> io::Result<bool>) -> io::Resul
     })
 }
 
-/// Move the release entries of `dir` into a new `old` directory, then every
-/// entry of `staged` into `dir`, with `rename`. When a move fails, the moves
+/// Where an install keeps a release: `cn` in one directory and the rest in
+/// another, which is the same one for a release zip.
+#[derive(Clone, Copy)]
+pub(super) struct Layout<'a> {
+    pub(super) cn: &'a Path,
+    pub(super) rest: &'a Path,
+}
+
+impl Layout<'_> {
+    fn dir_for(&self, name: &OsStr) -> &Path {
+        if is_cn(name) { self.cn } else { self.rest }
+    }
+}
+
+/// Move the release entries of `layout` into a new `old` directory, then every
+/// entry of `staged` into `layout`, with `rename`. When a move fails, the moves
 /// made so far are undone, in reverse. `cn` is the last entry moved out and the
 /// last moved in, so an interrupted update never leaves a new `cn` without the
 /// rest of the release.
@@ -161,35 +175,46 @@ fn clear_if(path: &Path, owned: impl Fn(&Path) -> io::Result<bool>) -> io::Resul
 ///
 /// When `old` cannot be created or a move fails.
 pub(super) fn replace(
-    dir: &Path,
+    layout: Layout<'_>,
     staged: &Path,
     old: &Path,
     mut rename: impl FnMut(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    let mut outgoing: Vec<OsString> = names(dir)?
+    let mut outgoing: Vec<OsString> = names(layout.rest)?
         .into_iter()
-        .filter(|name| is_release_entry(name))
+        .filter(|name| is_release_entry(name) && !is_cn(name))
         .collect();
+    outgoing.extend(names(layout.cn)?.into_iter().filter(|name| is_cn(name)));
     let mut incoming = names(staged)?;
-    outgoing.sort_by_key(|name| is_cn(name));
     incoming.sort_by_key(|name| is_cn(name));
     fs::create_dir(old).map_err(|e| with_path(&e, old))?;
 
-    let mut moved_out = Vec::new();
-    let mut moved_in = Vec::new();
-    let moved = move_all(&outgoing, dir, old, &mut rename, &mut moved_out)
-        .and_then(|()| move_all(&incoming, staged, dir, &mut rename, &mut moved_in));
+    let outgoing: Vec<Move> = outgoing
+        .iter()
+        .map(|name| (layout.dir_for(name).join(name), old.join(name)))
+        .collect();
+    let incoming: Vec<Move> = incoming
+        .iter()
+        .map(|name| (staged.join(name), layout.dir_for(name).join(name)))
+        .collect();
+    let mut moved_out = 0;
+    let mut moved_in = 0;
+    let moved = move_all(&outgoing, &mut rename, &mut moved_out)
+        .and_then(|()| move_all(&incoming, &mut rename, &mut moved_in));
     let Err(failure) = moved else {
         return Ok(());
     };
 
     let mut stranded = Vec::new();
-    for name in moved_in.iter().rev() {
-        let _left = rename(&dir.join(name), &staged.join(name));
+    for (from, to) in incoming.iter().take(moved_in).rev() {
+        let _left = rename(to, from);
     }
-    for name in moved_out.iter().rev() {
-        if rename(&old.join(name), &dir.join(name)).is_err() {
-            stranded.push(name.to_string_lossy().into_owned());
+    for (from, to) in outgoing.iter().take(moved_out).rev() {
+        if rename(to, from).is_err() {
+            stranded.extend(
+                from.file_name()
+                    .map(|name| name.to_string_lossy().into_owned()),
+            );
         }
     }
     if stranded.is_empty() {
@@ -207,17 +232,16 @@ fn is_cn(name: &OsStr) -> bool {
     name == "cn" || name == "cn.exe"
 }
 
+// A move's source and target.
+type Move = (PathBuf, PathBuf);
+
 fn move_all(
-    names: &[OsString],
-    from: &Path,
-    to: &Path,
+    moves: &[Move],
     rename: &mut impl FnMut(&Path, &Path) -> io::Result<()>,
-    moved: &mut Vec<OsString>,
+    moved: &mut usize,
 ) -> io::Result<()> {
-    for name in names {
-        let source = from.join(name);
-        let target = to.join(name);
-        rename(&source, &target).map_err(|e| {
+    for (source, target) in moves {
+        rename(source, target).map_err(|e| {
             io::Error::new(
                 e.kind(),
                 format!(
@@ -227,7 +251,7 @@ fn move_all(
                 ),
             )
         })?;
-        moved.push(name.clone());
+        *moved += 1;
     }
     Ok(())
 }
@@ -267,6 +291,10 @@ mod tests {
                 (name.to_string_lossy().into_owned(), body)
             })
             .collect()
+    }
+
+    fn beside(dir: &Path) -> Layout<'_> {
+        Layout { cn: dir, rest: dir }
     }
 
     fn pairs(files: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -399,7 +427,7 @@ mod tests {
         tree(&staged, &[("cn", ""), ("concinnity", ""), ("dxc", "")]);
 
         let mut moves = Vec::new();
-        replace(&install, &staged, &old, |from, to| {
+        replace(beside(&install), &staged, &old, |from, to| {
             moves.push(from.file_name().unwrap().to_string_lossy().into_owned());
             fs::rename(from, to)
         })
@@ -435,7 +463,10 @@ mod tests {
             ],
         );
 
-        replace(&install, &staged, &old, |from, to| fs::rename(from, to)).unwrap();
+        replace(beside(&install), &staged, &old, |from, to| {
+            fs::rename(from, to)
+        })
+        .unwrap();
 
         assert_eq!(
             contents(&install),
@@ -469,7 +500,7 @@ mod tests {
         // Both old entries move out and the first new one moves in; the
         // second new one is refused.
         let mut moves = 0;
-        let failed = replace(&install, &staged, &old, |from, to| {
+        let failed = replace(beside(&install), &staged, &old, |from, to| {
             moves += 1;
             if moves == 4 {
                 return Err(io::Error::from(io::ErrorKind::PermissionDenied));
@@ -501,7 +532,7 @@ mod tests {
 
         // The old `cn` moves out, then every later move is refused.
         let mut moves = 0;
-        let failed = replace(&install, &staged, &old, |from, to| {
+        let failed = replace(beside(&install), &staged, &old, |from, to| {
             moves += 1;
             if moves > 1 {
                 return Err(io::Error::from(io::ErrorKind::PermissionDenied));
@@ -516,5 +547,62 @@ mod tests {
             "{message}"
         );
         assert_eq!(contents(&old), pairs(&[("cn", "cn 1")]));
+    }
+
+    #[test]
+    fn a_split_install_replaces_cn_in_its_own_directory_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        let release = dir.path().join("release");
+        let staged = dir.path().join("release.new");
+        let old = dir.path().join("release.old");
+        tree(
+            &bin,
+            &[("cn", "cn 1"), ("uv", "theirs"), ("LICENSE", "theirs")],
+        );
+        tree(
+            &release,
+            &[("concinnity", "player 1"), ("LICENSE", "license 1")],
+        );
+        tree(
+            &staged,
+            &[
+                ("cn", "cn 2"),
+                ("concinnity", "player 2"),
+                ("LICENSE", "license 2"),
+            ],
+        );
+
+        let layout = Layout {
+            cn: &bin,
+            rest: &release,
+        };
+        let mut moves = Vec::new();
+        replace(layout, &staged, &old, |from, to| {
+            moves.push(from.file_name().unwrap().to_string_lossy().into_owned());
+            fs::rename(from, to)
+        })
+        .unwrap();
+
+        assert_eq!(
+            moves,
+            ["LICENSE", "concinnity", "cn", "LICENSE", "concinnity", "cn"]
+        );
+        assert_eq!(
+            contents(&bin),
+            pairs(&[("LICENSE", "theirs"), ("cn", "cn 2"), ("uv", "theirs")])
+        );
+        assert_eq!(
+            contents(&release),
+            pairs(&[("LICENSE", "license 2"), ("concinnity", "player 2")])
+        );
+        assert_eq!(
+            contents(&old),
+            pairs(&[
+                ("LICENSE", "license 1"),
+                ("cn", "cn 1"),
+                ("concinnity", "player 1")
+            ])
+        );
     }
 }

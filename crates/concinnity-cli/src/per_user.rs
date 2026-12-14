@@ -1,14 +1,33 @@
-//! The tool's own folder in the per-user directory: the GPU lock, the tool's
-//! config and the record of the running server live there.
+//! The tool's own folder under the user's home directory,
+//! `~/.local/share/concinnity`: the installed release, the GPU lock, the
+//! tool's config and the record of the running server live there.
 
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-/// The tool's folder in the per-user directory, `None` when this machine has
-/// no per-user directory.
+/// The tool's folder, `None` when this machine has no home directory.
 pub(crate) fn dir() -> Option<PathBuf> {
-    Some(concinnity_host::store::paths::per_user_base()?.join("concinnity"))
+    Some(data_home()?.join("concinnity"))
+}
+
+// `$XDG_DATA_HOME`, else `~/.local/share`, on every Unix, macOS included.
+#[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the XDG base directories are published as environment variables"
+)]
+fn data_home() -> Option<PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| Some(std::env::home_dir()?.join(".local").join("share")))
+}
+
+// `%USERPROFILE%\.local\share`, the same layout as on Unix.
+#[cfg(not(unix))]
+fn data_home() -> Option<PathBuf> {
+    Some(std::env::home_dir()?.join(".local").join("share"))
 }
 
 /// The file called `name` in the tool's folder.

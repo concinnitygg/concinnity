@@ -7,11 +7,11 @@ mod release;
 use std::cmp::Ordering;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::download;
 use crate::vendor::Host;
-use install::Aside;
+use install::{Aside, Layout};
 use release::Version;
 
 /// `cn update`.
@@ -32,24 +32,27 @@ pub(crate) fn update() -> io::Result<()> {
 
     let host = Host::current()
         .ok_or_else(|| io::Error::other("no Concinnity release is built for this machine"))?;
-    let dir = install_dir()?;
-    if let Some(root) = install::cargo_root(&dir) {
+    let beside = crate::release_files::exe_dir()?;
+    let installed = crate::release_files::installed_dir();
+    let rest = release_dir(&beside, installed.as_deref())?;
+    if let Some(root) = install::cargo_root(rest) {
         return Err(io::Error::other(format!(
             "{} was installed by cargo; update cn with \
              `cargo install --locked --root {} concinnity`",
-            dir.display(),
+            rest.display(),
             root.display()
         )));
     }
-    if let Some(entry) = install::foreign_entry(&dir)? {
+    if let Some(entry) = install::foreign_entry(rest)? {
         return Err(io::Error::other(format!(
             "{} is not a release install (it holds {}); update cn the way it was installed, \
              such as with `cargo install --locked concinnity`",
-            dir.display(),
+            rest.display(),
             entry.to_string_lossy()
         )));
     }
-    let aside = Aside::of(&dir);
+    let layout = Layout { cn: &beside, rest };
+    let aside = Aside::of(rest);
     let _lock = install::lock(&aside.lock)?;
     install::clear(&aside.old)?;
     install::clear(&aside.new)?;
@@ -64,16 +67,13 @@ pub(crate) fn update() -> io::Result<()> {
     verify(&sums, &zip, &archive)?;
 
     let staged = stage(&archive, &url, &aside.new)
-        .and_then(|()| install::replace(&dir, &aside.new, &aside.old, crate::vendor::rename));
+        .and_then(|()| install::replace(layout, &aside.new, &aside.old, crate::vendor::rename));
     let _removed = fs::remove_dir_all(&aside.new);
     staged?;
     // On Windows the running `cn` cannot be deleted, so it stays until the
     // next update clears it.
     let _removed = fs::remove_dir_all(&aside.old);
-    println!(
-        "Updated cn and concinnity from {current} to {latest} in {}",
-        dir.display()
-    );
+    println!("Updated cn from {current} to {latest}");
     Ok(())
 }
 
@@ -118,15 +118,22 @@ fn program(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
 }
 
-// The directory this `cn` runs from. A link to it elsewhere, such as in
-// ~/bin, resolves to the install it points into.
-fn install_dir() -> io::Result<PathBuf> {
-    let exe = std::env::current_exe()?;
-    #[cfg(not(windows))]
-    let exe = exe.canonicalize()?;
-    exe.parent()
-        .map(PathBuf::from)
-        .ok_or_else(|| io::Error::other("cannot locate this executable's directory"))
+// The directory holding the release's files other than `cn`: the one `cn`
+// runs from when the player sits beside it, as in a release zip, else the
+// release the install script put in the tool's folder.
+fn release_dir<'a>(beside: &'a Path, installed: Option<&'a Path>) -> io::Result<&'a Path> {
+    let player = program("concinnity");
+    if beside.join(&player).is_file() {
+        return Ok(beside);
+    }
+    installed
+        .filter(|dir| dir.join(&player).is_file())
+        .ok_or_else(|| {
+            io::Error::other(format!(
+                "no {player} beside {} or in the installed release; reinstall Concinnity",
+                beside.display()
+            ))
+        })
 }
 
 #[cfg(test)]
@@ -183,6 +190,20 @@ mod tests {
             writer.write_all(body).unwrap();
         }
         writer.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn the_player_beside_cn_wins_over_the_installed_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        let release = dir.path().join("release");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(&release).unwrap();
+        assert!(release_dir(&bin, Some(&release)).is_err());
+        fs::write(release.join(program("concinnity")), "").unwrap();
+        assert_eq!(release_dir(&bin, Some(&release)).unwrap(), release);
+        fs::write(bin.join(program("concinnity")), "").unwrap();
+        assert_eq!(release_dir(&bin, Some(&release)).unwrap(), bin);
     }
 
     #[test]

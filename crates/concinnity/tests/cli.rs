@@ -197,8 +197,8 @@ fn quiet_keeps_a_commands_own_output() {
 
 // Every per-user folder a platform names, pointed at `dir`, so a run sees no
 // GPU lock, server record or config of this machine's.
-fn per_user(dir: &Path) -> [(&'static str, &Path); 3] {
-    ["HOME", "XDG_DATA_HOME", "LOCALAPPDATA"].map(|key| (key, dir))
+fn per_user(dir: &Path) -> [(&'static str, &Path); 4] {
+    ["HOME", "XDG_DATA_HOME", "USERPROFILE", "LOCALAPPDATA"].map(|key| (key, dir))
 }
 
 // Drive `cn mcp --standalone` over stdin in `project`, one JSON-RPC message per
@@ -325,8 +325,8 @@ fn post(address: &str, fields: &str, body: &str) -> String {
 // folder `dir` stands in for on every platform.
 fn recorded_token(dir: &Path) -> String {
     let record = [
-        dir.join("Library/Application Support/concinnity/server.json"),
         dir.join("concinnity/server.json"),
+        dir.join(".local/share/concinnity/server.json"),
     ]
     .into_iter()
     .find(|path| path.exists())

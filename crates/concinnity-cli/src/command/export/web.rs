@@ -76,13 +76,9 @@ fn write_bundle(
     Ok(bundle)
 }
 
-// The browser player beside this `cn`, refused when any file is missing.
+// The browser player that ships with this `cn`, refused when any file is missing.
 fn player_dir() -> io::Result<PathBuf> {
-    let cn = std::env::current_exe()?;
-    let dir = cn
-        .parent()
-        .ok_or_else(|| io::Error::other("cannot locate the cn executable's directory"))?
-        .join(PLAYER_DIR);
+    let dir = crate::release_files::find(PLAYER_DIR)?;
     let missing = missing_files(&dir);
     if missing.is_empty() {
         return Ok(dir);

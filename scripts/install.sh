@@ -7,8 +7,10 @@
 #
 #   curl -fsSL https://concinnity.gg/install.sh | bash -s 0.20.0
 #
-# It installs to ~/.local/share/concinnity/bin and adds that to PATH in the
-# shell's startup file.
+# It installs cn to ~/.local/bin and the rest of the release to
+# ~/.local/share/concinnity/release, replacing any earlier install. When
+# ~/.local/bin is not on PATH, it adds it in the shell's startup file, unless
+# given --no-modify-path.
 #
 # Everything runs inside main(), called on the last line, so a partial
 # download never runs half a script.
@@ -16,10 +18,32 @@
 set -euo pipefail
 
 REPO="concinnitygg/concinnity"
+PATH_COMMENT="# Added by the Concinnity installer"
+
+# Color only for a terminal, and never when NO_COLOR is set (no-color.org).
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; then
+  ACCENT=$(printf '\033[1;36m') GREEN=$(printf '\033[32m') RESET=$(printf '\033[0m')
+else
+  ACCENT='' GREEN='' RESET=''
+fi
+if [ -t 2 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; then
+  RED=$(printf '\033[1;31m') ERR_RESET=$(printf '\033[0m')
+else
+  RED='' ERR_RESET=''
+fi
 
 say() { printf '%s\n' "$*"; }
-err() { printf 'error: %s\n' "$*" >&2; exit 1; }
+err() { printf '%serror:%s %s\n' "$RED" "$ERR_RESET" "$*" >&2; exit 1; }
 need() { command -v "$1" > /dev/null 2>&1 || err "$1 is required but was not found${2:+; $2}"; }
+
+# `path` with the home directory shown as ~.
+tilde() {
+  case "$1" in
+    "$HOME") printf '~\n' ;;
+    "$HOME"/*) printf '%s/%s\n' '~' "${1#"$HOME"/}" ;;
+    *) echo "$1" ;;
+  esac
+}
 
 # The `<os>-<arch>` half of a release asset name, matching package.py's slugs.
 host_slug() {
@@ -62,7 +86,7 @@ latest_tag() {
 }
 
 # Whether `dir` holds nothing but what a release zip installs, so replacing or
-# deleting it can never take a user's own files (such as ~/.cargo/bin) with it.
+# deleting it can never take a user's own files with it.
 is_release_dir() {
   local entry
   for entry in "$1"/* "$1"/.*; do
@@ -84,71 +108,130 @@ sha256() {
   fi
 }
 
-# Add `dir` to PATH in the startup file of the user's login shell, once.
-add_to_path() {
-  local dir=$1 shown=$1 rc line
-  case "$dir" in "$HOME"/*) shown="\$HOME/${dir#"$HOME"/}" ;; esac
+# The startup file of the user's login shell and the line that puts `dir` on
+# PATH there, tab-separated, or nothing for a shell this does not know.
+path_entry() {
+  local shown
+  shown="\$HOME/${1#"$HOME"/}"
   case "$(basename "${SHELL:-}")" in
-    zsh)
-      rc="${ZDOTDIR:-$HOME}/.zshrc"
-      line="export PATH=\"$shown:\$PATH\"" ;;
+    zsh) printf '%s\t%s\n' "${ZDOTDIR:-$HOME}/.zshrc" "export PATH=\"$shown:\$PATH\"" ;;
     bash)
-      if [ "$(uname -s)" = Darwin ]; then rc="$HOME/.bash_profile"; else rc="$HOME/.bashrc"; fi
-      line="export PATH=\"$shown:\$PATH\"" ;;
-    fish)
-      rc="${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"
-      line="fish_add_path -g \"$shown\"" ;;
-    *)
-      say ""
-      say "Add $dir to your PATH to run cn from any directory."
-      return ;;
+      if [ "$(uname -s)" = Darwin ]; then
+        printf '%s\t%s\n' "$HOME/.bash_profile" "export PATH=\"$shown:\$PATH\""
+      else
+        printf '%s\t%s\n' "$HOME/.bashrc" "export PATH=\"$shown:\$PATH\""
+      fi ;;
+    fish) printf '%s\t%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish" "fish_add_path -g \"$shown\"" ;;
   esac
+}
 
-  if [ -f "$rc" ] && grep -qF "$line" "$rc"; then
+# Put `dir` on PATH in the shell's startup file, once, and print what to do
+# next. `modify` is 0 to only print it.
+add_to_path() {
+  local dir=$1 modify=$2 entry rc line
+  entry=$(path_entry "$dir")
+  if [ -z "$entry" ]; then
+    say "  Add $(tilde "$dir") to your PATH to run ${ACCENT}cn${RESET} from any directory."
     return
   fi
-  mkdir -p "$(dirname "$rc")"
-  printf '\n# Concinnity\n%s\n' "$line" >> "$rc"
-  say ""
-  say "Added $dir to PATH in $rc."
-  say "Restart your shell, or run this, to use cn now:"
-  say "  $line"
+  rc=${entry%%$'\t'*}
+  line=${entry#*$'\t'}
+  if [ "$modify" = 0 ]; then
+    say "  Add $(tilde "$dir") to your PATH to run ${ACCENT}cn${RESET}: echo '$line' >> $(tilde "$rc")"
+    return
+  fi
+  if ! { [ -f "$rc" ] && grep -qF "$line" "$rc"; }; then
+    mkdir -p "$(dirname "$rc")"
+    printf '\n%s %s\n' "$line" "$PATH_COMMENT" >> "$rc"
+    say "  Added $(tilde "$dir") to PATH in $(tilde "$rc")."
+  fi
+  say "  Open a new terminal to use ${ACCENT}cn${RESET}."
+}
+
+# Temporary: releases up to 0.20 installed to ~/.local/share/concinnity/bin and
+# put it on PATH in the shell's startup file, where it would shadow the new cn.
+# Remove this once those releases are no longer in use.
+remove_old_install() {
+  local old="$HOME/.local/share/concinnity/bin" rc removed=0
+  if [ -d "$old" ] && is_release_dir "$old"; then
+    rm -rf "$old"
+    removed=1
+  fi
+  for rc in "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" \
+    "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"; do
+    if ! { [ -f "$rc" ] && grep -qF '.local/share/concinnity/bin' "$rc"; }; then continue; fi
+    # Drop the `# Concinnity` comment and the PATH line after it.
+    awk '
+      /^# Concinnity$/ { held = $0; next }
+      held != "" { if (index($0, ".local/share/concinnity/bin") == 0) print held; held = "" }
+      index($0, ".local/share/concinnity/bin") { next }
+      { print }
+      END { if (held != "") print held }
+    ' "$rc" > "$rc.concinnity-tmp" && cat "$rc.concinnity-tmp" > "$rc" && rm -f "$rc.concinnity-tmp"
+    removed=1
+  done
+  if [ "$removed" = 1 ]; then
+    say "  Removed the previous install from ~/.local/share/concinnity/bin."
+  fi
 }
 
 main() {
+  local modify=1 requested=''
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --no-modify-path) modify=0 ;;
+      -*) err "usage: install.sh [--no-modify-path] [version]" ;;
+      *) [ -z "$requested" ] || err "usage: install.sh [--no-modify-path] [version]"; requested=$1 ;;
+    esac
+    shift
+  done
+
   need curl
   need unzip "install it with your package manager (for example: sudo apt install unzip)"
   command -v sha256sum > /dev/null 2>&1 || need shasum
 
-  local slug tag version asset base dir expected actual
-  [ $# -le 1 ] || err "usage: install.sh [version]"
+  local slug tag version asset base data release bin expected actual
   slug=$(host_slug)
-  if [ -n "${1:-}" ]; then
-    tag="v${1#v}"
+  if [ -n "$requested" ]; then
+    tag="v${requested#v}"
   else
     tag=$(latest_tag)
   fi
   version=${tag#v}
   asset="concinnity-$version-$slug"
   base="https://github.com/$REPO/releases/download/$tag"
-  dir="$HOME/.local/share/concinnity/bin"
+  bin="$HOME/.local/bin"
+  data="${XDG_DATA_HOME:-$HOME/.local/share}/concinnity"
+  release="$data/release"
 
-  if [ -e "$dir" ] && ! { [ -d "$dir" ] && is_release_dir "$dir"; }; then
-    err "$dir holds files that are not part of a Concinnity release; move it aside and try again"
+  if [ -e "$release" ] && ! { [ -d "$release" ] && is_release_dir "$release"; }; then
+    err "$release holds files that are not part of a Concinnity release; move it aside and try again"
   fi
-  if [ -e "$dir.old" ] && ! { [ -d "$dir.old" ] && is_release_dir "$dir.old"; }; then
-    err "$dir.old is in the way and holds files that are not part of a Concinnity release; move it aside and try again"
+  if [ -e "$release.old" ] && ! { [ -d "$release.old" ] && is_release_dir "$release.old"; }; then
+    err "$release.old is in the way and holds files that are not part of a Concinnity release; move it aside and try again"
   fi
+  if [ -d "$bin/cn" ]; then
+    err "$bin/cn is a directory; move it aside and try again"
+  fi
+
+  say "Setting up Concinnity..."
+  say ""
 
   # Global, so the EXIT trap still sees it after main returns. Beside the
   # install, so the release moves into place by a rename, never a copy.
-  mkdir -p "$(dirname "$dir")"
-  tmp=$(mktemp -d "$(dirname "$dir")/.install.XXXXXX")
+  mkdir -p "$data" "$bin"
+  tmp=$(mktemp -d "$data/.install.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
 
-  say "Downloading Concinnity $version for $slug..."
-  curl -fSL --progress-bar -o "$tmp/$asset.zip" "$base/$asset.zip" ||
-    err "could not download $base/$asset.zip; check that release $tag exists and has a $slug build"
+  if [ -t 2 ]; then
+    curl -fSL --progress-bar -o "$tmp/$asset.zip" "$base/$asset.zip" ||
+      err "could not download $base/$asset.zip; check that release $tag exists and has a $slug build"
+    # Clear the finished progress bar.
+    printf '\033[1A\033[2K' >&2
+  else
+    curl -fsSL -o "$tmp/$asset.zip" "$base/$asset.zip" ||
+      err "could not download $base/$asset.zip; check that release $tag exists and has a $slug build"
+  fi
   curl -fsSL -o "$tmp/SHA256SUMS.txt" "$base/SHA256SUMS.txt" ||
     err "could not download $base/SHA256SUMS.txt"
 
@@ -162,28 +245,40 @@ main() {
     [ -f "$tmp/$asset/$program" ] || err "$asset.zip does not hold the expected $asset/$program"
   done
 
-  # The CLI finds the player beside itself, so the whole release
-  # directory is installed as one, replacing any earlier one.
-  rm -rf "$dir.old"
-  if [ -d "$dir" ]; then mv "$dir" "$dir.old"; fi
-  if ! mv "$tmp/$asset" "$dir"; then
-    if [ -d "$dir.old" ] && [ ! -e "$dir" ]; then mv "$dir.old" "$dir"; fi
-    err "could not move the new release into $dir"
+  # cn finds the rest of the release in $release, so that goes in first,
+  # replacing any earlier one whole, and cn last.
+  mv "$tmp/$asset/cn" "$tmp/cn"
+  rm -rf "$release.old"
+  if [ -d "$release" ]; then mv "$release" "$release.old"; fi
+  if ! mv "$tmp/$asset" "$release"; then
+    if [ -d "$release.old" ] && [ ! -e "$release" ]; then mv "$release.old" "$release"; fi
+    err "could not move the new release into $release"
   fi
-  rm -rf "$dir.old"
+  rm -rf "$release.old"
+  # Copied beside the target first, so the rename that replaces cn is atomic
+  # even when $bin is on another volume.
+  cp "$tmp/cn" "$bin/.cn.new"
+  mv -f "$bin/.cn.new" "$bin/cn" || err "could not move the new cn into $bin"
 
-  say "Installed Concinnity $version to $dir"
-
-  case ":$PATH:" in
-    *":$dir:"*) ;;
-    *) add_to_path "$dir" ;;
-  esac
-
+  say "${GREEN}✔${RESET} Concinnity successfully installed!"
   say ""
-  say "Get started:"
-  say "  cn new my-app && cd my-app && cn run"
-  say "Update to the latest release with: cn update"
-  say "Platform requirements: $dir/README.md"
+  say "  Version:  ${ACCENT}$version${RESET}"
+  say "  Location: $(tilde "$bin/cn")"
+  say ""
+
+  local notes
+  notes=$(
+    remove_old_install
+    case ":$PATH:" in
+      *":$bin:"*) ;;
+      *) add_to_path "$bin" "$modify" ;;
+    esac
+  )
+  if [ -n "$notes" ]; then
+    say "$notes"
+    say ""
+  fi
+  say "  Next: Run ${ACCENT}cn${RESET} to get started"
 }
 
 main "$@"

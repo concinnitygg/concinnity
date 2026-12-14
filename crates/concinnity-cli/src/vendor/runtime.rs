@@ -22,8 +22,8 @@ pub(crate) fn runtime_dir(vendor: &Path, host: Host) -> PathBuf {
 
 /// The staged runtime directory for a tool started in `cwd`, in the vendor
 /// directory [`vendor_root`](super::root::vendor_root) resolves, if one is.
-pub(crate) fn staged_for(cwd: &Path, per_user_base: Option<&Path>) -> Option<PathBuf> {
-    staged(&super::root::vendor_root(cwd, per_user_base)?)
+pub(crate) fn staged_for(cwd: &Path, tool_dir: Option<&Path>) -> Option<PathBuf> {
+    staged(&super::root::vendor_root(cwd, tool_dir)?)
 }
 
 /// The staged runtime directory for the machine this runs on, if one is.

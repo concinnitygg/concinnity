@@ -54,7 +54,7 @@ use std::sync::OnceLock;
 
 use concinnity_core::platform::Platform;
 
-pub use locate::{use_vendor_dir, vendored_dxc};
+pub use locate::{use_release_dir, use_vendor_dir, vendored_dxc};
 pub use stage::{Stage, stage_of};
 pub use tint::tint_available;
 use vendored::vendored_releases;

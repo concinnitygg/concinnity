@@ -6,21 +6,43 @@
 #
 #   & ([scriptblock]::Create((irm https://concinnity.gg/install.ps1))) 0.20.0
 #
-# It installs to %LOCALAPPDATA%\concinnity\bin and adds that to the user PATH.
+# It installs cn.exe to %USERPROFILE%\.local\bin and the rest of the release to
+# %USERPROFILE%\.local\share\concinnity\release, replacing any earlier install,
+# and adds %USERPROFILE%\.local\bin to the user PATH unless given
+# -NoModifyPath.
 #
 # Everything runs inside Install-Concinnity, called on the last lines, so a
 # partial download never runs half a script. Errors are thrown rather than
 # exited, so a failure never closes the PowerShell window it was piped into.
 
-param([string]$Version)
+param([string]$Version, [switch]$NoModifyPath)
 
-function Install-Concinnity([string]$Version) {
+function Install-Concinnity([string]$Version, [bool]$ModifyPath) {
     $ErrorActionPreference = 'Stop'
     # Invoke-WebRequest's progress bar makes downloads many times slower on
     # Windows PowerShell 5.1.
     $ProgressPreference = 'SilentlyContinue'
     # Windows PowerShell 5.1 may not offer TLS 1.2, which GitHub requires.
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+    # Color only for a console, and never when NO_COLOR is set (no-color.org).
+    $color = -not $env:NO_COLOR -and -not [Console]::IsOutputRedirected
+    function Write-Parts([object[]]$parts) {
+        # Pairs of text and color; a $null color is the console's own.
+        for ($i = 0; $i -lt $parts.Count; $i += 2) {
+            if ($color -and $parts[$i + 1]) {
+                Write-Host $parts[$i] -NoNewline -ForegroundColor $parts[$i + 1]
+            } else {
+                Write-Host $parts[$i] -NoNewline
+            }
+        }
+        Write-Host ''
+    }
+    # `path` with the home directory shown as ~.
+    function Get-Shown([string]$path) {
+        if ($path.StartsWith("$HOME\", [StringComparison]::OrdinalIgnoreCase)) { return '~' + $path.Substring($HOME.Length) }
+        return $path
+    }
 
     $repo = 'concinnitygg/concinnity'
 
@@ -37,23 +59,25 @@ function Install-Concinnity([string]$Version) {
     } else {
         # GitHub's "latest" release is never a pre-release.
         try {
-            $release = Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$repo/releases/latest"
+            $latest = Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$repo/releases/latest"
         } catch {
             if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) {
                 throw 'There is no stable Concinnity release yet; pass a version to install a pre-release: & ([scriptblock]::Create((irm https://concinnity.gg/install.ps1))) <version>'
             }
             throw "Could not find the latest release on GitHub: $($_.Exception.Message)"
         }
-        $tag = $release.tag_name
+        $tag = $latest.tag_name
     }
     $version = $tag.Substring(1)
     $asset = "concinnity-$version-$slug"
     $base = "https://github.com/$repo/releases/download/$tag"
-    $dir = Join-Path $env:LOCALAPPDATA 'concinnity\bin'
-    $old = "$dir.old"
+    $bin = Join-Path $HOME '.local\bin'
+    $data = Join-Path $HOME '.local\share\concinnity'
+    $release = Join-Path $data 'release'
+    $old = "$release.old"
 
     # Whether `path` holds nothing but what a release zip installs, so replacing
-    # or deleting it can never take a user's own files (such as ~\.cargo\bin) with it.
+    # or deleting it can never take a user's own files with it.
     $releaseEntries = @('cn.exe', 'concinnity.exe', 'concinnity-player.exe', 'dxc', 'LICENSE', 'README.md', 'THIRD-PARTY-NOTICES.md')
     function Test-ReleaseDir($path) {
         if (-not (Test-Path -LiteralPath $path -PathType Container)) { return $false }
@@ -62,18 +86,20 @@ function Install-Concinnity([string]$Version) {
         }
         return $true
     }
-    if ((Test-Path -LiteralPath $dir) -and -not (Test-ReleaseDir $dir)) {
-        throw "$dir holds files that are not part of a Concinnity release; move it aside and try again."
+    if ((Test-Path -LiteralPath $release) -and -not (Test-ReleaseDir $release)) {
+        throw "$release holds files that are not part of a Concinnity release; move it aside and try again."
     }
     if ((Test-Path -LiteralPath $old) -and -not (Test-ReleaseDir $old)) {
         throw "$old is in the way and holds files that are not part of a Concinnity release; move it aside and try again."
     }
 
+    Write-Host 'Setting up Concinnity...'
+    Write-Host ''
+
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ("concinnity-" + [Guid]::NewGuid())
     New-Item -ItemType Directory -Path $tmp | Out-Null
     $new = $null
     try {
-        Write-Host "Downloading Concinnity $version for $slug..."
         $zip = Join-Path $tmp "$asset.zip"
         try {
             Invoke-WebRequest -UseBasicParsing -OutFile $zip "$base/$asset.zip"
@@ -94,11 +120,10 @@ function Install-Concinnity([string]$Version) {
             throw "Checksum mismatch for $asset.zip (expected $expected, got $actual)."
         }
 
-        # Extract beside $dir: Windows PowerShell 5.1 cannot move a directory
-        # across volumes, and %TEMP% may be on another one.
-        $parent = Split-Path -Parent $dir
-        New-Item -ItemType Directory -Force -Path $parent | Out-Null
-        $new = "$dir.new-" + [Guid]::NewGuid()
+        # Extract beside $release: Windows PowerShell 5.1 cannot move a
+        # directory across volumes, and %TEMP% may be on another one.
+        New-Item -ItemType Directory -Force -Path $data, $bin | Out-Null
+        $new = "$release.new-" + [Guid]::NewGuid()
         Expand-Archive -LiteralPath $zip -DestinationPath $new -Force
         $staged = Join-Path $new $asset
         foreach ($program in 'cn.exe', 'concinnity.exe') {
@@ -106,62 +131,105 @@ function Install-Concinnity([string]$Version) {
                 throw "$asset.zip does not hold the expected $asset\$program."
             }
         }
+        $stagedCn = Join-Path $new 'cn.exe'
+        Move-Item -LiteralPath (Join-Path $staged 'cn.exe') -Destination $stagedCn
 
-        # The CLI finds the player beside itself, so the whole release
-        # directory is installed as one, replacing any earlier one.
+        # cn finds the rest of the release in $release, so that goes in first,
+        # replacing any earlier one whole, and cn last.
         if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
-        if (Test-Path -LiteralPath $dir) {
+        if (Test-Path -LiteralPath $release) {
             try {
-                Move-Item -LiteralPath $dir -Destination $old
+                Move-Item -LiteralPath $release -Destination $old
             } catch {
-                throw "Could not replace $dir; close any running cn or concinnity processes and try again."
+                throw "Could not replace $release; close any running cn or concinnity processes and try again."
             }
         }
         try {
-            Move-Item -LiteralPath $staged -Destination $dir
+            Move-Item -LiteralPath $staged -Destination $release
         } catch {
-            if ((Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $dir)) {
-                Move-Item -LiteralPath $old -Destination $dir
+            if ((Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $release)) {
+                Move-Item -LiteralPath $old -Destination $release
             }
-            throw "Could not move the new release into $dir`: $($_.Exception.Message)"
+            throw "Could not move the new release into $release`: $($_.Exception.Message)"
         }
         if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
+
+        # A running cn.exe cannot be overwritten but can be renamed, so the
+        # old one moves aside first and is removed once nothing runs it.
+        $cn = Join-Path $bin 'cn.exe'
+        $cnOld = Join-Path $bin '.cn.old.exe'
+        if (Test-Path -LiteralPath $cnOld) { Remove-Item -LiteralPath $cnOld -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $cn) { Move-Item -LiteralPath $cn -Destination $cnOld -Force }
+        Copy-Item -LiteralPath $stagedCn -Destination $cn
+        if (Test-Path -LiteralPath $cnOld) { Remove-Item -LiteralPath $cnOld -Force -ErrorAction SilentlyContinue }
     } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
         if ($new) { Remove-Item -LiteralPath $new -Recurse -Force -ErrorAction SilentlyContinue }
     }
 
-    Write-Host "Installed Concinnity $version to $dir"
+    Write-Parts @([char]0x2714, 'Green', ' Concinnity successfully installed!', $null)
+    Write-Host ''
+    Write-Parts @('  Version:  ', $null, $version, 'Cyan')
+    Write-Host "  Location: $(Get-Shown $cn)"
+    Write-Host ''
 
-    # Add $dir to the user PATH (not the machine one, so no admin rights).
-    # Read and write the registry value directly: [Environment]'s accessors
-    # expand %VARIABLES% in the stored PATH and save it as a plain string.
+    $notes = @()
+
+    # The user PATH, read and written as the registry holds it: [Environment]'s
+    # accessors expand %VARIABLES% in the stored PATH and save it as a plain string.
     $key = Get-Item -Path 'HKCU:\Environment'
     $userPath = $key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
-    $entries = $userPath -split ';' | Where-Object { $_ }
-    if ($entries -notcontains $dir) {
-        $newPath = (@($dir) + $entries) -join ';'
-        Set-ItemProperty -Path 'HKCU:\Environment' -Name 'Path' -Value $newPath -Type ExpandString
+    $entries = @($userPath -split ';' | Where-Object { $_ })
+
+    # Temporary: releases up to 0.20 installed to %LOCALAPPDATA%\concinnity\bin
+    # and put it on the user PATH, where it would shadow the new cn. Remove this
+    # once those releases are no longer in use.
+    $legacy = Join-Path $env:LOCALAPPDATA 'concinnity\bin'
+    $legacyEntry = $entries | Where-Object { $_.TrimEnd('\') -eq $legacy -or $_ -eq '%LOCALAPPDATA%\concinnity\bin' }
+    if ((Test-ReleaseDir $legacy) -or $legacyEntry) {
+        if (Test-ReleaseDir $legacy) { Remove-Item -LiteralPath $legacy -Recurse -Force -ErrorAction SilentlyContinue }
+        $entries = @($entries | Where-Object { $legacyEntry -notcontains $_ })
+        $env:Path = (($env:Path -split ';') | Where-Object { $_ -and $_.TrimEnd('\') -ne $legacy }) -join ';'
+        $notes += "  Removed the previous install from $(Get-Shown $legacy)."
+    }
+
+    $onPath = ($env:Path -split ';' | ForEach-Object { $_.TrimEnd('\') }) -contains $bin
+    $inUserPath = ($entries | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') }) -contains $bin
+    if (-not $inUserPath -and $ModifyPath) {
+        $entries = @($bin) + $entries
+        $notes += "  Added $(Get-Shown $bin) to your user PATH."
+    }
+    if (($entries -join ';') -ne $userPath) {
+        Set-ItemProperty -Path 'HKCU:\Environment' -Name 'Path' -Value ($entries -join ';') -Type ExpandString
         # Setting any user variable through [Environment] broadcasts the
         # change, so new terminals pick up the PATH without signing out.
         [Environment]::SetEnvironmentVariable('CONCINNITY_INSTALL_BROADCAST', '1', 'User')
         [Environment]::SetEnvironmentVariable('CONCINNITY_INSTALL_BROADCAST', [NullString]::Value, 'User')
-        Write-Host ''
-        Write-Host "Added $dir to your user PATH. New terminals will find cn."
     }
-    if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$dir;$env:Path" }
+    if (-not $onPath) {
+        if ($ModifyPath -or $inUserPath) {
+            # This session runs cn too, not only new terminals.
+            $env:Path = "$bin;$env:Path"
+        } else {
+            $notes += "  Add $(Get-Shown $bin) to your PATH to run cn from any directory."
+        }
+    }
 
-    Write-Host ''
-    Write-Host 'Get started:'
-    Write-Host '  cn new my-app; cd my-app; cn run'
-    Write-Host 'Update to the latest release with: cn update'
-    Write-Host "Platform requirements: $dir\README.md"
+    if ($notes.Count -gt 0) {
+        $notes | ForEach-Object { Write-Host $_ }
+        Write-Host ''
+    }
+    Write-Parts @('  Next: Run ', $null, 'cn', 'Cyan', ' to get started', $null)
 }
 
 try {
-    Install-Concinnity $Version
+    Install-Concinnity $Version (-not $NoModifyPath)
 } catch {
-    Write-Host "error: $($_.Exception.Message)" -ForegroundColor Red
+    if ($env:NO_COLOR) {
+        Write-Host "error: $($_.Exception.Message)"
+    } else {
+        Write-Host "error: $($_.Exception.Message)" -ForegroundColor Red
+    }
     # Run as a file (such as `powershell -File install.ps1` in CI), fail with
     # a non-zero exit. Piped into iex there is no script path, and exiting
     # would close the user's PowerShell window.

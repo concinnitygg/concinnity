@@ -37,6 +37,7 @@ mod hot_reload;
 mod http;
 mod log;
 mod per_user;
+mod release_files;
 mod run;
 mod status;
 mod update;
