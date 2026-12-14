@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY, errorCount, MAX_LOGS, MAX_STATUSES, reduce, type EventBody, type FeedState } from "./feed";
+import {
+  EMPTY,
+  errorCount,
+  MAX_LOGS,
+  MAX_RUNS,
+  MAX_STATUSES,
+  reduce,
+  type EventBody,
+  type FeedState,
+  type StatusState,
+} from "./feed";
 
 // `events` folded in, numbered from `first`.
 function fold(events: EventBody[], state: FeedState = EMPTY, first = 1): FeedState {
@@ -42,12 +52,12 @@ describe("reduce", () => {
 });
 
 describe("status", () => {
-  const status = (run: number, line: string, at = 1): EventBody => ({
+  const status = (run: number, line: string, at = 1, state: StatusState = "running"): EventBody => ({
     kind: "status",
     run,
     line,
     progress: null,
-    state: "running",
+    state,
     at,
   });
 
@@ -64,8 +74,30 @@ describe("status", () => {
     const later = Array.from({ length: MAX_STATUSES }, (_, n) => status(2, `line ${n}`, 20 + n));
     const state = fold([...first, ...later]);
     expect(state.statuses[0].at).toBe(20);
-    expect(state.runStarts).toEqual({ 2: 10 });
+    expect(state.runStarts).toEqual({ 1: { at: 5, ended: false }, 2: { at: 10, ended: false } });
     expect(reduce(state, { type: "fresh" }).runStarts).toEqual({});
+  });
+
+  it("keeps a running run's start while another floods the history, and drops an ended one", () => {
+    const flood = (run: number, from: number) =>
+      Array.from({ length: MAX_STATUSES }, (_, n) => status(run, `line ${n}`, from + n));
+    const state = fold([
+      status(1, "downloading", 10),
+      status(2, "done", 11, "done"),
+      ...flood(3, 100),
+      status(1, "unpacking", 900),
+    ]);
+    expect(state.runStarts[1]).toEqual({ at: 10, ended: false });
+    expect(state.runStarts[2]).toBeUndefined();
+    const ended = fold([status(1, "installed", 901, "done"), ...flood(3, 1000)], state, 2000);
+    expect(ended.runStarts[1]).toBeUndefined();
+  });
+
+  it("keeps at most MAX_RUNS starts", () => {
+    const runs = Array.from({ length: MAX_RUNS + 5 }, (_, n) => status(n + 1, "running", n));
+    const state = fold(runs);
+    expect(Object.keys(state.runStarts)).toHaveLength(MAX_RUNS);
+    expect(state.runStarts[MAX_RUNS + 5]).toEqual({ at: MAX_RUNS + 4, ended: false });
   });
 });
 

@@ -21,6 +21,19 @@ pub(crate) fn install(built: &Path, payload: &Path) -> Result {
     fs::rename(&incoming, payload).context(payload.display())
 }
 
+/// Write `bytes` to `path` whole: beside it first, then moved into place, so a
+/// reader sees the old file or the new one.
+///
+/// # Errors
+///
+/// When the write or the move into place fails.
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result {
+    let mut incoming = path.as_os_str().to_owned();
+    incoming.push(".incoming");
+    fs::write(&incoming, bytes).context(path.display())?;
+    fs::rename(&incoming, path).context(path.display())
+}
+
 /// Hold the file at `path` locked for as long as the returned file is open,
 /// waiting for another thread or process that holds it.
 ///

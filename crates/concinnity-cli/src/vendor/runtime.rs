@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::component::Component;
-use super::files::{install, lock, remove_dir_quietly, staging_dir};
+use super::files::{install, lock, remove_dir_quietly, staging_dir, write_whole};
 use super::host::Host;
 use super::{Context, Result};
 
@@ -48,7 +48,7 @@ pub(crate) struct Staged {
 /// When a file cannot be copied, or the directory cannot be swapped, as when
 /// an app still has its libraries loaded.
 pub(crate) fn stage(sdks: &[&Component], vendor: &Path, host: Host) -> Result<Staged> {
-    let _held = lock(&vendor.join(format!(".runtime-{}.lock", host.slug()))).context("lock")?;
+    let _held = hold(vendor, host).context("lock")?;
     let installed: Vec<&Component> = sdks
         .iter()
         .copied()
@@ -57,6 +57,7 @@ pub(crate) fn stage(sdks: &[&Component], vendor: &Path, host: Host) -> Result<St
     let names = installed.iter().map(|sdk| sdk.name).collect();
     let target = runtime_dir(vendor, host);
     if holds_exactly(&target, &installed, vendor, host) {
+        write_stamp(vendor, host, &installed)?;
         return Ok(Staged {
             sdks: names,
             unchanged: true,
@@ -73,6 +74,7 @@ pub(crate) fn stage(sdks: &[&Component], vendor: &Path, host: Host) -> Result<St
         }
     }
     swap_in(&staging, &target)?;
+    write_stamp(vendor, host, &installed)?;
     Ok(Staged {
         sdks: names,
         unchanged: false,
@@ -104,16 +106,70 @@ fn swap_in(staging: &Path, target: &Path) -> Result {
     Ok(())
 }
 
-/// Whether the runtime directory for `host` under `vendor` holds every file
-/// `sdk` ships, each the size it is in its release.
+/// Hold the runtime directory for `host` under `vendor` against staging until
+/// the returned file is dropped, so a reader sees it whole.
+///
+/// # Errors
+///
+/// When the lock file cannot be made or locked.
+pub(crate) fn hold(vendor: &Path, host: Host) -> std::io::Result<fs::File> {
+    lock(&vendor.join(format!(".runtime-{}.lock", host.slug())))
+}
+
+/// The runtime directory for `host` under `vendor`, if one is staged, held
+/// against staging while the returned value is kept.
+///
+/// # Errors
+///
+/// When the directory cannot be locked.
+#[cfg(any(test, not(target_os = "macos")))]
+pub(crate) fn held(vendor: &Path, host: Host) -> std::io::Result<Option<HeldRuntime>> {
+    if !vendor.is_dir() {
+        return Ok(None);
+    }
+    let lock = hold(vendor, host)?;
+    let dir = runtime_dir(vendor, host);
+    Ok(dir.is_dir().then_some(HeldRuntime { dir, _lock: lock }))
+}
+
+/// A staged runtime directory no staging changes while this is kept.
+#[cfg(any(test, not(target_os = "macos")))]
+pub(crate) struct HeldRuntime {
+    /// The directory.
+    pub(crate) dir: PathBuf,
+    _lock: fs::File,
+}
+
+/// Whether the last staging for `host` under `vendor` staged `sdk`'s pinned
+/// release, and its files are still there.
 pub(crate) fn holds(sdk: &Component, vendor: &Path, host: Host) -> bool {
     let dir = runtime_dir(vendor, host);
-    let release = sdk.install_dir(vendor, host);
-    let size = |path: &Path| fs::metadata(path).ok().map(|meta| meta.len());
-    sdk.shipped().all(|file| {
-        let staged = size(&dir.join(file.to));
-        staged.is_some() && staged == size(&release.join(file.from))
-    })
+    let stamped = read_stamp(vendor, host);
+    stamped.get(sdk.name).and_then(serde_json::Value::as_str) == Some(sdk.release)
+        && sdk.shipped().all(|file| dir.join(file.to).is_file())
+}
+
+// Where staging records the release of each SDK it staged for `host`.
+fn stamp_path(vendor: &Path, host: Host) -> PathBuf {
+    vendor.join(format!(".runtime-{}.staged.json", host.slug()))
+}
+
+// Record that `sdks` are what the runtime directory for `host` now holds.
+fn write_stamp(vendor: &Path, host: Host, sdks: &[&Component]) -> Result {
+    let releases: serde_json::Map<String, serde_json::Value> = sdks
+        .iter()
+        .map(|sdk| (sdk.name.to_string(), sdk.release.into()))
+        .collect();
+    let stamp = serde_json::Value::Object(releases).to_string();
+    write_whole(&stamp_path(vendor, host), stamp.as_bytes())
+}
+
+// The releases the last staging for `host` recorded, empty when it recorded none.
+fn read_stamp(vendor: &Path, host: Host) -> serde_json::Map<String, serde_json::Value> {
+    fs::read(stamp_path(vendor, host))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
 }
 
 // Whether `dir` holds exactly the files `sdks` ship, each the same bytes as in
@@ -249,13 +305,61 @@ mod tests {
         assert!(!holds(&XESS, vendor.path(), host));
         stage(&[&XESS], vendor.path(), host).unwrap();
         assert!(holds(&XESS, vendor.path(), host));
+        fs::remove_file(stamp_path(vendor.path(), host)).unwrap();
+        assert!(
+            !holds(&XESS, vendor.path(), host),
+            "nothing says what was staged"
+        );
+    }
+
+    // A swap that failed leaves the last release's files, the same names and
+    // sizes, with the stamp that names it.
+    #[test]
+    fn an_sdk_left_from_another_release_is_not_held() {
+        let vendor = tempfile::tempdir().unwrap();
+        let host = Host::WindowsX64;
+        install_release(vendor.path(), &XESS, host);
+        stage(&[&XESS], vendor.path(), host).unwrap();
         let shipped = XESS.shipped().next().unwrap();
-        fs::write(
-            runtime_dir(vendor.path(), host).join(shipped.to),
-            b"other release",
-        )
-        .unwrap();
+        let staged = runtime_dir(vendor.path(), host).join(shipped.to);
+        let older = vec![b'x'; fs::read(&staged).unwrap().len()];
+        fs::write(&staged, older).unwrap();
+        fs::write(stamp_path(vendor.path(), host), r#"{"xess":"2.0.0"}"#).unwrap();
         assert!(!holds(&XESS, vendor.path(), host));
+    }
+
+    #[test]
+    fn a_runtime_that_cannot_be_locked_is_an_error() {
+        let vendor = tempfile::tempdir().unwrap();
+        let host = Host::WindowsX64;
+        install_release(vendor.path(), &XESS, host);
+        stage(&[&XESS], vendor.path(), host).unwrap();
+        assert!(held(vendor.path(), host).unwrap().is_some());
+        let lock = vendor.path().join(format!(".runtime-{}.lock", host.slug()));
+        fs::remove_file(&lock).unwrap();
+        fs::create_dir(&lock).unwrap();
+        assert!(held(vendor.path(), host).is_err());
+    }
+
+    #[test]
+    fn nothing_staged_is_held_as_none() {
+        let vendor = tempfile::tempdir().unwrap();
+        assert!(held(vendor.path(), Host::WindowsX64).unwrap().is_none());
+    }
+
+    #[test]
+    fn staging_waits_while_the_runtime_is_held() {
+        let vendor = tempfile::tempdir().unwrap();
+        let host = Host::WindowsX64;
+        install_release(vendor.path(), &XESS, host);
+        let held = hold(vendor.path(), host).unwrap();
+        let root = vendor.path().to_path_buf();
+        let staging = std::thread::spawn(move || stage(&[&XESS], &root, host).unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!runtime_dir(vendor.path(), host).exists());
+        drop(held);
+        staging.join().unwrap();
+        assert!(holds(&XESS, vendor.path(), host));
     }
 
     #[test]
