@@ -52,7 +52,8 @@ impl FramePriority {
 /// A `.jsonl` file that declares an `AppConfig` is an application, and it
 /// declares at most one. Export reads its name, identifier, version, author and
 /// icon to package the application, and `name` is the default [Window](#window)
-/// title. Empty string fields mean unset.
+/// title. `preview` is an image that shows the application before it runs.
+/// Empty string fields mean unset.
 ///
 /// `home` sets where the application writes settings, saves, crash reports and
 /// caches: beside its data by default, or relative to it, or an absolute path.
@@ -86,6 +87,10 @@ pub struct AppConfigArgs {
     /// no custom icon.
     #[asset(file)]
     pub icon: String,
+    /// An image of the application (a 16:9 PNG) relative to the root of the
+    /// file holding the line. Empty for none.
+    #[asset(file)]
+    pub preview: String,
     /// Where the running application writes its settings, saves, crash reports,
     /// and shader caches. Empty means beside the application's data; a relative
     /// path resolves against that directory; an absolute path is used verbatim.

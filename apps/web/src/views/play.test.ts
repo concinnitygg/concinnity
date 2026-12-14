@@ -9,8 +9,16 @@ import {
   missingNote,
   missingTool,
   phaseOf,
+  previewSrc,
   sameRun,
 } from "./play";
+
+describe("previewSrc", () => {
+  it("shows the demo's PNG, and nothing when it has none", () => {
+    expect(previewSrc({ png: "iVBORw0KGgo=" })).toBe("data:image/png;base64,iVBORw0KGgo=");
+    expect(previewSrc({ png: null })).toBeNull();
+  });
+});
 
 describe("missingTool", () => {
   it("names the component a refused open lacks", () => {

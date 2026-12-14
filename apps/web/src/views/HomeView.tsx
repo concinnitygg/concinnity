@@ -1,6 +1,6 @@
-// The page's first screen: the demo's card, which plays it, benchmarks it and
-// stops it, over what the session says, beside the system panel. The scene
-// draws in its own window.
+// The page's first screen: the demo's card, which shows its preview and plays
+// it, benchmarks it and stops it, over what the session says, beside the
+// system panel. The scene draws in its own window.
 
 import { useState } from "react";
 import { callTool } from "../api/client";
@@ -11,6 +11,7 @@ import type { SessionStatus } from "../state/feed";
 import { why } from "../utils";
 import {
   CARDS,
+  DEMO,
   TAKEN,
   caption,
   cardPhase,
@@ -22,6 +23,7 @@ import {
   type Mode,
   type Run,
 } from "./play";
+import { useDemoPreview } from "./usePreview";
 
 export function HomeView({
   run,
@@ -31,8 +33,9 @@ export function HomeView({
   run: Run | null;
   onRun: (run: Run) => void;
 }) {
-  const { state, know } = useFeed();
+  const { state, know, link } = useFeed();
   const session = state.session;
+  const preview = useDemoPreview(link === "live");
   const [busy, setBusy] = useState<Busy>(null);
   const [failed, setFailed] = useState<string | null>(null);
   // A shader tool the last open lacked, and how that open meant to run.
@@ -116,6 +119,7 @@ export function HomeView({
               <PlayCard
                 key={card.id}
                 card={card}
+                image={card.id === DEMO.id ? preview : null}
                 phase={shown}
                 running={mine ? run.mode : "play"}
                 caption={

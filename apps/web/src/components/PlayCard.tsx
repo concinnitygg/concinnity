@@ -1,5 +1,6 @@
-// One card on the home page: what it plays, how that is going, and the buttons
-// that play it, benchmark it and stop it, or download a tool it lacks.
+// One card on the home page: an image of what it plays, how that is going, and
+// the buttons that play it, benchmark it and stop it, or download a tool it
+// lacks.
 
 import { actionOf, type Card, type Mode, type Phase } from "../views/play";
 
@@ -8,6 +9,7 @@ const BENCH_HINT = "Runs the benchmark. The frame report prints where cn runs.";
 
 export function PlayCard({
   card,
+  image,
   phase,
   running,
   caption,
@@ -17,6 +19,8 @@ export function PlayCard({
   download,
 }: {
   card: Card;
+  // The image of what it plays, or null for plain art.
+  image: string | null;
   phase: Phase;
   // How the card's session runs, or last ran.
   running: Mode;
@@ -48,6 +52,7 @@ export function PlayCard({
   return (
     <article className={`playcard is-${phase}`} aria-label={card.title}>
       <div className="playcard-art" aria-hidden="true">
+        {image && <img className="playcard-image" src={image} alt="" />}
         <span className="playcard-ring" />
       </div>
       <div className="playcard-text">
