@@ -24,6 +24,7 @@ build settings in the Cloudflare dashboard:
 | Root directory    | `apps/marketing`                        |
 | Build command     | `npm ci && npm run build`               |
 | Deploy command    | `npx wrangler deploy`                   |
+| Preview command   | `npx wrangler preview`                  |
 | Build watch paths | `apps/marketing/*`, `scripts/install.*` |
 
 The deploy command runs the `wrangler` pinned in `package.json`.
