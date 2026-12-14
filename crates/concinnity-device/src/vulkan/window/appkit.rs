@@ -18,7 +18,7 @@ use concinnity_engine::render::backend::WindowControl;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSApplication, NSView};
+use objc2_app_kit::NSView;
 use objc2_foundation::NSSize;
 use objc2_quartz_core::CAMetalLayer;
 
@@ -59,8 +59,7 @@ impl AppKitVkWindow {
         view.setWantsLayer(true);
         window.setContentView(Some(&view));
         let (delegate, signals) = window_delegate::attach_window_delegate(mtm, &window);
-        NSApplication::sharedApplication(mtm).activate();
-        window.makeKeyAndOrderFront(None);
+        chrome::show_window(mtm, &window);
 
         let mut this = Self {
             win: AppKitWindow::new(AppKitWindowParts {
