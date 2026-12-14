@@ -15,3 +15,7 @@
 /install.ps1
   Content-Type: text/plain; charset=utf-8
   Cache-Control: no-cache
+
+# Each docs page's source, for agents and the Copy page button.
+/docs/*.md
+  Content-Type: text/markdown; charset=utf-8

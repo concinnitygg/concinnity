@@ -78,15 +78,15 @@ TOKEN=$(jq -r .token \"$RECORD\")
 ```
 
 The server's page calls the same tools at `/api`, with methods of its own that
-read and change the tool's config and projects, serve these docs and describe
-the machine the server runs on, and reads a live feed of sessions, status
-lines and log lines at `/events`. Both take only the page's own token, which
-`server.json` does not hold, so no MCP client reaches them: the server prints
-it in the page's address when it starts, and a page it opens swaps a one-time
-code for it. The page can turn MCP off, which refuses every call to `/mcp`;
-that applies at once and is kept in the tool's `config.json`. The running
-server owns that file, so a change made to it by hand while the server runs is
-replaced by the page's next change.
+read and change the tool's config and projects and describe the machine the
+server runs on, and reads a live feed of sessions, status lines and log lines
+at `/events`. Both take only the page's own token, which `server.json` does not
+hold, so no MCP client reaches them: the server prints it in the page's address
+when it starts, and a page it opens swaps a one-time code for it. The page can
+turn MCP off, which refuses every call to `/mcp`; that applies at once and is
+kept in the tool's `config.json`. The running server owns that file, so a
+change made to it by hand while the server runs is replaced by the page's next
+change.
 
 The server holds one session at a time. `session-open` starts one in a project
 folder the server knows, or in the demo it downloads, and every tool outside

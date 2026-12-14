@@ -72,23 +72,6 @@ pub fn reference_pages() -> BTreeMap<String, String> {
     pages
 }
 
-/// Every topic grouped by kind: each group's heading, and its topics each with
-/// a one-line summary in plain text.
-pub(crate) fn topic_groups() -> Vec<(String, Vec<(String, String)>)> {
-    let docs = reference::build(&reference::registry_assets());
-    listing::groups(&docs)
-        .into_iter()
-        .filter(|(_, topics)| !topics.is_empty())
-        .map(|(heading, topics)| {
-            let topics = topics
-                .into_iter()
-                .map(|(name, summary)| (name.to_string(), summary))
-                .collect();
-            (heading.to_string(), topics)
-        })
-        .collect()
-}
-
 /// Every topic grouped by kind, each with a one-line summary.
 pub(crate) fn topic_list() -> String {
     listing::render(&reference::build(&reference::registry_assets()))

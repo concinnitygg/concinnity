@@ -2,25 +2,19 @@
 // route names.
 
 import { codeRefused, pageToken } from "./api/token";
-import { DOCS } from "./docs/links";
 import { RouterProvider, useRouter } from "./router";
 import { StatusBar } from "./components/StatusBar";
 import { useFeed } from "./state/context";
 import { FeedProvider } from "./state/FeedProvider";
-import { DocsView } from "./views/DocsView";
 import { HomeView } from "./views/HomeView";
 import { SettingsView } from "./views/SettingsView";
 import type { Run } from "./views/play";
 import { useRun } from "./views/useRun";
 import "./App.css";
-import "./docs.css";
 
 const SETTINGS = "/settings";
 
-const LINKS = [
-  { path: DOCS, label: "Docs" },
-  { path: SETTINGS, label: "Settings" },
-];
+const LINKS = [{ path: SETTINGS, label: "Settings" }];
 
 export default function App() {
   if (!pageToken()) return <Locked />;
@@ -64,7 +58,6 @@ function within(path: string, root: string): boolean {
 }
 
 function View({ path, run, onRun }: { path: string; run: Run | null; onRun: (run: Run) => void }) {
-  if (within(path, DOCS)) return <DocsView path={path} />;
   if (path === SETTINGS) return <SettingsView />;
   return <HomeView run={run} onRun={onRun} />;
 }

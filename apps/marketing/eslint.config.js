@@ -12,7 +12,7 @@ export default defineConfig([
     },
   },
   {
-    files: ["*.{ts,js}"],
+    files: ["*.{ts,js}", "site/**/*.ts"],
     extends: [js.configs.recommended, tseslint.configs.recommended],
     languageOptions: {
       globals: globals.node,

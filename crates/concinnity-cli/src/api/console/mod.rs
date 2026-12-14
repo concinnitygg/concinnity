@@ -1,14 +1,12 @@
 //! What the page asks the server beside the tools: the server itself, the
-//! machine it runs on, the tool's config, the project folders sessions may
-//! open, and the reference docs. MCP clients never reach these, so an agent
-//! cannot change what it is allowed.
+//! machine it runs on, the tool's config and the project folders sessions may
+//! open. MCP clients never reach these, so an agent cannot change what it is
+//! allowed.
 //!
 //!   config  the tool's config, kept in its file and applied as it changes
-//!   docs    the reference pages this build generates
 //!   host    the machine: its OS, CPU, memory and GPU
 
 pub(in crate::api) mod config;
-mod docs;
 mod host;
 
 use std::path::{Path, PathBuf};
@@ -149,8 +147,6 @@ impl Methods for Console {
             "projects/list" => Ok(folders(&self.projects)),
             "projects/add" => self.add_project(params),
             "projects/remove" => self.remove_project(params),
-            "docs/topics" => Ok(docs::topics().clone()),
-            "docs/page" => docs::page(params),
             _ => return None,
         })
     }

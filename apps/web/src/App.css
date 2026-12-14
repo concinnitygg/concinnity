@@ -550,65 +550,6 @@ select:disabled {
   width: 96px;
 }
 
-/* Docs: topics beside the page. */
-
-.split {
-  flex: 1;
-  display: flex;
-  min-height: 0;
-  border-top: 1px solid var(--border);
-}
-
-.sidebar {
-  width: 248px;
-  flex-shrink: 0;
-  overflow-y: auto;
-  padding: 16px 12px;
-  border-right: 1px solid var(--border);
-}
-
-.sidebar h3 {
-  margin: 14px 10px 6px;
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-}
-
-.sidebar section:first-child h3 {
-  margin-top: 0;
-}
-
-.sidebar ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.sidebar a {
-  display: block;
-  padding: 3px 10px;
-  border-radius: 6px;
-  color: var(--text-dim);
-}
-
-.sidebar a:hover {
-  color: var(--text);
-  background: var(--surface-raised);
-  text-decoration: none;
-}
-
-.sidebar a.is-active {
-  color: var(--accent-bright);
-  background: var(--accent-soft);
-}
-
-.content {
-  flex: 1;
-  overflow-y: auto;
-  padding: 28px 40px 64px;
-}
-
 /* A page the server will not answer. */
 
 .locked {
