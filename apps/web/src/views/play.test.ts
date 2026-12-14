@@ -1,5 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { DEMO, actionOf, caption, cardPhase, endNote, liveRun, phaseOf, sameRun } from "./play";
+import {
+  DEMO,
+  actionOf,
+  caption,
+  cardPhase,
+  endNote,
+  liveRun,
+  missingNote,
+  missingTool,
+  phaseOf,
+  sameRun,
+} from "./play";
+
+describe("missingTool", () => {
+  it("names the component a refused open lacks", () => {
+    expect(missingTool({ ok: false, error: "no dxc", code: "missing_tool", component: "dxc" })).toBe("dxc");
+    expect(missingTool({ ok: false, error: "no window" })).toBeNull();
+    expect(missingTool({ ok: false, error: "odd", code: "missing_tool" })).toBeNull();
+  });
+
+  it("says which tool is missing, and that it installs", () => {
+    expect(missingNote("dxc", false)).toBe("The shader compiler isn't installed");
+    expect(missingNote("dxc", true)).toBe("Installing the shader compiler");
+    expect(missingNote("tint", false)).toBe("The WebGPU shader translator isn't installed");
+  });
+});
 
 describe("phaseOf", () => {
   it("follows the call in flight over the session", () => {

@@ -8,10 +8,10 @@ use std::sync::OnceLock;
 
 use crate::locate::TINT;
 
-// Resolved once per process.
-fn resolved() -> &'static Result<PathBuf, String> {
-    static RESOLVED: OnceLock<Result<PathBuf, String>> = OnceLock::new();
-    RESOLVED.get_or_init(probe)
+// Kept once found; looked for again while it is not.
+fn resolved() -> Result<&'static PathBuf, String> {
+    static RESOLVED: OnceLock<PathBuf> = OnceLock::new();
+    crate::locate::kept(&RESOLVED, probe)
 }
 
 // The first candidate that answers `--help` with its usage. Tint has no
@@ -55,7 +55,7 @@ pub(crate) fn to_wgsl(
     spirv: &[u8],
     file_name: &str,
 ) -> Result<(Vec<u8>, String), String> {
-    let tint = resolved().as_ref().map_err(Clone::clone)?;
+    let tint = resolved()?;
     let (input, output) = ("artifact.spv", "artifact.wgsl");
     std::fs::write(scratch.join(input), spirv)
         .map_err(|e| format!("hlsl: write {file_name} SPIR-V for tint: {e}"))?;

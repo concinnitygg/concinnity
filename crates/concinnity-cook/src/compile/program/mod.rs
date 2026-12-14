@@ -57,8 +57,9 @@ pub(crate) fn require_compiler(owner: &str, have_compiler: bool) -> std::io::Res
         std::io::ErrorKind::NotFound,
         format!(
             "{owner}: {}",
-            concinnity_shader::unavailable_reason()
-                .unwrap_or("no shader compiler found and this asset has no compiled payload")
+            concinnity_shader::unavailable_reason().unwrap_or_else(|| {
+                "no shader compiler found and this asset has no compiled payload".to_string()
+            })
         ),
     ))
 }

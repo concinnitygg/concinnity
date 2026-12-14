@@ -14,11 +14,13 @@
 //! rather than links, and their libraries are staged into one [`runtime`]
 //! directory that development runs load from and exports bundle.
 
+mod catalog;
 mod command;
 mod component;
 mod fetch;
 mod files;
 mod host;
+mod install;
 mod layers;
 mod process;
 mod root;
@@ -36,8 +38,10 @@ pub(crate) use command::{
 pub(crate) use command::{staged_runtime, vendor_root};
 pub(crate) use component::Component;
 pub(crate) use host::Host;
-// `cn update` unpacks and moves a release into place the same way.
-pub(crate) use files::staging_dir;
+pub(crate) use install::{Installed, MissingTool, Vendoring};
+// `cn update` unpacks and moves a release into place the same way, and the
+// demo is fetched under the same lock.
+pub(crate) use files::{lock, staging_dir};
 pub(crate) use unpack::{rename, unpack};
 
 /// Every component's name, for the command line to offer.

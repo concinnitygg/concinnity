@@ -4,6 +4,7 @@
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Topic {
     Session,
+    Vendor,
     App,
     Content,
     Performance,
@@ -16,8 +17,9 @@ pub(crate) enum Topic {
 
 impl Topic {
     /// Every topic, in the order the reference lists them.
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::Session,
+        Self::Vendor,
         Self::App,
         Self::Content,
         Self::Performance,

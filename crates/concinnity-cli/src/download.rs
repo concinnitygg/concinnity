@@ -22,19 +22,59 @@ const STALL: Duration = Duration::from_secs(30);
 ///
 /// When the request fails.
 pub(crate) fn get(url: &str) -> io::Result<Vec<u8>> {
+    get_reporting(url, &mut |_| {})
+}
+
+/// How much of a download has arrived.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Received {
+    pub(crate) bytes: u64,
+    /// The body's size, when the server says.
+    pub(crate) total: Option<u64>,
+}
+
+/// [`get`], handing `received` the download's progress as it arrives.
+///
+/// # Errors
+///
+/// When the request fails.
+pub(crate) fn get_reporting(url: &str, received: &mut dyn FnMut(Received)) -> io::Result<Vec<u8>> {
     let agent = agent();
     // The body is read inside the retry, so a connection dropped part way
     // through a large download starts it again.
     retried(url, || {
         let response = agent.get(url).call()?;
-        let mut body = Vec::new();
-        response
-            .into_body()
-            .into_reader()
-            .read_to_end(&mut body)
-            .map_err(ureq::Error::Io)?;
-        Ok(body)
+        let body = response.into_body();
+        let total = body.content_length();
+        read_reporting(&mut body.into_reader(), total, received).map_err(ureq::Error::Io)
     })
+}
+
+// How much is read at a time, and so how often progress is handed on.
+const CHUNK: usize = 64 * 1024;
+
+// Everything `reader` holds, handing `received` the count after each read.
+fn read_reporting(
+    reader: &mut dyn Read,
+    total: Option<u64>,
+    received: &mut dyn FnMut(Received),
+) -> io::Result<Vec<u8>> {
+    let capacity = total.and_then(|t| usize::try_from(t).ok()).unwrap_or(0);
+    let mut body = Vec::with_capacity(capacity);
+    let mut chunk = vec![0; CHUNK];
+    loop {
+        let read = match reader.read(&mut chunk) {
+            Ok(0) => return Ok(body),
+            Ok(read) => read,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        body.extend_from_slice(&chunk[..read]);
+        received(Received {
+            bytes: body.len() as u64,
+            total,
+        });
+    }
 }
 
 /// The URL that `url` redirects to, or `url` itself when it does not.
@@ -114,6 +154,21 @@ mod tests {
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn a_body_is_read_whole_with_its_progress() {
+        let bytes = vec![7_u8; CHUNK * 2 + 5];
+        let mut seen = Vec::new();
+        let body = read_reporting(&mut bytes.as_slice(), Some(bytes.len() as u64), &mut |r| {
+            seen.push(r);
+        })
+        .unwrap();
+        assert_eq!(body, bytes);
+        let counts: Vec<u64> = seen.iter().map(|r| r.bytes).collect();
+        assert_eq!(counts.last(), Some(&(bytes.len() as u64)));
+        assert!(counts.windows(2).all(|w| w[0] < w[1]), "{counts:?}");
+        assert!(seen.iter().all(|r| r.total == Some(bytes.len() as u64)));
     }
 
     #[test]

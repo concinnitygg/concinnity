@@ -4,6 +4,7 @@
 import { codeRefused, pageToken } from "./api/token";
 import { DOCS } from "./docs/links";
 import { RouterProvider, useRouter } from "./router";
+import { StatusBar } from "./components/StatusBar";
 import { useFeed } from "./state/context";
 import { FeedProvider } from "./state/FeedProvider";
 import { DocsView } from "./views/DocsView";
@@ -53,6 +54,7 @@ function Shell() {
         </nav>
       </header>
       <View path={path} run={run} onRun={setRun} />
+      <StatusBar />
     </div>
   );
 }

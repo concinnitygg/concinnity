@@ -39,6 +39,8 @@ use super::transport::{forward, stdio, stdout};
 use crate::config::{self, ToolConfig};
 use crate::log::Watching;
 use crate::session::{Session, SessionSpec};
+use crate::status::Reporter;
+use crate::vendor::Vendoring;
 
 /// How the command line asks a server to host sessions.
 #[derive(Debug, Clone)]
@@ -133,7 +135,6 @@ pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) 
     let _watching = watch_log(&feed);
     let host = host(hosting, tree, feed.clone());
     let services = services(
-        hosting,
         &host,
         &feed,
         tree.content_root(),
@@ -210,7 +211,7 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, tree: &StateTree) -> io::
             let secrets = Secrets::generate()?;
             let token = Token::generate()?;
             let page = page(port, false)?;
-            let services = services(hosting, &host, &feed, &folder, page);
+            let services = services(&host, &feed, &folder, page);
             serve_http(listener, &secrets, token, false, services)?;
             let claim = record::claim(record, port, &secrets, false)?;
             // stderr, since stdout is the protocol's. The token stays out of
@@ -264,7 +265,7 @@ fn host(
     hosting: &Hosting,
     tree: &StateTree,
     feed: Feed,
-) -> Host<impl FnMut(SessionSpec) -> io::Result<Session>> {
+) -> Host<impl FnMut(SessionSpec, &Reporter) -> io::Result<Session>> {
     crate::project::close();
     let folder = tree.content_root().to_path_buf();
     let projects = Projects::new([folder.clone()]);
@@ -275,6 +276,13 @@ fn host(
             launch: hosting.launch.clone(),
             projects,
             demo: crate::demo::fetch,
+            config: Arc::new(LiveConfig::new(
+                hosting.config.clone(),
+                hosting.config_path.clone(),
+            )),
+            graphics_api: crate::session::graphics_api,
+            vendoring: Vendoring::here(),
+            tools: Vendoring::ensure_shader_tools,
         },
         open,
         feed,
@@ -296,17 +304,13 @@ fn watch_log(feed: &Feed) -> Watching {
 
 // What the router serves for `host`. The page's methods name `folder` as the
 // one the server started in.
-fn services<O: FnMut(SessionSpec) -> io::Result<Session>>(
-    hosting: &Hosting,
+fn services<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>>(
     host: &Host<O>,
     feed: &Feed,
     folder: &Path,
     page: Arc<dyn Page>,
 ) -> Services<Calls> {
-    let config = Arc::new(LiveConfig::new(
-        hosting.config.clone(),
-        hosting.config_path.clone(),
-    ));
+    let config = host.config();
     let console = Console::new(
         Arc::clone(&config),
         host.projects(),
@@ -344,7 +348,10 @@ fn serve_http(
 // Answer calls until hung up on. Once the transports answer, since it may probe
 // a device: sessions ask for what the process got, which is the native API when
 // the one asked for cannot run here.
-fn run<O: FnMut(SessionSpec) -> io::Result<Session>>(mut host: Host<O>, hosting: &Hosting) {
+fn run<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>>(
+    mut host: Host<O>,
+    hosting: &Hosting,
+) {
     if let Some(api) = hosting.launch.graphics_api {
         host.render_with(concinnity_runtime::platform::select(Some(api)));
     }
@@ -376,10 +383,10 @@ fn page(port: u16, dev: bool) -> io::Result<Arc<browser::Page>> {
 }
 
 // A crash while a session is open is reported in its project.
-fn open(spec: SessionSpec) -> io::Result<Session> {
+fn open(spec: SessionSpec, status: &Reporter) -> io::Result<Session> {
     let tree = StateTree::at(&spec.project);
     concinnity_runtime::crash::install(Some(&tree.crash_log_path()));
-    Session::open(spec)
+    Session::open_reporting(spec, status)
 }
 
 #[cfg(test)]

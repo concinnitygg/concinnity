@@ -38,6 +38,7 @@ mod http;
 mod log;
 mod per_user;
 mod run;
+mod status;
 mod update;
 mod vendor;
 

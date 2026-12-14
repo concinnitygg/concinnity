@@ -1,6 +1,6 @@
-// What the page knows from the server's feed: the log, the session, the config
-// and the project folders. Each event the server sends is folded in by
-// `reduce`.
+// What the page knows from the server's feed: the log, the status of long
+// tasks, the session, the config and the project folders. Each event the
+// server sends is folded in by `reduce`.
 //
 // The server numbers its events. What the page reads itself is marked with the
 // number of the last session, config or projects event before the read, and is
@@ -37,7 +37,8 @@ export type EventBody =
   | { kind: "session"; status: SessionStatus }
   | { kind: "log"; level: string; target: string; message: string; at: number }
   | { kind: "config"; values: Record<string, unknown> }
-  | { kind: "projects"; folders: string[] };
+  | { kind: "projects"; folders: string[] }
+  | ({ kind: "status" } & Omit<StatusLine, "seq">);
 
 export interface LogEntry {
   seq: number;
@@ -47,11 +48,26 @@ export interface LogEntry {
   at: number;
 }
 
+// Where a long task stands.
+export type StatusState = "running" | "done" | "failed";
+
+// One status line of a long task. Every line of one task shares its `run`.
+export interface StatusLine {
+  seq: number;
+  run: number;
+  line: string;
+  // How much of the task is done, from 0 to 1, when it can say.
+  progress: number | null;
+  state: StatusState;
+  at: number;
+}
+
 // What the page reads itself, beside the feed.
 export type Known = "session" | "config" | "projects";
 
 export interface FeedState {
   logs: LogEntry[];
+  statuses: StatusLine[];
   session: SessionStatus | null;
   config: Record<string, unknown> | null;
   projects: string[] | null;
@@ -63,11 +79,13 @@ export interface FeedState {
 }
 
 export const MAX_LOGS = 1000;
+export const MAX_STATUSES = 500;
 
 const UNREAD: Record<Known, number> = { session: -1, config: -1, projects: -1 };
 
 export const EMPTY: FeedState = {
   logs: [],
+  statuses: [],
   session: null,
   config: null,
   projects: null,
@@ -90,7 +108,7 @@ export type Action =
 export function reduce(state: FeedState, action: Action): FeedState {
   switch (action.type) {
     case "fresh":
-      return { ...state, logs: [], revs: UNREAD, reads: UNREAD };
+      return { ...state, logs: [], statuses: [], revs: UNREAD, reads: UNREAD };
     case "known":
       return known(state, action.rev, action.read, action.patch);
     case "event":
@@ -125,6 +143,17 @@ function apply(state: FeedState, event: FeedEvent): FeedState {
       const line = { seq: state.seq, level: event.level, target: event.target, message: event.message, at: event.at };
       const logs = capped([...state.logs, line], MAX_LOGS);
       return { ...state, logs, seq: state.seq + 1 };
+    }
+    case "status": {
+      const line = {
+        seq: event.seq,
+        run: event.run,
+        line: event.line,
+        progress: event.progress,
+        state: event.state,
+        at: event.at,
+      };
+      return { ...state, statuses: capped([...state.statuses, line], MAX_STATUSES) };
     }
     case "config":
       if (event.seq <= state.revs.config) return state;

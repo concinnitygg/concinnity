@@ -1,5 +1,6 @@
 //! The host behind `cn serve` and `cn mcp`: opens sessions,
-//! hands the open one its calls, and closes it, one session at a time.
+//! hands the open one its calls, and closes it, one session at a time. The
+//! vendor tools are answered beside its queue.
 //!
 //! Every transport puts its calls on one queue. The host's thread, which on
 //! macOS must be the main one, waits on the queue while no session is open. While
@@ -13,21 +14,28 @@ mod running;
 #[cfg(test)]
 mod tests;
 pub(crate) mod tools;
+pub(crate) mod vendor;
 
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use concinnity_core::platform::Platform;
 use concinnity_engine::launch::LaunchRequest;
 use serde_json::{Map, Value, json};
 
+use super::console::config::LiveConfig;
 use super::feed::{Event as FeedEvent, Feed};
 use super::transport::server::{Executor, Reply};
-use super::transport::tools::call_result;
+use super::transport::tools::{call_result, error_result};
+use super::verb::Args;
 use crate::session::{LoggedError, Session, SessionEnd, SessionSpec};
+use crate::status::Reporter;
+use crate::vendor::MissingTool;
 use running::{Done, Running};
 use tools::{Asked, Defaults, SessionCall};
+use vendor::Vendor;
 
 const NO_SESSION: &str = "no session is open; call session-open first";
 
@@ -42,6 +50,11 @@ impl Call {
     fn answer(self, reply: Result<Value, String>) {
         self.reply.send(call_result(reply));
     }
+
+    // Fail with `error` and the fields a client can act on.
+    fn fail_with(self, error: &str, fields: Value) {
+        self.reply.send(error_result(error, fields));
+    }
 }
 
 enum Event {
@@ -53,9 +66,13 @@ enum Event {
     Hangup,
 }
 
-/// The transports' end of the host's queue.
+/// The transports' end of the host's queue, and the vendor tools answered
+/// beside it.
 #[derive(Clone)]
-pub(super) struct Calls(Sender<Event>);
+pub(super) struct Calls {
+    events: Sender<Event>,
+    vendor: Vendor,
+}
 
 impl Calls {
     /// The client is gone: close the session and end the host, once every call
@@ -71,12 +88,15 @@ impl Calls {
         reason = "a send fails only once the host is gone"
     )]
     fn send(&self, event: Event) {
-        let _ = self.0.send(event);
+        let _ = self.events.send(event);
     }
 }
 
 impl Executor for Calls {
     fn call(&self, name: &str, arguments: Map<String, Value>, reply: Reply) {
+        if let Some(tool) = vendor::find(name) {
+            return self.vendor.call(tool, arguments, reply);
+        }
         self.send(Event::Call(Call {
             name: name.to_string(),
             arguments,
@@ -120,6 +140,24 @@ struct Opened {
 }
 
 impl Opened {
+    // What the session is doing once it has drawn, for a status line.
+    fn doing(&self) -> String {
+        let what = if self.demo {
+            "the demo".to_string()
+        } else {
+            self.project
+                .file_name()
+                .unwrap_or(self.project.as_os_str())
+                .to_string_lossy()
+                .into_owned()
+        };
+        match self.pace {
+            Pace::Gated => format!("Opened {what}"),
+            Pace::Play => format!("Playing {what}"),
+            Pace::Bench => format!("Benchmarking {what}"),
+        }
+    }
+
     fn fields(&self) -> Value {
         json!({
             "world": self.world.to_string_lossy(),
@@ -140,8 +178,9 @@ struct Past {
     errors: Vec<LoggedError>,
 }
 
-/// Opens sessions with `open` and answers calls until it is hung up on, telling
-/// the feed as each session opens and ends.
+/// Opens sessions with `open`, which reports its cook to the reporter, and
+/// answers calls until it is hung up on, telling the feed as each session opens
+/// and ends.
 pub(super) struct Host<O> {
     events: Receiver<Event>,
     calls: Calls,
@@ -151,12 +190,16 @@ pub(super) struct Host<O> {
     feed: Feed,
 }
 
-impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
+impl<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>> Host<O> {
     pub(super) fn new(defaults: Defaults, open: O, feed: Feed) -> Self {
         let (sender, events) = channel();
+        let vendor = Vendor::new(defaults.vendoring.clone(), feed.clone());
         Self {
             events,
-            calls: Calls(sender),
+            calls: Calls {
+                events: sender,
+                vendor,
+            },
             defaults,
             open,
             past: None,
@@ -172,6 +215,11 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
     /// The folders its sessions may open.
     pub(super) fn projects(&self) -> projects::Projects {
         self.defaults.projects.clone()
+    }
+
+    /// The config its sessions run under.
+    pub(super) fn config(&self) -> Arc<LiveConfig> {
+        Arc::clone(&self.defaults.config)
     }
 
     /// Have every session render with `api`.
@@ -214,10 +262,7 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
             }
         };
         match tool.run {
-            SessionCall::Open => match tools::asked(args, &self.defaults) {
-                Ok(asked) => return self.session(asked, call),
-                Err(e) => call.answer(Err(e)),
-            },
+            SessionCall::Open => return self.open(args, call),
             SessionCall::Status => call.answer(Ok(self.idle_status())),
             SessionCall::Step => call.answer(Err(self.no_session())),
             SessionCall::Close => match self.past.take() {
@@ -228,9 +273,38 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
         After::Idle
     }
 
+    // Open the session `args` asks for once the shader tools it needs resolve,
+    // reporting how that goes as one run's status.
+    fn open(&mut self, args: Args, call: Call) -> After {
+        let status = self.feed.reporter();
+        let asked = match tools::asked(args, &self.defaults, &status) {
+            Ok(asked) => asked,
+            Err(e) => {
+                status.failed(&e);
+                call.answer(Err(e));
+                return After::Idle;
+            }
+        };
+        if let Err(missing) = self.ensure_tools(&asked.spec, &status) {
+            let error = format!("session-open: {}", missing.reason);
+            status.failed(&error);
+            call.fail_with(&error, missing_tool(&missing));
+            return After::Idle;
+        }
+        self.session(asked, call, &status)
+    }
+
+    // Make sure the shader tools `spec` compiles with resolve, once its graphics
+    // API is settled, installing them when the config allows.
+    fn ensure_tools(&self, spec: &SessionSpec, status: &Reporter) -> Result<(), MissingTool> {
+        let webgpu = (self.defaults.graphics_api)(spec) == Platform::WebGpu;
+        let install = self.defaults.config.installs_tools();
+        (self.defaults.tools)(&self.defaults.vendoring, webgpu, install, status)
+    }
+
     // Open a session, answer `opening` once it has drawn, and run it to its end
     // on this thread.
-    fn session(&mut self, asked: Asked, opening: Call) -> After {
+    fn session(&mut self, asked: Asked, opening: Call, status: &Reporter) -> After {
         let Asked { spec, demo } = asked;
         let project = spec.project.clone();
         let pace = Pace::of(&spec);
@@ -239,10 +313,12 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
             ..Default::default()
         }
         .resolve_validation();
-        let session = match (self.open)(spec) {
+        let session = match (self.open)(spec, status) {
             Ok(session) => session,
             Err(e) => {
-                opening.answer(Err(format!("the session did not open: {e}")));
+                let error = format!("the session did not open: {e}");
+                status.failed(&error);
+                opening.answer(Err(error));
                 return After::Idle;
             }
         };
@@ -254,15 +330,15 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
             pace,
             demo,
         };
-        let mut status = opened.fields();
-        status["open"] = json!(true);
-        self.announce(&status);
+        let mut announced = opened.fields();
+        announced["open"] = json!(true);
+        self.announce(&announced);
 
         let mut opening = Some(opening);
         let calls = self.calls.clone();
         let ran = session.run_waking(
             || calls.send(Event::Ended),
-            |driver| Running::new(driver, &opened, &mut self.events).drive(&mut opening),
+            |driver| Running::new(driver, &opened, &mut self.events).drive(&mut opening, status),
         );
         let ran = match ran {
             Ok(ran) => ran,
@@ -270,8 +346,10 @@ impl<O: FnMut(SessionSpec) -> io::Result<Session>> Host<O> {
                 // The report of any session before stays, as `session-status`
                 // keeps it; the opening call carries why this one failed.
                 self.announce(&self.idle_status());
+                let error = format!("the session did not start: {e}");
+                status.failed(&error);
                 if let Some(opening) = opening {
-                    opening.answer(Err(format!("the session did not start: {e}")));
+                    opening.answer(Err(error));
                 }
                 return After::Idle;
             }
@@ -331,6 +409,12 @@ enum After {
     Idle,
     Call(Call),
     Hangup,
+}
+
+// The fields a refusal for a missing shader tool carries, which name the
+// component that provides it.
+fn missing_tool(missing: &MissingTool) -> Value {
+    json!({ "code": "missing_tool", "component": missing.component })
 }
 
 // What a call is told once its session ended by itself.

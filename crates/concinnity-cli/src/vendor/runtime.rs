@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::component::Component;
-use super::files::{install, remove_dir_quietly, staging_dir};
+use super::files::{install, lock, remove_dir_quietly, staging_dir};
 use super::host::Host;
 use super::{Context, Result};
 
@@ -41,13 +41,14 @@ pub(crate) struct Staged {
 /// under `vendor`. A directory that already holds exactly their files is left
 /// alone; otherwise a new one is assembled aside and swapped in, and the old
 /// one is kept until the swap has succeeded, so an app with the old libraries
-/// loaded never leaves it half-deleted.
+/// loaded never leaves it half-deleted. One staging at a time works on it.
 ///
 /// # Errors
 ///
 /// When a file cannot be copied, or the directory cannot be swapped, as when
 /// an app still has its libraries loaded.
 pub(crate) fn stage(sdks: &[&Component], vendor: &Path, host: Host) -> Result<Staged> {
+    let _held = lock(&vendor.join(format!(".runtime-{}.lock", host.slug()))).context("lock")?;
     let installed: Vec<&Component> = sdks
         .iter()
         .copied()

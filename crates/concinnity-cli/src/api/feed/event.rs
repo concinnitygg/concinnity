@@ -5,6 +5,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::status::State;
+
 /// One thing that happened.
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -22,6 +24,16 @@ pub(in crate::api) enum Event<'a> {
     Config { values: Value },
     /// The project folders sessions may open changed.
     Projects { folders: &'a [String] },
+    /// A long task's status line, for people. Every line of one task carries
+    /// its `run`.
+    Status {
+        run: u64,
+        line: &'a str,
+        /// How much of the task is done, from 0 to 1, when it can say.
+        progress: Option<f32>,
+        state: State,
+        at: u64,
+    },
 }
 
 impl Event<'_> {
@@ -63,6 +75,21 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&line).unwrap(),
             json!({ "kind": "log", "level": "WARN", "target": "concinnity", "message": "slow frame", "at": 9 })
+        );
+    }
+
+    #[test]
+    fn a_status_line_carries_its_run_and_progress() {
+        let line = Event::Status {
+            run: 2,
+            line: "Compiling 1/4",
+            progress: Some(0.25),
+            state: State::Running,
+            at: 9,
+        };
+        assert_eq!(
+            serde_json::to_value(&line).unwrap(),
+            json!({ "kind": "status", "run": 2, "line": "Compiling 1/4", "progress": 0.25, "state": "running", "at": 9 })
         );
     }
 

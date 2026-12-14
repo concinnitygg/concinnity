@@ -16,6 +16,7 @@ use concinnity_engine::resource::{
 use concinnity_host::store::blob::BlobData;
 
 use crate::build_status::{BuildStatus, Verbosity};
+use crate::status::{CookLines, Reporter};
 
 // Load, validate, and fetch any missing sources for a world, ready for
 // `concinnity_cook::build_compiled`. Shared front half of every in-memory build.
@@ -196,17 +197,18 @@ pub(crate) fn build_world_from_path(world_path: &Path) -> std::io::Result<World>
 // the build's status as it runs and printing every validation error before
 // failing. The CLI commands that rebuild a .jsonl file go through here.
 pub(crate) fn build_world_file(json_path: &Path) -> std::io::Result<()> {
-    build_world_file_as(json_path, json_path, Verbosity::Normal)
+    build_world_file_as(json_path, json_path, Verbosity::Normal, &Reporter::none())
 }
 
 // `build_world_file` with the world named `shown` in the status, for a build
-// of a staged copy that stands in for it.
+// of a staged copy that stands in for it, reporting its stages to `status`.
 pub(crate) fn build_world_file_as(
     json_path: &Path,
     shown: &Path,
     verbosity: Verbosity,
+    status: &Reporter,
 ) -> std::io::Result<()> {
-    build_world(json_path, shown, verbosity, crate::cook_targets())
+    build_world(json_path, shown, verbosity, crate::cook_targets(), status)
 }
 
 // `build_world_file` for only `targets`, for an export whose player carries
@@ -215,7 +217,13 @@ pub(crate) fn build_world_file_for(
     json_path: &Path,
     targets: concinnity_core::platform::PlatformSet,
 ) -> std::io::Result<()> {
-    build_world(json_path, json_path, Verbosity::Normal, targets)
+    build_world(
+        json_path,
+        json_path,
+        Verbosity::Normal,
+        targets,
+        &Reporter::none(),
+    )
 }
 
 fn build_world(
@@ -223,27 +231,32 @@ fn build_world(
     shown: &Path,
     verbosity: Verbosity,
     targets: concinnity_core::platform::PlatformSet,
+    status: &Reporter,
 ) -> std::io::Result<()> {
     let tree = crate::project::require()?;
     let content = std::fs::read_to_string(json_path)?;
-    let status = BuildStatus::start(&shown.display().to_string(), targets, verbosity);
+    let board = BuildStatus::start(&shown.display().to_string(), targets, verbosity);
     let source = WorldSource::file(&content, json_path, Some(tree.content_root()));
     let loaded = match concinnity_cook::prepare_world(source) {
         Ok(loaded) => loaded,
         Err(errs) => {
-            status.fail_validation(errs.diagnostics());
+            board.fail_validation(errs.diagnostics());
             return Err(crate::authoring::validation_failed(errs.diagnostics()));
         }
     };
-    status.loaded(&loaded);
-    let report = |p: concinnity_cook::BuildProgress<'_>| status.progress(p);
+    board.loaded(&loaded);
+    let lines = CookLines::new(status.clone());
+    let report = |p: concinnity_cook::BuildProgress<'_>| {
+        board.progress(p);
+        lines.apply(p);
+    };
     match concinnity_cook::build_loaded(&tree, loaded, targets, Some(&report)) {
         Ok(built) => {
-            status.finish(&built);
+            board.finish(&built);
             Ok(())
         }
         Err(e) => {
-            status.fail();
+            board.fail();
             Err(e.into())
         }
     }

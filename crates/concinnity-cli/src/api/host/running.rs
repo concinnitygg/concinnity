@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::tools::{self, SessionCall};
 use super::{Call, Event, Opened, ended, errors_json};
 use crate::session::Driver;
+use crate::status::Reporter;
 
 // Frames asked of the driver at once. Each batch has the driver's whole time
 // limit, so a long step is bounded by its slowest batch and not its length.
@@ -46,12 +47,15 @@ impl<'a> Running<'a> {
         }
     }
 
-    /// Draw the first frame and answer the call that opened the session, then
-    /// answer calls until one closes it or it ends.
-    pub(super) fn drive(self, opening: &mut Option<Call>) -> Done {
-        let drew = self.driver.frames(1).map(|()| self.opened.fields());
+    /// Draw the first frame, report it to `status` and answer the call that
+    /// opened the session, then answer calls until one closes it or it ends.
+    pub(super) fn drive(self, opening: &mut Option<Call>, status: &Reporter) -> Done {
+        let drew = self
+            .explain(self.driver.frames(1).map(|()| self.opened.fields()))
+            .inspect(|_| status.done(&self.opened.doing()))
+            .inspect_err(|e| status.failed(e));
         if let Some(opening) = opening.take() {
-            opening.answer(self.explain(drew));
+            opening.answer(drew);
         }
         loop {
             let event = self.events.recv();

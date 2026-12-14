@@ -14,6 +14,8 @@ import {
   TAKEN,
   caption,
   cardPhase,
+  missingNote,
+  missingTool,
   phaseOf,
   type Busy,
   type Card,
@@ -33,6 +35,9 @@ export function HomeView({
   const session = state.session;
   const [busy, setBusy] = useState<Busy>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  // A shader tool the last open lacked, and how that open meant to run.
+  const [missing, setMissing] = useState<{ component: string; mode: Mode } | null>(null);
+  const [downloading, setDownloading] = useState(false);
 
   const open = session?.open === true;
   const phase = phaseOf(session, busy);
@@ -42,12 +47,15 @@ export function HomeView({
     onRun({ id: card.id, mode });
     setBusy("open");
     setFailed(null);
+    setMissing(null);
     try {
       const reply = await callTool("session-open", {
         demo: true,
         ...(mode === "bench" ? { bench: true } : { play: true }),
       });
-      if (!reply.ok) setFailed(reply.error ?? "The session did not open");
+      const component = missingTool(reply);
+      if (component) setMissing({ component, mode });
+      else if (!reply.ok) setFailed(reply.error ?? "The session did not open");
       await know(
         async () => ({ session: (await callTool("session-status")) as unknown as SessionStatus }),
         true,
@@ -57,6 +65,24 @@ export function HomeView({
     } finally {
       setBusy(null);
     }
+  };
+
+  // Install the tool the last open lacked, then open again as it meant to.
+  const download = async (card: Card) => {
+    if (!missing) return;
+    setDownloading(true);
+    setFailed(null);
+    let installed = false;
+    try {
+      const reply = await callTool("vendor-fetch", { name: missing.component });
+      installed = reply.ok;
+      if (!reply.ok) setFailed(reply.error ?? `${missing.component} did not install`);
+    } catch (e) {
+      setFailed(why(e));
+    } finally {
+      setDownloading(false);
+    }
+    if (installed) await start(card, missing.mode);
   };
 
   // Close the session and keep its report, which a later status no longer
@@ -85,17 +111,25 @@ export function HomeView({
             const mine = run?.id === card.id;
             const taken = open && !mine;
             const shown = cardPhase(card.id, run?.id ?? null, phase);
+            const lacks = mine && !open && missing !== null;
             return (
               <PlayCard
                 key={card.id}
                 card={card}
                 phase={shown}
                 running={mine ? run.mode : "play"}
-                caption={taken ? TAKEN : caption(shown, mine ? session : null)}
+                caption={
+                  taken
+                    ? TAKEN
+                    : lacks
+                      ? missingNote(missing.component, downloading)
+                      : caption(shown, mine ? session : null)
+                }
                 // One session is open at a time.
                 disabled={busy !== null || taken}
                 onStart={(mode) => void start(card, mode)}
                 onStop={() => void stop()}
+                download={lacks ? { busy: downloading, onClick: () => void download(card) } : undefined}
               />
             );
           })}

@@ -26,13 +26,14 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/mcp -d '{"jsonrpc"
 
 The server's page calls the same tools at `/api`, with methods of its own that
 read and change the tool's config and projects, serve these docs and describe
-the machine the server runs on, and reads a live feed of sessions and log lines
-at `/events`. Both take only the page's own token, which `server.json` does not
-hold, so no MCP client reaches them: the server prints it in the page's address
-when it starts, and a page it opens swaps a one-time code for it. The page can
-turn MCP off, which refuses every call to `/mcp`; that applies at once and is
-kept in the tool's `config.json`. The running server owns that file, so a change
-made to it by hand while the server runs is replaced by the page's next change.
+the machine the server runs on, and reads a live feed of sessions, status
+lines and log lines at `/events`. Both take only the page's own token, which
+`server.json` does not hold, so no MCP client reaches them: the server prints
+it in the page's address when it starts, and a page it opens swaps a one-time
+code for it. The page can turn MCP off, which refuses every call to `/mcp`;
+that applies at once and is kept in the tool's `config.json`. The running
+server owns that file, so a change made to it by hand while the server runs is
+replaced by the page's next change.
 
 The server holds one session at a time. `session-open` starts one in a project
 folder the server knows, or in the demo it downloads, and every tool outside
@@ -41,10 +42,15 @@ in flight, or when `session-step` asks for frames, so nothing moves between
 calls, unless it was opened with `play`, which draws freely for a person to
 play, or with `bench`, which benchmarks it. A session that ends by itself,
 because its window closed, its benchmark finished or the GPU was lost, leaves
-the server ready to open another.
+the server ready to open another. Before it compiles anything, `session-open`
+installs the pinned shader compiler when this machine has none, unless the
+tool's config turns `install_tools` off.
 
 The result's text is a JSON object: `{"ok":true}` with the tool's own fields,
-or `{"ok":false,"error":"..."}`.
+or `{"ok":false,"error":"..."}`. A failure a client can act on adds
+fields: `session-open` refused for a missing shader tool adds
+`"code":"missing_tool"` and the `component` that provides it, which
+`vendor-fetch` installs.
 
 A tool marked read-only leaves the application as it is. A parameter is
 optional unless marked required.
@@ -83,6 +89,21 @@ Report whether a session is open, with its world, graphics API, frames drawn and
 ### `session-close`
 
 Shut the open session down, wait until it is torn down, and report how it ended and every error it logged. A session that ended by itself is reported the same way.
+
+## Third-party tools
+
+The pinned third-party components this machine can install, as `cn vendor` fetches them.
+
+### `vendor-list`
+
+List the pinned third-party components this machine has a release for: each one's summary, pinned release, what of it is installed, and the terms it comes under. Read-only.
+
+### `vendor-fetch`
+
+Download one component's pinned release, check it against its pinned sha256 and install it, unless it is installed. Its progress is reported as status lines. An SDK applies the next time the server starts: `next_start` says so, and `stage_error` says why its libraries could not be staged.
+
+- `name`: One of `dxc`, `tint`, `vulkan-validation`, `agility`, `fidelityfx`, `xess`, `streamline`. The component, as `vendor-list` names it. Required.
+- `accept`: True or false. Accept the component's terms, which one whose terms are an agreement needs. Defaults to false.
 
 ## Application
 

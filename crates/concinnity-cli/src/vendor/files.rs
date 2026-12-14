@@ -1,6 +1,7 @@
 //! The small file moves every install shares.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use super::{Context, Result};
@@ -18,6 +19,27 @@ pub(crate) fn install(built: &Path, payload: &Path) -> Result {
     incoming.push(".incoming");
     fs::copy(built, &incoming).context(format!("copy {}", built.display()))?;
     fs::rename(&incoming, payload).context(payload.display())
+}
+
+/// Hold the file at `path` locked for as long as the returned file is open,
+/// waiting for another thread or process that holds it.
+///
+/// # Errors
+///
+/// When the file cannot be made or locked.
+pub(crate) fn lock(path: &Path) -> io::Result<File> {
+    let at = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", path.display()));
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(at)?;
+    }
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .map_err(at)?;
+    file.lock().map_err(at)?;
+    Ok(file)
 }
 
 /// Remove `dir` if it is there, ignoring what was not.

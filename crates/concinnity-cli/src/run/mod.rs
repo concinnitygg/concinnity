@@ -12,6 +12,7 @@ use concinnity_runtime::runloop::RunEnd;
 use crate::command::{Target, Verbosity};
 use crate::frame_hook::FrameHook;
 use crate::hot_reload::HotReloadDriver;
+use crate::status::Reporter;
 use std::path::{Path, PathBuf};
 
 /// Where a run's assets come from.
@@ -55,20 +56,26 @@ impl RunSource {
     }
 
     /// A runtime holding this source's world, cooked first when it is an
-    /// application, and ready to start.
-    pub(crate) fn load(&self, launch: LaunchRequest, tree: &StateTree) -> std::io::Result<Runtime> {
+    /// application, and ready to start. The cook reports its stages to
+    /// `status`.
+    pub(crate) fn load(
+        &self,
+        launch: LaunchRequest,
+        tree: &StateTree,
+        status: &Reporter,
+    ) -> std::io::Result<Runtime> {
         if let Self::Named(path) = self {
             return interpreted(launch, path);
         }
-        self.cook()?;
+        self.cook(status)?;
         let mut runtime = Runtime::new().in_tree(tree.clone()).with_launch(launch);
         runtime.load_blob()?;
         Ok(runtime)
     }
 
-    fn cook(&self) -> std::io::Result<()> {
+    fn cook(&self, status: &Reporter) -> std::io::Result<()> {
         match self {
-            Self::CookFirst(path) => crate::command::cook_path(path, Verbosity::Normal),
+            Self::CookFirst(path) => crate::command::cook_path(path, Verbosity::Normal, status),
             Self::Named(_) | Self::Cooked => Ok(()),
         }
     }
@@ -106,7 +113,7 @@ pub(crate) fn run_app(
         let runtime = interpreted(launch, path)?;
         return start_app(runtime, Some(Box::new(reload))).map(drop);
     }
-    source.cook()?;
+    source.cook(&Reporter::none())?;
     let launch = LaunchRequest {
         dev_loop: false,
         args,

@@ -23,6 +23,9 @@ pub(crate) struct ToolConfig {
     pub(crate) port: u16,
     /// Whether a bare `cn` opens the page in a browser.
     pub(crate) open_browser: bool,
+    /// Whether a session installs the pinned shader tools it needs when this
+    /// machine has none.
+    pub(crate) install_tools: bool,
     /// The graphics API sessions render with, as `--graphics-api` names it.
     pub(crate) graphics_api: Option<String>,
     /// Whether sessions turn the graphics API's validation on or off.
@@ -38,6 +41,7 @@ impl Default for ToolConfig {
             mcp: true,
             port: DEFAULT_PORT,
             open_browser: true,
+            install_tools: true,
             graphics_api: None,
             graphics_validation: None,
             projects: Vec::new(),
@@ -55,6 +59,16 @@ pub(crate) enum FieldKind {
     Port,
 }
 
+/// Where a form shows a setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Section {
+    /// The server's own settings.
+    General,
+    /// The third-party tools the server installs.
+    Vendor,
+}
+
 /// One setting of the config, as a form shows it.
 #[derive(Debug, Clone, Copy, serde::Serialize)]
 pub(crate) struct Field {
@@ -66,6 +80,7 @@ pub(crate) struct Field {
     /// Whether a running server takes a change at once, rather than at its
     /// next start.
     pub(crate) live: bool,
+    pub(crate) section: Section,
 }
 
 /// The settings a form shows, in its order.
@@ -76,6 +91,7 @@ pub(crate) const FIELDS: &[Field] = &[
         description: "Admit MCP clients, such as an agent that runs cn mcp.",
         kind: FieldKind::Flag,
         live: true,
+        section: Section::General,
     },
     Field {
         name: "port",
@@ -83,6 +99,7 @@ pub(crate) const FIELDS: &[Field] = &[
         description: "The port the server listens on, or the next free one after it.",
         kind: FieldKind::Port,
         live: false,
+        section: Section::General,
     },
     Field {
         name: "open_browser",
@@ -90,6 +107,15 @@ pub(crate) const FIELDS: &[Field] = &[
         description: "Open this page when a bare cn starts the server.",
         kind: FieldKind::Flag,
         live: false,
+        section: Section::General,
+    },
+    Field {
+        name: "install_tools",
+        label: "Install shader tools",
+        description: "Download the pinned shader compiler when a session needs it and this machine has none.",
+        kind: FieldKind::Flag,
+        live: true,
+        section: Section::Vendor,
     },
 ];
 
@@ -195,7 +221,7 @@ mod tests {
         let config = ToolConfig::load_from(&dir.join(FILE)).unwrap();
         assert_eq!(config, ToolConfig::default());
         assert!(ToolConfig::load_named(&dir.join(FILE)).is_err());
-        assert!(config.mcp && config.open_browser);
+        assert!(config.mcp && config.open_browser && config.install_tools);
         assert_eq!(config.port, DEFAULT_PORT);
     }
 
