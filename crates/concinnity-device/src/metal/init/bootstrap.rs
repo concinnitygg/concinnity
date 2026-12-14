@@ -14,7 +14,7 @@ use concinnity_engine::render::output::hdr::HdrOutputMode;
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_app_kit::{NSApplication, NSAutoresizingMaskOptions, NSScreen, NSView, NSWindow};
+use objc2_app_kit::{NSAutoresizingMaskOptions, NSScreen, NSView, NSWindow};
 use objc2_core_graphics::{
     CGColorSpace, kCGColorSpaceDisplayP3_PQ, kCGColorSpaceExtendedLinearDisplayP3,
 };
@@ -228,8 +228,7 @@ pub(crate) fn setup_window_and_view(
         // transition) and the window's close through its delegate.
         let (delegate, signals) =
             crate::appkit::window_delegate::attach_window_delegate(mtm, &window);
-        NSApplication::sharedApplication(mtm).activate();
-        window.makeKeyAndOrderFront(None);
+        crate::appkit::chrome::show_window(mtm, &window);
         (Some(window), mtk_view, signals, Some(delegate))
     };
 

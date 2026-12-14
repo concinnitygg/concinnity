@@ -6,7 +6,8 @@
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2_app_kit::{
-    NSBackingStoreType, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSApplication, NSBackingStoreType, NSWindow, NSWindowButton, NSWindowStyleMask,
+    NSWindowTitleVisibility,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
@@ -103,6 +104,16 @@ pub(crate) fn create_window(
     // cursor position from hardware movement).
     window.setAcceptsMouseMovedEvents(true);
     window
+}
+
+// Show the engine's window in front of every app's and ask to activate. When
+// another app is active, as when the run started from a browser or a terminal,
+// macOS keeps it active, so the window shows on top and takes focus once
+// clicked.
+pub(crate) fn show_window(mtm: objc2::MainThreadMarker, window: &NSWindow) {
+    NSApplication::sharedApplication(mtm).activate();
+    window.makeKeyAndOrderFront(None);
+    window.orderFrontRegardless();
 }
 
 // Whether a screen-space cursor sits over the window's client area: the
