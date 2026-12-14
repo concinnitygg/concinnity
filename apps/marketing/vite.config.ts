@@ -30,7 +30,7 @@ export default defineConfig({
   plugins: [installScripts(), docsSite({ root: DOCS, template: DOCS_TEMPLATE })],
   build: {
     rollupOptions: {
-      input: ["index.html", "download/index.html", "404.html", DOCS_TEMPLATE],
+      input: ["index.html", "download/index.html", "privacy-policy.html", "404.html", DOCS_TEMPLATE],
     },
   },
   test: {
