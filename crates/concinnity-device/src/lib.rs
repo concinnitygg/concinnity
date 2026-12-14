@@ -80,6 +80,23 @@ pub use factory::{COMPILED_PLATFORMS, init_backend, probe_device, probe_display}
 mod runtime_libraries;
 pub use runtime_libraries::use_runtime_libraries;
 
+#[cfg(all(target_os = "windows", any(backend_dx, backend_vk)))]
+pub use win32::window::KeepWindow;
+
+/// Keeps the OS window of a backend dropped on this thread while held, for the
+/// next backend built here to adopt. Only Win32 windows outlive their backend,
+/// so here it keeps nothing.
+#[cfg(not(all(target_os = "windows", any(backend_dx, backend_vk))))]
+pub struct KeepWindow;
+
+#[cfg(not(all(target_os = "windows", any(backend_dx, backend_vk))))]
+impl KeepWindow {
+    /// Start keeping dropped windows on this thread.
+    pub fn hold() -> Self {
+        Self
+    }
+}
+
 /// The `D3D12SDKVersion` of the Agility D3D12 runtime the DirectX backend
 /// opens: the middle number of the release `cn vendor` fetches.
 pub const AGILITY_SDK_VERSION: u32 = 619;

@@ -2,6 +2,9 @@
 //! message pump, shared by the DirectX backend and the Vulkan backend's
 //! Windows window (vulkan/window/win32.rs).
 
+use std::cell::Cell;
+use std::marker::PhantomData;
+
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::components::WindowMode;
 use concinnity_engine::input::snapshot::{InputSnapshot, wheel_notches_to_scroll_delta};
@@ -15,19 +18,60 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use super::chrome::windowed_style;
 use super::input::{KeyState, MouseSnapshot, hi_word, lo_word, vk_from_wparam};
 
-// A live world swap rebuilds the backend on the same thread. The outgoing
-// `WindowState` parks its HWND here and the next `create_window` adopts it, so
-// the swap keeps the same OS window.
+// A live world swap can rebuild the backend on the same thread. While a
+// `KeepWindow` is held, the outgoing `WindowState` parks its HWND here and the
+// next `create_window` adopts it, so the swap keeps the same OS window. At any
+// other time a dropped window is destroyed.
 thread_local! {
-    static PARKED_WINDOW: std::cell::Cell<Option<HWND>> = const { std::cell::Cell::new(None) };
+    static PARKED_WINDOW: Cell<Option<HWND>> = const { Cell::new(None) };
+    static KEEPING: Cell<bool> = const { Cell::new(false) };
 }
 
-fn park_window(hwnd: HWND) {
-    PARKED_WINDOW.with(|p| p.set(Some(hwnd)));
+// Park `hwnd`, returning a window parked before it that nothing adopted.
+fn park_window(hwnd: HWND) -> Option<HWND> {
+    PARKED_WINDOW.with(|p| p.replace(Some(hwnd)))
 }
 
 fn take_parked_window() -> Option<HWND> {
-    PARKED_WINDOW.with(std::cell::Cell::take)
+    PARKED_WINDOW.with(Cell::take)
+}
+
+fn destroy_window(hwnd: HWND) {
+    // SAFETY: `hwnd` is a window this thread created whose state pointer has been cleared, so
+    // the messages that destroy it reach only the default procedure.
+    if let Err(e) = unsafe { DestroyWindow(hwnd) } {
+        tracing::warn!("DestroyWindow failed: {e}");
+    }
+}
+
+/// Keeps the OS window of a backend dropped on this thread while held, for the
+/// next backend built here to adopt. A kept window that nothing adopted is
+/// destroyed when this drops.
+pub struct KeepWindow {
+    was_keeping: bool,
+    // Parking is per thread, so the guard stays on the thread that took it.
+    _thread: PhantomData<*const ()>,
+}
+
+impl KeepWindow {
+    /// Start keeping dropped windows on this thread.
+    pub fn hold() -> Self {
+        Self {
+            was_keeping: KEEPING.with(|k| k.replace(true)),
+            _thread: PhantomData,
+        }
+    }
+}
+
+impl Drop for KeepWindow {
+    fn drop(&mut self) {
+        KEEPING.with(|k| k.set(self.was_keeping));
+        if !self.was_keeping
+            && let Some(hwnd) = take_parked_window()
+        {
+            destroy_window(hwnd);
+        }
+    }
 }
 
 // Because Win32 window procs are global C callbacks, we stash the mutable input
@@ -100,12 +144,16 @@ pub(crate) struct WindowState {
 
 impl Drop for WindowState {
     fn drop(&mut self) {
-        // Park this HWND for the next `create_window` to adopt. Clear the userdata
-        // pointer first so no message can reach this freed `WindowState`.
+        // Clear the userdata pointer first so no message can reach this freed
+        // `WindowState`.
         // SAFETY: `self.hwnd` is this window's live handle, and the call only stores an integer in
         // a per-window slot.
         unsafe { SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0) };
-        park_window(self.hwnd);
+        if !KEEPING.with(Cell::get) {
+            destroy_window(self.hwnd);
+        } else if let Some(unadopted) = park_window(self.hwnd) {
+            destroy_window(unadopted);
+        }
     }
 }
 
@@ -244,6 +292,15 @@ pub(crate) fn update_ui_cursor_confinement(state: &mut WindowState) {
         && cursor.y >= rect.top
         && cursor.y < rect.bottom;
     state.cursor_outside_window = !inside;
+}
+
+// Give the cursor back as the window goes: release capture and any menu clip,
+// and show a cursor hidden for an in-engine UI cursor, so the thread's cursor
+// display count is balanced for the next window.
+pub(crate) fn restore_cursor(state: &mut WindowState) {
+    release_cursor(state);
+    release_menu_clip(state);
+    set_ui_cursor_hidden(state, false);
 }
 
 // Release the fullscreen-menu `ClipCursor` clip if the confinement holds one.
@@ -414,16 +471,15 @@ unsafe extern "system" fn wnd_proc(
     }
     // SAFETY: `install_window_state` stored the address of this window's boxed `WindowState`, whose
     // heap allocation outlives the window, and `WindowState::drop` clears the slot before the HWND
-    // is parked, so a non-null pointer here always addresses a live state. Messages reach this
-    // procedure only from `pump_messages` on the thread that owns the window, so the `&mut` is not
-    // aliased by another dispatch.
+    // is parked or destroyed, so a non-null pointer here always addresses a live state. Messages
+    // reach this procedure only from `pump_messages` on the thread that owns the window, so the
+    // `&mut` is not aliased by another dispatch.
     let state = unsafe { &mut *state_ptr };
 
     match msg {
+        // The engine sees the flag and tears the window down itself.
         WM_DESTROY | WM_CLOSE => {
             state.closed = true;
-            // SAFETY: posts WM_QUIT to this thread's own queue; it borrows nothing.
-            unsafe { PostQuitMessage(0) };
             LRESULT(0)
         }
         WM_SIZE => {
@@ -859,8 +915,8 @@ pub(crate) fn pump_messages() {
 mod tests {
     use super::*;
 
-    // The parked-window handoff (`WindowState::drop` parks; the next
-    // `create_window` adopts) is what keeps a live world swap on one OS window
+    // The parked-window handoff (`WindowState::drop` parks while a `KeepWindow`
+    // is held; the next `create_window` adopts) is what keeps a live world swap on one OS window
     // instead of popping a new one each edit. Exercise the pure slot logic; the
     // HWND is a fake handle since no real window is created here.
     #[test]
@@ -870,7 +926,7 @@ mod tests {
         assert!(take_parked_window().is_none(), "empty when nothing parked");
 
         let fake = HWND(0x1234 as *mut core::ffi::c_void);
-        park_window(fake);
+        assert!(park_window(fake).is_none(), "nothing was displaced");
         let taken = take_parked_window();
         assert_eq!(
             taken.map(|h| h.0 as usize),
@@ -886,12 +942,33 @@ mod tests {
     #[test]
     fn parking_overwrites_the_previous_slot() {
         let _ = take_parked_window();
-        park_window(HWND(0xAAAA as *mut core::ffi::c_void));
-        park_window(HWND(0xBBBB as *mut core::ffi::c_void));
+        let _ = park_window(HWND(0xAAAA as *mut core::ffi::c_void));
+        let displaced = park_window(HWND(0xBBBB as *mut core::ffi::c_void));
+        assert_eq!(
+            displaced.map(|h| h.0 as usize),
+            Some(0xAAAA),
+            "the unadopted window is handed back to be destroyed"
+        );
         assert_eq!(
             take_parked_window().map(|h| h.0 as usize),
             Some(0xBBBB),
             "only the most-recently parked window is adopted"
         );
+    }
+
+    #[test]
+    fn keep_window_keeps_only_while_held_and_restores_on_nesting() {
+        let keeping = || KEEPING.with(Cell::get);
+        assert!(!keeping(), "dropped windows are destroyed by default");
+        {
+            let _outer = KeepWindow::hold();
+            assert!(keeping());
+            {
+                let _inner = KeepWindow::hold();
+                assert!(keeping());
+            }
+            assert!(keeping(), "an inner guard leaves the outer one keeping");
+        }
+        assert!(!keeping(), "releasing the guard stops keeping");
     }
 }
