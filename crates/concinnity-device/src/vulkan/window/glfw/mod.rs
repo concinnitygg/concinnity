@@ -14,6 +14,7 @@ mod input;
 mod placement;
 
 use input::{Effect, GlfwInput};
+use placement::{Frame, WindowedFrame};
 
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::components::WindowMode;
@@ -53,6 +54,8 @@ pub(crate) struct GlfwWindow {
     // The chosen fullscreen display mode, snapped to a real video mode. GLFW
     // restores the desktop mode itself on leaving fullscreen.
     desired_mode: Option<DisplayMode>,
+    // The frame the window returns to windowed mode at.
+    windowed: WindowedFrame,
 }
 
 // The (width, height, refresh Hz) of a GLFW video mode. GLFW reports 0 for an
@@ -97,24 +100,34 @@ impl GlfwWindow {
             RenderError::Other(format!("glfw init: {e} (no window platform available?)"))
         })?;
 
+        // Hints outlive a window, so an earlier one's never carry over.
+        glfw.default_window_hints();
         glfw.window_hint(glfw::WindowHint::ClientApi(glfw::ClientApiHint::NoApi));
         glfw.window_hint(glfw::WindowHint::Resizable(resizable));
         // An undecorated window loses the whole frame, close button included:
         // X11/Wayland draw their controls in the title bar, unlike macOS where
-        // the traffic lights float over the content and survive. The Borderless
-        // arm below re-hints this for its own creation.
+        // the traffic lights float over the content and survive.
         glfw.window_hint(glfw::WindowHint::Decorated(title_bar));
 
-        // The Resolution row's mode list + the desktop mode. Queried before
-        // the window exists so a fullscreen creation never reports its own
-        // (possibly switched) mode as the desktop mode.
-        let (display_modes, desktop_mode) = glfw.with_primary_monitor(|_, monitor| match monitor {
-            Some(m) => (
-                m.get_video_modes().iter().map(display_mode_of).collect(),
-                m.get_video_mode().map(|v| display_mode_of(&v)),
-            ),
-            None => (Vec::new(), None),
-        });
+        // The Resolution row's mode list, the desktop mode and the area a
+        // window may take. Queried before the window exists so a fullscreen
+        // creation never reports its own (possibly switched) mode as the
+        // desktop mode.
+        let (display_modes, desktop_mode, workarea) =
+            glfw.with_primary_monitor(|_, monitor| match monitor {
+                Some(m) => {
+                    let (x, y, w, h) = m.get_workarea();
+                    (
+                        m.get_video_modes().iter().map(display_mode_of).collect(),
+                        m.get_video_mode().map(|v| display_mode_of(&v)),
+                        Some(Frame {
+                            pos: (x, y),
+                            size: (w, h),
+                        }),
+                    )
+                }
+                None => (Vec::new(), None, None),
+            });
 
         let (mut window, events) = match mode {
             WindowMode::Windowed => glfw
@@ -138,12 +151,14 @@ impl GlfwWindow {
                 let vid_mode = monitor.get_video_mode().ok_or_else(|| {
                     RenderError::Other("Could not query primary monitor video mode".to_string())
                 })?;
-                glfw.window_hint(glfw::WindowHint::Decorated(false));
+                // Windowed fullscreen, as `set_window_mode` makes it.
+                glfw.window_hint(glfw::WindowHint::AutoIconify(false));
+                glfw.window_hint(glfw::WindowHint::RefreshRate(Some(vid_mode.refresh_rate)));
                 glfw.create_window(
                     vid_mode.width,
                     vid_mode.height,
                     title,
-                    glfw::WindowMode::Windowed, // borderless = undecorated windowed
+                    glfw::WindowMode::FullScreen(monitor),
                 )
                 .ok_or_else(|| {
                     RenderError::Other("Failed to create GLFW window (borderless)".to_string())
@@ -173,6 +188,7 @@ impl GlfwWindow {
             display_modes,
             desktop_mode,
             desired_mode: None,
+            windowed: WindowedFrame::new(placement::centered((width, height), workarea)),
         })
     }
 
@@ -343,6 +359,14 @@ impl WindowControl for GlfwWindow {
         // cached desktop mode, not the (still-switched) current video mode.
         let leaving_switched_fullscreen =
             matches!(self.window_mode, WindowMode::Fullscreen) && self.desired_mode.is_some();
+        let windowed = self.windowed.switch(
+            self.window_mode,
+            mode,
+            Frame {
+                pos: self.window.get_pos(),
+                size: self.window.get_size(),
+            },
+        );
         // Record the mode so the per-frame cursor confinement can tell fullscreen
         // (confine) from windowed / borderless (hide the arrow on leave).
         self.window_mode = mode;
@@ -355,24 +379,28 @@ impl WindowControl for GlfwWindow {
         match mode {
             WindowMode::Windowed => {
                 window.set_decorated(true);
-                let (x, y, w, h) = placement::windowed_frame(window.get_pos(), window.get_size());
+                let (x, y, w, h) = placement::windowed_frame(windowed);
                 window.set_monitor(glfw::WindowMode::Windowed, x, y, w, h, None);
             }
             WindowMode::Borderless => {
-                window.set_decorated(false);
+                // GLFW's windowed fullscreen: bound to the monitor at its own
+                // mode, so the window manager frees the window when it leaves,
+                // and kept up when it loses focus.
+                window.set_auto_iconify(false);
                 glfw.with_primary_monitor(|_, monitor| {
                     let Some(m) = monitor else { return };
                     let current = m.get_video_mode().map(|v| display_mode_of(&v));
-                    if let Some((w, h)) = placement::borderless_size(
+                    if let Some((w, h, hz)) = placement::borderless_mode(
                         leaving_switched_fullscreen,
                         desktop_mode,
                         current,
                     ) {
-                        window.set_monitor(glfw::WindowMode::Windowed, 0, 0, w, h, None);
+                        window.set_monitor(glfw::WindowMode::FullScreen(m), 0, 0, w, h, hz);
                     }
                 });
             }
             WindowMode::Fullscreen => {
+                window.set_auto_iconify(true);
                 window.set_decorated(true);
                 // GLFW holds the switched mode while fullscreen and restores
                 // the desktop mode on leaving it.

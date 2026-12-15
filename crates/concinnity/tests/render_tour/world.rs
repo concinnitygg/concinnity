@@ -45,7 +45,7 @@ VolumeSample sampleVolume(float3 p, SdfParams q, float t)
 
 // A sunlit, fogged stone floor with a pool, glass, a decal, sparks, point and
 // spot lights, the two distance fields, and a swaying, bulging skinned column.
-const SCENE: &str = r#"["Window",{"title":"Render tour","width":1280,"height":720,"resizable":true}]
+const SCENE: &str = r#"["Window",{"title":"Render tour","width":640,"height":360,"resizable":true}]
 ["Camera3D",{"position":[0.0,2.2,9.0],"pitch":-0.14,"fov_y_degrees":55.0,"near":0.05}]
 ["DirectionalLight",{"direction":[-0.4,0.7,0.5],"color":[1.0,0.95,0.86],"intensity":4.0,"cast_shadows":true}]
 ["Atmosphere",{}]
