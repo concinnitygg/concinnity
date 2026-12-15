@@ -34,6 +34,7 @@ pub(in crate::api::host) fn spawn(spec: SessionSpec, app: FakeApp) -> io::Result
     }));
     let watchdog = Watchdog::new(Duration::ZERO, || {});
     let killer = watchdog.clone();
+    let lingers = app.lingers;
     let thread = std::thread::spawn(move || {
         serve(
             spec,
@@ -45,6 +46,7 @@ pub(in crate::api::host) fn spawn(spec: SessionSpec, app: FakeApp) -> io::Result
             &output,
             &watchdog,
         );
+        std::thread::sleep(lingers);
     });
     Ok(Spawned {
         pid: 1,

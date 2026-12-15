@@ -4,7 +4,7 @@ use std::net::TcpStream;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use concinnity_engine::launch::LaunchArgs;
 use concinnity_runtime::runloop::StopCause;
@@ -187,6 +187,23 @@ fn a_session_opens_steps_answers_verbs_and_closes_and_another_opens() {
         assert_eq!(host.call("session-close"), Err(NO_SESSION.to_string()));
     }
     host.hang_up();
+}
+
+#[test]
+fn a_hang_up_returns_once_a_closed_sessions_child_has_exited() {
+    let lingers = Duration::from_millis(300);
+    let host = Hosted::opening([FakeApp {
+        lingers,
+        ..FakeApp::default()
+    }]);
+    host.call("session-open").expect("opened");
+    let closing = Instant::now();
+    host.call("session-close").expect("closed");
+    host.hang_up();
+    assert!(
+        closing.elapsed() >= lingers,
+        "the host returned before the child exited"
+    );
 }
 
 #[test]

@@ -34,6 +34,8 @@ pub(crate) struct FakeApp {
     pub(crate) panics: Option<u64>,
     /// The GPU lock's file, held while it is open.
     pub(crate) gpu: Option<PathBuf>,
+    /// How long its child takes to exit once its session has ended.
+    pub(crate) lingers: Duration,
 }
 
 impl FakeApp {

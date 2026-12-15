@@ -15,8 +15,9 @@ mod session_support;
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
-use concinnity::dev::{Driver, Session, SessionEnd, SessionSpec, Source};
+use concinnity::dev::{Driver, GpuLock, Session, SessionEnd, SessionSpec, Source};
 use concinnity_engine::render::frame::submit::lose_device_on_next_draw;
 use concinnity_testing::TempTree;
 use concinnity_testing::suite::{self, Report};
@@ -27,6 +28,9 @@ const ROUNDS: usize = 5;
 const FRAMES: u64 = 10;
 // How far the live heap may end above where the first round left it.
 const HEAP_GROWTH: u64 = 2 * 1024 * 1024;
+// How long a session's child whose server was killed may take to end itself:
+// its watchdog's grace, and a margin for a slow host.
+const ORPHAN_ENDS: Duration = Duration::from_secs(20);
 
 const APP: &str = "app.jsonl";
 const WORLD: &str = r#"["AppConfig",{"name":"Rounds"}]
@@ -124,7 +128,9 @@ fn lose_device(project: &Path) -> Result<(), String> {
 }
 
 // While a session is open here a server can open none. The server's own holds the
-// GPU in turn, until the server is killed with it open.
+// GPU in turn, until the server is killed with it open. Its child then outlives
+// it for a moment, until the OS ends it with the server or, on macOS, the
+// child's own watchdog does, so the GPU is free once that is over.
 fn one_per_gpu(project: &Path) -> Result<(), String> {
     let mut server = server::Spawned::start(project)?;
     let refused = Session::open(spec(project))
@@ -134,7 +140,23 @@ fn one_per_gpu(project: &Path) -> Result<(), String> {
     server.open()?;
     in_use(Session::open(spec(project)).map_err(|e| e.to_string()))?;
     server.kill()?;
+    freed()?;
     visit(spec(project))
+}
+
+// Wait for the GPU to be given up, for as long as a child whose server was
+// killed has to end itself.
+fn freed() -> Result<(), String> {
+    let deadline = Instant::now() + ORPHAN_ENDS;
+    loop {
+        match GpuLock::take() {
+            Ok(_) => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::ResourceBusy && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return Err(format!("the GPU was not given up: {e}")),
+        }
+    }
 }
 
 fn in_use<T>(opened: Result<T, String>) -> Result<(), String> {
