@@ -12,7 +12,7 @@ use crate::api::state::WorldSnapshot;
 
 // How long the frames a driver asks for may take, which covers a pass rebuild
 // on a software renderer.
-const FRAME_TIMEOUT: Duration = Duration::from_secs(120);
+pub(crate) const FRAME_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Drives a running [`Session`](super::Session) from another thread: calls its
 /// verbs and asks for its frames.

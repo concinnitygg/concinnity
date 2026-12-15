@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 const VULKAN_MESSAGE: &str = "[Vulkan] ";
 
 /// One distinct error a session logged.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LoggedError {
     /// The Vulkan validation message id, else the message itself.
     pub key: String,

@@ -42,7 +42,9 @@ in flight, or when `session-step` asks for frames, so nothing moves between
 calls, unless it was opened with `play`, which draws freely for a person to
 play, or with `bench`, which benchmarks it. A session that ends by itself,
 because its window closed, its benchmark finished or the GPU was lost, leaves
-the server ready to open another. Before it compiles anything, `session-open`
+the server ready to open another. Each session runs in a process of its own,
+so one that crashes or stops responding leaves the server running:
+`session-status` says where it stands, and `session-close` always ends it. Before it compiles anything, `session-open`
 from the server's page installs the pinned shader compiler when this machine
 has none, unless the tool's config turns `install_tools` off. From an MCP
 client it installs nothing, and MCP clients are not offered `vendor-fetch`.
@@ -62,7 +64,7 @@ Opening, stepping and closing the session every other tool acts on.
 
 ### `session-open`
 
-Open a session and draw its first frame: a .jsonl file compiled in memory and reloaded as its files change, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, unless `play` or `bench` is set.
+Open a session in a process of its own and draw its first frame: a .jsonl file compiled in memory and reloaded as its files change, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, unless `play` or `bench` is set.
 
 - `file`: A string. A .jsonl file to open, relative to the project. Defaults to the project's application.
 - `app`: A string. The application to open, by its [`AppConfig`](assets/AppConfig.md) name. Defaults to the project's only one.
@@ -85,11 +87,15 @@ Draw frames in the open session and wait until they have finished.
 
 ### `session-status`
 
-Report whether a session is open, with its world, graphics API, frames drawn and the errors it has logged; or how the last one ended, when it ended by itself. Read-only.
+Report whether a session is open, with its state (starting, running, not_responding, stopping), the process it runs in, its world, graphics API, frames drawn and the errors it has logged; or how the last one ended, when it ended by itself or crashed, with the process's exit and the end of its stderr. Read-only.
 
 ### `session-close`
 
-Shut the open session down, wait until it is torn down, and report how it ended and every error it logged. A session that ended by itself is reported the same way.
+Shut the open session down, wait until it is torn down, and report how it ended, every error it logged, and how far the stop went as `stop`: `close`, `input` (its process ended once its input closed) or `kill` (its process was killed). A stop always ends the session. A session that ended by itself is reported the same way.
+
+### `session-restart`
+
+Stop the open session as `session-close` does, or take the last one that ended, then open it again as it was asked for, answering as `session-open` does.
 
 ## Third-party tools
 

@@ -9,6 +9,12 @@ pub(crate) enum RunPlatformArg {
     Web,
 }
 
+// How a server drives a run it started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum ControlArg {
+    Stdio,
+}
+
 // The coding agent `install-skill` writes a skill for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum SkillTargetArg {

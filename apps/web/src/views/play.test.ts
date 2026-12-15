@@ -4,12 +4,14 @@ import {
   actionOf,
   caption,
   cardPhase,
+  crashOutput,
   endNote,
   liveRun,
   missingNote,
   missingTool,
   phaseOf,
   previewSrc,
+  restartable,
   sameRun,
 } from "./play";
 
@@ -44,6 +46,30 @@ describe("phaseOf", () => {
     expect(phaseOf(null, null)).toBe("waiting");
     expect(phaseOf({ open: true }, null)).toBe("running");
     expect(phaseOf({ open: false }, null)).toBe("ready");
+  });
+
+  it("follows where the server says the session stands", () => {
+    expect(phaseOf({ open: true, state: "starting" }, null)).toBe("starting");
+    expect(phaseOf({ open: true, state: "running" }, null)).toBe("running");
+    expect(phaseOf({ open: true, state: "not_responding" }, null)).toBe("not_responding");
+    expect(phaseOf({ open: true, state: "stopping" }, null)).toBe("stopping");
+    expect(phaseOf({ open: false, state: "ended" }, null)).toBe("ready");
+    expect(phaseOf({ open: false, state: "crashed" }, null)).toBe("crashed");
+    expect(phaseOf({ open: true, state: "not_responding" }, "close")).toBe("stopping");
+  });
+});
+
+describe("restartable", () => {
+  it("offers a restart while the session runs and nothing is in flight", () => {
+    expect(restartable("running", null)).toBe(true);
+    expect(restartable("running", "close")).toBe(false);
+    expect(restartable("starting", "open")).toBe(false);
+  });
+
+  it("offers none while the session stops answering, stops, or is over", () => {
+    for (const phase of ["not_responding", "stopping", "ready", "crashed", "waiting"] as const) {
+      expect(restartable(phase, null)).toBe(false);
+    }
   });
 });
 
@@ -103,8 +129,13 @@ describe("actionOf", () => {
     expect(actionOf("play", "stopping", "play")).toMatchObject({ label: "Stopping", enabled: false, busy: true });
   });
 
+  it("keeps the stop on a session that stopped answering, and plays again once one crashed", () => {
+    expect(actionOf("play", "not_responding", "play")).toMatchObject({ label: "Stop", enabled: true, stops: true });
+    expect(actionOf("bench", "crashed", "play")).toMatchObject({ label: "Bench", enabled: true, stops: false });
+  });
+
   it("holds the other button back until the session is over", () => {
-    for (const phase of ["starting", "running", "stopping"] as const) {
+    for (const phase of ["starting", "running", "not_responding", "stopping"] as const) {
       expect(actionOf("play", phase, "bench")).toEqual({ label: "Play", enabled: false, busy: false, stops: false });
     }
   });
@@ -138,8 +169,34 @@ describe("caption", () => {
     expect(caption("running", { open: true })).toBe("Open, drawing when a client asks");
   });
 
+  it("says a session stopped answering, and why one crashed", () => {
+    expect(caption("not_responding", { open: true, state: "not_responding" })).toBe("Not responding");
+    const ended = "the app crashed: exited with code 101 (a panic); the session has ended, call session-open to start another";
+    expect(caption("crashed", { open: false, state: "crashed", ended })).toBe(
+      "The app crashed: exited with code 101 (a panic)",
+    );
+  });
+
   it("carries how the last session ended", () => {
     expect(caption("ready", { open: false, end: "the app shut down" })).toBe("The app shut down");
     expect(caption("ready", { open: false })).toBe("Ready");
+  });
+});
+
+describe("crashOutput", () => {
+  const exit = { code: 101, signal: null, reason: "exited with code 101 (a panic)" };
+
+  it("shows what a crashed session wrote last", () => {
+    const stderr_tail = ["thread 'main' panicked", "at src/app.rs:9"];
+    expect(crashOutput({ open: false, state: "crashed", exit, stderr_tail })).toBe(
+      "thread 'main' panicked\nat src/app.rs:9",
+    );
+  });
+
+  it("shows nothing for a session that is open, ended as asked, or wrote nothing", () => {
+    expect(crashOutput({ open: false, state: "crashed", exit, stderr_tail: [] })).toBeNull();
+    expect(crashOutput({ open: false, state: "ended", stderr_tail: ["closed"] })).toBeNull();
+    expect(crashOutput({ open: true, state: "running" })).toBeNull();
+    expect(crashOutput(null)).toBeNull();
   });
 });

@@ -36,6 +36,16 @@ describe("reduce", () => {
     expect(new Set(state.logs.map((l) => l.seq)).size).toBe(MAX_LOGS);
   });
 
+  it("keeps where the session stands, its process, and how that exited", () => {
+    const exit = { code: null, signal: 11, reason: "killed by signal 11 (SIGSEGV)" };
+    const state = fold([
+      { kind: "session", status: { open: true, state: "not_responding", pid: 42, frame: 7 } },
+      { kind: "session", status: { open: false, state: "crashed", exit, stderr_tail: ["segfault"] } },
+    ]);
+    expect(state.session).toEqual({ open: false, state: "crashed", exit, stderr_tail: ["segfault"] });
+    expect(state.revs.session).toBe(2);
+  });
+
   it("follows the session, config and projects, and a fresh link forgets the replayed lists", () => {
     const state = fold([
       log("x"),

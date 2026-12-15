@@ -34,6 +34,7 @@ use crate::log::SessionLog;
 use crate::status::Reporter;
 
 pub use driver::Driver;
+pub(crate) use driver::FRAME_TIMEOUT;
 pub(crate) use errors::ErrorLog;
 pub use errors::LoggedError;
 pub use spec::{SessionEnd, SessionSpec, Source};
@@ -55,6 +56,7 @@ pub struct Session {
     shutdown: ShutdownToken,
     driver: Driver,
     world: PathBuf,
+    graphics_api: Platform,
     // What the process holds for the app, given up once the app is gone.
     held: Box<dyn Any>,
 }
@@ -108,6 +110,8 @@ impl Session {
             errors: log.errors,
         };
         let built = app::build(spec, &tree, api, status)?;
+        // The build chose the API.
+        let graphics_api = concinnity_runtime::platform::current();
         let runtime = built.runtime;
         let shutdown = runtime.shutdown_token();
         let gate = GateHook {
@@ -120,14 +124,25 @@ impl Session {
             start: Box::new(move || crate::run::start_app(runtime, Some(hook))),
             driver,
             world: built.world,
+            graphics_api,
             held: Box::new(scope),
         })
+    }
+
+    /// The token that shuts the app down.
+    pub(crate) fn shutdown_token(&self) -> ShutdownToken {
+        self.shutdown.clone()
     }
 
     /// What the session runs: its .jsonl file, or the cooked blobs of a project
     /// with no application.
     pub fn world(&self) -> &std::path::Path {
         &self.world
+    }
+
+    /// The graphics API the session renders with.
+    pub(crate) fn graphics_api(&self) -> Platform {
+        self.graphics_api
     }
 
     /// Run the session on this thread, which on macOS must be the main thread,
@@ -160,6 +175,7 @@ impl Session {
             shutdown,
             driver,
             world: _,
+            graphics_api: _,
             held,
         } = self;
         let start = || start().map(|end| SessionEnd::of(end, driver.gate.closed()));
@@ -191,6 +207,7 @@ impl Session {
             shutdown,
             driver,
             world: PathBuf::from("fake.jsonl"),
+            graphics_api: FAKE_GRAPHICS_API,
             held,
         }
     }
@@ -275,6 +292,6 @@ impl Drop for EndOnDrop<'_> {
 #[cfg(test)]
 mod fake;
 #[cfg(test)]
-pub(crate) use fake::FakeApp;
+pub(crate) use fake::{FAKE_GRAPHICS_API, FakeApp};
 #[cfg(test)]
 mod tests;

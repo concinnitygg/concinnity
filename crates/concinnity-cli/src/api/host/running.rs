@@ -1,5 +1,6 @@
-//! The host while a session is open: the thread that drives it, reading calls
-//! off the host's queue until the session is closed or ends by itself.
+//! A session's child while its app runs: the thread that drives it, reading
+//! the server's calls off a queue until the session is closed or ends by
+//! itself.
 
 use std::sync::mpsc::Receiver;
 
@@ -8,23 +9,29 @@ use serde_json::{Value, json};
 use super::tools::{self, SessionCall};
 use super::{Call, Event, Opened, ended, errors_json};
 use crate::session::Driver;
-use crate::status::Reporter;
 
 // Frames asked of the driver at once. Each batch has the driver's whole time
 // limit, so a long step is bounded by its slowest batch and not its length.
-const STEP_BATCH: u64 = 60;
+pub(super) const STEP_BATCH: u64 = 60;
 
 // What a call is told once the app has stopped with no end to report.
-pub(super) const PANICKED: &str = "the app panicked, and the server is ending";
+pub(super) const PANICKED: &str = "the app panicked";
 
 /// Why the driving thread is done with the session.
 pub(super) enum Done {
     /// This call asked for it to be closed.
     Close(Call),
-    /// The client that spawned the server is gone.
+    /// The server is gone.
     Hangup,
     /// The app ended by itself, before this call when there is one.
     Ended(Option<Call>),
+}
+
+// What became of one call.
+enum Answered {
+    Yes,
+    Close(Call),
+    Ended(Call),
 }
 
 /// One open session, driven from the host's queue.
@@ -47,58 +54,59 @@ impl<'a> Running<'a> {
         }
     }
 
-    /// Draw the first frame, report it to `status` and answer the call that
-    /// opened the session, then answer calls until one closes it or it ends.
-    pub(super) fn drive(self, opening: &mut Option<Call>, status: &Reporter) -> Done {
-        let drew = self
-            .explain(self.driver.frames(1).map(|()| self.opened.fields()))
-            .inspect(|_| status.done(&self.opened.doing()))
-            .inspect_err(|e| status.failed(e));
-        if let Some(opening) = opening.take() {
-            opening.answer(drew);
-        }
+    /// Draw the first frame, and answer with the session's fields once it has
+    /// finished.
+    pub(super) fn first_frame(&self) -> Result<Value, String> {
+        self.explain(self.driver.frames(1).map(|()| self.opened.fields()))
+    }
+
+    /// Answer calls until one closes the session or it ends.
+    pub(super) fn serve(self) -> Done {
         loop {
             let event = self.events.recv();
             let over = self.driver.stopped();
             match event {
                 Ok(Event::Hangup) | Err(_) => return Done::Hangup,
-                // The app panicked, which ends the host too once this returns.
-                Ok(Event::Call(call)) if over && self.driver.end().is_none() => {
-                    call.answer(Err(PANICKED.to_string()));
-                    return Done::Ended(None);
-                }
                 Ok(Event::Call(call)) if over => return Done::Ended(Some(call)),
-                Ok(Event::Ended) if over => return Done::Ended(None),
-                Ok(Event::Ended) => {}
-                Ok(Event::Call(call)) => {
-                    if let Some(close) = self.answer(call) {
-                        return Done::Close(close);
-                    }
-                }
+                Ok(Event::Wake) if over => return Done::Ended(None),
+                Ok(Event::Wake) => {}
+                Ok(Event::Call(call)) => match self.answer(call) {
+                    Answered::Yes => {}
+                    Answered::Close(call) => return Done::Close(call),
+                    Answered::Ended(call) => return Done::Ended(Some(call)),
+                },
             }
         }
     }
 
-    // Answer one call, or hand back one that closes the session.
-    fn answer(&self, mut call: Call) -> Option<Call> {
+    // Answer one call, or hand back one that closes the session or failed as
+    // the app ended under it.
+    fn answer(&self, mut call: Call) -> Answered {
         let arguments = std::mem::take(&mut call.arguments);
         let Some(tool) = tools::find(&call.name) else {
             let reply = self.driver.call_with(&call.name, arguments);
-            call.answer(self.explain(reply));
-            return None;
+            return self.reply(call, reply);
         };
         let reply = match (tool.arguments(arguments), tool.run) {
             (Err(e), _) => Err(e),
-            (Ok(_), SessionCall::Close) => return Some(call),
-            (Ok(_), SessionCall::Open) => Err(format!(
-                "a session is already open on {}; call session-close first",
-                self.opened.world.display()
-            )),
+            (Ok(_), SessionCall::Close) => return Answered::Close(call),
+            (Ok(_), SessionCall::Open | SessionCall::Restart) => {
+                Err(format!("{}: the server answers it", tool.name))
+            }
             (Ok(_), SessionCall::Status) => Ok(self.status()),
             (Ok(args), SessionCall::Step) => tools::frames(args).and_then(|count| self.step(count)),
         };
-        call.answer(self.explain(reply));
-        None
+        self.reply(call, reply)
+    }
+
+    // Answer `call` with `reply`, unless it failed as the app ended, which the
+    // call is told once the end is known.
+    fn reply(&self, call: Call, reply: Result<Value, String>) -> Answered {
+        if reply.is_err() && self.driver.stopped() {
+            return Answered::Ended(call);
+        }
+        call.answer(reply);
+        Answered::Yes
     }
 
     fn step(&self, count: u64) -> Result<Value, String> {
@@ -122,7 +130,7 @@ impl<'a> Running<'a> {
     // A call that failed because the app ended under it says how it ended.
     fn explain(&self, reply: Result<Value, String>) -> Result<Value, String> {
         reply.map_err(|e| match self.driver.end() {
-            Some(end) => ended(&end),
+            Some(end) => ended(&end.to_string()),
             None if self.driver.stopped() => PANICKED.to_string(),
             None => e,
         })

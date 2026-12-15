@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use concinnity_core::platform::Platform;
 use concinnity_engine::ecs::World;
 use concinnity_engine::shutdown::ShutdownToken;
 use concinnity_runtime::runloop::{RunEnd, StopCause};
@@ -14,6 +15,9 @@ use super::gate::FrameGate;
 use crate::api::ApiHook;
 use crate::frame_hook::FrameHook;
 use crate::gpu_lock::GpuLock;
+
+/// The graphics API a fake app renders with.
+pub(crate) const FAKE_GRAPHICS_API: Platform = Platform::WebGpu;
 
 /// How a fake app behaves.
 #[derive(Clone, Default)]

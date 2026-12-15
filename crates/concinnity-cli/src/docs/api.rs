@@ -95,7 +95,9 @@ in flight, or when `session-step` asks for frames, so nothing moves between
 calls, unless it was opened with `play`, which draws freely for a person to
 play, or with `bench`, which benchmarks it. A session that ends by itself,
 because its window closed, its benchmark finished or the GPU was lost, leaves
-the server ready to open another. Before it compiles anything, `session-open`
+the server ready to open another. Each session runs in a process of its own,
+so one that crashes or stops responding leaves the server running:
+`session-status` says where it stands, and `session-close` always ends it. Before it compiles anything, `session-open`
 from the server's page installs the pinned shader compiler when this machine
 has none, unless the tool's config turns `install_tools` off. From an MCP
 client it installs nothing, and MCP clients are not offered `vendor-fetch`.

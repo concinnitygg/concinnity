@@ -1,43 +1,66 @@
-//! The host behind `cn serve` and `cn mcp`: opens sessions,
-//! hands the open one its calls, and closes it, one session at a time. The
-//! vendor tools are answered beside its queue.
+//! The host behind `cn serve` and `cn mcp`: opens sessions, hands the open one
+//! its calls, and closes it, one session at a time. The vendor tools are
+//! answered beside its queue.
 //!
-//! Every transport puts its calls on one queue. The host's thread, which on
-//! macOS must be the main one, waits on the queue while no session is open. While
-//! one is, that thread runs the app and the queue is read by the thread driving
-//! the session. An app that ends by itself puts a wake on the queue, so the
-//! driving thread returns without polling. Each call carries its own way back to
-//! the client that made it.
+//! Each session runs in a child process the host starts and watches, so an app
+//! that crashes or hangs leaves the server running. Every transport puts its
+//! calls on one queue, which the host's thread reads. It forwards a session's
+//! calls to its child and answers its own tools, so it never waits on the app:
+//! a child that stops answering can still be stopped. Each call carries its
+//! own way back to the client that made it.
+//!
+//!   session  the open session's child, from its start to its end
+//!   child    a child as the host watches it
+//!   control  the child's side: `cn run --control stdio`
+//!   running  the child's thread that drives its app
+//!   wire     what the host and a child say to each other
 
+mod child;
+pub(crate) mod control;
 pub(in crate::api) mod projects;
 mod running;
+mod session;
 #[cfg(test)]
 mod tests;
 pub(crate) mod tools;
 pub(crate) mod vendor;
+mod wire;
 
-use std::io;
-use std::path::PathBuf;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::time::{Duration, Instant};
 
 use concinnity_core::platform::Platform;
-use concinnity_engine::launch::LaunchRequest;
 use serde_json::{Map, Value, json};
 
 use super::console::config::LiveConfig;
 use super::feed::{Event as FeedEvent, Feed};
 use super::transport::server::{Executor, Reply};
 use super::transport::tools::{call_result, error_result};
-use super::verb::Args;
-use crate::session::{LoggedError, Session, SessionEnd, SessionSpec};
+use crate::session::{LoggedError, SessionSpec};
 use crate::status::Reporter;
 use crate::vendor::MissingTool;
-use running::{Done, Running};
+use child::Clock;
+use child::exit::Exit;
+use child::health::State;
+use session::{Live, Outcome, Over, Settled};
 use tools::{Asked, Defaults, SessionCall};
 use vendor::Vendor;
 
+pub(in crate::api) use child::{Spawned, spawn};
+
 const NO_SESSION: &str = "no session is open; call session-open first";
+
+// The tool a restart opens the session again with.
+const OPEN: &str = "session-open";
+
+// What a call is told once the server is shutting down.
+const ENDING: &str = "the server is shutting down";
+
+// How often the host looks at a live child while nothing else happens.
+const TICK: Duration = Duration::from_millis(250);
 
 /// Who a call comes from, which decides what it may install.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,10 +92,11 @@ impl Call {
 
 enum Event {
     Call(Call),
-    // The app ended. It only wakes the driving thread, which reads the reason
-    // off the session, so one left over from an earlier session means nothing.
-    Ended,
-    // The client that spawned the server closed its stdin.
+    // Something changed that the host reads off the session: a child opened,
+    // ended or exited, or an app ended. One left over from an earlier session
+    // means nothing.
+    Wake,
+    // The client that spawned the server closed its stdin, or Ctrl+C.
     Hangup,
 }
 
@@ -86,7 +110,7 @@ pub(super) struct Calls {
 }
 
 impl Calls {
-    /// The client is gone: close the session and end the host, once every call
+    /// The client is gone: stop the session and end the host, once every call
     /// queued before this is answered.
     pub(super) fn hang_up(&self) {
         self.send(Event::Hangup);
@@ -118,7 +142,7 @@ impl Executor for Calls {
 }
 
 /// When a session draws its frames.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pace {
     /// While a call is in flight or when a step asks.
     Gated,
@@ -144,7 +168,7 @@ impl Pace {
 struct Opened {
     world: PathBuf,
     project: PathBuf,
-    graphics_api: &'static str,
+    graphics_api: String,
     graphics_validation: bool,
     pace: Pace,
     // Whether it is the demo's.
@@ -152,24 +176,6 @@ struct Opened {
 }
 
 impl Opened {
-    // What the session is doing once it has drawn, for a status line.
-    fn doing(&self) -> String {
-        let what = if self.demo {
-            "the demo".to_string()
-        } else {
-            self.project
-                .file_name()
-                .unwrap_or(self.project.as_os_str())
-                .to_string_lossy()
-                .into_owned()
-        };
-        match self.pace {
-            Pace::Gated => format!("Opened {what}"),
-            Pace::Play => format!("Playing {what}"),
-            Pace::Bench => format!("Benchmarking {what}"),
-        }
-    }
-
     fn fields(&self) -> Value {
         json!({
             "world": self.world.to_string_lossy(),
@@ -183,27 +189,86 @@ impl Opened {
     }
 }
 
-/// A session that ended by itself, reported until it is closed or another has
-/// opened. An open that fails leaves it.
-struct Past {
-    end: SessionEnd,
-    errors: Vec<LoggedError>,
+// What a session is doing once it has drawn, for a status line.
+fn doing(pace: Pace, demo: bool, project: &Path) -> String {
+    let what = if demo {
+        "the demo".to_string()
+    } else {
+        project
+            .file_name()
+            .unwrap_or(project.as_os_str())
+            .to_string_lossy()
+            .into_owned()
+    };
+    match pace {
+        Pace::Gated => format!("Opened {what}"),
+        Pace::Play => format!("Playing {what}"),
+        Pace::Bench => format!("Benchmarking {what}"),
+    }
 }
 
-/// Opens sessions with `open`, which reports its cook to the reporter, and
-/// answers calls until it is hung up on, telling the feed as each session opens
-/// and ends.
-pub(super) struct Host<O> {
+/// A session that is over, reported until it is closed or another has opened.
+/// An open that fails leaves it.
+#[derive(Debug, Clone)]
+struct Past {
+    end: String,
+    errors: Vec<LoggedError>,
+    // Whether its child exited without ending it.
+    crashed: bool,
+    exit: Option<Exit>,
+    stderr: Vec<String>,
+}
+
+impl Past {
+    fn state(&self) -> State {
+        if self.crashed {
+            State::Crashed
+        } else {
+            State::Ended
+        }
+    }
+
+    // What `session-close` answers for it.
+    fn report(&self) -> Value {
+        let mut report = closed(&self.end, &self.errors);
+        report["state"] = json!(self.state());
+        if let Some(exit) = self.exit {
+            report["exit"] = exit.to_json();
+            report["stderr_tail"] = json!(self.stderr);
+        }
+        report
+    }
+}
+
+/// Starts a session's child with `spawn`, and answers calls until it is hung
+/// up on, telling the feed as each session starts, opens and ends.
+pub(super) struct Host<S> {
     events: Receiver<Event>,
     calls: Calls,
     defaults: Defaults,
-    open: O,
+    spawn: S,
+    clock: Clock,
+    live: Option<Live>,
+    // Opens asked for while the live session opens, answered once it has.
+    queued: VecDeque<Call>,
+    // Children whose sessions ended, given a moment to exit before they are
+    // killed.
+    leaving: Vec<(child::Supervised, Instant)>,
     past: Option<Past>,
+    // The arguments of the last open that started a child, which a restart
+    // opens with again.
+    last: Option<Map<String, Value>>,
     feed: Feed,
+    // Hung up on: the session stops and the host returns.
+    ending: bool,
 }
 
-impl<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>> Host<O> {
-    pub(super) fn new(defaults: Defaults, open: O, feed: Feed) -> Self {
+impl<S: FnMut(&SessionSpec) -> std::io::Result<Spawned>> Host<S> {
+    pub(super) fn new(defaults: Defaults, spawn: S, feed: Feed) -> Self {
+        Self::with_clock(defaults, spawn, feed, Arc::new(Instant::now))
+    }
+
+    fn with_clock(defaults: Defaults, spawn: S, feed: Feed, clock: Clock) -> Self {
         let (sender, events) = channel();
         let vendor = Vendor::new(defaults.vendoring.clone(), feed.clone());
         Self {
@@ -215,9 +280,15 @@ impl<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>> Host<O> {
                 caller: Caller::Mcp,
             },
             defaults,
-            open,
+            spawn,
+            clock,
+            live: None,
+            leaving: Vec::new(),
             past: None,
+            last: None,
             feed,
+            ending: false,
+            queued: VecDeque::new(),
         }
     }
 
@@ -239,13 +310,8 @@ impl<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>> Host<O> {
         Arc::clone(&self.defaults.config)
     }
 
-    /// Have every session render with `api`.
-    pub(super) fn render_with(&mut self, api: Platform) {
-        self.defaults.launch.graphics_api = Some(api);
-    }
-
     /// Answer calls on this thread until hung up on, then wait for the
-    /// installs still running to answer.
+    /// installs still running to answer. A session open then is stopped first.
     pub(super) fn run(mut self) {
         let vendor = self.calls.vendor.clone();
         self.serve();
@@ -253,60 +319,107 @@ impl<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>> Host<O> {
     }
 
     fn serve(&mut self) {
-        // A call the last session's driver took after its app had ended.
-        let mut held = None;
         loop {
-            let call = match held
-                .take()
-                .map_or_else(|| self.events.recv(), |c| Ok(Event::Call(c)))
-            {
-                Ok(Event::Call(call)) => call,
-                Ok(Event::Ended) => continue,
-                Ok(Event::Hangup) | Err(_) => return,
+            let watching = self.live.is_some() || !self.leaving.is_empty();
+            let event = if watching {
+                self.events.recv_timeout(TICK)
+            } else {
+                self.events
+                    .recv()
+                    .map_err(|_| RecvTimeoutError::Disconnected)
             };
-            match self.idle(call) {
-                After::Idle => {}
-                After::Call(call) => held = Some(call),
-                After::Hangup => return,
+            match event {
+                Ok(Event::Call(call)) => self.dispatch(call),
+                Ok(Event::Wake) | Err(RecvTimeoutError::Timeout) => {}
+                Ok(Event::Hangup) | Err(RecvTimeoutError::Disconnected) => self.hang_up(),
+            }
+            self.settle();
+            if self.ending && self.live.is_none() {
+                return;
             }
         }
     }
 
-    // Answer one call with no session open.
-    fn idle(&mut self, mut call: Call) -> After {
-        let Some(tool) = tools::find(&call.name) else {
-            call.answer(Err(self.no_session()));
-            return After::Idle;
+    // Stop the session, if one is open, and end once it has stopped.
+    fn hang_up(&mut self) {
+        self.ending = true;
+        let now = (self.clock)();
+        if let Some(live) = &mut self.live {
+            live.fail_held(ENDING);
+            live.stop(now);
+        }
+    }
+
+    // Answer `call`, or forward it to the session.
+    fn dispatch(&mut self, mut call: Call) {
+        let tool = tools::find(&call.name);
+        let opens = tool.is_some_and(|tool| tool.run == SessionCall::Open);
+        // An open still says what is wrong with what it asked for.
+        if self.ending && !opens {
+            return call.answer(Err(ENDING.to_string()));
+        }
+        let Some(tool) = tool else {
+            return self.forward(call, None);
         };
-        let args = match tool.arguments(std::mem::take(&mut call.arguments)) {
+        if opens && self.live.as_ref().is_some_and(Live::opening) {
+            return self.queued.push_back(call);
+        }
+        let arguments = std::mem::take(&mut call.arguments);
+        let kept = if opens { arguments.clone() } else { Map::new() };
+        let args = match tool.arguments(arguments) {
             Ok(args) => args,
-            Err(e) => {
-                call.answer(Err(e));
-                return After::Idle;
-            }
+            Err(e) => return call.answer(Err(e)),
         };
-        match tool.run {
-            SessionCall::Open => return self.open(args, call),
-            SessionCall::Status => call.answer(Ok(self.idle_status())),
-            SessionCall::Step => call.answer(Err(self.no_session())),
-            SessionCall::Close => match self.past.take() {
-                Some(past) => self.report_close(call, &past.end, &past.errors),
+        let now = (self.clock)();
+        match (tool.run, &mut self.live) {
+            (SessionCall::Open, Some(live)) => call.answer(Err(live.already_open())),
+            (SessionCall::Open, None) => self.open(args, kept, call),
+            (SessionCall::Status, _) => call.answer(Ok(self.status())),
+            (SessionCall::Step, _) => match tools::frames(args) {
+                Ok(frames) => self.forward(call, Some(frames)),
+                Err(e) => call.answer(Err(e)),
+            },
+            (SessionCall::Close, Some(live)) => live.close(call, now),
+            (SessionCall::Close, None) => match self.past.take() {
+                Some(past) => self.report_close(call, &past.report()),
                 None => call.answer(Err(NO_SESSION.to_string())),
             },
+            (SessionCall::Restart, Some(live)) => live.restart(call, now),
+            (SessionCall::Restart, None) => self.reopen(call),
         }
-        After::Idle
+    }
+
+    // Hand a verb, or a step of `frames`, to the session.
+    fn forward(&mut self, mut call: Call, frames: Option<u64>) {
+        let Some(live) = &mut self.live else {
+            return call.answer(Err(self.no_session()));
+        };
+        if let Some(frames) = frames {
+            call.arguments = Map::from_iter([("frames".to_string(), json!(frames))]);
+        }
+        live.forward(call, frames, (self.clock)());
+    }
+
+    // Open the last session again for `call`, as an open of its own.
+    fn reopen(&mut self, mut call: Call) {
+        let Some(arguments) = self.last.clone() else {
+            return call.answer(Err(NO_SESSION.to_string()));
+        };
+        call.name = OPEN.to_string();
+        call.arguments = arguments;
+        self.dispatch(call);
     }
 
     // Open the session `args` asks for once the shader tools it needs resolve,
-    // reporting how that goes as one run's status.
-    fn open(&mut self, args: Args, call: Call) -> After {
+    // reporting how that goes as one run's status. A restart opens with
+    // `arguments` again.
+    fn open(&mut self, args: crate::api::verb::Args, arguments: Map<String, Value>, call: Call) {
         let status = self.feed.reporter();
         let mut asked = match tools::asked(args, &self.defaults, &status) {
             Ok(asked) => asked,
             Err(e) => {
                 status.failed(&e);
-                call.answer(Err(e));
-                return After::Idle;
+                return call.answer(Err(e));
             }
         };
         // The page's plays and benchmarks show their cook in the window they
@@ -321,10 +434,9 @@ impl<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>> Host<O> {
                     format!("{error}; ask the person to install it from the server's page")
                 }
             };
-            call.fail_with(&reply, missing_tool(&missing));
-            return After::Idle;
+            return call.fail_with(&reply, missing_tool(&missing));
         }
-        self.session(asked, call, &status)
+        self.start(asked, arguments, call, &status);
     }
 
     // Make sure the shader tools `spec` compiles with resolve for the graphics
@@ -341,73 +453,108 @@ impl<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>> Host<O> {
         (self.defaults.tools)(&self.defaults.vendoring, webgpu, install, status)
     }
 
-    // Open a session, answer `opening` once it has drawn, and run it to its end
-    // on this thread.
-    fn session(&mut self, asked: Asked, opening: Call, status: &Reporter) -> After {
-        let Asked { spec, demo } = asked;
-        let project = spec.project.clone();
-        let pace = Pace::of(&spec);
-        let graphics_validation = LaunchRequest {
-            args: spec.launch.clone(),
-            ..Default::default()
+    // Start the child for `asked`, opened with `arguments`, whose open answers
+    // `opening` once it has drawn.
+    fn start(
+        &mut self,
+        asked: Asked,
+        arguments: Map<String, Value>,
+        opening: Call,
+        status: &Reporter,
+    ) {
+        if self.ending {
+            status.failed(ENDING);
+            return opening.answer(Err(ENDING.to_string()));
         }
-        .resolve_validation();
-        let session = match (self.open)(spec, status) {
-            Ok(session) => session,
+        // A child that has not yet exited still holds the GPU.
+        self.leaving.clear();
+        let spawned = match (self.spawn)(&asked.spec) {
+            Ok(spawned) => spawned,
             Err(e) => {
                 let error = format!("the session did not open: {e}");
                 status.failed(&error);
-                opening.answer(Err(error));
-                return After::Idle;
+                return opening.answer(Err(error));
             }
         };
-        let opened = Opened {
-            world: session.world().to_path_buf(),
-            project,
-            graphics_api: concinnity_runtime::platform::current().key(),
-            graphics_validation,
-            pace,
-            demo,
-        };
-        let mut announced = opened.fields();
-        announced["open"] = json!(true);
-        self.announce(&announced);
-
-        let mut opening = Some(opening);
+        let feed = self.feed.clone();
         let calls = self.calls.clone();
-        let ran = session.run_waking(
-            || calls.send(Event::Ended),
-            |driver| Running::new(driver, &opened, &mut self.events).drive(&mut opening, status),
-        );
-        let ran = match ran {
-            Ok(ran) => ran,
-            Err(e) => {
-                // The report of any session before stays, as `session-status`
-                // keeps it; the opening call carries why this one failed.
-                self.announce(&self.idle_status());
-                let error = format!("the session did not start: {e}");
-                status.failed(&error);
-                if let Some(opening) = opening {
-                    opening.answer(Err(error));
-                }
-                return After::Idle;
-            }
-        };
-        match ran.value {
-            Done::Close(call) => {
-                self.past = None;
-                self.report_close(call, &ran.end, &ran.errors);
-                After::Idle
-            }
-            Done::Hangup => After::Hangup,
-            Done::Ended(call) => {
-                self.past = Some(Past {
-                    end: ran.end,
-                    errors: ran.errors,
+        let hooks = child::Hooks {
+            status: status.clone(),
+            log: Box::new(move |line| {
+                feed.publish(&FeedEvent::Log {
+                    level: &line.level,
+                    target: &line.target,
+                    message: &line.message,
+                    at: line.at,
                 });
-                self.announce(&self.idle_status());
-                call.map_or(After::Idle, After::Call)
+            }),
+            wake: Box::new(move || calls.send(Event::Wake)),
+        };
+        let plays = Pace::of(&asked.spec) != Pace::Gated;
+        let child = child::Supervised::watch(spawned, plays, hooks, Arc::clone(&self.clock));
+        self.last = Some(arguments);
+        self.live = Some(Live::new(child, asked, opening, status.clone()));
+        self.announce(&self.status());
+    }
+
+    // Carry the live session along, and tell the feed of a new state.
+    fn settle(&mut self) {
+        let now = (self.clock)();
+        self.leaving
+            .retain(|(child, deadline)| child.exit().is_none() && now < *deadline);
+        let Some(live) = &mut self.live else { return };
+        match live.settle(now) {
+            Settled::Live { told, released } => {
+                if told {
+                    self.announce(&self.status());
+                }
+                for call in released {
+                    self.dispatch(call);
+                }
             }
+            Settled::Over(ending) => {
+                if let Some(live) = self.live.take() {
+                    self.finish(live.finish(ending), now);
+                }
+            }
+        }
+        if !self.live.as_ref().is_some_and(Live::opening) {
+            for call in std::mem::take(&mut self.queued) {
+                self.dispatch(call);
+            }
+        }
+    }
+
+    // The live session is over.
+    fn finish(&mut self, over: Over, now: Instant) {
+        let Over {
+            child,
+            outcome,
+            reopen,
+        } = over;
+        if child.exit().is_none() {
+            child.close_input();
+            self.leaving.push((child, now + session::LEAVING));
+        }
+        let report = match outcome {
+            Outcome::Kept(past) => {
+                self.past = Some(past);
+                None
+            }
+            Outcome::Reported(report) => {
+                self.past = None;
+                Some(report)
+            }
+            Outcome::Failed => None,
+        };
+        match (reopen, report) {
+            (Some(call), _) if !self.ending => self.reopen(call),
+            (Some(call), _) => call.answer(Err(ENDING.to_string())),
+            (None, Some(mut report)) => {
+                report["open"] = json!(false);
+                self.announce(&report);
+            }
+            (None, None) => self.announce(&self.status()),
         }
     }
 
@@ -415,14 +562,13 @@ impl<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>> Host<O> {
         self.feed.publish(&FeedEvent::Session { status });
     }
 
-    // Answer `call` with how the session it closed went, and tell the feed the
-    // session is closed with that report.
-    fn report_close(&self, call: Call, end: &SessionEnd, errors: &[LoggedError]) {
-        let report = closed(end, errors);
+    // Answer `call` with `report`, how the session it found ended went, and
+    // tell the feed the session is closed with that report.
+    fn report_close(&self, call: Call, report: &Value) {
         let mut status = report.clone();
         status["open"] = json!(false);
         self.announce(&status);
-        call.answer(Ok(report));
+        call.answer(Ok(report.clone()));
     }
 
     fn no_session(&self) -> String {
@@ -431,23 +577,31 @@ impl<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>> Host<O> {
             .map_or_else(|| NO_SESSION.to_string(), |past| ended(&past.end))
     }
 
+    fn status(&self) -> Value {
+        match &self.live {
+            Some(live) => live.status((self.clock)()),
+            None => self.idle_status(),
+        }
+    }
+
     fn idle_status(&self) -> Value {
         match &self.past {
             None => json!({ "open": false }),
-            Some(past) => json!({
-                "open": false,
-                "ended": ended(&past.end),
-                "errors": errors_json(&past.errors),
-            }),
+            Some(past) => {
+                let mut status = json!({
+                    "open": false,
+                    "state": past.state(),
+                    "ended": ended(&past.end),
+                    "errors": errors_json(&past.errors),
+                });
+                if let Some(exit) = past.exit {
+                    status["exit"] = exit.to_json();
+                    status["stderr_tail"] = json!(past.stderr);
+                }
+                status
+            }
         }
     }
-}
-
-// What the host does after a call made with no session open.
-enum After {
-    Idle,
-    Call(Call),
-    Hangup,
 }
 
 // The fields a refusal for a missing shader tool carries, which name the
@@ -457,13 +611,13 @@ fn missing_tool(missing: &MissingTool) -> Value {
 }
 
 // What a call is told once its session ended by itself.
-fn ended(end: &SessionEnd) -> String {
+fn ended(end: &str) -> String {
     format!("{end}; the session has ended, call session-open to start another")
 }
 
 // What `session-close` answers, whether it ended the session or found it ended.
-fn closed(end: &SessionEnd, errors: &[LoggedError]) -> Value {
-    json!({ "end": end.to_string(), "errors": errors_json(errors) })
+fn closed(end: &str, errors: &[LoggedError]) -> Value {
+    json!({ "end": end, "errors": errors_json(errors) })
 }
 
 fn errors_json(errors: &[LoggedError]) -> Value {

@@ -386,6 +386,31 @@ select:disabled {
   filter: brightness(1.08);
 }
 
+.playcard.is-not_responding {
+  border-color: rgba(230, 185, 85, 0.55);
+}
+
+.playcard.is-not_responding .playcard-caption {
+  color: var(--warn);
+}
+
+.playcard.is-crashed .playcard-caption {
+  color: var(--error);
+}
+
+/* What a crashed session wrote, folded until asked for. */
+.crash-output summary {
+  cursor: pointer;
+}
+
+.crash-output pre {
+  max-height: 240px;
+  margin: 8px 0 0;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
 @keyframes breathe {
   50% {
     transform: scale(1.12);

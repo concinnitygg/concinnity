@@ -1,8 +1,8 @@
 //! `cn serve` and `cn mcp`: the server that hosts sessions on this
 //! machine, one per user, and the two ways in.
 //!
-//! The host runs on this thread, since a session's window needs the main one.
-//! The router answers HTTP beside it: the UI's page, which the server alone
+//! The host runs on this thread, and each session in a child process it
+//! starts. The router answers HTTP beside it: the UI's page, which the server alone
 //! opens and hands its own token, and MCP for a client with the token in the
 //! server's record. `cn mcp` speaks MCP over stdio to the client that
 //! spawned it, carried to the running server when there is one, so every
@@ -29,7 +29,7 @@ use super::console::config::LiveConfig;
 use super::feed::{Event, Feed, now};
 use super::host::projects::Projects;
 use super::host::tools::{self, Defaults};
-use super::host::{Caller, Calls, Host};
+use super::host::{Caller, Calls, Host, Spawned};
 use super::router::gate::{DEV_PORT, Gate};
 use super::router::listen::{self, Port};
 use super::router::token::{Secrets, Token};
@@ -38,8 +38,7 @@ use super::transport::server::{Executor, Server};
 use super::transport::{forward, stdio, stdout};
 use crate::config::{self, ToolConfig};
 use crate::log::Watching;
-use crate::session::{Session, SessionSpec};
-use crate::status::Reporter;
+use crate::session::SessionSpec;
 use crate::vendor::Vendoring;
 
 /// How the command line asks a server to host sessions.
@@ -79,8 +78,7 @@ impl Hosting {
 /// Run the server for the folder `tree` names and open its page in a browser
 /// when `open`, or let the one already running open sessions in that folder
 /// and open its page. `dev` also answers the page Vite's dev server serves,
-/// and opens no browser. Call it from the main thread, before
-/// the process starts another.
+/// and opens no browser.
 ///
 /// # Errors
 ///
@@ -152,13 +150,13 @@ pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) 
     {
         eprintln!("Could not open a browser ({e}); open the address above");
     }
-    run(host, hosting);
+    run(host);
     Ok(())
 }
 
 /// Serve the client on stdin until it closes it: through the running server
-/// unless `standalone`, else with sessions hosted here. Call it from the main
-/// thread, before the process starts another.
+/// unless `standalone`, else with sessions hosted here. Call it before the
+/// process starts a thread, since stdout is kept for the protocol.
 ///
 /// # Errors
 ///
@@ -230,7 +228,7 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, tree: &StateTree) -> io::
             set_current_thread_role(ThreadRole::Background);
             attend(&server, &calls, io::stdin().lock(), protocol);
         })?;
-    run(host, hosting);
+    run(host);
     drop(claim);
     Ok(())
 }
@@ -265,7 +263,7 @@ fn host(
     hosting: &Hosting,
     tree: &StateTree,
     feed: Feed,
-) -> Host<impl FnMut(SessionSpec, &Reporter) -> io::Result<Session>> {
+) -> Host<impl FnMut(&SessionSpec) -> io::Result<Spawned>> {
     crate::project::close();
     let folder = tree.content_root().to_path_buf();
     let projects = Projects::new([folder.clone()]);
@@ -284,7 +282,7 @@ fn host(
             vendoring: Vendoring::here(),
             tools: Vendoring::ensure_shader_tools,
         },
-        open,
+        super::host::spawn,
         feed,
     )
 }
@@ -304,8 +302,8 @@ fn watch_log(feed: &Feed) -> Watching {
 
 // What the router serves for `host`. The page's methods name `folder` as the
 // one the server started in.
-fn services<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>>(
-    host: &Host<O>,
+fn services<S: FnMut(&SessionSpec) -> io::Result<Spawned>>(
+    host: &Host<S>,
     feed: &Feed,
     folder: &Path,
     page: Arc<dyn Page>,
@@ -347,16 +345,10 @@ fn serve_http(
     listen::spawn(listener, Arc::new(router))
 }
 
-// Answer calls until hung up on. Once the transports answer, since it may probe
-// a device: sessions ask for what the process got, which is the native API when
-// the one asked for cannot run here.
-fn run<O: FnMut(SessionSpec, &Reporter) -> io::Result<Session>>(
-    mut host: Host<O>,
-    hosting: &Hosting,
-) {
-    if let Some(api) = hosting.launch.graphics_api {
-        host.render_with(concinnity_runtime::platform::select(Some(api)));
-    }
+// Answer calls until hung up on, by the client or by Ctrl+C.
+fn run<S: FnMut(&SessionSpec) -> io::Result<Spawned>>(host: Host<S>) {
+    let calls = host.calls(Caller::Mcp);
+    let _interrupts = concinnity_runtime::on_interrupt(move || calls.hang_up());
     host.run();
 }
 
@@ -382,13 +374,6 @@ fn page(port: u16, dev: bool) -> io::Result<Arc<browser::Page>> {
     // Named for the port, so two servers' pages never share a name.
     let stem = format!("open-{port}");
     Ok(Arc::new(browser::Page::new(origin(port, dev), dir, stem)))
-}
-
-// A crash while a session is open is reported in its project.
-fn open(spec: SessionSpec, status: &Reporter) -> io::Result<Session> {
-    let tree = StateTree::at(&spec.project);
-    concinnity_runtime::crash::install(Some(&tree.crash_log_path()));
-    Session::open_reporting(spec, status)
 }
 
 #[cfg(test)]

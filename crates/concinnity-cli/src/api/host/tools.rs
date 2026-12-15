@@ -1,5 +1,5 @@
-//! The tools the host itself answers: opening, stepping, reading and closing a
-//! session. They are listed ahead of the verbs a session answers, whether or not
+//! The tools the host itself answers: opening, stepping, reading, closing,
+//! killing and restarting a session. They are listed ahead of the verbs a session answers, whether or not
 //! one is open, so a client sees one stable surface.
 
 use std::path::{Component, Path, PathBuf};
@@ -34,6 +34,7 @@ pub(crate) enum SessionCall {
     Step,
     Status,
     Close,
+    Restart,
 }
 
 /// A tool the host answers.
@@ -43,7 +44,7 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
     Tool {
         name: "session-open",
         topic: Topic::Session,
-        description: "Open a session and draw its first frame: a .jsonl file compiled in memory and reloaded as its files change, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, unless `play` or `bench` is set.",
+        description: "Open a session in a process of its own and draw its first frame: a .jsonl file compiled in memory and reloaded as its files change, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, unless `play` or `bench` is set.",
         access: Access::Mutating,
         params: &[
             optional(
@@ -124,7 +125,7 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
     Tool {
         name: "session-status",
         topic: Topic::Session,
-        description: "Report whether a session is open, with its world, graphics API, frames drawn and the errors it has logged; or how the last one ended, when it ended by itself.",
+        description: "Report whether a session is open, with its state (starting, running, not_responding, stopping), the process it runs in, its world, graphics API, frames drawn and the errors it has logged; or how the last one ended, when it ended by itself or crashed, with the process's exit and the end of its stderr.",
         access: Access::ReadOnly,
         params: &[],
         run: SessionCall::Status,
@@ -132,12 +133,36 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
     Tool {
         name: "session-close",
         topic: Topic::Session,
-        description: "Shut the open session down, wait until it is torn down, and report how it ended and every error it logged. A session that ended by itself is reported the same way.",
+        description: "Shut the open session down, wait until it is torn down, and report how it ended, every error it logged, and how far the stop went as `stop`: `close`, `input` (its process ended once its input closed) or `kill` (its process was killed). A stop always ends the session. A session that ended by itself is reported the same way.",
         access: Access::Mutating,
         params: &[],
         run: SessionCall::Close,
     },
+    Tool {
+        name: "session-restart",
+        topic: Topic::Session,
+        description: "Stop the open session as `session-close` does, or take the last one that ended, then open it again as it was asked for, answering as `session-open` does.",
+        access: Access::Mutating,
+        params: &[],
+        run: SessionCall::Restart,
+    },
 ];
+
+/// The tools a session's child answers: the verbs, and stepping, reading and
+/// closing its session.
+pub(super) fn child() -> Vec<Value> {
+    SESSION_TOOLS
+        .iter()
+        .filter(|tool| {
+            matches!(
+                tool.run,
+                SessionCall::Step | SessionCall::Status | SessionCall::Close
+            )
+        })
+        .map(descriptor)
+        .chain(catalog::all().map(descriptor))
+        .collect()
+}
 
 /// Every tool the host serves `caller`, as `tools/list` entries.
 pub(in crate::api) fn list(caller: Caller) -> Vec<Value> {
@@ -183,7 +208,7 @@ pub(in crate::api) struct Defaults {
 }
 
 /// The session a `session-open` call asks for.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Asked {
     pub(super) spec: SessionSpec,
     /// Whether it is the demo's.
@@ -301,7 +326,13 @@ fn project(asked: Option<&Path>, defaults: &Defaults) -> Result<PathBuf, String>
 // A file named relative to `project`, which neither its path nor a link on it
 // leaves.
 fn in_project(project: &Path, file: PathBuf) -> Result<PathBuf, String> {
-    // A file that is not there fails the open later, as missing.
+    if !project.join(&file).is_file() {
+        return Err(format!(
+            "session-open: no file {} in {}",
+            file.display(),
+            project.display()
+        ));
+    }
     let linked_out = match (project.canonicalize(), project.join(&file).canonicalize()) {
         (Ok(root), Ok(real)) => !real.starts_with(root),
         _ => false,
@@ -480,16 +511,21 @@ mod tests {
 
     #[test]
     fn every_argument_reaches_the_session() {
-        let spec = open(json!({
-            "file": "arena.jsonl",
-            "width": 640,
-            "height": 360,
-            "window_mode": "borderless",
-            "graphics_quality": "low",
-            "vsync": false,
-            "hud": false,
-            "play": true,
-        }))
+        let tree = TempTree::new();
+        tree.write("arena.jsonl", b"");
+        let spec = open_in(
+            &tree,
+            json!({
+                "file": "arena.jsonl",
+                "width": 640,
+                "height": 360,
+                "window_mode": "borderless",
+                "graphics_quality": "low",
+                "vsync": false,
+                "hud": false,
+                "play": true,
+            }),
+        )
         .expect("a session");
         assert_eq!(spec.source, Source::File("arena.jsonl".into()));
         assert_eq!(spec.window_size, Some([640, 360]));
@@ -535,6 +571,15 @@ mod tests {
             .expect_err("a link out");
         assert!(refused.contains("leaves it"), "{refused}");
         assert!(open_in(&tree, json!({ "project": "known", "file": "near.jsonl" })).is_ok());
+    }
+
+    #[test]
+    fn a_file_that_is_not_there_is_refused() {
+        let refused = open(json!({ "file": "missing.jsonl" })).expect_err("no such file");
+        assert!(
+            refused.starts_with("session-open: no file missing.jsonl in "),
+            "{refused}"
+        );
     }
 
     #[test]

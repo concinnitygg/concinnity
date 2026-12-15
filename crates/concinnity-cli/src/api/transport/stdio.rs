@@ -42,7 +42,7 @@ where
 
 /// Write one message as a line. Replies come from the reading thread and from
 /// whichever one ran a call, so each is written whole under the lock.
-pub(super) fn write_line<W: Write>(output: &Mutex<W>, line: &str) -> std::io::Result<()> {
+pub(in crate::api) fn write_line<W: Write>(output: &Mutex<W>, line: &str) -> std::io::Result<()> {
     let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
     writeln!(output, "{line}")?;
     output.flush()

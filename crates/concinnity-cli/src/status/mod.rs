@@ -18,7 +18,7 @@ pub(crate) use download::DownloadLines;
 pub(crate) use pace::Pace;
 
 /// Where a status line's task stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum State {
     Running,

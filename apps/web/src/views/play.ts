@@ -49,13 +49,34 @@ export function sameRun(a: Run | null, b: Run | null): boolean {
 // The call a card made that has not been answered.
 export type Busy = "open" | "close" | null;
 
-export type Phase = "waiting" | "ready" | "starting" | "running" | "stopping";
+export type Phase =
+  | "waiting"
+  | "ready"
+  | "starting"
+  | "running"
+  | "not_responding"
+  | "stopping"
+  | "crashed";
 
 export function phaseOf(session: SessionStatus | null, busy: Busy): Phase {
   if (busy === "open") return "starting";
   if (busy === "close") return "stopping";
   if (!session) return "waiting";
-  return session.open ? "running" : "ready";
+  if (!session.open) return session.state === "crashed" ? "crashed" : "ready";
+  switch (session.state) {
+    case "starting":
+    case "not_responding":
+    case "stopping":
+      return session.state;
+    default:
+      return "running";
+  }
+}
+
+// Whether a card offers to restart its session: while it runs and nothing is
+// in flight.
+export function restartable(phase: Phase, busy: Busy): boolean {
+  return phase === "running" && busy === null;
 }
 
 // What one card shows: the session's phase on the card it is on, and ready on
@@ -81,12 +102,13 @@ const START: Record<Mode, string> = { play: "Play", bench: "Bench" };
 // The button that started a session follows it and stops it; the other waits.
 export function actionOf(mode: Mode, phase: Phase, running: Mode): Action {
   const idle = { label: START[mode], busy: false, stops: false };
-  if (phase === "ready") return { ...idle, enabled: true };
+  if (phase === "ready" || phase === "crashed") return { ...idle, enabled: true };
   if (phase === "waiting" || mode !== running) return { ...idle, enabled: false };
   switch (phase) {
     case "starting":
       return { label: "Starting", enabled: false, busy: true, stops: false };
     case "running":
+    case "not_responding":
       return { label: "Stop", enabled: true, busy: false, stops: true };
     case "stopping":
       return { label: "Stopping", enabled: false, busy: true, stops: true };
@@ -129,7 +151,18 @@ export function caption(phase: Phase, session: SessionStatus | null): string {
     case "running":
       if (session?.bench) return "Benchmarking";
       return session?.play ? "Playing" : "Open, drawing when a client asks";
+    case "not_responding":
+      return "Not responding";
     case "ready":
+    case "crashed":
       return endNote(session) ?? "Ready";
   }
+}
+
+// What a crashed session's process last wrote to stderr, or null when there is
+// none to show.
+export function crashOutput(session: SessionStatus | null): string | null {
+  if (session?.open !== false || session.state !== "crashed") return null;
+  const lines = session.stderr_tail ?? [];
+  return lines.length > 0 ? lines.join("\n") : null;
 }

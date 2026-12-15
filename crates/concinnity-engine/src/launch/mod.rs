@@ -6,6 +6,7 @@
 //! that offers them (an app's own command line, `cn run`, the API)
 //! shows the same names and descriptions.
 
+mod args;
 mod error;
 mod flags;
 mod frame_cap;

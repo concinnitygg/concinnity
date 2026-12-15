@@ -1,6 +1,6 @@
 // The page's first screen: the demo's card, which shows its preview and plays
-// it, benchmarks it and stops it, over what the session says, beside the
-// system panel. The scene draws in its own window.
+// it, benchmarks it, restarts it and stops it, over what the session says,
+// beside the system panel. The scene draws in its own window.
 
 import { useState } from "react";
 import { callTool } from "../api/client";
@@ -15,9 +15,11 @@ import {
   TAKEN,
   caption,
   cardPhase,
+  crashOutput,
   missingNote,
   missingTool,
   phaseOf,
+  restartable,
   type Busy,
   type Card,
   type Mode,
@@ -45,6 +47,13 @@ export function HomeView({
   const open = session?.open === true;
   const phase = phaseOf(session, busy);
   const errors = session?.errors ?? [];
+  const output = crashOutput(session);
+
+  const canRestart = restartable(phase, busy);
+
+  // Read the session as it stands now.
+  const reread = () =>
+    know(async () => ({ session: (await callTool("session-status")) as unknown as SessionStatus }), true);
 
   const start = async (card: Card, mode: Mode) => {
     onRun({ id: card.id, mode });
@@ -59,10 +68,7 @@ export function HomeView({
       const component = missingTool(reply);
       if (component) setMissing({ component, mode });
       else if (!reply.ok) setFailed(reply.error ?? "The session did not open");
-      await know(
-        async () => ({ session: (await callTool("session-status")) as unknown as SessionStatus }),
-        true,
-      );
+      await reread();
     } catch (e) {
       setFailed(why(e));
     } finally {
@@ -106,6 +112,21 @@ export function HomeView({
     }
   };
 
+  // Stop the session and open it again as it was.
+  const restart = async () => {
+    setBusy("open");
+    setFailed(null);
+    try {
+      const reply = await callTool("session-restart");
+      if (!reply.ok) setFailed(reply.error ?? "The session did not restart");
+      await reread();
+    } catch (e) {
+      setFailed(why(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return (
     <main className="home">
       <div className="stage">
@@ -133,6 +154,7 @@ export function HomeView({
                 disabled={busy !== null || taken}
                 onStart={(mode) => void start(card, mode)}
                 onStop={() => void stop()}
+                onRestart={mine && !taken && canRestart ? () => void restart() : undefined}
                 download={lacks ? { busy: downloading, onClick: () => void download(card) } : undefined}
               />
             );
@@ -148,6 +170,12 @@ export function HomeView({
               </li>
             ))}
           </ul>
+        )}
+        {output && (
+          <details className="notice notice-error crash-output">
+            <summary>What the session wrote before it crashed</summary>
+            <pre>{output}</pre>
+          </details>
         )}
       </div>
       <HostPanel />
