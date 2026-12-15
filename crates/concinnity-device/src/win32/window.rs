@@ -12,10 +12,11 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_ESCAPE, VK_MENU};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_MENU};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::chrome::windowed_style;
+use super::foreground::bring_to_front;
 use super::input::{KeyState, MouseSnapshot, hi_word, lo_word, vk_from_wparam};
 
 // A live world swap can rebuild the backend on the same thread. While a
@@ -742,7 +743,7 @@ fn adopt_parked_window(hwnd: HWND, title_bar: bool) -> (HWND, Box<WindowState>) 
 
 #[expect(
     clippy::let_underscore_must_use,
-    reason = "showing and focusing a new window is best effort; a click into it focuses it"
+    reason = "showing a new window is best effort"
 )]
 pub(crate) fn create_window(
     title: &str,
@@ -836,12 +837,8 @@ pub(crate) fn create_window(
 
     // SAFETY: `hwnd` is the window just created and still owned here; showing it borrows nothing.
     let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
-    // Take foreground and keyboard focus explicitly, since SW_SHOW can leave the
-    // launching terminal focused. Best-effort.
-    // SAFETY: the same freshly created live handle; the request borrows nothing.
-    let _ = unsafe { SetForegroundWindow(hwnd) };
-    // SAFETY: `hwnd` belongs to this thread, the one `SetFocus` requires.
-    let _ = unsafe { SetFocus(Some(hwnd)) };
+    // SW_SHOW can leave the launching terminal or browser in front.
+    bring_to_front(hwnd);
 
     let mut win_state = fresh_window_state(
         hwnd,
