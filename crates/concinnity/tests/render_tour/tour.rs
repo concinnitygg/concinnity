@@ -1,6 +1,6 @@
 //! The tour's cases, each one part of the pass over the session's verbs.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -19,7 +19,10 @@ const STEP_FRAMES: u64 = 3;
 // How long a requested reload may take to land.
 const RELOAD: Duration = Duration::from_secs(120);
 // Window sizes the tour resizes through, ending at the world's own.
-const WINDOW_SIZES: [(u32, u32); 3] = [(800, 600), (1600, 900), (1280, 720)];
+const WINDOW_SIZES: [(u32, u32); 3] = [(480, 320), (960, 540), (640, 360)];
+// How far a captured frame's aspect may stray from its window's, for a display
+// scale that rounds a side.
+const ASPECT_TOLERANCE: f64 = 0.01;
 // The window mode the tour starts and ends in.
 const WINDOWED: &str = "windowed";
 // Window modes the tour leaves out on this host. macOS's exclusive fullscreen
@@ -132,7 +135,9 @@ pub(crate) fn cases<'a>(tour: &Tour<'a>) -> Suite<'static, Tour<'a>> {
     }
     suite
         .write("captures_the_last_frame", |tour| {
-            Steps::of(tour).run(|s| s.screenshot("end"))
+            Steps::of(tour).run(|s| {
+                s.screenshot("end");
+            })
         })
         .write("shuts_down", |tour| {
             Steps::of(tour).run(|s| {
@@ -162,6 +167,26 @@ fn serves_every_stepped_verb(tour: &Tour<'_>) -> CaseResult {
         }
     }
     verdict(&failures)
+}
+
+// Check that the PNG at `path` has the shape of a `width` by `height` window,
+// whatever the display's scale.
+fn has_aspect(path: &Path, width: u32, height: u32) -> Result<(), String> {
+    let png = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let side = |at: usize| {
+        png.get(at..at + 4)
+            .and_then(|b| b.try_into().ok())
+            .map(u32::from_be_bytes)
+    };
+    // The IHDR chunk leads every PNG, its width and height at bytes 16 and 20.
+    let (Some(w), Some(h)) = (side(16), side(20)) else {
+        return Err(format!("{} is no PNG", path.display()));
+    };
+    let shape = |w: u32, h: u32| f64::from(w) / f64::from(h.max(1));
+    if (shape(w, h) / shape(width, height) - 1.0).abs() > ASPECT_TOLERANCE {
+        return Err(format!("the window drew a {w}x{h} frame"));
+    }
+    Ok(())
 }
 
 fn verdict(failures: &[String]) -> CaseResult {
@@ -269,7 +294,13 @@ impl<'t, 'a> Steps<'t, 'a> {
         self.run(|s| {
             for (width, height) in WINDOW_SIZES {
                 s.step("window-size", &json!({"width": width, "height": height}));
-                s.screenshot(&format!("size-{width}x{height}"));
+                let shot = s.screenshot(&format!("size-{width}x{height}"));
+                if !s.stopped()
+                    && let Err(e) = has_aspect(&shot, width, height)
+                {
+                    s.failures
+                        .push(format!("window-size {width}x{height}: {e}"));
+                }
             }
         })
     }
@@ -332,9 +363,10 @@ impl<'t, 'a> Steps<'t, 'a> {
         }
     }
 
-    fn screenshot(&mut self, name: &str) {
+    fn screenshot(&mut self, name: &str) -> PathBuf {
         let path = self.tour.shots.join(format!("{name}.png"));
         self.step("screenshot", &json!({"path": path.to_string_lossy()}));
+        path
     }
 
     // Call a verb, recording a refusal.
