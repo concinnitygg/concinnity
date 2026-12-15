@@ -65,7 +65,7 @@ mod test_support;
 pub mod ui;
 pub(crate) mod world_builder;
 
-// Public build API: the entry points the CLI, the editor FFI, and the infra
+// Public build API: the entry points the CLI and the infra
 // server call. The runtime-side decode API stays in concinnity-engine.
 pub use authoring::world::WorldSource;
 pub use build_only::prepare_world;

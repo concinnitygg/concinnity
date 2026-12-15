@@ -1,6 +1,6 @@
 [workspace.package]
 version = "0.21.0"
-description = "An agent-friendly graphics application SDK"
+description = "An asset-driven app engine made for AI agents"
 authors = ["Grant Wilkes <grant@concinnity.gg>"]
 edition = "2024"
 license = "MIT"
@@ -30,7 +30,6 @@ basisu = "0.1"
 bcdec_rs = "0.2.1"
 block2 = "0.6.2"
 bytemuck = { version = "1", default-features = false }
-cbindgen = "0.29"
 ciborium = "0.2"
 clap = "4"
 cpal = "0.18.2"

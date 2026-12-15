@@ -7,9 +7,6 @@
 //! first two fold into the third, so a caller that only drives a world handles
 //! one type and still reaches the cause through
 //! [`source`](core::error::Error::source).
-//!
-//! A C host gets a flat code instead, built from these at the FFI boundary;
-//! see `concinnity-ffi`.
 
 use alloc::boxed::Box;
 use alloc::string::String;

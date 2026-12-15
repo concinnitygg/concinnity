@@ -36,7 +36,7 @@ impl Entity {
     }
 
     /// Pack into a single u64 (index in the high half, generation in the low
-    /// half). Stable representation for an FFI / scripting boundary.
+    /// half), such as for a sort key.
     pub fn to_bits(self) -> u64 {
         (u64::from(self.index) << 32) | u64::from(self.generation.get())
     }

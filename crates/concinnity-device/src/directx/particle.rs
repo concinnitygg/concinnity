@@ -658,10 +658,6 @@ impl DxContext {
 
 // Runtime emitters (`RenderBackend::add_emitter` / `remove_emitter`)
 
-// cn-debug-only runtime-mutation surface; dead from the FFI lib crate's roots,
-// live in the cn binary. See the note on the analogous block in
-// [directx/decal.rs].
-
 impl EmitterPass for DxContext {
     // Build the particle pipelines + per-frame uniform rings on first use, so a
     // world that never had an emitter pays no pipeline cost until the first
