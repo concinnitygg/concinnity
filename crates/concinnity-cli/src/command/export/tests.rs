@@ -4,8 +4,8 @@ use super::meta::{
 };
 use super::portable::{copy_runtime_sidecars, export_folder, runtime_wants_d3d12};
 use super::runtime::{
-    backend_label, exe_file_name, find_platform_stamp, find_shader_stamp, find_subslice,
-    normalize_platform, parse_runtime_platforms,
+    backend_label, exe_file_name, existing_runtime, find_platform_stamp, find_shader_stamp,
+    find_subslice, normalize_platform, parse_runtime_platforms,
 };
 use super::*;
 use concinnity_cook::authoring::registry::RegisteredType;
@@ -639,17 +639,22 @@ pub(super) fn built_my_game(data_dir: PathBuf) -> Built {
 }
 
 #[test]
-fn runtime_binary_path_errors_when_the_player_is_absent() {
-    // The test harness binary lives in `target/<profile>/deps/`, and the
-    // `concinnity` player binary is built one level up in `target/<profile>/`,
-    // so it never sits beside the test executable: the lookup must report a
-    // clear NotFound rather than pointing at a nonexistent path.
-    let err = runtime_binary_path().unwrap_err();
+fn existing_runtime_errors_when_the_player_is_absent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join(exe_file_name("concinnity"));
+    let err = existing_runtime(path.clone()).unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::NotFound);
-    assert!(
-        err.to_string().contains("runtime player not found"),
-        "got: {err}"
-    );
+    let message = err.to_string();
+    assert!(message.contains("runtime player not found"), "got: {err}");
+    assert!(message.contains(&path.display().to_string()), "got: {err}");
+}
+
+#[test]
+fn existing_runtime_returns_a_present_player() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join(exe_file_name("concinnity"));
+    fs::write(&path, b"player").unwrap();
+    assert_eq!(existing_runtime(path.clone()).unwrap(), path);
 }
 
 #[test]

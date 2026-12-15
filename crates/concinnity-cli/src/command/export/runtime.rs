@@ -47,7 +47,11 @@ pub(super) fn normalize_platform(p: &str) -> &str {
 
 // Locate the runtime player that ships with this `cn`.
 pub(super) fn runtime_binary_path() -> io::Result<PathBuf> {
-    let path = crate::release_files::find(&exe_file_name("concinnity"))?;
+    existing_runtime(crate::release_files::find(&exe_file_name("concinnity"))?)
+}
+
+// `path` when the player is there, else a NotFound naming it.
+pub(super) fn existing_runtime(path: PathBuf) -> io::Result<PathBuf> {
     if path.exists() {
         Ok(path)
     } else {
