@@ -31,8 +31,8 @@ allow = [
     # MPL-2.0 is weak, file-level copyleft: only modifications to the MPL
     # source files themselves must be published. Linking these crates
     # unmodified into a proprietary binary carries no obligation on our own
-    # code. Carried by the symphonia audio decoders (via kira), cbindgen
-    # (build-dependency only), and triple_buffer.
+    # code. Carried by the symphonia audio decoders (via kira) and
+    # triple_buffer.
     "MPL-2.0",
 ]
 # r-efi is `MIT OR Apache-2.0 OR LGPL-2.1-or-later`; allowing MIT and

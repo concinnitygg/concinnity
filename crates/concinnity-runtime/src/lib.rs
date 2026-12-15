@@ -40,7 +40,7 @@ pub use app::blob::{BlobSource, WorldLoadError, world_from};
 pub use app::interrupt::{Interrupts, cancel_on_interrupt, on_interrupt};
 pub use app::launch::{launch_args_from_env, reexec_with_metal_validation};
 pub use app::loop_choice::App;
-pub use app::run::{init_logging, install_logging, run, run_from};
+pub use app::run::{install_logging, run, run_from};
 pub use app::runloop;
 pub use app::runtime::Runtime;
 pub use app::startup_error::StartupError;

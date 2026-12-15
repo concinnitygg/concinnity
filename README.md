@@ -7,7 +7,8 @@
 [![Build Status][gh-img]][gh-checks]
 [![codecov.io][codecov-img]][codecov-link]
 
-An agent-friendly graphics application SDK.
+Build real-time 3D apps and games by describing them as assets, with no code.
+An asset-driven app engine made for AI agents.
 
 ## Features
 

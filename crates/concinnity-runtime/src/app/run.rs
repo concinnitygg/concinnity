@@ -40,14 +40,6 @@ fn log_filter() -> EnvFilter {
     EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_log_directive()))
 }
 
-/// Install the global tracing subscriber. The single place the log level is
-/// configured: the CLI entry points call it directly, and the FFI entry point
-/// (`cn_init`) calls it for the macOS app. Safe to call once per process. The
-/// crash ring layer rides along so crash reports carry the recent log lines.
-pub fn init_logging() {
-    install_logging(false);
-}
-
 /// Install the global tracing subscriber, printing nothing when `quiet`. A
 /// quiet process still keeps the crash ring, so a crash report carries the
 /// recent log lines. The first call in a process wins.
@@ -138,7 +130,7 @@ fn load_world(runtime: &mut Runtime, source: &BlobSource) -> Result<(), StartupE
 /// Returns an error if the world in `blob` cannot be loaded or the runtime
 /// fails to start.
 pub fn run_from(tree: &StateTree, blob: &BlobSource) -> std::io::Result<()> {
-    init_logging();
+    install_logging(false);
     concinnity_device::use_shipped_shaders(&tree.shipped_shaders_path());
 
     let mut runtime = Runtime::new().in_tree(tree.clone());

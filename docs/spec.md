@@ -50,9 +50,8 @@ implemented on some rendering backends and not others, that is stated inline.
 26. [Developer tooling](#26-developer-tooling)
 27. [Settings and persistence](#27-settings-and-persistence)
 28. [Distribution](#28-distribution)
-29. [Embedding](#29-embedding)
-30. [Appendix A: render pass catalog](#appendix-a-render-pass-catalog)
-31. [Appendix B: glossary](#appendix-b-glossary)
+29. [Appendix A: render pass catalog](#appendix-a-render-pass-catalog)
+30. [Appendix B: glossary](#appendix-b-glossary)
 
 ---
 
@@ -154,7 +153,6 @@ does and a shipped player carries none of the build machinery.
 | **Shader toolchain** | Compiles the engine's single-source HLSL into each backend's format. Used at engine build time, by the renderer for hot reload, and by the cook for world shaders.                     |
 | **Cook**            | The build side: parsing, expansion, validation, source import, payload compilation, packing, thumbnail baking.                                                                         |
 | **Developer tooling** | Everything the developer CLI does: project scaffolding, build orchestration, the API, export packaging, documentation generation.                                                     |
-| **Embedding layer** | A C ABI through which a host application drives a world inside its own view (section 29).                                                                                              |
 
 The public framework is one library facade over these parts. It is tiered:
 
@@ -172,7 +170,6 @@ The public framework is one library facade over these parts. It is tiered:
 | `cn`         | Developer CLI: `init`, `new`, `cook`, `check`, `run`, `bench`, `add`, `rm`, `list`, `explain`, `export`, `docs`, `serve`, `mcp`, `vendor`, `version`. |
 | `concinnity` | The shipped player. Loads compiled blobs relative to its own executable and plays them. No API, no compiler.                                          |
 | Library      | The framework facade, for applications that construct and run worlds in code.                                                                         |
-| C library    | Static and dynamic builds of the embedding layer, with a generated header.                                                                            |
 
 `cn run` and the player drive the same loop; they differ in where the state root
 is anchored and how missing content is reported. `cn run -f` cooks a file in
@@ -187,7 +184,7 @@ player.
 | macOS    | Metal           | Vulkan over a portability driver (testing only) | AppKit                            |
 | Windows  | DirectX 12      | Vulkan                                         | Win32                             |
 | Linux    | Vulkan          | none                                           | GLFW (X11 and Wayland)            |
-| iOS      | Metal           | none                                           | Host-owned view through the C ABI |
+| iOS      | Metal           | none                                           | Host-owned view (`EmbeddedSurface`) |
 
 On a platform that has one, a build always compiles the default backend, and
 Vulkan joins it under the `vulkan` feature; the backend is then chosen at
@@ -2734,7 +2731,6 @@ with, and wrappers keep their cause rather than flattening it.
 | Authoring            | Unknown type, not authorable, not a component, invalid args (with the parser's report of what it found), encode failure.              |
 | Program compile      | Every rejected entry with the compiler's output and located diagnostics, each reported once, naming the author's file and line.       |
 | Render               | See below.                                                                                                                               |
-| C ABI                | A flat code, zero for success, built at the boundary while the full cause chain goes to the log.                                        |
 
 **Render errors** are the backend boundary's vocabulary. Backends map native
 failure codes into these classes at the detection site, and the frame loop
@@ -3123,26 +3119,6 @@ the `data/` directory. A single positional argument overrides that, naming a blo
 file or directory; it moves only what is read, never where the app writes. A
 single blob file whose world reports overflow blobs is refused with a message
 naming the fix.
-
----
-
-## 29. Embedding
-
-A host application can run a world inside its own view through a C ABI, built as a
-static and a dynamic library with a generated header:
-
-| Call            | Purpose                                                                               |
-| --------------- | ------------------------------------------------------------------------------------- |
-| `cn_init`       | Initialize the process-wide engine state.                                             |
-| `cn_world_open` | Open a world from a state root into a host-owned native view (an `NSView` or `UIView`), optionally pumping events. |
-| `cn_world_step` | Advance one frame; returns success while running, done or stopped when it ends.      |
-| `cn_world_close`| Tear the world down.                                                                  |
-
-Every call reports a flat `CnResult`: `CN_SUCCESS` is zero, positive codes are
-statuses (done, stopped), and errors are negative (invalid argument, not
-initialized, no world data, unreadable world data, start failed, no world). The surface is single-threaded, called
-from the view's thread, and guarded against re-entry. Authoring is deliberately not
-part of it. This is the route by which the engine runs on iOS.
 
 ---
 
