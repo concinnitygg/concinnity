@@ -32,7 +32,8 @@
 //   queue      the jobs handlers queue for the engine thread
 //   state      the shared world-snapshot data model
 //   handoff    borrows of the parked render backend
-//   host       the sessions the server opens, and the session tools
+//   host       the sessions the server opens, each in a child process, and
+//              the session tools
 //   transport  the protocol calls arrive in
 //   router     the local HTTP server: its checks, the UI's files, the page's
 //              calls and feed, and MCP
@@ -57,4 +58,5 @@ pub(crate) mod verb;
 mod verbs;
 
 pub(crate) use hook::ApiHook;
+pub(crate) use host::control::control;
 pub(crate) use instance::{Hosting, mcp, serve};

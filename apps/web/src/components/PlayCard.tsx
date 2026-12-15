@@ -1,6 +1,6 @@
 // One card on the home page: an image of what it plays, how that is going, and
-// the buttons that play it, benchmark it and stop it, or download a tool it
-// lacks.
+// the buttons that play it, benchmark it, restart it and stop it, or download a
+// tool it lacks.
 
 import { actionOf, type Card, type Mode, type Phase } from "../views/play";
 
@@ -16,6 +16,7 @@ export function PlayCard({
   disabled,
   onStart,
   onStop,
+  onRestart,
   download,
 }: {
   card: Card;
@@ -30,6 +31,8 @@ export function PlayCard({
   disabled: boolean;
   onStart: (mode: Mode) => void;
   onStop: () => void;
+  // Restarts its session, when it offers to.
+  onRestart?: () => void;
   // The download that stands in for its buttons while a tool it needs is
   // missing.
   download?: { busy: boolean; onClick: () => void };
@@ -74,6 +77,11 @@ export function PlayCard({
           <>
             {button("play")}
             {button("bench")}
+            {onRestart && (
+              <button type="button" className="playcard-action" onClick={onRestart}>
+                Restart
+              </button>
+            )}
           </>
         )}
       </div>

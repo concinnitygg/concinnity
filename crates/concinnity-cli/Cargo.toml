@@ -51,6 +51,9 @@ tracing-subscriber = { workspace = true, features = ["env-filter"] }
 ureq = { workspace = true }
 zip = { workspace = true, features = ["deflate"] }
 
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
 [dev-dependencies]
 concinnity-engine = { workspace = true, features = ["test-support"] }
 concinnity-core = { workspace = true, features = ["test-support"] }

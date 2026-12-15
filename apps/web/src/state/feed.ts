@@ -14,9 +14,23 @@ export interface LoggedError {
   count: number;
 }
 
+// Where a session stands: its child cooks and opens it, runs it, has stopped
+// answering, is stopping it, or is gone, as asked or by a crash.
+export type SessionState = "starting" | "running" | "not_responding" | "stopping" | "ended" | "crashed";
+
+// How a session's process exited.
+export interface ExitStatus {
+  code: number | null;
+  signal: number | null;
+  reason: string;
+}
+
 // A session as `session-status` reports it.
 export interface SessionStatus {
   open: boolean;
+  state?: SessionState;
+  // The process the session runs in.
+  pid?: number;
   world?: string;
   project?: string;
   graphics_api?: string;
@@ -28,6 +42,10 @@ export interface SessionStatus {
   end?: string;
   ended?: string;
   errors?: LoggedError[];
+  // Once its process has exited.
+  exit?: ExitStatus;
+  // The last lines its process wrote to stderr, once it has exited.
+  stderr_tail?: string[];
 }
 
 // One event, as the server numbers it.

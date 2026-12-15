@@ -483,6 +483,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
+ "windows",
  "zip",
 ]
 

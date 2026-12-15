@@ -3,33 +3,37 @@
 //! shutdown token for as long as it lasts.
 
 use concinnity_engine::shutdown::ShutdownToken;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+// What an interrupt does to the run it reaches, `None` between runs.
+type Handler = Arc<dyn Fn() + Send + Sync>;
 
 // The run an interrupt reaches, `None` between runs.
-struct Target(Mutex<Option<ShutdownToken>>);
+struct Target(Mutex<Option<Handler>>);
 
 impl Target {
     const fn new() -> Self {
         Self(Mutex::new(None))
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<ShutdownToken>> {
+    fn lock(&self) -> MutexGuard<'_, Option<Handler>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn point_at(&'static self, token: ShutdownToken) -> Interrupts {
-        *self.lock() = Some(token);
+    fn point_at(&'static self, handler: Handler) -> Interrupts {
+        *self.lock() = Some(handler);
         Interrupts(self)
     }
 
     // Cancel the current run. False when there is none.
     #[cfg(not(target_family = "wasm"))]
     fn interrupt(&self) -> bool {
-        let token = self.lock();
-        if let Some(token) = token.as_ref() {
-            token.cancel();
+        // Cloned out, so the handler runs under no lock.
+        let handler = self.lock().clone();
+        if let Some(handler) = &handler {
+            handler();
         }
-        token.is_some()
+        handler.is_some()
     }
 }
 
@@ -50,7 +54,13 @@ static CURRENT: Target = Target::new();
 /// already owns the signal keeps its handler, and the failure is logged.
 /// WebAssembly has no process signals, so there nothing is installed.
 pub fn cancel_on_interrupt(token: ShutdownToken) -> Interrupts {
-    let interrupts = CURRENT.point_at(token);
+    on_interrupt(move || token.cancel())
+}
+
+/// Have Ctrl+C call `handler` while the returned guard lives, as
+/// [`cancel_on_interrupt`] does.
+pub fn on_interrupt(handler: impl Fn() + Send + Sync + 'static) -> Interrupts {
+    let interrupts = CURRENT.point_at(Arc::new(handler));
     #[cfg(not(target_family = "wasm"))]
     install();
     interrupts
@@ -80,19 +90,24 @@ fn install() {
 mod tests {
     use super::*;
 
+    fn cancels(token: &ShutdownToken) -> Handler {
+        let token = token.clone();
+        Arc::new(move || token.cancel())
+    }
+
     #[test]
     fn an_interrupt_cancels_the_current_run_only() {
         static TARGET: Target = Target::new();
         assert!(!TARGET.interrupt(), "no run yet");
 
         let first = ShutdownToken::new();
-        let guard = TARGET.point_at(first.clone());
+        let guard = TARGET.point_at(cancels(&first));
         drop(guard);
         assert!(!TARGET.interrupt(), "the first run is over");
         assert!(!first.is_canceled());
 
         let second = ShutdownToken::new();
-        let _guard = TARGET.point_at(second.clone());
+        let _guard = TARGET.point_at(cancels(&second));
         assert!(TARGET.interrupt());
         assert!(second.is_canceled() && !first.is_canceled());
     }

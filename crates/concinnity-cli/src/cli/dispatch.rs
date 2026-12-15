@@ -53,6 +53,10 @@ pub(super) fn dispatch(
     if cli.command.launch_args(cli.quiet).is_some() {
         crate::vendor::use_staged_runtime();
     }
+    // A run the server started as one of its sessions.
+    if let Some(spec) = cli.session_spec(tree.content_root()) {
+        return crate::api::control(spec);
+    }
     match &cli.command {
         Commands::Init(args) => command::init(&args.skills.targets()),
         Commands::New(args) => command::new(Path::new(&args.path), &args.skills.targets()),

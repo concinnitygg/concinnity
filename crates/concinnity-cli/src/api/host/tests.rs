@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write, pipe};
+use std::io::{self, BufRead, BufReader, PipeReader, PipeWriter, Read, Write, pipe};
 use std::net::TcpStream;
-use std::sync::Arc;
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -10,8 +10,8 @@ use concinnity_engine::launch::LaunchArgs;
 use concinnity_runtime::runloop::StopCause;
 use concinnity_testing::TempTree;
 
+use super::control::fake;
 use super::projects::Projects;
-use super::running::PANICKED;
 use super::tools::{EnsureTools, GraphicsApi};
 use super::*;
 use crate::api::console::config::LiveConfig;
@@ -23,7 +23,7 @@ use crate::api::router::{Router, Services};
 use crate::api::transport::server::Server;
 use crate::config::ToolConfig;
 use crate::gpu_lock::GpuLock;
-use crate::session::FakeApp;
+use crate::session::{FakeApp, SessionEnd};
 use crate::vendor::Vendoring;
 
 const LONG: Duration = Duration::from_secs(20);
@@ -31,7 +31,8 @@ const LONG: Duration = Duration::from_secs(20);
 // Where the hosted server keeps the demo. Nothing reads it.
 const DEMO: &str = "kept/demo";
 
-// A host on its own thread, opening one fake app after another.
+// A host on its own thread, opening one fake app after another, each in a
+// child on a thread of its own.
 struct Hosted {
     // The page's calls.
     calls: Calls,
@@ -77,10 +78,11 @@ impl Hosted {
                 },
                 tools,
             },
-            move |_, _| {
-                apps.pop_front()
-                    .map(Session::fake)
-                    .ok_or_else(|| io::Error::other("no such file"))
+            move |spec: &SessionSpec| {
+                let app = apps
+                    .pop_front()
+                    .ok_or_else(|| io::Error::other("no such file"))?;
+                fake::spawn(spec.clone(), app)
             },
             feed.clone(),
         );
@@ -228,25 +230,40 @@ fn the_feed_hears_each_session_open_and_end() {
         .iter()
         .map(|event| event["status"].clone())
         .collect();
-    let opened: Vec<&Value> = statuses.iter().map(|status| &status["open"]).collect();
+    let states: Vec<(&Value, Option<&str>)> = statuses
+        .iter()
+        .map(|status| (&status["open"], status["state"].as_str()))
+        .collect();
+    let (open, shut) = (&json!(true), &json!(false));
     assert_eq!(
-        opened,
-        [true, false, true, false, true, false, false],
+        states,
+        [
+            (open, Some("starting")),
+            (open, Some("running")),
+            (open, Some("stopping")),
+            (shut, Some("ended")),
+            (open, Some("starting")),
+            (open, Some("running")),
+            (shut, Some("ended")),
+            (open, Some("starting")),
+            (shut, Some("ended")),
+            (shut, Some("ended")),
+        ],
         "{statuses:?}"
     );
-    assert_eq!(statuses[0]["world"], "fake.jsonl");
-    assert_eq!(statuses[1]["end"], "closed");
+    assert_eq!(statuses[1]["world"], "fake.jsonl");
+    assert_eq!(statuses[3]["end"], "closed");
+    assert_eq!(statuses[3]["stop"], "close");
     // A session that ended by itself is reported as `session-status` does,
     // and a failed start keeps that report.
-    let ended = statuses[3]["ended"].as_str().expect("how it ended");
+    let ended = statuses[6]["ended"].as_str().expect("how it ended");
     assert!(ended.starts_with("the app shut down"), "{ended}");
-    assert_eq!(statuses[5]["ended"], ended);
-    assert_eq!(statuses[6]["open"], false);
+    assert_eq!(statuses[8]["ended"], ended);
     assert_eq!(
-        statuses[6]["end"], "the app shut down",
+        statuses[9]["end"], "the app shut down",
         "the report as it was read"
     );
-    assert!(statuses[6].get("ended").is_none(), "and then cleared");
+    assert!(statuses[9].get("ended").is_none(), "and then cleared");
     host.hang_up();
 }
 
@@ -269,17 +286,25 @@ fn the_feed_hears_how_each_open_went() {
     host.call("session-close").expect("closed");
     host.call("session-open").expect_err("no more apps");
     let lines = events(&host.feed, "status");
-    let ends: Vec<(&Value, &Value)> = lines
+    let runs: Vec<(&Value, &Value, &Value)> = lines
         .iter()
-        .map(|line| (&line["run"], &line["state"]))
+        .map(|line| (&line["run"], &line["state"], &line["line"]))
         .collect();
-    assert_eq!(
-        ends,
-        [(&json!(1), &json!("done")), (&json!(2), &json!("failed"))]
-    );
-    let played = lines[0]["line"].as_str().unwrap();
+    let played = lines[1]["line"].as_str().unwrap();
     assert!(played.starts_with("Playing "), "{played}");
-    assert_eq!(lines[1]["line"], "the session did not open: no such file");
+    assert_eq!(
+        runs,
+        [
+            (&json!(1), &json!("running"), &json!(fake::COOKING)),
+            (&json!(1), &json!("done"), &json!(played)),
+            (
+                &json!(2),
+                &json!("failed"),
+                &json!("the session did not open: no such file")
+            ),
+        ],
+        "the child's lines are the open's run"
+    );
     host.hang_up();
 }
 
@@ -388,6 +413,54 @@ fn only_the_pages_plays_show_a_loading_window() {
     opens_loading(true, &json!({"bench": true}), loading);
     opens_loading(true, &json!({}), plain);
     opens_loading(false, &json!({"play": true}), plain);
+}
+
+// The loading windows of the sessions the restart test's host opened.
+static RESTART_LOADING: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+
+// An MCP client's restart of a session the page played, open or over, opens
+// it again as its own open would, with no loading window.
+#[test]
+fn an_mcp_restart_of_a_pages_play_shows_no_loading_window() {
+    fn note(spec: &SessionSpec) -> Platform {
+        RESTART_LOADING
+            .lock()
+            .expect("unpoisoned")
+            .push(spec.loading);
+        Platform::Vulkan
+    }
+    let apps = [FakeApp::default(), FakeApp::default(), FakeApp::default()];
+    let host = Hosted::on_api(apps, note, |_, _, _, _| Ok(()));
+    host.call_with("session-open", &json!({ "play": true }))
+        .expect("opened");
+    let restarted = outcome(&send_on(&host.agent, "session-restart", &json!({})));
+    assert_eq!(restarted.expect("reopened")["play"], true);
+    host.call("session-close").expect("closed");
+    outcome(&send_on(&host.agent, "session-restart", &json!({}))).expect("reopened");
+    assert_eq!(
+        *RESTART_LOADING.lock().expect("unpoisoned"),
+        [true, false, false]
+    );
+    host.hang_up();
+}
+
+// A close while a restart is stopping the session ends it for good.
+#[test]
+fn a_close_calls_off_a_restart_under_way() {
+    let slow = FakeApp {
+        frame: Duration::from_millis(200),
+        ..FakeApp::default()
+    };
+    let host = Hosted::opening([slow, FakeApp::default()]);
+    host.call("session-open").expect("opened");
+    let restart = host.send("session-restart", &json!({}));
+    let closed = host.call("session-close").expect("closed");
+    assert_eq!(closed["end"], "closed");
+    assert_eq!(closed["stop"], "close");
+    let refused = outcome(&restart).unwrap_err();
+    assert!(refused.starts_with("the restart was stopped"), "{refused}");
+    assert_eq!(host.call("session-status").expect("status")["open"], false);
+    host.hang_up();
 }
 
 #[test]
@@ -523,39 +596,59 @@ fn a_failed_open_keeps_the_last_sessions_report() {
     host.hang_up();
 }
 
-// A panic is fatal: the host unwinds, which ends the process, rather than wait
-// for a call, and the GPU is free again.
+// A panic crashes the session's child alone: the call in flight and the status
+// say how it exited, the GPU is free again, and the host opens another.
 #[test]
-fn an_app_that_panics_ends_the_host_and_frees_the_gpu() {
-    for call in [
-        None,
-        Some("session-status"),
-        Some("session-open"),
-        Some("session-close"),
-    ] {
-        let dir = TempTree::new();
-        let gpu = dir.join("gpu.lock");
-        let host = Hosted::opening([FakeApp {
+fn an_app_that_panics_crashes_its_child_and_the_host_goes_on() {
+    let dir = TempTree::new();
+    let gpu = dir.join("gpu.lock");
+    let host = Hosted::opening([
+        FakeApp {
             panics: Some(10),
             gpu: Some(gpu.clone()),
             ..FakeApp::default()
-        }]);
-        host.call("session-open").expect("opened");
-        GpuLock::take_at(&gpu).expect_err("the session holds it");
+        },
+        FakeApp::default(),
+    ]);
+    host.call("session-open").expect("opened");
+    GpuLock::take_at(&gpu).expect_err("the session holds it");
 
-        let step = host.send("session-step", &json!({ "frames": 1000 }));
-        let next = call.map(|name| host.send(name, &json!({})));
-        assert_eq!(outcome(&step), Err(PANICKED.to_string()));
-        // Answered the same, or dropped with the host when the wake came first.
-        if let Some(next) = next {
-            match next.recv_timeout(LONG) {
-                Ok(result) => assert!(result.to_string().contains(PANICKED), "{result}"),
-                Err(e) => assert_eq!(e, RecvTimeoutError::Disconnected, "{call:?}"),
-            }
+    let crashed = host
+        .call_with("session-step", &json!({ "frames": 1000 }))
+        .unwrap_err();
+    assert_eq!(crashed, "the app crashed: exited with code 101 (a panic)");
+    let status = loop {
+        let status = host.call("session-status").expect("status");
+        if status["open"] == false {
+            break status;
         }
-        host.thread.join().expect_err("the panic ends the host");
-        drop(GpuLock::take_at(&gpu).expect("the GPU is free"));
-    }
+    };
+    assert_eq!(status["state"], "crashed");
+    assert_eq!(status["exit"]["code"], 101);
+    assert!(status["stderr_tail"].is_array(), "{status}");
+    drop(GpuLock::take_at(&gpu).expect("the GPU is free"));
+
+    host.call("session-open").expect("another opens");
+    host.hang_up();
+}
+
+// An open asked for while another opens waits for that one's outcome.
+#[test]
+fn an_open_while_another_opens_waits_for_it() {
+    let refuses = FakeApp {
+        refuses: Some("no window platform"),
+        ..FakeApp::default()
+    };
+    let host = Hosted::opening([refuses, FakeApp::default(), FakeApp::default()]);
+    let first = host.send("session-open", &json!({}));
+    let second = host.send("session-open", &json!({}));
+    let third = host.send("session-open", &json!({}));
+    let failed = outcome(&first).unwrap_err();
+    assert!(failed.contains("no window platform"), "{failed}");
+    outcome(&second).expect("the next opens once the first failed");
+    let refused = outcome(&third).unwrap_err();
+    assert!(refused.contains("already open"), "{refused}");
+    host.hang_up();
 }
 
 #[test]

@@ -4,7 +4,7 @@
 use concinnity_engine::launch::LaunchArgs;
 
 use super::launch_args::{BenchScope, HostScope, LaunchArgsArg, RunScope};
-use super::value_enums::{BundleFormatArg, RunPlatformArg, SkillTargetArg};
+use super::value_enums::{BundleFormatArg, ControlArg, RunPlatformArg, SkillTargetArg};
 use crate::command::{SkillTarget, Target};
 
 /// Where `cn export` writes when no `--out` is given.
@@ -354,7 +354,7 @@ pub(crate) struct RunArgs {
     pub(crate) target: TargetArg,
 
     /// Run in a web browser instead of here
-    #[arg(long, value_enum)]
+    #[arg(long, value_enum, conflicts_with = "control")]
     pub(crate) platform: Option<RunPlatformArg>,
 
     /// Serve the web export already in this folder
@@ -363,6 +363,9 @@ pub(crate) struct RunArgs {
 
     #[command(flatten)]
     pub(crate) launch: LaunchArgsArg<RunScope>,
+
+    #[command(flatten)]
+    pub(crate) control: ControlArgs,
 }
 
 #[derive(Debug, clap::Args)]
@@ -372,6 +375,38 @@ pub(crate) struct BenchArgs {
 
     #[command(flatten)]
     pub(crate) launch: LaunchArgsArg<BenchScope>,
+
+    #[command(flatten)]
+    pub(crate) control: ControlArgs,
+}
+
+// How the server that started a run as one of its sessions drives it. Hidden:
+// only the server passes them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, clap::Args)]
+pub(crate) struct ControlArgs {
+    /// Take calls on stdin and answer them on stdout
+    #[arg(long, value_enum, hide = true)]
+    pub(crate) control: Option<ControlArg>,
+
+    /// The window's width and height when it opens, over the world's own
+    #[arg(long, value_name = "WxH", value_parser = window_size, hide = true, requires = "control")]
+    pub(crate) window_size: Option<[u32; 2]>,
+
+    /// Draw frames only when asked for
+    #[arg(long, hide = true, requires = "control")]
+    pub(crate) gated: bool,
+
+    /// Show the application's cook in a loading window
+    #[arg(long, hide = true, requires = "control")]
+    pub(crate) loading: bool,
+}
+
+// `WxH`, each side at least 1.
+fn window_size(value: &str) -> Result<[u32; 2], String> {
+    let bad = || format!("'{value}' is not WIDTHxHEIGHT");
+    let (width, height) = value.split_once('x').ok_or_else(bad)?;
+    let side = |side: &str| side.parse::<u32>().ok().filter(|&n| n > 0).ok_or_else(bad);
+    Ok([side(width)?, side(height)?])
 }
 
 #[derive(Debug, clap::Args)]

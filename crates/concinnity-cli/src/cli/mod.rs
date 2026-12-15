@@ -9,12 +9,16 @@ mod value_enums;
 
 use std::ffi::OsString;
 use std::io::IsTerminal;
+use std::path::Path;
 
 use clap::{Command, CommandFactory, FromArgMatches, Parser};
 
 pub(crate) use commands::{Commands, DEFAULT_EXPORT_DIR};
 
+use concinnity_engine::launch::LaunchArgs;
+
 use crate::config::ToolConfig;
+use crate::session::{SessionSpec, Source};
 
 const BANNER: &str = r"
    ______                                
@@ -126,6 +130,35 @@ pub(crate) struct Cli {
     /// Do not print log messages
     #[arg(short = 'q', long, global = true)]
     pub(crate) quiet: bool,
+}
+
+impl Cli {
+    // The session a run started with `--control` opens in `project`, `None`
+    // for any other command.
+    pub(crate) fn session_spec(&self, project: &Path) -> Option<SessionSpec> {
+        let (target, launch, control) = match &self.command {
+            Commands::Run(a) => (&a.target, &a.launch.args, &a.control),
+            Commands::Bench(a) => (&a.target, &a.launch.args, &a.control),
+            _ => return None,
+        };
+        control.control?;
+        let target = target.target();
+        let source = match target.file {
+            Some(file) => Source::File(file.into()),
+            None => Source::App(target.app.map(str::to_string)),
+        };
+        Some(SessionSpec {
+            project: project.to_path_buf(),
+            source,
+            window_size: control.window_size,
+            launch: LaunchArgs {
+                quiet: self.quiet,
+                ..launch.clone()
+            },
+            play: !control.gated,
+            loading: control.loading,
+        })
+    }
 }
 
 // The tree as a terminal shows it: each command's example blocks, which are
