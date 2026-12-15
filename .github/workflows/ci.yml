@@ -53,8 +53,7 @@ jobs:
         uses: ./.github/actions/ui
 
       - name: Lint, Typecheck & Test
-        working-directory: apps/web
-        run: npm run check
+        run: npm run check -w apps/web
 
   marketing:
     name: Marketing Site
@@ -69,14 +68,13 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: apps/marketing/package-lock.json
+          cache-dependency-path: package-lock.json
 
       - name: Lint, Typecheck, Test & Build
-        working-directory: apps/marketing
         run: |
           npm ci
-          npm run check
-          npm run build
+          npm run check -w apps/marketing
+          npm run build -w apps/marketing
 
   build:
     name: Clippy, Build & Test (${{ matrix.os }})

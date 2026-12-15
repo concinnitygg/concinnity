@@ -1,0 +1,9 @@
+{
+  "name": "concinnity-apps",
+  "private": true,
+  "workspaces": ["apps/*"],
+  "scripts": {
+    "check": "npm run check --workspaces",
+    "build": "npm run build --workspaces"
+  }
+}
