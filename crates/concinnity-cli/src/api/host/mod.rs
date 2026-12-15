@@ -311,7 +311,8 @@ impl<S: FnMut(&SessionSpec) -> std::io::Result<Spawned>> Host<S> {
     }
 
     /// Answer calls on this thread until hung up on, then wait for the
-    /// installs still running to answer. A session open then is stopped first.
+    /// installs still running to answer. A session open then is stopped first,
+    /// and the children of ended sessions are given their moment to exit.
     pub(super) fn run(mut self) {
         let vendor = self.calls.vendor.clone();
         self.serve();
@@ -334,7 +335,7 @@ impl<S: FnMut(&SessionSpec) -> std::io::Result<Spawned>> Host<S> {
                 Ok(Event::Hangup) | Err(RecvTimeoutError::Disconnected) => self.hang_up(),
             }
             self.settle();
-            if self.ending && self.live.is_none() {
+            if self.ending && self.live.is_none() && self.leaving.is_empty() {
                 return;
             }
         }
