@@ -1,13 +1,13 @@
 # concinnity.gg
 
 The public site at <https://concinnity.gg>: the home page, a download page and
-the docs, built as static files with Vite.
+the docs, built as static files with Vite. From the repository root:
 
 ```sh
 npm install
-npm run dev
-npm run check
-npm run build
+npm run dev -w apps/marketing
+npm run check -w apps/marketing
+npm run build -w apps/marketing
 ```
 
 The build writes `dist/`, with `scripts/install.sh` and `scripts/install.ps1`
@@ -20,24 +20,24 @@ renders them on request.
 
 ## Deployment
 
-Cloudflare builds this folder from the repository and deploys it as the
+Cloudflare builds this site from the repository root and deploys it as the
 Worker `wrangler.toml` names, serving `dist/` as static assets. The Worker's
 build settings in the Cloudflare dashboard:
 
-| Setting           | Value                                             |
-| ----------------- | ------------------------------------------------- |
-| Root directory    | `apps/marketing`                                  |
-| Build command     | `npm ci && npm run build`                         |
-| Deploy command    | `npx wrangler deploy`                             |
-| Preview command   | `npx wrangler preview`                            |
-| Build watch paths | `apps/marketing/*`, `scripts/install.*`, `docs/*` |
+| Setting           | Value                                                                                  |
+| ----------------- | -------------------------------------------------------------------------------------- |
+| Root directory    | `/`                                                                                    |
+| Build command     | `npm ci && npm run build -w apps/marketing`                                            |
+| Deploy command    | `npx wrangler deploy -c apps/marketing/wrangler.toml`                                  |
+| Preview command   | `npx wrangler preview -c apps/marketing/wrangler.toml`                                 |
+| Build watch paths | `apps/marketing/*`, `package.json`, `package-lock.json`, `scripts/install.*`, `docs/*` |
 
-The deploy command runs the `wrangler` pinned in `package.json`.
+The deploy command runs the `wrangler` pinned in `apps/marketing/package.json`.
 
 To preview a build as Cloudflare serves it, with the headers in
-`public/_headers` applied:
+`public/_headers` applied, from the repository root:
 
 ```sh
-npm run build
-npx wrangler dev
+npm run build -w apps/marketing
+npx wrangler dev -c apps/marketing/wrangler.toml
 ```

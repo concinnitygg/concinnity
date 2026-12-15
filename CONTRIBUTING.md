@@ -136,12 +136,15 @@ cargo test --locked --all-features --doc --workspace
 cargo xtask docs --check
 ```
 
-It also checks and builds the web UI, which needs Node:
+It also checks both web apps, which needs Node. From the repository root:
 
 ```sh
-npm --prefix apps/web ci
-npm --prefix apps/web run check
+npm ci
+npm run check
 ```
+
+The root `package.json` makes `apps/*` npm workspaces that share one lockfile,
+so one install at the root covers both apps.
 
 ## Web UI
 
@@ -150,11 +153,11 @@ lands in `crates/concinnity-cli/ui/dist`, which the CLI embeds; a build without
 it serves a placeholder page. To build it in:
 
 ```sh
-npm --prefix apps/web ci
-npm --prefix apps/web run build
+npm ci
+npm run build -w apps/web
 ```
 
-To work on it with hot reload, run `npm --prefix apps/web run dev` and
+To work on it with hot reload, run `npm run dev -w apps/web` and
 `cn serve --dev`, then open the address the server prints.
 
 ## Reference docs
