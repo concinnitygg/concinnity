@@ -1,6 +1,7 @@
 //! `GET /events`: the feed as Server-Sent Events, the kept events first and
 //! then each new one, for as long as the page holds the connection. A comment
-//! line now and then finds a page that has gone.
+//! line opens the stream, since some browsers hold the response until its body
+//! starts, and another now and then finds a page that has gone.
 
 use std::io::{self, Write};
 use std::sync::mpsc::RecvTimeoutError;
@@ -23,19 +24,23 @@ pub(super) fn serve<W: Write>(
     let subscription = feed.subscribe();
     let fields = format!("{fields}Content-Type: text/event-stream\r\nCache-Control: no-store\r\n");
     write_open_head(output, &fields)?;
+    comment(output, "open")?;
     for text in &subscription.backlog {
         send(output, text)?;
     }
     loop {
         match subscription.events.recv_timeout(keep_alive) {
             Ok(text) => send(output, &text)?,
-            Err(RecvTimeoutError::Timeout) => {
-                output.write_all(b": still here\n\n")?;
-                output.flush()?;
-            }
+            Err(RecvTimeoutError::Timeout) => comment(output, "still here")?,
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }
     }
+}
+
+// A comment line, which the page skips.
+fn comment<W: Write>(output: &mut W, text: &str) -> io::Result<()> {
+    write!(output, ": {text}\n\n")?;
+    output.flush()
 }
 
 // One event: its JSON on a `data` line, which holds no newline of its own.
@@ -102,6 +107,7 @@ mod tests {
         assert!(text.contains("Content-Type: text/event-stream\r\n"));
         assert!(text.contains("X-Beside: 1\r\n"));
         assert!(!text.contains("Content-Length"), "{text}");
+        assert!(text.contains("\r\n\r\n: open\n\ndata: "), "{text}");
 
         feed.publish(&config(2));
         read_until(&written, &mut text, "{\"port\":2}}\n\n");
@@ -113,6 +119,15 @@ mod tests {
         drop(written);
         feed.publish(&config(3));
         assert!(streaming.join().unwrap().is_err(), "the page is gone");
+    }
+
+    // With no kept events, the body still starts at once.
+    #[test]
+    fn a_stream_opens_with_a_comment() {
+        let (sender, written) = channel();
+        std::thread::spawn(move || serve(&Feed::default(), "", KEEP_ALIVE, &mut Page(sender)));
+        let mut text = String::new();
+        read_until(&written, &mut text, "\r\n\r\n: open\n\n");
     }
 
     #[test]
