@@ -1,10 +1,11 @@
-//! What an edited world entry does to the running world, by its asset type.
-//! Each applier brings one changed entry's entity or resource up to the world
-//! the save compiled, or refuses with the reason, which leaves the entry to a
-//! full reload. A type with no applier always reloads.
+//! What a changed world entry does to the running world, by its asset type.
+//! Each applier brings one edited, added or removed entry's entity or resource
+//! up to the world the save compiled, or refuses with the reason, which leaves
+//! the entry to a full reload. A type with no applier always reloads.
 
 mod lights;
 mod materials;
+mod mesh_draws;
 mod meshes;
 mod props;
 mod stories;
@@ -14,48 +15,154 @@ mod tests;
 
 use concinnity_cook::authoring::registry::RegisteredType;
 use concinnity_cook::authoring::world::WorldJsonlAsset;
-use concinnity_engine::ecs::World;
+use concinnity_core::math::SaturatingFrom;
+use concinnity_engine::ecs::asset_fields::AssetFields;
 use concinnity_engine::ecs::asset_id::AssetId;
-use concinnity_engine::render::world_load::source_maps::ProceduralMeshSourceMap;
+use concinnity_engine::ecs::{ComponentSlot, World};
 
-/// One changed entry, and what applying it reaches.
+pub(super) use mesh_draws::MeshDraws;
+
+/// The running world's asset id for each saved entry, by its id in the world
+/// the save compiled, which is its position. The two differ once an entry is
+/// added or removed, so a value carried from the compile into the running
+/// world takes the running world's ids through [`component`](Self::component).
+#[derive(Clone, Copy)]
+pub(super) struct LiveIds<'a>(pub(super) &'a [AssetId]);
+
+impl LiveIds<'_> {
+    /// The running world's id for the entry the compile knows as `built`.
+    pub(super) fn of(self, built: AssetId) -> Option<AssetId> {
+        self.0.get(usize::saturating_from(built.0)).copied()
+    }
+
+    /// The compiled world's `C` on entry `built_id`, each reference it holds
+    /// renamed to the running world's id.
+    pub(super) fn component<C: ComponentSlot + AssetFields + Clone>(
+        self,
+        built: &World,
+        built_id: AssetId,
+    ) -> Option<C> {
+        let mut component = built.get_by_id::<C>(built_id)?.clone();
+        component.remap_ids(&mut |id| self.of(id).unwrap_or(id));
+        Some(component)
+    }
+}
+
+/// One edited entry, and what applying it reaches.
 pub(super) struct Edit<'a> {
     /// The running world.
     pub(super) world: &'a mut World,
-    /// The world the save compiled. Its asset ids and resource handles are the
-    /// running world's.
+    /// The world the save compiled. Its resource handles are the running
+    /// world's; its asset ids are not, so a component copied out of it goes
+    /// through [`LiveIds::component`].
     pub(super) built: &'a World,
-    /// The entry's asset id in both worlds.
-    pub(super) id: AssetId,
+    /// The entry's asset id in `built`.
+    pub(super) built_id: AssetId,
+    /// The entry's asset id in `world`.
+    pub(super) live_id: AssetId,
+    /// The running world's id for each entry.
+    pub(super) live_ids: LiveIds<'a>,
     /// The entry as the running world was built from it.
     pub(super) old: &'a WorldJsonlAsset,
     /// The entry as saved.
     pub(super) new: &'a WorldJsonlAsset,
     /// Every entry as saved.
     pub(super) assets: &'a [WorldJsonlAsset],
-    /// The renderer's procedural meshes and the draws showing them, when it
-    /// captured them.
-    pub(super) procedural_meshes: Option<&'a mut ProceduralMeshSourceMap>,
+    /// Which draws show each mesh, when the renderer captured them.
+    pub(super) mesh_draws: Option<MeshDraws<'a>>,
 }
 
-/// Apply one changed entry, or say why it cannot be applied.
-pub(super) type Apply = fn(&mut Edit<'_>) -> Result<(), String>;
+/// One added entry.
+pub(super) struct Addition<'a> {
+    pub(super) world: &'a mut World,
+    pub(super) built: &'a World,
+    /// The entry's asset id in `built`.
+    pub(super) built_id: AssetId,
+    /// The id the running world gives it.
+    pub(super) live_id: AssetId,
+    pub(super) live_ids: LiveIds<'a>,
+    pub(super) mesh_draws: Option<MeshDraws<'a>>,
+}
 
-const APPLIERS: &[(RegisteredType, Apply)] = &[
-    (RegisteredType::Prop, props::apply),
-    (RegisteredType::Material, materials::apply),
-    (RegisteredType::DirectionalLight, lights::directional),
-    (RegisteredType::VolumetricFog, lights::fog),
-    (RegisteredType::ProceduralMesh, meshes::apply),
-    (RegisteredType::Story, stories::apply),
+/// One removed entry.
+pub(super) struct Removal<'a> {
+    pub(super) world: &'a mut World,
+    /// The entry's asset id in `world`.
+    pub(super) live_id: AssetId,
+    pub(super) old: &'a WorldJsonlAsset,
+    /// Every entry as saved.
+    pub(super) assets: &'a [WorldJsonlAsset],
+    pub(super) mesh_draws: Option<MeshDraws<'a>>,
+}
+
+/// Apply one edited entry, or say why it cannot be applied.
+pub(super) type Apply = fn(&mut Edit<'_>) -> Result<(), String>;
+/// Add one entry, or say why it cannot be added.
+pub(super) type Add = fn(&mut Addition<'_>) -> Result<(), String>;
+/// Remove one entry, or say why it cannot be removed.
+pub(super) type Remove = fn(&mut Removal<'_>) -> Result<(), String>;
+
+// What applies each kind of change to one asset type.
+struct Appliers {
+    edit: Apply,
+    add: Option<Add>,
+    remove: Option<Remove>,
+}
+
+const fn edits(edit: Apply) -> Appliers {
+    Appliers {
+        edit,
+        add: None,
+        remove: None,
+    }
+}
+
+const APPLIERS: &[(RegisteredType, Appliers)] = &[
+    (
+        RegisteredType::Prop,
+        Appliers {
+            edit: props::apply,
+            add: Some(props::add),
+            remove: Some(props::remove),
+        },
+    ),
+    (RegisteredType::Material, edits(materials::apply)),
+    (RegisteredType::DirectionalLight, edits(lights::directional)),
+    (RegisteredType::VolumetricFog, edits(lights::fog)),
+    (RegisteredType::ProceduralMesh, edits(meshes::apply)),
+    (RegisteredType::Story, edits(stories::apply)),
 ];
 
-/// The applier for entries of type `ty`, if it has one.
-pub(super) fn applier(ty: RegisteredType) -> Option<Apply> {
+fn appliers(ty: RegisteredType) -> Option<&'static Appliers> {
     APPLIERS
         .iter()
         .find(|(registered, _)| *registered == ty)
-        .map(|&(_, apply)| apply)
+        .map(|(_, appliers)| appliers)
+}
+
+/// The applier for edits to entries of type `ty`, if it has one.
+pub(super) fn applier(ty: RegisteredType) -> Option<Apply> {
+    appliers(ty).map(|a| a.edit)
+}
+
+/// What adds an entry of type `ty`, if anything does.
+pub(super) fn adder(ty: RegisteredType) -> Option<Add> {
+    appliers(ty).and_then(|a| a.add)
+}
+
+/// What removes an entry of type `ty`, if anything does.
+pub(super) fn remover(ty: RegisteredType) -> Option<Remove> {
+    appliers(ty).and_then(|a| a.remove)
+}
+
+// Whether `value` holds the string `name` anywhere.
+fn names(value: &serde_json::Value, name: &str) -> bool {
+    match value {
+        serde_json::Value::String(s) => s == name,
+        serde_json::Value::Array(items) => items.iter().any(|v| names(v, name)),
+        serde_json::Value::Object(map) => map.values().any(|v| names(v, name)),
+        _ => false,
+    }
 }
 
 // The top-level args that differ between `old` and `new`, sorted.

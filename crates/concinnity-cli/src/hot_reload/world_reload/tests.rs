@@ -1,21 +1,41 @@
 use std::path::Path;
 
-use concinnity_engine::components::{StoryReload, Transform};
-use concinnity_engine::ecs::EventCursor;
+use concinnity_engine::components::{
+    ModelRenderer, PropInstance, RenderHandle, Story, StoryReload, Transform,
+};
+use concinnity_engine::ecs::{EventCursor, Ref};
+use concinnity_engine::gfx::render_types::DrawIndex;
+use concinnity_engine::render::backend::DeviceCapabilities;
+use concinnity_engine::render::backend::recording::{Call, recording_backend};
+use concinnity_engine::render::frame::ops::RenderOps;
+use concinnity_engine::render::frame::queues::{
+    ActiveDeviceCaps, ActiveRenderQueues, RenderQueues,
+};
+use concinnity_engine::render::slots::render_slots::RenderSlots;
 use serde_json::json;
 
 use super::*;
 
 fn asset(id: &str, ty: RegisteredType) -> WorldJsonlAsset {
+    with_args(id, ty, json!({}))
+}
+
+fn with_args(id: &str, ty: RegisteredType, args: serde_json::Value) -> WorldJsonlAsset {
     WorldJsonlAsset {
         id: id.to_string(),
         asset_type: ty,
-        args: json!({}),
+        args,
     }
 }
 
-fn live_types(ty: RegisteredType) -> bool {
+// Every change to a Prop applies live; nothing else does.
+fn live_types(ty: RegisteredType, _: &Change) -> bool {
     ty == RegisteredType::Prop
+}
+
+fn planned(old: &[WorldJsonlAsset], new: &[WorldJsonlAsset]) -> Plan {
+    let pairs = pair(old, new);
+    plan(&changes(old, new, &pairs), &pairs, old, new, live_types)
 }
 
 // plan
@@ -23,38 +43,61 @@ fn live_types(ty: RegisteredType) -> bool {
 #[test]
 fn no_changes_plan_nothing() {
     let world = [asset("a", RegisteredType::Prop)];
-    assert_eq!(plan(&[], &world, &world, live_types), Plan::Unchanged);
+    assert_eq!(planned(&world, &world), Plan::Unchanged);
 }
 
 #[test]
 fn an_edit_every_applier_takes_applies_in_place() {
-    let world = [
+    let old = [
         asset("cam", RegisteredType::Camera3D),
         asset("a", RegisteredType::Prop),
     ];
-    let changes = [Change::Changed { old: 1, new: 1 }];
+    let new = [
+        asset("cam", RegisteredType::Camera3D),
+        with_args("a", RegisteredType::Prop, json!({"scale": 2})),
+    ];
     assert_eq!(
-        plan(&changes, &world, &world, live_types),
-        Plan::InPlace(vec![1])
+        planned(&old, &new),
+        Plan::InPlace(vec![Change::Changed { old: 1, new: 1 }])
     );
 }
 
 #[test]
-fn an_addition_or_removal_reloads_naming_its_type() {
+fn a_prop_added_or_removed_anywhere_applies_in_place() {
+    let p = |x: i32| with_args(&format!("Prop#{x}"), RegisteredType::Prop, json!({"x": x}));
+    let old = [p(1), p(2), p(3)];
+    for (new, change) in [
+        (vec![p(0), p(1), p(2), p(3)], Change::Added { new: 0 }),
+        (vec![p(1), p(9), p(2), p(3)], Change::Added { new: 1 }),
+        (vec![p(1), p(2), p(3), p(4)], Change::Added { new: 3 }),
+    ] {
+        assert_eq!(planned(&old, &new), Plan::InPlace(vec![change]));
+        assert_eq!(
+            planned(&new, &old),
+            Plan::InPlace(vec![match change {
+                Change::Added { new } => Change::Removed { old: new },
+                other => other,
+            }])
+        );
+    }
+}
+
+#[test]
+fn an_addition_or_removal_no_applier_takes_reloads_naming_its_type() {
     let old = [asset("a", RegisteredType::Prop)];
     let new = [
         asset("a", RegisteredType::Prop),
         asset("lamp", RegisteredType::PointLight),
     ];
     assert_eq!(
-        plan(&[Change::Added { new: 1 }], &old, &new, live_types),
+        planned(&old, &new),
         Plan::Reload(Fallback::Added(
             RegisteredType::PointLight,
             "lamp".to_string()
         ))
     );
     assert_eq!(
-        plan(&[Change::Removed { old: 1 }], &new, &old, live_types),
+        planned(&new, &old),
         Plan::Reload(Fallback::Removed(
             RegisteredType::PointLight,
             "lamp".to_string()
@@ -64,15 +107,15 @@ fn an_addition_or_removal_reloads_naming_its_type() {
 
 #[test]
 fn an_edit_no_applier_takes_reloads_naming_its_type() {
-    let world = [
+    let old = [
         asset("a", RegisteredType::Prop),
         asset("cam", RegisteredType::Camera3D),
     ];
-    let changes = [
-        Change::Changed { old: 0, new: 0 },
-        Change::Changed { old: 1, new: 1 },
+    let new = [
+        with_args("a", RegisteredType::Prop, json!({"x": 1})),
+        with_args("cam", RegisteredType::Camera3D, json!({"x": 1})),
     ];
-    let reload = plan(&changes, &world, &world, live_types);
+    let reload = planned(&old, &new);
     assert_eq!(
         reload,
         Plan::Reload(Fallback::Unhandled(
@@ -97,31 +140,9 @@ fn an_edit_after_entries_moved_reloads() {
     ];
     let new = [
         asset("b", RegisteredType::Prop),
-        asset("a", RegisteredType::Prop),
+        with_args("a", RegisteredType::Prop, json!({"x": 1})),
     ];
-    let moved = Plan::Reload(Fallback::Moved);
-    assert_eq!(
-        plan(
-            &[Change::Changed { old: 0, new: 1 }],
-            &old,
-            &new,
-            live_types
-        ),
-        moved
-    );
-    let same = [
-        asset("a", RegisteredType::Prop),
-        asset("b", RegisteredType::Prop),
-    ];
-    assert_eq!(
-        plan(
-            &[Change::Changed { old: 1, new: 1 }],
-            &same,
-            &new,
-            live_types
-        ),
-        moved
-    );
+    assert_eq!(planned(&old, &new), Plan::Reload(Fallback::Moved));
 }
 
 #[test]
@@ -143,6 +164,15 @@ fn a_camera_edit_is_told_apart_from_the_rest() {
     ));
     assert!(touches(&[Change::Removed { old: 0 }], &old, &new, cam));
     assert!(!touches(&[Change::Added { new: 1 }], &old, &new, cam));
+}
+
+// An entry keeps the id of the entry it continues; each added one takes the
+// next fresh id.
+#[test]
+fn live_ids_keep_continued_ids_and_number_added_ones() {
+    let old = [AssetId(0), AssetId(5), AssetId(9)];
+    let ids = live_ids(&[None, Some(2), None, Some(0)], &old, 10);
+    assert_eq!(ids, [AssetId(10), AssetId(9), AssetId(11), AssetId(0)]);
 }
 
 // WorldReload, over worlds compiled from a file
@@ -176,10 +206,15 @@ fn running(path: &Path) -> (World, WorldReload) {
     (world, reload)
 }
 
-fn crate_position(world: &World, reload: &WorldReload) -> [f32; 3] {
+// The running world's id for the entry `id`.
+fn live_id(reload: &WorldReload, id: &str) -> AssetId {
     let live = reload.live.as_ref().expect("tracked");
-    let i = live.iter().position(|a| a.id == "crate").unwrap();
-    let entity = world.entity_of(AssetId(u32::saturating_from(i))).unwrap();
+    let i = live.assets.iter().position(|a| a.id == id).unwrap();
+    live.ids[i]
+}
+
+fn crate_position(world: &World, reload: &WorldReload) -> [f32; 3] {
+    let entity = world.entity_of(live_id(reload, "crate")).unwrap();
     world.get::<Transform>(entity).unwrap().position
 }
 
@@ -306,4 +341,306 @@ fn a_story_edit_applies_in_place() {
     std::fs::write(&md, page("Hello again.")).unwrap();
     assert!(reload.reload(&mut world, None).is_none());
     assert!(sent(&world).is_empty());
+}
+
+// Adding and removing props, over a running world given draws
+
+fn prop_at(x: f32) -> serde_json::Value {
+    json!(["Prop", {"mesh": "box", "position": [x, 0.0, 0.0]}])
+}
+
+fn props_at(xs: &[f32]) -> Vec<serde_json::Value> {
+    std::iter::once(box_mesh())
+        .chain(xs.iter().map(|&x| prop_at(x)))
+        .collect()
+}
+
+// A running world whose props each own one draw slot, with a renderer to
+// record into.
+fn running_with_draws(path: &Path) -> (World, WorldReload) {
+    let (mut world, reload) = running(path);
+    let props: Vec<_> = world
+        .query_with_entity::<PropInstance>()
+        .map(|(entity, _)| entity)
+        .collect();
+    for (i, &entity) in props.iter().enumerate() {
+        world.insert(
+            entity,
+            RenderHandle {
+                draws: [DrawIndex(u32::saturating_from(i))].into(),
+            },
+        );
+    }
+    world.insert_resource(ActiveRenderQueues::new(RenderQueues {
+        ops: RenderOps::default(),
+        slots: RenderSlots::new(props.len(), true, &[]),
+    }));
+    world.insert_resource(ActiveDeviceCaps(DeviceCapabilities::ALL));
+    (world, reload)
+}
+
+// Where each running prop sits along x, in order.
+fn prop_xs(world: &World) -> Vec<f32> {
+    let mut xs: Vec<f32> = world
+        .query_with_entity::<PropInstance>()
+        .filter_map(|(entity, _)| world.get::<Transform>(entity))
+        .map(|t| t.position[0])
+        .collect();
+    xs.sort_by(f32::total_cmp);
+    xs
+}
+
+// The running world's id for each tracked entry, with the entry's x.
+fn ids_by_x(reload: &WorldReload) -> Vec<(f64, AssetId)> {
+    let live = reload.live.as_ref().expect("tracked");
+    live.assets
+        .iter()
+        .zip(&live.ids)
+        .filter_map(|(a, &id)| Some((a.args.get("position")?[0].as_f64()?, id)))
+        .collect()
+}
+
+fn replayed(world: &mut World) -> Vec<Call> {
+    let (calls, mut backend) = recording_backend();
+    ActiveRenderQueues::with(world.context().resources, |queues| {
+        queues.ops.replay(&mut backend);
+    })
+    .expect("the queue is parked");
+    calls.lock().calls.clone()
+}
+
+#[test]
+fn a_prop_added_at_the_start_middle_or_end_applies_in_place() {
+    crate::test_support::isolate_state_dir();
+    for added in [
+        vec![0.5, 1.0, 2.0, 3.0],
+        vec![1.0, 1.5, 2.0, 3.0],
+        vec![1.0, 2.0, 3.0, 4.0],
+    ] {
+        let tree = concinnity_testing::TempTree::new();
+        let path = tree.path().join("world.jsonl");
+        write(&path, &props_at(&[1.0, 2.0, 3.0]));
+        let (mut world, mut reload) = running_with_draws(&path);
+        let before = ids_by_x(&reload);
+
+        write(&path, &props_at(&added));
+        assert!(reload.reload(&mut world, None).is_none(), "{added:?}");
+        assert_eq!(prop_xs(&world), added);
+        let after = ids_by_x(&reload);
+        for kept in &before {
+            assert!(after.contains(kept), "{kept:?} keeps its id: {after:?}");
+        }
+        assert!(
+            replayed(&mut world)
+                .iter()
+                .any(|c| matches!(c, Call::CloneStaticDrawObject { .. })),
+            "the new prop draws from a copy"
+        );
+    }
+}
+
+#[test]
+fn a_prop_removed_at_the_start_middle_or_end_applies_in_place() {
+    crate::test_support::isolate_state_dir();
+    for (kept, slot) in [([2.0, 3.0], 0), ([1.0, 3.0], 1), ([1.0, 2.0], 2)] {
+        let tree = concinnity_testing::TempTree::new();
+        let path = tree.path().join("world.jsonl");
+        write(&path, &props_at(&[1.0, 2.0, 3.0]));
+        let (mut world, mut reload) = running_with_draws(&path);
+        let before = ids_by_x(&reload);
+
+        write(&path, &props_at(&kept));
+        assert!(reload.reload(&mut world, None).is_none(), "{kept:?}");
+        assert_eq!(prop_xs(&world), kept);
+        let after = ids_by_x(&reload);
+        assert!(after.iter().all(|id| before.contains(id)), "{after:?}");
+        assert_eq!(
+            replayed(&mut world),
+            [Call::RetireDrawObject(DrawIndex(slot))]
+        );
+    }
+}
+
+// The edited prop's position in the file moved, but its id did not.
+#[test]
+fn an_edit_after_a_removal_applies_in_place() {
+    crate::test_support::isolate_state_dir();
+    let tree = concinnity_testing::TempTree::new();
+    let path = tree.path().join("world.jsonl");
+    let lines = |crate_x: f32, extra: bool| {
+        let mut lines = vec![box_mesh()];
+        if extra {
+            lines.push(prop_at(9.0));
+        }
+        lines.push(crate_at(crate_x));
+        lines
+    };
+    write(&path, &lines(0.0, true));
+    let (mut world, mut reload) = running_with_draws(&path);
+    let id = live_id(&reload, "crate");
+
+    write(&path, &lines(0.0, false));
+    assert!(reload.reload(&mut world, None).is_none());
+    write(&path, &lines(4.0, false));
+    assert!(reload.reload(&mut world, None).is_none());
+    assert_eq!(crate_position(&world, &reload), [4.0, 0.0, 0.0]);
+    assert_eq!(live_id(&reload, "crate"), id);
+
+    // Both in one save.
+    write(&path, &lines(4.0, true));
+    assert!(reload.reload(&mut world, None).is_none());
+    write(&path, &lines(6.0, false));
+    assert!(reload.reload(&mut world, None).is_none());
+    assert_eq!(crate_position(&world, &reload), [6.0, 0.0, 0.0]);
+    assert_eq!(live_id(&reload, "crate"), id);
+}
+
+// An anonymous line edited next to a removed one is still an edit of its
+// own entry, not of the removed one.
+#[test]
+fn an_edit_beside_a_removal_in_one_save_applies_in_place() {
+    crate::test_support::isolate_state_dir();
+    let tree = concinnity_testing::TempTree::new();
+    let path = tree.path().join("world.jsonl");
+    write(&path, &props_at(&[1.0, 2.0, 3.0]));
+    let (mut world, mut reload) = running_with_draws(&path);
+    let third = ids_by_x(&reload)[2].1;
+
+    write(&path, &props_at(&[2.0, 5.0]));
+    assert!(reload.reload(&mut world, None).is_none());
+    assert_eq!(prop_xs(&world), [2.0, 5.0]);
+    assert_eq!(ids_by_x(&reload)[1], (5.0, third));
+}
+
+#[test]
+fn a_named_prop_added_live_is_known_by_its_name() {
+    crate::test_support::isolate_state_dir();
+    let tree = concinnity_testing::TempTree::new();
+    let path = tree.path().join("world.jsonl");
+    write(&path, &[box_mesh(), prop_at(1.0)]);
+    let (mut world, mut reload) = running_with_draws(&path);
+
+    write(&path, &[box_mesh(), prop_at(1.0), crate_at(2.0)]);
+    assert!(reload.reload(&mut world, None).is_none());
+    let id = live_id(&reload, "crate");
+    assert_eq!(asset_id::lookup("crate"), Some(id));
+    write(&path, &[box_mesh(), prop_at(1.0), crate_at(3.0)]);
+    assert!(reload.reload(&mut world, None).is_none());
+    assert_eq!(crate_position(&world, &reload), [3.0, 0.0, 0.0]);
+}
+
+#[test]
+fn a_prop_whose_mesh_is_not_drawn_restarts_the_world() {
+    crate::test_support::isolate_state_dir();
+    let tree = concinnity_testing::TempTree::new();
+    let path = tree.path().join("world.jsonl");
+    let ball = json!(["ProceduralMesh", {"$id": "ball", "generator": "sphere"}]);
+    let on_ball = json!(["Prop", {"mesh": "ball"}]);
+    write(&path, &[box_mesh(), prop_at(1.0)]);
+    let (mut world, mut reload) = running_with_draws(&path);
+    // A new mesh is not loaded.
+    write(
+        &path,
+        &[box_mesh(), ball.clone(), prop_at(1.0), on_ball.clone()],
+    );
+    assert!(reload.reload(&mut world, None).is_some());
+
+    // A loaded mesh no running prop draws has no draws to copy.
+    write(&path, &[box_mesh(), ball.clone(), prop_at(1.0)]);
+    let (mut world, mut reload) = running_with_draws(&path);
+    write(&path, &[box_mesh(), ball, prop_at(1.0), on_ball]);
+    assert!(reload.reload(&mut world, None).is_some());
+}
+
+#[test]
+fn without_a_renderer_an_added_prop_restarts_the_world() {
+    crate::test_support::isolate_state_dir();
+    let tree = concinnity_testing::TempTree::new();
+    let path = tree.path().join("world.jsonl");
+    write(&path, &props_at(&[1.0]));
+    let (mut world, mut reload) = running(&path);
+    write(&path, &props_at(&[1.0, 2.0]));
+    assert!(reload.reload(&mut world, None).is_some());
+}
+
+// A story edited after a prop was inserted above it names the running world's
+// scaffold, not the ids the save compiled to.
+#[test]
+fn a_story_edited_after_an_insert_names_the_running_scaffold() {
+    crate::test_support::isolate_state_dir();
+    let tree = concinnity_testing::TempTree::new();
+    let page = |text: &str| format!("---\ntitle: Tale\n---\n\n# start\n\n{text}\n");
+    let md = tree.write("tale.md", page("Hello there."));
+    let path = tree.path().join("world.jsonl");
+    let story = json!(["StoryImport", {"$id": "tale", "source": md.to_str().unwrap()}]);
+    write(&path, &[box_mesh(), prop_at(1.0), story.clone()]);
+    let (mut world, mut reload) = running_with_draws(&path);
+    let screen = |story: &Story| story.scaffold.screen.map(Ref::id);
+    let running = screen(world.query::<Story>().next().unwrap());
+    assert!(running.is_some());
+
+    write(&path, &[box_mesh(), prop_at(0.5), prop_at(1.0), story]);
+    assert!(reload.reload(&mut world, None).is_none());
+    std::fs::write(&md, page("Hello again.")).unwrap();
+    assert!(reload.reload(&mut world, None).is_none());
+    let mut cursor = EventCursor::default();
+    let sent: Vec<_> = world
+        .events::<StoryReload>()
+        .unwrap()
+        .read(&mut cursor)
+        .map(|e| screen(&e.story))
+        .collect();
+    assert_eq!(sent, [running]);
+}
+
+// After an addition or a removal, each entry's name finds its running id, and
+// the renamed table is reported once.
+#[test]
+fn names_follow_the_running_ids() {
+    crate::test_support::isolate_state_dir();
+    let tree = concinnity_testing::TempTree::new();
+    let path = tree.path().join("world.jsonl");
+    write(&path, &[box_mesh(), prop_at(1.0), crate_at(2.0)]);
+    let (mut world, mut reload) = running_with_draws(&path);
+    let crate_id = live_id(&reload, "crate");
+
+    write(&path, &[box_mesh(), prop_at(1.0), crate_at(3.0)]);
+    assert!(reload.reload(&mut world, None).is_none());
+    assert!(!reload.take_renamed(), "an edit renames nothing");
+
+    write(&path, &[box_mesh(), crate_at(3.0), prop_at(4.0)]);
+    assert!(reload.reload(&mut world, None).is_none());
+    assert!(reload.take_renamed());
+    assert!(!reload.take_renamed());
+    assert_eq!(asset_id::lookup("crate"), Some(crate_id));
+    let live = reload.live.as_ref().unwrap();
+    for (asset, &id) in live.assets.iter().zip(&live.ids) {
+        assert_eq!(asset_id::lookup(&asset.id), Some(id), "{}", asset.id);
+    }
+}
+
+// A model prop inserted ahead of its Model entry draws the running model.
+#[test]
+fn a_model_prop_added_ahead_of_its_model_takes_the_running_model() {
+    crate::test_support::isolate_state_dir();
+    let tree = concinnity_testing::TempTree::new();
+    let path = tree.path().join("world.jsonl");
+    let model = json!(["Model", {"$id": "kit", "meshes": [{"mesh": "box"}]}]);
+    let on_kit = |x: f32| json!(["Prop", {"model": "kit", "position": [x, 0.0, 0.0]}]);
+    write(&path, &[box_mesh(), on_kit(1.0), model.clone()]);
+    let (mut world, mut reload) = running_with_draws(&path);
+    let kit = live_id(&reload, "kit");
+
+    write(&path, &[box_mesh(), on_kit(0.5), on_kit(1.0), model]);
+    assert!(reload.reload(&mut world, None).is_none());
+    assert_ne!(
+        live_id(&reload, "kit").0,
+        3,
+        "the save compiled kit elsewhere"
+    );
+    let models: Vec<_> = world
+        .query::<ModelRenderer>()
+        .map(|renderer| renderer.model)
+        .collect();
+    assert_eq!(models, [kit, kit]);
 }

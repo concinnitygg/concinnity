@@ -5,6 +5,7 @@
 
 pub mod draw;
 pub mod material;
+pub mod placement;
 pub mod planet;
 pub mod shape;
 

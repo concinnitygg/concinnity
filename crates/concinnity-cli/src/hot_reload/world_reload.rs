@@ -1,8 +1,14 @@
 //! A world-file save, brought to the running world. The save compiles in
-//! memory, and a failure keeps the running world. Each changed entry goes to
-//! the applier for its type; an edit any applier cannot take restarts the world
-//! from the compile instead.
+//! memory, and a failure keeps the running world. Each edited, added or removed
+//! entry goes to the applier for its type; a change no applier can take
+//! restarts the world from the compile instead.
+//!
+//! The compile numbers its asset ids by position, so after an addition or a
+//! removal they no longer match the running world's. Each entry keeps the id
+//! the running world gave it, an added one is given a new one, and the running
+//! thread's name table is rewritten to match.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,11 +18,10 @@ use concinnity_cook::authoring::world::WorldJsonlAsset;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::ecs::World;
 use concinnity_engine::ecs::asset_id::AssetId;
-use concinnity_engine::render::world_load::source_maps::ProceduralMeshSourceMap;
-use concinnity_host::thread::asset_id::BuildTables;
+use concinnity_host::thread::asset_id::{self, BuildTables};
 
-use super::appliers::{Edit, applier};
-use super::world_diff::{Change, diff};
+use super::appliers::{Addition, Edit, LiveIds, MeshDraws, Removal, adder, applier, remover};
+use super::world_diff::{Change, changes, keeps_order, pair};
 use crate::run::Replacement;
 
 /// What a save asks of the running world.
@@ -24,8 +29,8 @@ use crate::run::Replacement;
 pub(super) enum Plan {
     /// Nothing the running world was built from changed.
     Unchanged,
-    /// Apply each entry at these positions, the same in both worlds.
-    InPlace(Vec<usize>),
+    /// Apply each change in place.
+    InPlace(Vec<Change>),
     /// Restart the world from the compile.
     Reload(Fallback),
 }
@@ -37,7 +42,7 @@ pub(super) enum Fallback {
     Removed(RegisteredType, String),
     Unhandled(RegisteredType, String),
     Refused(RegisteredType, String, String),
-    // Entries moved, so the two worlds' asset ids no longer line up.
+    // Entries moved, so the two worlds' resource handles may not line up.
     Moved,
     // What the running world was built from is not known.
     Untracked,
@@ -60,39 +65,50 @@ impl fmt::Display for Fallback {
     }
 }
 
-/// Decide what the changes between `old` and `new` ask of the running world:
-/// an addition or removal, or an edit no applier takes, restarts it.
+/// Decide what the changes between `old` and `new` ask of the running world,
+/// given which old entry each new one continues: a change no applier takes, or
+/// entries that changed order, restarts it.
 pub(super) fn plan(
     changes: &[Change],
+    pairs: &[Option<usize>],
     old: &[WorldJsonlAsset],
     new: &[WorldJsonlAsset],
-    handles: impl Fn(RegisteredType) -> bool,
+    takes: impl Fn(RegisteredType, &Change) -> bool,
 ) -> Plan {
     if changes.is_empty() {
         return Plan::Unchanged;
     }
-    let mut in_place = Vec::new();
     for change in changes {
-        match *change {
-            Change::Added { new: n } => {
-                return Plan::Reload(Fallback::Added(new[n].asset_type, new[n].id.clone()));
+        let (ty, id) = match *change {
+            Change::Removed { old: o } => (old[o].asset_type, &old[o].id),
+            Change::Added { new: n } | Change::Changed { new: n, .. } => {
+                (new[n].asset_type, &new[n].id)
             }
-            Change::Removed { old: o } => {
-                return Plan::Reload(Fallback::Removed(old[o].asset_type, old[o].id.clone()));
-            }
-            Change::Changed { new: n, .. } if !handles(new[n].asset_type) => {
-                return Plan::Reload(Fallback::Unhandled(new[n].asset_type, new[n].id.clone()));
-            }
-            Change::Changed { old: o, new: n } if o == n => in_place.push(n),
-            Change::Changed { .. } => return Plan::Reload(Fallback::Moved),
+        };
+        if !takes(ty, change) {
+            let id = id.clone();
+            return Plan::Reload(match change {
+                Change::Added { .. } => Fallback::Added(ty, id),
+                Change::Removed { .. } => Fallback::Removed(ty, id),
+                Change::Changed { .. } => Fallback::Unhandled(ty, id),
+            });
         }
     }
-    // Ids and resource handles follow the entries' order, so only then do
-    // the compiled world's line up with the running world's.
-    if !old.iter().map(|a| &a.id).eq(new.iter().map(|a| &a.id)) {
+    // Resource handles follow the entries' order, so only then do the
+    // compiled world's line up with the running world's.
+    if !keeps_order(pairs) {
         return Plan::Reload(Fallback::Moved);
     }
-    Plan::InPlace(in_place)
+    Plan::InPlace(changes.to_vec())
+}
+
+// Whether an applier takes `change` to an entry of type `ty`.
+fn takes(ty: RegisteredType, change: &Change) -> bool {
+    match change {
+        Change::Added { .. } => adder(ty).is_some(),
+        Change::Removed { .. } => remover(ty).is_some(),
+        Change::Changed { .. } => applier(ty).is_some(),
+    }
 }
 
 /// The expanded entries a world was built from, in asset-id order. A build
@@ -105,9 +121,35 @@ pub(crate) struct BuiltFrom(pub(crate) Vec<WorldJsonlAsset>);
 /// from.
 pub(super) struct WorldReload {
     path: PathBuf,
-    // Entry `i` is the one the running world built the entity with asset id
-    // `i` from.
-    live: Option<Vec<WorldJsonlAsset>>,
+    live: Option<Live>,
+    // Whether a save renamed the running world's entries since last asked.
+    renamed: bool,
+}
+
+// The entries the running world was built from, in file order, with the asset
+// id the running world knows each by.
+#[derive(Debug)]
+struct Live {
+    assets: Vec<WorldJsonlAsset>,
+    ids: Vec<AssetId>,
+}
+
+impl Live {
+    // Whether each entry's name finds its running id.
+    fn named(&self) -> bool {
+        self.ids
+            .iter()
+            .zip(&self.assets)
+            .all(|(&id, asset)| id.is_minted() || asset_id::lookup(&asset.id) == Some(id))
+    }
+
+    // A world fresh from a build, whose ids are the entries' positions.
+    fn built(assets: Vec<WorldJsonlAsset>) -> Self {
+        let ids = (0..assets.len())
+            .map(|i| AssetId(u32::saturating_from(i)))
+            .collect();
+        Self { assets, ids }
+    }
 }
 
 // A save compiled in memory.
@@ -119,58 +161,85 @@ struct Compiled {
 
 impl WorldReload {
     pub(super) fn new(path: PathBuf) -> Self {
-        Self { path, live: None }
+        Self {
+            path,
+            live: None,
+            renamed: false,
+        }
+    }
+
+    /// Whether a save has renamed the running world's entries since the last
+    /// call, so a cached copy of the name table is stale.
+    pub(super) fn take_renamed(&mut self) -> bool {
+        std::mem::take(&mut self.renamed)
     }
 
     /// Take what the running `world` was built from, when its build left it
     /// there: once at launch and again after each restart.
     pub(super) fn adopt(&mut self, world: &mut World) {
         if let Some(BuiltFrom(assets)) = world.remove_resource::<BuiltFrom>() {
-            self.live = Some(assets);
+            self.live = Some(Live::built(assets));
         }
     }
 
     /// Bring the running `world` up to the file as saved. Returns the world to
-    /// restart with when an edit cannot apply in place.
+    /// restart with when a change cannot apply in place.
     pub(super) fn reload(
         &mut self,
         world: &mut World,
-        mut procedural_meshes: Option<&mut ProceduralMeshSourceMap>,
+        mut mesh_draws: Option<MeshDraws<'_>>,
     ) -> Option<Replacement> {
         let compiled = self.compile()?;
         let Some(live) = self.live.as_mut() else {
             return Some(restart(compiled, None, &Fallback::Untracked, true));
         };
-        let changes = diff(live, &compiled.assets);
-        let handles = |ty| applier(ty).is_some();
-        let fallback = match plan(&changes, live, &compiled.assets, handles) {
+        let pairs = pair(&live.assets, &compiled.assets);
+        let changes = changes(&live.assets, &compiled.assets, &pairs);
+        let fallback = match plan(&changes, &pairs, &live.assets, &compiled.assets, takes) {
             Plan::Unchanged => return None,
             Plan::Reload(fallback) => fallback,
-            Plan::InPlace(changed) => {
-                match apply_all(world, &compiled, live, &changed, &mut procedural_meshes) {
+            Plan::InPlace(changes) => {
+                let ids = live_ids(&pairs, &live.ids, first_unnamed(&live.ids));
+                match apply_all(world, &compiled, live, &ids, &changes, &mut mesh_draws) {
                     Ok(()) => {
                         tracing::info!(
                             "world reload: applied {} change(s) in place",
-                            changed.len()
+                            changes.len()
                         );
-                        for i in changed {
-                            live[i] = compiled.assets[i].clone();
+                        let next = Live {
+                            assets: compiled.assets,
+                            ids,
+                        };
+                        if !next.named() {
+                            rename(&live.ids, &next);
+                            self.renamed = true;
                         }
+                        *live = next;
                         return None;
                     }
                     Err(fallback) => fallback,
                 }
             }
         };
-        if touches(&changes, live, &compiled.assets, RegisteredType::Window) {
+        if touches(
+            &changes,
+            &live.assets,
+            &compiled.assets,
+            RegisteredType::Window,
+        ) {
             tracing::warn!(
                 "world reload: the Window changed, but the open window keeps its size, title and mode"
             );
         }
-        let camera_edited = touches(&changes, live, &compiled.assets, RegisteredType::Camera3D);
+        let camera_edited = touches(
+            &changes,
+            &live.assets,
+            &compiled.assets,
+            RegisteredType::Camera3D,
+        );
         Some(restart(
             compiled,
-            Some(live.clone()),
+            Some(live.assets.clone()),
             &fallback,
             !camera_edited,
         ))
@@ -211,31 +280,120 @@ fn restart(
     Replacement::new(world, compiled.tables, keeps_camera, previous)
 }
 
-// Apply each changed entry at `changed`, stopping at the first one refused.
+// The running world's id for each saved entry: the one the entry it continues
+// has, else the next of the ids from `first_fresh` on.
+fn live_ids(pairs: &[Option<usize>], old_ids: &[AssetId], first_fresh: u32) -> Vec<AssetId> {
+    let mut fresh = first_fresh;
+    let mut next_fresh = || {
+        let id = AssetId(fresh);
+        fresh = fresh.saturating_add(1);
+        id
+    };
+    pairs
+        .iter()
+        .map(|pair| pair.map_or_else(&mut next_fresh, |o| old_ids[o]))
+        .collect()
+}
+
+// The first id past every name the running thread's table holds and every
+// entry's id, so a new one names nothing yet.
+fn first_unnamed(ids: &[AssetId]) -> u32 {
+    let past_entries = ids
+        .iter()
+        .filter(|id| !id.is_minted())
+        .map(|id| id.0.saturating_add(1))
+        .max()
+        .unwrap_or(0);
+    u32::saturating_from(asset_id::name_table().len()).max(past_entries)
+}
+
+// Rewrite the running thread's name table for the entries in `live`, whose
+// ids were `old_ids`: each entry's name now finds its running id. Names that
+// were never an entry's (an instance a tool spawned) keep theirs.
+fn rename(old_ids: &[AssetId], live: &Live) {
+    let old_ids: HashSet<AssetId> = old_ids.iter().copied().collect();
+    let mut pairs: Vec<(u32, String)> = asset_id::name_table()
+        .into_iter()
+        .enumerate()
+        .map(|(id, name)| (u32::saturating_from(id), name))
+        .filter(|(id, name)| !name.is_empty() && !old_ids.contains(&AssetId(*id)))
+        .collect();
+    pairs.extend(
+        live.ids
+            .iter()
+            .zip(&live.assets)
+            .filter(|(id, _)| !id.is_minted())
+            .map(|(id, asset)| (id.0, asset.id.clone())),
+    );
+    asset_id::current_tables().assign_names(&pairs);
+}
+
+// Apply each change, stopping at the first one refused. `ids` is the running
+// world's id for each saved entry.
 fn apply_all(
     world: &mut World,
     compiled: &Compiled,
-    live: &[WorldJsonlAsset],
-    changed: &[usize],
-    procedural_meshes: &mut Option<&mut ProceduralMeshSourceMap>,
+    live: &Live,
+    ids: &[AssetId],
+    changes: &[Change],
+    mesh_draws: &mut Option<MeshDraws<'_>>,
 ) -> Result<(), Fallback> {
-    for &i in changed {
-        let new = &compiled.assets[i];
-        let Some(apply) = applier(new.asset_type) else {
-            return Err(Fallback::Unhandled(new.asset_type, new.id.clone()));
-        };
-        let mut edit = Edit {
-            world: &mut *world,
-            built: &compiled.world,
-            id: AssetId(u32::saturating_from(i)),
-            old: &live[i],
-            new,
-            assets: &compiled.assets,
-            procedural_meshes: procedural_meshes.as_deref_mut(),
-        };
-        apply(&mut edit).map_err(|why| Fallback::Refused(new.asset_type, new.id.clone(), why))?;
+    // The saved entries' ids in the compiled world are their positions.
+    let built_id = |n: usize| AssetId(u32::saturating_from(n));
+    let live_ids = LiveIds(ids);
+    for change in changes {
+        match *change {
+            Change::Removed { old: o } => {
+                let old = &live.assets[o];
+                let remove = remover(old.asset_type)
+                    .ok_or_else(|| Fallback::Removed(old.asset_type, old.id.clone()))?;
+                let mut removal = Removal {
+                    world: &mut *world,
+                    live_id: live.ids[o],
+                    old,
+                    assets: &compiled.assets,
+                    mesh_draws: mesh_draws.as_mut().map(MeshDraws::reborrow),
+                };
+                remove(&mut removal).map_err(|why| refused(old, why))?;
+            }
+            Change::Added { new: n } => {
+                let new = &compiled.assets[n];
+                let add = adder(new.asset_type)
+                    .ok_or_else(|| Fallback::Added(new.asset_type, new.id.clone()))?;
+                let mut addition = Addition {
+                    world: &mut *world,
+                    built: &compiled.world,
+                    built_id: built_id(n),
+                    live_id: ids[n],
+                    live_ids,
+                    mesh_draws: mesh_draws.as_mut().map(MeshDraws::reborrow),
+                };
+                add(&mut addition).map_err(|why| refused(new, why))?;
+            }
+            Change::Changed { old: o, new: n } => {
+                let new = &compiled.assets[n];
+                let apply = applier(new.asset_type)
+                    .ok_or_else(|| Fallback::Unhandled(new.asset_type, new.id.clone()))?;
+                let mut edit = Edit {
+                    world: &mut *world,
+                    built: &compiled.world,
+                    built_id: built_id(n),
+                    live_id: live.ids[o],
+                    live_ids,
+                    old: &live.assets[o],
+                    new,
+                    assets: &compiled.assets,
+                    mesh_draws: mesh_draws.as_mut().map(MeshDraws::reborrow),
+                };
+                apply(&mut edit).map_err(|why| refused(new, why))?;
+            }
+        }
     }
     Ok(())
+}
+
+fn refused(asset: &WorldJsonlAsset, why: String) -> Fallback {
+    Fallback::Refused(asset.asset_type, asset.id.clone(), why)
 }
 
 // Whether any of `changes` is to an entry of type `ty`.

@@ -37,9 +37,10 @@ fn resolve_target(ctx: &PipelineContext<'_>, target: EntityTarget) -> Option<Ent
     }
 }
 
-// Allocate a draw slot and record the backend clone for it. The GPU copy
-// applies when the frame's ops replay; a failed clone leaves a hidden slot.
-fn record_clone_static(
+/// Allocate a draw slot and record the backend clone of `src` into it at
+/// `model`. The GPU copy applies when the frame's ops replay; a failed clone
+/// leaves a hidden slot.
+pub(crate) fn record_clone_static(
     ops: &mut RenderOps,
     slots: &mut RenderSlots,
     src: DrawIndex,

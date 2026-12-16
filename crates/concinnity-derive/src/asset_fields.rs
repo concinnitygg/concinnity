@@ -70,8 +70,14 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     let mut changes = Vec::new();
     let mut live_keys = Vec::new();
     let mut live_copies = Vec::new();
+    let mut remaps = Vec::new();
     for AuthoredField { field, key, .. } in &authored {
         let ty = &field.ty;
+        let ident = &field.ident;
+        remaps.push(quote! {
+            (&&&::concinnity_engine::ecs::asset_fields::probe::Field::<#ty>::new(&mut self.#ident))
+                .remap(map);
+        });
         let asset = asset_attrs(&field.attrs)?;
         let owned = asset.owned_file;
         let file = asset.file || owned;
@@ -82,7 +88,6 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
                     "a section field is neither a parameter nor flattened",
                 ));
             }
-            let ident = &field.ident;
             clamps.push(quote! {
                 let mut nested = #fields_path::ClampedParams::new();
                 #fields_path::AssetFields::clamp_params(&mut self.#ident, &mut nested);
@@ -105,7 +110,6 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
                     "a flattened field cannot be a parameter",
                 ));
             }
-            let ident = &field.ident;
             let meta = asset.meta_expr();
             params.push(quote!((#key, #meta)));
             if asset.is_ranged() {
@@ -217,6 +221,24 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
             }
         }
     };
+    // A schema with no authored fields holds no ids.
+    let remap_item = if remaps.is_empty() {
+        quote!()
+    } else {
+        quote! {
+            fn remap_ids(
+                &mut self,
+                map: &mut dyn ::core::ops::FnMut(::concinnity_engine::ecs::asset_id::AssetId)
+                    -> ::concinnity_engine::ecs::asset_id::AssetId,
+            ) {
+                #[allow(unused_imports)]
+                use ::concinnity_engine::ecs::asset_fields::probe::{
+                    RemapNested as _, RemapNothing as _, RemapReference as _,
+                };
+                #(#remaps)*
+            }
+        }
+    };
     let change_item = if changes.is_empty() {
         quote!()
     } else {
@@ -249,6 +271,7 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
             }
             #clamp_item
             #change_item
+            #remap_item
         }
         #schema
         #twin
@@ -276,7 +299,7 @@ mod tests {
                 pose: Pose,
             }
         });
-        assert!(!out.contains("AssetId"), "{out}");
+        assert!(!out.contains("self . asset_id"), "{out}");
         assert!(out.contains("Probe :: < Vec < Node > >"), "{out}");
         assert!(out.contains("Some (\"do\")"), "{out}");
         assert!(out.contains("Some (\"type\")"), "{out}");
@@ -287,6 +310,29 @@ mod tests {
             "{out}"
         );
         assert_eq!(out.matches(". collect (").count(), 3, "{out}");
+    }
+
+    #[test]
+    fn every_authored_field_has_its_ids_renamed_once() {
+        let out = expanded(&syn::parse_quote! {
+            struct S {
+                #[serde(skip)]
+                runtime: Ref<Thing>,
+                target: Ref<Thing>,
+                #[serde(flatten)]
+                pose: Pose,
+            }
+        });
+        assert!(
+            out.contains("Field :: < Ref < Thing > > :: new (& mut self . target)"),
+            "{out}"
+        );
+        assert!(
+            out.contains("Field :: < Pose > :: new (& mut self . pose)"),
+            "{out}"
+        );
+        assert!(!out.contains("self . runtime"), "{out}");
+        assert_eq!(out.matches(". remap (map)").count(), 2, "{out}");
     }
 
     #[test]
@@ -416,6 +462,7 @@ mod tests {
     fn a_fieldless_schema_touches_no_probe() {
         let out = expanded(&syn::parse_quote! { struct NoArgs {} });
         assert!(!out.contains("Probe"), "{out}");
+        assert!(!out.contains("fn remap_ids"), "{out}");
     }
 
     #[test]

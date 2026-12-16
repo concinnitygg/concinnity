@@ -12,13 +12,13 @@ pub(super) fn directional(edit: &mut Edit<'_>) -> Result<(), String> {
     if !live_lighting::is_available(edit.world) {
         return Err("the renderer cannot take new lights".to_string());
     }
-    let light = *edit
-        .built
-        .get_by_id::<DirectionalLight>(edit.id)
+    let light: DirectionalLight = edit
+        .live_ids
+        .component(edit.built, edit.built_id)
         .ok_or("the saved world has no such light")?;
     *edit
         .world
-        .get_mut_by_id::<DirectionalLight>(edit.id)
+        .get_mut_by_id::<DirectionalLight>(edit.live_id)
         .ok_or("the running world has no such light")? = light;
     let lights: Vec<DirectionalLight> = edit.world.query::<DirectionalLight>().copied().collect();
     if live_lighting::apply_directional_lights(edit.world, &lights) {

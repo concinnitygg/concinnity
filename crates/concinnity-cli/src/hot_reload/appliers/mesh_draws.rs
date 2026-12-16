@@ -1,0 +1,112 @@
+//! Which draws show each reloadable mesh, kept in step as props are added and
+//! removed, so a later mesh reload reaches a copied draw and skips a retired
+//! one.
+
+use concinnity_engine::gfx::render_types::DrawIndex;
+use concinnity_engine::render::world_load::source_maps::{MeshSourceMap, ProceduralMeshSourceMap};
+
+/// The renderer's mesh catalogs, file-backed and procedural.
+pub(in crate::hot_reload) struct MeshDraws<'a> {
+    pub(in crate::hot_reload) files: &'a mut MeshSourceMap,
+    pub(in crate::hot_reload) procedural: &'a mut ProceduralMeshSourceMap,
+}
+
+impl MeshDraws<'_> {
+    pub(in crate::hot_reload) fn reborrow(&mut self) -> MeshDraws<'_> {
+        MeshDraws {
+            files: self.files,
+            procedural: self.procedural,
+        }
+    }
+
+    /// List each draw in `copies` wherever the draw at the same position in
+    /// `sources` is listed.
+    pub(super) fn copy(&mut self, sources: &[DrawIndex], copies: &[DrawIndex]) {
+        let lists = self
+            .files
+            .entries
+            .iter_mut()
+            .map(|e| &mut e.draw_indices)
+            .chain(
+                self.procedural
+                    .entries
+                    .iter_mut()
+                    .map(|e| &mut e.draw_indices),
+            );
+        for draws in lists {
+            for (source, &copy) in sources.iter().zip(copies) {
+                if draws.contains(source) {
+                    draws.push(copy);
+                }
+            }
+        }
+    }
+
+    /// Drop `retired` from every list.
+    pub(super) fn forget(&mut self, retired: &[DrawIndex]) {
+        for e in &mut self.files.entries {
+            e.draw_indices.retain(|d| !retired.contains(d));
+        }
+        for e in &mut self.procedural.entries {
+            e.draw_indices.retain(|d| !retired.contains(d));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use concinnity_engine::components::ProceduralMesh;
+    use concinnity_engine::render::world_load::source_maps::{
+        MeshSourceEntry, ProceduralMeshSourceEntry,
+    };
+
+    use super::*;
+
+    fn lists() -> (MeshSourceMap, ProceduralMeshSourceMap) {
+        let mut files = MeshSourceMap::default();
+        files.entries.push(MeshSourceEntry {
+            source: "crate.glb".to_string(),
+            primitive_index: 0,
+            lod_levels: 1,
+            lod_distances: Vec::new(),
+            draw_indices: vec![DrawIndex(0), DrawIndex(1)],
+        });
+        let mut procedural = ProceduralMeshSourceMap::default();
+        procedural.entries.push(ProceduralMeshSourceEntry {
+            name: "box".to_string(),
+            args: ProceduralMesh::default(),
+            draw_indices: vec![DrawIndex(2)],
+        });
+        (files, procedural)
+    }
+
+    #[test]
+    fn a_copy_is_listed_with_the_draw_it_copies() {
+        let (mut files, mut procedural) = lists();
+        let mut draws = MeshDraws {
+            files: &mut files,
+            procedural: &mut procedural,
+        };
+        draws.copy(&[DrawIndex(1), DrawIndex(2)], &[DrawIndex(7), DrawIndex(8)]);
+        assert_eq!(
+            files.entries[0].draw_indices,
+            [DrawIndex(0), DrawIndex(1), DrawIndex(7)]
+        );
+        assert_eq!(
+            procedural.entries[0].draw_indices,
+            [DrawIndex(2), DrawIndex(8)]
+        );
+    }
+
+    #[test]
+    fn a_retired_draw_leaves_every_list() {
+        let (mut files, mut procedural) = lists();
+        MeshDraws {
+            files: &mut files,
+            procedural: &mut procedural,
+        }
+        .forget(&[DrawIndex(0), DrawIndex(2)]);
+        assert_eq!(files.entries[0].draw_indices, [DrawIndex(1)]);
+        assert!(procedural.entries[0].draw_indices.is_empty());
+    }
+}

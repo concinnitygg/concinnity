@@ -11,10 +11,11 @@ use crate::hot_reload::apply::{self, MeshSlots, Tally};
 use crate::hot_reload::state::DecodedMesh;
 
 pub(super) fn apply(edit: &mut Edit<'_>) -> Result<(), String> {
-    let meshes = edit
-        .procedural_meshes
-        .as_deref_mut()
-        .ok_or("no renderer captured its draws")?;
+    let meshes = &mut *edit
+        .mesh_draws
+        .as_mut()
+        .ok_or("no renderer captured its draws")?
+        .procedural;
     // A mesh no draw shows has nothing to update.
     let Some(entry_idx) = meshes.entries.iter().position(|e| e.name == edit.new.id) else {
         return Ok(());
@@ -23,8 +24,11 @@ pub(super) fn apply(edit: &mut Edit<'_>) -> Result<(), String> {
         .backend
         .ok_or("no renderer to take its geometry")?;
     regenerate(meshes, entry_idx, &edit.new.args, backend)?;
-    if let Some(args) = edit.built.get_by_id::<ProceduralMesh>(edit.id) {
-        meshes.entries[entry_idx].args = args.clone();
+    if let Some(args) = edit
+        .live_ids
+        .component::<ProceduralMesh>(edit.built, edit.built_id)
+    {
+        meshes.entries[entry_idx].args = args;
     }
     Ok(())
 }
