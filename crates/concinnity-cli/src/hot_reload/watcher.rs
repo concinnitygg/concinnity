@@ -1,8 +1,6 @@
 //! Filesystem watcher: subscribes to the parent directories of every captured
 //! source path and raises the matching reload signal on a relevant change.
 
-use concinnity_cook::authoring::world::parse_entry;
-use concinnity_cook::build_only::include::resolve_includes;
 use concinnity_engine::ecs::asset_id::AssetId;
 use concinnity_runtime::live_edit::hot_reload_sources::HotReloadSources;
 use notify::{Event, EventKind, RecursiveMode, Watcher};
@@ -13,6 +11,7 @@ use std::sync::Arc;
 use super::files::FileIndex;
 use super::signals::ReloadSignals;
 use super::watch_dirs::WatchDirs;
+use super::world_files::world_dirs;
 
 // Spawn the watcher. Only modify/create/remove events of relevant extensions
 // raise a signal.
@@ -20,7 +19,7 @@ pub(super) fn spawn_watcher(
     sources: &HotReloadSources,
     world_jsonl_path: Option<&Path>,
     signals: Arc<ReloadSignals>,
-) -> Option<notify::RecommendedWatcher> {
+) -> Option<DirWatch> {
     // Procedural meshes are generated, not sourced from a file, so they have no
     // directory to watch.
     let HotReloadSources {
@@ -36,7 +35,7 @@ pub(super) fn spawn_watcher(
     } = sources;
     let shader_files = super::shader::file_index(shaders);
     let sdf_files = super::sdf::file_index(sdf_fields);
-    let mut watcher = match notify::recommended_watcher(move |res: notify::Result<Event>| {
+    let watcher = match notify::recommended_watcher(move |res: notify::Result<Event>| {
         let event = match res {
             Ok(e) => e,
             Err(e) => {
@@ -83,47 +82,51 @@ pub(super) fn spawn_watcher(
         dirs.insert(dir);
     }
     if let Some(path) = world_jsonl_path {
-        if let Some(parent) = path.parent() {
-            // An empty parent means the path was already a bare filename in
-            // CWD; subscribe to "." in that case so the same `notify` events
-            // fire as for any directoried path.
-            let dir = if parent.as_os_str().is_empty() {
-                PathBuf::from(".")
-            } else {
-                parent.to_path_buf()
-            };
-            dirs.insert(dir);
-        }
-        // The world's StoryImport sources: a `.md` save in one of these
-        // directories re-expands the stories in place.
-        dirs.extend(story_source_dirs(path));
+        dirs.extend(world_dirs(path, crate::project::content_root().as_deref()));
     }
-    let mut any_watched = false;
-    for dir in dirs {
-        match watcher.watch(&dir, RecursiveMode::NonRecursive) {
-            Ok(()) => {
-                tracing::info!(
-                    "asset hot-reload: watching {} for asset source changes",
-                    dir.display()
-                );
-                any_watched = true;
+    let mut watch = DirWatch {
+        watcher,
+        dirs: BTreeSet::new(),
+    };
+    watch.add(dirs);
+    // None of the directories could be watched (likely a packaged binary run
+    // from outside its checkout). The `reload-shaders` verb still works.
+    (!watch.dirs.is_empty()).then_some(watch)
+}
+
+// A live watcher and the directories it is subscribed to. Events stop when it
+// drops.
+pub(super) struct DirWatch {
+    watcher: notify::RecommendedWatcher,
+    dirs: BTreeSet<PathBuf>,
+}
+
+impl DirWatch {
+    // Subscribe to each of `dirs` not already watched. One that cannot be
+    // watched is left out, so a later call tries it again.
+    pub(super) fn add(&mut self, dirs: BTreeSet<PathBuf>) {
+        for dir in dirs {
+            if self.dirs.contains(&dir) {
+                continue;
             }
-            Err(e) => {
-                tracing::warn!(
-                    "asset hot-reload: failed to watch {} ({}); assets sourced from \
-                     that directory will need a manual `reload-assets` to refresh",
-                    dir.display(),
-                    e
-                );
+            match self.watcher.watch(&dir, RecursiveMode::NonRecursive) {
+                Ok(()) => {
+                    tracing::info!(
+                        "asset hot-reload: watching {} for asset source changes",
+                        dir.display()
+                    );
+                    self.dirs.insert(dir);
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        "asset hot-reload: failed to watch {} ({}); assets sourced from \
+                         that directory will need a manual `reload-assets` to refresh",
+                        dir.display(),
+                        e
+                    );
+                }
             }
         }
-    }
-    if any_watched {
-        Some(watcher)
-    } else {
-        // None of the directories could be watched (likely a packaged binary
-        // run from outside its checkout). The `reload-shaders` verb still works.
-        None
     }
 }
 
@@ -204,43 +207,6 @@ pub(super) fn route_event(
         "asset hot-reload: detected change to {:?}, scheduling {kind:?} reload",
         event.paths
     );
-}
-
-// The parent directories of every StoryImport source declared in the world
-// file or a file it includes, so the watcher hears `.md` saves. A malformed
-// line is skipped like the build would reject it later.
-pub(super) fn story_source_dirs(world_jsonl_path: &Path) -> BTreeSet<PathBuf> {
-    let mut dirs = BTreeSet::new();
-    let Ok(content) = std::fs::read_to_string(world_jsonl_path) else {
-        return dirs;
-    };
-    let lines: Vec<serde_json::Value> = content
-        .lines()
-        .filter_map(|line| parse_entry(line.trim()).ok())
-        .collect();
-    let world_file = Some(world_jsonl_path);
-    let root = crate::project::content_root();
-    let entries = resolve_includes(lines.clone(), world_file, root.as_deref()).unwrap_or(lines);
-    for entry in entries {
-        if entry.get("type").and_then(|t| t.as_str()) != Some("StoryImport") {
-            continue;
-        }
-        let Some(source) = entry
-            .get("args")
-            .and_then(|a| a.get("source"))
-            .and_then(|s| s.as_str())
-        else {
-            continue;
-        };
-        let path = concinnity_host::store::source::resolve(source, root.as_deref());
-        let parent = path.parent().unwrap_or_else(|| Path::new(""));
-        dirs.insert(if parent.as_os_str().is_empty() {
-            PathBuf::from(".")
-        } else {
-            parent.to_path_buf()
-        });
-    }
-    dirs
 }
 
 // Filter notify events to those that should trigger a reload, by extension.
