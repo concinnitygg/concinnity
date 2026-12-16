@@ -11,10 +11,12 @@ use concinnity_host::clock::Instant;
 use concinnity_host::store::paths::StateTree;
 use concinnity_host::sys::{cpu, memory};
 use concinnity_host::thread::jobs::{self, configure, pool};
+use concinnity_host::thread::set_current_thread_role;
 use std::path::{Path, PathBuf};
 
 use crate::ActiveRenderBackend;
 use crate::app::blob;
+use crate::app::budget::main_thread_role;
 use crate::app::render_mode;
 use crate::app::startup_error::StartupError;
 use crate::lend::SYSTEMS;
@@ -475,6 +477,28 @@ impl Runtime {
         self.status = RuntimeStatus::Created;
         // The new world decides for itself whether it opens a window.
         self.render_mode = None;
+    }
+
+    /// Whether `world` would draw on this build and machine, without loading
+    /// it, so a caller can turn away a world that would run in another mode
+    /// than the running one before tearing that one down.
+    pub fn would_render(&mut self, world: &World) -> bool {
+        self.choose_graphics_api();
+        render_mode::resolve_and_report(world).mode().renders()
+    }
+
+    /// Replace the running world with `world` and start it on the loop that
+    /// runs this one: the calling thread takes the role the new world asks for.
+    ///
+    /// # Errors
+    ///
+    /// As [`start`](Self::start). The failed world stays loaded, so a caller
+    /// can take back a backend it was handed.
+    pub fn restart_with(&mut self, world: World) -> Result<(), WorldError> {
+        self.load_world(world);
+        self.start()?;
+        set_current_thread_role(main_thread_role(&self.world));
+        Ok(())
     }
 
     /// Advance the world one frame, for a caller that drives its own outer

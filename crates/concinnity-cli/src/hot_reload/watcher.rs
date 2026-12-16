@@ -6,12 +6,16 @@ use concinnity_runtime::live_edit::hot_reload_sources::HotReloadSources;
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
-use super::files::FileIndex;
+use super::files::{FileIndex, normalize};
 use super::signals::ReloadSignals;
 use super::watch_dirs::WatchDirs;
-use super::world_files::world_dirs;
+use super::world_files::{WorldFiles, world_files};
+
+// The story sources the running world reads, which a `.md` save must be one of
+// to reload it. Updated as the world file's entries change.
+type StoryFiles = Arc<RwLock<BTreeSet<PathBuf>>>;
 
 // Spawn the watcher. Only modify/create/remove events of relevant extensions
 // raise a signal.
@@ -35,6 +39,8 @@ pub(super) fn spawn_watcher(
     } = sources;
     let shader_files = super::shader::file_index(shaders);
     let sdf_files = super::sdf::file_index(sdf_fields);
+    let stories = StoryFiles::default();
+    let read_stories = Arc::clone(&stories);
     let watcher = match notify::recommended_watcher(move |res: notify::Result<Event>| {
         let event = match res {
             Ok(e) => e,
@@ -43,7 +49,13 @@ pub(super) fn spawn_watcher(
                 return;
             }
         };
-        route_event(&event, &shader_files, &sdf_files, &signals);
+        let is_story = |path: &Path| {
+            read_stories
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(&normalize(path))
+        };
+        route_event(&event, &shader_files, &sdf_files, &is_story, &signals);
     }) {
         Ok(w) => w,
         Err(e) => {
@@ -81,14 +93,15 @@ pub(super) fn spawn_watcher(
     for dir in sdf_fields.watch_dirs(&root) {
         dirs.insert(dir);
     }
-    if let Some(path) = world_jsonl_path {
-        dirs.extend(world_dirs(path, crate::project::content_root().as_deref()));
-    }
     let mut watch = DirWatch {
         watcher,
         dirs: BTreeSet::new(),
+        stories,
     };
     watch.add(dirs);
+    if let Some(path) = world_jsonl_path {
+        watch.track(world_files(path, crate::project::content_root().as_deref()));
+    }
     // None of the directories could be watched (likely a packaged binary run
     // from outside its checkout). The `reload-shaders` verb still works.
     (!watch.dirs.is_empty()).then_some(watch)
@@ -99,9 +112,16 @@ pub(super) fn spawn_watcher(
 pub(super) struct DirWatch {
     watcher: notify::RecommendedWatcher,
     dirs: BTreeSet<PathBuf>,
+    stories: StoryFiles,
 }
 
 impl DirWatch {
+    // Watch what the world file reads, as its entries now name it.
+    pub(super) fn track(&mut self, files: WorldFiles) {
+        self.add(files.dirs);
+        *self.stories.write().unwrap_or_else(PoisonError::into_inner) = files.stories;
+    }
+
     // Subscribe to each of `dirs` not already watched. One that cannot be
     // watched is left out, so a later call tries it again.
     pub(super) fn add(&mut self, dirs: BTreeSet<PathBuf>) {
@@ -139,35 +159,42 @@ impl DirWatch {
 pub(super) enum ReloadKind {
     // `.hlsl`: recompile the Shaders and SdfVolumes reading the file.
     Shaders,
-    // `.jsonl`: the running file or one it includes.
+    // `.jsonl`, or a `.md` story source the world expands: the running file,
+    // one it includes or a story it imports.
     World,
-    // `.md`: re-expand the world's StoryImports and hand the fresh graphs to
-    // the running story system.
-    Stories,
     // `.glb` / `.png` / `.hdr` / `.cube` and the rest: decode the payloads
     // again, and the animation graph alongside them.
     Assets,
 }
 
 // The pass `event` kicks, or `None` when it is not a change worth reloading
-// for. Pure, so the routing is decided the same way whether it comes from a
-// live notify callback or a test.
-pub(super) fn classify_event(event: &Event) -> Option<ReloadKind> {
+// for. A `.md` file counts only when `is_story` says the world reads it, so a
+// note saved beside the world reloads nothing. Pure, so the routing is decided
+// the same way whether it comes from a live notify callback or a test.
+pub(super) fn classify_event(
+    event: &Event,
+    is_story: impl Fn(&Path) -> bool,
+) -> Option<ReloadKind> {
     if !is_asset_event(event) {
         return None;
     }
-    let has_ext = |matches: fn(&str) -> bool| {
-        event
-            .paths
-            .iter()
-            .any(|p| p.extension().and_then(|e| e.to_str()).is_some_and(matches))
+    let ext_is = |path: &Path, matches: fn(&str) -> bool| {
+        path.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(matches)
     };
+    let is_md = |e: &str| e.eq_ignore_ascii_case("md");
+    let mut paths = event
+        .paths
+        .iter()
+        .filter(|p| !ext_is(p, is_md) || is_story(p))
+        .peekable();
+    paths.peek()?;
+    let has_ext = |matches: fn(&str) -> bool| paths.clone().any(|p| ext_is(p, matches));
     Some(if has_ext(is_shader_extension) {
         ReloadKind::Shaders
-    } else if has_ext(|e| e.eq_ignore_ascii_case("jsonl")) {
+    } else if has_ext(|e| e.eq_ignore_ascii_case("jsonl") || e.eq_ignore_ascii_case("md")) {
         ReloadKind::World
-    } else if has_ext(|e| e.eq_ignore_ascii_case("md")) {
-        ReloadKind::Stories
     } else {
         ReloadKind::Assets
     })
@@ -180,9 +207,10 @@ pub(super) fn route_event(
     event: &Event,
     shader_files: &FileIndex<AssetId>,
     sdf_files: &FileIndex<String>,
+    is_story: &impl Fn(&Path) -> bool,
     signals: &ReloadSignals,
 ) {
-    let Some(kind) = classify_event(event) else {
+    let Some(kind) = classify_event(event, is_story) else {
         return;
     };
     match kind {
@@ -197,7 +225,6 @@ pub(super) fn route_event(
             signals.mark_sdf_volumes(volumes);
         }
         ReloadKind::World => signals.request_world(),
-        ReloadKind::Stories => signals.request_stories(),
         ReloadKind::Assets => {
             signals.request_assets();
             signals.request_animations();

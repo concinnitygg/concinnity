@@ -3040,9 +3040,17 @@ A shipped player has no API and cannot be inspected or driven remotely.
 ### 26.3 Hot reload
 
 In dev sessions a file watcher raises reload signals for textures, LUTs, environment
-maps, mesh payloads, procedural meshes, fog, animations, stories, world shaders, and
-SDF volumes, decoding off the main thread. Saves made before a frame takes a signal
-share one reload. Engine shaders reload from the source checkout per backend. A dev
+maps, mesh payloads, animations, world shaders, and SDF volumes, decoding off the main
+thread. Saves made before a frame takes a signal share one reload.
+
+A save of the world file or a story it imports compiles the world in memory; a world
+that fails to compile keeps running. Entries are matched by `$id`, else by type and
+args, and each changed one goes to an applier for its type: prop transforms, materials
+and cutoffs, material values, directional lights, fog, procedural meshes, and stories,
+which keep their play position. An added or removed entry (a fog line included),
+or an edit no applier takes, restarts the world from the compile in the same window,
+keeping the camera unless the save edits it. A world that fails to start gives way to
+a rebuild of the one that ran. Engine shaders reload from the source checkout per backend. A dev
 session never reads blobs a build wrote; those refresh only through an explicit build.
 
 ---

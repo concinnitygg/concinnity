@@ -44,7 +44,7 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
     Tool {
         name: "session-open",
         topic: Topic::Session,
-        description: "Open a session in a process of its own and draw its first frame: a .jsonl file compiled in memory and reloaded as its files change, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, unless `play` or `bench` is set.",
+        description: "Open a session in a process of its own and draw its first frame: a .jsonl file compiled in memory, each save applied to the running world or restarting it, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, unless `play` or `bench` is set.",
         access: Access::Mutating,
         params: &[
             optional(

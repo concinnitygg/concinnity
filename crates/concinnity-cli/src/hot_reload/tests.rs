@@ -3,11 +3,9 @@
 
 use super::watch_dirs::WatchDirs;
 use concinnity_engine::bake::texture::TextureImage;
-use concinnity_engine::components::{
-    ProceduralMesh, SkeletonJoint, SkinSelector, Story, StoryReload,
-};
+use concinnity_engine::components::{ProceduralMesh, SkeletonJoint, SkinSelector};
+use concinnity_engine::ecs::World;
 use concinnity_engine::ecs::asset_id::AssetId;
-use concinnity_engine::ecs::{EventCursor, World};
 use concinnity_engine::gfx::render_types::TextureSlot;
 use concinnity_engine::gfx::render_types::{DrawIndex, SkinnedIndex};
 use concinnity_engine::gfx::{mesh_payload, render_types};
@@ -25,7 +23,6 @@ use std::sync::Arc;
 
 use super::decode::*;
 use super::files::FileIndex;
-use super::passes::*;
 use super::state::*;
 use super::watcher::*;
 
@@ -294,72 +291,6 @@ fn md_extension_is_an_asset_event() {
 }
 
 #[test]
-fn reload_stories_re_expands_and_dedupes_by_snapshot() {
-    let tree = concinnity_testing::TempTree::new();
-    let dir = tree.path();
-    let md = tree.write(
-        "tale.md",
-        "---\ntitle: Tale\ncharacters:\n  a: Ana\n---\n\n# start\n\nHello there.\n",
-    );
-    let world = dir.join("world.jsonl");
-    std::fs::write(
-        &world,
-        format!(
-            "{}\n",
-            serde_json::json!(["StoryImport", {"$id": "tale", "source": md.to_str().unwrap()}])
-        ),
-    )
-    .unwrap();
-
-    let mut snapshots = std::collections::HashMap::new();
-    let stories = reload_stories(&world_entries(&world), &mut snapshots);
-    assert_eq!(stories.len(), 1);
-    assert_eq!(stories[0].title, "Tale");
-    assert_eq!(stories[0].nodes[0].pages[0].text, "Hello there.");
-    assert!(stories[0].scaffold.screen.is_some());
-
-    // Unchanged source: the snapshot filters it out.
-    let unchanged = reload_stories(&world_entries(&world), &mut snapshots);
-    assert!(unchanged.is_empty());
-
-    // Edited dialogue comes back exactly once.
-    std::fs::write(
-        &md,
-        "---\ntitle: Tale\ncharacters:\n  a: Ana\n---\n\n# start\n\nHello again.\n",
-    )
-    .unwrap();
-    let edited = reload_stories(&world_entries(&world), &mut snapshots);
-    assert_eq!(edited.len(), 1);
-    assert_eq!(edited[0].nodes[0].pages[0].text, "Hello again.");
-}
-
-#[test]
-fn a_broken_story_edit_keeps_the_running_story() {
-    let tree = concinnity_testing::TempTree::new();
-    let good = "---\ntitle: Tale\n---\n\n# start\n\nHello there.\n";
-    let md = tree.write("tale.md", good);
-    let world = tree.write(
-        "world.jsonl",
-        serde_json::json!(["StoryImport", {"$id": "tale", "source": md.to_str().unwrap()}])
-            .to_string(),
-    );
-    let mut state =
-        AssetHotReloadState::unwatched(HotReloadSources::default(), Some(world), Arc::default());
-    let mut backend = RecordingBackend::default();
-    let mut fog = volumetric_fog::PushedFogSettings(None);
-    let mut save = |text: &str| {
-        std::fs::write(&md, text).unwrap();
-        state.signals.request_stories();
-        run_frame(&mut state, &mut backend, &mut fog).story_updates
-    };
-
-    assert_eq!(save(good).len(), 1);
-    assert!(save("---\ntitle: Broken\n").is_empty());
-    // Undoing the edit matches the story still running.
-    assert!(save(good).is_empty());
-}
-
-#[test]
 fn fresh_state_has_no_envmap_in_flight() {
     // The off-thread envmap convolution slot must start empty; a
     // non-`None` value at construction would skip the very first reload
@@ -524,14 +455,6 @@ fn procedural_mesh_args_diff_detects_real_changes() {
 }
 
 #[test]
-fn procedural_mesh_reload_result_default_is_all_zero() {
-    let r = ProceduralMeshReloadResult::default();
-    assert_eq!(r.regenerated, 0);
-    assert_eq!(r.unchanged, 0);
-    assert_eq!(r.failed, 0);
-}
-
-#[test]
 fn state_with_only_procedural_meshes_still_spawns_a_watcher() {
     // ProceduralMesh entries on their own (no textures, no LUTs, no meshes)
     // need to keep the watcher alive: their trigger is the .jsonl file reload
@@ -583,6 +506,11 @@ fn modified(path: &str) -> Event {
     Event::new(EventKind::Modify(notify::event::ModifyKind::Any)).add_path(PathBuf::from(path))
 }
 
+// Every `.md` file is a story the world reads.
+fn every_md(_: &Path) -> bool {
+    true
+}
+
 // Each source kind routes to the narrowest pass that can serve it, so a
 // dialogue save never pays for a texture decode and a shader save never
 // re-reads the world.
@@ -593,8 +521,8 @@ fn each_extension_routes_to_its_reload_pass() {
         ("/tmp/LIT.HLSL", ReloadKind::Shaders),
         ("/tmp/world.jsonl", ReloadKind::World),
         ("/tmp/WORLD.JSONL", ReloadKind::World),
-        ("/tmp/intro.md", ReloadKind::Stories),
-        ("/tmp/INTRO.MD", ReloadKind::Stories),
+        ("/tmp/intro.md", ReloadKind::World),
+        ("/tmp/INTRO.MD", ReloadKind::World),
         ("/tmp/model.glb", ReloadKind::Assets),
         ("/tmp/albedo.png", ReloadKind::Assets),
         ("/tmp/studio.hdr", ReloadKind::Assets),
@@ -602,7 +530,7 @@ fn each_extension_routes_to_its_reload_pass() {
         ("/tmp/buffer.bin", ReloadKind::Assets),
     ] {
         assert_eq!(
-            classify_event(&modified(path)),
+            classify_event(&modified(path), every_md),
             Some(expected),
             "{path} routes to {expected:?}"
         );
@@ -613,10 +541,10 @@ fn each_extension_routes_to_its_reload_pass() {
 // access event on a file that would otherwise be relevant.
 #[test]
 fn an_irrelevant_change_routes_nowhere() {
-    assert_eq!(classify_event(&modified("/tmp/notes.txt")), None);
+    assert_eq!(classify_event(&modified("/tmp/notes.txt"), every_md), None);
     let accessed = Event::new(EventKind::Access(notify::event::AccessKind::Read))
         .add_path(PathBuf::from("/tmp/model.glb"));
-    assert_eq!(classify_event(&accessed), None);
+    assert_eq!(classify_event(&accessed, every_md), None);
 }
 
 // notify reports renames and temp sidecars as multi-path events; the shader
@@ -630,8 +558,14 @@ fn a_shader_among_several_paths_still_routes_to_the_shader_pass() {
     let trailing = Event::new(EventKind::Modify(notify::event::ModifyKind::Any))
         .add_path(PathBuf::from("/tmp/albedo.png"))
         .add_path(PathBuf::from("/tmp/lit.hlsl"));
-    assert_eq!(classify_event(&leading), Some(ReloadKind::Shaders));
-    assert_eq!(classify_event(&trailing), Some(ReloadKind::Shaders));
+    assert_eq!(
+        classify_event(&leading, every_md),
+        Some(ReloadKind::Shaders)
+    );
+    assert_eq!(
+        classify_event(&trailing, every_md),
+        Some(ReloadKind::Shaders)
+    );
 }
 
 // A create or a remove is as much a reload trigger as a modify: an asset added
@@ -643,8 +577,29 @@ fn creates_and_removes_route_like_modifies() {
         EventKind::Remove(notify::event::RemoveKind::File),
     ] {
         let evt = Event::new(kind).add_path(PathBuf::from("/tmp/model.glb"));
-        assert_eq!(classify_event(&evt), Some(ReloadKind::Assets), "{kind:?}");
+        assert_eq!(
+            classify_event(&evt, every_md),
+            Some(ReloadKind::Assets),
+            "{kind:?}"
+        );
     }
+}
+
+// A `.md` file the world does not read, such as a readme beside it, reloads
+// nothing, even when saved together with a texture.
+#[test]
+fn a_markdown_file_that_is_no_story_routes_nowhere() {
+    let story = |path: &Path| path == Path::new("/tmp/intro.md");
+    assert_eq!(
+        classify_event(&modified("/tmp/intro.md"), story),
+        Some(ReloadKind::World)
+    );
+    assert_eq!(classify_event(&modified("/tmp/README.md"), story), None);
+    let with_texture = modified("/tmp/README.md").add_path(PathBuf::from("/tmp/albedo.png"));
+    assert_eq!(
+        classify_event(&with_texture, story),
+        Some(ReloadKind::Assets)
+    );
 }
 
 #[test]
@@ -720,11 +675,11 @@ fn apply_skinned_layouts_leaves_entries_without_a_matching_layout_alone() {
     clippy::struct_excessive_bools,
     reason = "one failure toggle per backend call the tests can break"
 )]
-struct RecordingBackend {
+pub(super) struct RecordingBackend {
     texture_updates: Vec<(usize, u32, u32)>,
     lut_updates: Vec<u32>,
-    mesh_updates: Vec<DrawIndex>,
-    static_rebuild_change_counts: Vec<usize>,
+    pub(super) mesh_updates: Vec<DrawIndex>,
+    pub(super) static_rebuild_change_counts: Vec<usize>,
     skinned_updates: Vec<SkinnedIndex>,
     skinned_rebuild_change_counts: Vec<usize>,
     skeleton_updates: Vec<(SkinnedIndex, usize)>,
@@ -732,7 +687,7 @@ struct RecordingBackend {
     fog_updates: usize,
     // Overrides for `draw_geometry_size`; absent draws report `None` like the
     // trait default.
-    geometry_sizes: std::collections::HashMap<DrawIndex, (usize, usize)>,
+    pub(super) geometry_sizes: std::collections::HashMap<DrawIndex, (usize, usize)>,
     // Overrides for `draw_lod_index_counts`; absent draws report `None` like
     // the trait default.
     lod_counts: std::collections::HashMap<DrawIndex, Vec<usize>>,
@@ -741,8 +696,8 @@ struct RecordingBackend {
     skinned_layouts: Vec<(SkinnedIndex, u32, usize, usize)>,
     fail_texture_updates: bool,
     fail_lut_updates: bool,
-    fail_mesh_updates: bool,
-    fail_static_rebuild: bool,
+    pub(super) fail_mesh_updates: bool,
+    pub(super) fail_static_rebuild: bool,
     fail_skinned_updates: bool,
     fail_skinned_rebuild: bool,
     fail_skeleton_update: bool,
@@ -1745,233 +1700,6 @@ fn poll_pending_assets_survives_a_skinned_in_place_rejection() {
     assert_eq!(state.skinned_meshes.entries[0].joints, named_joints(2));
 }
 
-// read_world, reload_volumetric_fog
-
-fn write_world_line(dir: &Path, line: &str) -> PathBuf {
-    let path = dir.join("world.jsonl");
-    std::fs::write(&path, format!("{line}\n")).unwrap();
-    path
-}
-
-fn world_entries(path: &Path) -> Vec<serde_json::Value> {
-    read_world(path).expect("the world loads")
-}
-
-#[test]
-fn read_world_returns_nothing_for_a_missing_or_malformed_file() {
-    let dir = tempfile::tempdir().unwrap();
-    assert!(read_world(&dir.path().join("gone.jsonl")).is_none());
-    let path = write_world_line(dir.path(), "{ this is not json");
-    assert!(read_world(&path).is_none());
-}
-
-#[test]
-fn reload_volumetric_fog_pushes_an_enabled_fog_once() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = write_world_line(
-        dir.path(),
-        r#"["VolumetricFog",{"$id":"fog","enabled":true,"density":0.5}]"#,
-    );
-    let mut last = None;
-    let mut backend = RecordingBackend::default();
-    let r = reload_volumetric_fog(&world_entries(&path), &mut last, &mut backend);
-    assert!(r.updated);
-    assert!(last.is_some());
-    assert_eq!(backend.fog_updates, 1);
-
-    // Unchanged file: the dedupe swallows the second pass.
-    let r = reload_volumetric_fog(&world_entries(&path), &mut last, &mut backend);
-    assert!(!r.updated);
-    assert_eq!(backend.fog_updates, 1);
-}
-
-#[test]
-fn reload_volumetric_fog_disabling_pushes_none() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = write_world_line(
-        dir.path(),
-        r#"["VolumetricFog",{"$id":"fog","enabled":true}]"#,
-    );
-    let mut last = None;
-    let mut backend = RecordingBackend::default();
-    assert!(reload_volumetric_fog(&world_entries(&path), &mut last, &mut backend).updated);
-    assert!(last.is_some());
-
-    let path = write_world_line(
-        dir.path(),
-        r#"["VolumetricFog",{"$id":"fog","enabled":false}]"#,
-    );
-    assert!(reload_volumetric_fog(&world_entries(&path), &mut last, &mut backend).updated);
-    assert!(last.is_none());
-    assert_eq!(backend.fog_updates, 2);
-}
-
-#[test]
-fn reload_volumetric_fog_removed_asset_pushes_none() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = write_world_line(
-        dir.path(),
-        r#"["VolumetricFog",{"$id":"fog","enabled":true}]"#,
-    );
-    let mut last = None;
-    let mut backend = RecordingBackend::default();
-    assert!(reload_volumetric_fog(&world_entries(&path), &mut last, &mut backend).updated);
-
-    // The fog line disappears from the world entirely.
-    let path = write_world_line(dir.path(), r#"["GraphicsConfig",{"$id":"gfx"}]"#);
-    assert!(reload_volumetric_fog(&world_entries(&path), &mut last, &mut backend).updated);
-    assert!(last.is_none());
-}
-
-#[test]
-fn reload_volumetric_fog_bad_args_keep_the_previous_state() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = write_world_line(
-        dir.path(),
-        r#"["VolumetricFog",{"$id":"fog","density":"oops"}]"#,
-    );
-    let mut last = None;
-    let mut backend = RecordingBackend::default();
-    let r = reload_volumetric_fog(&world_entries(&path), &mut last, &mut backend);
-    assert!(!r.updated);
-    assert!(last.is_none());
-    assert_eq!(backend.fog_updates, 0);
-}
-
-// reload_procedural_meshes
-
-fn normalized_box_args(half: f32) -> ProceduralMesh {
-    serde_json::from_value(serde_json::json!({
-        "generator": "box",
-        "half_extents": [half, half, half],
-    }))
-    .unwrap()
-}
-
-fn one_proc_mesh_map(name: &str, args: ProceduralMesh) -> ProceduralMeshSourceMap {
-    let mut map = ProceduralMeshSourceMap::new();
-    map.entries.push(ProceduralMeshSourceEntry {
-        name: name.to_string(),
-        args,
-        draw_indices: vec![DrawIndex(0), DrawIndex(1)],
-    });
-    map
-}
-
-fn box_world_line(name: &str, half: f32) -> String {
-    format!(
-        r#"["ProceduralMesh",{{"$id":"{name}","generator":"box","half_extents":[{half},{half},{half}]}}]"#,
-    )
-}
-
-#[test]
-fn reload_procedural_meshes_skips_unchanged_args() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = write_world_line(dir.path(), &box_world_line("box_mesh", 0.5));
-    let mut map = one_proc_mesh_map("box_mesh", normalized_box_args(0.5));
-    let mut backend = RecordingBackend::default();
-    let r = reload_procedural_meshes(&world_entries(&path), &mut map, &mut backend);
-    assert_eq!((r.regenerated, r.unchanged, r.failed), (0, 1, 0));
-    assert!(backend.mesh_updates.is_empty());
-}
-
-#[test]
-fn reload_procedural_meshes_treats_a_missing_jsonl_entry_as_unchanged() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = write_world_line(dir.path(), r#"["GraphicsConfig",{"$id":"gfx"}]"#);
-    let mut map = one_proc_mesh_map("box_mesh", normalized_box_args(0.5));
-    let mut backend = RecordingBackend::default();
-    let r = reload_procedural_meshes(&world_entries(&path), &mut map, &mut backend);
-    assert_eq!((r.regenerated, r.unchanged, r.failed), (0, 1, 0));
-}
-
-#[test]
-fn reload_procedural_meshes_treats_unparseable_args_as_unchanged() {
-    // A live-edited entry with args the generator cannot parse never reaches
-    // the regen; the entry falls out of the new-args map and reads as
-    // missing-from-jsonl.
-    let dir = tempfile::tempdir().unwrap();
-    let path = write_world_line(
-        dir.path(),
-        r#"["ProceduralMesh",{"$id":"box_mesh","generator":42}]"#,
-    );
-    let mut map = one_proc_mesh_map("box_mesh", normalized_box_args(0.5));
-    let mut backend = RecordingBackend::default();
-    let r = reload_procedural_meshes(&world_entries(&path), &mut map, &mut backend);
-    assert_eq!((r.regenerated, r.unchanged, r.failed), (0, 1, 0));
-}
-
-#[test]
-fn reload_procedural_meshes_regenerates_changed_args_in_place() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = write_world_line(dir.path(), &box_world_line("box_mesh", 1.0));
-    let mut map = one_proc_mesh_map("box_mesh", normalized_box_args(0.5));
-    let mut backend = RecordingBackend::default();
-    let r = reload_procedural_meshes(&world_entries(&path), &mut map, &mut backend);
-    assert_eq!((r.regenerated, r.unchanged, r.failed), (1, 0, 0));
-    // In-place path (the default backend reports no size data): one update
-    // per draw slot, and the captured args advance to the new snapshot.
-    assert_eq!(backend.mesh_updates, vec![DrawIndex(0), DrawIndex(1)]);
-    assert!(backend.static_rebuild_change_counts.is_empty());
-    assert_eq!(map.entries[0].args, normalized_box_args(1.0));
-}
-
-#[test]
-fn reload_procedural_meshes_keeps_args_when_the_backend_rejects_the_update() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = write_world_line(dir.path(), &box_world_line("box_mesh", 1.0));
-    let mut map = one_proc_mesh_map("box_mesh", normalized_box_args(0.5));
-    let mut backend = RecordingBackend {
-        fail_mesh_updates: true,
-        ..Default::default()
-    };
-    let r = reload_procedural_meshes(&world_entries(&path), &mut map, &mut backend);
-    assert_eq!((r.regenerated, r.unchanged, r.failed), (0, 0, 1));
-    // The captured args stay at the pre-edit snapshot so the next reload
-    // still sees the pending change.
-    assert_eq!(map.entries[0].args, normalized_box_args(0.5));
-}
-
-#[test]
-fn reload_procedural_meshes_rebuilds_on_size_change() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = write_world_line(dir.path(), &box_world_line("box_mesh", 1.0));
-    let mut map = one_proc_mesh_map("box_mesh", normalized_box_args(0.5));
-    let mut backend = RecordingBackend::default();
-    backend.geometry_sizes.insert(DrawIndex(0), (1, 1));
-    let r = reload_procedural_meshes(&world_entries(&path), &mut map, &mut backend);
-    assert_eq!((r.regenerated, r.unchanged, r.failed), (1, 0, 0));
-    assert!(backend.mesh_updates.is_empty());
-    assert_eq!(backend.static_rebuild_change_counts, vec![2]);
-    assert_eq!(map.entries[0].args, normalized_box_args(1.0));
-}
-
-#[test]
-fn reload_procedural_meshes_failed_rebuild_keeps_captured_args() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = write_world_line(dir.path(), &box_world_line("box_mesh", 1.0));
-    let mut map = one_proc_mesh_map("box_mesh", normalized_box_args(0.5));
-    let mut backend = RecordingBackend {
-        fail_static_rebuild: true,
-        ..Default::default()
-    };
-    backend.geometry_sizes.insert(DrawIndex(0), (1, 1));
-    let r = reload_procedural_meshes(&world_entries(&path), &mut map, &mut backend);
-    assert_eq!((r.regenerated, r.unchanged, r.failed), (0, 0, 1));
-    assert_eq!(map.entries[0].args, normalized_box_args(0.5));
-}
-
-// reload_stories (edge cases beyond the round-trip test above)
-
-#[test]
-fn reload_stories_ignores_worlds_without_stories() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = write_world_line(dir.path(), r#"["GraphicsConfig",{"$id":"gfx"}]"#);
-    let mut snapshots = std::collections::HashMap::new();
-    assert!(reload_stories(&world_entries(&path), &mut snapshots).is_empty());
-    assert!(snapshots.is_empty());
-}
-
 // AssetHotReloadState
 
 #[test]
@@ -2019,10 +1747,9 @@ fn watched_state_over_an_existing_directory_holds_a_watcher() {
 }
 
 #[test]
-fn fresh_state_starts_with_empty_story_snapshots() {
+fn fresh_state_without_a_world_path_has_none() {
     let state =
         AssetHotReloadState::from_sources(HotReloadSources::default(), None, Arc::default());
-    assert!(state.story_snapshots.is_empty());
     assert!(state.world_jsonl_path.is_none());
 }
 
@@ -2075,6 +1802,7 @@ fn a_save_raises_only_the_pass_it_needs() {
             &event,
             &FileIndex::default(),
             &FileIndex::default(),
+            &|path: &Path| path == Path::new("/tmp/tale.md"),
             &signals,
         );
     };
@@ -2087,14 +1815,16 @@ fn a_save_raises_only_the_pass_it_needs() {
     assert!(!signals.take_assets());
 
     save("/tmp/tale.md");
-    assert!(signals.take_stories());
+    assert!(signals.take_world());
+
+    save("/tmp/notes.md");
     assert!(!signals.take_world());
+    assert!(!signals.take_assets());
 
     save("/tmp/albedo.png");
     assert!(signals.take_assets());
     assert!(signals.take_animations());
     assert!(!signals.take_world());
-    assert!(!signals.take_stories());
 
     // Saves in quick succession each count, whether of another kind or a
     // further write of a file whose reload already started.
@@ -2231,30 +1961,20 @@ fn reload_assets_skips_the_envmap_spawn_while_a_convolution_is_in_flight() {
 
 // run_frame (the per-frame reload entry, driven over a RecordingBackend)
 
-// Drive one `run_frame` over a fresh RecordingBackend with no fog pushed,
-// returning the effects, the backend (so callers can assert which dispatches
-// fired), and the fog the .jsonl file pass may have updated.
-fn drive_run_frame(
-    state: &mut AssetHotReloadState,
-) -> (
-    FrameHotReloadEffects,
-    RecordingBackend,
-    Option<volumetric_fog::FogSettings>,
-) {
+// Drive one `run_frame` over a fresh RecordingBackend, returning the effects
+// and the backend, so callers can assert which dispatches fired.
+fn drive_run_frame(state: &mut AssetHotReloadState) -> (FrameHotReloadEffects, RecordingBackend) {
     let mut backend = RecordingBackend::default();
-    let mut fog = volumetric_fog::PushedFogSettings(None);
-    let effects = run_frame(state, &mut backend, &mut fog);
-    (effects, backend, fog.0)
+    let effects = run_frame(state, &mut backend);
+    (effects, backend)
 }
 
 #[test]
 fn run_frame_with_no_pending_flags_returns_empty_effects() {
     let mut state =
         AssetHotReloadState::from_sources(HotReloadSources::default(), None, Arc::default());
-    let (effects, backend, last_fog) = drive_run_frame(&mut state);
+    let (effects, backend) = drive_run_frame(&mut state);
     assert!(effects.skeleton_updates.is_empty());
-    assert!(effects.story_updates.is_empty());
-    assert!(last_fog.is_none());
     assert_eq!(backend.fog_updates, 0);
     assert!(backend.mesh_updates.is_empty());
     assert!(backend.texture_updates.is_empty());
@@ -2265,12 +1985,12 @@ fn run_frame_consumes_the_state_reload_flag_without_spawning_on_an_empty_catalog
     let mut state =
         AssetHotReloadState::from_sources(HotReloadSources::default(), None, Arc::default());
     state.signals.request_assets();
-    let (effects, _backend, _last_fog) = drive_run_frame(&mut state);
+    let (effects, _backend) = drive_run_frame(&mut state);
     // The flag was consumed and, with no file-backed sources, no worker spawned.
     assert!(!state.signals.take_assets());
     assert!(state.asset_batch_inflight.lock().unwrap().is_none());
     assert!(state.env_map_inflight.lock().unwrap().is_none());
-    assert!(effects.story_updates.is_empty());
+    assert!(effects.skeleton_updates.is_empty());
 }
 
 // One driver frame: run the reload passes, then settle what the frame saw
@@ -2337,53 +2057,6 @@ fn run_frame_consumes_the_pending_shader_set() {
     // but the consumption is the observable that they ran.
     assert!(state.signals.take_shaders().is_empty());
     assert!(state.signals.take_sdf_volumes().is_empty());
-}
-
-#[test]
-fn run_frame_reloads_stories_when_the_story_flag_is_set() {
-    crate::test_support::own_process();
-    let dir = tempfile::tempdir().unwrap();
-    let md = dir.path().join("tale.md");
-    std::fs::write(
-        &md,
-        "---\ntitle: Tale\ncharacters:\n  a: Ana\n---\n\n# start\n\nHello there.\n",
-    )
-    .unwrap();
-    let world = dir.path().join("world.jsonl");
-    std::fs::write(
-        &world,
-        format!(
-            "{}\n",
-            serde_json::json!(["StoryImport", {"$id": "tale", "source": md.to_str().unwrap()}])
-        ),
-    )
-    .unwrap();
-    let mut state =
-        AssetHotReloadState::unwatched(HotReloadSources::default(), Some(world), Arc::default());
-    state.signals.request_stories();
-    let (effects, _backend, _last_fog) = drive_run_frame(&mut state);
-    assert_eq!(effects.story_updates.len(), 1);
-    assert_eq!(effects.story_updates[0].title, "Tale");
-    // The flag was consumed by the pass.
-    assert!(!state.signals.take_stories());
-}
-
-#[test]
-fn run_frame_reloads_world_assets_when_the_world_flag_is_set() {
-    let dir = tempfile::tempdir().unwrap();
-    let world = write_world_line(
-        dir.path(),
-        r#"["VolumetricFog",{"$id":"fog","enabled":true,"density":0.5}]"#,
-    );
-    let mut state =
-        AssetHotReloadState::unwatched(HotReloadSources::default(), Some(world), Arc::default());
-    state.signals.request_world();
-    let (_effects, backend, last_fog) = drive_run_frame(&mut state);
-    // The .jsonl pass applied the enabled fog exactly once and recorded it
-    // into the caller's dedupe bookkeeping.
-    assert_eq!(backend.fog_updates, 1);
-    assert!(last_fog.is_some());
-    assert!(!state.signals.take_world());
 }
 
 // -- driver -------------------------------------------------------------
@@ -2474,7 +2147,6 @@ fn apply_effects_splices_the_matching_skeleton_pose_only() {
                 skinned_index: SkinnedIndex(1),
                 new_skeleton,
             }],
-            story_updates: Vec::new(),
         },
     );
 
@@ -2490,31 +2162,4 @@ fn apply_effects_splices_the_matching_skeleton_pose_only() {
     // padded to a 1-identity minimum, are untouched too).
     assert_eq!(joints_of(1), (1, 1));
     assert_eq!(joints_of(0).0, 0);
-}
-
-#[test]
-fn apply_effects_sends_a_story_reload_event() {
-    let mut world = World::new();
-    let story = Story {
-        title: "Tale".to_string(),
-        nodes: Vec::new(),
-        text_speed: 0.0,
-        scaffold: concinnity_engine::components::StoryScaffold::default(),
-        save_key: String::new(),
-    };
-    apply_effects(
-        &mut world,
-        FrameHotReloadEffects {
-            skeleton_updates: Vec::new(),
-            story_updates: vec![story],
-        },
-    );
-
-    let mut cursor = EventCursor::default();
-    let events = world
-        .events::<StoryReload>()
-        .expect("a StoryReload event queue exists after apply");
-    let received: Vec<_> = events.read(&mut cursor).collect();
-    assert_eq!(received.len(), 1);
-    assert_eq!(received[0].story.title, "Tale");
 }

@@ -53,6 +53,12 @@ impl PendingBackend {
         }
     }
 
+    /// The backend back, for a world that never started with it. `None` off
+    /// the thread that built it.
+    pub fn into_backend(self) -> Option<Box<dyn RenderBackend>> {
+        self.backend.into_inner()
+    }
+
     /// Whether the world opens from a loading screen.
     pub(crate) fn opens(&self) -> bool {
         self.opening.is_some()

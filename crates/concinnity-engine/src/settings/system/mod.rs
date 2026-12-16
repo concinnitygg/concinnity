@@ -276,11 +276,11 @@ impl SettingsState {
         }
     }
 
-    // A neutral live state for tests: no persisted overrides, no preset ceiling
-    // (`Custom`), the engine defaults everywhere else. Tests set the few fields
-    // they exercise.
-    #[cfg(test)]
-    pub(crate) fn for_tests() -> Self {
+    /// A neutral live state for tests: no persisted overrides, no preset
+    /// ceiling (`Custom`), the engine defaults everywhere else. Tests set the
+    /// few fields they exercise.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_tests() -> Self {
         let update = crate::components::ShadowUpdate::default();
         let mut state = Self {
             quality_preset: QualityPreset::Custom,

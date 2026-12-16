@@ -4,11 +4,10 @@
 //! calls. Built from `HotReloadSources` (captured in the lib at init).
 
 use concinnity_engine::bake::texture::TextureImage;
-use concinnity_engine::components::{SkeletonJoint, Story};
+use concinnity_engine::components::SkeletonJoint;
 use concinnity_engine::gfx::mesh_payload;
 use concinnity_engine::gfx::render_types::SkinnedIndex;
 use concinnity_engine::render::backend::RenderBackend;
-use concinnity_engine::render::environment::volumetric_fog::PushedFogSettings;
 use concinnity_engine::render::world_load::source_maps::{
     ColorLutSource, EnvironmentMapSource, MeshSourceMap, ProceduralMeshSourceMap,
     SkinnedMeshSourceMap, TextureSourceMap,
@@ -18,12 +17,11 @@ use concinnity_runtime::live_edit::hot_reload_sources::HotReloadSources;
 use std::sync::{Arc, Mutex};
 
 use super::decode::{poll_pending_assets, poll_pending_envmap, reload_assets};
-use super::passes::{read_world, reload_procedural_meshes, reload_stories, reload_volumetric_fog};
 use super::sdf::SdfReload;
 use super::shader::ShaderReload;
 use super::signals::ReloadSignals;
 use super::watcher::{DirWatch, spawn_watcher};
-use super::world_files::world_dirs;
+use super::world_files::world_files;
 
 // A worker result still in flight: the receiving end of the channel a
 // background reload thread sends its decoded payload on, `None` when idle.
@@ -141,12 +139,6 @@ pub(crate) struct AssetHotReloadState {
     pub env_map_inflight: Inflight<Result<Vec<u8>, String>>,
     // In-flight asset decode batch, picked up by `poll_pending_assets`.
     pub asset_batch_inflight: Inflight<DecodedAssetBatch>,
-    // The compiled args of every `Story` the last story-reload pass handed
-    // over, keyed by asset name. Lets the pass skip stories whose graphs
-    // did not change, so a save of one story's `.md` never re-renders the
-    // others. Starts empty: the first pass after a `.md` event sends every
-    // story once.
-    pub story_snapshots: std::collections::HashMap<String, serde_json::Value>,
     // Skeleton-shape changes for the next step to apply to `SkeletonPose`
     // components.
     pub pending_skeleton_updates: Vec<PendingSkeletonUpdate>,
@@ -252,9 +244,17 @@ impl AssetHotReloadState {
             signals,
             env_map_inflight: Mutex::new(None),
             asset_batch_inflight: Mutex::new(None),
-            story_snapshots: std::collections::HashMap::new(),
             pending_skeleton_updates: Vec::new(),
             watcher: None,
+        }
+    }
+
+    // Subscribe the watcher to any folder a save of the world file added an
+    // include or a story source in.
+    pub(crate) fn watch_world_dirs(&mut self) {
+        if let (Some(watch), Some(path)) = (self.watcher.as_mut(), self.world_jsonl_path.as_deref())
+        {
+            watch.track(world_files(path, crate::project::content_root().as_deref()));
         }
     }
 
@@ -268,12 +268,9 @@ impl AssetHotReloadState {
 }
 
 // ECS effects of a reload pass, applied to the `World` once the system borrow is
-// released: skeleton changes and newly added Props.
+// released.
 pub(crate) struct FrameHotReloadEffects {
     pub skeleton_updates: Vec<PendingSkeletonUpdate>,
-    // Freshly re-compiled story graphs from a `.md` save, to be sent as
-    // `StoryReload` events so the running story system swaps them in.
-    pub story_updates: Vec<Story>,
 }
 
 // Run every reload pass for one frame and return the ECS effects for the caller
@@ -281,11 +278,9 @@ pub(crate) struct FrameHotReloadEffects {
 pub(crate) fn run_frame(
     state: &mut AssetHotReloadState,
     backend: &mut dyn RenderBackend,
-    fog: &mut PushedFogSettings,
 ) -> FrameHotReloadEffects {
     let mut effects = FrameHotReloadEffects {
         skeleton_updates: Vec::new(),
-        story_updates: Vec::new(),
     };
 
     // Asset-payload poll. Pick up any completed off-thread work first so a
@@ -329,66 +324,5 @@ pub(crate) fn run_frame(
     reload_reports.extend(state.sdf_fields.poll(backend));
     super::report::report(&reload_reports);
 
-    effects.story_updates = reload_world(state, backend, fog);
     effects
-}
-
-// The passes a world-file or story save asks for, over one read of the world.
-// Cheap when neither flag is set. Returns the story graphs that changed.
-fn reload_world(
-    state: &mut AssetHotReloadState,
-    backend: &mut dyn RenderBackend,
-    fog: &mut PushedFogSettings,
-) -> Vec<Story> {
-    let stories_changed = state.signals.take_stories();
-    let world_changed = state.signals.take_world();
-    if !stories_changed && !world_changed {
-        return Vec::new();
-    }
-    let Some(path) = state.world_jsonl_path.as_deref() else {
-        return Vec::new();
-    };
-    // The save may have added an include or a story source somewhere new.
-    if let Some(watch) = state.watcher.as_mut() {
-        watch.add(world_dirs(path, crate::project::content_root().as_deref()));
-    }
-    let Some(entries) = read_world(path) else {
-        return Vec::new();
-    };
-
-    let mut stories = Vec::new();
-    if stories_changed {
-        stories = reload_stories(&entries, &mut state.story_snapshots);
-        if !stories.is_empty() {
-            tracing::info!(
-                "story hot-reload: {} story graph(s) re-compiled",
-                stories.len(),
-            );
-        }
-    }
-    if world_changed {
-        let pm_result = reload_procedural_meshes(&entries, &mut state.procedural_meshes, backend);
-        if pm_result.regenerated > 0 || pm_result.failed > 0 {
-            tracing::info!(
-                "ProceduralMesh hot-reload: regenerated={} unchanged={} failed={}",
-                pm_result.regenerated,
-                pm_result.unchanged,
-                pm_result.failed,
-            );
-        }
-        let fog_result = reload_volumetric_fog(&entries, &mut fog.0, backend);
-        if fog_result.updated {
-            tracing::info!(
-                "VolumetricFog hot-reload: applied ({})",
-                match fog.0 {
-                    Some(s) => format!(
-                        "density={:.3} falloff={:.2} dist={:.0} g={:.2}",
-                        s.density, s.height_falloff, s.max_distance, s.phase_g,
-                    ),
-                    None => "disabled".to_string(),
-                }
-            );
-        }
-    }
-    stories
 }

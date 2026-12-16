@@ -2,8 +2,12 @@
 //! memory and hot-reloaded, or the project's application cooked and its blobs
 //! played back. `web` runs the application's web build in a browser instead.
 
+mod replacement;
 pub(crate) mod web;
 
+pub(crate) use replacement::Replacement;
+
+use concinnity_cook::authoring::world::WorldJsonlAsset;
 use concinnity_engine::launch::{LaunchArgs, LaunchRequest};
 use concinnity_host::store::paths::StateTree;
 use concinnity_runtime::Runtime;
@@ -11,7 +15,7 @@ use concinnity_runtime::runloop::RunEnd;
 
 use crate::command::{Target, Verbosity};
 use crate::frame_hook::FrameHook;
-use crate::hot_reload::HotReloadDriver;
+use crate::hot_reload::{BuiltFrom, HotReloadDriver};
 use crate::status::Reporter;
 use std::path::{Path, PathBuf};
 
@@ -67,25 +71,35 @@ impl RunSource {
         if let Self::Named(path) = self {
             return interpreted(launch, path);
         }
-        self.cook(status)?;
-        cooked(launch, tree)
+        let built_from = self.cook(status)?;
+        cooked(launch, tree, built_from)
     }
 
     /// Cook the application, when this source is one, reporting its stages to
-    /// `status`.
-    pub(crate) fn cook(&self, status: &Reporter) -> std::io::Result<()> {
+    /// `status`. Returns the expanded entries it cooked.
+    pub(crate) fn cook(&self, status: &Reporter) -> std::io::Result<Option<Vec<WorldJsonlAsset>>> {
         match self {
-            Self::CookFirst(path) => crate::command::cook_path(path, Verbosity::Normal, status),
-            Self::Named(_) | Self::Cooked => Ok(()),
+            Self::CookFirst(path) => {
+                crate::command::cook_path(path, Verbosity::Normal, status).map(Some)
+            }
+            Self::Named(_) | Self::Cooked => Ok(None),
         }
     }
 }
 
 /// A runtime holding the world the project in `tree` last cooked, ready to
-/// start.
-pub(crate) fn cooked(launch: LaunchRequest, tree: &StateTree) -> std::io::Result<Runtime> {
+/// start, with the entries that cook built it from when they are known, for a
+/// dev session's reload to diff saves against.
+pub(crate) fn cooked(
+    launch: LaunchRequest,
+    tree: &StateTree,
+    built_from: Option<Vec<WorldJsonlAsset>>,
+) -> std::io::Result<Runtime> {
     let mut runtime = Runtime::new().in_tree(tree.clone()).with_launch(launch);
     runtime.load_blob()?;
+    if let Some(assets) = built_from {
+        runtime.world_mut().insert_resource(BuiltFrom(assets));
+    }
     Ok(runtime)
 }
 
@@ -143,10 +157,12 @@ pub(crate) fn dev_launch(args: LaunchArgs) -> LaunchRequest {
 // meshes, textures, and all -- with no blob files read or written.
 fn interpreted(launch: LaunchRequest, path: &Path) -> std::io::Result<Runtime> {
     let mut runtime = crate::project::runtime().with_launch(launch);
-    *runtime.world_mut() = crate::authoring::build_world_from_path(path).map_err(|e| {
+    let (mut world, assets) = crate::authoring::build_world_and_assets(path).map_err(|e| {
         tracing::error!("Could not build {}: {e}", path.display());
         e
     })?;
+    world.insert_resource(BuiltFrom(assets));
+    *runtime.world_mut() = world;
     Ok(runtime)
 }
 
@@ -205,10 +221,19 @@ fn run_world(
         return Err(std::io::Error::other(format!("failed to start app: {e}")));
     }
 
-    // The interpreted path ticks its hook each frame before the world step.
+    // The interpreted path ticks its hook each frame before the world step,
+    // and swaps in a world the hook hands over to restart with.
     let on_tick = |runtime: &mut Runtime| {
-        if let Some(hook) = hook.as_deref_mut() {
-            hook.tick(runtime.world_mut());
+        let Some(hook) = hook.as_deref_mut() else {
+            return;
+        };
+        hook.tick(runtime.world_mut());
+        if let Some(replacement) = hook.take_replacement()
+            && let Err(e) = replacement.install(runtime)
+        {
+            // No world is left to run.
+            tracing::error!("world reload: {e}, so the run ends");
+            runtime.shutdown_token().cancel();
         }
     };
 

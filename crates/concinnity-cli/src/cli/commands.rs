@@ -79,7 +79,9 @@ pub(crate) enum Commands {
     /// Without `-f`, cooks the application and runs the blobs it writes, or
     /// runs the cooked blobs already in place when there is no application. A
     /// project with several applications picks one with `--app`. With `-f`,
-    /// cooks the named file in memory and reloads it as its files change.
+    /// cooks the named file in memory. A save applies its changes to the
+    /// running world where it can, else restarts the world in the same window
+    /// with the camera where it was, unless the save edits the camera.
     ///
     /// `--platform web` exports the application's web build into a temporary
     /// folder and serves it to a browser on this machine until stopped.

@@ -51,12 +51,11 @@ impl<K: Ord> Pending<K> {
 pub(crate) struct ReloadSignals {
     // File-backed texture / LUT / environment map / mesh payloads to decode again.
     assets: AtomicBool,
-    // .jsonl changed: regenerate ProceduralMeshes and re-apply VolumetricFog.
+    // The world file, one it includes or a story source it expands changed:
+    // bring the running world up to it.
     world: AtomicBool,
     // Animation source changed: re-import every file-backed clip.
     animations: AtomicBool,
-    // Markdown story source changed: re-expand the world's StoryImports.
-    stories: AtomicBool,
     // The world Shaders to recompile, by asset id.
     shaders: Mutex<PendingShaders>,
     // The SdfVolumes whose field to recompile, by name.
@@ -100,15 +99,6 @@ impl ReloadSignals {
         self.animations.swap(false, Ordering::SeqCst)
     }
 
-    pub(crate) fn request_stories(&self) {
-        self.stories.store(true, Ordering::SeqCst);
-        self.bump();
-    }
-
-    pub(crate) fn take_stories(&self) -> bool {
-        self.stories.swap(false, Ordering::SeqCst)
-    }
-
     // Mark the Shaders `ids` for recompiling.
     pub(crate) fn mark_shaders(&self, ids: impl IntoIterator<Item = AssetId>) {
         lock(&self.shaders).ids.extend(ids);
@@ -131,8 +121,8 @@ impl ReloadSignals {
         std::mem::take(&mut *lock(&self.sdf_volumes))
     }
 
-    // Ask for every asset payload, animation clip, .jsonl pass, Shader and
-    // SdfVolume field. Stories reload only on their own `.md` watch.
+    // Ask for every asset payload, animation clip, world reload, Shader and
+    // SdfVolume field.
     pub(crate) fn request_all(&self) {
         lock(&self.shaders).all = true;
         lock(&self.sdf_volumes).all = true;
@@ -170,14 +160,9 @@ mod tests {
     fn each_flag_round_trips_on_its_own() {
         let signals = ReloadSignals::default();
         signals.request_world();
-        assert!(!signals.take_stories());
         assert!(!signals.take_assets());
         assert!(signals.take_world());
         assert!(!signals.take_world());
-
-        signals.request_stories();
-        assert!(signals.take_stories());
-        assert!(!signals.take_stories());
 
         signals.request_assets();
         signals.request_animations();
@@ -224,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn request_all_asks_for_every_pass_but_stories() {
+    fn request_all_asks_for_every_pass() {
         let signals = ReloadSignals::default();
         signals.request_all();
         assert!(signals.take_assets());
@@ -232,7 +217,6 @@ mod tests {
         assert!(signals.take_world());
         assert!(signals.take_shaders().wants(&AssetId(99)));
         assert!(signals.take_sdf_volumes().wants("blob"));
-        assert!(!signals.take_stories());
         assert!(signals.take_shaders().is_empty());
         assert!(signals.take_sdf_volumes().is_empty());
     }

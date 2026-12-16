@@ -19,6 +19,7 @@ use crate::api::state::{
 use crate::api::verbs::camera::{self, CameraMotion};
 use crate::frame_hook::FrameHook;
 use crate::hot_reload;
+use crate::run::Replacement;
 
 // How often `tick` rebuilds the asset/system snapshot (in frames). The frame
 // counter still advances every tick; only the heavier lists are throttled.
@@ -231,6 +232,19 @@ impl FrameHook for ApiHook {
             Err(poisoned) => poisoned.into_inner(),
         };
         state.shutdown_token = Some(shutdown);
+    }
+
+    // What the snapshot captured once from the running world is captured again
+    // from the one replacing it.
+    fn take_replacement(&mut self) -> Option<Replacement> {
+        let replacement = self.reload.take_replacement()?;
+        let mut state = match self.shared.lock() {
+            Ok(s) => s,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        state.names = Arc::default();
+        state.shader_reload = None;
+        Some(replacement)
     }
 }
 
