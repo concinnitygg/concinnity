@@ -11,6 +11,7 @@ use concinnity_host::thread::{ThreadRole, set_current_thread_role};
 
 use super::super::transport::server::Executor;
 use super::Router;
+use super::peer::Peer;
 
 // A client that opens a connection and stalls lets go of its thread after this.
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
@@ -112,9 +113,10 @@ where
 fn answer<E: Executor>(stream: TcpStream, router: &Router<E>) -> io::Result<()> {
     stream.set_read_timeout(Some(CONNECTION_TIMEOUT))?;
     stream.set_write_timeout(Some(CONNECTION_TIMEOUT))?;
+    let peer = Peer::of(&stream);
     let mut input = BufReader::new(stream.try_clone()?);
     let mut output = stream;
-    router.respond(&mut input, &mut output)?;
+    router.respond(peer, &mut input, &mut output)?;
     output.shutdown(Shutdown::Write)?;
     output.set_read_timeout(Some(LINGER))?;
     // The client closing its end, or going quiet, both end the wait.

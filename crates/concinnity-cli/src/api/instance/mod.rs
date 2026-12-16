@@ -32,6 +32,7 @@ use super::host::tools::{self, Defaults};
 use super::host::{Caller, Calls, Host, Spawned};
 use super::router::gate::{DEV_PORT, Gate};
 use super::router::listen::{self, Port};
+use super::router::peer;
 use super::router::token::{Secrets, Token};
 use super::router::{Page, Router, Services};
 use super::transport::server::{Executor, Server};
@@ -40,6 +41,7 @@ use crate::config::{self, ToolConfig};
 use crate::log::Watching;
 use crate::session::SessionSpec;
 use crate::vendor::Vendoring;
+use browser::Handoff;
 
 /// How the command line asks a server to host sessions.
 #[derive(Debug, Clone)]
@@ -370,15 +372,52 @@ fn address(port: u16, token: &Token, dev: bool) -> String {
 
 // The page, as the browser is handed it.
 fn page(port: u16, dev: bool) -> io::Result<Arc<browser::Page>> {
-    let dir = crate::per_user::folder()?;
-    // Named for the port, so two servers' pages never share a name.
-    let stem = format!("open-{port}");
-    Ok(Arc::new(browser::Page::new(origin(port, dev), dir, stem)))
+    Ok(Arc::new(browser::Page::new(
+        origin(port, dev),
+        handoff(port, dev, peer::this_user(), crate::per_user::folder)?,
+    )))
+}
+
+// The address itself where the server can tell `user` swaps its code, since a
+// sandboxed browser may not read the per-user folder; a redirect page in
+// `folder` elsewhere. Under `dev` the code is swapped through the UI's dev
+// server, whose connection is all the server sees, so it takes the redirect
+// page too.
+fn handoff(
+    port: u16,
+    dev: bool,
+    user: Option<u32>,
+    folder: impl FnOnce() -> io::Result<PathBuf>,
+) -> io::Result<Handoff> {
+    if let Some(user) = user.filter(|_| !dev) {
+        return Ok(Handoff::Address { user });
+    }
+    Ok(Handoff::File {
+        dir: folder()?,
+        // Named for the port, so two servers' pages never share a name.
+        stem: format!("open-{port}"),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_address_is_handed_over_only_where_its_user_is_checked() {
+        let folder = || Ok(PathBuf::from("/per-user"));
+        let file = Handoff::File {
+            dir: PathBuf::from("/per-user"),
+            stem: "open-8777".to_string(),
+        };
+        let address = Handoff::Address { user: 1000 };
+        assert_eq!(handoff(8777, false, Some(1000), folder).unwrap(), address);
+        assert_eq!(handoff(8777, true, Some(1000), folder).unwrap(), file);
+        assert_eq!(handoff(8777, false, None, folder).unwrap(), file);
+        let none = || Err(io::Error::from(io::ErrorKind::NotFound));
+        assert!(handoff(8777, false, Some(1000), none).is_ok());
+        assert!(handoff(8777, false, None, none).is_err());
+    }
 
     #[test]
     fn the_page_carries_the_token_where_no_request_sends_it() {
