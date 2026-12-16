@@ -96,9 +96,6 @@ impl Drop for LoadingWindow {
         };
         opened.backend.wait_idle();
         drop(opened);
-        // The app was activated for this window alone.
-        #[cfg(target_os = "macos")]
-        crate::app::runloop::retire_app_macos();
     }
 }
 
