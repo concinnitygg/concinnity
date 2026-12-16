@@ -16,20 +16,18 @@ use concinnity_engine::window::display_mode::{DisplayMode, DisplayRefresh};
 use objc2::rc::Retained;
 use objc2_app_kit::{
     NSApplication, NSCursor, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSScreen,
-    NSView, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSView, NSWindow,
 };
-use objc2_foundation::{NSDate, NSPoint, NSSize, NSString};
+use objc2_foundation::{NSDate, NSPoint, NSString};
 
-use super::chrome::{
-    apply_title_bar, cursor_in_client_area, set_window_buttons_hidden, window_buttons_hidden,
-    windowed_style_mask,
-};
+use super::chrome::{cursor_in_client_area, window_buttons_hidden};
 use super::display_mode::{self, FullscreenDisplayMode};
 use super::input::{
     FocusCapture, KeyState, capture_changes, event_mods, focus_capture, key_from_mac,
     printable_char,
 };
 use super::window_delegate::WindowSignals;
+use super::window_mode::ModeSwitch;
 
 unsafe extern "C" {
     // Moves the OS cursor without generating a mouse-moved event.
@@ -89,6 +87,8 @@ pub(crate) struct AppKitWindow {
     // native fullscreen; restores the desktop mode on exit / drop. Reconciled
     // once per frame by the backend's draw path.
     fullscreen_display: FullscreenDisplayMode,
+    // A window-mode switch or resize still converging, advanced once per frame.
+    mode_switch: ModeSwitch,
     keys: KeyState,
     clipboard: super::clipboard::SystemClipboard,
 }
@@ -127,6 +127,7 @@ impl AppKitWindow {
             signals,
             _window_delegate: window_delegate,
             fullscreen_display: FullscreenDisplayMode::new(),
+            mode_switch: ModeSwitch::default(),
             keys: KeyState::default(),
             clipboard: super::clipboard::SystemClipboard,
         }
@@ -161,6 +162,14 @@ impl AppKitWindow {
         let fullscreen = self.is_fullscreen();
         self.fullscreen_display
             .reconcile(self.window.as_deref(), fullscreen);
+    }
+
+    // Take the next step of a pending window-mode switch or resize.
+    fn reconcile_window_mode(&mut self) {
+        if let Some(window) = self.window.as_deref() {
+            self.mode_switch
+                .reconcile(window, &self.signals, self.title_bar);
+        }
     }
 
     // The NSWindow currently hosting the renderer. In windowed mode this is
@@ -516,6 +525,7 @@ impl WindowControl for AppKitWindow {
         {
             self.pump_ns_events(mtm);
         }
+        self.reconcile_window_mode();
         self.reconcile_display_mode();
         self.closed()
     }
@@ -613,68 +623,15 @@ impl WindowControl for AppKitWindow {
     // Switch the engine-created window between windowed / borderless /
     // fullscreen. Only `self.window` is touched: in embedded mode (the preview
     // tab or a host-owned window) this is a no-op so we never restyle a host
-    // window. The change flows through the backend's per-frame resize
-    // detection, so no render targets are rebuilt here.
+    // window. A switch out of fullscreen finishes over later frames, once the
+    // exit animation has ended. The change flows through the backend's
+    // per-frame resize detection, so no render targets are rebuilt here.
     fn set_window_mode(&mut self, mode: WindowMode) {
-        let Some(window) = self.window.as_ref() else {
+        if self.window.is_none() {
             return;
-        };
-        // Read the fullscreen state from the flag the NSWindowDelegate keeps in
-        // sync (it flips at the start of the animation via
-        // windowWillEnter/ExitFullScreen). This does not lag the way the
-        // style-mask bit does, so stepping the Window Mode row faster than the
-        // ~1s native-fullscreen animation no longer toggles the wrong way.
-        let is_fullscreen = self.is_fullscreen();
-        // Record the intended fullscreen state synchronously so a second step
-        // issued before the delegate callback lands still decides correctly;
-        // the delegate's did-callbacks reconcile this with reality at the end
-        // of the transition (and capture OS-driven toggles like the green
-        // traffic-light button).
-        self.signals
-            .set_fullscreen(matches!(mode, WindowMode::Fullscreen));
-        match mode {
-            WindowMode::Windowed => {
-                if is_fullscreen {
-                    window.toggleFullScreen(None);
-                }
-                window.setStyleMask(windowed_style_mask(self.title_bar));
-                apply_title_bar(window, self.title_bar);
-            }
-            WindowMode::Borderless => {
-                if is_fullscreen {
-                    window.toggleFullScreen(None);
-                }
-                // Keep the window key-window-eligible (a pure Borderless,
-                // non-panel window cannot become key, which kills keyboard
-                // input): a Titled + full-size-content window with a
-                // transparent, hidden title bar and hidden traffic-light
-                // buttons reads as borderless but still receives key events.
-                window.setStyleMask(
-                    NSWindowStyleMask::Titled
-                        | NSWindowStyleMask::Closable
-                        | NSWindowStyleMask::Resizable
-                        | NSWindowStyleMask::FullSizeContentView,
-                );
-                window.setTitlebarAppearsTransparent(true);
-                window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
-                set_window_buttons_hidden(window, true);
-                // Borderless covers the window's current display.
-                if let Some(screen) = window.screen() {
-                    window.setFrame_display(screen.frame(), true);
-                }
-            }
-            WindowMode::Fullscreen => {
-                // Native fullscreen keeps the authored style, so an OS-driven exit returns
-                // to it.
-                window.setStyleMask(windowed_style_mask(self.title_bar));
-                apply_title_bar(window, self.title_bar);
-                if !is_fullscreen {
-                    window.toggleFullScreen(None);
-                }
-            }
         }
-        // Re-acquire key + front so keyboard input keeps flowing after a restyle.
-        window.makeKeyAndOrderFront(None);
+        self.mode_switch.request(mode);
+        self.reconcile_window_mode();
     }
 
     // The display modes (pixel resolution + refresh rate) of the display the
@@ -716,18 +673,14 @@ impl WindowControl for AppKitWindow {
         }
     }
 
-    // Resize the engine-created window's content area (windowed mode only).
-    // No-op in embedded mode or while in native fullscreen.
+    // Resize the engine-created window's content area once it is windowed; a
+    // borderless or fullscreen window drops it. No-op in embedded mode.
     fn set_window_size(&mut self, width: u32, height: u32) {
-        // Resizing the content area is meaningless while in native fullscreen;
-        // read the delegate-tracked flag (not the lagging style-mask bit).
-        if self.is_fullscreen() {
+        if self.window.is_none() {
             return;
         }
-        let Some(window) = self.window.as_ref() else {
-            return;
-        };
-        window.setContentSize(NSSize::new(f64::from(width), f64::from(height)));
+        self.mode_switch.request_size(width, height);
+        self.reconcile_window_mode();
     }
 
     // Snapshot the current input state for this frame.
