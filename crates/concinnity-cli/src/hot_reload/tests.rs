@@ -2145,36 +2145,6 @@ fn spawn_watcher_subscribes_to_an_existing_source_directory() {
     assert!(spawn_watcher(&sources, None, Arc::default()).is_some());
 }
 
-#[test]
-fn story_source_dirs_collects_unique_parents_from_story_imports() {
-    crate::test_support::own_process();
-    let dir = concinnity_testing::TempTree::new();
-    crate::project::open(concinnity_host::store::paths::StateTree::at(dir.path()));
-    let world = dir.path().join("world.jsonl");
-    let lines = [
-        r#"["StoryImport",{"$id":"s1","source":"stories/tale.md"}]"#,
-        r#"["StoryImport",{"$id":"s2","source":"bare.md"}]"#,
-        r#"["StoryImport",{"$id":"s3","source":"stories/other.md"}]"#,
-        r#"["GraphicsConfig",{"$id":"gfx"}]"#,
-        r#"["StoryImport",{"$id":"s4"}]"#,
-        "not json at all",
-    ];
-    std::fs::write(&world, lines.join("\n")).unwrap();
-    let dirs = story_source_dirs(&world);
-    crate::test_support::isolate_state_dir();
-    assert_eq!(
-        dirs.into_iter().collect::<Vec<_>>(),
-        [dir.path().to_path_buf(), dir.path().join("stories")]
-    );
-}
-
-#[test]
-fn story_source_dirs_of_a_missing_world_is_empty() {
-    let dir = tempfile::tempdir().unwrap();
-    let dirs = story_source_dirs(&dir.path().join("gone.jsonl"));
-    assert!(dirs.is_empty());
-}
-
 // decode backend-rejection sub-branches (poll_pending_assets)
 
 #[test]

@@ -38,6 +38,7 @@ mod signals;
 mod state;
 mod watch_dirs;
 mod watcher;
+mod world_files;
 
 #[cfg(test)]
 mod tests;

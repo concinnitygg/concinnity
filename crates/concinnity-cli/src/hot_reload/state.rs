@@ -22,7 +22,8 @@ use super::passes::{read_world, reload_procedural_meshes, reload_stories, reload
 use super::sdf::SdfReload;
 use super::shader::ShaderReload;
 use super::signals::ReloadSignals;
-use super::watcher::spawn_watcher;
+use super::watcher::{DirWatch, spawn_watcher};
+use super::world_files::world_dirs;
 
 // A worker result still in flight: the receiving end of the channel a
 // background reload thread sends its decoded payload on, `None` when idle.
@@ -149,9 +150,10 @@ pub(crate) struct AssetHotReloadState {
     // Skeleton-shape changes for the next step to apply to `SkeletonPose`
     // components.
     pub pending_skeleton_updates: Vec<PendingSkeletonUpdate>,
-    // Watcher kept alive purely for its drop semantics; events are delivered
-    // via the closure registered at construction.
-    watcher: Option<notify::RecommendedWatcher>,
+    // The live watcher; a world or story save subscribes it to any new
+    // directories. Events are delivered via the closure registered at
+    // construction.
+    watcher: Option<DirWatch>,
 }
 
 // One skeleton-shape update from a skinned reload, applied to the matching
@@ -343,7 +345,14 @@ fn reload_world(
     if !stories_changed && !world_changed {
         return Vec::new();
     }
-    let Some(entries) = state.world_jsonl_path.as_deref().and_then(read_world) else {
+    let Some(path) = state.world_jsonl_path.as_deref() else {
+        return Vec::new();
+    };
+    // The save may have added an include or a story source somewhere new.
+    if let Some(watch) = state.watcher.as_mut() {
+        watch.add(world_dirs(path, crate::project::content_root().as_deref()));
+    }
+    let Some(entries) = read_world(path) else {
         return Vec::new();
     };
 
