@@ -2985,11 +2985,14 @@ server's own. `/mcp` and `/open` answer only a bearer of that token. `/api` and
 `server.json` does not hold, so no MCP client reaches the page's methods. The
 server prints the page's address with that token in its fragment, which a
 browser never sends, when it starts. When it opens the page, at its start or
-when a bare `cn` that finds it running asks at `/open`, it hands the browser a
-redirect page in the per-user directory instead, whose address carries a
-one-time code. The page swaps the code at `/claim` for its token; the redirect
-page goes with the swap or a minute later, and a code already swapped is
-refused, so a page opened with a stolen code shows that it was refused.
+when a bare `cn` that finds it running asks at `/open`, it hands the browser an
+address that carries a one-time code instead, which the page swaps at `/claim`
+for its token. On Linux, which tells the server the user behind each
+connection, the browser gets that address itself and only this user's
+connections may swap its code. Elsewhere it gets a redirect page in the
+per-user directory, which goes with the swap or a minute later. A code already
+swapped is refused, so a page opened with a stolen code shows that it was
+refused.
 
 `session-open` opens only a project the server knows: the folder it started in,
 the folders listed under `projects` in the tool's `concinnity/config.json`, and

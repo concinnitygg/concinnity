@@ -11,11 +11,13 @@
 //!   assets  the UI's files, built into the binary
 //!   events  the feed, streamed to the page
 //!   listen  the loopback listener that hands each connection here
+//!   peer    which user opened a connection
 
 mod assets;
 mod events;
 pub(in crate::api) mod gate;
 pub(in crate::api) mod listen;
+pub(in crate::api) mod peer;
 pub(in crate::api) mod token;
 
 use std::io::{self, BufRead, Write};
@@ -23,6 +25,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gate::{Gate, Holder};
+use peer::Peer;
 use token::Token;
 
 use super::console::announce;
@@ -66,8 +69,9 @@ pub(in crate::api) trait Page: Send + Sync {
     /// When no browser could be started.
     fn show(&self) -> io::Result<()>;
 
-    /// Whether `code` is the page's current one, which it uses up.
-    fn claim(&self, code: &str) -> bool;
+    /// Whether `code`, from `peer`, is the page's current one, which it uses
+    /// up.
+    fn claim(&self, code: &str, peer: Peer) -> bool;
 }
 
 /// What the router serves once a request is past the gate.
@@ -92,7 +96,7 @@ impl Page for NoPage {
         Err(io::Error::other("no browser here"))
     }
 
-    fn claim(&self, _code: &str) -> bool {
+    fn claim(&self, _code: &str, _peer: Peer) -> bool {
         false
     }
 }
@@ -130,9 +134,10 @@ impl<E: Executor> Router<E> {
         }
     }
 
-    /// Answer the one request on `input`.
+    /// Answer the one request on `input`, from `peer`.
     pub(in crate::api) fn respond<R: BufRead, W: Write>(
         &self,
+        peer: Peer,
         input: &mut R,
         output: &mut W,
     ) -> io::Result<()> {
@@ -152,7 +157,7 @@ impl<E: Executor> Router<E> {
         }
         let path = path_of(&head.target);
         let needs = match path {
-            CLAIM_PATH => return self.claim(&head, input, output),
+            CLAIM_PATH => return self.claim(&head, peer, input, output),
             MCP_PATH | OPEN_PATH => Holder::Client,
             API_PATH | EVENTS_PATH => Holder::Page,
             _ => return assets::respond(assets::FILES, &head, output),
@@ -182,6 +187,7 @@ impl<E: Executor> Router<E> {
     fn claim<R: BufRead, W: Write>(
         &self,
         head: &Head,
+        peer: Peer,
         input: &mut R,
         output: &mut W,
     ) -> io::Result<()> {
@@ -197,7 +203,7 @@ impl<E: Executor> Router<E> {
             Ok(code) => code,
             Err((status, why)) => return write_text(output, status, "", why),
         };
-        if self.services.page.claim(code.trim()) {
+        if self.services.page.claim(code.trim(), peer) {
             let token = self.gate.page_token().as_str();
             write_text(output, 200, "Cache-Control: no-store\r\n", token)
         } else {
@@ -307,7 +313,7 @@ mod tests {
             Ok(())
         }
 
-        fn claim(&self, code: &str) -> bool {
+        fn claim(&self, code: &str, _peer: Peer) -> bool {
             let mut shown = self.0.lock().unwrap();
             let fresh = code == CODE && !shown.1;
             shown.1 |= fresh;
@@ -370,7 +376,11 @@ mod tests {
         fn answer(&self, request: &str) -> String {
             let mut output = Vec::new();
             self.router
-                .respond(&mut Cursor::new(request.to_string()), &mut output)
+                .respond(
+                    Peer::Unknown,
+                    &mut Cursor::new(request.to_string()),
+                    &mut output,
+                )
                 .unwrap();
             String::from_utf8(output).unwrap()
         }
