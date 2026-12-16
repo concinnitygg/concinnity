@@ -2,9 +2,11 @@
 
 use concinnity_core::math::{SaturatingFrom, narrow_f32};
 use std::path::Path;
+use std::sync::Arc;
 
 use concinnity_cook::WorldSource;
 use concinnity_cook::authoring::registry::RegisteredType;
+use concinnity_cook::authoring::world::WorldJsonlAsset;
 pub(crate) use concinnity_cook::build_compiled;
 use concinnity_cook::build_only::LoadedWorld;
 use concinnity_engine::ecs::World;
@@ -14,6 +16,7 @@ use concinnity_engine::resource::{
     MeshSources, TextureSource, TextureSources,
 };
 use concinnity_host::store::blob::BlobData;
+use concinnity_host::thread::asset_id::{self, BuildScope, BuildTables};
 
 use crate::build_status::{BuildStatus, Verbosity};
 use crate::status::{CookLines, Reporter};
@@ -35,9 +38,7 @@ pub(crate) fn prepare(source: WorldSource<'_>) -> std::io::Result<LoadedWorld> {
 
 // The first declared ColorLut's authored `source` path (non-empty), or `None`.
 // Dev-only; feeds the hot-reload watcher.
-fn scan_color_lut_source(
-    assets: &[concinnity_cook::authoring::world::WorldJsonlAsset],
-) -> Option<String> {
+fn scan_color_lut_source(assets: &[WorldJsonlAsset]) -> Option<String> {
     assets
         .iter()
         .find(|a| a.asset_type == RegisteredType::ColorLut)
@@ -49,9 +50,7 @@ fn scan_color_lut_source(
 // The first declared file-backed EnvironmentMap's re-bake inputs, or `None` (a
 // procedural `generator` has no file to watch). The face-size / sample defaults
 // mirror the EnvironmentMap schema defaults in `concinnity-engine/src/components/environment_map.rs`.
-fn scan_environment_map_source(
-    assets: &[concinnity_cook::authoring::world::WorldJsonlAsset],
-) -> Option<EnvironmentMapSourceInfo> {
+fn scan_environment_map_source(assets: &[WorldJsonlAsset]) -> Option<EnvironmentMapSourceInfo> {
     let a = assets
         .iter()
         .find(|a| a.asset_type == RegisteredType::EnvironmentMap)?;
@@ -83,16 +82,16 @@ fn scan_environment_map_source(
     })
 }
 
-/// Compile a prepared world and assemble it into an in-memory World, ready to
-/// run without touching any blob files on disk.
-fn world_from_loaded(loaded: LoadedWorld) -> std::io::Result<World> {
+/// Compile a prepared world's expanded entries and assemble them into an
+/// in-memory World, ready to run without touching any blob files on disk.
+pub(crate) fn world_from_assets(assets: Vec<WorldJsonlAsset>) -> std::io::Result<World> {
     // Capture the hot-reload sources for the first ColorLut and EnvironmentMap before
     // `build_compiled` consumes the asset list.
-    let color_lut_source = scan_color_lut_source(&loaded.assets);
-    let environment_map_source = scan_environment_map_source(&loaded.assets);
+    let color_lut_source = scan_color_lut_source(&assets);
+    let environment_map_source = scan_environment_map_source(&assets);
 
     let mut result = build_compiled(
-        loaded.assets,
+        assets,
         crate::project::content_root().as_deref(),
         crate::cook_platform().into(),
     )?;
@@ -180,34 +179,54 @@ pub(crate) fn build_world_and_shadows<'a>(
 ) -> std::io::Result<(World, Vec<concinnity_cook::build_only::ShadowedAsset>)> {
     let loaded = prepare(source.into())?;
     let shadowed = loaded.shadowed.clone();
-    Ok((world_from_loaded(loaded)?, shadowed))
+    Ok((world_from_assets(loaded.assets)?, shadowed))
 }
 
 /// Read a .jsonl file from disk and run the full in-memory pipeline on it,
-/// returning a ready-to-run World. The interpreted `run` (in the CLI crate)
-/// loads its world through here; it is the file-backed counterpart of `prepare`
-/// + `world_from_loaded`.
-pub(crate) fn build_world_from_path(world_path: &Path) -> std::io::Result<World> {
+/// returning a ready-to-run World and the expanded entries it was built from.
+/// An entry's position in the list is its entity's `AssetId`.
+pub(crate) fn build_world_and_assets(
+    world_path: &Path,
+) -> std::io::Result<(World, Vec<WorldJsonlAsset>)> {
+    let loaded = prepare_path(world_path)?;
+    let assets = loaded.assets.clone();
+    Ok((world_from_assets(loaded.assets)?, assets))
+}
+
+/// Run `build` under name tables of its own, leaving the calling thread's in
+/// place, and return what it built with the tables it interned.
+pub(crate) fn isolated<T>(
+    build: impl FnOnce() -> std::io::Result<T>,
+) -> std::io::Result<(T, Arc<BuildTables>)> {
+    let scope = BuildScope::fresh();
+    let built = build()?;
+    let tables = asset_id::current_tables();
+    drop(scope);
+    Ok((built, tables))
+}
+
+fn prepare_path(world_path: &Path) -> std::io::Result<LoadedWorld> {
     let content = std::fs::read_to_string(world_path)?;
     let root = crate::project::content_root();
-    build_world_from_str(WorldSource::file(&content, world_path, root.as_deref()))
+    prepare(WorldSource::file(&content, world_path, root.as_deref()))
 }
 
 // Compile the file at `json_path` into the project's state tree, showing
 // the build's status as it runs and printing every validation error before
 // failing. The CLI commands that rebuild a .jsonl file go through here.
 pub(crate) fn build_world_file(json_path: &Path) -> std::io::Result<()> {
-    build_world_file_as(json_path, json_path, Verbosity::Normal, &Reporter::none())
+    build_world_file_as(json_path, json_path, Verbosity::Normal, &Reporter::none()).map(drop)
 }
 
 // `build_world_file` with the world named `shown` in the status, for a build
 // of a staged copy that stands in for it, reporting its stages to `status`.
+// Returns the expanded entries it cooked.
 pub(crate) fn build_world_file_as(
     json_path: &Path,
     shown: &Path,
     verbosity: Verbosity,
     status: &Reporter,
-) -> std::io::Result<()> {
+) -> std::io::Result<Vec<WorldJsonlAsset>> {
     build_world(json_path, shown, verbosity, crate::cook_targets(), status)
 }
 
@@ -224,6 +243,7 @@ pub(crate) fn build_world_file_for(
         targets,
         &Reporter::none(),
     )
+    .map(drop)
 }
 
 fn build_world(
@@ -232,7 +252,7 @@ fn build_world(
     verbosity: Verbosity,
     targets: concinnity_core::platform::PlatformSet,
     status: &Reporter,
-) -> std::io::Result<()> {
+) -> std::io::Result<Vec<WorldJsonlAsset>> {
     let tree = crate::project::require()?;
     let content = std::fs::read_to_string(json_path)?;
     let board = BuildStatus::start(&shown.display().to_string(), targets, verbosity);
@@ -245,6 +265,7 @@ fn build_world(
         }
     };
     board.loaded(&loaded);
+    let assets = loaded.assets.clone();
     let lines = CookLines::new(status.clone());
     let report = |p: concinnity_cook::BuildProgress<'_>| {
         board.progress(p);
@@ -253,7 +274,7 @@ fn build_world(
     match concinnity_cook::build_loaded(&tree, loaded, targets, Some(&report)) {
         Ok(built) => {
             board.finish(&built);
-            Ok(())
+            Ok(assets)
         }
         Err(e) => {
             board.fail();
@@ -280,8 +301,8 @@ mod tests {
         assert!(prepare("{ not json\n".into()).is_err());
     }
 
-    fn asset(json: &serde_json::Value) -> concinnity_cook::authoring::world::WorldJsonlAsset {
-        concinnity_cook::authoring::world::WorldJsonlAsset::from_value(json).expect("typed asset")
+    fn asset(json: &serde_json::Value) -> WorldJsonlAsset {
+        WorldJsonlAsset::from_value(json).expect("typed asset")
     }
 
     #[test]
@@ -386,7 +407,7 @@ mod tests {
     #[test]
     fn the_assembled_world_publishes_the_watcher_source_catalogs() {
         let loaded = prepare("[\"PhysicsConfig\",{\"$id\":\"phys\"}]\n".into()).unwrap();
-        let world = world_from_loaded(loaded).unwrap();
+        let world = world_from_assets(loaded.assets).unwrap();
         assert!(
             world
                 .resource::<ColorLutSources>()
@@ -397,10 +418,10 @@ mod tests {
     }
 
     #[test]
-    fn world_from_loaded_assembles_an_in_memory_world() {
+    fn world_from_assets_assembles_an_in_memory_world() {
         let loaded = prepare("[\"PhysicsConfig\",{\"$id\":\"phys\"}]\n".into()).unwrap();
         let expanded = loaded.assets.len();
-        let world = world_from_loaded(loaded).unwrap();
+        let world = world_from_assets(loaded.assets).unwrap();
         // Every expanded asset landed as a component on an entity of its own,
         // identified so its id resolves to it; nothing was dropped on the way
         // through compile + assembly.
@@ -425,7 +446,8 @@ mod tests {
 
     #[test]
     fn build_world_from_missing_path_is_not_found() {
-        let err = build_world_from_path(Path::new("/no/such/concinnity-world-xyz.jsonl"))
+        let err = build_world_and_assets(Path::new("/no/such/concinnity-world-xyz.jsonl"))
+            .map(drop)
             .expect_err("a missing world path must error");
         assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
     }

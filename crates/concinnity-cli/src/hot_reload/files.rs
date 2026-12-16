@@ -57,7 +57,7 @@ impl<K: Ord + Clone> FileIndex<K> {
 // An absolute path with symlinks resolved as far as the filesystem allows. A
 // file an atomic save just removed cannot be canonicalized, so its parent is
 // instead; a path whose directory is gone stays as it was, made absolute.
-fn normalize(path: &Path) -> PathBuf {
+pub(super) fn normalize(path: &Path) -> PathBuf {
     if let Ok(canonical) = path.canonicalize() {
         return canonical;
     }

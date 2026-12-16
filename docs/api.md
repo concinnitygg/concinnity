@@ -64,7 +64,7 @@ Opening, stepping and closing the session every other tool acts on.
 
 ### `session-open`
 
-Open a session in a process of its own and draw its first frame: a .jsonl file compiled in memory and reloaded as its files change, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, unless `play` or `bench` is set.
+Open a session in a process of its own and draw its first frame: a .jsonl file compiled in memory, each save applied to the running world or restarting it, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, unless `play` or `bench` is set.
 
 - `file`: A string. A .jsonl file to open, relative to the project. Defaults to the project's application.
 - `app`: A string. The application to open, by its [`AppConfig`](assets/AppConfig.md) name. Defaults to the project's only one.

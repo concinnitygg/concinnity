@@ -1,18 +1,32 @@
-//! The directories a world file's sources live in: its own, each included
-//! file's, and each story source's.
+//! What a world file reads besides itself: the directories its sources live
+//! in (its own, each included file's, each story source's) and its story
+//! sources.
 
 use concinnity_cook::authoring::world::parse_entry;
 use concinnity_cook::build_only::include::{SourcedEntry, with_includes};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-// Every directory a save under `world` can land in, resolved against the
-// build's `root`. A malformed line is skipped, and an include chain that does
-// not resolve leaves the top file's own entries.
-pub(super) fn world_dirs(world: &Path, root: Option<&Path>) -> BTreeSet<PathBuf> {
-    let mut dirs = BTreeSet::from([parent_dir(world)]);
+use super::files::normalize;
+
+/// The files a world reads, as `world_files` finds them.
+pub(super) struct WorldFiles {
+    /// Every directory a save under the world can land in.
+    pub(super) dirs: BTreeSet<PathBuf>,
+    /// Each story source, normalized as a watcher event's path is.
+    pub(super) stories: BTreeSet<PathBuf>,
+}
+
+// The files `world` reads, resolved against the build's `root`. A malformed
+// line is skipped, and an include chain that does not resolve leaves the top
+// file's own entries.
+pub(super) fn world_files(world: &Path, root: Option<&Path>) -> WorldFiles {
+    let mut files = WorldFiles {
+        dirs: BTreeSet::from([parent_dir(world)]),
+        stories: BTreeSet::new(),
+    };
     let Ok(content) = std::fs::read_to_string(world) else {
-        return dirs;
+        return files;
     };
     let lines: Vec<serde_json::Value> = content
         .lines()
@@ -30,14 +44,15 @@ pub(super) fn world_dirs(world: &Path, root: Option<&Path>) -> BTreeSet<PathBuf>
     });
     for sourced in entries {
         if let Some(file) = &sourced.file {
-            dirs.insert(parent_dir(file));
+            files.dirs.insert(parent_dir(file));
         }
         if let Some(source) = story_source(&sourced.entry) {
             let path = concinnity_host::store::source::resolve(source, sourced.root.as_deref());
-            dirs.insert(parent_dir(&path));
+            files.dirs.insert(parent_dir(&path));
+            files.stories.insert(normalize(&path));
         }
     }
-    dirs
+    files
 }
 
 fn story_source(entry: &serde_json::Value) -> Option<&str> {
@@ -68,7 +83,7 @@ mod tests {
     }
 
     fn dirs(world: &Path, root: &Path) -> Vec<PathBuf> {
-        world_dirs(world, Some(root)).into_iter().collect()
+        world_files(world, Some(root)).dirs.into_iter().collect()
     }
 
     #[test]
@@ -111,6 +126,17 @@ mod tests {
         assert_eq!(
             dirs(&world, tree.path()),
             [tree.path().to_path_buf(), tree.path().join("stories")]
+        );
+        let stories: Vec<_> = world_files(&world, Some(tree.path()))
+            .stories
+            .into_iter()
+            .collect();
+        assert_eq!(
+            stories,
+            [
+                normalize(&tree.path().join("bare.md")),
+                normalize(&tree.path().join("stories/tale.md")),
+            ]
         );
     }
 

@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use concinnity_cook::authoring::world::WorldJsonlAsset;
 use concinnity_engine::launch::LaunchRequest;
 use concinnity_host::store::paths::StateTree;
 use concinnity_host::thread::asset_id;
@@ -44,12 +45,7 @@ pub(super) fn load(
         Outcome::Cooked { screen, result } => (screen, result),
         Outcome::Closed => return Err(io::Error::other(CLOSED)),
     };
-    let built = cooked.and_then(|()| {
-        // Loading the cooked world blocks this thread, so the screen says so
-        // first.
-        window.draw("Starting", Some(1.0));
-        crate::run::cooked(launch, tree)
-    });
+    let built = cooked.and_then(|built_from| open(&mut window, built_from, launch, tree));
     match built {
         Ok(mut runtime) => {
             if window.hand_to(&mut runtime) {
@@ -69,6 +65,18 @@ pub(super) fn load(
     }
 }
 
+// Open the world the cook wrote, with the entries it cooked. Loading it blocks
+// this thread, so `screen` says so first.
+fn open(
+    screen: &mut impl Screen,
+    built_from: Option<Vec<WorldJsonlAsset>>,
+    launch: LaunchRequest,
+    tree: &StateTree,
+) -> io::Result<Runtime> {
+    screen.draw("Starting", Some(1.0));
+    crate::run::cooked(launch, tree, built_from)
+}
+
 // What the cook is drawn on.
 trait Screen {
     // Draw one frame of `line` over `progress`; `false` once it is closed.
@@ -82,9 +90,9 @@ impl Screen for LoadingWindow {
 }
 
 // How a cook drawn on a screen ended.
-enum Outcome<S> {
+enum Outcome<S, T> {
     // The cook ended with the screen still open.
-    Cooked { screen: S, result: io::Result<()> },
+    Cooked { screen: S, result: io::Result<T> },
     // The screen was closed first. It was dropped at once, and the cook then
     // ran to its end with its result discarded.
     Closed,
@@ -122,11 +130,11 @@ impl Progress {
 // Run `cook` on a worker, drawing `progress` on `screen` each frame until it
 // ends. A cook that ends with the screen open leaves this thread resolving the
 // names it interned, as a cook run here would.
-fn cook_showing<S: Screen>(
+fn cook_showing<S: Screen, T: Send>(
     mut screen: S,
     progress: &Progress,
-    cook: impl FnOnce() -> io::Result<()> + Send,
-) -> Outcome<S> {
+    cook: impl FnOnce() -> io::Result<T> + Send,
+) -> Outcome<S, T> {
     std::thread::scope(|scope| {
         let (wake, finished) = mpsc::channel::<()>();
         let worker = scope.spawn(move || {
@@ -169,6 +177,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+    use crate::hot_reload::BuiltFrom;
 
     // A screen that keeps every frame drawn, closes after `open_for` frames,
     // and says when it is dropped.
@@ -245,7 +254,7 @@ mod tests {
     fn a_failed_cook_hands_back_its_error() {
         let progress = Progress::new("Preparing");
         let outcome = cook_showing(Fake::open_for(usize::MAX), &progress, || {
-            Err(io::Error::other("no such mesh"))
+            Err::<(), _>(io::Error::other("no such mesh"))
         });
         let Outcome::Cooked { result, .. } = outcome else {
             panic!("the screen stayed open");
@@ -293,7 +302,7 @@ mod tests {
             let gone = screen_gone.recv_timeout(WAIT).is_ok();
             ended.store(true, Ordering::SeqCst);
             assert!(gone, "the screen closed before the cook ended");
-            Err(io::Error::other("discarded"))
+            Err::<(), _>(io::Error::other("discarded"))
         });
         assert!(matches!(outcome, Outcome::Closed));
         assert!(finished.load(Ordering::SeqCst));
@@ -303,8 +312,36 @@ mod tests {
     #[should_panic(expected = "cook panicked")]
     fn a_cooks_panic_is_passed_on() {
         let progress = Progress::new("Preparing");
-        let _ = cook_showing(Fake::open_for(usize::MAX), &progress, || {
-            panic!("cook panicked")
-        });
+        let _ = cook_showing(
+            Fake::open_for(usize::MAX),
+            &progress,
+            || -> io::Result<()> { panic!("cook panicked") },
+        );
+    }
+
+    // The world a loading window opens carries the entries its cook built it
+    // from, so the session's first save is diffed rather than restarting it.
+    #[test]
+    fn the_opened_world_carries_what_the_cook_built_it_from() {
+        crate::test_support::isolate_state_dir();
+        let tree = crate::project::require().unwrap();
+        std::fs::write(
+            tree.content_root().join("app.jsonl"),
+            "[\"AppConfig\",{\"name\":\"tale\"}]\n[\"PhysicsConfig\",{\"$id\":\"phys\"}]\n",
+        )
+        .unwrap();
+        let target = crate::command::Target {
+            file: None,
+            app: None,
+        };
+        let source = RunSource::find(target, &tree).unwrap();
+        assert!(matches!(source, RunSource::CookFirst(_)));
+        let built_from = source.cook(&Reporter::none()).unwrap();
+        let mut screen = Fake::open_for(usize::MAX);
+        let runtime = open(&mut screen, built_from, LaunchRequest::default(), &tree).unwrap();
+
+        let built_from = runtime.world().resource::<BuiltFrom>().expect("tracked");
+        assert!(built_from.0.iter().any(|asset| asset.id == "phys"));
+        assert_eq!(screen.frames.last().map(|f| f.0.as_str()), Some("Starting"));
     }
 }

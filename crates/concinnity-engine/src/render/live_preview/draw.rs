@@ -13,7 +13,7 @@
 use alloc::vec::Vec;
 use concinnity_core::math::SaturatingFrom;
 
-use crate::components::{Material, MeshRenderer, ModelRenderer, RenderHandle};
+use crate::components::{MeshRenderer, ModelRenderer, RenderHandle};
 use crate::ecs::asset_id::AssetId;
 use crate::ecs::{Entity, MaterialHandle, World};
 use crate::gfx::render_types::DrawIndex;
@@ -67,9 +67,9 @@ pub fn material(world: &World, name: AssetId) -> Option<DrawMaterial> {
     by_handle(world, material_handle(world, name)?)
 }
 
-// The handle the `Material` asset interned as `name` loaded under, when the
-// running world records material identities.
-pub(super) fn material_handle(world: &World, name: AssetId) -> Option<MaterialHandle> {
+/// The handle the `Material` asset interned as `name` loaded under, when the
+/// running world records material identities.
+pub fn material_handle(world: &World, name: AssetId) -> Option<MaterialHandle> {
     let handle = world
         .resource::<MaterialNames>()?
         .0
@@ -147,10 +147,9 @@ pub fn apply_cull_distance(world: &mut World, entity: Entity, cull_distance: f32
 // The material at `handle`, decoded from the running world's table by the same
 // translation the draw list ran at init.
 fn by_handle(world: &World, handle: MaterialHandle) -> Option<DrawMaterial> {
-    let bytes = world
+    let mat = world
         .resource::<MaterialTable>()?
-        .data_bytes(handle.index())?;
-    let mat: Material = postcard::from_bytes(bytes).ok()?;
+        .material(handle.index())?;
     let textures = world
         .resource::<TextureTable>()
         .map_or(0, TextureTable::len);
@@ -174,6 +173,7 @@ mod tests {
 
     use super::super::test_support::Fixture;
     use super::*;
+    use crate::components::Material;
     use crate::ecs::{ShaderHandle, TextureHandle};
     use crate::gfx::render_types;
     use crate::render::backend::DeviceCapabilities;

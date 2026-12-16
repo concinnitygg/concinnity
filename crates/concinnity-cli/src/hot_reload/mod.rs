@@ -12,7 +12,10 @@
 //!   watcher    the `notify` filesystem watcher
 //!   `watch_dirs` the directories each captured catalog's sources live in
 //!   decode     off-thread payload decode + poll/apply (textures, meshes, IBL)
-//!   passes     .jsonl / `ProceduralMesh` / `VolumetricFog` / story reload
+//!   `world_reload`  a world-file save compiled, diffed and applied in place, or
+//!              the world restarted from it
+//!   `world_diff`    the entries two versions of a world differ in
+//!   appliers   what a changed entry does to the running world, by asset type
 //!   shader     per-Shader recompile: pipeline swap on the frame thread, and a
 //!              live override for a Shader whose scene is not loaded
 //!   sdf        per-SdfVolume field recompile: one compile per field and flag
@@ -25,12 +28,12 @@
 //!              `reload-assets` tool call raise for the frame thread
 
 mod animation;
+mod appliers;
 mod apply;
 mod compile_queue;
 mod decode;
 mod driver;
 mod files;
-mod passes;
 mod report;
 mod sdf;
 mod shader;
@@ -38,10 +41,13 @@ mod signals;
 mod state;
 mod watch_dirs;
 mod watcher;
+mod world_diff;
 mod world_files;
+mod world_reload;
 
 #[cfg(test)]
 mod tests;
 
 pub(crate) use driver::HotReloadDriver;
 pub(crate) use signals::ReloadSignals;
+pub(crate) use world_reload::BuiltFrom;

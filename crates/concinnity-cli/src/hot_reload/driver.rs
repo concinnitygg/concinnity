@@ -5,7 +5,7 @@
 //! it. Each session constructs exactly one driver, so a reload is never applied
 //! twice.
 
-use concinnity_engine::components::{SkeletonPose, StoryReload};
+use concinnity_engine::components::SkeletonPose;
 use concinnity_engine::ecs::World;
 use concinnity_engine::gfx::render_types::SkinnedIndex;
 use concinnity_engine::simulation::animation::{AnimationSystem, skeleton};
@@ -15,7 +15,9 @@ use std::sync::Arc;
 
 use super::signals::ReloadSignals;
 use super::state::{AssetHotReloadState, FrameHotReloadEffects, run_frame};
+use super::world_reload::WorldReload;
 use crate::frame_hook::FrameHook;
+use crate::run::Replacement;
 
 pub(crate) struct HotReloadDriver {
     // Reload catalog + filesystem watcher + in-flight decode handles. Armed
@@ -29,6 +31,10 @@ pub(crate) struct HotReloadDriver {
     // The session's .jsonl path, watched from every arm. `None` watches no
     // file.
     world_path: Option<PathBuf>,
+    // How a save of that file reaches the running world.
+    world_file: Option<WorldReload>,
+    // A world a save compiled to restart with, until the run loop takes it.
+    replacement: Option<Replacement>,
 }
 
 impl HotReloadDriver {
@@ -37,12 +43,17 @@ impl HotReloadDriver {
             state: None,
             signals: Arc::default(),
             world_path: None,
+            world_file: None,
+            replacement: None,
         }
     }
 
-    // Watch the .jsonl file at `path`.
+    // Watch the .jsonl file at `path`, and bring each save of it to the
+    // running world.
     pub(crate) fn with_world_path(mut self, path: impl Into<PathBuf>) -> Self {
-        self.world_path = Some(path.into());
+        let path = path.into();
+        self.world_file = Some(WorldReload::new(path.clone()));
+        self.world_path = Some(path);
         self
     }
 
@@ -74,6 +85,9 @@ impl HotReloadDriver {
         {
             self.arm(sources);
         }
+        if let Some(world_file) = self.world_file.as_mut() {
+            world_file.adopt(world);
+        }
         let seen = self.signals.seen();
         if let Some(anim) = world.system_mut::<AnimationSystem>() {
             super::animation::reload_clips_if_pending(anim, &self.signals);
@@ -82,14 +96,18 @@ impl HotReloadDriver {
             self.signals.settle(seen);
             return;
         };
-        let handoff = crate::api::handoff::render_handoff(world);
-        let (Some(backend), Some(fog)) = (handoff.backend, handoff.fog) else {
+        let Some(backend) = crate::api::handoff::render_handoff(world).backend else {
             return;
         };
-        let effects = run_frame(state, backend, fog);
-        let landed = !state.busy();
+        let effects = run_frame(state, backend);
         apply_effects(world, effects);
-        if landed {
+        if state.signals.take_world()
+            && let Some(world_file) = self.world_file.as_mut()
+        {
+            state.watch_world_dirs();
+            self.replacement = world_file.reload(world, Some(&mut state.procedural_meshes));
+        }
+        if !state.busy() {
             self.signals.settle(seen);
         }
     }
@@ -98,6 +116,10 @@ impl HotReloadDriver {
 impl FrameHook for HotReloadDriver {
     fn tick(&mut self, world: &mut World) {
         self.drive(world);
+    }
+
+    fn take_replacement(&mut self) -> Option<Replacement> {
+        self.replacement.take()
     }
 }
 
@@ -126,14 +148,5 @@ pub(crate) fn apply_effects(world: &mut World, effects: FrameHotReloadEffects) {
             "asset hot-reload: applied skeleton-shape change to {} SkeletonPose component(s)",
             applied
         );
-    }
-
-    // Hand freshly re-compiled story graphs to the story system, which swaps
-    // them in while keeping the play position. The drive runs before the
-    // world step, so the swap lands the same frame.
-    for story in effects.story_updates {
-        world
-            .events_mut::<StoryReload>()
-            .send(StoryReload { story });
     }
 }

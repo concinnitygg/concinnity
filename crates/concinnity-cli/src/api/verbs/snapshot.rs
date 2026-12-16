@@ -707,7 +707,5 @@ mod tests {
         assert!(signals.take_shaders().all);
         assert!(signals.take_sdf_volumes().all);
         assert!(signals.take_animations());
-        // Stories reload only on their own `.md` watch.
-        assert!(!signals.take_stories());
     }
 }

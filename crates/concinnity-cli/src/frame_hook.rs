@@ -6,6 +6,8 @@
 use concinnity_engine::ecs::World;
 use concinnity_engine::shutdown::ShutdownToken;
 
+use crate::run::Replacement;
+
 pub(crate) trait FrameHook: Send {
     // Called once per frame on the main thread, just before the world step.
     // Receives the live world so the hook can inspect (and later mutate) it.
@@ -16,6 +18,12 @@ pub(crate) trait FrameHook: Send {
     // (the run loop checks the token every iteration), e.g. a client
     // issuing a `shutdown` command. Default: ignore the token.
     fn attach_shutdown(&mut self, _shutdown: ShutdownToken) {}
+
+    // Called after each `tick`: a world to restart with in place of the
+    // running one, which the run loop swaps in before the step. Default: none.
+    fn take_replacement(&mut self) -> Option<Replacement> {
+        None
+    }
 }
 
 // Fan a single per-frame drive out to several hooks, in order, so a session can
@@ -42,5 +50,11 @@ impl FrameHook for MultiHook {
         for hook in &mut self.hooks {
             hook.attach_shutdown(shutdown.clone());
         }
+    }
+
+    fn take_replacement(&mut self) -> Option<Replacement> {
+        self.hooks
+            .iter_mut()
+            .find_map(|hook| hook.take_replacement())
     }
 }

@@ -214,6 +214,12 @@ impl MaterialTable {
     pub fn data_bytes(&self, handle: usize) -> Option<&[u8]> {
         self.0.get(handle).map(|e| e.data_bytes.as_slice())
     }
+
+    /// The material at `handle`, decoded from its baked bytes. `None` when the
+    /// handle is out of range or its bytes do not decode.
+    pub fn material(&self, handle: usize) -> Option<crate::components::Material> {
+        postcard::from_bytes(self.data_bytes(handle)?).ok()
+    }
 }
 
 /// Install every per-kind table built from a compiled world's resource stream

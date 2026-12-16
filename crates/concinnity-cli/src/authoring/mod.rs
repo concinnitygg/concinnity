@@ -11,8 +11,8 @@ mod template_spec;
 
 pub(crate) use add::add_to_path;
 pub(crate) use build::{
-    build_world_file, build_world_file_as, build_world_file_for, build_world_from_path,
-    build_world_from_str,
+    build_world_and_assets, build_world_file, build_world_file_as, build_world_file_for,
+    build_world_from_str, isolated, world_from_assets,
 };
 pub(crate) use check::{
     ValidationFailed, check_at_path, report_validation_errors, validation_failed,
