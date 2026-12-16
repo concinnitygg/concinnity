@@ -117,6 +117,10 @@ impl FrameHook for ApiHook {
             Err(poisoned) => poisoned.into_inner(),
         };
         state.frame = self.frame;
+        // A save that renamed entries leaves the cached name table stale.
+        if self.reload.take_renamed() {
+            state.names = Arc::default();
+        }
         state.quality_preset = world
             .resource::<StoredSettings>()
             .and_then(|stored| stored.graphics.graphics_quality);
@@ -218,8 +222,8 @@ impl FrameHook for ApiHook {
                     count,
                 })
                 .collect();
-            // The AssetId -> name table is the build interner snapshot; it is
-            // stable once the world is built, so capture it just once.
+            // The AssetId -> name table is the build interner snapshot,
+            // captured again only after a save renames entries.
             if state.names.is_empty() {
                 state.names = Arc::new(asset_id::name_table());
             }

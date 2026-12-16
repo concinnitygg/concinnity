@@ -13,11 +13,11 @@ use crate::render::frame::ops::RenderOps;
 
 use crate::render::slots::render_slots::RenderSlots;
 
-// Collect an entity together with every descendant reachable through Children
-// edges, pre-order, de-duplicated. A read-only walk: the caller hides each
-// entity's draw slots and despawns it. A cycle in the edges (which the parent
-// builder never produces) terminates on the de-dup check.
-pub(super) fn collect_subtree(ctx: &PipelineContext<'_>, root: Entity) -> Vec<Entity> {
+/// Collect an entity together with every descendant reachable through Children
+/// edges, pre-order, de-duplicated. A read-only walk: the caller hides each
+/// entity's draw slots and despawns it. A cycle in the edges (which the parent
+/// builder never produces) terminates on the de-dup check.
+pub(crate) fn collect_subtree(ctx: &PipelineContext<'_>, root: Entity) -> Vec<Entity> {
     let mut out: Vec<Entity> = Vec::new();
     let mut stack = vec![root];
     while let Some(entity) = stack.pop() {
@@ -66,10 +66,10 @@ fn despawn_collected(
     entities.len()
 }
 
-// Despawn `root` and its descendants: return each entity's GPU slots to the
-// slot allocator and record the backend hides into the frame's op queue.
-// Returns the number of entities removed.
-pub(super) fn despawn_subtree(
+/// Despawn `root` and its descendants: return each entity's GPU slots to the
+/// slot allocator and record the backend hides into the frame's op queue.
+/// Returns the number of entities removed.
+pub(crate) fn despawn_subtree(
     ctx: &mut PipelineContext<'_>,
     ops: &mut RenderOps,
     slots: &mut RenderSlots,

@@ -13,6 +13,7 @@ use concinnity_runtime::live_edit;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use super::appliers::MeshDraws;
 use super::signals::ReloadSignals;
 use super::state::{AssetHotReloadState, FrameHotReloadEffects, run_frame};
 use super::world_reload::WorldReload;
@@ -63,6 +64,13 @@ impl HotReloadDriver {
         self.state.as_ref().map(|_| Arc::clone(&self.signals))
     }
 
+    // Whether a save renamed the running world's entries since the last call.
+    pub(crate) fn take_renamed(&mut self) -> bool {
+        self.world_file
+            .as_mut()
+            .is_some_and(WorldReload::take_renamed)
+    }
+
     // Rebuild the reload state from a freshly captured source catalog.
     // Dropping the previous state stops its watcher and abandons any
     // in-flight decode aimed at the replaced world's slots.
@@ -105,7 +113,11 @@ impl HotReloadDriver {
             && let Some(world_file) = self.world_file.as_mut()
         {
             state.watch_world_dirs();
-            self.replacement = world_file.reload(world, Some(&mut state.procedural_meshes));
+            let mesh_draws = MeshDraws {
+                files: &mut state.meshes,
+                procedural: &mut state.procedural_meshes,
+            };
+            self.replacement = world_file.reload(world, Some(mesh_draws));
         }
         if !state.busy() {
             self.signals.settle(seen);

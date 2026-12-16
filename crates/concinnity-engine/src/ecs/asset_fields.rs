@@ -9,6 +9,10 @@
 //! derives `AssetFields` itself, whose fields then appear under dotted paths
 //! (`collider.shape`). Every other field is plain data.
 //!
+//! The derive also renames every asset id a schema's references hold
+//! ([`AssetFields::remap_ids`]), for a value carried into a world whose ids
+//! differ from the one it was built in.
+//!
 //! A field marked `#[asset(file)]` holds a path to a file, which a reader of the
 //! world resolves the way it resolves every path. `#[asset(owned_file)]` marks
 //! one the asset also owns: its authored source, as opposed to content other
@@ -26,6 +30,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::components::Vocabulary;
+use crate::ecs::asset_id::AssetId;
 use crate::ecs::reference::{Ref, RefTarget};
 
 pub use crate::ecs::param_meta::{
@@ -121,6 +126,12 @@ pub trait AssetFields {
         false
     }
 
+    /// Rename the asset id every reference field holds through `map`,
+    /// nested schemas included.
+    fn remap_ids(&mut self, map: &mut dyn FnMut(AssetId) -> AssetId) {
+        let _ = map;
+    }
+
     /// The parameter metadata of the field at authored key `key`, if it
     /// declares any.
     fn param(key: &str) -> Option<ParamMeta>
@@ -166,11 +177,23 @@ impl<T: AssetFields> AssetFields for Option<T> {
     fn collect_fields(prefix: &str, out: &mut FieldTable) {
         T::collect_fields(prefix, out);
     }
+
+    fn remap_ids(&mut self, map: &mut dyn FnMut(AssetId) -> AssetId) {
+        if let Some(inner) = self {
+            inner.remap_ids(map);
+        }
+    }
 }
 
 impl<T: AssetFields> AssetFields for Vec<T> {
     fn collect_fields(prefix: &str, out: &mut FieldTable) {
         T::collect_fields(prefix, out);
+    }
+
+    fn remap_ids(&mut self, map: &mut dyn FnMut(AssetId) -> AssetId) {
+        for inner in self {
+            inner.remap_ids(map);
+        }
     }
 }
 
@@ -179,18 +202,40 @@ pub trait ReferenceField {
     /// The registry names of the asset types the field may name; empty for
     /// any declared asset.
     const TARGETS: &'static [&'static str];
+
+    /// Rename the asset ids the field holds through `map`. A reference kept
+    /// as a resource handle or a name holds none.
+    fn remap_ids(&mut self, map: &mut dyn FnMut(AssetId) -> AssetId) {
+        let _ = map;
+    }
 }
 
 impl<T: RefTarget> ReferenceField for Ref<T> {
     const TARGETS: &'static [&'static str] = T::TYPES;
+
+    fn remap_ids(&mut self, map: &mut dyn FnMut(AssetId) -> AssetId) {
+        *self = Self::new(map(self.id()));
+    }
 }
 
 impl<T: ReferenceField> ReferenceField for Option<T> {
     const TARGETS: &'static [&'static str] = T::TARGETS;
+
+    fn remap_ids(&mut self, map: &mut dyn FnMut(AssetId) -> AssetId) {
+        if let Some(inner) = self {
+            inner.remap_ids(map);
+        }
+    }
 }
 
 impl<T: ReferenceField> ReferenceField for Vec<T> {
     const TARGETS: &'static [&'static str] = T::TARGETS;
+
+    fn remap_ids(&mut self, map: &mut dyn FnMut(AssetId) -> AssetId) {
+        for inner in self {
+            inner.remap_ids(map);
+        }
+    }
 }
 
 pub(crate) fn join(prefix: &str, key: Option<&str>) -> String {
@@ -209,9 +254,11 @@ pub(crate) fn join(prefix: &str, key: Option<&str>) -> String {
 pub mod probe {
     use core::marker::PhantomData;
 
+    use core::cell::Cell;
+
     use super::{
-        AssetFields, EnumField, FieldTable, ParamField, ParamMeta, RefField, ReferenceField,
-        Vocabulary, join,
+        AssetFields, AssetId, EnumField, FieldTable, ParamField, ParamMeta, RefField,
+        ReferenceField, Vocabulary, join,
     };
 
     /// A zero-sized stand-in for a field of type `T`.
@@ -291,6 +338,57 @@ pub mod probe {
     impl<T: ?Sized> ByNothing for Probe<T> {
         fn collect(&self, _: &str, _: Option<&str>, _: &mut FieldTable) {}
     }
+
+    /// A field of type `T` whose asset ids the generated code renames: the
+    /// generated code calls `remap` on `&&&Field::new(&mut self.field)`, and
+    /// method resolution picks a reference, then a nested schema, then plain
+    /// data, as [`Probe`] does.
+    pub struct Field<'a, T: ?Sized>(Cell<Option<&'a mut T>>);
+
+    impl<'a, T: ?Sized> Field<'a, T> {
+        /// The field to rename the ids of.
+        pub fn new(field: &'a mut T) -> Self {
+            Self(Cell::new(Some(field)))
+        }
+    }
+
+    /// A field that references other assets.
+    pub trait RemapReference {
+        /// Rename its ids.
+        fn remap(&self, map: &mut dyn FnMut(AssetId) -> AssetId);
+    }
+
+    impl<T: ReferenceField> RemapReference for &&Field<'_, T> {
+        fn remap(&self, map: &mut dyn FnMut(AssetId) -> AssetId) {
+            if let Some(field) = self.0.take() {
+                field.remap_ids(map);
+            }
+        }
+    }
+
+    /// A field holding a nested schema.
+    pub trait RemapNested {
+        /// Rename the nested schema's ids.
+        fn remap(&self, map: &mut dyn FnMut(AssetId) -> AssetId);
+    }
+
+    impl<T: AssetFields> RemapNested for &Field<'_, T> {
+        fn remap(&self, map: &mut dyn FnMut(AssetId) -> AssetId) {
+            if let Some(field) = self.0.take() {
+                field.remap_ids(map);
+            }
+        }
+    }
+
+    /// Plain data: no ids.
+    pub trait RemapNothing {
+        /// Rename nothing.
+        fn remap(&self, map: &mut dyn FnMut(AssetId) -> AssetId);
+    }
+
+    impl<T: ?Sized> RemapNothing for Field<'_, T> {
+        fn remap(&self, _: &mut dyn FnMut(AssetId) -> AssetId) {}
+    }
 }
 
 #[cfg(test)]
@@ -308,7 +406,6 @@ mod tests {
     }
 
     #[derive(AssetFields)]
-    #[expect(dead_code, reason = "only the field types are read")]
     struct Leaf {
         label: Option<Ref<TextLabel>>,
         fit: SpriteFit,
@@ -318,7 +415,6 @@ mod tests {
     }
 
     #[derive(AssetFields)]
-    #[expect(dead_code, reason = "only the field types are read")]
     struct Middle {
         leaf: Leaf,
         #[serde(rename = "shape")]
@@ -434,7 +530,6 @@ mod tests {
     }
 
     #[derive(AssetFields)]
-    #[expect(dead_code, reason = "only the field types are read")]
     struct Holder {
         tuning: Tuning,
     }
@@ -524,5 +619,47 @@ mod tests {
         #[derive(AssetFields)]
         struct Empty {}
         assert_eq!(Empty::field_table(), FieldTable::default());
+    }
+
+    #[derive(AssetFields)]
+    struct Target {
+        to: Ref<AnyAsset>,
+    }
+
+    #[derive(AssetFields)]
+    struct Linked {
+        label: Option<Ref<TextLabel>>,
+        list: Vec<Ref<TextLabel>>,
+        texture: Option<TextureHandle>,
+        nested: Vec<Target>,
+        count: u32,
+        #[serde(skip)]
+        runtime: Ref<TextLabel>,
+    }
+
+    // Every authored reference, nested ones included, takes its new id; a
+    // handle, plain data and a runtime-only field keep theirs.
+    #[test]
+    fn every_authored_reference_is_renamed() {
+        let mut linked = Linked {
+            label: Some(Ref::new(AssetId(1))),
+            list: alloc::vec![Ref::new(AssetId(2)), Ref::new(AssetId(3))],
+            texture: Some(TextureHandle::new(4)),
+            nested: alloc::vec![Target {
+                to: Ref::new(AssetId(5)),
+            }],
+            count: 6,
+            runtime: Ref::new(AssetId(7)),
+        };
+        linked.remap_ids(&mut |id| AssetId(id.0 + 100));
+        assert_eq!(linked.label.map(Ref::id), Some(AssetId(101)));
+        assert_eq!(
+            linked.list.iter().map(|r| r.id()).collect::<Vec<_>>(),
+            [AssetId(102), AssetId(103)]
+        );
+        assert_eq!(linked.texture, Some(TextureHandle::new(4)));
+        assert_eq!(linked.nested[0].to.id(), AssetId(105));
+        assert_eq!(linked.count, 6);
+        assert_eq!(linked.runtime.id(), AssetId(7));
     }
 }

@@ -8,4 +8,6 @@ mod system;
 mod tests;
 mod visibility;
 
+pub(crate) use despawn::{collect_subtree, despawn_subtree};
 pub use system::SpawnSystem;
+pub(crate) use system::record_clone_static;

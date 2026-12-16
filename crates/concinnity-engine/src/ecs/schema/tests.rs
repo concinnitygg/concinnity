@@ -69,7 +69,6 @@ enum Pace {
 // nothing.
 #[derive(Default, AssetFields)]
 #[serde(default)]
-#[expect(dead_code, reason = "only the schema is read")]
 struct Unserialized {
     n: u32,
 }

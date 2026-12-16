@@ -1,6 +1,6 @@
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::components::{
-    DirectionalLight, ProceduralMesh, RenderHandle, Story, StoryReload, VolumetricFog,
+    DirectionalLight, ProceduralMesh, RenderHandle, Story, StoryReload, Transform, VolumetricFog,
 };
 use concinnity_engine::ecs::EventCursor;
 use concinnity_engine::gfx::render_types::DrawIndex;
@@ -13,7 +13,9 @@ use concinnity_engine::render::frame::queues::{
 };
 use concinnity_engine::render::live_preview::draw;
 use concinnity_engine::render::slots::render_slots::RenderSlots;
-use concinnity_engine::render::world_load::source_maps::ProceduralMeshSourceEntry;
+use concinnity_engine::render::world_load::source_maps::{
+    MeshSourceMap, ProceduralMeshSourceEntry, ProceduralMeshSourceMap,
+};
 use concinnity_engine::resource::MaterialTable;
 use concinnity_engine::settings::system::{SettingsSlot, SettingsState};
 use serde_json::json;
@@ -35,6 +37,14 @@ fn each_live_type_routes_to_its_applier() {
     }
     for ty in [RegisteredType::Camera3D, RegisteredType::PointLight] {
         assert!(applier(ty).is_none(), "{}", ty.as_str());
+    }
+    assert!(adder(RegisteredType::Prop).is_some() && remover(RegisteredType::Prop).is_some());
+    for ty in [RegisteredType::Material, RegisteredType::ProceduralMesh] {
+        assert!(
+            adder(ty).is_none() && remover(ty).is_none(),
+            "{}",
+            ty.as_str()
+        );
     }
 }
 
@@ -58,7 +68,7 @@ fn entry(id: &str, ty: RegisteredType, args: serde_json::Value) -> WorldJsonlAss
 }
 
 // Apply `new` over `old` with `apply`, against the running `world` and the
-// saved `built`.
+// saved `built`, where the entry has the same id in both.
 fn apply_edit(
     apply: Apply,
     world: &mut World,
@@ -71,11 +81,13 @@ fn apply_edit(
     apply(&mut Edit {
         world,
         built,
-        id,
+        built_id: id,
+        live_id: id,
+        live_ids: LiveIds(&[]),
         old,
         new,
         assets,
-        procedural_meshes: None,
+        mesh_draws: None,
     })
 }
 
@@ -209,6 +221,7 @@ fn a_regenerated_mesh_the_renderer_refuses_is_reported() {
 #[test]
 fn a_mesh_no_draw_shows_has_nothing_to_regenerate() {
     let mut map = one_mesh();
+    let mut files = MeshSourceMap::default();
     let built = World::new();
     let mut world = World::new();
     let mesh = entry("unseen", RegisteredType::ProceduralMesh, box_args(1.0));
@@ -216,11 +229,16 @@ fn a_mesh_no_draw_shows_has_nothing_to_regenerate() {
     let result = meshes::apply(&mut Edit {
         world: &mut world,
         built: &built,
-        id: AssetId(0),
+        built_id: AssetId(0),
+        live_id: AssetId(0),
+        live_ids: LiveIds(&[]),
         old: &mesh,
         new: &mesh,
         assets,
-        procedural_meshes: Some(&mut map),
+        mesh_draws: Some(MeshDraws {
+            files: &mut files,
+            procedural: &mut map,
+        }),
     });
     assert!(result.is_ok());
 }
@@ -361,11 +379,13 @@ fn a_material_edit_rewrites_its_row_and_every_draw_of_it() {
     materials::apply(&mut Edit {
         world: &mut world,
         built: &built,
-        id: steel,
+        built_id: steel,
+        live_id: steel,
+        live_ids: LiveIds(&[]),
         old: &old[i],
         new: &new[i],
         assets: &new,
-        procedural_meshes: None,
+        mesh_draws: None,
     })
     .unwrap();
 
@@ -384,4 +404,56 @@ fn a_material_edit_rewrites_its_row_and_every_draw_of_it() {
             ..
         }
     )));
+}
+
+// A prop another entry names stays, since removing it alone would leave the
+// reference dangling.
+#[test]
+fn a_prop_another_entry_names_is_not_removed() {
+    let mut world = World::new();
+    let entity = world.push_identified(AssetId(0), Transform::default());
+    let gone = entry("crate", RegisteredType::Prop, json!({}));
+    let assets = [entry(
+        "Prop#0",
+        RegisteredType::Prop,
+        json!({"parent": "crate"}),
+    )];
+    let refused = props::remove(&mut Removal {
+        world: &mut world,
+        live_id: AssetId(0),
+        old: &gone,
+        assets: &assets,
+        mesh_draws: None,
+    });
+    assert_eq!(refused, Err("Prop 'Prop#0' names it".to_string()));
+    assert!(world.get::<Transform>(entity).is_some());
+}
+
+#[test]
+fn a_removed_prop_leaves_the_mesh_draw_lists() {
+    let mut world = World::new();
+    with_renderer(&mut world);
+    let entity = world.push_identified(AssetId(0), Transform::default());
+    world.insert(
+        entity,
+        RenderHandle {
+            draws: [DrawIndex(0)].into(),
+        },
+    );
+    let mut files = MeshSourceMap::default();
+    let mut procedural = one_mesh();
+    let gone = entry("Prop#0", RegisteredType::Prop, json!({}));
+    props::remove(&mut Removal {
+        world: &mut world,
+        live_id: AssetId(0),
+        old: &gone,
+        assets: &[],
+        mesh_draws: Some(MeshDraws {
+            files: &mut files,
+            procedural: &mut procedural,
+        }),
+    })
+    .unwrap();
+    assert!(world.entity_of(AssetId(0)).is_none());
+    assert!(!procedural.entries[0].draw_indices.contains(&DrawIndex(0)));
 }

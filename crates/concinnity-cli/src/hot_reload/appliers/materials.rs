@@ -9,16 +9,16 @@ use concinnity_engine::ecs::{Entity, MaterialHandle, World};
 use concinnity_engine::render::live_preview::{draw, material};
 use concinnity_engine::resource::MaterialTable;
 
-use super::Edit;
+use super::{Edit, names};
 
 pub(super) fn apply(edit: &mut Edit<'_>) -> Result<(), String> {
-    let handle =
-        draw::material_handle(edit.built, edit.id).ok_or("the saved world did not load it")?;
+    let handle = draw::material_handle(edit.built, edit.built_id)
+        .ok_or("the saved world did not load it")?;
     let new = decoded(edit.built, handle).ok_or("the saved world did not load it")?;
     let old = decoded(edit.world, handle).ok_or("the running world did not load it")?;
     let params = new.params.map(f32::to_bits) != old.params.map(f32::to_bits);
     if !drawn_fields_differ(&old, &new) {
-        return if !params || material::apply_params(edit.world, edit.id, new.params) {
+        return if !params || material::apply_params(edit.world, edit.live_id, new.params) {
             Ok(())
         } else {
             Err("the renderer cannot rewrite its parameters".to_string())
@@ -37,7 +37,7 @@ pub(super) fn apply(edit: &mut Edit<'_>) -> Result<(), String> {
     if !entities.is_empty() && !draw::is_available(edit.world) {
         return Err("the renderer cannot rewrite its draws".to_string());
     }
-    let replacement = draw::material(edit.built, edit.id).ok_or("it does not load")?;
+    let replacement = draw::material(edit.built, edit.built_id).ok_or("it does not load")?;
     for &entity in &entities {
         let drawn = draw::drawn_material(edit.world, entity).ok_or("a draw of it is gone")?;
         if !drawn.swappable_with(&replacement) {
@@ -63,7 +63,7 @@ pub(super) fn apply(edit: &mut Edit<'_>) -> Result<(), String> {
             return Err("the renderer did not rewrite a draw of it".to_string());
         }
     }
-    if params && !material::apply_params(edit.world, edit.id, new.params) {
+    if params && !material::apply_params(edit.world, edit.live_id, new.params) {
         return Err("the renderer cannot rewrite its parameters".to_string());
     }
     Ok(())
@@ -96,16 +96,6 @@ fn other_user<'a>(assets: &'a [WorldJsonlAsset], name: &str) -> Option<&'a World
 
 fn is_null(value: Option<&serde_json::Value>) -> bool {
     value.is_none_or(serde_json::Value::is_null)
-}
-
-// Whether `value` holds the string `name` anywhere.
-fn names(value: &serde_json::Value, name: &str) -> bool {
-    match value {
-        serde_json::Value::String(s) => s == name,
-        serde_json::Value::Array(items) => items.iter().any(|v| names(v, name)),
-        serde_json::Value::Object(map) => map.values().any(|v| names(v, name)),
-        _ => false,
-    }
 }
 
 // The running entities whose draws use the material at `handle`.

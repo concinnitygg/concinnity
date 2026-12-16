@@ -34,6 +34,11 @@ pub struct DrawMaterial {
 }
 
 impl DrawMaterial {
+    /// The handle a placement drawing this material records.
+    pub fn handle(&self) -> Option<MaterialHandle> {
+        self.handle
+    }
+
     /// Whether swapping this material for `other` is only a per-draw rewrite.
     /// The shader bucket picks the pipeline a draw renders under, whether its
     /// ground shades from the canopy block picks between that bucket and its
@@ -82,8 +87,13 @@ pub fn material_handle(world: &World, name: AssetId) -> Option<MaterialHandle> {
 /// entity the renderer draws from a Model: its materials come from the model's
 /// sub-meshes, which the placement's own `material` never reaches.
 pub fn drawn_material(world: &World, entity: Entity) -> Option<DrawMaterial> {
-    let renderer = world.get::<MeshRenderer>(entity)?;
-    match renderer.material {
+    material_of(world, world.get::<MeshRenderer>(entity)?.material)
+}
+
+/// The material a mesh placement naming `handle` draws with: the one at that
+/// handle, or the default for none. `None` when the handle does not decode.
+pub fn material_of(world: &World, handle: Option<MaterialHandle>) -> Option<DrawMaterial> {
+    match handle {
         Some(handle) => by_handle(world, handle),
         None => Some(DrawMaterial {
             handle: None,

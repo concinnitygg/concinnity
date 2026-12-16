@@ -33,48 +33,7 @@ pub fn run(ctx: &mut PipelineContext<'_>) {
     // Per-entity components. A Prop's `model` takes precedence over `mesh`,
     // encoded structurally as ModelRenderer-xor-MeshRenderer on the entity.
     for (entity, prop) in &props {
-        ctx.insert(*entity, PropInstance);
-        ctx.insert(
-            *entity,
-            Transform {
-                position: prop.position,
-                rotation_deg: prop.rotation_deg,
-                scale: prop.scale,
-            },
-        );
-        if let Some(model) = prop.model {
-            ctx.insert(
-                *entity,
-                ModelRenderer {
-                    model: model.id(),
-                    cull_distance: prop.cull_distance,
-                },
-            );
-        } else {
-            ctx.insert(
-                *entity,
-                MeshRenderer {
-                    mesh: prop.mesh,
-                    material: prop.material,
-                    cull_distance: prop.cull_distance,
-                },
-            );
-        }
-        if let Some(collider) = &prop.collider {
-            ctx.insert(*entity, Collider(collider.clone()));
-        }
-        if prop.interactable {
-            ctx.insert(*entity, Interactable);
-        }
-        if prop.pickup {
-            ctx.insert(*entity, Pickup);
-        }
-        if prop.is_held {
-            ctx.insert(*entity, Held);
-        }
-        if let Some(scene) = prop.scene {
-            ctx.insert(*entity, SceneMember(scene.id()));
-        }
+        place(ctx, *entity, prop);
     }
 
     // Each PropBody resolves onto its owning prop's entity as BodyDynamics, so
@@ -123,6 +82,54 @@ pub fn run(ctx: &mut PipelineContext<'_>) {
     // and Identity. `consumed: PropInstance` scopes "Prop" behaviors to the
     // marker.
     ctx.drain::<Prop>();
+}
+
+/// Give `entity` the per-instance components `prop` decomposes into: the
+/// tag, transform, renderer, collider, gameplay tags and scene membership.
+/// Links to other placements (parent, body, drive) are left to the caller.
+pub(crate) fn place(ctx: &mut PipelineContext<'_>, entity: Entity, prop: &Prop) {
+    ctx.insert(entity, PropInstance);
+    ctx.insert(
+        entity,
+        Transform {
+            position: prop.position,
+            rotation_deg: prop.rotation_deg,
+            scale: prop.scale,
+        },
+    );
+    if let Some(model) = prop.model {
+        ctx.insert(
+            entity,
+            ModelRenderer {
+                model: model.id(),
+                cull_distance: prop.cull_distance,
+            },
+        );
+    } else {
+        ctx.insert(
+            entity,
+            MeshRenderer {
+                mesh: prop.mesh,
+                material: prop.material,
+                cull_distance: prop.cull_distance,
+            },
+        );
+    }
+    if let Some(collider) = &prop.collider {
+        ctx.insert(entity, Collider(collider.clone()));
+    }
+    if prop.interactable {
+        ctx.insert(entity, Interactable);
+    }
+    if prop.pickup {
+        ctx.insert(entity, Pickup);
+    }
+    if prop.is_held {
+        ctx.insert(entity, Held);
+    }
+    if let Some(scene) = prop.scene {
+        ctx.insert(entity, SceneMember(scene.id()));
+    }
 }
 
 #[cfg(test)]
