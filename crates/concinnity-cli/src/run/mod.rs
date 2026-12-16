@@ -181,27 +181,14 @@ pub(crate) fn start_app(
     let renders = false;
 
     // On macOS, NSApplication is a per-process singleton. Activate it before
-    // the first NSWindow is created, and retire it once `run_world` has
-    // dropped the runtime and its window, however the run ends.
+    // the first NSWindow is created. The process keeps its Dock icon until it
+    // exits: handing it back mid-process leaves a stale icon in the Dock.
     #[cfg(target_os = "macos")]
-    let _app = renders.then(|| {
+    if renders {
         concinnity_runtime::runloop::activate_app_macos();
-        RetireApp
-    });
+    }
 
     run_world(runtime, hook, renders)
-}
-
-// Gives the Dock icon back when dropped, so a process that runs on after the
-// app, as a server does between sessions, shows none.
-#[cfg(target_os = "macos")]
-struct RetireApp;
-
-#[cfg(target_os = "macos")]
-impl Drop for RetireApp {
-    fn drop(&mut self) {
-        concinnity_runtime::runloop::retire_app_macos();
-    }
 }
 
 // Start `runtime` and loop it to its end, pumping the platform's events when
