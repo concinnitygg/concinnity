@@ -8,5 +8,6 @@ pub(crate) mod display_mode;
 pub(crate) mod input;
 pub(crate) mod window;
 pub(crate) mod window_delegate;
+mod window_mode;
 
 pub(crate) use window::{AppKitWindow, AppKitWindowParts};

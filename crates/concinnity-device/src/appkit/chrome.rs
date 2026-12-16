@@ -1,5 +1,5 @@
 //! `NSWindow` creation and chrome styling, shared by both macOS backends and by
-//! the settings-menu mode switch (`window::set_window_mode`), so all three agree
+//! the window-mode switch (`window_mode`), so all three agree
 //! on what a windowed window looks like.
 #![deny(unsafe_op_in_unsafe_fn)]
 
