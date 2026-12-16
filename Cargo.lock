@@ -416,7 +416,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "concinnity-cli",
  "concinnity-cook",
@@ -432,7 +432,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-cli"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "anstyle-query",
  "aws-lc-rs",
@@ -470,7 +470,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-cook"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "basisu",
  "bytemuck",
@@ -502,7 +502,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-core"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "libm",
  "serde",
@@ -512,7 +512,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-derive"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -521,7 +521,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-device"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "ash",
  "block2",
@@ -559,7 +559,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-engine"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "bcdec_rs",
  "bytemuck",
@@ -583,7 +583,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-host"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "ciborium",
  "concinnity-core",
@@ -603,7 +603,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-runtime"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "concinnity-core",
  "concinnity-device",
@@ -636,7 +636,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-shader"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "concinnity-core",
  "concinnity-testing",
@@ -655,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-toolchain"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "concinnity-core",
  "concinnity-testing",
@@ -664,7 +664,7 @@ dependencies = [
 
 [[package]]
 name = "concinnity-web"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "concinnity-engine",
  "concinnity-host",
