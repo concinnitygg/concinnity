@@ -388,14 +388,19 @@ fn end(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::sync::mpsc::channel;
 
     use concinnity_testing::TempTree;
 
     use super::*;
+    #[cfg(unix)]
     use crate::api::agent::adapter::Claude;
+    #[cfg(unix)]
     use crate::api::agent::claim::Claims;
+    #[cfg(unix)]
     use crate::api::agent::run::{FileChange, State};
+    #[cfg(unix)]
     use crate::api::agent::scope::Scope;
 
     // A stand-in for Claude Code: it takes the prompt, asks to write the area's
