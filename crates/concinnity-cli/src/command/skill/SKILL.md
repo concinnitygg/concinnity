@@ -72,15 +72,13 @@ Do the least that builds what the user asked for.
 1. Read the pages for the types you need, then write the entries straight into
    the `.jsonl` file. `cn add` writes one with the type's defaults, or
    imports a file by its extension (`.glb`, `.png`, `.ogg`, `.ttf` and more).
-2. Run `cn check` and fix what it reports. It names the line and field
-   at fault.
-3. Run `cn cook` to build it, and stop there. Tell the user to play it
-   with `cn run`.
+2. Run `cn cook` to build it, and fix what it reports. It validates
+   first and names the line and field at fault. Stop once it cooks, and tell
+   the user to play it with `cn run`.
 
 ```sh
 cn add PointLight --id lamp
 cn add models/scene.glb sky.hdr
-cn check
 cn cook
 cn list --expanded
 cn explain lamp
