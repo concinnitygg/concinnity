@@ -114,7 +114,7 @@ Download one component's pinned release, check it against its pinned sha256 and 
 
 ## Page agent
 
-The tools the agent a prompt on the server's page starts is offered, for its run alone. MCP clients are not offered them.
+The tools the agents a prompt on the server's page starts are offered: the coordinator plans the prompt's tasks and a worker carries out each one. Each is offered its role's tools alone, and MCP clients none of them.
 
 ### `docs`
 
@@ -123,9 +123,16 @@ Read the reference for this engine's version: the pages `topics` names, the page
 - `topics`: An array of strings. The pages to read, such as [`PointLight`](assets/PointLight.md) or `cli`.
 - `search`: A string. A word to find the pages of.
 
+### `plan`
+
+Coordinator only. Plan the request in one call: the tasks workers carry out one at a time, in order, each writing only what it names, and no area or file given to two tasks. The plan is checked whole, and refused whole with why. With no tasks, `answer` is the reply to a request that needs no change. After a task fails, a new plan replaces the tasks not run yet.
+
+- `tasks`: An array of objects with `title`, `brief`, `new_areas`, `areas`, `files`, `docs`. The tasks, in the order they run, at most 8.
+- `answer`: A string. With no tasks: the reply for the user, or why the request ends.
+
 ### `claim`
 
-Claim what you will write, before you write it, in one call: areas to make (`new_areas`), areas already there (`areas`), and files outside `areas/` (`files`), such as the application's file. All of it is granted or none, and a part another task holds is refused, naming it. A new area is the folder `areas/NAME/` with the index file `areas/NAME/NAME.jsonl`, which the server makes and includes from the application. A later call adds to what you hold.
+Worker only. Claim more than your task holds, in one call: areas to make (`new_areas`), areas already there (`areas`), and files outside `areas/` (`files`), such as the application's file. All of it is granted or none; a part a later task of the request writes, or another task holds, is refused, naming it. A new area is the folder `areas/NAME/` with the index file `areas/NAME/NAME.jsonl`, which the server makes and includes from the application. Each call adds to what you hold.
 
 - `new_areas`: An array of strings. Areas to make, each named for what it holds in lowercase words joined by dashes, such as `market`.
 - `areas`: An array of strings. Areas already in `areas/` to change.
@@ -133,7 +140,7 @@ Claim what you will write, before you write it, in one call: areas to make (`new
 
 ### `check`
 
-Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line: `problems` are yours to fix, `appeared_elsewhere` are new in files you have not written, and `not_yours` were there before this run. Read-only.
+Worker only. Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line: `problems` are yours to fix, `appeared_elsewhere` are new in files you have not written, and `not_yours` were there before your task began. Read-only.
 
 ### `ask`
 
@@ -144,7 +151,7 @@ Ask the user one question, offering up to four short choices where they fit, the
 
 ### `done`
 
-Finish the request: a short summary for the user, and the decisions worth keeping for later requests, such as names, styles and choices the user made. The server then checks the project.
+Worker only. Finish your task: a short summary for the user, and the decisions worth keeping for later requests, such as names, styles and choices the user made. The server then checks the project.
 
 - `summary`: A string. What was done, in a sentence or two. Required.
 - `decisions`: An array of strings. Decisions to keep, each a short sentence.

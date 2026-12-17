@@ -1,0 +1,298 @@
+//! A prompt's plan: the tasks the coordinator splits it into, each with what
+//! its worker writes, checked whole before any task runs. No area or file is
+//! given to two tasks of one plan, so tasks never write the same file.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use serde::Deserialize;
+
+use super::area;
+use super::claim::{Ask, wanted};
+use super::scope::Scope;
+
+/// The most tasks one plan holds.
+pub(super) const TASKS: usize = 8;
+
+// The most characters of a task's title.
+const TITLE_CHARS: usize = 60;
+
+/// What the coordinator plans, in one call.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub(in crate::api) struct Plan {
+    #[serde(default)]
+    pub(super) tasks: Vec<Task>,
+    /// The reply to a request that needs no change, or why the request ends.
+    #[serde(default)]
+    pub(super) answer: Option<String>,
+}
+
+/// One task of a plan.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub(in crate::api) struct Task {
+    /// What the user sees of it.
+    pub(super) title: String,
+    /// What its worker is told to build, which the user never sees.
+    pub(super) brief: String,
+    #[serde(default)]
+    pub(super) new_areas: Vec<String>,
+    #[serde(default)]
+    pub(super) areas: Vec<String>,
+    #[serde(default)]
+    pub(super) files: Vec<String>,
+    /// The reference pages its worker is given.
+    #[serde(default)]
+    pub(super) docs: Vec<String>,
+}
+
+impl Task {
+    /// What its worker is granted when it starts.
+    pub(super) fn ask(&self) -> Ask {
+        Ask {
+            new_areas: self.new_areas.clone(),
+            areas: self.areas.clone(),
+            files: self.files.clone(),
+        }
+    }
+}
+
+/// Check `plan` for the project at `folder`, whose agents may write within
+/// `scope`, whole: `topic` says whether a reference page is there.
+///
+/// # Errors
+///
+/// What is wrong with it, naming the task.
+pub(super) fn check(
+    folder: &Path,
+    plan: &Plan,
+    scope: &Scope,
+    topic: impl Fn(&str) -> bool,
+) -> Result<(), String> {
+    if plan.tasks.is_empty() {
+        return if plan.answer.as_deref().is_some_and(|a| !a.trim().is_empty()) {
+            Ok(())
+        } else {
+            Err("a plan with no tasks needs an `answer` for the user".to_string())
+        };
+    }
+    if plan.tasks.len() > TASKS {
+        return Err(format!(
+            "a plan holds at most {TASKS} tasks; join the smaller ones"
+        ));
+    }
+    let mut taken: BTreeSet<String> = BTreeSet::new();
+    for (n, task) in plan.tasks.iter().enumerate() {
+        let named = || format!("task {} ('{}')", n + 1, task.title.trim());
+        let title = task.title.trim();
+        if title.is_empty() || title.chars().count() > TITLE_CHARS {
+            return Err(format!(
+                "{}: a title is a few words, at most {TITLE_CHARS} characters",
+                named()
+            ));
+        }
+        if task.brief.trim().is_empty() {
+            return Err(format!("{}: the brief is empty", named()));
+        }
+        let ask = task.ask();
+        wanted(folder, &ask, scope).map_err(|e| format!("{}: {e}", named()))?;
+        if let Some(part) = ask
+            .parts()
+            .into_iter()
+            .find(|part| !taken.insert(part.clone()))
+        {
+            return Err(format!(
+                "{}: {part} is given to an earlier task; no two tasks write the same area or \
+                 file, so join them",
+                named()
+            ));
+        }
+        if let Some(page) = task.docs.iter().find(|page| !topic(page)) {
+            return Err(format!("{}: there is no reference page {page}", named()));
+        }
+    }
+    if plan.tasks.iter().any(|task| !task.new_areas.is_empty()) {
+        area::application(folder)?;
+    }
+    Ok(())
+}
+
+/// The title of the first of `later`, the tasks not run yet, that is given a
+/// part of `ask`.
+pub(super) fn owner<'a>(later: impl IntoIterator<Item = &'a Task>, ask: &Ask) -> Option<String> {
+    let parts = ask.parts();
+    later
+        .into_iter()
+        .find(|task| !task.ask().parts().is_disjoint(&parts))
+        .map(|task| task.title.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use concinnity_testing::TempTree;
+
+    use super::*;
+
+    const APP: &str = "[\"AppConfig\",{\"name\":\"arena\"}]\n";
+
+    fn task(title: &str, new_areas: &[&str], files: &[&str]) -> Task {
+        Task {
+            title: title.into(),
+            brief: "build it".into(),
+            new_areas: new_areas.iter().map(|a| (*a).to_string()).collect(),
+            areas: Vec::new(),
+            files: files.iter().map(|f| (*f).to_string()).collect(),
+            docs: Vec::new(),
+        }
+    }
+
+    fn checked(tree: &TempTree, plan: &Plan) -> Result<(), String> {
+        check(tree.path(), plan, &Scope::default(), |page| page == "Prop")
+    }
+
+    #[test]
+    fn a_plan_of_disjoint_tasks_passes() {
+        let tree = TempTree::new();
+        tree.write("app.jsonl", APP);
+        let mut lamps = task("Lamps", &["lamps"], &[]);
+        lamps.docs = vec!["Prop".into()];
+        let plan = Plan {
+            tasks: vec![task("Market", &["market"], &["app.jsonl"]), lamps],
+            answer: None,
+        };
+        assert_eq!(checked(&tree, &plan), Ok(()));
+    }
+
+    #[test]
+    fn two_tasks_may_not_share_an_area_or_a_file() {
+        let tree = TempTree::new();
+        tree.write("app.jsonl", APP);
+        tree.write("areas/market/market.jsonl", "");
+        let mut stalls = task("Stalls", &[], &[]);
+        stalls.areas = vec!["market".into()];
+        let plan = Plan {
+            tasks: vec![task("Market", &[], &["app.jsonl"]), stalls.clone()],
+            answer: None,
+        };
+        assert_eq!(checked(&tree, &plan), Ok(()));
+        let plan = Plan {
+            tasks: vec![stalls.clone(), stalls],
+            answer: None,
+        };
+        let refused = checked(&tree, &plan).unwrap_err();
+        assert!(
+            refused.starts_with("task 2 ('Stalls'): areas/market"),
+            "{refused}"
+        );
+        let plan = Plan {
+            tasks: vec![
+                task("A", &[], &["app.jsonl"]),
+                task("B", &[], &["./app.jsonl"]),
+            ],
+            answer: None,
+        };
+        assert!(checked(&tree, &plan).unwrap_err().contains("app.jsonl"));
+    }
+
+    #[test]
+    fn a_plan_is_refused_whole_naming_the_task_at_fault() {
+        let tree = TempTree::new();
+        tree.write("app.jsonl", APP);
+        let refusals = [
+            (vec![task("", &["a"], &[])], "a title"),
+            (
+                vec![task("Lamps", &["Bad Name"], &[])],
+                "cannot name an area",
+            ),
+            (vec![task("Lamps", &[], &[])], "names nothing"),
+            (
+                vec![task("Lamps", &[], &["notes.txt"])],
+                "not a file an agent",
+            ),
+        ];
+        for (tasks, why) in refusals {
+            let refused = checked(
+                &tree,
+                &Plan {
+                    tasks,
+                    answer: None,
+                },
+            )
+            .unwrap_err();
+            assert!(refused.contains(why), "{refused}");
+        }
+        let mut brief = task("Lamps", &["lamps"], &[]);
+        brief.brief = " ".into();
+        let refused = checked(
+            &tree,
+            &Plan {
+                tasks: vec![brief],
+                answer: None,
+            },
+        );
+        assert!(refused.unwrap_err().contains("brief is empty"));
+        let mut docs = task("Lamps", &["lamps"], &[]);
+        docs.docs = vec!["Lampp".into()];
+        let refused = checked(
+            &tree,
+            &Plan {
+                tasks: vec![docs],
+                answer: None,
+            },
+        );
+        assert!(refused.unwrap_err().contains("no reference page Lampp"));
+        let many = (0..=TASKS)
+            .map(|n| task(&format!("T{n}"), &[&format!("t{n}")], &[]))
+            .collect();
+        let refused = checked(
+            &tree,
+            &Plan {
+                tasks: many,
+                answer: None,
+            },
+        );
+        assert!(refused.unwrap_err().contains("at most 8"));
+    }
+
+    #[test]
+    fn no_tasks_needs_an_answer() {
+        let tree = TempTree::new();
+        assert!(checked(&tree, &Plan::default()).is_err());
+        let answered = Plan {
+            tasks: Vec::new(),
+            answer: Some("There are two lamps.".into()),
+        };
+        assert_eq!(checked(&tree, &answered), Ok(()));
+    }
+
+    #[test]
+    fn a_new_area_needs_one_application() {
+        let tree = TempTree::new();
+        let plan = Plan {
+            tasks: vec![task("Lamps", &["lamps"], &[])],
+            answer: None,
+        };
+        assert!(
+            checked(&tree, &plan)
+                .unwrap_err()
+                .contains("no application")
+        );
+    }
+
+    #[test]
+    fn a_part_a_later_task_is_given_names_that_task() {
+        let later = [
+            task("Lamps", &["lamps"], &[]),
+            task("Hall", &[], &["hall.jsonl"]),
+        ];
+        let ask = Ask {
+            areas: vec!["lamps".into()],
+            ..Ask::default()
+        };
+        assert_eq!(owner(&later, &ask), Some("Lamps".to_string()));
+        let ask = Ask {
+            files: vec!["app.jsonl".into()],
+            ..Ask::default()
+        };
+        assert_eq!(owner(&later, &ask), None);
+    }
+}

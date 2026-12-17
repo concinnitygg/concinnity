@@ -1,5 +1,6 @@
-//! One prompt's run: what the page is shown of it, and the steps it goes
-//! through from the prompt to its end.
+//! One agent of a prompt, the coordinator or a task's worker: what the page
+//! is shown of it, and the steps it goes through from its first message to
+//! its end.
 
 use std::collections::BTreeSet;
 
@@ -8,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use super::adapter::Activity;
 use super::check::capped;
 use super::claim::Claim;
-use super::journal::Recorded;
 
 // How many of the latest steps a run keeps for its card.
 const STEPS: usize = 6;
@@ -16,12 +16,16 @@ const STEPS: usize = 6;
 // How many times the agent is sent the check's problems before the run fails.
 const RETRIES: u32 = 2;
 
-/// Where a run stands.
+/// Where a prompt, or one of its agents, stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(in crate::api) enum State {
     /// The project is noted and the agent is starting.
     Starting,
+    /// A task waits for those before it.
+    Pending,
+    /// The coordinator plans the prompt's tasks.
+    Planning,
     Working,
     /// The agent asked the user something and waits for the answer.
     Asking,
@@ -32,6 +36,9 @@ pub(in crate::api) enum State {
     Stopped,
     /// Its changes were put back.
     Undone,
+    /// A task that never ran: the prompt ended first, or a new plan replaced
+    /// it.
+    Skipped,
 }
 
 impl State {
@@ -39,7 +46,7 @@ impl State {
     pub(super) fn is_over(self) -> bool {
         matches!(
             self,
-            Self::Done | Self::Failed | Self::Stopped | Self::Undone
+            Self::Done | Self::Failed | Self::Stopped | Self::Undone | Self::Skipped
         )
     }
 }
@@ -75,17 +82,21 @@ pub(in crate::api) struct Spend {
     pub(super) estimate: bool,
 }
 
-/// A run as the page shows it. Each change raises `rev`, so an older copy
-/// never replaces a newer one.
+/// One agent as the page shows it: the coordinator, or one task's worker.
+/// Each change raises `rev`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(in crate::api) struct RunView {
+pub(in crate::api) struct TaskView {
+    /// The prompt's number and the task's, `PROMPT.N`; the coordinator's is
+    /// the prompt's own.
     pub(super) id: String,
-    pub(super) folder: String,
-    pub(super) prompt: String,
+    /// What the user sees of the task.
+    pub(super) title: String,
+    /// Which of the prompt's plans it came from, counted from 1; 0 for the
+    /// coordinator, and in a record from before plans.
+    #[serde(default)]
+    pub(super) plan: u32,
     pub(super) state: State,
     pub(super) rev: u64,
-    pub(super) started: u64,
-    pub(super) ended: Option<u64>,
     /// The latest steps, oldest first.
     pub(super) steps: Vec<String>,
     /// The latest text the agent said.
@@ -95,25 +106,48 @@ pub(in crate::api) struct RunView {
     pub(super) summary: Option<String>,
     /// What the agent noted for later prompts.
     pub(super) decisions: Vec<String>,
-    /// The files its agent changed, which an undo puts back.
+    /// The files its agent changed.
     pub(super) files: Vec<FileChange>,
-    /// The files something else changed while it ran, which no undo touches.
-    #[serde(default)]
-    pub(super) others: Vec<FileChange>,
     pub(super) error: Option<String>,
-    /// Whether its changes can be put back.
-    pub(super) undoable: bool,
     /// What its task holds.
-    #[serde(default)]
     pub(super) claim: Claim,
-    /// What the last check found that the run did not break, which is not its
-    /// to fix: the first 50, then how many more. While any is left, the
+    /// What its last check found that the task did not break, which is not
+    /// its to fix: the first 50, then how many more. While any is left, the
     /// application is not cooked.
-    #[serde(default)]
     pub(super) elsewhere: Vec<String>,
     /// How many problems that is in all.
-    #[serde(default)]
     pub(super) elsewhere_count: usize,
+}
+
+impl TaskView {
+    /// A task of plan `plan` not run yet.
+    pub(super) fn pending(id: String, title: String, plan: u32) -> Self {
+        Self {
+            id,
+            title,
+            plan,
+            state: State::Pending,
+            rev: 1,
+            steps: Vec::new(),
+            said: None,
+            asked: None,
+            spend: Spend::default(),
+            summary: None,
+            decisions: Vec::new(),
+            files: Vec::new(),
+            error: None,
+            claim: Claim::default(),
+            elsewhere: Vec::new(),
+            elsewhere_count: 0,
+        }
+    }
+
+    /// This task, never run.
+    pub(super) fn skipped(mut self) -> Self {
+        self.state = State::Skipped;
+        self.rev += 1;
+        self
+    }
 }
 
 /// What follows the end of one of the agent's turns.
@@ -123,7 +157,8 @@ pub(super) enum TurnEnd {
     Pending,
     /// The user has a question to answer.
     AwaitAnswer,
-    /// The work is in: check it.
+    /// The turn is over with nothing owed: a worker's work is checked, a
+    /// coordinator's plan is read.
     Check,
     /// The run is over.
     Over,
@@ -137,9 +172,9 @@ pub(super) enum AfterCheck {
     Over,
 }
 
-/// A run, folded from what its agent does and what the user and server say.
+/// One agent, folded from what it does and what the user and server say.
 pub(super) struct Run {
-    view: RunView,
+    view: TaskView,
     // Messages sent whose turn has not ended.
     owed: u32,
     retries: u32,
@@ -148,41 +183,36 @@ pub(super) struct Run {
     wrote: BTreeSet<String>,
     // Whether the agent was told of problems that appeared outside its files.
     told_elsewhere: bool,
+    // What its earlier programs spent, once it is started again: a program
+    // reports what it spent from its own start.
+    spent_before: f64,
+    // Why it failed, before any note on what became of its changes.
+    cause: Option<String>,
 }
 
 impl Run {
-    pub(super) fn new(id: String, folder: String, prompt: String, now: u64) -> Self {
+    /// An agent starting: the coordinator, or a task of plan `plan`.
+    pub(super) fn new(id: String, title: String, plan: u32) -> Self {
+        let mut view = TaskView::pending(id, title, plan);
+        view.state = State::Starting;
         Self {
-            view: RunView {
-                id,
-                folder,
-                prompt,
-                state: State::Starting,
-                rev: 1,
-                started: now,
-                ended: None,
-                steps: Vec::new(),
-                said: None,
-                asked: None,
-                spend: Spend::default(),
-                summary: None,
-                decisions: Vec::new(),
-                files: Vec::new(),
-                others: Vec::new(),
-                error: None,
-                undoable: false,
-                claim: Claim::default(),
-                elsewhere: Vec::new(),
-                elsewhere_count: 0,
-            },
+            view,
             owed: 0,
             retries: 0,
             wrote: BTreeSet::new(),
             told_elsewhere: false,
+            spent_before: 0.0,
+            cause: None,
         }
     }
 
-    pub(super) fn view(&self) -> &RunView {
+    /// A new program carries it on, such as a coordinator started to plan
+    /// again: what that one spends adds to what this one has.
+    pub(super) fn restarted(&mut self) {
+        self.spent_before = self.view.spend.usd;
+    }
+
+    pub(super) fn view(&self) -> &TaskView {
         &self.view
     }
 
@@ -190,10 +220,19 @@ impl Run {
         self.view.state
     }
 
-    /// The prompt went to the agent.
-    pub(super) fn sent_prompt(&mut self) {
+    /// A message went to the agent, which starts a turn: its first, or the
+    /// coordinator's once a task fails.
+    pub(super) fn sent(&mut self) {
         self.owed += 1;
         self.set(State::Working);
+    }
+
+    /// The coordinator's plan is in: it is done unless a task fails, when it
+    /// is started again to plan anew.
+    pub(super) fn idle(&mut self) {
+        if !self.view.state.is_over() {
+            self.set(State::Done);
+        }
     }
 
     /// Fold in what the agent did, and say what follows when its turn ended.
@@ -208,7 +247,7 @@ impl Run {
             Activity::Said(text) => self.view.said = Some(text),
             Activity::Spend { usd, estimate } => {
                 self.view.spend = Spend {
-                    usd: usd.max(self.view.spend.usd),
+                    usd: (self.spent_before + usd).max(self.view.spend.usd),
                     estimate,
                 };
             }
@@ -270,8 +309,15 @@ impl Run {
             self.view.rev += 1;
             return TurnEnd::AwaitAnswer;
         }
-        self.set(State::Checking);
+        self.view.rev += 1;
         TurnEnd::Check
+    }
+
+    /// The server checks what the agent wrote.
+    pub(super) fn checking(&mut self) {
+        if !self.view.state.is_over() {
+            self.set(State::Checking);
+        }
     }
 
     /// What the check found: nothing, or the problems.
@@ -369,13 +415,9 @@ impl Run {
         &self.wrote
     }
 
-    /// The run is over: note the files that changed, failing it for any its
-    /// agent wrote outside what it may write, which an undo cannot put back.
-    pub(super) fn finish(&mut self, changed: Recorded, outside: &[String], now: u64) {
-        let Recorded {
-            agent: files,
-            others,
-        } = changed;
+    /// The task is over: note the files its agent changed, failing it for any
+    /// it wrote outside what it may write, which an undo cannot put back.
+    pub(super) fn finish(&mut self, files: Vec<FileChange>, outside: &[String]) {
         if !self.view.state.is_over() {
             self.fail("the agent ended without finishing".to_string());
         }
@@ -386,15 +428,34 @@ impl Run {
                 outside.join(", ")
             ));
         }
-        self.view.undoable = files.iter().any(|file| !outside.contains(&file.path));
         self.view.files = files;
-        self.view.others = others;
-        self.view.ended = Some(now);
         self.view.rev += 1;
+    }
+
+    /// The task failed and what its agent changed was put back, or stays
+    /// for `refused`.
+    pub(super) fn put_back(&mut self, refused: Option<String>) {
+        let note = match refused {
+            None => {
+                self.view.files.clear();
+                "; its changes were put back".to_string()
+            }
+            Some(why) => format!("; its changes stay, as {why}"),
+        };
+        if let Some(error) = &mut self.view.error {
+            error.push_str(&note);
+        }
+        self.view.rev += 1;
+    }
+
+    /// Why it failed, without what became of its changes.
+    pub(super) fn cause(&self) -> Option<&str> {
+        self.cause.as_deref()
     }
 
     fn fail(&mut self, error: String) {
         self.view.asked = None;
+        self.cause = Some(error.clone());
         self.view.error = Some(error);
         self.set(State::Failed);
     }
@@ -405,25 +466,13 @@ impl Run {
     }
 }
 
-impl RunView {
-    /// This run, with its changes put back.
-    pub(super) fn undone(&self) -> Self {
-        Self {
-            state: State::Undone,
-            undoable: false,
-            rev: self.rev + 1,
-            ..self.clone()
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn run() -> Run {
-        let mut run = Run::new("1".into(), "/p".into(), "add a lamp".into(), 5);
-        run.sent_prompt();
+        let mut run = Run::new("1.1".into(), "Lamp".into(), 1);
+        run.sent();
         run
     }
 
@@ -437,6 +486,7 @@ mod tests {
         assert_eq!(run.state(), State::Working);
         run.fold(Activity::Said("Added a lamp.".into()));
         assert_eq!(end(&mut run), Some(TurnEnd::Check));
+        run.checking();
         assert_eq!(run.state(), State::Checking);
         assert_eq!(run.checked(Ok(())), AfterCheck::Over);
         assert_eq!(run.state(), State::Done);
@@ -584,10 +634,17 @@ mod tests {
             estimate: true,
         });
         assert!((run.view().spend.usd - 0.5).abs() < f64::EPSILON);
+        // A program started again counts from nothing, and adds to it.
+        run.restarted();
+        run.fold(Activity::Spend {
+            usd: 0.25,
+            estimate: true,
+        });
+        assert!((run.view().spend.usd - 0.75).abs() < f64::EPSILON);
     }
 
     #[test]
-    fn a_write_outside_its_files_fails_a_finished_run_and_only_its_own_files_undo() {
+    fn a_write_outside_its_files_fails_a_finished_task() {
         let file = |path: &str| FileChange {
             path: path.into(),
             change: Change::Added,
@@ -596,25 +653,51 @@ mod tests {
         let mut run = run();
         end(&mut run);
         run.checked(Ok(()));
-        let changed = Recorded {
-            agent: vec![file("notes.txt"), file("scene.jsonl")],
-            others: Vec::new(),
-        };
-        run.finish(changed, &outside, 9);
+        run.finish(vec![file("notes.txt"), file("scene.jsonl")], &outside);
         assert_eq!(run.state(), State::Failed);
-        assert!(run.view().undoable);
-        assert_eq!(run.view().ended, Some(9));
+        assert_eq!(run.view().files.len(), 2);
         let error = run.view().error.as_deref().unwrap();
         assert!(error.contains("notes.txt") && error.contains("cannot put back"));
-        let mut alone = self::run();
-        end(&mut alone);
-        alone.checked(Ok(()));
-        let changed = Recorded {
-            agent: vec![file("notes.txt")],
-            others: Vec::new(),
+    }
+
+    #[test]
+    fn a_failed_task_says_whether_its_changes_were_put_back() {
+        let file = |path: &str| FileChange {
+            path: path.into(),
+            change: Change::Changed,
         };
-        alone.finish(changed, &outside, 9);
-        assert!(!alone.view().undoable, "nothing of it can be put back");
+        let mut back = run();
+        back.failed("the check still fails".into());
+        back.finish(vec![file("a.jsonl")], &[]);
+        back.put_back(None);
+        assert!(back.view().files.is_empty());
+        assert_eq!(
+            back.view().error.as_deref(),
+            Some("the check still fails; its changes were put back")
+        );
+        let mut kept = run();
+        kept.failed("the check still fails".into());
+        kept.finish(vec![file("a.jsonl")], &[]);
+        kept.put_back(Some("these changed since: a.jsonl".into()));
+        assert_eq!(kept.view().files, [file("a.jsonl")]);
+        assert!(
+            kept.view()
+                .error
+                .as_deref()
+                .unwrap()
+                .ends_with("changed since: a.jsonl")
+        );
+    }
+
+    #[test]
+    fn a_coordinator_done_with_its_plan_takes_up_a_new_message() {
+        let mut run = run();
+        assert_eq!(end(&mut run), Some(TurnEnd::Check));
+        run.idle();
+        assert_eq!(run.state(), State::Done);
+        run.sent();
+        assert_eq!(run.state(), State::Working);
+        assert_eq!(end(&mut run), Some(TurnEnd::Check));
     }
 
     #[test]
@@ -633,8 +716,7 @@ mod tests {
         raised(&run);
         run.checked(Ok(()));
         raised(&run);
-        run.finish(Recorded::default(), &[], 1);
+        run.finish(Vec::new(), &[]);
         raised(&run);
-        assert!(run.view().undone().rev > last);
     }
 }

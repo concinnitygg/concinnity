@@ -1,25 +1,31 @@
-//! The page's prompt: one agent at a time, run in a project folder the server
-//! knows, from the prompt to its end. The server owns the run; the agent is a
-//! program it starts, feeds and stops, and reaches the server's tools for its
-//! run alone. The user sees each step, its questions, its spend and how it
-//! ended, and can stop it or undo what it changed.
+//! The page's prompt: one at a time, run in a project folder the server
+//! knows, from the prompt to its end. A coordinator agent plans the prompt's
+//! tasks; the server runs them one at a time, each with a worker agent of its
+//! own, and starts a coordinator again only when a task fails. The agents
+//! are programs the server starts, feeds and stops, and each reaches the
+//! server's tools for its role alone. The user sees each task, its steps, the
+//! questions, the spend and how it ended, and can stop the prompt or undo what
+//! it changed.
 //!
-//! Each prompt is one task, which claims the areas and files it writes before
-//! it writes them; the server answers each write from that claim.
+//! A task holds the areas and files its plan gives it, granted as it starts;
+//! the server answers each write from that claim.
 //!
 //!   adapter  the agent program's protocol
 //!   area     the folders of the world a task writes
+//!   plan     the coordinator's plan, checked whole
 //!   claim    what each live task holds
 //!   check    the server's check and cook, and who each problem goes to
 //!   locate   finding the program and whether it is signed in
 //!   process  the running program
-//!   run      a run's state, as the page sees it
-//!   runner   a run on its own thread
-//!   brief    what a fresh agent is told beside its prompt
+//!   prompt   a prompt's state, as the page sees it
+//!   run      one agent's state
+//!   runner   a prompt on its own thread
+//!   brief    what each agent is told
+//!   outline  the project as the coordinator is first shown it
 //!   scope    what an agent may write
 //!   journal  undo, by the files' contents
-//!   history  a project's past runs and decisions
-//!   tools    the tools the agent is offered
+//!   history  a project's past prompts and decisions
+//!   tools    the tools each role is offered
 
 mod adapter;
 mod area;
@@ -29,8 +35,11 @@ mod claim;
 mod history;
 mod journal;
 mod locate;
+mod outline;
+mod plan;
 mod process;
-pub(in crate::api) mod run;
+pub(in crate::api) mod prompt;
+mod run;
 mod runner;
 mod scope;
 pub(crate) mod tools;
@@ -47,16 +56,16 @@ use serde_json::{Value, json};
 use super::console::config::LiveConfig;
 use super::feed::{Event, Feed, now};
 use super::host::projects::Projects;
-use super::router::token::Token;
 use super::transport::server::Server;
-use adapter::{Adapter, Brief, Claude};
+use crate::command::WebRole;
+use adapter::{Adapter, Claude};
 use claim::{Ask, Claim, Claims};
 use history::{History, project_dir};
 use journal::Journal;
-use run::{Run, RunView};
-use runner::{Context, Routing, RunEvent};
+use prompt::{Prompt, RunView};
+use runner::{Context, Passes, Routing, RunEvent};
 use scope::Scope;
-use tools::{AgentCalls, Runs, Told};
+use tools::{AgentCalls, Role, Runs, Told};
 
 /// The path the agent reaches its tools at.
 pub(in crate::api) const AGENT_PATH: &str = "/agent";
@@ -117,13 +126,15 @@ impl Finder {
     };
 }
 
-// The run going on now.
+// The prompt going on now.
 struct Live {
     id: String,
     folder: PathBuf,
     // Set when the user stops it, which a cook it is waiting on reads.
     stopping: Arc<AtomicBool>,
-    token: Token,
+    // What its live agents present: a token for each, made as it starts and
+    // gone once it ends.
+    passes: Arc<Mutex<Passes>>,
     events: Sender<RunEvent>,
     view: Arc<Mutex<RunView>>,
 }
@@ -163,16 +174,23 @@ impl Agents {
         self.0.cooking.end();
     }
 
-    /// The server the live run's agent reaches its tools through.
-    pub(in crate::api) fn tools(&self) -> Server<AgentCalls<Self>> {
-        Server::new(tools::list(), AgentCalls(self.clone()))
+    /// The server the live prompt's agent of `role` reaches its tools
+    /// through.
+    pub(in crate::api) fn tools(&self, role: Role) -> Server<AgentCalls<Self>> {
+        Server::new(
+            tools::list(role),
+            AgentCalls {
+                runs: self.clone(),
+                role,
+            },
+        )
     }
 
-    /// Whether `token` is the live run's, which its agent presents.
-    pub(in crate::api) fn admits(&self, token: &str) -> bool {
-        self.live()
-            .as_ref()
-            .is_some_and(|live| live.token.matches(token))
+    /// Whose `token` is: the live prompt's coordinator's or its worker's,
+    /// while that agent runs.
+    pub(in crate::api) fn admits(&self, token: &str) -> Option<Role> {
+        let live = self.live();
+        lock(&live.as_ref()?.passes).admits(token)
     }
 
     /// Let an upload land, unless a prompt's run or another upload is going
@@ -228,11 +246,11 @@ impl Agents {
             .as_ref()
             .map(|found| (self.0.finder.login)(&found.path));
         let folder = asked.folder.map(|folder| canonical(Path::new(&folder)));
+        let live = self.live().as_ref().map(|live| lock(&live.view).clone());
         let runs = match (&folder, &self.0.store) {
-            (Some(folder), Some(store)) => listed(store, folder),
+            (Some(folder), Some(store)) => listed(store, folder, live.as_ref()),
             _ => Vec::new(),
         };
-        let live = self.live().as_ref().map(|live| lock(&live.view).clone());
         Ok(json!({
             "agent": { "found": found, "login": login },
             "folder": folder,
@@ -290,35 +308,43 @@ impl Agents {
         }
         let dir = project_dir(&store, &folder);
         let history = History::at(dir.clone());
-        let token = Token::generate().map_err(|e| e.to_string())?;
+        let passes = Arc::new(Mutex::new(Passes::default()));
         let id = self.next_id().to_string();
-        let brief = Brief {
-            folder: folder.clone(),
-            system: brief::system(
-                &crate::command::web_skill(),
-                &history.decisions(),
-                &history.recent(brief::RECENT),
-            ),
-            tools_url: self.0.tools_url.clone(),
-            token: token.as_str().to_string(),
-            budget_usd: config.agent_budget_usd,
-            model: config.agent_model,
-            scope: Scope::of(&folder),
-        };
-        let scope = brief.scope.clone();
+        let decisions = history.decisions();
+        let scope = Scope::of(&folder);
         let stopping = Arc::new(AtomicBool::new(false));
         let grant = {
             let agents = self.clone();
-            let (folder, id) = (folder.clone(), id.clone());
-            Box::new(move |ask: &Ask| agents.0.claims.grant(&folder, &id, ask, &scope))
+            let (folder, scope) = (folder.clone(), scope.clone());
+            Box::new(move |task: &str, ask: &Ask| agents.0.claims.grant(&folder, task, ask, &scope))
         };
-        let adapter: Box<dyn Adapter> = Box::new(Claude::new(&folder));
+        let release = {
+            let agents = self.clone();
+            Box::new(move |task: &str| agents.0.claims.release(task))
+        };
         let cn = std::env::current_exe().map_err(|e| format!("cn could not find itself: {e}"))?;
         let context = Context {
             program: found.path,
-            adapter,
-            brief,
-            prompt: text.to_string(),
+            adapter: |folder| -> Box<dyn Adapter> { Box::new(Claude::new(folder)) },
+            folder: folder.clone(),
+            scope,
+            tools_url: self.0.tools_url.clone(),
+            passes: Arc::clone(&passes),
+            budget_usd: config.agent_budget_usd,
+            model: config.agent_model,
+            coordinator_system: {
+                let skill = crate::command::web_skill(WebRole::Coordinator);
+                let (decisions, recent) = (decisions.clone(), history.recent(brief::RECENT));
+                let folder = folder.clone();
+                Box::new(move || {
+                    brief::coordinator(&skill, &decisions, &recent, &outline::outline(&folder))
+                })
+            },
+            worker_system: brief::system(
+                &crate::command::web_skill(WebRole::Worker),
+                &decisions,
+                &[],
+            ),
             files: dir.join(RUN_FILES),
             journal: Journal::at(dir),
             history,
@@ -329,15 +355,17 @@ impl Agents {
                 })
             },
             grant,
+            release,
+            pages: tools::pages,
             stopping: Arc::clone(&stopping),
         };
-        let run = Run::new(
+        let run = Prompt::new(
             id.clone(),
             folder.to_string_lossy().into_owned(),
             text.to_string(),
             now(),
         );
-        let view = Arc::new(Mutex::new(run.view().clone()));
+        let view = Arc::new(Mutex::new(run.view()));
         let (events, received) = channel();
         let sender = events.clone();
         let agents = self.clone();
@@ -358,7 +386,7 @@ impl Agents {
             id: id.clone(),
             folder,
             stopping,
-            token,
+            passes,
             events,
             view,
         });
@@ -444,10 +472,11 @@ impl Agents {
             .map_err(|_| "that run has ended".to_string())
     }
 
-    // Run `id` ended: it is no longer live, and its task lets go of its claim.
+    // Prompt `id` ended: it is no longer live, and its tasks let go of their
+    // claims.
     fn ended(&self, id: &str) {
         let mut live = self.live();
-        self.0.claims.release(id);
+        self.0.claims.release_prompt(id);
         if live.as_ref().is_some_and(|live| live.id == id) {
             *live = None;
         }
@@ -493,10 +522,10 @@ impl Runs for Agents {
         self.live().as_ref().map(|live| live.folder.clone())
     }
 
-    fn tell(&self, told: Told) -> bool {
+    fn tell(&self, role: Role, told: Told) -> bool {
         self.live()
             .as_ref()
-            .is_some_and(|live| live.events.send(RunEvent::Told(told)).is_ok())
+            .is_some_and(|live| live.events.send(RunEvent::Told(role, told)).is_ok())
     }
 
     fn routing(&self) -> Option<Routing> {
@@ -506,8 +535,9 @@ impl Runs for Agents {
         answer.recv_timeout(CLAIM_WAIT).ok()
     }
 
-    // The run grants it, between its other events, and so hears of it before
-    // the agent does: the writes the agent makes next are answered from it.
+    // The prompt grants it, between its other events, and so hears of it
+    // before the agent does: the writes the agent makes next are answered
+    // from it.
     fn claim(&self, ask: &Ask) -> Result<Claim, String> {
         let (reply, answer) = channel();
         let events = self
@@ -527,14 +557,16 @@ impl Runs for Agents {
     }
 }
 
-// The latest runs of the project at `folder` kept in `store`, each undoable
-// while its record is kept.
-fn listed(store: &Path, folder: &Path) -> Vec<RunView> {
+// The latest runs of the project at `folder` kept in `store`, but for the
+// `live` one, each undoable while its record is kept.
+fn listed(store: &Path, folder: &Path, live: Option<&RunView>) -> Vec<RunView> {
     let dir = project_dir(store, folder);
     let journal = Journal::at(dir.clone());
     History::at(dir)
         .recent(LISTED)
         .into_iter()
+        // The live prompt, kept as it goes, is shown as it is now instead.
+        .filter(|run| live.is_none_or(|live| live.id != run.id))
         .map(|mut run| {
             run.undoable = run.undoable && journal.has(&run.id);
             run
@@ -616,16 +648,14 @@ mod tests {
         let before = journal.snapshot(&folder, &scope).unwrap();
         fixture.project.write("scene.jsonl", "[]\n");
         let after = journal.snapshot(&folder, &scope).unwrap();
-        let files = journal
+        journal
             .record("7", &before, &after, &BTreeSet::new(), |_| true, &scope)
             .unwrap();
-        let mut run = Run::new("7".into(), folder.to_string_lossy().into(), "add".into(), 1);
-        run.sent_prompt();
-        run.fold(adapter::Activity::TurnEnded { error: None });
-        run.checked(Ok(()));
-        run.finish(files, &[], 2);
-        History::at(dir).save(run.view(), &folder).unwrap();
-        run.view().clone()
+        let mut run = Prompt::new("7".into(), folder.to_string_lossy().into(), "add".into(), 1);
+        run.answered("Added a scene.".into());
+        run.close(2, true);
+        History::at(dir).save(&run.view(), &folder).unwrap();
+        run.view()
     }
 
     #[test]
@@ -717,7 +747,7 @@ mod tests {
             &json!({ "run": "7", "text": "red" }),
         );
         assert_eq!(answer.unwrap_err(), "that run is not running");
-        assert!(!fixture.agents.admits("anything"));
+        assert!(fixture.agents.admits("anything").is_none());
         assert!(fixture.agents.folder().is_none());
         assert!(fixture.agents.answer("agent/unknown", &json!({})).is_none());
     }
@@ -750,12 +780,10 @@ mod tests {
             id: "8".into(),
             folder: PathBuf::new(),
             stopping: Arc::default(),
-            token: Token::generate().unwrap(),
+            passes: Arc::default(),
             events,
             view: Arc::new(Mutex::new(
-                Run::new("8".into(), String::new(), "add".into(), 1)
-                    .view()
-                    .clone(),
+                Prompt::new("8".into(), String::new(), "add".into(), 1).view(),
             )),
         });
         assert!(fixture.agents.uploading().is_err());

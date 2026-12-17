@@ -1,10 +1,12 @@
 // The latest run over the prompt bar, kept to a line or two: while it runs, how
-// it stands and its Stop, or its question with the answers it offers; once it
-// ends, how it ended with its Undo, until the user dismisses it. Its full story
-// is kept for a log of runs.
+// it stands and its Stop, or a question with the answers it offers; once it
+// ends, how it ended with its Undo, until the user dismisses it. A run with
+// several tasks shows a card for each over the line. Its full story is kept
+// for a log of runs.
 
 import { useState } from "react";
-import { claimText, isLive, resultDetail, resultLine, stateLabel, type RunView } from "../state/agent";
+import { askingAgent, isLive, liveLine, liveStep, resultDetail, resultLine, showsCards, type RunView } from "../state/agent";
+import { TaskCards } from "./TaskCards";
 
 export function RunStatus({
   run,
@@ -25,19 +27,50 @@ export function RunStatus({
   onUndo: () => void;
   onDismiss: () => void;
 }) {
-  if (run.asked) {
-    return <Ask key={run.asked.question} run={run} busy={busy} onAnswer={onAnswer} onStop={onStop} />;
+  return (
+    <>
+      {showsCards(run) && <TaskCards run={run} />}
+      <Line
+        run={run}
+        busy={busy}
+        undoBlocked={undoBlocked}
+        onAnswer={onAnswer}
+        onStop={onStop}
+        onUndo={onUndo}
+        onDismiss={onDismiss}
+      />
+    </>
+  );
+}
+
+// The run's own line: its question, how it stands, or how it ended.
+function Line({
+  run,
+  busy,
+  undoBlocked,
+  onAnswer,
+  onStop,
+  onUndo,
+  onDismiss,
+}: {
+  run: RunView;
+  busy: boolean;
+  undoBlocked: string | null;
+  onAnswer: (text: string) => void;
+  onStop: () => void;
+  onUndo: () => void;
+  onDismiss: () => void;
+}) {
+  const asking = askingAgent(run);
+  if (asking?.asked) {
+    return <Ask key={asking.asked.question} run={run} busy={busy} onAnswer={onAnswer} onStop={onStop} />;
   }
   if (isLive(run.state)) {
-    const where = claimText(run.claim);
     return (
       <div className={`strip is-${run.state}`} role="status" aria-label={run.prompt}>
         <span className="strip-pulse" aria-hidden="true" />
-        <span className="strip-state">
-          {stateLabel(run.state)}
-          {where && ` in ${where}`}
-        </span>
-        <span className="strip-text">{run.steps.at(-1) ?? run.said ?? run.prompt}</span>
+        <span className="strip-state">{liveLine(run)}</span>
+        <span className="strip-text">{liveStep(run)}</span>
         <button type="button" className="strip-button" disabled={busy} onClick={onStop}>
           Stop
         </button>
@@ -81,7 +114,7 @@ function Ask({
   onStop: () => void;
 }) {
   const [text, setText] = useState("");
-  const asked = run.asked;
+  const asked = askingAgent(run)?.asked;
   if (!asked) return null;
   const send = () => {
     if (text.trim()) onAnswer(text.trim());

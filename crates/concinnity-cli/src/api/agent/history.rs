@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use super::journal::{hex, read_json, write_json};
-use super::run::{RunView, State};
+use super::prompt::RunView;
+use super::run::State;
 
 // How many runs are kept.
 const KEEP: usize = 100;
@@ -34,9 +35,14 @@ impl History {
         Self { dir }
     }
 
-    /// Every run kept, oldest first.
+    /// Every run kept, oldest first. One kept while it ran reads as cut
+    /// short, since the live prompt is never read from here.
     pub(super) fn runs(&self) -> Vec<RunView> {
-        read_json(&self.dir.join(RUNS)).unwrap_or_default()
+        read_json::<Vec<RunView>>(&self.dir.join(RUNS))
+            .unwrap_or_default()
+            .into_iter()
+            .map(RunView::cut_short)
+            .collect()
     }
 
     /// The run numbered `id`.
@@ -79,20 +85,30 @@ impl History {
 mod tests {
     use concinnity_testing::TempTree;
 
-    use super::super::run::Run;
+    use super::super::plan::Task;
+    use super::super::prompt::Prompt;
     use super::*;
 
     fn done(id: &str, decisions: &[&str]) -> RunView {
-        let mut run = Run::new(id.into(), "/p".into(), format!("prompt {id}"), 1);
-        run.sent_prompt();
+        let mut prompt = Prompt::new(id.into(), "/p".into(), format!("prompt {id}"), 1);
+        prompt.take_tasks(vec![Task {
+            title: "Lamp".into(),
+            ..Task::default()
+        }]);
+        prompt.next_task();
+        let run = prompt.worker().unwrap();
+        run.sent();
         run.done(
             "ok".into(),
             decisions.iter().map(|d| (*d).to_string()).collect(),
         );
         run.fold(super::super::adapter::Activity::TurnEnded { error: None });
         run.checked(Ok(()));
-        run.finish(super::super::journal::Recorded::default(), &[], 2);
-        run.view().clone()
+        run.finish(Vec::new(), &[]);
+        prompt.task_over(Vec::new());
+        prompt.finished();
+        prompt.close(2, false);
+        prompt.view()
     }
 
     #[test]

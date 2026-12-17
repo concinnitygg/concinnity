@@ -20,6 +20,7 @@ whole.
 | [Cook](cook.md)                   | The build side: authoring model, expansion, checks, compile and packing.        | Changing how `.jsonl` files and source files become blobs.      |
 | [Rendering](rendering.md)         | Render prep, the backend seam, the render graph, device backends and shaders.   | Touching a render pass, a shader, or a backend.                 |
 | [Dev tooling](dev-tooling.md)     | The `cn` CLI, the API and its verbs, sessions, hot reload, generated docs.      | Changing a `cn` command, an API tool, or hot reload.            |
+| [Page agent](agent.md)            | The page's prompt: coordinator, workers, claims, checks, undo and history.      | Changing how a prompt from the page plans, writes or undoes.    |
 | [Specification](spec.md)          | What the engine does and why: formats, execution model, every subsystem.        | Reasoning about behavior a page above only points to.          |
 
 When a page here and the code disagree, the code wins; fix the page in the same

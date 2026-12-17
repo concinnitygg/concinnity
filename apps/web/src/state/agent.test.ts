@@ -1,5 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { blocked, claimText, foldRuns, isLive, resultDetail, resultLine, runsOf, spendText, SUMMARY_CHARS, worthShowing, type AgentStatus, type RunView } from "./agent";
+import {
+  askingAgent,
+  blocked,
+  claimText,
+  foldRuns,
+  isLive,
+  liveLine,
+  liveStep,
+  resultDetail,
+  resultLine,
+  runsOf,
+  showsCards,
+  spendText,
+  SUMMARY_CHARS,
+  worthShowing,
+  type AgentStatus,
+  type RunView,
+  type TaskView,
+} from "./agent";
 
 const run = (id: string, rev: number, more: Partial<RunView> = {}): RunView => ({
   id,
@@ -9,9 +27,8 @@ const run = (id: string, rev: number, more: Partial<RunView> = {}): RunView => (
   rev,
   started: Number(id),
   ended: null,
-  steps: [],
-  said: null,
-  asked: null,
+  coordinator: null,
+  tasks: [],
   spend: { usd: 0, estimate: false },
   summary: null,
   decisions: [],
@@ -19,6 +36,24 @@ const run = (id: string, rev: number, more: Partial<RunView> = {}): RunView => (
   others: [],
   error: null,
   undoable: false,
+  elsewhere: [],
+  elsewhere_count: 0,
+  ...more,
+});
+
+const task = (id: string, title: string, more: Partial<TaskView> = {}): TaskView => ({
+  id,
+  title,
+  state: "pending",
+  rev: 1,
+  steps: [],
+  said: null,
+  asked: null,
+  spend: { usd: 0, estimate: false },
+  summary: null,
+  decisions: [],
+  files: [],
+  error: null,
   claim: { areas: [], files: [] },
   elsewhere: [],
   elsewhere_count: 0,
@@ -46,8 +81,56 @@ describe("runsOf", () => {
 
 describe("states", () => {
   it("marks the live states", () => {
-    expect(["starting", "working", "asking", "checking"].every((s) => isLive(s as RunView["state"]))).toBe(true);
-    expect(isLive("done") || isLive("undone")).toBe(false);
+    expect(["starting", "planning", "working", "asking", "checking"].every((s) => isLive(s as RunView["state"]))).toBe(
+      true,
+    );
+    expect(isLive("done") || isLive("undone") || isLive("pending") || isLive("skipped")).toBe(false);
+  });
+});
+
+describe("the live line", () => {
+  it("says the run plans, then which task runs and where", () => {
+    const planning = run("1", 1, {
+      state: "planning",
+      coordinator: task("1", "Planning", { state: "working", steps: ["Reading app.jsonl"] }),
+    });
+    expect(liveLine(planning)).toBe("Planning");
+    expect(liveStep(planning)).toBe("Reading app.jsonl");
+    const tasks = [
+      task("1.1", "Market", { state: "done" }),
+      task("1.2", "Lamps", { state: "working", claim: { areas: ["lamps"], files: [] }, steps: ["Writing lamps.jsonl"] }),
+      task("1.3", "Road"),
+    ];
+    const working = run("1", 2, { state: "working", tasks });
+    expect(liveLine(working)).toBe("Lamps (2 of 3) in areas/lamps");
+    expect(liveStep(working)).toBe("Writing lamps.jsonl");
+    expect(showsCards(working)).toBe(true);
+    const one = run("2", 2, { state: "working", tasks: [tasks[1]] });
+    expect(liveLine(one)).toBe("Working in areas/lamps");
+    expect(showsCards(one)).toBe(false);
+    expect(showsCards(run("3", 1, { tasks: undefined }))).toBe(false);
+  });
+
+  it("counts the running task among its own plan's tasks", () => {
+    const tasks = [
+      task("1.1", "Market", { plan: 1, state: "done" }),
+      task("1.2", "Lamps", { plan: 1, state: "failed" }),
+      task("1.3", "Road", { plan: 1, state: "skipped" }),
+      task("1.4", "Lamps again", { plan: 2, state: "working", claim: { areas: ["lamps"], files: [] } }),
+      task("1.5", "Road again", { plan: 2 }),
+    ];
+    expect(liveLine(run("1", 3, { state: "working", tasks }))).toBe("Lamps again (1 of 2) in areas/lamps");
+    const alone = [...tasks.slice(0, 3), task("1.4", "Fix lamps", { plan: 2, state: "working" })];
+    expect(liveLine(run("1", 3, { state: "working", tasks: alone }))).toBe("Working");
+  });
+
+  it("finds the question that waits, the coordinator's or a task's", () => {
+    const asked = { question: "Which?", choices: [] };
+    const fromTask = run("1", 1, { state: "asking", tasks: [task("1.1", "Lamps", { state: "asking", asked })] });
+    expect(askingAgent(fromTask)?.title).toBe("Lamps");
+    const fromCoordinator = run("2", 1, { state: "asking", coordinator: task("2", "Planning", { asked }) });
+    expect(askingAgent(fromCoordinator)?.asked).toEqual(asked);
+    expect(askingAgent(run("3", 1))).toBeNull();
   });
 });
 

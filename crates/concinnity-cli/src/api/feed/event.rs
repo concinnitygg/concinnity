@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::api::agent::run::RunView;
+use crate::api::agent::prompt::RunView;
 use crate::status::State;
 
 /// One thing that happened.

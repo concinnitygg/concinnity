@@ -1,8 +1,9 @@
 // `install-skill`, and `--claude` / `--codex` on `init` and `new`: the skill
 // a project gets for working with Concinnity in a coding agent. It stays
 // small and sends the agent to `cn docs` for the reference, so it never
-// copies pages that a newer build would change. The page's agent is given
-// the same skill's web variant, which names its tools instead of commands.
+// copies pages that a newer build would change. The page's agents are given
+// the same skill's web variants, one per role, which name their tools instead
+// of commands.
 
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -17,11 +18,23 @@ const FILE: &str = "SKILL.md";
 const VERSION_SLOT: &str = "{version}";
 const TARGET_SLOT: &str = "{target}";
 
-// The lines that open the command line's block, open the web's, and end
-// either.
+// The lines that open the command line's block, the web's (both of the
+// page's roles), the coordinator's, and a worker's, and the one that ends
+// any of them.
 const CLI_BLOCK: &str = "{cli}";
 const WEB_BLOCK: &str = "{web}";
+const COORDINATOR_BLOCK: &str = "{coordinator}";
+const WORKER_BLOCK: &str = "{worker}";
 const END_BLOCK: &str = "{end}";
+
+/// Which of the page's agents a web skill is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WebRole {
+    /// Plans a prompt's tasks.
+    Coordinator,
+    /// Carries out one task.
+    Worker,
+}
 
 /// A coding agent the skill is written for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,10 +98,16 @@ fn render(target: SkillTarget) -> String {
         .replace(TARGET_SLOT, target.name())
 }
 
-/// The skill as the page's agent is given it: the web variant, without the
-/// frontmatter an agent reads to find a skill.
-pub(crate) fn web() -> String {
-    let skill = variant(TEMPLATE, Variant::Web);
+/// The skill as the page's agent of `role` is given it: its web variant,
+/// without the frontmatter an agent reads to find a skill.
+pub(crate) fn web(role: WebRole) -> String {
+    let skill = variant(
+        TEMPLATE,
+        match role {
+            WebRole::Coordinator => Variant::Coordinator,
+            WebRole::Worker => Variant::Worker,
+        },
+    );
     let body = skill
         .strip_prefix("---\n")
         .and_then(|rest| rest.split_once("\n---\n"))
@@ -96,11 +115,20 @@ pub(crate) fn web() -> String {
     body.trim_start().to_string()
 }
 
-// Which of a template's blocks a skill keeps.
+// Which of a template's blocks a skill keeps. A web block is kept by both
+// of the page's roles.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Variant {
     Cli,
     Web,
+    Coordinator,
+    Worker,
+}
+
+impl Variant {
+    fn keeps(self, block: Self) -> bool {
+        block == self || (block == Self::Web && matches!(self, Self::Coordinator | Self::Worker))
+    }
 }
 
 // `template` with the blocks for `keep` and the lines outside any block.
@@ -111,8 +139,10 @@ fn variant(template: &str, keep: Variant) -> String {
         match line {
             CLI_BLOCK => block = Some(Variant::Cli),
             WEB_BLOCK => block = Some(Variant::Web),
+            COORDINATOR_BLOCK => block = Some(Variant::Coordinator),
+            WORKER_BLOCK => block = Some(Variant::Worker),
             END_BLOCK => block = None,
-            _ if block.is_none_or(|block| block == keep) => {
+            _ if block.is_none_or(|block| keep.keeps(block)) => {
                 text.push_str(line);
                 text.push('\n');
             }
@@ -287,21 +317,44 @@ mod tests {
 
     #[test]
     fn a_variant_keeps_its_own_blocks_and_the_shared_lines() {
-        let template = "a\n{cli}\nb\n{web}\nc\n{end}\nd\n";
+        let template = "a\n{cli}\nb\n{web}\nc\n{coordinator}\ne\n{worker}\nf\n{end}\nd\n";
         assert_eq!(variant(template, Variant::Cli), "a\nb\nd\n");
-        assert_eq!(variant(template, Variant::Web), "a\nc\nd\n");
+        assert_eq!(variant(template, Variant::Coordinator), "a\nc\ne\nd\n");
+        assert_eq!(variant(template, Variant::Worker), "a\nc\nf\nd\n");
     }
 
     #[test]
-    fn the_web_skill_names_its_tools_and_no_command() {
-        let skill = web();
-        assert!(skill.starts_with("# Concinnity"), "{skill}");
-        for tool in ["`docs`", "`claim`", "`check`", "`ask`", "`done`"] {
-            assert!(skill.contains(tool), "{tool}");
-        }
-        assert!(command_lines(&skill).is_empty(), "{skill}");
-        for marker in [CLI_BLOCK, WEB_BLOCK, END_BLOCK, VERSION_SLOT] {
-            assert!(!skill.contains(marker), "{marker}");
+    fn each_web_skill_names_its_tools_and_no_command() {
+        let roles = [
+            (
+                WebRole::Coordinator,
+                ["`docs`", "`plan`", "`ask`"].as_slice(),
+                "`done`",
+            ),
+            (
+                WebRole::Worker,
+                ["`docs`", "`claim`", "`check`", "`ask`", "`done`"].as_slice(),
+                "`plan`",
+            ),
+        ];
+        for (role, tools, other) in roles {
+            let skill = web(role);
+            assert!(skill.starts_with("# Concinnity"), "{skill}");
+            for tool in tools {
+                assert!(skill.contains(tool), "{role:?} {tool}");
+            }
+            assert!(!skill.contains(other), "{role:?} {other}");
+            assert!(command_lines(&skill).is_empty(), "{skill}");
+            for marker in [
+                CLI_BLOCK,
+                WEB_BLOCK,
+                COORDINATOR_BLOCK,
+                WORKER_BLOCK,
+                END_BLOCK,
+                VERSION_SLOT,
+            ] {
+                assert!(!skill.contains(marker), "{marker}");
+            }
         }
         for target in SkillTarget::ALL {
             let cli = render(target);
