@@ -75,7 +75,7 @@ pub fn prepare_world<'a>(
 }
 
 fn prepare(source: WorldSource<'_>) -> Result<LoadedWorld, Vec<Diagnostic>> {
-    let mut expanded = load_world(source).map_err(diagnostics)?;
+    let mut expanded = load_world(source)?;
     let authored: Vec<String> = expanded
         .iter()
         .filter_map(crate::authoring::world::entry_id)

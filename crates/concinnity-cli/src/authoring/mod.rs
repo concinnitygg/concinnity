@@ -6,6 +6,7 @@
 mod add;
 mod build;
 mod check;
+mod locate;
 mod rm;
 mod template_spec;
 
@@ -15,6 +16,7 @@ pub(crate) use build::{
     build_world_from_str, isolated, world_from_assets,
 };
 pub(crate) use check::{
-    ValidationFailed, check_at_path, report_validation_errors, validate, validation_failed,
+    check_at_path, check_located, report_validation_errors, validate, validation_failed,
 };
+pub(crate) use locate::{locate, slashed, top_files};
 pub(crate) use rm::rm_at_path;

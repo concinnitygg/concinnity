@@ -113,7 +113,7 @@ pub(super) fn project_path(path: &str, folder: &Path) -> String {
     let named = real.as_deref().unwrap_or(path);
     named.strip_prefix(folder).map_or_else(
         |_| named.to_string_lossy().into_owned(),
-        super::scope::slashed,
+        crate::authoring::slashed,
     )
 }
 

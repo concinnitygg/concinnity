@@ -15,7 +15,7 @@ use serde_json::Value;
 use super::schema::Include;
 use crate::authoring::field_path::map_leaves;
 use crate::authoring::registry::RegisteredType;
-use crate::authoring::world::{ID_KEY, parse_world_jsonl};
+use crate::authoring::world::{ID_KEY, parse_world_lines};
 
 /// One entry of a world whose includes are resolved, with the file it was
 /// read from.
@@ -28,6 +28,20 @@ pub struct SourcedEntry {
     pub file: Option<PathBuf>,
     /// The root the entry's own paths resolve against: its file's.
     pub root: Option<PathBuf>,
+    /// The entry's 1-based line in its file; `None` for an entry of the
+    /// top-level file when the caller gave its entries without their lines.
+    pub line: Option<usize>,
+}
+
+/// An `Include` line [`with_includes_lenient`] could not resolve.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BrokenInclude {
+    /// The file the line is written in.
+    pub file: Option<PathBuf>,
+    /// Its 1-based line in that file.
+    pub line: Option<usize>,
+    /// Why it does not resolve: the error [`resolve_includes`] gives for it.
+    pub message: String,
 }
 
 /// Whether `entry` is an `Include` line.
@@ -85,6 +99,7 @@ pub fn resolve_includes(
     world_file: Option<&Path>,
     root: Option<&Path>,
 ) -> Result<Vec<Value>, String> {
+    let entries = entries.into_iter().map(|entry| (None, entry)).collect();
     let sourced = Walk::new(world_file, root, Mode::Build).run(entries, world_file)?;
     Ok(sourced.into_iter().map(|s| s.entry).collect())
 }
@@ -105,7 +120,31 @@ pub fn with_includes(
     world_file: Option<&Path>,
     root: Option<&Path>,
 ) -> Result<Vec<SourcedEntry>, String> {
+    let entries = entries.into_iter().map(|entry| (None, entry)).collect();
     Walk::new(world_file, root, Mode::Authored).run(entries, world_file)
+}
+
+/// [`with_includes`] over `entries` given with their 1-based lines, going on
+/// past an `Include` that does not resolve: it is left out, with the entries it
+/// would have inlined, and returned beside the others with where it is written
+/// and why. Every `Include` that does resolve is kept, however deep.
+pub fn with_includes_lenient(
+    entries: Vec<(usize, Value)>,
+    world_file: Option<&Path>,
+    root: Option<&Path>,
+) -> (Vec<SourcedEntry>, Vec<BrokenInclude>) {
+    let entries = entries
+        .into_iter()
+        .map(|(line, entry)| (Some(line), entry))
+        .collect();
+    let mut walk = Walk::new(world_file, root, Mode::Authored);
+    walk.broken = Some(Vec::new());
+    let mut out = Vec::new();
+    let file_root = file_root(world_file, root, root);
+    // A lenient walk records each failure in place of returning it.
+    walk.walk(entries, world_file, file_root.as_deref(), None, &mut out)
+        .unwrap_or(());
+    (out, walk.broken.unwrap_or_default())
 }
 
 // What a walk produces: the build's view, or the authored one.
@@ -123,6 +162,8 @@ struct Walk<'a> {
     // The files being read, outermost first, as canonical paths beside the
     // spelling an error shows.
     stack: Vec<(PathBuf, PathBuf)>,
+    // In a lenient walk, each `Include` that did not resolve.
+    broken: Option<Vec<BrokenInclude>>,
 }
 
 impl<'a> Walk<'a> {
@@ -131,12 +172,17 @@ impl<'a> Walk<'a> {
             .and_then(|f| Some((std::fs::canonicalize(f).ok()?, f.to_path_buf())))
             .into_iter()
             .collect();
-        Self { root, mode, stack }
+        Self {
+            root,
+            mode,
+            stack,
+            broken: None,
+        }
     }
 
     fn run(
         mut self,
-        entries: Vec<Value>,
+        entries: Vec<(Option<usize>, Value)>,
         world_file: Option<&Path>,
     ) -> Result<Vec<SourcedEntry>, String> {
         let mut out = Vec::with_capacity(entries.len());
@@ -150,62 +196,95 @@ impl<'a> Walk<'a> {
     // through an `Include`, which is what the entries are tagged with.
     fn walk(
         &mut self,
-        entries: Vec<Value>,
+        entries: Vec<(Option<usize>, Value)>,
         file: Option<&Path>,
         file_root: Option<&Path>,
         included: Option<&Path>,
         out: &mut Vec<SourcedEntry>,
     ) -> Result<(), String> {
-        let sourced = |entry| SourcedEntry {
+        let sourced = |line, entry| SourcedEntry {
             entry,
             file: included.map(Path::to_path_buf),
             root: file_root.map(Path::to_path_buf),
+            line,
         };
         let rebase = match (self.mode, file_root, self.root) {
             (Mode::Build, Some(from), Some(to)) => Some((from, to)),
             _ => None,
         };
-        for mut entry in entries {
+        for (line, mut entry) in entries {
             if !is_include(&entry) {
                 if let Some((from, to)) = rebase {
                     rebase_files(&mut entry, from, to);
                 }
-                out.push(sourced(entry));
+                out.push(sourced(line, entry));
                 continue;
             }
-            let target = target_path(&entry, file, file_root)?;
-            let at =
-                |msg: String| format!("Include '{}'{}: {msg}", target.display(), in_file(file));
-            let canonical = std::fs::canonicalize(&target).map_err(|e| at(e.to_string()))?;
-            if let Some(start) = self.stack.iter().position(|(c, _)| *c == canonical) {
-                let chain: Vec<String> = self.stack[start..]
-                    .iter()
-                    .map(|(_, shown)| shown.display().to_string())
-                    .chain([target.display().to_string()])
-                    .collect();
-                return Err(format!("Include cycle: {}", chain.join(" -> ")));
+            if let Err(message) = self.include(line, entry, file, file_root, included, out) {
+                match &mut self.broken {
+                    Some(broken) => broken.push(BrokenInclude {
+                        file: file.map(Path::to_path_buf),
+                        line,
+                        message,
+                    }),
+                    None => return Err(message),
+                }
             }
-            let text = std::fs::read_to_string(&target).map_err(|e| at(e.to_string()))?;
-            let nested = parse_world_jsonl(&text).map_err(|e| {
-                e.0.iter()
-                    .map(|line| format!("{}: {line}", target.display()))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })?;
-            if self.mode == Mode::Authored {
-                out.push(sourced(entry));
-            }
-            let nested_root = self::file_root(Some(&target), file_root, self.root);
-            self.stack.push((canonical, target.clone()));
-            self.walk(
-                nested,
-                Some(&target),
-                nested_root.as_deref(),
-                Some(&target),
-                out,
-            )?;
-            self.stack.pop();
         }
+        Ok(())
+    }
+
+    // Walk the file the `Include` line `entry` names, after the line itself in
+    // the authored view.
+    fn include(
+        &mut self,
+        line: Option<usize>,
+        entry: Value,
+        file: Option<&Path>,
+        file_root: Option<&Path>,
+        included: Option<&Path>,
+        out: &mut Vec<SourcedEntry>,
+    ) -> Result<(), String> {
+        let target = target_path(&entry, file, file_root)?;
+        let at = |msg: String| format!("Include '{}'{}: {msg}", target.display(), in_file(file));
+        let canonical = std::fs::canonicalize(&target).map_err(|e| at(e.to_string()))?;
+        if let Some(start) = self.stack.iter().position(|(c, _)| *c == canonical) {
+            let chain: Vec<String> = self.stack[start..]
+                .iter()
+                .map(|(_, shown)| shown.display().to_string())
+                .chain([target.display().to_string()])
+                .collect();
+            return Err(format!("Include cycle: {}", chain.join(" -> ")));
+        }
+        let text = std::fs::read_to_string(&target).map_err(|e| at(e.to_string()))?;
+        let nested = parse_world_lines(&text).map_err(|e| {
+            e.0.iter()
+                .map(|line| format!("{}: {line}", target.display()))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })?;
+        let nested = nested
+            .into_iter()
+            .map(|(line, entry)| (Some(line), entry))
+            .collect();
+        if self.mode == Mode::Authored {
+            out.push(SourcedEntry {
+                entry,
+                file: included.map(Path::to_path_buf),
+                root: file_root.map(Path::to_path_buf),
+                line,
+            });
+        }
+        let nested_root = self::file_root(Some(&target), file_root, self.root);
+        self.stack.push((canonical, target.clone()));
+        self.walk(
+            nested,
+            Some(&target),
+            nested_root.as_deref(),
+            Some(&target),
+            out,
+        )?;
+        self.stack.pop();
         Ok(())
     }
 }
@@ -458,7 +537,7 @@ mod tests {
     }
 
     // The editor's view keeps each line ahead of what it inlined, and tags
-    // every entry with the file holding it.
+    // every entry with the file holding it and, in an included file, its line.
     #[test]
     fn with_includes_keeps_the_lines_and_tags_each_entry() {
         let dir = tempfile::tempdir().unwrap();
@@ -466,7 +545,7 @@ mod tests {
         let outer = write(
             dir.path(),
             "outer.jsonl",
-            "[\"Window\",{\"$id\":\"o\"}]\n[\"Include\",{\"path\":\"inner.jsonl\"}]\n",
+            "[\"Window\",{\"$id\":\"o\"}]\n\n// the inner one\n[\"Include\",{\"path\":\"inner.jsonl\"}]\n",
         );
         let inner = write(dir.path(), "inner.jsonl", "[\"Window\",{\"$id\":\"i\"}]\n");
         let out = with_includes(
@@ -475,21 +554,53 @@ mod tests {
             Some(dir.path()),
         )
         .unwrap();
-        let shape: Vec<(bool, Option<PathBuf>)> = out
+        let shape: Vec<(bool, Option<PathBuf>, Option<usize>)> = out
             .iter()
-            .map(|s| (is_include(&s.entry), s.file.clone()))
+            .map(|s| (is_include(&s.entry), s.file.clone(), s.line))
             .collect();
         assert_eq!(
             shape,
             [
-                (false, None),
-                (true, None),
-                (false, Some(outer.clone())),
-                (true, Some(outer)),
-                (false, Some(inner)),
-                (false, None),
+                (false, None, None),
+                (true, None, None),
+                (false, Some(outer.clone()), Some(1)),
+                (true, Some(outer), Some(4)),
+                (false, Some(inner), Some(1)),
+                (false, None, None),
             ]
         );
+    }
+
+    // A lenient walk keeps every include that resolves and names each one that
+    // does not where it is written, with the error the build gives for it.
+    #[test]
+    fn a_lenient_walk_goes_on_past_an_include_that_does_not_resolve() {
+        let dir = tempfile::tempdir().unwrap();
+        let world = write(dir.path(), "world.jsonl", "");
+        let good = write(
+            dir.path(),
+            "good.jsonl",
+            "[\"Window\",{\"$id\":\"g\"}]\n[\"Include\",{\"path\":\"gone.jsonl\"}]\n",
+        );
+        let entries = vec![(1, include("nowhere.jsonl")), (2, include("good.jsonl"))];
+        let (out, broken) = with_includes_lenient(entries, Some(&world), Some(dir.path()));
+        let ids: Vec<_> = out
+            .iter()
+            .filter_map(|s| s.entry["args"]["$id"].as_str())
+            .collect();
+        assert_eq!(ids, ["g"]);
+        let places: Vec<_> = broken.iter().map(|b| (b.file.clone(), b.line)).collect();
+        assert_eq!(
+            places,
+            [(Some(world.clone()), Some(1)), (Some(good), Some(2))]
+        );
+        let strict = resolve_includes(
+            vec![include("nowhere.jsonl")],
+            Some(&world),
+            Some(dir.path()),
+        )
+        .unwrap_err();
+        assert_eq!(broken[0].message, strict);
     }
 
     // A project holding a library at `assets/`, marked as its own root.

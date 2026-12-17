@@ -914,7 +914,7 @@ fn split_entry(
     json: &serde_json::Value,
     source: &str,
 ) -> std::io::Result<(Option<String>, serde_json::Value)> {
-    let errors = entry_errors(json, 0);
+    let errors = entry_errors(json);
     if !errors.is_empty() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,

@@ -18,7 +18,10 @@ pub(super) fn world_app_meta(
     let invalid = |msg: String| io::Error::new(io::ErrorKind::InvalidData, msg);
     let loaded = prepare_world(source).map_err(|errs| invalid(errs.to_string()))?;
     let authored = load_world(source)
-        .map_err(|errs| invalid(errs.join("\n")))?
+        .map_err(|errs| {
+            let errs: Vec<String> = errs.iter().map(ToString::to_string).collect();
+            invalid(errs.join("\n"))
+        })?
         .iter()
         .map(WorldJsonlAsset::from_value)
         .collect::<Result<Vec<_>, _>>()

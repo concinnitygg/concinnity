@@ -13,6 +13,7 @@ use std::path::Path;
 use concinnity_engine::launch::DEFAULT_SCREENSHOTS_DIR;
 use concinnity_host::store::paths::GENERATED;
 
+use crate::authoring::slashed;
 use crate::cli::DEFAULT_EXPORT_DIR;
 use crate::command::apps_under;
 use crate::hot_reload::world_files;
@@ -103,15 +104,6 @@ fn writable(path: &str) -> bool {
     !protected && !path.split('/').any(|part| part.starts_with('.'))
 }
 
-/// `path` with `/` between its parts, as a project names its files.
-pub(super) fn slashed(path: &Path) -> String {
-    let parts: Vec<String> = path
-        .iter()
-        .map(|part| part.to_string_lossy().into_owned())
-        .collect();
-    parts.join("/")
-}
-
 #[cfg(test)]
 mod tests {
     use concinnity_testing::TempTree;
@@ -163,14 +155,6 @@ mod tests {
         assert_eq!(
             scope.outside(["story/intro.md", "story/other.md", "app.jsonl"]),
             ["story/other.md"]
-        );
-    }
-
-    #[test]
-    fn a_path_is_named_with_slashes() {
-        assert_eq!(
-            slashed(Path::new("a").join("b").join("c.jsonl").as_path()),
-            "a/b/c.jsonl"
         );
     }
 }

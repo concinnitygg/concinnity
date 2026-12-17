@@ -280,8 +280,10 @@ pub fn expand_world_from_str<'a>(
     source: impl Into<WorldSource<'a>>,
 ) -> std::io::Result<Vec<serde_json::Value>> {
     let source = source.into();
-    let mut assets = load_world(source)
-        .map_err(|errs| std::io::Error::new(std::io::ErrorKind::InvalidData, errs.join("\n")))?;
+    let mut assets = load_world(source).map_err(|errs| {
+        let errs: Vec<String> = errs.iter().map(ToString::to_string).collect();
+        std::io::Error::new(std::io::ErrorKind::InvalidData, errs.join("\n"))
+    })?;
 
     expand_world(&mut assets, source.root)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;

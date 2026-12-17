@@ -21,10 +21,13 @@ pub use identity::{
 };
 pub use io::{WorldJsonlAsset, known_names, patch_world_jsonl_to};
 pub use line::{
-    LineError, ParseError, entry_line, parse_entry, parse_world_jsonl, write_world_jsonl,
+    LineError, ParseError, entry_line, parse_entry, parse_world_jsonl, parse_world_lines,
+    write_world_jsonl,
 };
 pub use source::WorldSource;
 use std::collections::HashMap;
+
+use crate::world_builder::Diagnostic;
 
 /// Asset name derived from a file path: the file stem with dots replaced by
 /// underscores. Companion injection and `cn add` share this so a generated asset
@@ -34,6 +37,12 @@ pub fn asset_name_from_path(path: &str) -> String {
         .file_stem()
         .and_then(|s| s.to_str())
         .map_or_else(|| path.to_string(), |s| s.replace('.', "_"))
+}
+
+/// The error [`load_world`] gives the second entry with the `$id` `id`, under
+/// that entry's handle.
+pub fn duplicate_id_message(id: &str) -> String {
+    format!("duplicate `{ID_KEY}` '{id}': an id names one asset")
 }
 
 /// Parse world text, resolve its `Include` lines, and run structural
@@ -57,26 +66,30 @@ pub fn asset_name_from_path(path: &str) -> String {
 ///
 /// Returns every structural error found if the text does not parse, an include
 /// does not resolve, or an entry fails validation.
-pub fn load_world(source: WorldSource<'_>) -> Result<Vec<serde_json::Value>, Vec<String>> {
+pub fn load_world(source: WorldSource<'_>) -> Result<Vec<serde_json::Value>, Vec<Diagnostic>> {
     let parsed = parse_world_jsonl(source.text).map_err(|e| {
         e.0.iter()
-            .map(|l| format!("syntax error: {l}"))
+            .map(|l| Diagnostic::world(format!("syntax error: {l}")))
             .collect::<Vec<_>>()
     })?;
     let mut raw = crate::build_only::include::resolve_includes(parsed, source.file, source.root)
-        .map_err(|e| vec![e])?;
+        .map_err(|e| vec![Diagnostic::world(e)])?;
 
-    let mut errors: Vec<String> = Vec::new();
+    let handles = entry_handles(&raw);
+    let mut errors: Vec<Diagnostic> = Vec::new();
     let mut seen_ids: HashMap<&str, usize> = HashMap::default();
-    for (i, value) in raw.iter().enumerate() {
-        errors.extend(entry_errors(value, i));
+    for (i, (value, handle)) in raw.iter().zip(&handles).enumerate() {
+        // An entry with no type has no handle, so its position names it.
+        let about = |message: String| match (entry_type_name(value), handle) {
+            (Some(ty), Some(handle)) => Diagnostic::asset(ty, handle, message),
+            _ => Diagnostic::world(format!("asset[{i}]: {message}")),
+        };
+        errors.extend(entry_errors(value).into_iter().map(about));
         if let Some(id) = entry_id(value) {
             let count = seen_ids.entry(id).or_insert(0);
             *count += 1;
             if *count == 2 {
-                errors.push(format!(
-                    "duplicate `{ID_KEY}` '{id}': an id names one asset"
-                ));
+                errors.push(about(duplicate_id_message(id)));
             }
         }
     }
@@ -84,7 +97,6 @@ pub fn load_world(source: WorldSource<'_>) -> Result<Vec<serde_json::Value>, Vec
     if !errors.is_empty() {
         return Err(errors);
     }
-    let handles = entry_handles(&raw);
     for (value, handle) in raw.iter_mut().zip(handles) {
         if let Some(handle) = handle.filter(|_| entry_id(value).is_none()) {
             set_entry_id(value, &handle);
@@ -98,7 +110,7 @@ mod tests {
     use super::*;
 
     fn load(text: &str) -> Result<Vec<serde_json::Value>, Vec<String>> {
-        load_world(text.into())
+        load_world(text.into()).map_err(|errs| errs.iter().map(ToString::to_string).collect())
     }
 
     #[test]
@@ -120,7 +132,7 @@ mod tests {
         let errs = load("[\"Window\",{\"$id\":7}]\n[\"Nope\"]\n").unwrap_err();
         assert_eq!(errs.len(), 2, "{errs:?}");
         assert!(errs[0].contains("must be a string"));
-        assert!(errs[1].contains("asset[1]") && errs[1].contains("unknown type"));
+        assert_eq!(errs[1], "Nope 'Nope#0': unknown type 'Nope'");
     }
 
     // An anonymous entry is the common case: it loads carrying its label as its
@@ -176,7 +188,7 @@ mod tests {
             Some(dir.path()),
         ))
         .unwrap_err();
-        assert!(errs[0].contains("missing.jsonl"), "{errs:?}");
+        assert!(errs[0].to_string().contains("missing.jsonl"), "{errs:?}");
     }
 
     #[test]

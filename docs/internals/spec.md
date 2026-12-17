@@ -331,7 +331,8 @@ whole subtree.
 Assets are written in JSONL files: one entry per line, each declaring one
 asset. An entry is a JSON array of two columns, the asset's type and its args.
 Any `.jsonl` file holds assets, and any one of them can be checked, cooked, or
-run on its own (`cn check`, `cn cook -f`, `cn run -f`).
+run on its own (`cn check -f`, `cn cook -f`, `cn run -f`). A bare `cn check`
+checks a file another one includes within the file that includes it.
 
 ```json
 ["GraphicsConfig",{"background":{"color":[0.5,0.75,1.0,1.0]},"shadows":{"map_size":2048}}]

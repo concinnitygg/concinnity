@@ -95,7 +95,7 @@ packages the application when the user asks for a build.
 {web}
 1. Read the pages for the types you need, then write the entries straight into
    the `.jsonl` files.
-2. Call `check` and fix what it reports. It names the file and the asset at
+2. Call `check` and fix what it reports. It names the file and line at
    fault.
 3. Call `done` with a short summary for the user, and the decisions worth
    keeping for later requests, such as names, styles and choices the user

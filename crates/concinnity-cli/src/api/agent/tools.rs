@@ -13,7 +13,7 @@ use crate::api::topic::Topic;
 use crate::api::transport::server::{Executor, Reply};
 use crate::api::transport::tools::call_result;
 use crate::api::verb::{Access, Kind, Tool, optional, required};
-use crate::authoring::validate;
+use crate::authoring::{locate, top_files, validate};
 use crate::command::data_files;
 
 /// Which agent tool a call is for.
@@ -50,7 +50,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "check",
         topic: Topic::Agent,
-        description: "Validate every `.jsonl` file in the project without cooking, and list each problem by its file.",
+        description: "Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line.",
         access: Access::ReadOnly,
         params: &[],
         run: AgentCall::Check,
@@ -219,9 +219,10 @@ fn docs(asked: &DocsArgs) -> Result<String, String> {
     Ok(pages.join("\n"))
 }
 
-/// Validate every asset file in the project at `root`, each on its own with
-/// its includes resolved against `root`: how many files passed, or each
-/// problem found, prefixed with its file.
+/// Validate every asset file in the project at `root`, with includes resolved
+/// against `root`: each file no other one includes as a whole, which checks
+/// the files it includes within it. How many files passed, or each problem
+/// found, prefixed with the file and line it is written at, once.
 pub(super) fn check(root: &Path) -> Result<usize, Vec<String>> {
     let found = data_files(root, &StateTree::at(root).output_dirs());
     let mut problems: Vec<String> = found
@@ -229,11 +230,23 @@ pub(super) fn check(root: &Path) -> Result<usize, Vec<String>> {
         .iter()
         .map(|(dir, e)| format!("{}: {e}", label(root, dir)))
         .collect();
-    for file in &found.files {
-        let label = label(root, file);
-        match validate(file, Some(root)) {
+    for file in top_files(&found.files, root) {
+        let label = label(root, &file);
+        match validate(&file, Some(root)) {
             Ok(Ok(_)) => {}
-            Ok(Err(errors)) => problems.extend(errors.iter().map(|e| format!("{label}: {e}"))),
+            Ok(Err(errors)) => {
+                for error in locate(&file, Some(root), errors) {
+                    let shown = error.shown(Some(root));
+                    let problem = if error.file.is_some() {
+                        shown.to_string()
+                    } else {
+                        format!("{label}: {shown}")
+                    };
+                    if !problems.contains(&problem) {
+                        problems.push(problem);
+                    }
+                }
+            }
             Err(e) => problems.push(format!("{label}: {e}")),
         }
     }
@@ -245,7 +258,7 @@ pub(super) fn check(root: &Path) -> Result<usize, Vec<String>> {
 }
 
 fn label(root: &Path, path: &Path) -> String {
-    super::scope::slashed(path.strip_prefix(root).unwrap_or(path))
+    crate::authoring::slashed(path.strip_prefix(root).unwrap_or(path))
 }
 
 #[cfg(test)]
@@ -362,7 +375,40 @@ mod tests {
         tree.write("scenes/bad.jsonl", "[\"NotARealAssetType\",{}]\n");
         let failed = check(tree.path()).unwrap_err();
         assert!(
-            failed.iter().all(|p| p.starts_with("scenes/bad.jsonl: ")),
+            failed.iter().all(|p| p.starts_with("scenes/bad.jsonl:1: ")),
+            "{failed:?}"
+        );
+        assert!(!failed.is_empty());
+    }
+
+    #[test]
+    fn the_check_takes_an_included_file_with_its_includer_and_names_its_line() {
+        let tree = TempTree::new();
+        tree.write(
+            "app.jsonl",
+            concat!(
+                r#"["Material",{"$id":"warm"}]"#,
+                "\n",
+                r#"["ProceduralMesh",{"$id":"cube","generator":"box"}]"#,
+                "\n",
+                r#"["Include",{"path":"parts/lamps.jsonl"}]"#,
+                "\n",
+            ),
+        );
+        tree.write(
+            "parts/lamps.jsonl",
+            "[\"Prop\",{\"mesh\":\"cube\",\"material\":\"warm\"}]\n",
+        );
+        assert_eq!(check(tree.path()), Ok(2));
+        tree.write(
+            "parts/lamps.jsonl",
+            "[\"Prop\",{\"mesh\":\"cube\",\"material\":\"warm\"}]\n[\"Prop\",{\"mesh\":\"cone\",\"material\":\"warm\"}]\n",
+        );
+        let failed = check(tree.path()).unwrap_err();
+        assert!(
+            failed
+                .iter()
+                .all(|p| p.starts_with("parts/lamps.jsonl:2: Prop 'Prop#1'")),
             "{failed:?}"
         );
         assert!(!failed.is_empty());

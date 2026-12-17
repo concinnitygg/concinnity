@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::run::{Change, FileChange};
-use super::scope::{PROTECTED, Scope, slashed};
+use super::scope::{PROTECTED, Scope};
+use crate::authoring::slashed;
 
 // How many runs can be undone.
 const KEEP_RUNS: usize = 20;
