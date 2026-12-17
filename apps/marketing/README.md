@@ -20,19 +20,21 @@ renders them on request.
 
 ## Deployment
 
-Cloudflare builds this site from the repository root and deploys it as the
-Worker `wrangler.toml` names, serving `dist/` as static assets. The Worker's
-build settings in the Cloudflare dashboard:
+The Release workflow builds this site and deploys it to Cloudflare as the
+Worker `wrangler.toml` names, serving `dist/` as static assets, once a stable
+`v*` tag's crates are published. The site and its docs therefore match the
+latest release rather than `main`. The deploy runs the `wrangler` pinned in
+`apps/marketing/package.json` with the repository secrets
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The token is a custom
+Cloudflare API token with only the Account permission Workers Scripts: Edit,
+scoped to the one account.
 
-| Setting           | Value                                                                                  |
-| ----------------- | -------------------------------------------------------------------------------------- |
-| Root directory    | `/`                                                                                    |
-| Build command     | `npm ci && npm run build -w apps/marketing`                                            |
-| Deploy command    | `npx wrangler deploy -c apps/marketing/wrangler.toml`                                  |
-| Preview command   | `npx wrangler preview -c apps/marketing/wrangler.toml`                                 |
-| Build watch paths | `apps/marketing/*`, `package.json`, `package-lock.json`, `scripts/install.*`, `docs/*` |
+To deploy by hand, from the repository root:
 
-The deploy command runs the `wrangler` pinned in `apps/marketing/package.json`.
+```sh
+npm run build -w apps/marketing
+npx wrangler deploy -c apps/marketing/wrangler.toml
+```
 
 To preview a build as Cloudflare serves it, with the headers in
 `public/_headers` applied, from the repository root:
