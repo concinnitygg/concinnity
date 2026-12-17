@@ -7,43 +7,43 @@ use concinnity_engine::components::GRAPHICS_SECTIONS;
 use concinnity_engine::ecs::AssetOrigin;
 use serde_json::Value;
 
-use super::identity::{ID_KEY, check_declared_id, entry_id};
+use super::identity::{ID_KEY, check_declared_id};
 use crate::authoring::registry::RegisteredType;
 
-/// Every structural problem with the entry at `index`: a registered type that
-/// is not `RuntimeOnly`, and at most a well-formed `$id` among the `$` keys of its
-/// args. Uniqueness is a whole-world rule and not checked here.
-pub fn entry_errors(value: &Value, index: usize) -> Vec<String> {
-    let label = entry_id(value).map_or_else(|| format!("asset[{index}]"), |id| format!("'{id}'"));
+/// Every structural problem with an entry, each without the entry it is
+/// about: a registered type that is not `RuntimeOnly`, and at most a
+/// well-formed `$id` among the `$` keys of its args. Uniqueness is a
+/// whole-world rule and not checked here.
+pub fn entry_errors(value: &Value) -> Vec<String> {
     let mut errors = Vec::new();
     if let Some(args) = value.get("args").and_then(Value::as_object) {
         if let Some(Err(e)) = args.get(ID_KEY).map(check_declared_id) {
-            errors.push(format!("{label}: {e}"));
+            errors.push(e);
         }
         for key in args
             .keys()
             .filter(|k| k.starts_with('$') && k.as_str() != ID_KEY)
         {
             errors.push(format!(
-                "{label}: unknown key `{key}` in `args`; `{ID_KEY}` is the only `$` key"
+                "unknown key `{key}` in `args`; `{ID_KEY}` is the only `$` key"
             ));
         }
     }
 
     let Some(type_str) = value.get("type").and_then(Value::as_str) else {
-        errors.push(format!("{label}: missing `type`"));
+        errors.push("missing `type`".to_string());
         return errors;
     };
     match RegisteredType::parse(type_str).map(|t| t.registration().origin) {
         None => errors.push(match section_key(type_str) {
             Some(key) => format!(
-                "{label}: '{type_str}' is a section of GraphicsConfig; write \
+                "'{type_str}' is a section of GraphicsConfig; write \
                  [\"GraphicsConfig\",{{\"{key}\":{{...}}}}]"
             ),
-            None => format!("{label}: unknown type '{type_str}'"),
+            None => format!("unknown type '{type_str}'"),
         }),
         Some(AssetOrigin::RuntimeOnly) => errors.push(format!(
-            "{label}: '{type_str}' is RuntimeOnly: it is pushed by a system at runtime \
+            "'{type_str}' is RuntimeOnly: it is pushed by a system at runtime \
              and cannot be declared in a file"
         )),
         Some(_) => {}
@@ -67,15 +67,15 @@ mod tests {
     fn a_top_level_section_line_points_at_graphics_config() {
         let line = serde_json::json!({"type": "Shadows", "args": {"map_size": 2048}});
         assert_eq!(
-            entry_errors(&line, 3),
+            entry_errors(&line),
             [
-                r#"asset[3]: 'Shadows' is a section of GraphicsConfig; write ["GraphicsConfig",{"shadows":{...}}]"#
+                r#"'Shadows' is a section of GraphicsConfig; write ["GraphicsConfig",{"shadows":{...}}]"#
             ]
         );
         let line = serde_json::json!({"type": "Shadowz", "args": {}});
-        assert_eq!(entry_errors(&line, 0), ["asset[0]: unknown type 'Shadowz'"]);
+        assert_eq!(entry_errors(&line), ["unknown type 'Shadowz'"]);
         let line = serde_json::json!({"type": "GraphicsConfig", "args": {}});
-        assert!(entry_errors(&line, 0).is_empty());
+        assert!(entry_errors(&line).is_empty());
     }
 
     // The table the error reads names each section by the type its

@@ -1,10 +1,11 @@
 //! `cn check`: validate one named file, or every `.jsonl` file under the
-//! working directory.
+//! working directory, each included file within the files that include it.
 
+use std::collections::HashSet;
 use std::io::{Error, ErrorKind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::authoring::{ValidationFailed, check_at_path};
+use crate::authoring::{check_at_path, check_located, top_files};
 use crate::command::Target;
 use crate::command::data_files::{DATA_EXTENSION, data_files, project_outputs};
 
@@ -23,8 +24,9 @@ pub(crate) fn check(json_path: Option<&str>) -> std::io::Result<()> {
     }
 }
 
-// Check every `.jsonl` file under `root`, each on its own with its includes
-// resolved against `root`, and fail when any of them does or a directory could
+// Check every `.jsonl` file under `root`, with includes resolved against
+// `root`: each file no other one includes as a whole, which checks the files it
+// includes within it. Fail when any file holds a problem or a directory could
 // not be read.
 fn check_tree(root: &Path) -> std::io::Result<()> {
     let found = data_files(root, &project_outputs());
@@ -44,16 +46,22 @@ fn check_tree(root: &Path) -> std::io::Result<()> {
     for (dir, e) in &found.unreadable {
         eprintln!("failed: {}\nerror:   {e}", label(dir));
     }
-    let mut failed = found.unreadable.len();
-    for file in &found.files {
-        let label = label(file);
-        if let Err(e) = check_at_path(file, Some(root), &label) {
-            if ValidationFailed::of(&e).is_none() {
+    // Each file holding a problem, once, by its canonical path.
+    let mut failed: HashSet<PathBuf> = HashSet::new();
+    for file in top_files(&found.files, root) {
+        let label = label(&file);
+        match check_located(&file, Some(root), &label) {
+            Ok(located) => failed.extend(located.into_iter().map(|e| {
+                let at = e.file.unwrap_or_else(|| file.clone());
+                std::fs::canonicalize(&at).unwrap_or(at)
+            })),
+            Err(e) => {
                 eprintln!("failed: {label}\nerror:   {e}");
+                failed.insert(std::fs::canonicalize(&file).unwrap_or(file));
             }
-            failed += 1;
         }
     }
+    let failed = failed.len() + found.unreadable.len();
     if failed > 0 {
         return Err(Error::new(
             ErrorKind::InvalidData,
@@ -147,6 +155,44 @@ mod tests {
             "[\"Include\",{\"path\":\"kits/physics.jsonl\"}]\n",
         );
         check_tree(dir.path()).unwrap();
+    }
+
+    #[test]
+    fn check_tree_checks_an_included_file_within_its_includer() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "app.jsonl",
+            "[\"Material\",{\"$id\":\"warm\"}]\n[\"ProceduralMesh\",{\"$id\":\"cube\",\"generator\":\"box\"}]\n[\"Include\",{\"path\":\"parts/lamps.jsonl\"}]\n",
+        );
+        write(
+            dir.path(),
+            "parts/lamps.jsonl",
+            "[\"Prop\",{\"mesh\":\"cube\",\"material\":\"warm\"}]\n",
+        );
+        check_tree(dir.path()).unwrap();
+    }
+
+    #[test]
+    fn check_tree_counts_an_included_file_that_fails_once() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "app.jsonl",
+            "[\"Include\",{\"path\":\"kits/bad.jsonl\"}]\n",
+        );
+        write(
+            dir.path(),
+            "other.jsonl",
+            "[\"Include\",{\"path\":\"kits/bad.jsonl\"}]\n",
+        );
+        write(
+            dir.path(),
+            "kits/bad.jsonl",
+            "[\"Prop\",{\"mesh\":\"nowhere\"}]\n",
+        );
+        let err = check_tree(dir.path()).unwrap_err();
+        assert!(err.to_string().contains("1 of 3"), "{err}");
     }
 
     #[test]

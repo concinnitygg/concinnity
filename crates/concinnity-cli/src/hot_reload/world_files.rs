@@ -39,6 +39,7 @@ pub(crate) fn world_files(world: &Path, root: Option<&Path>) -> WorldFiles {
                 entry,
                 file: None,
                 root: root.map(Path::to_path_buf),
+                line: None,
             })
             .collect()
     });

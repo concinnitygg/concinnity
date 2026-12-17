@@ -50,6 +50,18 @@ const ENTRY_SHAPE: &str = "an entry is a [\"Type\", {args}] array";
 ///
 /// Returns a [`ParseError`] listing every malformed line.
 pub fn parse_world_jsonl(content: &str) -> Result<Vec<Value>, ParseError> {
+    Ok(parse_world_lines(content)?
+        .into_iter()
+        .map(|(_, entry)| entry)
+        .collect())
+}
+
+/// [`parse_world_jsonl`], each entry beside its 1-based line number.
+///
+/// # Errors
+///
+/// Returns a [`ParseError`] listing every malformed line.
+pub fn parse_world_lines(content: &str) -> Result<Vec<(usize, Value)>, ParseError> {
     let mut entries = Vec::new();
     let mut errors = Vec::new();
     for (i, line) in content.lines().enumerate() {
@@ -58,7 +70,7 @@ pub fn parse_world_jsonl(content: &str) -> Result<Vec<Value>, ParseError> {
             continue;
         }
         match parse_entry(trimmed) {
-            Ok(entry) => entries.push(entry),
+            Ok(entry) => entries.push((i + 1, entry)),
             Err(message) => errors.push(LineError {
                 line: i + 1,
                 message,

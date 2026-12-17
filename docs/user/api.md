@@ -125,7 +125,7 @@ Read the reference for this engine's version: the pages `topics` names, the page
 
 ### `check`
 
-Validate every `.jsonl` file in the project without cooking, and list each problem by its file. Read-only.
+Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line. Read-only.
 
 ### `ask`
 

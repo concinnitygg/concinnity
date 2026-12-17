@@ -7,6 +7,8 @@
 use concinnity_cook::Diagnostic;
 use std::path::Path;
 
+use super::locate::{Located, locate};
+
 /// Read `world_path`, run validation with its includes resolved against the
 /// content root `root`, and report results under `label`. Returns Ok if every
 /// asset passes; otherwise an error whose Display contains a human-readable
@@ -16,14 +18,39 @@ pub(crate) fn check_at_path(
     root: Option<&Path>,
     label: &str,
 ) -> std::io::Result<()> {
+    let located = check_located(world_path, root, label)?;
+    if located.is_empty() {
+        Ok(())
+    } else {
+        let errors: Vec<Diagnostic> = located.into_iter().map(|e| e.diagnostic).collect();
+        Err(validation_failed(&errors))
+    }
+}
+
+/// [`check_at_path`], printing each problem at the file and line it is
+/// written, and returning them: none when every asset passes.
+///
+/// # Errors
+///
+/// When the file cannot be read.
+pub(crate) fn check_located(
+    world_path: &Path,
+    root: Option<&Path>,
+    label: &str,
+) -> std::io::Result<Vec<Located>> {
     match validate(world_path, root)? {
         Ok(assets) => {
             println!("ok: {assets} asset(s) passed in {label}");
-            Ok(())
+            Ok(Vec::new())
         }
         Err(errors) => {
             eprintln!("failed: {label}");
-            Err(report_validation_errors(&errors))
+            let located = locate(world_path, root, errors);
+            for e in &located {
+                eprintln!("error:   {}", e.shown(root));
+            }
+            eprintln!("\nvalidation failed ({} error(s))", located.len());
+            Ok(located)
         }
     }
 }
@@ -58,29 +85,21 @@ pub(crate) fn report_validation_errors(errors: &[Diagnostic]) -> std::io::Error 
 }
 
 /// The error a world that failed validation with `errors` returns, once they
-/// have been shown. It carries them, for a tool that points at what failed.
+/// have been shown: it names how many there were.
 pub(crate) fn validation_failed(errors: &[Diagnostic]) -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::InvalidData,
-        ValidationFailed(errors.to_vec()),
+        ValidationFailed(errors.len()),
     )
 }
 
-/// A world that failed validation: every problem found, in the order the
-/// checks reported them.
+/// A world that failed validation with this many problems.
 #[derive(Debug)]
-pub(crate) struct ValidationFailed(Vec<Diagnostic>);
-
-impl ValidationFailed {
-    /// The validation failure `e` carries, if it is one.
-    pub(crate) fn of(e: &std::io::Error) -> Option<&Self> {
-        e.get_ref()?.downcast_ref()
-    }
-}
+pub(crate) struct ValidationFailed(usize);
 
 impl std::fmt::Display for ValidationFailed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "validation failed with {} error(s)", self.0.len())
+        write!(f, "validation failed with {} error(s)", self.0)
     }
 }
 

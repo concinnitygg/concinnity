@@ -75,9 +75,9 @@ Usage: `cn cook [OPTIONS]`
 Validate assets without cooking them
 
 Without `-f`, checks every `.jsonl` file under the current directory,
-each on its own, skipping hidden files and directories such as `.git`.
-A fragment that relies on what its includer declares fails on its own;
-check the file that includes it with `-f` instead.
+skipping hidden files and directories such as `.git`. A file another
+one includes is checked within it, so it may use what its includer
+declares. Each problem names the file and line it is written at.
 
 ```sh
 cn check
