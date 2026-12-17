@@ -90,6 +90,11 @@ Studio 2022 or the standalone
 [Build Tools](https://visualstudio.microsoft.com/downloads/), with the
 **Desktop development with C++** workload.
 
+The repository has a symlink at `.claude/skills`. Before cloning, turn on
+Developer Mode and run `git config --global core.symlinks true`, or Claude Code
+will not find the dev skills. Codex reads `.agents/skills/` directly and is
+unaffected.
+
 ### Optional: runtime SDKs
 
 The upscalers (FSR, XeSS, DLSS through Streamline) and the D3D12 Agility SDK,
@@ -143,6 +148,26 @@ Linux and Windows, the rest on Linux only.
 
 The root `package.json` makes `apps/*` npm workspaces that share one lockfile,
 so one install at the root covers both apps.
+
+## Commit messages
+
+Every commit subject and pull request title uses
+[Conventional Commits](https://www.conventionalcommits.org/):
+`<type>(<scope>): <summary>`.
+
+- **Type**: one of `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`,
+  `ci`, `chore`. It matches the branch, which is named `<type>/<topic>`.
+- **Scope**: optional. The crate or app touched, without the `concinnity-`
+  prefix (`cli`, `engine`, `device`, `cook`, `web`, `marketing`), or a platform
+  or backend when the change is confined to one (`macos`, `vulkan`). Leave it
+  out when the change spans several areas.
+- **Summary**: lowercase, imperative, no trailing period, and about 72
+  characters for the whole subject at most.
+
+For example `feat(marketing): add a privacy policy page` or
+`fix(cli): harden cn update against interrupted swaps`.
+
+A body, if any, follows a blank line and may use bullet points.
 
 ## Web UI
 
