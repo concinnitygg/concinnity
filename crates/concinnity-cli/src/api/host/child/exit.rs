@@ -10,7 +10,7 @@ pub(in crate::api::host) const ORPHANED: i32 = 3;
 
 /// How a child process ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::api::host) enum Exit {
+pub(in crate::api) enum Exit {
     /// It exited with this code. On Windows a crash is an NTSTATUS code.
     Code(i32),
     /// A signal ended it, on Unix.
@@ -23,7 +23,7 @@ pub(in crate::api::host) enum Exit {
 
 impl Exit {
     /// How it ended, in a few words.
-    pub(in crate::api::host) fn reason(self) -> String {
+    pub(in crate::api) fn reason(self) -> String {
         match self {
             Self::Code(0) => "exited".to_string(),
             Self::Code(PANIC) => format!("exited with code {PANIC} (a panic)"),

@@ -5,6 +5,7 @@
 use super::page::AUTOGEN_MARKER;
 use super::prose::sentence;
 use super::reference::AssetDoc;
+use crate::api::agent::tools::AGENT_TOOLS;
 use crate::api::catalog;
 use crate::api::host::tools::SESSION_TOOLS;
 use crate::api::host::vendor::VENDOR_TOOLS;
@@ -38,8 +39,10 @@ pub(super) fn render(docs: &[AssetDoc]) -> String {
 fn sections() -> impl Iterator<Item = (Topic, String)> {
     let session = SESSION_TOOLS.iter().map(|t| (t.topic, tool_section(t)));
     let vendor = VENDOR_TOOLS.iter().map(|t| (t.topic, tool_section(t)));
+    let agent = AGENT_TOOLS.iter().map(|t| (t.topic, tool_section(t)));
     session
         .chain(vendor)
+        .chain(agent)
         .chain(catalog::all().map(|t| (t.topic, tool_section(t))))
 }
 
@@ -124,6 +127,10 @@ fn heading(topic: Topic) -> (&'static str, &'static str) {
         Topic::Vendor => (
             "Third-party tools",
             "The pinned third-party components this machine can install, as `cn vendor` fetches them.",
+        ),
+        Topic::Agent => (
+            "Page agent",
+            "The tools the agent a prompt on the server's page starts is offered, for its run alone. MCP clients are not offered them.",
         ),
         Topic::App => ("Application", "The running application itself."),
         Topic::Content => (

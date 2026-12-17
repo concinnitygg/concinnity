@@ -17,13 +17,16 @@ is no scripting language. Behavior comes from assets such as `Behavior`,
 content it finds. The cook compiles the assets into binary blobs that a run
 loads and an export ships.
 
-A file that declares an `AppConfig` is an application. The commands below find
-the application under the current directory; with several, pick one with
-`--app NAME`, or name a file with `-f FILE`. With none, `cn init`
-starts one in `app.jsonl`.
+A file that declares an `AppConfig` is an application.
+{cli}
+The commands below find the application under the current directory; with
+several, pick one with `--app NAME`, or name a file with `-f FILE`. With none,
+`cn init` starts one in `app.jsonl`.
+{end}
 
 ## Look things up first
 
+{cli}
 The reference is compiled into the `cn` binary, so it always matches
 the installed version. Read the page for a type before writing its entry, and
 never guess a field name.
@@ -49,11 +52,23 @@ cn docs BehaviorNode
 cn docs BehaviorExpr
 cn docs InputKey
 ```
+{web}
+The `docs` tool returns the reference for this engine's version. Read the page
+for a type before writing its entry, and never guess a field name. Name every
+page you need in one call: `topics` takes several. With `search` it lists the
+pages that mention a word, and with neither it lists every topic. A page links
+to another as `Foo.md`; read it as the topic `Foo`.
+
+Game logic is `Behavior` assets: an event, then nodes that read expressions.
+Read the pages `BehaviorSource`, `BehaviorNode` and `BehaviorExpr` before
+writing one, and `InputKey` for key names.
+{end}
 
 ## Workflow
 
 Do the least that builds what the user asked for.
 
+{cli}
 1. Read the pages for the types you need, then write the entries straight into
    the `.jsonl` file. `cn add` writes one with the type's defaults, or
    imports a file by its extension (`.glb`, `.png`, `.ogg`, `.ttf` and more).
@@ -77,15 +92,32 @@ cn export --platform web --format dir
 `cn list --expanded` shows the assets the cook makes from yours, and
 `cn explain ID` prints one of them as the cook sees it. `cn export`
 packages the application when the user asks for a build.
+{web}
+1. Read the pages for the types you need, then write the entries straight into
+   the `.jsonl` files.
+2. Call `check` and fix what it reports. It names the file and the asset at
+   fault.
+3. Call `done` with a short summary for the user, and the decisions worth
+   keeping for later requests, such as names, styles and choices the user
+   made. The server cooks the application.
+
+When the request is unclear, call `ask` with one question and, where they fit,
+a few short choices, then end your turn. The answer comes as the next message.
+{end}
 
 ## Rules
 
+{cli}
 - The commands here need the installed `cn` CLI on `PATH`. If it is
   missing, ask the user to install it (see https://concinnity.gg) rather than
   building it.
 - Never start `cn run` or `cn bench`, and never open a session
   with the MCP tools, unless the user asks you to look at the running
   application. A run keeps its window open until the user closes it.
+{web}
+- Write only `.jsonl` files and the story `.md` files the application names.
+  Never write any other file in the folder; read anything in it.
+{end}
 - Write the entries yourself. Do not generate them with scripts or make test
   copies of the application.
 - Each entry is one line. Never spread an entry over several lines.
@@ -99,6 +131,7 @@ packages the application when the user asks for a build.
   `"controller": null` on its `Camera3D`. Without it the camera flies on WASD
   and the mouse, and captures the cursor.
 
+{cli}
 ## When the user asks you to look
 
 `cn mcp` is an MCP server whose tools open an application, step
@@ -113,3 +146,4 @@ That saves the frame five seconds in to `screenshots/shot.png`.
 
 Written by cn {version}. Run `cn install-skill {target}` to
 refresh it after upgrading.
+{end}

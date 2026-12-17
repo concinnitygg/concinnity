@@ -13,8 +13,11 @@ pub(crate) const FILE: &str = "config.json";
 /// The port the server listens on unless something names another.
 pub(crate) const DEFAULT_PORT: u16 = 8777;
 
+/// What one prompt's agent may spend unless the config says otherwise.
+pub(crate) const DEFAULT_AGENT_BUDGET_USD: f64 = 2.0;
+
 /// The tool's settings, each at its default when the file leaves it out.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct ToolConfig {
     /// Whether the server admits MCP clients.
@@ -26,6 +29,13 @@ pub(crate) struct ToolConfig {
     /// Whether a session opened from the page installs the pinned shader tools
     /// it needs when this machine has none.
     pub(crate) install_tools: bool,
+    /// The `claude` program the page's agent runs, when it is not where it is
+    /// looked for.
+    pub(crate) claude_path: Option<PathBuf>,
+    /// The most one prompt's agent may spend, in US dollars.
+    pub(crate) agent_budget_usd: f64,
+    /// The model the page's agent runs, or its own default when unset.
+    pub(crate) agent_model: Option<String>,
     /// The graphics API sessions render with, as `--graphics-api` names it.
     pub(crate) graphics_api: Option<String>,
     /// Whether sessions turn the graphics API's validation on or off.
@@ -42,6 +52,9 @@ impl Default for ToolConfig {
             port: DEFAULT_PORT,
             open_browser: true,
             install_tools: true,
+            claude_path: None,
+            agent_budget_usd: DEFAULT_AGENT_BUDGET_USD,
+            agent_model: None,
             graphics_api: None,
             graphics_validation: None,
             projects: Vec::new(),
@@ -57,6 +70,12 @@ pub(crate) enum FieldKind {
     Flag,
     /// A port number.
     Port,
+    /// A file on this machine, or none.
+    Path,
+    /// A line of text, or none.
+    Text,
+    /// An amount in US dollars.
+    Usd,
 }
 
 /// Where a form shows a setting.
@@ -67,6 +86,8 @@ pub(crate) enum Section {
     General,
     /// The third-party tools the server installs.
     Vendor,
+    /// The agent the page's prompt runs.
+    Agent,
 }
 
 /// One setting of the config, as a form shows it.
@@ -116,6 +137,30 @@ pub(crate) const FIELDS: &[Field] = &[
         kind: FieldKind::Flag,
         live: true,
         section: Section::Vendor,
+    },
+    Field {
+        name: "claude_path",
+        label: "Claude Code",
+        description: "The claude program the prompt runs. Leave it empty to look on PATH and where its installer puts it.",
+        kind: FieldKind::Path,
+        live: true,
+        section: Section::Agent,
+    },
+    Field {
+        name: "agent_budget_usd",
+        label: "Budget per prompt",
+        description: "The most one prompt may spend, in US dollars.",
+        kind: FieldKind::Usd,
+        live: true,
+        section: Section::Agent,
+    },
+    Field {
+        name: "agent_model",
+        label: "Model",
+        description: "The model the prompt runs, such as sonnet or haiku. Leave it empty for the agent's default.",
+        kind: FieldKind::Text,
+        live: true,
+        section: Section::Agent,
     },
 ];
 
@@ -174,6 +219,35 @@ impl ToolConfig {
         } else {
             Ok(Self::default())
         }
+    }
+
+    /// Check the agent's settings, taking a blank path or model as none.
+    ///
+    /// # Errors
+    ///
+    /// When the budget is not a positive amount.
+    pub(crate) fn check_agent(&mut self) -> Result<(), String> {
+        if !(self.agent_budget_usd.is_finite() && self.agent_budget_usd > 0.0) {
+            return Err(format!(
+                "{FILE}: agent_budget_usd must be more than 0, not {}",
+                self.agent_budget_usd
+            ));
+        }
+        if self
+            .claude_path
+            .as_ref()
+            .is_some_and(|path| path.as_os_str().is_empty())
+        {
+            self.claude_path = None;
+        }
+        if self
+            .agent_model
+            .as_ref()
+            .is_some_and(|model| model.trim().is_empty())
+        {
+            self.agent_model = None;
+        }
+        Ok(())
     }
 
     /// The launch `flags` asks for, with what they leave out taken from here.
@@ -294,6 +368,20 @@ mod tests {
             .collect();
         let named: Vec<&str> = FIELDS.iter().map(|field| field.name).collect();
         assert_eq!(keys[..named.len()], named);
+    }
+
+    #[test]
+    fn the_agent_settings_take_blanks_as_unset_and_refuse_a_budget_of_nothing() {
+        let mut config =
+            load(r#"{"claude_path":"","agent_model":" ","agent_budget_usd":0.5}"#).unwrap();
+        config.check_agent().unwrap();
+        assert_eq!(config.claude_path, None);
+        assert_eq!(config.agent_model, None);
+        assert!((config.agent_budget_usd - 0.5).abs() < f64::EPSILON);
+        for budget in [0.0, -1.0] {
+            config.agent_budget_usd = budget;
+            assert!(config.check_agent().is_err(), "{budget}");
+        }
     }
 
     #[test]

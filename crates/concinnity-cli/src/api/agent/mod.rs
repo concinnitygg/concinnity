@@ -1,0 +1,700 @@
+//! The page's prompt: one agent at a time, run in a project folder the server
+//! knows, from the prompt to its end. The server owns the run; the agent is a
+//! program it starts, feeds and stops, and reaches the server's tools for its
+//! run alone. The user sees each step, its questions, its spend and how it
+//! ended, and can stop it or undo what it changed.
+//!
+//!   adapter  the agent program's protocol
+//!   locate   finding the program and whether it is signed in
+//!   process  the running program
+//!   run      a run's state, as the page sees it
+//!   runner   a run on its own thread
+//!   brief    what a fresh agent is told beside its prompt
+//!   scope    what an agent may write
+//!   journal  undo, by the files' contents
+//!   history  a project's past runs and decisions
+//!   tools    the tools the agent is offered
+
+mod adapter;
+mod brief;
+mod history;
+mod journal;
+mod locate;
+mod process;
+pub(in crate::api) mod run;
+mod runner;
+mod scope;
+pub(crate) mod tools;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::console::config::LiveConfig;
+use super::feed::{Event, Feed, now};
+use super::host::projects::Projects;
+use super::router::token::Token;
+use super::transport::server::Server;
+use adapter::{Adapter, Brief, Claude};
+use history::{History, project_dir};
+use journal::Journal;
+use run::{Run, RunView};
+use runner::{Context, RunEvent};
+use scope::Scope;
+use tools::{AgentCalls, Runs, Told};
+
+/// The path the agent reaches its tools at.
+pub(in crate::api) const AGENT_PATH: &str = "/agent";
+
+// How many past runs the page is shown.
+const LISTED: usize = 20;
+
+// Why a prompt or an undo waits while files are uploaded.
+const UPLOADING: &str = "files are being added to a project; try again once they are in";
+
+// The folder, in a project's, of the files the live run's agent started with.
+const RUN_FILES: &str = "run";
+
+/// The page's prompt: the live run, and the projects' past ones.
+#[derive(Clone)]
+pub(in crate::api) struct Agents(Arc<Shared>);
+
+struct Shared {
+    feed: Feed,
+    config: Arc<LiveConfig>,
+    projects: Projects,
+    // Where the agent reaches its tools.
+    tools_url: String,
+    // Where each project's runs are kept, `None` when this machine has no
+    // per-user folder.
+    store: Option<PathBuf>,
+    finder: Finder,
+    live: Mutex<Option<Live>>,
+    // Whether an upload is landing now. Changed and read with `live` held, so
+    // an upload never overlaps a run, an undo or another upload.
+    upload: AtomicBool,
+    last_id: AtomicU64,
+}
+
+// How the agent program is found and asked whether it is signed in.
+#[derive(Clone, Copy)]
+struct Finder {
+    find: fn(Option<&Path>) -> Option<locate::Found>,
+    login: fn(&Path) -> locate::Login,
+}
+
+impl Finder {
+    const REAL: Self = Self {
+        find: |configured| {
+            let home = std::env::home_dir();
+            locate::first(
+                locate::candidates(configured, home.as_deref()),
+                locate::version,
+            )
+        },
+        login: locate::login,
+    };
+}
+
+// The run going on now.
+struct Live {
+    id: String,
+    folder: PathBuf,
+    token: Token,
+    events: Sender<RunEvent>,
+    view: Arc<Mutex<RunView>>,
+}
+
+impl Agents {
+    /// Runs in `projects`, telling `feed`, whose agents reach their tools on
+    /// the server's `port` and are kept in `store`.
+    pub(in crate::api) fn new(
+        feed: Feed,
+        config: Arc<LiveConfig>,
+        projects: Projects,
+        port: u16,
+        store: Option<PathBuf>,
+    ) -> Self {
+        Self(Arc::new(Shared {
+            feed,
+            config,
+            projects,
+            tools_url: format!("http://127.0.0.1:{port}{AGENT_PATH}"),
+            store,
+            finder: Finder::REAL,
+            live: Mutex::new(None),
+            upload: AtomicBool::new(false),
+            last_id: AtomicU64::new(0),
+        }))
+    }
+
+    /// The server the live run's agent reaches its tools through.
+    pub(in crate::api) fn tools(&self) -> Server<AgentCalls<Self>> {
+        Server::new(tools::list(), AgentCalls(self.clone()))
+    }
+
+    /// Whether `token` is the live run's, which its agent presents.
+    pub(in crate::api) fn admits(&self, token: &str) -> bool {
+        self.live()
+            .as_ref()
+            .is_some_and(|live| live.token.matches(token))
+    }
+
+    /// Let an upload land, unless a prompt's run or another upload is going
+    /// on, which it would race on the application's file; while the returned
+    /// guard lives, no run starts, no undo runs and no other upload lands.
+    ///
+    /// # Errors
+    ///
+    /// Why the upload must wait.
+    pub(in crate::api) fn uploading(&self) -> Result<Uploading, &'static str> {
+        let live = self.live();
+        if live.is_some() {
+            return Err("a prompt is running; upload once it ends");
+        }
+        if self.uploads_landing() {
+            return Err("another file is being added; try again once it is in");
+        }
+        self.0.upload.store(true, Ordering::Relaxed);
+        drop(live);
+        Ok(Uploading(self.clone()))
+    }
+
+    // Whether an upload is landing now; read with `live` held.
+    fn uploads_landing(&self) -> bool {
+        self.0.upload.load(Ordering::Relaxed)
+    }
+
+    /// The page's `agent/` methods.
+    pub(in crate::api) fn answer(
+        &self,
+        method: &str,
+        params: &Value,
+    ) -> Option<Result<Value, String>> {
+        Some(match method {
+            "agent/status" => self.status(params),
+            "agent/prompt" => self.prompt(params),
+            "agent/answer" => self.reply(params),
+            "agent/stop" => self.stop(params),
+            "agent/undo" => self.undo(params),
+            _ => return None,
+        })
+    }
+
+    fn status(&self, params: &Value) -> Result<Value, String> {
+        #[derive(Deserialize)]
+        struct Asked {
+            folder: Option<String>,
+        }
+        let asked: Asked = parse(params)?;
+        let config = self.0.config.current();
+        let found = (self.0.finder.find)(config.claude_path.as_deref());
+        let login = found
+            .as_ref()
+            .map(|found| (self.0.finder.login)(&found.path));
+        let folder = asked.folder.map(|folder| canonical(Path::new(&folder)));
+        let runs = match (&folder, &self.0.store) {
+            (Some(folder), Some(store)) => listed(store, folder),
+            _ => Vec::new(),
+        };
+        let live = self.live().as_ref().map(|live| lock(&live.view).clone());
+        Ok(json!({
+            "agent": { "found": found, "login": login },
+            "folder": folder,
+            "live": live,
+            "runs": runs,
+        }))
+    }
+
+    fn prompt(&self, params: &Value) -> Result<Value, String> {
+        #[derive(Deserialize)]
+        struct Asked {
+            folder: String,
+            text: String,
+        }
+        let Asked { folder, text } = parse(params)?;
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("the prompt is empty".to_string());
+        }
+        let folder = Path::new(&folder);
+        if !self.0.projects.admits(folder) {
+            return Err(format!(
+                "{} is not a project the server knows",
+                folder.display()
+            ));
+        }
+        if self.uploads_landing() {
+            return Err(UPLOADING.to_string());
+        }
+        let folder = canonical(folder);
+        let store = self
+            .0
+            .store
+            .clone()
+            .ok_or("this machine has no per-user folder to keep runs in")?;
+        let mut config = self.0.config.current();
+        config.check_agent()?;
+        let found = (self.0.finder.find)(config.claude_path.as_deref())
+            .ok_or("Claude Code was not found: install it, or set where it is in Settings")?;
+        match (self.0.finder.login)(&found.path) {
+            locate::Login::In { .. } => {}
+            locate::Login::Out => {
+                return Err("Claude Code is not signed in: run `claude auth login`".to_string());
+            }
+            locate::Login::Unknown { why } => {
+                return Err(format!("Claude Code's sign-in could not be read: {why}"));
+            }
+        }
+        let mut live = self.live();
+        if live.is_some() {
+            return Err("a prompt is already running; stop it first".to_string());
+        }
+        if self.uploads_landing() {
+            return Err(UPLOADING.to_string());
+        }
+        let dir = project_dir(&store, &folder);
+        let history = History::at(dir.clone());
+        let token = Token::generate().map_err(|e| e.to_string())?;
+        let id = self.next_id().to_string();
+        let brief = Brief {
+            folder: folder.clone(),
+            system: brief::system(
+                &crate::command::web_skill(),
+                &history.decisions(),
+                &history.recent(brief::RECENT),
+            ),
+            tools_url: self.0.tools_url.clone(),
+            token: token.as_str().to_string(),
+            budget_usd: config.agent_budget_usd,
+            model: config.agent_model,
+            scope: Scope::of(&folder),
+        };
+        let adapter: Box<dyn Adapter> = Box::new(Claude::new(&folder));
+        let context = Context {
+            program: found.path,
+            adapter,
+            brief,
+            prompt: text.to_string(),
+            files: dir.join(RUN_FILES),
+            journal: Journal::at(dir),
+            history,
+        };
+        let run = Run::new(
+            id.clone(),
+            folder.to_string_lossy().into_owned(),
+            text.to_string(),
+            now(),
+        );
+        let view = Arc::new(Mutex::new(run.view().clone()));
+        let (events, received) = channel();
+        let sender = events.clone();
+        let agents = self.clone();
+        let shared = Arc::clone(&view);
+        let ended = id.clone();
+        std::thread::Builder::new()
+            .name("agent-run".to_string())
+            .spawn(move || {
+                let publish = |view: &RunView| {
+                    *lock(&shared) = view.clone();
+                    agents.0.feed.publish(&Event::Agent(view));
+                };
+                runner::drive(run, context, &received, &sender, &publish);
+                agents.ended(&ended);
+            })
+            .map_err(|e| format!("the run could not start: {e}"))?;
+        *live = Some(Live {
+            id: id.clone(),
+            folder,
+            token,
+            events,
+            view,
+        });
+        Ok(json!({ "run": id }))
+    }
+
+    fn reply(&self, params: &Value) -> Result<Value, String> {
+        #[derive(Deserialize)]
+        struct Asked {
+            run: String,
+            text: String,
+        }
+        let Asked { run, text } = parse(params)?;
+        if text.trim().is_empty() {
+            return Err("the answer is empty".to_string());
+        }
+        self.send(&run, RunEvent::Answer(text))?;
+        Ok(json!({ "run": run }))
+    }
+
+    fn stop(&self, params: &Value) -> Result<Value, String> {
+        #[derive(Deserialize)]
+        struct Asked {
+            run: String,
+        }
+        let Asked { run } = parse(params)?;
+        self.send(&run, RunEvent::Stop)?;
+        Ok(json!({ "run": run }))
+    }
+
+    fn undo(&self, params: &Value) -> Result<Value, String> {
+        #[derive(Deserialize)]
+        struct Asked {
+            folder: String,
+            run: String,
+        }
+        let Asked { folder, run } = parse(params)?;
+        let folder = Path::new(&folder);
+        if !self.0.projects.admits(folder) {
+            return Err(format!(
+                "{} is not a project the server knows",
+                folder.display()
+            ));
+        }
+        let folder = canonical(folder);
+        let store = self
+            .0
+            .store
+            .as_ref()
+            .ok_or("no runs are kept on this machine")?;
+        // Held while undoing, so no run starts in the meantime.
+        let live = self.live();
+        if live.as_ref().is_some_and(|live| live.folder == folder) {
+            return Err("a prompt is running in this project; stop it first".to_string());
+        }
+        if self.uploads_landing() {
+            return Err(UPLOADING.to_string());
+        }
+        let dir = project_dir(store, &folder);
+        let history = History::at(dir.clone());
+        let kept = history.find(&run).ok_or("no such run")?;
+        let restored = Journal::at(dir)
+            .undo(&run, &folder)
+            .map_err(|e| e.to_string())?;
+        let undone = kept.undone();
+        history.save(&undone, &folder).map_err(|e| e.to_string())?;
+        self.0.feed.publish(&Event::Agent(&undone));
+        drop(live);
+        Ok(json!({ "run": run, "restored": restored }))
+    }
+
+    fn send(&self, run: &str, event: RunEvent) -> Result<(), String> {
+        let live = self.live();
+        let live = live
+            .as_ref()
+            .filter(|live| live.id == run)
+            .ok_or("that run is not running")?;
+        live.events
+            .send(event)
+            .map_err(|_| "that run has ended".to_string())
+    }
+
+    // Run `id` ended: it is no longer live.
+    fn ended(&self, id: &str) {
+        let mut live = self.live();
+        if live.as_ref().is_some_and(|live| live.id == id) {
+            *live = None;
+        }
+    }
+
+    // A run number after the last, from the clock so numbers grow across
+    // server starts.
+    fn next_id(&self) -> u64 {
+        let now = now();
+        let mut last = self.0.last_id.load(Ordering::Relaxed);
+        loop {
+            let next = now.max(last + 1);
+            match self
+                .0
+                .last_id
+                .compare_exchange(last, next, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                Ok(_) => return next,
+                Err(seen) => last = seen,
+            }
+        }
+    }
+
+    fn live(&self) -> MutexGuard<'_, Option<Live>> {
+        lock(&self.0.live)
+    }
+}
+
+/// An upload landing: no prompt's run starts and no undo runs until it is
+/// dropped.
+pub(in crate::api) struct Uploading(Agents);
+
+impl Drop for Uploading {
+    fn drop(&mut self) {
+        let live = self.0.live();
+        self.0.0.upload.store(false, Ordering::Relaxed);
+        drop(live);
+    }
+}
+
+impl Runs for Agents {
+    fn folder(&self) -> Option<PathBuf> {
+        self.live().as_ref().map(|live| live.folder.clone())
+    }
+
+    fn tell(&self, told: Told) -> bool {
+        self.live()
+            .as_ref()
+            .is_some_and(|live| live.events.send(RunEvent::Told(told)).is_ok())
+    }
+}
+
+// The latest runs of the project at `folder` kept in `store`, each undoable
+// while its record is kept.
+fn listed(store: &Path, folder: &Path) -> Vec<RunView> {
+    let dir = project_dir(store, folder);
+    let journal = Journal::at(dir.clone());
+    History::at(dir)
+        .recent(LISTED)
+        .into_iter()
+        .map(|mut run| {
+            run.undoable = run.undoable && journal.has(&run.id);
+            run
+        })
+        .collect()
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn canonical(folder: &Path) -> PathBuf {
+    folder
+        .canonicalize()
+        .unwrap_or_else(|_| folder.to_path_buf())
+}
+
+fn parse<T: serde::de::DeserializeOwned>(params: &Value) -> Result<T, String> {
+    serde_json::from_value(params.clone()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use concinnity_testing::TempTree;
+
+    use super::*;
+    use crate::config::ToolConfig;
+
+    struct Fixture {
+        agents: Agents,
+        project: TempTree,
+        store: TempTree,
+        feed: Feed,
+    }
+
+    // No agent program, so nothing is run.
+    const NOWHERE: Finder = Finder {
+        find: |_| None,
+        login: |_| locate::Login::Out,
+    };
+
+    fn fixture() -> Fixture {
+        let project = TempTree::new();
+        let store = TempTree::new();
+        let feed = Feed::default();
+        let projects = Projects::new([project.path().to_path_buf()]);
+        let config = Arc::new(LiveConfig::new(ToolConfig::default(), None));
+        let agents = Agents::new(
+            feed.clone(),
+            config,
+            projects,
+            8777,
+            Some(store.path().to_path_buf()),
+        );
+        let agents = Agents(Arc::new(Shared {
+            finder: NOWHERE,
+            ..Arc::into_inner(agents.0).unwrap()
+        }));
+        Fixture {
+            agents,
+            project,
+            store,
+            feed,
+        }
+    }
+
+    fn call(agents: &Agents, method: &str, params: &Value) -> Result<Value, String> {
+        agents.answer(method, params).expect(method)
+    }
+
+    // A finished run of the fixture's project that added `scene.jsonl`.
+    fn ran(fixture: &Fixture) -> RunView {
+        let folder = canonical(fixture.project.path());
+        let dir = project_dir(fixture.store.path(), &folder);
+        let journal = Journal::at(dir.clone());
+        let scope = Scope::default();
+        let before = journal.snapshot(&folder, &scope).unwrap();
+        fixture.project.write("scene.jsonl", "[]\n");
+        let after = journal.snapshot(&folder, &scope).unwrap();
+        let files = journal
+            .record("7", &before, &after, |_| true, &scope)
+            .unwrap();
+        let mut run = Run::new("7".into(), folder.to_string_lossy().into(), "add".into(), 1);
+        run.sent_prompt();
+        run.fold(adapter::Activity::TurnEnded { error: None });
+        run.checked(Ok(()));
+        run.finish(files, &[], 2);
+        History::at(dir).save(run.view(), &folder).unwrap();
+        run.view().clone()
+    }
+
+    #[test]
+    fn a_kept_run_is_listed_and_its_undo_puts_the_project_back() {
+        let fixture = fixture();
+        let folder = fixture.project.path().to_string_lossy().into_owned();
+        ran(&fixture);
+        let status = call(
+            &fixture.agents,
+            "agent/status",
+            &json!({ "folder": folder }),
+        )
+        .unwrap();
+        assert_eq!(status["runs"][0]["id"], "7");
+        assert_eq!(status["runs"][0]["undoable"], true);
+        assert!(status["live"].is_null());
+        let subscription = fixture.feed.subscribe();
+        let undone = call(
+            &fixture.agents,
+            "agent/undo",
+            &json!({ "folder": folder, "run": "7" }),
+        )
+        .unwrap();
+        assert_eq!(undone["restored"], json!(["scene.jsonl"]));
+        assert!(!fixture.project.join("scene.jsonl").exists());
+        let told: Value = serde_json::from_str(&subscription.events.try_recv().unwrap()).unwrap();
+        assert_eq!(
+            (told["kind"].clone(), told["state"].clone()),
+            (json!("agent"), json!("undone"))
+        );
+        let status = call(
+            &fixture.agents,
+            "agent/status",
+            &json!({ "folder": folder }),
+        )
+        .unwrap();
+        assert_eq!(status["runs"][0]["state"], "undone");
+        assert_eq!(status["runs"][0]["undoable"], false);
+    }
+
+    #[test]
+    fn a_prompt_needs_text_and_a_project_the_server_knows() {
+        let fixture = fixture();
+        let folder = fixture.project.path().to_string_lossy().into_owned();
+        let empty = call(
+            &fixture.agents,
+            "agent/prompt",
+            &json!({ "folder": folder, "text": " " }),
+        );
+        assert_eq!(empty.unwrap_err(), "the prompt is empty");
+        let elsewhere = TempTree::new();
+        let unknown = call(
+            &fixture.agents,
+            "agent/prompt",
+            &json!({ "folder": elsewhere.path(), "text": "add a lamp" }),
+        );
+        assert!(unknown.unwrap_err().contains("not a project"));
+        let undo = call(
+            &fixture.agents,
+            "agent/undo",
+            &json!({ "folder": elsewhere.path(), "run": "7" }),
+        );
+        assert!(undo.unwrap_err().contains("not a project"));
+    }
+
+    #[test]
+    fn a_prompt_with_no_agent_program_says_where_to_set_it() {
+        let fixture = fixture();
+        let folder = fixture.project.path().to_string_lossy().into_owned();
+        let refused = call(
+            &fixture.agents,
+            "agent/prompt",
+            &json!({ "folder": folder, "text": "add a lamp" }),
+        );
+        assert!(refused.unwrap_err().contains("Settings"));
+        let status = call(&fixture.agents, "agent/status", &json!({})).unwrap();
+        assert!(status["agent"]["found"].is_null());
+        assert!(status["runs"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_the_live_run_is_answered_stopped_or_admitted() {
+        let fixture = fixture();
+        let stop = call(&fixture.agents, "agent/stop", &json!({ "run": "7" }));
+        assert_eq!(stop.unwrap_err(), "that run is not running");
+        let answer = call(
+            &fixture.agents,
+            "agent/answer",
+            &json!({ "run": "7", "text": "red" }),
+        );
+        assert_eq!(answer.unwrap_err(), "that run is not running");
+        assert!(!fixture.agents.admits("anything"));
+        assert!(fixture.agents.folder().is_none());
+        assert!(fixture.agents.answer("agent/unknown", &json!({})).is_none());
+    }
+
+    #[test]
+    fn a_prompt_or_an_undo_waits_while_an_upload_lands() {
+        let fixture = fixture();
+        let folder = fixture.project.path().to_string_lossy().into_owned();
+        ran(&fixture);
+        let upload = fixture.agents.uploading().unwrap();
+        let prompt = call(
+            &fixture.agents,
+            "agent/prompt",
+            &json!({ "folder": folder, "text": "add a lamp" }),
+        );
+        assert_eq!(prompt.unwrap_err(), UPLOADING);
+        let undo = call(
+            &fixture.agents,
+            "agent/undo",
+            &json!({ "folder": folder, "run": "7" }),
+        );
+        assert_eq!(undo.unwrap_err(), UPLOADING);
+        assert_eq!(
+            fixture.agents.uploading().err(),
+            Some("another file is being added; try again once it is in")
+        );
+        drop(upload);
+        let (events, _received) = channel();
+        *fixture.agents.live() = Some(Live {
+            id: "8".into(),
+            folder: PathBuf::new(),
+            token: Token::generate().unwrap(),
+            events,
+            view: Arc::new(Mutex::new(
+                Run::new("8".into(), String::new(), "add".into(), 1)
+                    .view()
+                    .clone(),
+            )),
+        });
+        assert!(fixture.agents.uploading().is_err());
+        *fixture.agents.live() = None;
+        let upload = fixture.agents.uploading().unwrap();
+        assert!(fixture.agents.uploads_landing());
+        drop(upload);
+        assert!(!fixture.agents.uploads_landing());
+        let undo = call(
+            &fixture.agents,
+            "agent/undo",
+            &json!({ "folder": folder, "run": "7" }),
+        );
+        assert!(undo.is_ok(), "{undo:?}");
+    }
+
+    #[test]
+    fn run_numbers_only_grow() {
+        let fixture = fixture();
+        let first = fixture.agents.next_id();
+        let second = fixture.agents.next_id();
+        assert!(second > first);
+    }
+}

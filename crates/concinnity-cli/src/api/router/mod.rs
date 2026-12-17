@@ -2,7 +2,8 @@
 //! request per connection, checked by the gate and then routed to MCP at
 //! `/mcp`, a client's ask to open the page at `/open`, the opened page's swap
 //! of its one-time code for its token at `/claim`, the page's calls at `/api`,
-//! its feed at `/events`, or the UI's own files.
+//! its feed at `/events`, the page agent's tools at `/agent`, the page's
+//! uploads at `/upload`, or the UI's own files.
 //!
 //! Everything here works over a `BufRead` / `Write` pair, so the whole surface
 //! is exercised without a socket:
@@ -28,12 +29,15 @@ use gate::{Gate, Holder};
 use peer::Peer;
 use token::Token;
 
+use super::agent::tools::AgentCalls;
+use super::agent::{AGENT_PATH, Agents};
 use super::console::announce;
 use super::console::config::LiveConfig;
 use super::feed::Feed;
 use super::host::projects::{Grant, Projects};
 use super::transport::http::read_body;
 use super::transport::server::{Executor, Server};
+use super::upload::{self, UPLOAD_PATH};
 use crate::http::{Head, HeadError, decode_field, path_of, read_head, write_text};
 
 /// The path MCP is served at.
@@ -85,6 +89,9 @@ pub(in crate::api) struct Services<E> {
     pub(in crate::api) config: Arc<LiveConfig>,
     pub(in crate::api) projects: Projects,
     pub(in crate::api) page: Arc<dyn Page>,
+    /// The page's prompt, whose live run's agent reaches `agent_tools`.
+    pub(in crate::api) agents: Agents,
+    pub(in crate::api) agent_tools: Server<AgentCalls<Agents>>,
 }
 
 #[cfg(test)]
@@ -106,12 +113,18 @@ impl<E> Services<E> {
     /// `mcp` and `console` with MCP admitted, no folder known, and the default
     /// config kept nowhere.
     pub(in crate::api) fn admitting(mcp: Server<E>, console: Server<E>) -> Self {
+        let feed = Feed::default();
+        let config = Arc::new(LiveConfig::new(crate::config::ToolConfig::default(), None));
+        let projects = Projects::default();
+        let agents = Agents::new(feed.clone(), Arc::clone(&config), projects.clone(), 0, None);
         Self {
             mcp,
             console,
-            feed: Feed::default(),
-            config: Arc::new(LiveConfig::new(crate::config::ToolConfig::default(), None)),
-            projects: Projects::default(),
+            agent_tools: agents.tools(),
+            agents,
+            feed,
+            config,
+            projects,
             page: Arc::new(NoPage),
         }
     }
@@ -158,8 +171,9 @@ impl<E: Executor> Router<E> {
         let path = path_of(&head.target);
         let needs = match path {
             CLAIM_PATH => return self.claim(&head, peer, input, output),
+            AGENT_PATH => return self.agent(&head, input, output),
             MCP_PATH | OPEN_PATH => Holder::Client,
-            API_PATH | EVENTS_PATH => Holder::Page,
+            API_PATH | EVENTS_PATH | UPLOAD_PATH => Holder::Page,
             _ => return assets::respond(assets::FILES, &head, output),
         };
         if self.gate.holder(head.header("authorization")) != Some(needs) {
@@ -176,6 +190,12 @@ impl<E: Executor> Router<E> {
                 super::transport::http::serve(&self.services.console, &head, "", input, output)
             }
             API_PATH => write_text(output, 405, "Allow: POST\r\n", "the API takes a POST"),
+            UPLOAD_PATH => {
+                // Held until the file is in, so no prompt or undo overlaps it.
+                let landing = self.services.agents.uploading();
+                let busy = landing.as_ref().err().copied();
+                upload::serve(&head, &self.services.projects, busy, input, output)
+            }
             _ if head.method == "GET" => {
                 events::serve(&self.services.feed, "", events::KEEP_ALIVE, output)
             }
@@ -232,6 +252,37 @@ impl<E: Executor> Router<E> {
                 &format!("could not open a browser: {e}"),
             ),
         }
+    }
+
+    // The live run's agent, calling its tools with the run's token.
+    fn agent<R: BufRead, W: Write>(
+        &self,
+        head: &Head,
+        input: &mut R,
+        output: &mut W,
+    ) -> io::Result<()> {
+        let token = head
+            .header("authorization")
+            .and_then(|field| field.split_once(' '))
+            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+            .map(|(_, token)| token.trim());
+        if !token.is_some_and(|token| self.services.agents.admits(token)) {
+            return write_text(
+                output,
+                401,
+                "WWW-Authenticate: Bearer\r\n",
+                "this needs the live run's token",
+            );
+        }
+        if head.method != "POST" {
+            return write_text(
+                output,
+                405,
+                "Allow: POST\r\n",
+                "the agent's tools take a POST",
+            );
+        }
+        super::transport::http::serve(&self.services.agent_tools, head, "", input, output)
     }
 
     // A request at `/mcp` from a token holder.
@@ -340,12 +391,20 @@ mod tests {
             },
             None,
         ));
+        let agents = Agents::new(
+            feed.clone(),
+            Arc::clone(&config),
+            projects.clone(),
+            8777,
+            None,
+        );
         let console = Console::new(
             Arc::clone(&config),
             projects.clone(),
             feed.clone(),
             "/home".into(),
             || Ok(None),
+            agents.clone(),
         );
         let tools = || vec![json!({ "name": "ping" })];
         let shown = Shown::default();
@@ -356,6 +415,8 @@ mod tests {
             config,
             projects: projects.clone(),
             page: Arc::new(shown.clone()),
+            agent_tools: agents.tools(),
+            agents,
         };
         let page = Token::generate().unwrap();
         let router = Router::new(
@@ -637,5 +698,136 @@ mod tests {
         assert_eq!(status(&fixture.answer("GET\r\n\r\n")), "400");
         let padded = format!("GET / HTTP/1.1\r\nX: {}\r\n\r\n", "a".repeat(1 << 16));
         assert_eq!(status(&fixture.answer(&padded)), "431");
+    }
+
+    use super::super::host::projects::Grant;
+
+    // Hands out `first`, then holds the next read, saying so on `reached`,
+    // until `go` lets the rest through.
+    struct Held {
+        first: Cursor<Vec<u8>>,
+        rest: Cursor<Vec<u8>>,
+        reached: std::sync::mpsc::Sender<()>,
+        go: std::sync::mpsc::Receiver<()>,
+        waited: bool,
+    }
+
+    impl io::Read for Held {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.first.read(buf)?;
+            if n > 0 {
+                return Ok(n);
+            }
+            if !self.waited {
+                self.waited = true;
+                self.reached.send(()).unwrap();
+                self.go.recv().unwrap();
+            }
+            self.rest.read(buf)
+        }
+    }
+
+    impl Fixture {
+        // An upload of `body` as `name` into `folder`, as the page sends it.
+        fn upload(&self, folder: &Path, name: &str, body: &str, replace: bool) -> String {
+            format!(
+                "POST {UPLOAD_PATH} HTTP/1.1\r\nHost: 127.0.0.1:8777\r\n{}\
+                 concinnity-folder: {}\r\nconcinnity-file: {name}\r\n{}Content-Length: {}\r\n\r\n{body}",
+                self.page(),
+                crate::http::encode_field(&folder.to_string_lossy()),
+                if replace {
+                    "concinnity-replace: 1\r\n"
+                } else {
+                    ""
+                },
+                body.len()
+            )
+        }
+
+        // Answer `request` with its body held halfway until `go` says, on a
+        // thread of `scope`, telling `held` once it is.
+        fn held<'s>(
+            &'s self,
+            scope: &'s std::thread::Scope<'s, '_>,
+            request: &str,
+        ) -> (
+            std::thread::ScopedJoinHandle<'s, String>,
+            std::sync::mpsc::Sender<()>,
+        ) {
+            let (held, reached) = std::sync::mpsc::channel();
+            let (go, wait) = std::sync::mpsc::channel();
+            let cut = request.len() - 4;
+            let reader = Held {
+                first: Cursor::new(request.as_bytes()[..cut].to_vec()),
+                rest: Cursor::new(request.as_bytes()[cut..].to_vec()),
+                reached: held,
+                go: wait,
+                waited: false,
+            };
+            let answer = scope.spawn(move || {
+                let mut input = io::BufReader::with_capacity(16, reader);
+                let mut output = Vec::new();
+                self.router
+                    .respond(Peer::Unknown, &mut input, &mut output)
+                    .unwrap();
+                String::from_utf8(output).unwrap()
+            });
+            reached.recv().unwrap();
+            (answer, go)
+        }
+    }
+
+    // A project with an application that includes `props.jsonl`.
+    fn lamp(fixture: &Fixture) -> TempTree {
+        let tree = TempTree::new();
+        tree.write(
+            "app.jsonl",
+            "[\"AppConfig\",{\"name\":\"lamp\"}]\n[\"Include\",{\"path\":\"props.jsonl\"}]\n",
+        );
+        tree.write("props.jsonl", "[\"TextLabel\",{\"content\":\"Hi\"}]\n");
+        fixture.projects.add(tree.path(), Grant::Client).unwrap();
+        tree
+    }
+
+    #[test]
+    fn a_second_upload_is_refused_while_one_lands() {
+        let fixture = fixture(false);
+        let tree = lamp(&fixture);
+        let first = fixture.upload(tree.path(), "a.txt", "Alpha text\n", false);
+        let second = fixture.upload(tree.path(), "b.txt", "Beta\n", false);
+        std::thread::scope(|scope| {
+            let (answer, go) = fixture.held(scope, &first);
+            let refused = fixture.answer(&second);
+            assert_eq!(status(&refused), "409", "{refused}");
+            assert!(refused.contains("another file is being added"), "{refused}");
+            assert!(!tree.join("b.txt").exists());
+            go.send(()).unwrap();
+            let answer = answer.join().unwrap();
+            assert_eq!(status(&answer), "200", "{answer}");
+        });
+        let added = fixture.answer(&second);
+        assert_eq!(status(&added), "200", "{added}");
+        let app = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
+        assert!(app.contains("Alpha") && app.contains("Beta"), "{app}");
+    }
+
+    #[test]
+    fn a_failed_replace_puts_back_only_what_it_changed() {
+        let fixture = fixture(false);
+        let tree = lamp(&fixture);
+        let broken = fixture.upload(tree.path(), "props.jsonl", "[\"NoSuchType\",{}]\n", true);
+        let other = fixture.upload(tree.path(), "b.txt", "Beta\n", false);
+        std::thread::scope(|scope| {
+            let (answer, go) = fixture.held(scope, &broken);
+            assert_eq!(status(&fixture.answer(&other)), "409");
+            go.send(()).unwrap();
+            let answer = answer.join().unwrap();
+            assert_eq!(status(&answer), "422", "{answer}");
+        });
+        assert_eq!(status(&fixture.answer(&other)), "200");
+        let app = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
+        assert!(app.contains("Beta") && app.contains("props.jsonl"), "{app}");
+        let props = std::fs::read_to_string(tree.join("props.jsonl")).unwrap();
+        assert!(props.contains("Hi"), "{props}");
     }
 }

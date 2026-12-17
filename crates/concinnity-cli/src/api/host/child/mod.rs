@@ -13,7 +13,7 @@
 //!   health  whether a child is well, and the steps of a stop
 
 mod argv;
-pub(super) mod exit;
+pub(in crate::api) mod exit;
 pub(super) mod health;
 mod spawn;
 #[cfg(test)]
@@ -35,7 +35,7 @@ use crate::status::{Reporter, State as Line};
 use exit::Exit;
 use health::{Health, State};
 
-pub(in crate::api) use spawn::spawn;
+pub(in crate::api) use spawn::{spawn, start};
 
 // How many of the lines a child wrote to stderr are kept.
 const STDERR_LINES: usize = 200;
@@ -49,11 +49,11 @@ pub(super) const STOPPED: &str = "the session was stopped";
 
 /// A started child: its pid, its pipes and the process itself.
 pub(in crate::api) struct Spawned {
-    pub(super) pid: u32,
-    pub(super) input: Box<dyn Write + Send>,
-    pub(super) output: Box<dyn Read + Send>,
-    pub(super) errors: Box<dyn Read + Send>,
-    pub(super) process: Box<dyn Process>,
+    pub(in crate::api) pid: u32,
+    pub(in crate::api) input: Box<dyn Write + Send>,
+    pub(in crate::api) output: Box<dyn Read + Send>,
+    pub(in crate::api) errors: Box<dyn Read + Send>,
+    pub(in crate::api) process: Box<dyn Process>,
 }
 
 /// The process a child runs in.

@@ -24,6 +24,7 @@ use concinnity_engine::launch::LaunchArgs;
 use concinnity_host::store::paths::StateTree;
 use concinnity_host::thread::{ThreadRole, set_current_thread_role};
 
+use super::agent::Agents;
 use super::console::Console;
 use super::console::config::LiveConfig;
 use super::feed::{Event, Feed, now};
@@ -55,6 +56,9 @@ pub(crate) struct Hosting {
     /// there is nowhere to keep it.
     pub(crate) config_path: Option<PathBuf>,
 }
+
+// The folder, in the tool's per-user folder, the prompt's runs are kept in.
+const AGENT_DIR: &str = "agent";
 
 // The port Vite's dev server sends the page's calls to.
 const PROXIED_PORT: u16 = config::DEFAULT_PORT;
@@ -139,6 +143,7 @@ pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) 
         &feed,
         tree.content_root(),
         Arc::clone(&page) as Arc<dyn Page>,
+        port,
     );
     serve_http(listener, &secrets, token, dev, services)?;
     let _claim = record::claim(&record, port, &secrets, dev)?;
@@ -211,7 +216,7 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, tree: &StateTree) -> io::
             let secrets = Secrets::generate()?;
             let token = Token::generate()?;
             let page = page(port, false)?;
-            let services = services(&host, &feed, &folder, page);
+            let services = services(&host, &feed, &folder, page, port);
             serve_http(listener, &secrets, token, false, services)?;
             let claim = record::claim(record, port, &secrets, false)?;
             // stderr, since stdout is the protocol's. The token stays out of
@@ -302,21 +307,30 @@ fn watch_log(feed: &Feed) -> Watching {
     })
 }
 
-// What the router serves for `host`. The page's methods name `folder` as the
-// one the server started in.
+// What the router serves for `host` on `port`. The page's methods name
+// `folder` as the one the server started in.
 fn services<S: FnMut(&SessionSpec) -> io::Result<Spawned>>(
     host: &Host<S>,
     feed: &Feed,
     folder: &Path,
     page: Arc<dyn Page>,
+    port: u16,
 ) -> Services<Calls> {
     let config = host.config();
+    let agents = Agents::new(
+        feed.clone(),
+        Arc::clone(&config),
+        host.projects(),
+        port,
+        crate::per_user::dir().map(|dir| dir.join(AGENT_DIR)),
+    );
     let console = Console::new(
         Arc::clone(&config),
         host.projects(),
         feed.clone(),
         folder.to_path_buf(),
         crate::demo::preview,
+        agents.clone(),
     );
     Services {
         mcp: Server::new(tools::list(Caller::Mcp), host.calls(Caller::Mcp)),
@@ -326,6 +340,8 @@ fn services<S: FnMut(&SessionSpec) -> io::Result<Spawned>>(
         config,
         projects: host.projects(),
         page,
+        agent_tools: agents.tools(),
+        agents,
     }
 }
 

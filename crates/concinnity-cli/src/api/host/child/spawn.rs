@@ -1,5 +1,5 @@
-//! Starting a session's child: this program, run with the session's command
-//! line in its project, and kept from outliving the server.
+//! Starting a child, kept from outliving the server: a session's, this program
+//! run with the session's command line in its project, or any other.
 //!
 //! On Windows the child is in a job object that kills it once the server's
 //! handle to the job closes, however the server ends. On Linux the kernel kills
@@ -8,7 +8,7 @@
 //! child end itself.
 
 use std::io::{self, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 
 use super::super::wire;
@@ -20,20 +20,29 @@ use crate::session::SessionSpec;
 /// Start the child for `spec`.
 pub(in crate::api) fn spawn(spec: &SessionSpec) -> io::Result<Spawned> {
     let mut command = Command::new(std::env::current_exe()?);
+    command.args(argv(spec)).current_dir(&spec.project);
+    // The child waits for the start line before it does anything, so all it
+    // starts is held by the guard.
+    start(command, |input| {
+        writeln!(input, "{}", wire::START)?;
+        input.flush()
+    })
+}
+
+/// Start `command` with its pipes, kept from outliving the server, and hand its
+/// stdin to `ready` once it is guarded.
+pub(in crate::api) fn start(
+    mut command: Command,
+    ready: impl FnOnce(&mut ChildStdin) -> io::Result<()>,
+) -> io::Result<Spawned> {
     command
-        .args(argv(spec))
-        .current_dir(&spec.project)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     guard::prepare(&mut command);
     let mut child = command.spawn()?;
-    // The child waits for the start line before it does anything, so all it
-    // starts is held by the guard.
     let started = guard::Guard::adopt(&child).and_then(|guard| {
-        let input = child.stdin.as_mut().ok_or_else(unopened)?;
-        writeln!(input, "{}", wire::START)?;
-        input.flush()?;
+        ready(child.stdin.as_mut().ok_or_else(unopened)?)?;
         Ok(guard)
     });
     let guard = match started {
@@ -66,7 +75,7 @@ pub(in crate::api) fn spawn(spec: &SessionSpec) -> io::Result<Spawned> {
 }
 
 fn unopened() -> io::Error {
-    io::Error::other("the session's pipes were not opened")
+    io::Error::other("the child's pipes were not opened")
 }
 
 // A real child, and whether it has been reaped: a pid is only signaled before,

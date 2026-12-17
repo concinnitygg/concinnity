@@ -53,7 +53,7 @@ export function VendorSection({ children }: { children: ReactNode }) {
 
   return (
     <section className="card form vendor" aria-labelledby="vendor-heading">
-      <h2 id="vendor-heading" className="vendor-heading">
+      <h2 id="vendor-heading" className="form-heading">
         Third-party tools
       </h2>
       {children}

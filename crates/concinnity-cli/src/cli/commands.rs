@@ -118,7 +118,9 @@ pub(crate) enum Commands {
     /// Each TARGET is one of:
     ///
     /// - A file path, such as `shaders/pbr.hlsl` or `models/scene.glb`. The type
-    ///   comes from the file extension or the JSON `type` field.
+    ///   comes from the file extension or the JSON `type` field. A `.jsonl`
+    ///   file joins with an `Include` line, once its lines parse and it
+    ///   declares no `AppConfig`.
     /// - A type name, such as `PointLight`. The asset takes the type's
     ///   registered default args.
     /// - A whole entry, such as `'["Window", {}]'`.
@@ -128,6 +130,7 @@ pub(crate) enum Commands {
     ///
     /// ```sh
     /// cn add models/scene.glb sky.hdr
+    /// cn add props/outdoor.jsonl
     /// cn add models/scene.glb --template minimal-3d-world
     /// cn add PointLight --id lamp
     /// cn add '["Window", {}]'

@@ -1,12 +1,14 @@
 // What the page knows from the server's feed: the log, the status of long
-// tasks, the session, the config and the project folders. Each event the
-// server sends is folded in by `reduce`.
+// tasks, the session, the config, the project folders and the prompt's runs.
+// Each event the server sends is folded in by `reduce`.
 //
 // The server numbers its events. What the page reads itself is marked with the
 // number of the last session, config or projects event before the read, and is
 // folded in only when no later event of its kind has been, so an old read never
 // hides a newer event. Reads are also numbered as they begin, so one that began
 // before another of the same kind that has been folded in is dropped.
+
+import { foldRuns, type RunView, type Runs } from "./agent";
 
 export interface LoggedError {
   key: string;
@@ -56,7 +58,8 @@ export type EventBody =
   | { kind: "log"; level: string; target: string; message: string; at: number }
   | { kind: "config"; values: Record<string, unknown> }
   | { kind: "projects"; folders: string[] }
-  | ({ kind: "status" } & Omit<StatusLine, "seq">);
+  | ({ kind: "status" } & Omit<StatusLine, "seq">)
+  | ({ kind: "agent" } & RunView);
 
 export interface LogEntry {
   seq: number;
@@ -92,6 +95,8 @@ export interface FeedState {
   session: SessionStatus | null;
   config: Record<string, unknown> | null;
   projects: string[] | null;
+  // The prompt's runs, from the feed and from `agent/status`.
+  runs: Runs;
   // The feed's number as of what each of those last came from.
   revs: Record<Known, number>;
   // The number of the read each of those was last read by.
@@ -119,6 +124,7 @@ export const EMPTY: FeedState = {
   session: null,
   config: null,
   projects: null,
+  runs: {},
   revs: UNREAD,
   reads: UNREAD,
   seq: 0,
@@ -133,7 +139,9 @@ export type Action =
   | { type: "fresh" }
   // What the page's read numbered `read` gave, begun after the feed reached
   // `rev`.
-  | { type: "known"; rev: number; read: number; patch: Patch };
+  | { type: "known"; rev: number; read: number; patch: Patch }
+  // Runs `agent/status` read, folded in where newer.
+  | { type: "runs"; runs: RunView[] };
 
 export function reduce(state: FeedState, action: Action): FeedState {
   switch (action.type) {
@@ -143,6 +151,10 @@ export function reduce(state: FeedState, action: Action): FeedState {
       return known(state, action.rev, action.read, action.patch);
     case "event":
       return apply(state, action.event);
+    case "runs": {
+      const runs = foldRuns(state.runs, action.runs);
+      return runs === state.runs ? state : { ...state, runs };
+    }
   }
 }
 
@@ -192,6 +204,10 @@ function apply(state: FeedState, event: FeedEvent): FeedState {
     case "projects":
       if (event.seq <= state.revs.projects) return state;
       return { ...state, projects: event.folders, revs: revised(state, "projects", event.seq) };
+    case "agent": {
+      const runs = foldRuns(state.runs, [event]);
+      return runs === state.runs ? state : { ...state, runs };
+    }
   }
 }
 

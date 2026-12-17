@@ -8,9 +8,13 @@
 //!   - appends a named content template's entries (`--template minimal-3d-world`)
 //!     when one is requested for a scene landing in a renderer-less world,
 //!   - resolves each target as a file path, a known asset type name, or an
-//!     inline `["Type", {args}]` entry, building one or more asset entries,
+//!     inline `["Type", {args}]` entry, building one or more asset entries;
+//!     a `.jsonl` file joins with an `Include` line once its lines parse and
+//!     it declares no `AppConfig` of its own,
 //!   - patches the .jsonl file atomically. Every target resolves before the
-//!     file is touched, so one bad target leaves the world as it was. Only the
+//!     file is touched, so one bad target leaves the world as it was. A world
+//!     that checked clean is checked again after an `Include` joins it, and
+//!     put back if it no longer does. Only the
 //!     requested entries are written; injected companions and engine defaults
 //!     stay build-time only, and nothing is cooked until the next `cn run` or
 //!     `cn cook`.
@@ -21,11 +25,24 @@ use concinnity_core::math::SaturatingFrom;
 
 use concinnity_cook::authoring::world::{
     args_with_id, entry_errors, entry_handle, entry_id, entry_type_name, parse_entry,
-    patch_world_jsonl_to, set_entry_id, take_entry_id,
+    parse_world_jsonl, patch_world_jsonl_to, set_entry_id, take_entry_id,
 };
 use std::path::Path;
 
-/// Add the assets `targets` name to `world_path`. See module docs.
+use crate::authoring::validate;
+
+// The type of a line that inlines another file's entries.
+const INCLUDE: &str = "Include";
+
+/// The extensions of the files an add takes, lowercase and without the dot:
+/// those [`entry_from_path_in`] dispatches on.
+pub(crate) const EXTENSIONS: &[&str] = &[
+    "json", "jsonl", "hlsl", "ttf", "otf", "gguf", "ogg", "wav", "mp3", "flac", "hdr", "ktx2",
+    "obj", "mtl", "png", "jpg", "jpeg", "bmp", "tga", "gif", "txt", "md", "glb", "gltf", "fbx",
+];
+
+/// Add the assets `targets` name to `world_path`, printing what changed. See
+/// module docs.
 ///
 /// `template` selects a named scaffold preset when scaffolding fires (a scene
 /// target landing in a world with no renderer trigger). Unknown names error out
@@ -37,6 +54,22 @@ pub(crate) fn add_to_path<T: AsRef<str>>(
     targets: &[T],
     template: Option<&str>,
 ) -> std::io::Result<()> {
+    for line in add_in(Path::new(""), world_path, id, targets, template)? {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// [`add_to_path`] with each path target read against `root` rather than the
+/// working directory, returning what changed, a line each, instead of
+/// printing it.
+pub(crate) fn add_in<T: AsRef<str>>(
+    root: &Path,
+    world_path: &Path,
+    id: Option<&str>,
+    targets: &[T],
+    template: Option<&str>,
+) -> std::io::Result<Vec<String>> {
     if id.is_some() && targets.len() > 1 {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -47,7 +80,8 @@ pub(crate) fn add_to_path<T: AsRef<str>>(
 
     let mut resolved = Vec::with_capacity(targets.len());
     for target in targets {
-        let mut entries = resolve_add_target(target.as_ref())?;
+        refuse_self_include(root, world_path, target.as_ref())?;
+        let mut entries = resolve_add_target_in(root, target.as_ref())?;
         if let Some(id) = id {
             apply_id_override(&mut entries, id);
         }
@@ -55,6 +89,20 @@ pub(crate) fn add_to_path<T: AsRef<str>>(
     }
 
     let created = !world_path.exists();
+    // Where the world's includes resolve, as `cn check` finds it.
+    let content_root = if root.as_os_str().is_empty() {
+        crate::project::content_root().unwrap_or_else(|| ".".into())
+    } else {
+        root.to_path_buf()
+    };
+    let content_root = Some(content_root.as_path());
+    // A world that checked clean before an `Include` joins it must still do so.
+    let includes = resolved.iter().flatten().any(is_include);
+    let kept = if includes && !created && validate(world_path, content_root)?.is_ok() {
+        Some(std::fs::read_to_string(world_path)?)
+    } else {
+        None
+    };
     ensure_world_file_exists(world_path)?;
     let mut report = Vec::new();
     let patched = patch_world_jsonl_to(world_path, world_path, |assets| {
@@ -75,12 +123,16 @@ pub(crate) fn add_to_path<T: AsRef<str>>(
         Ok(())
     });
     match patched {
-        Ok(()) => {
-            for line in report {
-                println!("{line}");
-            }
-            Ok(())
-        }
+        Ok(()) => match kept {
+            Some(before) => match validate(world_path, content_root)? {
+                Ok(_) => Ok(report),
+                Err(errors) => {
+                    std::fs::write(world_path, before)?;
+                    Err(include_broke(&errors))
+                }
+            },
+            None => Ok(report),
+        },
         Err(e) => {
             if created {
                 #[expect(
@@ -95,14 +147,23 @@ pub(crate) fn add_to_path<T: AsRef<str>>(
 }
 
 // Merge one target's entries into the world's `assets`, describing each change
-// in `report`. A re-added text file refreshes its TextLabel and a second `.hdr`
-// repoints the existing EnvironmentMap; anything else is appended, refusing an
-// id the world already declares.
+// in `report`. A re-added text file refreshes its TextLabel, a second `.hdr`
+// repoints the existing EnvironmentMap and a file the world already includes
+// is left as it is; anything else is appended, refusing an id the world
+// already declares.
 fn merge_target(
     assets: &mut Vec<serde_json::Value>,
     entries: Vec<serde_json::Value>,
     report: &mut Vec<String>,
 ) -> std::io::Result<()> {
+    if let [entry] = entries.as_slice()
+        && let Some(path) = included_path(entry)
+        && assets.iter().any(|a| included_path(a) == Some(path))
+    {
+        report.push(format!("Already includes {path}"));
+        return Ok(());
+    }
+
     // Re-adding a text file (or any other single-entry TextLabel target)
     // refreshes the existing same-name TextLabel's `content` in place instead
     // of erroring, so editing the file's body and re-adding it "just works".
@@ -474,7 +535,8 @@ fn import_entry(asset_type: &str, name: &str, source: &str) -> std::io::Result<s
 
 // Resolve a file path into its asset entries by extension, reading it against
 // the working directory.
-pub(crate) fn entry_from_path(path_str: &str) -> std::io::Result<Vec<serde_json::Value>> {
+#[cfg(test)]
+fn entry_from_path(path_str: &str) -> std::io::Result<Vec<serde_json::Value>> {
     entry_from_path_in(Path::new(""), path_str)
 }
 
@@ -567,6 +629,9 @@ pub(crate) fn entry_from_path_in(
             )?])
         }
 
+        // Another asset file joins the world where its lines are inlined.
+        "jsonl" => Ok(vec![include_entry(&disk, path_str)?]),
+
         // Text files become a centered TextLabel, which renders on its own.
         "txt" => Ok(vec![text_label_entry(&stem, &disk)?]),
 
@@ -652,6 +717,71 @@ pub(crate) fn defines_distance_field(source: &str) -> bool {
         let t = l.trim_start();
         t.starts_with("float map(") || t.starts_with("float map (")
     })
+}
+
+// The error an `Include` that made a world fail `errors` returns, naming each.
+fn include_broke(errors: &[concinnity_cook::Diagnostic]) -> std::io::Error {
+    let named: Vec<String> = errors.iter().map(ToString::to_string).collect();
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        format!(
+            "including it would make the application fail check, so it was taken back:\n{}",
+            named.join("\n")
+        ),
+    )
+}
+
+// Whether `entry` is an `Include` line.
+fn is_include(entry: &serde_json::Value) -> bool {
+    entry_type_name(entry) == Some(INCLUDE)
+}
+
+// The path an `Include` line names, if `entry` is one.
+fn included_path(entry: &serde_json::Value) -> Option<&str> {
+    is_include(entry)
+        .then(|| entry.get("args")?.get("path")?.as_str())
+        .flatten()
+}
+
+// Refuse `target` when it is the world file itself, which cannot include
+// itself.
+fn refuse_self_include(root: &Path, world_path: &Path, target: &str) -> std::io::Result<()> {
+    let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    if target.to_ascii_lowercase().ends_with(".jsonl") && same(&root.join(target), world_path) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{target} is the application's own file; edit it directly"),
+        ));
+    }
+    Ok(())
+}
+
+// A `.jsonl` file as an `Include` line, once every line of it parses and it
+// declares no `AppConfig`, which would make a second application.
+fn include_entry(disk: &Path, path_str: &str) -> std::io::Result<serde_json::Value> {
+    let content = read_source_file(disk)?;
+    let entries = parse_world_jsonl(&content).map_err(|e| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{path_str} is not an asset file:\n{e}"),
+        )
+    })?;
+    if entries
+        .iter()
+        .any(|e| entry_type_name(e) == Some("AppConfig"))
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "{path_str} declares an AppConfig, so it is an application of its own; \
+                 an application can include another file's assets, not another application"
+            ),
+        ));
+    }
+    Ok(serde_json::json!({ "type": INCLUDE, "args": { "path": path_str } }))
 }
 
 fn read_source_file(path: &Path) -> std::io::Result<String> {
@@ -803,29 +933,35 @@ fn split_entry(
 
 // Resolve an add target -- a file path, a known asset type name, or inline
 // JSON -- into its world entries.
-pub(crate) fn resolve_add_target(target: &str) -> std::io::Result<Vec<serde_json::Value>> {
+#[cfg(test)]
+fn resolve_add_target(target: &str) -> std::io::Result<Vec<serde_json::Value>> {
+    resolve_add_target_in(Path::new(""), target)
+}
+
+// [`resolve_add_target`] with a file path read against `root`.
+fn resolve_add_target_in(root: &Path, target: &str) -> std::io::Result<Vec<serde_json::Value>> {
     if is_path_like(target) {
         // A missing file fails here, before it is written into the world.
-        if !Path::new(target).is_file() {
+        if !root.join(target).is_file() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 format!("no such file: '{target}'"),
             ));
         }
-        return entry_from_path(target);
+        return entry_from_path_in(root, target);
     }
 
     if RegisteredType::parse(target).is_some() {
         return entry_from_type_name(target).map(|e| vec![e]);
     }
 
-    let as_path = Path::new(target);
-    if as_path.exists() && as_path.is_file() {
+    let as_path = root.join(target);
+    if as_path.is_file() {
         let name = as_path
             .file_name()
             .and_then(|s| s.to_str())
             .map_or_else(|| target.to_string(), |s| s.replace('.', "_"));
-        return entry_from_json_file(as_path, &name).map(|e| vec![e]);
+        return entry_from_json_file(&as_path, &name).map(|e| vec![e]);
     }
 
     if target.trim_start().starts_with('[') {
@@ -1889,5 +2025,86 @@ mod tests {
         assert!(is_path_like("scene.glb"));
         // A bare known type name is not a path, even without a dot.
         assert!(!is_path_like("Window"));
+    }
+
+    // A `.jsonl` file joins with an `Include` line.
+
+    // A project with an application and `extra` as `props.jsonl` beside it.
+    fn project(extra: &str) -> concinnity_testing::TempTree {
+        let tree = concinnity_testing::TempTree::new();
+        tree.write("app.jsonl", "[\"AppConfig\",{\"name\":\"lamp\"}]\n");
+        tree.write("props.jsonl", extra);
+        tree
+    }
+
+    fn include(tree: &concinnity_testing::TempTree) -> std::io::Result<Vec<String>> {
+        add_in(
+            tree.path(),
+            &tree.join("app.jsonl"),
+            None,
+            &["props.jsonl"],
+            None,
+        )
+    }
+
+    #[test]
+    fn an_asset_file_joins_the_application_once() {
+        let tree = project("[\"TextLabel\",{\"$id\":\"hi\",\"content\":\"Hi\"}]\n");
+        assert_eq!(include(&tree).unwrap(), ["Added Include"]);
+        let app = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
+        assert!(
+            app.contains(r#"["Include",{"path":"props.jsonl"}]"#),
+            "{app}"
+        );
+        assert_eq!(include(&tree).unwrap(), ["Already includes props.jsonl"]);
+        assert_eq!(
+            std::fs::read_to_string(tree.join("app.jsonl")).unwrap(),
+            app
+        );
+    }
+
+    #[test]
+    fn a_file_that_does_not_parse_or_is_an_application_is_refused() {
+        let tree = project("[\"TextLabel\",{}]\nnot a line\n");
+        let e = include(&tree).unwrap_err();
+        assert!(e.to_string().contains("line 2"), "{e}");
+        let tree = project("[\"AppConfig\",{\"name\":\"other\"}]\n");
+        let e = include(&tree).unwrap_err();
+        assert!(e.to_string().contains("AppConfig"), "{e}");
+        let app = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
+        assert!(!app.contains("Include"), "{app}");
+    }
+
+    #[test]
+    fn an_include_that_breaks_a_clean_application_is_taken_back() {
+        let tree = project("[\"NoSuchType\",{}]\n");
+        let before = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
+        let e = include(&tree).unwrap_err();
+        assert!(e.to_string().contains("NoSuchType"), "{e}");
+        assert_eq!(
+            std::fs::read_to_string(tree.join("app.jsonl")).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn every_listed_extension_is_one_an_add_takes() {
+        let tree = concinnity_testing::TempTree::new();
+        let unknown = |ext: &str| {
+            entry_from_path_in(tree.path(), &format!("missing.{ext}"))
+                .is_err_and(|e| e.to_string().contains("unknown extension"))
+        };
+        for ext in EXTENSIONS {
+            assert!(!unknown(ext), "{ext}");
+        }
+        assert!(unknown("xyz"));
+    }
+
+    #[test]
+    fn the_application_file_cannot_include_itself() {
+        let tree = project("");
+        let app = tree.join("app.jsonl");
+        let e = add_in(tree.path(), &app, None, &["app.jsonl"], None).unwrap_err();
+        assert!(e.to_string().contains("own file"), "{e}");
     }
 }

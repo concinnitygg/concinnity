@@ -1,9 +1,11 @@
 // The page's first screen: the demo's card, which shows its preview and plays
 // it, benchmarks it, restarts it and stops it, over what the session says,
-// beside the system panel. The scene draws in its own window.
+// beside the system panel, and at the page's foot the bar that asks an agent
+// to build in a project. The scene draws in its own window.
 
 import { useState } from "react";
 import { callTool } from "../api/client";
+import { AgentPanel } from "../components/AgentPanel";
 import { HostPanel } from "../components/HostPanel";
 import { PlayCard } from "../components/PlayCard";
 import { useFeed } from "../state/context";
@@ -179,6 +181,7 @@ export function HomeView({
         )}
       </div>
       <HostPanel />
+      <AgentPanel />
     </main>
   );
 }

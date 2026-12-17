@@ -47,6 +47,7 @@ pub(crate) enum Kind {
     Vec3,
     Vec4,
     NumberList,
+    TextList,
     /// A string drawn from a closed set. The set reaches the client as a JSON
     /// Schema `enum`, so it is not restated in the description.
     Choice(&'static [&'static str]),
@@ -73,6 +74,7 @@ impl Kind {
             Self::Vec3 => numbers(3),
             Self::Vec4 => numbers(4),
             Self::NumberList => json!({ "type": "array", "items": { "type": "number" } }),
+            Self::TextList => json!({ "type": "array", "items": { "type": "string" } }),
             Self::Choice(values) => json!({ "type": "string", "enum": values }),
         }
     }
@@ -88,6 +90,9 @@ impl Kind {
             Self::Vec3 => is_numbers(value, Some(3)),
             Self::Vec4 => is_numbers(value, Some(4)),
             Self::NumberList => is_numbers(value, None),
+            Self::TextList => value
+                .as_array()
+                .is_some_and(|items| items.iter().all(Value::is_string)),
             Self::Choice(values) => value.as_str().is_some_and(|v| values.contains(&v)),
         }
     }
@@ -104,6 +109,7 @@ impl Kind {
             Self::Vec3 => "an array of 3 numbers".into(),
             Self::Vec4 => "an array of 4 numbers".into(),
             Self::NumberList => "an array of numbers".into(),
+            Self::TextList => "an array of strings".into(),
             Self::Choice(values) => {
                 let values: Vec<String> = values.iter().map(|v| format!("`{v}`")).collect();
                 format!("one of {}", values.join(", "))

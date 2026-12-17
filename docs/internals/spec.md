@@ -2953,6 +2953,9 @@ this machine; `--from DIR` serves an export made earlier.
 | `.md`                                                           | A `StoryImport` when it opens with front matter, else a `TextLabel`.                            |
 | `.txt`                                                          | A `TextLabel` holding the file's contents.                                                      |
 | `.json`                                                         | The single asset entry the file holds.                                                          |
+| `.jsonl`                                                        | An `Include` of the file, which must parse and declare no `AppConfig`; one already there stays. |
+
+An `Include` that makes a file which checked clean fail `check` is taken back.
 
 **Launch options** shared by `run` and `bench` form one
 launch request, described once in the engine's `LAUNCH_FLAGS` table so an app's
@@ -2984,8 +2987,12 @@ it until it is stopped, listening on `127.0.0.1` (8777, or the next free port):
 `/api` takes the page's calls (the tools, and methods of its own for the tool's
 config, its projects, the docs and the machine the server runs on), `/events`
 streams the page a feed of sessions, log lines and config and project changes as
-server-sent events, `/open` asks the server to open its page in a browser, and `/claim`
-swaps the code the page was opened with for the page's token. `cn mcp` speaks
+server-sent events, `/open` asks the server to open its page in a browser, `/claim`
+swaps the code the page was opened with for the page's token, `/upload` takes
+a file the page sends into one of its projects, under a size cap, and adds it to
+the project's application as `cn add` would, and `/agent` serves MCP over HTTP
+to the agent a prompt from the page runs, with only the tools that agent may
+call. `cn mcp` speaks
 MCP over stdio to a client that spawns it, and carries each message to the
 running server, so every client shares its sessions; when none is running it
 hosts sessions itself and ends when the client closes stdin. Every transport
@@ -2998,9 +3005,13 @@ records them with its port in `concinnity/server.json` in the per-user
 directory, readable by that user alone; a second `cn serve` or a `cn mcp` finds
 the server there, and trusts it only once it answers with the proof. A request
 must name the server itself as its `Host`, and a page's `Origin` must be the
-server's own. `/mcp` and `/open` answer only a bearer of that token. `/api` and
-`/events` answer only a bearer of a second token, the page's, which
-`server.json` does not hold, so no MCP client reaches the page's methods. The
+server's own. `/mcp` and `/open` answer only a bearer of that token. `/api`,
+`/events` and `/upload` answer only a bearer of a second token, the page's, which
+`server.json` does not hold, so no MCP client reaches the page's methods.
+`/agent` answers only a bearer of a third token, made for each prompt's run and
+dropped when the run ends, which the server hands that agent in a file only
+this user can read; it reaches neither the page's methods nor the full tool
+set. The
 server prints the page's address with that token in its fragment, which a
 browser never sends, when it starts. When it opens the page, at its start or
 when a bare `cn` that finds it running asks at `/open`, it hands the browser an

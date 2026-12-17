@@ -1,6 +1,6 @@
 //! What the page asks the server beside the tools: the server itself, the
 //! machine it runs on, the tool's config, the project folders sessions may
-//! open and the demo's preview image. MCP clients never reach these, so an
+//! open, the demo's preview image and the prompt's runs. MCP clients never reach these, so an
 //! agent cannot change what it is allowed.
 //!
 //!   config  the tool's config, kept in its file and applied as it changes
@@ -16,6 +16,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Value, json};
 
+use super::agent::Agents;
 use super::feed::{Event, Feed, now};
 use super::host::projects::{Grant, Projects};
 use super::transport::server::Methods;
@@ -33,6 +34,7 @@ pub(in crate::api) struct Console {
     // When the server started, in milliseconds since the epoch.
     started: u64,
     preview: demo::Preview,
+    agents: Agents,
 }
 
 impl Console {
@@ -42,6 +44,7 @@ impl Console {
         feed: Feed,
         folder: PathBuf,
         preview: demo::Preview,
+        agents: Agents,
     ) -> Self {
         Self {
             config,
@@ -50,6 +53,7 @@ impl Console {
             folder,
             started: now(),
             preview,
+            agents,
         }
     }
 
@@ -161,7 +165,9 @@ impl Methods for Console {
             "projects/add" => self.add_project(params),
             "projects/remove" => self.remove_project(params),
             "demo/preview" => self.demo_preview(),
-            _ => return None,
+            "upload/clashes" => super::upload::clashes(&self.projects, params),
+            "upload/extensions" => Ok(json!(crate::authoring::EXTENSIONS)),
+            _ => return self.agents.answer(method, params),
         })
     }
 }
@@ -209,13 +215,16 @@ mod tests {
         dir.write("arena/app.jsonl", b"");
         let feed = Feed::default();
         let path = kept.then(|| dir.join(FILE));
-        let config = LiveConfig::new(ToolConfig::default(), path);
+        let config = Arc::new(LiveConfig::new(ToolConfig::default(), path));
+        let projects = Projects::new([dir.join("home")]);
+        let agents = Agents::new(feed.clone(), Arc::clone(&config), projects.clone(), 0, None);
         let console = Console::new(
-            Arc::new(config),
-            Projects::new([dir.join("home")]),
+            config,
+            projects,
             feed.clone(),
             dir.join("home"),
             || Ok(Some(b"png".to_vec())),
+            agents,
         );
         Fixture { console, feed, dir }
     }
@@ -246,6 +255,13 @@ mod tests {
             fixture.dir.join("home").to_string_lossy().as_ref()
         );
         assert!(info["started"].as_u64().unwrap() <= now());
+    }
+
+    #[test]
+    fn the_page_learns_which_files_an_upload_adds() {
+        let listed = fixture().ask("upload/extensions", &Value::Null).unwrap();
+        let listed = listed.as_array().unwrap();
+        assert!(listed.contains(&json!("jsonl")) && listed.contains(&json!("glb")));
     }
 
     #[test]
