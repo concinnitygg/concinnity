@@ -127,22 +127,19 @@ cn vendor dxc vulkan-validation
 
 ## Before opening a pull request
 
-CI runs these on macOS, Linux and Windows, the docs check on Linux only:
+Run the checks CI runs, from the repository root:
 
 ```sh
-cargo fmt --all --check
-cargo clippy --locked --all-features --all-targets --workspace
-cargo nextest run --locked --all-features --all-targets --workspace
-cargo test --locked --all-features --doc --workspace
-cargo xtask docs --check
+cargo xtask ci
 ```
 
-It also checks both web apps, which needs Node. From the repository root:
-
-```sh
-npm ci
-npm run check
-```
+It checks formatting, lints, runs the tests, suites and doctests, and checks
+the reference docs. It also runs `cargo deny` when a third-party crate changed,
+and checks both web apps (which needs Node) when anything under `apps/` or the
+root `package.json` or `package-lock.json` changed.
+[Building](docs/development/building.md#before-a-change-is-done) lists every
+step and where CI runs it: clippy, vendoring, the tests and doctests on macOS,
+Linux and Windows, the rest on Linux only.
 
 The root `package.json` makes `apps/*` npm workspaces that share one lockfile,
 so one install at the root covers both apps.

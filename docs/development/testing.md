@@ -14,6 +14,8 @@ process-global state, because they rely on nextest's process per test.
 | Suites    | `cargo nextest run --workspace --profile suites`         | Suite targets, one at a time.                     |
 | Doctests  | `cargo test --doc --workspace`                           | Every rust example in rustdoc, in every crate.    |
 
+`cargo xtask ci test suites doctest` runs all three with `--locked
+--all-features`, as CI does.
 The other checks a change must pass are in
 [Building](building.md#before-a-change-is-done).
 
