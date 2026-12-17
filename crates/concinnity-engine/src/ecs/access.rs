@@ -5,6 +5,19 @@
 
 use crate::ecs::mask::{ComponentId, ComponentMask};
 
+/// Which clock a system steps on. A tick system advances its state in the
+/// fixed steps [`SimTiming`](crate::protocol::SimTiming) budgets and never
+/// reads [`FrameTime`](crate::protocol::FrameTime); a frame system advances
+/// once per frame on `FrameTime` and never reads `SimTiming`. Either may read
+/// [`SimBlend`](crate::protocol::SimBlend).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemClock {
+    /// Fixed simulation ticks.
+    Tick,
+    /// Real frame time.
+    Frame,
+}
+
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 /// A system's declared data access.
 pub struct Access {
@@ -13,6 +26,7 @@ pub struct Access {
     resource_reads: ComponentMask,
     resource_writes: ComponentMask,
     exclusive: bool,
+    clock: Option<SystemClock>,
 }
 
 impl Access {
@@ -58,6 +72,18 @@ impl Access {
         self
     }
 
+    /// Declare the clock `step` advances on.
+    #[must_use]
+    pub fn on_clock(mut self, clock: SystemClock) -> Self {
+        self.clock = Some(clock);
+        self
+    }
+
+    /// The declared clock, or `None` for a system that reads neither.
+    pub fn clock(self) -> Option<SystemClock> {
+        self.clock
+    }
+
     /// Whether the system was marked exclusive.
     pub fn is_exclusive(self) -> bool {
         self.exclusive
@@ -74,6 +100,7 @@ impl Access {
             resource_reads: self.resource_reads.merged(other.resource_reads),
             resource_writes: self.resource_writes.merged(other.resource_writes),
             exclusive: self.exclusive || other.exclusive,
+            clock: self.clock.or(other.clock),
         }
     }
 
@@ -92,6 +119,13 @@ impl Access {
     /// declared write implies read permission).
     pub fn may_read_resource(self, id: ComponentId) -> bool {
         self.exclusive || self.resource_reads.contains(id) || self.resource_writes.contains(id)
+    }
+
+    /// Whether the declaration names this resource id among its reads or
+    /// writes. Unlike [`may_read_resource`](Self::may_read_resource), an
+    /// exclusive declaration names only what its masks list.
+    pub fn names_resource(self, id: ComponentId) -> bool {
+        self.resource_reads.contains(id) || self.resource_writes.contains(id)
     }
 
     /// Whether a write of this resource id is within the declaration.

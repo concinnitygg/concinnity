@@ -14,7 +14,7 @@ use crate::app::App;
 use crate::components::Transform;
 use crate::ecs::{Phase, PipelineContext, StepResult, System, SystemEntry, SystemTable, World};
 use crate::error::WorldError;
-use crate::protocol::SimTiming;
+use crate::protocol::{SimBlend, SimTiming};
 
 // The step count the halting world stops at.
 const STOP_AT: f32 = 3.0;
@@ -133,7 +133,12 @@ fn a_tick_publishes_the_fixed_virtual_timing() {
         .expect("the tick published its budget");
     assert_eq!(timing.ticks, 1);
     assert_eq!(timing.tick_dt, SimTiming::TICK_DT);
-    assert_eq!(timing.alpha, 1.0);
+    let blend = app
+        .world()
+        .resource::<SimBlend>()
+        .expect("the tick published its blend");
+    assert_eq!(blend.alpha, 1.0);
+    assert_eq!(blend.drawn_time, timing.time);
 }
 
 // A system halting the world ends an unbounded run at the tick it halted on,

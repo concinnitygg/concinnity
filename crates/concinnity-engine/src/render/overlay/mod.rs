@@ -17,6 +17,7 @@ use crate::components::{
     Button, Canvas, Checkbox, FrameInput, Grid, Identity, Layout, List, Menu, Modal, Screen,
     Sprite, Tabs, TextArea, TextField, TextLabel, Toasts, ValueSlider,
 };
+use crate::ecs::SystemClock;
 use crate::ecs::{Access, PipelineContext, Ref, StepResult, System, World};
 use crate::gfx::render_types;
 use crate::presentation::ui::panel_stack::{PanelStack, intersect};
@@ -123,6 +124,7 @@ impl OverlaySystem {
 impl System for OverlaySystem {
     fn access(&self) -> Access {
         Access::new()
+            .on_clock(SystemClock::Frame)
             .reads_components(crate::component_mask![Identity, Menu, Toasts])
             .writes_components(crate::component_mask![
                 TextLabel,

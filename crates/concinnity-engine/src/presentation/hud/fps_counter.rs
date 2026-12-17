@@ -2,6 +2,7 @@
 //! `World::start` constructs one from the world's `FpsCounter` component and it
 //! updates that component's `label` with the current rate once per second.
 
+use crate::ecs::SystemClock;
 use crate::ecs::{Access, PipelineContext, Ref, StepResult, System, World};
 
 use crate::protocol::FrameTime;
@@ -40,6 +41,7 @@ impl FpsCounterSystem {
 impl System for FpsCounterSystem {
     fn access(&self) -> Access {
         Access::new()
+            .on_clock(SystemClock::Frame)
             .writes_components(crate::component_mask![TextLabel])
             .reads_resources(crate::resource_mask![crate::ecs::EntityById, FrameTime])
     }

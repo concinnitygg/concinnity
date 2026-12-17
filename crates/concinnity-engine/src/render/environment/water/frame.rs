@@ -4,7 +4,7 @@
 
 use crate::environment::planet::{LocalFrame, Rebase};
 use crate::environment::water::WaterBody;
-use crate::protocol::SimTiming;
+use crate::protocol::SimBlend;
 use crate::render::environment::grass::map_then;
 use crate::render::uniforms::WaterParams;
 use crate::render::uniforms::grass::GRASS_IDENTITY_MAP;
@@ -101,8 +101,8 @@ impl WaterMotion {
 /// The instant the world's water is drawn at: the simulated instant the
 /// frame's blended poses show. Whatever floats is drawn on the surface it was
 /// simulated against, and the water moves only while the simulation does.
-pub fn water_time(timing: &SimTiming) -> f64 {
-    timing.drawn_time()
+pub fn water_time(blend: &SimBlend) -> f64 {
+    blend.drawn_time
 }
 
 #[cfg(test)]

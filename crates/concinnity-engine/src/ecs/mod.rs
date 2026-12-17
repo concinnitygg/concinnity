@@ -85,7 +85,7 @@ mod tests;
 // The storage primitives. `Column`, `Entities`, `JoinIndex` and `AtomicTick`
 // are named by the expansion of `define_component_storage!`, so they are public
 // here for every crate that expands it.
-pub use access::Access;
+pub use access::{Access, SystemClock};
 pub use column::{Column, ColumnTicks};
 pub use declare::EXTENSION_COMPONENT_BASE;
 pub use entity::{Entities, Entity};

@@ -211,6 +211,12 @@ impl GraphicsSystem {
 }
 
 impl System for GraphicsSystem {
+    fn access(&self) -> concinnity_engine::ecs::Access {
+        concinnity_engine::ecs::Access::new()
+            .exclusive()
+            .on_clock(concinnity_engine::ecs::SystemClock::Frame)
+    }
+
     fn init(&mut self, ctx: &mut PipelineContext<'_>) {
         if self.try_init(ctx).is_none() {
             self.failed = true;

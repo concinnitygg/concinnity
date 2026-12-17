@@ -7,6 +7,7 @@ use crate::components::{
     Pickup, PropCollider, PropColliderShape, VolumeEvent, WakeRequest,
 };
 use crate::ecs::{Ref, SkinnedMeshHandle, World};
+use crate::simulation::controller::MoveCommand;
 use crate::simulation::physics::LayerMask;
 use crate::simulation::physics::capacity::{record_of, scan_counts};
 
@@ -51,9 +52,6 @@ fn controlled_camera() -> Camera3D {
         yaw: 0.0,
         pitch: 0.0,
         up: [0.0, 1.0, 0.0],
-        desired_move: [0.0; 3],
-        jump_requested: false,
-        interact_requested: false,
         controller: Some(CameraController::default()),
     }
 }
@@ -262,6 +260,9 @@ fn a_tracked_camera_reaches_the_end_of_its_track_through_frame_moves() {
         }
         world.insert_resource(SimTiming {
             ticks,
+            ..Default::default()
+        });
+        world.insert_resource(crate::protocol::SimBlend {
             alpha,
             ..Default::default()
         });
@@ -292,14 +293,24 @@ fn ball_dynamics() -> BodyDynamics {
     }
 }
 
-// A camera looking down -Z with the interact field latched on, so the
-// PhysicsSystem (which reads Camera3D.interact_requested) triggers a pickup.
-fn interacting_camera(position: [f32; 3]) -> Camera3D {
-    Camera3D {
-        interact_requested: true,
+// A camera looking down -Z with an interact press waiting in the player's
+// command, so the next PhysicsSystem tick triggers a pickup.
+fn interacting_camera(world: &mut World, position: [f32; 3]) {
+    world.push(Camera3D {
         controller: None,
         position,
         ..controlled_camera()
+    });
+    press(world, false, true);
+}
+
+// Sample a press into the player's command, as the camera controller would.
+fn press(world: &mut World, jump: bool, interact: bool) {
+    if world.resource::<MoveCommand>().is_none() {
+        world.insert_resource(MoveCommand::default());
+    }
+    if let Some(command) = world.resource_mut::<MoveCommand>() {
+        command.sample([0.0; 3], jump, interact);
     }
 }
 
@@ -375,13 +386,18 @@ fn zero_tick_frames_blend_between_the_last_two_ticks() {
     let mut physics = PhysicsSystem::new(&PhysicsConfig::default());
     physics.init(&mut world.context());
 
-    let tick = |ticks, alpha| SimTiming {
-        ticks,
-        tick_dt: SimTiming::TICK_DT,
-        alpha,
-        ..Default::default()
+    let tick = |world: &mut World, ticks, alpha| {
+        world.insert_resource(SimTiming {
+            ticks,
+            tick_dt: SimTiming::TICK_DT,
+            ..Default::default()
+        });
+        world.insert_resource(crate::protocol::SimBlend {
+            alpha,
+            ..Default::default()
+        });
     };
-    world.insert_resource(tick(1, 1.0));
+    tick(&mut world, 1, 1.0);
     physics.step(&mut world.context());
     let y_prev = world.get::<Transform>(entity).unwrap().position[1];
     physics.step(&mut world.context());
@@ -389,7 +405,7 @@ fn zero_tick_frames_blend_between_the_last_two_ticks() {
     assert!(y_curr < y_prev, "the body falls tick over tick");
 
     // No tick, alpha 0: the write-back returns to the previous tick's pose.
-    world.insert_resource(tick(0, 0.0));
+    tick(&mut world, 0, 0.0);
     physics.step(&mut world.context());
     let y_alpha0 = world.get::<Transform>(entity).unwrap().position[1];
     assert!(
@@ -398,7 +414,7 @@ fn zero_tick_frames_blend_between_the_last_two_ticks() {
     );
 
     // No tick, alpha 0.5: halfway between the two ticks.
-    world.insert_resource(tick(0, 0.5));
+    tick(&mut world, 0, 0.5);
     physics.step(&mut world.context());
     let y_mid = world.get::<Transform>(entity).unwrap().position[1];
     let expected = f32::midpoint(y_prev, y_curr);
@@ -425,7 +441,6 @@ fn tick_grouping_does_not_change_the_outcome() {
             world.insert_resource(SimTiming {
                 ticks,
                 tick_dt: SimTiming::TICK_DT,
-                alpha: 1.0,
                 ..Default::default()
             });
             physics.step(&mut world.context());
@@ -486,7 +501,7 @@ fn pickup_sets_held_tag() {
     let mut world = World::new();
     let carriable = spawn_prop(&mut world, id, [0.0, 1.0, -2.0], true);
     make_dynamic(&mut world, carriable);
-    world.push(interacting_camera([0.0, 1.0, 0.0]));
+    interacting_camera(&mut world, [0.0, 1.0, 0.0]);
 
     let mut physics = PhysicsSystem::new(&PhysicsConfig::default());
     physics.init(&mut world.context());
@@ -740,6 +755,174 @@ fn a_rig_capsule_spawned_on_the_floor_neither_sinks_nor_rises() {
     );
 }
 
+// A rig standing on the floor, with nothing steering it.
+fn standing_rig(world: &mut World) {
+    world.push(CharacterRig::new(
+        SkinnedMeshHandle::new(1),
+        crate::gfx::render_types::SkinnedIndex(0),
+        crate::transform::IDENTITY,
+        0.6,
+        0.3,
+    ));
+}
+
+// Publish a frame of `ticks` fixed ticks drawn `alpha` of the way through
+// the last.
+fn frame_clocks(world: &mut World, ticks: u32, alpha: f32) {
+    let timing = SimTiming {
+        ticks,
+        tick_dt: SimTiming::TICK_DT,
+        ..Default::default()
+    };
+    world.insert_resource(timing);
+    world.insert_resource(crate::protocol::SimBlend::new(&timing, alpha));
+}
+
+fn the_rig(world: &mut World) -> CharacterRig {
+    world
+        .context()
+        .query::<CharacterRig>()
+        .next()
+        .cloned()
+        .expect("the rig is there")
+}
+
+// The rig is drawn facing between its last two ticks, so it turns smoothly
+// on frames that run no tick.
+#[test]
+fn zero_tick_frames_draw_the_rig_facing_between_ticks() {
+    let mut world = World::new();
+    standing_rig(&mut world);
+    if let Some(rig) = world.context().query_mut::<CharacterRig>().next() {
+        rig.steer = crate::components::RigSteer {
+            heading: [1.0, 0.0, 0.0],
+            turn_speed: 6.0,
+            ..Default::default()
+        };
+    }
+    let mut physics = PhysicsSystem::new(&PhysicsConfig::default());
+    physics.init(&mut world.context());
+
+    frame_clocks(&mut world, 1, 1.0);
+    physics.step(&mut world.context());
+    let previous = the_rig(&mut world).yaw;
+    physics.step(&mut world.context());
+    let rig = the_rig(&mut world);
+    assert!(previous < 0.0 && rig.yaw < previous, "the rig turns");
+    assert_eq!(rig.drawn_yaw, rig.yaw, "alpha 1 draws the last tick");
+
+    frame_clocks(&mut world, 0, 0.0);
+    physics.step(&mut world.context());
+    let rig = the_rig(&mut world);
+    assert!(
+        (rig.drawn_yaw - previous).abs() < 1e-6,
+        "alpha 0 draws the previous tick's facing: {}",
+        rig.drawn_yaw
+    );
+    assert!(rig.moved, "a new drawn facing marks the render follow");
+
+    frame_clocks(&mut world, 0, 0.5);
+    physics.step(&mut world.context());
+    let rig = the_rig(&mut world);
+    let midpoint = f32::midpoint(previous, rig.yaw);
+    assert!(
+        (rig.drawn_yaw - midpoint).abs() < 1e-6,
+        "alpha 0.5 draws the midpoint: {} vs {midpoint}",
+        rig.drawn_yaw
+    );
+}
+
+// Root motion published on a frame that runs no tick waits for the next
+// tick, so the rig travels the whole of it at any frame rate.
+#[test]
+fn root_motion_carries_across_frames_with_no_tick() {
+    let travel = |frames: &[u32]| -> f32 {
+        let mut world = World::new();
+        standing_rig(&mut world);
+        let mut physics = PhysicsSystem::new(&PhysicsConfig::default());
+        physics.init(&mut world.context());
+        for &ticks in frames {
+            world
+                .context()
+                .events_mut::<crate::components::RootMotionEvent>()
+                .send(crate::components::RootMotionEvent {
+                    target: SkinnedMeshHandle::new(1),
+                    delta: [0.05, 0.0, 0.0],
+                });
+            frame_clocks(&mut world, ticks, 1.0);
+            physics.step(&mut world.context());
+        }
+        the_rig(&mut world).position[0]
+    };
+
+    let alternating: Vec<u32> = (0..20).map(|i| i % 2).collect();
+    let every_frame = travel(&[1; 20]);
+    assert!((every_frame - 1.0).abs() < 1e-3, "{every_frame}");
+    let alternating = travel(&alternating);
+    assert!(
+        (alternating - every_frame).abs() < 1e-5,
+        "{alternating} vs {every_frame}"
+    );
+}
+
+// A rig moved from outside drops the root motion still waiting for a tick,
+// so the move lands exactly where it was put.
+#[test]
+fn a_snapped_rig_drops_its_pending_root_motion() {
+    let mut world = World::new();
+    standing_rig(&mut world);
+    let mut physics = PhysicsSystem::new(&PhysicsConfig::default());
+    physics.init(&mut world.context());
+    frame_clocks(&mut world, 1, 1.0);
+    physics.step(&mut world.context());
+
+    world
+        .context()
+        .events_mut::<crate::components::RootMotionEvent>()
+        .send(crate::components::RootMotionEvent {
+            target: SkinnedMeshHandle::new(1),
+            delta: [0.5, 0.0, 0.0],
+        });
+    frame_clocks(&mut world, 0, 1.0);
+    physics.step(&mut world.context());
+    if let Some(rig) = world.context().query_mut::<CharacterRig>().next() {
+        rig.position[0] = 4.0;
+    }
+    frame_clocks(&mut world, 1, 1.0);
+    physics.step(&mut world.context());
+    let x = the_rig(&mut world).position[0];
+    assert!((x - 4.0).abs() < 1e-4, "{x}");
+}
+
+// Resetting the player's motion stops its walk and its fall.
+#[test]
+fn reset_player_motion_brings_the_player_to_rest() {
+    let mut world = World::new();
+    world.push(RigidBody {
+        jump_height: 1.0,
+        ..RigidBody::default()
+    });
+    world.push(controlled_camera());
+    world.insert_resource(MoveCommand::default());
+    if let Some(command) = world.resource_mut::<MoveCommand>() {
+        command.sample([0.0, 0.0, -5.0], true, false);
+    }
+    let mut physics = PhysicsSystem::new(&PhysicsConfig::default());
+    physics.init(&mut world.context());
+    for _ in 0..5 {
+        physics.step(&mut world.context());
+    }
+    let player = physics.player.as_ref().expect("a capsule");
+    assert!(
+        player.walk[2] < 0.0 && player.vy > 0.0,
+        "walking and rising"
+    );
+
+    physics.reset_player_motion();
+    let player = physics.player.as_ref().expect("a capsule");
+    assert_eq!((player.walk, player.vy), ([0.0; 3], 0.0));
+}
+
 // A hard landing publishes one ContactEvent naming the prop; resting
 // afterwards stays silent.
 #[test]
@@ -934,9 +1117,8 @@ fn a_grounded_player_jumps_and_lands() {
         jump_height: 1.0,
         ..RigidBody::default()
     });
-    let mut camera = controlled_camera();
-    camera.jump_requested = true;
-    world.push(camera);
+    world.push(controlled_camera());
+    press(&mut world, true, false);
 
     let mut physics = PhysicsSystem::new(&PhysicsConfig::default());
     physics.init(&mut world.context());
@@ -952,10 +1134,7 @@ fn a_grounded_player_jumps_and_lands() {
         "the jump did not lift the capsule: {launched}"
     );
 
-    // Stop asking, and let it come back down.
-    for camera in world.context().query_mut::<Camera3D>() {
-        camera.jump_requested = false;
-    }
+    // The press was taken, so it comes back down.
     for _ in 0..240 {
         physics.step(&mut world.context());
     }
@@ -981,7 +1160,7 @@ fn interacting_twice_picks_up_then_throws_the_prop() {
     let mut world = World::new();
     let carriable = spawn_prop(&mut world, id, [0.0, 1.0, -2.0], true);
     make_dynamic(&mut world, carriable);
-    world.push(interacting_camera([0.0, 1.0, 0.0]));
+    interacting_camera(&mut world, [0.0, 1.0, 0.0]);
 
     let mut physics = PhysicsSystem::new(&PhysicsConfig::default());
     physics.init(&mut world.context());
@@ -990,7 +1169,8 @@ fn interacting_twice_picks_up_then_throws_the_prop() {
     assert_eq!(world.context().query::<Held>().count(), 1, "picked up");
     assert!(physics.held.is_some());
 
-    // The camera is still asking, so the next step is the drop.
+    // A second press is the drop.
+    press(&mut world, false, true);
     physics.step(&mut world.context());
     assert!(physics.held.is_none(), "the prop was not released");
     assert_eq!(

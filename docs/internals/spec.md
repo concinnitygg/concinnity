@@ -1109,18 +1109,36 @@ accumulator -= ticks * TICK_DT
 alpha       = clamp(accumulator / TICK_DT, 0, 1)
 ```
 
-Two resources are published each frame:
+Three resources are published each frame:
 
-| Resource       | Field     | Meaning                                                                                                              |
-| -------------- | --------- | -------------------------------------------------------------------------------------------------------------------- |
-| Sim timing     | `ticks`   | Fixed steps the simulation systems run this frame.                                                                   |
-|                | `tick_dt` | Seconds per step (1/60).                                                                                             |
-|                | `alpha`   | Accumulator remainder as a fraction of a tick; blends previous and current simulated state for render transforms.   |
-| Frame time     | `dt`      | Real seconds since the previous frame, still measured while the world is paused.                                     |
-|                | `elapsed` | Monotonic seconds since the app started.                                                                             |
+| Resource   | Field        | Meaning                                                                            |
+| ---------- | ------------ | ---------------------------------------------------------------------------------- |
+| Sim timing | `ticks`      | Fixed steps the simulation systems run this frame.                                 |
+|            | `tick_dt`    | Seconds per step (1/60).                                                           |
+|            | `time`       | Simulated seconds once this frame's ticks have run.                                |
+| Sim blend  | `alpha`      | Accumulator remainder as a fraction of a tick; blends previous and current state.  |
+|            | `drawn_time` | The simulated instant the frame's blended poses show.                              |
+|            | `ticks`      | Ticks run since the previous frame, for presentation that tracks how far it moved. |
+| Frame time | `dt`         | Real seconds since the previous frame, still measured while the world is paused.   |
+|            | `elapsed`    | Monotonic seconds since the app started.                                           |
 
-Presentation systems (animation, cameras, HUDs, fades) accumulate their own
-clocks from frame time; simulation systems consume ticks.
+**Clocks.** Every system that reads time declares the clock it steps on beside
+its access masks. A _tick_ system (physics, behaviors, sky rotation, the planet
+frame, water spray, camera tracks) advances its state in the frame's fixed ticks
+and reads sim timing, never frame time. A _frame_ system (input, camera
+controllers, animation, story, audio, UI, HUDs, the renderer) advances once per
+frame on frame time and reads no sim timing. Either may read the sim blend: frame
+systems to show state between ticks, tick systems to write the blended poses they
+hand to rendering. Unit tests over the system tables check each system's
+declared clock against the resources it declares.
+
+**Input.** Window input is sampled once per frame. Controllers turn each sample
+into intent (a walk velocity, a facing, jump and interact presses) and leave the
+simulation to act on it in its ticks: smoothing a walk, turning a character and
+easing its speed all step by `tick_dt`. Held state applies to every tick from the
+first one after its sample; a press applies to that first tick only, and waits
+through frames that run no tick. Camera look stays per frame. The same input
+timeline therefore simulates identically at any frame rate.
 
 **Hitch clamping.** At most 5 ticks run in one frame; accumulated time past that
 is dropped, so a long hitch degrades to slow motion instead of a tick spiral.
@@ -1299,8 +1317,10 @@ next       = wait_until + target_interval
 
 When the previous deadline is still ahead, the cap is met exactly with no drift.
 When it has passed (an overrunning frame), the deadline resets to now, so a slow
-frame never triggers a catch-up burst. A cap change clears the deadline. The cap
-is the only limit the pacer applies; a menu view runs at it like any other frame.
+frame never triggers a catch-up burst. A cap change clears the deadline. A menu
+view runs at the cap like any other frame. A minimized window is held to at most
+30 fps whatever the cap, which idles the GPU while every frame's ticks still fit
+under the per-frame tick limit, so the world keeps running at full speed.
 
 ---
 

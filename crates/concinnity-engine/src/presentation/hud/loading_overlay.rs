@@ -5,6 +5,7 @@
 //! before `UiInputSystem` (its screen commands apply the same tick); the elements
 //! it writes are drawn by the next overlay build, like every HUD system.
 
+use crate::ecs::SystemClock;
 use crate::ecs::{Access, PipelineContext, Ref, StepResult, System, World};
 
 use crate::protocol::{FrameTime, ScreenStack};
@@ -143,6 +144,7 @@ impl LoadingOverlaySystem {
 impl System for LoadingOverlaySystem {
     fn access(&self) -> Access {
         Access::new()
+            .on_clock(SystemClock::Frame)
             .writes_components(crate::component_mask![Sprite, TextLabel])
             .reads_resources(crate::resource_mask![
                 crate::ecs::EntityById,

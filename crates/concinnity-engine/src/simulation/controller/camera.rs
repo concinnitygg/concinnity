@@ -1,19 +1,23 @@
 //! First-person / fly-through camera controller. An internal system (not a
 //! declarable asset): `World::start` constructs one when the world has a
 //! `Camera3D` whose `controller` is set, reading that controller's config. It
-//! turns mouse/keyboard input into a `Camera3D` orientation and a movement
-//! intent for the player's `RigidBody`.
+//! turns mouse/keyboard input into a `Camera3D` orientation and the
+//! [`MoveCommand`] the physics ticks walk the player by.
 
 use alloc::vec::Vec;
 
 use crate::components::{
     Camera3D, CameraController, ControlsCommand, FrameInput, InteractEvent, Interactable, Transform,
 };
-use crate::ecs::{Access, Entity, EventCursor, PipelineContext, StepResult, System};
+use crate::ecs::{Access, Entity, EventCursor, PipelineContext, StepResult, System, SystemClock};
 use crate::environment::planet::{FrameRebases, RebaseCursor};
 use crate::gfx::camera;
 use crate::protocol::FrameTime;
+use crate::simulation::controller::MoveCommand;
 use concinnity_core::math;
+
+// Seconds for the free-fly velocity to close half the gap to its target.
+const FLY_HALF_LIFE: f32 = 0.08;
 
 // Reach distance for interacting with a Prop, in world units.
 const INTERACT_REACH: f32 = 3.0;
@@ -35,8 +39,9 @@ pub struct Camera3DSystem {
     player_radius: f32,
     bounds_min: [f32; 3],
     bounds_max: [f32; 3],
-    // smoothed horizontal velocity; lerped toward the target each tick so
-    // WASD movement accelerates and decelerates instead of snapping
+    // Smoothed free-fly velocity, eased toward the target each frame so
+    // movement accelerates and decelerates instead of snapping. A walker's
+    // velocity is eased in the physics ticks instead.
     velocity: [f32; 3],
     // Interactable entities (those carrying the Interactable tag), collected at
     // init so step() rotates only their Transforms on interact.
@@ -74,10 +79,8 @@ impl Camera3DSystem {
         }
     }
 
-    /// Zero the smoothed movement velocity. Called when an external source (the
-    /// cn run -f `camera-set` command) teleports the camera, so free-fly velocity
-    /// integration does not drift the new pose on the next step. Only reached
-    /// from the dev tooling crate's debug drive, hence dead in a `--lib` build.
+    /// Zero the smoothed free-fly velocity, so a camera an external source
+    /// placed does not drift from the new pose on the next step.
     pub fn reset_velocity(&mut self) {
         self.velocity = [0.0; 3];
     }
@@ -96,7 +99,8 @@ impl System for Camera3DSystem {
                 FrameTime,
                 FrameRebases
             ])
-            .writes_resources(crate::resource_mask![InteractEvent])
+            .writes_resources(crate::resource_mask![InteractEvent, MoveCommand])
+            .on_clock(SystemClock::Frame)
     }
 
     fn init(&mut self, ctx: &mut PipelineContext<'_>) {
@@ -109,6 +113,7 @@ impl System for Camera3DSystem {
         );
 
         self.rebases = RebaseCursor::at(ctx.resource::<FrameRebases>());
+        ctx.insert_resource(MoveCommand::default());
 
         // Collect interact targets: every entity carrying the Interactable tag.
         self.interactable_entities = ctx
@@ -159,6 +164,7 @@ impl System for Camera3DSystem {
             .clamp(0.0, 0.1);
 
         // update every Camera3D in the world (normally exactly one)
+        let mut walk = None;
         for camera in ctx.query_mut::<Camera3D>() {
             // A live FOV change (settings-menu slider) applies to the camera's
             // projection on the next rendered frame.
@@ -230,21 +236,16 @@ impl System for Camera3DSystem {
                 target[2] += up[2] * lift;
             }
 
-            // Exponential decay toward target, time-correct so frame rate does not
-            // affect the feel. half_life controls how quickly speed builds/drops.
-            let half_life = 0.08_f32; // seconds to reach ~50% of target speed
-            let decay = 1.0 - math::half_life_decay(dt, half_life);
-            self.velocity[0] += (target[0] - self.velocity[0]) * decay;
-            self.velocity[1] += (target[1] - self.velocity[1]) * decay;
-            self.velocity[2] += (target[2] - self.velocity[2]) * decay;
-
             if self.free_fly {
                 // Apply directly; no PhysicsSystem, no bounds, no gravity.
-                camera.position[0] += self.velocity[0] * dt;
-                camera.position[1] += self.velocity[1] * dt;
-                camera.position[2] += self.velocity[2] * dt;
-                camera.desired_move = [0.0; 3];
-                camera.jump_requested = false;
+                // Exponential decay toward the target, time-correct so the
+                // frame rate does not change the feel.
+                let decay = 1.0 - math::half_life_decay(dt, FLY_HALF_LIFE);
+                for axis in 0..3 {
+                    self.velocity[axis] += (target[axis] - self.velocity[axis]) * decay;
+                    camera.position[axis] += self.velocity[axis] * dt;
+                }
+                walk = Some([0.0; 3]);
             } else {
                 // soft containment: pull the camera back inside the bounds box.
                 // PhysicsSystem owns the position, so this is a one-frame-lagged
@@ -255,16 +256,19 @@ impl System for Camera3DSystem {
                 camera.position[2] =
                     camera.position[2].clamp(self.bounds_min[2] + r, self.bounds_max[2] - r);
 
-                // hand the movement intent to PhysicsSystem, which resolves it
-                // against the world and writes the final camera position back
-                camera.desired_move = self.velocity;
-                camera.jump_requested = input.jump;
+                // PhysicsSystem eases toward the walk in its ticks, resolves
+                // it against the world and writes the camera position back.
+                walk = Some(target);
             }
-            camera.interact_requested = input.interact;
 
             // write the view matrix as a fallback for worlds with no
             // PhysicsSystem; PhysicsSystem overwrites it once it has moved.
             camera.recompose_view();
+        }
+        if let Some(walk) = walk
+            && let Some(command) = ctx.resource_mut::<MoveCommand>()
+        {
+            command.sample(walk, !self.free_fly && input.jump, input.interact);
         }
 
         // interactable props: press the interact key while facing one to rotate
@@ -324,7 +328,7 @@ fn free_fly_lift(input: &FrameInput) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Camera3DSystem, free_fly_lift};
+    use super::{Camera3DSystem, MoveCommand, free_fly_lift};
     use crate::components::{Camera3D, CameraController, ControlsCommand, FrameInput};
     use crate::ecs::World;
 
@@ -338,9 +342,6 @@ mod tests {
             yaw: 0.0,
             pitch: 0.0,
             up: [0.0, 1.0, 0.0],
-            desired_move: [0.0; 3],
-            jump_requested: false,
-            interact_requested: false,
             controller,
         }
     }
@@ -422,8 +423,8 @@ mod tests {
     }
 
     // A grounded (non-free-fly) camera clamps its position back inside the
-    // bounds box and hands the movement intent + jump to PhysicsSystem instead
-    // of moving itself, driving the FPS-walker basis and commit branch.
+    // bounds box and hands the walk and the jump to PhysicsSystem instead of
+    // moving itself.
     #[test]
     fn fps_walker_clamps_bounds_and_hands_off_movement() {
         use crate::gfx::camera::view_matrix;
@@ -457,7 +458,19 @@ mod tests {
             "x clamped: {}",
             c.position[0]
         );
-        assert!(c.jump_requested, "jump intent handed off");
+        let command = world
+            .resource::<MoveCommand>()
+            .copied()
+            .expect("the controller publishes the command");
+        assert_eq!(
+            command,
+            MoveCommand {
+                walk: [0.0, 0.0, -5.0],
+                jump: true,
+                interact: false,
+            },
+            "the walk and the jump are handed off"
+        );
         assert_eq!(
             c.position[1], 2.0,
             "grounded walker leaves height to physics"
@@ -522,5 +535,120 @@ mod tests {
         sys.velocity = [1.0, -2.0, 3.0];
         sys.reset_velocity();
         assert_eq!(sys.velocity, [0.0; 3]);
+    }
+
+    // The same input timeline walks and jumps the player to the same place at
+    // 30, 60 and 120 fps: each sample applies from the first tick after it,
+    // even across a frame that runs no tick, and the walk eases in the fixed
+    // ticks.
+    #[test]
+    fn a_walk_and_a_jump_simulate_the_same_at_30_60_and_120_fps() {
+        use crate::components::{PhysicsConfig, RigidBody};
+        use crate::protocol::{FrameTime, SimBlend, SimTiming};
+        use alloc::vec::Vec;
+
+        const SAMPLES: usize = 40;
+
+        // The input sampled at the end of 30 fps frame `k`.
+        fn sample(k: usize) -> FrameInput {
+            FrameInput {
+                forward: (3..20).contains(&k),
+                right: (10..25).contains(&k),
+                jump: k == 5,
+                ..Default::default()
+            }
+        }
+
+        // Step frames running `pattern` ticks in turn, as many as run 80
+        // ticks, and record the eye after every two ticks.
+        let run = |pattern: &[u32]| -> Vec<[f32; 3]> {
+            let mut world = World::new();
+            world.add_component(PhysicsConfig::default());
+            world.add_component(RigidBody {
+                jump_height: 1.0,
+                ..RigidBody::default()
+            });
+            let mut cam = camera(Some(CameraController {
+                free_fly: false,
+                move_speed: 5.0,
+                ..CameraController::default()
+            }));
+            cam.position = [0.0, 1.7, 0.0];
+            world.add_component(cam);
+            start(&mut world);
+
+            let frames: Vec<u32> = pattern
+                .iter()
+                .copied()
+                .cycle()
+                .take(SAMPLES * pattern.len())
+                .collect();
+            // The frame that runs each tick.
+            let runs_tick: Vec<usize> = frames
+                .iter()
+                .enumerate()
+                .flat_map(|(frame, &n)| core::iter::repeat_n(frame, n as usize))
+                .collect();
+            // Sample `k` lands on the frame before the one that runs tick
+            // 2k + 2, the first tick of 30 fps frame k + 1.
+            let sample_on = |frame: usize| {
+                (0..SAMPLES).find(|&k| runs_tick.get(2 * k + 2) == Some(&(frame + 1)))
+            };
+
+            let mut eyes = Vec::new();
+            let mut held = FrameInput::default();
+            let mut ticks_run = 0;
+            for (frame, &ticks) in frames.iter().enumerate() {
+                // The frames between samples hold the last one's keys.
+                let input = match sample_on(frame) {
+                    Some(k) => sample(k),
+                    None => held.clone(),
+                };
+                held = FrameInput {
+                    jump: false,
+                    ..input.clone()
+                };
+                match world.query_mut::<FrameInput>().next() {
+                    Some(slot) => *slot = input,
+                    None => world.add_component(input),
+                }
+                ticks_run += ticks;
+                let timing = SimTiming {
+                    ticks,
+                    tick_dt: SimTiming::TICK_DT,
+                    time: f64::from(ticks_run) * f64::from(SimTiming::TICK_DT),
+                };
+                let alpha = if ticks == 0 { 0.5 } else { 1.0 };
+                world.insert_resource(timing);
+                world.insert_resource(SimBlend::new(&timing, alpha));
+                world.insert_resource(FrameTime {
+                    dt: SimTiming::TICK_DT * 2.0 / pattern.len() as f32,
+                    elapsed: 0.0,
+                });
+                world.step();
+                if ticks > 0 && ticks_run % 2 == 0 {
+                    eyes.push(world.query::<Camera3D>().next().unwrap().position);
+                }
+            }
+            eyes
+        };
+
+        let at_30 = run(&[2]);
+        assert_eq!(at_30, run(&[1, 1]), "60 fps");
+        assert_eq!(at_30, run(&[0, 1, 0, 1]), "120 fps");
+        let start = at_30[0];
+        let end = at_30[at_30.len() - 1];
+        assert!(
+            end[2] < start[2] - 1.0,
+            "walked forward: {start:?} -> {end:?}"
+        );
+        assert!(
+            end[0] > start[0] + 1.0,
+            "walked right: {start:?} -> {end:?}"
+        );
+        assert!(
+            at_30.iter().any(|eye| eye[1] > start[1] + 0.5),
+            "jumped: {at_30:?}"
+        );
     }
 }

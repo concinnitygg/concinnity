@@ -6,6 +6,7 @@
 //! the top-right of the window by the renderer (it owns the font metrics and
 //! live window size needed to right-align and stack them).
 
+use crate::ecs::SystemClock;
 use crate::ecs::{Access, PipelineContext, Ref, StepResult, System, World};
 
 use crate::protocol::FrameTime;
@@ -175,6 +176,7 @@ impl DebugHudSystem {
 impl System for DebugHudSystem {
     fn access(&self) -> Access {
         Access::new()
+            .on_clock(SystemClock::Frame)
             .reads_components(crate::component_mask![Camera3D])
             .writes_components(crate::component_mask![TextLabel])
             .reads_resources(crate::resource_mask![
@@ -512,9 +514,6 @@ mod tests {
             yaw: 0.5,
             pitch: -0.2,
             up: [0.0, 1.0, 0.0],
-            desired_move: [0.0; 3],
-            jump_requested: false,
-            interact_requested: false,
             controller: None,
         });
         world

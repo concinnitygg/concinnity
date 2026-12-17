@@ -66,6 +66,12 @@ impl SkyRotationSystem {
 }
 
 impl System for SkyRotationSystem {
+    fn access(&self) -> crate::ecs::Access {
+        crate::ecs::Access::new()
+            .exclusive()
+            .on_clock(crate::ecs::SystemClock::Tick)
+    }
+
     fn init(&mut self, ctx: &mut PipelineContext<'_>) {
         self.pivots = ctx
             .query_with_entity::<SkyRotation>()

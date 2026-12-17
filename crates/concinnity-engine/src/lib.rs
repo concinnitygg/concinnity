@@ -63,4 +63,4 @@ pub mod window;
 // The headless driver over a world and the trait any loop that runs one
 // implements, named at the crate root because they are the counterpart to
 // `ecs::World` rather than a corner of the module tree.
-pub use app::{App, Driver, TickAccumulator};
+pub use app::{App, Driver, FrameClocks, TickAccumulator};

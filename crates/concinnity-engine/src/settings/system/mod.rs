@@ -193,6 +193,12 @@ impl core::fmt::Debug for SettingsState {
 }
 
 impl System for SettingsSystem {
+    fn access(&self) -> crate::ecs::Access {
+        crate::ecs::Access::new()
+            .exclusive()
+            .on_clock(crate::ecs::SystemClock::Frame)
+    }
+
     // Hand the input system the controls the user stored, which it applies
     // before reading its first packet.
     fn init(&mut self, ctx: &mut PipelineContext<'_>) {

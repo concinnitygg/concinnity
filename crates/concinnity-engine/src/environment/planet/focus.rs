@@ -4,7 +4,7 @@
 use super::{PATCH_HALF_WIDTH, PlanetFrame, Rebase};
 use crate::components::{Camera3D, CameraProbe};
 use crate::ecs::PipelineContext;
-use crate::protocol::SimTiming;
+use crate::protocol::{SimBlend, SimTiming};
 use concinnity_core::math::narrow_f32;
 use concinnity_core::math::vec3::{add, length, scale, sub};
 
@@ -52,9 +52,9 @@ impl FocusMotion {
     }
 
     /// Count the ticks of a frame about to run.
-    pub(super) fn advance(&mut self, timing: &SimTiming) {
-        self.elapsed += narrow_f32(f64::from(timing.ticks)) + timing.alpha - self.alpha;
-        self.alpha = timing.alpha;
+    pub(super) fn advance(&mut self, timing: &SimTiming, blend: &SimBlend) {
+        self.elapsed += narrow_f32(f64::from(timing.ticks)) + blend.alpha - self.alpha;
+        self.alpha = blend.alpha;
     }
 
     /// Follow a move of the simulated frame.
@@ -95,12 +95,22 @@ mod tests {
     use crate::components::{Followed, Transform};
     use crate::ecs::World;
 
-    fn frame(ticks: u32, alpha: f32) -> SimTiming {
-        SimTiming {
-            ticks,
-            alpha,
-            ..SimTiming::default()
-        }
+    fn frame(ticks: u32, alpha: f32) -> (SimTiming, SimBlend) {
+        (
+            SimTiming {
+                ticks,
+                ..SimTiming::default()
+            },
+            SimBlend {
+                alpha,
+                ..SimBlend::default()
+            },
+        )
+    }
+
+    fn advance(motion: &mut FocusMotion, ticks: u32, alpha: f32) {
+        let (timing, blend) = frame(ticks, alpha);
+        motion.advance(&timing, &blend);
     }
 
     // A focus moving 2 m a tick along +X, drawn over `frames`.
@@ -109,7 +119,7 @@ mod tests {
         let mut ticks = 0;
         let mut at = [0.0; 3];
         for &(count, alpha) in frames {
-            motion.advance(&frame(count, alpha));
+            advance(&mut motion, count, alpha);
             ticks += count;
             at[0] = 2.0 * (narrow_f32(f64::from(ticks)) + alpha);
             motion.observe(at);
@@ -160,11 +170,11 @@ mod tests {
         for x in [0.0, 0.0, 0.0, 4.0, 4.0, 4.0] {
             motion.observe([x, 0.0, 0.0]);
             assert_eq!(motion.ahead([x, 0.0, 0.0], 10), [x, 0.0, 0.0]);
-            motion.advance(&frame(1, 0.0));
+            advance(&mut motion, 1, 0.0);
         }
         let (mut motion, at) = moved(&[(1, 0.0); 4]);
         for step in 1..5_u8 {
-            motion.advance(&frame(1, 0.0));
+            advance(&mut motion, 1, 0.0);
             let x = at[0] + 900.0 + 2.0 * f32::from(step);
             motion.observe([x, 0.0, 0.0]);
             assert!((motion.ahead([x, 0.0, 0.0], 10)[0] - x - 20.0).abs() < 1e-2);
@@ -212,7 +222,7 @@ mod tests {
             let ahead = motion.ahead(at, 10);
             assert!((ahead[2] - at[2] + 20.0).abs() < 1e-3, "{ahead:?}");
             assert!((ahead[0] - at[0]).abs() < 1e-3, "{ahead:?}");
-            motion.advance(&frame(1, 0.0));
+            advance(&mut motion, 1, 0.0);
             at[2] -= 2.0;
             motion.observe(at);
         }

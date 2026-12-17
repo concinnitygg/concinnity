@@ -118,3 +118,44 @@ fn initial_view_fires_its_cue() {
         .expect("world has an AudioSystem");
     assert_eq!(matched, 1, "the initial screen's cue should have matched");
 }
+
+// Every system the runtime's table builds declares the clock it steps on and
+// keeps to it, the renderer included.
+#[test]
+fn every_system_in_the_table_declares_its_clock() {
+    use concinnity_engine::components::{Camera3D, CameraController};
+    use concinnity_engine::ecs::SystemClock;
+    use concinnity_engine::protocol::clock_violation;
+    use concinnity_engine::render::backend::render_mode::RenderMode;
+
+    let mut world = World::new();
+    world.insert_resource(RenderMode::Rendered);
+    world.add_component(PhysicsConfig::default());
+    world.add_component(AudioEmitter::default());
+    world.add_component(Story::default());
+    world.add_component(FpsCounter::default());
+    world.add_component(Camera3D {
+        fov_y_degrees: 75.0,
+        near: 0.05,
+        view_distance: None,
+        view_matrix: [[0.0; 4]; 4],
+        position: [0.0; 3],
+        yaw: 0.0,
+        pitch: 0.0,
+        up: [0.0, 1.0, 0.0],
+        controller: Some(CameraController::default()),
+    });
+
+    let mut gated = Vec::new();
+    for entry in SYSTEMS.entries {
+        if let Some(system) = (entry.gate)(&world) {
+            let access = system.access();
+            assert_eq!(clock_violation(access), None, "{}", entry.name);
+            gated.push((entry.name, access.clock()));
+        }
+    }
+    assert!(
+        gated.contains(&("GraphicsSystem", Some(SystemClock::Frame))),
+        "{gated:?}"
+    );
+}

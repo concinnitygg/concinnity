@@ -7,7 +7,7 @@ use crate::ecs::PipelineContext;
 use crate::environment::planet::PlanetFrame;
 use crate::environment::sky::SkyOrientation;
 use crate::gfx::render_types::LightUniforms;
-use crate::protocol::SimTiming;
+use crate::protocol::SimBlend;
 use crate::render::environment::atmosphere::{
     AtmosphereFrame, AtmosphereSettings, DAYLIGHT_KNOTS, DaylightCurves, SeaLook, SurfaceBelow,
     SurfaceView, sun_light,
@@ -299,7 +299,7 @@ fn cloud_view(
         }
         None => [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
     };
-    let timing = ctx.resource::<SimTiming>().copied().unwrap_or_default();
+    let blend = ctx.resource::<SimBlend>().copied().unwrap_or_default();
     let camera_m: [f64; 3] = core::array::from_fn(|i| camera[i] - center[i]);
     let km = |meters: f64| narrow_f32(meters / 1000.0);
     let height = km(dvec3::length(camera_m)) - settings.bottom_radius;
@@ -311,7 +311,7 @@ fn cloud_view(
         to_fixed,
         camera_m,
         camera_pos: camera.map(narrow_f32),
-        time: timing.drawn_time(),
+        time: blend.drawn_time,
         heights: settings.cloud_heights(height, top, highest_ground),
     }
 }

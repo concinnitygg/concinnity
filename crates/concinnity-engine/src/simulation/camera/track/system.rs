@@ -6,7 +6,7 @@ use crate::ecs::{Entity, PipelineContext, StepResult, System, World};
 use crate::environment::planet::{FrameRebases, RebaseCursor};
 use crate::gfx::camera::view_axes;
 use crate::protocol::{HistoryResetCauses, PendingHistoryReset};
-use crate::protocol::{MenuActive, SimTiming};
+use crate::protocol::{MenuActive, SimBlend, SimTiming};
 use crate::simulation::camera::track::CameraTrackStatus;
 use crate::simulation::camera::track::carry::{CarryBlend, Filmed};
 use crate::simulation::camera::track::status::TrackPickup;
@@ -21,7 +21,7 @@ const FULL_TURN_DEG: f32 = 360.0;
 /// Runs on the fixed simulation clock rather than the frame delta, so the pose
 /// at a given track time is the same on every machine and two runs of one
 /// track are comparable. Each frame poses the camera between the last two
-/// steps by [`SimTiming::alpha`], the way physics blends its bodies, so the
+/// steps by [`SimBlend::alpha`](crate::protocol::SimBlend::alpha), the way physics blends its bodies, so the
 /// camera moves as far as the frame took rather than by whole steps. Frozen
 /// while a world-pausing screen is open.
 ///
@@ -336,6 +336,12 @@ impl CameraTrackSystem {
 }
 
 impl System for CameraTrackSystem {
+    fn access(&self) -> crate::ecs::Access {
+        crate::ecs::Access::new()
+            .exclusive()
+            .on_clock(crate::ecs::SystemClock::Tick)
+    }
+
     fn init(&mut self, ctx: &mut PipelineContext<'_>) {
         if let Some((entity, camera)) = ctx.query_with_entity::<Camera3D>().next() {
             self.camera = Some(entity);
@@ -419,7 +425,8 @@ impl System for CameraTrackSystem {
         let cut = timeline::cut_crossed(&self.travel, before, now)
             || timeline::cut_crossed(&self.turn, before, now)
             || (self.subject.is_some() && timeline::cut_crossed(&self.boom, before, now));
-        self.pose_seconds = pose_seconds(now, &timing, self.pose_seconds, cut);
+        let blend = ctx.resource::<SimBlend>().copied().unwrap_or_default();
+        self.pose_seconds = pose_seconds(now, timing.tick_dt, blend.alpha, self.pose_seconds, cut);
         if !self.carrying
             && !self.released
             && self.subject.is_some()
@@ -469,11 +476,11 @@ fn boom_eye(subject: [f32; 3], yaw: f32, pitch: f32, up: [f32; 3], boom: [f32; 3
 // step before `elapsed` to it. A frame whose steps crossed a cut shows the
 // step itself, so the jump lands on the frame that resets history, and the
 // pose never runs back across it after.
-fn pose_seconds(elapsed: f32, timing: &SimTiming, previous: f32, cut: bool) -> f32 {
+fn pose_seconds(elapsed: f32, tick_dt: f32, alpha: f32, previous: f32, cut: bool) -> f32 {
     if cut {
         return elapsed;
     }
-    let blended = elapsed - (1.0 - timing.alpha.clamp(0.0, 1.0)) * timing.tick_dt;
+    let blended = elapsed - (1.0 - alpha.clamp(0.0, 1.0)) * tick_dt;
     blended.max(previous)
 }
 
@@ -1011,6 +1018,9 @@ mod tests {
         world.context().insert_resource(SimTiming {
             ticks,
             tick_dt: SimTiming::TICK_DT,
+            ..Default::default()
+        });
+        world.context().insert_resource(SimBlend {
             alpha,
             ..Default::default()
         });

@@ -345,7 +345,6 @@ fn a_jump_is_taken_once_however_frames_group_their_ticks() {
     let frame = |ticks| SimTiming {
         ticks,
         tick_dt: SimTiming::TICK_DT,
-        alpha: 1.0,
         ..Default::default()
     };
     world.insert_resource(frame(0));
@@ -675,7 +674,6 @@ fn a_posed_body_moves_on_only_from_where_it_got_to() {
     let frame = |ticks| SimTiming {
         ticks,
         tick_dt: SimTiming::TICK_DT,
-        alpha: 1.0,
         ..Default::default()
     };
     let mut last_x = 0.0_f32;
@@ -776,7 +774,6 @@ fn roll_with(frames: &[u32]) -> ([f32; 3], [f32; 4], [f32; 3]) {
         world.insert_resource(SimTiming {
             ticks,
             tick_dt: SimTiming::TICK_DT,
-            alpha: 0.5,
             time,
         });
         physics.step(&mut world.context());
@@ -1051,7 +1048,6 @@ fn a_rolling_body_turns_kinematic_where_the_track_picks_it_up() {
         world.insert_resource(SimTiming {
             ticks: 1,
             tick_dt: SimTiming::TICK_DT,
-            alpha: 1.0,
             time: f64::from(frame + 1) * f64::from(SimTiming::TICK_DT),
         });
         physics.step(&mut world.context());

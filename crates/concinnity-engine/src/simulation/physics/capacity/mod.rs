@@ -135,7 +135,7 @@ pub(crate) struct DriverCapacities {
     pub(crate) new_props: usize,
     /// Character rig capsules.
     pub(crate) rigs: usize,
-    /// Root-motion displacements drained per frame.
+    /// Root-motion displacements waiting for a tick, one per rig.
     pub(crate) root_motions: usize,
     /// Contact hits drained per tick.
     pub(crate) contacts: usize,
