@@ -16,12 +16,6 @@ use serde_json::{Value, json};
 use super::{Activity, Adapter, Brief, SERVER_NAME, step};
 use crate::api::agent::scope::PROTECTED;
 
-// Its own tools the agent is given.
-const TOOLS: &str = "Read,Write,Edit,Glob,Grep";
-
-// The server's tools, as Claude names them.
-const SERVER_TOOLS: [&str; 5] = ["docs", "claim", "check", "ask", "done"];
-
 // The result subtype of a turn that went as it should.
 const SUCCESS: &str = "success";
 
@@ -96,7 +90,7 @@ impl Adapter for Claude {
         let system = dir.join(SYSTEM);
         write_private(&system, &brief.system)?;
         let settings = dir.join(SETTINGS);
-        write_private(&settings, &permissions())?;
+        write_private(&settings, &permissions(brief.role.tools()))?;
         let mut args: Vec<OsString> = [
             "-p",
             "--input-format",
@@ -115,10 +109,10 @@ impl Adapter for Claude {
             "stdio",
             "--strict-mcp-config",
             "--tools",
-            TOOLS,
         ]
         .map(OsString::from)
         .into();
+        args.push(brief.role.builtins().join(",").into());
         // `--restricted` ignores the user's settings, not these.
         for (flag, file) in [
             ("--mcp-config", mcp),
@@ -129,7 +123,8 @@ impl Adapter for Claude {
             args.push(file.into());
         }
         args.push("--max-budget-usd".into());
-        args.push(format!("{:.2}", brief.budget_usd).into());
+        // In whole cents, rounded down, so the cap never passes what is left.
+        args.push(format!("{:.2}", (brief.budget_usd * 100.0).floor() / 100.0).into());
         if let Some(model) = &brief.model {
             args.push("--model".into());
             args.push(model.into());
@@ -223,18 +218,20 @@ fn write_private(path: &Path, text: &str) -> io::Result<()> {
     crate::per_user::write_private(path, text.as_bytes())
 }
 
-// The settings that hold what it may run and write.
-fn permissions() -> String {
-    json!({ "permissions": { "allow": allowed(), "deny": denied() } }).to_string()
+// The settings that hold what it may run and write, given the server's
+// `tools`.
+fn permissions(tools: &[&str]) -> String {
+    json!({ "permissions": { "allow": allowed(tools), "deny": denied() } }).to_string()
 }
 
 // The tools the agent runs without asking: the server's. No rule allows a
 // write, so each one asks the server, which allows it where the task's claim
 // holds the file.
-fn allowed() -> Vec<String> {
-    SERVER_TOOLS
+fn allowed(tools: &[&str]) -> Vec<String> {
+    tools
+        .iter()
         .map(|tool| format!("mcp__{SERVER_NAME}__{tool}"))
-        .into()
+        .collect()
 }
 
 // Writes refused whatever else allows them: what the cook and a run write,
@@ -268,13 +265,13 @@ fn turn_error(subtype: &str, line: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+
     use std::fs;
 
     use concinnity_testing::TempTree;
 
     use super::*;
-    use crate::api::agent::scope::Scope;
+    use crate::api::agent::tools::Role;
 
     // Lines as Claude Code 2.1.347 wrote them, trimmed to the fields read.
     const INIT: &str = r#"{"type":"system","subtype":"init","tools":["Edit","Glob","Grep","Read","Write"],"apiKeySource":"none","permissionMode":"default"}"#;
@@ -292,20 +289,14 @@ mod tests {
         Claude::new(Path::new("/p"))
     }
 
-    fn brief(stories: &[&str]) -> Brief {
+    fn brief() -> Brief {
         Brief {
-            folder: PathBuf::from("/p"),
+            role: Role::Worker,
             system: "be brief".into(),
             tools_url: "http://127.0.0.1:8777/agent".into(),
             token: "t0k".into(),
             budget_usd: 0.5,
             model: Some("haiku".into()),
-            scope: Scope::with_stories(
-                stories
-                    .iter()
-                    .map(|s| (*s).to_string())
-                    .collect::<BTreeSet<_>>(),
-            ),
         }
     }
 
@@ -417,7 +408,7 @@ mod tests {
     #[test]
     fn it_runs_restricted_with_its_file_tools_and_the_servers_alone() {
         let dir = TempTree::new();
-        let args = args(&brief(&["story/intro.md"]), &dir);
+        let args = args(&brief(), &dir);
         for flag in [
             "--restricted",
             "--strict-mcp-config",
@@ -427,7 +418,7 @@ mod tests {
         }
         assert_eq!(after(&args, "--permission-prompts"), ["host"]);
         assert_eq!(after(&args, "--permission-prompt-tool"), ["stdio"]);
-        assert_eq!(after(&args, "--tools"), [TOOLS]);
+        assert_eq!(after(&args, "--tools"), ["Read,Write,Edit,Glob,Grep"]);
         assert_eq!(after(&args, "--max-budget-usd"), ["0.50"]);
         assert_eq!(after(&args, "--model"), ["haiku"]);
         let settings = json_at(after(&args, "--settings")[0]);
@@ -463,9 +454,29 @@ mod tests {
     }
 
     #[test]
+    fn the_coordinator_only_reads_and_plans() {
+        let dir = TempTree::new();
+        let mut brief = brief();
+        brief.role = Role::Coordinator;
+        let args = args(&brief, &dir);
+        assert_eq!(after(&args, "--tools"), ["Read,Glob,Grep"]);
+        let settings = json_at(after(&args, "--settings")[0]);
+        let allowed: Vec<String> =
+            serde_json::from_value(settings["permissions"]["allow"].clone()).unwrap();
+        assert_eq!(
+            allowed,
+            [
+                "mcp__concinnity__docs",
+                "mcp__concinnity__plan",
+                "mcp__concinnity__ask"
+            ]
+        );
+    }
+
+    #[test]
     fn the_token_and_the_brief_stay_off_the_command_line() {
         let dir = TempTree::new();
-        let mut brief = brief(&[]);
+        let mut brief = brief();
         brief.system = "x".repeat(40_000);
         let args = args(&brief, &dir);
         assert!(!args.iter().any(|a| a.contains("t0k") || a.contains("xxxx")));
@@ -482,7 +493,7 @@ mod tests {
 
     #[test]
     fn no_model_leaves_the_agents_own() {
-        let mut brief = brief(&[]);
+        let mut brief = brief();
         brief.model = None;
         let dir = TempTree::new();
         assert!(!args(&brief, &dir).iter().any(|a| a == "--model"));

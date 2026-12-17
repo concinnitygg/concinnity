@@ -1295,3 +1295,116 @@ p.strip.is-failed {
 .vendor-installed {
   color: var(--accent-bright);
 }
+
+/* A run's tasks, when it has several: a row of small cards over its line, the
+   task at work pulsing, red where the user must act or a task failed. */
+
+.tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.task-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-row > li {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.task-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 300px;
+  padding: 5px 12px 5px 10px;
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  font-size: 12.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.task-card.is-open {
+  border-color: var(--accent);
+}
+
+.task-card.is-pending,
+.task-card.is-skipped {
+  opacity: 0.6;
+}
+
+.task-card.is-asking,
+.task-card.is-failed {
+  border-color: rgba(242, 129, 127, 0.45);
+}
+
+/* The meta gives way long before the title does. */
+.task-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+
+.task-meta {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-faint);
+}
+
+.task-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.task-card.is-done .task-dot {
+  background: var(--accent-bright);
+}
+
+.task-card.is-asking .task-dot,
+.task-card.is-failed .task-dot {
+  background: var(--error);
+}
+
+.task-dot.is-live {
+  background: var(--accent);
+  box-shadow: 0 0 0 0 var(--accent-glow);
+  animation: strip-pulse 1.6s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-dot.is-live {
+    animation: none;
+  }
+}
+
+.task-said {
+  margin: 0;
+  color: var(--text);
+}
+
+.task-steps,
+.task-files {
+  font-size: 12.5px;
+}
+
+.task-files code {
+  color: var(--text);
+}

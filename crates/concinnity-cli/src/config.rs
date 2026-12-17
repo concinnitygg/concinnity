@@ -13,8 +13,9 @@ pub(crate) const FILE: &str = "config.json";
 /// The port the server listens on unless something names another.
 pub(crate) const DEFAULT_PORT: u16 = 8777;
 
-/// What one prompt's agent may spend unless the config says otherwise.
-pub(crate) const DEFAULT_AGENT_BUDGET_USD: f64 = 2.0;
+/// What one prompt's agents may spend together unless the config says
+/// otherwise.
+pub(crate) const DEFAULT_AGENT_BUDGET_USD: f64 = 3.0;
 
 /// The tool's settings, each at its default when the file leaves it out.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
@@ -32,9 +33,9 @@ pub(crate) struct ToolConfig {
     /// The `claude` program the page's agent runs, when it is not where it is
     /// looked for.
     pub(crate) claude_path: Option<PathBuf>,
-    /// The most one prompt's agent may spend, in US dollars.
+    /// The most one prompt's agents may spend together, in US dollars.
     pub(crate) agent_budget_usd: f64,
-    /// The model the page's agent runs, or its own default when unset.
+    /// The model the page's agents run, or their own default when unset.
     pub(crate) agent_model: Option<String>,
     /// The graphics API sessions render with, as `--graphics-api` names it.
     pub(crate) graphics_api: Option<String>,
@@ -149,7 +150,7 @@ pub(crate) const FIELDS: &[Field] = &[
     Field {
         name: "agent_budget_usd",
         label: "Budget per prompt",
-        description: "The most one prompt may spend, in US dollars.",
+        description: "The most one prompt's agents may spend together, in US dollars.",
         kind: FieldKind::Usd,
         live: true,
         section: Section::Agent,
@@ -157,7 +158,7 @@ pub(crate) const FIELDS: &[Field] = &[
     Field {
         name: "agent_model",
         label: "Model",
-        description: "The model the prompt runs, such as sonnet or haiku. Leave it empty for the agent's default.",
+        description: "The model the prompt's agents run, such as sonnet or haiku. Leave it empty for the agent's default.",
         kind: FieldKind::Text,
         live: true,
         section: Section::Agent,

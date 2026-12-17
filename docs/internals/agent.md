@@ -1,0 +1,258 @@
+# Page agent
+
+How a prompt typed on `cn serve`'s page turns into changes to a project: a
+coordinator agent plans the work, workers carry out its tasks one at a time,
+and the server owns everything in between. The code is
+`concinnity-cli/src/api/agent/`; its `mod.rs` lists the modules. The spec's
+[API](spec.md#262-api) section says how `/agent` is reached and guarded, and
+the [API reference](../user/api.md#page-agent) lists the agents' tools.
+
+The agents are programs the user installed and signed in to (only Claude Code,
+`claude`, today). The server starts, feeds and stops them; it runs no model
+loop of its own. Anything that is not judgment, such as scheduling, write
+checks, check and cook, undo, budget and the summary, is server code.
+
+## Modules
+
+| Module    | Does                                                                                          |
+| --------- | --------------------------------------------------------------------------------------------- |
+| `adapter` | The agent program's protocol: a `Brief` to a command line, messages in, `Activity` values out. |
+| `process` | The running program: spawn with the session child's guard, read its output, kill its tree.    |
+| `locate`  | Finds the program (`PATH`, else the config's `claude_path`) and whether it is signed in.      |
+| `runner`  | One prompt on its own thread: drives the coordinator and each worker over one event channel.  |
+| `prompt`  | The prompt's state as the page sees it (`RunView`), its tasks, replans, summary and spend.    |
+| `run`     | One agent's state (`Run`, shown as a `TaskView`): steps, said text, question, claim, files.   |
+| `plan`    | The coordinator's plan and its checks, and which later task owns a part.                      |
+| `brief`   | What each agent is told: system text and first message.                                       |
+| `outline` | The project as the coordinator is first shown it.                                             |
+| `tools`   | The MCP tools each role is offered at `/agent`, and their handlers.                           |
+| `claim`   | What each live task holds, granted all or nothing.                                            |
+| `area`    | Area names and folders, and making a new area.                                                |
+| `scope`   | What any agent may write at all.                                                              |
+| `check`   | The server's check and cook after a task, and who each problem goes to.                       |
+| `journal` | Undo, by the files' contents.                                                                 |
+| `history` | Each project's past prompts and the decisions kept from them.                                 |
+
+## A prompt, start to end
+
+One prompt is live at a time across the server, in a project folder the server
+knows, and never while an upload is going on.
+
+1. The server starts the **coordinator**. Its brief is the skill's coordinator
+   part, the decisions so far, the last five requests and how they ended, and
+   an outline of the project (`outline.rs`): each application, each area, and
+   per file its entries by type and its `$id`s, capped at 200 files and 400
+   ids. The outline saves the reads it would otherwise make.
+2. The coordinator reads what it needs and calls `plan` once, or `ask`s the
+   user first. A plan with no tasks carries an `answer`, which ends the prompt
+   done with that answer as its summary. A turn that ends with neither a plan
+   nor a question fails the prompt.
+3. The coordinator ends once its plan is in. The server runs the plan's tasks
+   in order, one at a time, each with a fresh **worker** (below).
+4. When the last task is done, the prompt is done. Its summary is the one
+   task's summary, or each task's title and summary in a line. Its decisions
+   are the workers', with repeats dropped. The coordinator has no closing turn.
+
+A task that fails starts a new coordinator, which may plan again (see
+[When a task fails](#when-a-task-fails)).
+
+## Roles and tools
+
+Each agent reaches its tools over MCP at `/agent` with a bearer token the
+server makes for that agent as it starts and drops once it ends or its input
+is closed (`Passes` in `runner.rs`), so a worker that has finished can reach
+nothing, let alone the next task's run. `admits` maps a live token to its
+role. `tools/list` and each call are filtered by role, so neither sees the
+other's tools, and MCP clients see none of them. The runner also numbers each
+agent it starts, and drops anything a program that is no longer the live one
+still writes.
+
+| Role        | Server tools                              | Built-in tools                        |
+| ----------- | ----------------------------------------- | ------------------------------------- |
+| Coordinator | `docs`, `plan`, `ask`                     | `Read`, `Glob`, `Grep`                |
+| Worker      | `docs`, `claim`, `check`, `ask`, `done`   | `Read`, `Write`, `Edit`, `Glob`, `Grep` |
+
+`Role` in `tools.rs` names both lists; the adapter writes the command line
+from them. Claude runs with `--restricted` (no shell, no web, the user's
+settings, plugins and hooks ignored, file tools confined to the project),
+`--strict-mcp-config` with only this server, and slash commands off.
+
+`ask` ends the agent's turn; the user's answer arrives as its next message, so
+no tool call waits on a person. A question from either agent takes the page's
+line.
+
+## The plan
+
+`plan` takes the whole plan in one call: `tasks`, each with `title` (what the
+user sees, 60 characters at most), `brief` (for its worker only), the parts it
+writes (`new_areas`, `areas`, `files`) and the `docs` pages its worker needs;
+or no tasks and an `answer`. `plan::check` checks it whole and refuses it whole
+with why, so the coordinator fixes it within the same turn:
+
+- at most 8 tasks, each with a title and a brief;
+- each task's parts pass `claim`'s own checks: names, paths, a new area's
+  folder free and an existing one there, one application for a new area;
+- no area or file belongs to two tasks of one prompt. Tasks of a prompt never
+  write the same file, so running them at once later is a scheduler change;
+- each docs page exists.
+
+## Areas and claims
+
+An area is a folder of authored content, `areas/<slug>/`, joined to the
+application by one `Include` of its index file `areas/<slug>/<slug>.jsonl`. It
+is named for what it holds (`market`, `lamps`) and outlives the task that made
+it, so a later prompt changes it in place. Every `$id` declared in an area's
+files starts with `<slug>.`, which the check enforces, so two tasks never
+define the same id. Files outside `areas/` (such as `app.jsonl`) are loose
+files.
+
+A task's claim is the areas and loose files it may write, each held whole and
+exclusively. It is granted when the task starts, all or nothing, and released
+when the task ends, however it ends. Granting a new area writes its empty index
+file, then appends its `Include` to the application's file, in that order, so
+the hot reload never walks an `Include` to a file that is not there yet.
+
+A worker calls `claim` only to hold more. That is granted at once, unless a
+task of the same prompt that has not run yet writes that part: then it is
+refused, naming that task, and the worker leaves it and says what it needs in
+its summary, which that task's brief carries.
+
+## Writes
+
+Every write a worker makes is asked of the server first: Claude runs with
+`--permission-prompts host --permission-prompt-tool stdio`, so each `Write` or
+`Edit` comes out as a permission request with its path, and the runner answers
+it. A write is allowed only when `scope` allows the file (a `.jsonl` file, or a
+story `.md` an application names, never what the tools write or a hidden
+entry) and the task's claim covers it. A refusal says why and names `claim`,
+and shows as a step. The coordinator is refused every write. Reads never ask.
+
+A task's files are the writes the server let through, plus the files it made
+for its new areas. A write the agent only tried is not the task's, so a user's
+save of a refused file is neither blamed nor undone.
+
+## Check and cook, per task
+
+When a worker calls `done`, the server checks each application with its
+includes (as `cn check` does) and sorts the problems:
+
+- A problem is the task's when it is new since the task began and in a file
+  the task wrote (an unlocated new one when the task wrote anything). These go
+  back to the worker as its next message, at most twice; then the task fails.
+- New problems in files the task did not write go back to it once, in case its
+  change caused them; after that they are noted as `elsewhere`.
+- Older problems are noted as `elsewhere` on the result and never sent.
+
+After a clean check, and only while nothing is left `elsewhere`, the server
+cooks each application with a child `cn cook`, using the cook's payload cache.
+A cook error carries no file, so it goes back to the worker that just wrote,
+within the same retries. A cook ends with Stop or after 15 minutes, which fails
+the task. Cooking after each task is what lets a cook error reach the worker
+that caused it.
+
+## When a task fails
+
+A task fails when its check still fails after its retries, its cook fails, its
+agent exits, its worker cannot be started (the project cannot be noted, its
+claim is refused), or the prompt runs out of budget. Its changes are put back at
+once, that task's alone, so the next task starts from the last good state. The
+put-back is all or none: if any file it changed has changed again since, such
+as one the user saved meanwhile, nothing is put back, and every file the task
+changed stays and is named.
+
+After a failure for any reason but the budget, a new coordinator starts, with
+the brief the first had and a fresh outline. Its first message carries the
+request, the user's latest answers to the prompt's agents, what each finished
+task did and changed, every failed task with why and the files whose changes
+could not be put back, and each task not run with its brief and what it
+writes; each list of files names the first 20, then counts the rest. What the
+first coordinator read and reasoned is not carried over. It calls `plan`
+again: the new tasks replace the ones not run, or an `answer` with no tasks
+ends the prompt failed. A prompt replans at most twice, then fails.
+
+Running out of budget is not planned around: the running task's changes are
+put back, the tasks not run are skipped, and the prompt fails at once. What
+the tasks before it did stays, for the prompt's Undo.
+
+## Budget and stopping
+
+`agent_budget_usd` in the tool's config (default $3) is per prompt, and every
+agent's spend adds up to it. Only one agent runs at a time, and each starts
+with what is left as its own cap, in whole cents rounded down
+(`--max-budget-usd`), so the program itself stops a turn that would pass it.
+That is why the coordinator ends once its plan is in, rather than waiting idle
+to be woken: a replan starts a new coordinator, capped by what the workers left,
+where an idle one would still hold the cap it started with. No agent starts
+when less than $0.05 is left; the prompt fails for its budget instead.
+
+The server also sums each spend an agent reports, at the end of each of its
+turns, and fails the prompt and kills its agents once the sum reaches the
+budget. Under a subscription login the spend is an estimate at list price, and
+the page marks it so.
+
+Stop kills every live process of the prompt at once and ends a cook in
+progress. The running task is marked stopped and the tasks not run skipped.
+Finished tasks' changes stay, and the prompt's Undo takes them back.
+
+## Undo and history
+
+Undo uses no git: a project need not be a repository. The journal
+(`journal.rs`) keeps content-addressed copies in the per-user folder. Before a
+task it hashes the authored files and stores the ones not already stored;
+after, it hashes again, and the difference is the task's record. A task's
+record is merged into its prompt's, keeping each file's earliest before and
+latest after. Undo of a prompt puts back the before contents, all or nothing,
+only where each file still matches its after contents; otherwise it refuses and
+names what changed since. Folders a prompt made are removed deepest first. The
+journal keeps the last 20 prompts.
+
+History (`history.rs`) keeps one record per prompt, the `RunView` with its
+tasks, in the per-user folder keyed by the project's path, so it never lands in
+the user's tree. It is saved after each task as well as at the end, and keeps
+the last 100 prompts; the page lists the last 20. While the prompt runs, the
+page shows it live instead of its record. A record saved mid-prompt that is
+read back once that prompt is gone, because the server stopped, reads as
+failed, with its running task failed, the tasks not run skipped, and what its
+finished tasks did undoable. What the running task wrote before the server
+stopped was never added to the journal, so Undo leaves it in place; and since
+Undo puts files back only where each still matches what the finished tasks
+left, it refuses when that task changed one of them since, such as `app.jsonl`,
+which gains an `Include` for each new area. A record from before coordinators
+reads as a prompt with no tasks.
+
+## What the page shows
+
+The page folds `agent` feed events in `apps/web/src/state/agent.ts`, keyed by
+prompt and revision, and draws them in `RunStatus.tsx`:
+
+- One line over the prompt bar: "Planning", then the running task ("Lamps (2
+  of 3) in areas/lamps") with its latest step; Stop while live, then the
+  summary, the spend, the files, Undo, and the problems noted elsewhere.
+- With two or more tasks, a row of task cards (`TaskCards.tsx`) over the line:
+  title, a state dot (muted while pending, pulsing while working, red while
+  asking or failed), the areas it writes and its spend. A card opens to its
+  latest steps, said text and changed files. A prompt with one task shows no
+  cards.
+- A question from either agent takes the line, with an answer field.
+
+Steps name files and asset types only. The page never shows a brief, the
+outline, the system text, the plan's JSON or any `.jsonl` text.
+
+## Adding an agent program
+
+A program plugs in as an `Adapter`: a coordinator and a worker are two briefs to
+the same adapter. It must offer streamed turns with later messages into the
+same context, MCP tools over HTTP with a header, a fixed built-in tool set it
+is confined to, a spend report and, for a worker, asking the host before each
+write. A coordinator writes nothing, so it is the easier role to port.
+
+## Changing it
+
+- A new tool: declare it in `AGENT_TOOLS` in `tools.rs`, add it to its roles in
+  `Role::tools`, and name it in the skill's role block
+  (`command/skill/SKILL.md`). Run `cargo xtask docs`.
+- What an agent is told: `brief.rs` for the messages, and the skill's
+  `{coordinator}` and `{worker}` blocks for the system text.
+- A new field the page shows: `prompt.rs` or `run.rs`, then `state/agent.ts`.
+- Tests: `runner.rs` drives a shell stand-in for both roles on Unix, so a flow
+  change is tested end to end without a model.

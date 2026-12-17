@@ -37,7 +37,7 @@ impl Agent {
         args: &[OsString],
         folder: &Path,
         output: Sender<E>,
-        wrap: fn(Output) -> E,
+        wrap: impl Fn(Output) -> E + Send + 'static,
     ) -> io::Result<Self> {
         let mut command = Command::new(program);
         command.args(args).current_dir(folder);

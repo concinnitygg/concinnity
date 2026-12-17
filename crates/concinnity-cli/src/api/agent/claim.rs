@@ -79,6 +79,31 @@ pub(in crate::api) struct Ask {
     pub(super) files: Vec<String>,
 }
 
+impl Ask {
+    /// The areas and files it names, each as `areas/NAME` or the file as the
+    /// project names it, folded to lowercase where file names ignore case.
+    pub(super) fn parts(&self) -> BTreeSet<String> {
+        let fold = |part: String| {
+            if FOLDS_CASE {
+                part.to_ascii_lowercase()
+            } else {
+                part
+            }
+        };
+        self.new_areas
+            .iter()
+            .chain(&self.areas)
+            .map(|a| format!("{AREAS}/{a}"))
+            .chain(
+                self.files
+                    .iter()
+                    .map(|f| project_file(f).unwrap_or_else(|| f.clone())),
+            )
+            .map(fold)
+            .collect()
+    }
+}
+
 /// A claim granted: all the task now holds, and the files the server wrote to
 /// make its new areas, which are the run's changes.
 #[derive(Debug, PartialEq, Eq)]
@@ -144,9 +169,19 @@ impl Claims {
         Ok(Granted { claim, wrote })
     }
 
-    /// Let go of what run `run`'s task holds.
-    pub(super) fn release(&self, run: &str) {
-        lock(&self.0).retain(|h| h.run != run);
+    /// Let go of what task `task` holds.
+    pub(super) fn release(&self, task: &str) {
+        lock(&self.0).retain(|h| h.run != task);
+    }
+
+    /// Let go of what every task of prompt `prompt` holds, its tasks being
+    /// numbered `PROMPT.N`.
+    pub(super) fn release_prompt(&self, prompt: &str) {
+        lock(&self.0).retain(|h| {
+            h.run
+                .strip_prefix(prompt)
+                .is_none_or(|rest| !rest.is_empty() && !rest.starts_with('.'))
+        });
     }
 
     /// What run `run`'s task holds.
@@ -241,9 +276,13 @@ fn project_file(file: &str) -> Option<String> {
 // project.
 const READERS: [&str; 3] = ["Read", "Glob", "Grep"];
 
-// `ask` as a claim, once each part of it may be held in the project at
-// `folder`.
-fn wanted(folder: &Path, ask: &Ask, scope: &Scope) -> Result<Claim, String> {
+/// `ask` as a claim, once each part of it may be held in the project at
+/// `folder`.
+///
+/// # Errors
+///
+/// Why a part of it may not be held, or that it names nothing.
+pub(super) fn wanted(folder: &Path, ask: &Ask, scope: &Scope) -> Result<Claim, String> {
     let mut claim = Claim::default();
     for (name, new) in ask
         .new_areas

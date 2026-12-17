@@ -29,7 +29,7 @@ use gate::{Gate, Holder};
 use peer::Peer;
 use token::Token;
 
-use super::agent::tools::AgentCalls;
+use super::agent::tools::{AgentCalls, Role};
 use super::agent::{AGENT_PATH, Agents};
 use super::console::announce;
 use super::console::config::LiveConfig;
@@ -89,9 +89,11 @@ pub(in crate::api) struct Services<E> {
     pub(in crate::api) config: Arc<LiveConfig>,
     pub(in crate::api) projects: Projects,
     pub(in crate::api) page: Arc<dyn Page>,
-    /// The page's prompt, whose live run's agent reaches `agent_tools`.
+    /// The page's prompt, whose live agents reach their tools here.
     pub(in crate::api) agents: Agents,
+    /// The tools a prompt's worker reaches, and its coordinator's.
     pub(in crate::api) agent_tools: Server<AgentCalls<Agents>>,
+    pub(in crate::api) coordinator_tools: Server<AgentCalls<Agents>>,
 }
 
 #[cfg(test)]
@@ -120,7 +122,8 @@ impl<E> Services<E> {
         Self {
             mcp,
             console,
-            agent_tools: agents.tools(),
+            agent_tools: agents.tools(Role::Worker),
+            coordinator_tools: agents.tools(Role::Coordinator),
             agents,
             feed,
             config,
@@ -266,14 +269,14 @@ impl<E: Executor> Router<E> {
             .and_then(|field| field.split_once(' '))
             .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
             .map(|(_, token)| token.trim());
-        if !token.is_some_and(|token| self.services.agents.admits(token)) {
+        let Some(role) = token.and_then(|token| self.services.agents.admits(token)) else {
             return write_text(
                 output,
                 401,
                 "WWW-Authenticate: Bearer\r\n",
-                "this needs the live run's token",
+                "this needs the live prompt's token",
             );
-        }
+        };
         if head.method != "POST" {
             return write_text(
                 output,
@@ -282,7 +285,11 @@ impl<E: Executor> Router<E> {
                 "the agent's tools take a POST",
             );
         }
-        super::transport::http::serve(&self.services.agent_tools, head, "", input, output)
+        let tools = match role {
+            Role::Coordinator => &self.services.coordinator_tools,
+            Role::Worker => &self.services.agent_tools,
+        };
+        super::transport::http::serve(tools, head, "", input, output)
     }
 
     // A request at `/mcp` from a token holder.
@@ -415,7 +422,8 @@ mod tests {
             config,
             projects: projects.clone(),
             page: Arc::new(shown.clone()),
-            agent_tools: agents.tools(),
+            agent_tools: agents.tools(Role::Worker),
+            coordinator_tools: agents.tools(Role::Coordinator),
             agents,
         };
         let page = Token::generate().unwrap();

@@ -90,6 +90,18 @@ pub(super) struct Recorded {
     pub(super) others: Vec<FileChange>,
 }
 
+/// What one task changed in the files its agent may write, which its run's
+/// record takes or which is put back.
+#[derive(Debug, Default)]
+pub(super) struct TaskRecord(Vec<Touched>);
+
+impl TaskRecord {
+    /// Whether the task changed nothing.
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 /// Why a run could not be undone.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum UndoError {
@@ -171,6 +183,7 @@ impl Journal {
     /// changed during the run outside what the agent may write, or by someone
     /// else, such as the user, and are only reported. `folders` are the
     /// project's folders before the run, which an undo leaves, empty or not.
+    #[cfg(test)]
     pub(super) fn record(
         &self,
         run: &str,
@@ -180,6 +193,21 @@ impl Journal {
         by_agent: impl Fn(&str) -> bool,
         scope: &Scope,
     ) -> io::Result<Recorded> {
+        let (task, recorded) = Self::task(before, after, folders, by_agent, scope);
+        self.keep(run, task)?;
+        Ok(recorded)
+    }
+
+    /// What one task of a run changed between `before` and `after`, as
+    /// [`Journal::record`] tells it apart, kept nowhere yet: the run's record
+    /// takes it, or it is put back.
+    pub(super) fn task(
+        before: &Snapshot,
+        after: &Snapshot,
+        folders: &BTreeSet<String>,
+        by_agent: impl Fn(&str) -> bool,
+        scope: &Scope,
+    ) -> (TaskRecord, Recorded) {
         let (mut agent, others): (Vec<Touched>, Vec<Touched>) = touched(before, after)
             .into_iter()
             .partition(|t| by_agent(&t.path));
@@ -189,12 +217,7 @@ impl Journal {
                 .map(str::to_string)
                 .collect();
         }
-        let undoable: Vec<&Touched> = agent.iter().filter(|t| scope.allows(&t.path)).collect();
-        if !undoable.is_empty() {
-            write_json(&self.record_path(run), &undoable)?;
-            self.prune()?;
-        }
-        let changes = |touched: Vec<Touched>| {
+        let changes = |touched: &[Touched]| {
             touched
                 .iter()
                 .map(|t| FileChange {
@@ -203,10 +226,53 @@ impl Journal {
                 })
                 .collect()
         };
-        Ok(Recorded {
-            agent: changes(agent),
-            others: changes(others),
-        })
+        let recorded = Recorded {
+            agent: changes(&agent),
+            others: changes(&others),
+        };
+        let undoable = agent
+            .into_iter()
+            .filter(|t| scope.allows(&t.path))
+            .collect();
+        (TaskRecord(undoable), recorded)
+    }
+
+    /// Add `task` to run `run`'s record: each file keeps its first before and
+    /// takes the task's after, and one back as it was is left out. Then let
+    /// the oldest runs go past the last few.
+    pub(super) fn keep(&self, run: &str, task: TaskRecord) -> io::Result<()> {
+        if task.0.is_empty() {
+            return Ok(());
+        }
+        let path = self.record_path(run);
+        let mut kept: Vec<Touched> = read_json(&path).unwrap_or_default();
+        for t in task.0 {
+            match kept.iter_mut().find(|k| k.path == t.path) {
+                Some(k) => k.after = t.after,
+                None => kept.push(t),
+            }
+        }
+        kept.retain(|t| match (&t.before, &t.after) {
+            (Some(b), Some(a)) => b.hash != a.hash,
+            (None, None) => false,
+            _ => true,
+        });
+        if kept.is_empty() {
+            drop(fs::remove_file(&path));
+            return Ok(());
+        }
+        write_json(&path, &kept)?;
+        self.prune()
+    }
+
+    /// Put back the files `task` changed under `root`, unless any of them
+    /// changed since. Returns the paths put back.
+    pub(super) fn put_back(
+        &self,
+        task: &TaskRecord,
+        root: &Path,
+    ) -> Result<Vec<String>, UndoError> {
+        self.restore(&task.0, root)
     }
 
     /// Put back the files run `run` changed under `root`, unless any of them
@@ -214,8 +280,16 @@ impl Journal {
     pub(super) fn undo(&self, run: &str, root: &Path) -> Result<Vec<String>, UndoError> {
         let record = self.record_path(run);
         let touched: Vec<Touched> = read_json(&record).ok_or(UndoError::Unknown)?;
+        let restored = self.restore(&touched, root)?;
+        fs::remove_file(record).map_err(|e| UndoError::Io(e.to_string()))?;
+        Ok(restored)
+    }
+
+    // Put back each of `touched` under `root`, all or none: none when any
+    // changed since or was too large to keep.
+    fn restore(&self, touched: &[Touched], root: &Path) -> Result<Vec<String>, UndoError> {
         let mut changed = Vec::new();
-        for t in &touched {
+        for t in touched {
             let now = current(&root.join(&t.path)).map_err(|e| UndoError::Io(e.to_string()))?;
             let after = t.after.as_ref().map(|entry| entry.hash.as_str());
             let unkept = t.before.as_ref().is_some_and(|entry| !entry.kept);
@@ -227,7 +301,7 @@ impl Journal {
             return Err(UndoError::Changed(changed));
         }
         let io = |e: io::Error| UndoError::Io(e.to_string());
-        for t in &touched {
+        for t in touched {
             let file = root.join(&t.path);
             if let Some(entry) = &t.before {
                 if let Some(parent) = file.parent() {
@@ -236,16 +310,18 @@ impl Journal {
                 fs::copy(self.blob(&entry.hash), &file).map_err(io)?;
             } else {
                 fs::remove_file(&file).map_err(io)?;
-                for folder in &t.made {
-                    // One that still holds something stays.
-                    if fs::remove_dir(root.join(folder)).is_err() {
-                        break;
-                    }
-                }
             }
         }
-        fs::remove_file(record).map_err(io)?;
-        Ok(touched.into_iter().map(|t| t.path).collect())
+        // The folders the files' runs made, deepest first, as one task may
+        // have made a folder that another's files went in. One that still
+        // holds something stays.
+        let mut made: Vec<&String> = touched.iter().flat_map(|t| &t.made).collect();
+        made.sort_by_key(|folder| std::cmp::Reverse(folder.matches('/').count()));
+        made.dedup();
+        for folder in made {
+            drop(fs::remove_dir(root.join(folder)));
+        }
+        Ok(touched.iter().map(|t| t.path.clone()).collect())
     }
 
     /// Whether run `run` can still be undone.

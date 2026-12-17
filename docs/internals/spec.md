@@ -2998,8 +2998,10 @@ server-sent events, `/open` asks the server to open its page in a browser, `/cla
 swaps the code the page was opened with for the page's token, `/upload` takes
 a file the page sends into one of its projects, under a size cap, and adds it to
 the project's application as `cn add` would, and `/agent` serves MCP over HTTP
-to the agent a prompt from the page runs, with only the tools that agent may
-call. `cn mcp` speaks
+to the agents a prompt from the page runs, each with only its role's tools: a
+coordinator that plans the prompt's tasks, and a worker per task that writes
+only what its task holds. [Page agent](agent.md) describes how a prompt runs.
+`cn mcp` speaks
 MCP over stdio to a client that spawns it, and carries each message to the
 running server, so every client shares its sessions; when none is running it
 hosts sessions itself and ends when the client closes stdin. Every transport
@@ -3015,11 +3017,10 @@ must name the server itself as its `Host`, and a page's `Origin` must be the
 server's own. `/mcp` and `/open` answer only a bearer of that token. `/api`,
 `/events` and `/upload` answer only a bearer of a second token, the page's, which
 `server.json` does not hold, so no MCP client reaches the page's methods.
-`/agent` answers only a bearer of a third token, made for each prompt's run and
-dropped when the run ends, which the server hands that agent in a file only
-this user can read; it reaches neither the page's methods nor the full tool
-set. The
-server prints the page's address with that token in its fragment, which a
+`/agent` answers only a bearer of a token made for one agent of the live
+prompt as it starts and dropped once it ends, which the server hands that agent
+in a file only this user can read; it reaches neither the page's methods nor
+the full tool set. The server prints the page's address with that token in its fragment, which a
 browser never sends, when it starts. When it opens the page, at its start or
 when a bare `cn` that finds it running asks at `/open`, it hands the browser an
 address that carries a one-time code instead, which the page swaps at `/claim`

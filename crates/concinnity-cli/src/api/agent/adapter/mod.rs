@@ -14,15 +14,15 @@ use serde_json::Value;
 
 pub(super) use claude::Claude;
 
-use super::scope::Scope;
+use super::tools::Role;
 
 /// The name the agent knows the server's tools under.
 pub(super) const SERVER_NAME: &str = "concinnity";
 
-/// What one run's agent is started with.
+/// What one agent of a prompt is started with.
 pub(super) struct Brief {
-    /// The project folder it works in.
-    pub(super) folder: PathBuf,
+    /// Which agent it is, which says the tools it is given.
+    pub(super) role: Role,
     /// Its instructions, after the agent's own.
     pub(super) system: String,
     /// Where it reaches the server's tools, and the token it presents there.
@@ -30,8 +30,6 @@ pub(super) struct Brief {
     pub(super) token: String,
     pub(super) budget_usd: f64,
     pub(super) model: Option<String>,
-    /// What it may write.
-    pub(super) scope: Scope,
 }
 
 /// Something the agent did, as a run folds it in.
@@ -100,6 +98,8 @@ pub(super) fn step(tool: &str, input: &Value, folder: &Path) -> String {
             _ => "Reading the docs".to_string(),
         },
         "check" => "Checking the project".to_string(),
+        "plan" => "Planning the work".to_string(),
+        "claim" => "Claiming more".to_string(),
         "ask" => "Asking you".to_string(),
         "done" => "Wrapping up".to_string(),
         other => format!("Using {other}"),

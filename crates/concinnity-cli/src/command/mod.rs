@@ -32,6 +32,6 @@ pub(crate) use explain::explain;
 pub(crate) use list::{list, provenance};
 pub(crate) use new::{init, new};
 pub(crate) use rm::rm;
-pub(crate) use skill::{SkillTarget, web as web_skill, write as write_skill};
+pub(crate) use skill::{SkillTarget, WebRole, web as web_skill, write as write_skill};
 pub(crate) use target::Target;
 pub(crate) use version::{version, version_details};

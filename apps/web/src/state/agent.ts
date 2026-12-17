@@ -1,16 +1,20 @@
 // The prompt's runs as the page knows them: from the feed's `agent` events and
 // from `agent/status`. Each run carries a revision the server raises on every
-// change, so an older copy never replaces a newer one.
+// change, so an older copy never replaces a newer one. A run is one prompt: a
+// coordinator that plans its tasks, and the tasks, run one at a time.
 
 export type RunState =
   | "starting"
+  | "pending"
+  | "planning"
   | "working"
   | "asking"
   | "checking"
   | "done"
   | "failed"
   | "stopped"
-  | "undone";
+  | "undone"
+  | "skipped";
 
 export interface Question {
   question: string;
@@ -36,6 +40,32 @@ export interface Spend {
   estimate: boolean;
 }
 
+// One of a run's agents: its coordinator, or one task's worker.
+export interface TaskView {
+  // The run's id for the coordinator; `RUN.N` for a task.
+  id: string;
+  // What the user sees of the task.
+  title: string;
+  // Which of the prompt's plans it came from, counted from 1; absent in a
+  // record from before plans.
+  plan?: number;
+  state: RunState;
+  rev: number;
+  steps: string[];
+  said: string | null;
+  asked: Question | null;
+  spend: Spend;
+  summary: string | null;
+  decisions: string[];
+  // The files its agent changed.
+  files: FileChange[];
+  error: string | null;
+  // What the task holds.
+  claim: Claim;
+  elsewhere: string[];
+  elsewhere_count: number;
+}
+
 // One run, as the server reports it.
 export interface RunView {
   id: string;
@@ -45,20 +75,20 @@ export interface RunView {
   rev: number;
   started: number;
   ended: number | null;
-  steps: string[];
-  said: string | null;
-  asked: Question | null;
+  // The agent that plans its tasks; none on a run kept before there was one.
+  coordinator?: TaskView | null;
+  // Its tasks in the order they run.
+  tasks?: TaskView[];
+  // What all its agents have cost.
   spend: Spend;
   summary: string | null;
   decisions: string[];
-  // The files its agent changed, which an undo puts back.
+  // The files its agents changed, which an undo puts back.
   files: FileChange[];
   // The files something else changed while it ran, which no undo touches.
   others: FileChange[];
   error: string | null;
   undoable: boolean;
-  // What its task holds.
-  claim: Claim;
   // What its last check found outside what its task holds and did not break.
   elsewhere: string[];
   // How many problems were left elsewhere in all; `elsewhere` keeps the first
@@ -96,11 +126,15 @@ export function runsOf(runs: Runs, folder: string | null): RunView[] {
 
 // Whether the run is still going.
 export function isLive(state: RunState): boolean {
-  return state === "starting" || state === "working" || state === "asking" || state === "checking";
+  return (
+    state === "starting" || state === "planning" || state === "working" || state === "asking" || state === "checking"
+  );
 }
 
 const LABELS: Record<RunState, string> = {
   starting: "Starting",
+  pending: "Waiting",
+  planning: "Planning",
   working: "Working",
   asking: "Needs your answer",
   checking: "Checking",
@@ -108,6 +142,7 @@ const LABELS: Record<RunState, string> = {
   failed: "Failed",
   stopped: "Stopped",
   undone: "Undone",
+  skipped: "Skipped",
 };
 
 export function stateLabel(state: RunState): string {
@@ -120,6 +155,40 @@ export function claimText(claim: Claim): string | null {
   const held = [...claim.areas.map((area) => `areas/${area}`), ...claim.files];
   if (held.length === 0) return null;
   return held.length === 1 ? held[0] : `${held[0]} +${held.length - 1}`;
+}
+
+// The task running now, if any.
+export function runningTask(run: RunView): TaskView | null {
+  return (run.tasks ?? []).find((task) => isLive(task.state)) ?? null;
+}
+
+// The agent whose question waits, the coordinator's or a task's.
+export function askingAgent(run: RunView): TaskView | null {
+  const agents = [run.coordinator, ...(run.tasks ?? [])];
+  return agents.find((agent) => agent?.asked) ?? null;
+}
+
+// What the run's line says while it goes on: planning, or the task running
+// with where it works, and with its place among its plan's tasks when that
+// plan has several. A plan made after a task failed counts afresh.
+export function liveLine(run: RunView): string {
+  const task = runningTask(run);
+  if (run.state === "planning" || !task) return stateLabel(run.state);
+  const tasks = (run.tasks ?? []).filter((t) => (t.plan ?? 0) === (task.plan ?? 0));
+  const where = claimText(task.claim);
+  const label = tasks.length > 1 ? `${task.title} (${tasks.indexOf(task) + 1} of ${tasks.length})` : stateLabel(task.state);
+  return where ? `${label} in ${where}` : label;
+}
+
+// The latest step of the agent at work, or what it said.
+export function liveStep(run: RunView): string {
+  const agent = runningTask(run) ?? run.coordinator;
+  return agent?.steps.at(-1) ?? agent?.said ?? run.prompt;
+}
+
+// Whether a run shows a card for each task: only when there are several.
+export function showsCards(run: RunView): boolean {
+  return (run.tasks?.length ?? 0) > 1;
 }
 
 // What a run has cost, as a person reads it.

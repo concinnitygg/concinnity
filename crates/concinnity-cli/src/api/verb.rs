@@ -51,6 +51,8 @@ pub(crate) enum Kind {
     /// A string drawn from a closed set. The set reaches the client as a JSON
     /// Schema `enum`, so it is not restated in the description.
     Choice(&'static [&'static str]),
+    /// An array of objects, each with these fields.
+    Records(&'static [Param]),
 }
 
 impl Kind {
@@ -76,6 +78,10 @@ impl Kind {
             Self::NumberList => json!({ "type": "array", "items": { "type": "number" } }),
             Self::TextList => json!({ "type": "array", "items": { "type": "string" } }),
             Self::Choice(values) => json!({ "type": "string", "enum": values }),
+            Self::Records(fields) => json!({
+                "type": "array",
+                "items": object_schema(fields),
+            }),
         }
     }
 
@@ -94,6 +100,17 @@ impl Kind {
                 .as_array()
                 .is_some_and(|items| items.iter().all(Value::is_string)),
             Self::Choice(values) => value.as_str().is_some_and(|v| values.contains(&v)),
+            Self::Records(fields) => value.as_array().is_some_and(|items| {
+                items.iter().all(|item| {
+                    item.as_object().is_some_and(|item| {
+                        item.keys().all(|key| fields.iter().any(|f| f.name == key))
+                            && fields.iter().all(|f| match item.get(f.name) {
+                                Some(value) => f.kind.accepts(value),
+                                None => !f.required,
+                            })
+                    })
+                })
+            }),
         }
     }
 
@@ -114,8 +131,36 @@ impl Kind {
                 let values: Vec<String> = values.iter().map(|v| format!("`{v}`")).collect();
                 format!("one of {}", values.join(", "))
             }
+            Self::Records(fields) => {
+                let fields: Vec<String> = fields.iter().map(|f| format!("`{}`", f.name)).collect();
+                format!("an array of objects with {}", fields.join(", "))
+            }
         }
     }
+}
+
+// An object schema for `params`: each one's type and description, those it
+// must have, and no others.
+fn object_schema(params: &[Param]) -> Value {
+    let mut properties = Map::new();
+    let mut required = Vec::new();
+    for param in params {
+        let mut property = param.kind.json_type();
+        property["description"] = Value::String(param.description.to_string());
+        properties.insert(param.name.to_string(), property);
+        if param.required {
+            required.push(Value::String(param.name.to_string()));
+        }
+    }
+    let mut schema = json!({
+        "type": "object",
+        "properties": Value::Object(properties),
+        "additionalProperties": false,
+    });
+    if !required.is_empty() {
+        schema["required"] = Value::Array(required);
+    }
+    schema
 }
 
 fn is_blank(value: &Value) -> bool {
@@ -129,6 +174,7 @@ fn is_numbers(value: &Value, len: Option<usize>) -> bool {
 }
 
 /// One parameter of a tool.
+#[derive(PartialEq, Eq, Debug)]
 pub(crate) struct Param {
     pub(crate) name: &'static str,
     pub(crate) kind: Kind,
@@ -179,25 +225,7 @@ pub(crate) type Verb = Tool<fn(&Call<'_>, Args) -> Reply>;
 impl<R> Tool<R> {
     /// The tool's parameters as a draft 2020-12 object schema.
     pub(crate) fn schema(&self) -> Value {
-        let mut properties = Map::new();
-        let mut required = Vec::new();
-        for param in self.params {
-            let mut property = param.kind.json_type();
-            property["description"] = Value::String(param.description.to_string());
-            properties.insert(param.name.to_string(), property);
-            if param.required {
-                required.push(Value::String(param.name.to_string()));
-            }
-        }
-        let mut schema = json!({
-            "type": "object",
-            "properties": Value::Object(properties),
-            "additionalProperties": false,
-        });
-        if !required.is_empty() {
-            schema["required"] = Value::Array(required);
-        }
-        schema
+        object_schema(self.params)
     }
 
     /// Check `arguments` against the parameters and hand them over for the
