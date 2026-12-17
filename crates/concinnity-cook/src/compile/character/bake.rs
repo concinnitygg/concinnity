@@ -6,7 +6,7 @@
 
 use concinnity_core::math::vec3;
 use concinnity_engine::components::{
-    CharacterCapsule, CharacterShape, MorphDelta, SkeletonJoint, SkinnedMesh,
+    CharacterCapsule, CharacterShape, MorphDelta, SkeletonJoint, SkinnedMesh, cook,
 };
 use concinnity_engine::simulation::animation::proportions::ProportionLayer;
 use concinnity_engine::simulation::animation::skeleton::{Skeleton, blend_skin_matrices};
@@ -225,7 +225,10 @@ pub(crate) fn bake_shapes(
             .args
             .as_object_mut()
             .ok_or_else(|| invalid(format!("Asset '{target}': args is not a JSON object")))?;
-        let mut mesh: SkinnedMesh = serde_json::from_value(serde_json::Value::Object(args.clone()))
+        let cook::SkinnedMesh {
+            mut mesh,
+            skeleton: mut joints,
+        } = crate::compile::geometry::skinned_mesh_args(&serde_json::Value::Object(args.clone()))
             .map_err(|e| invalid(format!("Asset '{target}': {e}")))?;
         let encode = |v: serde_json::Result<serde_json::Value>| {
             v.map_err(|e| {
@@ -234,12 +237,6 @@ pub(crate) fn bake_shapes(
                 ))
             })
         };
-        let mut joints: Vec<SkeletonJoint> = args
-            .get("skeleton")
-            .map(|v| serde_json::from_value(v.clone()))
-            .transpose()
-            .map_err(|e| invalid(format!("Asset '{target}': invalid skeleton: {e}")))?
-            .unwrap_or_default();
         if mesh.vertices.is_empty() {
             let scale = cache(&target).and_then(|c| c.replayed).ok_or_else(|| {
                 invalid(format!(

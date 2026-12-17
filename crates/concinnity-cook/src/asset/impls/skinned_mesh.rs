@@ -1,7 +1,7 @@
 // A SkinnedMesh compiles its geometry into a payload while its placement,
 // material and capsule fields bake into the record's data beside it.
 
-use concinnity_engine::components::{SkeletonJoint, SkinnedMesh};
+use concinnity_engine::components::{SkinnedMesh, cook};
 use concinnity_host::thread::asset_id;
 use serde::Deserialize;
 
@@ -23,26 +23,15 @@ impl BuildAsset for SkinnedMesh {
     }
 }
 
-// Compile a SkinnedMesh's geometry payload: vertices + indices + the skeleton
-// the desugar pass wrote into the args, with the LOD trailer. The placement /
-// material fields ride separately in the record's `data_bytes` (see
-// `compile_skinned_mesh_data`).
+// Compile a SkinnedMesh's geometry payload: vertices + indices + the skeleton,
+// authored inline or written into the args by the desugar pass for an imported
+// mesh, with the LOD trailer. The placement / material fields ride separately
+// in the record's `data_bytes` (see `compile_skinned_mesh_data`).
 fn compile_skinned_mesh_payload(args: &serde_json::Value) -> std::io::Result<Vec<u8>> {
-    let mesh: SkinnedMesh = Deserialize::deserialize(args)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-    // `skeleton` is not a field on the schema struct; the desugar pass writes it
-    // into the args JSON for glTF-sourced meshes, and inline-authored worlds may
-    // carry it directly. Read it straight from the JSON so it can be baked into
-    // the compiled payload alongside vertices and indices.
-    let skeleton: Vec<SkeletonJoint> = match args.get("skeleton") {
-        Some(v) => Deserialize::deserialize(v).map_err(|e| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("SkinnedMesh: invalid skeleton args: {e}"),
-            )
-        })?,
-        None => Vec::new(),
-    };
+    let cook::SkinnedMesh { mesh, skeleton } = crate::compile::geometry::skinned_mesh_args(args)
+        .map_err(|e| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, format!("SkinnedMesh: {e}"))
+        })?;
     crate::compile::geometry::compile_skinned_mesh_payload_with_lods(
         &mesh.vertices,
         &mesh.indices,

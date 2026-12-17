@@ -106,6 +106,25 @@ pub(crate) fn compile_mesh_from_vertex_data(
     mesh_payload::serialize(&verts5, indices)
 }
 
+/// A `SkinnedMesh`'s args read through its authored form. A malformed `skeleton`
+/// is named as such, since the flattened mesh fields leave serde's own message
+/// without the key.
+///
+/// # Errors
+///
+/// Returns the reason the args do not read as a `SkinnedMesh`.
+pub(crate) fn skinned_mesh_args(
+    args: &serde_json::Value,
+) -> Result<concinnity_engine::components::cook::SkinnedMesh, String> {
+    use serde::Deserialize;
+    concinnity_engine::components::cook::SkinnedMesh::deserialize(args).map_err(|e| {
+        match args.get("skeleton").map(Vec::<SkeletonJoint>::deserialize) {
+            Some(Err(skeleton)) => format!("invalid skeleton args: {skeleton}"),
+            _ => format!("invalid args: {e}"),
+        }
+    })
+}
+
 // The level-of-detail request of a skinned mesh: `levels` includes LOD0 (so
 // `1` emits no alternates) and `distances` may be empty (a doubling cascade
 // derived from the bounding sphere) or must hold one threshold per

@@ -101,19 +101,11 @@ pub struct SkeletonJoint {
     pub inverse_bind: Option<[[f32; 4]; 4]>,
 }
 
-/// A skeletally animated mesh placed directly in the world.
+/// The runtime form of a skinned mesh ([`cook::SkinnedMesh`] is the authored
+/// one): everything but the skeleton, which the build compiles into the mesh's
+/// payload with its geometry.
 ///
-/// Unlike a [Mesh](#mesh), it carries its own transform and a `skeleton`, and
-/// each vertex is bound to up to four joints. An [Animation](#animation)
-/// targeting it deforms it; without one it renders in its bind pose.
-///
-/// Geometry and skeleton are authored inline (`vertices`, `indices`,
-/// `skeleton`) or imported with `source` from a `.glb`, `.gltf` or binary
-/// `.fbx` file, along with glTF morph targets. A
-/// [`CharacterModel`](#charactermodel) is the usual way to declare a character.
-///
-/// A vertex with no `normal` takes the average of its triangles'. Tangents are
-/// computed at build time.
+/// [`cook::SkinnedMesh`]: crate::components::cook::SkinnedMesh
 ///
 /// ```rust
 /// # use concinnity_engine::components::SkinnedMesh;
@@ -199,6 +191,42 @@ pub struct SkinnedMesh {
     /// Injected at load time from the compiled blob payload.
     #[serde(skip)]
     pub locator: Option<PayloadLocator>,
+}
+
+/// A skeletally animated mesh placed directly in the world.
+///
+/// Unlike a [Mesh](#mesh), it carries its own transform and a `skeleton`, and
+/// each vertex is bound to up to four joints. An [Animation](#animation)
+/// targeting it deforms it; without one it renders in its bind pose.
+///
+/// Geometry and skeleton are authored inline (`vertices`, `indices`,
+/// `skeleton`) or imported with `source` from a `.glb`, `.gltf` or binary
+/// `.fbx` file, along with glTF morph targets. A
+/// [`CharacterModel`](#charactermodel) is the usual way to declare a character.
+///
+/// A vertex with no `normal` takes the average of its triangles'. Tangents are
+/// computed at build time.
+///
+/// ```rust
+/// # use concinnity_engine::components::{SkinnedMesh, cook};
+/// cook::SkinnedMesh {
+///     mesh: SkinnedMesh {
+///         position: [0.0, 1.0, 0.0],
+///         ..Default::default()
+///     },
+///     ..Default::default()
+/// };
+/// ```
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize, crate::ecs::AssetFields)]
+#[serde(default)]
+pub struct SkinnedMeshArgs {
+    /// The mesh's own fields, authored at the same level as `skeleton`.
+    #[serde(flatten)]
+    pub mesh: SkinnedMesh,
+    /// The joints the vertices' `joints` index, parents before their children.
+    /// Filled from `source` when importing; empty for a mesh with no skeleton.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skeleton: Vec<SkeletonJoint>,
 }
 
 /// The slice of a source file one `SkinnedMesh` imports.

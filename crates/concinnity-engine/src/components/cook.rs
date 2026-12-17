@@ -1,9 +1,10 @@
 //! The half of the authoring vocabulary core owns: the resources the cook
-//! compiles into the blob's resource stream, and the args schemas of the seven
-//! types whose authored form differs from the component it bakes into.
+//! compiles into the blob's resource stream, and the args schemas of the eight
+//! types whose authored form differs from what it bakes into: seven components
+//! and the `SkinnedMesh` resource, whose skeleton is compiled into its payload.
 //!
 //! Membership is the component registry's `resource` group plus those seven.
-//! Each of the seven is named here for the asset it declares, so the authoring
+//! Each of the eight is named here for the asset it declares, so the authoring
 //! form of `X` is `cook::X` and the runtime form [`components::X`](super); no
 //! `Args` name reaches the surface.
 //!
@@ -23,8 +24,9 @@ pub use crate::resource::font::Font;
 pub use crate::resource::ground_look::{DirtLook, GroundMap, SandLook};
 pub use crate::resource::material::Material;
 pub use crate::resource::mesh::{Mesh, VertexData};
+pub use crate::resource::skinned_mesh::SkinnedMeshArgs as SkinnedMesh;
 pub use crate::resource::skinned_mesh::{
-    CharacterCapsule, MorphDelta, SkeletonJoint, SkinnedMesh, SkinnedVertexData,
+    CharacterCapsule, MorphDelta, SkeletonJoint, SkinnedVertexData,
 };
 pub use crate::resource::texture::{Texture, TextureCompression};
 pub use crate::simulation::camera::camera3d::Camera3DArgs as Camera3D;

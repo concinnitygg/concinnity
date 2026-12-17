@@ -206,6 +206,7 @@
 - [Shadows](Shadows.md) - Cascaded shadow maps for the world's directional lights: their resolution, how far from the camera they reach, how many cascades split that range, how often each is re-rendered, and how far a coarse far shadow reaches past them. The `shadows` section of [`GraphicsConfig`](GraphicsConfig.md); a field left unset takes the default below.
 - [ShapePreset](ShapePreset.md) - A named slider vector the panel offers as a button.
 - [ShapeSlider](ShapeSlider.md) - One named shape value in `[-1, 1]`.
+- [SkeletonJoint](SkeletonJoint.md) - One joint of a skeleton's bind pose.
 - [SkinnedVertexData](SkinnedVertexData.md) - One vertex of a skinned mesh. Beyond position / color / uv it carries up to four joint bindings: `joints[k]` indexes the skeleton, `weights[k]` is its blend weight. Weights are normalized at build time.
 - [SpriteFit](SpriteFit.md) - How a screen-owned overlay element (a [Sprite](Sprite.md), [`TextLabel`](TextLabel.md), or [`HitRegion`](HitRegion.md)) maps from the 1280x720 reference canvas to the live window when their aspect ratios differ.
 - [StoryChoice](StoryChoice.md) - One option in a [`StoryNode`](StoryNode.md)'s choice menu.
