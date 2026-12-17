@@ -4,13 +4,23 @@ authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Workspace tasks run through `cargo xtask`: regenerating the checked-in reference docs"
+description = "Workspace tasks run through `cargo xtask`: the CI checks, version bumps and the checked-in reference docs"
 publish = false
 version = "0.0.1"
+default-run = "xtask"
+
+[features]
+# Links the engine for `cargo xtask docs`; off so the other tasks build fast.
+docs = ["dep:concinnity-cli"]
+
+[[bin]]
+name = "docs"
+required-features = ["docs"]
 
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
-concinnity-cli = { workspace = true }
+concinnity-cli = { workspace = true, optional = true }
+toml_edit = { workspace = true }
 
 [dev-dependencies]
 concinnity-testing = { workspace = true }
