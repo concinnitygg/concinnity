@@ -1,7 +1,14 @@
-.*
-!/.cargo/
-!/.config/
-!/.git*
+.DS_Store
+.concinnity/
+.idea/
+.vscode/
+.env*
+.dev.vars
+.wrangler/
+/*/**/.claude/
+/.claude/*
+!/.claude/skills
+/.agents/skills/concinnity/
 
 /dist/
 /apps/marketing/dist/

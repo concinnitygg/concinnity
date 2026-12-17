@@ -122,7 +122,8 @@ run in their own jobs on Linux, the suites run on Linux only, under coverage,
 and the vendored binaries come from a cached action.
 
 A change that touches only hand-written Markdown (the pages under `docs/`
-outside the generated ones, or the root `.md` files) needs none of these.
+outside the generated ones, the root `.md` files, or the skills under
+`.agents/skills/`) needs none of these.
 Check that its links and anchors resolve instead.
 
 See [Testing](testing.md) for the test lanes and what a test must be.
