@@ -4,7 +4,7 @@
 // is kept for a log of runs.
 
 import { useState } from "react";
-import { isLive, resultLine, stateLabel, type RunView } from "../state/agent";
+import { claimText, isLive, resultDetail, resultLine, stateLabel, type RunView } from "../state/agent";
 
 export function RunStatus({
   run,
@@ -29,10 +29,14 @@ export function RunStatus({
     return <Ask key={run.asked.question} run={run} busy={busy} onAnswer={onAnswer} onStop={onStop} />;
   }
   if (isLive(run.state)) {
+    const where = claimText(run.claim);
     return (
       <div className={`strip is-${run.state}`} role="status" aria-label={run.prompt}>
         <span className="strip-pulse" aria-hidden="true" />
-        <span className="strip-state">{stateLabel(run.state)}</span>
+        <span className="strip-state">
+          {stateLabel(run.state)}
+          {where && ` in ${where}`}
+        </span>
         <span className="strip-text">{run.steps.at(-1) ?? run.said ?? run.prompt}</span>
         <button type="button" className="strip-button" disabled={busy} onClick={onStop}>
           Stop
@@ -42,7 +46,7 @@ export function RunStatus({
   }
   return (
     <div className={`strip is-${run.state}`} role="status" aria-label={run.prompt}>
-      <span className="strip-text" title={run.error ?? run.summary ?? undefined}>
+      <span className="strip-text" title={resultDetail(run)}>
         {resultLine(run)}
       </span>
       {run.undoable && (

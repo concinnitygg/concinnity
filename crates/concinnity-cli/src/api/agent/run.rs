@@ -6,6 +6,8 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use super::adapter::Activity;
+use super::check::capped;
+use super::claim::Claim;
 use super::journal::Recorded;
 
 // How many of the latest steps a run keeps for its card.
@@ -101,6 +103,17 @@ pub(in crate::api) struct RunView {
     pub(super) error: Option<String>,
     /// Whether its changes can be put back.
     pub(super) undoable: bool,
+    /// What its task holds.
+    #[serde(default)]
+    pub(super) claim: Claim,
+    /// What the last check found that the run did not break, which is not its
+    /// to fix: the first 50, then how many more. While any is left, the
+    /// application is not cooked.
+    #[serde(default)]
+    pub(super) elsewhere: Vec<String>,
+    /// How many problems that is in all.
+    #[serde(default)]
+    pub(super) elsewhere_count: usize,
 }
 
 /// What follows the end of one of the agent's turns.
@@ -130,8 +143,11 @@ pub(super) struct Run {
     // Messages sent whose turn has not ended.
     owed: u32,
     retries: u32,
-    // The files its agent set out to write, as the project names them.
+    // The files its agent was let write, and those the server wrote for its
+    // task, such as a new area's, as the project names them.
     wrote: BTreeSet<String>,
+    // Whether the agent was told of problems that appeared outside its files.
+    told_elsewhere: bool,
 }
 
 impl Run {
@@ -155,10 +171,14 @@ impl Run {
                 others: Vec::new(),
                 error: None,
                 undoable: false,
+                claim: Claim::default(),
+                elsewhere: Vec::new(),
+                elsewhere_count: 0,
             },
             owed: 0,
             retries: 0,
             wrote: BTreeSet::new(),
+            told_elsewhere: false,
         }
     }
 
@@ -197,6 +217,8 @@ impl Run {
                 self.wrote.insert(path);
                 return None;
             }
+            // The run's driver answers it.
+            Activity::Permit { .. } => return None,
         }
         self.view.rev += 1;
         None
@@ -277,6 +299,31 @@ impl Run {
         }
     }
 
+    /// The check found nothing that is the run's, but `problems` appeared in
+    /// files it did not write, which its change may have caused. The agent is
+    /// told once, while a retry is left; otherwise the run is done.
+    pub(super) fn checked_elsewhere(&mut self, problems: &[String]) -> AfterCheck {
+        if self.told_elsewhere || self.retries >= RETRIES {
+            return self.checked(Ok(()));
+        }
+        self.told_elsewhere = true;
+        self.retries += 1;
+        self.owed += 1;
+        self.set(State::Working);
+        AfterCheck::Retry(format!(
+            "These problems appeared in files you do not hold. If your change caused \
+             them, claim those files and fix them; otherwise call done.\n\n{}",
+            capped(problems).join("\n")
+        ))
+    }
+
+    /// The run cannot go on, for `why`.
+    pub(super) fn failed(&mut self, why: String) {
+        if !self.view.state.is_over() {
+            self.fail(why);
+        }
+    }
+
     /// The user stopped the run.
     pub(super) fn stopped(&mut self) {
         if !self.view.state.is_over() {
@@ -292,9 +339,34 @@ impl Run {
         }
     }
 
-    /// Whether its agent set out to write the file at `path` in the project.
-    pub(super) fn wrote(&self, path: &str) -> bool {
-        self.wrote.contains(path)
+    /// Its task now holds `claim`, and the server wrote `wrote` for it, which
+    /// are the run's changes.
+    pub(super) fn claimed(&mut self, claim: Claim, wrote: Vec<String>) {
+        self.view.claim = claim;
+        self.wrote.extend(wrote);
+        self.view.rev += 1;
+    }
+
+    /// What its task holds.
+    pub(super) fn claim(&self) -> &Claim {
+        &self.view.claim
+    }
+
+    /// What the check found that is not the run's to fix: the first 50, then
+    /// how many more, and the count of them all.
+    pub(super) fn found_elsewhere(&mut self, problems: &[String]) {
+        let kept = capped(problems);
+        if self.view.elsewhere != kept {
+            self.view.elsewhere = kept;
+            self.view.elsewhere_count = problems.len();
+            self.view.rev += 1;
+        }
+    }
+
+    /// The project's files its agent was let write, and those the server wrote
+    /// for its task.
+    pub(super) fn wrote(&self) -> &BTreeSet<String> {
+        &self.wrote
     }
 
     /// The run is over: note the files that changed, failing it for any its
@@ -307,6 +379,7 @@ impl Run {
         if !self.view.state.is_over() {
             self.fail("the agent ended without finishing".to_string());
         }
+        // A guard: every write the run counts was allowed, and so in scope.
         if !outside.is_empty() {
             self.fail(format!(
                 "the agent wrote files it may not, which undo cannot put back: {}",
@@ -396,6 +469,46 @@ mod tests {
         assert_eq!(run.checked(Err("bad field".into())), AfterCheck::Over);
         assert_eq!(run.state(), State::Failed);
         assert!(run.view().error.as_deref().unwrap().contains("bad field"));
+    }
+
+    #[test]
+    fn problems_that_appeared_elsewhere_are_told_once_as_a_retry() {
+        let mut told = run();
+        end(&mut told);
+        let appeared = ["scenes/hall.jsonl:2: mesh 'stall' not found".to_string()];
+        let AfterCheck::Retry(message) = told.checked_elsewhere(&appeared) else {
+            panic!("told");
+        };
+        assert!(message.contains("files you do not hold"), "{message}");
+        assert!(message.contains("scenes/hall.jsonl:2:"), "{message}");
+        assert_eq!(told.state(), State::Working);
+        end(&mut told);
+        assert_eq!(told.checked_elsewhere(&appeared), AfterCheck::Over);
+        assert_eq!(told.state(), State::Done);
+        // Not when no retry is left.
+        let mut spent = run();
+        for _ in 0..RETRIES {
+            end(&mut spent);
+            spent.checked(Err("bad".into()));
+        }
+        end(&mut spent);
+        assert_eq!(spent.checked_elsewhere(&appeared), AfterCheck::Over);
+        assert_eq!(spent.state(), State::Done);
+    }
+
+    #[test]
+    fn the_problems_left_elsewhere_are_kept_to_fifty_and_a_count() {
+        let mut run = run();
+        let problems: Vec<String> = (0..53).map(|i| format!("problem {i}")).collect();
+        run.found_elsewhere(&problems);
+        assert_eq!(run.view().elsewhere.len(), 51);
+        assert_eq!(run.view().elsewhere.last().unwrap(), "and 3 more");
+        assert_eq!(run.view().elsewhere_count, 53);
+        end(&mut run);
+        let AfterCheck::Retry(message) = run.checked_elsewhere(&problems) else {
+            panic!("told");
+        };
+        assert!(message.ends_with("problem 49\nand 3 more"), "{message}");
     }
 
     #[test]

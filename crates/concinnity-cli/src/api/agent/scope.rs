@@ -38,7 +38,7 @@ const ASSETS: &str = ".jsonl";
 const STORY: &str = "md";
 
 // Whether this system's file names ignore case, so `Cache/` is `cache/`.
-const FOLDS_CASE: bool = cfg!(any(target_os = "macos", windows));
+pub(super) const FOLDS_CASE: bool = cfg!(any(target_os = "macos", windows));
 
 /// The files an agent may write in one project, by their `/`-separated paths
 /// in it.
@@ -69,11 +69,6 @@ impl Scope {
     #[cfg(test)]
     pub(super) fn with_stories(stories: BTreeSet<String>) -> Self {
         Self { stories }
-    }
-
-    /// The story sources it allows.
-    pub(super) fn stories(&self) -> impl Iterator<Item = &str> {
-        self.stories.iter().map(String::as_str)
     }
 
     /// Whether an agent may write the file at `path` in the project.
@@ -150,7 +145,10 @@ mod tests {
         tree.write("story/intro.md", "# Intro\n");
         tree.write("story/other.md", "# Other\n");
         let scope = Scope::of(tree.path());
-        assert_eq!(scope.stories().collect::<Vec<_>>(), ["story/intro.md"]);
+        assert_eq!(
+            scope,
+            Scope::with_stories(["story/intro.md".to_string()].into())
+        );
         assert!(scope.allows("story/intro.md"));
         assert_eq!(
             scope.outside(["story/intro.md", "story/other.md", "app.jsonl"]),

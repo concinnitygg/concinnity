@@ -1,0 +1,626 @@
+//! The server's check of a run's work: validate the project, send each problem
+//! to whoever owns the file it is in, and cook the application once nothing
+//! is left that is the run's to fix.
+
+use std::collections::BTreeSet;
+use std::io::Read;
+use std::path::Path;
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use concinnity_host::store::paths::StateTree;
+
+use super::area;
+use crate::api::host::{Exit, Process, Spawned, start};
+use crate::authoring::slashed;
+use crate::authoring::{locate, top_files, validate};
+use crate::command::{apps_under, data_files};
+
+// How long a cook may take before it is ended.
+const COOK_LIMIT: Duration = Duration::from_mins(15);
+
+// How often a cook is looked at while it runs.
+const COOK_TICK: Duration = Duration::from_millis(50);
+
+/// A problem the check found, with the project's file it is in when known.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Problem {
+    pub(super) file: Option<String>,
+    /// What is wrong, without its line, which moves as the file changes.
+    pub(super) what: String,
+    /// As the agent is shown it: where it is, then what is wrong.
+    pub(super) text: String,
+}
+
+impl Problem {
+    // Whether `other` is the same problem, wherever its line now is.
+    fn same(&self, other: &Self) -> bool {
+        self.file == other.file && self.what == other.what
+    }
+}
+
+/// What the check of a project found.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Checked {
+    /// How many asset files it read.
+    pub(super) files: usize,
+    pub(super) problems: Vec<Problem>,
+}
+
+/// Validate every asset file in the project at `root`, with includes resolved
+/// against `root`: each file no other one includes as a whole, which checks
+/// the files it includes within it. Each problem once, prefixed with the file
+/// and line it is in, and each `$id` in an area that lacks its area's prefix.
+pub(super) fn check(root: &Path) -> Checked {
+    let found = data_files(root, &StateTree::at(root).output_dirs());
+    let name = |path: &Path| slashed(path.strip_prefix(root).unwrap_or(path));
+    let mut problems: Vec<Problem> = found
+        .unreadable
+        .iter()
+        .map(|(dir, e)| {
+            let text = format!("{}: {e}", name(dir));
+            Problem {
+                file: None,
+                what: text.clone(),
+                text,
+            }
+        })
+        .collect();
+    let mut push = |problem: Problem| {
+        if !problems.contains(&problem) {
+            problems.push(problem);
+        }
+    };
+    for file in top_files(&found.files, root) {
+        let label = name(&file);
+        match validate(&file, Some(root)) {
+            Ok(Ok(_)) => {}
+            Ok(Err(errors)) => {
+                for error in locate(&file, Some(root), errors) {
+                    let shown = error.shown(Some(root)).to_string();
+                    push(if let Some(at) = &error.file {
+                        Problem {
+                            file: Some(name(at)),
+                            what: error.diagnostic.to_string(),
+                            text: shown,
+                        }
+                    } else {
+                        let text = format!("{label}: {shown}");
+                        Problem {
+                            file: None,
+                            what: text.clone(),
+                            text,
+                        }
+                    });
+                }
+            }
+            Err(e) => push(Problem {
+                file: Some(label.clone()),
+                what: e.to_string(),
+                text: format!("{label}: {e}"),
+            }),
+        }
+    }
+    let paths: Vec<String> = found.files.iter().map(|file| name(file)).collect();
+    for (file, line, what) in area::unprefixed_ids(root, paths.iter().map(String::as_str)) {
+        push(Problem {
+            text: format!("{file}:{line}: {what}"),
+            file: Some(file),
+            what,
+        });
+    }
+    Checked {
+        files: found.files.len(),
+        problems,
+    }
+}
+
+/// The problems a check found, by whose they are.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Routed {
+    /// New since the run began, in a file it wrote: the run's to fix.
+    pub(super) mine: Vec<String>,
+    /// New since the run began, in a file it did not write: maybe its doing.
+    pub(super) appeared: Vec<String>,
+    /// There before the run began.
+    pub(super) old: Vec<String>,
+}
+
+impl Routed {
+    /// Every problem that is not the run's to fix.
+    pub(super) fn elsewhere(&self) -> Vec<String> {
+        self.appeared.iter().chain(&self.old).cloned().collect()
+    }
+}
+
+/// `found` split by whose each problem is, with `before` the problems there
+/// before the run began and `wrote` the files the run wrote. A problem is the
+/// same one as an old one when its file and what it says are, whatever line it
+/// moved to, and each old one matches one problem found. A new one no file is
+/// named for is the run's when it wrote anything.
+pub(super) fn route(found: &[Problem], wrote: &BTreeSet<String>, before: &[Problem]) -> Routed {
+    let mut left: Vec<&Problem> = before.iter().collect();
+    let mut routed = Routed::default();
+    for problem in found {
+        let text = problem.text.clone();
+        if let Some(at) = left.iter().position(|old| old.same(problem)) {
+            left.swap_remove(at);
+            routed.old.push(text);
+        } else if problem
+            .file
+            .as_deref()
+            .map_or(!wrote.is_empty(), |file| wrote.contains(file))
+        {
+            routed.mine.push(text);
+        } else {
+            routed.appeared.push(text);
+        }
+    }
+    routed
+}
+
+// How many problems a list the agent or the page is shown holds.
+const SHOWN: usize = 50;
+
+/// The first 50 of `problems`, then a line with how many more, if any.
+pub(super) fn capped(problems: &[String]) -> Vec<String> {
+    let mut kept: Vec<String> = problems.iter().take(SHOWN).cloned().collect();
+    if problems.len() > SHOWN {
+        kept.push(format!("and {} more", problems.len() - SHOWN));
+    }
+    kept
+}
+
+/// What follows a run's check.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Verdict {
+    /// Nothing is the run's to fix. The application cooked, unless problems
+    /// that are not the run's are left, which would fail the cook too.
+    Clean,
+    /// These are the run's to fix.
+    Fix(String),
+    /// The run cannot go on, for this.
+    Fail(String),
+}
+
+/// Why a cook did not pass.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum CookFailed {
+    /// The application did not cook, for this; the agent may fix it.
+    Broken(String),
+    /// The cook was ended before it finished, for this.
+    Ended(String),
+}
+
+/// Check the project at `root` for a run that wrote `wrote`, with `before`
+/// the problems found before it began, and cook it with `cook` once nothing is
+/// left to fix. The problems come back beside the verdict, by whose they are;
+/// while any is left, nothing is cooked.
+pub(super) fn verify(
+    root: &Path,
+    wrote: &BTreeSet<String>,
+    before: &[Problem],
+    cook: &dyn Fn(&Path) -> Result<(), CookFailed>,
+) -> (Verdict, Routed) {
+    let checked = check(root);
+    let routed = route(&checked.problems, wrote, before);
+    if !routed.mine.is_empty() {
+        return (Verdict::Fix(capped(&routed.mine).join("\n")), routed);
+    }
+    // The cook checks the whole application, so it cannot pass while a
+    // problem is left elsewhere.
+    if !routed.appeared.is_empty() || !routed.old.is_empty() {
+        return (Verdict::Clean, routed);
+    }
+    let verdict = match cook(root) {
+        Ok(()) => Verdict::Clean,
+        Err(CookFailed::Broken(e)) => Verdict::Fix(format!("The cook failed: {e}")),
+        Err(CookFailed::Ended(e)) => Verdict::Fail(format!("the cook was ended: {e}")),
+    };
+    (verdict, routed)
+}
+
+/// The cook going on now, which the server ends as it stops: in a group of
+/// its own, a cook is out of reach of the Ctrl+C that stops the server.
+#[derive(Default)]
+pub(super) struct Cooking(Mutex<Option<u32>>);
+
+impl Cooking {
+    /// End the cook going on, with all it started.
+    pub(super) fn end(&self) {
+        if let Some(pid) = *self.0.lock().unwrap_or_else(PoisonError::into_inner) {
+            end_group(pid);
+        }
+    }
+
+    fn set(&self, pid: Option<u32>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = pid;
+    }
+}
+
+// Forgets the cook once it is over, however that came.
+struct Cooked<'a>(&'a Cooking);
+
+impl Drop for Cooked<'_> {
+    fn drop(&mut self) {
+        self.0.set(None);
+    }
+}
+
+/// Cook each application of the project at `root` with the `cn` at `cn`, in a
+/// process of its own, as `cn cook` would, kept in `cooking` while it runs:
+/// nothing, or why one failed. A cook is ended, with all it started, once
+/// `stop` is set or once it has taken 15 minutes.
+pub(super) fn cook(
+    cn: &Path,
+    root: &Path,
+    stop: &AtomicBool,
+    cooking: &Cooking,
+) -> Result<(), CookFailed> {
+    for app in apps_under(root) {
+        let mut command = Command::new(cn);
+        command
+            .arg("cook")
+            .arg("-f")
+            .arg(&app.path)
+            .current_dir(root);
+        // Its own process group, so ending it ends what it started.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let Spawned {
+            pid,
+            input,
+            mut output,
+            mut errors,
+            process,
+        } = start(command, |_| Ok(()))
+            .map_err(|e| CookFailed::Broken(format!("the cook did not start: {e}")))?;
+        cooking.set(Some(pid));
+        let _cooked = Cooked(cooking);
+        drop(input);
+        // Read on threads of their own, so a full pipe never holds the cook.
+        std::thread::spawn(move || drop(std::io::copy(&mut output, &mut std::io::sink())));
+        let stderr = std::thread::spawn(move || {
+            let mut text = String::new();
+            drop(errors.read_to_string(&mut text));
+            text
+        });
+        let process: Arc<dyn Process> = Arc::from(process);
+        let (exited, exit) = channel();
+        let waiter = Arc::clone(&process);
+        std::thread::spawn(move || exited.send(waiter.wait()).ok());
+        let limit = Instant::now() + COOK_LIMIT;
+        let ended = loop {
+            match exit.recv_timeout(COOK_TICK) {
+                Ok(exit) => break Ok(exit),
+                Err(RecvTimeoutError::Timeout) if stop.load(Ordering::Relaxed) => {
+                    break Err("it was stopped");
+                }
+                Err(RecvTimeoutError::Timeout) if Instant::now() >= limit => {
+                    break Err("it took longer than 15 minutes");
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break Err("it could not be watched"),
+            }
+        };
+        let exit = match ended {
+            Ok(exit) => exit,
+            Err(why) => {
+                end_group(pid);
+                process.kill();
+                // Wait for it to be reaped.
+                exit.recv().ok();
+                return Err(CookFailed::Ended(format!("{}: {why}", app.name)));
+            }
+        };
+        if exit != Exit::Code(0) {
+            let stderr = stderr.join().unwrap_or_default();
+            let why = stderr
+                .lines()
+                .rev()
+                .find_map(|line| line.strip_prefix("Error: "))
+                .unwrap_or("it failed with no reason given");
+            return Err(CookFailed::Broken(format!("{}: {}", app.name, why.trim())));
+        }
+    }
+    Ok(())
+}
+
+// End every process in the group the cook `pid` leads. On Windows the cook's
+// job holds them, and killing the cook ends the job.
+fn end_group(pid: u32) {
+    #[cfg(unix)]
+    if let Ok(group) = i32::try_from(pid) {
+        // SAFETY: `killpg` takes two numbers and touches no memory. The group
+        // is the one the cook was started in; once all of it has ended, the
+        // call fails and changes nothing.
+        unsafe {
+            libc::killpg(group, libc::SIGKILL);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::collections::BTreeSet;
+
+    use concinnity_testing::TempTree;
+
+    use super::*;
+
+    const APP: &str = concat!(
+        r#"["AppConfig",{"name":"arena"}]"#,
+        "\n",
+        r#"["Material",{"$id":"warm"}]"#,
+        "\n",
+        r#"["ProceduralMesh",{"$id":"cube","generator":"box"}]"#,
+        "\n",
+        r#"["Include",{"path":"areas/market/market.jsonl"}]"#,
+        "\n",
+    );
+
+    const INDEX: &str = "areas/market/market.jsonl";
+
+    // What a run that wrote the market's index file wrote.
+    fn market() -> BTreeSet<String> {
+        BTreeSet::from([INDEX.to_string()])
+    }
+
+    fn problem(file: Option<&str>, line: usize, what: &str) -> Problem {
+        Problem {
+            file: file.map(str::to_string),
+            what: what.to_string(),
+            text: format!("{}:{line}: {what}", file.unwrap_or("app")),
+        }
+    }
+
+    #[test]
+    fn a_problem_is_the_runs_when_it_is_new_in_a_file_the_run_wrote() {
+        let found = [
+            problem(Some(INDEX), 1, "mine"),
+            problem(Some(INDEX), 4, "old and moved"),
+            problem(Some("app.jsonl"), 3, "the user's"),
+            problem(None, 0, "unplaced and old"),
+            problem(None, 0, "unplaced and new"),
+        ];
+        let before = [
+            problem(Some(INDEX), 2, "old and moved"),
+            problem(None, 0, "unplaced and old"),
+        ];
+        let text = |problems: &[usize]| -> Vec<String> {
+            problems.iter().map(|&i| found[i].text.clone()).collect()
+        };
+        let routed = route(&found, &market(), &before);
+        assert_eq!(routed.mine, text(&[0, 4]));
+        assert_eq!(routed.appeared, text(&[2]));
+        assert_eq!(routed.old, text(&[1, 3]));
+        let routed = route(&found, &BTreeSet::new(), &before);
+        assert!(
+            routed.mine.is_empty(),
+            "a run that wrote nothing broke nothing"
+        );
+        assert_eq!(routed.elsewhere().len(), found.len());
+    }
+
+    #[test]
+    fn a_long_list_is_cut_to_fifty_and_a_count() {
+        let problems: Vec<String> = (0..52).map(|i| i.to_string()).collect();
+        let kept = capped(&problems);
+        assert_eq!(kept.len(), 51);
+        assert_eq!(kept[49], "49");
+        assert_eq!(kept[50], "and 2 more");
+        assert_eq!(capped(&problems[..3]), problems[..3]);
+    }
+
+    // Two of the same problem where one was before: one is new.
+    #[test]
+    fn old_problems_are_counted_off_one_by_one() {
+        let found = [
+            problem(Some(INDEX), 1, "twice"),
+            problem(Some(INDEX), 2, "twice"),
+        ];
+        let before = [problem(Some(INDEX), 1, "twice")];
+        let routed = route(&found, &market(), &before);
+        assert_eq!(routed.old.len(), 1);
+        assert_eq!(routed.mine.len(), 1);
+    }
+
+    #[test]
+    fn the_check_names_each_problem_by_its_file_and_area_ids_by_their_prefix() {
+        let tree = TempTree::new();
+        tree.write("app.jsonl", APP);
+        tree.write(
+            "areas/market/market.jsonl",
+            "[\"Prop\",{\"$id\":\"market.stall\",\"mesh\":\"cube\",\"material\":\"warm\"}]\n",
+        );
+        assert_eq!(
+            check(tree.path()),
+            Checked {
+                files: 2,
+                problems: Vec::new()
+            }
+        );
+        tree.write(
+            "areas/market/market.jsonl",
+            "[\"Prop\",{\"$id\":\"stall\",\"mesh\":\"cone\",\"material\":\"warm\"}]\n",
+        );
+        let checked = check(tree.path());
+        assert!(!checked.problems.is_empty());
+        for p in &checked.problems {
+            assert_eq!(
+                p.file.as_deref(),
+                Some("areas/market/market.jsonl"),
+                "{p:?}"
+            );
+            assert!(p.text.starts_with("areas/market/market.jsonl:1: "), "{p:?}");
+        }
+        assert!(
+            checked
+                .problems
+                .iter()
+                .any(|p| p.text.contains("must start with 'market.'"))
+        );
+    }
+
+    #[test]
+    fn the_cook_runs_only_once_nothing_is_left_to_fix() {
+        let tree = TempTree::new();
+        tree.write("app.jsonl", APP);
+        tree.write(
+            "areas/market/market.jsonl",
+            "[\"Prop\",{\"$id\":\"market.stall\",\"mesh\":\"cone\"}]\n",
+        );
+        let cooked = Cell::new(0);
+        let cook = |_: &Path| {
+            cooked.set(cooked.get() + 1);
+            Ok(())
+        };
+        let (verdict, _) = verify(tree.path(), &market(), &[], &cook);
+        assert!(
+            matches!(verdict, Verdict::Fix(ref p) if p.contains("cone")),
+            "{verdict:?}"
+        );
+        assert_eq!(cooked.get(), 0);
+        tree.write(
+            "areas/market/market.jsonl",
+            "[\"Prop\",{\"$id\":\"market.stall\",\"mesh\":\"cube\",\"material\":\"warm\"}]\n",
+        );
+        assert_eq!(
+            verify(tree.path(), &market(), &[], &cook),
+            (Verdict::Clean, Routed::default())
+        );
+        assert_eq!(cooked.get(), 1);
+        let failing = |_: &Path| Err(CookFailed::Broken("no texture".to_string()));
+        assert_eq!(
+            verify(tree.path(), &market(), &[], &failing).0,
+            Verdict::Fix("The cook failed: no texture".to_string())
+        );
+        let ended = |_: &Path| Err(CookFailed::Ended("arena: it took longer".to_string()));
+        assert_eq!(
+            verify(tree.path(), &market(), &[], &ended).0,
+            Verdict::Fail("the cook was ended: arena: it took longer".to_string())
+        );
+    }
+
+    // A problem the user leaves in a file the run did not write is noted, and
+    // the run is not sent to fix it; nothing cooks while it is there.
+    #[test]
+    fn a_problem_the_run_did_not_make_is_noted_and_not_cooked_over() {
+        let tree = TempTree::new();
+        tree.write("app.jsonl", APP);
+        tree.write(
+            "areas/market/market.jsonl",
+            "[\"Prop\",{\"$id\":\"market.stall\",\"mesh\":\"cube\",\"material\":\"warm\"}]\n",
+        );
+        tree.write("scenes/mine.jsonl", "[\"Prop\",{\"mesh\":\"cone\"}]\n");
+        let cook =
+            |_: &Path| -> Result<(), CookFailed> { panic!("nothing cooks over a broken project") };
+        let (verdict, routed) = verify(tree.path(), &market(), &[], &cook);
+        assert_eq!(verdict, Verdict::Clean);
+        assert_eq!(routed.appeared.len(), 1, "{routed:?}");
+        assert!(
+            routed.appeared[0].starts_with("scenes/mine.jsonl:1: "),
+            "{routed:?}"
+        );
+    }
+
+    // A `cn` that cooks forever and starts a ticker of its own, which counts
+    // into `tick` in the tree for as long as it lives.
+    #[cfg(unix)]
+    fn endless(tree: &TempTree) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        tree.write("app.jsonl", APP);
+        tree.write(
+            "cn",
+            format!(
+                "#!/bin/sh\n(i=0; while :; do i=$((i+1)); echo $i > '{}'; sleep 0.02; done) &\n\
+                 wait\n",
+                tree.join("tick").display()
+            ),
+        );
+        let cn = tree.join("cn");
+        std::fs::set_permissions(&cn, std::fs::Permissions::from_mode(0o755)).unwrap();
+        cn
+    }
+
+    // Whether what the `endless` cook started has stopped counting, judged by
+    // its count, not by whether its process is gone, which waits on whoever
+    // adopted it to reap it.
+    #[cfg(unix)]
+    fn stopped_ticking(tree: &TempTree) -> bool {
+        let tick = || std::fs::read_to_string(tree.join("tick")).unwrap_or_default();
+        let first = tick();
+        std::thread::sleep(Duration::from_millis(300));
+        tree.join("tick").exists() && tick() == first
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cook_is_ended_with_what_it_started_when_the_run_stops() {
+        let tree = TempTree::new();
+        let cn = endless(&tree);
+        let stop = AtomicBool::new(false);
+        let started = Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !tree.join("tick").exists() {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                stop.store(true, Ordering::Relaxed);
+            });
+            let failed = cook(&cn, tree.path(), &stop, &Cooking::default()).unwrap_err();
+            assert!(
+                matches!(&failed, CookFailed::Ended(why) if why.ends_with("it was stopped")),
+                "{failed:?}"
+            );
+        });
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(
+            stopped_ticking(&tree),
+            "what the cook started was ended with it"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_server_ending_ends_the_cook_and_what_it_started() {
+        let tree = TempTree::new();
+        let cn = endless(&tree);
+        let (stop, cooking) = (AtomicBool::new(false), Cooking::default());
+        std::thread::scope(|scope| {
+            let cooked = scope.spawn(|| cook(&cn, tree.path(), &stop, &cooking));
+            while std::fs::read_to_string(tree.join("tick")).is_err() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            cooking.end();
+            assert!(cooked.join().unwrap().is_err());
+        });
+        assert!(
+            stopped_ticking(&tree),
+            "what the cook started was ended with it"
+        );
+    }
+
+    #[test]
+    fn a_problem_that_was_there_before_is_noted_and_not_cooked_over() {
+        let tree = TempTree::new();
+        tree.write(
+            "app.jsonl",
+            format!("{APP}[\"Prop\",{{\"mesh\":\"cone\"}}]\n"),
+        );
+        tree.write("areas/market/market.jsonl", "");
+        let before = check(tree.path()).problems;
+        assert!(!before.is_empty());
+        let cook =
+            |_: &Path| -> Result<(), CookFailed> { panic!("nothing cooks over a broken project") };
+        let (verdict, routed) = verify(tree.path(), &market(), &before, &cook);
+        assert_eq!(verdict, Verdict::Clean);
+        assert_eq!(routed.old.len(), before.len());
+    }
+}

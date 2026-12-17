@@ -65,6 +65,10 @@ struct Touched {
     path: String,
     before: Option<Entry>,
     after: Option<Entry>,
+    // The folders an added file's run made to hold it, deepest first, which an
+    // undo takes away once they are empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    made: Vec<String>,
 }
 
 impl Touched {
@@ -130,7 +134,7 @@ impl Journal {
         let settled = last.taken.saturating_sub(SETTLED_NS);
         let mut snapshot = Snapshot::new();
         let mut files = Vec::new();
-        walk(root, root, &mut files)?;
+        walk(root, root, &mut files, &mut BTreeSet::new())?;
         for (path, file) in files {
             let meta = fs::metadata(&file)?;
             let modified = meta.modified().map_or(0, nanos);
@@ -165,18 +169,26 @@ impl Journal {
     /// `by_agent` says its agent wrote and `scope` lets it write, and let the
     /// oldest runs go past the last few. Only those can be undone; the rest
     /// changed during the run outside what the agent may write, or by someone
-    /// else, such as the user, and are only reported.
+    /// else, such as the user, and are only reported. `folders` are the
+    /// project's folders before the run, which an undo leaves, empty or not.
     pub(super) fn record(
         &self,
         run: &str,
         before: &Snapshot,
         after: &Snapshot,
+        folders: &BTreeSet<String>,
         by_agent: impl Fn(&str) -> bool,
         scope: &Scope,
     ) -> io::Result<Recorded> {
-        let (agent, others): (Vec<Touched>, Vec<Touched>) = touched(before, after)
+        let (mut agent, others): (Vec<Touched>, Vec<Touched>) = touched(before, after)
             .into_iter()
             .partition(|t| by_agent(&t.path));
+        for t in agent.iter_mut().filter(|t| t.before.is_none()) {
+            t.made = parents(&t.path)
+                .take_while(|folder| !folders.contains(*folder))
+                .map(str::to_string)
+                .collect();
+        }
         let undoable: Vec<&Touched> = agent.iter().filter(|t| scope.allows(&t.path)).collect();
         if !undoable.is_empty() {
             write_json(&self.record_path(run), &undoable)?;
@@ -217,14 +229,19 @@ impl Journal {
         let io = |e: io::Error| UndoError::Io(e.to_string());
         for t in &touched {
             let file = root.join(&t.path);
-            match &t.before {
-                Some(entry) => {
-                    if let Some(parent) = file.parent() {
-                        fs::create_dir_all(parent).map_err(io)?;
-                    }
-                    fs::copy(self.blob(&entry.hash), &file).map_err(io)?;
+            if let Some(entry) = &t.before {
+                if let Some(parent) = file.parent() {
+                    fs::create_dir_all(parent).map_err(io)?;
                 }
-                None => fs::remove_file(&file).map_err(io)?,
+                fs::copy(self.blob(&entry.hash), &file).map_err(io)?;
+            } else {
+                fs::remove_file(&file).map_err(io)?;
+                for folder in &t.made {
+                    // One that still holds something stays.
+                    if fs::remove_dir(root.join(folder)).is_err() {
+                        break;
+                    }
+                }
             }
         }
         fs::remove_file(record).map_err(io)?;
@@ -294,6 +311,26 @@ impl Journal {
     }
 }
 
+/// The folders under `root` the journal notes, by their `/`-separated paths.
+///
+/// # Errors
+///
+/// When a folder cannot be read.
+pub(super) fn folders(root: &Path) -> io::Result<BTreeSet<String>> {
+    let mut folders = BTreeSet::new();
+    let mut files = Vec::new();
+    walk(root, root, &mut files, &mut folders)?;
+    Ok(folders)
+}
+
+// The folders above the project's file at `path`, deepest first.
+fn parents(path: &str) -> impl Iterator<Item = &str> {
+    path.char_indices()
+        .rev()
+        .filter(|&(_, c)| c == '/')
+        .map(move |(at, _)| &path[..at])
+}
+
 // The files `before` and `after` disagree on.
 fn touched(before: &Snapshot, after: &Snapshot) -> Vec<Touched> {
     let paths: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
@@ -310,13 +347,19 @@ fn touched(before: &Snapshot, after: &Snapshot) -> Vec<Touched> {
                 path: path.clone(),
                 before: b.cloned(),
                 after: a.cloned(),
+                made: Vec::new(),
             })
         })
         .collect()
 }
 
 // Every file under `dir` the journal notes, with its path in `root`.
-fn walk(root: &Path, dir: &Path, files: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
+fn walk(
+    root: &Path,
+    dir: &Path,
+    files: &mut Vec<(String, PathBuf)>,
+    folders: &mut BTreeSet<String>,
+) -> io::Result<()> {
     let mut entries: Vec<fs::DirEntry> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
     entries.sort_by_key(fs::DirEntry::file_name);
     for entry in entries {
@@ -328,7 +371,10 @@ fn walk(root: &Path, dir: &Path, files: &mut Vec<(String, PathBuf)>) -> io::Resu
         let kind = entry.file_type()?;
         let path = entry.path();
         if kind.is_dir() {
-            walk(root, &path, files)?;
+            if let Ok(inside) = path.strip_prefix(root) {
+                folders.insert(slashed(inside));
+            }
+            walk(root, &path, files, folders)?;
         } else if kind.is_file()
             && let Ok(inside) = path.strip_prefix(root)
         {
@@ -454,7 +500,14 @@ mod tests {
             fs::remove_file(self.project.join("scenes/old.jsonl")).unwrap();
             let after = journal.snapshot(self.root(), &Scope::default()).unwrap();
             journal
-                .record(id, &before, &after, |_| true, &Scope::default())
+                .record(
+                    id,
+                    &before,
+                    &after,
+                    &BTreeSet::new(),
+                    |_| true,
+                    &Scope::default(),
+                )
                 .unwrap()
                 .agent
         }
@@ -500,6 +553,46 @@ mod tests {
     }
 
     #[test]
+    fn undo_of_a_new_area_takes_its_folder_and_its_include() {
+        let fixture = Fixture::new();
+        let journal = fixture.journal();
+        let scope = Scope::default();
+        let before = journal.snapshot(fixture.root(), &scope).unwrap();
+        fixture.project.write("areas/market/market.jsonl", "");
+        fixture.project.write(
+            "app.jsonl",
+            "[\"AppConfig\",{}]\n[\"Include\",{\"path\":\"areas/market/market.jsonl\"}]\n",
+        );
+        let after = journal.snapshot(fixture.root(), &scope).unwrap();
+        journal
+            .record("1", &before, &after, &BTreeSet::new(), |_| true, &scope)
+            .unwrap();
+        journal.undo("1", fixture.root()).unwrap();
+        assert_eq!(fixture.read("app.jsonl").unwrap(), "[\"AppConfig\",{}]\n");
+        assert!(!fixture.project.join("areas").exists());
+        assert!(fixture.project.join("scenes").exists());
+    }
+
+    #[test]
+    fn undo_leaves_a_folder_that_was_there_before_even_empty() {
+        let fixture = Fixture::new();
+        let journal = fixture.journal();
+        let scope = Scope::default();
+        fs::create_dir_all(fixture.project.join("areas/empty")).unwrap();
+        let before = journal.snapshot(fixture.root(), &scope).unwrap();
+        let existed = folders(fixture.root()).unwrap();
+        assert!(existed.contains("areas/empty"), "{existed:?}");
+        fixture.project.write("areas/empty/new/a.jsonl", "");
+        let after = journal.snapshot(fixture.root(), &scope).unwrap();
+        journal
+            .record("1", &before, &after, &existed, |_| true, &scope)
+            .unwrap();
+        journal.undo("1", fixture.root()).unwrap();
+        assert!(!fixture.project.join("areas/empty/new").exists());
+        assert!(fixture.project.join("areas/empty").is_dir());
+    }
+
+    #[test]
     fn undo_refuses_when_a_file_changed_since_and_changes_nothing() {
         let fixture = Fixture::new();
         fixture.run("1");
@@ -540,7 +633,14 @@ mod tests {
         let before = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
         let after = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
         let recorded = journal
-            .record("1", &before, &after, |_| true, &Scope::default())
+            .record(
+                "1",
+                &before,
+                &after,
+                &BTreeSet::new(),
+                |_| true,
+                &Scope::default(),
+            )
             .unwrap();
         assert_eq!(recorded, Recorded::default());
         assert!(!journal.has("1"));
@@ -561,6 +661,7 @@ mod tests {
                     &run.to_string(),
                     &before,
                     &after,
+                    &BTreeSet::new(),
                     |_| true,
                     &Scope::default(),
                 )
@@ -608,6 +709,7 @@ mod tests {
                 "1",
                 &before,
                 &after,
+                &BTreeSet::new(),
                 |path| path == "scenes/hall.jsonl",
                 &Scope::default(),
             )
@@ -641,7 +743,14 @@ mod tests {
         fixture.project.write("notes.txt", "by the user");
         let after = journal.snapshot(fixture.root(), &scope).unwrap();
         let recorded = journal
-            .record("1", &before, &after, |path| path != "notes.txt", &scope)
+            .record(
+                "1",
+                &before,
+                &after,
+                &BTreeSet::new(),
+                |path| path != "notes.txt",
+                &scope,
+            )
             .unwrap();
         let paths = |files: &[FileChange]| -> Vec<String> {
             files.iter().map(|f| f.path.clone()).collect()

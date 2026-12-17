@@ -81,6 +81,9 @@ describe("agent", () => {
     others: [],
     error: null,
     undoable: false,
+    claim: { areas: [], files: [] },
+    elsewhere: [],
+    elsewhere_count: 0,
   });
 
   it("follows a run by its revision, from the feed and from reads, across a fresh link", () => {

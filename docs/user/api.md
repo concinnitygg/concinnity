@@ -123,9 +123,17 @@ Read the reference for this engine's version: the pages `topics` names, the page
 - `topics`: An array of strings. The pages to read, such as [`PointLight`](assets/PointLight.md) or `cli`.
 - `search`: A string. A word to find the pages of.
 
+### `claim`
+
+Claim what you will write, before you write it, in one call: areas to make (`new_areas`), areas already there (`areas`), and files outside `areas/` (`files`), such as the application's file. All of it is granted or none, and a part another task holds is refused, naming it. A new area is the folder `areas/NAME/` with the index file `areas/NAME/NAME.jsonl`, which the server makes and includes from the application. A later call adds to what you hold.
+
+- `new_areas`: An array of strings. Areas to make, each named for what it holds in lowercase words joined by dashes, such as `market`.
+- `areas`: An array of strings. Areas already in `areas/` to change.
+- `files`: An array of strings. Files outside `areas/` to change or make, as the project names them, such as `app.jsonl`.
+
 ### `check`
 
-Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line. Read-only.
+Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line: `problems` are yours to fix, `appeared_elsewhere` are new in files you have not written, and `not_yours` were there before this run. Read-only.
 
 ### `ask`
 
