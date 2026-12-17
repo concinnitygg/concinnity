@@ -62,6 +62,11 @@ but conflicts with every other system. Debug builds assert every context touch
 against the declaration (`ecs/access_check.rs`), so an under-declared system
 fails its tests.
 
+A system that reads time also names its clock with `on_clock`:
+`SystemClock::Tick` for state advanced in fixed ticks, `SystemClock::Frame` for
+once-per-frame presentation. Unit tests hold every table's systems to the
+[clock rule](spec.md#103-time).
+
 `ecs/waves.rs` groups systems whose access does not conflict into waves, and
 tests check them. Execution is still serial today: `World::step` walks systems
 in table order. Declare access accurately anyway, since parallel execution will
@@ -74,7 +79,8 @@ rely on it.
    the world has nothing for it. Gates also run from `World::system_manifest`,
    which discards the result, so the constructor must be cheap and free of
    side effects.
-2. Implement `System`, with an `access` that declares what `step` touches.
+2. Implement `System`, with an `access` that declares what `step` touches and,
+   if it reads time, the clock it steps on.
 3. Add an entry to `CoreSystems` with its phase, gate, edges and a
    `present_when` sentence.
 4. List the entry in each host table that should run it, at the right place in
