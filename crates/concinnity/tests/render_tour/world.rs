@@ -47,7 +47,7 @@ VolumeSample sampleVolume(float3 p, SdfParams q, float t)
 // spot lights, the two distance fields, and a swaying, bulging skinned column.
 const SCENE: &str = r#"["Window",{"title":"Render tour","width":640,"height":360,"resizable":true}]
 ["Camera3D",{"position":[0.0,2.2,9.0],"pitch":-0.14,"fov_y_degrees":55.0,"near":0.05}]
-["DirectionalLight",{"direction":[-0.4,0.7,0.5],"color":[1.0,0.95,0.86],"intensity":4.0,"cast_shadows":true}]
+["DirectionalLight",{"direction":[-0.4,0.7,0.5],"color":[1.0,0.95,0.86],"intensity":4.0}]
 ["Atmosphere",{}]
 ["VolumetricFog",{"density":0.03,"height_falloff":0.35,"max_distance":60.0}]
 ["PointLight",{"position":[2.5,1.2,1.5],"color":[1.0,0.6,0.3],"intensity":5.5,"range":6.0}]
