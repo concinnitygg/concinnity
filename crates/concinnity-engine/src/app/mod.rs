@@ -35,7 +35,7 @@ use crate::schedule::HEADLESS_SYSTEMS;
 use fixed_timestep::FixedTimestep;
 
 pub use driver::Driver;
-pub use tick_accumulator::TickAccumulator;
+pub use tick_accumulator::{FrameClocks, TickAccumulator};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AppStatus {
@@ -198,7 +198,10 @@ impl App {
     fn tick(&mut self) -> StepResult {
         #[cfg(debug_assertions)]
         self.allocs.begin_tick();
-        self.world.insert_resource(self.sim.advance());
+        let timing = self.sim.advance();
+        self.world.insert_resource(timing);
+        self.world
+            .insert_resource(crate::protocol::SimBlend::new(&timing, 1.0));
         let result = self.world.step();
         #[cfg(debug_assertions)]
         self.allocs.end_tick();

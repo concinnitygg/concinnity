@@ -1,14 +1,15 @@
 //! The verbs that pose the active camera: a one-shot teleport, which the next
 //! frame draws as a camera cut, and a sustained per-frame motion the debug
 //! drive re-applies until it runs out or is stopped. Both write the pose
-//! straight onto the `Camera3D` and zero the controller velocity, so a
-//! free-fly camera does not drift the pose away.
+//! straight onto the `Camera3D` and zero the controller and player motion, so
+//! the camera does not drift the pose away.
 
 use concinnity_engine::components::Camera3D;
 use concinnity_engine::ecs::World;
 use concinnity_engine::protocol::{HistoryResetCauses, PendingHistoryReset};
 use concinnity_engine::simulation::behavior::camera_driver;
 use concinnity_engine::simulation::controller::camera::Camera3DSystem;
+use concinnity_engine::simulation::physics::PhysicsSystem;
 use serde_json::json;
 
 use crate::api::call::Call;
@@ -192,7 +193,7 @@ pub(in crate::api) fn advance_camera_motion(
     let camera = world.query_mut::<Camera3D>().next()?;
     let (position, yaw, pitch) = advance_pose(camera.position, camera.yaw, camera.pitch, &motion);
     camera.set_pose(position, yaw, pitch);
-    reset_controller_velocity(world);
+    reset_camera_motion(world);
     motion.advanced()
 }
 
@@ -238,16 +239,19 @@ fn apply_camera_set(pose: &CameraPose, world: &mut World) -> Result<(), String> 
     if let Some(fov) = pose.fov_y_degrees {
         camera.fov_y_degrees = fov;
     }
-    reset_controller_velocity(world);
+    reset_camera_motion(world);
     PendingHistoryReset::raise(&mut world.context(), HistoryResetCauses::CAMERA_CUT);
     Ok(())
 }
 
-// The free-fly controller integrates a smoothed velocity onto the camera every
-// step, so a leftover velocity would drift an externally written pose away.
-fn reset_controller_velocity(world: &mut World) {
+// The free-fly controller and the player capsule both carry a smoothed
+// velocity, so a leftover one would drift an externally written pose away.
+fn reset_camera_motion(world: &mut World) {
     if let Some(c) = world.system_mut::<Camera3DSystem>() {
         c.reset_velocity();
+    }
+    if let Some(p) = world.system_mut::<PhysicsSystem>() {
+        p.reset_player_motion();
     }
 }
 
@@ -268,9 +272,6 @@ mod tests {
             yaw: 0.0,
             pitch: 0.0,
             up: [0.0, 1.0, 0.0],
-            desired_move: [0.0; 3],
-            jump_requested: false,
-            interact_requested: false,
             controller: Some(CameraController::default()),
         });
         world.start(concinnity_runtime::SYSTEMS).unwrap();

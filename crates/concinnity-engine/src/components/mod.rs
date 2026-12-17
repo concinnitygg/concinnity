@@ -143,7 +143,7 @@ pub use crate::resource::skinned_mesh::{
 };
 pub use crate::resource::texture::{Texture, TextureCompression};
 pub use crate::settings::command::{SettingCommand, SettingOp};
-pub use crate::simulation::animation::character_rig::CharacterRig;
+pub use crate::simulation::animation::character_rig::{CharacterRig, RigSteer};
 pub use crate::simulation::animation::character_shape::{
     CharacterShape, JointProportion, ResolvedSliders, ShapeSlider,
 };

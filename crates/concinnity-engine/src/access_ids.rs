@@ -21,6 +21,7 @@ crate::define_access_ids! {
         crate::components::FrameInput,
         crate::protocol::MenuActive,
         crate::protocol::SimTiming,
+        crate::protocol::SimBlend,
         crate::protocol::FrameTime,
         crate::protocol::MenuOverride,
         crate::protocol::DesiredCursor,
@@ -62,6 +63,7 @@ crate::define_access_ids! {
         crate::render::overlay::OverlayAssets,
         crate::render::overlay::OverlayRecycle,
         crate::input::mailbox::InputMailbox,
+        crate::simulation::controller::MoveCommand,
     ],
     events: [
         crate::components::ControlsCommand,

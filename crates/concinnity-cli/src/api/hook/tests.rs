@@ -16,9 +16,6 @@ fn camera_at(position: [f32; 3]) -> Camera3D {
         yaw: 0.25,
         pitch: -0.5,
         up: [0.0, 1.0, 0.0],
-        desired_move: [0.0; 3],
-        jump_requested: false,
-        interact_requested: false,
         controller: None,
     }
 }

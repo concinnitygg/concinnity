@@ -8,10 +8,13 @@ pub(crate) mod held;
 pub(crate) mod interact_event;
 pub(crate) mod interactable;
 mod look_controls;
+mod move_command;
 pub(crate) mod pickup;
 /// Third-person character controller, built instead of the first-person one
 /// when the controlling camera's controller has a `follow` block.
 pub mod third_person;
+
+pub use move_command::MoveCommand;
 
 use crate::components::{Camera3D, CameraController, CameraTrack};
 use crate::ecs::World;

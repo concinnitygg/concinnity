@@ -15,6 +15,7 @@
 use alloc::boxed::Box;
 
 use crate::components::{ControlsCommand, FrameInput, GamepadButton};
+use crate::ecs::SystemClock;
 use crate::ecs::{Access, EventCursor, PipelineContext, StepResult, System};
 use crate::input::compose::{Bindings, compose_frame_input, nav_dt};
 use crate::input::mailbox::InputMailbox;
@@ -69,6 +70,7 @@ impl InputSystem {
 impl System for InputSystem {
     fn access(&self) -> Access {
         Access::new()
+            .on_clock(SystemClock::Frame)
             .writes_components(crate::component_mask![FrameInput])
             .reads_resources(crate::resource_mask![
                 MenuActive,

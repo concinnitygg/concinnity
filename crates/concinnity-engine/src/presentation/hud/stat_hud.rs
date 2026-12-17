@@ -8,6 +8,7 @@
 //! The speed chip reads what the follow camera follows.
 //! Developer readouts (passes / cursor / camera) live on `DebugHud`.
 
+use crate::ecs::SystemClock;
 use crate::ecs::{Access, PipelineContext, Ref, StepResult, System, World};
 
 use crate::protocol::{FrameTime, HudHidden, HudPrefs};
@@ -405,6 +406,7 @@ fn followed_speed(ctx: &PipelineContext<'_>) -> Option<f32> {
 impl System for StatHudSystem {
     fn access(&self) -> Access {
         Access::new()
+            .on_clock(SystemClock::Frame)
             .writes_components(crate::component_mask![TextLabel])
             .reads_components(crate::component_mask![CameraProbe, RollingControl])
             .reads_resources(crate::resource_mask![

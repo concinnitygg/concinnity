@@ -182,6 +182,12 @@ impl BehaviorSystem {
 }
 
 impl System for BehaviorSystem {
+    fn access(&self) -> crate::ecs::Access {
+        crate::ecs::Access::new()
+            .exclusive()
+            .on_clock(crate::ecs::SystemClock::Tick)
+    }
+
     fn init(&mut self, ctx: &mut PipelineContext<'_>) {
         // A world starting is the resolution with nothing to carry over.
         self.reseed(ctx);

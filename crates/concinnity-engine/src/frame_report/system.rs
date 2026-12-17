@@ -173,6 +173,12 @@ impl FrameReportSystem {
 }
 
 impl System for FrameReportSystem {
+    fn access(&self) -> crate::ecs::Access {
+        crate::ecs::Access::new()
+            .exclusive()
+            .on_clock(crate::ecs::SystemClock::Frame)
+    }
+
     fn step(&mut self, ctx: &mut PipelineContext<'_>) -> StepResult {
         let now = ctx.resource::<Clock>().map_or(0, Clock::read);
         let started = *self.started.get_or_insert(now);

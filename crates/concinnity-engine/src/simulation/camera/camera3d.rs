@@ -261,8 +261,8 @@ fn plus_y() -> [f32; 3] {
 }
 
 /// The runtime `Camera3D`: the authored fields of
-/// [`cook::Camera3D`](crate::components::cook::Camera3D) plus the view matrix and
-/// per-frame input intent, which are not declared.
+/// [`cook::Camera3D`](crate::components::cook::Camera3D) plus the view matrix,
+/// which is not declared.
 #[derive(Debug, serde::Serialize, serde::Deserialize, crate::blob::BlobForm)]
 pub struct Camera3D {
     /// Vertical field of view in degrees.
@@ -284,13 +284,6 @@ pub struct Camera3D {
     /// on a [Planet](#planet) away from its center where the camera stands.
     #[serde(default = "plus_y")]
     pub up: [f32; 3],
-    /// World-space horizontal movement intent (units/second). Written by
-    /// `Camera3DSystem` each frame, consumed by `PhysicsSystem`. Runtime-only.
-    pub desired_move: [f32; 3],
-    /// Set for one frame when the jump key is pressed. Runtime-only.
-    pub jump_requested: bool,
-    /// Set for one frame when the interact key is pressed. Runtime-only.
-    pub interact_requested: bool,
     /// Controller settings, or `None` for an uncontrolled (cutscene) camera.
     /// Read once by the internal camera controller at init.
     pub controller: Option<CameraController>,
@@ -310,9 +303,6 @@ impl Camera3D {
             yaw: args.yaw,
             pitch: args.pitch,
             up: plus_y(),
-            desired_move: [0.0; 3],
-            jump_requested: false,
-            interact_requested: false,
             controller: args.controller,
         }
     }

@@ -125,6 +125,12 @@ impl SpawnSystem {
 }
 
 impl System for SpawnSystem {
+    fn access(&self) -> crate::ecs::Access {
+        crate::ecs::Access::new()
+            .exclusive()
+            .on_clock(crate::ecs::SystemClock::Frame)
+    }
+
     fn step(&mut self, ctx: &mut PipelineContext<'_>) -> StepResult {
         // The recording surfaces graphics init published; absent means
         // graphics never inited, so there are no draw slots to churn. Taken

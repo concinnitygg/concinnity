@@ -9,8 +9,8 @@
 
 use crate::protocol::SimTiming;
 
-// One tick per step at the fixed rate, with no accumulator remainder to blend
-// against, which is exactly what `SimTiming::default` describes.
+// One tick per step at the fixed rate, which is exactly what
+// `SimTiming::default` describes.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FixedTimestep {
     dt: f32,
@@ -33,7 +33,6 @@ impl FixedTimestep {
         SimTiming {
             ticks: 1,
             tick_dt: self.dt,
-            alpha: 1.0,
             time: self.ticks as f64 * f64::from(self.dt),
         }
     }
@@ -48,8 +47,7 @@ impl FixedTimestep {
 mod tests {
     use super::*;
 
-    // Every tick is the same budget: one fixed step, fully caught up, so
-    // nothing downstream blends between two simulated states.
+    // Every tick is the same budget: one fixed step.
     #[test]
     fn every_tick_publishes_one_unblended_fixed_step() {
         let mut sim = FixedTimestep::default();
@@ -57,7 +55,6 @@ mod tests {
             let timing = sim.advance();
             assert_eq!(timing.ticks, 1);
             assert_eq!(timing.tick_dt, SimTiming::TICK_DT);
-            assert_eq!(timing.alpha, 1.0);
         }
     }
 
@@ -69,7 +66,6 @@ mod tests {
         let default = SimTiming::default();
         assert_eq!(published.ticks, default.ticks);
         assert_eq!(published.tick_dt, default.tick_dt);
-        assert_eq!(published.alpha, default.alpha);
     }
 
     #[test]

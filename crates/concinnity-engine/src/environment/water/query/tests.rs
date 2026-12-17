@@ -317,7 +317,8 @@ fn the_water_runs_on_the_simulation_clock() {
     let mut tick_ends = alloc::vec![0.0f64];
     let mut last: Option<(f64, f32)> = None;
     for (i, &(dt, paused)) in frames.iter().enumerate() {
-        let (timing, _) = clock.advance(dt, paused);
+        let clocks = clock.advance(dt, paused);
+        let timing = clocks.timing;
         for k in 0..timing.ticks {
             tick_ends.push(timing.tick_start(k) + f64::from(timing.tick_dt));
         }
@@ -326,7 +327,7 @@ fn the_water_runs_on_the_simulation_clock() {
             let up = dir_of(&frame, at);
             frame = frame.recentered([at[0], 30.0, at[2]], up).0;
         }
-        let drawn = water_time(&timing);
+        let drawn = water_time(&clocks.blend);
         q.prepare(drawn);
         let height = read(&q, &frame, frame.to_local(place), drawn).depth;
         if tick_ends.len() < 3 {
@@ -336,7 +337,7 @@ fn the_water_runs_on_the_simulation_clock() {
             tick_ends[tick_ends.len() - 2],
             tick_ends[tick_ends.len() - 1],
         ];
-        let blended = before + (after - before) * f64::from(timing.alpha);
+        let blended = before + (after - before) * f64::from(clocks.blend.alpha);
         assert!((drawn - blended).abs() < 1e-9, "{i}: {drawn} vs {blended}");
         if let Some((t, h)) = last {
             assert!(drawn >= t, "{i}: ran back");

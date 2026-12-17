@@ -1,6 +1,6 @@
 //! The windowed driver's simulation clock math. Elapsed time accumulates into
 //! whole fixed ticks, and the remainder becomes the interpolation alpha the
-//! simulation systems blend render transforms with. While a menu holds the world
+//! frame blends rendered state with ([`SimBlend`]). While a menu holds the world
 //! paused it emits zero ticks and stops accumulating, so resuming costs nothing:
 //! no catch-up burst by construction. The same delta is published unpaused as
 //! the frame's [`FrameTime`].
@@ -9,7 +9,19 @@ use concinnity_core::math::{SaturatingFrom, narrow_f32};
 use core::num::NonZeroU32;
 
 use crate::ecs::World;
-use crate::protocol::{FrameTime, MenuActive, SimTiming};
+use crate::protocol::{FrameTime, MenuActive, SimBlend, SimTiming};
+
+/// One frame's clocks: the tick budget, where between ticks it is drawn, and
+/// its real time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrameClocks {
+    /// The fixed ticks the frame runs.
+    pub timing: SimTiming,
+    /// Where between the last two ticks the frame is drawn.
+    pub blend: SimBlend,
+    /// The frame's real time.
+    pub frame: FrameTime,
+}
 
 /// Accumulates frame time into fixed simulation ticks, advanced once per world
 /// step with that frame's elapsed seconds. The caller owns the time source.
@@ -23,22 +35,28 @@ pub struct TickAccumulator {
 }
 
 impl TickAccumulator {
-    /// The tick budget and frame time for a frame that lasted `elapsed` seconds.
-    /// `paused` holds the tick clock: no time accumulates and no ticks are
-    /// emitted, but the remainder (and so the alpha) is kept, so the frozen
-    /// frame keeps rendering the same blend. The frame time runs regardless.
-    pub fn advance(&mut self, elapsed: f32, paused: bool) -> (SimTiming, FrameTime) {
+    /// The clocks of a frame that lasted `elapsed` seconds. `paused` holds the
+    /// tick clock: no time accumulates and no ticks are emitted, but the
+    /// remainder (and so the alpha) is kept, so the frozen frame keeps
+    /// rendering the same blend. The frame time runs regardless.
+    pub fn advance(&mut self, elapsed: f32, paused: bool) -> FrameClocks {
         let dt = elapsed.max(0.0);
         self.elapsed += f64::from(dt);
         let frame = FrameTime {
             dt,
             elapsed: narrow_f32(self.elapsed),
         };
-        (self.ticks(dt, paused), frame)
+        let timing = self.ticks(dt, paused);
+        let alpha = (self.accumulator / timing.tick_dt).clamp(0.0, 1.0);
+        FrameClocks {
+            timing,
+            blend: SimBlend::new(&timing, alpha),
+            frame,
+        }
     }
 
-    /// Advance by one world frame and publish its [`SimTiming`] and
-    /// [`FrameTime`] into `world`. At a fixed launch rate a frame lasts exactly
+    /// Advance by one world frame and publish its [`SimTiming`], [`SimBlend`]
+    /// and [`FrameTime`] into `world`. At a fixed launch rate a frame lasts exactly
     /// `1 / rate` seconds whatever the wall clock measured, so every launch at
     /// that rate sees the same clock on the same frame; otherwise it lasts
     /// `wall_elapsed`. Until the simulated time reaches `start_at` seconds, a
@@ -55,9 +73,10 @@ impl TickAccumulator {
         let elapsed = fixed_rate.map_or(wall_elapsed, |rate| 1.0 / rate.get() as f32);
         let elapsed = start_at.map_or(elapsed, |start| self.ahead(elapsed, start));
         let paused = world.resource::<MenuActive>().is_some_and(|m| m.0);
-        let (timing, frame) = self.advance(elapsed, paused);
-        world.insert_resource(timing);
-        world.insert_resource(frame);
+        let clocks = self.advance(elapsed, paused);
+        world.insert_resource(clocks.timing);
+        world.insert_resource(clocks.blend);
+        world.insert_resource(clocks.frame);
     }
 
     // A frame of `elapsed` seconds lengthened toward simulated time `start`,
@@ -86,7 +105,6 @@ impl TickAccumulator {
         SimTiming {
             ticks,
             tick_dt,
-            alpha: (self.accumulator / tick_dt).clamp(0.0, 1.0),
             time: self.ticks_run as f64 * f64::from(tick_dt),
         }
     }
@@ -144,14 +162,15 @@ mod tests {
     #[test]
     fn simulated_time_counts_the_ticks_run() {
         let mut clock = TickAccumulator::default();
-        let t = clock.advance(DT * 2.5, false).0;
+        let clocks = clock.advance(DT * 2.5, false);
+        let t = clocks.timing;
         assert_eq!(t.time, 2.0 * f64::from(DT));
         assert_eq!(t.tick_start(0), 0.0);
         assert_eq!(t.tick_start(1), f64::from(DT));
-        assert!((t.drawn_time() - 1.5 * f64::from(DT)).abs() < 1e-6);
-        let paused = clock.advance(1.0, true).0;
+        assert!((clocks.blend.drawn_time - 1.5 * f64::from(DT)).abs() < 1e-6);
+        let paused = clock.advance(1.0, true).timing;
         assert_eq!(paused.time, t.time);
-        let hitch = clock.advance(10.0, false).0;
+        let hitch = clock.advance(10.0, false).timing;
         let cap = f64::from(SimTiming::MAX_TICKS_PER_FRAME);
         assert!((hitch.time - t.time - cap * f64::from(DT)).abs() < 1e-9);
     }
@@ -159,55 +178,69 @@ mod tests {
     #[test]
     fn accumulates_whole_ticks_and_keeps_the_remainder() {
         let mut clock = TickAccumulator::default();
-        let t = clock.advance(DT * 2.5, false).0;
-        assert_eq!(t.ticks, 2);
-        assert!((t.alpha - 0.5).abs() < 1.0e-4, "alpha = {}", t.alpha);
+        let t = clock.advance(DT * 2.5, false);
+        assert_eq!(t.timing.ticks, 2);
+        assert!(
+            (t.blend.alpha - 0.5).abs() < 1.0e-4,
+            "alpha = {}",
+            t.blend.alpha
+        );
 
         // The half-tick remainder carries into the next frame.
-        let t = clock.advance(DT * 0.6, false).0;
-        assert_eq!(t.ticks, 1);
-        assert!((t.alpha - 0.1).abs() < 1.0e-3, "alpha = {}", t.alpha);
+        let t = clock.advance(DT * 0.6, false);
+        assert_eq!(t.timing.ticks, 1);
+        assert!(
+            (t.blend.alpha - 0.1).abs() < 1.0e-3,
+            "alpha = {}",
+            t.blend.alpha
+        );
     }
 
     #[test]
     fn short_frames_emit_zero_ticks_with_growing_alpha() {
         let mut clock = TickAccumulator::default();
-        let a = clock.advance(DT * 0.4, false).0;
-        assert_eq!(a.ticks, 0);
-        let b = clock.advance(DT * 0.4, false).0;
-        assert_eq!(b.ticks, 0);
-        assert!(b.alpha > a.alpha, "alpha advances between un-ticked frames");
-        let c = clock.advance(DT * 0.4, false).0;
-        assert_eq!(c.ticks, 1, "the third short frame crosses a tick");
+        let a = clock.advance(DT * 0.4, false);
+        assert_eq!(a.timing.ticks, 0);
+        let b = clock.advance(DT * 0.4, false);
+        assert_eq!(b.timing.ticks, 0);
+        assert!(
+            b.blend.alpha > a.blend.alpha,
+            "alpha advances between un-ticked frames"
+        );
+        let c = clock.advance(DT * 0.4, false);
+        assert_eq!(c.timing.ticks, 1, "the third short frame crosses a tick");
     }
 
     #[test]
     fn a_hitch_is_clamped_to_the_tick_cap() {
         let mut clock = TickAccumulator::default();
-        let t = clock.advance(2.0, false).0;
-        assert_eq!(t.ticks, SimTiming::MAX_TICKS_PER_FRAME);
-        assert!(t.alpha < 1.0e-4, "the overflow past the cap is dropped");
+        let t = clock.advance(2.0, false);
+        assert_eq!(t.timing.ticks, SimTiming::MAX_TICKS_PER_FRAME);
+        assert!(
+            t.blend.alpha < 1.0e-4,
+            "the overflow past the cap is dropped"
+        );
     }
 
     #[test]
     fn pause_emits_no_ticks_and_holds_the_accumulator() {
         let mut clock = TickAccumulator::default();
         clock.advance(DT * 0.5, false);
-        let frozen = clock.advance(DT * 20.0, true).0;
-        assert_eq!(frozen.ticks, 0);
+        let frozen = clock.advance(DT * 20.0, true);
+        assert_eq!(frozen.timing.ticks, 0);
         assert!(
-            (frozen.alpha - 0.5).abs() < 1.0e-4,
+            (frozen.blend.alpha - 0.5).abs() < 1.0e-4,
             "the paused blend holds at the pre-pause remainder"
         );
         // Resuming costs one normal frame, not the paused span.
-        let resumed = clock.advance(DT, false).0;
+        let resumed = clock.advance(DT, false).timing;
         assert_eq!(resumed.ticks, 1);
     }
 
     #[test]
     fn frame_time_is_the_real_delta_and_accumulates_elapsed() {
         let mut clock = TickAccumulator::default();
-        let (_, a) = clock.advance(0.25, false);
+        let a = clock.advance(0.25, false).frame;
         assert_eq!(
             a,
             FrameTime {
@@ -215,7 +248,7 @@ mod tests {
                 elapsed: 0.25
             }
         );
-        let (_, b) = clock.advance(0.5, false);
+        let b = clock.advance(0.5, false).frame;
         assert_eq!(
             b,
             FrameTime {
@@ -229,7 +262,7 @@ mod tests {
     fn frame_time_keeps_running_while_paused() {
         let mut clock = TickAccumulator::default();
         clock.advance(DT, false);
-        let (timing, frame) = clock.advance(2.0, true);
+        let FrameClocks { timing, frame, .. } = clock.advance(2.0, true);
         assert_eq!(timing.ticks, 0);
         assert_eq!(frame.dt, 2.0, "dt is real time even while paused");
         assert!((frame.elapsed - (DT + 2.0)).abs() < 1.0e-6);
@@ -238,7 +271,7 @@ mod tests {
     #[test]
     fn a_negative_delta_publishes_no_time() {
         let mut clock = TickAccumulator::default();
-        let (_, frame) = clock.advance(-1.0, false);
+        let frame = clock.advance(-1.0, false).frame;
         assert_eq!(
             frame,
             FrameTime {
@@ -255,7 +288,7 @@ mod tests {
             let mut clock = TickAccumulator::default();
             (0..300)
                 .map(|_| clock.advance(1.0 / 60.0, false))
-                .map(|(timing, frame)| (timing.ticks, frame))
+                .map(|clocks| (clocks.timing.ticks, clocks.frame))
                 .collect::<Vec<_>>()
         };
         let frames = run();

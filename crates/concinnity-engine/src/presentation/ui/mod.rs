@@ -34,6 +34,7 @@ pub(crate) mod ui_state;
 mod widget_input;
 pub(crate) mod widgets;
 
+use crate::ecs::SystemClock;
 use crate::ecs::{
     Access, EventCursor, PipelineContext, Ref, StepResult, System, World, by_asset_id,
 };
@@ -209,6 +210,7 @@ impl Default for UiInputSystem {
 impl System for UiInputSystem {
     fn access(&self) -> Access {
         Access::new()
+            .on_clock(SystemClock::Frame)
             .reads_components(crate::component_mask![FrameInput, Identity])
             .writes_components(crate::component_mask![
                 TextLabel,

@@ -20,7 +20,7 @@ use crate::gfx::render_types::{DrawIndex, SkinnedIndex};
 use crate::protocol::ParticleBursts;
 use crate::protocol::{
     FlyCam, FrameCaptureRequest, FrameTime, HiddenAssets, InputSampledAt, MenuOverride, PickEntry,
-    PickIndex, SimTiming, ViewOverrides,
+    PickIndex, SimBlend, ViewOverrides,
 };
 use crate::protocol::{HistoryResetCauses, PendingHistoryReset};
 use crate::render::environment::atmosphere::AtmosphereSettings;
@@ -520,8 +520,8 @@ impl FrameExtractor {
             .resource::<ActiveSceneFlow>()
             .and_then(|f| f.flow.as_ref())
             .map(|f| f.current);
-        let timing = ctx.resource::<SimTiming>().copied().unwrap_or_default();
-        let water_time = crate::render::environment::water::frame::water_time(&timing);
+        let blend = ctx.resource::<SimBlend>().copied().unwrap_or_default();
+        let water_time = crate::render::environment::water::frame::water_time(&blend);
         let drawn_offset = vec3::sub(camera.draw_position, camera.position);
         let sky_occluders = SkyOccluders::gather(ctx, scene, camera.position, drawn_offset);
         let history_reset = self.history_reset.observe(
@@ -534,8 +534,8 @@ impl FrameExtractor {
             },
             FrameClock {
                 dt,
-                ticks: timing.ticks,
-                tick_dt: timing.tick_dt,
+                ticks: blend.ticks,
+                tick_dt: blend.tick_dt,
             },
         );
 

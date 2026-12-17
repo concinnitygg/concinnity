@@ -119,6 +119,12 @@ impl WaterSpraySystem {
 }
 
 impl System for WaterSpraySystem {
+    fn access(&self) -> crate::ecs::Access {
+        crate::ecs::Access::new()
+            .exclusive()
+            .on_clock(crate::ecs::SystemClock::Tick)
+    }
+
     fn step(&mut self, ctx: &mut PipelineContext<'_>) -> StepResult {
         let dt = ctx
             .resource::<SimTiming>()

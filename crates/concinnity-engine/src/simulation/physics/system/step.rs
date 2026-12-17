@@ -3,7 +3,7 @@
 //! produced, and write the blended poses back to the world.
 
 use concinnity_core::math::vec3::{add, scale, sub};
-use concinnity_core::math::{cos, sin, sqrt};
+use concinnity_core::math::{cos, half_life_decay, sin, sqrt};
 
 use crate::components::{
     Camera3D, Collider, ContactEvent, Held, RigidBody, Transform, TriggerFilter, VolumeEvent,
@@ -11,46 +11,38 @@ use crate::components::{
 };
 use crate::ecs::{Entity, PipelineContext};
 use crate::environment::planet::{LocalFrame, PlanetFrame};
-use crate::protocol::{ScheduleMode, SimTiming};
+use crate::protocol::{ScheduleMode, SimBlend, SimTiming};
+use crate::simulation::controller::MoveCommand;
 use crate::simulation::physics::{CharacterMoveInput, Simulation, probes, rig};
 
 use super::drive;
 use super::{
     HOLD_DISTANCE, HOLD_DROP, LAYER_CHARACTER, LAYER_PROP, LAYER_WORLD, PICKUP_MIN_DOT,
-    PICKUP_REACH, PhysicsSystem, PlayerPhysics, THROW_SPEED, prop_snap, publish_stirs,
-    tracked_subject, up_at,
+    PICKUP_REACH, PhysicsSystem, PlayerPhysics, THROW_SPEED, WALK_HALF_LIFE, prop_snap,
+    publish_stirs, tracked_subject, up_at,
 };
 
-/// What the camera asked of physics this frame, read once before any tick.
+/// Where the camera stands and looks this frame, read once before any tick.
 #[derive(Clone, Copy)]
 struct CameraInput {
     position: [f32; 3],
     yaw: f32,
     pitch: f32,
-    desired_move: [f32; 3],
-    jump: bool,
-    interact: bool,
 }
 
 impl CameraInput {
-    // The first camera's request, or a still camera over the floor without one.
+    // The first camera's pose, or a still camera over the floor without one.
     fn read(ctx: &PipelineContext<'_>, floor_y: f32) -> Self {
         ctx.query::<Camera3D>().next().map_or(
             Self {
                 position: [0.0, floor_y, 0.0],
                 yaw: 0.0,
                 pitch: 0.0,
-                desired_move: [0.0; 3],
-                jump: false,
-                interact: false,
             },
             |c| Self {
                 position: c.position,
                 yaw: c.yaw,
                 pitch: c.pitch,
-                desired_move: c.desired_move,
-                jump: c.jump_requested,
-                interact: c.interact_requested,
             },
         )
     }
@@ -81,7 +73,9 @@ impl CameraInput {
 /// What every tick of one frame shares.
 struct FrameTicks<'a> {
     timing: SimTiming,
-    camera: CameraInput,
+    // The player's command as the frame's first tick takes it, presses
+    // included; later ticks see only its walk.
+    command: MoveCommand,
     hold_point: [f32; 3],
     frame: LocalFrame,
     surroundings: drive::Surroundings<'a>,
@@ -94,7 +88,12 @@ impl PhysicsSystem {
         // directly-stepped world with no App), every step runs exactly one tick
         // and writes the freshly simulated state.
         let timing = ctx.resource::<SimTiming>().copied().unwrap_or_default();
+        let blend = ctx.resource::<SimBlend>().copied().unwrap_or_default();
         let camera = CameraInput::read(ctx, self.floor_y);
+        // The presses wait in the command until a tick runs to take them.
+        let command = ctx
+            .resource_mut::<MoveCommand>()
+            .map_or_default(|c| c.take_first(timing.ticks));
         // Whichever pool the schedule names, read once for the frame. Both
         // land in the same place; only how long the step takes differs.
         let mode = crate::protocol::schedule_mode(ctx.resources);
@@ -121,7 +120,7 @@ impl PhysicsSystem {
         };
 
         self.track_bodies(world, ctx);
-        let held_changed = if camera.interact {
+        let held_changed = if command.interact {
             self.toggle_carry(world, ctx, &camera)
         } else {
             None
@@ -131,7 +130,7 @@ impl PhysicsSystem {
 
         let ticks = FrameTicks {
             timing,
-            camera,
+            command,
             hold_point: camera.hold_point(),
             frame,
             surroundings,
@@ -140,9 +139,12 @@ impl PhysicsSystem {
         for tick in 0..timing.ticks {
             self.run_tick(world, ctx, &ticks, tick);
         }
+        if timing.ticks > 0 {
+            self.pending_motions.clear();
+        }
 
         self.publish_frame(world, ctx);
-        self.write_back(world, ctx, timing.alpha, held_changed);
+        self.write_back(world, ctx, blend.alpha, held_changed);
     }
 
     // Keep the tracked bodies in step with the world's entities: reap the
@@ -264,11 +266,11 @@ impl PhysicsSystem {
         let owned = tracked_subject(ctx);
         self.props.pose_only(world, owned, tick_dt);
 
-        // Root-motion displacements published since last frame, applied on the
-        // frame's first tick. Rig capsules whose entity moved externally snap
-        // before any tick runs.
-        rig::drain_motions_into(ctx, &mut self.root_cursor, &mut self.motion_scratch);
-        rig::sync_rigs(ctx, &mut self.rigs);
+        // Root-motion displacements published since last frame wait for the
+        // next tick to take them. Rig capsules whose entity moved externally
+        // snap before any tick runs.
+        rig::gather_motions(ctx, &mut self.root_cursor, &mut self.pending_motions);
+        rig::sync_rigs(ctx, &mut self.rigs, &mut self.pending_motions);
         self.drives.gather(ctx, &self.props, tick_dt);
     }
 
@@ -299,10 +301,10 @@ impl PhysicsSystem {
         );
 
         if let Some(player) = self.player.as_mut() {
-            let jump = tick == 0 && ticks.camera.jump;
+            let jump = tick == 0 && ticks.command.jump;
             player.advance(
                 world,
-                ticks.camera.desired_move,
+                ticks.command.walk,
                 jump,
                 self.gravity,
                 dt,
@@ -315,7 +317,11 @@ impl PhysicsSystem {
             world,
             ctx,
             &mut self.rigs,
-            if tick == 0 { &self.motion_scratch } else { &[] },
+            if tick == 0 {
+                &self.pending_motions
+            } else {
+                &[]
+            },
             dt,
             self.gravity,
             self.layers.mask(LAYER_CHARACTER),
@@ -477,17 +483,20 @@ impl PhysicsSystem {
 }
 
 impl PlayerPhysics {
-    // Move the capsule through one tick: gravity and a requested jump along
-    // the pull's up, then the requested walk resolved against the world.
+    // Move the capsule through one tick: the walk velocity eased toward the
+    // requested walk, gravity and a requested jump along the pull's up, then
+    // the move resolved against the world.
     fn advance(
         &mut self,
         world: &mut Simulation,
-        desired_move: [f32; 3],
+        walk: [f32; 3],
         jump: bool,
         gravity: f32,
         dt: f32,
         mask: crate::simulation::physics::LayerMask,
     ) {
+        let decay = 1.0 - half_life_decay(dt, WALK_HALF_LIFE);
+        self.walk = add(self.walk, scale(sub(walk, self.walk), decay));
         if self.has_gravity {
             if jump && self.grounded && self.jump_height > 0.0 {
                 self.vy = sqrt(2.0 * gravity * self.gravity_scale * self.jump_height);
@@ -498,7 +507,7 @@ impl PlayerPhysics {
         // Up is away from the pull, so the vertical speed rides it.
         let center = self.center.current();
         let up = up_at(world, center);
-        let desired = add(scale(desired_move, dt), scale(scale(up, self.vy), dt));
+        let desired = add(scale(self.walk, dt), scale(scale(up, self.vy), dt));
         let moved = world.move_character(
             &self.shape,
             &CharacterMoveInput {

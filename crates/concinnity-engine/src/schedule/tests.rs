@@ -223,3 +223,121 @@ fn a_registration_lands_in_the_phase_it_named() {
         ["SkyRotationSystem", "MyEarly", "FpsCounterSystem", "MyLate"]
     );
 }
+
+// Every core system declares the clock it steps on, and its declared access
+// keeps the clock rule: no tick system names FrameTime and no frame system
+// names SimTiming. Each entry is gated in by one of a few worlds.
+#[test]
+fn every_core_system_declares_its_clock() {
+    use crate::benchmark::BenchmarkRun;
+    use crate::components::{
+        Animation, AudioEmitter, BenchmarkConfig, LoadingOverlay, Planet, WaterSurface,
+    };
+    use crate::ecs::{Ref, SystemClock};
+    use crate::launch::{LaunchArgs, ScreenshotAt};
+    use crate::protocol::clock_violation;
+    use crate::render::backend::render_mode::RenderMode;
+    use alloc::collections::BTreeMap;
+    use alloc::vec;
+
+    let mut everything = World::new();
+    everything.insert_resource(RenderMode::Rendered);
+    everything.insert_resource(LaunchRequest {
+        args: LaunchArgs {
+            screenshot_at: vec![ScreenshotAt::new(1.0, "a.png")],
+            ..LaunchArgs::NONE
+        },
+        ..Default::default()
+    });
+    everything.insert_resource(BenchmarkRun::new(BenchmarkConfig::default()));
+    everything.add_component(SkyRotation::default());
+    everything.add_component(Planet::default());
+    everything.add_component(Behavior::default());
+    everything.add_component(PhysicsConfig::default());
+    everything.add_component(WaterSurface {
+        spray: Some(Ref::new(AssetId(7))),
+        ..Default::default()
+    });
+    let mut walker = Camera3D::bake(Camera3DArgs::default());
+    walker.controller = Some(CameraController::default());
+    everything.add_component(walker);
+    everything.add_component(Animation::default());
+    everything.add_component(Story::default());
+    everything.add_component(AudioEmitter::default());
+    everything.add_component(TextField::default());
+    everything.add_component(StatHud::default());
+    everything.add_component(DebugHud::default());
+    everything.add_component(FpsCounter::default());
+    everything.add_component(LoadingOverlay::default());
+    everything.push_identified(AssetId(1), Screen::default());
+
+    let mut follow = World::new();
+    let mut follow_cam = Camera3D::bake(Camera3DArgs::default());
+    follow_cam.controller = Some(CameraController {
+        follow: Some(FollowController::default()),
+        ..Default::default()
+    });
+    follow.add_component(follow_cam);
+
+    let mut tracked = World::new();
+    tracked.add_component(CameraTrack::default());
+    tracked.add_component(Camera3D::bake(Camera3DArgs::default()));
+
+    let mut clocks = BTreeMap::new();
+    for world in [&everything, &follow, &tracked] {
+        for entry in Core::ALL {
+            if let Some(system) = (entry.gate)(world) {
+                let access = system.access();
+                assert_eq!(clock_violation(access), None, "{}", entry.name);
+                clocks.insert(entry.name, access.clock());
+            }
+        }
+    }
+    let gated: Vec<&str> = clocks.keys().copied().collect();
+    let mut all: Vec<&str> = Core::ALL.iter().map(|e| e.name).collect();
+    all.sort_unstable();
+    assert_eq!(gated, all, "every entry is gated in by one of the worlds");
+
+    let on = |clock| -> Vec<&str> {
+        clocks
+            .iter()
+            .filter(|(_, c)| **c == clock)
+            .map(|(name, _)| *name)
+            .collect()
+    };
+    assert_eq!(
+        on(Some(SystemClock::Tick)),
+        [
+            "BehaviorSystem",
+            "CameraTrackSystem",
+            "PhysicsSystem",
+            "PlanetSystem",
+            "SkyRotationSystem",
+            "WaterSpraySystem",
+        ]
+    );
+    assert_eq!(on(None), ["StreamingSystem", "TextFieldSystem"]);
+}
+
+// A declaration that names a clock resource keeps to its declared clock.
+#[test]
+fn the_clock_rule_reads_the_declared_resources() {
+    use crate::ecs::{Access, SystemClock};
+    use crate::protocol::{FrameTime, SimBlend, SimTiming, clock_violation};
+
+    let reads = |mask| Access::new().reads_resources(mask);
+    let tick = crate::resource_mask![SimTiming, SimBlend];
+    let frame = crate::resource_mask![FrameTime, SimBlend];
+    assert_eq!(
+        clock_violation(reads(tick).on_clock(SystemClock::Tick)),
+        None
+    );
+    assert_eq!(
+        clock_violation(reads(frame).on_clock(SystemClock::Frame)),
+        None
+    );
+    assert!(clock_violation(reads(frame).on_clock(SystemClock::Tick)).is_some());
+    assert!(clock_violation(reads(tick).on_clock(SystemClock::Frame)).is_some());
+    assert!(clock_violation(reads(crate::resource_mask![SimBlend])).is_some());
+    assert_eq!(clock_violation(Access::new().exclusive()), None);
+}

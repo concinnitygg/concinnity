@@ -1,6 +1,6 @@
 //! Carries the world's own positions into a new simulated frame: every root
-//! entity's transform, the camera, the character rigs, and the sky this tick
-//! already turned. Children ride their parents; the sky's pivot only turns.
+//! entity's transform, the camera and the player's walk, the character rigs,
+//! and the sky this tick already turned. Children ride their parents; the sky's pivot only turns.
 
 use alloc::vec::Vec;
 
@@ -8,6 +8,7 @@ use super::{PlanetFrame, Rebase};
 use crate::components::{Camera3D, CharacterRig, Parent, SkyRotation, Transform};
 use crate::ecs::PipelineContext;
 use crate::environment::sky::SkyOrientation;
+use crate::simulation::controller::MoveCommand;
 
 /// Carry everything the world positions itself into the frame `rebase` moves
 /// it to, `frame` being the frame after the move.
@@ -25,12 +26,15 @@ pub fn carry_world(ctx: &mut PipelineContext<'_>, rebase: &Rebase, frame: &Plane
     }
     for camera in ctx.query_mut::<Camera3D>() {
         camera.position = rebase.apply_point(camera.position);
-        camera.desired_move = rebase.apply_vector(camera.desired_move);
         camera.up = frame.up_at(camera.position);
         camera.recompose_view();
     }
     for rig in ctx.query_mut::<CharacterRig>() {
         rig.position = rebase.apply_point(rig.position);
+        rig.steer.heading = rebase.apply_vector(rig.steer.heading);
+    }
+    if let Some(command) = ctx.resource_mut::<MoveCommand>() {
+        command.walk = rebase.apply_vector(command.walk);
     }
     if let Some(sky) = ctx.resource::<SkyOrientation>().copied() {
         let sky = rebase.apply_sky(sky);
@@ -155,6 +159,37 @@ mod tests {
             ctx.get::<Transform>(pivot).unwrap().rotation_deg,
             carried.euler_deg()
         );
+    }
+
+    // The player's walk and a rig's heading are directions in the simulated
+    // frame, so they turn with it.
+    #[test]
+    fn the_walk_and_the_rig_heading_turn_with_the_frame() {
+        use crate::ecs::SkinnedMeshHandle;
+        use crate::gfx::render_types::SkinnedIndex;
+
+        let mut world = World::new();
+        world.insert_resource(MoveCommand {
+            walk: [0.0, 0.0, -4.0],
+            ..MoveCommand::default()
+        });
+        let mut rig = CharacterRig::new(
+            SkinnedMeshHandle::new(0),
+            SkinnedIndex(0),
+            crate::transform::IDENTITY,
+            0.5,
+            0.3,
+        );
+        rig.steer.heading = [1.0, 0.0, 0.0];
+        world.push(rig);
+        let (rebase, frame) = moved();
+        carry_world(&mut world.context(), &rebase, &frame);
+
+        let ctx = world.context();
+        let walk = ctx.resource::<MoveCommand>().unwrap().walk;
+        assert!(close(walk, rebase.apply_vector([0.0, 0.0, -4.0]), 1e-6));
+        let heading = ctx.query::<CharacterRig>().next().unwrap().steer.heading;
+        assert!(close(heading, rebase.apply_vector([1.0, 0.0, 0.0]), 1e-6));
     }
 
     // The camera sees the carried world exactly as it saw the old one: the

@@ -22,6 +22,7 @@ pub use commands::GraphStateReport;
 use crate::components::{
     Animation, AnimationParams, CharacterRig, GroundProbes, RootMotionEvent, SkeletonPose,
 };
+use crate::ecs::SystemClock;
 use crate::ecs::asset_id::AssetId;
 use crate::ecs::{Access, PipelineContext, SkinnedMeshHandle, StepResult, System};
 use crate::protocol::{FrameTime, MenuActive};
@@ -222,6 +223,7 @@ impl AnimationSystem {
 impl System for AnimationSystem {
     fn access(&self) -> Access {
         Access::new()
+            .on_clock(SystemClock::Frame)
             .reads_components(crate::component_mask![CharacterRig])
             .writes_components(crate::component_mask![
                 SkeletonPose,

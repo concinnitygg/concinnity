@@ -20,8 +20,8 @@ pub struct OcclusionSmoother {
 }
 
 impl OcclusionSmoother {
-    /// Advance one tick of `dt` seconds toward blocked (1.0) or clear (0.0),
-    /// returning the smoothed factor.
+    /// Advance `dt` seconds toward blocked (1.0) or clear (0.0), returning
+    /// the smoothed factor.
     pub fn step(&mut self, blocked: bool, dt: f32) -> f32 {
         let target = if blocked { 1.0 } else { 0.0 };
         let alpha = 1.0 - math::exp(-dt / TAU_SECONDS);
@@ -76,6 +76,22 @@ mod tests {
         let mut s = OcclusionSmoother::default();
         let v = s.step(true, DT);
         assert!(v > 0.0 && v < 0.3, "one tick moves partway: {v}");
+    }
+
+    // A transition reaches the same factor in the same time whatever the
+    // frame rate it is stepped at.
+    #[test]
+    fn smoothing_is_frame_rate_independent() {
+        let settle = |frames: u32| {
+            let mut s = OcclusionSmoother::default();
+            for _ in 0..frames {
+                s.step(true, 0.25 / frames as f32);
+            }
+            s.current()
+        };
+        let slow = settle(8);
+        let fast = settle(36);
+        assert!((slow - fast).abs() < 1e-5, "{slow} vs {fast}");
     }
 
     #[test]

@@ -46,21 +46,17 @@ pub struct BlobMeshBounds(pub Vec<crate::blob::MeshBoundsRecord>);
 pub struct MenuActive(pub bool);
 
 /// Fixed-timestep budget for the current frame, published by the App-level
-/// simulation clock before each world step. `ticks` is how many fixed steps the
-/// simulation systems (physics, behavior) run this frame; `tick_dt` is the
-/// seconds each step advances; `alpha` is the accumulator remainder as a
-/// fraction of `tick_dt`, used to blend the previous and current simulated
-/// states when writing render-facing transforms. Absent (a directly-stepped
-/// world with no App), the default is exactly one tick per step with no
-/// blending, which makes bare `World::step` loops deterministic.
-#[derive(Debug, Clone, Copy)]
+/// simulation clock before each world step and read by the systems that step
+/// on the tick clock. `ticks` is how many fixed steps they run this frame and
+/// `tick_dt` is the seconds each step advances. Absent (a directly-stepped
+/// world with no App), the default is exactly one tick per step, which makes
+/// bare `World::step` loops deterministic.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SimTiming {
     /// Fixed simulation steps to run this frame.
     pub ticks: u32,
     /// Seconds each fixed step advances.
     pub tick_dt: f32,
-    /// Accumulator remainder as a fraction of `tick_dt`.
-    pub alpha: f32,
     /// Seconds simulated once this frame's ticks have run: tick `i` of the
     /// frame starts at `time - (ticks - i) * tick_dt`.
     pub time: f64,
@@ -77,12 +73,6 @@ impl SimTiming {
     pub fn tick_start(&self, i: u32) -> f64 {
         self.time - f64::from(self.ticks.saturating_sub(i)) * f64::from(self.tick_dt)
     }
-
-    /// The simulated instant the frame's blended poses show: `alpha` of the
-    /// way from the state before the last tick to the state after it.
-    pub fn drawn_time(&self) -> f64 {
-        self.time - f64::from(1.0 - self.alpha) * f64::from(self.tick_dt)
-    }
 }
 
 impl Default for SimTiming {
@@ -90,9 +80,64 @@ impl Default for SimTiming {
         Self {
             ticks: 1,
             tick_dt: Self::TICK_DT,
-            alpha: 1.0,
             time: 0.0,
         }
+    }
+}
+
+/// How the current frame shows the simulation, published beside
+/// [`SimTiming`]. Systems on the frame clock read it to show simulated state
+/// between ticks, and tick systems read it to write the blended poses they
+/// hand to rendering. Absent, the frame shows the latest tick.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SimBlend {
+    /// Accumulator remainder as a fraction of a tick: `0` shows the state
+    /// before the last tick, `1` the state after it.
+    pub alpha: f32,
+    /// The simulated instant the frame's blended poses show.
+    pub drawn_time: f64,
+    /// Fixed ticks run since the previous frame: none while the world is
+    /// paused or on a frame drawn between two ticks.
+    pub ticks: u32,
+    /// Seconds of simulated time in one tick.
+    pub tick_dt: f32,
+}
+
+impl SimBlend {
+    /// The blend `alpha` of the way through the last tick of `timing`.
+    pub fn new(timing: &SimTiming, alpha: f32) -> Self {
+        Self {
+            alpha,
+            drawn_time: timing.time - f64::from(1.0 - alpha) * f64::from(timing.tick_dt),
+            ticks: timing.ticks,
+            tick_dt: timing.tick_dt,
+        }
+    }
+}
+
+impl Default for SimBlend {
+    fn default() -> Self {
+        Self::new(&SimTiming::default(), 1.0)
+    }
+}
+
+/// Why `access` breaks the clock rule, or `None` when it keeps it. A system
+/// that names [`SimTiming`], [`SimBlend`] or [`FrameTime`] declares the clock
+/// it steps on; a tick system names no `FrameTime`, and a frame system no
+/// `SimTiming`.
+pub fn clock_violation(access: crate::ecs::Access) -> Option<&'static str> {
+    use crate::ecs::SystemClock;
+    use crate::ecs::access_id::AccessId;
+    let names = |id| access.names_resource(id);
+    let tick = names(<SimTiming as AccessId>::ID);
+    let frame = names(<FrameTime as AccessId>::ID);
+    match access.clock() {
+        Some(SystemClock::Tick) if frame => Some("a tick system reads FrameTime"),
+        Some(SystemClock::Frame) if tick => Some("a frame system reads SimTiming"),
+        None if tick || frame || names(<SimBlend as AccessId>::ID) => {
+            Some("a system reads a clock without declaring which it steps on")
+        }
+        _ => None,
     }
 }
 

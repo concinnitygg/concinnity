@@ -1,6 +1,7 @@
-// The character-rig drive: one kinematic capsule per `CharacterRig`, moved
-// each tick by its `RootMotionEvent` displacement plus gravity, with the
-// blended position written back for rendering.
+// The character-rig drive: one kinematic capsule per `CharacterRig`, turned and
+// eased toward its steer and moved each tick by its `RootMotionEvent`
+// displacement, its direct drive and gravity, with the blended position written
+// back for rendering.
 
 use alloc::vec::Vec;
 
@@ -10,7 +11,8 @@ use crate::simulation::physics::{
 
 use crate::components::{CharacterRig, RootMotionEvent};
 use crate::ecs::{Entity, EventCursor, PipelineContext, SkinnedMeshHandle};
-use concinnity_core::math::vec3::add;
+use crate::simulation::animation::character_rig::blend_yaw;
+use concinnity_core::math::vec3::{add, scale};
 
 use super::interp::PointInterp;
 
@@ -28,6 +30,8 @@ pub(crate) struct RigPhysics {
     pub vy: f32,
     // Authoritative simulated capsule center with its render blend snapshots.
     center: PointInterp,
+    // The rig's facing before its last tick, the start of the render blend.
+    previous_yaw: f32,
     // The rig position written back last frame. A component position that
     // differs was moved externally and is adopted with no blend.
     written_pos: Option<[f32; 3]>,
@@ -91,46 +95,62 @@ pub(crate) fn init_rigs(
                     shape: CharacterCapsule::new(rig.half_height, rig.radius),
                     vy: 0.0,
                     center: PointInterp::new(center),
+                    previous_yaw: rig.yaw,
                     written_pos: Some(rig.position),
                 })
             }),
     );
 }
 
-// Read the root-motion displacements published since last frame (by
+// Add the root-motion displacements published since last frame (by
 // AnimationSystem, which runs after physics; the events queue holds them for
-// one cycle) into `out`, cleared first so the caller's buffer is reused.
-pub(crate) fn drain_motions_into(
+// one cycle) to `pending`, one summed entry per rig. They wait there until a
+// tick takes them, so a frame that runs no tick loses none.
+pub(crate) fn gather_motions(
     ctx: &PipelineContext<'_>,
     cursor: &mut EventCursor,
-    out: &mut Vec<RootMotionEvent>,
+    pending: &mut Vec<RootMotionEvent>,
 ) {
-    out.clear();
-    if let Some(ev) = ctx.events::<RootMotionEvent>() {
-        out.extend(ev.read(cursor).copied());
+    let Some(ev) = ctx.events::<RootMotionEvent>() else {
+        return;
+    };
+    for motion in ev.read(cursor) {
+        match pending.iter_mut().find(|m| m.target == motion.target) {
+            Some(sum) => sum.delta = add(sum.delta, motion.delta),
+            None => pending.push(*motion),
+        }
     }
 }
 
 // Adopt externally moved rig components before the frame's ticks run: a
 // position that differs from the one written back last frame was not ours,
-// so the capsule snaps to it with no blend across the jump.
-pub(crate) fn sync_rigs(ctx: &PipelineContext<'_>, rigs: &mut [RigPhysics]) {
+// so the capsule snaps to it with no blend across the jump, at rest, and
+// drops the root motion still waiting for a tick.
+pub(crate) fn sync_rigs(
+    ctx: &mut PipelineContext<'_>,
+    rigs: &mut [RigPhysics],
+    pending: &mut Vec<RootMotionEvent>,
+) {
     for rig_body in rigs.iter_mut() {
         let Some(rig) = rig_body
             .resolve(ctx)
-            .and_then(|e| ctx.get::<CharacterRig>(e))
+            .and_then(|e| ctx.get_mut::<CharacterRig>(e))
         else {
             continue;
         };
         if rig_body.written_pos != Some(rig.position) {
             rig_body.center.snap(center_of(rig));
+            rig_body.previous_yaw = rig.yaw;
+            rig_body.vy = 0.0;
+            rig.speed = 0.0;
+            pending.retain(|m| m.target != rig_body.target);
         }
     }
 }
 
-// Advance every rig capsule one fixed tick: root-motion displacement plus
-// gravity, resolved against the scene. A rig with no motion still settles
-// under gravity.
+// Advance every rig capsule one fixed tick: the steer's turn and direct drive,
+// the root-motion displacement and gravity, resolved against the scene. A rig
+// with no motion still settles under gravity.
 pub(crate) fn tick_rigs(
     world: &mut Simulation,
     ctx: &mut PipelineContext<'_>,
@@ -151,15 +171,10 @@ pub(crate) fn tick_rigs(
         for motion in motions.iter().filter(|m| m.target == rig_body.target) {
             local = add(local, motion.delta);
         }
-        // Root-motion displacement plus the controller's direct drive.
-        let displacement = add(
-            rig.world_delta(local),
-            [
-                rig.desired_move[0] * dt,
-                rig.desired_move[1] * dt,
-                rig.desired_move[2] * dt,
-            ],
-        );
+        // Root-motion displacement plus the steer's direct drive.
+        rig_body.previous_yaw = rig.yaw;
+        let drive = rig.steer_tick(dt);
+        let displacement = add(rig.world_delta(local), scale(drive, dt));
         // A one-shot jump only takes off from the ground; discard it either
         // way so a press cannot latch until the next landing.
         if rig.jump_velocity > 0.0 {
@@ -196,11 +211,11 @@ pub(crate) fn tick_rigs(
     }
 }
 
-// Write each rig's blended capsule position back to its component for the
-// render follow.
+// Write each rig's blended capsule position and facing back to its component
+// for the render follow.
 #[expect(
     clippy::float_cmp,
-    reason = "change detection: write only a moved position"
+    reason = "change detection: write only a moved pose"
 )]
 pub(crate) fn publish_rigs(ctx: &mut PipelineContext<'_>, rigs: &mut [RigPhysics], alpha: f32) {
     for rig_body in rigs.iter_mut() {
@@ -219,6 +234,11 @@ pub(crate) fn publish_rigs(ctx: &mut PipelineContext<'_>, rigs: &mut [RigPhysics
         rig_body.written_pos = Some(new_pos);
         if new_pos != rig.position {
             rig.position = new_pos;
+            rig.moved = true;
+        }
+        let drawn_yaw = blend_yaw(rig_body.previous_yaw, rig.yaw, alpha);
+        if drawn_yaw != rig.drawn_yaw {
+            rig.drawn_yaw = drawn_yaw;
             rig.moved = true;
         }
     }

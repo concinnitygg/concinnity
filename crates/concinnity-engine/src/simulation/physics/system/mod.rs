@@ -48,6 +48,9 @@ const PICKUP_MIN_DOT: f32 = 0.5;
 const HOLD_DISTANCE: f32 = 1.8;
 // Drop of a carried prop below eye level.
 const HOLD_DROP: f32 = 0.35;
+// Seconds for the player's walk velocity to close half the gap to the
+// requested walk.
+const WALK_HALF_LIFE: f32 = 0.08;
 // Launch speed applied to a prop when it is dropped/thrown.
 const THROW_SPEED: f32 = 6.0;
 
@@ -76,8 +79,9 @@ pub struct PhysicsSystem {
     // Scratch for the per-tick scan for freshly spawned collider-bearing
     // entities, refilled every step.
     new_props: Vec<(Entity, PropCollSnap)>,
+    // Root motion published since the last tick, summed per rig.
+    pending_motions: Vec<crate::components::RootMotionEvent>,
     // Per-step drain scratch, reused so the event handoffs never reallocate.
-    motion_scratch: Vec<crate::components::RootMotionEvent>,
     contact_scratch: Vec<ContactHit>,
     sensor_scratch: Vec<SensorCrossing>,
     // Index into `props` of the prop currently being carried.
@@ -132,6 +136,9 @@ struct PlayerPhysics {
     jump_height: f32,
     // Current vertical velocity (world units/second).
     vy: f32,
+    // Current walk velocity (world units/second), eased toward the requested
+    // walk each tick so movement accelerates and decelerates.
+    walk: [f32; 3],
     // Whether the capsule rested on a surface last tick.
     grounded: bool,
     // Authoritative simulated capsule center with its render blend snapshots.
@@ -169,7 +176,7 @@ impl PhysicsSystem {
             root_cursor: EventCursor::default(),
             wake_cursor: EventCursor::default(),
             new_props: Vec::new(),
-            motion_scratch: Vec::new(),
+            pending_motions: Vec::new(),
             contact_scratch: Vec::new(),
             sensor_scratch: Vec::new(),
             held: None,
@@ -187,6 +194,15 @@ impl PhysicsSystem {
             gravity: GRAVITY,
             water: None,
             drives: drive::Drives::default(),
+        }
+    }
+
+    /// Stop the player's walk and vertical motion, so a camera placed from
+    /// outside starts from rest.
+    pub fn reset_player_motion(&mut self) {
+        if let Some(player) = self.player.as_mut() {
+            player.walk = [0.0; 3];
+            player.vy = 0.0;
         }
     }
 
@@ -232,7 +248,7 @@ impl PhysicsSystem {
         self.off_ground = super::off_ground::OffGroundBodies::with_capacity(caps.props);
         self.rigs = Vec::with_capacity(caps.rigs);
         self.new_props = Vec::with_capacity(caps.new_props);
-        self.motion_scratch = Vec::with_capacity(caps.root_motions);
+        self.pending_motions = Vec::with_capacity(caps.root_motions);
         self.contact_scratch = Vec::with_capacity(caps.contacts);
         self.sensor_scratch = Vec::with_capacity(caps.sensor_crossings);
         self.contact_batch = ContactBatch::with_capacity(caps.contact_pairs);
@@ -323,6 +339,7 @@ impl PhysicsSystem {
             });
             if let Some(player) = self.player.as_mut() {
                 player.center.rebase(&rebase);
+                player.walk = rebase.apply_vector(player.walk);
                 // Carried like the camera, so a camera another system posed
                 // since is still seen as moved from outside.
                 player.written_eye = player.written_eye.map(|eye| rebase.apply_point(eye));
@@ -440,6 +457,12 @@ fn up_at(world: &Simulation, p: [f32; 3]) -> [f32; 3] {
 }
 
 impl System for PhysicsSystem {
+    fn access(&self) -> crate::ecs::Access {
+        crate::ecs::Access::new()
+            .exclusive()
+            .on_clock(crate::ecs::SystemClock::Tick)
+    }
+
     fn init(&mut self, ctx: &mut PipelineContext<'_>) {
         // Before anything is built, and before the joint wiring below drains
         // the column the scan counts.

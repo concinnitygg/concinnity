@@ -4,11 +4,12 @@
 //! orbits the camera around what it follows, about the ground's up, and WASD
 //! steers it camera-relative along the ground.
 //!
-//! A followed `CharacterRig` turns its facing yaw toward the input heading and
-//! feeds the travel speed to its `AnimationGraph` parameter so a locomotion
+//! A followed `CharacterRig` is steered toward the input heading and speed;
+//! `PhysicsSystem` turns its facing and eases its travel speed each tick, and
+//! the eased speed feeds its `AnimationGraph` parameter so a locomotion
 //! blendspace picks the gait. Displacement comes from the clips' root motion,
-//! or from the controller itself in `direct` drive; either way
-//! `PhysicsSystem` resolves it against the scene on the next step.
+//! or from the steer itself in `direct` drive; either way `PhysicsSystem`
+//! resolves it against the scene on the next step.
 //!
 //! A followed prop is steered through the `RollingControl` its
 //! `RollingDrive` gives it: the heading along the ground, the sprint and the
@@ -18,8 +19,9 @@ use alloc::string::String;
 
 use crate::components::{
     AnimationGraph, AnimationParams, Camera3D, CameraController, CameraProbe, CharacterRig,
-    ControlsCommand, FollowDrive, FrameInput, RollingControl, Transform,
+    ControlsCommand, FollowDrive, FrameInput, RigSteer, RollingControl, Transform,
 };
+use crate::ecs::SystemClock;
 use crate::ecs::asset_id::AssetId;
 use crate::ecs::{Access, EventCursor, PipelineContext, SkinnedMeshHandle, StepResult, System};
 use crate::environment::planet::{FrameRebases, PlanetFrame, RebaseCursor};
@@ -29,10 +31,6 @@ use crate::simulation::camera::probe::Followed;
 use concinnity_core::math;
 use concinnity_core::math::vec3::{add, length, scale, sub};
 
-// Seconds for the smoothed travel speed to close half the gap to its target.
-const SPEED_HALF_LIFE: f32 = 0.12;
-// Speeds below this snap to zero so the idle state is exactly at rest.
-const SPEED_EPSILON: f32 = 0.01;
 // The farthest a lagging pivot trails what it follows, as a share of the
 // boom, so a fast body stays in frame.
 const MAX_TRAIL: f32 = 0.25;
@@ -51,13 +49,6 @@ fn trail_within(pivot: [f32; 3], goal: [f32; 3], reach: f32) -> [f32; 3] {
     } else {
         add(goal, scale(behind, reach / gap))
     }
-}
-
-// Rotate `current` toward `desired` by at most `max_step` radians along the
-// shorter arc. Angles wrap; the result is not normalized.
-fn turn_toward(current: f32, desired: f32, max_step: f32) -> f32 {
-    let diff = math::shortest_turn(current, desired, core::f32::consts::TAU);
-    current + diff.clamp(-max_step, max_step)
 }
 
 // Away from the pull at `p`: the planet's up, or `+Y`.
@@ -112,8 +103,6 @@ pub struct ThirdPersonSystem {
     // Index of the speed parameter in the target graph's declaration order,
     // resolved once at init. `None` disables parameter writes.
     speed_param_index: Option<usize>,
-    // Smoothed commanded travel speed (world units/second).
-    speed: f32,
     // Orbit pivot, refreshed from what is followed each step; keeps the
     // camera stable if it ever disappears. Carried through frame moves.
     pivot: [f32; 3],
@@ -154,7 +143,6 @@ impl ThirdPersonSystem {
             jump_height: follow.jump_height.max(0.0),
             followed: None,
             speed_param_index: None,
-            speed: 0.0,
             pivot: [0.0; 3],
             last_goal: None,
             carry: [0.0; 3],
@@ -187,51 +175,41 @@ impl ThirdPersonSystem {
         }
     }
 
-    // Steer the followed rig along `dir` (unit, or zero when idle) at the
-    // smoothed speed, and hand physics any jump.
-    #[expect(
-        clippy::float_cmp,
-        reason = "zero direction is no input; an unchanged yaw writes nothing"
-    )]
+    // Steer the followed rig along `heading` (unit, or zero when idle)
+    // toward `target_speed`, hand physics any jump, and feed the speed the
+    // physics ticks eased it to into the animation graph.
     fn steer_rig(
         &self,
         ctx: &mut PipelineContext<'_>,
         target: SkinnedMeshHandle,
-        dir: [f32; 3],
+        heading: [f32; 3],
+        target_speed: f32,
         input: &FrameInput,
-        dt: f32,
     ) {
+        let mut speed = None;
         if let Some(rig) = ctx.query_mut::<CharacterRig>().find(|r| r.target == target) {
-            if dir != [0.0; 3] {
-                let desired = math::heading_of(dir);
-                let turned = turn_toward(rig.yaw, desired, self.turn_speed * dt);
-                if turned != rig.yaw {
-                    rig.yaw = turned;
-                    rig.moved = true;
-                }
-            }
-            rig.desired_move = match self.drive {
-                // The clips carry the displacement; the capsule only
-                // needs the facing and the speed parameter.
-                FollowDrive::RootMotion => [0.0; 3],
-                // In-place clips: move the capsule along the facing so
-                // the character travels where it visually walks.
-                FollowDrive::Direct => {
-                    let [x, _, z] = math::flat_forward(rig.yaw);
-                    [x * self.speed, 0.0, z * self.speed]
-                }
+            rig.steer = RigSteer {
+                heading,
+                target_speed,
+                turn_speed: self.turn_speed,
+                // In-place clips: the capsule travels along the facing so
+                // the character goes where it visually walks. Otherwise the
+                // clips carry the displacement.
+                direct: self.drive == FollowDrive::Direct,
             };
             if input.jump && self.jump_height > 0.0 {
                 rig.jump_velocity =
                     math::sqrt(2.0 * crate::environment::GRAVITY * self.jump_height);
             }
+            speed = Some(rig.speed);
         }
         if let Some(index) = self.speed_param_index
+            && let Some(speed) = speed
             && let Some(params) = ctx
                 .query_mut::<AnimationParams>()
                 .find(|p| p.target == target)
         {
-            params.set(index, self.speed);
+            params.set(index, speed);
         }
     }
 }
@@ -239,6 +217,7 @@ impl ThirdPersonSystem {
 impl System for ThirdPersonSystem {
     fn access(&self) -> Access {
         Access::new()
+            .on_clock(SystemClock::Frame)
             .reads_components(crate::component_mask![FrameInput, Transform])
             .writes_components(crate::component_mask![
                 Camera3D,
@@ -355,7 +334,7 @@ impl System for ThirdPersonSystem {
         let dir = ground_move(&input, yaw, up);
         let throttle = length(dir);
 
-        // Smooth the commanded speed toward the input target, time-correct.
+        // The speed the input asks for; the physics ticks ease toward it.
         let target_speed = if throttle > 1.0e-4 {
             self.move_speed
                 * throttle
@@ -367,11 +346,6 @@ impl System for ThirdPersonSystem {
         } else {
             0.0
         };
-        let decay = 1.0 - math::half_life_decay(dt, SPEED_HALF_LIFE);
-        self.speed += (target_speed - self.speed) * decay;
-        if self.speed < SPEED_EPSILON && target_speed == 0.0 {
-            self.speed = 0.0;
-        }
 
         match self.followed {
             Some(Followed::Rig(target)) => {
@@ -380,7 +354,7 @@ impl System for ThirdPersonSystem {
                 } else {
                     [0.0; 3]
                 };
-                self.steer_rig(ctx, target, heading, &input, dt);
+                self.steer_rig(ctx, target, heading, target_speed, &input);
             }
             Some(Followed::Prop(entity)) => {
                 if let Some(control) = ctx.get_mut::<RollingControl>(entity) {
@@ -438,9 +412,6 @@ impl System for ThirdPersonSystem {
                 camera.fov_y_degrees = fov;
             }
             camera.up = up;
-            camera.desired_move = [0.0; 3];
-            camera.jump_requested = false;
-            camera.interact_requested = false;
             camera.set_pose(position, yaw, pitch);
         }
 
@@ -459,20 +430,6 @@ mod tests {
     use alloc::string::ToString;
     use alloc::vec;
     use concinnity_core::math::SaturatingFrom;
-
-    #[test]
-    fn turn_toward_takes_the_short_arc_and_clamps() {
-        // A quarter turn limited to 0.1 rad advances exactly 0.1.
-        let stepped = turn_toward(0.0, core::f32::consts::FRAC_PI_2, 0.1);
-        assert!((stepped - 0.1).abs() < 1e-6);
-        // Reachable within the step: lands exactly on the target.
-        let landed = turn_toward(0.0, 0.05, 0.1);
-        assert!((landed - 0.05).abs() < 1e-6);
-        // Wrap-around: from just below +pi to just above -pi is a short hop
-        // forward across the seam, not a full turn back.
-        let across = turn_toward(3.0, -3.0, 0.5);
-        assert!(across > 3.0, "{across} should cross the seam forward");
-    }
 
     // The handle the authored "hero" reference resolves to under the test
     // resolvers, which map a name to its byte length.
@@ -513,9 +470,6 @@ mod tests {
             yaw: 0.0,
             pitch: 0.0,
             up: [0.0, 1.0, 0.0],
-            desired_move: [0.0; 3],
-            jump_requested: false,
-            interact_requested: false,
             controller: Some(controller),
         });
         world.add_component(CharacterRig::new(
@@ -549,11 +503,11 @@ mod tests {
         }
     }
 
-    // Holding forward ramps the speed parameter, drives the capsule along
-    // the camera forward (-Z at yaw 0) in direct drive, and keeps the camera
-    // on the orbit sphere behind the pivot.
+    // Holding forward steers the rig along the camera forward (-Z at yaw 0)
+    // in direct drive and keeps the camera on the orbit sphere behind the
+    // pivot.
     #[test]
-    fn forward_input_steers_rig_params_and_camera() {
+    fn forward_input_steers_the_rig_and_places_the_camera() {
         let mut world = follow_world(FollowDrive::Direct, 0.0, false);
         step_held(
             &mut world,
@@ -565,20 +519,14 @@ mod tests {
         );
 
         let rig = world.query::<CharacterRig>().next().expect("rig survives");
-        assert!(rig.yaw.abs() < 1e-4, "forward at yaw 0 keeps heading 0");
-        assert!(
-            rig.desired_move[2] < -1e-3,
-            "direct drive pushes along -Z: {:?}",
-            rig.desired_move
-        );
-        let params = world
-            .query::<AnimationParams>()
-            .find(|p| p.target == hero())
-            .expect("params survive");
-        assert!(
-            params.values[0] > 1e-3,
-            "speed parameter ramped: {:?}",
-            params.values
+        assert_eq!(
+            rig.steer,
+            RigSteer {
+                heading: [0.0, 0.0, -1.0],
+                target_speed: 2.0,
+                turn_speed: 100.0,
+                direct: true,
+            }
         );
         let camera = world.query::<Camera3D>().next().unwrap();
         // Pivot is the rig position raised by `height`; the camera sits
@@ -587,13 +535,33 @@ mod tests {
         assert!((camera.position[2] - (rig.position[2] + 4.0)).abs() < 1e-3);
     }
 
-    // Strafing right turns the character toward the input heading; root
-    // motion drive leaves the capsule displacement to the clips.
+    // Physics eases the rig's speed toward the steer, and the eased speed
+    // ramps the animation graph's speed parameter.
+    #[test]
+    fn the_eased_speed_ramps_the_speed_parameter() {
+        let mut world = follow_world(FollowDrive::Direct, 0.0, true);
+        step_held(
+            &mut world,
+            FrameInput {
+                forward: true,
+                ..Default::default()
+            },
+            4,
+        );
+        let rig = world.query::<CharacterRig>().next().unwrap();
+        assert!(rig.speed > 1e-3, "physics eased the speed: {}", rig.speed);
+        let params = world
+            .query::<AnimationParams>()
+            .find(|p| p.target == hero())
+            .expect("params survive");
+        assert_eq!(params.values[0], rig.speed, "{:?}", params.values);
+    }
+
+    // Strafing right turns the character toward the input heading in the
+    // physics ticks; root motion drive leaves the displacement to the clips.
     #[test]
     fn strafe_turns_heading_and_root_motion_drive_stays_passive() {
-        let mut world = follow_world(FollowDrive::RootMotion, 0.0, false);
-        // The turn budget is turn_speed x accumulated dt, so give the quarter
-        // turn several times the steps it needs (the arrival assert is exact).
+        let mut world = follow_world(FollowDrive::RootMotion, 0.0, true);
         step_held(
             &mut world,
             FrameInput {
@@ -609,8 +577,7 @@ mod tests {
             "heading turned to -pi/2 (world +X): {}",
             rig.yaw
         );
-        assert!(rig.moved, "a turn marks the render follow");
-        assert_eq!(rig.desired_move, [0.0; 3], "root motion drives the capsule");
+        assert!(!rig.steer.direct, "root motion drives the capsule");
     }
 
     // A jump press hands the rig its takeoff velocity for physics to consume.
@@ -635,8 +602,8 @@ mod tests {
     }
 
     // End to end with physics: direct drive moves the capsule through
-    // PhysicsSystem (controller writes desired_move, physics resolves it
-    // against the flat floor on the next step).
+    // PhysicsSystem (the controller steers the rig, physics drives and
+    // resolves it against the flat floor on the next step).
     #[test]
     fn direct_drive_moves_the_capsule_through_physics() {
         let mut world = follow_world(FollowDrive::Direct, 0.0, true);

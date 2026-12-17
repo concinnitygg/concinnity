@@ -11,6 +11,7 @@ use crate::components::{
     StoryCommand, StoryCompareOp, StoryGate, StoryImage, StoryOp, StoryReload, StoryScaffold,
     StoryStage, TextLabel,
 };
+use crate::ecs::SystemClock;
 use crate::ecs::asset_id::AssetId;
 use crate::ecs::{
     Access, AudioClipHandle, EventCursor, PipelineContext, Ref, StepResult, System, World,
@@ -206,6 +207,10 @@ struct ReaderAssist {
 }
 
 /// Story playback over a compiled [`Story`] graph and its stage screen.
+///
+/// Playback is presentation: it writes labels, sprites, cues and screen
+/// commands, never simulation state, so its text reveal and auto-advance run
+/// on the frame clock.
 pub struct StorySystem {
     story: Story,
     ids: Option<StageIds>,
@@ -306,6 +311,7 @@ impl StorySystem {
 impl System for StorySystem {
     fn access(&self) -> Access {
         Access::new()
+            .on_clock(SystemClock::Frame)
             .reads_components(crate::component_mask![FrameInput])
             .writes_components(crate::component_mask![TextLabel, Sprite])
             .reads_resources(crate::resource_mask![

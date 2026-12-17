@@ -62,6 +62,7 @@ pub(super) fn spawn(
         gravity_scale: rb.gravity_scale.max(0.0),
         jump_height: rb.jump_height.max(0.0),
         vy: 0.0,
+        walk: [0.0; 3],
         grounded: true,
         center: PointInterp::new(center),
         written_eye: None,

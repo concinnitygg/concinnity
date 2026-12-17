@@ -34,7 +34,7 @@ use crate::environment::planet::{
     PlanetShape, Rebase, build_patch, carry_world, next_patch,
 };
 use crate::environment::sky::{SkyFrame, SkyOrientation};
-use crate::protocol::{MenuActive, SimTiming};
+use crate::protocol::{MenuActive, SimBlend, SimTiming};
 
 // Ticks between asking for a patch and taking it, longer than a build takes, so
 // the system seldom waits for one.
@@ -450,6 +450,12 @@ fn publish_camera_geo(ctx: &mut PipelineContext<'_>, frame: &PlanetFrame) {
 }
 
 impl System for PlanetSystem {
+    fn access(&self) -> crate::ecs::Access {
+        crate::ecs::Access::new()
+            .exclusive()
+            .on_clock(crate::ecs::SystemClock::Tick)
+    }
+
     fn init(&mut self, ctx: &mut PipelineContext<'_>) {
         self.sky_rotates = ctx.query::<SkyRotation>().next().is_some();
         self.publish(ctx);
@@ -494,7 +500,8 @@ impl System for PlanetSystem {
         }
         let timing = ctx.resource::<SimTiming>().copied().unwrap_or_default();
         self.ticks += u64::from(timing.ticks);
-        self.motion.advance(&timing);
+        let blend = ctx.resource::<SimBlend>().copied().unwrap_or_default();
+        self.motion.advance(&timing, &blend);
         let frame = &self.frame;
         for camera in ctx.query_mut::<Camera3D>() {
             camera.up = frame.up_at(camera.position);

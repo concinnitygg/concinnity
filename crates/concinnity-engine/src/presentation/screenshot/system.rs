@@ -8,7 +8,7 @@ use super::asset::{is_contained_file, is_png_file, normal_file, screenshot_path}
 use super::schedule::{Shot, ShotSchedule};
 use crate::benchmark::BenchmarkRun;
 use crate::ecs::{PipelineContext, StepResult, System};
-use crate::protocol::{FrameCaptureRequest, SimTiming, WindowMinimized};
+use crate::protocol::{FrameCaptureRequest, SimBlend, WindowMinimized};
 use concinnity_core::math::narrow_f32;
 
 /// Takes a run's screenshots as the simulation clock reaches each one.
@@ -76,6 +76,12 @@ fn takeable(shots: impl IntoIterator<Item = Shot>) -> Vec<Shot> {
 }
 
 impl System for ScreenshotSystem {
+    fn access(&self) -> crate::ecs::Access {
+        crate::ecs::Access::new()
+            .exclusive()
+            .on_clock(crate::ecs::SystemClock::Frame)
+    }
+
     fn init(&mut self, ctx: &mut PipelineContext<'_>) {
         let Some(end) = ctx
             .resource::<BenchmarkRun>()
@@ -94,8 +100,8 @@ impl System for ScreenshotSystem {
 
     fn step(&mut self, ctx: &mut PipelineContext<'_>) -> StepResult {
         let now = ctx
-            .resource::<SimTiming>()
-            .map_or(0.0, |t| narrow_f32(t.drawn_time()));
+            .resource::<SimBlend>()
+            .map_or(0.0, |b| narrow_f32(b.drawn_time));
         self.reached = now;
         let Some(shot) = self.schedule.due(now) else {
             return StepResult::Continue;
@@ -158,8 +164,8 @@ mod tests {
         system: &mut ScreenshotSystem,
         seconds: f64,
     ) -> Option<FrameCaptureRequest> {
-        world.insert_resource(SimTiming {
-            time: seconds,
+        world.insert_resource(SimBlend {
+            drawn_time: seconds,
             ..Default::default()
         });
         system.step(&mut world.context());
@@ -229,11 +235,11 @@ mod tests {
         let mut world = World::new();
         let mut system = ScreenshotSystem::new("", [shot(1.0, "a.png", true)]).expect("armed");
         let mut drawn = |alpha| {
-            world.insert_resource(SimTiming {
+            let timing = crate::protocol::SimTiming {
                 time: 1.01,
-                alpha,
                 ..Default::default()
-            });
+            };
+            world.insert_resource(SimBlend::new(&timing, alpha));
             system.step(&mut world.context());
             world.remove_resource::<FrameCaptureRequest>()
         };

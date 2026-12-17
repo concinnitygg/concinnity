@@ -19,11 +19,11 @@ use crate::components::{
 };
 use crate::ecs::asset_id::AssetId;
 use crate::ecs::{
-    AudioClipHandle, Entity, EventCursor, PayloadLocator, PipelineContext, Ref, StepResult, System,
-    World,
+    Access, AudioClipHandle, Entity, EventCursor, PayloadLocator, PipelineContext, Ref, StepResult,
+    System, SystemClock, World,
 };
 use crate::environment::planet::{FrameRebases, Rebase, RebaseCursor};
-use crate::protocol::SimTiming;
+use crate::protocol::FrameTime;
 use crate::resource::AudioClipTable;
 use crate::settings::StoredSettings;
 
@@ -275,6 +275,10 @@ impl AudioSystem {
 }
 
 impl System for AudioSystem {
+    fn access(&self) -> Access {
+        Access::new().exclusive().on_clock(SystemClock::Frame)
+    }
+
     fn init(&mut self, ctx: &mut PipelineContext<'_>) {
         // Open the output (an inert mixer when there is no device), deferred
         // out of `new` so construction stays cheap.
@@ -510,16 +514,16 @@ impl System for AudioSystem {
         // Feed each emitter's occlusion probe (physics answered last frame's
         // ray) through its smoother and into the mixer, and refresh the ray
         // endpoints for the next physics step. An unanswered probe (no
-        // physics in the world) reads as clear.
+        // physics in the world) reads as clear. The smoothing runs on the
+        // frame's real time, so it settles as fast at any frame rate.
+        let dt = ctx.resource::<FrameTime>().copied().unwrap_or_default().dt;
         for (entity, probe) in ctx.query_mut_with_entity::<AudioOcclusionProbe>() {
             let Some(binding) = self.emitters.get_mut(&entity) else {
                 continue;
             };
             probe.from = self.listener_position;
             probe.to = binding.position;
-            let factor = binding
-                .occlusion
-                .step(probe.blocked.unwrap_or(false), SimTiming::TICK_DT);
+            let factor = binding.occlusion.step(probe.blocked.unwrap_or(false), dt);
             if let Some(id) = binding.id {
                 self.mixer.set_emitter_occlusion(id, factor);
             }

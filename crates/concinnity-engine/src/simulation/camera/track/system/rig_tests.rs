@@ -68,6 +68,9 @@ fn frame(world: &mut World, system: &mut CameraTrackSystem, ticks: u32, alpha: f
     world.context().insert_resource(SimTiming {
         ticks,
         tick_dt: SimTiming::TICK_DT,
+        ..Default::default()
+    });
+    world.context().insert_resource(SimBlend {
         alpha,
         ..Default::default()
     });
