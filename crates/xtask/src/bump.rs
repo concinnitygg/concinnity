@@ -20,8 +20,7 @@ pub(crate) fn run(root: &Path, version: &str) -> io::Result<()> {
     let lock_path = root.join("Cargo.lock");
     let manifest = fs::read_to_string(&manifest_path)?;
     let lock = fs::read_to_string(&lock_path)?;
-    let old = manifest::workspace_version(&manifest)
-        .ok_or_else(|| io::Error::other("found no [workspace.package] version"))?;
+    let old = manifest::workspace_version(&manifest).map_err(io::Error::other)?;
     if old == version {
         return Err(io::Error::other(format!(
             "the workspace is already at {version}"
@@ -47,13 +46,13 @@ pub(crate) fn run(root: &Path, version: &str) -> io::Result<()> {
 // Fails naming each locked package that differs from a bump of the workspace
 // crates alone.
 fn check_lock(before: &str, after: &str, old: &str, new: &str) -> io::Result<()> {
-    let expected = manifest::bump_lock(before, old, new);
+    let expected = manifest::bump_lock(before, old, new).map_err(io::Error::other)?;
     // Cargo writes the lockfile with LF line endings whatever the checkout has.
     if after.replace("\r\n", "\n") == expected.replace("\r\n", "\n") {
         return Ok(());
     }
-    let expected = manifest::lock_packages(&expected);
-    let after = manifest::lock_packages(after);
+    let expected = manifest::lock_packages(&expected).map_err(io::Error::other)?;
+    let after = manifest::lock_packages(after).map_err(io::Error::other)?;
     let mut lines: Vec<String> = expected
         .iter()
         .filter(|p| !after.contains(p))

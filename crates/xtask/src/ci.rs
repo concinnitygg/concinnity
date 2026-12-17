@@ -217,14 +217,18 @@ impl Changes {
 
 // Whether the change from `before` to `after` adds, removes or moves a
 // third-party package, as opposed to only the workspace's own crates.
+// A lockfile that cannot be read counts as a change, so deny still runs.
 fn third_party_changed(before: &str, after: &str) -> bool {
-    let third_party = |lock: &str| -> BTreeSet<manifest::LockPackage> {
-        manifest::lock_packages(lock)
+    let third_party = |lock: &str| -> Result<BTreeSet<manifest::LockPackage>, String> {
+        Ok(manifest::lock_packages(lock)?
             .into_iter()
             .filter(|p| p.source.is_some())
-            .collect()
+            .collect())
     };
-    third_party(before) != third_party(after)
+    match (third_party(before), third_party(after)) {
+        (Ok(before), Ok(after)) => before != after,
+        _ => true,
+    }
 }
 
 fn touches_web(path: &str) -> bool {
@@ -251,6 +255,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
     fn a_workspace_version_change_is_not_a_third_party_change() {
         let bumped = LOCK.replace("0.4.1", "0.5.0");
         assert!(!third_party_changed(LOCK, &bumped));
+    }
+
+    #[test]
+    fn an_unreadable_lockfile_is_a_third_party_change() {
+        assert!(third_party_changed(LOCK, "[[package"));
     }
 
     #[test]
