@@ -110,22 +110,22 @@ jobs:
         uses: taiki-e/install-action@nextest
 
       - name: Run Clippy
-        run: cargo clippy --locked --all-features --all-targets --workspace
+        run: cargo xtask ci clippy
 
       - name: Run Cargo Build
-        run: cargo build --locked --all-features --all-targets --workspace
+        run: cargo xtask ci build
 
       - name: Run Doctests
         timeout-minutes: 20
-        run: cargo test --locked --all-features --doc --workspace
+        run: cargo xtask ci doctest
 
       - name: Run Tests
         timeout-minutes: 30
-        run: cargo nextest run --locked --all-features --all-targets --workspace
+        run: cargo xtask ci test
 
       - name: Check Reference Docs
         if: runner.os == 'Linux'
-        run: cargo xtask docs --check
+        run: cargo xtask ci docs
 
   coverage:
     name: Coverage

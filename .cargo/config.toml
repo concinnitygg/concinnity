@@ -1,5 +1,5 @@
 [alias]
-xtask = "run --quiet --package xtask --"
+xtask = "run --locked --quiet --package xtask --"
 
 # Link the C runtime into Windows binaries so they run without the Visual C++ redistributable.
 [target.'cfg(all(windows, target_env = "msvc"))']

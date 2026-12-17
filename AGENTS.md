@@ -46,6 +46,7 @@ cargo nextest run --workspace           # tests
 cargo test --doc --workspace            # doctests
 cargo clippy --all-features --all-targets --workspace
 cargo xtask docs                        # after a schema, CLI or API change
+cargo xtask ci                          # every check CI runs, before a PR
 cargo run -- mcp                        # drive a running world over MCP
 ```
 
