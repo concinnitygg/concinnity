@@ -53,7 +53,7 @@ wins. Draw a dividing line down the middle between the two sides.
 `$concinnity` names the skill. Codex also uses it on its own when a prompt
 asks for Concinnity work. Codex fills in the starter application: it writes the
 paddles, ball, dividing line, scoreboard and sound as assets, and moves them
-with behaviors that read the arrow keys. When it is done, it checks the
+with behaviors that read the arrow keys. When it is done, it cooks the
 application.
 
 ## Play it
