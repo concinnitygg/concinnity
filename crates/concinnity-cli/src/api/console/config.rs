@@ -40,6 +40,11 @@ impl LiveConfig {
         self.install_tools.load(Ordering::Relaxed)
     }
 
+    /// The config as it stands now.
+    pub(in crate::api) fn current(&self) -> ToolConfig {
+        self.lock().clone()
+    }
+
     /// The config's values, as its file holds them.
     pub(in crate::api) fn values(&self) -> Value {
         serde_json::to_value(&*self.lock()).unwrap_or_default()
@@ -79,6 +84,7 @@ impl LiveConfig {
         }
         let mut changed: ToolConfig = serde_json::from_value(values).map_err(|e| e.to_string())?;
         changed.launch_under(&LaunchArgs::NONE)?;
+        changed.check_agent()?;
         for project in &mut changed.projects {
             if !config.projects.contains(project) {
                 *project = folder(project)?;

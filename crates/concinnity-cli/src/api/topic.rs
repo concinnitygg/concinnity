@@ -5,6 +5,7 @@
 pub(crate) enum Topic {
     Session,
     Vendor,
+    Agent,
     App,
     Content,
     Performance,
@@ -17,9 +18,10 @@ pub(crate) enum Topic {
 
 impl Topic {
     /// Every topic, in the order the reference lists them.
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::Session,
         Self::Vendor,
+        Self::Agent,
         Self::App,
         Self::Content,
         Self::Performance,

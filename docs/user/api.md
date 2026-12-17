@@ -112,6 +112,35 @@ Download one component's pinned release, check it against its pinned sha256 and 
 - `name`: One of `dxc`, `tint`, `vulkan-validation`, `agility`, `fidelityfx`, `xess`, `streamline`. The component, as `vendor-list` names it. Required.
 - `accept`: True or false. Accept the component's terms, which one whose terms are an agreement needs. Defaults to false.
 
+## Page agent
+
+The tools the agent a prompt on the server's page starts is offered, for its run alone. MCP clients are not offered them.
+
+### `docs`
+
+Read the reference for this engine's version: the pages `topics` names, the pages that mention `search`, or with neither, every topic with a one-line summary. Read-only.
+
+- `topics`: An array of strings. The pages to read, such as [`PointLight`](assets/PointLight.md) or `cli`.
+- `search`: A string. A word to find the pages of.
+
+### `check`
+
+Validate every `.jsonl` file in the project without cooking, and list each problem by its file. Read-only.
+
+### `ask`
+
+Ask the user one question, offering up to four short choices where they fit, then end your turn. Their answer comes as the next message. Read-only.
+
+- `question`: A string. The question, in a sentence. Required.
+- `choices`: An array of strings. Short answers the user can pick, at most four.
+
+### `done`
+
+Finish the request: a short summary for the user, and the decisions worth keeping for later requests, such as names, styles and choices the user made. The server then checks the project.
+
+- `summary`: A string. What was done, in a sentence or two. Required.
+- `decisions`: An array of strings. Decisions to keep, each a short sentence.
+
 ## Application
 
 The running application itself.

@@ -1,5 +1,6 @@
 // The tool's config, kept in its file and edited from the form the server
-// declares, and the third-party tools the server installs.
+// declares: the server's own settings, the agent the prompt runs, and the
+// third-party tools the server installs.
 
 import { useState } from "react";
 import { rpc } from "../api/client";
@@ -53,6 +54,12 @@ export function SettingsView() {
       {described.error && <p className="notice notice-error">{described.error}</p>}
       {failed && <p className="notice notice-error">{failed}</p>}
       <section className="card form">{rows("general")}</section>
+      <section className="card form" aria-labelledby="agent-heading">
+        <h2 id="agent-heading" className="form-heading">
+          Agent
+        </h2>
+        {rows("agent")}
+      </section>
       <VendorSection>{rows("vendor")}</VendorSection>
     </main>
   );

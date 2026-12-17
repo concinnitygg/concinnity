@@ -66,6 +66,7 @@ mod tests {
             Kind::Vec3 => json!([0.0, 0.0, 0.0]),
             Kind::Vec4 => json!([0.0, 0.0, 0.0, 0.0]),
             Kind::NumberList => json!([0.0, 1.0]),
+            Kind::TextList => json!(["x"]),
             Kind::Choice(values) => json!(values[0]),
         }
     }

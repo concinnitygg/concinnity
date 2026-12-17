@@ -16,24 +16,34 @@ pub(crate) fn check_at_path(
     root: Option<&Path>,
     label: &str,
 ) -> std::io::Result<()> {
-    let content = std::fs::read_to_string(world_path)?;
-    let source = concinnity_cook::WorldSource::file(&content, world_path, root);
-    check_source(source, label)
-}
-
-/// Run validation against world text. `label` is the origin used in messages
-/// (typically the source path).
-fn check_source(source: concinnity_cook::WorldSource<'_>, label: &str) -> std::io::Result<()> {
-    match concinnity_cook::prepare_world(source) {
-        Ok(loaded) => {
-            println!("ok: {} asset(s) passed in {}", loaded.assets.len(), label);
+    match validate(world_path, root)? {
+        Ok(assets) => {
+            println!("ok: {assets} asset(s) passed in {label}");
             Ok(())
         }
         Err(errors) => {
             eprintln!("failed: {label}");
-            Err(report_validation_errors(errors.diagnostics()))
+            Err(report_validation_errors(&errors))
         }
     }
+}
+
+/// Read `world_path` and validate it with its includes resolved against the
+/// content root `root`, printing nothing: how many assets passed, or every
+/// problem found.
+///
+/// # Errors
+///
+/// When the file cannot be read.
+pub(crate) fn validate(
+    world_path: &Path,
+    root: Option<&Path>,
+) -> std::io::Result<Result<usize, Vec<Diagnostic>>> {
+    let content = std::fs::read_to_string(world_path)?;
+    let source = concinnity_cook::WorldSource::file(&content, world_path, root);
+    Ok(concinnity_cook::prepare_world(source)
+        .map(|loaded| loaded.assets.len())
+        .map_err(|errors| errors.diagnostics().to_vec()))
 }
 
 /// Print each validation error in CLI form and collapse them into a single
@@ -89,15 +99,20 @@ mod tests {
     }
 
     #[test]
-    fn check_source_accepts_a_valid_world() {
-        check_source("[\"PhysicsConfig\",{\"$id\":\"phys\"}]\n".into(), "test").unwrap();
+    fn validate_counts_the_assets_of_a_valid_world() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("world.jsonl");
+        std::fs::write(&path, "[\"PhysicsConfig\",{\"$id\":\"phys\"}]\n").unwrap();
+        assert!(validate(&path, Some(dir.path())).unwrap().unwrap() > 0);
     }
 
     #[test]
-    fn check_source_rejects_an_unknown_type() {
-        let err =
-            check_source("[\"NotARealAssetType\",{\"$id\":\"odd\"}]\n".into(), "test").unwrap_err();
-        assert!(!err.to_string().is_empty());
+    fn validate_returns_every_problem_without_printing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("world.jsonl");
+        std::fs::write(&path, "[\"NotARealAssetType\",{\"$id\":\"odd\"}]\n").unwrap();
+        let errors = validate(&path, Some(dir.path())).unwrap().unwrap_err();
+        assert!(!errors.is_empty());
     }
 
     #[test]

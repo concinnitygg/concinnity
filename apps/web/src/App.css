@@ -1,19 +1,23 @@
+@import "@fontsource-variable/inter/wght.css";
+
 *,
 *::before,
 *::after {
   box-sizing: border-box;
 }
 
+/* The palette and type of the site's docs pages (apps/marketing). */
 :root {
-  --bg: #060b08;
-  --surface: #0b130f;
-  --surface-raised: #101a15;
-  --surface-hover: #16221c;
-  --border: rgba(166, 222, 186, 0.09);
-  --border-strong: rgba(166, 222, 186, 0.18);
-  --text: #e4ece6;
-  --text-dim: #9aab9f;
-  --text-faint: #64756a;
+  --bg: #08090a;
+  --surface: #0e1011;
+  --surface-raised: #141718;
+  --surface-hover: #1b1f20;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --border-hover: rgba(255, 255, 255, 0.28);
+  --text: #ecefed;
+  --text-dim: #a3a8a5;
+  --text-faint: #868c89;
   --accent: #40d472;
   --accent-bright: #6be892;
   --accent-deep: #1f9a4c;
@@ -23,10 +27,15 @@
   --warn: #e6b955;
   --error: #f2817f;
   --error-soft: rgba(242, 129, 127, 0.1);
-  --radius: 14px;
-  --radius-small: 8px;
+  --radius: 16px;
+  --radius-small: 10px;
+  /* The glass the prompt bar and the system panel are made of. */
+  --glass: rgba(20, 23, 24, 0.62);
+  --glass-solid: #141718;
+  --glass-border: rgba(255, 255, 255, 0.1);
+  --glass-blur: blur(18px) saturate(150%);
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color-scheme: dark;
 }
 
@@ -38,13 +47,11 @@ body,
 }
 
 body {
-  background:
-    radial-gradient(1100px 520px at 50% -160px, rgba(64, 212, 114, 0.1), transparent 70%),
-    var(--bg);
-  background-attachment: fixed;
+  background: var(--bg);
   color: var(--text);
   font: 14px/1.55 var(--sans);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 a {
@@ -60,6 +67,15 @@ code,
 pre {
   font-family: var(--mono);
   font-size: 12.5px;
+}
+
+/* Inline code as the docs pages set it. */
+:not(pre) > code {
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--text);
 }
 
 h1,
@@ -99,7 +115,7 @@ button {
 
 button:hover:not(:disabled) {
   background: var(--surface-hover);
-  border-color: rgba(166, 222, 186, 0.3);
+  border-color: var(--border-hover);
 }
 
 :focus-visible {
@@ -239,6 +255,8 @@ select:disabled {
 
 .home {
   position: relative;
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -251,8 +269,7 @@ select:disabled {
   align-items: center;
   justify-content: center;
   gap: 28px;
-  min-height: 100%;
-  padding: 24px 360px 72px;
+  padding: 32px 360px 24px;
 }
 
 .stage .notice {
@@ -439,13 +456,15 @@ select:disabled {
   top: 8px;
   right: 20px;
   width: 320px;
-  background: rgba(11, 19, 15, 0.82);
+  background: var(--glass);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.03),
     0 20px 50px -20px rgba(0, 0, 0, 0.7);
-  backdrop-filter: blur(12px);
+  border-color: var(--glass-border);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   font-size: 13px;
 }
 
@@ -544,6 +563,24 @@ select:disabled {
   }
 }
 
+@media (max-width: 640px) {
+  .dock {
+    padding: 8px 10px 10px;
+  }
+
+  .promptbar-folder {
+    max-width: 110px;
+  }
+
+  .promptbar-reason.is-hint {
+    visibility: hidden;
+  }
+
+  .strip .strip-choices {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Settings and other pages of cards. */
 
 .page {
@@ -591,6 +628,496 @@ select:disabled {
   width: 96px;
 }
 
+.field > .field-line {
+  width: 260px;
+}
+
+/* Home: the prompt's runs over the bar pinned to the foot of the page. */
+
+/* The bar stays at the foot of the scrolling page, after everything else, and
+   what scrolls under it shows through its glass. */
+.dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin-top: auto;
+  padding: 12px 24px 18px;
+  background: linear-gradient(to top, var(--bg) 30%, transparent);
+}
+
+.home > * {
+  flex-shrink: 0;
+}
+
+.promptbar-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.promptbar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 12px 10px 16px;
+  overflow: hidden;
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 24px 60px -24px rgba(0, 0, 0, 0.9);
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .promptbar,
+  .host {
+    background: var(--glass-solid);
+  }
+}
+
+.promptbar:focus-within {
+  border-color: var(--border-hover);
+}
+
+.promptbar.is-dragging {
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 0 0 3px var(--accent-soft);
+}
+
+/* Two glints of light along the bar's hairline border when the page first
+   loads: soft, slanted bands that start near the middle and run apart, one to
+   each end, at different starts and speeds. The glint layer is masked to a
+   ring; the bar clips to its padding box, so the ring is the pixel just inside
+   its border. Only the bands' transform and opacity change, so no frame lays
+   out or paints. */
+.promptbar-glint {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+}
+
+.promptbar-glint > span {
+  position: absolute;
+  top: -100%;
+  left: 0;
+  width: 40%;
+  height: 300%;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+/* Each band is 40% of the bar wide, so a translation of 100% moves it by 40%
+   of the bar, and 0% leaves its middle at 20% of it. */
+.glint-left {
+  background: linear-gradient(
+    60deg,
+    transparent 34%,
+    rgba(255, 255, 255, 0.15) 44%,
+    rgba(255, 255, 255, 0.5) 50%,
+    rgba(255, 255, 255, 0.15) 56%,
+    transparent 66%
+  );
+  animation: glint-left 0.45s cubic-bezier(0.3, 0, 0.2, 1) 0.3s 1 both;
+}
+
+.glint-right {
+  background: linear-gradient(
+    120deg,
+    transparent 26%,
+    rgba(255, 255, 255, 0.12) 40%,
+    rgba(255, 255, 255, 0.4) 50%,
+    rgba(255, 255, 255, 0.12) 60%,
+    transparent 74%
+  );
+  animation: glint-right 0.62s cubic-bezier(0.45, 0, 0.25, 1) 0.38s 1 both;
+}
+
+/* From 44% of the bar to past its left end. */
+@keyframes glint-left {
+  0% {
+    opacity: 0;
+    transform: translate3d(60%, 8%, 0);
+  }
+
+  20%,
+  70% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+    transform: translate3d(-60%, -8%, 0);
+  }
+}
+
+/* From 58% of the bar to past its right end. */
+@keyframes glint-right {
+  0% {
+    opacity: 0;
+    transform: translate3d(95%, -8%, 0);
+  }
+
+  20%,
+  70% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+    transform: translate3d(210%, 8%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .promptbar-glint {
+    display: none;
+  }
+}
+
+.promptbar textarea {
+  width: 100%;
+  min-height: 26px;
+  max-height: 40vh;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  resize: none;
+  field-sizing: content;
+}
+
+.promptbar textarea:focus-visible {
+  outline: none;
+}
+
+.promptbar textarea::placeholder {
+  color: var(--text-faint);
+}
+
+.promptbar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.promptbar-folder {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 220px;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-dim);
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.promptbar-reason {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-size: 12.5px;
+  color: var(--text-faint);
+}
+
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-color: transparent;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-dim);
+}
+
+.icon-button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-hover);
+  border-color: transparent;
+}
+
+.send-button {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: 0 6px 18px -6px var(--accent-glow);
+  transition:
+    background 0.15s,
+    transform 0.15s,
+    box-shadow 0.15s;
+}
+
+.send-button:hover:not(:disabled) {
+  background: var(--accent-bright);
+  border-color: transparent;
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px -6px var(--accent-glow);
+}
+
+.send-button:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.send-button:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 3px;
+}
+
+.send-button:disabled {
+  opacity: 1;
+  background: var(--surface-hover);
+  color: var(--text-faint);
+  box-shadow: none;
+}
+
+.send-button.is-busy:disabled {
+  background: var(--accent-soft);
+}
+
+.send-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--accent);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: send-spin 0.7s linear infinite;
+}
+
+@keyframes send-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+/* Lines over the prompt bar: the latest run, a question, the files on their
+   way into the project. Each is a strip of the bar's glass. */
+
+.strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 7px 8px 7px 14px;
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .strip {
+    background: var(--glass-solid);
+  }
+}
+
+.strip.is-failed {
+  border-color: rgba(242, 129, 127, 0.3);
+}
+
+.strip.is-failed .strip-text,
+p.strip.is-failed {
+  color: var(--error);
+}
+
+.strip.is-done .strip-text {
+  color: var(--text);
+}
+
+.strip-ask,
+.strip-list {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 10px 10px 10px 14px;
+}
+
+.strip-ask {
+  border-color: rgba(236, 217, 164, 0.35);
+}
+
+.strip-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.strip-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.strip-state {
+  flex-shrink: 0;
+  color: var(--text);
+  font-weight: 500;
+}
+
+/* A dot that breathes while the run goes on, amber while it waits on you. */
+.strip-pulse {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 0 var(--accent-glow);
+  animation: strip-pulse 1.6s ease-out infinite;
+}
+
+.strip-ask .strip-pulse {
+  background: var(--warn);
+}
+
+@keyframes strip-pulse {
+  70% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .strip-pulse {
+    animation: none;
+  }
+}
+
+.strip-question {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.strip-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.strip-choices button {
+  padding: 10px 14px;
+  border-radius: var(--radius-small);
+  text-align: left;
+  font-size: 14px;
+}
+
+.strip-reply {
+  display: flex;
+  gap: 8px;
+}
+
+.strip-reply input {
+  flex: 1;
+  min-width: 0;
+}
+
+.strip-button {
+  flex-shrink: 0;
+  padding: 3px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+}
+
+.strip-close {
+  flex-shrink: 0;
+  padding: 0 8px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.strip-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.upload {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 2px 0;
+}
+
+.upload code {
+  flex-shrink: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-lines {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload.is-added .upload-lines {
+  color: var(--accent-bright);
+}
+
+.upload.is-failed .upload-lines {
+  color: var(--error);
+}
+
+.upload.is-clash .upload-lines,
+.upload.is-held .upload-lines {
+  color: var(--warn);
+}
+
 /* A page the server will not answer. */
 
 .locked {
@@ -605,13 +1132,6 @@ select:disabled {
 
 .locked h1 {
   font-size: 26px;
-  color: var(--text);
-}
-
-.locked code {
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--surface-raised);
   color: var(--text);
 }
 
@@ -731,9 +1251,9 @@ select:disabled {
   color: var(--accent-bright);
 }
 
-/* Settings: the third-party tools. */
+/* Settings: a titled part of the form, such as the agent or the third-party tools. */
 
-.vendor-heading {
+.form-heading {
   margin: 16px 0 0;
   font-size: 15px;
   font-weight: 600;

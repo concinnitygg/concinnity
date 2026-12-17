@@ -1,0 +1,676 @@
+//! Undo for a project that need not be a git repository: before and after each
+//! run the project's files are noted by their contents' hash. Only the files
+//! the run's agent may write have their contents kept, once each by that hash,
+//! so a project's models and textures are never copied. A run's record is the
+//! files of those it changed, which an undo puts back where nothing has changed
+//! them since. Any other change is seen and reported but cannot be put back.
+//!
+//! What the tools write and hidden entries are not noted: the cook and a
+//! running application change them, and `.git` is the user's.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use super::run::{Change, FileChange};
+use super::scope::{PROTECTED, Scope, slashed};
+
+// How many runs can be undone.
+const KEEP_RUNS: usize = 20;
+
+// Files the agent may write that are larger than this are noted but not kept,
+// so they cannot be put back.
+const MAX_KEPT: u64 = 16 << 20;
+
+const BLOBS: &str = "blobs";
+const RECORDS: &str = "undo";
+const MANIFEST: &str = "manifest.json";
+
+// A file changed this close to a snapshot may have changed again within its
+// time's resolution, so the next snapshot reads it again: two seconds covers
+// the coarsest file times.
+const SETTLED_NS: u128 = 2_000_000_000;
+
+/// One file as a snapshot notes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Entry {
+    hash: String,
+    size: u64,
+    modified: u128,
+    // Whether its contents are kept.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    kept: bool,
+}
+
+/// A project's files by their `/`-separated paths in it.
+pub(super) type Snapshot = BTreeMap<String, Entry>;
+
+/// The last snapshot, and when it began, in nanoseconds since the epoch.
+#[derive(Default, Serialize, Deserialize)]
+struct Manifest {
+    taken: u128,
+    files: Snapshot,
+}
+
+/// What a run did to one file: its entry before and after, `None` where the
+/// file was not there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Touched {
+    path: String,
+    before: Option<Entry>,
+    after: Option<Entry>,
+}
+
+impl Touched {
+    fn change(&self) -> Change {
+        match (&self.before, &self.after) {
+            (None, _) => Change::Added,
+            (_, None) => Change::Removed,
+            _ => Change::Changed,
+        }
+    }
+}
+
+/// The files that changed during a run.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Recorded {
+    /// Those its agent wrote, which an undo puts back.
+    pub(super) agent: Vec<FileChange>,
+    /// Those something else changed.
+    pub(super) others: Vec<FileChange>,
+}
+
+/// Why a run could not be undone.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum UndoError {
+    /// Nothing of it is kept.
+    Unknown,
+    /// These files changed since it, or were too large to keep.
+    Changed(Vec<String>),
+    Io(String),
+}
+
+impl std::fmt::Display for UndoError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unknown => f.write_str("this run can no longer be undone"),
+            Self::Changed(paths) => write!(
+                f,
+                "these files changed after the run, so it was not undone: {}",
+                paths.join(", ")
+            ),
+            Self::Io(e) => f.write_str(e),
+        }
+    }
+}
+
+/// One project's journal, kept in `dir`.
+pub(super) struct Journal {
+    dir: PathBuf,
+}
+
+impl Journal {
+    pub(super) fn at(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    /// Note every file under `root`, keeping the contents of each new one
+    /// `scope` lets the agent write. A file whose size and time are as last
+    /// noted, and whose time was well before that snapshot, is not read again.
+    /// The manifest is written only when something in it changed.
+    pub(super) fn snapshot(&self, root: &Path, scope: &Scope) -> io::Result<Snapshot> {
+        let taken = nanos(SystemTime::now());
+        let last: Manifest = read_json(&self.dir.join(MANIFEST)).unwrap_or_default();
+        let settled = last.taken.saturating_sub(SETTLED_NS);
+        let mut snapshot = Snapshot::new();
+        let mut files = Vec::new();
+        walk(root, root, &mut files)?;
+        for (path, file) in files {
+            let meta = fs::metadata(&file)?;
+            let modified = meta.modified().map_or(0, nanos);
+            let size = meta.len();
+            let keep = scope.allows(&path) && size <= MAX_KEPT;
+            let entry = match last.files.get(&path) {
+                Some(entry)
+                    if entry.size == size
+                        && entry.modified == modified
+                        && modified < settled
+                        && entry.kept == keep
+                        && (!keep || self.blob(&entry.hash).exists()) =>
+                {
+                    entry.clone()
+                }
+                _ => self.note(&file, size, modified, keep)?,
+            };
+            snapshot.insert(path, entry);
+        }
+        if snapshot != last.files {
+            let manifest = Manifest {
+                taken,
+                files: snapshot,
+            };
+            write_json(&self.dir.join(MANIFEST), &manifest)?;
+            return Ok(manifest.files);
+        }
+        Ok(snapshot)
+    }
+
+    /// Keep what run `run` changed between `before` and `after` in the files
+    /// `by_agent` says its agent wrote and `scope` lets it write, and let the
+    /// oldest runs go past the last few. Only those can be undone; the rest
+    /// changed during the run outside what the agent may write, or by someone
+    /// else, such as the user, and are only reported.
+    pub(super) fn record(
+        &self,
+        run: &str,
+        before: &Snapshot,
+        after: &Snapshot,
+        by_agent: impl Fn(&str) -> bool,
+        scope: &Scope,
+    ) -> io::Result<Recorded> {
+        let (agent, others): (Vec<Touched>, Vec<Touched>) = touched(before, after)
+            .into_iter()
+            .partition(|t| by_agent(&t.path));
+        let undoable: Vec<&Touched> = agent.iter().filter(|t| scope.allows(&t.path)).collect();
+        if !undoable.is_empty() {
+            write_json(&self.record_path(run), &undoable)?;
+            self.prune()?;
+        }
+        let changes = |touched: Vec<Touched>| {
+            touched
+                .iter()
+                .map(|t| FileChange {
+                    path: t.path.clone(),
+                    change: t.change(),
+                })
+                .collect()
+        };
+        Ok(Recorded {
+            agent: changes(agent),
+            others: changes(others),
+        })
+    }
+
+    /// Put back the files run `run` changed under `root`, unless any of them
+    /// changed since. Returns the paths put back.
+    pub(super) fn undo(&self, run: &str, root: &Path) -> Result<Vec<String>, UndoError> {
+        let record = self.record_path(run);
+        let touched: Vec<Touched> = read_json(&record).ok_or(UndoError::Unknown)?;
+        let mut changed = Vec::new();
+        for t in &touched {
+            let now = current(&root.join(&t.path)).map_err(|e| UndoError::Io(e.to_string()))?;
+            let after = t.after.as_ref().map(|entry| entry.hash.as_str());
+            let unkept = t.before.as_ref().is_some_and(|entry| !entry.kept);
+            if now.as_deref() != after || unkept {
+                changed.push(t.path.clone());
+            }
+        }
+        if !changed.is_empty() {
+            return Err(UndoError::Changed(changed));
+        }
+        let io = |e: io::Error| UndoError::Io(e.to_string());
+        for t in &touched {
+            let file = root.join(&t.path);
+            match &t.before {
+                Some(entry) => {
+                    if let Some(parent) = file.parent() {
+                        fs::create_dir_all(parent).map_err(io)?;
+                    }
+                    fs::copy(self.blob(&entry.hash), &file).map_err(io)?;
+                }
+                None => fs::remove_file(&file).map_err(io)?,
+            }
+        }
+        fs::remove_file(record).map_err(io)?;
+        Ok(touched.into_iter().map(|t| t.path).collect())
+    }
+
+    /// Whether run `run` can still be undone.
+    pub(super) fn has(&self, run: &str) -> bool {
+        self.record_path(run).exists()
+    }
+
+    // Hash the file at `file`, keeping its contents when `kept`.
+    fn note(&self, file: &Path, size: u64, modified: u128, kept: bool) -> io::Result<Entry> {
+        let hash = hash_file(file)?;
+        let blob = self.blob(&hash);
+        if kept && !blob.exists() {
+            fs::create_dir_all(self.dir.join(BLOBS))?;
+            let partial = blob.with_extension("partial");
+            fs::copy(file, &partial)?;
+            fs::rename(&partial, &blob)?;
+        }
+        Ok(Entry {
+            hash,
+            size,
+            modified,
+            kept,
+        })
+    }
+
+    // Keep the newest runs, and the contents only they and the last snapshot
+    // still need.
+    fn prune(&self) -> io::Result<()> {
+        let mut runs: Vec<PathBuf> = list(&self.dir.join(RECORDS))?;
+        runs.sort_by_key(|path| run_number(path));
+        let excess = runs.len().saturating_sub(KEEP_RUNS);
+        for old in runs.drain(..excess) {
+            fs::remove_file(old)?;
+        }
+        let mut needed: BTreeSet<String> = BTreeSet::new();
+        for run in &runs {
+            let touched: Vec<Touched> = read_json(run).unwrap_or_default();
+            needed.extend(touched.into_iter().filter_map(|t| Some(t.before?.hash)));
+        }
+        let manifest: Manifest = read_json(&self.dir.join(MANIFEST)).unwrap_or_default();
+        needed.extend(
+            manifest
+                .files
+                .into_values()
+                .filter(|entry| entry.kept)
+                .map(|entry| entry.hash),
+        );
+        for blob in list(&self.dir.join(BLOBS))? {
+            let name = blob.file_name().map(|n| n.to_string_lossy().into_owned());
+            if name.is_none_or(|name| !needed.contains(&name)) {
+                fs::remove_file(blob)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn blob(&self, hash: &str) -> PathBuf {
+        self.dir.join(BLOBS).join(hash)
+    }
+
+    fn record_path(&self, run: &str) -> PathBuf {
+        self.dir.join(RECORDS).join(format!("{run}.json"))
+    }
+}
+
+// The files `before` and `after` disagree on.
+fn touched(before: &Snapshot, after: &Snapshot) -> Vec<Touched> {
+    let paths: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            let (b, a) = (before.get(path), after.get(path));
+            let same = match (b, a) {
+                (Some(b), Some(a)) => b.hash == a.hash,
+                (None, None) => true,
+                _ => false,
+            };
+            (!same).then(|| Touched {
+                path: path.clone(),
+                before: b.cloned(),
+                after: a.cloned(),
+            })
+        })
+        .collect()
+}
+
+// Every file under `dir` the journal notes, with its path in `root`.
+fn walk(root: &Path, dir: &Path, files: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
+    let mut entries: Vec<fs::DirEntry> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') || (dir == root && PROTECTED.contains(&name.as_ref())) {
+            continue;
+        }
+        let kind = entry.file_type()?;
+        let path = entry.path();
+        if kind.is_dir() {
+            walk(root, &path, files)?;
+        } else if kind.is_file()
+            && let Ok(inside) = path.strip_prefix(root)
+        {
+            files.push((slashed(inside), path));
+        }
+    }
+    Ok(())
+}
+
+// The hash of the file at `file` now, `None` when it is not there.
+fn current(file: &Path) -> io::Result<Option<String>> {
+    match hash_file(file) {
+        Ok(hash) => Ok(Some(hash)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+fn hash_file(file: &Path) -> io::Result<String> {
+    let mut input = fs::File::open(file)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = input.read(&mut buffer)?;
+        if read == 0 {
+            return Ok(hex(&hasher.finalize()));
+        }
+        hasher.update(&buffer[..read]);
+    }
+}
+
+/// `bytes` as lowercase hex.
+pub(super) fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        text.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        text.push(char::from(DIGITS[usize::from(byte & 0xf)]));
+    }
+    text
+}
+
+// A run's number, from its record's name; runs are numbered as they start.
+fn run_number(path: &Path) -> u64 {
+    path.file_stem()
+        .and_then(|stem| stem.to_str()?.parse().ok())
+        .unwrap_or(0)
+}
+
+// The files in `dir`, none when it is not there.
+fn list(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    match fs::read_dir(dir) {
+        Ok(entries) => entries.map(|entry| Ok(entry?.path())).collect(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+// `time` in nanoseconds since the epoch, or 0 before it.
+fn nanos(time: SystemTime) -> u128 {
+    time.duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos())
+}
+
+/// The value in the JSON file at `path`, `None` when it is missing or unreadable.
+pub(super) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+
+/// Write `value` as JSON to `path`, whole or not at all.
+pub(super) fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let text = serde_json::to_vec(value).map_err(io::Error::other)?;
+    let partial = path.with_extension("partial");
+    fs::write(&partial, text)?;
+    fs::rename(partial, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use concinnity_testing::TempTree;
+
+    use super::*;
+
+    struct Fixture {
+        project: TempTree,
+        store: TempTree,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let project = TempTree::new();
+            project.write("app.jsonl", "[\"AppConfig\",{}]\n");
+            project.write("models/crate.glb", "glb");
+            project.write("scenes/old.jsonl", "[\"PointLight\",{}]\n");
+            Self {
+                project,
+                store: TempTree::new(),
+            }
+        }
+
+        fn journal(&self) -> Journal {
+            Journal::at(self.store.path().to_path_buf())
+        }
+
+        fn root(&self) -> &Path {
+            self.project.path()
+        }
+
+        fn read(&self, path: &str) -> Option<String> {
+            fs::read_to_string(self.project.join(path)).ok()
+        }
+
+        // A run that edits the app, adds a scene and removes another.
+        fn run(&self, id: &str) -> Vec<FileChange> {
+            let journal = self.journal();
+            let before = journal.snapshot(self.root(), &Scope::default()).unwrap();
+            self.project
+                .write("app.jsonl", "[\"AppConfig\",{\"name\":\"x\"}]\n");
+            self.project.write("scenes/hall.jsonl", "[]\n");
+            fs::remove_file(self.project.join("scenes/old.jsonl")).unwrap();
+            let after = journal.snapshot(self.root(), &Scope::default()).unwrap();
+            journal
+                .record(id, &before, &after, |_| true, &Scope::default())
+                .unwrap()
+                .agent
+        }
+    }
+
+    #[test]
+    fn a_run_records_each_file_it_added_changed_or_removed() {
+        let fixture = Fixture::new();
+        let mut files = fixture.run("1");
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        let changes: Vec<(&str, Change)> =
+            files.iter().map(|f| (f.path.as_str(), f.change)).collect();
+        assert_eq!(
+            changes,
+            [
+                ("app.jsonl", Change::Changed),
+                ("scenes/hall.jsonl", Change::Added),
+                ("scenes/old.jsonl", Change::Removed),
+            ]
+        );
+    }
+
+    #[test]
+    fn undo_puts_back_what_the_run_changed() {
+        let fixture = Fixture::new();
+        fixture.run("1");
+        let journal = fixture.journal();
+        assert!(journal.has("1"));
+        let mut restored = journal.undo("1", fixture.root()).unwrap();
+        restored.sort();
+        assert_eq!(
+            restored,
+            ["app.jsonl", "scenes/hall.jsonl", "scenes/old.jsonl"]
+        );
+        assert_eq!(fixture.read("app.jsonl").unwrap(), "[\"AppConfig\",{}]\n");
+        assert_eq!(
+            fixture.read("scenes/old.jsonl").unwrap(),
+            "[\"PointLight\",{}]\n"
+        );
+        assert!(fixture.read("scenes/hall.jsonl").is_none());
+        assert!(!journal.has("1"), "a run is undone once");
+        assert_eq!(journal.undo("1", fixture.root()), Err(UndoError::Unknown));
+    }
+
+    #[test]
+    fn undo_refuses_when_a_file_changed_since_and_changes_nothing() {
+        let fixture = Fixture::new();
+        fixture.run("1");
+        fixture
+            .project
+            .write("scenes/hall.jsonl", "[\"PointLight\",{}]\n");
+        let refused = fixture.journal().undo("1", fixture.root()).unwrap_err();
+        assert_eq!(
+            refused,
+            UndoError::Changed(vec!["scenes/hall.jsonl".into()])
+        );
+        assert!(refused.to_string().contains("scenes/hall.jsonl"));
+        assert_eq!(
+            fixture.read("app.jsonl").unwrap(),
+            "[\"AppConfig\",{\"name\":\"x\"}]\n"
+        );
+    }
+
+    #[test]
+    fn what_the_tools_write_and_hidden_files_are_not_noted() {
+        let fixture = Fixture::new();
+        fixture.project.write("data/app.blob", "b");
+        fixture.project.write("cook-lock.json", "{}");
+        fixture.project.write(".git/HEAD", "ref");
+        fixture.project.write("scenes/.swap", "s");
+        let snapshot = fixture
+            .journal()
+            .snapshot(fixture.root(), &Scope::default())
+            .unwrap();
+        let paths: Vec<&str> = snapshot.keys().map(String::as_str).collect();
+        assert_eq!(paths, ["app.jsonl", "models/crate.glb", "scenes/old.jsonl"]);
+    }
+
+    #[test]
+    fn a_run_that_changed_nothing_keeps_no_record() {
+        let fixture = Fixture::new();
+        let journal = fixture.journal();
+        let before = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+        let after = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+        let recorded = journal
+            .record("1", &before, &after, |_| true, &Scope::default())
+            .unwrap();
+        assert_eq!(recorded, Recorded::default());
+        assert!(!journal.has("1"));
+    }
+
+    #[test]
+    fn only_the_newest_runs_are_kept_with_the_contents_they_need() {
+        let fixture = Fixture::new();
+        let journal = fixture.journal();
+        for run in 1..=KEEP_RUNS + 2 {
+            let before = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+            fixture
+                .project
+                .write("app.jsonl", format!("[\"AppConfig\",{{\"n\":{run}}}]\n"));
+            let after = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+            journal
+                .record(
+                    &run.to_string(),
+                    &before,
+                    &after,
+                    |_| true,
+                    &Scope::default(),
+                )
+                .unwrap();
+        }
+        assert!(!journal.has("1") && !journal.has("2"));
+        assert!(journal.has("3") && journal.has(&(KEEP_RUNS + 2).to_string()));
+        let blobs = list(&fixture.store.join(BLOBS)).unwrap().len();
+        // One before for each run kept, plus the scene and the latest app; the
+        // model is not the agent's to write, so it is never copied.
+        assert_eq!(blobs, KEEP_RUNS + 2);
+    }
+
+    #[test]
+    fn an_edit_within_the_file_times_resolution_is_still_seen() {
+        let fixture = Fixture::new();
+        let journal = fixture.journal();
+        let file = fixture.project.join("app.jsonl");
+        let stamp = fs::metadata(&file).unwrap().modified().unwrap();
+        let before = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+        // The same size and the same time, as two quick saves can leave it.
+        fixture.project.write("app.jsonl", "[\"AppConfig\",[]]\n");
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        let after = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+        assert_ne!(before["app.jsonl"].hash, after["app.jsonl"].hash);
+    }
+
+    #[test]
+    fn a_change_the_agent_did_not_write_is_reported_and_never_undone() {
+        let fixture = Fixture::new();
+        let journal = fixture.journal();
+        let before = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+        fixture.project.write("scenes/hall.jsonl", "[]\n");
+        fixture
+            .project
+            .write("app.jsonl", "[\"AppConfig\",{\"by\":\"user\"}]\n");
+        let after = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+        let recorded = journal
+            .record(
+                "1",
+                &before,
+                &after,
+                |path| path == "scenes/hall.jsonl",
+                &Scope::default(),
+            )
+            .unwrap();
+        let paths = |files: &[FileChange]| -> Vec<String> {
+            files.iter().map(|f| f.path.clone()).collect()
+        };
+        assert_eq!(paths(&recorded.agent), ["scenes/hall.jsonl"]);
+        assert_eq!(paths(&recorded.others), ["app.jsonl"]);
+        assert_eq!(
+            journal.undo("1", fixture.root()),
+            Ok(vec!["scenes/hall.jsonl".to_string()])
+        );
+        assert!(fixture.read("app.jsonl").unwrap().contains("user"));
+    }
+
+    #[test]
+    fn a_file_the_agent_may_not_write_is_not_copied_and_its_change_is_not_undone() {
+        let fixture = Fixture::new();
+        let journal = fixture.journal();
+        let scope = Scope::default();
+        let before = journal.snapshot(fixture.root(), &scope).unwrap();
+        assert!(before["app.jsonl"].kept && !before["models/crate.glb"].kept);
+        let blob = |entry: &Entry| fixture.store.join(BLOBS).join(&entry.hash);
+        assert!(blob(&before["app.jsonl"]).exists());
+        assert!(!blob(&before["models/crate.glb"]).exists());
+        fixture
+            .project
+            .write("app.jsonl", "[\"AppConfig\",{\"name\":\"x\"}]\n");
+        fixture.project.write("models/crate.glb", "new glb");
+        fixture.project.write("notes.txt", "by the user");
+        let after = journal.snapshot(fixture.root(), &scope).unwrap();
+        let recorded = journal
+            .record("1", &before, &after, |path| path != "notes.txt", &scope)
+            .unwrap();
+        let paths = |files: &[FileChange]| -> Vec<String> {
+            files.iter().map(|f| f.path.clone()).collect()
+        };
+        assert_eq!(paths(&recorded.agent), ["app.jsonl", "models/crate.glb"]);
+        assert_eq!(paths(&recorded.others), ["notes.txt"]);
+        assert_eq!(
+            journal.undo("1", fixture.root()),
+            Ok(vec!["app.jsonl".to_string()])
+        );
+        assert_eq!(fixture.read("app.jsonl").unwrap(), "[\"AppConfig\",{}]\n");
+        assert_eq!(fixture.read("models/crate.glb").unwrap(), "new glb");
+    }
+
+    #[test]
+    fn a_snapshot_that_finds_nothing_new_leaves_the_manifest_as_it_was() {
+        let fixture = Fixture::new();
+        let journal = fixture.journal();
+        let manifest = fixture.store.join(MANIFEST);
+        journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+        let first = fs::read(&manifest).unwrap();
+        journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+        assert_eq!(fs::read(&manifest).unwrap(), first);
+        fixture.project.write("scenes/hall.jsonl", "[]\n");
+        journal.snapshot(fixture.root(), &Scope::default()).unwrap();
+        assert_ne!(fs::read(&manifest).unwrap(), first);
+    }
+
+    #[test]
+    fn hex_is_two_lowercase_digits_a_byte() {
+        assert_eq!(hex(&[0x00, 0xab, 0x7f]), "00ab7f");
+    }
+}

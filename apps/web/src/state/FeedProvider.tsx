@@ -2,11 +2,12 @@
 // the feed may not have kept (the session, the config and the projects) when
 // each connection starts.
 
-import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { callTool, rpc } from "../api/client";
 import { follow, type Link } from "../api/events";
 import { FeedContext, type ServerInfo } from "./context";
 import { EMPTY, reduce, type Patch, type SessionStatus } from "./feed";
+import type { RunView } from "./agent";
 import { readKnown } from "./known";
 
 export function FeedProvider({ children }: { children: ReactNode }) {
@@ -55,7 +56,9 @@ export function FeedProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
+  const addRuns = useCallback((runs: RunView[]) => dispatch({ type: "runs", runs }), []);
+
   return (
-    <FeedContext.Provider value={{ state, link, server, know }}>{children}</FeedContext.Provider>
+    <FeedContext.Provider value={{ state, link, server, know, addRuns }}>{children}</FeedContext.Provider>
   );
 }

@@ -39,7 +39,10 @@
 //              calls and feed, and MCP
 //   console    the page's own methods: the config, projects and docs
 //   feed       what the page is told as it happens
+//   agent      the page's prompt: one agent's run, its tools and its undo
+//   upload     files the page uploads into a project and adds to it
 //   instance   `cn serve` and `cn mcp`: the host with its transports
+pub(crate) mod agent;
 mod call;
 pub(crate) mod catalog;
 mod console;
@@ -54,6 +57,7 @@ mod router;
 pub(crate) mod state;
 pub(crate) mod topic;
 pub(crate) mod transport;
+mod upload;
 pub(crate) mod verb;
 mod verbs;
 

@@ -43,13 +43,14 @@ use crate::session::{LoggedError, SessionSpec};
 use crate::status::Reporter;
 use crate::vendor::MissingTool;
 use child::Clock;
-use child::exit::Exit;
+
 use child::health::State;
 use session::{Live, Outcome, Over, Settled};
 use tools::{Asked, Defaults, SessionCall};
 use vendor::Vendor;
 
-pub(in crate::api) use child::{Spawned, spawn};
+pub(in crate::api) use child::exit::Exit;
+pub(in crate::api) use child::{Process, Spawned, spawn, start};
 
 const NO_SESSION: &str = "no session is open; call session-open first";
 

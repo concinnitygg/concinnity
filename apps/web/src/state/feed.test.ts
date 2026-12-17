@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { RunState, RunView } from "./agent";
 import {
   EMPTY,
   errorCount,
@@ -58,6 +59,36 @@ describe("reduce", () => {
     expect(fresh.session?.world).toBe("app.jsonl");
     expect(fresh.config).toEqual({ mcp: false });
     expect(fresh.projects).toEqual(["/work/arena"]);
+  });
+});
+
+describe("agent", () => {
+  const view = (rev: number, state: RunState): RunView => ({
+    id: "7",
+    folder: "/work/arena",
+    prompt: "add a lamp",
+    state,
+    rev,
+    started: 7,
+    ended: null,
+    steps: [],
+    said: null,
+    asked: null,
+    spend: { usd: 0, estimate: false },
+    summary: null,
+    decisions: [],
+    files: [],
+    others: [],
+    error: null,
+    undoable: false,
+  });
+
+  it("follows a run by its revision, from the feed and from reads, across a fresh link", () => {
+    let state = fold([{ kind: "agent", ...view(2, "working") }]);
+    state = reduce(state, { type: "runs", runs: [view(1, "starting")] });
+    expect(state.runs["7"].state).toBe("working");
+    state = fold([{ kind: "agent", ...view(3, "done") }], state, 2);
+    expect(reduce(state, { type: "fresh" }).runs["7"].state).toBe("done");
   });
 });
 

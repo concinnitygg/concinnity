@@ -10,17 +10,17 @@ use std::path::{Path, PathBuf};
 use super::files::normalize;
 
 /// The files a world reads, as `world_files` finds them.
-pub(super) struct WorldFiles {
+pub(crate) struct WorldFiles {
     /// Every directory a save under the world can land in.
-    pub(super) dirs: BTreeSet<PathBuf>,
+    pub(crate) dirs: BTreeSet<PathBuf>,
     /// Each story source, normalized as a watcher event's path is.
-    pub(super) stories: BTreeSet<PathBuf>,
+    pub(crate) stories: BTreeSet<PathBuf>,
 }
 
 // The files `world` reads, resolved against the build's `root`. A malformed
 // line is skipped, and an include chain that does not resolve leaves the top
 // file's own entries.
-pub(super) fn world_files(world: &Path, root: Option<&Path>) -> WorldFiles {
+pub(crate) fn world_files(world: &Path, root: Option<&Path>) -> WorldFiles {
     let mut files = WorldFiles {
         dirs: BTreeSet::from([parent_dir(world)]),
         stories: BTreeSet::new(),

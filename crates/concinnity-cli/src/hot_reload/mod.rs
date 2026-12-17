@@ -50,4 +50,5 @@ mod tests;
 
 pub(crate) use driver::HotReloadDriver;
 pub(crate) use signals::ReloadSignals;
+pub(crate) use world_files::world_files;
 pub(crate) use world_reload::BuiltFrom;
