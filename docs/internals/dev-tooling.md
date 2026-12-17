@@ -3,7 +3,7 @@
 What `cn` is made of in `concinnity-cli`: the command line, the API and its
 verbs, sessions, hot reload, and the generated reference docs. The spec's
 [developer tooling](spec.md#26-developer-tooling) section describes the
-behavior; the [CLI reference](../cli.md) and [API reference](../api.md) list
+behavior; the [CLI reference](../user/cli.md) and [API reference](../user/api.md) list
 every command and tool.
 
 None of this ships in a player, and the engine knows nothing of it. The seam
@@ -22,7 +22,7 @@ once per frame on the main thread with the live world.
 | Sessions         | `session/`                | A world run in process and driven from another thread, one at a time.                    |
 | API              | `api/`                    | The tools `cn serve` and `cn mcp` serve, the server, and its transports.                 |
 | Hot reload       | `hot_reload/`             | Watches sources and world files and applies saves to the running world.                  |
-| Reference docs   | `docs/`                   | Generates `docs/cli.md`, `docs/api.md` and `docs/assets/` from what the build compiled. |
+| Reference docs   | `docs/`                   | Generates the reference pages under `docs/user/` from the build.                         |
 | Agent skill      | `command/skill/SKILL.md`  | The skill `cn` installs into an app project for coding agents.                           |
 
 Commands and API verbs share the authoring layer: it returns values and
@@ -44,7 +44,7 @@ runs on the engine thread, and waits a few frames at most for its result.
 The server opens each session in a child process (`api/host`).
 
 To add a verb: declare it in the matching `api/verbs/` module, write its
-handler, test it, and regenerate the reference docs so `docs/api.md` picks it
+handler, test it, and regenerate the reference docs so `docs/user/api.md` picks it
 up.
 
 ## Hot reload
@@ -61,12 +61,12 @@ save. Shaders and SDF fields have their own recompile paths (`shader/`, `sdf/`).
 
 ## Generated reference docs
 
-The `docs` module generates `docs/cli.md`, `docs/api.md` and `docs/assets/` from the clap
-command tree, the verb table and the asset schemas; `xtask` writes or checks the
-pages. How and when to regenerate them is in
+The `docs` module generates `docs/user/cli.md`, `docs/user/api.md` and
+`docs/user/assets/` from the clap command tree, the verb table and the asset
+schemas; `xtask` writes or checks the pages. How and when to regenerate them is in
 [Building](../development/building.md#generated-docs).
 
-The site in `apps/marketing` publishes only the top-level user pages and
-`docs/assets/` (see `apps/marketing/site/docs/pages.ts`). `docs/tutorials/`,
+The site in `apps/marketing` publishes everything under `docs/user/` and
+nothing else (`DOCS_DIR` in `apps/marketing/site/docs/pages.ts`).
 `docs/internals/` (the spec included) and `docs/development/` stay in the
 repository only.

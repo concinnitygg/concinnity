@@ -1,9 +1,9 @@
-// Where a link written in a docs/ page points on the site. Pages link each
+// Where a link written in a docs page points on the site. Pages link each
 // other by file (`Bloom.md`, `assets/AppConfig.md`, `cli.md#cn-mcp`) so they
 // read as plain markdown on GitHub too.
 
 import { posix } from "node:path";
-import type { Page } from "./pages.ts";
+import { DOCS_DIR, type Page } from "./pages.ts";
 
 // Where a file the site does not publish is read instead.
 export const REPOSITORY_BLOB = "https://github.com/concinnitygg/concinnity/blob/main";
@@ -23,5 +23,5 @@ export function resolveLink(href: string, from: string, pages: ReadonlyMap<strin
   const source = posix.normalize(posix.join(posix.dirname(from), file));
   const page = pages.get(source);
   if (page) return page.route + hash;
-  return `${REPOSITORY_BLOB}/${posix.normalize(posix.join("docs", source))}${hash}`;
+  return `${REPOSITORY_BLOB}/${posix.normalize(posix.join(DOCS_DIR, source))}${hash}`;
 }

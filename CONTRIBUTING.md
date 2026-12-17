@@ -163,7 +163,7 @@ To work on it with hot reload, run `npm run dev -w apps/web` and
 
 ## Reference docs
 
-The asset, command line and API pages under `docs/` are generated from the
+The asset, command line and API pages under `docs/user/` are generated from the
 rustdoc and tables compiled into the engine. After changing any of them,
 regenerate the pages:
 

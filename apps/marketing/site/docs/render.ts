@@ -1,4 +1,4 @@
-// A docs/ page's markdown as HTML.
+// A docs page's markdown as HTML.
 
 import type { Element, ElementContent, Root, RootContent } from "hast";
 import rehypeSlug from "rehype-slug";

@@ -61,12 +61,12 @@ host_slug() {
       fi
       case "$arch" in
         arm64 | aarch64) echo macos-aarch64 ;;
-        *) err "Concinnity releases support Apple silicon Macs only (this Mac is $arch). Build from source instead: https://github.com/$REPO/blob/main/docs/install.md" ;;
+        *) err "Concinnity releases support Apple silicon Macs only (this Mac is $arch). Build from source instead: https://concinnity.gg/docs/install" ;;
       esac ;;
     Linux)
       case "$arch" in
         x86_64 | amd64) echo linux-x86_64 ;;
-        *) err "Concinnity releases support x86_64 Linux only (this machine is $arch). Build from source instead: https://github.com/$REPO/blob/main/docs/install.md" ;;
+        *) err "Concinnity releases support x86_64 Linux only (this machine is $arch). Build from source instead: https://concinnity.gg/docs/install" ;;
       esac ;;
     MINGW* | MSYS* | CYGWIN*)
       err "on Windows, run this in PowerShell instead: irm https://concinnity.gg/install.ps1 | iex" ;;

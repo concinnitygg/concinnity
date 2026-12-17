@@ -53,5 +53,5 @@ cn run
 ## More
 
 - Source and documentation: https://github.com/concinnitygg/concinnity
-- [CLI reference](https://github.com/concinnitygg/concinnity/blob/main/docs/cli.md)
-- [Tutorials](https://github.com/concinnitygg/concinnity/blob/main/docs/tutorials/index.md)
+- [CLI reference](https://concinnity.gg/docs/cli)
+- [Tutorials](https://concinnity.gg/docs/tutorials/)

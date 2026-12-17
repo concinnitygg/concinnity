@@ -1,10 +1,13 @@
-// Which files under the repository's docs/ folder the site publishes, and the
-// addresses each is served at.
+// Which files the site publishes from the repository's user docs folder, and
+// the addresses each is served at.
+
+/** The folder the site publishes, relative to the repository root. */
+export const DOCS_DIR = "docs/user";
 
 export const DOCS_ROUTE = "/docs";
 
 export interface Page {
-  /** The source under docs/, `/`-separated, such as `assets/Bloom.md`. */
+  /** The source under the docs folder, `/`-separated, such as `assets/Bloom.md`. */
   source: string;
   /** The rendered page's address, such as `/docs/assets/Bloom`. */
   route: string;
@@ -14,17 +17,12 @@ export interface Page {
   htmlFile: string;
 }
 
-const TOP_LEVEL = ["index.md", "install.md", "cli.md", "api.md"];
-const ASSETS_DIR = "assets/";
-
 /** The index of every asset type, which the sidebar lists. */
-export const ASSET_INDEX = `${ASSETS_DIR}index.md`;
+export const ASSET_INDEX = "assets/index.md";
 
-/** Whether the site publishes the docs/ file at `source`. */
+/** Whether the site publishes the file at `source`: every markdown page. */
 export function isPublished(source: string): boolean {
-  if (TOP_LEVEL.includes(source)) return true;
-  const rest = source.startsWith(ASSETS_DIR) ? source.slice(ASSETS_DIR.length) : null;
-  return rest !== null && rest.endsWith(".md") && !rest.includes("/");
+  return source.endsWith(".md");
 }
 
 /** The addresses of the page built from `source`. */

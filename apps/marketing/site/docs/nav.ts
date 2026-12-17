@@ -17,6 +17,7 @@ export interface NavGroup {
 const GUIDES: readonly [string, string][] = [
   ["index.md", "Overview"],
   ["install.md", "Install"],
+  ["tutorials/index.md", "Tutorials"],
   ["cli.md", "Command line"],
   ["api.md", "API"],
   [ASSET_INDEX, "Assets"],

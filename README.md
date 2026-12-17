@@ -52,6 +52,6 @@ Where to go next:
 [codecov-link]: https://codecov.io/gh/concinnitygg/concinnity
 [license-img]: https://img.shields.io/crates/l/concinnity.svg
 [license-link]: https://github.com/concinnitygg/concinnity/blob/main/LICENSE
-[cli-reference]: docs/cli.md
-[tutorials]: docs/tutorials/index.md
+[cli-reference]: docs/user/cli.md
+[tutorials]: docs/user/tutorials/index.md
 [contributing]: CONTRIBUTING.md

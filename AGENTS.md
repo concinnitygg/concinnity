@@ -25,8 +25,9 @@ productions. Prefer designs that would still hold up at that scale.
 - [docs/internals/](docs/internals/README.md): how the engine is built, how to
   extend each part, and the technical specification. The index says which page
   to read for which change.
-- `docs/cli.md`, `docs/api.md` and `docs/assets/` are generated user docs.
-  Never edit them by hand.
+- [docs/user/](docs/user/index.md): the user docs, published on the site as a
+  whole. `cli.md`, `api.md` and `assets/` in it are generated; never edit them
+  by hand.
 
 ## Layout
 

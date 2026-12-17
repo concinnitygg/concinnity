@@ -37,14 +37,14 @@ Use debug builds: they build much faster. Build `--release` only when a
 measurement needs it.
 
 `cn mcp` lets an agent open a world, inspect and edit it, drive the camera and
-take screenshots. The [API reference](../api.md) lists the tools.
+take screenshots. The [API reference](../user/api.md) lists the tools.
 
 ## Generated docs
 
-`docs/cli.md`, `docs/api.md` and `docs/assets/` are generated from the build and
-carry an auto-generated marker; never edit them by hand. After changing an
-asset's rustdoc or fields, a `cn` command's help, or an API verb, regenerate
-them:
+`docs/user/cli.md`, `docs/user/api.md` and `docs/user/assets/` are generated
+from the build and carry an auto-generated marker; never edit them by hand.
+After changing an asset's rustdoc or fields, a `cn` command's help, or an API
+verb, regenerate them:
 
 ```sh
 cargo xtask docs

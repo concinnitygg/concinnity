@@ -2,7 +2,7 @@
 
 How an asset type is defined, registered and documented, and what adding one
 takes. The spec's [data model](spec.md#4-data-model) defines assets,
-components and resources; the [asset reference](../assets/index.md) lists every
+components and resources; the [asset reference](../user/assets/index.md) lists every
 type and field.
 
 ## Three groups
@@ -61,7 +61,7 @@ defaults go in `#[asset(default = ...)]`. `concinnity-engine/src/render/decal/mo
 is a compact example.
 
 The type's rustdoc is the published asset reference: `cargo xtask docs`
-renders it into `docs/assets/`, and `cn docs` prints the same pages. So:
+renders it into `docs/user/assets/`, and `cn docs` prints the same pages. So:
 
 - Write it for someone authoring the asset, human or agent. Say what the asset
   does and what each field means. Leave out how a dev tool treats it.

@@ -13,10 +13,11 @@ npm run build -w apps/marketing
 The build writes `dist/`, with `scripts/install.sh` and `scripts/install.ps1`
 copied to its root so the install commands on the page resolve.
 
-The docs under `/docs` are built from the repository's `docs/` folder: each
+The docs under `/docs` are built from the repository's `docs/user/` folder,
+which `site/docs/pages.ts` names. Every markdown file in it is published: each
 page as HTML in `docs-page.html`, beside its markdown at the same address with
-`.md` added. `site/docs/pages.ts` names the files published. The dev server
-renders them on request.
+`.md` added. The rest of `docs/` is never published. The dev server renders
+the pages on request.
 
 ## Deployment
 

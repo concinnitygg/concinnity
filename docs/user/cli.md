@@ -371,7 +371,7 @@ stdout; it ends when the client closes stdin. It drives the server
 `cn` runs, or hosts sessions itself when none is running. A
 session opens the folder it was started in unless it names another the
 server knows. Its tools open, inspect, edit and drive an application,
-one session at a time, and `docs/api.md` lists them. The graphics
+one session at a time, and `cn docs api` lists them. The graphics
 flags hold for the sessions it hosts itself.
 
 ```sh
