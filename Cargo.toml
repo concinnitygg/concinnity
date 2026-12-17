@@ -90,6 +90,7 @@ tempfile = "3.25.0"
 terminal_size = "0.4"
 texture-compressor = { version = "0.2.4", features = ["parallel"] }
 thiserror = { version = "2.0.18", default-features = false }
+toml_edit = { version = "0.25.21", default-features = false, features = ["parse", "display"] }
 tracing = { version = "0.1.44", default-features = false }
 tracing-subscriber = "0.3.22"
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }

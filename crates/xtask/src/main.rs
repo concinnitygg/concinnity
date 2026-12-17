@@ -113,6 +113,7 @@ mod tests {
         let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
         let version = manifest::workspace_version(&manifest).unwrap();
         let crates: Vec<_> = manifest::workspace_deps(&manifest)
+            .unwrap()
             .into_iter()
             .filter(|dep| dep.path.is_some())
             .collect();
@@ -124,7 +125,7 @@ mod tests {
                 let path = root.join(dep.path.unwrap()).join("Cargo.toml");
                 let own = fs::read_to_string(&path).unwrap();
                 assert!(
-                    own.lines().any(|l| l.trim() == "publish = false"),
+                    manifest::is_unpublished(&own).unwrap(),
                     "{} has no version pin, so it must not be published",
                     dep.name
                 );
