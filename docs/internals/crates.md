@@ -1,0 +1,88 @@
+# Crates
+
+Which crate owns what, and which way dependencies run. The spec's
+[engine architecture](spec.md#3-engine-architecture) gives the parts and
+their layering rules; this page maps them onto the workspace.
+
+## The workspace
+
+Every crate lives in `crates/`. Each crate's `lib.rs` opens with a module doc
+that states its charter, so read that before adding to a crate.
+
+| Crate                  | Owns                                                                                                                   | `std` |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------- | ----- |
+| `concinnity-core`      | Math, the allocation layer, thread fan-out, small shared primitives. Knows nothing of worlds.                          | no    |
+| `concinnity-derive`    | Derive macros for asset schemas (`AssetFields`, `AssetDefault`, `BlobForm`, `Vocabulary`, `TaggedUnion`).              | n/a   |
+| `concinnity-engine`    | The engine: ECS, the component registry, every system, render preparation, the render graph, bake kernels, blob format. | no    |
+| `concinnity-host`      | What the engine needs from the machine: the state tree on disk, the thread pool, the clock, process readings.          | yes   |
+| `concinnity-shader`    | The HLSL toolchain: dxc, spirv-cross to MSL, Tint for WebGPU, binding layouts.                                         | yes   |
+| `concinnity-device`    | The GPU backends (Metal, DirectX 12, Vulkan, WebGPU), windowing, presentation, upscaler SDKs.                          | yes   |
+| `concinnity-runtime`   | The run loop, the graphics driver, and the OS adapters lent to engine systems (audio out, gamepads, file stores, crash capture). | yes   |
+| `concinnity-cook`      | The build side: the authored model, expansion, validation, import, payload compile, packing.                         | yes   |
+| `concinnity-cli`       | Everything `cn` does: commands, the API server, sessions, hot reload, export, reference docs generation.               | yes   |
+| `concinnity`           | The public facade and the two binaries, `cn` and the shipped player `concinnity`.                                     | yes   |
+| `concinnity-web`       | The player for `wasm32-unknown-unknown`.                                                                               | yes   |
+| `concinnity-toolchain` | Build-script support: backend cfg resolution, source hashing, the version stamp.                                       | yes   |
+| `concinnity-testing`   | Test scaffolding, a dev-dependency only. See [Testing](../development/testing.md).                                                    | yes   |
+| `xtask`                | `cargo xtask` tasks, currently regenerating the checked-in reference docs.                                            | yes   |
+
+Outside `crates/`, `apps/web` is the React UI that `cn serve` embeds and
+`apps/marketing` is the public site, which also renders the published pages of
+`docs/`.
+
+## Dependency direction
+
+An arrow points from a crate to one it depends on. The web player,
+`xtask`, and the test and build-script crates are left out.
+
+```mermaid
+flowchart BT
+    core[core]
+    derive[derive]
+    engine[engine] --> core
+    engine --> derive
+    host[host] --> engine
+    shader[shader] --> core
+    device[device] --> engine
+    device --> host
+    device --> shader
+    runtime[runtime] --> device
+    runtime --> host
+    cook[cook] --> host
+    cook --> shader
+    cook --> engine
+    cli[cli] --> runtime
+    cli --> cook
+    facade[concinnity] --> cli
+```
+
+The edges that matter:
+
+- `concinnity-engine` is `no_std` and does no I/O. It reaches the machine only
+  through seams a host fills in, such as `SystemHost` (`schedule.rs`) and
+  `RenderBackend` (`render/backend`).
+- `concinnity-cook` depends on the engine for the component vocabulary. The
+  engine never depends on the cook, and the runtime never links it, so a
+  shipped player carries no build code.
+- Only `concinnity-device` names a graphics API. Everything above it drives a
+  `Box<dyn RenderBackend>`.
+- In `concinnity-runtime`, kira is named only in `src/audio`, and gilrs only
+  in `src/gamepad.rs`.
+
+## Where new code goes
+
+- A new asset type or system: in the engine module that owns its concept, not
+  in a catch-all. See [Assets](assets.md) and [Systems](systems.md).
+- Anything that needs the OS (files, threads, devices): `concinnity-host` or
+  `concinnity-runtime`, behind a seam the engine defines.
+- Anything only the build needs (importers, encoders, validation that runs a
+  compiler): `concinnity-cook`.
+- Platform or vendor API code: inside its backend in `concinnity-device`, gated
+  by the backend's cfg (`backend_metal`, `backend_dx`, `backend_vk`,
+  `backend_webgpu`), which `concinnity-toolchain` resolves in each build
+  script.
+- Dev-only behavior (anything `cn` does that a shipped player must not):
+  `concinnity-cli`.
+
+Keep visibility narrow, as the
+[guidelines](../development/guidelines.md#code-structure) describe.
