@@ -296,7 +296,7 @@ mod tests {
     fn the_web_skill_names_its_tools_and_no_command() {
         let skill = web();
         assert!(skill.starts_with("# Concinnity"), "{skill}");
-        for tool in ["`docs`", "`check`", "`ask`", "`done`"] {
+        for tool in ["`docs`", "`claim`", "`check`", "`ask`", "`done`"] {
             assert!(skill.contains(tool), "{tool}");
         }
         assert!(command_lines(&skill).is_empty(), "{skill}");

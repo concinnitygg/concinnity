@@ -13,17 +13,14 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::{Activity, Adapter, Brief, SERVER_NAME, project_path, step};
-use crate::api::agent::scope::{PROTECTED, Scope};
+use super::{Activity, Adapter, Brief, SERVER_NAME, step};
+use crate::api::agent::scope::PROTECTED;
 
 // Its own tools the agent is given.
 const TOOLS: &str = "Read,Write,Edit,Glob,Grep";
 
-// Its tools that write a file, named by its `file_path`.
-const WRITERS: [&str; 2] = ["Write", "Edit"];
-
 // The server's tools, as Claude names them.
-const SERVER_TOOLS: [&str; 4] = ["docs", "check", "ask", "done"];
+const SERVER_TOOLS: [&str; 5] = ["docs", "claim", "check", "ask", "done"];
 
 // The result subtype of a turn that went as it should.
 const SUCCESS: &str = "success";
@@ -63,12 +60,8 @@ impl Claude {
                     let name = block["name"].as_str().unwrap_or_default();
                     let tool = server_tool(name).unwrap_or(name);
                     let input = &block["input"];
+                    // A write is the run's once the server lets it be made.
                     read.push(Activity::Step(step(tool, input, &self.folder)));
-                    if let Some(path) = input["file_path"].as_str()
-                        && WRITERS.contains(&name)
-                    {
-                        read.push(Activity::Wrote(project_path(path, &self.folder)));
-                    }
                 }
                 _ => {}
             }
@@ -103,7 +96,7 @@ impl Adapter for Claude {
         let system = dir.join(SYSTEM);
         write_private(&system, &brief.system)?;
         let settings = dir.join(SETTINGS);
-        write_private(&settings, &permissions(&brief.scope))?;
+        write_private(&settings, &permissions())?;
         let mut args: Vec<OsString> = [
             "-p",
             "--input-format",
@@ -114,8 +107,12 @@ impl Adapter for Claude {
             "--restricted",
             "--disable-slash-commands",
             "--no-session-persistence",
+            // Each write no rule allows comes to the server, which answers it
+            // from the task's claim.
             "--permission-prompts",
-            "none",
+            "host",
+            "--permission-prompt-tool",
+            "stdio",
             "--strict-mcp-config",
             "--tools",
             TOOLS,
@@ -148,11 +145,37 @@ impl Adapter for Claude {
         .to_string()
     }
 
+    fn permit(&self, request: &str, input: &Value, refusal: Option<&str>) -> String {
+        let answer = match refusal {
+            None => json!({ "behavior": "allow", "updatedInput": input }),
+            Some(why) => json!({ "behavior": "deny", "message": why }),
+        };
+        json!({
+            "type": "control_response",
+            "response": { "subtype": "success", "request_id": request, "response": answer },
+        })
+        .to_string()
+    }
+
     fn read(&mut self, line: &str) -> Vec<Activity> {
         let Ok(line) = serde_json::from_str::<Value>(line) else {
             return Vec::new();
         };
         match (line["type"].as_str(), line["subtype"].as_str()) {
+            (Some("control_request"), _) => {
+                let request = &line["request"];
+                match (request["subtype"].as_str(), line["request_id"].as_str()) {
+                    (Some("can_use_tool"), Some(id)) => vec![Activity::Permit {
+                        request: id.to_string(),
+                        tool: request["tool_name"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                        input: request["input"].clone(),
+                    }],
+                    _ => Vec::new(),
+                }
+            }
             (Some("system"), Some("init")) => {
                 self.estimate = line["apiKeySource"] == "none";
                 Vec::new()
@@ -201,19 +224,17 @@ fn write_private(path: &Path, text: &str) -> io::Result<()> {
 }
 
 // The settings that hold what it may run and write.
-fn permissions(scope: &Scope) -> String {
-    json!({ "permissions": { "allow": allowed(scope), "deny": denied() } }).to_string()
+fn permissions() -> String {
+    json!({ "permissions": { "allow": allowed(), "deny": denied() } }).to_string()
 }
 
-// The tools the agent runs without asking: the server's, and writes to the
-// files `scope` allows. An `Edit` rule covers every tool that writes a file.
-// Anything else that would ask is refused.
-fn allowed(scope: &Scope) -> Vec<String> {
-    let server = SERVER_TOOLS.map(|tool| format!("mcp__{SERVER_NAME}__{tool}"));
-    let writes = std::iter::once("**/*.jsonl")
-        .chain(scope.stories())
-        .map(|pattern| format!("Edit({pattern})"));
-    server.into_iter().chain(writes).collect()
+// The tools the agent runs without asking: the server's. No rule allows a
+// write, so each one asks the server, which allows it where the task's claim
+// holds the file.
+fn allowed() -> Vec<String> {
+    SERVER_TOOLS
+        .map(|tool| format!("mcp__{SERVER_NAME}__{tool}"))
+        .into()
 }
 
 // Writes refused whatever else allows them: what the cook and a run write,
@@ -253,6 +274,7 @@ mod tests {
     use concinnity_testing::TempTree;
 
     use super::*;
+    use crate::api::agent::scope::Scope;
 
     // Lines as Claude Code 2.1.347 wrote them, trimmed to the fields read.
     const INIT: &str = r#"{"type":"system","subtype":"init","tools":["Edit","Glob","Grep","Read","Write"],"apiKeySource":"none","permissionMode":"default"}"#;
@@ -264,6 +286,7 @@ mod tests {
     const BUDGET: &str = r#"{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":0.21}"#;
     const LIMITED: &str = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}"#;
     const ALLOWED: &str = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}"#;
+    const ASKS: &str = r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"/p/a.jsonl","content":"[]\n"},"tool_use_id":"t4"}}"#;
 
     fn claude() -> Claude {
         Claude::new(Path::new("/p"))
@@ -297,7 +320,6 @@ mod tests {
             read,
             [
                 Activity::Step("Writing hi.jsonl".into()),
-                Activity::Wrote("hi.jsonl".into()),
                 Activity::Step("Reading the docs for PointLight".into()),
                 Activity::Said("Added a lamp.".into()),
                 Activity::Spend {
@@ -334,6 +356,32 @@ mod tests {
         assert!(claude.read(ALLOWED).is_empty());
         assert!(claude.read("not json").is_empty());
         assert!(claude.read(r#"{"type":"user"}"#).is_empty());
+    }
+
+    #[test]
+    fn a_write_no_rule_allows_is_asked_and_answered() {
+        let read = claude().read(ASKS);
+        let input = json!({ "file_path": "/p/a.jsonl", "content": "[]\n" });
+        assert_eq!(
+            read,
+            [Activity::Permit {
+                request: "r1".into(),
+                tool: "Write".into(),
+                input: input.clone(),
+            }]
+        );
+        let allowed: Value = serde_json::from_str(&claude().permit("r1", &input, None)).unwrap();
+        assert_eq!(allowed["type"], "control_response");
+        assert_eq!(allowed["response"]["request_id"], "r1");
+        assert_eq!(allowed["response"]["response"]["behavior"], "allow");
+        assert_eq!(allowed["response"]["response"]["updatedInput"], input);
+        let denied: Value =
+            serde_json::from_str(&claude().permit("r1", &input, Some("not yours"))).unwrap();
+        assert_eq!(denied["response"]["response"]["behavior"], "deny");
+        assert_eq!(denied["response"]["response"]["message"], "not yours");
+        let other =
+            r#"{"type":"control_request","request_id":"r2","request":{"subtype":"interrupt"}}"#;
+        assert!(claude().read(other).is_empty());
     }
 
     #[test]
@@ -377,7 +425,8 @@ mod tests {
         ] {
             assert!(args.iter().any(|a| a == flag), "{flag}");
         }
-        assert_eq!(after(&args, "--permission-prompts"), ["none"]);
+        assert_eq!(after(&args, "--permission-prompts"), ["host"]);
+        assert_eq!(after(&args, "--permission-prompt-tool"), ["stdio"]);
         assert_eq!(after(&args, "--tools"), [TOOLS]);
         assert_eq!(after(&args, "--max-budget-usd"), ["0.50"]);
         assert_eq!(after(&args, "--model"), ["haiku"]);
@@ -387,9 +436,12 @@ mod tests {
         };
         let allowed = rules("allow");
         assert!(allowed.contains(&"mcp__concinnity__ask".into()));
-        assert!(allowed.contains(&"Edit(**/*.jsonl)".into()));
-        assert!(allowed.contains(&"Edit(story/intro.md)".into()));
-        assert!(!allowed.iter().any(|rule| rule.starts_with("Bash")));
+        assert!(allowed.contains(&"mcp__concinnity__claim".into()));
+        // Every write asks the server.
+        assert!(
+            allowed.iter().all(|rule| rule.starts_with("mcp__")),
+            "{allowed:?}"
+        );
         let denied = rules("deny");
         for rule in [
             "Edit(data/**)",

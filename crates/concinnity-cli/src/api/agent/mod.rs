@@ -4,7 +4,13 @@
 //! run alone. The user sees each step, its questions, its spend and how it
 //! ended, and can stop it or undo what it changed.
 //!
+//! Each prompt is one task, which claims the areas and files it writes before
+//! it writes them; the server answers each write from that claim.
+//!
 //!   adapter  the agent program's protocol
+//!   area     the folders of the world a task writes
+//!   claim    what each live task holds
+//!   check    the server's check and cook, and who each problem goes to
 //!   locate   finding the program and whether it is signed in
 //!   process  the running program
 //!   run      a run's state, as the page sees it
@@ -16,7 +22,10 @@
 //!   tools    the tools the agent is offered
 
 mod adapter;
+mod area;
 mod brief;
+mod check;
+mod claim;
 mod history;
 mod journal;
 mod locate;
@@ -30,6 +39,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -40,10 +50,11 @@ use super::host::projects::Projects;
 use super::router::token::Token;
 use super::transport::server::Server;
 use adapter::{Adapter, Brief, Claude};
+use claim::{Ask, Claim, Claims};
 use history::{History, project_dir};
 use journal::Journal;
 use run::{Run, RunView};
-use runner::{Context, RunEvent};
+use runner::{Context, Routing, RunEvent};
 use scope::Scope;
 use tools::{AgentCalls, Runs, Told};
 
@@ -58,6 +69,9 @@ const UPLOADING: &str = "files are being added to a project; try again once they
 
 // The folder, in a project's, of the files the live run's agent started with.
 const RUN_FILES: &str = "run";
+
+// How long a claim waits for its run to grant it, which a cook can hold up.
+const CLAIM_WAIT: Duration = Duration::from_mins(20);
 
 /// The page's prompt: the live run, and the projects' past ones.
 #[derive(Clone)]
@@ -74,10 +88,13 @@ struct Shared {
     store: Option<PathBuf>,
     finder: Finder,
     live: Mutex<Option<Live>>,
+    claims: Claims,
     // Whether an upload is landing now. Changed and read with `live` held, so
     // an upload never overlaps a run, an undo or another upload.
     upload: AtomicBool,
     last_id: AtomicU64,
+    // The live run's cook, ended with the server.
+    cooking: Arc<check::Cooking>,
 }
 
 // How the agent program is found and asked whether it is signed in.
@@ -104,6 +121,8 @@ impl Finder {
 struct Live {
     id: String,
     folder: PathBuf,
+    // Set when the user stops it, which a cook it is waiting on reads.
+    stopping: Arc<AtomicBool>,
     token: Token,
     events: Sender<RunEvent>,
     view: Arc<Mutex<RunView>>,
@@ -127,9 +146,21 @@ impl Agents {
             store,
             finder: Finder::REAL,
             live: Mutex::new(None),
+            claims: Claims::default(),
             upload: AtomicBool::new(false),
             last_id: AtomicU64::new(0),
+            cooking: Arc::default(),
         }))
+    }
+
+    /// The server is stopping: stop the live run, and end its cook now, which
+    /// would outlive the server otherwise. The agent's own process ends with
+    /// the server, as its guard has it.
+    pub(in crate::api) fn end(&self) {
+        if let Some(live) = self.live().as_ref() {
+            live.stopping.store(true, Ordering::Relaxed);
+        }
+        self.0.cooking.end();
     }
 
     /// The server the live run's agent reaches its tools through.
@@ -274,7 +305,15 @@ impl Agents {
             model: config.agent_model,
             scope: Scope::of(&folder),
         };
+        let scope = brief.scope.clone();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let grant = {
+            let agents = self.clone();
+            let (folder, id) = (folder.clone(), id.clone());
+            Box::new(move |ask: &Ask| agents.0.claims.grant(&folder, &id, ask, &scope))
+        };
         let adapter: Box<dyn Adapter> = Box::new(Claude::new(&folder));
+        let cn = std::env::current_exe().map_err(|e| format!("cn could not find itself: {e}"))?;
         let context = Context {
             program: found.path,
             adapter,
@@ -283,6 +322,14 @@ impl Agents {
             files: dir.join(RUN_FILES),
             journal: Journal::at(dir),
             history,
+            cook: {
+                let cooking = Arc::clone(&self.0.cooking);
+                Box::new(move |root: &Path, stop: &AtomicBool| {
+                    check::cook(&cn, root, stop, &cooking)
+                })
+            },
+            grant,
+            stopping: Arc::clone(&stopping),
         };
         let run = Run::new(
             id.clone(),
@@ -310,6 +357,7 @@ impl Agents {
         *live = Some(Live {
             id: id.clone(),
             folder,
+            stopping,
             token,
             events,
             view,
@@ -337,6 +385,9 @@ impl Agents {
             run: String,
         }
         let Asked { run } = parse(params)?;
+        if let Some(live) = self.live().as_ref().filter(|live| live.id == run) {
+            live.stopping.store(true, Ordering::Relaxed);
+        }
         self.send(&run, RunEvent::Stop)?;
         Ok(json!({ "run": run }))
     }
@@ -393,9 +444,10 @@ impl Agents {
             .map_err(|_| "that run has ended".to_string())
     }
 
-    // Run `id` ended: it is no longer live.
+    // Run `id` ended: it is no longer live, and its task lets go of its claim.
     fn ended(&self, id: &str) {
         let mut live = self.live();
+        self.0.claims.release(id);
         if live.as_ref().is_some_and(|live| live.id == id) {
             *live = None;
         }
@@ -446,6 +498,33 @@ impl Runs for Agents {
             .as_ref()
             .is_some_and(|live| live.events.send(RunEvent::Told(told)).is_ok())
     }
+
+    fn routing(&self) -> Option<Routing> {
+        let (reply, answer) = channel();
+        let events = self.live().as_ref().map(|live| live.events.clone())?;
+        events.send(RunEvent::Routing { reply }).ok()?;
+        answer.recv_timeout(CLAIM_WAIT).ok()
+    }
+
+    // The run grants it, between its other events, and so hears of it before
+    // the agent does: the writes the agent makes next are answered from it.
+    fn claim(&self, ask: &Ask) -> Result<Claim, String> {
+        let (reply, answer) = channel();
+        let events = self
+            .live()
+            .as_ref()
+            .map(|live| live.events.clone())
+            .ok_or("no run is live")?;
+        events
+            .send(RunEvent::Claim {
+                ask: ask.clone(),
+                reply,
+            })
+            .map_err(|_| "that run has ended".to_string())?;
+        answer
+            .recv_timeout(CLAIM_WAIT)
+            .map_err(|_| "the run did not answer the claim".to_string())?
+    }
 }
 
 // The latest runs of the project at `folder` kept in `store`, each undoable
@@ -479,6 +558,8 @@ fn parse<T: serde::de::DeserializeOwned>(params: &Value) -> Result<T, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use concinnity_testing::TempTree;
 
     use super::*;
@@ -536,7 +617,7 @@ mod tests {
         fixture.project.write("scene.jsonl", "[]\n");
         let after = journal.snapshot(&folder, &scope).unwrap();
         let files = journal
-            .record("7", &before, &after, |_| true, &scope)
+            .record("7", &before, &after, &BTreeSet::new(), |_| true, &scope)
             .unwrap();
         let mut run = Run::new("7".into(), folder.to_string_lossy().into(), "add".into(), 1);
         run.sent_prompt();
@@ -668,6 +749,7 @@ mod tests {
         *fixture.agents.live() = Some(Live {
             id: "8".into(),
             folder: PathBuf::new(),
+            stopping: Arc::default(),
             token: Token::generate().unwrap(),
             events,
             view: Arc::new(Mutex::new(

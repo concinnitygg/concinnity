@@ -24,6 +24,12 @@ export interface FileChange {
   change: FileChangeKind;
 }
 
+// What a run's task holds: areas by name, and files outside them.
+export interface Claim {
+  areas: string[];
+  files: string[];
+}
+
 export interface Spend {
   usd: number;
   // Whether it is an estimate at list price, as under a subscription.
@@ -51,6 +57,13 @@ export interface RunView {
   others: FileChange[];
   error: string | null;
   undoable: boolean;
+  // What its task holds.
+  claim: Claim;
+  // What its last check found outside what its task holds and did not break.
+  elsewhere: string[];
+  // How many problems were left elsewhere in all; `elsewhere` keeps the first
+  // 50 and a line counting the rest.
+  elsewhere_count: number;
 }
 
 // Where the agent program is, and whether it is signed in.
@@ -101,6 +114,14 @@ export function stateLabel(state: RunState): string {
   return LABELS[state];
 }
 
+// Where a run's task works, as its line says it: its first area's folder, or
+// its first file, and how many more it holds. Null before it claims anything.
+export function claimText(claim: Claim): string | null {
+  const held = [...claim.areas.map((area) => `areas/${area}`), ...claim.files];
+  if (held.length === 0) return null;
+  return held.length === 1 ? held[0] : `${held[0]} +${held.length - 1}`;
+}
+
 // What a run has cost, as a person reads it.
 export function spendText(spend: Spend): string {
   if (spend.usd <= 0) return "";
@@ -125,12 +146,26 @@ export function resultLine(run: RunView): string {
   if (n > 0) parts.push(n === 1 ? "1 file changed" : `${n} files changed`);
   const spend = spendText(run.spend);
   if (spend) parts.push(spend);
+  const left = run.elsewhere_count;
+  if (left > 0) parts.push(`not cooked: ${left === 1 ? "1 problem" : `${left} problems`} elsewhere`);
   const said = run.error ?? run.summary;
   if (said) {
     const line = said.replace(/\s+/g, " ").trim();
     parts.push(line.length > SUMMARY_CHARS ? `${line.slice(0, SUMMARY_CHARS - 3).trimEnd()}...` : line);
   }
   return parts.join(" \u00b7 ");
+}
+
+// The run's result in full, for the line's tooltip: its error or summary, and
+// each problem the check found that is not the run's, which keep the
+// application from cooking.
+export function resultDetail(run: RunView): string | undefined {
+  const said = run.error ?? run.summary;
+  const parts = said ? [said] : [];
+  if (run.elsewhere.length > 0) {
+    parts.push(["Not cooked, as these are left elsewhere:", ...run.elsewhere].join("\n"));
+  }
+  return parts.length > 0 ? parts.join("\n\n") : undefined;
 }
 
 // Why no prompt can be sent, or null when one can.

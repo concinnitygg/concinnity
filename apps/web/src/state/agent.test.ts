@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blocked, foldRuns, isLive, resultLine, runsOf, spendText, SUMMARY_CHARS, worthShowing, type AgentStatus, type RunView } from "./agent";
+import { blocked, claimText, foldRuns, isLive, resultDetail, resultLine, runsOf, spendText, SUMMARY_CHARS, worthShowing, type AgentStatus, type RunView } from "./agent";
 
 const run = (id: string, rev: number, more: Partial<RunView> = {}): RunView => ({
   id,
@@ -19,6 +19,9 @@ const run = (id: string, rev: number, more: Partial<RunView> = {}): RunView => (
   others: [],
   error: null,
   undoable: false,
+  claim: { areas: [], files: [] },
+  elsewhere: [],
+  elsewhere_count: 0,
   ...more,
 });
 
@@ -74,6 +77,35 @@ describe("resultLine", () => {
     expect(long).toBe(`Failed \u00b7 ${"y".repeat(SUMMARY_CHARS - 3)}...`);
     const stopped = run("3", 5, { state: "stopped", files: files.slice(1), undoable: true });
     expect(resultLine(stopped)).toBe("1 file changed");
+  });
+
+  it("says a run left problems elsewhere uncooked, and lists them in full", () => {
+    const left = run("4", 5, {
+      state: "done",
+      summary: "Added a market.",
+      elsewhere: ["scenes/mine.jsonl:1: Prop 'Prop#0': mesh 'cone' not found"],
+      elsewhere_count: 1,
+    });
+    expect(resultLine(left)).toBe("Done \u00b7 not cooked: 1 problem elsewhere \u00b7 Added a market.");
+    expect(resultDetail(left)).toBe(
+      "Added a market.\n\nNot cooked, as these are left elsewhere:\nscenes/mine.jsonl:1: Prop 'Prop#0': mesh 'cone' not found",
+    );
+    expect(resultDetail(run("5", 5, { state: "done" }))).toBeUndefined();
+    const many = run("6", 5, {
+      state: "done",
+      elsewhere: [...Array.from({ length: 50 }, (_, i) => `problem ${i}`), "and 70 more"],
+      elsewhere_count: 120,
+    });
+    expect(resultLine(many)).toBe("Done \u00b7 not cooked: 120 problems elsewhere");
+  });
+});
+
+describe("claimText", () => {
+  it("names the first area or file a task holds and counts the rest", () => {
+    expect(claimText({ areas: [], files: [] })).toBeNull();
+    expect(claimText({ areas: ["market"], files: [] })).toBe("areas/market");
+    expect(claimText({ areas: [], files: ["app.jsonl"] })).toBe("app.jsonl");
+    expect(claimText({ areas: ["market", "lamps"], files: ["app.jsonl"] })).toBe("areas/market +2");
   });
 });
 

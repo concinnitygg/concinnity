@@ -145,6 +145,7 @@ pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) 
         Arc::clone(&page) as Arc<dyn Page>,
         port,
     );
+    let agents = services.agents.clone();
     serve_http(listener, &secrets, token, dev, services)?;
     let _claim = record::claim(&record, port, &secrets, dev)?;
     drop(startup);
@@ -158,6 +159,7 @@ pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) 
         eprintln!("Could not open a browser ({e}); open the address above");
     }
     run(host);
+    agents.end();
     Ok(())
 }
 

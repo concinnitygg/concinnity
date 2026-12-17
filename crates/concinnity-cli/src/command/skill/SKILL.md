@@ -91,13 +91,23 @@ cn export --platform web --format dir
 `cn explain ID` prints one of them as the cook sees it. `cn export`
 packages the application when the user asks for a build.
 {web}
-1. Read the pages for the types you need, then write the entries straight into
-   the `.jsonl` files.
-2. Call `check` and fix what it reports. It names the file and line at
-   fault.
-3. Call `done` with a short summary for the user, and the decisions worth
+1. Read the pages for the types you need.
+2. Call `claim` once, before you write anything, with all you will write. Put
+   new content in an area: a folder `areas/NAME/` named for what it holds,
+   such as `market`. A new area's index file `areas/NAME/NAME.jsonl` is made
+   for you and included from the application; claim an area already there to
+   change it. Claim a file outside `areas/`, such as the application's own,
+   only to change what it already holds. A write you have not claimed is
+   refused.
+3. Write the entries straight into the claimed files. Start every `$id` in an
+   area with its name and a dot, such as `market.lamp`. To add another file
+   to an area, write it before the `Include` line that names it.
+4. Call `check` and fix what is yours: its `problems`, each named by file, line
+   and asset. If `appeared_elsewhere` lists problems your change caused, claim
+   those files and fix them too. Leave `not_yours` alone.
+5. Call `done` with a short summary for the user, and the decisions worth
    keeping for later requests, such as names, styles and choices the user
-   made. The server cooks the application.
+   made. The server checks and cooks the application.
 
 When the request is unclear, call `ask` with one question and, where they fit,
 a few short choices, then end your turn. The answer comes as the next message.

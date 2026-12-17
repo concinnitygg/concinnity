@@ -1,0 +1,508 @@
+//! Areas: the parts of a project's world a task writes, each a folder under
+//! `areas/` whose index file the application includes. An area is named for
+//! what it holds, outlives the task that made it, and every `$id` its files
+//! declare starts with its name and a dot, so no two areas declare one id.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use concinnity_cook::authoring::world::{entry_id, parse_world_lines};
+use concinnity_cook::build_only::include::file_root;
+use serde_json::json;
+
+use super::scope::FOLDS_CASE;
+use crate::authoring::slashed;
+use crate::command::{App, apps_under};
+
+/// The folder, at the project's top, that holds its areas.
+pub(super) const AREAS: &str = "areas";
+
+// The longest name an area takes.
+const NAME_CHARS: usize = 32;
+
+/// Whether `name` can name an area: lowercase letters, digits and dashes, at
+/// most 32, starting with a letter.
+pub(super) fn valid_name(name: &str) -> bool {
+    name.len() <= NAME_CHARS
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// The area the project's file at `path` is in, by its name. On a system
+/// whose file names ignore case, so does this.
+pub(super) fn area_of(path: &str) -> Option<String> {
+    let rest = in_areas(path)?;
+    let (name, file) = rest.split_once('/')?;
+    if name.is_empty() || file.is_empty() {
+        return None;
+    }
+    Some(if FOLDS_CASE {
+        name.to_ascii_lowercase()
+    } else {
+        name.to_string()
+    })
+}
+
+/// What follows `areas/` in the project's file at `path`, when it is in that
+/// folder, which on a system whose file names ignore case is `Areas/` too.
+pub(super) fn in_areas(path: &str) -> Option<&str> {
+    let (top, rest) = path.split_once('/')?;
+    let named = if FOLDS_CASE {
+        top.eq_ignore_ascii_case(AREAS)
+    } else {
+        top == AREAS
+    };
+    named.then_some(rest)
+}
+
+/// The area `name`'s index file, which the application includes.
+pub(super) fn index_of(name: &str) -> String {
+    format!("{AREAS}/{name}/{name}.jsonl")
+}
+
+/// What every `$id` declared in area `name` starts with.
+pub(super) fn id_prefix(name: &str) -> String {
+    format!("{name}.")
+}
+
+/// Whether area `name` is in the project at `root`: its index file is there.
+pub(super) fn exists(root: &Path, name: &str) -> bool {
+    root.join(index_of(name)).is_file()
+}
+
+/// Whether area `name` can be made in the project at `root`: nothing is in its
+/// folder.
+pub(super) fn is_free(root: &Path, name: &str) -> bool {
+    std::fs::read_dir(root.join(AREAS).join(name)).map_or(true, |mut dir| dir.next().is_none())
+}
+
+/// The application of the project at `root` that new areas join.
+///
+/// # Errors
+///
+/// When the project has no application, or several.
+pub(super) fn application(root: &Path) -> Result<App, String> {
+    let mut apps = apps_under(root);
+    match apps.len() {
+        1 => Ok(apps.remove(0)),
+        0 => Err("the project has no application (no file declares an AppConfig)".to_string()),
+        _ => {
+            let names: Vec<String> = apps
+                .iter()
+                .map(|app| {
+                    let path = app.path.strip_prefix(root).unwrap_or(&app.path);
+                    format!("{} ({})", app.name, slashed(path))
+                })
+                .collect();
+            Err(format!(
+                "the project has several applications, so a new area cannot pick one: {}",
+                names.join(", ")
+            ))
+        }
+    }
+}
+
+/// Make the areas `names` in the project at `root` and join each to `app`:
+/// write each one's empty index file, then the `Include` lines that name them,
+/// so no `Include` ever names a missing file. Returns the files written, as
+/// the project names them. Nothing is left behind when it fails.
+///
+/// # Errors
+///
+/// When a file cannot be written, `app` reads its includes from a folder
+/// `areas/` is not in, or the way to `app` or to an area's index passes
+/// through a link, whose target the journal does not note, so an undo could
+/// not take back what was written there.
+pub(super) fn create(root: &Path, app: &Path, names: &[String]) -> Result<Vec<String>, String> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    unlinked(root, app)?;
+    for name in names {
+        unlinked(root, &root.join(index_of(name)))?;
+    }
+    let app_root = file_root(Some(app), Some(root), Some(root)).unwrap_or_else(|| root.into());
+    let mut lines = String::new();
+    for name in names {
+        let index = root.join(index_of(name));
+        let from_app = index.strip_prefix(&app_root).map_err(|_| {
+            format!(
+                "the application reads its includes from {}, which {AREAS}/ is not in",
+                app_root.display()
+            )
+        })?;
+        lines.push_str(&json!(["Include", { "path": slashed(from_app) }]).to_string());
+        lines.push('\n');
+    }
+    let mut written = Vec::new();
+    // The folders this made, shallowest first, which an undo takes away; one
+    // that was there before stays, empty or not.
+    let mut made = Vec::new();
+    let undo = |written: &[String], made: &[PathBuf]| {
+        for path in written {
+            drop(std::fs::remove_file(root.join(path)));
+        }
+        for folder in made.iter().rev() {
+            drop(std::fs::remove_dir(folder));
+        }
+    };
+    for name in names {
+        let index = index_of(name);
+        let file = root.join(&index);
+        for folder in [root.join(AREAS), root.join(AREAS).join(name)] {
+            if !folder.exists() {
+                if let Err(e) = std::fs::create_dir(&folder) {
+                    undo(&written, &made);
+                    return Err(format!("{index} could not be written: {e}"));
+                }
+                made.push(folder);
+            }
+        }
+        if let Err(e) = std::fs::write(&file, "") {
+            undo(&written, &made);
+            return Err(format!("{index} could not be written: {e}"));
+        }
+        written.push(index);
+    }
+    if let Err(e) = append(root, app, &lines) {
+        undo(&written, &made);
+        return Err(format!("the application's file could not be written: {e}"));
+    }
+    let app_path = app
+        .strip_prefix(root)
+        .map_or_else(|_| slashed(app), slashed);
+    written.push(app_path);
+    Ok(written)
+}
+
+// Refuses `path` in the project at `root` when it, or a folder on the way to
+// it, is a link, naming the first that is. Parts not there yet are no links.
+fn unlinked(root: &Path, path: &Path) -> Result<(), String> {
+    let Ok(inside) = path.strip_prefix(root) else {
+        return Err(format!("{} is outside the project", path.display()));
+    };
+    let mut at = root.to_path_buf();
+    for part in inside.components() {
+        at.push(part);
+        let name = at.strip_prefix(root).map_or_else(|_| slashed(&at), slashed);
+        let meta = match std::fs::symlink_metadata(&at) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("{name} could not be read: {e}")),
+        };
+        if meta.file_type().is_symlink() {
+            return Err(format!(
+                "{name} is a link; replace it with what it links to, to let agents add areas"
+            ));
+        }
+    }
+    Ok(())
+}
+
+// Add `lines` at the end of the file at `path` in the project at `root`, on
+// lines of their own. The whole file is written beside it and moved over it
+// with its permissions, so a reader never sees it half written. A read-only
+// file, or one reached through a link, is left as it is.
+fn append(root: &Path, path: &Path, lines: &str) -> std::io::Result<()> {
+    unlinked(root, path).map_err(std::io::Error::other)?;
+    let permissions = std::fs::metadata(path)?.permissions();
+    if permissions.readonly() {
+        return Err(std::io::Error::other(format!(
+            "{} is read-only",
+            path.strip_prefix(root)
+                .map_or_else(|_| slashed(path), slashed)
+        )));
+    }
+    let mut text = std::fs::read_to_string(path)?;
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(lines);
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = PathBuf::from(partial);
+    // One left from before goes, a link as itself, and the new one is made
+    // afresh, so nothing written follows a link out of the project.
+    match std::fs::remove_file(&partial) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&partial)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.set_permissions(permissions)
+        });
+    written
+        .and_then(|()| std::fs::rename(&partial, path))
+        .inspect_err(|_| drop(std::fs::remove_file(&partial)))
+}
+
+/// Each `$id` declared in the project at `root`'s area files that does not
+/// start with its area's prefix: its file, its line and what is wrong.
+pub(super) fn unprefixed_ids<'a>(
+    root: &Path,
+    files: impl IntoIterator<Item = &'a str>,
+) -> Vec<(String, usize, String)> {
+    let mut problems = Vec::new();
+    for path in files {
+        let Some(name) = area_of(path) else {
+            continue;
+        };
+        let prefix = id_prefix(&name);
+        let Ok(text) = std::fs::read_to_string(root.join(path)) else {
+            continue;
+        };
+        let Ok(entries) = parse_world_lines(&text) else {
+            continue;
+        };
+        for (line, entry) in entries {
+            if let Some(id) = entry_id(&entry).filter(|id| !id.starts_with(&prefix)) {
+                problems.push((
+                    path.to_string(),
+                    line,
+                    format!("`$id` '{id}' is in area {name}, so it must start with '{prefix}'"),
+                ));
+            }
+        }
+    }
+    problems
+}
+
+#[cfg(test)]
+mod tests {
+    use concinnity_testing::TempTree;
+
+    use super::*;
+
+    const APP: &str = "[\"AppConfig\",{\"name\":\"arena\"}]";
+
+    #[cfg(unix)]
+    #[test]
+    fn appending_keeps_the_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let tree = TempTree::new();
+        tree.write("app.jsonl", APP);
+        let app = tree.join("app.jsonl");
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o640)).unwrap();
+        append(tree.path(), &app, "[\"Include\",{}]\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&app).unwrap(),
+            format!("{APP}\n[\"Include\",{{}}]\n")
+        );
+        let mode = std::fs::metadata(&app).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+        assert!(!tree.join("app.jsonl.partial").exists());
+    }
+
+    // A `.partial` left from before that links out of the project is taken
+    // away as a link, never written through.
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_partial_link_is_never_written_through() {
+        let tree = TempTree::new();
+        let outside = TempTree::new();
+        outside.write("victim.txt", "untouched");
+        tree.write("app.jsonl", APP);
+        let app = tree.join("app.jsonl");
+        std::os::unix::fs::symlink(outside.join("victim.txt"), tree.join("app.jsonl.partial"))
+            .unwrap();
+        append(tree.path(), &app, "[\"Include\",{}]\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(outside.join("victim.txt")).unwrap(),
+            "untouched"
+        );
+        assert!(!app.is_symlink());
+        assert_eq!(
+            std::fs::read_to_string(&app).unwrap(),
+            format!("{APP}\n[\"Include\",{{}}]\n")
+        );
+        assert!(!tree.join("app.jsonl.partial").exists());
+    }
+
+    #[test]
+    fn a_read_only_app_file_is_left_as_it_is() {
+        let tree = TempTree::new();
+        tree.write("app.jsonl", APP);
+        let app = tree.join("app.jsonl");
+        let writable = std::fs::metadata(&app).unwrap().permissions();
+        let mut permissions = writable.clone();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&app, permissions).unwrap();
+        let refused = create(tree.path(), &app, &["market".to_string()]).unwrap_err();
+        assert!(refused.ends_with("app.jsonl is read-only"), "{refused}");
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), APP);
+        assert!(!tree.join("app.jsonl.partial").exists());
+        assert!(!tree.join(AREAS).exists(), "the area it made is taken back");
+        // So the tree can go on every system.
+        std::fs::set_permissions(&app, writable).unwrap();
+    }
+
+    #[test]
+    fn a_failed_create_leaves_the_folders_that_were_there() {
+        let tree = TempTree::new();
+        tree.write("app.jsonl", APP);
+        let app = tree.join("app.jsonl");
+        std::fs::create_dir_all(tree.join("areas/market")).unwrap();
+        let writable = std::fs::metadata(&app).unwrap().permissions();
+        let mut permissions = writable.clone();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&app, permissions).unwrap();
+        create(tree.path(), &app, &["market".to_string()]).unwrap_err();
+        assert!(tree.join("areas/market").is_dir());
+        assert!(!tree.join("areas/market/market.jsonl").exists());
+        std::fs::set_permissions(&app, writable).unwrap();
+    }
+
+    // The journal does not follow links, so an undo could not take back what
+    // was written through one.
+    #[cfg(unix)]
+    #[test]
+    fn no_area_is_added_through_a_link() {
+        use std::os::unix::fs::symlink;
+        let refused = |link: &str, to: &str, app: &str| {
+            let tree = TempTree::new();
+            tree.write("real/app.jsonl", APP);
+            tree.write("real/areas/market/.keep", "");
+            if let Some((parent, _)) = link.rsplit_once('/') {
+                std::fs::create_dir_all(tree.join(parent)).unwrap();
+            }
+            symlink(to, tree.join(link)).unwrap();
+            let app = tree.join(app);
+            let refused = create(tree.path(), &app, &["market".to_string()]).unwrap_err();
+            assert_eq!(
+                std::fs::read_to_string(tree.join("real/app.jsonl")).unwrap(),
+                APP
+            );
+            assert!(!tree.join("real/areas/market/market.jsonl").exists());
+            refused
+        };
+        let file = refused("app.jsonl", "real/app.jsonl", "app.jsonl");
+        assert!(
+            file.starts_with("app.jsonl is a link; replace it with what"),
+            "{file}"
+        );
+        let folder = refused("game", "real", "game/app.jsonl");
+        assert!(folder.starts_with("game is a link"), "{folder}");
+        let dangling = refused("gone", "nowhere", "gone/app.jsonl");
+        assert!(dangling.starts_with("gone is a link"), "{dangling}");
+        let areas = refused("areas", "real/areas", "real/app.jsonl");
+        assert!(areas.starts_with("areas is a link"), "{areas}");
+        let area = refused("areas/market", "../real/areas/market", "real/app.jsonl");
+        assert!(area.starts_with("areas/market is a link"), "{area}");
+    }
+
+    #[test]
+    fn an_area_is_named_in_lowercase_words() {
+        for name in ["market", "lamps-2", "a"] {
+            assert!(valid_name(name), "{name}");
+        }
+        for name in [
+            "",
+            "Market",
+            "2lamps",
+            "lamp.s",
+            "lamp/s",
+            "lamp_s",
+            &"a".repeat(33),
+        ] {
+            assert!(!valid_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_file_is_in_the_area_its_folder_names() {
+        let market = Some("market".to_string());
+        assert_eq!(area_of("areas/market/market.jsonl"), market);
+        assert_eq!(area_of("areas/market/stalls/a.jsonl"), market);
+        let folded = area_of("Areas/Market/a.jsonl");
+        assert_eq!(folded, if FOLDS_CASE { market } else { None });
+        for path in [
+            "areas/market",
+            "areas//x.jsonl",
+            "app.jsonl",
+            "areasx/m/a.jsonl",
+        ] {
+            assert_eq!(area_of(path), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_new_area_writes_its_file_before_the_include_that_names_it() {
+        let tree = TempTree::new();
+        tree.write("app.jsonl", APP);
+        let written = create(
+            tree.path(),
+            &tree.join("app.jsonl"),
+            &["market".to_string(), "lamps".to_string()],
+        )
+        .unwrap();
+        assert_eq!(
+            written,
+            [
+                "areas/market/market.jsonl",
+                "areas/lamps/lamps.jsonl",
+                "app.jsonl"
+            ]
+        );
+        assert!(exists(tree.path(), "market") && !is_free(tree.path(), "market"));
+        let app = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
+        assert_eq!(
+            app,
+            format!(
+                "{APP}\n{}\n{}\n",
+                r#"["Include",{"path":"areas/market/market.jsonl"}]"#,
+                r#"["Include",{"path":"areas/lamps/lamps.jsonl"}]"#
+            )
+        );
+    }
+
+    #[test]
+    fn a_failed_area_leaves_nothing_behind() {
+        let tree = TempTree::new();
+        let written = create(tree.path(), &tree.join("missing.jsonl"), &["market".into()]);
+        assert!(written.unwrap_err().contains("application's file"));
+        assert!(!tree.join(AREAS).exists());
+    }
+
+    #[test]
+    fn new_areas_join_the_one_application() {
+        let tree = TempTree::new();
+        assert!(
+            application(tree.path())
+                .unwrap_err()
+                .contains("no application")
+        );
+        tree.write("app.jsonl", APP);
+        assert_eq!(application(tree.path()).unwrap().name, "arena");
+        tree.write("other/app.jsonl", "[\"AppConfig\",{\"name\":\"bench\"}]");
+        let several = application(tree.path()).unwrap_err();
+        assert!(
+            several.contains("arena (app.jsonl)") && several.contains("bench (other/app.jsonl)"),
+            "{several}"
+        );
+    }
+
+    #[test]
+    fn an_id_in_an_area_starts_with_its_name() {
+        let tree = TempTree::new();
+        tree.write(
+            "areas/market/market.jsonl",
+            "[\"PointLight\",{\"$id\":\"market.lamp\"}]\n\n[\"PointLight\",{\"$id\":\"lamp\"}]\n[\"PointLight\",{}]\n",
+        );
+        tree.write("app.jsonl", "[\"PointLight\",{\"$id\":\"sun\"}]\n");
+        let problems = unprefixed_ids(tree.path(), ["areas/market/market.jsonl", "app.jsonl"]);
+        assert_eq!(
+            problems,
+            [(
+                "areas/market/market.jsonl".to_string(),
+                3,
+                "`$id` 'lamp' is in area market, so it must start with 'market.'".to_string()
+            )]
+        );
+    }
+}
