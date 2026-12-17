@@ -13,6 +13,7 @@ lists them.
 | Stage                    | Module                         | Does                                                                                                         |
 | ------------------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------ |
 | Parse                    | `authoring/world`              | Reads `["Type", {args}]` lines into `WorldJsonlAsset`s, resolves `Include`, checks names and types (`load_world`). |
+| Unknown fields           | `check/unknown_fields`         | Walks each authored entry's args against its type's schema and reports every key it does not name.          |
 | Expand                   | `build_only`, `ui`             | Expands every build-only type into the assets it stands for, and injects companions and engine defaults.    |
 | Check                    | `check`                        | Semantic validation: per-asset args, cross-asset references, world-shape rules. Collects every error.       |
 | Desugar and partition    | `pipeline/desugar`, `pipeline/partition` | Rewrites source-backed assets into inline data; splits components from resources.                 |

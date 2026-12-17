@@ -42,6 +42,7 @@ pub(crate) mod terrain;
 /// `TextLabel` argument checks.
 pub(crate) mod text_label;
 pub(crate) mod texture;
+pub(crate) mod unknown_fields;
 pub(crate) mod voxel_chunk;
 pub(crate) mod voxel_world;
 pub(crate) mod water_surface;

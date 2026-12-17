@@ -463,6 +463,12 @@ type, an object `args`, and at most one well-formed `$id`. Duplicate ids are
 rejected. Each anonymous entry is given its `<Type>#<ordinal>` label as its id so
 every later pass addresses entries one way.
 
+**Unknown fields.** Each authored entry's args are walked against its
+type's schema, into nested objects, lists and tagged-union payloads. A key the
+schema does not name is an error, with the closest valid key suggested when one
+is a few edits away; an object of no described shape is not looked into. The
+check needs the schema, which the authoring tools build with.
+
 **Expansion.** A fixed, ordered sequence of passes rewrites the loaded entries. Order
 matters because later passes must see what earlier passes produced:
 

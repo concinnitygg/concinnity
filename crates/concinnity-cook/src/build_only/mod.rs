@@ -53,8 +53,10 @@ pub struct LoadedWorld {
 }
 
 /// Run the read-only front half of the build pipeline: parse and structurally
-/// validate the world (`load_world`), expand all build-time assets, then run
-/// semantic validation (`crate::check::check_world`). Returns everything the
+/// validate the world (`load_world`), check the authored args for keys their
+/// schema does not name (`crate::check::unknown_fields`), expand all
+/// build-time assets, then run semantic validation
+/// (`crate::check::check_world`). Returns everything the
 /// compile stage needs, computed exactly once. Errors from every stage are
 /// collected, so the caller gets the full picture in a single pass.
 ///
@@ -65,7 +67,7 @@ pub struct LoadedWorld {
 /// # Errors
 ///
 /// Returns every error found if the world fails to parse, validate
-/// structurally, expand, or pass semantic validation.
+/// structurally, name only known fields, expand, or pass semantic validation.
 pub fn prepare_world<'a>(
     source: impl Into<WorldSource<'a>>,
 ) -> Result<LoadedWorld, WorldValidationError> {
@@ -81,15 +83,24 @@ fn prepare(source: WorldSource<'_>) -> Result<LoadedWorld, Vec<Diagnostic>> {
         .filter_map(crate::authoring::world::entry_id)
         .map(str::to_string)
         .collect();
-    let report = expand_world(&mut expanded, source.root).map_err(|e| vec![e])?;
+    // Unknown keys are found on the authored entries, before expansion, and
+    // reported ahead of what any later stage finds.
+    let unknown = crate::check::unknown_fields::unknown_fields(&expanded);
+    let after = |later: Vec<Diagnostic>| -> Vec<Diagnostic> {
+        unknown.iter().cloned().chain(later).collect()
+    };
+    let report = expand_world(&mut expanded, source.root).map_err(|e| after(vec![e]))?;
     // The expansion is the work this half of the build produces cache entries
     // for, so its segment is written here rather than left to a compile that a
     // check-only run never reaches.
     crate::cache::flush();
 
-    let assets = typed_assets(&expanded).map_err(diagnostics)?;
+    let assets = typed_assets(&expanded).map_err(|e| after(diagnostics(e)))?;
 
-    crate::check::check_world(&assets)?;
+    crate::check::check_world(&assets).map_err(after)?;
+    if !unknown.is_empty() {
+        return Err(unknown);
+    }
 
     Ok(LoadedWorld {
         assets,
@@ -176,6 +187,34 @@ mod tests {
         });
         assert_eq!(errs.len(), 1);
         assert!(errs[0].contains("ghost"), "{errs:?}");
+    }
+
+    // An unknown key fails the world on its own, and comes first when a later
+    // stage fails too, so one pass reports both.
+    #[cfg(feature = "schema")]
+    #[test]
+    fn prepare_world_reports_unknown_fields_first() {
+        let messages = |content: &str| {
+            prepare_world(content).err().map_or_default(|e| {
+                e.diagnostics()
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let lamp = r#"["PointLight",{"$id":"lamp","intensty":2.0}]"#;
+        assert_eq!(
+            messages(lamp),
+            ["PointLight 'lamp': unknown field `intensty` in `args`; did you mean `intensity`?"]
+        );
+        let errs = messages(&format!(
+            "{lamp}\n[\"Prop\",{{\"$id\":\"p\",\"prefab\":\"ghost\"}}]"
+        ));
+        assert_eq!(errs.len(), 2, "{errs:?}");
+        assert!(
+            errs[0].contains("intensty") && errs[1].contains("ghost"),
+            "{errs:?}"
+        );
     }
 
     // An expansion failure names the asset it is about, not just in its text.

@@ -1,6 +1,7 @@
 // The structural rules on one world entry, checked before any schema reads its
-// args: no schema rejects an unknown field, so a misspelled `$id` would
-// otherwise pass as an anonymous asset.
+// args: serde ignores an unknown field and the unknown-field check leaves `$`
+// keys to this one, so a misspelled `$id` would otherwise pass as an anonymous
+// asset.
 
 use concinnity_engine::components::GRAPHICS_SECTIONS;
 use concinnity_engine::ecs::AssetOrigin;

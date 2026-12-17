@@ -53,11 +53,13 @@ pub fn duplicate_id_message(id: &str) -> String {
 /// Structural validation covers what must hold before a world can be expanded
 /// or built: each line is a `["Type", {args}]` entry, the type is registered,
 /// the type is not `RuntimeOnly` (those are pushed by a system at runtime and
-/// cannot be authored), and every `$id` declared is a well-formed string no other entry declares. The `$id` is
-/// checked here, before any schema reads the args: no schema rejects an
-/// unknown field, so a misspelled key would otherwise pass as an anonymous
-/// asset. Semantic validation of the expanded world (cross-references,
-/// per-asset args) is a separate stage; see `crate::check`.
+/// cannot be authored), and every `$id` declared is a well-formed string no
+/// other entry declares. The `$id` is checked here, before any schema reads
+/// the args: serde ignores an unknown field and the unknown-field check leaves
+/// `$` keys to this one, so a misspelled key would otherwise pass as an
+/// anonymous asset. Semantic validation of the expanded world
+/// (cross-references, per-asset args) is a separate stage; see
+/// `crate::check`.
 ///
 /// Every anonymous entry leaves here carrying its `<Type>#<ordinal>` label as
 /// its `$id`, so the passes after it address every entry the same way.
@@ -200,8 +202,8 @@ mod tests {
         );
     }
 
-    // No schema rejects an unknown field, so a misspelled `$id` is caught here
-    // or it would pass as an anonymous asset.
+    // The unknown-field check leaves `$` keys to this one, so a misspelled
+    // `$id` is caught here or it would pass as an anonymous asset.
     #[test]
     fn load_world_rejects_a_misspelled_id_key() {
         let errs = load(r#"["Window",{"$ID":"w"}]"#).unwrap_err();

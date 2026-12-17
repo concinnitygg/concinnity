@@ -36,7 +36,7 @@ const APP: &str = "app.jsonl";
 const WORLD: &str = r#"["AppConfig",{"name":"Rounds"}]
 ["Window",{"title":"Rounds","width":640,"height":360}]
 ["Camera3D",{"position":[0.0,2.0,6.0]}]
-["DirectionalLight",{"direction":[-0.4,0.7,0.5],"cast_shadows":true}]
+["DirectionalLight",{"direction":[-0.4,0.7,0.5]}]
 ["ProceduralMesh",{"$id":"block","generator":"box","half_extents":[0.5,0.5,0.5]}]
 ["Material",{"$id":"painted","roughness":0.4,"tint":[0.2,0.35,0.7]}]
 ["Prop",{"mesh":"block","material":"painted","position":[0.0,0.5,0.0]}]

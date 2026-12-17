@@ -64,7 +64,7 @@ time runs out show a lose message.
 Claude fills in the starter application: it writes the arena, lights, crates
 and orbs as assets, gives the camera a walking, jumping body, places an
 invisible trigger around each orb, and adds behaviors that count the orbs, tick
-the clock down and show the end message. When it is done, it checks the
+the clock down and show the end message. When it is done, it cooks the
 application.
 
 ## Play it
