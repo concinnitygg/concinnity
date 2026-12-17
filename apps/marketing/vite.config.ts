@@ -2,10 +2,11 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+import { DOCS_DIR } from "./site/docs/pages.ts";
 import { docsSite } from "./site/docs/plugin.ts";
 
 const SCRIPTS = resolve(import.meta.dirname, "../../scripts");
-const DOCS = resolve(import.meta.dirname, "../../docs");
+const DOCS = resolve(import.meta.dirname, "../..", DOCS_DIR);
 const DOCS_TEMPLATE = "docs-page.html";
 
 // Publishes the install scripts at the site root, the address their usage

@@ -1,6 +1,6 @@
 // The asset, command line and API references, all generated from what this
 // build compiled in: the pages `cn docs` prints and the tree under
-// `docs/` the checkout carries.
+// `docs/user/` the checkout carries.
 
 mod api;
 mod cli;
@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::io;
 
 // Where the asset pages sit, relative to the root of the reference tree.
-const PAGES_DIR: &str = "docs/assets";
+const PAGES_DIR: &str = "docs/user/assets";
 
 // The asset reference as markdown, keyed by page file name (`Prop.md`,
 // `index.md`).
@@ -58,7 +58,7 @@ fn asset_pages(docs: &[AssetDoc]) -> BTreeMap<String, String> {
 
 /// Every reference page this build generates, keyed by its `/`-separated path
 /// relative to the root of the reference tree: the asset pages under
-/// `docs/assets/`, the command line reference and the API reference.
+/// `docs/user/assets/`, the command line reference and the API reference.
 ///
 /// Each page opens with [`AUTOGEN_MARKER`].
 pub fn reference_pages() -> BTreeMap<String, String> {

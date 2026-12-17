@@ -50,7 +50,7 @@ function Install-Concinnity([string]$Version, [bool]$ModifyPath) {
     # PROCESSOR_ARCHITEW6432 holds the real architecture inside a 32-bit shell.
     $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     if ($arch -ne 'AMD64') {
-        throw "Concinnity releases support x86_64 Windows only (this machine is $arch). Build from source instead: https://github.com/$repo/blob/main/docs/install.md"
+        throw "Concinnity releases support x86_64 Windows only (this machine is $arch). Build from source instead: https://concinnity.gg/docs/install"
     }
     $slug = 'windows-x86_64'
 

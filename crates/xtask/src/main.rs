@@ -19,7 +19,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Task {
-    /// Regenerate the reference pages under docs/ from this checkout
+    /// Regenerate the reference pages under docs/user/ from this checkout
     Docs {
         /// Change nothing, and fail when a page differs from the generator
         #[arg(long)]

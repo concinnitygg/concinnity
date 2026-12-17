@@ -1,4 +1,4 @@
-// The docs site: the pages it publishes from the docs/ folder, each rendered
+// The docs site: the pages it publishes from the user docs folder, each rendered
 // into the page template beside the shared sidebar.
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -9,7 +9,7 @@ import { ASSET_INDEX, isPublished, type Page, pageFor } from "./pages.ts";
 import { renderMarkdown, stripMarker } from "./render.ts";
 import { fillTemplate } from "./template.ts";
 
-/** The docs/ folder: the files it holds, and each one's text. */
+/** The user docs folder: the files it holds, and each one's text. */
 export interface Sources {
   /** Every file, `/`-separated and relative to the folder. */
   list(): string[];
@@ -49,7 +49,7 @@ export function renderPage(site: Site, page: Page, template: string): string {
   });
 }
 
-/** The docs/ folder at `root` on disk. */
+/** The user docs folder at `root` on disk. */
 export function folderSources(root: string): Sources {
   return {
     list: () =>

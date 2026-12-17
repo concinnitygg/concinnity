@@ -15,15 +15,15 @@ function memory(files: Record<string, string>): Sources {
 
 const sources = memory({
   "index.md": "# Docs\n\nStart with [Bloom](assets/Bloom.md).\n",
-  "spec.md": "# Spec\n",
+  "logo.png": "png",
   "assets/index.md": `${MARKER}# Assets\n\n- [Bloom](Bloom.md) - Glow.\n`,
-  "assets/Bloom.md": `${MARKER}# Bloom\n\nGlow. See the [spec](../spec.md).\n`,
+  "assets/Bloom.md": `${MARKER}# Bloom\n\nGlow. See the [spec](../../internals/spec.md).\n`,
 });
 
 const TEMPLATE = "<title></title><!--docs:head--><nav><!--docs:nav--></nav><main><!--docs:article--></main>";
 
 describe("loadSite", () => {
-  it("publishes only the site's pages and lists the assets", () => {
+  it("publishes only the markdown pages and lists the assets", () => {
     const site = loadSite(sources);
     expect(site.pages.map((page) => page.source)).toEqual(["assets/Bloom.md", "assets/index.md", "index.md"]);
     expect(site.nav.map((group) => group.heading)).toEqual(["Docs", "Asset types"]);
@@ -34,7 +34,7 @@ describe("markdownOf", () => {
   it("serves a page without its generated marker", () => {
     const site = loadSite(sources);
     expect(markdownOf(site, site.bySource.get("assets/Bloom.md")!)).toBe(
-      "# Bloom\n\nGlow. See the [spec](../spec.md).\n",
+      "# Bloom\n\nGlow. See the [spec](../../internals/spec.md).\n",
     );
   });
 });
@@ -45,7 +45,7 @@ describe("renderPage", () => {
     const html = renderPage(site, site.bySource.get("assets/Bloom.md")!, TEMPLATE);
     expect(html).toContain("<title>Bloom | Concinnity docs</title>");
     expect(html).toContain('<a href="/docs/assets/Bloom" aria-current="page">Bloom</a>');
-    expect(html).toContain('href="https://github.com/concinnitygg/concinnity/blob/main/docs/spec.md"');
+    expect(html).toContain('href="https://github.com/concinnitygg/concinnity/blob/main/docs/internals/spec.md"');
   });
 });
 

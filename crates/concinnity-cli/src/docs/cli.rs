@@ -9,7 +9,7 @@ use super::page::AUTOGEN_MARKER;
 use crate::cli::Cli;
 
 // Where the page lands, relative to the directory given on the command line.
-pub(super) const PAGE: &str = "docs/cli.md";
+pub(super) const PAGE: &str = "docs/user/cli.md";
 
 /// The command line reference page.
 pub(super) fn render() -> String {

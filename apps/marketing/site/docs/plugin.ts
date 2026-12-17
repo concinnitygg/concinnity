@@ -1,4 +1,4 @@
-// Publishes the repository's docs/ folder under /docs: each page as HTML built
+// Publishes the repository's user docs folder under /docs: each page as HTML built
 // into the docs page template, beside its markdown.
 
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -8,7 +8,7 @@ import { DOCS_ROUTE, requestFor } from "./pages.ts";
 import { folderSources, loadSite, markdownOf, renderPage } from "./site.ts";
 
 export interface DocsOptions {
-  /** The docs/ folder. */
+  /** The user docs folder. */
   root: string;
   /** The page template, a build input relative to the Vite root. */
   template: string;

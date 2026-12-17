@@ -1,4 +1,4 @@
-# From scene file to running app
+# Turn a scene file into a running app
 
 This tutorial turns a downloaded scene and an HDR sky into a running app with
 no hand-written `.jsonl` file. It uses the Amazon Lumberyard Bistro, but any
@@ -47,4 +47,8 @@ mouse.
 
 ## Next steps
 
+- [Assets](../assets/index.md) lists every asset type, so you can add lights,
+  props or UI to `app.jsonl` with `cn add`.
 - [Command line](../cli.md) lists every command and its options.
+- [Make a first-person orb hunt with Claude Code](claude-orb-hunt.md) has a
+  coding agent build an app from a prompt.

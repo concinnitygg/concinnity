@@ -2,14 +2,14 @@ import { describe, expect, it } from "vitest";
 import { isPublished, pageFor, requestFor } from "./pages.ts";
 
 describe("isPublished", () => {
-  it("takes the top-level pages and the asset pages", () => {
-    for (const source of ["index.md", "install.md", "cli.md", "api.md", "assets/Bloom.md", "assets/index.md"]) {
+  it("takes every markdown page, at any depth", () => {
+    for (const source of ["index.md", "cli.md", "assets/Bloom.md", "tutorials/index.md", "tutorials/deep/pong.md"]) {
       expect(isPublished(source), source).toBe(true);
     }
   });
 
-  it("leaves out everything else", () => {
-    for (const source of ["spec.md", "tutorials/index.md", "assets/deep/Bloom.md", "assets/logo.png"]) {
+  it("leaves out every other file", () => {
+    for (const source of ["assets/logo.png", "notes.txt"]) {
       expect(isPublished(source), source).toBe(false);
     }
   });

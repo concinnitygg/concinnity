@@ -77,8 +77,8 @@ cn run
 
 This cooks the game and opens its window. Click the window so it captures the
 mouse, then look around with the mouse, walk with WASD and jump with Space.
-Press Escape to free the mouse, then close the window to stop it. Click back in
-to keep playing.
+Press Escape to free the mouse. Click back in to keep playing, or close the
+window to stop.
 
 ## Change it
 

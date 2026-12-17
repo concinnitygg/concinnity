@@ -12,7 +12,7 @@ use crate::api::topic::Topic;
 use crate::api::verb::{Param, Tool};
 
 // Where the page lands, relative to the directory given on the command line.
-pub(super) const PAGE: &str = "docs/api.md";
+pub(super) const PAGE: &str = "docs/user/api.md";
 
 // The JSON-RPC messages the page shows a client posting.
 const EXAMPLES: [&str; 2] = [

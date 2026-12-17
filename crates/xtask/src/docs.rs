@@ -1,5 +1,5 @@
 // `cargo xtask docs`: write the reference pages concinnity-cli generates into
-// the checkout's docs/ tree, or check that the tree already holds them.
+// the checkout's docs/user/ tree, or check that the tree already holds them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

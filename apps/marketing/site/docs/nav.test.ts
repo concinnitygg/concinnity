@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { escapeHtml, navGroups, renderNav } from "./nav.ts";
 import { pageFor } from "./pages.ts";
 
-const sources = ["index.md", "cli.md", "assets/index.md", "assets/Bloom.md", "assets/Mode.md"];
+const sources = ["index.md", "tutorials/index.md", "cli.md", "assets/index.md", "assets/Bloom.md", "assets/Mode.md"];
 const pages = new Map(sources.map((s) => [s, pageFor(s)]));
 
 const INDEX = `# Assets
@@ -21,6 +21,7 @@ describe("navGroups", () => {
         heading: "Docs",
         links: [
           { label: "Overview", route: "/docs/" },
+          { label: "Tutorials", route: "/docs/tutorials/" },
           { label: "Command line", route: "/docs/cli" },
           { label: "Assets", route: "/docs/assets/" },
         ],

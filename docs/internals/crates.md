@@ -27,8 +27,8 @@ that states its charter, so read that before adding to a crate.
 | `xtask`                | `cargo xtask` tasks, currently regenerating the checked-in reference docs.                                            | yes   |
 
 Outside `crates/`, `apps/web` is the React UI that `cn serve` embeds and
-`apps/marketing` is the public site, which also renders the published pages of
-`docs/`.
+`apps/marketing` is the public site, which also renders the user docs in
+`docs/user/`.
 
 ## Dependency direction
 
