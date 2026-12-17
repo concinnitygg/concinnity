@@ -4,7 +4,8 @@ This project is in early development and doesn't have many established
 workflows or guidelines yet. For now, this guide mainly covers building and
 testing.
 
-See the [technical specification](docs/spec.md) for design.
+See the [technical specification](docs/internals/spec.md) for design, and
+[internals](docs/internals/README.md) for how the code is organized.
 
 ## Rendering backends
 

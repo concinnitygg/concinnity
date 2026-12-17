@@ -1,0 +1,72 @@
+# Dev tooling
+
+What `cn` is made of in `concinnity-cli`: the command line, the API and its
+verbs, sessions, hot reload, and the generated reference docs. The spec's
+[developer tooling](spec.md#26-developer-tooling) section describes the
+behavior; the [CLI reference](../cli.md) and [API reference](../api.md) list
+every command and tool.
+
+None of this ships in a player, and the engine knows nothing of it. The seam
+is the run loop: a dev session's loop ticks a `FrameHook` (`frame_hook.rs`)
+once per frame on the main thread with the live world.
+
+## Map
+
+| Area             | Where                     | Does                                                                                     |
+| ---------------- | ------------------------- | ---------------------------------------------------------------------------------------- |
+| Command tree     | `cli/commands.rs`         | Every subcommand and its arguments (clap). Parsing only.                                 |
+| Dispatch         | `cli/dispatch.rs`         | Routes a parsed command to its implementation.                                           |
+| Commands         | `command/`                | One module per subcommand. The only place that prints to stdout.                         |
+| Authoring        | `authoring/`              | The in-memory build and file edits that both commands and the API call.                  |
+| Run loop         | `run/`                    | `cn run` and `cn bench`, including the web run.                                          |
+| Sessions         | `session/`                | A world run in process and driven from another thread, one at a time.                    |
+| API              | `api/`                    | The tools `cn serve` and `cn mcp` serve, the server, and its transports.                 |
+| Hot reload       | `hot_reload/`             | Watches sources and world files and applies saves to the running world.                  |
+| Reference docs   | `docs/`                   | Generates `docs/cli.md`, `docs/api.md` and `docs/assets/` from what the build compiled. |
+| Agent skill      | `command/skill/SKILL.md`  | The skill `cn` installs into an app project for coding agents.                           |
+
+Commands and API verbs share the authoring layer: it returns values and
+errors, and each front end formats them. Keep logic there, not in a command or
+a verb.
+
+## API verbs
+
+Each verb is one MCP tool, declared once in `api/verbs/` beside its handler as a
+`Verb`: name, topic, description, read or mutating access, and typed
+parameters. `api/catalog.rs` collects every verb into the table each call goes
+through, and arguments are checked against the parameters before the handler
+runs.
+
+A reading verb answers from the snapshot `ApiHook::tick` takes each frame. A
+verb that needs the world, a system or the render backend queues a closure that
+runs on the engine thread, and waits a few frames at most for its result.
+
+The server opens each session in a child process (`api/host`).
+
+To add a verb: declare it in the matching `api/verbs/` module, write its
+handler, test it, and regenerate the reference docs so `docs/api.md` picks it
+up.
+
+## Hot reload
+
+`hot_reload/driver.rs` runs once per frame from a `FrameHook`. A filesystem
+watcher raises signals; decoding and compiles happen off the frame thread; the
+result is applied on it.
+
+A saved world file is recompiled and diffed against the running world
+(`world_diff.rs`). Each changed entry goes to the applier for its asset type in
+`appliers/`, which updates the running entity or resource, or declines with a
+reason. If any entry has no applier or is declined, the world restarts from the
+save. Shaders and SDF fields have their own recompile paths (`shader/`, `sdf/`).
+
+## Generated reference docs
+
+The `docs` module generates `docs/cli.md`, `docs/api.md` and `docs/assets/` from the clap
+command tree, the verb table and the asset schemas; `xtask` writes or checks the
+pages. How and when to regenerate them is in
+[Building](../development/building.md#generated-docs).
+
+The site in `apps/marketing` publishes only the top-level user pages and
+`docs/assets/` (see `apps/marketing/site/docs/pages.ts`). `docs/tutorials/`,
+`docs/internals/` (the spec included) and `docs/development/` stay in the
+repository only.
