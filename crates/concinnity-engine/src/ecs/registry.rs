@@ -186,7 +186,7 @@ macro_rules! for_each_component {
                 Font => $crate::components::Font { resource: Font, compiled, useful_blank },
                 Material => $crate::components::Material { resource: Material, data, useful_blank },
                 Mesh => $crate::components::Mesh { resource: Mesh, compiled },
-                SkinnedMesh => $crate::components::SkinnedMesh { resource: SkinnedMesh, compiled, renders },
+                SkinnedMesh => $crate::components::SkinnedMesh { resource: SkinnedMesh, compiled, renders, args: SkinnedMesh },
             },
         }
     };
@@ -222,6 +222,10 @@ crate::for_each_component!(define_components);
 //                                  module (world-side only)
 //   runtime [, build: <fn>]     -- RuntimeOnly: never authored or in a blob;
 //                                  NAME plus the rejecting `from_baked`.
+//
+// A resource entry is skipped here whole. Its block is `resource: <Kind>`
+// followed by world-side flags from the same vocabulary (`compiled`, `data`,
+// `useful_blank`, `renders`, `args:`), all read by the world registry.
 macro_rules! cn_impl_components {
     // Entry point: one impl per stored entry. The resource group is skipped
     // whole -- a resource is never loaded from a component record.

@@ -25,15 +25,18 @@ macro_rules! assert_runtime_groups_are_partitioned {
         }
 
         #[cfg(feature = "cook")]
-        fn the_cook_compiles<T: concinnity_engine::ecs::ResourceAsset>() {}
+        fn authored_as<T: concinnity_cook::authoring::registry::Authored>() -> &'static str {
+            T::TYPE
+        }
 
-        // The five types whose authored form diverges are in both namespaces by
-        // design, and are checked above through their runtime form; a bare name
-        // here is the authored one, which is the only form the cook sees.
+        // The types whose authored form diverges are in both namespaces by
+        // design, and the stored ones are checked above through their runtime
+        // form; a bare name here is the authored one, which is the only form
+        // the cook sees, so each must declare the resource it is named for.
         #[cfg(feature = "cook")]
         #[test]
         fn the_cook_namespace_holds_the_compiled_resources() {
-            $( the_cook_compiles::<concinnity::cook::$rvariant>(); )+
+            $( assert_eq!(authored_as::<concinnity::cook::$rvariant>(), stringify!($rvariant)); )+
         }
     };
 }
