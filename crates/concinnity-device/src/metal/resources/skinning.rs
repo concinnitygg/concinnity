@@ -159,6 +159,9 @@ impl SkinnedDraws for MtlContext {
 
         self.skinned.vertex_buffer = Some(skinned_vertex_buffer);
         self.skinned.index_buffer = Some(skinned_index_buffer);
+        // Morph targets are attached by a later `upload_skinned_morphs`.
+        self.skinned.morphs = vec![None; draw_objects.len()];
+        self.state.skinned.morph_weights = vec![Vec::new(); draw_objects.len()];
         self.state.skinned.draw_objects = draw_objects;
         // A whole new skinned set: nothing in the model-history ring was
         // written for these records.

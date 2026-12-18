@@ -690,10 +690,9 @@ pub(super) fn upload_light_uniforms(
     light_ubo.write_val(0, lu);
 }
 
-// Helper: one-shot upload of the per-scene local lights into the static SSBO.
-// An empty scene leaves the 1-element placeholder buffer untouched
-// (num_local_lights == 0 keeps the shader from reading it). Mirrors the single
-// upload path of upload_light_uniforms; the SSBO is never rewritten per-frame.
+// Write a per-scene record list into its storage buffer, at init and when the
+// lights change. The buffer has room for `records`; an empty list leaves it
+// untouched.
 pub(super) fn upload_static_records<T: Copy>(
     buffer: &super::allocator::PooledBuffer,
     records: &[T],

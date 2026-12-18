@@ -114,11 +114,12 @@ impl HotReloadDriver {
         {
             let sources = Sources {
                 files: &mut state.meshes,
+                skinned: &mut state.skinned_meshes,
                 procedural: &mut state.procedural_meshes,
                 textures: &mut state.map,
             };
             self.replacement = world_file.reload(world, Some(sources));
-            // After the reload, so a texture it added has its folder watched.
+            // After the reload, so a source file it added has its folder watched.
             state.watch_world_dirs();
         }
         if !state.busy() {

@@ -111,25 +111,26 @@ impl ShadowState {
     }
 }
 
-// Spot shadow maps: one depth array layer per shadow-casting spot plus each
-// slice's light-space projection, fixed at init. A world with no shadowed spot
+// Spot shadow maps: one depth array layer per shadow-casting spot, with any
+// room reserved for spots added live past them, plus each slice's light-space
+// projection. A world with no shadowed spot
 // still gets a 1x1 fallback so the main pass's descriptors stay valid.
 pub(super) struct SpotShadowState {
     pub(super) map: GpuImage,
-    // One depth view per shadowed spot; empty when the world has none.
+    // One depth view per layer; empty when there is room for no spot.
     pub(super) slices: Vec<vk::ImageView>,
     pub(super) slice_size: u32,
-    // `SpotShadowData` per slice, uploaded once at init.
+    // `SpotShadowData` per slice, rewritten when the lights change.
     pub(super) data_buffer: PooledBuffer,
 
-    // One `ShadowUniforms` per slice, its matrix in `light_vps[0]`, written once
-    // at init. One descriptor set per slice binds its own range.
+    // One `ShadowUniforms` per slice, its matrix in `light_vps[0]`, written
+    // with `data_buffer`. One descriptor set per slice binds its own range.
     pub(super) ubo: PooledBuffer,
     // Bytes between two slices' uniforms in `ubo`.
     pub(super) ubo_stride: u64,
 
     pub(super) sets: Vec<PooledSet>,
-    // Each slice's light frustum, which its GPU cull keeps casters inside.
+    // Each live slice's light frustum, which its GPU cull keeps casters inside.
     pub(super) frusta: Vec<Frustum>,
     // Slices re-rendered this frame (bit `i` = slice `i`), as the frame's plan
     // scheduled them.
@@ -137,10 +138,10 @@ pub(super) struct SpotShadowState {
 }
 
 impl SpotShadowState {
-    // Slices actually handed out; the array layers, the slice views, and the
-    // data buffer all carry exactly this many entries.
+    // Slices the world's shadowed spots hold, the first of those there is room
+    // for.
     pub(super) fn count(&self) -> u32 {
-        u32::saturating_from(self.slices.len())
+        u32::saturating_from(self.frusta.len())
     }
 
     // Slices that re-render this frame.

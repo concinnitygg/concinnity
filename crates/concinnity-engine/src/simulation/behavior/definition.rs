@@ -589,10 +589,46 @@ fn unit_volume() -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec;
+
     use super::*;
 
     fn parse(json: &str) -> Behavior {
         crate::test_support::from_json(json)
+    }
+
+    // References sit at every depth of the trigger and the body, behind boxes,
+    // lists and arrays.
+    #[test]
+    fn every_reference_in_a_behavior_is_renamed() {
+        use crate::ecs::AssetFields;
+        use crate::ecs::asset_id::AssetId;
+        let named = |id| BehaviorExpr::Named(Some(Ref::new(AssetId(id))));
+        let x = |id| BehaviorExpr::X(Box::new(BehaviorExpr::Position(Box::new(named(id)))));
+        let mut behavior = Behavior {
+            on: BehaviorSource::Enter(Some(Ref::new(AssetId(1)))),
+            body: vec![BehaviorNode::After {
+                seconds: BehaviorExpr::Float(1.0),
+                body: vec![BehaviorNode::SetTransform {
+                    entity: named(2),
+                    position: Some(BehaviorExpr::MakeVec(Box::new([x(3), x(4), x(5)]))),
+                    rotation_deg: None,
+                    scale: None,
+                    cut: false,
+                }],
+            }],
+            ..Default::default()
+        };
+        let mut seen = Vec::new();
+        behavior.remap_ids(&mut |id| {
+            seen.push(id.0);
+            AssetId(id.0 + 100)
+        });
+        assert_eq!(seen, [1, 2, 3, 4, 5]);
+        assert_eq!(
+            behavior.on,
+            BehaviorSource::Enter(Some(Ref::new(AssetId(101))))
+        );
     }
 
     #[test]

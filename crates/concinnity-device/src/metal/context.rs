@@ -144,14 +144,15 @@ pub(super) struct FarShadowMap {
 // Spot-light shadow slices + their refresh schedule. Mirrors
 // `DxContext::spot_shadow`.
 pub(super) struct SpotShadowState {
-    // One Depth32Float slice per shadow-casting spot light, indexed by
+    // One Depth32Float slice per shadow-casting spot light, with any room
+    // reserved for spots added live past them, indexed by
     // `GpuLight.shadow_index`. Always present so the fragment shader's
     // depth-array binding is valid; a 1x1 fallback (depth 1.0 = lit) stands in
     // when no spot casts shadows.
     pub map: Retained<ProtocolObject<dyn MTLTexture>>,
-    // Per-slice light-space projections, uploaded once (local lights are
-    // static). Empty when nothing casts, in which case the pass never runs.
+    // Per-slice light-space projections, rewritten when the lights change.
     pub buffer: PooledBuffer,
+    // Shadow-casting spots now; with none the pass never runs.
     pub count: u32,
     // Each slice's light frustum, which its GPU cull keeps casters inside.
     pub frusta: Vec<Frustum>,

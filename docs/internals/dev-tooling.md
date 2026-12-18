@@ -62,11 +62,34 @@ save. Added textures, materials and mesh sources keep the handles the compile
 gave them only when no added entry precedes a loaded one of its kind
 (`handle_order.rs`); their images, rows and geometry go into the headroom a dev
 run reserves at startup (`live_preview::MESH_HEADROOM`, `MATERIAL_ROWS`,
-`texture::TEXTURE_SLOTS`). Textures are added before the other resources, so a
-material sampling one finds it, and an added texture joins the watcher's
-catalog and the render verbs' name table. A prop on a model no running prop
-draws places each sub-mesh and draws it with the sub-mesh's material. Shaders
-and SDF fields have their own recompile paths (`shader/`, `sdf/`).
+`texture::TEXTURE_SLOTS`). Additions apply in the order they refer to each other
+(`rank` in `world_reload.rs`), so a material finds the texture it samples and a
+clip the mesh it animates. An added texture joins the watcher's catalog and the
+render verbs' name table. A prop on a model no running prop draws places each
+sub-mesh and draws it with the sub-mesh's material. Shaders and SDF fields have
+their own recompile paths (`shader/`, `sdf/`).
+
+The other live additions:
+
+- A point, spot or area light repacks the world's whole light set and rewrites
+  the renderer's tables, which a dev run sizes past the world's own lights
+  (`live_preview::lights::LIGHT_HEADROOM`, with its own count of shadowed
+  spots).
+- A skinned mesh is appended to a copy of the shared skinned buffers and the
+  whole set is uploaded again, with the running poses and morph targets put
+  back. Its slot and its `max_instances` copies come out of
+  `live_preview::skinned::SKINNED_HEADROOM`. One with a `capsule` is declined,
+  since the physics makes character bodies only as the world starts. WebGPU
+  draws no skinned meshes, so there any added one is declined and the world
+  restarts.
+- A clip or an animation graph goes to the animation system through
+  `install_added`, the same path its `init` takes.
+- A behavior or a `Variables` is pushed into the world, where the behavior
+  system recompiles on its next step. One that plays a sound is declined when
+  the world started without queuing every clip.
+
+A dev run builds the behavior and animation systems even when the world has
+nothing for them, so a save can add the first one.
 
 ## Generated reference docs
 

@@ -34,6 +34,15 @@ pub(super) fn mesh_sources(assets: &[WorldJsonlAsset]) -> Vec<usize> {
     in_handle_order(assets, Space::Mesh)
 }
 
+/// The handle the compile gives entry `entry` of `assets`, or `None` when it
+/// takes none.
+pub(super) fn handle_of(assets: &[WorldJsonlAsset], entry: usize) -> Option<usize> {
+    let (wanted, _) = space(assets.get(entry)?)?;
+    in_handle_order(assets, wanted)
+        .iter()
+        .position(|&i| i == entry)
+}
+
 fn in_handle_order(assets: &[WorldJsonlAsset], wanted: Space) -> Vec<usize> {
     let mut entries: Vec<(u8, usize)> = assets
         .iter()

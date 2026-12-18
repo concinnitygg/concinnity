@@ -21,6 +21,7 @@ pub(super) fn build_uniforms(
     gpu: &InitGpu<'_>,
     light_uniforms: &LightUniforms,
     local_lights: &[GpuLight],
+    local_light_capacity: usize,
 ) -> RenderResult<Uniforms> {
     let hw = gpu.hw;
     let frames = hw.frames();
@@ -167,20 +168,17 @@ pub(super) fn build_uniforms(
         upload_light_uniforms(*ptr, light_uniforms);
     }
 
-    // Per-scene local-light storage buffer: a single UPLOAD resource filled
-    // once from `local_lights` and never rewritten per frame. An empty scene
-    // still allocates a one-element placeholder; the shader's
-    // `num_local_lights == 0` guard keeps it from being read.
+    // Per-scene local-light storage buffer: a single UPLOAD resource, never
+    // empty, written here and when the lights change. The shader reads
+    // `num_local_lights` of it.
     let local_light_buffer = {
-        let size = align256((local_lights.len().max(1) * size_of::<GpuLight>()) as u64);
+        let size = align256((local_light_capacity.max(1) * size_of::<GpuLight>()) as u64);
         let buf = hw.alloc.alloc_buffer(
             size,
             D3D12_HEAP_TYPE_UPLOAD,
             D3D12_RESOURCE_STATE_GENERIC_READ,
         )?;
-        if !local_lights.is_empty() {
-            upload_static_records(&buf, local_lights, "local-light")?;
-        }
+        upload_static_records(&buf, local_lights, "local-light")?;
         buf
     };
 

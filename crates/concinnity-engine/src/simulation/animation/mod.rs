@@ -24,4 +24,4 @@ pub(crate) mod skeleton_pose;
 pub mod skinned_mesh_map;
 mod system;
 
-pub use system::{AnimationReloadEntry, AnimationSystem, GraphStateReport};
+pub use system::{AnimationReloadEntry, AnimationSystem, GraphStateReport, install_added};

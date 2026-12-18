@@ -3091,7 +3091,12 @@ added later, so an added texture, material, model, mesh source (a mesh, procedur
 mesh or mesh file) and a prop drawing a mesh or model are added in place too, as
 long as no added entry lands ahead of a loaded one of the same handle kind, the
 reserved room holds it, the texture is sampled by the scene rather than drawn flat,
-and no material the prop draws with is see-through glass. Any other addition or
+and no material the prop draws with is see-through glass. Point, spot and area lights,
+skinned meshes, animation clips and graphs, behaviors, and variables are added in place
+as well. Lights and skinned meshes draw on room reserved at startup, and neither can be
+added once a planet world has moved to another simulated frame. A skinned mesh with a
+capsule, and a behavior that plays a sound in a world that started with none to play,
+restart the world instead. Any other addition or
 removal (a fog line included), an edit no applier takes, or entries that changed
 order, restarts the world from the compile in the same window,
 keeping the camera unless the save edits it. A world that fails to start gives way to

@@ -104,6 +104,19 @@ impl SkinnedSlots {
         }
     }
 
+    /// Put back the poses and morph weights slots held before a re-upload
+    /// reset them, for the slots that kept their shape.
+    pub(crate) fn restore_poses(&mut self, palettes: &[Vec<[[f32; 4]; 4]>], weights: &[Vec<f32>]) {
+        for (slot, palette) in self.joint_matrices.iter_mut().zip(palettes) {
+            slot.clone_from(palette);
+        }
+        for (slot, old) in self.morph_weights.iter_mut().zip(weights) {
+            if slot.len() == old.len() {
+                slot.clone_from(old);
+            }
+        }
+    }
+
     /// Replace one slot's morph weights. Out-of-range indices and slots without
     /// morph targets are ignored; extra weights are dropped.
     pub fn update_morph_weights(&mut self, skinned_index: SkinnedIndex, weights: &[f32]) {

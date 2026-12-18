@@ -1,7 +1,7 @@
 //! The shadowed spot lights' projections: a shadow block per slice of the spot
 //! map, holding that spot's matrix as its one projection, and the frustum each
-//! slice culls its casters against. Built from the world's spots and rewritten
-//! in place when they move.
+//! slice culls its casters against. Built with room for the slices init asks
+//! for and rewritten in place when the spots change.
 
 use concinnity_engine::gfx::frustum::Frustum;
 use concinnity_engine::gfx::render_types::{ShadowUniforms, SpotShadowData};
@@ -17,11 +17,13 @@ pub(super) struct SpotProjections {
 }
 
 impl SpotProjections {
-    /// The projections of `spots`, a slice each, written through `queue`.
+    /// The projections of `spots`, a slice each, with room for `capacity`,
+    /// written through `queue`.
     pub(super) fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         spots: &[SpotShadowData],
+        capacity: usize,
     ) -> Self {
         let stride = uniform_stride(
             size_of::<ShadowUniforms>(),
@@ -30,20 +32,20 @@ impl SpotProjections {
         let mut projections = Self {
             uniforms: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("spot shadow blocks"),
-                size: stride * spots.len() as u64,
+                size: stride * capacity as u64,
                 usage: wgpu::BufferUsages::UNIFORM
                     | wgpu::BufferUsages::COPY_DST
                     | super::READ_BACK,
                 mapped_at_creation: false,
             }),
             stride,
-            frusta: spots.iter().map(spot::slice_frustum).collect(),
+            frusta: Vec::with_capacity(capacity),
         };
         projections.rewrite(queue, spots);
         projections
     }
 
-    /// The slices.
+    /// The slices in use.
     pub(super) fn len(&self) -> usize {
         self.frusta.len()
     }
@@ -58,16 +60,21 @@ impl SpotProjections {
         self.frusta.get(slice).copied()
     }
 
-    /// Rewrite each slice's block and frustum from `spots`, which holds the
-    /// same spots in the same order.
+    /// Rewrite the slices in use from `spots`, which fit the room the
+    /// projections were built with.
     pub(super) fn rewrite(&mut self, queue: &wgpu::Queue, spots: &[SpotShadowData]) {
-        for ((slice, frustum), data) in (0u64..).zip(&mut self.frusta).zip(spots) {
+        debug_assert!(
+            self.stride * spots.len() as u64 <= self.uniforms.size(),
+            "there is a block for each spot"
+        );
+        self.frusta.clear();
+        for (slice, data) in (0u64..).zip(spots) {
             queue.write_buffer(
                 &self.uniforms,
                 slice * self.stride,
                 bytemuck::bytes_of(&slice_uniforms(data)),
             );
-            *frustum = spot::slice_frustum(data);
+            self.frusta.push(spot::slice_frustum(data));
         }
     }
 }
@@ -94,16 +101,18 @@ mod tests {
         assert_eq!(uniforms.active_cascades, 1);
     }
 
-    // A rewrite moves each slice's block and frustum.
+    // A rewrite moves each slice's block and frustum, and takes up the room
+    // left for more.
     #[test]
     fn a_rewrite_moves_each_slice_on_gpu() {
         let Some(gpu) = crate::webgpu::headless_or_skip() else {
             return;
         };
         let slices = 3;
-        let spots = vec![SpotShadowData::ZERO; slices];
-        let mut projections = SpotProjections::new(&gpu.device, &gpu.queue, &spots);
-        assert_eq!(projections.len(), slices);
+        let spots = [SpotShadowData::ZERO];
+        let mut projections = SpotProjections::new(&gpu.device, &gpu.queue, &spots, slices);
+        assert_eq!(projections.len(), 1);
+        assert!(projections.frustum(1).is_none());
         let before = projections.frustum(0).map(|f| f.packed_planes());
         let mut moved = SpotShadowData::ZERO;
         moved.light_vp[3][0] = 3.0;

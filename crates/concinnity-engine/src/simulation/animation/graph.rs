@@ -3,6 +3,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::components::Animation;
+use crate::ecs::asset_fields::{AssetFields, ReferenceField, RemapIds};
 use crate::ecs::asset_id::AssetId;
 use crate::ecs::{Ref, SkinnedMeshHandle};
 use crate::simulation::animation::anim_graph::{
@@ -90,6 +91,15 @@ pub enum AnimationBlend {
         #[serde(default)]
         sync: bool,
     },
+}
+
+impl RemapIds for AnimationBlend {
+    fn remap_ids(&mut self, map: &mut dyn FnMut(AssetId) -> AssetId) {
+        match self {
+            Self::Blend1d { points, .. } => AssetFields::remap_ids(points, map),
+            Self::Blend2d { rows, .. } => ReferenceField::remap_ids(rows, map),
+        }
+    }
 }
 
 /// One state of the graph: while active it plays either a single

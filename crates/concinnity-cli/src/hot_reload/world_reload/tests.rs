@@ -5,6 +5,7 @@ use concinnity_engine::components::{
 };
 use concinnity_engine::ecs::{EventCursor, Ref};
 use concinnity_engine::gfx::render_types::DrawIndex;
+use concinnity_engine::launch::LaunchRequest;
 use concinnity_engine::render::backend::DeviceCapabilities;
 use concinnity_engine::render::backend::recording::{Call, SharedRecording, recording_backend};
 use concinnity_engine::render::frame::ops::RenderOps;
@@ -22,6 +23,8 @@ use concinnity_runtime::ActiveRenderBackend;
 use serde_json::json;
 
 use super::*;
+
+mod added;
 
 fn asset(id: &str, ty: RegisteredType) -> WorldJsonlAsset {
     with_args(id, ty, json!({}))
@@ -205,6 +208,10 @@ fn box_mesh() -> serde_json::Value {
 fn running(path: &Path) -> (World, WorldReload) {
     let (mut world, assets) = crate::authoring::build_world_and_assets(path).unwrap();
     world.insert_resource(BuiltFrom(assets));
+    world.insert_resource(LaunchRequest {
+        dev_loop: true,
+        ..Default::default()
+    });
     world
         .start(concinnity_engine::schedule::HEADLESS_SYSTEMS)
         .unwrap();
@@ -262,8 +269,8 @@ fn an_added_entry_restarts_the_world_and_tracks_the_new_one() {
     write(&path, &[box_mesh(), crate_at(0.0)]);
     let (mut world, mut reload) = running(&path);
 
-    let lamp = json!(["PointLight", {"$id": "lamp"}]);
-    write(&path, &[box_mesh(), crate_at(0.0), lamp]);
+    let eye = json!(["Camera3D", {"$id": "eye"}]);
+    write(&path, &[box_mesh(), crate_at(0.0), eye]);
     assert!(reload.reload(&mut world, None).is_some());
     // Until the new world runs, saves still compare against the old one.
     let replacement = reload.reload(&mut world, None).expect("still a restart");
@@ -898,9 +905,10 @@ fn an_added_texture_is_registered_for_later_edits() {
     let moss = json!(["Texture", {"$id": "moss", "source": png.to_str().unwrap()}]);
     let mossy = json!(["Material", {"$id": "mossy", "albedo": "moss"}]);
     write(&path, &[box_mesh(), prop_at(1.0), moss, mossy]);
-    let (mut files, mut procedural, mut textures) = Default::default();
+    let (mut files, mut skinned, mut procedural, mut textures) = Default::default();
     let sources = Sources {
         files: &mut files,
+        skinned: &mut skinned,
         procedural: &mut procedural,
         textures: &mut textures,
     };

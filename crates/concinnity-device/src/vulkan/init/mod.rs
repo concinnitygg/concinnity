@@ -190,6 +190,7 @@ impl VkContext {
             local_lights,
             spot_shadows,
             area_lights,
+            light_capacity,
             planar,
             fx,
             requirements: _,
@@ -236,7 +237,7 @@ impl VkContext {
             effects::build_upscale(&gpu, swapchain.extent, &graphics, &mut upscale_requested)?;
         let features = Features::resolve(&hw, &graphics, hdr_samples, upscale.is_some());
         commands::reset_timestamp_queries(&gpu)?;
-        let area_light = scene_data::build_area_lights(&gpu, &area_lights)?;
+        let area_light = scene_data::build_area_lights(&gpu, &area_lights, light_capacity.area)?;
         let mut scene =
             scene_assets::build_scene_assets(&gpu, &media, graphics.texture_filtering.anisotropy)?;
         let targets = targets::build_render_targets(
@@ -253,11 +254,13 @@ impl VkContext {
             scene_data::SceneInputs {
                 world: &world,
                 local_lights: &local_lights,
+                local_light_capacity: light_capacity.local,
                 light_uniforms: &light_uniforms,
             },
         )?;
         let shadow = shadow::build_shadow(&gpu, &shadows)?;
-        let spot_shadow = shadow::build_spot_shadow(&gpu, &shadow, &spot_shadows)?;
+        let spot_shadow =
+            shadow::build_spot_shadow(&gpu, &shadow, &spot_shadows, light_capacity.spot_slices)?;
         let probe_gpu = build_probe_set(&gpu, &light_cull)?;
         let globals = GlobalBindings {
             uniforms: &uniforms,
@@ -309,7 +312,7 @@ impl VkContext {
                 scene: &scene,
                 geometry: &geometry,
                 shadow: &shadow,
-                spot_slices: spot_shadow.count() as usize,
+                spot_slices: light_capacity.spot_slices,
                 gbuffer: screen.gbuffer.as_ref(),
                 swapchain_format: swapchain.format,
             },
@@ -462,7 +465,8 @@ impl VkContext {
                     world.n_chunk_max,
                 ),
                 clear_color,
-                LightState::new(light_uniforms, &local_lights, frames),
+                LightState::new(light_uniforms, &local_lights, frames)
+                    .with_capacity(light_capacity),
                 material_params,
                 SceneFog::new(fx.fog),
                 DecalSet::new(crate::vulkan::decal::MAX_DECALS, frames),

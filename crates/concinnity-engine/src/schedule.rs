@@ -148,7 +148,7 @@ impl<H: SystemHost> CoreSystems<H> {
     /// The world's behaviors, whose requests drain later this tick.
     pub const BEHAVIOR: SystemEntry = SystemEntry {
         name: "BehaviorSystem",
-        present_when: "the world declares any Behavior or Variables",
+        present_when: "the world declares any Behavior or Variables, or the run is a developer session",
         phase: Phase::Logic,
         gate: behavior::<H>,
         after: &["OverlaySystem"],
@@ -208,7 +208,7 @@ impl<H: SystemHost> CoreSystems<H> {
     /// Skeletal playback.
     pub const ANIMATION: SystemEntry = SystemEntry {
         name: "AnimationSystem",
-        present_when: "the world declares any Animation or AnimationGraph",
+        present_when: "the world declares any Animation or AnimationGraph, or the run is a developer session",
         phase: Phase::Late,
         gate: animation::<H>,
         after: &["OverlaySystem"],
@@ -403,7 +403,8 @@ impl<H: SystemHost> CoreSystems<H> {
 }
 
 // Whether the launch asked for a development session: it shows the debug HUD
-// in any build and captures animation sources for reload.
+// in any build, captures animation sources for reload, and runs the behavior and
+// animation systems even when idle, since a save may add their first content.
 fn dev_loop(world: &World) -> bool {
     world
         .resource::<LaunchRequest>()
@@ -411,7 +412,9 @@ fn dev_loop(world: &World) -> bool {
 }
 
 fn behavior<H: SystemHost>(world: &World) -> Option<Box<dyn System>> {
-    let mut system = BehaviorSystem::for_world(world)?.with_pool(H::POOL);
+    let mut system = BehaviorSystem::for_world(world)
+        .or_else(|| dev_loop(world).then(BehaviorSystem::new))?
+        .with_pool(H::POOL);
     if let Some(store) = H::behavior_store(world) {
         system = system.with_store(store);
     }
@@ -419,8 +422,11 @@ fn behavior<H: SystemHost>(world: &World) -> Option<Box<dyn System>> {
 }
 
 fn animation<H: SystemHost>(world: &World) -> Option<Box<dyn System>> {
-    let mut system = AnimationSystem::for_world(world)?.with_pool(H::POOL);
-    if dev_loop(world) {
+    let dev = dev_loop(world);
+    let mut system = AnimationSystem::for_world(world)
+        .or_else(|| dev.then(AnimationSystem::new))?
+        .with_pool(H::POOL);
+    if dev {
         system = system.capturing_sources();
     }
     boxed(Some(system))

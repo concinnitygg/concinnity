@@ -63,6 +63,8 @@ pub struct AudioSystem {
     // Distinct clips handed to the decode worker; the same kind of
     // output-independent observable.
     clips_queued: usize,
+    // Whether init queued every clip, for sources that name one as they play.
+    plays_any_clip: bool,
     // Contacts that resolved to an impact clip; same kind of observable.
     impacts_played: usize,
     // How far the emitters have caught up with the moves of a planet world's
@@ -149,6 +151,7 @@ impl AudioSystem {
             contact_cursor: EventCursor::default(),
             cues_matched: 0,
             clips_queued: 0,
+            plays_any_clip: false,
             impacts_played: 0,
             rebases: RebaseCursor::default(),
         }
@@ -157,6 +160,12 @@ impl AudioSystem {
     /// Cues fired since init, whether or not an output played them.
     pub fn cues_matched(&self) -> usize {
         self.cues_matched
+    }
+
+    /// Whether every clip was queued at init, so a source added since can play
+    /// any of them.
+    pub fn plays_any_clip(&self) -> bool {
+        self.plays_any_clip
     }
 
     // Distinct clips handed to the decode worker at init; the same kind of
@@ -338,10 +347,10 @@ impl System for AudioSystem {
         // physics contacts play whatever impact clip the colliding body
         // carries, so queue every remaining clip up front. Blob payloads are
         // freed after init, so a clip skipped here cannot be queued later.
-        let plays_arbitrary_clips = ctx.query::<Story>().next().is_some()
+        self.plays_any_clip = ctx.query::<Story>().next().is_some()
             || ctx.query::<Behavior>().any(Behavior::plays_sound)
             || ctx.query::<BodyDynamics>().any(|d| d.impact_clip.is_some());
-        if plays_arbitrary_clips {
+        if self.plays_any_clip {
             let clips: Vec<AudioClipHandle> = self
                 .clip_locators
                 .iter()

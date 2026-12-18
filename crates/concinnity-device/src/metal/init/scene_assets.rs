@@ -9,6 +9,7 @@ use concinnity_engine::gfx::mesh_payload::Vertex;
 use concinnity_engine::gfx::render_types::{AreaLightData, GpuLight};
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::backend::init::{MediaPayloads, SceneData};
+use concinnity_engine::render::light::capacity::LightCapacity;
 use concinnity_engine::render::light::ltc;
 use objc2_metal::{
     MTLDevice as _, MTLResourceOptions, MTLSamplerAddressMode, MTLSamplerDescriptor,
@@ -16,7 +17,10 @@ use objc2_metal::{
 };
 
 use super::InitGpu;
-use crate::metal::context::{BINDLESS_TEXTURE_COUNT, SceneAssets, bytes_of_slice};
+use crate::metal::allocator::{DeviceAllocator, PooledBuffer};
+use crate::metal::context::{
+    BINDLESS_TEXTURE_COUNT, SceneAssets, bytes_of_slice, write_buffer_slice,
+};
 use crate::metal::texture::{
     EnvironmentMapTextures, create_fallback_color_lut, create_fallback_cubemap,
     create_fallback_texture, create_lut_texture, upload_color_lut, upload_environment_map,
@@ -29,11 +33,27 @@ pub(super) struct SceneInputs<'a> {
     pub(super) media: &'a MediaPayloads<'a>,
     pub(super) local_lights: &'a [GpuLight],
     pub(super) area_lights: &'a [AreaLightData],
+    pub(super) light_capacity: LightCapacity,
     // Degree from TextureFiltering.anisotropy (default 8).
     pub(super) anisotropy: u32,
     // Whether the bindless static pass binds the texture pool, whose capacity
     // is capped.
     pub(super) bindless: bool,
+}
+
+// A shared buffer with room for `capacity` light records, holding `records`.
+// Metal rejects a zero-length buffer, so there is always room for one.
+pub(super) fn light_table<T: Copy>(
+    allocator: &DeviceAllocator,
+    records: &[T],
+    capacity: usize,
+) -> RenderResult<PooledBuffer> {
+    let buffer = allocator.alloc_buffer(
+        capacity.max(1) * size_of::<T>(),
+        MTLResourceOptions::StorageModeShared,
+    )?;
+    write_buffer_slice(&buffer, records)?;
+    Ok(buffer)
 }
 
 pub(super) fn build_scene_assets(
@@ -47,6 +67,7 @@ pub(super) fn build_scene_assets(
         media,
         local_lights,
         area_lights,
+        light_capacity,
         anisotropy,
         bindless,
     } = inputs;
@@ -77,35 +98,13 @@ pub(super) fn build_scene_assets(
     .map_err(|e| e.context("index buffer"))?;
 
     // Per-scene local-light storage buffer bound to the forward pass at
-    // fragment buffer(8). Metal rejects a zero-length buffer, so a scene with
-    // no local lights gets a one-element placeholder; num_local_lights == 0
-    // keeps the shader from reading it.
-    let local_light_buffer = if local_lights.is_empty() {
-        allocator.alloc_buffer(size_of::<GpuLight>(), MTLResourceOptions::StorageModeShared)
-    } else {
-        allocator.alloc_buffer_with_bytes(
-            bytes_of_slice(local_lights),
-            MTLResourceOptions::StorageModeShared,
-        )
-    }
-    .map_err(|e| e.context("local-light buffer"))?;
+    // fragment buffer(8), of which the shader reads num_local_lights.
+    let local_light_buffer = light_table(allocator, local_lights, light_capacity.local)
+        .map_err(|e| e.context("local-light buffer"))?;
 
     // Per-scene rect area-light table, indexed by `GpuLight.data_index`.
-    // Static like the lights themselves, so it uploads once. Metal rejects a
-    // zero-length buffer, so a world with no area light gets a one-element
-    // placeholder the shader never reads (every data_index stays -1).
-    let area_light_buffer = if area_lights.is_empty() {
-        allocator.alloc_buffer(
-            size_of::<AreaLightData>(),
-            MTLResourceOptions::StorageModeShared,
-        )
-    } else {
-        allocator.alloc_buffer_with_bytes(
-            bytes_of_slice(area_lights),
-            MTLResourceOptions::StorageModeShared,
-        )
-    }
-    .map_err(|e| e.context("area-light buffer"))?;
+    let area_light_buffer = light_table(allocator, area_lights, light_capacity.area)
+        .map_err(|e| e.context("area-light buffer"))?;
 
     // Area-light LTC tables. Scene-independent (they depend only on the
     // build-time fit), so they are created unconditionally and the shader

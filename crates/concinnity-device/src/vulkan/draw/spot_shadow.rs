@@ -5,8 +5,8 @@
 //! descriptor set whose `ShadowUniforms` holds that spot's light-space matrix in
 //! slot 0 rather than the CSM cascade set.
 //!
-//! Local lights are static, so the matrices are built once here and only the
-//! depth contents refresh. `spot_shadow.render_mask` (from `SpotShadowScheduler`)
+//! The matrices change only with the lights, so usually just the depth
+//! contents refresh. `spot_shadow.render_mask` (from `SpotShadowScheduler`)
 //! picks which slices redraw; a skipped slice keeps the depth it last rendered,
 //! which stays correct until a caster moves.
 
@@ -17,6 +17,7 @@ use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::{shadow::csm, shadow::spot};
 
 use super::shadow::ShadowView;
+use super::upload_static_records;
 use crate::vulkan::allocator::{DeviceAllocator, PooledBuffer};
 use crate::vulkan::context::{SpotShadowState, VkContext};
 use crate::vulkan::descriptor_layout::{PoolSizes, shadow_global_set};
@@ -32,19 +33,21 @@ pub(in crate::vulkan) struct SpotShadowBuild<'a> {
     pub instance: &'a ash::Instance,
     pub device: &'a VkDevice,
     pub physical_device: vk::PhysicalDevice,
-    // The depth array, already created with one layer per shadowed spot (or the
-    // 1x1 fallback when there are none).
+    // The depth array, already created with one layer per slice (or the 1x1
+    // fallback when there are none).
     pub map: GpuImage,
     // The one-UBO layout the shadow vertex shader binds at set 0.
     pub set_layout: vk::DescriptorSetLayout,
     pub slice_size: u32,
     pub spot_shadows: &'a [SpotShadowData],
+    // The slices there is room for, at least one per shadowed spot.
+    pub slices: usize,
 }
 
 // Build the spot shadow resources: per-slice views, the `SpotShadowData`
 // storage buffer the forward pass indexes, and one `ShadowUniforms` slot per
-// slice with a descriptor set pointing at it. All static for the world's
-// lifetime; only the depth contents change per frame.
+// slice with a descriptor set pointing at it. Only the depth contents change
+// per frame.
 pub(in crate::vulkan) fn build_spot_shadow(
     b: SpotShadowBuild<'_>,
 ) -> RenderResult<SpotShadowState> {
@@ -57,30 +60,25 @@ pub(in crate::vulkan) fn build_spot_shadow(
         set_layout,
         slice_size,
         spot_shadows,
+        slices: capacity,
     } = b;
+    debug_assert!(spot_shadows.len() <= capacity, "a slice per shadowed spot");
 
-    let slices = if spot_shadows.is_empty() {
+    let slices = if capacity == 0 {
         Vec::new()
     } else {
         map.aux_views.clone()
     };
 
-    // The per-slice projections the forward pass reads. A world with no shadowed
-    // spot still gets a one-element buffer: the shader never indexes it (every
-    // `shadow_index` is -1) but the descriptor must still be valid.
-    let data: Vec<SpotShadowData> = if spot_shadows.is_empty() {
-        vec![SpotShadowData::ZERO]
-    } else {
-        spot_shadows.to_vec()
-    };
-    let data_size = size_of_val(data.as_slice()) as u64;
+    // The per-slice projections the forward pass reads, never empty: without a
+    // shadowed spot the shader never indexes it (every `shadow_index` is -1) but
+    // the descriptor must still be valid.
+    let slots = capacity.max(1);
     let data_buffer = alloc.create_buffer(
-        data_size,
+        (slots * size_of::<SpotShadowData>()) as u64,
         vk::BufferUsageFlags::STORAGE_BUFFER,
         vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
     )?;
-    upload_records(&data_buffer, &data);
-
     // One `ShadowUniforms` per slice, its matrix in `light_vps[0]`, padded to the
     // minimum UBO offset alignment.
     // SAFETY: a property query on a live handle; it only reads.
@@ -89,15 +87,11 @@ pub(in crate::vulkan) fn build_spot_shadow(
         .min_uniform_buffer_offset_alignment
         .max(1);
     let stride = (size_of::<ShadowUniforms>() as u64).div_ceil(align) * align;
-    let slots = slices.len().max(1);
     let ubo = alloc.create_buffer(
         stride * slots as u64,
         vk::BufferUsageFlags::UNIFORM_BUFFER,
         vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
     )?;
-    if !spot_shadows.is_empty() {
-        upload_strided(&ubo, &slice_uniforms(spot_shadows), stride);
-    }
 
     // The pass's own descriptor pool: one single-UBO set per slice. Kept
     // separate from the shared pool so the slice count does not have to be
@@ -127,7 +121,7 @@ pub(in crate::vulkan) fn build_spot_shadow(
             .apply(device);
     }
 
-    Ok(SpotShadowState {
+    let mut state = SpotShadowState {
         map,
         slices,
         slice_size,
@@ -135,13 +129,13 @@ pub(in crate::vulkan) fn build_spot_shadow(
         ubo,
         ubo_stride: stride,
         sets,
-        frusta: spot_shadows.iter().map(spot::slice_frustum).collect(),
+        frusta: Vec::new(),
         render_mask: 0,
-    })
+    };
+    state.rewrite(spot_shadows);
+    Ok(state)
 }
 
-// One-shot tightly packed upload of a record slice into a host-visible pooled
-// buffer.
 // Each slice's `ShadowUniforms`: the spot's matrix in `light_vps[0]`.
 fn slice_uniforms(spot_shadows: &[SpotShadowData]) -> Vec<ShadowUniforms> {
     spot_shadows
@@ -156,24 +150,17 @@ fn slice_uniforms(spot_shadows: &[SpotShadowData]) -> Vec<ShadowUniforms> {
 }
 
 impl SpotShadowState {
-    // Rewrite every slice's projection in place for moved spot lights, and
-    // start the refresh schedule over so each slice re-renders. The caller has
-    // drained the GPU: both buffers are single, read by every in-flight frame.
+    // Write the slices' projections, which set how many slices are live. The
+    // caller has drained the GPU: both buffers are single, read by every
+    // in-flight frame.
     pub(in crate::vulkan) fn rewrite(&mut self, spot_shadows: &[SpotShadowData]) {
-        if spot_shadows.is_empty() {
-            return;
-        }
-        upload_records(&self.data_buffer, spot_shadows);
+        upload_static_records(&self.data_buffer, spot_shadows);
         upload_strided(&self.ubo, &slice_uniforms(spot_shadows), self.ubo_stride);
         self.frusta = spot_shadows.iter().map(spot::slice_frustum).collect();
     }
 }
 
-fn upload_records<T: Copy>(buffer: &PooledBuffer, records: &[T]) {
-    buffer.write_slice(0, records);
-}
-
-// As `upload_records`, but places record `i` at `i * stride` so each slot can
+// As `upload_static_records`, but places record `i` at `i * stride` so each slot can
 // back its own uniform-buffer descriptor.
 fn upload_strided<T: Copy>(buffer: &PooledBuffer, records: &[T], stride: u64) {
     for (i, r) in records.iter().enumerate() {

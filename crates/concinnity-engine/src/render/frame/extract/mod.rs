@@ -42,7 +42,7 @@ mod atmosphere;
 #[cfg(test)]
 mod bench;
 mod grass_benders;
-mod lights;
+pub(crate) mod lights;
 mod lines;
 mod model_push;
 mod screenshot;
@@ -504,7 +504,7 @@ impl FrameExtractor {
             self.history_reset.rebase(rebase);
             if let Some((data, uniforms)) = lights::carry_local_lights(ctx, rebase) {
                 snap.ops.record_with(move |backend, out| {
-                    if let Err(e) = backend.move_local_lights(&data, &uniforms) {
+                    if let Err(e) = backend.set_local_lights(&data, &uniforms) {
                         tracing::error!("moving the local lights: {e}");
                         out.note(&e);
                     }

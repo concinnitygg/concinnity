@@ -27,12 +27,13 @@ pub(super) fn build_scene_assets(
     gpu: &InitGpu<'_>,
     descriptors: &Descriptors,
     media: &MediaPayloads<'_>,
-    area_lights: &[AreaLightData],
+    // The area lights, and how many there is room for.
+    (area_lights, area_light_capacity): (&[AreaLightData], usize),
     world: &SceneData<'_>,
 ) -> RenderResult<SceneAssets> {
     let hw = gpu.hw;
     let layout = &descriptors.layout;
-    let area_light = build_area_light(gpu, descriptors, area_lights)?;
+    let area_light = build_area_light(gpu, descriptors, area_lights, area_light_capacity)?;
 
     // IBL cubemaps (irradiance + prefilter)
     // When env_map_bytes is Some, deserialize the EnvironmentMap payload and
@@ -157,6 +158,7 @@ fn build_area_light(
     gpu: &InitGpu<'_>,
     descriptors: &Descriptors,
     area_lights: &[AreaLightData],
+    capacity: usize,
 ) -> RenderResult<AreaLightState> {
     let hw = gpu.hw;
     let ltc_srv_base_slot = descriptors.layout.ltc_srv_base_slot;
@@ -164,19 +166,14 @@ fn build_area_light(
     // `GpuLight`, indexed by its `data_index`. A world with no area light
     // still gets a one-element buffer, since the shader never reads it
     // (`data_index` stays -1) but the root SRV must be valid.
-    let area_light_data = if area_lights.is_empty() {
-        vec![AreaLightData::ZERO]
-    } else {
-        area_lights.to_vec()
-    };
     let area_light_buffer = {
-        let size = align256((area_light_data.len() * size_of::<AreaLightData>()) as u64);
+        let size = align256((capacity.max(1) * size_of::<AreaLightData>()) as u64);
         let buf = hw.alloc.alloc_buffer(
             size,
             D3D12_HEAP_TYPE_UPLOAD,
             D3D12_RESOURCE_STATE_GENERIC_READ,
         )?;
-        upload_static_records(&buf, &area_light_data, "area-light")?;
+        upload_static_records(&buf, area_lights, "area-light")?;
         buf
     };
 

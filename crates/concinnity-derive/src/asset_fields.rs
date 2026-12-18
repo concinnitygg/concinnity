@@ -75,7 +75,7 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         let ty = &field.ty;
         let ident = &field.ident;
         remaps.push(quote! {
-            (&&&::concinnity_engine::ecs::asset_fields::probe::Field::<#ty>::new(&mut self.#ident))
+            (&&&&::concinnity_engine::ecs::asset_fields::probe::Field::<#ty>::new(&mut self.#ident))
                 .remap(map);
         });
         let asset = asset_attrs(&field.attrs)?;
@@ -233,7 +233,7 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
             ) {
                 #[allow(unused_imports)]
                 use ::concinnity_engine::ecs::asset_fields::probe::{
-                    RemapNested as _, RemapNothing as _, RemapReference as _,
+                    RemapNested as _, RemapNothing as _, RemapReference as _, RemapUnion as _,
                 };
                 #(#remaps)*
             }

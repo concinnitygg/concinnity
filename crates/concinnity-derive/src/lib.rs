@@ -93,7 +93,8 @@ pub fn derive_vocabulary(input: TokenStream) -> TokenStream {
 /// variant as its bare name, any other as an object with the name as its only
 /// key, holding the one field's value, an array of a wider tuple's, or an
 /// object of a struct variant's fields. Variant names follow serde's `rename`
-/// and `rename_all`, and each variant's rustdoc is its documentation.
+/// and `rename_all`, and each variant's rustdoc is its documentation. Also
+/// generates the renaming of the asset ids its variants hold.
 #[proc_macro_derive(TaggedUnion, attributes(serde))]
 pub fn derive_tagged_union(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);

@@ -13,11 +13,13 @@
 mod commands;
 mod graph;
 mod ik;
+mod install;
 #[cfg(test)]
 mod tests;
 
 use crate::simulation::animation::skinned_mesh_map::SkinnedMeshNameIndex;
 pub use commands::GraphStateReport;
+pub use install::install_added;
 
 use crate::components::{
     Animation, AnimationParams, CharacterRig, GroundProbes, RootMotionEvent, SkeletonPose,
@@ -27,7 +29,7 @@ use crate::ecs::asset_id::AssetId;
 use crate::ecs::{Access, PipelineContext, SkinnedMeshHandle, StepResult, System};
 use crate::protocol::{FrameTime, MenuActive};
 use crate::simulation::animation::anim_graph;
-use crate::simulation::animation::flat_blend::{self, ClipEntry, FlatState, Transition};
+use crate::simulation::animation::flat_blend::{self, ClipEntry, FlatState};
 use crate::simulation::animation::pose_blend::PoseBlend;
 use crate::simulation::animation::skeleton::AnimationClip;
 use alloc::boxed::Box;
@@ -93,7 +95,8 @@ pub struct AnimationReloadEntry {
 }
 
 /// Skeletal animation playback behavior. Constructed internally by
-/// `World::start` when the world declares any `Animation` or `AnimationGraph`;
+/// `World::start` when the world declares any `Animation` or `AnimationGraph`,
+/// and idle in a development session, where a save may add the first one;
 /// never a world-declared asset, so it carries no config.
 pub struct AnimationSystem {
     // Per-target clip buckets keyed by the `SkinnedMesh` handle they animate.
@@ -105,6 +108,9 @@ pub struct AnimationSystem {
     // renderer published one: a world without a renderer resolves its `target`
     // names to handles of the same value.
     name_index: Option<SkinnedMeshNameIndex>,
+    // Each clip's bucket and position in it, by its asset id, for resolving a
+    // graph's clip references, including a graph added later.
+    clip_slots: HashMap<AssetId, (SkinnedMeshHandle, usize)>,
     // Clip time `t` in seconds: the frame time of every unpaused step, so
     // playback freezes on its pose behind a menu and resumes from it.
     clip_secs: f32,
@@ -146,6 +152,7 @@ impl AnimationSystem {
         Self {
             targets: BTreeMap::new(),
             name_index: None,
+            clip_slots: HashMap::new(),
             clip_secs: 0.0,
             reload_entries: Vec::new(),
             ik_frames: HashMap::new(),
@@ -235,99 +242,7 @@ impl System for AnimationSystem {
     }
 
     fn init(&mut self, ctx: &mut PipelineContext<'_>) {
-        // Clips accumulate per target mesh; how a bucket's clips combine is
-        // decided below (graph if the world declares one, weighted blend
-        // otherwise).
-        let capture_sources = self.capture_sources;
-        // Interned-name -> handle index published by the renderer (which loaded
-        // the SkinnedMesh table before this system inits), kept for the
-        // animation verbs. The correlation web itself is keyed by the authored
-        // `target` handles directly.
-        self.name_index = ctx.resource::<SkinnedMeshNameIndex>().cloned();
-        let skin_index = ctx
-            .resource::<crate::simulation::animation::skinned_mesh_map::SkinnedMeshSkinIndex>()
-            .cloned()
-            .unwrap_or_default();
-        // Animation asset id -> (target bucket, clip slot), for resolving
-        // graph clip references onto bucket indices.
-        let mut clip_slots: HashMap<AssetId, (SkinnedMeshHandle, usize)> = HashMap::new();
-        let mut count = 0usize;
-        for (id, anim) in ctx.drain_with_ids::<Animation>() {
-            let Some(target) = anim.target else {
-                tracing::warn!("AnimationSystem: Animation has no target SkinnedMesh, ignored");
-                continue;
-            };
-            let weight = anim.weight;
-            let fade_in_secs = anim.fade_in_secs.max(0.0);
-            let state = self.targets.entry(target).or_insert_with(|| TargetState {
-                clips: Vec::new(),
-                mode: TargetMode::Flat(FlatState::default()),
-            });
-            let clip_index = state.clips.len();
-            state.clips.push(ClipEntry {
-                clip: anim.to_clip(),
-                declared_weight: weight,
-                fade_in_secs,
-            });
-            if let Some(id) = id {
-                clip_slots.insert(id, (target, clip_index));
-            }
-            // Each new clip starts at full declared weight unless it requests
-            // a fade-in, in which case it begins at zero and ramps up.
-            let initial = if fade_in_secs > 0.0 { 0.0 } else { weight };
-            if let TargetMode::Flat(flat) = &mut state.mode {
-                flat.current_weights.push(initial);
-            }
-            if capture_sources && !anim.source.is_empty() {
-                self.reload_entries.push(AnimationReloadEntry {
-                    target,
-                    clip_index,
-                    source: anim.source.clone(),
-                    skin_index: skin_index.get(target),
-                    animation_index: anim.animation_index,
-                    animation_name: anim.animation_name.clone(),
-                    sample_rate: anim.sample_rate,
-                    weight,
-                    looping: anim.looping,
-                });
-            }
-            count += 1;
-        }
-
-        // Graphs take ownership of their target's bucket; each publishes an
-        // `AnimationParams` component seeded with its declared defaults.
-        let graph_count = graph::install_graphs(&mut self.targets, ctx, &clip_slots);
-
-        // Fade in any flat bucket whose clips asked for it, over the longest
-        // fade-in. Graph buckets own their weights.
-        for state in self.targets.values_mut() {
-            let TargetMode::Flat(flat) = &mut state.mode else {
-                continue;
-            };
-            let max_fade = state
-                .clips
-                .iter()
-                .fold(0.0f32, |m, c| m.max(c.fade_in_secs));
-            if max_fade > 0.0 {
-                let source = flat.current_weights.clone();
-                let target: Vec<f32> = state.clips.iter().map(|c| c.declared_weight).collect();
-                flat.transition = Some(Transition {
-                    source_weights: source,
-                    target_weights: target,
-                    // The ramp starts with the clip clock.
-                    start_secs: 0.0,
-                    duration_secs: max_fade,
-                });
-            }
-        }
-        tracing::info!(
-            "AnimationSystem: {} clip(s) across {} target mesh(es); {} graph(s); {} \
-             file-backed clip(s) captured for hot-reload",
-            count,
-            self.targets.len(),
-            graph_count,
-            self.reload_entries.len()
-        );
+        self.install(ctx);
     }
 
     #[expect(clippy::float_cmp, reason = "zero delta is no root motion")]

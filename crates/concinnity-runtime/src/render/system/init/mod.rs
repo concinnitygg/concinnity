@@ -15,6 +15,7 @@ use concinnity_engine::protocol::OverlayImages;
 use concinnity_engine::render::backend::init::EmbeddedSurface;
 use concinnity_engine::render::config::apply::{ApplyPlan, LiveChanges, apply_plan};
 use concinnity_engine::render::frame::queues::ActiveDeviceCaps;
+use concinnity_engine::render::light::capacity::LightCapacity;
 use concinnity_engine::render::world_load::stream_seed::{
     StreamGeometry, StreamSeed, plan_stream_seed,
 };
@@ -409,6 +410,12 @@ impl GraphicsSystem {
             );
         }
         let (light_data, light_uniforms) = gather_lights(ctx, world_ambient_intensity);
+        let mut light_capacity = LightCapacity::of(&light_data);
+        // Nor lights.
+        if capture_sources {
+            light_capacity = light_capacity
+                .grown_by(concinnity_engine::render::live_preview::lights::LIGHT_HEADROOM);
+        }
 
         let SceneDraws {
             vertices: all_vertices,
@@ -518,6 +525,11 @@ impl GraphicsSystem {
                 // Sizes the GPU-cull buffers for the merged total; the skinned
                 // geometry itself is uploaded after the build.
                 n_skinned: world.skinned.draw_objects.len(),
+                skinned_reserve: if capture_sources {
+                    concinnity_engine::render::live_preview::skinned::SKINNED_HEADROOM
+                } else {
+                    0
+                },
                 // Worst-case resident chunk count, so the GPU-cull buffers
                 // reserve a chunk record region (0 for a non-voxel world).
                 n_chunk_max:
@@ -560,6 +572,7 @@ impl GraphicsSystem {
             local_lights: light_data.lights,
             spot_shadows: light_data.spot_shadows,
             area_lights: light_data.area_lights,
+            light_capacity,
             // Restart-required: the mirror targets are allocated once at backend
             // init, so the quality ceiling scales the engine capacity here.
             planar: PlanarBudget {
@@ -593,6 +606,14 @@ impl GraphicsSystem {
             {
                 ctx.insert_resource(HostClipboard(clipboard));
             }
+            // The room a light added live has is what the backend built, not
+            // what it was asked for.
+            if capture_sources
+                && let Some(room) =
+                    concinnity_engine::render::live_preview::lights::LightTableRoom::built(backend)
+            {
+                ctx.insert_resource(room);
+            }
             // What the settings take as built, for restarts and the planet's
             // horizon reach.
             settings.set_built_shadow_maps(backend.built_shadow_maps());
@@ -600,6 +621,13 @@ impl GraphicsSystem {
             backend.set_reflection_probes(&probe_placements, self.extractor.prop_probe().is_some());
         }
 
+        if capture_sources {
+            ctx.insert_resource(
+                concinnity_engine::render::live_preview::skinned::SkinnedRoom::reserving(
+                    world.skinned.morphs.clone(),
+                ),
+            );
+        }
         let skinned_upload = SkinnedUpload {
             vertices: world.skinned.vertices,
             indices: world.skinned.indices,

@@ -25,6 +25,7 @@
 //! `flatten` field contributes its fields at the parent's level, and a `skip`
 //! field is not authored at all.
 
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -238,6 +239,48 @@ impl<T: ReferenceField> ReferenceField for Vec<T> {
     }
 }
 
+/// A value that holds references inside an enum, which the authoring tables do
+/// not list but whose ids are still renamed. `#[derive(TaggedUnion)]`
+/// generates it.
+pub trait RemapIds {
+    /// Rename the asset id every reference it holds through `map`.
+    fn remap_ids(&mut self, map: &mut dyn FnMut(AssetId) -> AssetId);
+}
+
+impl<T: RemapIds> RemapIds for Option<T> {
+    fn remap_ids(&mut self, map: &mut dyn FnMut(AssetId) -> AssetId) {
+        if let Some(inner) = self {
+            inner.remap_ids(map);
+        }
+    }
+}
+
+impl<T: RemapIds> RemapIds for Vec<T> {
+    fn remap_ids(&mut self, map: &mut dyn FnMut(AssetId) -> AssetId) {
+        self.as_mut_slice().remap_ids(map);
+    }
+}
+
+impl<T: RemapIds, const N: usize> RemapIds for [T; N] {
+    fn remap_ids(&mut self, map: &mut dyn FnMut(AssetId) -> AssetId) {
+        self.as_mut_slice().remap_ids(map);
+    }
+}
+
+impl<T: RemapIds> RemapIds for [T] {
+    fn remap_ids(&mut self, map: &mut dyn FnMut(AssetId) -> AssetId) {
+        for inner in self {
+            inner.remap_ids(map);
+        }
+    }
+}
+
+impl<T: RemapIds + ?Sized> RemapIds for Box<T> {
+    fn remap_ids(&mut self, map: &mut dyn FnMut(AssetId) -> AssetId) {
+        (**self).remap_ids(map);
+    }
+}
+
 pub(crate) fn join(prefix: &str, key: Option<&str>) -> String {
     match key {
         None => String::from(prefix),
@@ -258,7 +301,7 @@ pub mod probe {
 
     use super::{
         AssetFields, AssetId, EnumField, FieldTable, ParamField, ParamMeta, RefField,
-        ReferenceField, Vocabulary, join,
+        ReferenceField, RemapIds, Vocabulary, join,
     };
 
     /// A zero-sized stand-in for a field of type `T`.
@@ -340,9 +383,9 @@ pub mod probe {
     }
 
     /// A field of type `T` whose asset ids the generated code renames: the
-    /// generated code calls `remap` on `&&&Field::new(&mut self.field)`, and
-    /// method resolution picks a reference, then a nested schema, then plain
-    /// data, as [`Probe`] does.
+    /// generated code calls `remap` on `&&&&Field::new(&mut self.field)`,
+    /// and method resolution picks a reference, then a nested schema, then an
+    /// enum holding references, then plain data, as [`Probe`] does.
     pub struct Field<'a, T: ?Sized>(Cell<Option<&'a mut T>>);
 
     impl<'a, T: ?Sized> Field<'a, T> {
@@ -358,7 +401,7 @@ pub mod probe {
         fn remap(&self, map: &mut dyn FnMut(AssetId) -> AssetId);
     }
 
-    impl<T: ReferenceField> RemapReference for &&Field<'_, T> {
+    impl<T: ReferenceField> RemapReference for &&&Field<'_, T> {
         fn remap(&self, map: &mut dyn FnMut(AssetId) -> AssetId) {
             if let Some(field) = self.0.take() {
                 field.remap_ids(map);
@@ -372,7 +415,21 @@ pub mod probe {
         fn remap(&self, map: &mut dyn FnMut(AssetId) -> AssetId);
     }
 
-    impl<T: AssetFields> RemapNested for &Field<'_, T> {
+    impl<T: AssetFields> RemapNested for &&Field<'_, T> {
+        fn remap(&self, map: &mut dyn FnMut(AssetId) -> AssetId) {
+            if let Some(field) = self.0.take() {
+                field.remap_ids(map);
+            }
+        }
+    }
+
+    /// A field holding an enum whose variants may hold references.
+    pub trait RemapUnion {
+        /// Rename the ids its variants hold.
+        fn remap(&self, map: &mut dyn FnMut(AssetId) -> AssetId);
+    }
+
+    impl<T: RemapIds> RemapUnion for &Field<'_, T> {
         fn remap(&self, map: &mut dyn FnMut(AssetId) -> AssetId) {
             if let Some(field) = self.0.take() {
                 field.remap_ids(map);

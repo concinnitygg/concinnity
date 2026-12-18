@@ -265,7 +265,7 @@ pub fn skinned_mesh_source_map(
         .zip(&assembly.templates)
         .filter(|(g, _)| !g.mesh.source.is_empty())
         .filter_map(|(g, t)| {
-            let slot = assembly.draw_objects.get(t.template_index.index())?;
+            let slot = assembly.draw_object(t.template_index)?;
             Some(SkinnedMeshSourceEntry {
                 source: g.mesh.source.clone(),
                 selector: g.mesh.selector(),

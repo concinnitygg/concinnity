@@ -1,5 +1,5 @@
-// The world's authored lights, packed once at init into the backend's static
-// light data.
+// The world's authored lights, packed at init into the backend's light tables,
+// and again whenever a local one moves or is added.
 
 use alloc::vec::Vec;
 
@@ -9,6 +9,7 @@ use crate::environment::planet::Rebase;
 use crate::environment::sky::SkyOrientation;
 use crate::gfx::render_types::LightUniforms;
 use crate::render::light::lights::{self, DirectionalLightSet, LightData};
+use crate::render::live_preview::lights::LocalLight;
 
 /// Pack every light into the local-light buffers and the shared uniforms, whose
 /// `ambient_intensity` scales each backend's IBL / flat-fallback ambient. Lights
@@ -17,10 +18,25 @@ pub fn gather_lights(
     ctx: &PipelineContext<'_>,
     ambient_intensity: f32,
 ) -> (LightData, LightUniforms) {
+    gather_lights_with(ctx, ambient_intensity, None)
+}
+
+// As [`gather_lights`], with one more light the world does not hold yet.
+pub(crate) fn gather_lights_with(
+    ctx: &PipelineContext<'_>,
+    ambient_intensity: f32,
+    added: Option<&LocalLight>,
+) -> (LightData, LightUniforms) {
     let dir_lights: Vec<DirectionalLight> = ctx.query::<DirectionalLight>().copied().collect();
-    let pt_lights: Vec<PointLight> = ctx.query::<PointLight>().cloned().collect();
-    let spot_lights: Vec<SpotLight> = ctx.query::<SpotLight>().cloned().collect();
-    let rect_lights: Vec<RectAreaLight> = ctx.query::<RectAreaLight>().cloned().collect();
+    let mut pt_lights: Vec<PointLight> = ctx.query::<PointLight>().cloned().collect();
+    let mut spot_lights: Vec<SpotLight> = ctx.query::<SpotLight>().cloned().collect();
+    let mut rect_lights: Vec<RectAreaLight> = ctx.query::<RectAreaLight>().cloned().collect();
+    match added {
+        Some(LocalLight::Point(light)) => pt_lights.push(light.clone()),
+        Some(LocalLight::Spot(light)) => spot_lights.push(light.clone()),
+        Some(LocalLight::Area(light)) => rect_lights.push(light.clone()),
+        None => {}
+    }
     let data = lights::build_light_data(&pt_lights, &spot_lights, &rect_lights);
     let uniforms =
         lights::build_light_uniforms(&dir_lights, pt_lights, &data.lights, ambient_intensity);

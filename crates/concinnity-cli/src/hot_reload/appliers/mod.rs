@@ -3,11 +3,14 @@
 //! up to the world the save compiled, or refuses with the reason, which leaves
 //! the entry to a full reload. A type with no applier always reloads.
 
+mod behaviors;
 mod lights;
+mod local_lights;
 mod materials;
 mod meshes;
 mod models;
 mod props;
+mod skinned;
 mod sources;
 mod stories;
 mod textures;
@@ -97,6 +100,14 @@ impl Addition<'_> {
     pub(super) fn entry(&self) -> &WorldJsonlAsset {
         &self.assets[usize::saturating_from(self.built_id.0)]
     }
+
+    /// The entry's component as the save compiled it, its references renamed
+    /// to the running world's ids.
+    pub(super) fn component<C: ComponentSlot + AssetFields + Clone>(&self) -> Result<C, String> {
+        self.live_ids
+            .component(self.built, self.built_id)
+            .ok_or_else(|| "the saved world has no such entry".to_string())
+    }
 }
 
 /// One removed entry.
@@ -172,6 +183,14 @@ const APPLIERS: &[(RegisteredType, Appliers)] = &[
     (RegisteredType::Texture, adds(textures::add)),
     (RegisteredType::Model, adds(models::add)),
     (RegisteredType::Story, edits(stories::apply)),
+    (RegisteredType::PointLight, adds(local_lights::add_point)),
+    (RegisteredType::SpotLight, adds(local_lights::add_spot)),
+    (RegisteredType::RectAreaLight, adds(local_lights::add_area)),
+    (RegisteredType::SkinnedMesh, adds(skinned::add_mesh)),
+    (RegisteredType::Animation, adds(skinned::add_clip)),
+    (RegisteredType::AnimationGraph, adds(skinned::add_graph)),
+    (RegisteredType::Behavior, adds(behaviors::add)),
+    (RegisteredType::Variables, adds(behaviors::add_variables)),
 ];
 
 fn appliers(ty: RegisteredType) -> Option<&'static Appliers> {

@@ -168,6 +168,7 @@ impl DxContext {
             local_lights,
             spot_shadows,
             area_lights,
+            light_capacity,
             planar,
             fx,
             requirements: _,
@@ -225,8 +226,9 @@ impl DxContext {
         )?;
         let upscale = effects::build_upscale(&gpu, &descriptors, output, &graphics)?;
         let features = Features::resolve(&hw, &graphics, hdr_samples, upscale.backend.is_some());
+        let areas = (&area_lights[..], light_capacity.area);
         let mut scene =
-            scene_assets::build_scene_assets(&gpu, &descriptors, &media, &area_lights, &world)?;
+            scene_assets::build_scene_assets(&gpu, &descriptors, &media, areas, &world)?;
         // The probe set, with the stand-in array in the SRV slot until a world
         // places a probe.
         let probe_gpu = crate::directx::probe_set::ProbeSetGpu::new(
@@ -250,14 +252,15 @@ impl DxContext {
                 clear_color,
             },
         )?;
-        let uniforms = scene_data::build_uniforms(&gpu, &light_uniforms, &local_lights)?;
+        let uniforms =
+            scene_data::build_uniforms(&gpu, &light_uniforms, &local_lights, light_capacity.local)?;
         let light_cull = scene_data::build_light_cull(&gpu)?;
         let shadow = shadow::build_shadow(&gpu, &descriptors, &targets, &shadows)?;
         let spot_shadow = shadow::build_spot_shadow(
             &gpu,
             &descriptors,
             &targets,
-            &spot_shadows,
+            (&spot_shadows, light_capacity.spot_slices),
             shadows.map_size,
         )?;
 
@@ -276,7 +279,7 @@ impl DxContext {
                 targets: &targets,
                 albedo_count: scene.textures.len(),
                 shadow_maps: shadow.map_sizes(),
-                spot_slices: spot_shadow.count() as usize,
+                spot_slices: light_capacity.spot_slices,
                 gbuffer_enabled: features.gbuffer_enabled,
                 occlusion_two_pass: graphics.culling.two_pass_occlusion,
             },
@@ -445,7 +448,8 @@ impl DxContext {
                     world.n_chunk_max,
                 ),
                 clear_color,
-                LightState::new(light_uniforms, &local_lights, hw.frames()),
+                LightState::new(light_uniforms, &local_lights, hw.frames())
+                    .with_capacity(light_capacity),
                 material_params,
                 SceneFog::new(fx.fog),
                 decals,

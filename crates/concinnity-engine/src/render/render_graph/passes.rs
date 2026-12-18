@@ -210,9 +210,9 @@ pass_ids! {
     /// storage buffer Main reads (RAW edge).
     LightCull => "light_cull",
     /// Depth-only render of each shadowed spot light's cone into one slice of the
-    /// spot shadow map array. Local lights are static, so the projections are
-    /// built once; only the depth contents refresh, one slice per frame under
-    /// `ShadowUpdate::Hybrid`. Runs when the world has a shadow-casting spot.
+    /// spot shadow map array. The projections are rebuilt only when the local
+    /// lights are replaced; otherwise only the depth contents refresh, one slice
+    /// per frame under `ShadowUpdate::Hybrid`. Runs when the world has a shadow-casting spot.
     SpotShadow => "spot_shadow",
     /// Depth-only render of the large casters around the camera into the far
     /// shadow map, which the shaded passes sample past the cascades. Present

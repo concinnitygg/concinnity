@@ -4,8 +4,8 @@
 //! the slice's own ICB lists, and each slice draws them through the shared
 //! bindless shadow pipeline (`draw_shadow_view`) with a one-matrix `ShadowUniforms`.
 //!
-//! Local lights are static, so the matrices are built once at init and only the
-//! depth contents refresh here. `spot_shadow.render_mask` (from the frame's
+//! The matrices change only with the lights, so usually just the depth
+//! contents refresh here. `spot_shadow.render_mask` (from the frame's
 //! plan) picks which slices redraw; a skipped slice keeps the
 //! depth it last rendered.
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -110,13 +110,13 @@ impl MtlContext {
     }
 
     // Read slice `slice`'s projection back from the uploaded buffer. The buffer
-    // is Shared storage and written once at init, so this is a plain read of
+    // is Shared storage and written only with the GPU drained, so this is a plain read of
     // memory the GPU only ever reads.
     fn spot_shadow_data(&self, slice: u32) -> SpotShadowData {
         debug_assert!(slice < self.spot_shadow.count);
         let base = self.spot_shadow.buffer.contents().as_ptr() as *const SpotShadowData;
-        // SAFETY: the buffer was created from a `&[SpotShadowData]` of exactly
-        // `spot_shadow.count` elements and is never resized; `slice` is below that count.
+        // SAFETY: the buffer holds at least `spot_shadow.count` `SpotShadowData`, which every
+        // write to it fills from the start, and `slice` is below that count.
         let entry = unsafe { base.add(slice as usize) };
         // SAFETY: `entry` points at an initialized element of that Shared buffer,
         // which the GPU only ever reads.

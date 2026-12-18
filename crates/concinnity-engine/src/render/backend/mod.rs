@@ -399,41 +399,37 @@ pub trait RenderBackend:
         }
     }
 
-    /// Move the local lights (point, spot and rect area) in place: `lights` is
-    /// `lights::build_light_data` over the same lights in the same order, so
-    /// the count and every slot assignment are unchanged and only positions
-    /// and directions differ. `uniforms` supplies the point array world shader
-    /// hooks read; its other fields are ignored. This is how a world that
-    /// moves to another simulated frame carries its lights. The GPU is drained
-    /// before the backend's [`LightTables`] are rewritten, and the spot shadow
-    /// slices re-render from their first refresh. Without a scene there are no
-    /// lights to move, and this succeeds doing nothing.
+    /// Replace the local lights (point, spot and rect area): `lights` is
+    /// `lights::build_light_data` over the world's whole set, and `uniforms`
+    /// supplies the point array world shader hooks read; its other fields are
+    /// ignored. This is how a world that moves to another simulated frame
+    /// carries its lights, and how one takes a light added to it. The GPU is
+    /// drained before the backend's [`LightTables`] are rewritten, and the
+    /// spot shadow slices re-render from their first refresh. Without a scene
+    /// there are no lights to replace, and this succeeds doing nothing.
     ///
     /// # Errors
     ///
-    /// Returns an error if the light count does not match the lights built at
-    /// init, or if a table cannot be written.
-    fn move_local_lights(
+    /// Returns an error if the tables built at init have no room for the
+    /// lights, or if a table cannot be written.
+    fn set_local_lights(
         &mut self,
         lights: &crate::render::light::lights::LightData,
         uniforms: &crate::gfx::render_types::LightUniforms,
     ) -> RenderResult<()> {
-        let spot_slices = self.spot_slice_count();
         let Some(scene) = self.scene() else {
             return Ok(());
         };
-        if !scene.lights.same_local_count(&lights.lights)
-            || lights.spot_shadows.len() != spot_slices
-        {
+        if !scene.lights.capacity().holds(lights) {
             return Err(RenderError::Other(
-                "move_local_lights: the light count changed since init".into(),
+                "set_local_lights: the light tables have no room for the lights".into(),
             ));
         }
         self.wait_idle();
         self.rewrite_light_tables(lights)?;
         if let Some(scene) = self.scene_mut() {
             scene.planner.shadow.reset_spots();
-            scene.lights.move_local(&lights.lights, uniforms);
+            scene.lights.set_local(lights, uniforms);
         }
         Ok(())
     }
@@ -701,7 +697,8 @@ mod tests {
         // Live look + input tunable no-ops.
         backend.update_fog_settings(None);
         backend.update_directional_lights(&[]);
-        // Moving local lights is a feed like the directional push beside it.
+        // Replacing the local lights is a feed like the directional push beside
+        // it.
         let lights = crate::render::light::lights::build_light_data(&[], &[], &[]);
         let uniforms = crate::render::light::lights::build_light_uniforms(
             &[],
@@ -709,7 +706,7 @@ mod tests {
             &lights.lights,
             1.0,
         );
-        assert!(backend.move_local_lights(&lights, &uniforms).is_ok());
+        assert!(backend.set_local_lights(&lights, &uniforms).is_ok());
         backend.set_draw_material(DrawIndex(0), MaterialUniforms::DEFAULT, 0, 0);
         backend.set_draw_cull_distance(DrawIndex(0), 50.0);
 
