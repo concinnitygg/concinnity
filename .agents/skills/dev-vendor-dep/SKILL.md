@@ -58,8 +58,8 @@ Read its `README.md` first; it is the source of truth for this half.
    can reach, and check the tool runs. `cargo run -- vendor --status` shows
    what is staged.
 4. Regenerate the reference docs with `cargo xtask docs` if the CLI help
-   changed, and update `CONTRIBUTING.md` where it names tool versions or the
-   hosts a tool ships for.
+   changed, and update `docs/development/building.md` where it names tool
+   versions or the hosts a tool ships for.
 5. CI vendors only the components named in the `components` input of
    `.github/actions/vendor`: `dxc` by default on every host, and `tint` too in
    the Linux coverage job. For a new component, add it to that input in the

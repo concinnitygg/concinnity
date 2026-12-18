@@ -1,153 +1,86 @@
-# Contributing
+# Contributing to Concinnity
 
-This project is in early development and doesn't have many established
-workflows or guidelines yet. For now, this guide mainly covers building and
-testing.
+Thanks for your interest in Concinnity! Bug reports, ideas, documentation fixes
+and code are all welcome. This guide covers how to report a problem, how to set
+up a checkout, and what a pull request needs before it can merge.
 
-See the [technical specification](docs/internals/spec.md) for design, and
-[internals](docs/internals/README.md) for how the code is organized.
+## Ways to contribute
 
-## Rendering backends
+- **Report a bug** you hit while building or running an app.
+- **Suggest a feature** or a better way to do something the engine already
+  does.
+- **Improve the docs**, from a typo to a missing tutorial.
+- **Send a pull request** that fixes a bug or adds a feature.
 
-| Platform | Backend    | Notes                               |
-| -------- | ---------- | ----------------------------------- |
-| macOS    | Metal      | `--features vulkan` adds Vulkan.    |
-| Windows  | DirectX 12 | `--features vulkan` adds Vulkan.    |
-| Linux    | Vulkan     | Only backend available.             |
-| iOS      | none       | No window layer yet; runs headless. |
-| Android  | none       | No window layer yet; runs headless. |
+Bugs and ideas go in
+[GitHub issues](https://github.com/concinnitygg/concinnity/issues). Search the
+open issues first, since someone may have reported it already.
 
-A build with two backends uses the native one unless run with
-`--graphics-api vulkan`.
+## Reporting a bug
 
-## Common prerequisites
+A good report lets someone else see the bug on their own machine. Include:
 
-Install [Rust](https://rustup.rs) 1.100 or newer.
+- the output of `cn version`;
+- your operating system, GPU and graphics backend (Metal, DirectX 12, Vulkan
+  or WebGPU);
+- the smallest `.jsonl` app that shows the problem, or the steps to make one;
+- what you expected to happen and what happened instead, with any error output
+  and a screenshot if the problem is visual.
 
-Running an app from a checkout needs a few third-party binaries: the
-[shader compiler](#shader-compiler), on Linux the Vulkan validation layer, and
-on Windows the optional [runtime SDKs](#optional-runtime-sdks). Vendor them
-once per checkout:
+## Proposing a change
+
+For a small fix, open a pull request directly. For a new feature, a new asset
+type, or anything that changes how the engine is put together, open an issue
+first to agree on the design. The engine is pre-1.0 and keeps no backward
+compatibility, so a large refactor is welcome when it makes the design right,
+but it is much easier to land when it has been discussed.
+
+The [technical specification](docs/internals/spec.md) describes the design, and
+[internals](docs/internals/README.md) describes how the code is organized and
+which page to read before changing each part.
+
+## Getting set up
+
+You need [Rust](https://rustup.rs) 1.100 or newer and your platform's build
+tools. Install the
+[platform prerequisites](docs/development/building.md#platform-prerequisites)
+first: on Windows, some of them must be in place before you clone. Then clone
+the repository and fetch the pinned third-party binaries, chiefly the `dxc`
+shader compiler:
 
 ```sh
+git clone https://github.com/concinnitygg/concinnity.git
+cd concinnity
 cargo run -- vendor
-cargo run -- vendor --status
 ```
 
-### Shader compiler
+[Building](docs/development/building.md) also covers the graphics backends
+each platform builds and the everyday commands.
 
-Engine shaders are HLSL, compiled at run time by
-[`dxc`](https://github.com/microsoft/DirectXShaderCompiler) to DXIL and SPIR-V,
-then on macOS through spirv-cross and the [Metal toolchain](#macos-metal), and
-for WebGPU through Tint. `cn vendor dxc` fetches the pinned release
-(on macOS, one built by [concinnitygg/deps](https://github.com/concinnitygg/deps)).
-`cn vendor tint` fetches Tint, which the same repository builds from a
-pinned Dawn commit. Without vendoring, put a
-[DXC release](https://github.com/microsoft/DirectXShaderCompiler/releases) on
-`PATH`. `cn cook` also needs `dxc` for assets that declare a `Shader` or
-an `SdfVolume`.
+## Making a change
 
-### Environment variables
-
-| Variable            | Locates                                                                     |
-| ------------------- | --------------------------------------------------------------------------- |
-| `VULKAN_SDK`        | The Vulkan SDK, whose `bin/dxc` is the last `dxc` candidate                 |
-| `VK_ADD_LAYER_PATH` | Extra Vulkan layer directories, extended with the vendored validation layer |
-
-## macOS (Metal)
-
-1. Install **Xcode** (the Command Line Tools alone are not enough):
+1. Create a branch named `<type>/<topic>`, such as `fix/shadow-acne`, where
+   the type is one of the [commit types](#commit-messages).
+2. Follow the [guidelines](docs/development/guidelines.md). The ones that
+   catch people most often: no allocation on the per-frame path, no panics in
+   runtime code, and en-US spelling and ASCII text throughout.
+3. Add tests for new behavior, as [Testing](docs/development/testing.md)
+   describes.
+4. If you changed an asset's fields or rustdoc, a `cn` command's help, or an
+   API verb, regenerate the reference docs with `cargo xtask docs`. Never edit
+   the generated pages under `docs/user/` by hand.
+5. Update any page under `docs/internals/` or `docs/development/` that your
+   change makes wrong.
+6. Run the checks CI runs:
 
    ```sh
-   sudo xcode-select -s /Applications/Xcode.app
-   sudo xcodebuild -license accept
+   cargo xtask ci
    ```
 
-2. Install the **Metal toolchain**, needed to run or export:
-
-   ```sh
-   xcodebuild -downloadComponent MetalToolchain
-   ```
-
-3. Fetch `dxc` with `cn vendor dxc`.
-
-## macOS (Vulkan)
-
-Vulkan on macOS runs over MoltenVK and is a testing backend, not a shipping
-one. In addition to the Metal prerequisites, install the
-[Vulkan SDK](https://vulkan.lunarg.com/sdk/home) system-wide and check it with
-`vulkaninfo --summary`. Build with `--features vulkan`.
-
-Known gaps against Metal: directional lights render fully shadowed,
-`GraphicsConfig.shadows.map_size = 0` corrupts geometry, worlds with more than
-one texture exceed MoltenVK's sampler limit, and ray-traced reflections are
-unavailable.
-
-## Windows (DirectX 12)
-
-Install the **Microsoft C++ build tools** and a **Windows SDK**, through Visual
-Studio 2022 or the standalone
-[Build Tools](https://visualstudio.microsoft.com/downloads/), with the
-**Desktop development with C++** workload.
-
-The repository has a symlink at `.claude/skills`. Before cloning, turn on
-Developer Mode and run `git config --global core.symlinks true`, or Claude Code
-will not find the dev skills. Codex reads `.agents/skills/` directly and is
-unaffected.
-
-### Optional: runtime SDKs
-
-The upscalers (FSR, XeSS, DLSS through Streamline) and the D3D12 Agility SDK,
-which FSR on DirectX needs, are loaded at run time and are not needed to build. `cn vendor` stages
-them into `vendor/runtime-windows-x86_64/`; Streamline's license terms must be
-accepted, or passed with `--accept-licenses`. After updating an SDK, delete any
-stale DLLs left in `target/<profile>/`, since those load first.
-
-## Windows (Vulkan)
-
-In addition to the DirectX prerequisites, install the
-[Vulkan SDK](https://vulkan.lunarg.com/sdk/home). Build with
-`--features vulkan`.
-
-## Linux (Vulkan)
-
-Package names are for Debian and Ubuntu:
-
-```sh
-sudo apt install \
-  build-essential cmake pkg-config git python3 \
-  libasound2-dev \
-  libglfw3 libglfw3-dev \
-  libwayland-dev libwayland-bin wayland-protocols \
-  libx11-dev libxkbcommon-dev libxrandr-dev libxinerama-dev \
-  libxcursor-dev libxi-dev libudev-dev libdbus-1-dev \
-  libvulkan1 vulkan-tools mesa-vulkan-drivers
-```
-
-Then vendor `dxc` and the validation layer a debug build needs:
-
-```sh
-cn vendor dxc vulkan-validation
-```
-
-## Before opening a pull request
-
-Run the checks CI runs, from the repository root:
-
-```sh
-cargo xtask ci
-```
-
-It checks formatting, lints, runs the tests, suites and doctests, and checks
-the reference docs. It also runs `cargo deny` when a third-party crate changed,
-and checks both web apps (which needs Node) when anything under `apps/` or the
-root `package.json` or `package-lock.json` changed.
-[Building](docs/development/building.md#before-a-change-is-done) lists every
-step and where CI runs it: clippy, vendoring, the tests and doctests on macOS,
-Linux and Windows, the rest on Linux only.
-
-The root `package.json` makes `apps/*` npm workspaces that share one lockfile,
-so one install at the root covers both apps.
+   It checks formatting and lints, runs the tests and doctests, and checks the
+   reference docs, along with `cargo deny` and the web apps when those changed.
+   [Building](docs/development/building.md#before-a-change-is-done) lists every
+   step. A change to hand-written Markdown alone only needs its links checked.
 
 ## Commit messages
 
@@ -169,46 +102,27 @@ For example `feat(marketing): add a privacy policy page` or
 
 A body, if any, follows a blank line and may use bullet points.
 
-## Web UI
+## Pull requests
 
-The browser UI that `cn` serves is a React app in `apps/web`. Its build
-lands in `crates/concinnity-cli/ui/dist`, which the CLI embeds; a build without
-it serves a placeholder page. To build it in:
+- Keep each pull request to one change. Split unrelated fixes into their own.
+- Say what the change does and why, and link the issue it closes.
+- Note anything a reviewer can't see from the diff, such as a platform you
+  could not test on.
+- CI runs on macOS, Linux and Windows and must pass before a merge. If it
+  fails on a platform you don't have, say so and a maintainer can help.
 
-```sh
-npm ci
-npm run build -w apps/web
-```
+A maintainer reviews every pull request and may ask for changes before it
+merges.
 
-To work on it with hot reload, run `npm run dev -w apps/web` and
-`cn serve --dev`, then open the address the server prints.
+## Working with coding agents
 
-## Reference docs
+The engine is built to be driven by AI agents, and many changes to it are made
+with one. [AGENTS.md](AGENTS.md) gives an agent the project's rules, and the
+`dev-*` skills under `.agents/skills/` hold the shared procedures for
+reviewing and shipping a change. Whoever opens a pull request is responsible
+for it, however it was written.
 
-The asset, command line and API pages under `docs/user/` are generated from the
-rustdoc and tables compiled into the engine. After changing any of them,
-regenerate the pages:
+## License
 
-```sh
-cargo xtask docs
-```
-
-## Testing
-
-Tests run under [nextest](https://nexte.st); a plain `cargo test` fails tests
-that claim process-global state. The suites run separately:
-
-```sh
-cargo nextest run --workspace
-cargo nextest run --workspace --profile suites
-cargo test --doc --workspace
-```
-
-The capture, diff and snapshot tools live in the
-[tools](https://github.com/concinnitygg/tools) repository. Clone it into
-`tools/`, which git ignores:
-
-```sh
-git clone https://github.com/concinnitygg/tools.git tools
-python3 tools/cn.py --help
-```
+Concinnity is released under the [MIT License](LICENSE). By contributing, you
+agree that your contributions are licensed under the same terms.
