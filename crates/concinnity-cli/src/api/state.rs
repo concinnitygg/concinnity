@@ -7,6 +7,7 @@ use concinnity_engine::profile;
 use concinnity_engine::render::streaming::pools::StreamingStats;
 use concinnity_engine::settings::QualityPreset;
 use concinnity_engine::shutdown::ShutdownToken;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -27,6 +28,8 @@ pub(crate) struct WorldSnapshot {
     // `AssetId` -> declared name, captured once after build. An `Arc` so a socket
     // thread handler can take it from under the lock cheaply.
     pub(super) names: Arc<Vec<String>>,
+    // The .jsonl file the world is built from, when it is from one.
+    pub(super) world_path: Option<PathBuf>,
     // Asset-streaming `(resident, pending, unloaded)` counts, refreshed every
     // tick (cheap) so the `streaming` command reflects live progress.
     pub(super) streaming: StreamingStats,

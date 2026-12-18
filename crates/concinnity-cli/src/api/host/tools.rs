@@ -213,6 +213,8 @@ pub(super) struct Asked {
     pub(super) spec: SessionSpec,
     /// Whether it is the demo's.
     pub(super) demo: bool,
+    /// Whether a worker opened it to look at its own work.
+    pub(super) look: bool,
 }
 
 #[derive(Default, serde::Deserialize)]
@@ -297,7 +299,11 @@ pub(super) fn asked(args: Args, defaults: &Defaults, status: &Reporter) -> Resul
         play: bench || args.play.unwrap_or(false),
         loading: false,
     };
-    Ok(Asked { spec, demo })
+    Ok(Asked {
+        spec,
+        demo,
+        look: false,
+    })
 }
 
 // The project folder asked for, one the server knows.

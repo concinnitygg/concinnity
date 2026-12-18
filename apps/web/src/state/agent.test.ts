@@ -5,8 +5,10 @@ import {
   claimText,
   foldRuns,
   isLive,
+  lineTask,
   liveLine,
   liveStep,
+  previewBlocked,
   resultDetail,
   resultLine,
   runsOf,
@@ -68,6 +70,24 @@ describe("foldRuns", () => {
     expect(foldRuns(runs, [run("1", 1, { state: "done" })])).toBe(runs);
     expect(foldRuns(runs, [run("1", 2, { state: "done" })])).toBe(runs);
     expect(foldRuns(runs, [run("1", 3, { state: "done" })])["1"].state).toBe("done");
+  });
+});
+
+describe("previews", () => {
+  const shown = task("1.1", "Lamps", { preview: true });
+
+  it("puts a lone task's preview on the line, and several tasks' on their cards", () => {
+    expect(lineTask(run("1", 1, { tasks: [shown] }))).toBe(shown);
+    expect(lineTask(run("1", 1, { tasks: [shown, task("1.2", "Market")] }))).toBeNull();
+    expect(lineTask(run("1", 1, { tasks: [task("1.1", "Sky")] }))).toBeNull();
+  });
+
+  it("waits for another session, but not for the one a worker looks through", () => {
+    expect(previewBlocked(null)).not.toBeNull();
+    expect(previewBlocked({ open: false })).toBeNull();
+    expect(previewBlocked({ open: true, look: false })).toBe("Another session is open");
+    // A look may draw the whole application, not only a stage.
+    expect(previewBlocked({ open: true, look: true, world: "/work/arena/app.jsonl" })).toBeNull();
   });
 });
 

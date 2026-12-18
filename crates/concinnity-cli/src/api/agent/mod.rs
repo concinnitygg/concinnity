@@ -15,6 +15,8 @@
 //!   plan     the coordinator's plan, checked whole
 //!   claim    what each live task holds
 //!   check    the server's check and cook, and who each problem goes to
+//!   look     a worker's pictures of its own work
+//!   sessions the host's sessions, as a look and a preview reach them
 //!   locate   finding the program and whether it is signed in
 //!   process  the running program
 //!   prompt   a prompt's state, as the page sees it
@@ -23,6 +25,7 @@
 //!   brief    what each agent is told
 //!   outline  the project as the coordinator is first shown it
 //!   scope    what an agent may write
+//!   stage    the small world a task is previewed on
 //!   journal  undo, by the files' contents
 //!   history  a project's past prompts and decisions
 //!   tools    the tools each role is offered
@@ -35,6 +38,7 @@ mod claim;
 mod history;
 mod journal;
 mod locate;
+mod look;
 mod outline;
 mod plan;
 mod process;
@@ -42,6 +46,8 @@ pub(in crate::api) mod prompt;
 mod run;
 mod runner;
 mod scope;
+pub(in crate::api) mod sessions;
+mod stage;
 pub(crate) mod tools;
 
 use std::path::{Path, PathBuf};
@@ -62,9 +68,12 @@ use adapter::{Adapter, Claude};
 use claim::{Ask, Claim, Claims};
 use history::{History, project_dir};
 use journal::Journal;
+use look::{Look, Looker, Looks, View};
 use prompt::{Prompt, RunView};
+use run::{State, TaskView};
 use runner::{Context, Passes, Routing, RunEvent};
 use scope::Scope;
+use sessions::Sessions;
 use tools::{AgentCalls, Role, Runs, Told};
 
 /// The path the agent reaches its tools at.
@@ -102,6 +111,8 @@ struct Shared {
     // an upload never overlaps a run, an undo or another upload.
     upload: AtomicBool,
     last_id: AtomicU64,
+    sessions: Sessions,
+    looks: Looks,
     // The live run's cook, ended with the server.
     cooking: Arc<check::Cooking>,
 }
@@ -141,13 +152,14 @@ struct Live {
 
 impl Agents {
     /// Runs in `projects`, telling `feed`, whose agents reach their tools on
-    /// the server's `port` and are kept in `store`.
+    /// the server's `port`, are kept in `store` and are seen in `sessions`.
     pub(in crate::api) fn new(
         feed: Feed,
         config: Arc<LiveConfig>,
         projects: Projects,
         port: u16,
         store: Option<PathBuf>,
+        sessions: Sessions,
     ) -> Self {
         Self(Arc::new(Shared {
             feed,
@@ -160,6 +172,8 @@ impl Agents {
             claims: Claims::default(),
             upload: AtomicBool::new(false),
             last_id: AtomicU64::new(0),
+            sessions,
+            looks: Looks::default(),
             cooking: Arc::default(),
         }))
     }
@@ -230,6 +244,7 @@ impl Agents {
             "agent/answer" => self.reply(params),
             "agent/stop" => self.stop(params),
             "agent/undo" => self.undo(params),
+            "agent/preview" => self.preview(params),
             _ => return None,
         })
     }
@@ -270,17 +285,10 @@ impl Agents {
         if text.is_empty() {
             return Err("the prompt is empty".to_string());
         }
-        let folder = Path::new(&folder);
-        if !self.0.projects.admits(folder) {
-            return Err(format!(
-                "{} is not a project the server knows",
-                folder.display()
-            ));
-        }
+        let folder = self.project(&folder)?;
         if self.uploads_landing() {
             return Err(UPLOADING.to_string());
         }
-        let folder = canonical(folder);
         let store = self
             .0
             .store
@@ -320,7 +328,10 @@ impl Agents {
         };
         let release = {
             let agents = self.clone();
-            Box::new(move |task: &str| agents.0.claims.release(task))
+            Box::new(move |task: &str| {
+                agents.0.claims.release(task);
+                agents.0.looks.release(task, &agents.0.sessions);
+            })
         };
         let cn = std::env::current_exe().map_err(|e| format!("cn could not find itself: {e}"))?;
         let context = Context {
@@ -427,14 +438,7 @@ impl Agents {
             run: String,
         }
         let Asked { folder, run } = parse(params)?;
-        let folder = Path::new(&folder);
-        if !self.0.projects.admits(folder) {
-            return Err(format!(
-                "{} is not a project the server knows",
-                folder.display()
-            ));
-        }
-        let folder = canonical(folder);
+        let folder = self.project(&folder)?;
         let store = self
             .0
             .store
@@ -454,11 +458,87 @@ impl Agents {
         let restored = Journal::at(dir)
             .undo(&run, &folder)
             .map_err(|e| e.to_string())?;
-        let undone = kept.undone();
+        let mut undone = kept.undone();
+        undone.note_previews(&folder);
         history.save(&undone, &folder).map_err(|e| e.to_string())?;
         self.0.feed.publish(&Event::Agent(&undone));
         drop(live);
         Ok(json!({ "run": run, "restored": restored }))
+    }
+
+    // Open the stage of one of a prompt's tasks for the user to fly around,
+    // framed on what the task placed.
+    fn preview(&self, params: &Value) -> Result<Value, String> {
+        #[derive(Deserialize)]
+        struct Asked {
+            folder: String,
+            prompt: String,
+            task: String,
+        }
+        let Asked {
+            folder,
+            prompt,
+            task,
+        } = parse(params)?;
+        let folder = self.project(&folder)?;
+        let claim = self
+            .run(&folder, &prompt)
+            .and_then(|run| run.tasks.into_iter().find(|t| t.id == task))
+            .ok_or("no such task")?
+            .claim;
+        let stage = stage::prepare(&folder, &claim)?;
+        // What a worker looks through is the server's own to close.
+        self.0.looks.give_way(&self.0.sessions)?;
+        self.0.sessions.ask(
+            "session-open",
+            json!({ "project": folder, "file": stage.file, "play": true }),
+        )?;
+        if stage.alone {
+            let framing = json!({ "names": stage.names, "yaw": 0.75, "pitch": -0.35 });
+            if let Err(e) = self.0.sessions.ask("camera-frame", framing) {
+                tracing::debug!("the preview keeps its own camera: {e}");
+            }
+        }
+        Ok(json!({ "file": stage.file }))
+    }
+
+    // Prompt `id` of the project at `folder`, live or kept.
+    fn run(&self, folder: &Path, id: &str) -> Option<RunView> {
+        let live = self
+            .live()
+            .as_ref()
+            .filter(|live| live.id == id && live.folder == folder)
+            .map(|live| lock(&live.view).clone());
+        live.or_else(|| History::at(project_dir(self.0.store.as_ref()?, folder)).find(id))
+    }
+
+    // The folder the page names, one the server knows.
+    fn project(&self, folder: &str) -> Result<PathBuf, String> {
+        let folder = Path::new(folder);
+        if self.0.projects.admits(folder) {
+            Ok(canonical(folder))
+        } else {
+            Err(format!(
+                "{} is not a project the server knows",
+                folder.display()
+            ))
+        }
+    }
+
+    // The task running now: its project, its view, and the flag a stop sets.
+    fn running(&self) -> Option<(PathBuf, TaskView, Arc<AtomicBool>)> {
+        let live = self.live();
+        let live = live.as_ref()?;
+        let view = lock(&live.view);
+        let task = view
+            .tasks
+            .iter()
+            .find(|t| t.state != State::Pending && !t.state.is_over())?;
+        Some((
+            live.folder.clone(),
+            task.clone(),
+            Arc::clone(&live.stopping),
+        ))
     }
 
     fn send(&self, run: &str, event: RunEvent) -> Result<(), String> {
@@ -535,6 +615,27 @@ impl Runs for Agents {
         answer.recv_timeout(CLAIM_WAIT).ok()
     }
 
+    fn checked(&self) {
+        if let Some((folder, task, _)) = self.running()
+            && let Err(e) = stage::refresh(&folder, &task.claim)
+        {
+            tracing::warn!("the preview could not be brought up to date: {e}");
+        }
+    }
+
+    fn look(&self, views: &[View]) -> Result<Look, String> {
+        let (folder, task, stopping) = self.running().ok_or("no task is running")?;
+        Looker {
+            sessions: &self.0.sessions,
+            looks: &self.0.looks,
+            root: &folder,
+            task: &task.id,
+            stopping: &stopping,
+            wait: look::WAIT,
+        }
+        .look(&task.claim, views)
+    }
+
     // The prompt grants it, between its other events, and so hears of it
     // before the agent does: the writes the agent makes next are answered
     // from it.
@@ -569,6 +670,7 @@ fn listed(store: &Path, folder: &Path, live: Option<&RunView>) -> Vec<RunView> {
         .filter(|run| live.is_none_or(|live| live.id != run.id))
         .map(|mut run| {
             run.undoable = run.undoable && journal.has(&run.id);
+            run.note_previews(folder);
             run
         })
         .collect()
@@ -594,6 +696,7 @@ mod tests {
 
     use concinnity_testing::TempTree;
 
+    use super::look::tests::FakeHost;
     use super::*;
     use crate::config::ToolConfig;
 
@@ -602,6 +705,7 @@ mod tests {
         project: TempTree,
         store: TempTree,
         feed: Feed,
+        host: FakeHost,
     }
 
     // No agent program, so nothing is run.
@@ -613,6 +717,7 @@ mod tests {
     fn fixture() -> Fixture {
         let project = TempTree::new();
         let store = TempTree::new();
+        let host = FakeHost::default();
         let feed = Feed::default();
         let projects = Projects::new([project.path().to_path_buf()]);
         let config = Arc::new(LiveConfig::new(ToolConfig::default(), None));
@@ -622,6 +727,7 @@ mod tests {
             projects,
             8777,
             Some(store.path().to_path_buf()),
+            host.sessions(),
         );
         let agents = Agents(Arc::new(Shared {
             finder: NOWHERE,
@@ -632,6 +738,7 @@ mod tests {
             project,
             store,
             feed,
+            host,
         }
     }
 
@@ -806,5 +913,144 @@ mod tests {
         let first = fixture.agents.next_id();
         let second = fixture.agents.next_id();
         assert!(second > first);
+    }
+
+    // Opens `task` of prompt `7` as the page does.
+    fn open(fixture: &Fixture, task: &str) -> Result<Value, String> {
+        let asked = json!({ "folder": fixture.project.path(), "prompt": "7", "task": task });
+        call(&fixture.agents, "agent/preview", &asked)
+    }
+
+    #[test]
+    fn a_kept_task_previews_its_area_until_the_area_is_gone() {
+        let fixture = fixture();
+        let folder = canonical(fixture.project.path());
+        fixture.project.write(
+            "areas/lamps/lamps.jsonl",
+            "[\"Prop\",{\"$id\":\"lamps.post\"}]\n",
+        );
+        let mut run = ran(&fixture);
+        let mut task = TaskView::pending("7.1".into(), "Lamps".into(), 1);
+        task.claim.areas = BTreeSet::from(["lamps".to_string()]);
+        task.claim.files = BTreeSet::from(["app.jsonl".to_string()]);
+        run.tasks = vec![task, TaskView::pending("7.2".into(), "Sky".into(), 1)];
+        let history = History::at(project_dir(fixture.store.path(), &folder));
+        history.save(&run, &folder).unwrap();
+        let shown = || -> Vec<bool> {
+            let runs = listed(fixture.store.path(), &folder, None);
+            runs[0].tasks.iter().map(|task| task.preview).collect()
+        };
+        assert_eq!(shown(), [true, false]);
+
+        assert_eq!(
+            open(&fixture, "7.1").unwrap()["file"],
+            ".concinnity/preview/lamps.jsonl"
+        );
+        assert_eq!(fixture.host.take_calls(), ["session-open", "camera-frame"]);
+        let taken = open(&fixture, "7.1").unwrap_err();
+        assert!(taken.contains("already open"), "{taken}");
+        assert!(fixture.host.is_open(), "the user's session is never closed");
+        assert!(open(&fixture, "7.2").unwrap_err().contains("nothing"));
+        assert_eq!(open(&fixture, "7.3").unwrap_err(), "no such task");
+
+        std::fs::remove_dir_all(fixture.project.join("areas/lamps")).unwrap();
+        assert_eq!(shown(), [false, false]);
+        fixture
+            .project
+            .write("app.jsonl", "[\"AppConfig\",{\"name\":\"arena\"}]\n");
+        assert!(open(&fixture, "7.1").unwrap_err().contains("nothing"));
+    }
+
+    // A stand-in for the agent program: it notes the token its tools take, and
+    // as the coordinator ends its turn once its plan is in.
+    #[cfg(unix)]
+    const STAND_IN: &str = r#"#!/bin/sh
+for arg in "$@"; do
+  [ "$prev" = --mcp-config ] && config="$arg"
+  prev="$arg"
+done
+case "$*" in *Read,Glob,Grep*) role=coordinator;; *) role=worker;; esac
+grep -o 'Bearer [0-9a-f]*' "$config" | cut -c8- > STORE/token.part
+mv STORE/token.part STORE/$role
+read message
+if [ $role = coordinator ]; then
+  while [ ! -f STORE/planned ]; do sleep 0.05; done
+  echo '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}'
+fi
+while read more; do :; done
+"#;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_worker_sees_its_work_and_the_session_closes_with_its_task() {
+        use crate::api::transport::server::{Executor, Reply};
+        use concinnity_testing::eventually;
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = fixture();
+        fixture
+            .project
+            .write("app.jsonl", "[\"AppConfig\",{\"name\":\"arena\"}]\n");
+        let store = fixture.store.path().to_string_lossy().into_owned();
+        let program = fixture
+            .store
+            .write("agent.sh", STAND_IN.replace("STORE", &store));
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let config = ToolConfig {
+            claude_path: Some(program),
+            ..ToolConfig::default()
+        };
+        let agents = Agents(Arc::new(Shared {
+            config: Arc::new(LiveConfig::new(config, None)),
+            finder: Finder {
+                find: |path| {
+                    Some(locate::Found {
+                        path: path?.to_path_buf(),
+                        version: "1".into(),
+                    })
+                },
+                login: |_| locate::Login::In {
+                    method: "test".into(),
+                },
+            },
+            ..Arc::into_inner(fixture.agents.0).unwrap()
+        }));
+        // What `role`'s program calls with the token it was given.
+        let called = |role: Role, tool: &str, arguments: Value| -> Value {
+            let noted = fixture.store.join(role.name());
+            eventually("the agent notes its token", || noted.exists().then_some(()));
+            let token = std::fs::read_to_string(noted).unwrap();
+            assert_eq!(agents.admits(token.trim()), Some(role));
+            let (sender, answer) = channel();
+            AgentCalls {
+                runs: agents.clone(),
+                role,
+            }
+            .call(
+                tool,
+                arguments.as_object().cloned().unwrap(),
+                Reply::new(move |result| sender.send(result).unwrap()),
+            );
+            answer.recv().unwrap()
+        };
+
+        let asked = json!({ "folder": fixture.project.path(), "text": "lamps" });
+        let run = call(&agents, "agent/prompt", &asked).unwrap()["run"].clone();
+        let task = json!({ "title": "Lamps", "brief": "some", "new_areas": ["lamps"] });
+        let planned = called(Role::Coordinator, "plan", json!({ "tasks": [task] }));
+        assert_eq!(planned["isError"], false, "{planned}");
+        fixture.store.write("planned", "");
+
+        let look = called(Role::Worker, "look", json!({ "views": ["top"] }));
+        assert_eq!(look["isError"], false, "{look}");
+        assert_eq!(look["content"][0]["type"], "text");
+        assert_eq!(look["content"][1]["mimeType"], "image/png");
+        assert!(fixture.host.is_open());
+
+        call(&agents, "agent/stop", &json!({ "run": run })).unwrap();
+        eventually("the prompt ends", || {
+            agents.folder().is_none().then_some(())
+        });
+        assert!(!fixture.host.is_open());
     }
 }

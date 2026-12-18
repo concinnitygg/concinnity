@@ -3,6 +3,9 @@
 // change, so an older copy never replaces a newer one. A run is one prompt: a
 // coordinator that plans its tasks, and the tasks, run one at a time.
 
+import { TAKEN } from "../views/play";
+import type { SessionStatus } from "./feed";
+
 export type RunState =
   | "starting"
   | "pending"
@@ -64,6 +67,8 @@ export interface TaskView {
   claim: Claim;
   elsewhere: string[];
   elsewhere_count: number;
+  // Whether it has an area to preview; absent in a record from before previews.
+  preview?: boolean;
 }
 
 // One run, as the server reports it.
@@ -189,6 +194,20 @@ export function liveStep(run: RunView): string {
 // Whether a run shows a card for each task: only when there are several.
 export function showsCards(run: RunView): boolean {
   return (run.tasks?.length ?? 0) > 1;
+}
+
+// The task a run's own line previews: its only one, as several each have a
+// card with a button.
+export function lineTask(run: RunView): TaskView | null {
+  const tasks = run.tasks ?? [];
+  return tasks.length === 1 && tasks[0].preview ? tasks[0] : null;
+}
+
+// Why no preview can open now, or null when one can: the server closes a
+// worker's look to make way for it.
+export function previewBlocked(session: SessionStatus | null): string | null {
+  if (!session) return "Waiting for the server";
+  return session.open && !session.look ? TAKEN : null;
 }
 
 // What a run has cost, as a person reads it.

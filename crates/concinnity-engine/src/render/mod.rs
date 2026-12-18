@@ -26,6 +26,7 @@ pub mod config;
 pub mod decal;
 pub mod depth;
 pub mod draw_list;
+pub mod drawn_bounds;
 pub mod environment;
 pub mod frame;
 pub mod fullscreen;

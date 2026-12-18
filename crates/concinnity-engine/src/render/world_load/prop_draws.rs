@@ -10,6 +10,7 @@ use crate::ecs::{Entity, MaterialHandle, PipelineContext};
 use crate::gfx::render_types::DrawIndex;
 use crate::protocol::PickIndex;
 use crate::render::draw_list::{self, DrawListData, LoadedMesh, RoomGeometry};
+use crate::render::drawn_bounds::InstancedBounds;
 use crate::render::environment::terrain::LoadedTerrain;
 use crate::render::frame::extract::PickCandidate;
 use crate::render::material_entry::MaterialEntry;
@@ -42,7 +43,8 @@ pub fn assemble_prop_draws(
     pick_candidates: &mut Vec<PickCandidate>,
 ) -> Option<DrawListData> {
     // Drained before taking prop references because a drain shifts the column.
-    let instanced_props = ctx.drain::<InstancedProp>();
+    let (instanced_ids, instanced_props): (Vec<Option<AssetId>>, Vec<InstancedProp>) =
+        ctx.drain_with_ids::<InstancedProp>().into_iter().unzip();
 
     // The PropInstance marker enumerates the props in Prop order. Transform
     // does not: a SkyRotation pivot carries one without drawing anything.
@@ -76,6 +78,7 @@ pub fn assemble_prop_draws(
         texture_count: inputs.texture_count,
         material_map: inputs.material_map,
     })?;
+    ctx.insert_resource(instanced_bounds(&instanced_ids, &instanced_props, &data));
 
     // A shipped runtime never has a PickIndex: capture each prop's pick
     // candidate only for the editor, so the frame step can refresh the index
@@ -99,12 +102,36 @@ pub fn assemble_prop_draws(
     Some(data)
 }
 
+// The box around the cluster of each instanced prop with an asset id. A prop with no mesh or no
+// instances has no cluster; the rest have one each, in order.
+fn instanced_bounds(
+    ids: &[Option<AssetId>],
+    props: &[InstancedProp],
+    data: &DrawListData,
+) -> InstancedBounds {
+    let baked = ids
+        .iter()
+        .zip(props)
+        .filter(|(_, prop)| prop.mesh.is_some() && !prop.instances.is_empty());
+    InstancedBounds(
+        baked
+            .zip(&data.instanced_clusters)
+            .filter_map(|((&id, _), cluster)| {
+                Some((id?, (cluster.cluster_bb_min, cluster.cluster_bb_max)))
+            })
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::components::{InstanceTransform, Prop};
     use crate::ecs::{MeshHandle, World};
     use crate::gfx::mesh_payload::Vertex;
+    use crate::render::backend::SceneHost;
+    use crate::render::backend::recording::recording_backend;
+    use crate::render::drawn_bounds::Drawn;
     use crate::render::frame::extract::FrameExtractor;
     use crate::render::frame::snapshot::RenderSnapshot;
     use crate::test_support::vertex;
@@ -165,21 +192,38 @@ mod tests {
     #[test]
     fn an_instanced_prop_bakes_into_one_cluster_and_is_drained() {
         let mut world = placed_quad();
-        world.push(InstancedProp {
-            mesh: Some(MeshHandle::new(0)),
-            instances: (0..3)
-                .map(|i| InstanceTransform {
-                    position: [i as f32 * 2.0, 0.0, 0.0],
-                    rotation_deg: [0.0; 3],
-                    scale: [1.0; 3],
-                })
-                .collect(),
-            ..Default::default()
-        });
+        const ROW: AssetId = AssetId(9);
+        world.push_identified(AssetId(8), InstancedProp::default());
+        world.push_identified(
+            ROW,
+            InstancedProp {
+                mesh: Some(MeshHandle::new(0)),
+                instances: (0..3)
+                    .map(|i| InstanceTransform {
+                        position: [i as f32 * 2.0, 0.0, 0.0],
+                        rotation_deg: [0.0; 3],
+                        scale: [1.0; 3],
+                    })
+                    .collect(),
+                ..Default::default()
+            },
+        );
         let data = assemble(&mut world, &mut Vec::new());
         assert_eq!(data.instanced_clusters.len(), 1, "one mesh, one cluster");
         assert_eq!(data.draw_objects.len(), 1, "only the prop draws on its own");
         assert_eq!(world.context().query::<InstancedProp>().count(), 0);
+        assert_eq!(
+            world.resource::<InstancedBounds>().unwrap().0,
+            [(ROW, ([0.0; 3], [5.0, 0.0, 1.0]))],
+            "the empty one has no box"
+        );
+        let (_, backend) = recording_backend();
+        let backend = backend.with_scene();
+        assert_eq!(
+            Drawn::of(&mut world, ROW).world_bounds(backend.scene().unwrap()),
+            Some(([0.0; 3], [5.0, 0.0, 1.0])),
+            "its box outlives its entity"
+        );
     }
 
     // Under the editor's PickIndex each prop becomes a pick candidate, and the

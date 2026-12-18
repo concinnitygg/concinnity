@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 
 use concinnity_cook::Diagnostic;
 use concinnity_cook::authoring::world::{duplicate_id_message, entry_handles, parse_world_lines};
-use concinnity_cook::build_only::include::{BrokenInclude, is_include, with_includes_lenient};
+use concinnity_cook::build_only::include::{
+    BrokenInclude, SourcedEntry, is_include, with_includes_lenient,
+};
 use concinnity_host::store::source::resolve;
 
 /// A validation error, with where the asset it names is written when that is
@@ -211,6 +213,24 @@ fn includes(file: &Path, root: &Path) -> HashSet<PathBuf> {
             std::fs::canonicalize(resolve(path, sourced.root.as_deref())).ok()
         })
         .collect()
+}
+
+/// Every entry of the file at `path` and of those it includes, read from
+/// `root`. An `Include` that does not resolve is left out, for a check to
+/// report.
+///
+/// # Errors
+///
+/// When the file cannot be read, or a line of it is no entry.
+pub(crate) fn sourced(path: &Path, root: Option<&Path>) -> std::io::Result<Vec<SourcedEntry>> {
+    let text = std::fs::read_to_string(path)?;
+    let lines = parse_world_lines(&text).map_err(|e| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{}: {e}", path.display()),
+        )
+    })?;
+    Ok(with_includes_lenient(lines, Some(path), root).0)
 }
 
 #[cfg(test)]

@@ -98,6 +98,7 @@ pub(super) fn step(tool: &str, input: &Value, folder: &Path) -> String {
             _ => "Reading the docs".to_string(),
         },
         "check" => "Checking the project".to_string(),
+        "look" => "Looking at the result".to_string(),
         "plan" => "Planning the work".to_string(),
         "claim" => "Claiming more".to_string(),
         "ask" => "Asking you".to_string(),

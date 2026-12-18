@@ -59,8 +59,13 @@ impl ApiHook {
         Arc::clone(&self.shared)
     }
 
-    // Watch the .jsonl file the handle names.
+    // Watch the .jsonl file the world is built from.
     pub(crate) fn with_world_path(mut self, path: impl Into<std::path::PathBuf>) -> Self {
+        let path = path.into();
+        self.shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .world_path = Some(path.clone());
         self.reload = self.reload.with_world_path(path);
         self
     }
