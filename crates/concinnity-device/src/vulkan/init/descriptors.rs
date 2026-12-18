@@ -45,7 +45,7 @@ pub(super) fn build_descriptors(
 ) -> RenderResult<Descriptors> {
     let global_set_layout = create_descriptor_set_layout(&gpu.hw.device, &global_set())?;
     let shadow_views = u32::saturating_from(render_types::NUM_SHADOW_CASCADES)
-        + bindings.spot_shadow.count()
+        + u32::saturating_from(bindings.spot_shadow.slices.len())
         + u32::from(bindings.shadow.far.is_some());
     let descriptor_pool = create_descriptor_pool(gpu, pool, bindings.shadow, shadow_views)?;
     let global_sets = write_global_sets(gpu, &global_set_layout, &descriptor_pool, bindings)?;

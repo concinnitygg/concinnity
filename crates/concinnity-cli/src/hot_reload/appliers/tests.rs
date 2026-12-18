@@ -14,7 +14,8 @@ use concinnity_engine::render::frame::queues::{
 use concinnity_engine::render::live_preview::draw;
 use concinnity_engine::render::slots::render_slots::RenderSlots;
 use concinnity_engine::render::world_load::source_maps::{
-    MeshSourceMap, ProceduralMeshSourceEntry, ProceduralMeshSourceMap, TextureSourceMap,
+    MeshSourceMap, ProceduralMeshSourceEntry, ProceduralMeshSourceMap, SkinnedMeshSourceMap,
+    TextureSourceMap,
 };
 use concinnity_engine::resource::MaterialTable;
 use concinnity_engine::settings::system::{SettingsSlot, SettingsState};
@@ -46,6 +47,14 @@ fn each_live_type_routes_to_its_applier() {
         RegisteredType::File,
         RegisteredType::Texture,
         RegisteredType::Model,
+        RegisteredType::PointLight,
+        RegisteredType::SpotLight,
+        RegisteredType::RectAreaLight,
+        RegisteredType::SkinnedMesh,
+        RegisteredType::Animation,
+        RegisteredType::AnimationGraph,
+        RegisteredType::Behavior,
+        RegisteredType::Variables,
     ] {
         assert!(
             adder(ty).is_some() && remover(ty).is_none(),
@@ -245,6 +254,7 @@ fn a_mesh_no_draw_shows_has_nothing_to_regenerate() {
         assets,
         sources: Some(Sources {
             files: &mut files,
+            skinned: &mut SkinnedMeshSourceMap::new(),
             procedural: &mut map,
             textures: &mut TextureSourceMap::new(),
         }),
@@ -459,6 +469,7 @@ fn a_removed_prop_leaves_the_mesh_draw_lists() {
         assets: &[],
         sources: Some(Sources {
             files: &mut files,
+            skinned: &mut SkinnedMeshSourceMap::new(),
             procedural: &mut procedural,
             textures: &mut TextureSourceMap::new(),
         }),

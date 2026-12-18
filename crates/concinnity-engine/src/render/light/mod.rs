@@ -5,6 +5,7 @@
 pub(crate) mod area;
 #[cfg(test)]
 mod bench;
+pub mod capacity;
 pub(crate) mod cluster_range;
 pub(crate) mod directional;
 pub mod lights;

@@ -252,14 +252,16 @@ impl AssetHotReloadState {
     }
 
     // Subscribe the watcher to any folder a save of the world file added an
-    // include, a story source or a texture's image in.
+    // include, a story source, a texture's image or a skinned mesh's file in.
     pub(crate) fn watch_world_dirs(&mut self) {
         if let (Some(watch), Some(path)) = (self.watcher.as_mut(), self.world_jsonl_path.as_deref())
         {
             let root = crate::project::content_root();
             watch.track(world_files(path, root.as_deref()));
             let root = root.unwrap_or_else(|| PathBuf::from("."));
-            watch.add(self.map.watch_dirs(&root).into_iter().collect());
+            let mut dirs = self.map.watch_dirs(&root);
+            dirs.extend(self.skinned_meshes.watch_dirs(&root));
+            watch.add(dirs.into_iter().collect());
         }
     }
 

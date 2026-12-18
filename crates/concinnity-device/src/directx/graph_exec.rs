@@ -784,8 +784,7 @@ impl DxContext {
                 .filter(|_| !self.shadow.dsvs.is_empty())
                 .map(|s| (&s.resource, SAMPLED)),
             // The spot array rests sampled exactly like the cascades. Only
-            // imported when the world has shadowed spots, so the `dsvs` filter
-            // matches the graph gate.
+            // imported when the world has shadowed spots, which have `dsvs`.
             "spot_shadow_map" => self
                 .spot_shadow
                 .resource

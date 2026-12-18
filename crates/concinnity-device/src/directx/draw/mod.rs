@@ -392,15 +392,18 @@ impl DxContext {
     }
 }
 
-// One-shot upload of a per-scene record list into its static storage buffer.
-// Sibling of `upload_light_uniforms`: same Map / copy / Unmap path, run once at
-// init for buffers that are never rewritten per frame (the local-light list and
-// the spot shadow projections). `label` names the buffer in the error.
+// Write a per-scene record list into its storage buffer, which has room for
+// `records`, at init and when the lights change. Sibling of
+// `upload_light_uniforms`: same Map / copy / Unmap path, with the GPU drained.
+// An empty list leaves the buffer untouched. `label` names it in the error.
 pub(super) fn upload_static_records<T: Copy>(
     buffer: &ID3D12Resource,
     records: &[T],
     label: &str,
 ) -> RenderResult<()> {
+    if records.is_empty() {
+        return Ok(());
+    }
     let bytes = size_of_val(records);
     let mut ptr = std::ptr::null_mut::<std::ffi::c_void>();
     // SAFETY: the resource is a live CPU-visible buffer, and the out-parameter is a live local that

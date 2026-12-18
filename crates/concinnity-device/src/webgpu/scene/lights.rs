@@ -1,12 +1,13 @@
 //! The per-light tables the main pass indexes: the local lights, the area
-//! lights' extents and the shadowed spots' projections, sized once from the
-//! world's lights and rewritten in place when they move, and the area lights'
-//! lookup tables, stored as half floats since a browser filters no 32-bit
+//! lights' extents and the shadowed spots' projections, sized once for the
+//! capacity init asks for and rewritten in place when the lights change, and
+//! the area lights' lookup tables, stored as half floats since a browser filters no 32-bit
 //! float texture without a feature.
 
 use concinnity_core::math::{f16_bits, saturating_u32};
 use concinnity_engine::gfx::render_types::{AreaLightData, GpuLight, SpotShadowData};
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::light::capacity::LightCapacity;
 use concinnity_engine::render::light::lights::LightData;
 use concinnity_engine::render::light::ltc::{LTC_LUT_SIZE, magnitude_texels, matrix_texels};
 
@@ -17,15 +18,7 @@ pub(super) struct LightTables {
     pub(super) spot: wgpu::Buffer,
     pub(super) ltc_matrix: wgpu::TextureView,
     pub(super) ltc_magnitude: wgpu::TextureView,
-    counts: Counts,
-}
-
-// How many of each kind of light the tables hold.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Counts {
-    local: usize,
-    area: usize,
-    spot: usize,
+    capacity: LightCapacity,
 }
 
 /// The world's lights, as a scene starts with them.
@@ -36,12 +29,24 @@ pub(super) struct Lights<'a> {
 }
 
 impl LightTables {
-    /// The tables for `lights`, uploaded through `queue`.
-    pub(super) fn new(device: &wgpu::Device, queue: &wgpu::Queue, lights: &Lights<'_>) -> Self {
+    /// The tables for `lights` with room for `capacity`, uploaded through
+    /// `queue`.
+    pub(super) fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        lights: &Lights<'_>,
+        capacity: LightCapacity,
+    ) -> Self {
         Self {
-            local: table(device, queue, "local lights", lights.local),
-            area: table(device, queue, "area lights", lights.area),
-            spot: table(device, queue, "spot shadows", lights.spot),
+            local: table(device, queue, "local lights", lights.local, capacity.local),
+            area: table(device, queue, "area lights", lights.area, capacity.area),
+            spot: table(
+                device,
+                queue,
+                "spot shadows",
+                lights.spot,
+                capacity.spot_slices,
+            ),
             ltc_matrix: lookup_table(
                 device,
                 queue,
@@ -54,36 +59,21 @@ impl LightTables {
                 wgpu::TextureFormat::Rg16Float,
                 magnitude_texels(),
             ),
-            counts: Counts {
-                local: lights.local.len(),
-                area: lights.area.len(),
-                spot: lights.spot.len(),
-            },
+            capacity,
         }
     }
 
-    /// The shadowed spot lights the tables were built with.
-    pub(super) fn spot_count(&self) -> usize {
-        self.counts.spot
-    }
-
-    /// Rewrite the tables in place from `data`, which holds the same lights in
-    /// the same order as they were built from.
+    /// Rewrite the tables in place from `data`.
     ///
     /// # Errors
     ///
-    /// Returns an error, writing nothing, if `data` holds a different count of
-    /// any kind of light.
+    /// Returns an error, writing nothing, if they have no room for `data`.
     pub(super) fn rewrite(&self, queue: &wgpu::Queue, data: &LightData) -> RenderResult<()> {
-        let counts = Counts {
-            local: data.lights.len(),
-            area: data.area_lights.len(),
-            spot: data.spot_shadows.len(),
-        };
-        if counts != self.counts {
+        if !self.capacity.holds(data) {
             return Err(RenderError::Other(format!(
-                "WebGPU: the light tables hold {:?}, not {counts:?}",
-                self.counts
+                "WebGPU: the light tables have room for {:?}, not {:?}",
+                self.capacity,
+                LightCapacity::of(data)
             )));
         }
         queue.write_buffer(&self.local, 0, bytemuck::cast_slice(&data.lights));
@@ -93,17 +83,18 @@ impl LightTables {
     }
 }
 
-// A storage table holding `records`, with room for one where there are none,
-// since WebGPU binds no empty buffer; a buffer starts zeroed.
+// A storage table holding `records` with room for `capacity`, and for one at
+// least, since WebGPU binds no empty buffer; a buffer starts zeroed.
 fn table<T: bytemuck::NoUninit>(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     label: &str,
     records: &[T],
+    capacity: usize,
 ) -> wgpu::Buffer {
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
-        size: (records.len().max(1) * size_of::<T>()) as u64,
+        size: (capacity.max(records.len()).max(1) * size_of::<T>()) as u64,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | super::READ_BACK,
         mapped_at_creation: false,
     });
@@ -167,8 +158,8 @@ mod tests {
         assert_eq!(half_floats(&[1.0, -2.0]), [0x3C00, 0xC000]);
     }
 
-    // A rewrite replaces the records in place, refusing another count of any
-    // kind of light; an empty table still binds one record.
+    // A rewrite replaces the records in place with as many as there is room
+    // for, refusing more of any kind; an empty table still binds one record.
     #[test]
     fn a_rewrite_replaces_the_records_on_gpu() {
         let Some(gpu) = crate::webgpu::headless_or_skip() else {
@@ -186,30 +177,39 @@ mod tests {
                 area: &[AreaLightData::ZERO; 2],
                 spot: &[SpotShadowData::ZERO],
             },
+            LightCapacity {
+                local: 2,
+                area: 2,
+                spot_slices: 1,
+            },
         );
-        assert_eq!(tables.spot_count(), 1);
-        let empty = table::<AreaLightData>(&gpu.device, &gpu.queue, "empty", &[]);
+        let empty = table::<AreaLightData>(&gpu.device, &gpu.queue, "empty", &[], 0);
         assert_eq!(empty.size(), size_of::<AreaLightData>() as u64);
         let moved = |lights| LightData {
             lights,
             spot_shadows: vec![SpotShadowData::ZERO],
             area_lights: vec![AreaLightData::ZERO; 2],
         };
-        assert!(tables.rewrite(&gpu.queue, &moved(Vec::new())).is_err());
         assert!(
             tables
-                .rewrite(&gpu.queue, &moved(vec![light(3.0), light(3.0)]))
+                .rewrite(&gpu.queue, &moved(vec![light(3.0); 3]))
                 .is_err()
         );
-        let fewer_areas = LightData {
-            area_lights: Vec::new(),
-            ..moved(vec![light(2.0)])
+        let more_areas = LightData {
+            area_lights: vec![AreaLightData::ZERO; 3],
+            ..moved(vec![light(3.0)])
         };
-        assert!(tables.rewrite(&gpu.queue, &fewer_areas).is_err());
+        assert!(tables.rewrite(&gpu.queue, &more_areas).is_err());
+        let more_spots = LightData {
+            spot_shadows: vec![SpotShadowData::ZERO; 2],
+            ..moved(vec![light(3.0)])
+        };
+        assert!(tables.rewrite(&gpu.queue, &more_spots).is_err());
+        let added = [light(2.0), light(4.0)];
         tables
-            .rewrite(&gpu.queue, &moved(vec![light(2.0)]))
-            .expect("the same count");
-        let size = size_of::<GpuLight>() as u64;
+            .rewrite(&gpu.queue, &moved(added.to_vec()))
+            .expect("there is room");
+        let size = size_of_val(&added) as u64;
         let encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -219,6 +219,6 @@ mod tests {
             |encoder, readback| encoder.copy_buffer_to_buffer(&tables.local, 0, readback, 0, size),
             size,
         );
-        assert_eq!(bytes, bytemuck::bytes_of(&light(2.0)));
+        assert_eq!(bytes, bytemuck::cast_slice::<_, u8>(&added));
     }
 }

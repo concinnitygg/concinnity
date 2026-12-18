@@ -72,10 +72,6 @@ use concinnity_core::fanout::{FanOut, Lent, Pooled};
 /// [`with_pool`](BehaviorSystem::with_pool) and somewhere to keep state
 /// through [`with_store`](BehaviorSystem::with_store).
 #[derive(Debug, Default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent once-per-world latches"
-)]
 pub struct BehaviorSystem {
     programs: Vec<Program>,
     // Parallel to `programs`.
@@ -116,9 +112,10 @@ pub struct BehaviorSystem {
     // Fixed ticks run so far; elapsed simulated time is this times the tick
     // length, so behavior clocks advance with the simulation, not the wall.
     sim_ticks: u64,
-    // Instances present before the first tick are the world's initial
-    // population, so `spawned` does not fire for them.
-    populated: bool,
+    // Whether each program has run a tick. The entities a program matches on
+    // its first are its initial population, so `spawned` does not fire for
+    // them. Parallel to `programs`.
+    populated: Vec<bool>,
     // Per-worker evaluation state, grown to the scheduler's width on the first
     // fanned-out tick and reused thereafter so steady-state allocations stay
     // flat. A tick kept on the calling thread uses the first.
@@ -290,6 +287,14 @@ impl BehaviorSystem {
         );
 
         self.vars = resolve::carry_vars(&self.var_table, &self.vars, &resolved.var_table);
+        let mut populated = Vec::new();
+        populated.resize(resolved.programs.len(), false);
+        for (next, &ran) in moved.iter().zip(&self.populated) {
+            if let Some(next) = *next {
+                populated[next] = ran;
+            }
+        }
+        self.populated = populated;
         self.instances = carried.instances;
         self.programs = resolved.programs;
         self.var_table = resolved.var_table;
@@ -388,8 +393,11 @@ impl BehaviorSystem {
                     j += 1;
                     continue;
                 }
-                let mut instance =
-                    Instance::new(Some(*entity), program.local_inits.clone(), self.populated);
+                let mut instance = Instance::new(
+                    Some(*entity),
+                    program.local_inits.clone(),
+                    self.populated[i],
+                );
                 instance.last_value = baselines[i];
                 self.instances[i].push(instance);
             }
@@ -415,7 +423,7 @@ impl BehaviorSystem {
         let mut snapshot = core::mem::take(&mut self.snapshot);
         self.gather(ctx, &mut snapshot);
         self.resync_instances(&snapshot, frame);
-        self.populated = true;
+        self.populated.fill(true);
 
         // Fire decisions run against this tick's starting values, so a `set`
         // here is seen by variable-source behaviors next tick and chains

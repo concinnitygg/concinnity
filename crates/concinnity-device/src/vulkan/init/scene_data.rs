@@ -21,20 +21,15 @@ use crate::vulkan::texture::upload_float_lut;
 pub(super) fn build_area_lights(
     gpu: &InitGpu<'_>,
     area_lights: &[AreaLightData],
+    capacity: usize,
 ) -> RenderResult<AreaLightState> {
     let hw = gpu.hw;
-    let area_light_data = if area_lights.is_empty() {
-        vec![AreaLightData::ZERO]
-    } else {
-        area_lights.to_vec()
-    };
-    let area_light_size = size_of_val(area_light_data.as_slice()) as u64;
     let buffer = hw.alloc.create_buffer(
-        area_light_size,
+        (capacity.max(1) * size_of::<AreaLightData>()) as u64,
         vk::BufferUsageFlags::STORAGE_BUFFER,
         vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
     )?;
-    upload_static_records(&buffer, &area_light_data);
+    upload_static_records(&buffer, area_lights);
     let ltc_size = u32::saturating_from(ltc::LTC_LUT_SIZE);
     let ltc_upload = gpu.upload();
     let ltc_matrix = upload_float_lut(&ltc_upload, ltc_size, 4, ltc::matrix_texels())?;
@@ -50,6 +45,7 @@ pub(super) fn build_area_lights(
 pub(super) struct SceneInputs<'a> {
     pub(super) world: &'a SceneData<'a>,
     pub(super) local_lights: &'a [GpuLight],
+    pub(super) local_light_capacity: usize,
     pub(super) light_uniforms: &'a LightUniforms,
 }
 
@@ -68,6 +64,7 @@ pub(super) fn build_scene_resources(
     let SceneInputs {
         world,
         local_lights,
+        local_light_capacity,
         light_uniforms,
     } = inputs;
     let (device, alloc, graphics_queue) = (&hw.device, &hw.alloc, hw.graphics_queue);
@@ -100,9 +97,8 @@ pub(super) fn build_scene_resources(
 
     let view_ubo_size = size_of::<crate::vulkan::draw::ViewUniforms>() as u64;
     let light_ubo_size = size_of::<LightUniforms>() as u64;
-    // The local-light SSBO, written once; an empty scene gets a 1-element
-    // placeholder.
-    let local_light_size = (local_lights.len().max(1) * size_of::<GpuLight>()) as u64;
+    // The local-light SSBO, never empty.
+    let local_light_size = (local_light_capacity.max(1) * size_of::<GpuLight>()) as u64;
 
     let mut view_ubo_buffers = Vec::with_capacity(frames);
     for _ in 0..frames {
@@ -149,7 +145,7 @@ pub(super) fn build_scene_resources(
         canopy_buffers.push(ubo);
     }
     let canopy_tables = crate::vulkan::canopy::CanopyTables::new(alloc, frames)?;
-    // Static per-scene local-light SSBO; uploaded once below, never per-frame.
+    // Per-scene local-light SSBO, written below and when the lights change.
     let local_light_buffer = alloc.create_buffer(
         local_light_size,
         vk::BufferUsageFlags::STORAGE_BUFFER,
@@ -159,7 +155,6 @@ pub(super) fn build_scene_resources(
     for ubo in &light_ubo_buffers {
         upload_light_uniforms(ubo, light_uniforms);
     }
-    // Empty scene keeps the 1-element placeholder (nothing copied in).
     upload_static_records(&local_light_buffer, local_lights);
 
     // Clustered binning. Built whatever the world declares: the forward shaders

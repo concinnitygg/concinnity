@@ -142,23 +142,21 @@ fn build_far_shadow(
     })
 }
 
-// Spot shadows reuse the cascade pass's formats and set layout. Built even
-// with no shadowed spot, so the main pass's bindings 12 and 13 are valid.
+// Spot shadows with room for `slices`, of which `spot_shadows` fill the first.
+// They reuse the cascade pass's formats and set layout, and are built even
+// with no room, so the main pass's bindings 12 and 13 are valid.
 pub(super) fn build_spot_shadow(
     gpu: &InitGpu<'_>,
     shadow: &ShadowState,
     spot_shadows: &[SpotShadowData],
+    slices: usize,
 ) -> RenderResult<SpotShadowState> {
     let hw = gpu.hw;
-    // Spot shadow map array: one layer per shadow-casting spot, at a quarter
+    // Spot shadow map array: one layer per slice, at a quarter
     // the cascade resolution (a spot slice covers a single cone, not a
-    // view-frustum slab). No shadowed spot yields the 1x1 fallback.
+    // view-frustum slab). No slice yields the 1x1 fallback.
     let slice_size = render_types::spot_shadow_slice_size(shadow.map_size);
-    let map = create_shadow_map_array(
-        &gpu.upload(),
-        slice_size,
-        u32::saturating_from(spot_shadows.len()),
-    )?;
+    let map = create_shadow_map_array(&gpu.upload(), slice_size, u32::saturating_from(slices))?;
     crate::vulkan::draw::spot_shadow::build_spot_shadow(
         crate::vulkan::draw::spot_shadow::SpotShadowBuild {
             alloc: &hw.alloc,
@@ -169,6 +167,7 @@ pub(super) fn build_spot_shadow(
             set_layout: shadow.global_set_layout.handle(),
             slice_size,
             spot_shadows,
+            slices,
         },
     )
 }

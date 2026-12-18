@@ -95,6 +95,7 @@ impl WebGpuContext {
                 local_lights: &init.local_lights,
                 spot_shadows: &init.spot_shadows,
                 area_lights: &init.area_lights,
+                light_capacity: init.light_capacity,
                 background: init.graphics.background.color,
                 environment: init.media.env_map_bytes,
                 sky: init.media.env_map_background,
@@ -372,10 +373,6 @@ impl SettingsTarget for WebGpuContext {
 impl DecalPass for WebGpuContext {}
 impl EmitterPass for WebGpuContext {}
 impl LightTables for WebGpuContext {
-    fn spot_slice_count(&self) -> usize {
-        self.scene.as_ref().map_or(0, SceneRenderer::spot_count)
-    }
-
     fn rewrite_light_tables(&mut self, data: &LightData) -> RenderResult<()> {
         let queue = &self.queue;
         self.scene

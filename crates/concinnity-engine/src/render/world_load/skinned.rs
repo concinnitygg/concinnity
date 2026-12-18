@@ -22,7 +22,7 @@ use crate::protocol::PickIndex;
 use crate::render::draw_list::append_lod_slices;
 use crate::render::frame::extract::PickCandidate;
 use crate::render::material_entry::{MaterialEntry, resolve_material_slots};
-use crate::resource::SkinnedMeshTable;
+use crate::resource::{ResourceEntry, SkinnedMeshTable};
 use crate::simulation::animation::character_shape;
 use crate::simulation::animation::skeleton::{Skeleton, blend_skin_matrices};
 use crate::simulation::animation::skinned_mesh_map::{
@@ -71,31 +71,10 @@ pub fn decode_skinned(
     let mut blob_indices = Vec::with_capacity(table.0.len());
     let mut name_index: HashMap<AssetId, SkinnedMeshHandle> = HashMap::new();
     for (index, entry) in table.0.iter().enumerate() {
-        let handle = SkinnedMeshHandle::new(u32::saturating_from(index));
-        let (name_id, mesh): (u32, SkinnedMesh) = postcard::from_bytes(&entry.data_bytes)
-            .map_err(|e| format!("SkinnedMesh handle {index} baked data failed to decode: {e}"))?;
-        let name_id = AssetId(name_id);
-        name_index.insert(name_id, handle);
-        let locator = entry
-            .payload
-            .clone()
-            .ok_or_else(|| format!("SkinnedMesh handle {index} has no compiled payload"))?;
-        blob_indices.push(locator.blob_index);
-        let bytes = ctx
-            .read_payload(&locator)
-            .map_err(|e| format!("failed to read SkinnedMesh handle {index} payload: {e}"))?;
-        let payload = mesh_payload::deserialize_skinned_with_lods(bytes)
-            .map_err(|e| format!("malformed SkinnedMesh payload: {e}"))?;
-        geometry.push(SkinnedGeometry {
-            handle,
-            name_id,
-            mesh,
-            vertices: payload.vertices,
-            indices: payload.indices,
-            joint_defs: payload_joints_to_defs(payload.joints),
-            morphs: payload.morphs,
-            lod_alternates: payload.lods,
-        });
+        let (decoded, blob_index) = decode_entry(ctx, index, entry)?;
+        name_index.insert(decoded.name_id, decoded.handle);
+        blob_indices.push(blob_index);
+        geometry.push(decoded);
     }
     ctx.insert_resource(SkinnedMeshNameIndex(name_index));
     ctx.insert_resource(SkinnedMeshSkinIndex(
@@ -105,6 +84,56 @@ pub fn decode_skinned(
         geometry.iter().map(|g| g.morphs.names.clone()).collect(),
     ));
     Ok((geometry, blob_indices))
+}
+
+/// Decode the skinned mesh at `handle` alone, publishing nothing.
+///
+/// # Errors
+///
+/// Returns an error if the world has no such mesh, or its record or payload
+/// fails to decode.
+pub fn decode_skinned_mesh(
+    ctx: &mut PipelineContext<'_>,
+    handle: SkinnedMeshHandle,
+) -> Result<SkinnedGeometry, String> {
+    let index = handle.index();
+    let entry = ctx
+        .resource::<SkinnedMeshTable>()
+        .and_then(|table| table.0.get(index))
+        .cloned()
+        .ok_or_else(|| format!("no SkinnedMesh at handle {index}"))?;
+    decode_entry(ctx, index, &entry).map(|(geometry, _)| geometry)
+}
+
+// The geometry of the table's `entry` at `index`, and the blob its payload
+// came from.
+fn decode_entry(
+    ctx: &mut PipelineContext<'_>,
+    index: usize,
+    entry: &ResourceEntry,
+) -> Result<(SkinnedGeometry, u32), String> {
+    let (name_id, mesh): (u32, SkinnedMesh) = postcard::from_bytes(&entry.data_bytes)
+        .map_err(|e| format!("SkinnedMesh handle {index} baked data failed to decode: {e}"))?;
+    let locator = entry
+        .payload
+        .clone()
+        .ok_or_else(|| format!("SkinnedMesh handle {index} has no compiled payload"))?;
+    let bytes = ctx
+        .read_payload(&locator)
+        .map_err(|e| format!("failed to read SkinnedMesh handle {index} payload: {e}"))?;
+    let payload = mesh_payload::deserialize_skinned_with_lods(bytes)
+        .map_err(|e| format!("malformed SkinnedMesh payload: {e}"))?;
+    let geometry = SkinnedGeometry {
+        handle: SkinnedMeshHandle::new(u32::saturating_from(index)),
+        name_id: AssetId(name_id),
+        mesh,
+        vertices: payload.vertices,
+        indices: payload.indices,
+        joint_defs: payload_joints_to_defs(payload.joints),
+        morphs: payload.morphs,
+        lod_alternates: payload.lods,
+    };
+    Ok((geometry, locator.blob_index))
 }
 
 /// One skinned mesh's template: what its posed entity and rig are built from.
@@ -149,6 +178,8 @@ pub struct SkinnedAssembly {
     pub templates: Vec<SkinnedTemplate>,
     /// Each hidden copy beside the template it copies.
     pub pool_reservations: Vec<(SkinnedIndex, SkinnedIndex)>,
+    // The slot its first draw object holds.
+    first_slot: usize,
 }
 
 // Object-space bounds of `vertices` as `skeleton` draws them at rest; zero for
@@ -178,6 +209,37 @@ fn bind_pose_bounds(vertices: &[SkinnedVertex], skeleton: &Skeleton) -> ([f32; 3
 }
 
 impl SkinnedAssembly {
+    /// Move the assembly past `slots` slots, `vertices` vertices and `indices`
+    /// indices already in the shared buffers, so it can be appended to them.
+    pub fn rebase(&mut self, slots: usize, vertices: usize, indices: usize) {
+        let vertex_base = u32::saturating_from(vertices);
+        let moved = |slot: SkinnedIndex| SkinnedIndex::from_usize(slot.index() + slots);
+        for index in &mut self.indices {
+            *index = index.saturating_add(vertex_base);
+        }
+        for obj in &mut self.draw_objects {
+            obj.vertex_base = obj.vertex_base.saturating_add(vertex_base);
+            obj.index_offset += indices;
+            for lod in &mut obj.lod_alternates {
+                lod.index_offset += indices;
+            }
+        }
+        for template in &mut self.templates {
+            template.template_index = moved(template.template_index);
+        }
+        for (template, copy) in &mut self.pool_reservations {
+            *template = moved(*template);
+            *copy = moved(*copy);
+        }
+        self.first_slot += slots;
+    }
+
+    /// The draw record the assembly made for `slot`.
+    pub fn draw_object(&self, slot: SkinnedIndex) -> Option<&SkinnedDrawObject> {
+        self.draw_objects
+            .get(slot.index().checked_sub(self.first_slot)?)
+    }
+
     // Append one slot's region of `g`'s geometry, visible or a hidden copy.
     fn push_slot(
         &mut self,
@@ -238,6 +300,7 @@ pub fn assemble_skinned(
         morphs: Vec::new(),
         templates: Vec::with_capacity(geometry.len()),
         pool_reservations: Vec::new(),
+        first_slot: 0,
     };
     for g in geometry {
         let entry = resolve_material_slots(g.mesh.material, material_map).map_err(|mat| {

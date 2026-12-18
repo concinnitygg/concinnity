@@ -804,6 +804,38 @@ fn spawned_does_not_fire_for_the_initial_population() {
     assert_eq!(var(&sys, "born"), 1, "an entity that appeared later is");
 }
 
+// A behavior added to a running world meets the entities already there as its
+// initial population, as it would at the world's start.
+#[test]
+fn spawned_does_not_fire_for_entities_an_added_behavior_finds() {
+    let mut world = world_with(vec![Behavior {
+        on: BehaviorSource::Tick,
+        body: vec![set_var("ticks", 1, true)],
+        ..Default::default()
+    }]);
+    spawn_prop(&mut world, [0.0; 3]);
+    let mut sys = system(&mut world);
+    tick(&mut sys, &mut world, 0.016);
+
+    world.push_identified(
+        AssetId(9),
+        Behavior {
+            on: BehaviorSource::Spawned,
+            scope: vec!["Prop".into()],
+            body: vec![set_var("born", 1, true)],
+            ..Default::default()
+        },
+    );
+    sys.reseed_if_edited(&world.context());
+    tick(&mut sys, &mut world, 0.016);
+    assert_eq!(var(&sys, "born"), 0, "the prop was already there");
+
+    spawn_prop(&mut world, [1.0, 0.0, 0.0]);
+    tick(&mut sys, &mut world, 0.016);
+    assert_eq!(var(&sys, "born"), 1);
+    assert_eq!(var(&sys, "ticks"), 3, "the running behavior kept going");
+}
+
 #[test]
 fn query_order_is_stable_across_a_removal() {
     // Column order shifts on swap-remove; the resolved query must not.

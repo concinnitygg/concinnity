@@ -23,6 +23,7 @@ use concinnity_engine::render::environment::volumetric_fog::SceneFog;
 use concinnity_engine::render::frame::plan::{
     CameraInputs, EffectInputs, FramePlan, PlanInputs, SurfaceInputs,
 };
+use concinnity_engine::render::light::capacity::LightCapacity;
 use concinnity_engine::render::light::lights::LightData;
 use concinnity_engine::render::light::state::LightState;
 use concinnity_engine::render::material_params::MaterialParamTable;
@@ -126,6 +127,8 @@ pub(in crate::webgpu) struct SceneInit<'a, 'b> {
     pub(in crate::webgpu) spot_shadows: &'a [SpotShadowData],
     /// One entry per rectangular area light.
     pub(in crate::webgpu) area_lights: &'a [AreaLightData],
+    /// The lights to make room for, at least the ones above.
+    pub(in crate::webgpu) light_capacity: LightCapacity,
     /// The color the scene clears to.
     pub(in crate::webgpu) background: [f32; 4],
     /// The serialized `EnvironmentMap` the scene is lit by, if any.
@@ -225,7 +228,7 @@ impl SceneRenderer {
             },
             CullViews {
                 pyramid: pyramid.view(),
-                shadow_views: shadow_views(cascade_size, init.spot_shadows),
+                shadow_views: shadow_views(cascade_size, init.light_capacity.spot_slices),
             },
         )?;
         let block = |label, size: usize| {
@@ -253,6 +256,7 @@ impl SceneRenderer {
                 vertex: &programs.shadow,
                 cascade_size,
                 spots: init.spot_shadows,
+                spot_slices: init.light_capacity.spot_slices,
                 sun: &blocks.shadow,
                 scene: ShadowScene {
                     objects: &buffers.objects,
@@ -275,6 +279,7 @@ impl SceneRenderer {
                 area: init.area_lights,
                 spot: init.spot_shadows,
             },
+            init.light_capacity,
         );
         let environment = Environment::new(
             device,
@@ -342,7 +347,8 @@ impl SceneRenderer {
                 scene.n_chunk_max,
             ),
             init.background,
-            LightState::new(init.light_uniforms, init.local_lights, FRAMES),
+            LightState::new(init.light_uniforms, init.local_lights, FRAMES)
+                .with_capacity(init.light_capacity),
             MaterialParamTable::new(std::mem::take(&mut scene.material_params), FRAMES),
             SceneFog::default(),
             DecalSet::new(0, FRAMES),
@@ -436,12 +442,11 @@ impl SceneRenderer {
         state.planner.plan(&state.view, &inputs)
     }
 
-    /// Rewrite the light tables in place from `data`, which holds the same
-    /// lights in the same order as the scene started with.
+    /// Rewrite the light tables in place from `data`.
     ///
     /// # Errors
     ///
-    /// Returns an error if `data` holds a different count of any kind of light.
+    /// Returns an error if the tables have no room for `data`.
     pub(in crate::webgpu) fn rewrite_lights(
         &mut self,
         queue: &wgpu::Queue,
@@ -452,12 +457,6 @@ impl SceneRenderer {
             shadows.rewrite_spots(queue, &data.spot_shadows);
         }
         Ok(())
-    }
-
-    /// The shadowed spot lights the scene started with.
-    #[cfg(backend_webgpu)]
-    pub(in crate::webgpu) fn spot_count(&self) -> usize {
-        self.lights.spot_count()
     }
 
     /// The camera's indirect lists, as the last frame's cull wrote them.

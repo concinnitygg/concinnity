@@ -58,6 +58,12 @@ impl RenderSlots {
         }
     }
 
+    /// Put a skinned mesh's hidden `instance` in `template`'s pool, for a mesh
+    /// added after init.
+    pub fn reserve_skinned(&mut self, template: SkinnedIndex, instance: SkinnedIndex) {
+        self.skinned.reserve(template, instance);
+    }
+
     /// Claim a free pre-reserved skinned instance of `template`, or `None`
     /// when the reserve is exhausted.
     pub fn claim_skinned(&mut self, template: SkinnedIndex) -> Option<SkinnedIndex> {

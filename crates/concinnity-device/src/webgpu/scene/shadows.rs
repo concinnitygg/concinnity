@@ -52,6 +52,8 @@ pub(super) struct ShadowInit<'a> {
     pub(super) cascade_size: u32,
     /// The shadowed spots, one slice each.
     pub(super) spots: &'a [SpotShadowData],
+    /// The spot slices to make room for, at least one for each of `spots`.
+    pub(super) spot_slices: usize,
     /// The sun's shadow block, which the main pass also reads.
     pub(super) sun: &'a wgpu::Buffer,
     /// The scene's records and vertices.
@@ -60,15 +62,15 @@ pub(super) struct ShadowInit<'a> {
     pub(super) slots: StreamSlots,
 }
 
-/// The cull's shadow views for `cascade_size` cascades and `spots` slices:
-/// the cascades first.
-pub(super) fn shadow_views(cascade_size: u32, spots: &[SpotShadowData]) -> usize {
+/// The cull's shadow views for `cascade_size` cascades and `spot_slices`
+/// slices: the cascades first.
+pub(super) fn shadow_views(cascade_size: u32, spot_slices: usize) -> usize {
     let cascades = if cascade_size > 0 {
         NUM_SHADOW_CASCADES
     } else {
         0
     };
-    cascades + spots.len()
+    cascades + spot_slices
 }
 
 impl Shadows {
@@ -78,7 +80,7 @@ impl Shadows {
         queue: &wgpu::Queue,
         init: &ShadowInit<'_>,
     ) -> Option<Self> {
-        let views = shadow_views(init.cascade_size, init.spots);
+        let views = shadow_views(init.cascade_size, init.spot_slices);
         if views == 0 {
             return None;
         }
@@ -99,8 +101,8 @@ impl Shadows {
             first_view: 0,
         });
         let first_spot = cascades.as_ref().map_or(0, |c| c.slices.len());
-        let spots = (!init.spots.is_empty()).then(|| {
-            let projections = SpotProjections::new(device, queue, init.spots);
+        let spots = (init.spot_slices > 0).then(|| {
+            let projections = SpotProjections::new(device, queue, init.spots, init.spot_slices);
             let (blocks, stride) = projections.blocks();
             let slices = ShadowSlices::new(
                 device,
@@ -109,7 +111,7 @@ impl Shadows {
                 SliceShape {
                     label: "spot shadows",
                     size: spot_shadow_slice_size(init.cascade_size),
-                    layers: saturating_u32(projections.len()),
+                    layers: saturating_u32(init.spot_slices),
                 },
                 Projections::PerSlice(blocks, stride),
             );
@@ -146,15 +148,15 @@ impl Shadows {
         self.cascade_size
     }
 
-    /// The shadowed spots the map holds.
+    /// The shadowed spots casting into the map, of the slices it has.
     pub(super) fn spot_count(&self) -> u32 {
         self.spots
             .as_ref()
             .map_or(0, |s| saturating_u32(s.projections.len()))
     }
 
-    /// Rewrite the spot slices' projections from `spots`, which holds the
-    /// same spots in the same order.
+    /// Rewrite the spot slices' projections from `spots`, which the map has
+    /// slices for.
     pub(super) fn rewrite_spots(&mut self, queue: &wgpu::Queue, spots: &[SpotShadowData]) {
         if let Some(s) = self.spots.as_mut() {
             s.projections.rewrite(queue, spots);
@@ -305,10 +307,9 @@ mod tests {
 
     #[test]
     fn the_cascades_come_before_the_spots() {
-        let spots = [SpotShadowData::ZERO; 3];
-        assert_eq!(shadow_views(1024, &spots), NUM_SHADOW_CASCADES + 3);
-        assert_eq!(shadow_views(0, &spots), 3);
-        assert_eq!(shadow_views(0, &[]), 0);
+        assert_eq!(shadow_views(1024, 3), NUM_SHADOW_CASCADES + 3);
+        assert_eq!(shadow_views(0, 3), 3);
+        assert_eq!(shadow_views(0, 0), 0);
     }
 
     #[test]

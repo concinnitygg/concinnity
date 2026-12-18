@@ -15,6 +15,7 @@ use concinnity_engine::render::backend::init::{SceneData, ShadowCadence, ShadowP
 use concinnity_engine::render::decal::DecalSet;
 use concinnity_engine::render::depth::camera_projection;
 use concinnity_engine::render::environment::volumetric_fog::SceneFog;
+use concinnity_engine::render::light::capacity::LightCapacity;
 use concinnity_engine::render::light::lights::LightData;
 use concinnity_engine::render::light::state::LightState;
 use concinnity_engine::render::material_params::MaterialParamTable;
@@ -112,6 +113,7 @@ impl Culled {
             draw_objects: draws(),
             instanced_clusters: Vec::new(),
             n_skinned: 0,
+            skinned_reserve: 0,
             n_chunk_max: 0,
             material_params: vec![GpuMaterialParams::default()],
         };
@@ -539,6 +541,7 @@ fn the_instance_tail_follows_the_static_draws_on_gpu() {
         draw_objects: draws(),
         instanced_clusters: vec![cluster],
         n_skinned: 0,
+        skinned_reserve: 0,
         n_chunk_max: 0,
         material_params: vec![GpuMaterialParams::default()],
     };
@@ -578,6 +581,7 @@ fn an_upload_writes_what_changes_and_keeps_the_instance_tail_on_gpu() {
         draw_objects: draws(),
         instanced_clusters: vec![cluster(vec![far])],
         n_skinned: 0,
+        skinned_reserve: 0,
         n_chunk_max: 0,
         material_params: vec![GpuMaterialParams::default()],
     };
@@ -674,6 +678,8 @@ struct Shot {
     lights: Vec<GpuLight>,
     spot_shadows: Vec<concinnity_engine::gfx::render_types::SpotShadowData>,
     moved: Option<LightData>,
+    // Room in the light tables past the lights above.
+    headroom: LightCapacity,
     earlier_frames: u32,
     frames_after_resize: Option<u32>,
     hidden_before_resize: bool,
@@ -693,6 +699,7 @@ impl Shot {
             lights: Vec::new(),
             spot_shadows: Vec::new(),
             moved: None,
+            headroom: LightCapacity::default(),
             earlier_frames: 0,
             frames_after_resize: None,
             hidden_before_resize: false,
@@ -735,6 +742,7 @@ fn rendered(shot: Shot) -> Option<(Vec<u8>, Vec<[u32; 5]>)> {
         draw_objects: shot.draws,
         instanced_clusters: Vec::new(),
         n_skinned: 0,
+        skinned_reserve: 0,
         n_chunk_max: 0,
         material_params: vec![GpuMaterialParams::default()],
     };
@@ -758,6 +766,12 @@ fn rendered(shot: Shot) -> Option<(Vec<u8>, Vec<[u32; 5]>)> {
             local_lights: &shot.lights,
             spot_shadows: &shot.spot_shadows,
             area_lights: &[],
+            light_capacity: LightCapacity {
+                local: shot.lights.len(),
+                area: 0,
+                spot_slices: shot.spot_shadows.len(),
+            }
+            .grown_by(shot.headroom),
             background: [0.0, 0.0, 0.0, 1.0],
             environment: shot.environment.as_deref(),
             sky: shot.environment.is_some(),
@@ -828,8 +842,10 @@ fn rendered(shot: Shot) -> Option<(Vec<u8>, Vec<[u32; 5]>)> {
         earlier_frame(&mut renderer, shot.world_hidden);
         renderer
             .rewrite_lights(&gpu.queue, &data)
-            .expect("the same lights");
-        renderer.state_mut().planner.shadow.reset_spots();
+            .expect("room for the lights");
+        let state = renderer.state_mut();
+        state.planner.shadow.reset_spots();
+        state.lights.set_local(&data, &LightUniforms::DEFAULT);
     }
     renderer.state_mut().view.mode = shot.mode;
     let plan = renderer.plan(&frame).expect("the plan");
@@ -1056,15 +1072,6 @@ fn cadence() -> ShadowCadence {
 // between them at `caster`, drawn bundled or direct; `None` without the
 // compilers or a GPU.
 fn shadowed_middle(caster: Option<[f32; 3]>, path: super::renderer::DrawPath) -> Option<Vec<u8>> {
-    let mut draws = vec![square().2];
-    if let Some([x, y, z]) = caster {
-        let mut blocker = square_at(z, [0.0; 3]);
-        blocker.model[3][0] = x;
-        blocker.model[3][1] = y;
-        blocker.bb_min = [x - 1.0, y - 1.0, z - 0.1];
-        blocker.bb_max = [x + 1.0, y + 1.0, z + 0.1];
-        draws.push(blocker);
-    }
     let shot = Shot {
         shadows: ShadowParams {
             map_size: 256,
@@ -1072,7 +1079,7 @@ fn shadowed_middle(caster: Option<[f32; 3]>, path: super::renderer::DrawPath) ->
         },
         sun: [0.0, 0.0, 1.0],
         path,
-        ..Shot::of(draws)
+        ..Shot::of(with_caster(caster))
     };
     render(shot).map(|t| texel(&t, SIDE / 2, SIDE / 2).to_vec())
 }
@@ -1094,6 +1101,20 @@ fn a_caster_out_of_view_shades_the_square_on_gpu() {
     assert_eq!(aside, lit);
     assert_ne!(shaded, lit);
     assert_eq!(direct, shaded);
+}
+
+// The square, with a caster at `caster` if given.
+fn with_caster(caster: Option<[f32; 3]>) -> Vec<DrawObject> {
+    let mut draws = vec![square().2];
+    if let Some([x, y, z]) = caster {
+        let mut blocker = square_at(z, [0.0; 3]);
+        blocker.model[3][0] = x;
+        blocker.model[3][1] = y;
+        blocker.bb_min = [x - 1.0, y - 1.0, z - 0.1];
+        blocker.bb_max = [x + 1.0, y + 1.0, z + 0.1];
+        draws.push(blocker);
+    }
+    draws
 }
 
 // A shadowed spot at `at` behind the camera, aimed down the view at the
@@ -1119,21 +1140,12 @@ fn spot_middle(
     path: super::renderer::DrawPath,
     moved: Option<LightData>,
 ) -> Option<Vec<u8>> {
-    let mut draws = vec![square().2];
-    if let Some([x, y, z]) = caster {
-        let mut blocker = square_at(z, [0.0; 3]);
-        blocker.model[3][0] = x;
-        blocker.model[3][1] = y;
-        blocker.bb_min = [x - 1.0, y - 1.0, z - 0.1];
-        blocker.bb_max = [x + 1.0, y + 1.0, z + 0.1];
-        draws.push(blocker);
-    }
     let shot = Shot {
         lights: spot.lights,
         spot_shadows: spot.spot_shadows,
         moved,
         path,
-        ..Shot::of(draws)
+        ..Shot::of(with_caster(caster))
     };
     render(shot).map(|t| texel(&t, SIDE / 2, SIDE / 2).to_vec())
 }
@@ -1180,6 +1192,47 @@ fn a_moved_spot_casts_from_where_it_moved_on_gpu() {
     };
     assert_eq!(moved_past, built_past);
     assert_ne!(moved_past, shaded);
+}
+
+// A shadowed spot added to a scene that started with no local light, in the
+// room its tables left, lights and shades as one the scene was built with.
+#[test]
+fn a_spot_added_in_the_headroom_draws_like_one_built_in_on_gpu() {
+    use super::renderer::DrawPath;
+    let spot = || spot_at([0.0, 0.0, 9.0]);
+    for path in [DrawPath::Bundle, DrawPath::Direct] {
+        for caster in [None, Some([0.0, 0.0, 7.0])] {
+            let draws = || with_caster(caster);
+            let built = spot();
+            let (Some(built), Some(added), Some(dark)) = (
+                render(Shot {
+                    lights: built.lights,
+                    spot_shadows: built.spot_shadows,
+                    path,
+                    ..Shot::of(draws())
+                }),
+                render(Shot {
+                    moved: Some(spot()),
+                    headroom: LightCapacity {
+                        local: 2,
+                        area: 1,
+                        spot_slices: 2,
+                    },
+                    path,
+                    ..Shot::of(draws())
+                }),
+                render(Shot {
+                    path,
+                    ..Shot::of(draws())
+                }),
+            ) else {
+                return;
+            };
+            assert!(added == built, "caster {caster:?}");
+            // The caster blocks all of the spot's light.
+            assert_eq!(added == dark, caster.is_some(), "caster {caster:?}");
+        }
+    }
 }
 
 // An `EnvironmentMap` payload whose every texel is `color`: a one-texel

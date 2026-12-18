@@ -7,12 +7,13 @@ use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::backend::init::ShadowParams;
 use concinnity_engine::render::shadow::spot;
 use objc2_metal::{
-    MTLDevice as _, MTLResourceOptions, MTLSamplerAddressMode, MTLSamplerDescriptor,
-    MTLSamplerMinMagFilter, MTLTextureType,
+    MTLDevice as _, MTLSamplerAddressMode, MTLSamplerDescriptor, MTLSamplerMinMagFilter,
+    MTLTextureType,
 };
 
 use super::InitGpu;
-use crate::metal::context::{FarShadowMap, ShadowState, SpotShadowState, bytes_of_slice};
+use super::scene_assets::light_table;
+use crate::metal::context::{FarShadowMap, ShadowState, SpotShadowState};
 use crate::metal::depth::SHADOW_SAMPLE_COMPARE;
 use crate::metal::texture::{
     create_far_shadow_map, create_shadow_map_array, create_shadow_map_fallback,
@@ -77,41 +78,30 @@ pub(super) fn build_shadow(gpu: &InitGpu<'_>, shadows: &ShadowParams) -> RenderR
     })
 }
 
-// Spot shadows, built once since local lights are static. Without a casting
-// spot, a 1x1 fallback and a placeholder buffer, since Metal rejects empty
-// buffers.
+// Spot shadows with room for `slices`, of which `spot_shadows` fill the first.
+// Without room for any, a 1x1 fallback map and a placeholder buffer.
 pub(super) fn build_spot_shadow(
     gpu: &InitGpu<'_>,
     spot_shadows: &[SpotShadowData],
+    slices: usize,
     shadow_map_size: u32,
 ) -> RenderResult<SpotShadowState> {
     let device = &*gpu.hw.device;
-    let count = u32::saturating_from(spot_shadows.len());
-    let map = if spot_shadows.is_empty() {
+    let map = if slices == 0 {
         create_shadow_map_fallback(device, MTLTextureType::Type2DArray)?
     } else {
         create_shadow_map_array(
             device,
             render_types::spot_shadow_slice_size(shadow_map_size),
-            count,
+            u32::saturating_from(slices),
         )?
     };
-    let buffer = if spot_shadows.is_empty() {
-        gpu.hw.allocator.alloc_buffer(
-            size_of::<SpotShadowData>(),
-            MTLResourceOptions::StorageModeShared,
-        )
-    } else {
-        gpu.hw.allocator.alloc_buffer_with_bytes(
-            bytes_of_slice(spot_shadows),
-            MTLResourceOptions::StorageModeShared,
-        )
-    }
-    .map_err(|e| e.context("spot-shadow buffer"))?;
+    let buffer = light_table(&gpu.hw.allocator, spot_shadows, slices)
+        .map_err(|e| e.context("spot-shadow buffer"))?;
     Ok(SpotShadowState {
         map,
         buffer,
-        count,
+        count: u32::saturating_from(spot_shadows.len()),
         frusta: spot_shadows.iter().map(spot::slice_frustum).collect(),
         render_mask: 0,
     })

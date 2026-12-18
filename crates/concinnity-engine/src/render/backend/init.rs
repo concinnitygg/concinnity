@@ -18,6 +18,7 @@ use crate::render::backend::RenderBackend;
 use crate::render::config::ResolvedGraphics;
 use crate::render::decal::DecalRecord;
 use crate::render::environment::volumetric_fog::FogSettings;
+use crate::render::light::capacity::LightCapacity;
 use crate::render::particles::ParticleEmitterRecord;
 use crate::render::rt_accel::geom::RtDynamicMode;
 use alloc::string::String;
@@ -40,6 +41,9 @@ pub struct SceneData<'a> {
     /// instances + skinned) at init; the skinned geometry itself is uploaded
     /// later via `upload_skinned`.
     pub n_skinned: usize,
+    /// Cull records reserved past [`Self::n_skinned`] for skinned meshes a live
+    /// edit adds (0 in a world that takes none).
+    pub skinned_reserve: usize,
     /// Worst-case resident chunk count for a streaming `VoxelWorld` or a
     /// planet's tiles (0 otherwise). Reserves a chunk record region in the
     /// shared GPU-cull buffers at init; resident chunks fold into the indirect
@@ -62,8 +66,8 @@ impl SceneData<'_> {
 
     /// Records the GPU cull covers with every reserve full: the static
     /// objects, the instances, the streamed-chunk window, the runtime-clone
-    /// budget, then the skinned objects. Backends size their cull buffers for
-    /// this many records at init.
+    /// budget, then the skinned objects and the ones reserved for live edits.
+    /// Backends size their cull buffers for this many records at init.
     pub fn cull_records(&self) -> usize {
         let n_objects = self.draw_objects.len();
         n_objects
@@ -71,6 +75,7 @@ impl SceneData<'_> {
             + self.n_chunk_max
             + clone_reserve(n_objects)
             + self.n_skinned
+            + self.skinned_reserve
     }
 
     /// The records of the runtime reserve, past the static objects and the
@@ -329,6 +334,9 @@ pub struct BackendInit<'a> {
     /// One entry per rectangular area light, indexed by `GpuLight.data_index`.
     /// Empty when the world declares none.
     pub area_lights: Vec<AreaLightData>,
+    /// The lights the three tables above are sized for, at least what they
+    /// hold. Past that in a world that takes live edits, which may add lights.
+    pub light_capacity: LightCapacity,
     /// Planar-reflection limits from the quality preset / GPU tier ceiling.
     pub planar: PlanarBudget,
     /// World-authored effect content.
@@ -446,6 +454,7 @@ impl<'a> BackendInit<'a> {
                 draw_objects: Vec::new(),
                 instanced_clusters: Vec::new(),
                 n_skinned: 0,
+                skinned_reserve: 0,
                 n_chunk_max: 0,
                 material_params: Vec::new(),
             },
@@ -465,6 +474,7 @@ impl<'a> BackendInit<'a> {
             local_lights: Vec::new(),
             spot_shadows: Vec::new(),
             area_lights: Vec::new(),
+            light_capacity: LightCapacity::default(),
             planar: PlanarBudget::NONE,
             fx: WorldFx::empty(),
             requirements: RenderRequirements::default(),
@@ -535,6 +545,7 @@ mod tests {
             draw_objects: Vec::new(),
             instanced_clusters: Vec::new(),
             n_skinned: 0,
+            skinned_reserve: 0,
             n_chunk_max: 0,
             material_params: Vec::new(),
         }

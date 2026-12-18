@@ -177,6 +177,7 @@ impl MtlContext {
             local_lights,
             spot_shadows,
             area_lights,
+            light_capacity,
             planar,
             fx,
             requirements,
@@ -229,6 +230,7 @@ impl MtlContext {
                 media: &media,
                 local_lights: &local_lights,
                 area_lights: &area_lights,
+                light_capacity,
                 anisotropy: graphics.texture_filtering.anisotropy,
                 bindless: features.scene,
             },
@@ -256,7 +258,12 @@ impl MtlContext {
         let targets = targets::build_targets(&gpu, &features)?;
         let light_cull = scene_data::build_light_cull(&gpu)?;
         let shadow = shadow::build_shadow(&gpu, &shadows)?;
-        let spot_shadow = shadow::build_spot_shadow(&gpu, &spot_shadows, shadows.map_size)?;
+        let spot_shadow = shadow::build_spot_shadow(
+            &gpu,
+            &spot_shadows,
+            light_capacity.spot_slices,
+            shadows.map_size,
+        )?;
         let cull = cull::build_cull(
             &gpu,
             cull::CullInputs {
@@ -378,7 +385,7 @@ impl MtlContext {
             state: SceneState::new(
                 DrawList::unreserved(world.draw_objects, n_instances),
                 graphics.background.color,
-                LightState::new(light_uniforms, &local_lights, 1),
+                LightState::new(light_uniforms, &local_lights, 1).with_capacity(light_capacity),
                 material_params,
                 SceneFog::new(fx.fog),
                 decals,

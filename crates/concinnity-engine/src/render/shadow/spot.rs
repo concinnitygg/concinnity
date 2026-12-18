@@ -1,9 +1,9 @@
 //! Slice assignment and light-space projections for the spot shadow map array.
 //!
-//! Local lights are static, so both the slice each shadowed spot owns and the
-//! matrix it renders with are decided once per scene and never recomputed. Only
-//! the depth contents refresh, on the schedule `SpotShadowScheduler` below
-//! keeps, which mirrors the prime-then-round-robin policy the CSM cascades use.
+//! The slice each shadowed spot owns and the matrix it renders with are decided
+//! when the world's local lights are set, and again only when that set is
+//! replaced. Between those, only the depth contents refresh, on the schedule
+//! `SpotShadowScheduler` below keeps, which mirrors the prime-then-round-robin policy the CSM cascades use.
 //! Each refreshed slice draws only the casters its GPU cull keeps inside
 //! `slice_frustum`.
 //!

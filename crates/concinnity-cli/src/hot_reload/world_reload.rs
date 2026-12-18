@@ -339,10 +339,26 @@ fn rename(old_ids: &[AssetId], live: &Live) {
     asset_id::current_tables().assign_names(&pairs);
 }
 
-// Apply each change, stopping at the first one refused: removals, then added
-// textures, which an added material may sample, then the other added
-// resources, which what is added or edited beside them may draw, then the
-// rest. `ids` is the running world's id for each saved entry.
+// When a change applies among the others in its save: removals, then each
+// addition after what it may refer to. A material samples textures, a skinned
+// mesh draws a material, a clip animates a skinned mesh, a graph plays clips,
+// and anything else may draw any resource.
+fn rank(change: &Change, assets: &[WorldJsonlAsset]) -> u8 {
+    match *change {
+        Change::Removed { .. } => 0,
+        Change::Changed { .. } => 4,
+        Change::Added { new: n } => match assets[n].asset_type {
+            RegisteredType::Texture => 1,
+            RegisteredType::SkinnedMesh => 3,
+            RegisteredType::AnimationGraph => 5,
+            _ if is_resource(&assets[n]) => 2,
+            _ => 4,
+        },
+    }
+}
+
+// Apply each change in order of rank, stopping at the first one refused. `ids`
+// is the running world's id for each saved entry.
 fn apply_all(
     world: &mut World,
     compiled: &mut Compiled,
@@ -354,15 +370,9 @@ fn apply_all(
     // The saved entries' ids in the compiled world are their positions.
     let built_id = |n: usize| AssetId(u32::saturating_from(n));
     let live_ids = LiveIds(ids);
-    let rank = |change: &Change| match *change {
-        Change::Removed { .. } => 0,
-        Change::Added { new: n } if compiled.assets[n].asset_type == RegisteredType::Texture => 1,
-        Change::Added { new: n } if is_resource(&compiled.assets[n]) => 2,
-        _ => 3,
-    };
     let mut queued_draws = 0;
     let mut ordered: Vec<&Change> = changes.iter().collect();
-    ordered.sort_by_key(|change| rank(change));
+    ordered.sort_by_key(|change| rank(change, &compiled.assets));
     for change in ordered {
         match *change {
             Change::Removed { old: o } => {

@@ -8,7 +8,7 @@ use concinnity_engine::components::ProceduralMesh;
 use concinnity_engine::gfx::render_types::DrawIndex;
 use concinnity_engine::render::world_load::source_maps::{
     MeshSourceEntry, MeshSourceMap, ProceduralMeshSourceEntry, ProceduralMeshSourceMap,
-    TextureSourceMap,
+    SkinnedMeshSourceMap, TextureSourceMap,
 };
 use concinnity_engine::resource::MeshSource;
 
@@ -20,10 +20,11 @@ pub(super) enum NewMesh {
     File(MeshSource),
 }
 
-/// The renderer's mesh catalogs, file-backed and procedural, and its texture
-/// catalog.
+/// The renderer's mesh catalogs, file-backed, skinned and procedural, and its
+/// texture catalog.
 pub(in crate::hot_reload) struct Sources<'a> {
     pub(in crate::hot_reload) files: &'a mut MeshSourceMap,
+    pub(in crate::hot_reload) skinned: &'a mut SkinnedMeshSourceMap,
     pub(in crate::hot_reload) procedural: &'a mut ProceduralMeshSourceMap,
     pub(in crate::hot_reload) textures: &'a mut TextureSourceMap,
 }
@@ -32,6 +33,7 @@ impl Sources<'_> {
     pub(in crate::hot_reload) fn reborrow(&mut self) -> Sources<'_> {
         Sources {
             files: self.files,
+            skinned: self.skinned,
             procedural: self.procedural,
             textures: self.textures,
         }
@@ -42,6 +44,11 @@ impl Sources<'_> {
     pub(super) fn track_texture(&mut self, source: &str, image_index: u32, slot: usize) {
         self.textures
             .push_texture(source.to_string(), image_index, slot);
+    }
+
+    /// List the file-backed skinned meshes in `added`.
+    pub(super) fn track_skinned(&mut self, added: SkinnedMeshSourceMap) {
+        self.skinned.entries.extend(added.entries);
     }
 
     /// List each draw in `copies` wherever the draw at the same position in
@@ -131,6 +138,7 @@ mod tests {
         let mut textures = TextureSourceMap::new();
         let mut draws = Sources {
             files: &mut files,
+            skinned: &mut SkinnedMeshSourceMap::default(),
             procedural: &mut procedural,
             textures: &mut textures,
         };
@@ -150,6 +158,7 @@ mod tests {
         let (mut files, mut procedural) = lists();
         Sources {
             files: &mut files,
+            skinned: &mut SkinnedMeshSourceMap::default(),
             procedural: &mut procedural,
             textures: &mut TextureSourceMap::new(),
         }

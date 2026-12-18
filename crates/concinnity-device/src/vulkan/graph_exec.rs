@@ -652,8 +652,8 @@ impl VkContext {
                 u32::saturating_from(self.shadow.slices.len()),
                 VkResting::Sampled,
             )),
-            // The spot array; one layer per shadowed spot. Only imported when the
-            // world has shadowed spots, so the slice guard matches the gate.
+            // The spot array, every layer of it. Only imported when the world has
+            // shadowed spots, which have slices.
             // Rests sampled for the same staggered-slice reason.
             "spot_shadow_map" if !self.spot_shadow.slices.is_empty() => Some(image(
                 self.spot_shadow.map.image,

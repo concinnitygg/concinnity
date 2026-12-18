@@ -4,15 +4,18 @@
 //! keeps the world's own copy of the edited state in step.
 
 pub mod draw;
+pub mod lights;
 pub mod material;
 pub mod placement;
 pub mod planet;
 pub mod shape;
+pub mod skinned;
 pub mod texture;
 
 use alloc::vec::Vec;
 
 use crate::ecs::World;
+use crate::environment::planet::FrameRebases;
 use crate::gfx::mesh_payload::Vertex;
 use crate::gfx::render_types::GpuMaterialParams;
 use crate::render::frame::ops::RenderOps;
@@ -41,6 +44,14 @@ pub fn reserve_material_rows(rows: &mut Vec<GpuMaterialParams>) {
 // record into, which leaves the backend exactly as it was.
 fn with_ops<R>(world: &mut World, f: impl FnOnce(&mut RenderOps) -> R) -> Option<R> {
     ActiveRenderQueues::with(world.context().resources, |queues| f(&mut queues.ops))
+}
+
+// Whether a planet world moved to another simulated frame since it started, so
+// an authored position is no longer where the running world would put it.
+fn frame_moved(world: &World) -> bool {
+    world
+        .resource::<FrameRebases>()
+        .is_some_and(|rebases| rebases.count() > 0)
 }
 
 /// Whether the world has an op queue to record into.

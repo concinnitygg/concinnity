@@ -53,6 +53,41 @@ pub struct FlatState {
     pub transition: Option<Transition>,
 }
 
+impl FlatState {
+    /// Append a clip at `weight`, which a ramp in flight leaves there.
+    pub fn push_clip(&mut self, weight: f32) {
+        self.current_weights.push(weight);
+        if let Some(ramp) = &mut self.transition {
+            ramp.source_weights.push(weight);
+            ramp.target_weights.push(weight);
+        }
+    }
+
+    /// Ramp the clips from position `first` on to their declared weights from
+    /// `now_secs`, over the longest fade-in any of them asks for, while the
+    /// clips before them carry on to where they were headed. Does nothing when
+    /// none asks for one.
+    pub fn fade_in(&mut self, clips: &[ClipEntry], first: usize, now_secs: f32) {
+        let added = clips.get(first..).unwrap_or_default();
+        let duration_secs = added.iter().fold(0.0f32, |m, c| m.max(c.fade_in_secs));
+        if duration_secs <= 0.0 {
+            return;
+        }
+        let mut target_weights = match self.transition.take() {
+            Some(ramp) => ramp.target_weights,
+            None => self.current_weights.clone(),
+        };
+        target_weights.truncate(first);
+        target_weights.extend(added.iter().map(|c| c.declared_weight));
+        self.transition = Some(Transition {
+            source_weights: self.current_weights.clone(),
+            target_weights,
+            start_secs: now_secs,
+            duration_secs,
+        });
+    }
+}
+
 /// Advance one bucket's `current_weights` along its active transition (if
 /// any).
 pub fn advance_weights(state: &mut FlatState, now_secs: f32) {

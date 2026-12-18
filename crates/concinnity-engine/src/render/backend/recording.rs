@@ -327,6 +327,10 @@ pub struct RecordingBackend {
     // real backend that can reuse its window for a live world reload. `None`
     // makes it behave like DirectX / Vulkan (never hot-swap; always rebuild).
     hot_swap: Option<SwapchainConfig>,
+    // The scene it lends and the skinned geometry it holds, when a test asks
+    // for one.
+    scene: Option<SceneState>,
+    skinned_geometry: (Vec<SkinnedVertex>, Vec<u32>),
 }
 
 // Capture the assembled `BackendInit` into the shared state (the parts tests
@@ -390,7 +394,31 @@ impl RecordingBackend {
     /// world: match the new world's `swapchain_config` to exercise the reload
     /// path, differ to exercise the full rebuild.
     pub fn transplant(state: SharedRecording, hot_swap: Option<SwapchainConfig>) -> Self {
-        Self { state, hot_swap }
+        Self {
+            state,
+            hot_swap,
+            scene: None,
+            skinned_geometry: (Vec::new(), Vec::new()),
+        }
+    }
+
+    /// This backend over an empty scene, which keeps the skinned set uploaded
+    /// to it.
+    #[must_use]
+    pub fn with_scene(mut self) -> Self {
+        self.scene = Some(SceneState::new(
+            crate::render::scene_state::DrawList::unreserved(Vec::new(), 0),
+            [0.0; 4],
+            crate::render::light::state::LightState::new(
+                render_types::LightUniforms::DEFAULT,
+                &[],
+                1,
+            ),
+            crate::render::material_params::MaterialParamTable::new(Vec::new(), 1),
+            volumetric_fog::SceneFog::default(),
+            crate::render::decal::DecalSet::new(0, 1),
+        ));
+        self
     }
 
     /// A backend built from `init`, recording into `state`. It reports the
@@ -405,10 +433,10 @@ impl RecordingBackend {
 
 impl backend::SceneHost for RecordingBackend {
     fn scene(&self) -> Option<&SceneState> {
-        None
+        self.scene.as_ref()
     }
     fn scene_mut(&mut self) -> Option<&mut SceneState> {
-        None
+        self.scene.as_mut()
     }
     fn edit_geometry(&mut self, _: backend::GeometryEdit<'_>) -> Option<RenderResult<()>> {
         None
@@ -537,13 +565,22 @@ impl SkinnedDraws for RecordingBackend {
     fn upload_skinned(
         &mut self,
         vertices: &[SkinnedVertex],
-        _indices: &[u32],
+        indices: &[u32],
         draw_objects: Vec<SkinnedDrawObject>,
     ) -> RenderResult<()> {
         self.record(Call::UploadSkinned {
             vertices: vertices.len(),
             draws: draw_objects.len(),
         });
+        if let Some(scene) = self.scene.as_mut() {
+            self.skinned_geometry = (vertices.to_vec(), indices.to_vec());
+            scene.skinned.joint_matrices = draw_objects
+                .iter()
+                .map(|o| alloc::vec![crate::transform::IDENTITY; o.joint_count.max(1)])
+                .collect();
+            scene.skinned.morph_weights = alloc::vec![Vec::new(); draw_objects.len()];
+            scene.skinned.draw_objects = draw_objects;
+        }
         Ok(())
     }
 
@@ -845,7 +882,11 @@ impl BackendProbe for RecordingBackend {
 // the same `Err` a backend without the feature reports.
 impl CullReadback for RecordingBackend {}
 impl LightTables for RecordingBackend {}
-impl GeometryBuffers for RecordingBackend {}
+impl GeometryBuffers for RecordingBackend {
+    fn read_skinned_geometry(&mut self) -> RenderResult<(Vec<SkinnedVertex>, Vec<u32>)> {
+        Ok(self.skinned_geometry.clone())
+    }
+}
 impl GeometryRebuild for RecordingBackend {}
 impl DecalPass for RecordingBackend {}
 impl EmitterPass for RecordingBackend {}

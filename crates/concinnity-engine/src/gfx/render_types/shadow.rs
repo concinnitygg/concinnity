@@ -154,8 +154,8 @@ pub struct ShadowPassPush {
 }
 
 /// One shadowed spot light's slice of the spot shadow map array. Indexed by
-/// `GpuLight.shadow_index`; the index doubles as the array slice. Uploaded once
-/// per scene, since local lights are static.
+/// `GpuLight.shadow_index`; the index doubles as the array slice. Uploaded
+/// with the scene, and again when its local lights are replaced.
 ///
 /// 80 bytes: the matrix fills the first four 16-byte lanes and the three scalars
 /// plus a pad fill the fifth, so the MSL (float4x4 + floats), HLSL (no 16-byte

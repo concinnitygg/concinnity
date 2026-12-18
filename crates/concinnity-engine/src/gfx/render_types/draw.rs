@@ -713,6 +713,7 @@ impl InstancedCluster {
 /// BVH and drawn unconditionally (after the visibility flag). The joint
 /// matrices live in a separate per-object GPU buffer the renderer rewrites
 /// each frame from `AnimationSystem`'s output.
+#[derive(Clone)]
 pub struct SkinnedDrawObject {
     /// Vertex offset (in vertex units, not bytes) of this slot's first
     /// vertex in the shared skinned vertex buffer. The shared index buffer

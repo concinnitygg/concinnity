@@ -209,6 +209,35 @@ fn a_dev_loop_launch_arms_frame_capture() {
     assert!(lock(&state).init.as_ref().unwrap().capture);
 }
 
+// The room a live edit may fill is what the backend's tables have, here less
+// than the development session asked for.
+#[test]
+fn a_dev_loop_publishes_the_light_room_the_backend_built() {
+    use concinnity_engine::render::backend::recording::{RecordingBackend, SharedRecording};
+    use concinnity_engine::render::light::capacity::LightCapacity;
+    use concinnity_engine::render::live_preview::lights::{LIGHT_HEADROOM, LightTableRoom};
+    let asked = Arc::new(Mutex::new(LightCapacity::default()));
+    let seen = Arc::clone(&asked);
+    let (_, mut hooks) = recording_hooks();
+    hooks.backend_factory = Box::new(move |init| {
+        *seen.lock().unwrap() = init.light_capacity;
+        Ok(Box::new(
+            RecordingBackend::from_init(SharedRecording::default(), init).with_scene(),
+        ))
+    });
+    let mut world = scene_builder().build();
+    world.insert_resource(LaunchRequest {
+        dev_loop: true,
+        ..Default::default()
+    });
+    init_graphics(&mut world, hooks);
+    assert!(asked.lock().unwrap().local >= LIGHT_HEADROOM.local);
+    assert_eq!(
+        world.resource::<LightTableRoom>(),
+        Some(&LightTableRoom(LightCapacity::default()))
+    );
+}
+
 // A host-owned view inserted before start reaches the backend; without one the
 // backend opens its own window.
 #[test]

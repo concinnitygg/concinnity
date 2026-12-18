@@ -1,10 +1,10 @@
 //! `#[derive(TaggedUnion)]`: the schema of an enum serde writes externally
 //! tagged, each variant as its bare name or an object with the name as its
-//! only key.
+//! only key, and the renaming of the asset ids its variants hold.
 
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
-use syn::{Data, DeriveInput, Fields, Variant};
+use syn::{Data, DataEnum, DeriveInput, Fields, Variant};
 
 use crate::docs::doc_text;
 use crate::schema::{AuthoredField, field_entry, schema_impls, schema_path, type_expr};
@@ -12,7 +12,7 @@ use crate::serde_attrs::{
     ContainerAttrs, apply_case, container_attrs, field_attrs, variant_rename,
 };
 
-/// The `Schema` and `Described` impls for `input`, or the error naming why it
+/// The `Schema`, `Described` and `RemapIds` impls for `input`, or the error naming why it
 /// cannot derive.
 pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     let Data::Enum(data) = &input.data else {
@@ -38,7 +38,64 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
             default: ::core::option::Option::None,
         }
     };
-    Ok(schema_impls(input, &body, &quote!(Enum)))
+    let schema = schema_impls(input, &body, &quote!(Enum));
+    let remap = remap_impl(input, data)?;
+    Ok(quote!(#schema #remap))
+}
+
+// The `RemapIds` impl: one probe per field of each variant that has any.
+fn remap_impl(input: &DeriveInput, data: &DataEnum) -> syn::Result<TokenStream> {
+    let mut arms = Vec::new();
+    for variant in &data.variants {
+        let (mut members, mut bound, mut types) = (Vec::new(), Vec::new(), Vec::new());
+        for (i, (member, field)) in variant
+            .fields
+            .members()
+            .zip(variant.fields.iter())
+            .enumerate()
+        {
+            if field_attrs(&field.attrs)?.skip {
+                continue;
+            }
+            members.push(member);
+            bound.push(quote::format_ident!("field{i}"));
+            types.push(&field.ty);
+        }
+        if members.is_empty() {
+            continue;
+        }
+        let name = &variant.ident;
+        arms.push(quote! {
+            Self::#name { #(#members: #bound,)* .. } => {
+                #((&&&&::concinnity_engine::ecs::asset_fields::probe::Field::<#types>::new(#bound))
+                    .remap(map);)*
+            }
+        });
+    }
+    let ident = &input.ident;
+    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+    Ok(quote! {
+        impl #impl_generics ::concinnity_engine::ecs::asset_fields::RemapIds
+            for #ident #ty_generics #where_clause
+        {
+            fn remap_ids(
+                &mut self,
+                map: &mut dyn ::core::ops::FnMut(::concinnity_engine::ecs::asset_id::AssetId)
+                    -> ::concinnity_engine::ecs::asset_id::AssetId,
+            ) {
+                #[allow(unused_imports)]
+                use ::concinnity_engine::ecs::asset_fields::probe::{
+                    RemapNested as _, RemapNothing as _, RemapReference as _, RemapUnion as _,
+                };
+                let _ = &map;
+                #[allow(unreachable_patterns)]
+                match self {
+                    #(#arms)*
+                    _ => {}
+                }
+            }
+        }
+    })
 }
 
 // One variant's `VariantSchema`: a unit variant is bare, a one-field tuple
@@ -147,6 +204,27 @@ mod tests {
         assert!(out.contains("key : \"to\""), "{out}");
         assert!(!out.contains("hidden"), "{out}");
         assert!(out.contains("FieldType :: Enum"), "{out}");
+    }
+
+    #[test]
+    fn every_variant_field_has_its_ids_renamed() {
+        let out = expanded(&syn::parse_quote! {
+            enum Step {
+                Halt,
+                Follow(Ref<Thing>),
+                GoTo { target: Ref<Thing>, then: Vec<Self> },
+            }
+        });
+        assert!(out.contains("Self :: Follow { 0 : field0 , .. }"), "{out}");
+        assert!(
+            out.contains("Self :: GoTo { target : field0 , then : field1 , .. }"),
+            "{out}"
+        );
+        assert!(
+            out.contains("Field :: < Vec < Self > > :: new (field1)"),
+            "{out}"
+        );
+        assert!(!out.contains("Self :: Halt {"), "{out}");
     }
 
     #[test]

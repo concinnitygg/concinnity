@@ -9,8 +9,9 @@ use core::cell::Cell;
 
 use crate::components::DirectionalLight;
 use crate::gfx::render_types::{GpuLight, LightUniforms};
+use crate::render::light::capacity::LightCapacity;
 use crate::render::light::cluster_range::ClusterReach;
-use crate::render::light::lights::{directional_light_data, sun_color, sun_direction};
+use crate::render::light::lights::{LightData, directional_light_data, sun_color, sun_direction};
 use crate::render::light::sky_occluders::SkyOccluders;
 use crate::render::slots::frame_dirty::FrameDirty;
 
@@ -39,18 +40,36 @@ pub struct LightState {
     sun: Sun,
     dirty: Cell<FrameDirty>,
     cluster_reach: ClusterReach,
+    capacity: LightCapacity,
 }
 
 impl LightState {
     /// The block `uniforms` over the packed `local_lights`, every one of
-    /// `frames` copies stale so the ring seeds itself.
+    /// `frames` copies stale so the ring seeds itself. Its tables hold those
+    /// lights alone until [`Self::with_capacity`] says otherwise.
     pub fn new(uniforms: LightUniforms, local_lights: &[GpuLight], frames: usize) -> Self {
         Self {
             sun: Sun::of(&uniforms),
             uniforms,
             dirty: Cell::new(FrameDirty::new(frames)),
             cluster_reach: ClusterReach::new(local_lights),
+            capacity: LightCapacity {
+                local: local_lights.len(),
+                ..LightCapacity::default()
+            },
         }
+    }
+
+    /// Over tables the backend built with room for `capacity`.
+    #[must_use]
+    pub fn with_capacity(mut self, capacity: LightCapacity) -> Self {
+        self.capacity = capacity;
+        self
+    }
+
+    /// The lights the backend's tables have room for.
+    pub fn capacity(&self) -> LightCapacity {
+        self.capacity
     }
 
     /// The block the passes bind.
@@ -110,16 +129,12 @@ impl LightState {
         self.mark_all();
     }
 
-    /// Whether `local_lights` can move in place: the packed count is the one
-    /// the block was built with.
-    pub fn same_local_count(&self, local_lights: &[GpuLight]) -> bool {
-        i32::saturating_from(local_lights.len()) == self.uniforms.num_local_lights
-    }
-
-    /// Take moved local lights: their reach, and the point array of
-    /// `uniforms`.
-    pub fn move_local(&mut self, local_lights: &[GpuLight], uniforms: &LightUniforms) {
-        self.cluster_reach = ClusterReach::new(local_lights);
+    /// Take the local lights the tables now hold: their count and reach, and
+    /// the point array of `uniforms`.
+    pub fn set_local(&mut self, data: &LightData, uniforms: &LightUniforms) {
+        debug_assert!(self.capacity.holds(data), "the tables hold the lights");
+        self.cluster_reach = ClusterReach::new(&data.lights);
+        self.uniforms.num_local_lights = i32::saturating_from(data.lights.len());
         self.uniforms.point = uniforms.point;
         self.uniforms.num_point = uniforms.num_point;
         self.mark_all();
@@ -216,19 +231,24 @@ mod tests {
     }
 
     #[test]
-    fn moved_lights_take_the_point_array_and_rearm() {
-        let mut s = state(1);
+    fn new_local_lights_take_the_count_and_the_point_array_and_rearm() {
+        let data = LightData {
+            lights: alloc::vec![GpuLight::ZERO; 3],
+            spot_shadows: alloc::vec::Vec::new(),
+            area_lights: alloc::vec::Vec::new(),
+        };
+        let mut s = state(1).with_capacity(LightCapacity::of(&data));
         let mut moved = LightUniforms::DEFAULT;
         moved.num_point = 3;
         moved.num_directional += 1;
-        s.move_local(&[], &moved);
+        s.set_local(&data, &moved);
         assert_eq!(s.uniforms().num_point, 3);
+        assert_eq!(s.uniforms().num_local_lights, 3);
         assert_eq!(
             s.uniforms().num_directional,
             LightUniforms::DEFAULT.num_directional,
-            "only the point array moves"
+            "the directional lights stay"
         );
         assert!(s.take_dirty(0));
-        assert!(s.same_local_count(&[]));
     }
 }
