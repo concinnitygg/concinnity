@@ -6,7 +6,7 @@
     <title>Security Policy | Concinnity</title>
     <meta
       name="description"
-      content="How to report a security issue in Concinnity privately, which versions get fixes, and how releases and the install scripts are verified."
+      content="How to report a security problem in Concinnity privately, and how to make sure your download is genuine."
     />
     <meta name="theme-color" content="#08090a" />
     <link rel="canonical" href="https://concinnity.gg/security" />
@@ -55,8 +55,8 @@
         <div class="wrap hero-inner">
           <h1>Security <span class="grad">Policy.</span></h1>
           <p class="lede">
-            How to report a vulnerability in Concinnity, what happens next, and how you can
-            check that a release is the one we built.
+            Found a security problem? Here's how to tell us privately, what happens next, and how
+            to make sure the Concinnity you download is really ours.
           </p>
         </div>
       </section>
@@ -77,6 +77,10 @@
             Include what you can of the affected version (<code>cn --version</code>) and platform,
             what an attacker could do and what they need first, and the steps or files that
             reproduce it.
+          </p>
+          <p>
+            Please don't post it in a public issue. A private report gives us time to fix the
+            problem before anyone can take advantage of it.
           </p>
 
           <h2>What to expect</h2>
@@ -109,46 +113,18 @@
             Concinnity is affected.
           </p>
 
-          <h2>How releases are verified</h2>
+          <h2>Getting Concinnity safely</h2>
           <p>
-            Releases are built from a version tag by the
-            <a href="https://github.com/concinnitygg/concinnity/blob/main/.github/workflows/release.yml">Release workflow</a> on GitHub
-            Actions and published on the <a href="https://github.com/concinnitygg/concinnity/releases">Releases page</a>. Each release
-            lists the sha256 of every archive in <code>SHA256SUMS.txt</code>.
-          </p>
-          <ul>
-            <li>
-              The install scripts download the archive and <code>SHA256SUMS.txt</code> from the
-              release on GitHub over HTTPS, and refuse to install an archive whose checksum does
-              not match.
-            </li>
-            <li>
-              <code>cn update</code> checks the new archive against the release's
-              <code>SHA256SUMS.txt</code> the same way before it replaces anything.
-            </li>
-            <li>
-              <code>cn vendor</code> pins each tool and SDK it downloads to an exact release and
-              sha256 in the engine's source, and refuses an archive that does not match.
-            </li>
-            <li><code>cn</code> downloads the demo project at a commit pinned in its source.</li>
-            <li>
-              The crates are published to crates.io from the same workflow, with crates.io trusted
-              publishing rather than a stored token.
-            </li>
-          </ul>
-          <p>
-            To check a release archive by hand, download it beside the release's
-            <code>SHA256SUMS.txt</code> and run
-            <code>sha256sum -c SHA256SUMS.txt --ignore-missing</code> on Linux, or
-            <code>shasum -a 256 -c SHA256SUMS.txt --ignore-missing</code> on macOS. On Windows,
-            compare the hash <code>Get-FileHash &lt;archive&gt;</code> prints with the archive's
-            line in <code>SHA256SUMS.txt</code>; it prints uppercase, and case does not matter.
+            Concinnity only comes from three places: the <a href="/download/">download page</a> on
+            this site, including its install command, the
+            <a href="https://github.com/concinnitygg/concinnity/releases">Releases page</a> on
+            GitHub, and <a href="https://crates.io/crates/concinnity">crates.io</a> for Rust
+            developers. A copy from anywhere else isn't ours, so don't run it.
           </p>
           <p>
-            The checksums come from the same GitHub release as the archives, so they catch a
-            corrupted or altered download, not a compromised release. The binaries are not
-            code-signed yet: macOS builds are not notarized, and Windows builds have no
-            Authenticode signature.
+            The installer and <code>cn update</code> check every download before installing it,
+            and refuse one that has been damaged or tampered with. To check a download yourself,
+            see <a href="/docs/install">Install</a>.
           </p>
 
           <h2>Questions</h2>

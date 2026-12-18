@@ -16,6 +16,9 @@ Include what you can of:
 - what an attacker could do, and what they need first,
 - the steps or files that reproduce it.
 
+Please don't post it in a public issue. A private report gives us time to fix
+the problem before anyone can take advantage of it.
+
 ## What to expect
 
 We aim to acknowledge a report within 7 days, and to keep you updated until it
