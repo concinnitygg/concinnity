@@ -21,7 +21,8 @@ pub const CHUNK_VRAM_FRACTION: f64 = 0.15;
 const MAX_CHUNK_RECORDS: u64 = 65536;
 
 // The most device memory a chunk window's geometry headroom takes, on each of
-// the vertex and index buffers.
+// the vertex and index buffers, before rounding down to whole vertices and
+// indices.
 const MAX_CHUNK_HEADROOM: u64 = 512 * 1024 * 1024;
 
 /// A pool's resident-byte budget: a non-zero `override_mb` in mebibytes, or
@@ -85,30 +86,49 @@ pub struct ChunkWindowShape {
 
 /// The vertex and index bytes a chunk window's worst-case residency takes:
 /// full-detail meshes over the near band, impostors over the rest, each
-/// buffer capped.
+/// buffer capped. Whole vertices and indices, cap included, so the buffers
+/// stay a whole number of each for a geometry rebuild that reads them back.
 pub fn chunk_headroom(shape: ChunkWindowShape) -> (usize, usize) {
     let near_chunks = max_full_detail_chunks(shape.near_radius);
     let far_chunks = max_resident_chunks(shape.far_radius).saturating_sub(near_chunks);
-    let vertex = size_of::<Vertex>() as u64;
-    let index = size_of::<u32>() as u64;
     let [bx, _, bz] = shape.chunk_blocks.map(u64::from);
+
+    // The cook bounds no chunk dimension above, so every product saturates
+    // and the cap below holds a huge chunk to it.
 
     // A generous face count for rolling terrain; an over-budget chunk fails
     // its add rather than overrunning the buffer. Indices widen to u32.
-    let faces = bx * bz * 4;
-    let full_vtx = (faces * 4).min(u64::from(u16::MAX)) * vertex;
-    let full_idx = faces * 6 * index;
+    let faces = bx.saturating_mul(bz).saturating_mul(4);
+    let full_vertices = faces.saturating_mul(4).min(u64::from(u16::MAX));
+    let full_indices = faces.saturating_mul(6);
 
     // One quad per coarse cell plus a perimeter skirt.
     let step = u64::from(shape.impostor_step.max(1));
     let (nx, nz) = (bx.div_ceil(step), bz.div_ceil(step));
-    let quads = nx * nz + 2 * (nx + nz);
-    let impostor_vtx = quads * 4 * vertex;
-    let impostor_idx = quads * 6 * index;
+    let quads = nx
+        .saturating_mul(nz)
+        .saturating_add(nx.saturating_add(nz).saturating_mul(2));
+    let impostor_vertices = quads.saturating_mul(4);
+    let impostor_indices = quads.saturating_mul(6);
 
-    let vtx = (near_chunks * full_vtx + far_chunks * impostor_vtx).min(MAX_CHUNK_HEADROOM);
-    let idx = (near_chunks * full_idx + far_chunks * impostor_idx).min(MAX_CHUNK_HEADROOM);
-    (vtx as usize, idx as usize)
+    let total = |near: u64, far: u64| {
+        near_chunks
+            .saturating_mul(near)
+            .saturating_add(far_chunks.saturating_mul(far))
+    };
+    let vertices = total(full_vertices, impostor_vertices);
+    let indices = total(full_indices, impostor_indices);
+    (
+        capped_bytes(vertices, size_of::<Vertex>()),
+        capped_bytes(indices, size_of::<u32>()),
+    )
+}
+
+// The bytes `count` elements of `stride` take, capped at the most whole
+// elements that fit in `MAX_CHUNK_HEADROOM`.
+fn capped_bytes(count: u64, stride: usize) -> usize {
+    let stride = stride as u64;
+    usize::saturating_from(count.min(MAX_CHUNK_HEADROOM / stride) * stride)
 }
 
 #[cfg(test)]
@@ -184,12 +204,33 @@ mod tests {
         let full = chunk_headroom(shape(4, 4));
         let banded = chunk_headroom(shape(1, 4));
         assert!(banded.0 < full.0 && banded.1 < full.1);
+        let vertex = size_of::<Vertex>() as u64;
+        let index = size_of::<u32>() as u64;
         assert_eq!(
             chunk_headroom(shape(200, 200)),
             (
-                usize::saturating_from(MAX_CHUNK_HEADROOM),
-                usize::saturating_from(MAX_CHUNK_HEADROOM)
+                usize::saturating_from(MAX_CHUNK_HEADROOM / vertex * vertex),
+                usize::saturating_from(MAX_CHUNK_HEADROOM / index * index)
             )
         );
+    }
+
+    // No chunk dimension is bounded above, so the largest one saturates to
+    // the cap instead of overflowing.
+    #[test]
+    fn the_largest_chunk_saturates_to_the_cap() {
+        let huge = chunk_headroom(ChunkWindowShape {
+            chunk_blocks: [u32::MAX; 3],
+            near_radius: 1,
+            far_radius: 4,
+            impostor_step: 1,
+        });
+        let capped = chunk_headroom(ChunkWindowShape {
+            chunk_blocks: [16, 64, 16],
+            near_radius: 200,
+            far_radius: 200,
+            impostor_step: 4,
+        });
+        assert_eq!(huge, capped);
     }
 }
