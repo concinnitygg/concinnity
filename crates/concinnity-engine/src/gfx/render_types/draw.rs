@@ -32,16 +32,22 @@ pub fn clone_reserve(n_objects: usize) -> usize {
     if n_objects == 0 { 0 } else { MAX_CLONE_DRAWS }
 }
 
-/// Whether the runtime reserve has no record left for another object. Streamed
-/// chunks and clones share it, and a retired slot frees its record, so what
-/// counts is how many objects past the build-time count are resident now.
-pub fn runtime_reserve_full(objects: &[DrawObject], n_objects: usize, n_runtime: usize) -> bool {
-    objects
+/// How many more objects the runtime reserve has records for. Streamed chunks
+/// and clones share it, and a retired slot frees its record, so what counts is
+/// how many objects past the build-time count are resident now.
+pub fn runtime_reserve_left(objects: &[DrawObject], n_objects: usize, n_runtime: usize) -> usize {
+    let resident = objects
         .iter()
         .skip(n_objects)
         .filter(|o| o.resident)
-        .count()
-        >= n_runtime
+        .count();
+    n_runtime.saturating_sub(resident)
+}
+
+/// Whether the runtime reserve has no record left for another object (see
+/// [`runtime_reserve_left`]).
+pub fn runtime_reserve_full(objects: &[DrawObject], n_objects: usize, n_runtime: usize) -> bool {
+    runtime_reserve_left(objects, n_objects, n_runtime) == 0
 }
 
 /// One LOD level past LOD0 for a `DrawObject`. Holds the rebased shared-index

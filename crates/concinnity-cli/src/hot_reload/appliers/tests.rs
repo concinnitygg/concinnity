@@ -14,7 +14,7 @@ use concinnity_engine::render::frame::queues::{
 use concinnity_engine::render::live_preview::draw;
 use concinnity_engine::render::slots::render_slots::RenderSlots;
 use concinnity_engine::render::world_load::source_maps::{
-    MeshSourceMap, ProceduralMeshSourceEntry, ProceduralMeshSourceMap,
+    MeshSourceMap, ProceduralMeshSourceEntry, ProceduralMeshSourceMap, TextureSourceMap,
 };
 use concinnity_engine::resource::MaterialTable;
 use concinnity_engine::settings::system::{SettingsSlot, SettingsState};
@@ -44,6 +44,8 @@ fn each_live_type_routes_to_its_applier() {
         RegisteredType::ProceduralMesh,
         RegisteredType::Mesh,
         RegisteredType::File,
+        RegisteredType::Texture,
+        RegisteredType::Model,
     ] {
         assert!(
             adder(ty).is_some() && remover(ty).is_none(),
@@ -93,7 +95,7 @@ fn apply_edit(
         old,
         new,
         assets,
-        mesh_draws: None,
+        sources: None,
     })
 }
 
@@ -241,9 +243,10 @@ fn a_mesh_no_draw_shows_has_nothing_to_regenerate() {
         old: &mesh,
         new: &mesh,
         assets,
-        mesh_draws: Some(MeshDraws {
+        sources: Some(Sources {
             files: &mut files,
             procedural: &mut map,
+            textures: &mut TextureSourceMap::new(),
         }),
     });
     assert!(result.is_ok());
@@ -391,7 +394,7 @@ fn a_material_edit_rewrites_its_row_and_every_draw_of_it() {
         old: &old[i],
         new: &new[i],
         assets: &new,
-        mesh_draws: None,
+        sources: None,
     })
     .unwrap();
 
@@ -429,7 +432,7 @@ fn a_prop_another_entry_names_is_not_removed() {
         live_id: AssetId(0),
         old: &gone,
         assets: &assets,
-        mesh_draws: None,
+        sources: None,
     });
     assert_eq!(refused, Err("Prop 'Prop#0' names it".to_string()));
     assert!(world.get::<Transform>(entity).is_some());
@@ -454,9 +457,10 @@ fn a_removed_prop_leaves_the_mesh_draw_lists() {
         live_id: AssetId(0),
         old: &gone,
         assets: &[],
-        mesh_draws: Some(MeshDraws {
+        sources: Some(Sources {
             files: &mut files,
             procedural: &mut procedural,
+            textures: &mut TextureSourceMap::new(),
         }),
     })
     .unwrap();

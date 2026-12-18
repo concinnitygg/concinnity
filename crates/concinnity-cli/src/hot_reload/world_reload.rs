@@ -20,7 +20,7 @@ use concinnity_engine::ecs::World;
 use concinnity_engine::ecs::asset_id::AssetId;
 use concinnity_host::thread::asset_id::{self, BuildTables};
 
-use super::appliers::{Addition, Edit, LiveIds, MeshDraws, Removal, adder, applier, remover};
+use super::appliers::{Addition, Edit, LiveIds, Removal, Sources, adder, applier, remover};
 use super::handle_order::{added_ahead, is_resource};
 use super::world_diff::{Change, changes, keeps_order, pair};
 use crate::run::Replacement;
@@ -198,7 +198,7 @@ impl WorldReload {
     pub(super) fn reload(
         &mut self,
         world: &mut World,
-        mut mesh_draws: Option<MeshDraws<'_>>,
+        mut sources: Option<Sources<'_>>,
     ) -> Option<Replacement> {
         let mut compiled = self.compile()?;
         let Some(live) = self.live.as_mut() else {
@@ -211,7 +211,7 @@ impl WorldReload {
             Plan::Reload(fallback) => fallback,
             Plan::InPlace(changes) => {
                 let ids = live_ids(&pairs, &live.ids, first_unnamed(&live.ids));
-                match apply_all(world, &mut compiled, live, &ids, &changes, &mut mesh_draws) {
+                match apply_all(world, &mut compiled, live, &ids, &changes, &mut sources) {
                     Ok(()) => {
                         tracing::info!(
                             "world reload: applied {} change(s) in place",
@@ -340,6 +340,7 @@ fn rename(old_ids: &[AssetId], live: &Live) {
 }
 
 // Apply each change, stopping at the first one refused: removals, then added
+// textures, which an added material may sample, then the other added
 // resources, which what is added or edited beside them may draw, then the
 // rest. `ids` is the running world's id for each saved entry.
 fn apply_all(
@@ -348,16 +349,18 @@ fn apply_all(
     live: &Live,
     ids: &[AssetId],
     changes: &[Change],
-    mesh_draws: &mut Option<MeshDraws<'_>>,
+    sources: &mut Option<Sources<'_>>,
 ) -> Result<(), Fallback> {
     // The saved entries' ids in the compiled world are their positions.
     let built_id = |n: usize| AssetId(u32::saturating_from(n));
     let live_ids = LiveIds(ids);
     let rank = |change: &Change| match *change {
         Change::Removed { .. } => 0,
-        Change::Added { new: n } if is_resource(&compiled.assets[n]) => 1,
-        _ => 2,
+        Change::Added { new: n } if compiled.assets[n].asset_type == RegisteredType::Texture => 1,
+        Change::Added { new: n } if is_resource(&compiled.assets[n]) => 2,
+        _ => 3,
     };
+    let mut queued_draws = 0;
     let mut ordered: Vec<&Change> = changes.iter().collect();
     ordered.sort_by_key(|change| rank(change));
     for change in ordered {
@@ -371,7 +374,7 @@ fn apply_all(
                     live_id: live.ids[o],
                     old,
                     assets: &compiled.assets,
-                    mesh_draws: mesh_draws.as_mut().map(MeshDraws::reborrow),
+                    sources: sources.as_mut().map(Sources::reborrow),
                 };
                 remove(&mut removal).map_err(|why| refused(old, why))?;
             }
@@ -386,7 +389,8 @@ fn apply_all(
                     live_id: ids[n],
                     live_ids,
                     assets: &compiled.assets,
-                    mesh_draws: mesh_draws.as_mut().map(MeshDraws::reborrow),
+                    sources: sources.as_mut().map(Sources::reborrow),
+                    queued_draws: &mut queued_draws,
                 };
                 add(&mut addition).map_err(|why| refused(new, why))?;
             }
@@ -403,7 +407,7 @@ fn apply_all(
                     old: &live.assets[o],
                     new,
                     assets: &compiled.assets,
-                    mesh_draws: mesh_draws.as_mut().map(MeshDraws::reborrow),
+                    sources: sources.as_mut().map(Sources::reborrow),
                 };
                 apply(&mut edit).map_err(|why| refused(new, why))?;
             }

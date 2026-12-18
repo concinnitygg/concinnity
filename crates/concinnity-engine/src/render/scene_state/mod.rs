@@ -19,7 +19,7 @@ use core::cell::RefCell;
 
 use crate::environment::planet::{HorizonOccluder, TileMorphFrame, tile_morph_row};
 use crate::environment::sky::SkyOrientation;
-use crate::gfx::render_types::{DrawIndex, DrawObject, clone_reserve, runtime_reserve_full};
+use crate::gfx::render_types::{DrawIndex, DrawObject, clone_reserve, runtime_reserve_left};
 use crate::gfx::view_modes::{ShowFlags, ViewMode};
 use crate::render::backend::PlanetChunk;
 use crate::render::decal::DecalSet;
@@ -279,7 +279,16 @@ impl DrawList {
 
     /// Whether another runtime object would overflow the reserve.
     pub fn runtime_reserve_full(&self) -> bool {
-        self.runtime_capped && runtime_reserve_full(&self.objects, self.n_objects, self.n_runtime)
+        self.runtime_reserve_left() == 0
+    }
+
+    /// How many more runtime objects the reserve takes; unbounded when it is
+    /// not capped.
+    pub fn runtime_reserve_left(&self) -> usize {
+        if !self.runtime_capped {
+            return usize::MAX;
+        }
+        runtime_reserve_left(&self.objects, self.n_objects, self.n_runtime)
     }
 
     /// Cull records across the build-time objects, the instances, the runtime

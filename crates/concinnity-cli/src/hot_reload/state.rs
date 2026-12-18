@@ -14,12 +14,14 @@ use concinnity_engine::render::world_load::source_maps::{
 };
 use concinnity_engine::simulation::animation::skeleton;
 use concinnity_runtime::live_edit::hot_reload_sources::HotReloadSources;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use super::decode::{poll_pending_assets, poll_pending_envmap, reload_assets};
 use super::sdf::SdfReload;
 use super::shader::ShaderReload;
 use super::signals::ReloadSignals;
+use super::watch_dirs::WatchDirs;
 use super::watcher::{DirWatch, spawn_watcher};
 use super::world_files::world_files;
 
@@ -131,7 +133,7 @@ pub(crate) struct AssetHotReloadState {
     // the texture / model / HDRI / LUT dirs) and as the file the
     // the `.jsonl` file reload pass re-reads from disk. `None` when init came
     // from a stream / blob and no on-disk path exists to watch.
-    pub world_jsonl_path: Option<std::path::PathBuf>,
+    pub world_jsonl_path: Option<PathBuf>,
     // The driver's reload signals, raised by the `notify` watcher and the
     // `reload-assets` verb and taken by [`run_frame`].
     pub signals: Arc<ReloadSignals>,
@@ -199,7 +201,7 @@ impl AssetHotReloadState {
     // watcher over their directories.
     pub(crate) fn from_sources(
         sources: HotReloadSources,
-        world_jsonl_path: Option<std::path::PathBuf>,
+        world_jsonl_path: Option<PathBuf>,
         signals: Arc<ReloadSignals>,
     ) -> Self {
         let watcher = if sources.is_empty() && world_jsonl_path.is_none() {
@@ -217,7 +219,7 @@ impl AssetHotReloadState {
     // trigger its reload passes.
     pub(super) fn unwatched(
         sources: HotReloadSources,
-        world_jsonl_path: Option<std::path::PathBuf>,
+        world_jsonl_path: Option<PathBuf>,
         signals: Arc<ReloadSignals>,
     ) -> Self {
         let HotReloadSources {
@@ -250,11 +252,14 @@ impl AssetHotReloadState {
     }
 
     // Subscribe the watcher to any folder a save of the world file added an
-    // include or a story source in.
+    // include, a story source or a texture's image in.
     pub(crate) fn watch_world_dirs(&mut self) {
         if let (Some(watch), Some(path)) = (self.watcher.as_mut(), self.world_jsonl_path.as_deref())
         {
-            watch.track(world_files(path, crate::project::content_root().as_deref()));
+            let root = crate::project::content_root();
+            watch.track(world_files(path, root.as_deref()));
+            let root = root.unwrap_or_else(|| PathBuf::from("."));
+            watch.add(self.map.watch_dirs(&root).into_iter().collect());
         }
     }
 

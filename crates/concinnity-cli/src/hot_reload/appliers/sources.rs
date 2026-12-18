@@ -1,11 +1,14 @@
-//! Which draws show each reloadable mesh, kept in step as props are added and
-//! removed, so a later mesh reload reaches a copied draw and skips a retired
-//! one, and a mesh a prop added live draws first is listed from then on.
+//! The source catalogs the asset watcher reloads from, kept in step with what
+//! a save adds or removes: which draws show each reloadable mesh, so a later
+//! mesh reload reaches a copied draw and skips a retired one, and a mesh a prop
+//! added live draws first is listed from then on; and which pool slot each
+//! file-backed texture fills, so one added live reloads when its file changes.
 
 use concinnity_engine::components::ProceduralMesh;
 use concinnity_engine::gfx::render_types::DrawIndex;
 use concinnity_engine::render::world_load::source_maps::{
     MeshSourceEntry, MeshSourceMap, ProceduralMeshSourceEntry, ProceduralMeshSourceMap,
+    TextureSourceMap,
 };
 use concinnity_engine::resource::MeshSource;
 
@@ -17,18 +20,28 @@ pub(super) enum NewMesh {
     File(MeshSource),
 }
 
-/// The renderer's mesh catalogs, file-backed and procedural.
-pub(in crate::hot_reload) struct MeshDraws<'a> {
+/// The renderer's mesh catalogs, file-backed and procedural, and its texture
+/// catalog.
+pub(in crate::hot_reload) struct Sources<'a> {
     pub(in crate::hot_reload) files: &'a mut MeshSourceMap,
     pub(in crate::hot_reload) procedural: &'a mut ProceduralMeshSourceMap,
+    pub(in crate::hot_reload) textures: &'a mut TextureSourceMap,
 }
 
-impl MeshDraws<'_> {
-    pub(in crate::hot_reload) fn reborrow(&mut self) -> MeshDraws<'_> {
-        MeshDraws {
+impl Sources<'_> {
+    pub(in crate::hot_reload) fn reborrow(&mut self) -> Sources<'_> {
+        Sources {
             files: self.files,
             procedural: self.procedural,
+            textures: self.textures,
         }
+    }
+
+    /// List the texture read from image `image_index` of `source` as filling
+    /// pool slot `slot`.
+    pub(super) fn track_texture(&mut self, source: &str, image_index: u32, slot: usize) {
+        self.textures
+            .push_texture(source.to_string(), image_index, slot);
     }
 
     /// List each draw in `copies` wherever the draw at the same position in
@@ -115,9 +128,11 @@ mod tests {
     #[test]
     fn a_copy_is_listed_with_the_draw_it_copies() {
         let (mut files, mut procedural) = lists();
-        let mut draws = MeshDraws {
+        let mut textures = TextureSourceMap::new();
+        let mut draws = Sources {
             files: &mut files,
             procedural: &mut procedural,
+            textures: &mut textures,
         };
         draws.copy(&[DrawIndex(1), DrawIndex(2)], &[DrawIndex(7), DrawIndex(8)]);
         assert_eq!(
@@ -133,9 +148,10 @@ mod tests {
     #[test]
     fn a_retired_draw_leaves_every_list() {
         let (mut files, mut procedural) = lists();
-        MeshDraws {
+        Sources {
             files: &mut files,
             procedural: &mut procedural,
+            textures: &mut TextureSourceMap::new(),
         }
         .forget(&[DrawIndex(0), DrawIndex(2)]);
         assert_eq!(files.entries[0].draw_indices, [DrawIndex(1)]);

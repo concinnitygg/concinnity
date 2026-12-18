@@ -479,6 +479,16 @@ impl GraphicsSystem {
             (None, None)
         };
 
+        // A development loop takes live edits, which may add textures. Their
+        // slots are reserved past the pool streaming planned for.
+        if capture_sources {
+            use concinnity_engine::render::live_preview::texture;
+            texture::reserve_texture_slots(&mut world.texture_payloads.images);
+            ctx.insert_resource(texture::TexturePoolSlots(
+                world.texture_payloads.images.len(),
+            ));
+        }
+
         // Assemble the backend construction inputs, derive the world's render
         // requirements from them (a world with no 3D content drops every
         // scene-scoped feature before any backend resource is sized), and

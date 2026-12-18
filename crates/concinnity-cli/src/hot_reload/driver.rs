@@ -13,7 +13,7 @@ use concinnity_runtime::live_edit;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::appliers::MeshDraws;
+use super::appliers::Sources;
 use super::signals::ReloadSignals;
 use super::state::{AssetHotReloadState, FrameHotReloadEffects, run_frame};
 use super::world_reload::WorldReload;
@@ -112,12 +112,14 @@ impl HotReloadDriver {
         if state.signals.take_world()
             && let Some(world_file) = self.world_file.as_mut()
         {
-            state.watch_world_dirs();
-            let mesh_draws = MeshDraws {
+            let sources = Sources {
                 files: &mut state.meshes,
                 procedural: &mut state.procedural_meshes,
+                textures: &mut state.map,
             };
-            self.replacement = world_file.reload(world, Some(mesh_draws));
+            self.replacement = world_file.reload(world, Some(sources));
+            // After the reload, so a texture it added has its folder watched.
+            state.watch_world_dirs();
         }
         if !state.busy() {
             self.signals.settle(seen);

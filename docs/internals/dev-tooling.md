@@ -58,11 +58,15 @@ A saved world file is recompiled and diffed against the running world
 (`world_diff.rs`). Each changed entry goes to the applier for its asset type in
 `appliers/`, which updates the running entity or resource, or declines with a
 reason. If any entry has no applier or is declined, the world restarts from the
-save. Added materials and mesh sources keep the handles the compile gave them
-only when no added entry precedes a loaded one of its kind (`handle_order.rs`);
-their rows and geometry go into the headroom a dev run reserves at startup
-(`live_preview::MESH_HEADROOM`, `MATERIAL_ROWS`). Shaders and SDF fields have
-their own recompile paths (`shader/`, `sdf/`).
+save. Added textures, materials and mesh sources keep the handles the compile
+gave them only when no added entry precedes a loaded one of its kind
+(`handle_order.rs`); their images, rows and geometry go into the headroom a dev
+run reserves at startup (`live_preview::MESH_HEADROOM`, `MATERIAL_ROWS`,
+`texture::TEXTURE_SLOTS`). Textures are added before the other resources, so a
+material sampling one finds it, and an added texture joins the watcher's
+catalog and the render verbs' name table. A prop on a model no running prop
+draws places each sub-mesh and draws it with the sub-mesh's material. Shaders
+and SDF fields have their own recompile paths (`shader/`, `sdf/`).
 
 ## Generated reference docs
 

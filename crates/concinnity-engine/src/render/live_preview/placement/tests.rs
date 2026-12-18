@@ -243,6 +243,13 @@ fn placed_mesh() -> PlacedMesh {
     }
 }
 
+fn part(material: Option<MaterialHandle>) -> DrawnPart {
+    DrawnPart {
+        mesh: placed_mesh(),
+        material,
+    }
+}
+
 // A prop drawing a mesh placed for it gets one draw of its own, under its
 // material's Shader bucket, and is placed and identified like a copy.
 #[test]
@@ -250,7 +257,8 @@ fn a_prop_drawing_a_placed_mesh_gets_a_draw_of_its_own() {
     let mut f = fixture();
     let prop = box_prop(Some(GLASS), 4.0);
     let (id, entity) =
-        add_prop_drawing(&mut f.world, &prop, placed_mesh(), Some(AssetId(7))).expect("added");
+        add_prop_drawing(&mut f.world, &prop, &[part(Some(GLASS))], Some(AssetId(7)))
+            .expect("added");
     assert_eq!(id, AssetId(7));
     assert_eq!(f.world.entity_of(id), Some(entity));
     assert_eq!(
@@ -273,6 +281,40 @@ fn a_prop_drawing_a_placed_mesh_gets_a_draw_of_its_own() {
     );
 }
 
+// A prop drawing a model gets a draw per sub-mesh, each under its own material.
+#[test]
+fn a_prop_drawing_a_model_gets_a_draw_per_part() {
+    let mut f = fixture();
+    let prop = Prop {
+        model: Some(Ref::new(AssetId(2))),
+        mesh: None,
+        ..Default::default()
+    };
+    let (_, entity) = add_prop_drawing(&mut f.world, &prop, &[part(Some(STEEL)), part(None)], None)
+        .expect("added");
+    assert_eq!(
+        f.world.get::<ModelRenderer>(entity).map(|r| r.model),
+        Some(AssetId(2))
+    );
+    let draws = f
+        .world
+        .get::<RenderHandle>(entity)
+        .expect("drawn")
+        .draws
+        .clone();
+    assert_eq!(draws.len(), 2);
+    assert_eq!(
+        f.replay(),
+        draws
+            .iter()
+            .map(|&new_idx| Call::AddMeshDraw {
+                new_idx,
+                shader_bucket: 0,
+            })
+            .collect::<Vec<_>>()
+    );
+}
+
 #[test]
 fn a_prop_drawing_a_placed_mesh_is_refused_what_a_copy_is() {
     let mut f = fixture();
@@ -280,28 +322,31 @@ fn a_prop_drawing_a_placed_mesh_is_refused_what_a_copy_is() {
         parent: Some(Ref::new(AssetId(1))),
         ..box_prop(None, 0.0)
     };
-    let modeled = Prop {
-        model: Some(Ref::new(AssetId(2))),
-        ..box_prop(None, 0.0)
-    };
-    let unknown = box_prop(Some(MaterialHandle::new(9)), 0.0);
-    let glass = box_prop(Some(PANE), 0.0);
-    for (prop, why) in [
-        (parented, PlacementError::Parented),
-        (modeled, PlacementError::Model),
-        (unknown, PlacementError::UnknownMaterial),
-        (glass, PlacementError::OtherPass),
+    let plain = box_prop(None, 0.0);
+    for (prop, material, why) in [
+        (&parented, None, PlacementError::Parented),
+        (
+            &plain,
+            Some(MaterialHandle::new(9)),
+            PlacementError::UnknownMaterial,
+        ),
+        (&plain, Some(PANE), PlacementError::OtherPass),
     ] {
-        assert_eq!(check_drawing(&f.world, &prop, None), Err(why));
+        assert_eq!(check_drawing(&f.world, prop, [material], None), Err(why));
         assert_eq!(
-            add_prop_drawing(&mut f.world, &prop, placed_mesh(), None),
+            add_prop_drawing(&mut f.world, prop, &[part(material)], None),
             Err(why)
         );
     }
+    // One refused part refuses the whole prop.
+    assert_eq!(
+        add_prop_drawing(&mut f.world, &plain, &[part(None), part(Some(PANE))], None),
+        Err(PlacementError::OtherPass)
+    );
     assert!(f.replay().is_empty());
     let mut bare = World::new();
     assert_eq!(
-        add_prop_drawing(&mut bare, &box_prop(None, 0.0), placed_mesh(), None),
+        add_prop_drawing(&mut bare, &plain, &[part(None)], None),
         Err(PlacementError::NoRenderer)
     );
 }
