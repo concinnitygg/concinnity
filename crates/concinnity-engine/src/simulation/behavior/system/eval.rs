@@ -21,6 +21,9 @@ pub(crate) struct EvalBucket {
     pub(super) produced: Vec<(usize, Option<Entity>, usize)>,
     pub(super) fired: Vec<(usize, Vec<u32>)>,
     pub(super) bindings: Vec<Option<Val>>,
+    // The binding frames this bucket's `after` nodes captured this tick, which
+    // its effects name by span.
+    pub(super) captured: Vec<Option<Val>>,
 }
 
 // The entity sets a body iterates this tick, resolved before anything runs.
@@ -53,10 +56,12 @@ pub(super) struct EvalCtx<'a> {
 
 // Run one instance's body against the tick's starting state, appending its
 // effects to `out`. Returns how many, plus the nodes executed when tracing.
-// `bindings` is the caller's reused buffer, so runs allocate nothing.
+// `bindings` and `captured` are the caller's reused buffers, so runs allocate
+// nothing.
 pub(super) fn eval_one(
     ec: &EvalCtx<'_>,
     bindings: &mut Vec<Option<Val>>,
+    captured: &mut Vec<Option<Val>>,
     job: &Job,
     out: &mut Vec<Effect>,
 ) -> Option<(usize, Vec<u32>)> {
@@ -88,6 +93,7 @@ pub(super) fn eval_one(
         vars: ec.vars,
         locals,
         bindings: bindings.as_mut_slice(),
+        captured,
         queries: &ec.snapshot.queries[i],
         // A name index entry can outlive its entity, so each is confirmed.
         by_name: &|id| {

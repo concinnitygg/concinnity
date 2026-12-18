@@ -5,6 +5,7 @@
 use alloc::vec::Vec;
 use concinnity_core::math::SaturatingFrom;
 use concinnity_core::math::vec3::length;
+use core::ops::Range;
 
 use crate::components::{PlayCue, SceneTransition, StoryPlayback, Transform};
 use crate::ecs::{Entity, asset_id::AssetId};
@@ -27,6 +28,10 @@ pub struct View<'a> {
     /// Exactly as wide as the body's binding high-water mark, so a slot is
     /// always in range and the frame never grows mid-run.
     pub bindings: &'a mut [Option<Val>],
+    /// The binding frames this run's `after` nodes captured, back to back;
+    /// each [`Effect::After`] names its own span. The caller reuses it, so a
+    /// capture allocates nothing once it has grown to the run's need.
+    pub captured: &'a mut Vec<Option<Val>>,
     /// The entities each declared query selected this tick, in slot order.
     pub queries: &'a [Vec<Entity>],
     /// Answers a spatial question about a declared query's entities: the one
@@ -158,8 +163,9 @@ pub enum Effect {
         node: u32,
         /// Seconds of simulated time to wait.
         seconds: f32,
-        /// The binding frame the block resumes with.
-        bindings: Vec<Option<Val>>,
+        /// Where in the run's [`captured`](View::captured) frames the binding
+        /// frame the block resumes with sits.
+        frame: Range<usize>,
     },
 }
 
@@ -394,12 +400,13 @@ fn exec_node(node: &CNode, view: &mut View<'_>, out: &mut Vec<Effect>) {
             exec(if pass { then } else { otherwise }, view, out);
         }
         COp::ForEach { query, bind, body } => {
-            let Some(entities) = view.queries.get(*query as usize) else {
+            // The query lists outlive the view's own borrow, so the body may
+            // mutate bindings while one is iterated, with nothing copied.
+            let queries = view.queries;
+            let Some(entities) = queries.get(*query as usize) else {
                 return;
             };
-            // Cloned so the body may read other queries (and mutate bindings)
-            // while this one is iterated.
-            for entity in entities.clone() {
+            for &entity in entities {
                 set_binding(view, *bind, Some(Val::Entity(entity)));
                 exec(body, view, out);
             }
@@ -410,10 +417,12 @@ fn exec_node(node: &CNode, view: &mut View<'_>, out: &mut Vec<Effect>) {
             };
             // The block is reached by node id rather than copied, so the
             // effect carries only the frame it has to resume with.
+            let start = view.captured.len();
+            view.captured.extend_from_slice(view.bindings);
             out.push(Effect::After {
                 node: node.id,
                 seconds,
-                bindings: view.bindings.to_vec(),
+                frame: start..view.captured.len(),
             });
         }
         COp::Let { bind, value } => {
@@ -602,6 +611,7 @@ mod tests {
         fn with_view<R>(&self, body: impl FnOnce(&mut View<'_>) -> R) -> R {
             let mut bindings = vec![None; self.bindings];
             let mut trace = None;
+            let mut captured = Vec::new();
             let mut view = View {
                 dt: self.dt,
                 elapsed: self.elapsed,
@@ -609,6 +619,7 @@ mod tests {
                 vars: &self.vars,
                 locals: &self.locals,
                 bindings: &mut bindings,
+                captured: &mut captured,
                 queries: &self.queries,
                 by_name: &|id| self.names.iter().find(|(n, _)| *n == id).map(|(_, e)| *e),
                 positions: &|e| {
@@ -856,24 +867,24 @@ mod tests {
                 body: vec![node(COp::Save)],
             },
         };
-        let effects = run.with_view(|view| {
+        let (effects, captured) = run.with_view(|view| {
             let mut out = Vec::new();
             // A binding the body had already made when the node was reached.
             view.bindings[1] = Some(Val::Int(9));
             exec(&[node], view, &mut out);
-            out
+            (out, view.captured.clone())
         });
         match effects.as_slice() {
             [
                 Effect::After {
                     node,
                     seconds,
-                    bindings,
+                    frame,
                 },
             ] => {
                 assert_eq!(*node, 4, "the block is named by the node it came from");
                 assert_eq!(*seconds, 2.5);
-                assert_eq!(bindings, &[None, Some(Val::Int(9))]);
+                assert_eq!(&captured[frame.clone()], &[None, Some(Val::Int(9))]);
             }
             other => panic!("expected one deferral, got {other:?}"),
         }

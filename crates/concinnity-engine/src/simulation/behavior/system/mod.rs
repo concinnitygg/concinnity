@@ -88,6 +88,9 @@ pub struct BehaviorSystem {
     // Runs waiting on a clock: a whole body a `delay` postponed, or the block
     // an `after` node deferred with the bindings it captured.
     pending: Vec<Deferred>,
+    // Binding frames a finished resume handed back, for the next `after` to
+    // capture into.
+    spare_frames: Vec<Vec<Option<Val>>>,
     crossing_cursor: EventCursor,
     press_cursor: EventCursor,
     crossings: Vec<VolumeEvent>,
@@ -446,7 +449,11 @@ impl BehaviorSystem {
         // before this tick's firings, in the order they were scheduled. A fresh
         // delay pushed below starts counting next tick.
         let mut jobs = core::mem::take(&mut self.jobs);
-        jobs.clear();
+        for job in jobs.drain(..) {
+            if let Some(resume) = job.resume {
+                self.spare_frames.push(resume.bindings);
+            }
+        }
         self.pending.retain_mut(|waiting| {
             waiting.seconds -= dt;
             let due = waiting.seconds <= 0.0;
@@ -521,10 +528,15 @@ impl BehaviorSystem {
                 bucket.effects.clear();
                 bucket.produced.clear();
                 bucket.fired.clear();
+                bucket.captured.clear();
                 for job in &jobs[bucket.jobs.clone()] {
-                    if let Some((count, nodes)) =
-                        eval_one(&ec, &mut bucket.bindings, job, &mut bucket.effects)
-                    {
+                    if let Some((count, nodes)) = eval_one(
+                        &ec,
+                        &mut bucket.bindings,
+                        &mut bucket.captured,
+                        job,
+                        &mut bucket.effects,
+                    ) {
                         bucket.produced.push((job.program, job.entity, count));
                         if ec.tracing {
                             bucket.fired.push((job.program, nodes));
@@ -557,7 +569,13 @@ impl BehaviorSystem {
         for bucket in &mut buckets[..used] {
             let mut recorded = bucket.effects.drain(..);
             for &(i, entity, count) in &bucket.produced {
-                save_requested |= self.apply(ctx, i, entity, recorded.by_ref().take(count));
+                save_requested |= self.apply(
+                    ctx,
+                    i,
+                    entity,
+                    recorded.by_ref().take(count),
+                    &bucket.captured,
+                );
             }
             if tracing {
                 fired.append(&mut bucket.fired);
