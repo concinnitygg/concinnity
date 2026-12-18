@@ -30,17 +30,22 @@ pub(super) struct Agent {
 }
 
 impl Agent {
-    /// Start `program` with `args` in `folder`, handing what it writes to
-    /// `output` as `wrap` makes it into the run's events.
+    /// Start `program` with `args` in `folder`, with the server's own
+    /// environment but for the variables `unset` names, handing what it writes
+    /// to `output` as `wrap` makes it into the run's events.
     pub(super) fn launch<E: Send + 'static>(
         program: &Path,
         args: &[OsString],
+        unset: &[&str],
         folder: &Path,
         output: Sender<E>,
         wrap: impl Fn(Output) -> E + Send + 'static,
     ) -> io::Result<Self> {
         let mut command = Command::new(program);
         command.args(args).current_dir(folder);
+        for name in unset {
+            command.env_remove(name);
+        }
         let spawned = start(command, |_| Ok(()))?;
         let process: Arc<dyn Process> = Arc::from(spawned.process);
         let stderr = Arc::new(Mutex::new(VecDeque::new()));

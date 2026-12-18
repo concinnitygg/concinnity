@@ -8,15 +8,19 @@ import {
   lineTask,
   liveLine,
   liveStep,
+  pickedProvider,
   previewBlocked,
   resultDetail,
   resultLine,
   runsOf,
   showsCards,
   spendText,
+  standing,
+  nextStep,
   SUMMARY_CHARS,
   worthShowing,
   type AgentStatus,
+  type Provider,
   type RunView,
   type TaskView,
 } from "./agent";
@@ -62,7 +66,19 @@ const task = (id: string, title: string, more: Partial<TaskView> = {}): TaskView
   ...more,
 });
 
-const found: AgentStatus = { found: { path: "/bin/claude", version: "2.1.0" }, login: { state: "in", method: "claude.ai" } };
+const found: Provider = {
+  id: "codex",
+  name: "Codex",
+  setup: [
+    { title: "Install Codex", how: "npm install -g @openai/codex", done: "found" },
+    { title: "Sign in", how: "codex login", done: "signed_in" },
+  ],
+  models: ["gpt-6.3-astra"],
+  efforts: ["low", "high"],
+  found: { path: "/bin/codex", version: "0.179.0" },
+  login: { state: "in", method: "subscription" },
+};
+const status: AgentStatus = { providers: [{ ...found, id: "claude", name: "Claude Code" }, found], provider: "codex" };
 
 describe("foldRuns", () => {
   it("takes a newer revision and keeps the same object when nothing is newer", () => {
@@ -129,6 +145,17 @@ describe("the live line", () => {
     expect(liveLine(one)).toBe("Working in areas/lamps");
     expect(showsCards(one)).toBe(false);
     expect(showsCards(run("3", 1, { tasks: undefined }))).toBe(false);
+  });
+
+  it("counts the tasks running at once and gives each one's step", () => {
+    const tasks = [
+      task("1.1", "Market", { state: "working", steps: ["Writing market.jsonl"] }),
+      task("1.2", "Lamps", { state: "checking" }),
+      task("1.3", "Road"),
+    ];
+    const both = run("1", 2, { state: "working", tasks });
+    expect(liveLine(both)).toBe("2 tasks at once");
+    expect(liveStep(both)).toBe("Market: Writing market.jsonl \u00b7 Lamps: Checking");
   });
 
   it("counts the running task among its own plan's tasks", () => {
@@ -222,11 +249,45 @@ describe("spendText", () => {
 
 describe("blocked", () => {
   it("says why no prompt can go, and nothing when one can", () => {
-    expect(blocked(null, false)).toMatch(/Looking/);
-    expect(blocked({ found: null, login: null }, false)).toMatch(/not found/);
-    expect(blocked({ ...found, login: { state: "out" } }, false)).toMatch(/not signed in/);
-    expect(blocked(found, true)).toMatch(/running/);
-    expect(blocked(found, false)).toBeNull();
-    expect(blocked({ ...found, login: { state: "unknown", why: "?" } }, false)).toBeNull();
+    expect(blocked(null, null, false)).toMatch(/Looking/);
+    expect(blocked(status, null, false)).toMatch(/No agent/);
+    expect(blocked({ ...status, problem: "agent_workers is 9" }, found, false)).toBe(
+      "The agent settings are wrong: agent_workers is 9. Fix them in Settings.",
+    );
+    expect(blocked(status, { ...found, found: null, login: null }, false)).toBe(
+      "Codex is not set up. Next: Install Codex, with npm install -g @openai/codex. Settings walks you through it.",
+    );
+    expect(blocked(status, { ...found, login: { state: "out" } }, false)).toBe(
+      "Codex is not set up. Next: Sign in, with codex login. Settings walks you through it.",
+    );
+    expect(blocked(status, found, true)).toMatch(/running/);
+    expect(blocked(status, found, false)).toBeNull();
+    expect(blocked(status, { ...found, login: { state: "unknown", why: "?" } }, false)).toBeNull();
+  });
+});
+
+describe("standing", () => {
+  it("says whether a program can run", () => {
+    expect(standing(found)).toBe("Version 0.179.0");
+    expect(standing({ ...found, login: { state: "out" } })).toBe("Not signed in");
+    expect(standing({ ...found, found: null })).toBe("Not found");
+  });
+});
+
+describe("nextStep", () => {
+  it("is the first step not done, and none once the program can run", () => {
+    expect(nextStep({ ...found, found: null, login: null })?.title).toBe("Install Codex");
+    expect(nextStep({ ...found, login: { state: "out" } })?.title).toBe("Sign in");
+    expect(nextStep(found)).toBeNull();
+    expect(nextStep({ ...found, login: { state: "unknown", why: "?" } })).toBeNull();
+  });
+});
+
+describe("pickedProvider", () => {
+  it("is the one picked, else the server's, else the first", () => {
+    expect(pickedProvider(null, null)).toBeNull();
+    expect(pickedProvider(status, null)?.id).toBe("codex");
+    expect(pickedProvider(status, "claude")?.id).toBe("claude");
+    expect(pickedProvider(status, "gone")?.id).toBe("claude");
   });
 });

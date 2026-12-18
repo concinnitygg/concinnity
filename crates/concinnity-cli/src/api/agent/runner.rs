@@ -1,15 +1,18 @@
 //! One prompt on a thread of its own: start the coordinator with the prompt,
-//! run the tasks it plans one at a time, each with a worker of its own whose
-//! writes are answered from its task's claim, check and cook each task's
-//! work, put back a task that failed and start a coordinator to plan again,
-//! and keep what it changed after each task and once it has ended.
+//! make the areas its plan names, run each task once the tasks it waits for
+//! are done, several at once, each with a worker of its own whose writes are
+//! answered from its task's claim, check and cook each task's work one task at
+//! a time on a thread of its own, put back a task that failed and, once the
+//! tasks running have ended, start a coordinator to plan again, and keep what
+//! it changed after each task and once it has ended.
 //!
-//! Each agent is a program of its own, started with what is left of the
-//! budget as its cap and a token of its own, which goes when it ends: the
-//! coordinator ends once its plan is in, so a later one is capped by what the
-//! workers left, and what an agent that ended still sends reaches no one.
+//! Each agent is a program of its own, started with its share of what is
+//! left of the budget as its cap and a token of its own, which goes when it
+//! ends: the coordinator ends once its plan is in, so a later one is capped by
+//! what the workers left, and what an agent that ended still sends reaches no
+//! one.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,18 +20,17 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
-
-use super::adapter::{Activity, Adapter, Brief};
+use super::area;
 use super::brief;
-use super::check::{CookFailed, Problem, Verdict, check, verify};
+use super::check::{CookFailed, Other, Problem, Routed, Verdict, check, verify};
 use super::claim::{Ask, Claim, Granted, permitted};
 use super::history::History;
-use super::journal::{Journal, Snapshot, UndoError, folders};
+use super::journal::{Journal, Snapshot, TaskRecord, UndoError, folders};
 use super::plan::{self, Plan, Task};
 use super::process::{Agent, Output};
 use super::prompt::{Prompt, RunView};
-use super::run::{AfterCheck, State, TurnEnd};
+use super::provider::{Activity, Adapter, Brief, Wants};
+use super::run::{AfterCheck, Run, State, TurnEnd};
 use super::scope::Scope;
 use super::tools::{Role, Told};
 use crate::api::feed::now;
@@ -48,22 +50,39 @@ const BUDGET: &str = "the prompt reached its budget";
 
 /// What a prompt is told.
 pub(super) enum RunEvent {
-    /// What one of its agents wrote: its role, and its number among the
-    /// agents the prompt started.
-    Output(Role, u32, Output),
+    /// What one of its agents wrote, by its number among the agents the
+    /// prompt started.
+    Output(u32, Output),
     /// What one of its agents said through the server's tools.
-    Told(Role, Told),
-    /// The running task's worker asks to hold more: the answer goes back on
-    /// `reply`, all its task holds, or why nothing was granted.
+    Told(u32, Told),
+    /// A worker asks to hold more: the answer goes back on `reply`, all its
+    /// task holds, or why nothing was granted.
     Claim {
+        agent: u32,
         ask: Ask,
         reply: Sender<Result<Claim, String>>,
     },
-    /// The worker's own check asks whose each problem is: the answer goes back
+    /// A worker asks to write the file at `full` with the server's own file
+    /// tools: the path the project names it by, now its task's, or why not,
+    /// goes back on `reply`.
+    Write {
+        agent: u32,
+        full: PathBuf,
+        reply: Sender<Result<String, String>>,
+    },
+    /// A worker's own check asks whose each problem is: the answer goes back
     /// on `reply`.
-    Routing { reply: Sender<Routing> },
-    /// The user's answer to the question waiting.
-    Answer(String),
+    Routing { agent: u32, reply: Sender<Routing> },
+    /// The server's check and cook of task `task` ended.
+    Verified {
+        task: String,
+        verdict: Verdict,
+        routed: Routed,
+    },
+    /// The user's answer to a question waiting: the one of task `to`, or of
+    /// the coordinator when `to` is the prompt's own number, or the first
+    /// waiting when it is `None`.
+    Answer { to: Option<String>, text: String },
     /// The user stopped it.
     Stop,
 }
@@ -73,6 +92,9 @@ pub(super) struct Context {
     pub(super) program: PathBuf,
     /// The adapter for one agent working in a folder.
     pub(super) adapter: fn(&Path) -> Box<dyn Adapter>,
+    /// The environment variables its agents are not given: other providers'
+    /// keys.
+    pub(super) unset: Vec<&'static str>,
     pub(super) folder: PathBuf,
     /// What its workers may write.
     pub(super) scope: Scope,
@@ -83,6 +105,9 @@ pub(super) struct Context {
     /// What all its agents may spend together.
     pub(super) budget_usd: f64,
     pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+    /// How many workers may run at once.
+    pub(super) workers: usize,
     /// The coordinator's instructions, written as each one starts so they
     /// show the project as it is then, and a worker's.
     pub(super) coordinator_system: Box<dyn Fn() -> String + Send>,
@@ -104,47 +129,58 @@ pub(super) struct Context {
     pub(super) stopping: Arc<AtomicBool>,
 }
 
+/// Who presents a token: the role, the agent's number among the prompt's
+/// agents, and a worker's task.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::api) struct Pass {
+    pub(in crate::api) role: Role,
+    pub(super) agent: u32,
+    pub(super) task: Option<String>,
+}
+
 /// The token each live agent of the prompt presents for its tools: one made
 /// for each agent as it starts, and gone once it ends.
 #[derive(Default)]
-pub(in crate::api) struct Passes {
-    coordinator: Option<Token>,
-    worker: Option<Token>,
-}
+pub(in crate::api) struct Passes(Vec<(Token, Pass)>);
 
 impl Passes {
-    /// Whose `token` is: the live coordinator's or the live worker's.
-    pub(in crate::api) fn admits(&self, token: &str) -> Option<Role> {
-        if self.coordinator.as_ref().is_some_and(|t| t.matches(token)) {
-            Some(Role::Coordinator)
-        } else if self.worker.as_ref().is_some_and(|t| t.matches(token)) {
-            Some(Role::Worker)
-        } else {
-            None
-        }
+    /// Whose `token` is, while that agent runs.
+    pub(in crate::api) fn admits(&self, token: &str) -> Option<Pass> {
+        self.0
+            .iter()
+            .find(|(held, _)| held.matches(token))
+            .map(|(_, pass)| pass.clone())
     }
 
-    fn of(&mut self, role: Role) -> &mut Option<Token> {
-        match role {
-            Role::Coordinator => &mut self.coordinator,
-            Role::Worker => &mut self.worker,
-        }
+    fn give(&mut self, token: Token, pass: Pass) {
+        self.0.push((token, pass));
+    }
+
+    fn retire(&mut self, agent: u32) {
+        self.0.retain(|(_, pass)| pass.agent != agent);
+    }
+
+    /// How many agents hold a token now.
+    #[cfg(all(test, unix))]
+    fn len(&self) -> usize {
+        self.0.len()
     }
 }
 
 /// Cooks the project at a folder until the flag is set: nothing, or why it
-/// failed.
-pub(super) type Cook = Box<dyn Fn(&Path, &AtomicBool) -> Result<(), CookFailed> + Send>;
+/// failed. Shared with the thread a check runs on.
+pub(super) type Cook = Arc<dyn Fn(&Path, &AtomicBool) -> Result<(), CookFailed> + Send + Sync>;
 
 /// Grants task `task` what it asks to hold, making any new areas: all it now
 /// holds and the files written for it, or why nothing was granted.
 pub(super) type Grant = Box<dyn Fn(&str, &Ask) -> Result<Granted, String> + Send>;
 
-/// What a task's problems are told apart by: the files it wrote, and the
-/// problems there before it began.
+/// What a task's problems are told apart by: the files it wrote, the problems
+/// there before it began, and the prompt's other running tasks.
 pub(in crate::api) struct Routing {
     pub(super) wrote: BTreeSet<String>,
     pub(super) before: Vec<Problem>,
+    pub(super) others: Vec<Other>,
 }
 
 // The project before a task: its files and folders, and the problems its
@@ -171,15 +207,19 @@ pub(super) fn drive(
         sender: sender.clone(),
         publish,
         coordinator: None,
-        worker: None,
+        workers: Vec::new(),
+        checks: Checks::default(),
+        replan: false,
         started: 0,
+        noted: 0,
+        unmade: Vec::new(),
     };
     publish(&drive.last);
     let text = drive.prompt.text().to_string();
     drive.start_coordinator(&text);
     drive.show();
     loop {
-        if drive.prompt.is_over() && drive.coordinator.is_none() && drive.worker_live().is_none() {
+        if drive.prompt.is_over() && drive.coordinator.is_none() && drive.no_worker_live() {
             break;
         }
         match events.recv_timeout(TICK) {
@@ -188,6 +228,10 @@ pub(super) fn drive(
             Err(RecvTimeoutError::Disconnected) => break,
         }
         drive.show();
+    }
+    // A check still going on ends with the prompt: its cook reads the flag.
+    if drive.checks.busy.is_some() {
+        drive.context.stopping.store(true, Ordering::Relaxed);
     }
     drive.end()
 }
@@ -219,13 +263,37 @@ impl Live {
             self.agent.kill();
         }
     }
+
+    // Tell it `lines`, in order.
+    fn send(&self, lines: &[String]) -> std::io::Result<()> {
+        lines.iter().try_for_each(|line| self.agent.send(line))
+    }
 }
 
-// The running task's worker: its program while it runs, and the project
-// before it began.
+// A running task's worker: its program while it runs, the project before it
+// began, and whether its check waits on another task.
 struct Worker {
+    id: String,
     live: Option<Live>,
     before: Before,
+    // When `before` was noted, counted within the prompt.
+    since: u64,
+    waiting: bool,
+}
+
+// The tasks waiting for the server's check, and the one being checked: one at
+// a time, so cooks never overlap.
+#[derive(Default)]
+struct Checks {
+    queue: VecDeque<String>,
+    busy: Option<String>,
+}
+
+// Which agent of the prompt something is from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Who {
+    Coordinator,
+    Worker(String),
 }
 
 struct Drive<'a> {
@@ -236,9 +304,31 @@ struct Drive<'a> {
     // The view last published.
     last: RunView,
     coordinator: Option<Live>,
-    worker: Option<Worker>,
+    workers: Vec<Worker>,
+    checks: Checks,
+    // A task failed: no new task starts, and the prompt is planned again
+    // once the running ones end.
+    replan: bool,
     // How many agents it has started.
     started: u32,
+    // How many tasks' projects it has noted before they began.
+    noted: u64,
+    // Areas of failed tasks still joined to the application's file, which
+    // another running task holds: they are taken away once none does.
+    unmade: Vec<Unmade>,
+}
+
+// The areas a failed task made, still joined to the application's file while
+// another running task holds it.
+struct Unmade {
+    // The failed task.
+    id: String,
+    names: Vec<String>,
+    // Whether the folder of areas was made for them.
+    all: bool,
+    // What the task changed in the application's file and the areas' index
+    // files, which the prompt's record takes once they are taken away.
+    taken: TaskRecord,
 }
 
 impl Drive<'_> {
@@ -252,76 +342,103 @@ impl Drive<'_> {
         }
     }
 
-    fn worker_live(&self) -> Option<&Live> {
-        self.worker.as_ref()?.live.as_ref()
+    fn no_worker_live(&self) -> bool {
+        self.workers.iter().all(|w| w.live.is_none())
     }
 
-    // The live agent of `role`, if it is agent `number`.
-    fn live(&mut self, role: Role, number: u32) -> Option<&mut Live> {
-        match role {
-            Role::Coordinator => self.coordinator.as_mut(),
-            Role::Worker => self.worker.as_mut().and_then(|w| w.live.as_mut()),
+    // Which live agent is agent `number`.
+    fn who(&self, number: u32) -> Option<Who> {
+        if self
+            .coordinator
+            .as_ref()
+            .is_some_and(|l| l.number == number)
+        {
+            return Some(Who::Coordinator);
         }
-        .filter(|live| live.number == number)
+        self.workers
+            .iter()
+            .find(|w| w.live.as_ref().is_some_and(|l| l.number == number))
+            .map(|w| Who::Worker(w.id.clone()))
     }
 
-    // Agent `role` has ended or is ending: its token reaches nothing now.
-    fn retire(&self, role: Role) {
-        let mut passes = self
-            .context
+    fn live(&mut self, who: &Who) -> Option<&mut Live> {
+        match who {
+            Who::Coordinator => self.coordinator.as_mut(),
+            Who::Worker(id) => self
+                .workers
+                .iter_mut()
+                .find(|w| &w.id == id)
+                .and_then(|w| w.live.as_mut()),
+        }
+    }
+
+    fn worker(&mut self, id: &str) -> Option<&mut Worker> {
+        self.workers.iter_mut().find(|w| w.id == id)
+    }
+
+    // Agent `number` has ended or is ending: its token reaches nothing now.
+    fn retire(&self, number: u32) {
+        self.context
             .passes
             .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        *passes.of(role) = None;
+            .unwrap_or_else(PoisonError::into_inner)
+            .retire(number);
     }
 
     fn take(&mut self, event: RunEvent) {
         match event {
-            // What an agent that has gone still wrote reaches no one.
-            RunEvent::Output(role, number, _) if self.live(role, number).is_none() => {}
-            RunEvent::Output(role, _, Output::Line(line)) => self.read(role, &line),
-            RunEvent::Output(role, _, Output::Exited { exit, stderr }) => {
-                let last = stderr
-                    .last()
-                    .map_or_else(String::new, |line| format!(": {line}"));
-                let why = format!("{}{last}", exit.reason());
-                match role {
-                    Role::Coordinator => self.coordinator_exited(&why),
-                    Role::Worker => self.worker_exited(&why),
+            RunEvent::Output(number, output) => {
+                // What an agent that has gone still wrote reaches no one.
+                let Some(who) = self.who(number) else {
+                    return;
+                };
+                match output {
+                    Output::Line(line) => self.read(&who, &line),
+                    Output::Exited { exit, stderr } => {
+                        let last = stderr
+                            .last()
+                            .map_or_else(String::new, |line| format!(": {line}"));
+                        let why = format!("{}{last}", exit.reason());
+                        match who {
+                            Who::Coordinator => self.coordinator_exited(&why),
+                            Who::Worker(id) => self.worker_exited(&id, &why),
+                        }
+                    }
                 }
             }
-            RunEvent::Told(Role::Coordinator, Told::Planned(plan)) => self.prompt.planned(plan),
-            RunEvent::Told(Role::Coordinator, Told::Asked(question)) => {
-                self.prompt.coordinator.ask(question);
-            }
-            RunEvent::Told(Role::Worker, Told::Asked(question)) => {
-                if let Some(run) = self.prompt.worker() {
-                    run.ask(question);
-                }
-            }
-            RunEvent::Told(Role::Worker, Told::Done { summary, decisions }) => {
-                if let Some(run) = self.prompt.worker() {
-                    run.done(summary, decisions);
-                }
-            }
-            // A role is offered only its own tools.
-            RunEvent::Told(..) => {}
+            RunEvent::Told(number, told) => self.told(number, told),
             // The claim is granted here, between the prompt's other events, so
             // a stop never leaves an area made that the task did not note.
-            RunEvent::Claim { ask, reply } => drop(reply.send(self.widen(&ask))),
-            RunEvent::Routing { reply } => {
-                let routing = self.worker.as_ref().map(|worker| Routing {
-                    wrote: self
-                        .prompt
-                        .worker()
-                        .map_or_default(|run| run.wrote().clone()),
-                    before: worker.before.problems.clone(),
-                });
-                if let Some(routing) = routing {
+            RunEvent::Claim { agent, ask, reply } => {
+                let granted = match self.who(agent) {
+                    Some(Who::Worker(id)) => self.widen(&id, &ask),
+                    _ => Err("no task is running".to_string()),
+                };
+                drop(reply.send(granted));
+            }
+            RunEvent::Write { agent, full, reply } => {
+                let allowed = match self.who(agent) {
+                    Some(who) => {
+                        let full = full.to_string_lossy().into_owned();
+                        self.allow(&who, &Wants::Write(Some(full)))
+                    }
+                    None => Err("no task is running".to_string()),
+                };
+                drop(reply.send(allowed));
+            }
+            RunEvent::Routing { agent, reply } => {
+                if let Some(Who::Worker(id)) = self.who(agent)
+                    && let Some(routing) = self.routing(&id)
+                {
                     drop(reply.send(routing));
                 }
             }
-            RunEvent::Answer(text) => self.answer(&text),
+            RunEvent::Verified {
+                task,
+                verdict,
+                routed,
+            } => self.verified(&task, verdict, &routed),
+            RunEvent::Answer { to, text } => self.answer(to, &text),
             // Closing their input would let the agents finish their turns,
             // edits and all, so a stop ends them at once.
             RunEvent::Stop => {
@@ -332,37 +449,85 @@ impl Drive<'_> {
         }
     }
 
-    // One line `role`'s agent wrote.
-    fn read(&mut self, role: Role, line: &str) {
-        let live = match role {
-            Role::Coordinator => self.coordinator.as_mut(),
-            Role::Worker => self.worker.as_mut().and_then(|w| w.live.as_mut()),
-        };
-        let Some(live) = live else {
+    // What agent `number` said through the server's tools. A role is offered
+    // only its own tools.
+    fn told(&mut self, number: u32, told: Told) {
+        match (self.who(number), told) {
+            (Some(Who::Coordinator), Told::Planned(plan)) => self.prompt.planned(plan),
+            (Some(Who::Coordinator), Told::Asked(question)) => {
+                self.prompt.coordinator.ask(question);
+            }
+            (Some(Who::Worker(id)), Told::Asked(question)) => {
+                if let Some(run) = self.prompt.worker(&id) {
+                    run.ask(question);
+                }
+            }
+            (Some(Who::Worker(id)), Told::Done { summary, decisions }) => {
+                if let Some(run) = self.prompt.worker(&id) {
+                    run.done(summary, decisions);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // What task `id`'s problems are told apart by.
+    fn routing(&mut self, id: &str) -> Option<Routing> {
+        let others = self.others(id);
+        let before = self.worker(id)?.before.problems.clone();
+        let wrote = self.prompt.worker(id)?.wrote().clone();
+        Some(Routing {
+            wrote,
+            before,
+            others,
+        })
+    }
+
+    // The prompt's running tasks other than `id`, and what each holds. A task
+    // whose run is over still counts until its worker is gone: what it wrote
+    // stays in the project until then, and is not another's to fix.
+    fn others(&mut self, id: &str) -> Vec<Other> {
+        let workers = &self.workers;
+        self.prompt
+            .workers()
+            .filter(|run| {
+                let other = &run.view().id;
+                other != id && (!run.state().is_over() || workers.iter().any(|w| &w.id == other))
+            })
+            .map(|run| Other {
+                id: run.view().id.clone(),
+                title: run.view().title.clone(),
+                claim: run.claim().clone(),
+            })
+            .collect()
+    }
+
+    // One line the agent `who` wrote.
+    fn read(&mut self, who: &Who, line: &str) {
+        let Some(live) = self.live(who) else {
             return;
         };
-        for activity in live.adapter.read(line) {
+        let read = live.adapter.read(line);
+        if !read.replies.is_empty()
+            && let Err(e) = live.send(&read.replies)
+        {
+            live.close();
+            self.lost(who, &format!("the agent did not take a reply: {e}"));
+            return;
+        }
+        for activity in read.activities {
             let spend = matches!(activity, Activity::Spend { .. });
-            match (role, activity) {
-                (
-                    _,
-                    Activity::Permit {
-                        request,
-                        tool,
-                        input,
-                    },
-                ) => {
-                    self.permit(role, &request, &tool, &input);
-                }
-                (Role::Coordinator, activity) => {
+            match (who, activity) {
+                (_, Activity::Permit { request, wants }) => self.permit(who, &request, &wants),
+                (Who::Coordinator, activity) => {
                     if let Some(turn) = self.prompt.coordinator.fold(activity) {
                         self.coordinator_turn(turn);
                     }
                 }
-                (Role::Worker, activity) => {
-                    let turn = self.prompt.worker().and_then(|run| run.fold(activity));
+                (Who::Worker(id), activity) => {
+                    let turn = self.prompt.worker(id).and_then(|run| run.fold(activity));
                     if let Some(turn) = turn {
-                        self.worker_turn(turn);
+                        self.worker_turn(id, turn);
                     }
                 }
             }
@@ -372,124 +537,137 @@ impl Drive<'_> {
         }
     }
 
-    // Answer `role`'s agent's `request` to run `tool` with `input`: a write
-    // the task's claim holds is allowed, and is the task's from then on;
-    // anything else is refused with why. The coordinator writes nothing.
-    fn permit(&mut self, role: Role, request: &str, tool: &str, input: &Value) {
+    // Answer agent `who`'s `request` for what it `wants`: a write the task's
+    // claim holds is allowed, and is the task's from then on; anything else
+    // is refused with why. The coordinator writes nothing.
+    fn permit(&mut self, who: &Who, request: &str, wants: &Wants) {
+        let answer = self.allow(who, wants).err();
+        if let Some(live) = self.live(who) {
+            let lines = live.adapter.permit(request, answer.as_deref());
+            if let Err(e) = live.send(&lines) {
+                live.close();
+                self.lost(who, &format!("the agent did not take an answer: {e}"));
+            }
+        }
+    }
+
+    // Whether agent `who` may do what it `wants`: the project's file it
+    // writes, now the task's, or why not, which shows as its step.
+    fn allow(&mut self, who: &Who, wants: &Wants) -> Result<String, String> {
         let (folder, scope) = (&self.context.folder, &self.context.scope);
-        let answer = match role {
-            Role::Coordinator => {
-                let why = permitted(tool, input, folder, &Claim::default(), scope).map_or_else(
+        match who {
+            Who::Coordinator => {
+                let why = permitted(wants, folder, &Claim::default(), scope).map_or_else(
                     |why| why,
                     |_| "the coordinator writes nothing; plan the work instead".to_string(),
                 );
                 self.prompt
                     .coordinator
                     .fold(Activity::Step(format!("Refused: {why}")));
-                Some(why)
+                Err(why)
             }
-            Role::Worker => match self.prompt.worker() {
-                None => Some("no task is running".to_string()),
-                Some(run) => match permitted(tool, input, folder, run.claim(), scope) {
+            Who::Worker(id) => {
+                let Some(run) = self.prompt.worker(id) else {
+                    return Err("no task is running".to_string());
+                };
+                match permitted(wants, folder, run.claim(), scope) {
                     Ok(path) => {
-                        run.fold(Activity::Wrote(path));
-                        None
+                        run.fold(Activity::Wrote(path.clone()));
+                        Ok(path)
                     }
                     Err(why) => {
                         run.fold(Activity::Step(format!("Refused: {why}")));
-                        Some(why)
+                        Err(why)
                     }
-                },
-            },
-        };
-        let live = match role {
-            Role::Coordinator => self.coordinator.as_mut(),
-            Role::Worker => self.worker.as_mut().and_then(|w| w.live.as_mut()),
-        };
-        if let Some(live) = live {
-            let line = live.adapter.permit(request, input, answer.as_deref());
-            if let Err(e) = live.agent.send(&line) {
-                live.close();
-                self.lost(role, &format!("the agent did not take an answer: {e}"));
+                }
             }
         }
     }
 
-    // `role`'s agent could not be told something, for `why`.
-    fn lost(&mut self, role: Role, why: &str) {
-        match role {
-            Role::Coordinator => {
+    // Agent `who` could not be told something, for `why`.
+    fn lost(&mut self, who: &Who, why: &str) {
+        match who {
+            Who::Coordinator => {
                 self.prompt.coordinator.exited(why.to_string());
                 self.prompt.fail(format!("the coordinator stopped: {why}"));
             }
-            Role::Worker => {
-                if let Some(run) = self.prompt.worker() {
+            Who::Worker(id) => {
+                if let Some(run) = self.prompt.worker(id) {
                     run.exited(why.to_string());
                 }
             }
         }
     }
 
-    // The worker asks to hold more: granted unless a later task of the prompt
-    // writes part of it, or another live task holds it.
-    fn widen(&mut self, ask: &Ask) -> Result<Claim, String> {
+    // Task `id`'s worker asks to hold more: granted unless a task of the
+    // prompt not run yet writes part of it, or another live task holds it.
+    fn widen(&mut self, id: &str, ask: &Ask) -> Result<Claim, String> {
         if let Some(title) = plan::owner(self.prompt.later(), ask) {
             return Err(format!(
                 "the task '{title}' comes after you and writes that; leave it to that task, \
                  and say in your summary what it needs"
             ));
         }
+        if let Some(name) = self.unmaking(ask) {
+            return Err(format!(
+                "the area {name} is being taken away, as the task that made it failed; \
+                 claim something else, or ask the user"
+            ));
+        }
         let grant = &self.context.grant;
-        let run = self.prompt.worker().ok_or("no task is running")?;
+        let run = self.prompt.worker(id).ok_or("no task is running")?;
         if run.state().is_over() {
             return Err("the task has ended".to_string());
         }
-        let Granted { claim, wrote } = grant(&run.view().id, ask)?;
-        run.claimed(claim.clone(), wrote);
+        let Granted { claim, wrote } = grant(id, ask)?;
+        run.claimed(claim.clone(), wrote, &ask.new_areas);
         run.note_preview(&self.context.folder);
         Ok(claim)
     }
 
-    // The user answered the question waiting, the coordinator's or the
-    // worker's, which the prompt keeps for any coordinator that plans again.
-    fn answer(&mut self, text: &str) {
-        if self.prompt.coordinator.state() == State::Asking {
-            let question = self.prompt.coordinator.view().asked.clone();
-            if let Some(live) = self.coordinator.as_mut() {
-                match live.agent.send(&live.adapter.message(text)) {
-                    Ok(()) => {
-                        self.prompt.coordinator.answered();
-                        if let Some(asked) = question {
-                            self.prompt.heard(asked.question, text.to_string());
-                        }
-                    }
-                    Err(e) => self.lost(
-                        Role::Coordinator,
-                        &format!("the agent did not take the answer: {e}"),
-                    ),
-                }
-            }
+    // The user answered a question waiting: that of `to`, or the first one.
+    // The prompt keeps it for any coordinator that plans again.
+    fn answer(&mut self, to: Option<String>, text: &str) {
+        let Some(asking) = self.prompt.asking() else {
             return;
-        }
-        let asked = self
-            .prompt
-            .worker()
-            .filter(|run| run.state() == State::Asking)
-            .and_then(|run| run.view().asked.clone());
-        let live = self.worker.as_mut().and_then(|w| w.live.as_mut());
-        if let (Some(asked), Some(live)) = (asked, live) {
-            let sent = live.agent.send(&live.adapter.message(text));
-            match sent {
-                Ok(()) => {
-                    if let Some(run) = self.prompt.worker() {
-                        run.answered();
-                    }
-                    self.prompt.heard(asked.question, text.to_string());
+        };
+        let target = to.unwrap_or(asking);
+        let who = if target == self.prompt.id() {
+            Who::Coordinator
+        } else {
+            Who::Worker(target)
+        };
+        let asked = match &who {
+            Who::Coordinator => (self.prompt.coordinator.state() == State::Asking)
+                .then(|| self.prompt.coordinator.view().asked.clone())
+                .flatten(),
+            Who::Worker(id) => self
+                .prompt
+                .worker(id)
+                .filter(|run| run.state() == State::Asking)
+                .and_then(|run| run.view().asked.clone()),
+        };
+        let Some(asked) = asked else {
+            return;
+        };
+        let Some(live) = self.live(&who) else {
+            return;
+        };
+        let lines = live.adapter.message(text);
+        match live.send(&lines) {
+            Ok(()) => {
+                let run = match &who {
+                    Who::Coordinator => Some(&mut self.prompt.coordinator),
+                    Who::Worker(id) => self.prompt.worker(id),
+                };
+                if let Some(run) = run {
+                    run.answered();
                 }
-                Err(e) => self.lost(
-                    Role::Worker,
-                    &format!("the agent did not take the answer: {e}"),
-                ),
+                self.prompt.heard(asked.question, text.to_string());
+            }
+            Err(e) => {
+                live.close();
+                self.lost(&who, &format!("the agent did not take the answer: {e}"));
             }
         }
     }
@@ -503,11 +681,16 @@ impl Drive<'_> {
         }
     }
 
-    fn kill(&self) {
-        if let Some(live) = &self.coordinator {
-            live.agent.kill();
-        }
-        if let Some(live) = self.worker_live() {
+    // End every agent at once, after the line that ends a turn in progress
+    // for a program that has one.
+    fn kill(&mut self) {
+        let lives = self
+            .coordinator
+            .iter_mut()
+            .chain(self.workers.iter_mut().filter_map(|w| w.live.as_mut()));
+        for live in lives {
+            let lines = live.adapter.interrupt();
+            drop(live.send(&lines));
             live.agent.kill();
         }
     }
@@ -516,7 +699,7 @@ impl Drive<'_> {
         if let Some(live) = &self.coordinator {
             live.expire();
         }
-        if let Some(live) = self.worker_live() {
+        for live in self.workers.iter().filter_map(|w| w.live.as_ref()) {
             live.expire();
         }
     }
@@ -524,8 +707,9 @@ impl Drive<'_> {
     fn close_coordinator(&mut self) {
         if let Some(live) = self.coordinator.as_mut() {
             live.close();
+            let number = live.number;
+            self.retire(number);
         }
-        self.retire(Role::Coordinator);
     }
 
     // What the budget leaves for a new agent.
@@ -533,12 +717,18 @@ impl Drive<'_> {
         self.context.budget_usd - self.prompt.spent()
     }
 
-    // Start `role`'s agent with `system`, and send it `message`. It is capped
-    // at what the budget leaves, and refused when that is too little to start
-    // an agent with.
-    fn launch(&mut self, role: Role, system: String, message: &str) -> Result<Live, String> {
-        let left = self.left();
-        if left < LEAST_USD {
+    // Start agent `role`, for task `task` when it is a worker, with `system`,
+    // and send it `message`. It is capped at `cap`, and refused when what the
+    // budget leaves is too little to start an agent with.
+    fn launch(
+        &mut self,
+        role: Role,
+        task: Option<String>,
+        system: String,
+        message: &str,
+        cap: f64,
+    ) -> Result<Live, String> {
+        if self.left() < LEAST_USD {
             return Err(BUDGET.to_string());
         }
         self.started += 1;
@@ -549,27 +739,37 @@ impl Drive<'_> {
             system,
             tools_url: self.context.tools_url.clone(),
             token: token.as_str().to_string(),
-            budget_usd: left,
+            budget_usd: cap,
             model: self.context.model.clone(),
+            effort: self.context.effort.clone(),
+            folder: self.context.folder.clone(),
         };
         let context = &self.context;
         // A folder each, so one ending never takes the next one's files.
         let files = RunFiles::at(&context.files.join(format!("{}-{number}", role.name())));
-        let adapter = (context.adapter)(&context.folder);
-        let args = adapter
-            .args(&brief, &files.0)
+        let mut adapter = (context.adapter)(&context.folder);
+        let launch = adapter
+            .start(&brief, &files.0)
             .map_err(|e| format!("the agent's files could not be written: {e}"))?;
-        *context
+        context
             .passes
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .of(role) = Some(token);
+            .give(
+                token,
+                Pass {
+                    role,
+                    agent: number,
+                    task,
+                },
+            );
         let agent = Agent::launch(
             &context.program,
-            &args,
+            &launch.args,
+            &context.unset,
             &context.folder,
             self.sender.clone(),
-            move |output| RunEvent::Output(role, number, output),
+            move |output| RunEvent::Output(number, output),
         );
         let mut live = match agent {
             Ok(agent) => Live {
@@ -580,23 +780,27 @@ impl Drive<'_> {
                 _files: files,
             },
             Err(e) => {
-                self.retire(role);
+                self.retire(number);
                 return Err(format!("the agent did not start: {e}"));
             }
         };
-        if let Err(e) = live.agent.send(&live.adapter.message(message)) {
+        let mut lines = launch.lines;
+        lines.extend(live.adapter.message(message));
+        if let Err(e) = live.send(&lines) {
             live.close();
-            self.retire(role);
+            self.retire(number);
             return Err(format!("the agent did not take its brief: {e}"));
         }
         Ok(live)
     }
 
     // Start a coordinator and send it `message`: the prompt, or why a task
-    // failed. An earlier one has ended, or is ending, and is killed.
+    // failed. An earlier one has ended, or is ending, and is killed. It runs
+    // alone, so it may spend all that is left.
     fn start_coordinator(&mut self, message: &str) {
         let system = (self.context.coordinator_system)();
-        match self.launch(Role::Coordinator, system, message) {
+        let cap = self.left();
+        match self.launch(Role::Coordinator, None, system, message, cap) {
             Ok(live) => {
                 if let Some(old) = self.coordinator.replace(live) {
                     old.agent.kill();
@@ -656,38 +860,81 @@ impl Drive<'_> {
         // Its work is done until a task fails, when a new one, capped by what
         // the workers left, plans again.
         self.close_coordinator();
-        self.next_task();
+        self.fill();
     }
 
-    // Start the next task, or end the prompt when none is left.
-    fn next_task(&mut self) {
-        if self.prompt.is_over() {
-            self.close_coordinator();
-            return;
-        }
-        if self.prompt.later().next().is_none() {
-            self.prompt.finished();
-            self.close_coordinator();
-            return;
-        }
-        if self.left() < LEAST_USD {
-            self.prompt.fail(BUDGET.to_string());
-            self.close_coordinator();
-            return;
-        }
-        let Some((id, task)) = self.prompt.next_task() else {
-            return;
-        };
-        // A task whose worker never started ends here, as a failed one does:
-        // what was made for it is put back, and a new plan is asked for.
-        if let Err(why) = self.start_worker(&id, &task) {
-            if let Some(run) = self.prompt.worker() {
-                run.exited(why);
+    // Start every task that is ready, while a worker is free, or end the
+    // prompt when none is left.
+    fn fill(&mut self) {
+        loop {
+            if self.prompt.is_over() {
+                self.close_coordinator();
+                return;
             }
-            if self.worker.as_ref().is_none_or(|w| w.live.is_none()) {
-                self.task_over();
+            if self.replan || self.workers.len() >= self.context.workers {
+                return;
+            }
+            if self.prompt.later().next().is_none() {
+                if self.workers.is_empty() {
+                    self.prompt.finished();
+                    self.close_coordinator();
+                }
+                return;
+            }
+            if self.left() < LEAST_USD {
+                if self.workers.is_empty() {
+                    self.prompt.fail(BUDGET.to_string());
+                    self.close_coordinator();
+                }
+                return;
+            }
+            // A task that makes an area, or that names the application's
+            // file, waits while another task holds that file.
+            let held = self.held_app();
+            let Some((id, task)) = self.prompt.next_task(|task| {
+                held.as_deref().is_none_or(|app| {
+                    task.new_areas.is_empty()
+                        && !task
+                            .files
+                            .iter()
+                            .any(|file| file.trim_start_matches("./") == app)
+                })
+            }) else {
+                // Each waits for a task still running, or for one that will
+                // never be done, which only a failure leaves and a replan
+                // takes up.
+                if self.workers.is_empty() {
+                    self.prompt
+                        .fail("the tasks left wait for tasks that did not finish".to_string());
+                    self.close_coordinator();
+                }
+                return;
+            };
+            // A task whose worker never started ends here, as a failed one
+            // does: what was made for it is put back, and a new plan is asked
+            // for.
+            if let Err(why) = self.start_worker(&id, &task) {
+                if let Some(run) = self.prompt.worker(&id) {
+                    run.exited(why);
+                }
+                if self.worker(&id).is_none_or(|w| w.live.is_none()) {
+                    self.task_over(&id);
+                }
+                return;
             }
         }
+    }
+
+    // The application's file as the project names it, while a running task
+    // holds it.
+    fn held_app(&self) -> Option<String> {
+        let folder = &self.context.folder;
+        let app = area::application(folder).ok()?;
+        let path = crate::authoring::slashed(app.path.strip_prefix(folder).unwrap_or(&app.path));
+        self.prompt
+            .claims()
+            .any(|claim| claim.covers(&path))
+            .then_some(path)
     }
 
     // Note the project, grant the task its claim, and start its worker.
@@ -699,18 +946,22 @@ impl Drive<'_> {
             .snapshot(&folder, &self.context.scope)
             .and_then(|files| Ok((files, folders(&folder)?)))
             .map_err(|e| format!("the project could not be noted: {e}"))?;
-        self.worker = Some(Worker {
+        self.noted += 1;
+        self.workers.push(Worker {
+            id: id.to_string(),
+            since: self.noted,
             live: None,
             before: Before {
                 files: files.0,
                 folders: files.1,
                 problems: check(&folder).problems,
             },
+            waiting: false,
         });
         let Granted { claim, wrote } = (self.context.grant)(id, &task.ask())
             .map_err(|why| format!("its claim was refused: {why}"))?;
-        if let Some(run) = self.prompt.worker() {
-            run.claimed(claim.clone(), wrote);
+        if let Some(run) = self.prompt.worker(id) {
+            run.claimed(claim.clone(), wrote, &task.new_areas);
             run.note_preview(&folder);
         }
         let message = brief::task(
@@ -720,89 +971,320 @@ impl Drive<'_> {
             &self.prompt.earlier(),
             &(self.context.pages)(&task.docs),
         );
-        let live = self.launch(Role::Worker, self.context.worker_system.clone(), &message)?;
-        if let Some(worker) = self.worker.as_mut() {
+        // A share of what is left: the workers that may yet run beside it
+        // start with theirs.
+        let beside = self.workers.iter().filter(|w| w.live.is_some()).count();
+        let free = self.context.workers.saturating_sub(beside).max(1);
+        let ahead = self.prompt.later().count() + 1;
+        let share = self.left() / free.min(ahead) as f64;
+        let cap = share.max(LEAST_USD.min(self.left()));
+        let system = self.context.worker_system.clone();
+        let live = self.launch(Role::Worker, Some(id.to_string()), system, &message, cap)?;
+        if let Some(worker) = self.worker(id) {
             worker.live = Some(live);
         }
-        if let Some(run) = self.prompt.worker() {
+        if let Some(run) = self.prompt.worker(id) {
             run.sent();
         }
         Ok(())
     }
 
-    // What follows the end of one of the worker's turns.
-    fn worker_turn(&mut self, turn: TurnEnd) {
+    // What follows the end of one of task `id`'s worker's turns.
+    fn worker_turn(&mut self, id: &str, turn: TurnEnd) {
         match turn {
             TurnEnd::Pending | TurnEnd::AwaitAnswer => {}
-            TurnEnd::Over => self.close_worker(),
+            TurnEnd::Over => self.close_worker(id),
             TurnEnd::Check => {
-                let Some(run) = self.prompt.worker() else {
-                    return;
-                };
-                run.checking();
-                self.show();
-                let folder = self.context.folder.clone();
-                let stopping = Arc::clone(&self.context.stopping);
-                let before = self
-                    .worker
-                    .as_ref()
-                    .map_or_default(|w| w.before.problems.clone());
-                let wrote = self
-                    .prompt
-                    .worker()
-                    .map_or_default(|run| run.wrote().clone());
-                let cook_with = &self.context.cook;
-                let cook = |root: &Path| cook_with(root, &stopping);
-                let (verdict, routed) = verify(&folder, &wrote, &before, &cook);
-                // The stop on its way ends the prompt; the agent is told
-                // nothing.
-                if self.context.stopping.load(Ordering::Relaxed) {
+                if let Some(run) = self.prompt.worker(id) {
+                    run.checking();
+                }
+                if !self.checks.queue.iter().any(|queued| queued == id) {
+                    self.checks.queue.push_back(id.to_string());
+                }
+                self.pump();
+            }
+        }
+    }
+
+    // Check the next task waiting for it, on a thread of its own, unless one
+    // is being checked.
+    fn pump(&mut self) {
+        if self.checks.busy.is_some() || self.context.stopping.load(Ordering::Relaxed) {
+            return;
+        }
+        while let Some(id) = self.checks.queue.pop_front() {
+            let checking = self
+                .prompt
+                .worker(&id)
+                .is_some_and(|run| run.state() == State::Checking);
+            if !checking {
+                continue;
+            }
+            let Some(routing) = self.routing(&id) else {
+                continue;
+            };
+            let folder = self.context.folder.clone();
+            let cook = Arc::clone(&self.context.cook);
+            let stopping = Arc::clone(&self.context.stopping);
+            let sender = self.sender.clone();
+            let task = id.clone();
+            let spawned = std::thread::Builder::new()
+                .name("agent-check".to_string())
+                .spawn(move || {
+                    let cook = |root: &Path| cook(root, &stopping);
+                    let Routing {
+                        wrote,
+                        before,
+                        others,
+                    } = routing;
+                    let (verdict, routed) = verify(&folder, &wrote, &before, &others, &cook);
+                    drop(sender.send(RunEvent::Verified {
+                        task,
+                        verdict,
+                        routed,
+                    }));
+                });
+            match spawned {
+                Ok(_) => {
+                    self.checks.busy = Some(id);
                     return;
                 }
-                let Some(run) = self.prompt.worker() else {
-                    return;
-                };
-                run.found_elsewhere(&routed.elsewhere());
-                let after = match verdict {
-                    Verdict::Fail(why) => {
-                        run.failed(why);
-                        AfterCheck::Over
+                Err(e) => {
+                    if let Some(run) = self.prompt.worker(&id) {
+                        run.failed(format!("the check could not start: {e}"));
                     }
-                    Verdict::Fix(problems) => run.checked(Err(problems)),
-                    Verdict::Clean if !routed.appeared.is_empty() => {
-                        run.checked_elsewhere(&routed.appeared)
-                    }
-                    Verdict::Clean => run.checked(Ok(())),
-                };
-                match after {
-                    AfterCheck::Retry(message) => {
-                        let live = self.worker.as_mut().and_then(|w| w.live.as_mut());
-                        if let Some(live) = live
-                            && let Err(e) = live.agent.send(&live.adapter.message(&message))
-                        {
-                            live.close();
-                            self.lost(
-                                Role::Worker,
-                                &format!("the agent did not take the check: {e}"),
-                            );
-                        }
-                    }
-                    AfterCheck::Over => self.close_worker(),
+                    self.close_worker(&id);
                 }
             }
         }
     }
 
-    fn close_worker(&mut self) {
-        if let Some(live) = self.worker.as_mut().and_then(|w| w.live.as_mut()) {
-            live.close();
+    // The server's check of task `id` ended with `verdict`.
+    fn verified(&mut self, id: &str, verdict: Verdict, routed: &Routed) {
+        if self.checks.busy.as_deref() == Some(id) {
+            self.checks.busy = None;
         }
-        self.retire(Role::Worker);
+        // The stop on its way ends the prompt; the agent is told nothing.
+        if self.context.stopping.load(Ordering::Relaxed) {
+            return;
+        }
+        // The running task this one's cook waits on, if any.
+        let waits_on = match &verdict {
+            Verdict::Wait(other) | Verdict::Theirs { id: other, .. } => Some(other.clone()),
+            _ => None,
+        };
+        let waited = waits_on.as_deref().map(|other| {
+            self.prompt
+                .title(other)
+                .unwrap_or_else(|| other.to_string())
+        });
+        let after = match self.prompt.worker(id) {
+            Some(run) if run.state() == State::Checking => {
+                run.found_elsewhere(&routed.elsewhere());
+                match verdict {
+                    Verdict::Fail(why) => {
+                        run.failed(why);
+                        Some(AfterCheck::Over)
+                    }
+                    Verdict::Fix(problems) => Some(run.checked(Err(problems))),
+                    Verdict::Clean if !routed.appeared.is_empty() => {
+                        Some(run.checked_elsewhere(&routed.appeared))
+                    }
+                    Verdict::Clean => Some(run.checked(Ok(()))),
+                    Verdict::Wait(_) => None,
+                    Verdict::Theirs { id: other, why } => {
+                        self.tell_cook_failed(&other, &why);
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
+        if let (Some(other), Some(title)) = (&waits_on, &waited) {
+            if let Some(run) = self.prompt.worker(id) {
+                run.fold(Activity::Step(format!("Waiting for '{title}' to cook")));
+            }
+            // A task that ended while this check ran will not check again,
+            // so this one is checked again now rather than left waiting.
+            if self.workers.iter().any(|w| &w.id == other) {
+                if let Some(worker) = self.worker(id) {
+                    worker.waiting = true;
+                }
+            } else if !self.checks.queue.iter().any(|queued| queued == id) {
+                self.checks.queue.push_back(id.to_string());
+            }
+            self.end_waits();
+        }
+        match after {
+            Some(AfterCheck::Retry(message)) => self.tell(id, &message),
+            Some(AfterCheck::Over) => self.close_worker(id),
+            None => {}
+        }
+        // A check that ended other than waiting may let a waiting one cook.
+        if waits_on.is_none() {
+            self.recheck_waiting();
+        }
+        self.pump();
+    }
+
+    // The cook failed on an id in running task `other`'s area, for `why`: tell
+    // its worker, as a new turn.
+    fn tell_cook_failed(&mut self, other: &str, why: &str) {
+        let Some(run) = self.prompt.worker(other) else {
+            return;
+        };
+        if run.state().is_over() || run.state() == State::Asking {
+            return;
+        }
+        run.sent();
+        if let Some(worker) = self.worker(other) {
+            worker.waiting = false;
+        }
+        self.checks.queue.retain(|queued| queued != other);
+        self.tell(
+            other,
+            &format!(
+                "The cook of the application failed on an id in your area. Fix it, then \
+                 call done again.\n\n{why}"
+            ),
+        );
+    }
+
+    // Send task `id`'s worker `message` as its next turn.
+    fn tell(&mut self, id: &str, message: &str) {
+        let who = Who::Worker(id.to_string());
+        if let Some(live) = self.live(&who) {
+            let lines = live.adapter.message(message);
+            if let Err(e) = live.send(&lines) {
+                live.close();
+                self.lost(&who, &format!("the agent did not take the check: {e}"));
+            }
+        }
+    }
+
+    // When nothing is left to check and every running task waits on another,
+    // none of them can cook: each ends as clean without a cook, as one with a
+    // problem elsewhere does, so they never wait on each other for ever.
+    fn end_waits(&mut self) {
+        let stuck = self.checks.busy.is_none()
+            && self.checks.queue.is_empty()
+            && !self.workers.is_empty()
+            && self.workers.iter().all(|w| w.waiting);
+        if !stuck {
+            return;
+        }
+        let waiting: Vec<String> = self
+            .workers
+            .iter_mut()
+            .map(|w| {
+                w.waiting = false;
+                w.id.clone()
+            })
+            .collect();
+        for id in waiting {
+            let over = self
+                .prompt
+                .worker(&id)
+                .filter(|run| run.state() == State::Checking)
+                .map(|run| run.checked(Ok(())));
+            if over == Some(AfterCheck::Over) {
+                self.close_worker(&id);
+            }
+        }
+    }
+
+    // Take away the areas of failed tasks left joined to the application's
+    // file, once no running task holds it, and keep that in the prompt's
+    // record. What could not be taken away is said on its task.
+    fn unmake(&mut self) {
+        if self.unmade.is_empty() || self.held_app().is_some() {
+            return;
+        }
+        let prompt_id = self.prompt.id().to_string();
+        let context = &self.context;
+        let folder = &context.folder;
+        let live: Vec<&Snapshot> = self.workers.iter().map(|w| &w.before.files).collect();
+        let kept = Kept {
+            journal: &context.journal,
+            prompt: &prompt_id,
+            live: &live,
+        };
+        let mut left = Vec::new();
+        for unmade in std::mem::take(&mut self.unmade) {
+            // An index written since is not this task's to take away; one
+            // gone already is.
+            let (stayed, gone): (Vec<String>, Vec<String>) =
+                unmade.names.into_iter().partition(|name| {
+                    fs::metadata(folder.join(area::index_of(name))).is_ok_and(|m| m.len() > 0)
+                });
+            let taken = area::application(folder)
+                .and_then(|app| area::unmake(folder, &app.path, &gone, unmade.all));
+            kept.keep_now(unmade.taken, folder);
+            match taken {
+                Err(e) => left.push((
+                    unmade.id,
+                    format!("its areas could not be taken away: {e}"),
+                    gone.into_iter().chain(stayed).collect(),
+                )),
+                Ok(()) if !stayed.is_empty() => left.push((
+                    unmade.id,
+                    "another task wrote in its areas meanwhile".to_string(),
+                    stayed,
+                )),
+                Ok(()) => {}
+            }
+        }
+        for (id, why, names) in left {
+            self.left_behind(&id, &why, &names);
+        }
+    }
+
+    // Say on task `id`, which is over, that areas `names` it made stay, for
+    // `why`.
+    fn left_behind(&mut self, id: &str, why: &str, names: &[String]) {
+        let files: Vec<String> = names.iter().map(|name| area::index_of(name)).collect();
+        self.prompt
+            .left_behind(id, &format!("{why}: {}", files.join(", ")), &files);
+    }
+
+    // The area of `ask` that a failed task made and is to be taken away.
+    fn unmaking(&self, ask: &Ask) -> Option<String> {
+        ask.parts().into_iter().find_map(|part| {
+            let name = area::in_areas(&part)?.split('/').next()?;
+            self.unmade
+                .iter()
+                .flat_map(|unmade| &unmade.names)
+                .find(|unmade| unmade.eq_ignore_ascii_case(name))
+                .cloned()
+        })
+    }
+
+    // Check again each task whose check waits on another.
+    fn recheck_waiting(&mut self) {
+        let waiting: Vec<String> = self
+            .workers
+            .iter_mut()
+            .filter_map(|w| std::mem::take(&mut w.waiting).then(|| w.id.clone()))
+            .collect();
+        for id in waiting {
+            if !self.checks.queue.contains(&id) {
+                self.checks.queue.push_back(id);
+            }
+        }
+    }
+
+    fn close_worker(&mut self, id: &str) {
+        if let Some(live) = self.worker(id).and_then(|w| w.live.as_mut()) {
+            live.close();
+            let number = live.number;
+            self.retire(number);
+        }
     }
 
     fn coordinator_exited(&mut self, why: &str) {
-        self.coordinator = None;
-        self.retire(Role::Coordinator);
+        if let Some(live) = self.coordinator.take() {
+            self.retire(live.number);
+        }
         // Ended between tasks, it cannot plan again; ended mid-turn, the
         // prompt cannot go on.
         if !self.prompt.is_over() && !self.prompt.coordinator.state().is_over() {
@@ -810,34 +1292,52 @@ impl Drive<'_> {
                 .coordinator
                 .exited(format!("the coordinator {why}"));
             self.prompt.fail(format!("the coordinator {why}"));
-            if let Some(live) = self.worker_live() {
-                live.agent.kill();
-            }
+            self.kill();
         }
     }
 
-    fn worker_exited(&mut self, why: &str) {
-        if let Some(worker) = self.worker.as_mut() {
-            worker.live = None;
+    fn worker_exited(&mut self, id: &str, why: &str) {
+        if let Some(live) = self.worker(id).and_then(|w| w.live.take()) {
+            self.retire(live.number);
         }
-        self.retire(Role::Worker);
-        if let Some(run) = self.prompt.worker() {
+        if let Some(run) = self.prompt.worker(id) {
             run.exited(format!("the agent {why}"));
         }
-        self.task_over();
+        self.task_over(id);
     }
 
-    // The running task is over: note what it changed, keep that in the
-    // prompt's record, or put it back if the task failed, keep the prompt as
-    // it stands, then go on.
-    fn task_over(&mut self) {
-        let worker = self.worker.take();
+    // Task `id` is over: note what it changed, keep that in the prompt's
+    // record, or put it back if the task failed, keep the prompt as it stands,
+    // then go on.
+    fn task_over(&mut self, id: &str) {
+        let at = self.workers.iter().position(|w| w.id == id);
+        let worker = at.map(|at| self.workers.remove(at));
+        self.checks.queue.retain(|queued| queued != id);
+        // What the prompt's other tasks wrote, and what it made for its plans,
+        // is theirs, not something else's.
+        let made = self.prompt.view().files;
+        let theirs: BTreeSet<String> = self
+            .prompt
+            .workers()
+            .filter(|run| run.view().id != id)
+            .flat_map(|run| run.wrote().clone())
+            .chain(made.into_iter().map(|f| f.path))
+            .collect();
+        // Whether another running task holds the application's file, which
+        // its agent may be writing.
+        let app_held = self
+            .held_app()
+            .is_some_and(|app| self.prompt.claims_but(id).any(|claim| claim.covers(&app)));
+        // Whether the folder of areas was made while the task ran.
+        let areas_made = worker
+            .as_ref()
+            .is_some_and(|w| !w.before.folders.contains(area::AREAS));
         let context = &self.context;
         let folder = &context.folder;
-        let Some(run) = self.prompt.worker() else {
+        let prompt_id = self.prompt.id().to_string();
+        let Some(run) = self.prompt.worker(id) else {
             return;
         };
-        let id = run.view().id.clone();
         // Only what the agent was let write is its doing: a file the user
         // saved meanwhile is reported, neither blamed on it nor undone. A task
         // whose project could not be noted before it began changed nothing.
@@ -846,16 +1346,17 @@ impl Drive<'_> {
                 .journal
                 .snapshot(folder, &context.scope)
                 .map(|after| {
-                    Journal::task(
+                    let (record, recorded) = Journal::task(
                         &worker.before.files,
                         &after,
                         &worker.before.folders,
                         |path| run.wrote().contains(path),
                         &context.scope,
-                    )
+                    );
+                    (record.since(worker.since), recorded)
                 })
         });
-        let (record, recorded) = match noted {
+        let (record, mut recorded) = match noted {
             Some(Ok(noted)) => noted,
             Some(Err(e)) => {
                 run.exited(format!("what the task changed could not be noted: {e}"));
@@ -863,52 +1364,83 @@ impl Drive<'_> {
             }
             None => Default::default(),
         };
+        recorded.others.retain(|file| !theirs.contains(&file.path));
         let outside = context
             .scope
             .outside(recorded.agent.iter().map(|file| file.path.as_str()));
         run.finish(recorded.agent, &outside);
-        (context.release)(&id);
+        (context.release)(id);
         let state = run.state();
-        if state == State::Failed && !record.is_empty() {
-            match context.journal.put_back(&record, folder) {
-                Ok(_) => {
-                    run.put_back(None);
-                    run.note_preview(folder);
-                }
-                Err(UndoError::Changed(paths)) => {
-                    run.put_back(Some(format!("these changed since: {}", paths.join(", "))));
-                    keep(&context.journal, self.prompt.id(), record);
-                }
-                Err(e) => {
-                    run.put_back(Some(e.to_string()));
-                    keep(&context.journal, self.prompt.id(), record);
-                }
-            }
+        // What the other running tasks began with, which they may yet put
+        // back.
+        let live: Vec<&Snapshot> = self
+            .workers
+            .iter()
+            .map(|worker| &worker.before.files)
+            .collect();
+        let kept = Kept {
+            journal: &context.journal,
+            prompt: &prompt_id,
+            live: &live,
+        };
+        let back = if state == State::Failed && !record.is_empty() {
+            kept.put_back(record, run, folder, app_held, areas_made)
         } else {
-            keep(&context.journal, self.prompt.id(), record);
+            kept.keep(record);
+            PutBack::default()
+        };
+        if let Some((names, taken)) = back.later {
+            self.unmade.push(Unmade {
+                id: id.to_string(),
+                names,
+                all: areas_made,
+                taken,
+            });
         }
-        let why = self
-            .prompt
-            .worker()
-            .and_then(|run| run.view().error.clone())
-            .unwrap_or_default();
-        let title = self
-            .prompt
-            .worker()
-            .map_or_default(|run| run.view().title.clone());
-        self.prompt.task_over(recorded.others);
+        self.prompt.task_over(id, recorded.others);
+        if let Some((why, names)) = back.stayed {
+            self.left_behind(id, &why, &names);
+        }
+        self.unmake();
+        // With no task running, a file back as it was leaves the record.
+        if self.workers.is_empty()
+            && let Err(e) = self
+                .context
+                .journal
+                .keep(&prompt_id, TaskRecord::default(), &[])
+        {
+            tracing::warn!("the prompt's record could not be settled: {e}");
+        }
         self.keep_so_far();
         if self.prompt.is_over() {
             self.close_coordinator();
             return;
         }
-        if state == State::Done {
-            self.next_task();
+        if state != State::Done {
+            self.replan = true;
+        }
+        // Another task's check may have waited on this one.
+        self.recheck_waiting();
+        self.pump();
+        self.go_on();
+    }
+
+    // After a task: start what is ready, or, once a task has failed and the
+    // running ones have ended, plan again.
+    fn go_on(&mut self) {
+        if !self.replan {
+            self.fill();
             return;
         }
+        if !self.workers.is_empty() {
+            return;
+        }
+        self.replan = false;
         if !self.prompt.may_replan() {
-            self.prompt
-                .fail(format!("the task '{title}' failed: {why}"));
+            let why = self.prompt.failures().last().map_or_else(String::new, |f| {
+                format!("the task '{}' failed: {}", f.title, f.why)
+            });
+            self.prompt.fail(why);
             self.close_coordinator();
             return;
         }
@@ -949,10 +1481,120 @@ impl Drive<'_> {
     }
 }
 
-// Add `record` to prompt `prompt`'s, so its undo puts it back.
-fn keep(journal: &Journal, prompt: &str, record: super::journal::TaskRecord) {
-    if let Err(e) = journal.keep(prompt, record) {
-        tracing::warn!("what a task changed could not be kept: {e}");
+// What became of a failed task's areas as it was put back: those to take
+// away once no running task holds the application's file, with what the task
+// changed in it and their index files, and those that stay, and why.
+#[derive(Default)]
+struct PutBack {
+    later: Option<(Vec<String>, TaskRecord)>,
+    stayed: Option<(String, Vec<String>)>,
+}
+
+// Where a prompt's tasks' changes are kept: the journal, the prompt, and
+// what the tasks still running began with, which they may yet put back.
+struct Kept<'a> {
+    journal: &'a Journal,
+    prompt: &'a str,
+    live: &'a [&'a Snapshot],
+}
+
+impl Kept<'_> {
+    // Put back what failed task `run` changed, as `record` holds, or keep it
+    // in the prompt's record when a file changed since, saying so on the run.
+    // The areas it made joined the application's file, which another task may
+    // have changed since, so that file is never put back whole: the areas are
+    // taken away, their lines and all, with the folder of areas when `all`
+    // says it was made for them, and the prompt's record keeps that file as
+    // it is then. While `app_held` says another running task holds
+    // that file, whose agent may be writing it, each area's index stays,
+    // empty, and the areas to take away later are returned, with what the
+    // task changed in those files. Areas that could not be taken away or
+    // emptied are returned too, to be said on the task once it is over.
+    fn put_back(
+        &self,
+        mut record: TaskRecord,
+        run: &mut Run,
+        folder: &Path,
+        app_held: bool,
+        all: bool,
+    ) -> PutBack {
+        let made = run.made().to_vec();
+        let joined = area::application(folder).ok().and_then(|app| {
+            let named =
+                crate::authoring::slashed(app.path.strip_prefix(folder).unwrap_or(&app.path));
+            // A task that held the file itself is put back whole.
+            (!made.is_empty() && !run.claim().covers(&named)).then(|| {
+                let mut taken = record.take(&named);
+                for name in &made {
+                    taken.join(record.take(&area::index_of(name)));
+                }
+                (taken, app.path)
+            })
+        });
+        match self.journal.put_back(&record, folder) {
+            Ok(_) => {
+                let mut back = PutBack::default();
+                if let Some((taken, app)) = joined {
+                    if app_held {
+                        for name in &made {
+                            if let Err(e) = fs::write(folder.join(area::index_of(name)), "") {
+                                back.stayed = Some((
+                                    format!("its areas could not be emptied: {e}"),
+                                    made.clone(),
+                                ));
+                            }
+                        }
+                        // Kept now as well, so the contents it began with
+                        // are kept meanwhile, and an undo takes the areas
+                        // away should the server end before they go.
+                        self.keep_now(taken.clone(), folder);
+                        back.later = Some((made, taken));
+                    } else {
+                        if let Err(e) = area::unmake(folder, &app, &made, all) {
+                            back.stayed =
+                                Some((format!("its areas could not be taken away: {e}"), made));
+                        }
+                        self.keep_now(taken, folder);
+                    }
+                }
+                run.put_back(None);
+                run.note_preview(folder);
+                back
+            }
+            Err(e) => {
+                if let Some((taken, _)) = joined {
+                    record.join(taken);
+                }
+                self.kept_back(record, run, e);
+                PutBack::default()
+            }
+        }
+    }
+
+    // Keep `record`, which could not be put back for `e`, saying so on `run`.
+    fn kept_back(&self, record: TaskRecord, run: &mut Run, e: UndoError) {
+        let why = match e {
+            UndoError::Changed(paths) => format!("these changed since: {}", paths.join(", ")),
+            e => e.to_string(),
+        };
+        run.put_back(Some(why));
+        self.keep(record);
+    }
+
+    // Add `record` to the prompt's, each file's after as it is under
+    // `folder` now.
+    fn keep_now(&self, record: TaskRecord, folder: &Path) {
+        match self.journal.noted_now(record, folder) {
+            Ok(record) => self.keep(record),
+            Err(e) => tracing::warn!("what a task changed could not be noted: {e}"),
+        }
+    }
+
+    // Add `record` to the prompt's, so its undo puts it back.
+    fn keep(&self, record: TaskRecord) {
+        if let Err(e) = self.journal.keep(self.prompt, record, self.live) {
+            tracing::warn!("what a task changed could not be kept: {e}");
+        }
     }
 }
 
@@ -986,11 +1628,15 @@ mod tests {
 
     use super::*;
     #[cfg(unix)]
-    use crate::api::agent::adapter::Claude;
-    #[cfg(unix)]
     use crate::api::agent::claim::Claims;
     #[cfg(unix)]
+    use crate::api::agent::provider;
+    #[cfg(unix)]
     use crate::api::agent::run::{FileChange, Question};
+
+    // The first agent a prompt starts.
+    #[cfg(unix)]
+    const COORDINATOR: u32 = 1;
 
     #[cfg(unix)]
     const APP: &str = "[\"AppConfig\",{\"name\":\"arena\"}]\n";
@@ -1004,6 +1650,13 @@ mod tests {
     const TOKENS: &str = "tokens";
     #[cfg(unix)]
     const KEPT: &str = "kept.json";
+    #[cfg(unix)]
+    const ORDER: &str = "order";
+    #[cfg(unix)]
+    const COOKING: &str = "cooking";
+    // The answer to the test's claim, in the store.
+    #[cfg(unix)]
+    const CLAIMED: &str = "claimed";
 
     // A stand-in for Claude Code in both roles, which notes each token it is
     // given. As the coordinator, which is given only the reading tools, it
@@ -1012,11 +1665,20 @@ mod tests {
     // its area's index file and writes `line` there once allowed, then ends
     // each turn it is given, reporting `usd` spent, until its input closes.
     // With `lose`, it then deletes the journal's copies, so what it wrote
-    // cannot be put back.
+    // cannot be put back. With `Pair::Meet`, the workers of the market and
+    // the lamps each wait, for a while, until both have written; with
+    // `Pair::Vanish`, the lamps' worker exits once a cook has begun; with
+    // `Pair::Hold`, each waits, for a while, once it has written. A brief
+    // that names no area is for a task on the application's file, which it
+    // adds `line` to. Each notes when it starts and ends.
     #[cfg(unix)]
-    fn agent(project: &Path, store: &Path, line: &str, usd: f64, lose: bool) -> String {
+    fn agent(project: &Path, store: &Path, line: &str, usd: f64, lose: bool, pair: Pair) -> String {
         let ask = |area: &str| {
-            let file = project.join(format!("areas/{area}/{area}.jsonl"));
+            let file = if area == "app" {
+                project.join("app.jsonl")
+            } else {
+                project.join(format!("areas/{area}/{area}.jsonl"))
+            };
             let input = serde_json::json!({ "file_path": file, "content": "" });
             serde_json::json!({
                 "type": "control_request",
@@ -1048,17 +1710,51 @@ esac
 cp '{history}' '{kept}' 2>/dev/null
 read brief
 case "$brief" in
-*areas/market/*) area=market; echo '{market}';;
-*) area=lamps; echo '{lamps}';;
+*'`areas/stalls/`'*) area=stalls; echo '{stalls}';;
+*'`areas/market/`'*) area=market; echo '{market}';;
+*'`areas/lamps/`'*) area=lamps; echo '{lamps}';;
+*) area=app; echo '{app}';;
 esac
+echo "start $area" >> '{order}'
 read answer
-case "$answer" in *'"allow"'*) printf '%s\n' '{line}' | sed "s/AREA/$area/" > areas/$area/$area.jsonl;; esac
+case "$answer" in *'"allow"'*)
+  if [ $area = app ]; then
+    printf '%s\n' '{line}' | sed "s/AREA/$area/" >> app.jsonl
+  else
+    printf '%s\n' '{line}' | sed "s/AREA/$area/" > areas/$area/$area.jsonl
+  fi;;
+esac
 {lose}
+{meet}
+echo "end $area" >> '{order}'
 echo '{worker}'
 while read more; do echo '{worker}'; done
 "#,
             market = ask("market"),
+            stalls = ask("stalls"),
             lamps = ask("lamps"),
+            app = ask("app"),
+            order = store.join(ORDER).display(),
+            meet = match pair {
+                Pair::Apart => String::new(),
+                Pair::Meet => "if [ $area != stalls ]; then\n  n=0\n  while [ $n -lt 200 ] && ! { [ -s areas/market/market.jsonl ] && [ -s areas/lamps/lamps.jsonl ]; }; do sleep 0.05; n=$((n+1)); done\nfi".to_string(),
+                Pair::Hold => "if [ $area != stalls ]; then\n  n=0\n  while [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done\nfi".to_string(),
+                Pair::Outlast => format!(
+                    "if [ $area = app ]; then\n  n=0\n  while [ $n -lt 200 ] && ! grep -q 'end market' '{order}'; do sleep 0.05; n=$((n+1)); done\n  while [ $n -lt 400 ] && [ -s areas/market/market.jsonl ]; do sleep 0.05; n=$((n+1)); done\nfi",
+                    order = store.join(ORDER).display()
+                ),
+                Pair::Claimed => format!(
+                    "n=0\nif [ $area = app ]; then\n  while [ $n -lt 200 ] && ! grep -q 'end market' '{order}'; do sleep 0.05; n=$((n+1)); done\n  while [ $n -lt 400 ] && [ -s areas/market/market.jsonl ]; do sleep 0.05; n=$((n+1)); done\nfi\nif [ $area = stalls ]; then\n  while [ $n -lt 400 ] && {{ [ -d areas/market ] || ! grep -q 'end market' '{order}'; }}; do sleep 0.05; n=$((n+1)); done\nfi\nif [ $area != market ]; then\n  while [ $n -lt 600 ] && [ ! -f '{claimed}' ]; do sleep 0.05; n=$((n+1)); done\nfi\nif [ $area = stalls ]; then\n  echo '{app}'\n  read again\n  case \"$again\" in *'\"allow\"'*) printf '%s\\n' '{line}' | sed s/AREA/app/ >> app.jsonl;; esac\nfi",
+                    order = store.join(ORDER).display(),
+                    claimed = store.join(CLAIMED).display(),
+                    app = ask("app"),
+                    line = line,
+                ),
+                Pair::Vanish => format!(
+                    "if [ $area = lamps ]; then\n  n=0\n  while [ $n -lt 200 ] && [ ! -f '{cooking}' ]; do sleep 0.05; n=$((n+1)); done\n  exit 0\nfi",
+                    cooking = store.join(COOKING).display()
+                ),
+            },
             coordinator = result(0.01),
             worker = result(usd),
             tokens = store.join(TOKENS).display(),
@@ -1074,13 +1770,86 @@ while read more; do echo '{worker}'; done
         )
     }
 
+    // A stand-in for Codex's app server in both roles, which notes each
+    // thread it starts and each turn. It answers the handshake, starts a
+    // thread, and ends each turn it is given, reporting tokens; as a worker,
+    // which its instructions name, it says what it built first.
+    #[cfg(unix)]
+    fn codex(store: &Path) -> String {
+        format!(
+            r#"#!/bin/sh
+role=coordinator
+while IFS= read -r line; do
+  case "$line" in
+  *'"method":"initialize"'*) echo '{{"id":1,"result":{{}}}}';;
+  *'"method":"config/read"'*) echo '{{"id":2,"result":{{"config":{{"mcp_servers":{{"mine":{{}}}}}}}}}}';;
+  *'"method":"thread/start"'*)
+    printf '%s
+' "$line" >> '{threads}'
+    case "$line" in *WORKER*) role=worker;; esac
+    echo '{{"id":3,"result":{{"thread":{{"id":"th1"}},"model":"gpt-6.2-sol"}}}}';;
+  *'"method":"turn/start"'*)
+    id=$(printf '%s' "$line" | sed 's/^{{"id":\([0-9]*\),.*//')
+    echo "{{"id":$id,"result":{{}}}}"
+    echo "{{"method":"turn/started","params":{{"turn":{{"id":"tu$id"}}}}}}"
+    echo "turn $role" >> '{order}'
+    echo '{{"method":"thread/tokenUsage/updated","params":{{"tokenUsage":{{"total":{{"inputTokens":1000,"cachedInputTokens":0,"outputTokens":100}}}}}}}}'
+    [ $role = worker ] && echo '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","text":"Built it."}}}}}}'
+    echo '{{"method":"turn/completed","params":{{"turn":{{"status":"completed"}}}}}}';;
+  esac
+done
+"#,
+            threads = store.join(THREADS).display(),
+            order = store.join(ORDER).display(),
+        )
+    }
+
+    #[cfg(unix)]
+    const THREADS: &str = "threads";
+
+    // How the stand-in workers of the market and the lamps run beside each
+    // other.
+    #[cfg(unix)]
+    #[derive(Clone, Copy)]
+    enum Pair {
+        Apart,
+        Meet,
+        Vanish,
+        // Each waits, for a while, once it has written: until it is stopped.
+        Hold,
+        // The one that edits the application's file waits, for a while, until
+        // the market's agent has written its index and the index is empty
+        // again, as a failed task's put-back leaves it while that file is
+        // held.
+        Outlast,
+        // As `Outlast`, and then the one on the application's file waits, for
+        // a while, until the test's claim was answered. The stalls' worker
+        // waits until the market's area is gone and that claim was answered,
+        // then asks to write the application's file and adds `line` to it,
+        // for the app.
+        Claimed,
+    }
+
+    // A claim a test asks for, once the first holds of the store and the
+    // project, for the agent of that number.
+    #[cfg(unix)]
+    type Claimer = (fn(&Path, &Path) -> bool, u32, Ask);
+
     #[cfg(unix)]
     struct Fixture {
         project: TempTree,
         store: TempTree,
         folder: PathBuf,
         budget_usd: f64,
+        workers: usize,
         passes: Arc<Mutex<Passes>>,
+        cook: Cook,
+        // When the user stops the prompt: once this holds of the store.
+        stop_when: Option<fn(&Path) -> bool>,
+        // A claim the test asks for.
+        claim: Option<Claimer>,
+        // The provider whose protocol the stand-in speaks.
+        provider: &'static str,
     }
 
     #[cfg(unix)]
@@ -1093,16 +1862,72 @@ while read more; do echo '{worker}'; done
 
         // As `new`, with a worker that spends `usd` a turn.
         fn spending(line: &str, usd: f64) -> Self {
-            Self::with(line, usd, false)
+            Self::with(line, usd, false, Pair::Apart)
         }
 
         // As `new`, with a worker that leaves nothing to put its changes
         // back from.
         fn losing(line: &str) -> Self {
-            Self::with(line, 0.01, true)
+            Self::with(line, 0.01, true, Pair::Apart)
         }
 
-        fn with(line: &str, usd: f64, lose: bool) -> Self {
+        // As `new`, running two tasks at once, whose cook fails on the
+        // market's ids while the market's index holds anything.
+        fn failing_market(line: &str, pair: Pair) -> Self {
+            let fixture = Self::with(line, 0.01, false, pair);
+            let index = fixture.folder.join("areas/market/market.jsonl");
+            Self {
+                workers: 2,
+                cook: Arc::new(move |_, _| {
+                    let text = fs::read_to_string(&index).unwrap_or_default();
+                    if text.is_empty() {
+                        Ok(())
+                    } else {
+                        Err(CookFailed::Broken("unknown id market.lamp".into()))
+                    }
+                }),
+                ..fixture
+            }
+        }
+
+        // As `new`, running two tasks at once, whose workers for the market
+        // and the lamps wait for each other.
+        fn meeting(line: &str) -> Self {
+            Self {
+                workers: 2,
+                ..Self::with(line, 0.01, false, Pair::Meet)
+            }
+        }
+
+        // As `new`, running two tasks at once, whose first cook notes that
+        // it began, waits for the lamps' worker to exit, and fails on an id
+        // in the lamps' area; every later cook passes.
+        fn vanishing(line: &str) -> Self {
+            let fixture = Self::with(line, 0.01, false, Pair::Vanish);
+            let (passes, cooking) = (Arc::clone(&fixture.passes), fixture.store.join(COOKING));
+            let cooks = std::sync::atomic::AtomicU32::new(0);
+            Self {
+                workers: 2,
+                cook: Arc::new(move |_, _| {
+                    if cooks.fetch_add(1, Ordering::Relaxed) > 0 {
+                        return Ok(());
+                    }
+                    fs::write(&cooking, "").unwrap();
+                    // The market's token is the only one left once the lamps'
+                    // worker has gone.
+                    for _ in 0..400 {
+                        if passes.lock().unwrap().len() == 1 {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                    Err(CookFailed::Broken("unknown id lamps.lamp".into()))
+                }),
+                ..fixture
+            }
+        }
+
+        fn with(line: &str, usd: f64, lose: bool, pair: Pair) -> Self {
             use std::os::unix::fs::PermissionsExt;
             let project = TempTree::new();
             project.write("app.jsonl", APP);
@@ -1110,7 +1935,7 @@ while read more; do echo '{worker}'; done
             let folder = project.path().canonicalize().unwrap();
             store.write(
                 "work/agent.sh",
-                agent(&folder, store.path(), line, usd, lose),
+                agent(&folder, store.path(), line, usd, lose, pair),
             );
             let program = store.join("work/agent.sh");
             fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
@@ -1119,7 +1944,27 @@ while read more; do echo '{worker}'; done
                 store,
                 folder,
                 budget_usd: 1.0,
+                workers: 1,
                 passes: Arc::default(),
+                cook: Arc::new(|_, _| Ok(())),
+                stop_when: None,
+                claim: None,
+                provider: "claude",
+            }
+        }
+
+        // As `new`, with a stand-in for Codex's app server in both roles.
+        fn codex() -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let fixture = Self::new("");
+            fixture
+                .store
+                .write("work/agent.sh", codex(fixture.store.path()));
+            let program = fixture.store.join("work/agent.sh");
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+            Self {
+                provider: "codex",
+                ..fixture
             }
         }
 
@@ -1133,8 +1978,18 @@ while read more; do echo '{worker}'; done
             self.run_after(tasks, Vec::new())
         }
 
+        // As `run`, with each task waiting for the tasks `after` names.
+        fn run_waiting(&self, tasks: &[(&str, &[usize])]) -> RunView {
+            self.run_plan(tasks, Vec::new())
+        }
+
         // As `run`, with `first` told to the prompt after the plan.
         fn run_after(&self, tasks: &[&str], first: Vec<RunEvent>) -> RunView {
+            let tasks: Vec<(&str, &[usize])> = tasks.iter().map(|t| (*t, &[][..])).collect();
+            self.run_plan(&tasks, first)
+        }
+
+        fn run_plan(&self, tasks: &[(&str, &[usize])], first: Vec<RunEvent>) -> RunView {
             let claims = Arc::new(Claims::default());
             let folder = self.folder.clone();
             let scope = Scope::of(&folder);
@@ -1144,19 +1999,22 @@ while read more; do echo '{worker}'; done
             };
             let context = Context {
                 program: self.store.join("work/agent.sh"),
-                adapter: |folder| -> Box<dyn Adapter> { Box::new(Claude::new(folder)) },
+                adapter: provider::provider(self.provider).unwrap().adapter,
+                unset: provider::others_keys(self.provider),
                 folder,
                 scope,
                 tools_url: "http://127.0.0.1:1/agent".into(),
                 passes: Arc::clone(&self.passes),
                 budget_usd: self.budget_usd,
                 model: None,
+                effort: None,
+                workers: self.workers,
                 coordinator_system: Box::new(String::new),
-                worker_system: String::new(),
+                worker_system: "WORKER".to_string(),
                 journal: Journal::at(self.store.join("journal")),
                 history: History::at(self.store.join("history")),
                 files: self.store.join("work/run"),
-                cook: Box::new(|_, _| Ok(())),
+                cook: Arc::clone(&self.cook),
                 grant,
                 release: Box::new(move |task: &str| claims.release(task)),
                 pages: |_| String::new(),
@@ -1165,21 +2023,66 @@ while read more; do echo '{worker}'; done
             let plan = Plan {
                 tasks: tasks
                     .iter()
-                    .map(|area| Task {
-                        title: area.to_string(),
-                        brief: format!("build the {area}"),
-                        new_areas: vec![area.to_string()],
-                        ..Task::default()
+                    .map(|(area, after)| {
+                        // An area the project has already is claimed as it
+                        // is, and any other is made.
+                        // `app` stands for a task that edits the
+                        // application's file.
+                        let had = area::exists(&self.folder, area);
+                        let (new_areas, areas, files) = if *area == "app" {
+                            (Vec::new(), Vec::new(), vec!["app.jsonl".to_string()])
+                        } else if had {
+                            (Vec::new(), vec![area.to_string()], Vec::new())
+                        } else {
+                            (vec![area.to_string()], Vec::new(), Vec::new())
+                        };
+                        Task {
+                            title: area.to_string(),
+                            brief: format!("build the {area}"),
+                            new_areas,
+                            areas,
+                            files,
+                            after: after.to_vec(),
+                            ..Task::default()
+                        }
                     })
                     .collect(),
                 answer: None,
             };
             let (sender, events) = channel();
             sender
-                .send(RunEvent::Told(Role::Coordinator, Told::Planned(plan)))
+                .send(RunEvent::Told(COORDINATOR, Told::Planned(plan)))
                 .unwrap();
             for event in first {
                 sender.send(event).unwrap();
+            }
+            if let Some(when) = self.stop_when {
+                let (sender, folder) = (sender.clone(), self.store.path().to_path_buf());
+                std::thread::spawn(move || {
+                    for _ in 0..400 {
+                        if when(&folder) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                    drop(sender.send(RunEvent::Stop));
+                });
+            }
+            if let Some((when, agent, ask)) = self.claim.clone() {
+                let sender = sender.clone();
+                let (store, folder) = (self.store.path().to_path_buf(), self.folder.clone());
+                std::thread::spawn(move || {
+                    for _ in 0..400 {
+                        if when(&store, &folder) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                    let (reply, answer) = channel();
+                    drop(sender.send(RunEvent::Claim { agent, ask, reply }));
+                    let answered = answer.recv_timeout(Duration::from_secs(10));
+                    drop(fs::write(store.join(CLAIMED), format!("{answered:?}")));
+                });
             }
             let prompt = Prompt::new("1".into(), String::new(), "a market".into(), 1);
             drive(prompt, context, &events, &sender, &|_| {})
@@ -1283,8 +2186,11 @@ while read more; do echo '{worker}'; done
         let view = fixture.run_after(
             &["market", "lamps"],
             vec![
-                RunEvent::Told(Role::Coordinator, Told::Asked(asked)),
-                RunEvent::Answer("Gothic".into()),
+                RunEvent::Told(COORDINATOR, Told::Asked(asked)),
+                RunEvent::Answer {
+                    to: None,
+                    text: "Gothic".into(),
+                },
             ],
         );
         assert_eq!(view.state, State::Failed);
@@ -1325,6 +2231,11 @@ while read more; do echo '{worker}'; done
     #[test]
     fn a_failed_task_whose_changes_stay_names_them_to_the_next_coordinator() {
         let fixture = Fixture::losing(r#"["NotARealAssetType",{}]"#);
+        // An area there already, whose index the task changes; a new area's
+        // files go whatever is lost.
+        let market = fixture.folder.join("areas/market");
+        fs::create_dir_all(&market).unwrap();
+        fs::write(market.join("market.jsonl"), "[]\n").unwrap();
         let view = fixture.run(&["market"]);
         assert_eq!(view.state, State::Failed);
         let error = view.tasks[0].error.as_deref().unwrap();
@@ -1333,7 +2244,7 @@ while read more; do echo '{worker}'; done
         let replan = replan.lines().last().unwrap();
         for told in [
             "- market: the check still fails",
-            "Its changes stay, as they could not be put back: app.jsonl, areas/market/market.jsonl.",
+            "Its changes stay, as they could not be put back: areas/market/market.jsonl.",
         ] {
             assert!(replan.contains(told), "{told} in {replan}");
         }
@@ -1371,6 +2282,255 @@ while read more; do echo '{worker}'; done
         );
         assert_eq!(fixture.noted(COORDINATORS).lines().count(), 2);
         assert!(fixture.untouched());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tasks_with_nothing_between_them_run_at_once_and_one_that_waits_starts_after() {
+        let fixture = Fixture::meeting(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
+        let view = fixture.run_waiting(&[("market", &[]), ("lamps", &[]), ("stalls", &[1])]);
+        assert_eq!(view.state, State::Done, "{:?}", view.error);
+        assert_eq!(states(&view), [State::Done; 3]);
+        let order = fixture.noted(ORDER);
+        let at = |line: &str| order.lines().position(|l| l == line).expect(line);
+        // The lamps started before the market ended, and the stalls only after.
+        assert!(at("start lamps") < at("end market"), "{order}");
+        assert!(at("end market") < at("start stalls"), "{order}");
+        // Each wrote its own, and the prompt undoes as one.
+        assert_eq!(
+            paths(&view.files)
+                .into_iter()
+                .filter(|p| p.starts_with("areas/"))
+                .count(),
+            3
+        );
+        Journal::at(fixture.store.join("journal"))
+            .undo("1", &fixture.folder)
+            .unwrap();
+        assert!(fixture.untouched());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_task_takes_only_its_own_areas_out_of_the_applications_file() {
+        let fixture =
+            Fixture::failing_market(r#"["PointLight",{"$id":"AREA.lamp"}]"#, Pair::Outlast);
+        let view = fixture.run(&["market", "app"]);
+        // The market's cook kept failing, so it was put back, while the other
+        // task edited the application's file beside it and held it until
+        // then.
+        assert_eq!(
+            states(&view),
+            [State::Failed, State::Done],
+            "{:?}",
+            view.tasks
+        );
+        let app = fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap();
+        assert!(!app.contains("areas/market/"), "{app}");
+        assert!(
+            app.contains("app.lamp"),
+            "the other task's edit stays: {app}"
+        );
+        assert!(!fixture.folder.join("areas/market").exists());
+        // Taking its lines out is the prompt's too, which still undoes.
+        Journal::at(fixture.store.join("journal"))
+            .undo("1", &fixture.folder)
+            .unwrap();
+        assert!(fixture.untouched());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_area_being_taken_away_cannot_be_claimed() {
+        let fixture = Fixture {
+            // While the market's area waits to go, the other task claims it.
+            claim: Some((
+                |store, folder| {
+                    fs::read_to_string(store.join(ORDER)).is_ok_and(|o| o.contains("end market"))
+                        && fs::metadata(folder.join("areas/market/market.jsonl"))
+                            .is_ok_and(|m| m.len() == 0)
+                },
+                3,
+                Ask {
+                    areas: vec!["market".to_string()],
+                    ..Ask::default()
+                },
+            )),
+            ..Fixture::failing_market(r#"["PointLight",{"$id":"AREA.lamp"}]"#, Pair::Claimed)
+        };
+        let view = fixture.run(&["market", "app"]);
+        assert_eq!(
+            states(&view),
+            [State::Failed, State::Done],
+            "{:?}",
+            view.tasks
+        );
+        let claimed = fixture.noted(CLAIMED);
+        assert!(claimed.contains("being taken away"), "{claimed}");
+        assert!(!fixture.folder.join("areas/market").exists());
+        Journal::at(fixture.store.join("journal"))
+            .undo("1", &fixture.folder)
+            .unwrap();
+        assert!(fixture.untouched());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_task_that_claims_the_applications_file_after_a_failed_area_went_undoes_without_it() {
+        let fixture = Fixture {
+            // Once the market's area is gone, the stalls' task, which began
+            // while it was there, claims the application's file and edits it.
+            claim: Some((
+                |store, folder| {
+                    fs::read_to_string(store.join(ORDER)).is_ok_and(|o| o.contains("end market"))
+                        && !folder.join("areas/market").exists()
+                },
+                3,
+                Ask {
+                    files: vec!["app.jsonl".to_string()],
+                    ..Ask::default()
+                },
+            )),
+            ..Fixture::failing_market(r#"["PointLight",{"$id":"AREA.lamp"}]"#, Pair::Claimed)
+        };
+        // The stalls are there already, so that task leaves the
+        // application's file alone until it claims it.
+        let joined = format!("{APP}[\"Include\",{{\"path\":\"areas/stalls/stalls.jsonl\"}}]\n");
+        fixture.project.write("app.jsonl", &joined);
+        fixture.project.write("areas/stalls/stalls.jsonl", "");
+        let view = fixture.run(&["market", "stalls"]);
+        assert_eq!(
+            states(&view),
+            [State::Failed, State::Done],
+            "{:?}",
+            view.tasks
+        );
+        let claimed = fixture.noted(CLAIMED);
+        assert!(claimed.starts_with("Ok(Ok("), "{claimed}");
+        let app = fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap();
+        assert!(
+            app.contains("app.lamp") && !app.contains("areas/market/"),
+            "{app}"
+        );
+        // The undo puts the file back as the prompt found it, without the
+        // market's line that the stalls' task began with.
+        Journal::at(fixture.store.join("journal"))
+            .undo("1", &fixture.folder)
+            .unwrap();
+        let app = fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap();
+        assert_eq!(app, joined);
+        assert!(!fixture.folder.join("areas/market").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_prompt_whose_first_new_area_failed_undoes_with_the_other_kept() {
+        let fixture = Fixture::failing_market(r#"["PointLight",{"$id":"AREA.lamp"}]"#, Pair::Apart);
+        let view = fixture.run(&["market", "lamps"]);
+        assert_eq!(
+            states(&view),
+            [State::Failed, State::Done],
+            "{:?}",
+            view.tasks
+        );
+        let app = fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap();
+        assert!(!app.contains("areas/market/"), "{app}");
+        assert!(app.contains("areas/lamps/"), "{app}");
+        // The undo takes the lamps away too, and joins no area that is gone.
+        Journal::at(fixture.store.join("journal"))
+            .undo("1", &fixture.folder)
+            .unwrap();
+        assert!(fixture.untouched());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_with_two_tasks_running_ends_both_and_leaves_no_agent() {
+        let fixture = Fixture {
+            // Once both have started; neither ends before it is stopped.
+            stop_when: Some(|store| {
+                let order = fs::read_to_string(store.join(ORDER)).unwrap_or_default();
+                order.contains("start market") && order.contains("start lamps")
+            }),
+            workers: 2,
+            ..Fixture::with(
+                r#"["PointLight",{"$id":"AREA.lamp"}]"#,
+                0.01,
+                false,
+                Pair::Hold,
+            )
+        };
+        let view = fixture.run(&["market", "lamps"]);
+        assert_eq!(view.state, State::Stopped);
+        assert_eq!(states(&view), [State::Stopped; 2], "{:?}", view.tasks);
+        // Neither got as far as its end, and no agent keeps a token.
+        assert!(!fixture.noted(ORDER).contains("end "));
+        assert_eq!(fixture.passes.lock().unwrap().len(), 0);
+        // What both wrote is the prompt's, and undoes as one.
+        Journal::at(fixture.store.join("journal"))
+            .undo("1", &fixture.folder)
+            .unwrap();
+        assert!(fixture.untouched());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_codex_task_runs_end_to_end_over_its_app_server() {
+        let fixture = Fixture::codex();
+        let view = fixture.run(&["market"]);
+        assert_eq!(view.state, State::Done, "{:?}", view.tasks);
+        assert_eq!(view.tasks[0].summary.as_deref(), Some("Built it."));
+        // Its tokens are priced, as an estimate.
+        let spend = view.tasks[0].spend;
+        assert!(spend.estimate && spend.usd > 0.0, "{spend:?}");
+        // Each agent's thread reached the server with its own token, in the
+        // thread's settings, with the user's own servers turned off.
+        let threads = fixture.noted(THREADS);
+        assert_eq!(threads.lines().count(), 2, "{threads}");
+        for thread in threads.lines() {
+            let start: serde_json::Value = serde_json::from_str(thread).unwrap();
+            let servers = &start["params"]["config"]["mcp_servers"];
+            let bearer = servers["concinnity"]["http_headers"]["Authorization"]
+                .as_str()
+                .unwrap();
+            assert!(bearer.starts_with("Bearer "), "{bearer}");
+            assert_eq!(servers["mine"]["enabled"], false);
+        }
+        assert_eq!(fixture.passes.lock().unwrap().len(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn problems_already_in_two_running_tasks_areas_make_neither_wait() {
+        let fixture = Fixture::meeting(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
+        for area in ["market", "lamps"] {
+            let dir = fixture.folder.join(format!("areas/{area}"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(format!("{area}.jsonl")), "").unwrap();
+            fs::write(dir.join("old.jsonl"), "[\"NoSuchType\",{}]\n").unwrap();
+        }
+        let view = fixture.run(&["market", "lamps"]);
+        // Each check finds the other's old problem; neither waits on it, and
+        // neither is cooked while it is there.
+        assert_eq!(states(&view), [State::Done; 2], "{:?}", view.tasks);
+        assert_eq!(view.state, State::Done);
+        assert!(
+            view.tasks.iter().all(|t| t.elsewhere_count > 0),
+            "{:?}",
+            view.tasks
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_check_waiting_on_a_task_that_ended_meanwhile_is_checked_again() {
+        let fixture = Fixture::vanishing(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
+        let view = fixture.run(&["market", "lamps"]);
+        // The market's cook failed on the lamps' id while the lamps' worker
+        // exited; it was checked again rather than left waiting, and passed.
+        assert_eq!(states(&view), [State::Done, State::Failed]);
+        assert_eq!(view.state, State::Failed);
+        assert_eq!(fixture.noted(COORDINATORS).lines().count(), 2);
     }
 
     #[test]

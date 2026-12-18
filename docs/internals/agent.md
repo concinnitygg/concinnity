@@ -1,25 +1,27 @@
 # Page agent
 
 How a prompt typed on `cn serve`'s page turns into changes to a project: a
-coordinator agent plans the work, workers carry out its tasks one at a time,
-and the server owns everything in between. The code is
+coordinator agent plans the work, workers carry out its tasks, several at once
+where the plan lets them, and the server owns everything in between. The code is
 `concinnity-cli/src/api/agent/`; its `mod.rs` lists the modules. The spec's
 [API](spec.md#262-api) section says how `/agent` is reached and guarded, and
 the [API reference](../user/api.md#page-agent) lists the agents' tools.
 
-The agents are programs the user installed and signed in to (only Claude Code,
-`claude`, today). The server starts, feeds and stops them; it runs no model
-loop of its own. Anything that is not judgment, such as scheduling, write
+The agents are programs the user installed and signed in to, each a
+**provider**: Claude Code (`claude`) and Codex (`codex`) today. The user picks
+the provider, its model and its effort by the prompt bar. The server starts,
+feeds and stops them; it runs no model loop of its own. Anything that is not judgment, such as scheduling, write
 checks, check and cook, undo, budget and the summary, is server code.
 
 ## Modules
 
 | Module     | Does                                                                                           |
 | ---------- | ---------------------------------------------------------------------------------------------- |
-| `adapter`  | The agent program's protocol: a `Brief` to a command line, messages in, `Activity` values out. |
+| `provider` | The agent programs (`PROVIDERS`), and each one's protocol (`Adapter`).                         |
 | `process`  | The running program: spawn with the session child's guard, read its output, kill its tree.     |
-| `locate`   | Finds the program (`PATH`, else the config's `claude_path`) and whether it is signed in.       |
-| `runner`   | One prompt on its own thread: drives the coordinator and each worker over one event channel.   |
+| `locate`   | Finds a provider's program (its configured path, else `PATH` and its installer's folders).     |
+| `files`    | The server's own file tools, for a provider whose own are off.                                 |
+| `runner`   | One prompt on its own thread: drives the coordinator and the workers over one event channel.   |
 | `prompt`   | The prompt's state as the page sees it (`RunView`), its tasks, replans, summary and spend.     |
 | `run`      | One agent's state (`Run`, shown as a `TaskView`): steps, said text, question, claim, files.    |
 | `plan`     | The coordinator's plan and its checks, and which later task owns a part.                       |
@@ -50,8 +52,10 @@ knows, and never while an upload is going on.
    user first. A plan with no tasks carries an `answer`, which ends the prompt
    done with that answer as its summary. A turn that ends with neither a plan
    nor a question fails the prompt.
-3. The coordinator ends once its plan is in. The server runs the plan's tasks
-   in order, one at a time, each with a fresh **worker** (below).
+3. The coordinator ends once its plan is in. The server runs the plan's tasks,
+   each with a fresh **worker** (below): each task starts once the tasks its
+   `after` names are done and a worker is free, so tasks with nothing between
+   them run at once, up to `agent_workers` (default 2, at most 4).
 4. When the last task is done, the prompt is done. Its summary is the one
    task's summary, or each task's title and summary in a line. Its decisions
    are the workers', with repeats dropped. The coordinator has no closing turn.
@@ -65,20 +69,40 @@ Each agent reaches its tools over MCP at `/agent` with a bearer token the
 server makes for that agent as it starts and drops once it ends or its input
 is closed (`Passes` in `runner.rs`), so a worker that has finished can reach
 nothing, let alone the next task's run. `admits` maps a live token to its
-role. `tools/list` and each call are filtered by role, so neither sees the
-other's tools, and MCP clients see none of them. The runner also numbers each
+role, its number among the prompt's agents and a worker's task (`Pass`), and
+the router builds the tools for that pass on each request. `tools/list` and
+each call are filtered by role, so neither sees the other's tools, and MCP
+clients see none of them. A worker's calls act on its own task, so workers
+running at once never reach each other's. The runner also numbers each
 agent it starts, and drops anything a program that is no longer the live one
 still writes.
 
-| Role        | Server tools                                    | Built-in tools                          |
-| ----------- | ----------------------------------------------- | --------------------------------------- |
-| Coordinator | `docs`, `plan`, `ask`                           | `Read`, `Glob`, `Grep`                  |
-| Worker      | `docs`, `claim`, `check`, `look`, `ask`, `done` | `Read`, `Write`, `Edit`, `Glob`, `Grep` |
+| Role        | Server tools                                    | File tools, `Files::Own`                | File tools, `Files::Server`               |
+| ----------- | ----------------------------------------------- | --------------------------------------- | ----------------------------------------- |
+| Coordinator | `docs`, `plan`, `ask`                           | `Read`, `Glob`, `Grep`                  | `read`, `find`, `search`                  |
+| Worker      | `docs`, `claim`, `check`, `look`, `ask`, `done` | `Read`, `Write`, `Edit`, `Glob`, `Grep` | `read`, `find`, `search`, `write`, `edit` |
 
-`Role` in `tools.rs` names both lists; the adapter writes the command line
-from them. Claude runs with `--restricted` (no shell, no web, the user's
-settings, plugins and hooks ignored, file tools confined to the project),
-`--strict-mcp-config` with only this server, and slash commands off.
+A provider's `files` says which: Claude Code uses its own file tools, each
+write asked of the server (below); Codex has its shell and its own file tools
+off and uses the server's, which read and write only inside the project and
+never a hidden entry. `Role::tools` in `tools.rs` names the server's tools for
+both; the adapter writes the command line from them.
+
+Each adapter confines its program to the server's tools. Claude runs with
+`--restricted` (no shell, no web, the user's settings, plugins and hooks
+ignored, file tools confined to the project), `--strict-mcp-config` with only
+this server, and slash commands off. Codex runs as `codex app-server`, with a
+thread started with a read-only sandbox, no approvals, no web search, its
+shell, apps, plugins, memories, skills and other features off, the user's own
+MCP servers turned off and only this one on. Its token reaches it as this
+server's `Authorization` header in the thread's settings, over its input,
+never on its command line, in a file or in its environment.
+
+No agent is given another provider's keys: each provider names the
+environment variables its own sign-in reads (`keys`), and every other
+provider's are removed from its agents' environment. The server keeps no
+provider secret; signing in is the user's, with the program's own command,
+which Settings walks them through.
 
 `ask` ends the agent's turn; the user's answer arrives as its next message, so
 no tool call waits on a person. A question from either agent takes the page's
@@ -95,8 +119,10 @@ with why, so the coordinator fixes it within the same turn:
 - at most 8 tasks, each with a title and a brief;
 - each task's parts pass `claim`'s own checks: names, paths, a new area's
   folder free and an existing one there, one application for a new area;
-- no area or file belongs to two tasks of one prompt. Tasks of a prompt never
-  write the same file, so running them at once later is a scheduler change;
+- no area or file belongs to two tasks of one prompt, so tasks running at once
+  never write the same file;
+- each task's `after` names only tasks before it, by number from 1, so the
+  order the plan lists is one the tasks can run in;
 - each docs page exists.
 
 ## Areas and claims
@@ -113,7 +139,9 @@ A task's claim is the areas and loose files it may write, each held whole and
 exclusively. It is granted when the task starts, all or nothing, and released
 when the task ends, however it ends. Granting a new area writes its empty index
 file, then appends its `Include` to the application's file, in that order, so
-the hot reload never walks an `Include` to a file that is not there yet.
+the hot reload never walks an `Include` to a file that is not there yet. Since
+that writes the application's file, a new area is refused while another task
+holds that file, and a task with new areas waits to start until it is free.
 
 A worker calls `claim` only to hold more. That is granted at once, unless a
 task of the same prompt that has not run yet writes that part: then it is
@@ -122,10 +150,11 @@ its summary, which that task's brief carries.
 
 ## Writes
 
-Every write a worker makes is asked of the server first: Claude runs with
+Every write a worker makes is asked of the server first. Claude runs with
 `--permission-prompts host --permission-prompt-tool stdio`, so each `Write` or
 `Edit` comes out as a permission request with its path, and the runner answers
-it. A write is allowed only when `scope` allows the file (a `.jsonl` file, or a
+it. The server's own `write` and `edit` ask the runner the same way before they
+write. A write is allowed only when `scope` allows the file (a `.jsonl` file, or a
 story `.md` an application names, never what the tools write or a hidden
 entry) and the task's claim covers it. A refusal says why and names `claim`,
 and shows as a step. The coordinator is refused every write. Reads never ask.
@@ -170,24 +199,40 @@ application, and the page offers no preview.
   says why. A session the user has open on the stage is used in place and gets
   its camera back. While any other session is open the look waits up to a
   minute, then is refused. A task gets three; the session its looks opened
-  closes when the task ends.
+  closes when the task ends. Tasks running at once take turns: one look draws
+  at a time, and closes the session another task's looks opened, which only a
+  look uses.
 
 ## Check and cook, per task
 
 When a worker calls `done`, the server checks each application with its
-includes (as `cn check` does) and sorts the problems:
+includes (as `cn check` does) on a thread of its own, one task at a time so
+cooks never overlap, while the other workers carry on. It sorts the problems:
 
 - A problem is the task's when it is new since the task began and in a file
   the task wrote (an unlocated new one when the task wrote anything). These go
   back to the worker as its next message, at most twice; then the task fails.
 - New problems in files the task did not write go back to it once, in case its
   change caused them; after that they are noted as `elsewhere`.
+- Problems in what another running task holds are that task's (`theirs`), and
+  are neither sent nor counted against this one, unless they were there before
+  this task began: an old problem never makes a task wait. A new problem with no file is
+  the task's only when it wrote and no other task runs; otherwise it is noted
+  as `elsewhere`, so two tasks never wait on each other for it.
 - Older problems are noted as `elsewhere` on the result and never sent.
+
+A task whose check is clean while another running task has problems waits,
+uncooked, and is checked again once a check of another task ends with a
+verdict or another task ends. When the task it waits on has already ended by
+the time the verdict lands, it is checked again at once rather than waiting.
+When nothing is left to check and every running task waits on another, none
+can cook, so each ends as clean without a cook.
 
 After a clean check, and only while nothing is left `elsewhere`, the server
 cooks each application with a child `cn cook`, using the cook's payload cache.
 A cook error carries no file, so it goes back to the worker that just wrote,
-within the same retries. A cook ends with Stop or after 15 minutes, which fails
+within the same retries, unless it names an id of an area another running task
+holds (`<area>.`), when it goes to that task. A cook ends with Stop or after 15 minutes, which fails
 the task. Cooking after each task is what lets a cook error reach the worker
 that caused it.
 
@@ -196,10 +241,30 @@ that caused it.
 A task fails when its check still fails after its retries, its cook fails, its
 agent exits, its worker cannot be started (the project cannot be noted, its
 claim is refused), or the prompt runs out of budget. Its changes are put back at
-once, that task's alone, so the next task starts from the last good state. The
+once, that task's alone, so the next task starts from the last good state.
+After a failure no new task starts; the tasks still running finish first, and
+only then does a new coordinator start. The
 put-back is all or none: if any file it changed has changed again since, such
 as one the user saved meanwhile, nothing is put back, and every file the task
-changed stays and is named.
+changed stays and is named. The areas a failed task made joined the application's file,
+which other running tasks may have changed since, so that file is never put
+back whole: only the `Include` lines of the task's own areas come out of it.
+The prompt's record keeps that file as it is once they come out, with the
+failed task's before, so the prompt's Undo still puts the file back as it was
+before the prompt began, whichever task ended first. While another running
+task holds the application's file, its agent may be writing it, so those lines
+stay until no running task holds it; meanwhile each of the failed task's index
+files is left empty, so the application still cooks without them, and once the
+lines come out the index files and their folders go too. Meanwhile no task may
+claim those areas, and an index that was written meanwhile anyway stays, with
+its line.
+What could not be taken away is added to the failed task's error, and to what
+the next coordinator is told stayed. The prompt's record holds the lines and
+index files from the failure on, so a server that stops during the wait may
+leave them for the prompt's Undo to take away: it can when the task that held
+the file did not write it after the failure. A task whose run is over still counts
+as running, for the routing of problems, until its worker is gone and its
+changes are put back.
 
 After a failure for any reason but the budget, a new coordinator starts, with
 the brief the first had and a fresh outline. Its first message carries the
@@ -218,9 +283,12 @@ the tasks before it did stays, for the prompt's Undo.
 ## Budget and stopping
 
 `agent_budget_usd` in the tool's config (default $3) is per prompt, and every
-agent's spend adds up to it. Only one agent runs at a time, and each starts
-with what is left as its own cap, in whole cents rounded down
-(`--max-budget-usd`), so the program itself stops a turn that would pass it.
+agent's spend adds up to it. Each agent starts with a share of what is left
+as its own cap: the coordinator all of it, as no worker runs beside it, and a
+worker what is left over the workers that may yet run beside it (the free
+slots or the tasks left, whichever is fewer), in whole cents rounded down. A
+program that caps itself (`--max-budget-usd`) stops a turn that would pass it;
+one that does not, such as Codex, has its turn interrupted, then is killed.
 That is why the coordinator ends once its plan is in, rather than waiting idle
 to be woken: a replan starts a new coordinator, capped by what the workers left,
 where an idle one would still hold the cap it started with. No agent starts
@@ -229,7 +297,9 @@ when less than $0.05 is left; the prompt fails for its budget instead.
 The server also sums each spend an agent reports, at the end of each of its
 turns, and fails the prompt and kills its agents once the sum reaches the
 budget. Under a subscription login the spend is an estimate at list price, and
-the page marks it so.
+the page marks it so. Codex reports tokens, not money: its adapter prices them
+from a table of its models' list prices (an unlisted model as the dearest),
+always as an estimate.
 
 Stop kills every live process of the prompt at once and ends a cook in
 progress. The running task is marked stopped and the tasks not run skipped.
@@ -241,10 +311,15 @@ Undo uses no git: a project need not be a repository. The journal
 (`journal.rs`) keeps content-addressed copies in the per-user folder. Before a
 task it hashes the authored files and stores the ones not already stored;
 after, it hashes again, and the difference is the task's record. A task's
-record is merged into its prompt's, keeping each file's earliest before and
-latest after. Undo of a prompt puts back the before contents, all or nothing,
+record is merged into its prompt's, keeping each file's earliest before (by
+when its task began, as tasks that ran at once end in any order) and latest
+after. A file back as it was leaves the record only once no task is running,
+as a task still running may add its own later before to it. Keeping a record
+prunes stored copies only past what the tasks still running began with. Undo of a prompt puts back the before contents, all or nothing,
 only where each file still matches its after contents; otherwise it refuses and
-names what changed since. Folders a prompt made are removed deepest first. The
+names what changed since. Folders a prompt made are removed deepest first,
+also those of a file made and taken away again, such as a failed task's area
+whose folder another task's area kept. The
 journal keeps the last 20 prompts.
 
 History (`history.rs`) keeps one record per prompt, the `RunView` with its
@@ -267,8 +342,9 @@ The page folds `agent` feed events in `apps/web/src/state/agent.ts`, keyed by
 prompt and revision, and draws them in `RunStatus.tsx`:
 
 - One line over the prompt bar: "Planning", then the running task ("Lamps (2
-  of 3) in areas/lamps") with its latest step; Stop while live, then the
-  summary, the spend, the files, Undo, and the problems noted elsewhere.
+  of 3) in areas/lamps") with its latest step, or "2 tasks at once" with each
+  one's latest step; Stop while live, then the summary, the spend, the files,
+  Undo, and the problems noted elsewhere.
 - With two or more tasks, a row of task cards (`TaskCards.tsx`) over the line:
   title, a state dot (muted while pending, pulsing while working, red while
   asking or failed), the areas it writes and its spend. A card opens to its
@@ -276,18 +352,46 @@ prompt and revision, and draws them in `RunStatus.tsx`:
   cards.
 - A Preview button on each card, or on the line when the prompt has one task,
   while the task has an area in the project.
-- A question from either agent takes the line, with an answer field.
+- A question from any agent takes the line, with an answer field, naming the
+  task that asks while several run; `agent/answer` names it by `task`.
+- By the prompt bar, the provider, its model (its own default, one it offers,
+  or one named) and its effort, kept in the config per provider. Settings shows
+  each provider's path, whether it is found and signed in, and until it can
+  run, its setup steps (install, sign in) with what to run for each, and a
+  Check again button.
 
 Steps name files and asset types only. The page never shows a brief, the
 outline, the system text, the plan's JSON or any `.jsonl` text.
 
 ## Adding an agent program
 
-A program plugs in as an `Adapter`: a coordinator and a worker are two briefs to
-the same adapter. It must offer streamed turns with later messages into the
-same context, MCP tools over HTTP with a header, a fixed built-in tool set it
-is confined to, a spend report and, for a worker, asking the host before each
-write. A coordinator writes nothing, so it is the easier role to port.
+A program is a module under `provider/` and an entry in `PROVIDERS`; nothing
+outside `provider/` names one. Its `Provider` says what the page shows (name,
+its setup steps, models, efforts), the environment variables its sign-in
+reads, where it is looked for, how its sign-in is read, which file tools it uses, and its `Adapter`, which turns a `Brief` into a
+`Launch` (arguments and first lines), a message into lines, each
+line it writes into `Activity` values and replies, and answers its
+permission requests and interrupts its turn. A coordinator and a worker are two
+briefs to the same adapter.
+
+The adapter speaks the server's terms, not the program's. A permission request
+is an `Activity::Permit` whose `Wants` says what it asks: a read outside the
+project, a write to a full path, or another tool by the program's name; the
+adapter keeps whatever it needs to answer it. A step is named with `step` for
+the server's tools and `file_step` or `SEARCHING` for the program's own file
+tools, which the adapter maps from its own tool names. Each message is one
+turn: an adapter whose program would refuse a message mid-turn holds it until
+the turn ends, as Codex's does.
+
+The server's file tools (`files.rs`) follow links only while they stay in the
+project and out of its hidden entries, judged by the real path, as writes are.
+
+It must offer streamed turns with later messages into the same context, MCP
+tools over HTTP with a bearer token, a way to turn off everything but those
+tools (or to confine its own file tools to the project), and a spend report or
+token counts to price. A program whose own writes cannot be asked of the
+server uses `Files::Server`. The config keeps each provider's settings under
+its id in `agents`, so a new one adds no setting.
 
 ## Changing it
 
@@ -300,4 +404,5 @@ write. A coordinator writes nothing, so it is the easier role to port.
 - What a preview shows around an area: `text` in `stage/mod.rs`; what is copied
   for it, and what is left out: `stage/deps.rs`.
 - Tests: `runner.rs` drives a shell stand-in for both roles on Unix, so a flow
-  change is tested end to end without a model.
+  change is tested end to end without a model; each adapter is tested on the
+  lines its program writes.

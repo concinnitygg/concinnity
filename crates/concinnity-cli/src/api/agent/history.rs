@@ -95,17 +95,17 @@ mod tests {
             title: "Lamp".into(),
             ..Task::default()
         }]);
-        prompt.next_task();
-        let run = prompt.worker().unwrap();
+        let (task, _) = prompt.next_task(|_| true).unwrap();
+        let run = prompt.worker(&task).unwrap();
         run.sent();
         run.done(
             "ok".into(),
             decisions.iter().map(|d| (*d).to_string()).collect(),
         );
-        run.fold(super::super::adapter::Activity::TurnEnded { error: None });
+        run.fold(super::super::provider::Activity::TurnEnded { error: None });
         run.checked(Ok(()));
         run.finish(Vec::new(), &[]);
-        prompt.task_over(Vec::new());
+        prompt.task_over(&task, Vec::new());
         prompt.finished();
         prompt.close(2, false);
         prompt.view()

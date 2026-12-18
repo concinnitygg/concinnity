@@ -3024,8 +3024,9 @@ server's own. `/mcp` and `/open` answer only a bearer of that token. `/api`,
 `server.json` does not hold, so no MCP client reaches the page's methods.
 `/agent` answers only a bearer of a token made for one agent of the live
 prompt as it starts and dropped once it ends, which the server hands that agent
-in a file only this user can read; it reaches neither the page's methods nor
-the full tool set. The server prints the page's address with that token in its fragment, which a
+in a file only this user can read or over its input; it reaches
+neither the page's methods nor the full tool set, and a worker's reaches only
+its own task. The server prints the page's address with that token in its fragment, which a
 browser never sends, when it starts. When it opens the page, at its start or
 when a bare `cn` that finds it running asks at `/open`, it hands the browser an
 address that carries a one-time code instead, which the page swaps at `/claim`

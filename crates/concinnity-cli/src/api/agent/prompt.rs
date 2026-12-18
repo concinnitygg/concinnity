@@ -1,12 +1,14 @@
-//! One prompt: its coordinator, its tasks in order, and how it ended. The
-//! coordinator plans the tasks; the server runs them one at a time, and starts
-//! a coordinator to plan again only when one fails.
+//! One prompt: its coordinator, its tasks, and how it ended. The coordinator
+//! plans the tasks; the server runs each once the tasks it waits for are done,
+//! several at once, and starts a coordinator to plan again only when one
+//! fails.
 
 use std::collections::VecDeque;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use super::claim::Claim;
 use super::plan::{Plan, Task};
 use super::run::{FileChange, Run, Spend, State, TaskView};
 
@@ -115,6 +117,14 @@ pub(super) struct Failure {
     pub(super) stayed: Vec<String>,
 }
 
+/// A task not run yet: its number, the task, and the numbers of the tasks it
+/// waits for.
+struct Waiting {
+    id: String,
+    task: Task,
+    after: Vec<String>,
+}
+
 /// A question one of the prompt's agents asked, and the user's answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Heard {
@@ -138,10 +148,10 @@ pub(super) struct Prompt {
     pub(super) coordinator: Run,
     // Its tasks that ran or never will, in order.
     past: Vec<TaskView>,
-    // The task running now.
-    worker: Option<(Run, Task)>,
-    // The tasks not run yet, by their numbers.
-    pending: VecDeque<(String, Task)>,
+    // The tasks running now, in the order they started.
+    working: Vec<(Run, Task)>,
+    // The tasks not run yet, in plan order.
+    pending: VecDeque<Waiting>,
     // The plan its coordinator sent, read once its turn ends.
     plan: Option<Plan>,
     plans: u32,
@@ -168,7 +178,7 @@ impl Prompt {
             summary: None,
             undoable: false,
             past: Vec::new(),
-            worker: None,
+            working: Vec::new(),
             pending: VecDeque::new(),
             plan: None,
             plans: 0,
@@ -195,13 +205,10 @@ impl Prompt {
     /// The prompt as the page shows it now.
     pub(super) fn view(&self) -> RunView {
         let mut tasks = self.past.clone();
-        let current = self.worker.as_ref().map(|(run, _)| run.view());
-        tasks.extend(current.cloned());
-        tasks.extend(
-            self.pending
-                .iter()
-                .map(|(id, task)| TaskView::pending(id.clone(), task.title.clone(), self.plans)),
-        );
+        tasks.extend(self.working.iter().map(|(run, _)| run.view().clone()));
+        tasks.extend(self.pending.iter().map(|waiting| {
+            TaskView::pending(waiting.id.clone(), waiting.task.title.clone(), self.plans)
+        }));
         // A task skipped while another ran joined the past before it did.
         tasks.sort_by_key(|task| number(&task.id));
         let ran = || tasks.iter().filter(|t| t.state == State::Done);
@@ -260,17 +267,23 @@ impl Prompt {
         if let Some(end) = self.end {
             return end;
         }
-        let worker = self.worker.as_ref().map(|(run, _)| run.state());
-        if self.coordinator.state() == State::Asking || worker == Some(State::Asking) {
+        let workers = || self.working.iter().map(|(run, _)| run.state());
+        if self.coordinator.state() == State::Asking || workers().any(|s| s == State::Asking) {
             return State::Asking;
         }
-        match (self.coordinator.state(), worker) {
-            (State::Working, _) => State::Planning,
-            (_, Some(State::Checking)) => State::Checking,
-            (_, Some(_)) => State::Working,
-            (State::Starting, None) => State::Starting,
+        if self.coordinator.state() == State::Working {
+            return State::Planning;
+        }
+        if workers().any(|s| s != State::Checking) {
+            return State::Working;
+        }
+        if workers().next().is_some() {
+            return State::Checking;
+        }
+        match self.coordinator.state() {
+            State::Starting => State::Starting,
             // Between one task and the next.
-            (_, None) if !self.past.is_empty() => State::Working,
+            _ if !self.past.is_empty() => State::Working,
             _ => State::Planning,
         }
     }
@@ -301,39 +314,104 @@ impl Prompt {
     }
 
     /// Run `tasks` next, in place of those not run yet, which are skipped.
+    /// Each is numbered on from the prompt's last, and the plan's `after`
+    /// numbers become those.
     pub(super) fn take_tasks(&mut self, tasks: Vec<Task>) {
         self.skip_pending();
         self.plans += 1;
+        let first = self.tasks;
         for task in tasks {
             self.tasks += 1;
-            self.pending
-                .push_back((format!("{}.{}", self.id, self.tasks), task));
+            let after = task
+                .after
+                .iter()
+                .map(|n| format!("{}.{}", self.id, first + n))
+                .collect();
+            self.pending.push_back(Waiting {
+                id: format!("{}.{}", self.id, self.tasks),
+                task,
+                after,
+            });
         }
     }
 
-    /// Start the next task: its number and the task, `None` when none is
-    /// left.
-    pub(super) fn next_task(&mut self) -> Option<(String, Task)> {
-        let (id, task) = self.pending.pop_front()?;
+    /// Start the first task not run yet whose tasks it waits for are done and
+    /// which `may` start now: its number and the task, `None` when no task is
+    /// ready.
+    pub(super) fn next_task(&mut self, may: impl Fn(&Task) -> bool) -> Option<(String, Task)> {
+        let done = |id: &String| {
+            self.past
+                .iter()
+                .any(|t| &t.id == id && t.state == State::Done)
+        };
+        let ready = self
+            .pending
+            .iter()
+            .position(|waiting| waiting.after.iter().all(done) && may(&waiting.task))?;
+        let Waiting { id, task, .. } = self.pending.remove(ready)?;
         let run = Run::new(id.clone(), task.title.clone(), self.plans);
-        self.worker = Some((run, task.clone()));
+        self.working.push((run, task.clone()));
         Some((id, task))
     }
 
-    /// The task running now.
-    pub(super) fn worker(&mut self) -> Option<&mut Run> {
-        self.worker.as_mut().map(|(run, _)| run)
+    /// Task `id`, while it runs.
+    pub(super) fn worker(&mut self, id: &str) -> Option<&mut Run> {
+        self.working
+            .iter_mut()
+            .map(|(run, _)| run)
+            .find(|run| run.view().id == id)
+    }
+
+    /// The tasks running now.
+    pub(super) fn workers(&mut self) -> impl Iterator<Item = &mut Run> {
+        self.working.iter_mut().map(|(run, _)| run)
+    }
+
+    /// The title of task `id`, running or past.
+    pub(super) fn title(&self, id: &str) -> Option<String> {
+        self.working
+            .iter()
+            .map(|(run, _)| run.view())
+            .chain(&self.past)
+            .find(|task| task.id == id)
+            .map(|task| task.title.clone())
+    }
+
+    /// What the tasks running now hold.
+    pub(super) fn claims(&self) -> impl Iterator<Item = &Claim> {
+        self.working.iter().map(|(run, _)| &run.view().claim)
+    }
+
+    /// What each running task but `id` holds.
+    pub(super) fn claims_but(&self, id: &str) -> impl Iterator<Item = &Claim> {
+        self.working
+            .iter()
+            .filter(move |(run, _)| run.view().id != id)
+            .map(|(run, _)| &run.view().claim)
+    }
+
+    /// The first agent asking the user something: the coordinator, by the
+    /// prompt's own number, then the tasks in the order they started.
+    pub(super) fn asking(&self) -> Option<String> {
+        if self.coordinator.state() == State::Asking {
+            return Some(self.id.clone());
+        }
+        self.working
+            .iter()
+            .find(|(run, _)| run.state() == State::Asking)
+            .map(|(run, _)| run.view().id.clone())
     }
 
     /// The tasks not run yet.
     pub(super) fn later(&self) -> impl Iterator<Item = &Task> {
-        self.pending.iter().map(|(_, task)| task)
+        self.pending.iter().map(|waiting| &waiting.task)
     }
 
-    /// The task running now is over: it joins the past, and `others` are the
-    /// files something else changed while it ran.
-    pub(super) fn task_over(&mut self, others: Vec<FileChange>) {
-        if let Some((run, _)) = self.worker.take() {
+    /// Task `id` is over: it joins the past, and `others` are the files
+    /// something else changed while it ran.
+    pub(super) fn task_over(&mut self, id: &str, others: Vec<FileChange>) {
+        let at = self.working.iter().position(|(run, _)| run.view().id == id);
+        if let Some((run, _)) = at.map(|at| self.working.remove(at)) {
             let view = run.view();
             if view.state == State::Failed {
                 self.failures.push(Failure {
@@ -349,6 +427,28 @@ impl Prompt {
                 self.others.push(file);
             }
         }
+    }
+
+    /// Task `id`, which is over, had its changes put back but for `stayed`,
+    /// for `why`: the page and the next coordinator are told.
+    pub(super) fn left_behind(&mut self, id: &str, why: &str, stayed: &[String]) {
+        let Some(view) = self.past.iter_mut().rev().find(|view| view.id == id) else {
+            return;
+        };
+        if let Some(error) = &mut view.error {
+            error.push_str(", but ");
+            error.push_str(why);
+        }
+        view.rev += 1;
+        if let Some(failure) = self
+            .failures
+            .iter_mut()
+            .rev()
+            .find(|failure| failure.title == view.title)
+        {
+            failure.stayed.extend(stayed.iter().cloned());
+        }
+        self.raise();
     }
 
     /// The user answered `question` with `answer`.
@@ -413,7 +513,7 @@ impl Prompt {
         if self.is_over() {
             return;
         }
-        if let Some(run) = self.worker() {
+        for run in self.workers() {
             run.failed(why.clone());
         }
         self.coordinator.failed(why.clone());
@@ -428,7 +528,7 @@ impl Prompt {
             return;
         }
         self.coordinator.stopped();
-        if let Some(run) = self.worker() {
+        for run in self.workers() {
             run.stopped();
         }
         self.skip_pending();
@@ -446,7 +546,7 @@ impl Prompt {
     }
 
     fn skip_pending(&mut self) {
-        for (id, task) in self.pending.drain(..) {
+        for Waiting { id, task, .. } in self.pending.drain(..) {
             let view = TaskView::pending(id, task.title, self.plans);
             self.past.push(view.skipped());
         }
@@ -463,7 +563,7 @@ fn number(id: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::agent::adapter::Activity;
+    use crate::api::agent::provider::Activity;
     use crate::api::agent::run::{Change, Question};
 
     fn task(title: &str) -> Task {
@@ -481,11 +581,15 @@ mod tests {
         prompt
     }
 
+    // The numbers of the tasks running now.
+    fn running(prompt: &mut Prompt) -> Vec<String> {
+        prompt.workers().map(|run| run.view().id.clone()).collect()
+    }
+
     // Run the next task to `state`, having changed `file`.
     fn run_next(prompt: &mut Prompt, state: State, file: &str) {
-        let (id, _) = prompt.next_task().unwrap();
-        let run = prompt.worker().unwrap();
-        assert_eq!(run.view().id, id);
+        let (id, _) = prompt.next_task(|_| true).unwrap();
+        let run = prompt.worker(&id).unwrap();
         run.sent();
         run.done(format!("made {file}"), vec!["warm light".into()]);
         match state {
@@ -501,7 +605,7 @@ mod tests {
             change: Change::Added,
         };
         run.finish(vec![file], &[]);
-        prompt.task_over(Vec::new());
+        prompt.task_over(&id, Vec::new());
     }
 
     #[test]
@@ -530,6 +634,48 @@ mod tests {
         assert_eq!(view.decisions, ["warm light"]);
         assert_eq!(view.files.len(), 2);
         assert!(view.undoable);
+    }
+
+    #[test]
+    fn tasks_with_nothing_between_them_run_at_once_and_others_wait() {
+        let mut prompt = prompt();
+        let mut road = task("Road");
+        road.after = vec![1];
+        prompt.take_tasks(vec![task("Market"), task("Lamps"), road]);
+        prompt.coordinator.idle();
+        assert_eq!(prompt.next_task(|_| true).unwrap().0, "7.1");
+        assert_eq!(prompt.next_task(|_| true).unwrap().0, "7.2");
+        assert!(
+            prompt.next_task(|_| true).is_none(),
+            "the road waits for the market"
+        );
+        assert_eq!(running(&mut prompt), ["7.1", "7.2"]);
+        for id in ["7.1", "7.2"] {
+            prompt.worker(id).unwrap().sent();
+        }
+        prompt.worker("7.2").unwrap().checking();
+        assert_eq!(prompt.view().state, State::Working, "one still works");
+        let run = prompt.worker("7.1").unwrap();
+        run.done("made it".into(), Vec::new());
+        run.fold(Activity::TurnEnded { error: None });
+        run.checked(Ok(()));
+        run.finish(Vec::new(), &[]);
+        prompt.task_over("7.1", Vec::new());
+        assert_eq!(prompt.view().state, State::Checking);
+        assert_eq!(prompt.next_task(|_| true).unwrap().0, "7.3");
+        assert_eq!(running(&mut prompt), ["7.2", "7.3"]);
+    }
+
+    #[test]
+    fn a_task_waiting_for_a_failed_one_never_starts() {
+        let mut prompt = prompt();
+        let mut road = task("Road");
+        road.after = vec![1];
+        prompt.take_tasks(vec![task("Market"), road]);
+        run_next(&mut prompt, State::Failed, "a.jsonl");
+        assert!(prompt.next_task(|_| true).is_none());
+        let later: Vec<&str> = prompt.later().map(|task| task.title.as_str()).collect();
+        assert_eq!(later, ["Road"]);
     }
 
     #[test]
@@ -589,11 +735,12 @@ mod tests {
         assert!(prompt.coordinator.answered());
         prompt.coordinator.idle();
         prompt.take_tasks(vec![task("Market")]);
-        prompt.next_task();
-        prompt.worker().unwrap().sent();
+        prompt.next_task(|_| true);
+        prompt.worker("7.1").unwrap().sent();
         assert_eq!(prompt.view().state, State::Working);
-        prompt.worker().unwrap().ask(question());
+        prompt.worker("7.1").unwrap().ask(question());
         assert_eq!(prompt.view().state, State::Asking);
+        assert_eq!(prompt.asking().as_deref(), Some("7.1"));
     }
 
     #[test]
@@ -601,10 +748,10 @@ mod tests {
         let mut prompt = prompt();
         prompt.take_tasks(vec![task("Market"), task("Lamps"), task("Road")]);
         run_next(&mut prompt, State::Done, "a.jsonl");
-        prompt.next_task();
+        prompt.next_task(|_| true);
         prompt.stop();
-        assert_eq!(prompt.worker().unwrap().state(), State::Stopped);
-        prompt.task_over(Vec::new());
+        assert_eq!(prompt.worker("7.2").unwrap().state(), State::Stopped);
+        prompt.task_over("7.2", Vec::new());
         prompt.close(3, true);
         let view = prompt.view();
         assert_eq!(view.state, State::Stopped);
@@ -617,7 +764,7 @@ mod tests {
     fn a_failed_prompt_fails_its_running_task_and_skips_the_rest() {
         let mut prompt = prompt();
         prompt.take_tasks(vec![task("Market"), task("Lamps")]);
-        prompt.next_task();
+        prompt.next_task(|_| true);
         prompt.fail("the prompt reached its budget".into());
         let view = prompt.view();
         assert_eq!(view.state, State::Failed);
@@ -634,8 +781,8 @@ mod tests {
             estimate: false,
         });
         prompt.take_tasks(vec![task("Market")]);
-        prompt.next_task();
-        prompt.worker().unwrap().fold(Activity::Spend {
+        prompt.next_task(|_| true);
+        prompt.worker("7.1").unwrap().fold(Activity::Spend {
             usd: 0.5,
             estimate: true,
         });

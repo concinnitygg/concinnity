@@ -1,5 +1,6 @@
 // The bar at the foot of the home page: what to ask the agent, the project it
-// works in, why nothing can be sent when that is so, and the files to add to
+// works in, the agent program and model it runs, why nothing can be sent when
+// that is so, and the files to add to
 // the project, picked or dropped onto it, with lines over it for the latest run
 // and the files on their way. Two glints run apart along its border once when
 // the page first loads.
@@ -7,7 +8,9 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { accept, tally } from "../state/upload";
 import { baseName } from "../utils";
+import type { Pick } from "../views/useAgent";
 import type { Uploads } from "../views/useUpload";
+import { AgentPicker } from "./AgentPicker";
 
 // Whether the bar has shone since the page loaded, so it shines once only.
 let shone = false;
@@ -19,6 +22,7 @@ export function PromptBar({
   folders,
   folder,
   onFolder,
+  pick,
   blocked,
   busy,
   onSend,
@@ -29,6 +33,8 @@ export function PromptBar({
   folders: string[];
   folder: string | null;
   onFolder: (folder: string) => void;
+  // What the prompt runs.
+  pick: Pick;
   // Why nothing can be sent now, or null.
   blocked: string | null;
   // Whether a call is in flight.
@@ -147,6 +153,7 @@ export function PromptBar({
               </span>
             )
           )}
+          <AgentPicker pick={pick} />
           <span className={`promptbar-reason${blocked || dragging ? "" : " is-hint"}`} role="status">
             {blocked ?? (dragging ? "Drop to add the files to the project" : "Enter sends, Shift+Enter starts a line")}
           </span>

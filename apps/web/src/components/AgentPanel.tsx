@@ -34,6 +34,7 @@ export function AgentPanel() {
         folders={folders}
         folder={folder}
         onFolder={setChosen}
+        pick={agent.pick}
         blocked={waitFor(agent.blocked, uploads.busy)}
         busy={agent.busy}
         onSend={agent.prompt}
@@ -50,7 +51,7 @@ export function AgentPanel() {
               open: (task) => void agent.preview(shown, task),
               blocked: agent.previewing ? "Opening the preview" : previewBlocked(state.session),
             }}
-            onAnswer={(answer) => void agent.answer(shown, answer)}
+            onAnswer={(asker, answer) => void agent.answer(shown, asker, answer)}
             onStop={() => void agent.stop(shown)}
             onUndo={() => void agent.undo(shown)}
             onDismiss={() => setDismissed(shown.id)}

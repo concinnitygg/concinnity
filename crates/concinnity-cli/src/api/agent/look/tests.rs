@@ -128,15 +128,26 @@ impl Fixture {
     }
 
     fn look_for(&self, wait: Duration, views: &[View]) -> Result<Look, String> {
+        self.look_as(TASK, "market", wait, views)
+    }
+
+    // A look of `task`, which holds `area`.
+    fn look_as(
+        &self,
+        task: &str,
+        area: &str,
+        wait: Duration,
+        views: &[View],
+    ) -> Result<Look, String> {
         let claim = Claim {
-            areas: ["market".to_string()].into(),
+            areas: [area.to_string()].into(),
             ..Claim::default()
         };
         Looker {
             sessions: &self.host.sessions(),
             looks: &self.looks,
             root: self.project.path(),
-            task: TASK,
+            task,
             stopping: &self.stopping,
             wait,
         }
@@ -173,6 +184,34 @@ fn a_look_draws_the_stage_in_a_session_the_task_closes() {
     fixture.looks.release("1.2", &fixture.host.sessions());
     assert!(fixture.host.is_open(), "another task's end closes nothing");
     fixture.looks.release(TASK, &fixture.host.sessions());
+    assert!(!fixture.host.is_open());
+}
+
+#[test]
+fn tasks_running_at_once_take_turns_at_the_session_and_keep_their_own_counts() {
+    let fixture = Fixture::new();
+    fixture.project.write(
+        "app.jsonl",
+        "[\"AppConfig\",{\"name\":\"arena\"}]\n[\"Include\",{\"path\":\"areas/market/market.jsonl\"}]\n[\"Include\",{\"path\":\"areas/lamps/lamps.jsonl\"}]\n",
+    );
+    fixture.project.write(
+        "areas/lamps/lamps.jsonl",
+        "[\"Prop\",{\"$id\":\"lamps.post\"}]\n",
+    );
+    let lamps = |fixture: &Fixture| fixture.look_as("1.2", "lamps", Duration::ZERO, &View::USUAL);
+    fixture.look().unwrap();
+    // The market's session is the server's own, so the lamps' look takes it.
+    let look = lamps(&fixture).unwrap();
+    assert!(look.text.contains("lamps.post"), "{}", look.text);
+    for _ in 1..LOOKS {
+        fixture.look().unwrap();
+    }
+    assert!(fixture.look().unwrap_err().contains("3 looks"));
+    lamps(&fixture).unwrap();
+    // Each task's end closes only the session it holds now.
+    fixture.looks.release(TASK, &fixture.host.sessions());
+    assert!(fixture.host.is_open());
+    fixture.looks.release("1.2", &fixture.host.sessions());
     assert!(!fixture.host.is_open());
 }
 

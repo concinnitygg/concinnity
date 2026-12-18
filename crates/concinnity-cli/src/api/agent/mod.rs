@@ -1,20 +1,21 @@
 //! The page's prompt: one at a time, run in a project folder the server
 //! knows, from the prompt to its end. A coordinator agent plans the prompt's
-//! tasks; the server runs them one at a time, each with a worker agent of its
-//! own, and starts a coordinator again only when a task fails. The agents
-//! are programs the server starts, feeds and stops, and each reaches the
-//! server's tools for its role alone. The user sees each task, its steps, the
-//! questions, the spend and how it ended, and can stop the prompt or undo what
-//! it changed.
+//! tasks; the server runs them, several at once where the plan lets it, each
+//! with a worker agent of its own, and starts a coordinator again only when a
+//! task fails. The agents are programs the server starts, feeds and stops, of
+//! the provider the user picks, and each reaches the server's tools for its
+//! role and task alone. The user sees each task, its steps, the questions, the
+//! spend and how it ended, and can stop the prompt or undo what it changed.
 //!
 //! A task holds the areas and files its plan gives it, granted as it starts;
 //! the server answers each write from that claim.
 //!
-//!   adapter  the agent program's protocol
+//!   provider the agent programs, and each one's protocol
 //!   area     the folders of the world a task writes
 //!   plan     the coordinator's plan, checked whole
 //!   claim    what each live task holds
 //!   check    the server's check and cook, and who each problem goes to
+//!   files    the server's file tools, for a program whose own are off
 //!   look     a worker's pictures of its own work
 //!   sessions the host's sessions, as a look and a preview reach them
 //!   locate   finding the program and whether it is signed in
@@ -30,11 +31,11 @@
 //!   history  a project's past prompts and decisions
 //!   tools    the tools each role is offered
 
-mod adapter;
 mod area;
 mod brief;
 mod check;
 mod claim;
+mod files;
 mod history;
 mod journal;
 mod locate;
@@ -43,6 +44,7 @@ mod outline;
 mod plan;
 mod process;
 pub(in crate::api) mod prompt;
+mod provider;
 mod run;
 mod runner;
 mod scope;
@@ -64,17 +66,18 @@ use super::feed::{Event, Feed, now};
 use super::host::projects::Projects;
 use super::transport::server::Server;
 use crate::command::WebRole;
-use adapter::{Adapter, Claude};
+use crate::config::ToolConfig;
 use claim::{Ask, Claim, Claims};
 use history::{History, project_dir};
 use journal::Journal;
 use look::{Look, Looker, Looks, View};
 use prompt::{Prompt, RunView};
-use run::{State, TaskView};
-use runner::{Context, Passes, Routing, RunEvent};
+use provider::{Files, PROVIDERS, Provider};
+use run::TaskView;
+use runner::{Context, Pass, Passes, Routing, RunEvent};
 use scope::Scope;
 use sessions::Sessions;
-use tools::{AgentCalls, Role, Runs, Told};
+use tools::{AgentCalls, Runs, Told};
 
 /// The path the agent reaches its tools at.
 pub(in crate::api) const AGENT_PATH: &str = "/agent";
@@ -117,24 +120,91 @@ struct Shared {
     cooking: Arc<check::Cooking>,
 }
 
-// How the agent program is found and asked whether it is signed in.
+// How a provider's program is found and asked whether it is signed in.
 #[derive(Clone, Copy)]
 struct Finder {
-    find: fn(Option<&Path>) -> Option<locate::Found>,
-    login: fn(&Path) -> locate::Login,
+    find: fn(&Provider, Option<&Path>) -> Option<locate::Found>,
+    login: fn(&Provider, &Path) -> locate::Login,
 }
 
 impl Finder {
     const REAL: Self = Self {
-        find: |configured| {
+        find: |provider, configured| {
             let home = std::env::home_dir();
             locate::first(
-                locate::candidates(configured, home.as_deref()),
+                locate::candidates(provider, configured, home.as_deref()),
                 locate::version,
             )
         },
-        login: locate::login,
+        login: |provider, path| (provider.login)(path),
     };
+
+    // Where each provider's program is and whether it is signed in, in the
+    // order of `PROVIDERS`, each asked on a thread of its own since each
+    // answer may take a while.
+    fn survey(self, config: &ToolConfig) -> Vec<Surveyed> {
+        std::thread::scope(|scope| {
+            #[expect(
+                clippy::needless_collect,
+                reason = "each starts before any is waited on"
+            )]
+            let asked: Vec<_> = PROVIDERS
+                .iter()
+                .map(|provider| {
+                    let path = config.agent_settings(provider.id).path;
+                    scope.spawn(move || {
+                        let found = (self.find)(provider, path.as_deref());
+                        let login = found
+                            .as_ref()
+                            .map(|found| (self.login)(provider, &found.path));
+                        Surveyed {
+                            provider,
+                            found,
+                            login,
+                        }
+                    })
+                })
+                .collect();
+            asked
+                .into_iter()
+                .zip(PROVIDERS)
+                .map(|(asked, provider)| {
+                    asked.join().unwrap_or(Surveyed {
+                        provider,
+                        found: None,
+                        login: None,
+                    })
+                })
+                .collect()
+        })
+    }
+}
+
+// One provider's program, as the server found it.
+struct Surveyed {
+    provider: &'static Provider,
+    found: Option<locate::Found>,
+    login: Option<locate::Login>,
+}
+
+impl Surveyed {
+    fn ready(&self) -> bool {
+        matches!(self.login, Some(locate::Login::In { .. }))
+    }
+
+    // What the page shows of it.
+    fn shown(&self) -> Value {
+        let provider = self.provider;
+        json!({
+            "id": provider.id,
+            "name": provider.name,
+            "setup": provider.setup,
+            "models": provider.models,
+            "efforts": provider.efforts,
+            "found": self.found,
+            "login": self.login,
+        })
+    }
 }
 
 // The prompt going on now.
@@ -143,6 +213,8 @@ struct Live {
     folder: PathBuf,
     // Set when the user stops it, which a cook it is waiting on reads.
     stopping: Arc<AtomicBool>,
+    // How its program's workers write the project's files.
+    files: Files,
     // What its live agents present: a token for each, made as it starts and
     // gone once it ends.
     passes: Arc<Mutex<Passes>>,
@@ -188,23 +260,21 @@ impl Agents {
         self.0.cooking.end();
     }
 
-    /// The server the live prompt's agent of `role` reaches its tools
-    /// through.
-    pub(in crate::api) fn tools(&self, role: Role) -> Server<AgentCalls<Self>> {
-        Server::new(
-            tools::list(role),
+    /// The server the live prompt's agent presenting `token` reaches its
+    /// tools through, while that agent runs: the tools of its role, for its
+    /// task.
+    pub(in crate::api) fn tools(&self, token: &str) -> Option<Server<AgentCalls<Self>>> {
+        let live = self.live();
+        let live = live.as_ref()?;
+        let pass = lock(&live.passes).admits(token)?;
+        Some(Server::new(
+            tools::list(pass.role, live.files),
             AgentCalls {
                 runs: self.clone(),
-                role,
+                pass,
+                files: live.files,
             },
-        )
-    }
-
-    /// Whose `token` is: the live prompt's coordinator's or its worker's,
-    /// while that agent runs.
-    pub(in crate::api) fn admits(&self, token: &str) -> Option<Role> {
-        let live = self.live();
-        lock(&live.as_ref()?.passes).admits(token)
+        ))
     }
 
     /// Let an upload land, unless a prompt's run or another upload is going
@@ -255,11 +325,12 @@ impl Agents {
             folder: Option<String>,
         }
         let asked: Asked = parse(params)?;
-        let config = self.0.config.current();
-        let found = (self.0.finder.find)(config.claude_path.as_deref());
-        let login = found
-            .as_ref()
-            .map(|found| (self.0.finder.login)(&found.path));
+        let mut config = self.0.config.current();
+        // A problem with the settings is shown, not failed on, so the page
+        // still lists the programs where it is fixed.
+        let problem = config.check_agent().err();
+        let surveyed = self.0.finder.survey(&config);
+        let chosen = chosen(&surveyed, config.agent.as_deref()).map(|s| s.provider.id);
         let folder = asked.folder.map(|folder| canonical(Path::new(&folder)));
         let live = self.live().as_ref().map(|live| lock(&live.view).clone());
         let runs = match (&folder, &self.0.store) {
@@ -267,7 +338,10 @@ impl Agents {
             _ => Vec::new(),
         };
         Ok(json!({
-            "agent": { "found": found, "login": login },
+            "providers": surveyed.iter().map(Surveyed::shown).collect::<Vec<_>>(),
+            "provider": chosen,
+            "workers": config.agent_workers,
+            "problem": problem,
             "folder": folder,
             "live": live,
             "runs": runs,
@@ -279,8 +353,17 @@ impl Agents {
         struct Asked {
             folder: String,
             text: String,
+            provider: Option<String>,
+            model: Option<String>,
+            effort: Option<String>,
         }
-        let Asked { folder, text } = parse(params)?;
+        let Asked {
+            folder,
+            text,
+            provider,
+            model,
+            effort,
+        } = parse(params)?;
         let text = text.trim();
         if text.is_empty() {
             return Err("the prompt is empty".to_string());
@@ -296,16 +379,47 @@ impl Agents {
             .ok_or("this machine has no per-user folder to keep runs in")?;
         let mut config = self.0.config.current();
         config.check_agent()?;
-        let found = (self.0.finder.find)(config.claude_path.as_deref())
-            .ok_or("Claude Code was not found: install it, or set where it is in Settings")?;
-        match (self.0.finder.login)(&found.path) {
-            locate::Login::In { .. } => {}
-            locate::Login::Out => {
-                return Err("Claude Code is not signed in: run `claude auth login`".to_string());
+        let surveyed = self.0.finder.survey(&config);
+        let named = provider.as_deref().or(config.agent.as_deref());
+        if let Some(id) = named
+            && provider::provider(id).is_none()
+        {
+            return Err(format!("there is no agent program called {id}"));
+        }
+        let picked = chosen(&surveyed, named).ok_or("there is no agent program")?;
+        let provider = picked.provider;
+        let found = picked.found.clone().ok_or_else(|| {
+            format!(
+                "{} was not found: install it, or set where it is in Settings",
+                provider.name
+            )
+        })?;
+        match &picked.login {
+            Some(locate::Login::In { .. }) => {}
+            Some(locate::Login::Unknown { why }) => {
+                return Err(format!(
+                    "{}'s sign-in could not be read: {why}",
+                    provider.name
+                ));
             }
-            locate::Login::Unknown { why } => {
-                return Err(format!("Claude Code's sign-in could not be read: {why}"));
+            _ => {
+                return Err(format!(
+                    "{} is not signed in: set it up in Settings",
+                    provider.name
+                ));
             }
+        }
+        let settings = config.agent_settings(provider.id);
+        let model = unblank(model).or(settings.model);
+        let effort = unblank(effort).or(settings.effort);
+        if let Some(effort) = &effort
+            && !provider.efforts.contains(&effort.as_str())
+        {
+            return Err(format!(
+                "{} takes an effort of {}, not {effort}",
+                provider.name,
+                provider.efforts.join(", ")
+            ));
         }
         let mut live = self.live();
         if live.is_some() {
@@ -336,13 +450,16 @@ impl Agents {
         let cn = std::env::current_exe().map_err(|e| format!("cn could not find itself: {e}"))?;
         let context = Context {
             program: found.path,
-            adapter: |folder| -> Box<dyn Adapter> { Box::new(Claude::new(folder)) },
+            adapter: provider.adapter,
+            unset: provider::others_keys(provider.id),
             folder: folder.clone(),
             scope,
             tools_url: self.0.tools_url.clone(),
             passes: Arc::clone(&passes),
             budget_usd: config.agent_budget_usd,
-            model: config.agent_model,
+            model,
+            effort,
+            workers: usize::from(config.agent_workers),
             coordinator_system: {
                 let skill = crate::command::web_skill(WebRole::Coordinator);
                 let (decisions, recent) = (decisions.clone(), history.recent(brief::RECENT));
@@ -361,7 +478,7 @@ impl Agents {
             history,
             cook: {
                 let cooking = Arc::clone(&self.0.cooking);
-                Box::new(move |root: &Path, stop: &AtomicBool| {
+                Arc::new(move |root: &Path, stop: &AtomicBool| {
                     check::cook(&cn, root, stop, &cooking)
                 })
             },
@@ -397,6 +514,7 @@ impl Agents {
             id: id.clone(),
             folder,
             stopping,
+            files: provider.files,
             passes,
             events,
             view,
@@ -409,12 +527,16 @@ impl Agents {
         struct Asked {
             run: String,
             text: String,
+            // The task whose question it answers, or the prompt's own
+            // number for the coordinator's; the first question waiting when
+            // unset.
+            task: Option<String>,
         }
-        let Asked { run, text } = parse(params)?;
+        let Asked { run, text, task } = parse(params)?;
         if text.trim().is_empty() {
             return Err("the answer is empty".to_string());
         }
-        self.send(&run, RunEvent::Answer(text))?;
+        self.send(&run, RunEvent::Answer { to: task, text })?;
         Ok(json!({ "run": run }))
     }
 
@@ -525,20 +647,30 @@ impl Agents {
         }
     }
 
-    // The task running now: its project, its view, and the flag a stop sets.
-    fn running(&self) -> Option<(PathBuf, TaskView, Arc<AtomicBool>)> {
+    // The task of the worker `pass` names, while it runs: its project, its
+    // view, and the flag a stop sets.
+    fn task_of(&self, pass: &Pass) -> Option<(PathBuf, TaskView, Arc<AtomicBool>)> {
+        let id = pass.task.as_deref()?;
         let live = self.live();
         let live = live.as_ref()?;
         let view = lock(&live.view);
         let task = view
             .tasks
             .iter()
-            .find(|t| t.state != State::Pending && !t.state.is_over())?;
+            .find(|t| t.id == id && !t.state.is_over())?;
         Some((
             live.folder.clone(),
             task.clone(),
             Arc::clone(&live.stopping),
         ))
+    }
+
+    // The live prompt's events.
+    fn events(&self) -> Result<Sender<RunEvent>, String> {
+        self.live()
+            .as_ref()
+            .map(|live| live.events.clone())
+            .ok_or_else(|| "no run is live".to_string())
     }
 
     fn send(&self, run: &str, event: RunEvent) -> Result<(), String> {
@@ -602,29 +734,31 @@ impl Runs for Agents {
         self.live().as_ref().map(|live| live.folder.clone())
     }
 
-    fn tell(&self, role: Role, told: Told) -> bool {
-        self.live()
-            .as_ref()
-            .is_some_and(|live| live.events.send(RunEvent::Told(role, told)).is_ok())
+    fn tell(&self, pass: &Pass, told: Told) -> bool {
+        self.events()
+            .is_ok_and(|events| events.send(RunEvent::Told(pass.agent, told)).is_ok())
     }
 
-    fn routing(&self) -> Option<Routing> {
+    fn routing(&self, pass: &Pass) -> Option<Routing> {
         let (reply, answer) = channel();
-        let events = self.live().as_ref().map(|live| live.events.clone())?;
-        events.send(RunEvent::Routing { reply }).ok()?;
+        let agent = pass.agent;
+        self.events()
+            .ok()?
+            .send(RunEvent::Routing { agent, reply })
+            .ok()?;
         answer.recv_timeout(CLAIM_WAIT).ok()
     }
 
-    fn checked(&self) {
-        if let Some((folder, task, _)) = self.running()
+    fn checked(&self, pass: &Pass) {
+        if let Some((folder, task, _)) = self.task_of(pass)
             && let Err(e) = stage::refresh(&folder, &task.claim)
         {
             tracing::warn!("the preview could not be brought up to date: {e}");
         }
     }
 
-    fn look(&self, views: &[View]) -> Result<Look, String> {
-        let (folder, task, stopping) = self.running().ok_or("no task is running")?;
+    fn look(&self, pass: &Pass, views: &[View]) -> Result<Look, String> {
+        let (folder, task, stopping) = self.task_of(pass).ok_or("no task is running")?;
         Looker {
             sessions: &self.0.sessions,
             looks: &self.0.looks,
@@ -639,15 +773,11 @@ impl Runs for Agents {
     // The prompt grants it, between its other events, and so hears of it
     // before the agent does: the writes the agent makes next are answered
     // from it.
-    fn claim(&self, ask: &Ask) -> Result<Claim, String> {
+    fn claim(&self, pass: &Pass, ask: &Ask) -> Result<Claim, String> {
         let (reply, answer) = channel();
-        let events = self
-            .live()
-            .as_ref()
-            .map(|live| live.events.clone())
-            .ok_or("no run is live")?;
-        events
+        self.events()?
             .send(RunEvent::Claim {
+                agent: pass.agent,
                 ask: ask.clone(),
                 reply,
             })
@@ -655,6 +785,22 @@ impl Runs for Agents {
         answer
             .recv_timeout(CLAIM_WAIT)
             .map_err(|_| "the run did not answer the claim".to_string())?
+    }
+
+    // Answered from the task's claim between the prompt's other events, as
+    // a write of the program's own is.
+    fn write(&self, pass: &Pass, full: &Path) -> Result<String, String> {
+        let (reply, answer) = channel();
+        self.events()?
+            .send(RunEvent::Write {
+                agent: pass.agent,
+                full: full.to_path_buf(),
+                reply,
+            })
+            .map_err(|_| "that run has ended".to_string())?;
+        answer
+            .recv_timeout(CLAIM_WAIT)
+            .map_err(|_| "the run did not answer the write".to_string())?
     }
 }
 
@@ -674,6 +820,25 @@ fn listed(store: &Path, folder: &Path, live: Option<&RunView>) -> Vec<RunView> {
             run
         })
         .collect()
+}
+
+// The provider a prompt runs: the one `named`, else the first whose program
+// is found and signed in, else the first.
+fn chosen<'a>(surveyed: &'a [Surveyed], named: Option<&str>) -> Option<&'a Surveyed> {
+    match named {
+        Some(id) => surveyed.iter().find(|s| s.provider.id == id),
+        None => surveyed
+            .iter()
+            .find(|s| s.ready())
+            .or_else(|| surveyed.first()),
+    }
+}
+
+// `text` trimmed, or none when that leaves nothing.
+fn unblank(text: Option<String>) -> Option<String> {
+    let text = text?;
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -697,8 +862,9 @@ mod tests {
     use concinnity_testing::TempTree;
 
     use super::look::tests::FakeHost;
+    #[cfg(unix)]
+    use super::tools::Role;
     use super::*;
-    use crate::config::ToolConfig;
 
     struct Fixture {
         agents: Agents,
@@ -710,8 +876,28 @@ mod tests {
 
     // No agent program, so nothing is run.
     const NOWHERE: Finder = Finder {
-        find: |_| None,
-        login: |_| locate::Login::Out,
+        find: |_, _| None,
+        login: |_, _| locate::Login::Out,
+    };
+
+    // Every program, where the config says or at a made-up path, signed in
+    // but for Claude Code.
+    const EVERYWHERE: Finder = Finder {
+        find: |provider, path| {
+            Some(locate::Found {
+                path: path.map_or_else(|| PathBuf::from(provider.program), Path::to_path_buf),
+                version: "1".into(),
+            })
+        },
+        login: |provider, _| {
+            if provider.id == "claude" {
+                locate::Login::Out
+            } else {
+                locate::Login::In {
+                    method: "test".into(),
+                }
+            }
+        },
     };
 
     fn fixture() -> Fixture {
@@ -837,10 +1023,57 @@ mod tests {
             "agent/prompt",
             &json!({ "folder": folder, "text": "add a lamp" }),
         );
-        assert!(refused.unwrap_err().contains("Settings"));
+        assert_eq!(
+            refused.unwrap_err(),
+            "Claude Code was not found: install it, or set where it is in Settings"
+        );
         let status = call(&fixture.agents, "agent/status", &json!({})).unwrap();
-        assert!(status["agent"]["found"].is_null());
+        let providers = status["providers"].as_array().unwrap();
+        let ids: Vec<&str> = providers
+            .iter()
+            .map(|p| p["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["claude", "codex"]);
+        assert!(providers.iter().all(|p| p["found"].is_null()));
+        assert_eq!(status["provider"], "claude");
         assert!(status["runs"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_prompt_runs_the_program_picked_signed_in_and_with_an_effort_it_takes() {
+        let fixture = fixture();
+        let agents = Agents(Arc::new(Shared {
+            finder: EVERYWHERE,
+            ..Arc::into_inner(fixture.agents.0).unwrap()
+        }));
+        let status = call(&agents, "agent/status", &json!({})).unwrap();
+        // The first signed in, with none picked.
+        assert_eq!(status["provider"], "codex");
+        assert_eq!(status["providers"][1]["login"]["state"], "in");
+        let setup = &status["providers"][1]["setup"];
+        assert_eq!(setup[1]["how"], "codex login");
+        assert_eq!(setup[1]["done"], "signed_in");
+        let folder = fixture.project.path().to_string_lossy().into_owned();
+        let prompt = |picked: Value| {
+            let mut asked = json!({ "folder": folder, "text": "add a lamp" });
+            asked
+                .as_object_mut()
+                .unwrap()
+                .extend(picked.as_object().unwrap().clone());
+            call(&agents, "agent/prompt", &asked).unwrap_err()
+        };
+        assert_eq!(
+            prompt(json!({ "provider": "claude" })),
+            "Claude Code is not signed in: set it up in Settings"
+        );
+        assert_eq!(
+            prompt(json!({ "provider": "hal" })),
+            "there is no agent program called hal"
+        );
+        assert_eq!(
+            prompt(json!({ "provider": "codex", "effort": "max" })),
+            "Codex takes an effort of low, medium, high, xhigh, not max"
+        );
     }
 
     #[test]
@@ -854,7 +1087,7 @@ mod tests {
             &json!({ "run": "7", "text": "red" }),
         );
         assert_eq!(answer.unwrap_err(), "that run is not running");
-        assert!(fixture.agents.admits("anything").is_none());
+        assert!(fixture.agents.tools("anything").is_none());
         assert!(fixture.agents.folder().is_none());
         assert!(fixture.agents.answer("agent/unknown", &json!({})).is_none());
     }
@@ -887,6 +1120,7 @@ mod tests {
             id: "8".into(),
             folder: PathBuf::new(),
             stopping: Arc::default(),
+            files: Files::Own,
             passes: Arc::default(),
             events,
             view: Arc::new(Mutex::new(
@@ -996,20 +1230,25 @@ while read more; do :; done
             .store
             .write("agent.sh", STAND_IN.replace("STORE", &store));
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let settings = crate::config::AgentSettings {
+            path: Some(program),
+            ..Default::default()
+        };
         let config = ToolConfig {
-            claude_path: Some(program),
+            agent: Some("claude".into()),
+            agents: [("claude".to_string(), settings)].into(),
             ..ToolConfig::default()
         };
         let agents = Agents(Arc::new(Shared {
             config: Arc::new(LiveConfig::new(config, None)),
             finder: Finder {
-                find: |path| {
+                find: |_, path| {
                     Some(locate::Found {
                         path: path?.to_path_buf(),
                         version: "1".into(),
                     })
                 },
-                login: |_| locate::Login::In {
+                login: |_, _| locate::Login::In {
                     method: "test".into(),
                 },
             },
@@ -1020,11 +1259,18 @@ while read more; do :; done
             let noted = fixture.store.join(role.name());
             eventually("the agent notes its token", || noted.exists().then_some(()));
             let token = std::fs::read_to_string(noted).unwrap();
-            assert_eq!(agents.admits(token.trim()), Some(role));
+            assert!(agents.tools(token.trim()).is_some());
+            let pass = {
+                let live = agents.live();
+                lock(&live.as_ref().unwrap().passes).admits(token.trim())
+            }
+            .unwrap();
+            assert_eq!(pass.role, role);
             let (sender, answer) = channel();
             AgentCalls {
                 runs: agents.clone(),
-                role,
+                pass,
+                files: Files::Own,
             }
             .call(
                 tool,

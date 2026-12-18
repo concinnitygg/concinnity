@@ -1,7 +1,8 @@
 // The prompt's runs as the page knows them: from the feed's `agent` events and
 // from `agent/status`. Each run carries a revision the server raises on every
 // change, so an older copy never replaces a newer one. A run is one prompt: a
-// coordinator that plans its tasks, and the tasks, run one at a time.
+// coordinator that plans its tasks, and the tasks, several at once where the
+// plan lets them.
 
 import { TAKEN } from "../views/play";
 import type { SessionStatus } from "./feed";
@@ -101,10 +102,69 @@ export interface RunView {
   elsewhere_count: number;
 }
 
-// Where the agent program is, and whether it is signed in.
-export interface AgentStatus {
+// An agent program the prompt can run: what the page calls it, what it offers
+// to pick, where it is, and whether it is signed in.
+export interface Provider {
+  id: string;
+  name: string;
+  // What the user does to set it up, in order; signing in is theirs, with
+  // the program's own command.
+  setup: SetupStep[];
+  // The models offered beside the program's own default.
+  models: string[];
+  // The efforts it takes, least first, beside its own default.
+  efforts: string[];
   found: { path: string; version: string } | null;
   login: { state: "in"; method: string } | { state: "out" } | { state: "unknown"; why: string } | null;
+}
+
+// The agent programs, and the one the prompt runs unless another is picked.
+export interface AgentStatus {
+  providers: Provider[];
+  provider: string | null;
+  // What is wrong with the agent settings, which keeps any prompt from
+  // starting until it is fixed in Settings.
+  problem?: string | null;
+}
+
+// One step of setting an agent program up, and what shows it done.
+export interface SetupStep {
+  title: string;
+  how: string;
+  done: "found" | "signed_in";
+}
+
+// Whether `step` is done for `provider`. A sign-in that cannot be read is
+// taken as done, as the program says when it is not.
+export function stepDone(provider: Provider, step: SetupStep): boolean {
+  if (step.done === "found") return provider.found !== null;
+  return provider.found !== null && provider.login?.state !== "out";
+}
+
+// The first setup step not done yet, or null once the program can run.
+export function nextStep(provider: Provider): SetupStep | null {
+  return provider.setup.find((step) => !stepDone(provider, step)) ?? null;
+}
+
+// One agent program's settings, as the config keeps them by its id.
+export interface AgentSettings {
+  path?: string;
+  model?: string;
+  effort?: string;
+}
+
+// Whether a program can run, in a few words.
+export function standing(provider: Provider): string {
+  if (!provider.found) return "Not found";
+  if (provider.login?.state === "out") return "Not signed in";
+  return `Version ${provider.found.version}`;
+}
+
+// The agent program the prompt runs: the one picked, else the server's.
+export function pickedProvider(status: AgentStatus | null, picked: string | null): Provider | null {
+  if (!status) return null;
+  const id = picked ?? status.provider;
+  return status.providers.find((p) => p.id === id) ?? status.providers[0] ?? null;
 }
 
 // Runs by their id.
@@ -162,9 +222,14 @@ export function claimText(claim: Claim): string | null {
   return held.length === 1 ? held[0] : `${held[0]} +${held.length - 1}`;
 }
 
-// The task running now, if any.
+// The tasks running now, in the order they started.
+export function runningTasks(run: RunView): TaskView[] {
+  return (run.tasks ?? []).filter((task) => isLive(task.state));
+}
+
+// The first task running now, if any.
 export function runningTask(run: RunView): TaskView | null {
-  return (run.tasks ?? []).find((task) => isLive(task.state)) ?? null;
+  return runningTasks(run)[0] ?? null;
 }
 
 // The agent whose question waits, the coordinator's or a task's.
@@ -173,22 +238,31 @@ export function askingAgent(run: RunView): TaskView | null {
   return agents.find((agent) => agent?.asked) ?? null;
 }
 
-// What the run's line says while it goes on: planning, or the task running
-// with where it works, and with its place among its plan's tasks when that
-// plan has several. A plan made after a task failed counts afresh.
+// What the run's line says while it goes on: planning, how many tasks run
+// when several do, or the task running with where it works, and with its
+// place among its plan's tasks when that plan has several. A plan made after a
+// task failed counts afresh.
 export function liveLine(run: RunView): string {
-  const task = runningTask(run);
+  const running = runningTasks(run);
+  const task = running[0];
   if (run.state === "planning" || !task) return stateLabel(run.state);
+  if (running.length > 1) return `${running.length} tasks at once`;
   const tasks = (run.tasks ?? []).filter((t) => (t.plan ?? 0) === (task.plan ?? 0));
   const where = claimText(task.claim);
   const label = tasks.length > 1 ? `${task.title} (${tasks.indexOf(task) + 1} of ${tasks.length})` : stateLabel(task.state);
   return where ? `${label} in ${where}` : label;
 }
 
-// The latest step of the agent at work, or what it said.
+// The latest step of the agent at work, or what it said; with several tasks
+// running, each one's, after its title.
 export function liveStep(run: RunView): string {
-  const agent = runningTask(run) ?? run.coordinator;
-  return agent?.steps.at(-1) ?? agent?.said ?? run.prompt;
+  const running = runningTasks(run);
+  const latest = (agent: TaskView | null | undefined) => agent?.steps.at(-1) ?? agent?.said;
+  if (running.length > 1 && run.state !== "planning") {
+    return running.map((task) => `${task.title}: ${latest(task) ?? stateLabel(task.state)}`).join(" \u00b7 ");
+  }
+  const agent = running[0] ?? run.coordinator;
+  return latest(agent) ?? run.prompt;
 }
 
 // Whether a run shows a card for each task: only when there are several.
@@ -256,11 +330,13 @@ export function resultDetail(run: RunView): string | undefined {
   return parts.length > 0 ? parts.join("\n\n") : undefined;
 }
 
-// Why no prompt can be sent, or null when one can.
-export function blocked(agent: AgentStatus | null, live: boolean): string | null {
-  if (!agent) return "Looking for Claude Code";
-  if (!agent.found) return "Claude Code was not found. Install it, or set where it is in Settings.";
-  if (agent.login?.state === "out") return "Claude Code is not signed in. Run claude auth login.";
+// Why no prompt can be sent with `provider`, or null when one can.
+export function blocked(status: AgentStatus | null, provider: Provider | null, live: boolean): string | null {
+  if (!status) return "Looking for the agent programs";
+  if (status.problem) return `The agent settings are wrong: ${status.problem}. Fix them in Settings.`;
+  if (!provider) return "No agent program is known";
+  const next = nextStep(provider);
+  if (next) return `${provider.name} is not set up. Next: ${next.title}, with ${next.how}. Settings walks you through it.`;
   if (live) return "A prompt is running";
   return null;
 }
