@@ -5,8 +5,11 @@
 //! engine's allocators own, so the backend never decides where something
 //! lands.
 
+use alloc::vec::Vec;
+
+use crate::gfx::frustum::Aabb;
 use crate::gfx::mesh_payload::Vertex;
-use crate::gfx::render_types::{DrawIndex, MaterialUniforms};
+use crate::gfx::render_types::{DrawIndex, LodSlice, MaterialUniforms};
 use crate::render::backend::SceneHost;
 use crate::render::backend::error::{RenderError, RenderResult};
 
@@ -55,6 +58,58 @@ pub struct PlanetChunk {
     pub morph_extent: f32,
     /// How high its origin lies above the planet's radius, in meters.
     pub origin_altitude: f32,
+}
+
+/// One mesh's geometry, supplied to [`DrawStreaming::place_live_mesh`]: the
+/// vertices, LOD0's indices and each LOD alternate's switch distance and
+/// indices, all mesh-relative.
+#[derive(Clone, Copy)]
+pub struct LiveMesh<'a> {
+    /// The vertices every LOD shares.
+    pub verts: &'a [Vertex],
+    /// LOD0's indices.
+    pub idxs: &'a [u16],
+    /// Each LOD past 0: the camera distance it takes over at, and its indices.
+    pub lod_alternates: &'a [(f32, Vec<u16>)],
+}
+
+/// Where [`DrawStreaming::place_live_mesh`] put a mesh in the shared buffers,
+/// laid out as a build-time mesh is: indices rebased onto its vertex range, so
+/// a draw of it needs no base vertex and an in-place geometry update reaches it.
+#[derive(Debug, Clone)]
+pub struct PlacedMesh {
+    /// Byte offset of the vertices in the shared vertex buffer.
+    pub vertex_offset: usize,
+    /// Vertex count.
+    pub vertex_count: usize,
+    /// First index of LOD0, in `u32` elements of the shared index buffer.
+    pub index_offset: usize,
+    /// LOD0's index count.
+    pub index_count: usize,
+    /// Each LOD alternate's slice of the shared index buffer.
+    pub lod_alternates: Vec<LodSlice>,
+    /// The box around the vertices in model space, `None` when they have no
+    /// finite one, which leaves a draw of the mesh unculled.
+    pub bounds: Option<Aabb>,
+}
+
+/// A draw of a placed mesh, supplied to [`DrawStreaming::add_mesh_draw`].
+#[derive(Clone)]
+pub struct MeshDraw {
+    /// The geometry it draws.
+    pub mesh: PlacedMesh,
+    /// Column-major placement matrix.
+    pub model: [[f32; 4]; 4],
+    /// Index into the shared texture pool for the albedo map.
+    pub texture_slot: usize,
+    /// Index into the shared texture pool for the normal map.
+    pub normal_map_slot: usize,
+    /// The material's scalars.
+    pub material: MaterialUniforms,
+    /// The Shader bucket it draws under.
+    pub shader_bucket: u32,
+    /// Camera distance past which it is not drawn; 0 draws it at any distance.
+    pub cull_distance: f32,
 }
 
 /// Draw-slot residency: the mesh and chunk uploads and evictions a streaming
@@ -124,8 +179,11 @@ pub trait DrawStreaming: SceneHost {
         .unwrap_or(Ok(()))
     }
 
-    /// Voxel-world chunk streaming: grow the shared geometry buffers by the
-    /// chunk headroom. A chunk's material slots ride its own draw record.
+    /// Grow the shared geometry buffers by `chunk_vtx_bytes` and
+    /// `chunk_idx_bytes` of chunk headroom: a voxel world's or a planet's
+    /// chunks, and the meshes a live edit adds. Each call grows them further,
+    /// so a world with both calls twice. A chunk's material slots ride its own
+    /// draw record.
     ///
     /// # Errors
     ///
@@ -178,6 +236,51 @@ pub trait DrawStreaming: SceneHost {
             Some(scene) => scene.set_chunk_model(draw_idx, model),
             None => Err(RenderError::Unsupported {
                 op: "set_chunk_model",
+            }),
+        }
+    }
+
+    /// Place a mesh no draw shows yet in the chunk headroom, for a live edit
+    /// that adds it to a running world. Its regions are never freed: a draw of
+    /// it may be copied, and copies share it. The headroom is used up when a
+    /// world reloads often enough, and the next full reload starts it afresh.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RenderError::Unsupported`] without a scene, or an error if the
+    /// mesh is empty or does not fit the headroom left.
+    fn place_live_mesh(&mut self, mesh: LiveMesh<'_>) -> RenderResult<PlacedMesh> {
+        let mut placed = None;
+        self.edit_geometry(&mut |scene, writer| {
+            placed = Some(scene.place_live_mesh(&mesh, writer)?);
+            Ok(())
+        })
+        .unwrap_or(Err(RenderError::Unsupported {
+            op: "place_live_mesh",
+        }))?;
+        placed.ok_or(RenderError::Unsupported {
+            op: "place_live_mesh",
+        })
+    }
+
+    /// Add a draw of a mesh [`Self::place_live_mesh`] placed. Like
+    /// `clone_static_draw_object`, the slot comes from the engine's draw-slot
+    /// allocator and fills the runtime reserve; unlike a copy, the draw is
+    /// culled by the mesh's box.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RenderError::Unsupported`] without a scene, or an error if the
+    /// runtime reserve is full.
+    fn add_mesh_draw(
+        &mut self,
+        draw: &MeshDraw,
+        dst: crate::render::slots::draw_slot::SlotAlloc,
+    ) -> RenderResult<()> {
+        match self.scene_mut() {
+            Some(scene) => scene.add_mesh_draw(draw, dst),
+            None => Err(RenderError::Unsupported {
+                op: "add_mesh_draw",
             }),
         }
     }

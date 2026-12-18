@@ -397,6 +397,17 @@ impl GraphicsSystem {
                 blob_layout: blob_layout.as_ref(),
             },
         )?;
+        // A development loop takes live edits, which may add materials.
+        if capture_sources {
+            concinnity_engine::render::live_preview::reserve_material_rows(
+                &mut world.materials.params,
+            );
+            ctx.insert_resource(
+                concinnity_engine::render::material_params::MaterialParamRows(
+                    world.materials.params.len(),
+                ),
+            );
+        }
         let (light_data, light_uniforms) = gather_lights(ctx, world_ambient_intensity);
 
         let SceneDraws {
@@ -604,6 +615,7 @@ impl GraphicsSystem {
             planet_far_field,
             block_types: &block_types,
             material_map: &world.materials.map,
+            live_edits: capture_sources,
         });
 
         self.finalize_backend_config(ctx, &mut settings);

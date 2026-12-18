@@ -39,13 +39,19 @@ fn each_live_type_routes_to_its_applier() {
         assert!(applier(ty).is_none(), "{}", ty.as_str());
     }
     assert!(adder(RegisteredType::Prop).is_some() && remover(RegisteredType::Prop).is_some());
-    for ty in [RegisteredType::Material, RegisteredType::ProceduralMesh] {
+    for ty in [
+        RegisteredType::Material,
+        RegisteredType::ProceduralMesh,
+        RegisteredType::Mesh,
+        RegisteredType::File,
+    ] {
         assert!(
-            adder(ty).is_none() && remover(ty).is_none(),
+            adder(ty).is_some() && remover(ty).is_none(),
             "{}",
             ty.as_str()
         );
     }
+    assert!(applier(RegisteredType::Mesh).is_none());
 }
 
 #[test]

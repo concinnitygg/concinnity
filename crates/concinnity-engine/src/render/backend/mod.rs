@@ -92,7 +92,7 @@ pub use readback::{CullReadback, FrameCapture};
 pub use reload::WorldReload;
 pub use scene_host::{GeometryEdit, SceneHost};
 pub use skinned::{SkinnedDraws, SkinnedFrame};
-pub use streaming::{ChunkMesh, DrawStreaming, PlanetChunk};
+pub use streaming::{ChunkMesh, DrawStreaming, LiveMesh, MeshDraw, PlacedMesh, PlanetChunk};
 pub use textures::TextureUploads;
 pub use window::WindowControl;
 pub use world_shaders::{PipelineSwap, SdfVolumeShaders, WorldShaders};

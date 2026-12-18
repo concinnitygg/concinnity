@@ -19,9 +19,11 @@ fn entry(m: &Material) -> ResourceEntry {
 
 const STEEL: MaterialHandle = MaterialHandle::new(0);
 const GLASS: MaterialHandle = MaterialHandle::new(1);
+const PANE: MaterialHandle = MaterialHandle::new(2);
 const BOX: MeshHandle = MeshHandle::new(0);
 
-// Two materials, the second transparent, and a texture pool for them.
+// Three materials, the second transparent and the third see-through glass, and
+// a texture pool for them.
 fn world_with(caps: DeviceCapabilities) -> World {
     let mut world = World::new();
     world.insert_resource(ActiveDeviceCaps(caps));
@@ -31,8 +33,13 @@ fn world_with(caps: DeviceCapabilities) -> World {
             transparent: true,
             ..Default::default()
         }),
+        entry(&Material {
+            transparent: true,
+            see_through: true,
+            ..Default::default()
+        }),
     ]));
-    world.insert_resource(MaterialNames(vec![10, 20]));
+    world.insert_resource(MaterialNames(vec![10, 20, 30]));
     world.insert_resource(TextureTable(vec![ResourceEntry::default()]));
     world
 }
@@ -221,6 +228,80 @@ fn a_world_without_a_renderer_adds_nothing() {
     let template = placed(&mut world, &box_prop(None, 0.0), 3);
     assert_eq!(
         add_prop(&mut world, &box_prop(None, 0.0), template, None),
+        Err(PlacementError::NoRenderer)
+    );
+}
+
+fn placed_mesh() -> PlacedMesh {
+    PlacedMesh {
+        vertex_offset: 0,
+        vertex_count: 3,
+        index_offset: 0,
+        index_count: 3,
+        lod_alternates: Vec::new(),
+        bounds: None,
+    }
+}
+
+// A prop drawing a mesh placed for it gets one draw of its own, under its
+// material's Shader bucket, and is placed and identified like a copy.
+#[test]
+fn a_prop_drawing_a_placed_mesh_gets_a_draw_of_its_own() {
+    let mut f = fixture();
+    let prop = box_prop(Some(GLASS), 4.0);
+    let (id, entity) =
+        add_prop_drawing(&mut f.world, &prop, placed_mesh(), Some(AssetId(7))).expect("added");
+    assert_eq!(id, AssetId(7));
+    assert_eq!(f.world.entity_of(id), Some(entity));
+    assert_eq!(
+        f.world.get::<MeshRenderer>(entity).map(|r| r.material),
+        Some(Some(GLASS))
+    );
+    let draws = f
+        .world
+        .get::<RenderHandle>(entity)
+        .expect("drawn")
+        .draws
+        .clone();
+    assert_eq!(draws.len(), 1);
+    assert_eq!(
+        f.replay(),
+        vec![Call::AddMeshDraw {
+            new_idx: draws[0],
+            shader_bucket: 0,
+        }]
+    );
+}
+
+#[test]
+fn a_prop_drawing_a_placed_mesh_is_refused_what_a_copy_is() {
+    let mut f = fixture();
+    let parented = Prop {
+        parent: Some(Ref::new(AssetId(1))),
+        ..box_prop(None, 0.0)
+    };
+    let modeled = Prop {
+        model: Some(Ref::new(AssetId(2))),
+        ..box_prop(None, 0.0)
+    };
+    let unknown = box_prop(Some(MaterialHandle::new(9)), 0.0);
+    let glass = box_prop(Some(PANE), 0.0);
+    for (prop, why) in [
+        (parented, PlacementError::Parented),
+        (modeled, PlacementError::Model),
+        (unknown, PlacementError::UnknownMaterial),
+        (glass, PlacementError::OtherPass),
+    ] {
+        assert_eq!(check_drawing(&f.world, &prop, None), Err(why));
+        assert_eq!(
+            add_prop_drawing(&mut f.world, &prop, placed_mesh(), None),
+            Err(why)
+        );
+    }
+    assert!(f.replay().is_empty());
+    let mut bare = World::new();
+    assert_eq!(
+        add_prop_drawing(&mut bare, &box_prop(None, 0.0), placed_mesh(), None),
         Err(PlacementError::NoRenderer)
     );
 }

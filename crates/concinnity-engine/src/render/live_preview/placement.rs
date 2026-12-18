@@ -4,6 +4,9 @@
 //! cutoff are then written onto the copies. A removed prop's draw slots are
 //! retired and it is despawned with its descendants.
 //!
+//! A prop whose mesh no running prop draws draws a mesh placed for it in the
+//! renderer's headroom instead, through a draw of its own.
+//!
 //! A copied draw is never culled, and a backend that cannot reuse the slots the
 //! world was built with leaves a removed prop's slots idle.
 
@@ -19,7 +22,8 @@ use crate::components::{
 use crate::ecs::asset_id::AssetId;
 use crate::ecs::{Entity, World, decompose};
 use crate::gfx::render_types::DrawIndex;
-use crate::render::frame::queues::ActiveRenderQueues;
+use crate::render::backend::{MeshDraw, PlacedMesh};
+use crate::render::frame::queues::{ActiveRenderQueues, RenderQueues};
 use crate::render::spawn::{despawn_subtree, record_clone_static};
 
 use super::{draw, has_queue};
@@ -43,6 +47,8 @@ pub enum PlacementError {
     CannotRewrite,
     /// The id already names a live entity, or no id is left to mint.
     IdTaken,
+    /// The prop draws a Model, whose sub-meshes are not placed live.
+    Model,
 }
 
 impl fmt::Display for PlacementError {
@@ -56,6 +62,7 @@ impl fmt::Display for PlacementError {
             Self::OtherPass => "its material draws in another pass",
             Self::CannotRewrite => "the renderer cannot rewrite its draws",
             Self::IdTaken => "its id is taken",
+            Self::Model => "it draws a model",
         })
     }
 }
@@ -97,15 +104,7 @@ pub fn add_prop(
     template: Entity,
     id: Option<AssetId>,
 ) -> Result<(AssetId, Entity), PlacementError> {
-    if prop.parent.is_some() {
-        return Err(PlacementError::Parented);
-    }
-    if prop.scene.is_some() {
-        return Err(PlacementError::InScene);
-    }
-    if !has_queue(world) {
-        return Err(PlacementError::NoRenderer);
-    }
+    check_placeable(world, prop, id)?;
     let sources = draws_of(world, template).unwrap_or_default();
     if sources.is_empty() {
         return Err(PlacementError::NoDraws);
@@ -115,35 +114,12 @@ pub fn add_prop(
     if (material.is_some() || cull_distance) && !draw::is_available(world) {
         return Err(PlacementError::CannotRewrite);
     }
-    if id.is_some_and(|id| world.entity_of(id).is_some()) {
-        return Err(PlacementError::IdTaken);
-    }
-
-    // Spawns the way `simulation::spawn::spawn_from_template` does; keep the
-    // two in step.
-    let mut ctx = world.context();
-    let id = match id {
-        Some(id) => id,
-        None => ctx.mint_id().map_err(|_| PlacementError::IdTaken)?,
-    };
-    let transform = Transform {
-        position: prop.position,
-        rotation_deg: prop.rotation_deg,
-        scale: prop.scale,
-    };
-    let model = transform.model_matrix();
-    let draws: InlineVec<DrawIndex> = ActiveRenderQueues::with(ctx.resources, |queues| {
+    let (id, entity) = spawn(world, prop, id, |queues, model| {
         sources
             .iter()
             .map(|&src| record_clone_static(&mut queues.ops, &mut queues.slots, src, model))
             .collect()
-    })
-    .ok_or(PlacementError::NoRenderer)?;
-    let entity = ctx.components.spawn();
-    decompose::place(&mut ctx, entity, prop);
-    ctx.insert(entity, GlobalTransform(model));
-    ctx.insert(entity, RenderHandle { draws });
-    ctx.identify(entity, id);
+    })?;
 
     // Both were asked above, so neither refuses here.
     if let Some(material) = material {
@@ -153,6 +129,57 @@ pub fn add_prop(
         draw::apply_cull_distance(world, entity, prop.cull_distance);
     }
     Ok((id, entity))
+}
+
+/// Whether `prop` can be added live as `id` drawing a mesh of its own, the
+/// checks [`add_prop_drawing`] makes: ask before placing its mesh, so a refusal
+/// leaves the headroom untouched.
+///
+/// # Errors
+///
+/// Returns why the prop cannot be added live.
+pub fn check_drawing(
+    world: &World,
+    prop: &Prop,
+    id: Option<AssetId>,
+) -> Result<(), PlacementError> {
+    drawing_material(world, prop, id).map(|_| ())
+}
+
+/// Add `prop` to the running world, drawing `mesh`, which
+/// [`DrawStreaming::place_live_mesh`](crate::render::backend::DrawStreaming::place_live_mesh)
+/// placed, with the prop's own material and view-distance cutoff. Identify it
+/// as `id`, or a freshly minted id when `None`. Nothing is touched when it is
+/// refused; [`check_drawing`] asks the same before the mesh is placed.
+///
+/// # Errors
+///
+/// Returns why the prop cannot be added live.
+pub fn add_prop_drawing(
+    world: &mut World,
+    prop: &Prop,
+    mesh: PlacedMesh,
+    id: Option<AssetId>,
+) -> Result<(AssetId, Entity), PlacementError> {
+    let entry = drawing_material(world, prop, id)?.entry();
+    spawn(world, prop, id, |queues, model| {
+        let draw = MeshDraw {
+            mesh,
+            model,
+            texture_slot: entry.albedo_slot,
+            normal_map_slot: entry.normal_map_slot,
+            material: entry.uniforms,
+            shader_bucket: entry.shader_bucket,
+            cull_distance: prop.cull_distance,
+        };
+        let dst = queues.slots.allocate_draw();
+        queues.ops.record_fallible(move |backend| {
+            backend
+                .add_mesh_draw(&draw, dst)
+                .map_err(|e| e.context(format_args!("live prop: draw {}", dst.slot())))
+        });
+        [dst.slot()].into_iter().collect()
+    })
 }
 
 /// Remove `entity` and its descendants from the running world, retiring their
@@ -183,6 +210,76 @@ pub fn remove(world: &mut World, entity: Entity) -> Result<Vec<DrawIndex>, Place
         None => return Err(PlacementError::NoRenderer),
     }
     Ok(retired)
+}
+
+// Whether `prop` can be placed live as `id`: it has no parent and no Scene,
+// the world has a renderer to record its draws, and `id` names no entity.
+fn check_placeable(world: &World, prop: &Prop, id: Option<AssetId>) -> Result<(), PlacementError> {
+    if prop.parent.is_some() {
+        return Err(PlacementError::Parented);
+    }
+    if prop.scene.is_some() {
+        return Err(PlacementError::InScene);
+    }
+    if !has_queue(world) {
+        return Err(PlacementError::NoRenderer);
+    }
+    if id.is_some_and(|id| world.entity_of(id).is_some()) {
+        return Err(PlacementError::IdTaken);
+    }
+    Ok(())
+}
+
+// The material `prop` draws with when added live with a mesh of its own. A
+// runtime draw reaches only the passes every draw takes: the backends gather
+// see-through glass once at startup and route ground-shading Shaders by the
+// loaded ones, so a material needing either is refused. A transparent one that
+// is not see-through is routed like an opaque one, so a runtime draw takes it.
+fn drawing_material(
+    world: &World,
+    prop: &Prop,
+    id: Option<AssetId>,
+) -> Result<draw::DrawMaterial, PlacementError> {
+    check_placeable(world, prop, id)?;
+    if prop.model.is_some() {
+        return Err(PlacementError::Model);
+    }
+    let material =
+        draw::material_of(world, prop.material).ok_or(PlacementError::UnknownMaterial)?;
+    if !material.plain_pass() {
+        return Err(PlacementError::OtherPass);
+    }
+    Ok(material)
+}
+
+// Spawn `prop` as `id`, or a freshly minted id, with the draws `record` records
+// for its model matrix. Spawns the way `simulation::spawn::spawn_from_template`
+// does; keep the two in step.
+fn spawn(
+    world: &mut World,
+    prop: &Prop,
+    id: Option<AssetId>,
+    record: impl FnOnce(&mut RenderQueues, [[f32; 4]; 4]) -> InlineVec<DrawIndex>,
+) -> Result<(AssetId, Entity), PlacementError> {
+    let mut ctx = world.context();
+    let id = match id {
+        Some(id) => id,
+        None => ctx.mint_id().map_err(|_| PlacementError::IdTaken)?,
+    };
+    let transform = Transform {
+        position: prop.position,
+        rotation_deg: prop.rotation_deg,
+        scale: prop.scale,
+    };
+    let model = transform.model_matrix();
+    let draws = ActiveRenderQueues::with(ctx.resources, |queues| record(queues, model))
+        .ok_or(PlacementError::NoRenderer)?;
+    let entity = ctx.components.spawn();
+    decompose::place(&mut ctx, entity, prop);
+    ctx.insert(entity, GlobalTransform(model));
+    ctx.insert(entity, RenderHandle { draws });
+    ctx.identify(entity, id);
+    Ok((id, entity))
 }
 
 // The material a copy of `template` must be rewritten to so it draws `prop`'s:

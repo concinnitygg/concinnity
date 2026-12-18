@@ -3085,9 +3085,14 @@ that fails to compile keeps running. Entries are matched by `$id`, else by type 
 args, and each changed one goes to an applier for its type: prop transforms, materials
 and cutoffs, material values, directional lights, fog, procedural meshes, and stories,
 which keep their play position. A prop is added or removed in place when a running
-prop already draws its mesh or model and no other entry names a removed one. Any
-other addition or removal (a fog line included), an edit no applier takes, or entries
-that changed order, restarts the world from the compile in the same window,
+prop already draws its mesh or model and no other entry names a removed one. A dev
+run reserves room at startup for geometry and material rows added later, so an added
+material, mesh source (a mesh, procedural mesh or mesh file) and a prop drawing one
+are added in place too, as long as no added entry lands ahead of a loaded one of the
+same handle kind, the reserved room holds it, and the prop's material is not
+see-through glass. Any other addition or removal (a fog line or a model
+included), an edit no applier takes, or entries that changed order, restarts the
+world from the compile in the same window,
 keeping the camera unless the save edits it. A world that fails to start gives way to
 a rebuild of the one that ran. Engine shaders reload from the source checkout per backend. A dev
 session never reads blobs a build wrote; those refresh only through an explicit build.

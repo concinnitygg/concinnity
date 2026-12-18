@@ -1,6 +1,7 @@
-//! An edited `Material`. Its Shader parameters live in one renderer row every
-//! draw of it reads; the rest is baked into each draw, so it applies only while
-//! every draw of it belongs to a mesh-backed prop.
+//! A `Material`. An edit to its Shader parameters rewrites the one renderer row
+//! every draw of it reads; the rest is baked into each draw, so it applies only
+//! while every draw of it belongs to a mesh-backed prop. An added one lands past
+//! the running world's materials, at the handle the save compiled it to.
 
 use concinnity_cook::authoring::registry::RegisteredType;
 use concinnity_cook::authoring::world::WorldJsonlAsset;
@@ -9,7 +10,7 @@ use concinnity_engine::ecs::{Entity, MaterialHandle, World};
 use concinnity_engine::render::live_preview::{draw, material};
 use concinnity_engine::resource::MaterialTable;
 
-use super::{Edit, names};
+use super::{Addition, Edit, names};
 
 pub(super) fn apply(edit: &mut Edit<'_>) -> Result<(), String> {
     let handle = draw::material_handle(edit.built, edit.built_id)
@@ -66,6 +67,26 @@ pub(super) fn apply(edit: &mut Edit<'_>) -> Result<(), String> {
     if params && !material::apply_params(edit.world, edit.live_id, new.params) {
         return Err("the renderer cannot rewrite its parameters".to_string());
     }
+    Ok(())
+}
+
+pub(super) fn add(add: &mut Addition<'_>) -> Result<(), String> {
+    let handle =
+        draw::material_handle(add.built, add.built_id).ok_or("the saved world did not load it")?;
+    let bytes = add
+        .built
+        .resource::<MaterialTable>()
+        .and_then(|table| table.data_bytes(handle.index()))
+        .map(<[u8]>::to_vec)
+        .ok_or("the saved world did not load it")?;
+    let running = add
+        .world
+        .resource::<MaterialTable>()
+        .map_or(0, MaterialTable::len);
+    if running != handle.index() {
+        return Err("the running world holds its handle".to_string());
+    }
+    material::add(add.world, add.live_id, bytes).map_err(|e| e.to_string())?;
     Ok(())
 }
 

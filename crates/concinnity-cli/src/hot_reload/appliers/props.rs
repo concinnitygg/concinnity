@@ -1,17 +1,23 @@
 //! A `Prop`. An edit to its transform, its material or its view-distance
 //! cutoff applies to the running placement and its draws. An added prop draws
-//! by copying a running prop that shows the same mesh or model, and a removed
-//! one retires its draws, unless another entry names it.
+//! by copying a running prop that shows the same mesh or model; one whose mesh
+//! no running prop draws has the mesh placed in the renderer's headroom for a
+//! draw of its own. A removed one retires its draws, unless another entry names
+//! it.
 
-use concinnity_engine::components::{Children, Prop, RenderHandle, Transform};
+use concinnity_cook::authoring::registry::RegisteredType;
+use concinnity_core::math::SaturatingFrom;
+use concinnity_engine::components::{Children, ProceduralMesh, Prop, RenderHandle, Transform};
 use concinnity_engine::ecs::asset_id::AssetId;
 use concinnity_engine::ecs::{Entity, MaterialHandle, World};
 use concinnity_engine::gfx::render_types::DrawIndex;
+use concinnity_engine::render::backend::LiveMesh;
 use concinnity_engine::render::live_preview::draw::{self, DrawMaterial};
 use concinnity_engine::render::live_preview::placement;
-use concinnity_engine::resource::MaterialNames;
+use concinnity_engine::resource::{MaterialNames, MeshSources};
 
-use super::{Addition, Edit, Removal, changed_fields, names};
+use super::mesh_draws::NewMesh;
+use super::{Addition, Edit, Removal, changed_fields, meshes, names};
 use crate::hot_reload::world_diff::is_anonymous;
 
 const TRANSFORM: [&str; 3] = ["position", "rotation_deg", "scale"];
@@ -75,12 +81,67 @@ pub(super) fn add(add: &mut Addition<'_>) -> Result<(), String> {
         .live_ids
         .component(add.built, add.built_id)
         .ok_or("the saved world has no such prop")?;
-    let template =
-        placement::template(add.world, &prop).ok_or("no running prop draws its mesh or model")?;
+    let Some(template) = placement::template(add.world, &prop) else {
+        return add_drawing(add, &prop);
+    };
     let (_, entity) = placement::add_prop(add.world, &prop, template, Some(add.live_id))
         .map_err(|e| e.to_string())?;
     if let Some(mesh_draws) = add.mesh_draws.as_mut() {
         mesh_draws.copy(&draws_of(add.world, template), &draws_of(add.world, entity));
+    }
+    Ok(())
+}
+
+// Add `prop`, whose mesh no running prop draws: the mesh as the save compiled
+// it is placed in the renderer's headroom, and the prop draws it.
+fn add_drawing(add: &mut Addition<'_>, prop: &Prop) -> Result<(), String> {
+    if prop.model.is_some() {
+        return Err("no running prop draws its model".to_string());
+    }
+    let handle = prop.mesh.ok_or("it draws no mesh")?;
+    // Asked before the mesh is placed, so a refusal leaves the headroom as it was.
+    placement::check_drawing(add.world, prop, Some(add.live_id)).map_err(|e| e.to_string())?;
+    let geometry = meshes::compiled(add.built, add.assets, handle)?;
+    let backend = crate::api::handoff::render_handoff(add.world)
+        .backend
+        .ok_or("no renderer to take its mesh")?;
+    if backend
+        .scene()
+        .is_some_and(|scene| scene.draw.runtime_reserve_full())
+    {
+        return Err("the renderer has no draw left for it".to_string());
+    }
+    let placed = backend
+        .place_live_mesh(LiveMesh {
+            verts: &geometry.vertices,
+            idxs: &geometry.indices,
+            lod_alternates: &geometry.lod_alternates,
+        })
+        .map_err(|e| format!("its mesh does not fit: {e}"))?;
+    let (_, entity) = placement::add_prop_drawing(add.world, prop, placed, Some(add.live_id))
+        .map_err(|e| e.to_string())?;
+    if let Some(mesh_draws) = add.mesh_draws.as_mut() {
+        let asset = &add.assets[geometry.entry];
+        let declared = AssetId(u32::saturating_from(geometry.entry));
+        let source = match asset.asset_type {
+            RegisteredType::ProceduralMesh => add
+                .live_ids
+                .component::<ProceduralMesh>(add.built, declared)
+                .map(|args| NewMesh::Procedural {
+                    name: asset.id.clone(),
+                    args,
+                }),
+            _ => add
+                .built
+                .resource::<MeshSources>()
+                .and_then(|sources| sources.0.get(handle.index()))
+                .filter(|source| !source.source.is_empty())
+                .cloned()
+                .map(NewMesh::File),
+        };
+        if let Some(source) = source {
+            mesh_draws.track(source, draws_of(add.world, entity));
+        }
     }
     Ok(())
 }

@@ -16,11 +16,13 @@ use core::mem::size_of;
 
 use super::{SceneState, caster_bounds};
 use crate::environment::planet::{CAPTURE_TILE_STRIDE, tile_indices};
+use crate::gfx::lod::bounds_finite;
 use crate::gfx::mesh_payload::Vertex;
 use crate::gfx::render_types::{DrawIndex, DrawObject, PlanetTileDraw};
-use crate::render::backend::ChunkMesh;
 use crate::render::backend::error::{RenderError, RenderResult};
+use crate::render::backend::{ChunkMesh, LiveMesh, PlacedMesh};
 use crate::render::buffers::range_alloc::RangeAllocator;
+use crate::render::draw_list::{append_lod_slices, local_bounds};
 use crate::render::slots::draw_slot::{self, SlotAlloc};
 
 /// One of the two shared geometry buffers.
@@ -417,6 +419,62 @@ impl SceneState {
         Ok(())
     }
 
+    /// Place `mesh` in the chunk headroom the way a build-time mesh is laid
+    /// out: its vertices, then LOD0's indices and each alternate's, rebased
+    /// onto the vertex range. Nothing draws it until a draw names it.
+    pub(crate) fn place_live_mesh(
+        &mut self,
+        mesh: &LiveMesh<'_>,
+        writer: &mut dyn GeometryWriter,
+    ) -> RenderResult<PlacedMesh> {
+        let LiveMesh {
+            verts,
+            idxs,
+            lod_alternates,
+        } = *mesh;
+        if verts.is_empty() || idxs.is_empty() {
+            return Err(RenderError::Other("place_live_mesh: empty mesh".into()));
+        }
+        let index_count = idxs.len() + lod_alternates.iter().map(|(_, a)| a.len()).sum::<usize>();
+        let placement = &mut self.placement;
+        // The headroom is seeded free at frame 0, and nothing a frame may
+        // still read is retired then, so taking what was freed then is safe
+        // between frames.
+        placement.chunk_vtx.reclaim(0);
+        placement.chunk_idx.reclaim(0);
+        let (v_off, i_off) = place_mesh(
+            &mut placement.chunk_vtx,
+            &mut placement.chunk_idx,
+            size_of_val(verts),
+            index_count * size_of::<u32>(),
+            || "place_live_mesh".into(),
+        )?;
+        let base = u32::saturating_from(vertex_base(v_off));
+        let mut indices = widen(idxs, base);
+        let first = i_off / size_of::<u32>();
+        let mut lod_slices = append_lod_slices(&mut indices, lod_alternates, base);
+        for slice in &mut lod_slices {
+            slice.index_offset += first;
+        }
+        write_placed(
+            writer,
+            &mut placement.chunk_vtx,
+            &mut placement.chunk_idx,
+            (v_off, bytemuck::cast_slice(verts)),
+            (i_off, bytemuck::cast_slice(&indices)),
+            0,
+        )?;
+        let (lo, hi) = local_bounds(verts);
+        Ok(PlacedMesh {
+            vertex_offset: v_off,
+            vertex_count: verts.len(),
+            index_offset: first,
+            index_count: idxs.len(),
+            lod_alternates: lod_slices,
+            bounds: bounds_finite(lo, hi).then_some((lo, hi)),
+        })
+    }
+
     /// Place one streamed chunk in the chunk headroom and write its draw at
     /// `dst`. A chunk with `bounds` is culled by its box placed at its model;
     /// one without is never culled. A chunk added visible changes the casters
@@ -480,16 +538,7 @@ impl SceneState {
             }
             (v_off, index_offset)
         };
-        // A recycled slot's BLAS is matched by its geometry's signature, which
-        // a tile placed where the last one was would otherwise repeat.
-        let geometry_generation = match dst {
-            SlotAlloc::Reuse(slot) => self
-                .draw
-                .objects
-                .get(slot.index())
-                .map_or(0, |old| old.geometry_generation.wrapping_add(1)),
-            SlotAlloc::Append(_) => 0,
-        };
+        let geometry_generation = self.fresh_generation(dst);
 
         let obj = DrawObject {
             vertex_offset: v_off,
@@ -1024,6 +1073,78 @@ mod tests {
         assert!(obj.visible && obj.resident && !obj.cullable());
         assert!(obj.lod_alternates.is_empty());
         assert!(scene.gpu_dirty.rt_topology);
+    }
+
+    // A live mesh is laid out as a build-time one: indices rebased onto its
+    // vertex range, LOD slices after LOD0's, and a draw of it is culled by its
+    // box rather than drawn everywhere as a chunk with no bounds is.
+    #[test]
+    fn a_live_mesh_is_laid_out_as_a_built_one_and_its_draw_culled() {
+        use crate::render::backend::{LiveMesh, MeshDraw};
+        let mut scene = chunked(8, 16);
+        scene.placement.chunk_vtx.reclaim(0);
+        scene.placement.chunk_idx.reclaim(0);
+        // Occupy the front of the pools so the mesh lands past them.
+        scene.placement.chunk_vtx.alloc(2 * VERTEX as u64);
+        scene.placement.chunk_idx.alloc(4);
+        let mut w = Recorder::default();
+        let lods = [(30.0, vec![0, 2, 1])];
+        let placed = scene
+            .place_live_mesh(
+                &LiveMesh {
+                    verts: &vertices(3),
+                    idxs: &[0, 1, 2],
+                    lod_alternates: &lods,
+                },
+                &mut w,
+            )
+            .expect("room for the mesh");
+        assert_eq!(indices(&w.writes[1].2), vec![2, 3, 4, 2, 4, 3]);
+        assert_eq!(
+            (
+                placed.vertex_offset,
+                placed.index_offset,
+                placed.index_count
+            ),
+            (2 * VERTEX, 1, 3)
+        );
+        assert_eq!(placed.lod_alternates[0].index_offset, 4);
+        assert!(placed.bounds.is_some());
+
+        let draw = MeshDraw {
+            mesh: placed,
+            model: crate::transform::IDENTITY,
+            texture_slot: 2,
+            normal_map_slot: 3,
+            material: MaterialUniforms::DEFAULT,
+            shader_bucket: 1,
+            cull_distance: 50.0,
+        };
+        scene
+            .add_mesh_draw(&draw, SlotAlloc::Append(DrawIndex(0)))
+            .expect("room in the runtime reserve");
+        let obj = &scene.draw.objects[0];
+        assert_eq!((obj.base_vertex, obj.shader_bucket), (0, 1));
+        assert!(obj.visible && obj.resident && obj.cullable());
+        assert_eq!(obj.lod_alternates.len(), 1);
+    }
+
+    #[test]
+    fn a_live_mesh_past_the_headroom_is_refused_and_takes_none_of_it() {
+        use crate::render::backend::LiveMesh;
+        let mut scene = chunked(2, 8);
+        let mesh = LiveMesh {
+            verts: &vertices(3),
+            idxs: &[0, 1, 2],
+            lod_alternates: &[],
+        };
+        assert!(scene.place_live_mesh(&mesh, &mut WriteOnly).is_err());
+        let fits = LiveMesh {
+            verts: &vertices(2),
+            idxs: &[0, 1, 1],
+            lod_alternates: &[],
+        };
+        assert!(scene.place_live_mesh(&fits, &mut WriteOnly).is_ok());
     }
 
     // A chunked scene whose shadow plan runs a 3 km far view every frame.

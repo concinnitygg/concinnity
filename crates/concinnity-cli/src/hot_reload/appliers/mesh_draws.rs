@@ -1,9 +1,21 @@
 //! Which draws show each reloadable mesh, kept in step as props are added and
 //! removed, so a later mesh reload reaches a copied draw and skips a retired
-//! one.
+//! one, and a mesh a prop added live draws first is listed from then on.
 
+use concinnity_engine::components::ProceduralMesh;
 use concinnity_engine::gfx::render_types::DrawIndex;
-use concinnity_engine::render::world_load::source_maps::{MeshSourceMap, ProceduralMeshSourceMap};
+use concinnity_engine::render::world_load::source_maps::{
+    MeshSourceEntry, MeshSourceMap, ProceduralMeshSourceEntry, ProceduralMeshSourceMap,
+};
+use concinnity_engine::resource::MeshSource;
+
+/// A mesh no draw showed before, by where its geometry comes from.
+pub(super) enum NewMesh {
+    /// A `ProceduralMesh`, by its name and its args as compiled.
+    Procedural { name: String, args: ProceduralMesh },
+    /// A file-backed mesh.
+    File(MeshSource),
+}
 
 /// The renderer's mesh catalogs, file-backed and procedural.
 pub(in crate::hot_reload) struct MeshDraws<'a> {
@@ -39,6 +51,26 @@ impl MeshDraws<'_> {
                     draws.push(copy);
                 }
             }
+        }
+    }
+
+    /// List `mesh`, which no draw showed before, as shown by `draws`.
+    pub(super) fn track(&mut self, mesh: NewMesh, draws: Vec<DrawIndex>) {
+        match mesh {
+            NewMesh::Procedural { name, args } => {
+                self.procedural.entries.push(ProceduralMeshSourceEntry {
+                    name,
+                    args,
+                    draw_indices: draws,
+                });
+            }
+            NewMesh::File(source) => self.files.entries.push(MeshSourceEntry {
+                source: source.source,
+                primitive_index: source.primitive_index,
+                lod_levels: source.lod_levels,
+                lod_distances: source.lod_distances,
+                draw_indices: draws,
+            }),
         }
     }
 

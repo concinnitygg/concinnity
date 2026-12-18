@@ -21,6 +21,7 @@ use concinnity_engine::ecs::asset_id::AssetId;
 use concinnity_host::thread::asset_id::{self, BuildTables};
 
 use super::appliers::{Addition, Edit, LiveIds, MeshDraws, Removal, adder, applier, remover};
+use super::handle_order::{added_ahead, is_resource};
 use super::world_diff::{Change, changes, keeps_order, pair};
 use crate::run::Replacement;
 
@@ -42,6 +43,8 @@ pub(super) enum Fallback {
     Removed(RegisteredType, String),
     Unhandled(RegisteredType, String),
     Refused(RegisteredType, String, String),
+    // An added resource takes the handle a loaded one of its kind had.
+    AddedAhead(RegisteredType, String),
     // Entries moved, so the two worlds' resource handles may not line up.
     Moved,
     // What the running world was built from is not known.
@@ -59,6 +62,11 @@ impl fmt::Display for Fallback {
             Self::Refused(ty, id, why) => {
                 write!(f, "{} '{id}' cannot apply live: {why}", ty.as_str())
             }
+            Self::AddedAhead(ty, id) => write!(
+                f,
+                "{} '{id}' was added ahead of a loaded one of its kind",
+                ty.as_str()
+            ),
             Self::Moved => f.write_str("entries moved"),
             Self::Untracked => f.write_str("the running world's entries are unknown"),
         }
@@ -98,6 +106,9 @@ pub(super) fn plan(
     // compiled world's line up with the running world's.
     if !keeps_order(pairs) {
         return Plan::Reload(Fallback::Moved);
+    }
+    if let Some(n) = added_ahead(new, pairs) {
+        return Plan::Reload(Fallback::AddedAhead(new[n].asset_type, new[n].id.clone()));
     }
     Plan::InPlace(changes.to_vec())
 }
@@ -189,7 +200,7 @@ impl WorldReload {
         world: &mut World,
         mut mesh_draws: Option<MeshDraws<'_>>,
     ) -> Option<Replacement> {
-        let compiled = self.compile()?;
+        let mut compiled = self.compile()?;
         let Some(live) = self.live.as_mut() else {
             return Some(restart(compiled, None, &Fallback::Untracked, true));
         };
@@ -200,7 +211,7 @@ impl WorldReload {
             Plan::Reload(fallback) => fallback,
             Plan::InPlace(changes) => {
                 let ids = live_ids(&pairs, &live.ids, first_unnamed(&live.ids));
-                match apply_all(world, &compiled, live, &ids, &changes, &mut mesh_draws) {
+                match apply_all(world, &mut compiled, live, &ids, &changes, &mut mesh_draws) {
                     Ok(()) => {
                         tracing::info!(
                             "world reload: applied {} change(s) in place",
@@ -328,11 +339,12 @@ fn rename(old_ids: &[AssetId], live: &Live) {
     asset_id::current_tables().assign_names(&pairs);
 }
 
-// Apply each change, stopping at the first one refused. `ids` is the running
-// world's id for each saved entry.
+// Apply each change, stopping at the first one refused: removals, then added
+// resources, which what is added or edited beside them may draw, then the
+// rest. `ids` is the running world's id for each saved entry.
 fn apply_all(
     world: &mut World,
-    compiled: &Compiled,
+    compiled: &mut Compiled,
     live: &Live,
     ids: &[AssetId],
     changes: &[Change],
@@ -341,7 +353,14 @@ fn apply_all(
     // The saved entries' ids in the compiled world are their positions.
     let built_id = |n: usize| AssetId(u32::saturating_from(n));
     let live_ids = LiveIds(ids);
-    for change in changes {
+    let rank = |change: &Change| match *change {
+        Change::Removed { .. } => 0,
+        Change::Added { new: n } if is_resource(&compiled.assets[n]) => 1,
+        _ => 2,
+    };
+    let mut ordered: Vec<&Change> = changes.iter().collect();
+    ordered.sort_by_key(|change| rank(change));
+    for change in ordered {
         match *change {
             Change::Removed { old: o } => {
                 let old = &live.assets[o];
@@ -362,10 +381,11 @@ fn apply_all(
                     .ok_or_else(|| Fallback::Added(new.asset_type, new.id.clone()))?;
                 let mut addition = Addition {
                     world: &mut *world,
-                    built: &compiled.world,
+                    built: &mut compiled.world,
                     built_id: built_id(n),
                     live_id: ids[n],
                     live_ids,
+                    assets: &compiled.assets,
                     mesh_draws: mesh_draws.as_mut().map(MeshDraws::reborrow),
                 };
                 add(&mut addition).map_err(|why| refused(new, why))?;

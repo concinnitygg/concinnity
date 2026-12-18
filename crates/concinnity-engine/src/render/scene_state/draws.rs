@@ -8,8 +8,8 @@ use super::{SceneState, caster_bounds};
 use crate::environment::planet::Rebase;
 use crate::gfx::frustum::Aabb;
 use crate::gfx::render_types::{DrawIndex, DrawObject, MaterialUniforms, SkinnedIndex};
-use crate::render::backend::SkinnedFrame;
 use crate::render::backend::error::{RenderError, RenderResult};
+use crate::render::backend::{MeshDraw, SkinnedFrame};
 use crate::render::slots::draw_slot::{self, SlotAlloc};
 use crate::render::slots::skinned_slots::SkinnedSlots;
 
@@ -202,6 +202,63 @@ impl SceneState {
         }
         self.gpu_dirty.rt_topology = true;
         Ok(())
+    }
+
+    /// Write a draw of a mesh placed live at `dst`. The draw is culled by the
+    /// mesh's box placed at its model, and as a new caster it changes what the
+    /// shadow views draw. `Err` when the runtime reserve is full.
+    pub(crate) fn add_mesh_draw(&mut self, draw: &MeshDraw, dst: SlotAlloc) -> RenderResult<()> {
+        if self.draw.runtime_reserve_full() {
+            return Err(RenderError::Other(format!(
+                "add_mesh_draw: the runtime draw reserve ({}) is full",
+                self.draw.n_runtime
+            )));
+        }
+        let mesh = &draw.mesh;
+        let obj = DrawObject {
+            vertex_offset: mesh.vertex_offset,
+            vertex_count: mesh.vertex_count,
+            index_offset: mesh.index_offset,
+            index_count: mesh.index_count,
+            planet_tile: None,
+            // Its indices are rebased onto its vertices, as a build-time mesh's.
+            base_vertex: 0,
+            geometry_generation: self.fresh_generation(dst),
+            model: draw.model,
+            texture_slot: draw.texture_slot,
+            normal_map_slot: draw.normal_map_slot,
+            material: draw.material,
+            shader_bucket: draw.shader_bucket,
+            visible: true,
+            resident: true,
+            bb_min: [f32::NAN; 3],
+            bb_max: [f32::NAN; 3],
+            local_bounds: mesh.bounds,
+            cull_distance: draw.cull_distance.max(0.0),
+            lod_alternates: mesh.lod_alternates.clone(),
+        };
+        let slot = self.place_draw_object(obj, dst);
+        if let Some(obj) = self.draw.objects.get_mut(slot.index()) {
+            obj.set_model(draw.model);
+            let bounds = caster_bounds(obj);
+            self.planner.shadow.casters_placed(bounds);
+        }
+        self.gpu_dirty.rt_topology = true;
+        Ok(())
+    }
+
+    // The geometry generation a draw new to `dst` starts at. A recycled slot's
+    // BLAS is matched by its geometry's signature, which geometry placed where
+    // the last occupant's was would otherwise repeat.
+    pub(super) fn fresh_generation(&self, dst: SlotAlloc) -> u32 {
+        match dst {
+            SlotAlloc::Reuse(slot) => self
+                .draw
+                .objects
+                .get(slot.index())
+                .map_or(0, |old| old.geometry_generation.wrapping_add(1)),
+            SlotAlloc::Append(_) => 0,
+        }
     }
 
     /// Rewrite a slot's material and texture-pool slots in place. A material

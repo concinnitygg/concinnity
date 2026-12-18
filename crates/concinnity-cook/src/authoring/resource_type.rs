@@ -31,7 +31,7 @@ fn file_is_mesh(args: &serde_json::Value) -> bool {
 /// producer. The blocks are the fixed order the runtime enumerates mesh sources
 /// in, so a handle assigned in block order equals the runtime's mesh-source
 /// index.
-pub(crate) fn mesh_source_block(
+pub fn mesh_source_block(
     asset_type: RegisteredType,
     args: &serde_json::Value,
 ) -> Option<MeshBlock> {
@@ -53,7 +53,7 @@ pub(crate) fn is_mesh_source(asset_type: RegisteredType, args: &serde_json::Valu
 /// The resource kind a declarable asset type maps to, or `None` for a
 /// non-resource type. The single classifier the build uses to assign handles
 /// over the world's assets.
-pub(crate) fn asset_resource_kind(asset_type: RegisteredType) -> Option<ResourceKind> {
+pub fn asset_resource_kind(asset_type: RegisteredType) -> Option<ResourceKind> {
     // Mesh draws from the shared mesh-source handle space (assigned by cook's
     // `assign_mesh_source_handles` in block order across all four geometry
     // producers), so the per-kind declaration-order classifier must not also

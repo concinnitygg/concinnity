@@ -75,13 +75,23 @@ pub(super) struct Edit<'a> {
 /// One added entry.
 pub(super) struct Addition<'a> {
     pub(super) world: &'a mut World,
-    pub(super) built: &'a World,
+    /// The world the save compiled, whose payloads an addition may read.
+    pub(super) built: &'a mut World,
     /// The entry's asset id in `built`.
     pub(super) built_id: AssetId,
     /// The id the running world gives it.
     pub(super) live_id: AssetId,
     pub(super) live_ids: LiveIds<'a>,
+    /// Every entry as saved.
+    pub(super) assets: &'a [WorldJsonlAsset],
     pub(super) mesh_draws: Option<MeshDraws<'a>>,
+}
+
+impl Addition<'_> {
+    /// The entry as saved.
+    pub(super) fn entry(&self) -> &WorldJsonlAsset {
+        &self.assets[usize::saturating_from(self.built_id.0)]
+    }
 }
 
 /// One removed entry.
@@ -104,15 +114,31 @@ pub(super) type Remove = fn(&mut Removal<'_>) -> Result<(), String>;
 
 // What applies each kind of change to one asset type.
 struct Appliers {
-    edit: Apply,
+    edit: Option<Apply>,
     add: Option<Add>,
     remove: Option<Remove>,
 }
 
 const fn edits(edit: Apply) -> Appliers {
     Appliers {
-        edit,
+        edit: Some(edit),
         add: None,
+        remove: None,
+    }
+}
+
+const fn edits_and_adds(edit: Apply, add: Add) -> Appliers {
+    Appliers {
+        edit: Some(edit),
+        add: Some(add),
+        remove: None,
+    }
+}
+
+const fn adds(add: Add) -> Appliers {
+    Appliers {
+        edit: None,
+        add: Some(add),
         remove: None,
     }
 }
@@ -121,15 +147,23 @@ const APPLIERS: &[(RegisteredType, Appliers)] = &[
     (
         RegisteredType::Prop,
         Appliers {
-            edit: props::apply,
+            edit: Some(props::apply),
             add: Some(props::add),
             remove: Some(props::remove),
         },
     ),
-    (RegisteredType::Material, edits(materials::apply)),
+    (
+        RegisteredType::Material,
+        edits_and_adds(materials::apply, materials::add),
+    ),
     (RegisteredType::DirectionalLight, edits(lights::directional)),
     (RegisteredType::VolumetricFog, edits(lights::fog)),
-    (RegisteredType::ProceduralMesh, edits(meshes::apply)),
+    (
+        RegisteredType::ProceduralMesh,
+        edits_and_adds(meshes::apply, meshes::add),
+    ),
+    (RegisteredType::Mesh, adds(meshes::add)),
+    (RegisteredType::File, adds(meshes::add)),
     (RegisteredType::Story, edits(stories::apply)),
 ];
 
@@ -142,7 +176,7 @@ fn appliers(ty: RegisteredType) -> Option<&'static Appliers> {
 
 /// The applier for edits to entries of type `ty`, if it has one.
 pub(super) fn applier(ty: RegisteredType) -> Option<Apply> {
-    appliers(ty).map(|a| a.edit)
+    appliers(ty).and_then(|a| a.edit)
 }
 
 /// What adds an entry of type `ty`, if anything does.
