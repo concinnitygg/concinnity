@@ -25,8 +25,8 @@ use crate::render::backend::init::{BackendInit, ShadowCadence, ShadowParams, Swa
 use crate::render::backend::{
     BackendProbe, ChunkMesh, CullReadback, DecalPass, DeviceCapabilities, DrawStreaming,
     EmitterPass, FrameCapture, FrameParams, GeometryBuffers, GeometryRebuild, LightTables,
-    PlanetReshape, RenderBackend, SdfVolumeShaders, SkinnedDraws, SkinnedFrame, TextureUploads,
-    WindowControl, WorldReload, WorldShaders,
+    LiveMesh, MeshDraw, PlacedMesh, PlanetReshape, RenderBackend, SdfVolumeShaders, SkinnedDraws,
+    SkinnedFrame, TextureUploads, WindowControl, WorldReload, WorldShaders,
 };
 use crate::render::config::ResolvedGraphics;
 use crate::render::config::apply::{RebuildSet, SettingsTarget};
@@ -176,6 +176,16 @@ pub enum Call {
     CloneStaticDrawObject {
         src: DrawIndex,
         new_idx: DrawIndex,
+    },
+    /// A mesh placed for a live edit, by its counts.
+    PlaceLiveMesh {
+        vertices: usize,
+        indices: usize,
+    },
+    /// A draw of a mesh placed live.
+    AddMeshDraw {
+        new_idx: DrawIndex,
+        shader_bucket: u32,
     },
     UpdateVisibility {
         draw_idx: DrawIndex,
@@ -630,6 +640,29 @@ impl DrawStreaming for RecordingBackend {
 
     fn set_chunk_model(&mut self, draw_idx: DrawIndex, _model: [[f32; 4]; 4]) -> RenderResult<()> {
         self.record(Call::SetChunkModel(draw_idx));
+        Ok(())
+    }
+
+    fn place_live_mesh(&mut self, mesh: LiveMesh<'_>) -> RenderResult<PlacedMesh> {
+        self.record(Call::PlaceLiveMesh {
+            vertices: mesh.verts.len(),
+            indices: mesh.idxs.len(),
+        });
+        Ok(PlacedMesh {
+            vertex_offset: 0,
+            vertex_count: mesh.verts.len(),
+            index_offset: 0,
+            index_count: mesh.idxs.len(),
+            lod_alternates: Vec::new(),
+            bounds: None,
+        })
+    }
+
+    fn add_mesh_draw(&mut self, draw: &MeshDraw, dst: draw_slot::SlotAlloc) -> RenderResult<()> {
+        self.record(Call::AddMeshDraw {
+            new_idx: dst.slot(),
+            shader_bucket: draw.shader_bucket,
+        });
         Ok(())
     }
 

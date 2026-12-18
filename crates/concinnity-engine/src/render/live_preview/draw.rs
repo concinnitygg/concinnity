@@ -39,6 +39,11 @@ impl DrawMaterial {
         self.handle
     }
 
+    /// What a draw of this material binds.
+    pub(super) fn entry(&self) -> MaterialEntry {
+        self.entry
+    }
+
     /// Whether swapping this material for `other` is only a per-draw rewrite.
     /// The shader bucket picks the pipeline a draw renders under, whether its
     /// ground shades from the canopy block picks between that bucket and its
@@ -52,6 +57,13 @@ impl DrawMaterial {
                 == other.entry.uniforms.far_field.shades_ground()
             && self.entry.uniforms.transparent == other.entry.uniforms.transparent
             && self.entry.uniforms.see_through == other.entry.uniforms.see_through
+    }
+
+    /// Whether a draw added at runtime can take this material: it draws in no
+    /// pass the backends gather draws for at startup (see-through glass) and
+    /// does not shade its ground from the canopy block.
+    pub fn plain_pass(&self) -> bool {
+        self.entry.uniforms.see_through == 0 && !self.entry.uniforms.far_field.shades_ground()
     }
 }
 

@@ -141,7 +141,8 @@ fn culled_bounds(
     (bb_min, bb_max, Some((local_min, local_max)))
 }
 
-fn local_bounds(verts: &[Vertex]) -> ([f32; 3], [f32; 3]) {
+/// The box around `verts`, or the unculled sentinel for none.
+pub(crate) fn local_bounds(verts: &[Vertex]) -> ([f32; 3], [f32; 3]) {
     if verts.is_empty() {
         return UNCULLED_BB;
     }

@@ -38,6 +38,12 @@ pub fn rows(
         .collect()
 }
 
+/// How many rows the renderer's material parameter table holds, published by
+/// graphics init for a world that takes live edits, so a material added live
+/// knows whether a row is left for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MaterialParamRows(pub usize);
+
 /// The table plus which frame-in-flight copies of it still need a write.
 #[derive(Clone, Debug)]
 pub struct MaterialParamTable {

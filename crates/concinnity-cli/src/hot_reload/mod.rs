@@ -15,6 +15,7 @@
 //!   `world_reload`  a world-file save compiled, diffed and applied in place, or
 //!              the world restarted from it
 //!   `world_diff`    the entries two versions of a world differ in
+//!   `handle_order`  where the compile hands out resource handles
 //!   appliers   what a changed entry does to the running world, by asset type
 //!   shader     per-Shader recompile: pipeline swap on the frame thread, and a
 //!              live override for a Shader whose scene is not loaded
@@ -34,6 +35,7 @@ mod compile_queue;
 mod decode;
 mod driver;
 mod files;
+mod handle_order;
 mod report;
 mod sdf;
 mod shader;

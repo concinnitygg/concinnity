@@ -49,6 +49,8 @@ pub(super) struct StreamingSetup<'a> {
     pub(super) planet_far_field: Option<CanopyRange>,
     pub(super) block_types: &'a HashMap<AssetId, BlockType>,
     pub(super) material_map: &'a HashMap<MaterialHandle, MaterialEntry>,
+    // Whether the world takes live edits, which may add meshes.
+    pub(super) live_edits: bool,
 }
 
 // The mesh-streaming inputs init assembles: per-stream geometry copies,
@@ -99,6 +101,7 @@ impl GraphicsSystem {
             planet_far_field,
             block_types,
             material_map,
+            live_edits,
         } = setup;
         self.setup_texture_streaming(
             config.clone(),
@@ -145,6 +148,23 @@ impl GraphicsSystem {
             ChunkSource::Planet(planet) => {
                 self.setup_planet_streaming(&planet, planet_far_field, material_map);
             }
+        }
+        if live_edits {
+            self.reserve_live_edit_headroom();
+        }
+    }
+
+    // Grow the GPU buffers by the headroom the meshes a live edit adds are
+    // placed in, after any chunk source's.
+    fn reserve_live_edit_headroom(&mut self) {
+        let Some(backend) = super::reach(&mut self.backend) else {
+            return;
+        };
+        let (vertex_bytes, index_bytes) = concinnity_engine::render::live_preview::MESH_HEADROOM;
+        if let Err(e) = backend.setup_chunk_streaming(vertex_bytes, index_bytes) {
+            tracing::warn!(
+                "GraphicsSystem: no headroom for meshes a live edit adds ({e}); adding one restarts the world"
+            );
         }
     }
 

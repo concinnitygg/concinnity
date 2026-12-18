@@ -28,7 +28,7 @@ pub mod flow;
 pub(crate) mod param_clamp;
 pub mod refs;
 pub mod registry;
-pub(crate) mod resource_type;
+pub mod resource_type;
 pub(crate) mod source_args;
 pub mod spec;
 pub mod template;

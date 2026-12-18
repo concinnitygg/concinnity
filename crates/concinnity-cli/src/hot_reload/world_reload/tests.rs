@@ -6,12 +6,17 @@ use concinnity_engine::components::{
 use concinnity_engine::ecs::{EventCursor, Ref};
 use concinnity_engine::gfx::render_types::DrawIndex;
 use concinnity_engine::render::backend::DeviceCapabilities;
-use concinnity_engine::render::backend::recording::{Call, recording_backend};
+use concinnity_engine::render::backend::recording::{Call, SharedRecording, recording_backend};
 use concinnity_engine::render::frame::ops::RenderOps;
 use concinnity_engine::render::frame::queues::{
     ActiveDeviceCaps, ActiveRenderQueues, RenderQueues,
 };
+use concinnity_engine::render::live_preview::draw;
+use concinnity_engine::render::material_params::MaterialParamRows;
 use concinnity_engine::render::slots::render_slots::RenderSlots;
+use concinnity_engine::resource::MaterialTable;
+use concinnity_host::thread::ThreadBound;
+use concinnity_runtime::ActiveRenderBackend;
 use serde_json::json;
 
 use super::*;
@@ -529,26 +534,147 @@ fn a_named_prop_added_live_is_known_by_its_name() {
     assert_eq!(crate_position(&world, &reload), [3.0, 0.0, 0.0]);
 }
 
+// A world like `running_with_draws`, with a renderer parked to take the meshes
+// and materials a save adds, and what that renderer is asked.
+fn running_with_renderer(path: &Path) -> (World, WorldReload, SharedRecording) {
+    let (mut world, reload) = running_with_draws(path);
+    let (calls, backend) = recording_backend();
+    world.insert_resource(ActiveRenderBackend::new(ThreadBound::new(Box::new(
+        backend,
+    ))));
+    world.insert_resource(MaterialParamRows(8));
+    (world, reload, calls)
+}
+
+fn ball_mesh() -> serde_json::Value {
+    json!(["ProceduralMesh", {"$id": "ball", "generator": "sphere"}])
+}
+
+fn on_ball() -> serde_json::Value {
+    json!(["Prop", {"mesh": "ball"}])
+}
+
 #[test]
-fn a_prop_whose_mesh_is_not_drawn_restarts_the_world() {
+fn a_prop_on_a_mesh_no_prop_draws_applies_in_place() {
     crate::test_support::isolate_state_dir();
     let tree = concinnity_testing::TempTree::new();
     let path = tree.path().join("world.jsonl");
-    let ball = json!(["ProceduralMesh", {"$id": "ball", "generator": "sphere"}]);
-    let on_ball = json!(["Prop", {"mesh": "ball"}]);
+    // A new mesh, and one the running world loaded that no prop draws.
+    for before in [
+        vec![box_mesh(), prop_at(1.0)],
+        vec![box_mesh(), ball_mesh(), prop_at(1.0)],
+    ] {
+        write(&path, &before);
+        let (mut world, mut reload, calls) = running_with_renderer(&path);
+        write(&path, &[box_mesh(), ball_mesh(), prop_at(1.0), on_ball()]);
+        assert!(reload.reload(&mut world, None).is_none());
+
+        assert!(
+            calls
+                .lock()
+                .calls
+                .iter()
+                .any(|c| matches!(c, Call::PlaceLiveMesh { vertices, .. } if *vertices > 0)),
+            "the ball's geometry is placed"
+        );
+        assert!(
+            replayed(&mut world)
+                .iter()
+                .any(|c| matches!(c, Call::AddMeshDraw { .. })),
+            "the new prop draws it"
+        );
+        assert_eq!(prop_xs(&world).len(), 2);
+    }
+}
+
+#[test]
+fn a_second_prop_on_a_mesh_added_live_copies_the_first() {
+    crate::test_support::isolate_state_dir();
+    let tree = concinnity_testing::TempTree::new();
+    let path = tree.path().join("world.jsonl");
     write(&path, &[box_mesh(), prop_at(1.0)]);
-    let (mut world, mut reload) = running_with_draws(&path);
-    // A new mesh is not loaded.
+    let (mut world, mut reload, _) = running_with_renderer(&path);
+    write(&path, &[box_mesh(), ball_mesh(), prop_at(1.0), on_ball()]);
+    assert!(reload.reload(&mut world, None).is_none());
+    replayed(&mut world);
+
+    let second = json!(["Prop", {"mesh": "ball", "position": [5.0, 0.0, 0.0]}]);
     write(
         &path,
-        &[box_mesh(), ball.clone(), prop_at(1.0), on_ball.clone()],
+        &[box_mesh(), ball_mesh(), prop_at(1.0), on_ball(), second],
     );
-    assert!(reload.reload(&mut world, None).is_some());
+    assert!(reload.reload(&mut world, None).is_none());
+    assert!(
+        replayed(&mut world)
+            .iter()
+            .any(|c| matches!(c, Call::CloneStaticDrawObject { .. }))
+    );
+}
 
-    // A loaded mesh no running prop draws has no draws to copy.
-    write(&path, &[box_mesh(), ball.clone(), prop_at(1.0)]);
-    let (mut world, mut reload) = running_with_draws(&path);
-    write(&path, &[box_mesh(), ball, prop_at(1.0), on_ball]);
+#[test]
+fn an_added_material_is_loaded_past_the_running_ones() {
+    crate::test_support::isolate_state_dir();
+    let tree = concinnity_testing::TempTree::new();
+    let path = tree.path().join("world.jsonl");
+    let steel = json!(["Material", {"$id": "steel", "roughness": 0.4}]);
+    let glass =
+        json!(["Material", {"$id": "glass", "roughness": 0.1, "params": [1, 2, 0, 0, 0, 0, 0, 0]}]);
+    let glassy = json!(["Prop", {"mesh": "box", "material": "glass", "position": [2.0, 0.0, 0.0]}]);
+    write(&path, &[steel.clone(), box_mesh(), prop_at(1.0)]);
+    let (mut world, mut reload, _) = running_with_renderer(&path);
+    let loaded = world
+        .resource::<MaterialTable>()
+        .map_or(0, MaterialTable::len);
+
+    write(&path, &[steel, box_mesh(), prop_at(1.0), glass, glassy]);
+    assert!(reload.reload(&mut world, None).is_none());
+    assert_eq!(
+        world.resource::<MaterialTable>().map(MaterialTable::len),
+        Some(loaded + 1)
+    );
+    let glass = live_id(&reload, "glass");
+    let handle = draw::material_handle(&world, glass).expect("glass is loaded");
+    assert_eq!(handle.index(), loaded);
+    let calls = replayed(&mut world);
+    assert!(calls.iter().any(|c| matches!(
+        c,
+        Call::SetMaterialParams { row, params } if *row as usize == loaded + 1 && params[1].to_bits() == 2.0_f32.to_bits()
+    )));
+    assert!(
+        calls
+            .iter()
+            .any(|c| matches!(c, Call::SetDrawMaterial { .. })),
+        "the new prop draws with it"
+    );
+}
+
+#[test]
+fn a_resource_added_ahead_of_a_loaded_one_restarts_the_world() {
+    crate::test_support::isolate_state_dir();
+    let tree = concinnity_testing::TempTree::new();
+    let path = tree.path().join("world.jsonl");
+    write(&path, &[box_mesh(), prop_at(1.0)]);
+    let (mut world, mut reload, _) = running_with_renderer(&path);
+    write(&path, &[ball_mesh(), box_mesh(), prop_at(1.0), on_ball()]);
+    assert!(reload.reload(&mut world, None).is_some());
+}
+
+#[test]
+fn a_material_the_renderer_has_no_row_for_restarts_the_world() {
+    crate::test_support::isolate_state_dir();
+    let tree = concinnity_testing::TempTree::new();
+    let path = tree.path().join("world.jsonl");
+    write(&path, &[box_mesh(), prop_at(1.0)]);
+    let (mut world, mut reload, _) = running_with_renderer(&path);
+    world.remove_resource::<MaterialParamRows>();
+    write(
+        &path,
+        &[
+            box_mesh(),
+            prop_at(1.0),
+            json!(["Material", {"$id": "glass"}]),
+        ],
+    );
     assert!(reload.reload(&mut world, None).is_some());
 }
 
