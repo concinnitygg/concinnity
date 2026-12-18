@@ -58,6 +58,10 @@ These apply to every change. Each links to the full rule.
   ([Rust](docs/development/guidelines.md#rust))
 - No allocation on the per-frame path.
   ([Runtime code](docs/development/guidelines.md#runtime-code))
+- Every loop and recursion on the tick path has a bound that asset data cannot
+  lift. ([Runtime code](docs/development/guidelines.md#runtime-code))
+- Invariants are `const` asserts or `debug_assert!`, not `assert!`.
+  ([Runtime code](docs/development/guidelines.md#runtime-code))
 - No panics in runtime code; ask before adding one.
   ([Runtime code](docs/development/guidelines.md#runtime-code))
 - No new environment variables without approval.

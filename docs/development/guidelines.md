@@ -17,7 +17,8 @@ area in [internals](../internals/README.md); these apply everywhere.
 
 ## Code structure
 
-- Break code into small, logical, unit-testable pieces and small files.
+- Break code into small, logical, unit-testable pieces and small files. Keep
+  a function under about 100 lines.
 - Keep visibility narrow: private by default, `pub(crate)` only where another
   module uses it, `pub` only for the crate's real surface.
 - Prefer one shared implementation over near-copies. Fold duplicates together
@@ -34,6 +35,16 @@ Code that runs in an app, as opposed to tests, the cook or dev tools:
   later.
 - **No panics.** Return an error, skip the work, or clamp the value. A panic
   that seems truly necessary needs the maintainer's agreement first.
+- **Bounded work per tick.** Every `loop`, `while` and recursion that runs
+  each tick ends within a bound you can name: a constant, the length of a
+  collection the engine sized, or an explicit budget. A bound that comes from
+  an asset (a count, an interval, a nesting depth) is capped by the cook and
+  checked again at load. Recurse only under such a cap; otherwise use an
+  explicit stack.
+- **Checked invariants.** Check what the compiler can with
+  `const _: () = assert!(...)`. Check the rest with `debug_assert!`, and
+  handle a failure in release by skipping, clamping or returning an error.
+  A plain `assert!` is a panic.
 - **No new environment variables** without the maintainer's approval.
   Configuration belongs in assets, settings, or launch arguments.
 - **Decode defensively.** A blob is bytes the process did not produce. Use
