@@ -134,8 +134,8 @@ pub fn spawn_skinned_from_template(
 /// due, in frame scratch, for the caller to spawn.
 ///
 /// A spawner emits one copy per whole `interval` elapsed (so a long frame that
-/// crosses several intervals catches up), at the spawner entity's own
-/// Transform. A non-positive interval is inert (never spawns). A zero
+/// crosses several intervals catches up), up to [`Spawner::MAX_PER_TICK`], at
+/// the spawner entity's own Transform. A non-positive interval is inert (never spawns). A zero
 /// `lifetime` means the copy is not auto-removed; otherwise it carries that
 /// countdown.
 pub fn tick_spawners<'a>(ctx: &mut PipelineContext<'a>, dt: f32) -> FrameVec<'a, SpawnRequest> {
@@ -145,16 +145,7 @@ pub fn tick_spawners<'a>(ctx: &mut PipelineContext<'a>, dt: f32) -> FrameVec<'a,
     // copies are due). Every spawner could fire, so the reservation is exact.
     let mut fired = frame.vec::<(Entity, AssetId, f32, u32)>(ctx.query::<Spawner>().len());
     for (entity, spawner) in ctx.query_mut_with_entity::<Spawner>() {
-        if spawner.interval <= 0.0 {
-            continue;
-        }
-        spawner.elapsed += dt;
-        let mut count = 0;
-        while spawner.elapsed >= spawner.interval {
-            spawner.elapsed -= spawner.interval;
-            spawner.count += 1;
-            count += 1;
-        }
+        let count = spawner.advance(dt);
         if count > 0 {
             fired.push((entity, spawner.template, spawner.lifetime, count));
         }

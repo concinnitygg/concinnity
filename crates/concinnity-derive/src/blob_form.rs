@@ -3,7 +3,7 @@
 
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{Attribute, Data, DeriveInput, Fields, LitStr};
+use syn::{Attribute, Data, DeriveInput, ExprPath, Fields, LitStr};
 
 // The serde keys that leave the binary form as the type's plain fields.
 const PLAIN: &[&str] = &[
@@ -116,6 +116,24 @@ fn is_skipped(attrs: &[Attribute]) -> syn::Result<bool> {
                     ))
                 };
             }
+            if meta.path.is_ident("deserialize_with") {
+                let with = meta.value()?.parse::<LitStr>()?;
+                // Reads the plain field, refusing one nested too deeply.
+                let plain = with
+                    .parse::<ExprPath>()?
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|s| s.ident == "decode_nested");
+                return if plain {
+                    Ok(())
+                } else {
+                    Err(syn::Error::new_spanned(
+                        with,
+                        "BlobForm cannot see through `deserialize_with`; implement it by hand",
+                    ))
+                };
+            }
             if !PLAIN.iter().any(|key| meta.path.is_ident(key)) {
                 return Err(meta.error(
                     "BlobForm cannot see through this serde attribute; implement it by hand",
@@ -145,8 +163,11 @@ mod tests {
                 cached: Cache,
                 #[serde(with = "serde_bytes")]
                 a: Vec<u8>,
+                #[serde(deserialize_with = "crate::codec::decode_nested::<{ 4 }, _, _>")]
+                tree: Tree,
             }
         });
+        assert!(out.contains("field :: < Tree > (\"tree\")"), "{out}");
         let b = out.find("field :: < u32 > (\"b\")").expect("b");
         let a = out.find("field :: < Vec < u8 > > (\"a\")").expect("a");
         assert!(b < a, "{out}");

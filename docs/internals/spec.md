@@ -2293,7 +2293,10 @@ fires rather than failing. Each tick, behavior bodies evaluate against a read-on
 view of the world and append _effects_; effects apply after every body has run,
 so evaluation order is unobservable. Evaluation fans out across the job pool when
 the work measured on the previous tick predicts the fan-out will pay off;
-results are identical either way.
+results are identical either way. Nodes and expressions nest at most 32 levels
+(`Behavior::MAX_DEPTH`), which bounds the recursion: the cook rejects a deeper
+behavior, decoding one from a blob fails before it can exhaust the stack, and
+compiling one drops what lies past the limit.
 
 **Triggers:** start, tick, timer (interval, repeat), a variable changing, entering
 or exiting a trigger volume, interacting with an interactable prop, and being
@@ -2355,7 +2358,9 @@ dragging a setting that is not a slider) is a build error.
 
 ### 16.3 Spawning
 
-`Spawner` clones a template at an interval with a lifetime; behaviors and the
+`Spawner` clones a template at an interval with a lifetime. The cook rejects an
+interval under 0.01 seconds, and a spawner emits at most 16 copies a tick,
+dropping any more that were due. Behaviors and the
 API spawn and despawn by name. The spawn system drains spawn, despawn,
 reparent, and visibility requests before graphics each tick. Despawning removes
 the whole subtree and frees its GPU draw slots; hiding tags the entity hidden.

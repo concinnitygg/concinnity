@@ -25,6 +25,10 @@ use crate::ecs::{AnyAsset, AudioClipHandle, Ref};
 /// Timers, delays, and cooldowns freeze while a menu is open, like the rest of
 /// the world clock.
 ///
+/// Nodes and expressions nest at most 32 levels deep, counting each node and
+/// each expression inside another as one. Bind a long expression's parts with
+/// `let` to flatten it.
+///
 /// A `set_transform` node moves an entity: `entity` names it, and the optional
 /// `position`, `rotation_deg` (Euler degrees) and `scale` vectors replace
 /// those parts of its transform. It moves the [`Camera3D`](#camera3d) too, with
@@ -68,7 +72,12 @@ pub struct Behavior {
     /// World reads, resolved once per tick into a stable-ordered entity list.
     pub queries: Vec<BehaviorQuery>,
     /// The nodes run, in order, each time the behavior fires.
-    #[serde(rename = "do")]
+    // A node or expression at the limit may still hold a plain enum, such as a
+    // key name, which is the one level more.
+    #[serde(
+        rename = "do",
+        deserialize_with = "crate::codec::decode_nested::<{ Behavior::MAX_DEPTH + 1 }, _, _>"
+    )]
     pub body: Vec<BehaviorNode>,
     /// Fire at most once per run.
     pub once: bool,
@@ -547,6 +556,14 @@ pub enum BehaviorNode {
 }
 
 impl Behavior {
+    /// How deep nodes and expressions may nest: each node, and each expression
+    /// inside another or inside a node, is one level.
+    ///
+    /// Decoding, compiling and running a behavior recurse once per level, so
+    /// this is what bounds their stack. JSON text can hold it too: a nested
+    /// node takes three of the 128 levels `serde_json` reads.
+    pub const MAX_DEPTH: usize = 32;
+
     /// Whether any node plays an audio clip, so the runtime knows this
     /// behavior needs the audio system and its clip payloads cached.
     pub fn plays_sound(&self) -> bool {
@@ -811,6 +828,56 @@ mod tests {
         };
         assert!(behavior.saves_state());
         assert!(!behavior.plays_sound());
+    }
+
+    // A despawn whose target is `levels - 1` levels of expression, so the whole
+    // body nests `levels` deep.
+    fn nested(levels: usize) -> Behavior {
+        let target = (0..levels - 2).fold(BehaviorExpr::Held(InputKey::W), |e, _| {
+            BehaviorExpr::Not(Box::new(e))
+        });
+        Behavior {
+            body: alloc::vec![BehaviorNode::Despawn { target }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_body_at_the_depth_limit_loads() {
+        use crate::ecs::Component;
+        let def = nested(Behavior::MAX_DEPTH);
+        let bytes = postcard::to_allocvec(&def).expect("serialize");
+        let back = Behavior::from_baked(&bytes).expect("the limit itself loads");
+        assert_eq!(postcard::to_allocvec(&back).expect("serialize"), bytes);
+    }
+
+    // Bytes no cook writes: nested far past what any stack holds, so decoding
+    // has to stop on its own.
+    #[test]
+    fn a_body_nested_past_any_stack_fails_to_load() {
+        use crate::ecs::Component;
+        use alloc::string::ToString;
+        let marker = BehaviorExpr::Int(123_456);
+        let wrapped = BehaviorExpr::Not(Box::new(marker.clone()));
+        let marker_bytes = postcard::to_allocvec(&marker).expect("serialize");
+        let wrapped = postcard::to_allocvec(&wrapped).expect("serialize");
+        let opening = wrapped
+            .strip_suffix(marker_bytes.as_slice())
+            .expect("an expression encodes as its variant, then its operand");
+        let def = Behavior {
+            body: alloc::vec![BehaviorNode::Despawn { target: marker }],
+            ..Default::default()
+        };
+        let flat = postcard::to_allocvec(&def).expect("serialize");
+        let at = flat
+            .windows(marker_bytes.len())
+            .position(|w| w == marker_bytes)
+            .expect("the marker is in the body");
+        let deep = [&flat[..at], &opening.repeat(1_000_000), &flat[at..]].concat();
+
+        assert!(Behavior::from_baked(&flat).is_ok());
+        let err = Behavior::from_baked(&deep).expect_err("too deep to load");
+        assert!(err.to_string().contains("Behavior"), "{err}");
     }
 
     #[test]
