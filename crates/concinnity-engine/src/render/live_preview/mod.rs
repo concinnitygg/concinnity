@@ -12,14 +12,19 @@ pub mod shape;
 use alloc::vec::Vec;
 
 use crate::ecs::World;
+use crate::gfx::mesh_payload::Vertex;
 use crate::gfx::render_types::GpuMaterialParams;
 use crate::render::frame::ops::RenderOps;
 use crate::render::frame::queues::ActiveRenderQueues;
 
 /// The vertex and index bytes a world that takes live edits reserves at init
-/// for the meshes an edit adds: about half a million vertices and four million
-/// indices.
-pub const MESH_HEADROOM: (usize, usize) = (32 << 20, 16 << 20);
+/// for the meshes an edit adds: half a million vertices and four million
+/// indices. Whole vertices and indices, so the buffers stay a whole number of
+/// each for a geometry repack that reads them back.
+pub const MESH_HEADROOM: (usize, usize) = (
+    (1 << 19) * size_of::<Vertex>(),
+    (1 << 22) * size_of::<u32>(),
+);
 
 /// The material parameter rows a world that takes live edits reserves past its
 /// own materials' rows, one for each material an edit adds.
