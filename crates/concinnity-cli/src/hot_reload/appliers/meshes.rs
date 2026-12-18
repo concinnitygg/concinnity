@@ -22,7 +22,7 @@ use crate::hot_reload::state::DecodedMesh;
 
 pub(super) fn apply(edit: &mut Edit<'_>) -> Result<(), String> {
     let meshes = &mut *edit
-        .mesh_draws
+        .sources
         .as_mut()
         .ok_or("no renderer captured its draws")?
         .procedural;

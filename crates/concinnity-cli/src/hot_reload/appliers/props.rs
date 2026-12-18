@@ -1,23 +1,26 @@
 //! A `Prop`. An edit to its transform, its material or its view-distance
 //! cutoff applies to the running placement and its draws. An added prop draws
 //! by copying a running prop that shows the same mesh or model; one whose mesh
-//! no running prop draws has the mesh placed in the renderer's headroom for a
-//! draw of its own. A removed one retires its draws, unless another entry names
-//! it.
+//! or model no running prop draws has each mesh it shows placed in the
+//! renderer's headroom, for draws of its own. A removed one retires its draws,
+//! unless another entry names it.
 
 use concinnity_cook::authoring::registry::RegisteredType;
+use concinnity_cook::authoring::world::WorldJsonlAsset;
 use concinnity_core::math::SaturatingFrom;
-use concinnity_engine::components::{Children, ProceduralMesh, Prop, RenderHandle, Transform};
+use concinnity_engine::components::{
+    Children, Model, ProceduralMesh, Prop, RenderHandle, Transform,
+};
 use concinnity_engine::ecs::asset_id::AssetId;
-use concinnity_engine::ecs::{Entity, MaterialHandle, World};
+use concinnity_engine::ecs::{Entity, MaterialHandle, MeshHandle, World};
 use concinnity_engine::gfx::render_types::DrawIndex;
 use concinnity_engine::render::backend::LiveMesh;
 use concinnity_engine::render::live_preview::draw::{self, DrawMaterial};
-use concinnity_engine::render::live_preview::placement;
+use concinnity_engine::render::live_preview::placement::{self, DrawnPart};
 use concinnity_engine::resource::{MaterialNames, MeshSources};
 
-use super::mesh_draws::NewMesh;
-use super::{Addition, Edit, Removal, changed_fields, meshes, names};
+use super::sources::NewMesh;
+use super::{Addition, Edit, LiveIds, Removal, changed_fields, meshes, names};
 use crate::hot_reload::world_diff::is_anonymous;
 
 const TRANSFORM: [&str; 3] = ["position", "rotation_deg", "scale"];
@@ -84,66 +87,140 @@ pub(super) fn add(add: &mut Addition<'_>) -> Result<(), String> {
     let Some(template) = placement::template(add.world, &prop) else {
         return add_drawing(add, &prop);
     };
+    let copies = draws_of(add.world, template).len();
+    reserve_draws(add, copies)?;
     let (_, entity) = placement::add_prop(add.world, &prop, template, Some(add.live_id))
         .map_err(|e| e.to_string())?;
-    if let Some(mesh_draws) = add.mesh_draws.as_mut() {
-        mesh_draws.copy(&draws_of(add.world, template), &draws_of(add.world, entity));
+    *add.queued_draws += copies;
+    if let Some(sources) = add.sources.as_mut() {
+        sources.copy(&draws_of(add.world, template), &draws_of(add.world, entity));
     }
     Ok(())
 }
 
-// Add `prop`, whose mesh no running prop draws: the mesh as the save compiled
-// it is placed in the renderer's headroom, and the prop draws it.
+// Add `prop`, whose mesh or model no running prop draws: each mesh it draws,
+// as the save compiled it, is placed in the renderer's headroom, and the prop
+// draws them.
 fn add_drawing(add: &mut Addition<'_>, prop: &Prop) -> Result<(), String> {
-    if prop.model.is_some() {
-        return Err("no running prop draws its model".to_string());
-    }
-    let handle = prop.mesh.ok_or("it draws no mesh")?;
-    // Asked before the mesh is placed, so a refusal leaves the headroom as it was.
-    placement::check_drawing(add.world, prop, Some(add.live_id)).map_err(|e| e.to_string())?;
-    let geometry = meshes::compiled(add.built, add.assets, handle)?;
+    let parts = parts(add.built, add.built_id, prop)?;
+    // Asked before any mesh is placed, so a refusal leaves the headroom as it was.
+    placement::check_drawing(
+        add.world,
+        prop,
+        parts.iter().map(|part| part.material),
+        Some(add.live_id),
+    )
+    .map_err(|e| e.to_string())?;
+    let geometry = parts
+        .iter()
+        .map(|part| meshes::compiled(add.built, add.assets, part.mesh))
+        .collect::<Result<Vec<_>, _>>()?;
+    reserve_draws(add, parts.len())?;
     let backend = crate::api::handoff::render_handoff(add.world)
         .backend
-        .ok_or("no renderer to take its mesh")?;
-    if backend
-        .scene()
-        .is_some_and(|scene| scene.draw.runtime_reserve_full())
-    {
-        return Err("the renderer has no draw left for it".to_string());
+        .ok_or("no renderer to take its meshes")?;
+    let mut drawn = Vec::with_capacity(parts.len());
+    for (part, geometry) in parts.iter().zip(&geometry) {
+        let mesh = backend
+            .place_live_mesh(LiveMesh {
+                verts: &geometry.vertices,
+                idxs: &geometry.indices,
+                lod_alternates: &geometry.lod_alternates,
+            })
+            .map_err(|e| format!("its mesh does not fit: {e}"))?;
+        drawn.push(DrawnPart {
+            mesh,
+            material: part.material,
+        });
     }
-    let placed = backend
-        .place_live_mesh(LiveMesh {
-            verts: &geometry.vertices,
-            idxs: &geometry.indices,
-            lod_alternates: &geometry.lod_alternates,
-        })
-        .map_err(|e| format!("its mesh does not fit: {e}"))?;
-    let (_, entity) = placement::add_prop_drawing(add.world, prop, placed, Some(add.live_id))
+    let (_, entity) = placement::add_prop_drawing(add.world, prop, &drawn, Some(add.live_id))
         .map_err(|e| e.to_string())?;
-    if let Some(mesh_draws) = add.mesh_draws.as_mut() {
-        let asset = &add.assets[geometry.entry];
-        let declared = AssetId(u32::saturating_from(geometry.entry));
-        let source = match asset.asset_type {
-            RegisteredType::ProceduralMesh => add
-                .live_ids
-                .component::<ProceduralMesh>(add.built, declared)
-                .map(|args| NewMesh::Procedural {
-                    name: asset.id.clone(),
-                    args,
-                }),
-            _ => add
-                .built
-                .resource::<MeshSources>()
-                .and_then(|sources| sources.0.get(handle.index()))
-                .filter(|source| !source.source.is_empty())
-                .cloned()
-                .map(NewMesh::File),
-        };
-        if let Some(source) = source {
-            mesh_draws.track(source, draws_of(add.world, entity));
+    *add.queued_draws += drawn.len();
+    if let Some(sources) = add.sources.as_mut() {
+        for ((part, geometry), draw) in parts.iter().zip(&geometry).zip(draws_of(add.world, entity))
+        {
+            if let Some(source) = new_mesh(add.built, add.assets, add.live_ids, part.mesh, geometry)
+            {
+                sources.track(source, vec![draw]);
+            }
         }
     }
     Ok(())
+}
+
+// Whether the renderer's runtime reserve holds `draws` more beside those the
+// additions before this one in the save queued.
+fn reserve_draws(add: &mut Addition<'_>, draws: usize) -> Result<(), String> {
+    let wanted = *add.queued_draws + draws;
+    let full = crate::api::handoff::render_handoff(add.world)
+        .backend
+        .and_then(|backend| backend.scene())
+        .is_some_and(|scene| scene.draw.runtime_reserve_left() < wanted);
+    if full {
+        return Err("the renderer has no draws left for it".to_string());
+    }
+    Ok(())
+}
+
+// One mesh a prop added with draws of its own shows, and its material.
+struct Part {
+    mesh: MeshHandle,
+    material: Option<MaterialHandle>,
+}
+
+// What `prop`, the saved entry `built_id` of `built`, draws: its mesh under its
+// material, or each sub-mesh of its model under the sub-mesh's.
+fn parts(built: &World, built_id: AssetId, prop: &Prop) -> Result<Vec<Part>, String> {
+    if prop.model.is_none() {
+        let mesh = prop.mesh.ok_or("it draws no mesh")?;
+        return Ok(vec![Part {
+            mesh,
+            material: prop.material,
+        }]);
+    }
+    // The prop as compiled names its model by the compiled world's id.
+    let model = built
+        .get_by_id::<Prop>(built_id)
+        .and_then(|p| p.model)
+        .and_then(|model| built.get_by_id::<Model>(model.id()))
+        .ok_or("the saved world has no such model")?;
+    model
+        .meshes
+        .iter()
+        .map(|sub| {
+            Ok(Part {
+                mesh: sub.mesh.ok_or("a part of its model has no mesh")?,
+                material: sub.material,
+            })
+        })
+        .collect()
+}
+
+// Where the geometry of `handle`, which a draw added live shows, comes from,
+// so a later reload of it reaches that draw.
+fn new_mesh(
+    built: &World,
+    assets: &[WorldJsonlAsset],
+    live_ids: LiveIds<'_>,
+    handle: MeshHandle,
+    geometry: &meshes::Geometry,
+) -> Option<NewMesh> {
+    let asset = &assets[geometry.entry];
+    let declared = AssetId(u32::saturating_from(geometry.entry));
+    match asset.asset_type {
+        RegisteredType::ProceduralMesh => live_ids
+            .component::<ProceduralMesh>(built, declared)
+            .map(|args| NewMesh::Procedural {
+                name: asset.id.clone(),
+                args,
+            }),
+        _ => built
+            .resource::<MeshSources>()
+            .and_then(|sources| sources.0.get(handle.index()))
+            .filter(|source| !source.source.is_empty())
+            .cloned()
+            .map(NewMesh::File),
+    }
 }
 
 pub(super) fn remove(removal: &mut Removal<'_>) -> Result<(), String> {
@@ -171,8 +248,8 @@ pub(super) fn remove(removal: &mut Removal<'_>) -> Result<(), String> {
         return Err("other placements are parented to it".to_string());
     }
     let retired = placement::remove(removal.world, entity).map_err(|e| e.to_string())?;
-    if let Some(mesh_draws) = removal.mesh_draws.as_mut() {
-        mesh_draws.forget(&retired);
+    if let Some(sources) = removal.sources.as_mut() {
+        sources.forget(&retired);
     }
     Ok(())
 }

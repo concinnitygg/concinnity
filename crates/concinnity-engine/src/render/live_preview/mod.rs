@@ -8,6 +8,7 @@ pub mod material;
 pub mod placement;
 pub mod planet;
 pub mod shape;
+pub mod texture;
 
 use alloc::vec::Vec;
 

@@ -12,9 +12,11 @@ use concinnity_engine::render::frame::queues::{
     ActiveDeviceCaps, ActiveRenderQueues, RenderQueues,
 };
 use concinnity_engine::render::live_preview::draw;
+use concinnity_engine::render::live_preview::texture::TexturePoolSlots;
 use concinnity_engine::render::material_params::MaterialParamRows;
 use concinnity_engine::render::slots::render_slots::RenderSlots;
-use concinnity_engine::resource::MaterialTable;
+use concinnity_engine::render::world_load::source_maps::TextureNameSlots;
+use concinnity_engine::resource::{MaterialTable, TextureTable};
 use concinnity_host::thread::ThreadBound;
 use concinnity_runtime::ActiveRenderBackend;
 use serde_json::json;
@@ -769,4 +771,149 @@ fn a_model_prop_added_ahead_of_its_model_takes_the_running_model() {
         .map(|renderer| renderer.model)
         .collect();
     assert_eq!(models, [kit, kit]);
+}
+
+// A prop on a model no running prop draws places each of the model's meshes
+// and draws them, one draw per sub-mesh.
+#[test]
+fn a_prop_on_a_new_model_applies_in_place() {
+    crate::test_support::isolate_state_dir();
+    let tree = concinnity_testing::TempTree::new();
+    let path = tree.path().join("world.jsonl");
+    write(&path, &[box_mesh(), prop_at(1.0)]);
+    let (mut world, mut reload, calls) = running_with_renderer(&path);
+    let model = json!(["Model", {"$id": "kit", "meshes": [
+        {"mesh": "box"},
+        {"mesh": "ball", "material": "steel"},
+    ]}]);
+    let steel = json!(["Material", {"$id": "steel", "roughness": 0.4}]);
+    let on_kit = json!(["Prop", {"model": "kit", "position": [3.0, 0.0, 0.0]}]);
+    write(
+        &path,
+        &[box_mesh(), prop_at(1.0), on_kit, model, ball_mesh(), steel],
+    );
+    assert!(reload.reload(&mut world, None).is_none());
+
+    let placed = calls
+        .lock()
+        .calls
+        .iter()
+        .filter(|c| matches!(c, Call::PlaceLiveMesh { .. }))
+        .count();
+    assert_eq!(placed, 2, "each sub-mesh's geometry is placed");
+    let draws = replayed(&mut world)
+        .iter()
+        .filter(|c| matches!(c, Call::AddMeshDraw { .. }))
+        .count();
+    assert_eq!(draws, 2, "one draw per sub-mesh");
+    let kit = live_id(&reload, "kit");
+    let models: Vec<_> = world
+        .query::<ModelRenderer>()
+        .map(|renderer| renderer.model)
+        .collect();
+    assert_eq!(models, [kit]);
+}
+
+fn brick() -> serde_json::Value {
+    json!(["Texture", {"$id": "brick", "generator": "brick", "resolution": 16}])
+}
+
+// An added texture goes to the pool slot past the loaded ones, ahead of the
+// material that samples it, even one declared before it.
+#[test]
+fn an_added_texture_is_sent_to_a_reserved_slot() {
+    crate::test_support::isolate_state_dir();
+    let tree = concinnity_testing::TempTree::new();
+    let path = tree.path().join("world.jsonl");
+    write(&path, &[box_mesh(), prop_at(1.0)]);
+    let (mut world, mut reload, calls) = running_with_renderer(&path);
+    let loaded = world
+        .resource::<TextureTable>()
+        .map_or(0, TextureTable::len);
+    world.insert_resource(TexturePoolSlots(loaded + 4));
+
+    let wall = json!(["Material", {"$id": "wall", "albedo": "brick"}]);
+    let walled = json!(["Prop", {"mesh": "box", "material": "wall", "position": [2.0, 0.0, 0.0]}]);
+    write(&path, &[box_mesh(), prop_at(1.0), wall, brick(), walled]);
+    assert!(reload.reload(&mut world, None).is_none());
+
+    assert!(
+        calls.lock().calls.iter().any(|c| matches!(
+            c,
+            Call::UpdateTextureSlot { slot, .. } if slot.index() == loaded
+        )),
+        "the image goes to the first reserved slot"
+    );
+    assert_eq!(
+        world.resource::<TextureTable>().map(TextureTable::len),
+        Some(loaded + 1)
+    );
+    let wall = live_id(&reload, "wall");
+    assert!(
+        draw::material(&world, wall).is_some(),
+        "the material samples it"
+    );
+}
+
+#[test]
+fn a_texture_with_no_slot_left_restarts_the_world() {
+    crate::test_support::isolate_state_dir();
+    let tree = concinnity_testing::TempTree::new();
+    let path = tree.path().join("world.jsonl");
+    write(&path, &[box_mesh(), prop_at(1.0)]);
+    let (mut world, mut reload, calls) = running_with_renderer(&path);
+    write(&path, &[box_mesh(), prop_at(1.0), brick()]);
+    assert!(reload.reload(&mut world, None).is_some());
+    assert!(
+        !calls
+            .lock()
+            .calls
+            .iter()
+            .any(|c| matches!(c, Call::UpdateTextureSlot { .. })),
+        "no image is sent"
+    );
+}
+
+// A file-backed texture added live joins the watcher's catalog at its slot, so
+// an edit to its file reloads it, and its name resolves for the render verbs.
+#[test]
+fn an_added_texture_is_registered_for_later_edits() {
+    crate::test_support::isolate_state_dir();
+    let tree = concinnity_testing::TempTree::new();
+    let path = tree.path().join("world.jsonl");
+    let png = tree.path().join("moss.png");
+    std::fs::write(
+        &png,
+        concinnity_testing::fixtures::png::solid(4, 4, [40, 120, 40, 255]),
+    )
+    .unwrap();
+    write(&path, &[box_mesh(), prop_at(1.0)]);
+    let (mut world, mut reload, _) = running_with_renderer(&path);
+    let loaded = world
+        .resource::<TextureTable>()
+        .map_or(0, TextureTable::len);
+    world.insert_resource(TexturePoolSlots(loaded + 4));
+    world.insert_resource(TextureNameSlots::default());
+
+    let moss = json!(["Texture", {"$id": "moss", "source": png.to_str().unwrap()}]);
+    let mossy = json!(["Material", {"$id": "mossy", "albedo": "moss"}]);
+    write(&path, &[box_mesh(), prop_at(1.0), moss, mossy]);
+    let (mut files, mut procedural, mut textures) = Default::default();
+    let sources = Sources {
+        files: &mut files,
+        procedural: &mut procedural,
+        textures: &mut textures,
+    };
+    assert!(reload.reload(&mut world, Some(sources)).is_none());
+
+    let entries: Vec<_> = textures
+        .entries
+        .iter()
+        .map(|e| (e.source.as_str(), e.slot))
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].0.ends_with("moss.png"), "{entries:?}");
+    assert_eq!(entries[0].1, loaded);
+    let names = world.resource::<TextureNameSlots>().unwrap();
+    assert_eq!(names.0.get(&live_id(&reload, "moss")), Some(&loaded));
 }

@@ -4,8 +4,9 @@
 //! cutoff are then written onto the copies. A removed prop's draw slots are
 //! retired and it is despawned with its descendants.
 //!
-//! A prop whose mesh no running prop draws draws a mesh placed for it in the
-//! renderer's headroom instead, through a draw of its own.
+//! A prop whose mesh or model no running prop draws draws meshes placed for it
+//! in the renderer's headroom instead, through draws of its own: one for a
+//! mesh, one per sub-mesh for a model.
 //!
 //! A copied draw is never culled, and a backend that cannot reuse the slots the
 //! world was built with leaves a removed prop's slots idle.
@@ -20,7 +21,7 @@ use crate::components::{
     Transform,
 };
 use crate::ecs::asset_id::AssetId;
-use crate::ecs::{Entity, World, decompose};
+use crate::ecs::{Entity, MaterialHandle, World, decompose};
 use crate::gfx::render_types::DrawIndex;
 use crate::render::backend::{MeshDraw, PlacedMesh};
 use crate::render::frame::queues::{ActiveRenderQueues, RenderQueues};
@@ -47,8 +48,6 @@ pub enum PlacementError {
     CannotRewrite,
     /// The id already names a live entity, or no id is left to mint.
     IdTaken,
-    /// The prop draws a Model, whose sub-meshes are not placed live.
-    Model,
 }
 
 impl fmt::Display for PlacementError {
@@ -62,7 +61,6 @@ impl fmt::Display for PlacementError {
             Self::OtherPass => "its material draws in another pass",
             Self::CannotRewrite => "the renderer cannot rewrite its draws",
             Self::IdTaken => "its id is taken",
-            Self::Model => "it draws a model",
         })
     }
 }
@@ -131,9 +129,22 @@ pub fn add_prop(
     Ok((id, entity))
 }
 
-/// Whether `prop` can be added live as `id` drawing a mesh of its own, the
-/// checks [`add_prop_drawing`] makes: ask before placing its mesh, so a refusal
-/// leaves the headroom untouched.
+/// One part of a prop drawing meshes of its own: a mesh
+/// [`DrawStreaming::place_live_mesh`](crate::render::backend::DrawStreaming::place_live_mesh)
+/// placed, and the material it draws with. A prop drawing a mesh has one part
+/// under its own material; one drawing a model has a part per sub-mesh, under
+/// the sub-mesh's.
+#[derive(Debug, Clone)]
+pub struct DrawnPart {
+    /// The placed geometry.
+    pub mesh: PlacedMesh,
+    /// The material it draws with; `None` draws the default.
+    pub material: Option<MaterialHandle>,
+}
+
+/// Whether `prop` can be added live as `id` drawing meshes of its own under
+/// `materials`, one per part, the checks [`add_prop_drawing`] makes: ask
+/// before placing its meshes, so a refusal leaves the headroom untouched.
 ///
 /// # Errors
 ///
@@ -141,16 +152,20 @@ pub fn add_prop(
 pub fn check_drawing(
     world: &World,
     prop: &Prop,
+    materials: impl IntoIterator<Item = Option<MaterialHandle>>,
     id: Option<AssetId>,
 ) -> Result<(), PlacementError> {
-    drawing_material(world, prop, id).map(|_| ())
+    check_placeable(world, prop, id)?;
+    for material in materials {
+        drawing_material(world, material)?;
+    }
+    Ok(())
 }
 
-/// Add `prop` to the running world, drawing `mesh`, which
-/// [`DrawStreaming::place_live_mesh`](crate::render::backend::DrawStreaming::place_live_mesh)
-/// placed, with the prop's own material and view-distance cutoff. Identify it
-/// as `id`, or a freshly minted id when `None`. Nothing is touched when it is
-/// refused; [`check_drawing`] asks the same before the mesh is placed.
+/// Add `prop` to the running world drawing `parts`, a draw for each under the
+/// part's material and the prop's view-distance cutoff. Identify it as `id`,
+/// or a freshly minted id when `None`. Nothing is touched when it is refused;
+/// [`check_drawing`] asks the same before the meshes are placed.
 ///
 /// # Errors
 ///
@@ -158,27 +173,39 @@ pub fn check_drawing(
 pub fn add_prop_drawing(
     world: &mut World,
     prop: &Prop,
-    mesh: PlacedMesh,
+    parts: &[DrawnPart],
     id: Option<AssetId>,
 ) -> Result<(AssetId, Entity), PlacementError> {
-    let entry = drawing_material(world, prop, id)?.entry();
+    check_placeable(world, prop, id)?;
+    let draws = parts
+        .iter()
+        .map(|part| {
+            let entry = drawing_material(world, part.material)?.entry();
+            Ok(MeshDraw {
+                mesh: part.mesh.clone(),
+                model: [[0.0; 4]; 4],
+                texture_slot: entry.albedo_slot,
+                normal_map_slot: entry.normal_map_slot,
+                material: entry.uniforms,
+                shader_bucket: entry.shader_bucket,
+                cull_distance: prop.cull_distance,
+            })
+        })
+        .collect::<Result<Vec<_>, PlacementError>>()?;
     spawn(world, prop, id, |queues, model| {
-        let draw = MeshDraw {
-            mesh,
-            model,
-            texture_slot: entry.albedo_slot,
-            normal_map_slot: entry.normal_map_slot,
-            material: entry.uniforms,
-            shader_bucket: entry.shader_bucket,
-            cull_distance: prop.cull_distance,
-        };
-        let dst = queues.slots.allocate_draw();
-        queues.ops.record_fallible(move |backend| {
-            backend
-                .add_mesh_draw(&draw, dst)
-                .map_err(|e| e.context(format_args!("live prop: draw {}", dst.slot())))
-        });
-        [dst.slot()].into_iter().collect()
+        draws
+            .into_iter()
+            .map(|mut draw| {
+                draw.model = model;
+                let dst = queues.slots.allocate_draw();
+                queues.ops.record_fallible(move |backend| {
+                    backend
+                        .add_mesh_draw(&draw, dst)
+                        .map_err(|e| e.context(format_args!("live prop: draw {}", dst.slot())))
+                });
+                dst.slot()
+            })
+            .collect()
     })
 }
 
@@ -230,22 +257,16 @@ fn check_placeable(world: &World, prop: &Prop, id: Option<AssetId>) -> Result<()
     Ok(())
 }
 
-// The material `prop` draws with when added live with a mesh of its own. A
-// runtime draw reaches only the passes every draw takes: the backends gather
+// The material a part of a prop added live with meshes of its own draws with.
+// A runtime draw reaches only the passes every draw takes: the backends gather
 // see-through glass once at startup and route ground-shading Shaders by the
 // loaded ones, so a material needing either is refused. A transparent one that
 // is not see-through is routed like an opaque one, so a runtime draw takes it.
 fn drawing_material(
     world: &World,
-    prop: &Prop,
-    id: Option<AssetId>,
+    material: Option<MaterialHandle>,
 ) -> Result<draw::DrawMaterial, PlacementError> {
-    check_placeable(world, prop, id)?;
-    if prop.model.is_some() {
-        return Err(PlacementError::Model);
-    }
-    let material =
-        draw::material_of(world, prop.material).ok_or(PlacementError::UnknownMaterial)?;
+    let material = draw::material_of(world, material).ok_or(PlacementError::UnknownMaterial)?;
     if !material.plain_pass() {
         return Err(PlacementError::OtherPass);
     }

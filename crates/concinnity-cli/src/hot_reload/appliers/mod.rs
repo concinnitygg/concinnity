@@ -5,10 +5,12 @@
 
 mod lights;
 mod materials;
-mod mesh_draws;
 mod meshes;
+mod models;
 mod props;
+mod sources;
 mod stories;
+mod textures;
 
 #[cfg(test)]
 mod tests;
@@ -20,7 +22,7 @@ use concinnity_engine::ecs::asset_fields::AssetFields;
 use concinnity_engine::ecs::asset_id::AssetId;
 use concinnity_engine::ecs::{ComponentSlot, World};
 
-pub(super) use mesh_draws::MeshDraws;
+pub(super) use sources::Sources;
 
 /// The running world's asset id for each saved entry, by its id in the world
 /// the save compiled, which is its position. The two differ once an entry is
@@ -69,7 +71,7 @@ pub(super) struct Edit<'a> {
     /// Every entry as saved.
     pub(super) assets: &'a [WorldJsonlAsset],
     /// Which draws show each mesh, when the renderer captured them.
-    pub(super) mesh_draws: Option<MeshDraws<'a>>,
+    pub(super) sources: Option<Sources<'a>>,
 }
 
 /// One added entry.
@@ -84,7 +86,10 @@ pub(super) struct Addition<'a> {
     pub(super) live_ids: LiveIds<'a>,
     /// Every entry as saved.
     pub(super) assets: &'a [WorldJsonlAsset],
-    pub(super) mesh_draws: Option<MeshDraws<'a>>,
+    pub(super) sources: Option<Sources<'a>>,
+    /// The draws the additions before it in this save queued, which the
+    /// renderer's runtime reserve does not count until they replay.
+    pub(super) queued_draws: &'a mut usize,
 }
 
 impl Addition<'_> {
@@ -102,7 +107,7 @@ pub(super) struct Removal<'a> {
     pub(super) old: &'a WorldJsonlAsset,
     /// Every entry as saved.
     pub(super) assets: &'a [WorldJsonlAsset],
-    pub(super) mesh_draws: Option<MeshDraws<'a>>,
+    pub(super) sources: Option<Sources<'a>>,
 }
 
 /// Apply one edited entry, or say why it cannot be applied.
@@ -164,6 +169,8 @@ const APPLIERS: &[(RegisteredType, Appliers)] = &[
     ),
     (RegisteredType::Mesh, adds(meshes::add)),
     (RegisteredType::File, adds(meshes::add)),
+    (RegisteredType::Texture, adds(textures::add)),
+    (RegisteredType::Model, adds(models::add)),
     (RegisteredType::Story, edits(stories::apply)),
 ];
 
