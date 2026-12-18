@@ -16,13 +16,15 @@ use crate::simulation::behavior::{Effect, Val, position};
 use concinnity_core::math::SaturatingFrom;
 
 impl BehaviorSystem {
-    // Land one body's effects. Returns whether a `save` was requested.
+    // Land one body's effects. `captured` holds the binding frames their
+    // `after` effects name. Returns whether a `save` was requested.
     pub(super) fn apply(
         &mut self,
         ctx: &mut PipelineContext<'_>,
         i: usize,
         entity: Option<Entity>,
         effects: impl Iterator<Item = Effect>,
+        captured: &[Option<Val>],
     ) -> bool {
         let mut save_requested = false;
         for effect in effects {
@@ -52,8 +54,13 @@ impl BehaviorSystem {
                 Effect::After {
                     node,
                     seconds,
-                    bindings,
+                    frame,
                 } => {
+                    // The frame moves into a buffer a finished resume handed
+                    // back, so a steady stream of deferrals allocates nothing.
+                    let mut bindings = self.spare_frames.pop().unwrap_or_default();
+                    bindings.clear();
+                    bindings.extend_from_slice(captured.get(frame).unwrap_or_default());
                     // A non-positive wait would run the block on the next tick
                     // rather than this one, which reads as a bug rather than as
                     // "immediately"; the countdown handles it either way, so it
@@ -213,7 +220,13 @@ mod tests {
         entity: Entity,
         effects: Vec<Effect>,
     ) -> bool {
-        sys.apply(&mut world.context(), 0, Some(entity), effects.into_iter())
+        sys.apply(
+            &mut world.context(),
+            0,
+            Some(entity),
+            effects.into_iter(),
+            &[],
+        )
     }
 
     fn sent<E: 'static>(world: &mut World) -> usize {
@@ -257,6 +270,7 @@ mod tests {
                 add: false,
             }]
             .into_iter(),
+            &[],
         );
         assert_eq!(local(&sys), Val::Int(3));
 
