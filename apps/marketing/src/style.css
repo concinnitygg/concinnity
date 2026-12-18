@@ -1029,6 +1029,25 @@ h3 {
   margin-top: 14px;
 }
 
+.policy ul {
+  margin-top: 14px;
+  padding-left: 1.4em;
+  list-style: disc;
+}
+
+.policy li + li {
+  margin-top: 10px;
+}
+
+.policy ul + p {
+  margin-top: 14px;
+}
+
+.policy code {
+  font-size: 0.9em;
+  color: var(--text);
+}
+
 .policy a {
   color: var(--accent-bright);
 }
