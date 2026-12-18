@@ -48,6 +48,9 @@ Correctness first, then the rules.
 - Builds, passes tests, lints with no warnings; no new `#[allow]` without a
   reason.
 - No allocation on the per-frame path.
+- Every new loop or recursion on the tick path has a bound that asset data
+  cannot lift.
+- New invariants are `const` asserts or `debug_assert!`, not `assert!`.
 - No new panics in runtime code (`unwrap`, `expect`, indexing that can go out
   of bounds, `panic!`).
 - No new environment variables.
