@@ -37,6 +37,8 @@ use crate::world_builder::Diagnostic;
 pub use shader::is_shader_extension;
 use std::collections::HashSet;
 pub(crate) mod shape;
+/// `Spawner` argument checks.
+pub(crate) mod spawner;
 /// `Terrain` argument checks.
 pub(crate) mod terrain;
 /// `TextLabel` argument checks.
@@ -79,6 +81,7 @@ fn check_authored_asset(
             physics::warn_prop_body(name, args);
             audio::check_prop_body(name, args)
         }
+        RegisteredType::Spawner => spawner::check(name, args),
         RegisteredType::TextLabel => text_label::check(name, args),
         RegisteredType::Screenshot => screenshot::check(name, args),
         _ => Ok(()),

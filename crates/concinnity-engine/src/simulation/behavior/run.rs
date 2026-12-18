@@ -180,6 +180,8 @@ pub struct SpawnEffect {
     pub lifetime: Option<f32>,
 }
 
+// Recurses once per level of `expr`, which `compile` holds to
+// `Behavior::MAX_DEPTH`; `exec_node` recurses under the same cap.
 fn eval(expr: &CExpr, view: &View<'_>) -> Option<Val> {
     match expr {
         CExpr::Lit(v) => Some(*v),

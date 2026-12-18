@@ -15,7 +15,7 @@
 use crate::world_builder::Diagnostic;
 use serde_json::Value;
 
-use concinnity_engine::components::{InputKey, SceneTransition};
+use concinnity_engine::components::{Behavior, InputKey, SceneTransition};
 
 use crate::authoring::registry::{RegisteredType, ScopeResolution};
 use crate::check::fault::{Fault, Locate, Step, field};
@@ -110,9 +110,28 @@ struct Scope<'a> {
     // `let`, `for_each`, and `spawn` bindings, innermost last.
     bindings: Vec<(&'a str, Ty)>,
     vars: &'a DeclaredVars,
+    // Nodes and expressions open around the one being checked.
+    depth: usize,
+    // The check stopped at one nested past the limit.
+    too_deep: bool,
 }
 
 impl Scope<'_> {
+    // Open one more node or expression, or fail at the nesting limit. `body`
+    // words the complaint, so the labels added on the way out do not pile up.
+    fn enter(&mut self) -> Result<(), Fault> {
+        if self.depth >= Behavior::MAX_DEPTH {
+            self.too_deep = true;
+            return Err(Fault::new("nests too deeply"));
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
+    fn leave(&mut self) {
+        self.depth -= 1;
+    }
+
     fn local(&self, name: &str) -> Option<Ty> {
         self.locals
             .iter()
@@ -311,8 +330,20 @@ fn body(args: &Value, vars: &DeclaredVars) -> Result<(), Fault> {
         queries,
         bindings: Vec::new(),
         vars,
+        depth: 0,
+        too_deep: false,
     };
-    check_nodes(args.get("do"), &mut scope).at_field("do")
+    let mut checked = check_nodes(args.get("do"), &mut scope).at_field("do");
+    if scope.too_deep
+        && let Err(fault) = &mut checked
+    {
+        fault.message = format!(
+            "nodes and expressions nest more than {} levels deep; bind the inner parts of an \
+             expression with `let`, or split the behavior",
+            Behavior::MAX_DEPTH
+        );
+    }
+    checked
 }
 
 fn check_nodes<'a>(nodes: Option<&'a Value>, scope: &mut Scope<'a>) -> Result<(), Fault> {
@@ -334,7 +365,10 @@ fn check_node<'a>(node: &'a Value, scope: &mut Scope<'a>) -> Result<(), Fault> {
     // An unrecognized verb is located under itself too, which addresses nothing
     // in particular -- resolving a location falls back to the nearest place that
     // does, which is the node.
-    check_verb(verb, body, scope).at_field(verb)
+    scope.enter()?;
+    let checked = check_verb(verb, body, scope).at_field(verb);
+    scope.leave();
+    checked
 }
 
 fn check_verb<'a>(verb: &str, body: &'a Value, scope: &mut Scope<'a>) -> Result<(), Fault> {
@@ -466,7 +500,7 @@ fn check_verb<'a>(verb: &str, body: &'a Value, scope: &mut Scope<'a>) -> Result<
 }
 
 // Check an expression against an expected type.
-fn expect(expr: Option<&Value>, want: Ty, what: &str, scope: &Scope<'_>) -> Result<(), Fault> {
+fn expect(expr: Option<&Value>, want: Ty, what: &str, scope: &mut Scope<'_>) -> Result<(), Fault> {
     let got = expr_ty(expr, scope).map_err(|f| f.about(what))?;
     if got != want {
         return Err(Fault::new(format!(
@@ -481,7 +515,7 @@ fn expect(expr: Option<&Value>, want: Ty, what: &str, scope: &Scope<'_>) -> Resu
 // A point operand: a vector, or an entity whose position stands in for one.
 // Every spatial expression takes its point this way, so `self` and a literal
 // vector both read.
-fn expect_point(expr: Option<&Value>, what: &str, scope: &Scope<'_>) -> Result<(), Fault> {
+fn expect_point(expr: Option<&Value>, what: &str, scope: &mut Scope<'_>) -> Result<(), Fault> {
     let got = expr_ty(expr, scope).map_err(|f| f.about(what))?;
     if got != Ty::Vec3 && got != Ty::Entity {
         return Err(Fault::new(format!(
@@ -492,10 +526,17 @@ fn expect_point(expr: Option<&Value>, what: &str, scope: &Scope<'_>) -> Result<(
     Ok(())
 }
 
-fn expr_ty(expr: Option<&Value>, scope: &Scope<'_>) -> Result<Ty, Fault> {
+fn expr_ty(expr: Option<&Value>, scope: &mut Scope<'_>) -> Result<Ty, Fault> {
     let Some(expr) = expr else {
         return Err(Fault::new("is missing"));
     };
+    scope.enter()?;
+    let ty = present_expr_ty(expr, scope);
+    scope.leave();
+    ty
+}
+
+fn present_expr_ty(expr: &Value, scope: &mut Scope<'_>) -> Result<Ty, Fault> {
     // Unit variants serialize as bare strings.
     if let Some(word) = expr.as_str() {
         return match word {
@@ -764,6 +805,41 @@ mod tests {
                 Err(_) => field(s),
             })
             .collect()
+    }
+
+    // One node, then `levels - 1` levels of nested `not` ending in a literal.
+    fn nested_not(levels: usize) -> String {
+        let nots = levels - 2;
+        format!(
+            r#"{{"do":[{{"if":{{"cond":{}{{"bool":true}}{}}}}}]}}"#,
+            r#"{"not":"#.repeat(nots),
+            "}".repeat(nots)
+        )
+    }
+
+    // `levels` nested `if` nodes, the last one's condition a level of its own.
+    fn nested_if(levels: usize) -> String {
+        let ifs = levels - 1;
+        format!(
+            r#"{{"do":[{}{}]}}"#,
+            r#"{"if":{"cond":{"bool":true},"then":["#.repeat(ifs),
+            "]}}".repeat(ifs)
+        )
+    }
+
+    // Each shape at the limit passes and is text a parser reads; one level more
+    // is refused in a sentence of its own, whatever it is nested in.
+    #[test]
+    fn nesting_past_the_limit_is_rejected() {
+        for shape in [nested_not, nested_if] {
+            check_json(&shape(Behavior::MAX_DEPTH)).expect("the limit itself is allowed");
+            let err = check_json(&shape(Behavior::MAX_DEPTH + 1)).expect_err("past the limit");
+            assert!(
+                err.contains("'b'") && err.contains("nest more than 32 levels deep"),
+                "{err}"
+            );
+            assert!(!err.contains("operand"), "{err}");
+        }
     }
 
     #[test]

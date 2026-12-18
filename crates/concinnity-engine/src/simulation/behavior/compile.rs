@@ -21,6 +21,8 @@ struct Names<'a> {
     bindings: Vec<String>,
     // High-water mark of concurrently live bindings, which sizes the frame.
     peak: usize,
+    // Nodes and expressions open around the one being compiled.
+    depth: usize,
 }
 
 impl Names<'_> {
@@ -62,6 +64,9 @@ fn surviving_tag(name: &str) -> Option<u8> {
 
 /// Compile the behavior asset `id` against the world's shared variable table,
 /// interning any variable name it mentions that no `Variables` asset declared.
+///
+/// Anything nested past [`Behavior::MAX_DEPTH`] compiles to nothing, so running
+/// a program recurses no deeper than that.
 pub fn compile(id: Option<AssetId>, def: Behavior, vars: &mut VarTable) -> Program {
     let scope: Vec<u8> = def.scope.iter().filter_map(|c| surviving_tag(c)).collect();
     let local_names: Vec<String> = def.locals.iter().map(|l| l.name.clone()).collect();
@@ -88,6 +93,7 @@ pub fn compile(id: Option<AssetId>, def: Behavior, vars: &mut VarTable) -> Progr
         queries: &query_names,
         bindings: Vec::new(),
         peak: 0,
+        depth: 0,
     };
     let mut paths = Vec::new();
     let body = compile_nodes(
@@ -147,8 +153,24 @@ fn compile_nodes(
     out
 }
 
-#[expect(clippy::float_cmp, reason = "zero scale is an authored sentinel")]
 fn compile_node(
+    node: &BehaviorNode,
+    names: &mut Names<'_>,
+    vars: &mut VarTable,
+    path: &[TraceStep],
+    paths: &mut Vec<TracePath>,
+) -> COp {
+    if names.depth >= Behavior::MAX_DEPTH {
+        return COp::Never;
+    }
+    names.depth += 1;
+    let op = resolve_node(node, names, vars, path, paths);
+    names.depth -= 1;
+    op
+}
+
+#[expect(clippy::float_cmp, reason = "zero scale is an authored sentinel")]
+fn resolve_node(
     node: &BehaviorNode,
     names: &mut Names<'_>,
     vars: &mut VarTable,
@@ -268,6 +290,16 @@ fn compile_node(
 }
 
 fn compile_expr(expr: &BehaviorExpr, names: &mut Names<'_>, vars: &mut VarTable) -> CExpr {
+    if names.depth >= Behavior::MAX_DEPTH {
+        return CExpr::Never;
+    }
+    names.depth += 1;
+    let compiled = resolve_expr(expr, names, vars);
+    names.depth -= 1;
+    compiled
+}
+
+fn resolve_expr(expr: &BehaviorExpr, names: &mut Names<'_>, vars: &mut VarTable) -> CExpr {
     let binary =
         |a: &BehaviorExpr, b: &BehaviorExpr, names: &mut Names<'_>, vars: &mut VarTable| {
             (
@@ -445,6 +477,54 @@ mod tests {
     )]
     fn int(i: i32) -> Box<BehaviorExpr> {
         Box::new(BehaviorExpr::Int(i))
+    }
+
+    // How many levels an expression compiled to, and whether it ends in `Never`.
+    fn depth_of(mut e: &CExpr) -> (usize, bool) {
+        let mut levels = 1;
+        while let CExpr::Not(inner) = e {
+            e = inner;
+            levels += 1;
+        }
+        (levels, matches!(e, CExpr::Never))
+    }
+
+    // A behavior built in code skips the cook and the decoder, so this is what
+    // holds the evaluator to the limit.
+    #[test]
+    fn what_nests_past_the_limit_compiles_to_nothing() {
+        let nested = |nots: usize| {
+            (0..nots).fold(BehaviorExpr::Bool(true), |e, _| {
+                BehaviorExpr::Not(Box::new(e))
+            })
+        };
+        // The node is a level, and the literal another.
+        let nots = Behavior::MAX_DEPTH - 2;
+        assert_eq!(depth_of(&expr(nested(nots))), (nots + 1, false));
+        assert_eq!(depth_of(&expr(nested(nots + 1))), (nots + 2, true));
+
+        let mut body = Vec::new();
+        for _ in 0..Behavior::MAX_DEPTH + 5 {
+            body = vec![BehaviorNode::If {
+                cond: BehaviorExpr::Bool(true),
+                then: body,
+                otherwise: Vec::new(),
+            }];
+        }
+        let program = compiled(body);
+        let (mut levels, mut nodes) = (0, &program.body);
+        while let [
+            CNode {
+                op: COp::If { then, .. },
+                ..
+            },
+        ] = nodes.as_slice()
+        {
+            levels += 1;
+            nodes = then;
+        }
+        assert_eq!(levels, Behavior::MAX_DEPTH);
+        assert!(matches!(nodes.as_slice(), [CNode { op: COp::Never, .. }]));
     }
 
     // Compilation is total: the world checker has already rejected these, so a

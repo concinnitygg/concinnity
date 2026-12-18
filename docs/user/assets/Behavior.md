@@ -19,6 +19,10 @@ firing decision, which is made at fire time rather than after the delay.
 Timers, delays, and cooldowns freeze while a menu is open, like the rest of
 the world clock.
 
+Nodes and expressions nest at most 32 levels deep, counting each node and
+each expression inside another as one. Bind a long expression's parts with
+`let` to flatten it.
+
 A `set_transform` node moves an entity: `entity` names it, and the optional
 `position`, `rotation_deg` (Euler degrees) and `scale` vectors replace
 those parts of its transform. It moves the [`Camera3D`](Camera3D.md) too, with
