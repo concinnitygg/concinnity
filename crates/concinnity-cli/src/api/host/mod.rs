@@ -68,8 +68,18 @@ const TICK: Duration = Duration::from_millis(250);
 pub(in crate::api) enum Caller {
     /// The server's own page, which may install the tools a session needs.
     Console,
+    /// A worker of the page's prompt, looking at its own work.
+    Look,
     /// An MCP client, which installs nothing.
     Mcp,
+}
+
+impl Caller {
+    // Whether it may install the shader tools a session needs: the page's
+    // user asked for what a worker of their prompt does.
+    fn installs(self) -> bool {
+        matches!(self, Self::Console | Self::Look)
+    }
 }
 
 /// One `tools/call`, who made it, and where its result goes.
@@ -427,11 +437,12 @@ impl<S: FnMut(&SessionSpec) -> std::io::Result<Spawned>> Host<S> {
         // The page's plays and benchmarks show their cook in the window they
         // open in.
         asked.spec.loading = call.caller == Caller::Console && asked.spec.play;
+        asked.look = call.caller == Caller::Look;
         if let Err(missing) = self.ensure_tools(&asked.spec, call.caller, &status) {
             let error = format!("session-open: {}", missing.reason);
             status.failed(&error);
             let reply = match call.caller {
-                Caller::Console => error,
+                Caller::Console | Caller::Look => error,
                 Caller::Mcp => {
                     format!("{error}; ask the person to install it from the server's page")
                 }
@@ -451,7 +462,7 @@ impl<S: FnMut(&SessionSpec) -> std::io::Result<Spawned>> Host<S> {
         status: &Reporter,
     ) -> Result<(), MissingTool> {
         let webgpu = (self.defaults.graphics_api)(spec) == Platform::WebGpu;
-        let install = caller == Caller::Console && self.defaults.config.installs_tools();
+        let install = caller.installs() && self.defaults.config.installs_tools();
         (self.defaults.tools)(&self.defaults.vendoring, webgpu, install, status)
     }
 

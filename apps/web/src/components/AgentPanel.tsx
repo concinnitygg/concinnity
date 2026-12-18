@@ -3,7 +3,7 @@
 // run's status in a line over it.
 
 import { useState } from "react";
-import { worthShowing } from "../state/agent";
+import { previewBlocked, worthShowing } from "../state/agent";
 import { waitFor } from "../state/upload";
 import { useFeed } from "../state/context";
 import { useAgent } from "../views/useAgent";
@@ -46,6 +46,10 @@ export function AgentPanel() {
             run={shown}
             busy={agent.busy}
             undoBlocked={waitFor(null, uploads.busy)}
+            previews={{
+              open: (task) => void agent.preview(shown, task),
+              blocked: agent.previewing ? "Opening the preview" : previewBlocked(state.session),
+            }}
             onAnswer={(answer) => void agent.answer(shown, answer)}
             onStop={() => void agent.stop(shown)}
             onUndo={() => void agent.undo(shown)}

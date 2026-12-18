@@ -4,6 +4,8 @@
 //! Nothing here restates a tool: the name, the description, the read-only hint,
 //! and the input schema all come from its declaration.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Map, Value, json};
 
 use crate::api::verb::Tool;
@@ -57,6 +59,18 @@ pub(in crate::api) fn error_result(error: &str, fields: Value) -> Value {
     text_result(&Value::Object(reply).to_string(), true)
 }
 
+/// The result of a call that answers in pictures: `text`, then each of
+/// `pictures`, which are PNG files.
+pub(in crate::api) fn picture_result(text: &str, pictures: &[Vec<u8>]) -> Value {
+    let mut result = text_result(text, false);
+    if let Some(content) = result["content"].as_array_mut() {
+        content.extend(pictures.iter().map(
+            |png| json!({ "type": "image", "data": BASE64.encode(png), "mimeType": "image/png" }),
+        ));
+    }
+    result
+}
+
 /// A tool result carrying one text block.
 pub(in crate::api) fn text_result(text: &str, is_error: bool) -> Value {
     json!({
@@ -102,6 +116,19 @@ mod tests {
         assert_eq!(
             failed["content"][0]["text"],
             r#"{"ok":false,"error":"no dxc","code":"missing_tool"}"#
+        );
+    }
+
+    #[test]
+    fn pictures_follow_the_text_that_says_what_they_show() {
+        let seen = picture_result("a stall", &[b"png".to_vec()]);
+        assert_eq!(seen["isError"], json!(false));
+        assert_eq!(
+            seen["content"],
+            json!([
+                { "type": "text", "text": "a stall" },
+                { "type": "image", "data": "cG5n", "mimeType": "image/png" },
+            ])
         );
     }
 

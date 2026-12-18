@@ -5,13 +5,15 @@
 // for a log of runs.
 
 import { useState } from "react";
-import { askingAgent, isLive, liveLine, liveStep, resultDetail, resultLine, showsCards, type RunView } from "../state/agent";
+import { askingAgent, isLive, lineTask, liveLine, liveStep, resultDetail, resultLine, showsCards, type RunView } from "../state/agent";
+import { PreviewButton, type Previews } from "./PreviewButton";
 import { TaskCards } from "./TaskCards";
 
 export function RunStatus({
   run,
   busy,
   undoBlocked,
+  previews,
   onAnswer,
   onStop,
   onUndo,
@@ -22,6 +24,7 @@ export function RunStatus({
   busy: boolean;
   // Why Undo must wait, such as files on their way in.
   undoBlocked: string | null;
+  previews: Previews;
   onAnswer: (text: string) => void;
   onStop: () => void;
   onUndo: () => void;
@@ -29,11 +32,12 @@ export function RunStatus({
 }) {
   return (
     <>
-      {showsCards(run) && <TaskCards run={run} />}
+      {showsCards(run) && <TaskCards run={run} previews={previews} />}
       <Line
         run={run}
         busy={busy}
         undoBlocked={undoBlocked}
+        previews={previews}
         onAnswer={onAnswer}
         onStop={onStop}
         onUndo={onUndo}
@@ -48,6 +52,7 @@ function Line({
   run,
   busy,
   undoBlocked,
+  previews,
   onAnswer,
   onStop,
   onUndo,
@@ -56,6 +61,7 @@ function Line({
   run: RunView;
   busy: boolean;
   undoBlocked: string | null;
+  previews: Previews;
   onAnswer: (text: string) => void;
   onStop: () => void;
   onUndo: () => void;
@@ -65,12 +71,15 @@ function Line({
   if (asking?.asked) {
     return <Ask key={asking.asked.question} run={run} busy={busy} onAnswer={onAnswer} onStop={onStop} />;
   }
+  const task = lineTask(run);
+  const preview = task && <PreviewButton task={task} previews={previews} />;
   if (isLive(run.state)) {
     return (
       <div className={`strip is-${run.state}`} role="status" aria-label={run.prompt}>
         <span className="strip-pulse" aria-hidden="true" />
         <span className="strip-state">{liveLine(run)}</span>
         <span className="strip-text">{liveStep(run)}</span>
+        {preview}
         <button type="button" className="strip-button" disabled={busy} onClick={onStop}>
           Stop
         </button>
@@ -82,6 +91,7 @@ function Line({
       <span className="strip-text" title={resultDetail(run)}>
         {resultLine(run)}
       </span>
+      {preview}
       {run.undoable && (
         <button
           type="button"

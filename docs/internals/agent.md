@@ -14,24 +14,27 @@ checks, check and cook, undo, budget and the summary, is server code.
 
 ## Modules
 
-| Module    | Does                                                                                          |
-| --------- | --------------------------------------------------------------------------------------------- |
-| `adapter` | The agent program's protocol: a `Brief` to a command line, messages in, `Activity` values out. |
-| `process` | The running program: spawn with the session child's guard, read its output, kill its tree.    |
-| `locate`  | Finds the program (`PATH`, else the config's `claude_path`) and whether it is signed in.      |
-| `runner`  | One prompt on its own thread: drives the coordinator and each worker over one event channel.  |
-| `prompt`  | The prompt's state as the page sees it (`RunView`), its tasks, replans, summary and spend.    |
-| `run`     | One agent's state (`Run`, shown as a `TaskView`): steps, said text, question, claim, files.   |
-| `plan`    | The coordinator's plan and its checks, and which later task owns a part.                      |
-| `brief`   | What each agent is told: system text and first message.                                       |
-| `outline` | The project as the coordinator is first shown it.                                             |
-| `tools`   | The MCP tools each role is offered at `/agent`, and their handlers.                           |
-| `claim`   | What each live task holds, granted all or nothing.                                            |
-| `area`    | Area names and folders, and making a new area.                                                |
-| `scope`   | What any agent may write at all.                                                              |
-| `check`   | The server's check and cook after a task, and who each problem goes to.                       |
-| `journal` | Undo, by the files' contents.                                                                 |
-| `history` | Each project's past prompts and the decisions kept from them.                                 |
+| Module     | Does                                                                                           |
+| ---------- | ---------------------------------------------------------------------------------------------- |
+| `adapter`  | The agent program's protocol: a `Brief` to a command line, messages in, `Activity` values out. |
+| `process`  | The running program: spawn with the session child's guard, read its output, kill its tree.     |
+| `locate`   | Finds the program (`PATH`, else the config's `claude_path`) and whether it is signed in.       |
+| `runner`   | One prompt on its own thread: drives the coordinator and each worker over one event channel.   |
+| `prompt`   | The prompt's state as the page sees it (`RunView`), its tasks, replans, summary and spend.     |
+| `run`      | One agent's state (`Run`, shown as a `TaskView`): steps, said text, question, claim, files.    |
+| `plan`     | The coordinator's plan and its checks, and which later task owns a part.                       |
+| `brief`    | What each agent is told: system text and first message.                                        |
+| `outline`  | The project as the coordinator is first shown it.                                              |
+| `tools`    | The MCP tools each role is offered at `/agent`, and their handlers.                            |
+| `claim`    | What each live task holds, granted all or nothing.                                             |
+| `area`     | Area names and folders, and making a new area.                                                 |
+| `scope`    | What any agent may write at all.                                                               |
+| `check`    | The server's check and cook after a task, and who each problem goes to.                        |
+| `stage`    | The small world a task is previewed on, and copies of what its areas reference elsewhere.      |
+| `look`     | A worker's pictures of its own work, and the session they are drawn in.                        |
+| `sessions` | The host's sessions, called as the page calls them.                                            |
+| `journal`  | Undo, by the files' contents.                                                                  |
+| `history`  | Each project's past prompts and the decisions kept from them.                                  |
 
 ## A prompt, start to end
 
@@ -67,10 +70,10 @@ other's tools, and MCP clients see none of them. The runner also numbers each
 agent it starts, and drops anything a program that is no longer the live one
 still writes.
 
-| Role        | Server tools                              | Built-in tools                        |
-| ----------- | ----------------------------------------- | ------------------------------------- |
-| Coordinator | `docs`, `plan`, `ask`                     | `Read`, `Glob`, `Grep`                |
-| Worker      | `docs`, `claim`, `check`, `ask`, `done`   | `Read`, `Write`, `Edit`, `Glob`, `Grep` |
+| Role        | Server tools                                    | Built-in tools                          |
+| ----------- | ----------------------------------------------- | --------------------------------------- |
+| Coordinator | `docs`, `plan`, `ask`                           | `Read`, `Glob`, `Grep`                  |
+| Worker      | `docs`, `claim`, `check`, `look`, `ask`, `done` | `Read`, `Write`, `Edit`, `Glob`, `Grep` |
 
 `Role` in `tools.rs` names both lists; the adapter writes the command line
 from them. Claude runs with `--restricted` (no shell, no web, the user's
@@ -130,6 +133,44 @@ and shows as a step. The coordinator is refused every write. Reads never ask.
 A task's files are the writes the server let through, plus the files it made
 for its new areas. A write the agent only tried is not the task's, so a user's
 save of a refused file is neither blamed nor undone.
+
+## Preview and look
+
+A preview opens a generated **stage**, never the application. `stage::prepare`
+writes it to `.concinnity/preview/<area>.jsonl`, named after all of the task's
+areas (`lamps+market.jsonl`), so tasks share one only when they hold the same
+areas. It holds a camera, a sun, a sky, a floor just under height 0, an
+`Include` of the copies below and one of each area's index file. The areas are
+the real files, so what the worker saves reaches an open preview by hot reload.
+A part a world has only one of, and the floor, are left out when the area has
+its own. The folder is hidden, so no agent may write it and the check, the
+outline and the journal pass it by. The first preview or look in a project
+creates `.concinnity/` at its top when it has none, which also marks that
+folder as a [root its files' paths resolve against](spec.md#53-file-paths).
+
+Beside it, `<area>.deps.jsonl` holds copies of the application's entries the
+areas reference, closed over what those reference (`stage/deps.rs`). A copy
+drops its references to the application's cameras, lights, behaviors, stories
+and interface. One of those an area names itself is copied all the same, since
+the area would not load without it. The file is written again at each worker
+`check`.
+
+A task that holds only loose files has no stage: a look at it opens the whole
+application, and the page offers no preview.
+
+- **Preview**, the user's: `agent/preview { folder, prompt, task }` opens the
+  stage with `session-open` `play` and frames what the task placed with
+  `camera-frame`. `TaskView.preview` says whether the task has an area in the
+  project now, so the button goes once Undo removes it. It never closes a
+  session the user has open; it does close one a look opened, which
+  `session-status` reports as `look`, and that look is not counted.
+- **`look`**, the worker's: draws the same stage in a gated session at 768x432
+  and answers with one line of text and a picture for each view as MCP image
+  content. Each look opens the stage afresh, so a file that no longer loads
+  says why. A session the user has open on the stage is used in place and gets
+  its camera back. While any other session is open the look waits up to a
+  minute, then is refused. A task gets three; the session its looks opened
+  closes when the task ends.
 
 ## Check and cook, per task
 
@@ -233,6 +274,8 @@ prompt and revision, and draws them in `RunStatus.tsx`:
   asking or failed), the areas it writes and its spend. A card opens to its
   latest steps, said text and changed files. A prompt with one task shows no
   cards.
+- A Preview button on each card, or on the line when the prompt has one task,
+  while the task has an area in the project.
 - A question from either agent takes the line, with an answer field.
 
 Steps name files and asset types only. The page never shows a brief, the
@@ -254,5 +297,7 @@ write. A coordinator writes nothing, so it is the easier role to port.
 - What an agent is told: `brief.rs` for the messages, and the skill's
   `{coordinator}` and `{worker}` blocks for the system text.
 - A new field the page shows: `prompt.rs` or `run.rs`, then `state/agent.ts`.
+- What a preview shows around an area: `text` in `stage/mod.rs`; what is copied
+  for it, and what is left out: `stage/deps.rs`.
 - Tests: `runner.rs` drives a shell stand-in for both roles on Unix, so a flow
   change is tested end to end without a model.

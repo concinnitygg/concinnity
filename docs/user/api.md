@@ -142,6 +142,12 @@ Worker only. Claim more than your task holds, in one call: areas to make (`new_a
 
 Worker only. Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line: `problems` are yours to fix, `appeared_elsewhere` are new in files you have not written, and `not_yours` were there before your task began. Read-only.
 
+### `look`
+
+Worker only. Draw what your task has made and see it: its areas alone on a stage with a floor and a sky, or the whole application when you hold only files outside `areas/`, framed from each view in `views`. Answers with a picture for each. A task gets three looks, and one waits up to a minute while the user plays. Read-only.
+
+- `views`: An array of strings. The sides to look from, at most three: `front`, `three-quarter` and `top`. Defaults to the first two.
+
 ### `ask`
 
 Ask the user one question, offering up to four short choices where they fit, then end your turn. Their answer comes as the next message. Read-only.
@@ -251,6 +257,15 @@ Apply a per-frame camera pose delta over a span of frames so the renderer sees s
 ### `camera-stop`
 
 Clear any camera motion left running by camera-move.
+
+### `camera-frame`
+
+Point the active camera at named assets, at the distance that fits everything they and their children draw.
+
+- `names`: An array of strings. The assets to fit: each a `$id`, or an anonymous asset's label such as `Prop#0`. A Prop that places a prefab stands for everything it places. Required.
+- `yaw`: A number. The yaw to look along, in radians. Defaults to zero, which looks down -Z.
+- `pitch`: A number. The pitch to look along, in radians; negative looks down. Defaults to zero.
+- `margin`: A number. Room to leave around them, as a share of their size. Defaults to 0.1.
 
 ## Rendering
 

@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { rpc } from "../api/client";
-import { blocked, isLive, runsOf, type AgentStatus, type RunView } from "../state/agent";
+import { blocked, isLive, runsOf, type AgentStatus, type RunView, type TaskView } from "../state/agent";
 import { useFeed } from "../state/context";
 import { why } from "../utils";
 
@@ -28,6 +28,9 @@ export interface Agent {
   answer: (run: RunView, text: string) => Promise<void>;
   stop: (run: RunView) => Promise<void>;
   undo: (run: RunView) => Promise<void>;
+  preview: (run: RunView, task: TaskView) => Promise<void>;
+  // Whether a preview is opening.
+  previewing: boolean;
 }
 
 export function useAgent(folder: string | null): Agent {
@@ -35,6 +38,7 @@ export function useAgent(folder: string | null): Agent {
   const [status, setStatus] = useState<Status | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
   // A changed setting can find the agent where it was not.
   const claudePath = state.config?.claude_path ?? null;
 
@@ -72,6 +76,19 @@ export function useAgent(folder: string | null): Agent {
     }
   };
 
+  // Open a task's preview. The run's own buttons stay live meanwhile.
+  const preview = async (run: RunView, task: TaskView): Promise<void> => {
+    setPreviewing(true);
+    setFailed(null);
+    try {
+      await rpc("agent/preview", { folder: run.folder, prompt: run.id, task: task.id });
+    } catch (e) {
+      setFailed(why(e));
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
   return {
     blocked: folder ? blocked(status?.agent ?? null, live) : "No project folder is open",
     runs,
@@ -82,5 +99,7 @@ export function useAgent(folder: string | null): Agent {
     answer: async (run, text) => void (await act("agent/answer", { run: run.id, text })),
     stop: async (run) => void (await act("agent/stop", { run: run.id })),
     undo: async (run) => void (await act("agent/undo", { folder, run: run.id })),
+    preview,
+    previewing,
   };
 }

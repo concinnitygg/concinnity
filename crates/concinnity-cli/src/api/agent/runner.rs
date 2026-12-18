@@ -95,7 +95,7 @@ pub(super) struct Context {
     pub(super) cook: Cook,
     /// Grants a task what it asks to hold.
     pub(super) grant: Grant,
-    /// Lets go of what a task holds.
+    /// Lets go of what a task holds, and of what it opened.
     pub(super) release: Box<dyn Fn(&str) + Send>,
     /// The reference pages a plan names, one after another.
     pub(super) pages: fn(&[String]) -> String,
@@ -446,6 +446,7 @@ impl Drive<'_> {
         }
         let Granted { claim, wrote } = grant(&run.view().id, ask)?;
         run.claimed(claim.clone(), wrote);
+        run.note_preview(&self.context.folder);
         Ok(claim)
     }
 
@@ -710,6 +711,7 @@ impl Drive<'_> {
             .map_err(|why| format!("its claim was refused: {why}"))?;
         if let Some(run) = self.prompt.worker() {
             run.claimed(claim.clone(), wrote);
+            run.note_preview(&folder);
         }
         let message = brief::task(
             self.prompt.text(),
@@ -869,7 +871,10 @@ impl Drive<'_> {
         let state = run.state();
         if state == State::Failed && !record.is_empty() {
             match context.journal.put_back(&record, folder) {
-                Ok(_) => run.put_back(None),
+                Ok(_) => {
+                    run.put_back(None);
+                    run.note_preview(folder);
+                }
                 Err(UndoError::Changed(paths)) => {
                     run.put_back(Some(format!("these changed since: {}", paths.join(", "))));
                     keep(&context.journal, self.prompt.id(), record);

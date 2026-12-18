@@ -195,6 +195,7 @@ fn folders(projects: &Projects) -> Value {
 mod tests {
     use concinnity_testing::TempTree;
 
+    use super::super::agent::sessions::Sessions;
     use super::*;
     use crate::config::{FILE, ToolConfig};
 
@@ -217,7 +218,14 @@ mod tests {
         let path = kept.then(|| dir.join(FILE));
         let config = Arc::new(LiveConfig::new(ToolConfig::default(), path));
         let projects = Projects::new([dir.join("home")]);
-        let agents = Agents::new(feed.clone(), Arc::clone(&config), projects.clone(), 0, None);
+        let agents = Agents::new(
+            feed.clone(),
+            Arc::clone(&config),
+            projects.clone(),
+            0,
+            None,
+            Sessions::none(),
+        );
         let console = Console::new(
             config,
             projects,

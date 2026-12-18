@@ -1,21 +1,24 @@
 //! The tools a prompt's agents are offered, and only they, by role: the
 //! coordinator reads the reference, plans and asks; a task's worker reads the
-//! reference, widens its claim, checks, asks and says it is done. None waits
-//! on a person: `ask` ends the agent's turn, and the answer comes as its next
-//! message.
+//! reference, widens its claim, checks, looks at its work, asks and says it is
+//! done. None waits on a person: `ask` ends the agent's turn, and the answer
+//! comes as its next message.
+
+use std::path::Path;
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::check::{capped, check, route};
 use super::claim::{Ask, Claim};
+use super::look::{Look, View};
 use super::plan::{self, Plan};
 use super::run::Question;
 use super::runner::Routing;
 use super::scope::Scope;
 use crate::api::topic::Topic;
 use crate::api::transport::server::{Executor, Reply};
-use crate::api::transport::tools::call_result;
+use crate::api::transport::tools::{call_result, picture_result};
 use crate::api::verb::{Access, Kind, Param, Tool, optional, required};
 
 /// Which agent tool a call is for.
@@ -25,6 +28,7 @@ pub(crate) enum AgentCall {
     Plan,
     Claim,
     Check,
+    Look,
     Ask,
     Done,
 }
@@ -54,7 +58,7 @@ impl Role {
     pub(super) fn tools(self) -> &'static [&'static str] {
         match self {
             Self::Coordinator => &["docs", "plan", "ask"],
-            Self::Worker => &["docs", "claim", "check", "ask", "done"],
+            Self::Worker => &["docs", "claim", "check", "look", "ask", "done"],
         }
     }
 
@@ -172,6 +176,18 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
         run: AgentCall::Check,
     },
     Tool {
+        name: "look",
+        topic: Topic::Agent,
+        description: "Worker only. Draw what your task has made and see it: its areas alone on a stage with a floor and a sky, or the whole application when you hold only files outside `areas/`, framed from each view in `views`. Answers with a picture for each. A task gets three looks, and one waits up to a minute while the user plays.",
+        access: Access::ReadOnly,
+        params: &[optional(
+            "views",
+            Kind::TextList,
+            "The sides to look from, at most three: `front`, `three-quarter` and `top`. Defaults to the first two.",
+        )],
+        run: AgentCall::Look,
+    },
+    Tool {
         name: "ask",
         topic: Topic::Agent,
         description: "Ask the user one question, offering up to four short choices where they fit, then end your turn. Their answer comes as the next message.",
@@ -242,6 +258,10 @@ pub(in crate::api) trait Runs: Send + Sync {
     fn claim(&self, ask: &Ask) -> Result<Claim, String>;
     /// What the running task's problems are told apart by.
     fn routing(&self) -> Option<Routing>;
+    /// The running task checked its work: bring its stage up to it.
+    fn checked(&self);
+    /// Draw what the running task has made from `views`.
+    fn look(&self, views: &[View]) -> Result<Look, String>;
 }
 
 /// Answers the agent tools `role` is offered for the live prompt of `runs`.
@@ -250,21 +270,35 @@ pub(in crate::api) struct AgentCalls<R> {
     pub(super) role: Role,
 }
 
+// What a call answers with.
+enum Answer {
+    Fields(Value),
+    Saw(Look),
+}
+
 impl<R: Runs> Executor for AgentCalls<R> {
     fn call(&self, name: &str, arguments: Map<String, Value>, reply: Reply) {
-        reply.send(call_result(self.answer(name, arguments)));
+        reply.send(match self.answer(name, arguments) {
+            Ok(Answer::Fields(fields)) => call_result(Ok(fields)),
+            Ok(Answer::Saw(look)) => picture_result(&look.text, &look.pictures),
+            Err(why) => call_result(Err(why)),
+        });
     }
 }
 
 impl<R: Runs> AgentCalls<R> {
-    fn answer(&self, name: &str, arguments: Map<String, Value>) -> Result<Value, String> {
+    fn answer(&self, name: &str, arguments: Map<String, Value>) -> Result<Answer, String> {
         let tool = AGENT_TOOLS
             .iter()
             .find(|tool| tool.name == name && self.role.tools().contains(&tool.name))
             .ok_or_else(|| format!("unknown tool: {name}"))?;
         let args = tool.arguments(arguments)?;
         let folder = self.runs.folder().ok_or("no run is live")?;
-        match tool.run {
+        let fields: Result<Value, String> = match tool.run {
+            AgentCall::Look => {
+                let asked: LookArgs = args.parse()?;
+                return self.runs.look(&views(&asked.views)?).map(Answer::Saw);
+            }
             AgentCall::Docs => {
                 let asked: DocsArgs = args.parse()?;
                 docs(&asked).map(|text| json!({ "text": text }))
@@ -285,35 +319,7 @@ impl<R: Runs> AgentCalls<R> {
                 let claim = self.runs.claim(&ask)?;
                 Ok(json!({ "granted": true, "holding": claim }))
             }
-            AgentCall::Check => {
-                let checked = check(&folder);
-                if checked.problems.is_empty() {
-                    return Ok(json!({ "passed": true, "files": checked.files }));
-                }
-                let Some(Routing { wrote, before }) = self.runs.routing() else {
-                    let problems: Vec<String> =
-                        checked.problems.into_iter().map(|p| p.text).collect();
-                    return Ok(json!({ "passed": false, "problems": capped(&problems) }));
-                };
-                let routed = route(&checked.problems, &wrote, &before);
-                let mut answer = json!({
-                    "passed": routed.mine.is_empty(),
-                    "problems": capped(&routed.mine),
-                });
-                if !routed.appeared.is_empty() {
-                    answer["appeared_elsewhere"] = json!(capped(&routed.appeared));
-                    answer["about_appeared_elsewhere"] = json!(
-                        "New since this run began, in files you have not written. If your \
-                         change caused them, claim those files and fix them."
-                    );
-                }
-                if !routed.old.is_empty() {
-                    answer["not_yours"] = json!(capped(&routed.old));
-                    answer["about_not_yours"] =
-                        json!("There before your task began. Leave them unless the user asked.");
-                }
-                Ok(answer)
-            }
+            AgentCall::Check => Ok(self.check(&folder)),
             AgentCall::Ask => {
                 let asked: AskArgs = args.parse()?;
                 if asked.choices.len() > CHOICES {
@@ -337,7 +343,39 @@ impl<R: Runs> AgentCalls<R> {
                     json!({ "done": true, "next": "End your turn now; the server checks the project." }),
                 )
             }
+        };
+        fields.map(Answer::Fields)
+    }
+
+    // The check of the project at `folder`, by whose each problem is.
+    fn check(&self, folder: &Path) -> Value {
+        let checked = check(folder);
+        self.runs.checked();
+        if checked.problems.is_empty() {
+            return json!({ "passed": true, "files": checked.files });
         }
+        let Some(Routing { wrote, before }) = self.runs.routing() else {
+            let problems: Vec<String> = checked.problems.into_iter().map(|p| p.text).collect();
+            return json!({ "passed": false, "problems": capped(&problems) });
+        };
+        let routed = route(&checked.problems, &wrote, &before);
+        let mut answer = json!({
+            "passed": routed.mine.is_empty(),
+            "problems": capped(&routed.mine),
+        });
+        if !routed.appeared.is_empty() {
+            answer["appeared_elsewhere"] = json!(capped(&routed.appeared));
+            answer["about_appeared_elsewhere"] = json!(
+                "New since this run began, in files you have not written. If your \
+                 change caused them, claim those files and fix them."
+            );
+        }
+        if !routed.old.is_empty() {
+            answer["not_yours"] = json!(capped(&routed.old));
+            answer["about_not_yours"] =
+                json!("There before your task began. Leave them unless the user asked.");
+        }
+        answer
     }
 
     fn tell(&self, told: Told) -> Result<(), String> {
@@ -354,6 +392,30 @@ struct DocsArgs {
     #[serde(default)]
     topics: Vec<String>,
     search: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct LookArgs {
+    #[serde(default)]
+    views: Vec<String>,
+}
+
+// The views `names` asks for, each once, or the usual ones.
+fn views(names: &[String]) -> Result<Vec<View>, String> {
+    if names.is_empty() {
+        return Ok(View::USUAL.to_vec());
+    }
+    if let Some(unknown) = names
+        .iter()
+        .find(|name| !View::ALL.iter().any(|view| view.name() == *name))
+    {
+        let known = View::ALL.map(View::name).join(", ");
+        return Err(format!("look: no view '{unknown}'; the views are {known}"));
+    }
+    Ok(View::ALL
+        .into_iter()
+        .filter(|view| names.iter().any(|name| name == view.name()))
+        .collect())
 }
 
 #[derive(Deserialize)]
@@ -441,6 +503,15 @@ mod tests {
             })
         }
 
+        fn checked(&self) {}
+
+        fn look(&self, views: &[View]) -> Result<Look, String> {
+            Ok(Look {
+                text: format!("{views:?}"),
+                pictures: Vec::new(),
+            })
+        }
+
         fn routing(&self) -> Option<Routing> {
             let (wrote, before) = self.routing.clone()?;
             Some(Routing { wrote, before })
@@ -455,7 +526,10 @@ mod tests {
         let Value::Object(arguments) = arguments else {
             panic!("an object");
         };
-        AgentCalls { runs: fake, role }.answer(name, arguments)
+        match (AgentCalls { runs: fake, role }).answer(name, arguments)? {
+            Answer::Fields(fields) => Ok(fields),
+            Answer::Saw(look) => Ok(json!(look.text)),
+        }
     }
 
     fn live(tree: &TempTree) -> Fake {
@@ -523,6 +597,19 @@ mod tests {
         );
         let listed = call(&fake, "docs", json!({})).unwrap();
         assert!(listed["text"].as_str().unwrap().contains("PointLight"));
+    }
+
+    #[test]
+    fn a_look_takes_each_view_once_and_refuses_one_there_is_not() {
+        let tree = TempTree::new();
+        let fake = live(&tree);
+        let look = |views: Value| call(&fake, "look", json!({ "views": views }));
+        assert_eq!(look(json!([])).unwrap(), "[Front, ThreeQuarter]");
+        assert_eq!(
+            look(json!(["top", "front", "top"])).unwrap(),
+            "[Front, Top]"
+        );
+        assert!(look(json!(["back"])).unwrap_err().contains("three-quarter"));
     }
 
     #[test]
@@ -643,7 +730,7 @@ mod tests {
         let fake = live(&tree);
         let refused = call(&fake, "plan", json!({ "answer": "hi" })).unwrap_err();
         assert_eq!(refused, "unknown tool: plan");
-        for tool in ["claim", "check", "done"] {
+        for tool in ["claim", "check", "look", "done"] {
             let refused = called(&fake, Role::Coordinator, tool, json!({})).unwrap_err();
             assert_eq!(refused, format!("unknown tool: {tool}"));
         }
@@ -663,6 +750,7 @@ mod tests {
                 json!("docs"),
                 json!("claim"),
                 json!("check"),
+                json!("look"),
                 json!("ask"),
                 json!("done")
             ]
@@ -672,7 +760,7 @@ mod tests {
             [json!("docs"), json!("plan"), json!("ask")]
         );
         assert_eq!(
-            list(Role::Worker)[3]["inputSchema"]["required"],
+            list(Role::Worker)[4]["inputSchema"]["required"],
             json!(["question"])
         );
         let tasks = &list(Role::Coordinator)[1]["inputSchema"]["properties"]["tasks"];

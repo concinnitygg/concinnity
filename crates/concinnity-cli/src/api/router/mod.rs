@@ -118,7 +118,14 @@ impl<E> Services<E> {
         let feed = Feed::default();
         let config = Arc::new(LiveConfig::new(crate::config::ToolConfig::default(), None));
         let projects = Projects::default();
-        let agents = Agents::new(feed.clone(), Arc::clone(&config), projects.clone(), 0, None);
+        let agents = Agents::new(
+            feed.clone(),
+            Arc::clone(&config),
+            projects.clone(),
+            0,
+            None,
+            super::agent::sessions::Sessions::none(),
+        );
         Self {
             mcp,
             console,
@@ -342,6 +349,7 @@ mod tests {
     use concinnity_testing::TempTree;
     use serde_json::{Map, Value, json};
 
+    use super::super::agent::sessions::Sessions;
     use super::super::console::Console;
     use super::super::transport::server::Reply;
     use super::super::transport::tools::text_result;
@@ -404,6 +412,7 @@ mod tests {
             projects.clone(),
             8777,
             None,
+            Sessions::none(),
         );
         let console = Console::new(
             Arc::clone(&config),

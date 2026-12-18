@@ -40,6 +40,8 @@ export interface SessionStatus {
   play?: boolean;
   bench?: boolean;
   demo?: boolean;
+  // Whether a worker opened it to look at its own work.
+  look?: boolean;
   frame?: number;
   end?: string;
   ended?: string;

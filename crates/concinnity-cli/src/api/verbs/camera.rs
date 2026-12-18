@@ -214,14 +214,33 @@ fn advance_pose(
         position[1] + fwd[1] * motion.forward + motion.up,
         position[2] + fwd[2] * motion.forward + right[2] * motion.right,
     ];
-    let new_pitch = (pitch + motion.pitch).clamp(
-        -std::f32::consts::FRAC_PI_2 + 0.01,
-        std::f32::consts::FRAC_PI_2 - 0.01,
-    );
-    (new_pos, yaw + motion.yaw, new_pitch)
+    (new_pos, yaw + motion.yaw, clamp_pitch(pitch + motion.pitch))
+}
+
+/// `pitch` within the controller's near-vertical limit, past which the camera
+/// would flip over.
+pub(super) fn clamp_pitch(pitch: f32) -> f32 {
+    const LIMIT: f32 = std::f32::consts::FRAC_PI_2 - 0.01;
+    pitch.clamp(-LIMIT, LIMIT)
 }
 
 fn apply_camera_set(pose: &CameraPose, world: &mut World) -> Result<(), String> {
+    cut_to("camera-set", world, (pose.position, pose.yaw, pose.pitch))?;
+    if let Some(fov) = pose.fov_y_degrees
+        && let Some(camera) = world.query_mut::<Camera3D>().next()
+    {
+        camera.fov_y_degrees = fov;
+    }
+    Ok(())
+}
+
+/// Put the active camera at a position, yaw and pitch, as a cut, for the verb
+/// `verb`.
+pub(super) fn cut_to(
+    verb: &str,
+    world: &mut World,
+    (position, yaw, pitch): ([f32; 3], f32, f32),
+) -> Result<(), String> {
     let driver = {
         let ctx = world.context();
         let camera = ctx.query_with_entity::<Camera3D>().next().map(|(e, _)| e);
@@ -229,16 +248,13 @@ fn apply_camera_set(pose: &CameraPose, world: &mut World) -> Result<(), String> 
     };
     if let Some(driver) = driver {
         tracing::warn!(
-            "camera-set: {driver} rewrites the camera's pose every tick, so the pose lasts one frame"
+            "{verb}: {driver} rewrites the camera's pose every tick, so the pose lasts one frame"
         );
     }
     let Some(camera) = world.query_mut::<Camera3D>().next() else {
-        return Err("camera-set: no Camera3D in world".to_string());
+        return Err(format!("{verb}: no Camera3D in world"));
     };
-    camera.set_pose(pose.position, pose.yaw, pose.pitch);
-    if let Some(fov) = pose.fov_y_degrees {
-        camera.fov_y_degrees = fov;
-    }
+    camera.set_pose(position, yaw, pitch);
     reset_camera_motion(world);
     PendingHistoryReset::raise(&mut world.context(), HistoryResetCauses::CAMERA_CUT);
     Ok(())

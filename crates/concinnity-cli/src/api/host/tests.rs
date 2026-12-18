@@ -780,3 +780,21 @@ fn each_transport_gets_its_replies_and_a_long_call_holds_up_no_protocol_message(
     drop(client);
     host.thread.join().expect("the host returned");
 }
+
+// The page tells a worker's look, which gives way to it, from a session
+// someone plays.
+#[test]
+fn a_session_a_worker_opened_to_look_is_reported_as_one() {
+    let host = Hosted::opening([FakeApp::default(), FakeApp::default()]);
+    let look = Calls {
+        caller: Caller::Look,
+        ..host.calls.clone()
+    };
+    outcome(&send_on(&look, "session-open", &json!({}))).expect("opened");
+    assert_eq!(host.call("session-status").unwrap()["look"], true);
+    host.call("session-close").expect("closed");
+    host.call("session-open").expect("opened");
+    assert_eq!(host.call("session-status").unwrap()["look"], false);
+    host.call("session-close").expect("closed");
+    host.hang_up();
+}

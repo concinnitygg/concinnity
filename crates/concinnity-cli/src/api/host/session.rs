@@ -183,6 +183,7 @@ impl Live {
                 "play": pace != Pace::Gated,
                 "bench": pace == Pace::Bench,
                 "demo": self.asked.demo,
+                "look": self.asked.look,
             })
         });
         status["open"] = json!(true);
@@ -231,6 +232,7 @@ impl Live {
         let spec = &self.asked.spec;
         fields["project"] = json!(spec.project.to_string_lossy());
         fields["demo"] = json!(self.asked.demo);
+        fields["look"] = json!(self.asked.look);
         self.status
             .done(&doing(Pace::of(spec), self.asked.demo, &spec.project));
         if let Some(opening) = self.opening.take() {

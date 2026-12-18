@@ -25,6 +25,7 @@ use concinnity_host::store::paths::StateTree;
 use concinnity_host::thread::{ThreadRole, set_current_thread_role};
 
 use super::agent::Agents;
+use super::agent::sessions::Sessions;
 use super::agent::tools::Role;
 use super::console::Console;
 use super::console::config::LiveConfig;
@@ -326,6 +327,7 @@ fn services<S: FnMut(&SessionSpec) -> io::Result<Spawned>>(
         host.projects(),
         port,
         crate::per_user::dir().map(|dir| dir.join(AGENT_DIR)),
+        Sessions::new(host.calls(Caller::Console), host.calls(Caller::Look)),
     );
     let console = Console::new(
         Arc::clone(&config),
