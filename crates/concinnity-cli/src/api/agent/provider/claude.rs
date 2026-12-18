@@ -13,8 +13,82 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::{Activity, Adapter, Brief, SERVER_NAME, step};
+use super::{
+    Activity, Adapter, Brief, Done, FileStep, Files, Launch, Provider, Read, SEARCHING,
+    SERVER_NAME, Setup, Wants, file_step, step,
+};
+use crate::api::agent::locate::{self, Login};
 use crate::api::agent::scope::PROTECTED;
+use crate::api::agent::tools::Role;
+
+/// Claude Code.
+pub(super) const PROVIDER: Provider = Provider {
+    id: "claude",
+    name: "Claude Code",
+    program: "claude",
+    installed: |home| {
+        let program = locate::executable("claude");
+        vec![
+            home.join(".local").join("bin").join(&program),
+            home.join(".claude").join("local").join(&program),
+        ]
+    },
+    login,
+    setup: &[
+        Setup {
+            title: "Install Claude Code",
+            how: "curl -fsSL https://claude.ai/install.sh | bash  (Windows: irm https://claude.ai/install.ps1 | iex)",
+            done: Done::Found,
+        },
+        Setup {
+            title: "Sign in",
+            how: "claude auth login",
+            done: Done::SignedIn,
+        },
+    ],
+    keys: &[
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+    ],
+    models: &["opus", "sonnet", "haiku", "fable"],
+    efforts: &["low", "medium", "high", "xhigh", "max"],
+    files: Files::Own,
+    adapter: |folder| Box::new(Claude::new(folder)),
+};
+
+// Whether the `claude` at `path` is signed in, and how.
+fn login(path: &Path) -> Login {
+    match locate::ask(path, &["auth", "status", "--json"]) {
+        Ok(answer) => parse_login(&answer.out),
+        Err(e) => Login::Unknown { why: e.to_string() },
+    }
+}
+
+fn parse_login(text: &str) -> Login {
+    let Ok(status) = serde_json::from_str::<Value>(text) else {
+        return Login::Unknown {
+            why: "its sign-in status could not be read".to_string(),
+        };
+    };
+    if status["loggedIn"] != true {
+        return Login::Out;
+    }
+    let method = match status["authMethod"].as_str() {
+        Some("claude.ai") => "subscription".to_string(),
+        Some(other) => other.to_string(),
+        None => "unknown".to_string(),
+    };
+    Login::In { method }
+}
+
+// The file tools of its own each role is given: the coordinator only reads.
+fn builtins(role: Role) -> &'static [&'static str] {
+    match role {
+        Role::Coordinator => &["Read", "Glob", "Grep"],
+        Role::Worker => &["Read", "Write", "Edit", "Glob", "Grep"],
+    }
+}
 
 // The result subtype of a turn that went as it should.
 const SUCCESS: &str = "success";
@@ -29,6 +103,9 @@ pub(in crate::api::agent) struct Claude {
     folder: PathBuf,
     // Whether its spend is an estimate, as under a subscription login.
     estimate: bool,
+    // The input of each tool it asks to run, by its request, which an
+    // allowed answer sends back.
+    asking: Vec<(String, Value)>,
 }
 
 impl Claude {
@@ -36,6 +113,7 @@ impl Claude {
         Self {
             folder: folder.to_path_buf(),
             estimate: false,
+            asking: Vec::new(),
         }
     }
 
@@ -52,10 +130,7 @@ impl Claude {
                 }
                 Some("tool_use") => {
                     let name = block["name"].as_str().unwrap_or_default();
-                    let tool = server_tool(name).unwrap_or(name);
-                    let input = &block["input"];
-                    // A write is the run's once the server lets it be made.
-                    read.push(Activity::Step(step(tool, input, &self.folder)));
+                    read.push(Activity::Step(self.step(name, &block["input"])));
                 }
                 _ => {}
             }
@@ -84,13 +159,13 @@ impl Claude {
 }
 
 impl Adapter for Claude {
-    fn args(&self, brief: &Brief, dir: &Path) -> io::Result<Vec<OsString>> {
+    fn start(&mut self, brief: &Brief, dir: &Path) -> io::Result<Launch> {
         let mcp = dir.join(MCP_CONFIG);
         write_private(&mcp, &mcp_config(&brief.tools_url, &brief.token))?;
         let system = dir.join(SYSTEM);
         write_private(&system, &brief.system)?;
         let settings = dir.join(SETTINGS);
-        write_private(&settings, &permissions(brief.role.tools()))?;
+        write_private(&settings, &permissions(&brief.role.tools(Files::Own)))?;
         let mut args: Vec<OsString> = [
             "-p",
             "--input-format",
@@ -112,7 +187,7 @@ impl Adapter for Claude {
         ]
         .map(OsString::from)
         .into();
-        args.push(brief.role.builtins().join(",").into());
+        args.push(builtins(brief.role).join(",").into());
         // `--restricted` ignores the user's settings, not these.
         for (flag, file) in [
             ("--mcp-config", mcp),
@@ -129,30 +204,55 @@ impl Adapter for Claude {
             args.push("--model".into());
             args.push(model.into());
         }
-        Ok(args)
-    }
-
-    fn message(&self, text: &str) -> String {
-        json!({
-            "type": "user",
-            "message": { "role": "user", "content": text },
+        if let Some(effort) = &brief.effort {
+            args.push("--effort".into());
+            args.push(effort.into());
+        }
+        Ok(Launch {
+            args,
+            ..Launch::default()
         })
-        .to_string()
     }
 
-    fn permit(&self, request: &str, input: &Value, refusal: Option<&str>) -> String {
+    fn message(&mut self, text: &str) -> Vec<String> {
+        vec![
+            json!({
+                "type": "user",
+                "message": { "role": "user", "content": text },
+            })
+            .to_string(),
+        ]
+    }
+
+    // It stops at its own budget, and a stop kills it.
+    fn interrupt(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn permit(&mut self, request: &str, refusal: Option<&str>) -> Vec<String> {
+        let at = self.asking.iter().position(|(id, _)| id == request);
+        let input = at.map_or(Value::Null, |at| self.asking.swap_remove(at).1);
         let answer = match refusal {
             None => json!({ "behavior": "allow", "updatedInput": input }),
             Some(why) => json!({ "behavior": "deny", "message": why }),
         };
-        json!({
-            "type": "control_response",
-            "response": { "subtype": "success", "request_id": request, "response": answer },
-        })
-        .to_string()
+        vec![
+            json!({
+                "type": "control_response",
+                "response": { "subtype": "success", "request_id": request, "response": answer },
+            })
+            .to_string(),
+        ]
     }
 
-    fn read(&mut self, line: &str) -> Vec<Activity> {
+    fn read(&mut self, line: &str) -> Read {
+        self.activities(line).into()
+    }
+}
+
+impl Claude {
+    // What one line it wrote says it did.
+    fn activities(&mut self, line: &str) -> Vec<Activity> {
         let Ok(line) = serde_json::from_str::<Value>(line) else {
             return Vec::new();
         };
@@ -160,14 +260,18 @@ impl Adapter for Claude {
             (Some("control_request"), _) => {
                 let request = &line["request"];
                 match (request["subtype"].as_str(), line["request_id"].as_str()) {
-                    (Some("can_use_tool"), Some(id)) => vec![Activity::Permit {
-                        request: id.to_string(),
-                        tool: request["tool_name"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_string(),
-                        input: request["input"].clone(),
-                    }],
+                    (Some("can_use_tool"), Some(id)) => {
+                        let tool = request["tool_name"].as_str().unwrap_or_default();
+                        let input = &request["input"];
+                        // It waits on each answer, so only the last ask can be
+                        // open.
+                        self.asking.clear();
+                        self.asking.push((id.to_string(), input.clone()));
+                        vec![Activity::Permit {
+                            request: id.to_string(),
+                            wants: wants(tool, input),
+                        }]
+                    }
                     _ => Vec::new(),
                 }
             }
@@ -188,6 +292,29 @@ impl Adapter for Claude {
                 Some(_) => vec![Activity::Step("Usage limit reached".to_string())],
             },
             _ => Vec::new(),
+        }
+    }
+}
+
+// What running its own `tool` with `input` asks, in the server's terms.
+fn wants(tool: &str, input: &Value) -> Wants {
+    match tool {
+        "Read" | "Glob" | "Grep" => Wants::Read,
+        "Write" | "Edit" => Wants::Write(input["file_path"].as_str().map(str::to_string)),
+        other => Wants::Other(other.to_string()),
+    }
+}
+
+impl Claude {
+    // The step a call of its tool `name` with `input` is.
+    fn step(&self, name: &str, input: &Value) -> String {
+        let file = input["file_path"].as_str();
+        match name {
+            "Read" => file_step(FileStep::Reading, file, &self.folder),
+            "Write" => file_step(FileStep::Writing, file, &self.folder),
+            "Edit" => file_step(FileStep::Editing, file, &self.folder),
+            "Glob" | "Grep" => SEARCHING.to_string(),
+            name => step(server_tool(name).unwrap_or(name), input, &self.folder),
         }
     }
 }
@@ -265,6 +392,28 @@ fn turn_error(subtype: &str, line: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_sign_in_names_its_method() {
+        let subscription = r#"{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}"#;
+        assert_eq!(
+            parse_login(subscription),
+            Login::In {
+                method: "subscription".into()
+            }
+        );
+        let key = r#"{"loggedIn":true,"authMethod":"api_key"}"#;
+        assert_eq!(
+            parse_login(key),
+            Login::In {
+                method: "api_key".into()
+            }
+        );
+        assert_eq!(parse_login(r#"{"loggedIn":false}"#), Login::Out);
+        assert!(matches!(
+            parse_login("Not logged in"),
+            Login::Unknown { .. }
+        ));
+    }
 
     use std::fs;
 
@@ -297,6 +446,8 @@ mod tests {
             token: "t0k".into(),
             budget_usd: 0.5,
             model: Some("haiku".into()),
+            effort: Some("high".into()),
+            folder: PathBuf::from("/p"),
         }
     }
 
@@ -305,7 +456,7 @@ mod tests {
         let mut claude = claude();
         let read: Vec<Activity> = [INIT, WRITE, DOCS, SAID, RESULT]
             .iter()
-            .flat_map(|line| claude.read(line))
+            .flat_map(|line| claude.read(line).activities)
             .collect();
         assert_eq!(
             read,
@@ -324,7 +475,7 @@ mod tests {
 
     #[test]
     fn a_turn_over_budget_ends_with_why() {
-        let read = claude().read(BUDGET);
+        let read = claude().read(BUDGET).activities;
         assert_eq!(
             read.last(),
             Some(&Activity::TurnEnded {
@@ -337,47 +488,47 @@ mod tests {
     fn a_refusal_and_a_usage_limit_are_steps_and_the_rest_is_quiet() {
         let mut claude = claude();
         assert_eq!(
-            claude.read(DENIED),
+            claude.read(DENIED).activities,
             [Activity::Step("Refused Write".into())]
         );
         assert_eq!(
-            claude.read(LIMITED),
+            claude.read(LIMITED).activities,
             [Activity::Step("Usage limit reached".into())]
         );
-        assert!(claude.read(ALLOWED).is_empty());
-        assert!(claude.read("not json").is_empty());
-        assert!(claude.read(r#"{"type":"user"}"#).is_empty());
+        assert!(claude.read(ALLOWED).activities.is_empty());
+        assert!(claude.read("not json").activities.is_empty());
+        assert!(claude.read(r#"{"type":"user"}"#).activities.is_empty());
     }
 
     #[test]
     fn a_write_no_rule_allows_is_asked_and_answered() {
-        let read = claude().read(ASKS);
+        let mut asked = claude();
+        let read = asked.read(ASKS).activities;
         let input = json!({ "file_path": "/p/a.jsonl", "content": "[]\n" });
         assert_eq!(
             read,
             [Activity::Permit {
                 request: "r1".into(),
-                tool: "Write".into(),
-                input: input.clone(),
+                wants: Wants::Write(Some("/p/a.jsonl".into())),
             }]
         );
-        let allowed: Value = serde_json::from_str(&claude().permit("r1", &input, None)).unwrap();
+        let allowed: Value = serde_json::from_str(&asked.permit("r1", None)[0]).unwrap();
         assert_eq!(allowed["type"], "control_response");
         assert_eq!(allowed["response"]["request_id"], "r1");
         assert_eq!(allowed["response"]["response"]["behavior"], "allow");
         assert_eq!(allowed["response"]["response"]["updatedInput"], input);
         let denied: Value =
-            serde_json::from_str(&claude().permit("r1", &input, Some("not yours"))).unwrap();
+            serde_json::from_str(&claude().permit("r1", Some("not yours"))[0]).unwrap();
         assert_eq!(denied["response"]["response"]["behavior"], "deny");
         assert_eq!(denied["response"]["response"]["message"], "not yours");
         let other =
             r#"{"type":"control_request","request_id":"r2","request":{"subtype":"interrupt"}}"#;
-        assert!(claude().read(other).is_empty());
+        assert!(claude().read(other).activities.is_empty());
     }
 
     #[test]
     fn a_message_is_a_user_line() {
-        let line: Value = serde_json::from_str(&claude().message("go")).unwrap();
+        let line: Value = serde_json::from_str(&claude().message("go")[0]).unwrap();
         assert_eq!(line["type"], "user");
         assert_eq!(line["message"]["content"], "go");
     }
@@ -394,8 +545,9 @@ mod tests {
     // The arguments for `brief`, with the files they name in `dir`.
     fn args(brief: &Brief, dir: &TempTree) -> Vec<String> {
         claude()
-            .args(brief, dir.path())
+            .start(brief, dir.path())
             .unwrap()
+            .args
             .into_iter()
             .map(|a| a.into_string().unwrap())
             .collect()
@@ -421,6 +573,7 @@ mod tests {
         assert_eq!(after(&args, "--tools"), ["Read,Write,Edit,Glob,Grep"]);
         assert_eq!(after(&args, "--max-budget-usd"), ["0.50"]);
         assert_eq!(after(&args, "--model"), ["haiku"]);
+        assert_eq!(after(&args, "--effort"), ["high"]);
         let settings = json_at(after(&args, "--settings")[0]);
         let rules = |list: &str| -> Vec<String> {
             serde_json::from_value(settings["permissions"][list].clone()).unwrap()
@@ -495,7 +648,9 @@ mod tests {
     fn no_model_leaves_the_agents_own() {
         let mut brief = brief();
         brief.model = None;
+        brief.effort = None;
         let dir = TempTree::new();
-        assert!(!args(&brief, &dir).iter().any(|a| a == "--model"));
+        let args = args(&brief, &dir);
+        assert!(!args.iter().any(|a| a == "--model" || a == "--effort"));
     }
 }

@@ -9,9 +9,9 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use super::adapter::{WRITERS, project_path};
 use super::area::{self, AREAS};
 use super::lock;
+use super::provider::{Wants, project_path};
 use super::scope::{FOLDS_CASE, Scope};
 
 /// What one task holds.
@@ -130,7 +130,8 @@ impl Claims {
     /// # Errors
     ///
     /// Why nothing was granted: a name or path it may not hold, an area that is
-    /// or is not there already, or another live task holding part of it.
+    /// or is not there already, or another live task holding part of it or,
+    /// for a new area, the application's file.
     pub(super) fn grant(
         &self,
         folder: &Path,
@@ -152,7 +153,21 @@ impl Claims {
         let wrote = if ask.new_areas.is_empty() {
             Vec::new()
         } else {
+            // A new area joins the application's file, which no other task
+            // may be writing meanwhile.
             let app = area::application(folder)?;
+            let named =
+                crate::authoring::slashed(app.path.strip_prefix(folder).unwrap_or(&app.path));
+            if let Some(other) = held
+                .iter()
+                .find(|h| h.folder == folder && h.run != run && h.claim.covers(&named))
+            {
+                return Err(format!(
+                    "{named} is held by the task of run {}, so a new area cannot join it yet; \
+                     claim it once that task ends, or ask the user",
+                    other.run
+                ));
+            }
             area::create(folder, &app.path, &ask.new_areas)?
         };
         let claim = if let Some(h) = held.iter_mut().find(|h| h.run == run) {
@@ -194,28 +209,26 @@ impl Claims {
     }
 }
 
-/// Whether the agent may run `tool` with `input` in the project at `folder`,
-/// whose task holds `claim` and may write within `scope`: the project's file it
-/// writes, as the project names it, or why it may not. Only a write asks: one
-/// to a file the claim holds is allowed.
+/// Whether the agent may do what it `wants` in the project at `folder`, whose
+/// task holds `claim` and may write within `scope`: the project's file it
+/// writes, as the project names it, or why it may not. Only a write may be
+/// allowed: one to a file the claim holds.
 pub(super) fn permitted(
-    tool: &str,
-    input: &serde_json::Value,
+    wants: &Wants,
     folder: &Path,
     claim: &Claim,
     scope: &Scope,
 ) -> Result<String, String> {
-    if READERS.contains(&tool) {
+    let path = match wants {
         // A read in the project never asks; only one outside it does.
-        return Err(format!(
-            "{tool} reaches outside the project; read only the project's files"
-        ));
-    }
-    if !WRITERS.contains(&tool) {
-        return Err(format!("{tool} is not a tool this task may run"));
-    }
-    let Some(path) = input["file_path"].as_str() else {
-        return Err("the write names no file".to_string());
+        Wants::Read => {
+            return Err(
+                "that read reaches outside the project; read only the project's files".to_string(),
+            );
+        }
+        Wants::Other(tool) => return Err(format!("{tool} is not a tool this task may run")),
+        Wants::Write(None) => return Err("the write names no file".to_string()),
+        Wants::Write(Some(path)) => path,
     };
     // The agent names every file in full; a relative name would be judged by
     // where the server runs, not where the write lands.
@@ -271,10 +284,6 @@ fn project_file(file: &str) -> Option<String> {
     }
     (!parts.is_empty()).then(|| parts.join("/"))
 }
-
-// The agent's tools that only read, which ask only to reach outside the
-// project.
-const READERS: [&str; 3] = ["Read", "Glob", "Grep"];
 
 /// `ask` as a claim, once each part of it may be held in the project at
 /// `folder`.
@@ -429,6 +438,28 @@ mod tests {
     }
 
     #[test]
+    fn a_new_area_waits_while_another_task_holds_the_applications_file() {
+        let tree = project();
+        let claims = Claims::default();
+        let scope = Scope::default();
+        claims
+            .grant(tree.path(), "7.1", &ask(&[], &[], &["app.jsonl"]), &scope)
+            .unwrap();
+        let refused = claims
+            .grant(tree.path(), "7.2", &ask(&["market"], &[], &[]), &scope)
+            .unwrap_err();
+        assert!(
+            refused.starts_with("app.jsonl is held by the task of run 7.1"),
+            "{refused}"
+        );
+        assert!(!tree.join("areas/market").exists());
+        claims.release("7.1");
+        claims
+            .grant(tree.path(), "7.2", &ask(&["market"], &[], &[]), &scope)
+            .unwrap();
+    }
+
+    #[test]
     fn a_claimed_file_is_held_as_the_project_names_it() {
         let tree = project();
         let granted = Claims::default()
@@ -491,59 +522,43 @@ mod tests {
         let tree = project();
         let folder = tree.path().canonicalize().unwrap();
         let scope = Scope::default();
-        let write =
-            |path: &str| serde_json::json!({ "file_path": folder.join(path), "content": "" });
+        let write = |path: &str| Wants::Write(Some(folder.join(path).to_string_lossy().into()));
         let claim = Claim {
             areas: BTreeSet::from(["market".to_string()]),
             files: BTreeSet::from(["app.jsonl".to_string()]),
         };
-        let answer = |tool: &str, path: &str, claim: &Claim| {
-            permitted(tool, &write(path), &folder, claim, &scope).err()
-        };
+        let answer = |wants: &Wants, claim: &Claim| permitted(wants, &folder, claim, &scope).err();
         assert_eq!(
-            permitted(
-                "Write",
-                &write("areas/market/market.jsonl"),
-                &folder,
-                &claim,
-                &scope
-            ),
+            permitted(&write("areas/market/market.jsonl"), &folder, &claim, &scope),
             Ok("areas/market/market.jsonl".to_string())
         );
-        assert_eq!(answer("Edit", "app.jsonl", &claim), None);
-        let refused = answer("Write", "areas/hall/hall.jsonl", &claim).unwrap();
+        assert_eq!(answer(&write("app.jsonl"), &claim), None);
+        let refused = answer(&write("areas/hall/hall.jsonl"), &claim).unwrap();
         assert!(
             refused.contains("outside your claim (you hold areas/market/, app.jsonl)"),
             "{refused}"
         );
-        let refused = answer("Write", "app.jsonl", &Claim::default()).unwrap();
+        let refused = answer(&write("app.jsonl"), &Claim::default()).unwrap();
         assert!(refused.contains("you hold nothing yet"), "{refused}");
-        let refused = answer("Write", "areas/market/notes.txt", &claim).unwrap();
+        let refused = answer(&write("areas/market/notes.txt"), &claim).unwrap();
         assert!(
             refused.contains("not a file an agent may write"),
             "{refused}"
         );
         let elsewhere = TempTree::new();
-        let refused = permitted(
-            "Write",
-            &serde_json::json!({ "file_path": elsewhere.join("x.jsonl") }),
-            &folder,
-            &claim,
-            &scope,
-        )
-        .unwrap_err();
+        let outside = Wants::Write(Some(elsewhere.join("x.jsonl").to_string_lossy().into()));
+        let refused = answer(&outside, &claim).unwrap();
         assert!(refused.contains("outside the project"), "{refused}");
-        let refused = answer("Write", "../x.jsonl", &claim).unwrap();
+        let refused = answer(&write("../x.jsonl"), &claim).unwrap();
         assert!(refused.contains("outside the project"), "{refused}");
-        let refused = answer("Bash", "app.jsonl", &claim).unwrap();
+        let refused = answer(&Wants::Other("Bash".into()), &claim).unwrap();
         assert!(refused.contains("not a tool"), "{refused}");
-        let refused = answer("Read", "../outside.txt", &claim).unwrap();
+        let refused = answer(&Wants::Read, &claim).unwrap();
         assert!(refused.contains("outside the project"), "{refused}");
-        let relative = serde_json::json!({ "file_path": "app.jsonl", "content": "" });
-        let refused = permitted("Write", &relative, &folder, &claim, &scope).unwrap_err();
+        let refused = answer(&Wants::Write(Some("app.jsonl".into())), &claim).unwrap();
         assert!(refused.contains("not a full path"), "{refused}");
-        let refused = answer("Read", "../outside.txt", &claim).unwrap();
-        assert!(refused.contains("outside the project"), "{refused}");
+        let refused = answer(&Wants::Write(None), &claim).unwrap();
+        assert!(refused.contains("names no file"), "{refused}");
     }
 
     #[test]

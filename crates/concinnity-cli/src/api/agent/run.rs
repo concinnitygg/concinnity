@@ -7,9 +7,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::adapter::Activity;
 use super::check::capped;
 use super::claim::Claim;
+use super::provider::Activity;
 use super::stage;
 
 // How many of the latest steps a run keeps for its card.
@@ -192,6 +192,8 @@ pub(super) struct Run {
     // The files its agent was let write, and those the server wrote for its
     // task, such as a new area's, as the project names them.
     wrote: BTreeSet<String>,
+    // The areas the server made for it.
+    made: Vec<String>,
     // Whether the agent was told of problems that appeared outside its files.
     told_elsewhere: bool,
     // What its earlier programs spent, once it is started again: a program
@@ -211,6 +213,7 @@ impl Run {
             owed: 0,
             retries: 0,
             wrote: BTreeSet::new(),
+            made: Vec::new(),
             told_elsewhere: false,
             spent_before: 0.0,
             cause: None,
@@ -398,15 +401,21 @@ impl Run {
 
     /// Its task now holds `claim`, and the server wrote `wrote` for it, which
     /// are the run's changes.
-    pub(super) fn claimed(&mut self, claim: Claim, wrote: Vec<String>) {
+    pub(super) fn claimed(&mut self, claim: Claim, wrote: Vec<String>, made: &[String]) {
         self.view.claim = claim;
         self.wrote.extend(wrote);
+        self.made.extend_from_slice(made);
         self.view.rev += 1;
     }
 
     /// Note whether its areas are in the project at `root` now, to preview.
     pub(super) fn note_preview(&mut self, root: &Path) {
         self.view.note_preview(root);
+    }
+
+    /// The areas the server made for it, which joined the application's file.
+    pub(super) fn made(&self) -> &[String] {
+        &self.made
     }
 
     /// What its task holds.

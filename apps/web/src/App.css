@@ -632,6 +632,59 @@ select:disabled {
   width: 260px;
 }
 
+/* The agent programs: a line each with whether it runs and where it is. */
+.field-programs {
+  flex-wrap: wrap;
+}
+
+.programs {
+  display: grid;
+  grid-template-columns: auto 1fr 260px;
+  align-items: center;
+  gap: 8px 12px;
+  width: 100%;
+}
+
+.program {
+  display: contents;
+}
+
+.program-name {
+  font-weight: 500;
+}
+
+.program-standing {
+  font-size: 13px;
+}
+
+/* The steps left to set a program up, under its line. */
+.program-setup {
+  grid-column: 1 / -1;
+  margin: 0 0 4px;
+  padding-left: 20px;
+  font-size: 13px;
+}
+
+.program-setup li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 2px 0;
+}
+
+.program-setup li.done {
+  color: var(--text-faint);
+  text-decoration: line-through;
+}
+
+.program-setup code {
+  user-select: all;
+}
+
+.programs-recheck {
+  align-self: flex-start;
+}
+
 /* Home: the prompt's runs over the bar pinned to the foot of the page. */
 
 /* The bar stays at the foot of the scrolling page, after everything else, and
@@ -839,6 +892,12 @@ select:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.promptbar-model {
+  width: 150px;
+  font: inherit;
+  font-size: 12.5px;
 }
 
 .promptbar-reason {

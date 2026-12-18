@@ -5,7 +5,18 @@
 // for a log of runs.
 
 import { useState } from "react";
-import { askingAgent, isLive, lineTask, liveLine, liveStep, resultDetail, resultLine, showsCards, type RunView } from "../state/agent";
+import {
+  askingAgent,
+  isLive,
+  lineTask,
+  liveLine,
+  liveStep,
+  resultDetail,
+  resultLine,
+  showsCards,
+  type RunView,
+  type TaskView,
+} from "../state/agent";
 import { PreviewButton, type Previews } from "./PreviewButton";
 import { TaskCards } from "./TaskCards";
 
@@ -25,7 +36,8 @@ export function RunStatus({
   // Why Undo must wait, such as files on their way in.
   undoBlocked: string | null;
   previews: Previews;
-  onAnswer: (text: string) => void;
+  // Answer the question `asker` asked.
+  onAnswer: (asker: TaskView, text: string) => void;
   onStop: () => void;
   onUndo: () => void;
   onDismiss: () => void;
@@ -62,14 +74,24 @@ function Line({
   busy: boolean;
   undoBlocked: string | null;
   previews: Previews;
-  onAnswer: (text: string) => void;
+  // Answer the question `asker` asked.
+  onAnswer: (asker: TaskView, text: string) => void;
   onStop: () => void;
   onUndo: () => void;
   onDismiss: () => void;
 }) {
   const asking = askingAgent(run);
   if (asking?.asked) {
-    return <Ask key={asking.asked.question} run={run} busy={busy} onAnswer={onAnswer} onStop={onStop} />;
+    return (
+      <Ask
+        key={`${asking.id} ${asking.asked.question}`}
+        run={run}
+        asker={asking}
+        busy={busy}
+        onAnswer={(text) => onAnswer(asking, text)}
+        onStop={onStop}
+      />
+    );
   }
   const task = lineTask(run);
   const preview = task && <PreviewButton task={task} previews={previews} />;
@@ -114,18 +136,23 @@ function Line({
 // another, and its Stop.
 function Ask({
   run,
+  asker,
   busy,
   onAnswer,
   onStop,
 }: {
   run: RunView;
+  // The coordinator or the task that asks.
+  asker: TaskView;
   busy: boolean;
   onAnswer: (text: string) => void;
   onStop: () => void;
 }) {
   const [text, setText] = useState("");
-  const asked = askingAgent(run)?.asked;
+  const asked = asker.asked;
   if (!asked) return null;
+  // With several tasks at once, the user is told which one asks.
+  const named = asker.id !== run.id && (run.tasks ?? []).filter((t) => isLive(t.state)).length > 1;
   const send = () => {
     if (text.trim()) onAnswer(text.trim());
   };
@@ -133,7 +160,10 @@ function Ask({
     <div className="strip strip-ask is-asking" aria-label={run.prompt}>
       <div className="strip-row">
         <span className="strip-pulse" aria-hidden="true" />
-        <span className="strip-question">{asked.question}</span>
+        <span className="strip-question">
+          {named && <span className="strip-state">{asker.title}</span>}
+          {asked.question}
+        </span>
         <button type="button" className="strip-button" disabled={busy} onClick={onStop}>
           Stop
         </button>

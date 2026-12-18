@@ -1,18 +1,40 @@
-// The prompt for one project folder: whether an agent can run, the folder's
-// runs, and what the user does to them.
+// The prompt for one project folder: whether an agent can run, which agent
+// program and model it runs, the folder's runs, and what the user does to
+// them.
 
 import { useEffect, useState } from "react";
 import { rpc } from "../api/client";
-import { blocked, isLive, runsOf, type AgentStatus, type RunView, type TaskView } from "../state/agent";
+import {
+  blocked,
+  isLive,
+  pickedProvider,
+  runsOf,
+  type AgentSettings,
+  type AgentStatus,
+  type Provider,
+  type RunView,
+  type TaskView,
+} from "../state/agent";
 import { useFeed } from "../state/context";
 import { why } from "../utils";
 
-interface Status {
-  agent: AgentStatus;
+interface Status extends AgentStatus {
   // The folder as the server names it, which its runs carry.
   folder: string | null;
   live: RunView | null;
   runs: RunView[];
+}
+
+// What the prompt runs: the agent program, and its model and effort, each
+// unset for the program's own default.
+export interface Pick {
+  providers: Provider[];
+  provider: Provider | null;
+  model: string | null;
+  effort: string | null;
+  setProvider: (id: string) => void;
+  setModel: (model: string | null) => void;
+  setEffort: (effort: string | null) => void;
 }
 
 export interface Agent {
@@ -24,8 +46,10 @@ export interface Agent {
   busy: boolean;
   // Whether a prompt's run is going on, in any folder.
   running: boolean;
+  pick: Pick;
   prompt: (text: string) => Promise<boolean>;
-  answer: (run: RunView, text: string) => Promise<void>;
+  // Answer the question `agent` asked: the coordinator's or a task's.
+  answer: (run: RunView, agent: TaskView, text: string) => Promise<void>;
   stop: (run: RunView) => Promise<void>;
   undo: (run: RunView) => Promise<void>;
   preview: (run: RunView, task: TaskView) => Promise<void>;
@@ -34,13 +58,15 @@ export interface Agent {
 }
 
 export function useAgent(folder: string | null): Agent {
-  const { state, link, addRuns } = useFeed();
+  const { state, link, addRuns, know } = useFeed();
   const [status, setStatus] = useState<Status | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [previewing, setPreviewing] = useState(false);
-  // A changed setting can find the agent where it was not.
-  const claudePath = state.config?.claude_path ?? null;
+  const picked = typeof state.config?.agent === "string" ? state.config.agent : null;
+  const settings = (state.config?.agents ?? {}) as Record<string, AgentSettings>;
+  // A changed path can find a program where it was not.
+  const paths = JSON.stringify(Object.entries(settings).map(([id, s]) => [id, s.path ?? null]));
 
   useEffect(() => {
     if (link !== "live") return;
@@ -56,10 +82,30 @@ export function useAgent(folder: string | null): Agent {
     return () => {
       current = false;
     };
-  }, [folder, link, claudePath, addRuns]);
+  }, [folder, link, paths, addRuns]);
 
   const runs = runsOf(state.runs, status?.folder ?? null);
   const live = Object.values(state.runs).some((run) => isLive(run.state));
+  const provider = pickedProvider(status, picked);
+  const chosen = provider ? (settings[provider.id] ?? {}) : {};
+
+  // Keep `values` in the config, showing why that failed.
+  const keep = (values: Record<string, unknown>) => {
+    setFailed(null);
+    know(async () => {
+      const changed = await rpc<{ values: Record<string, unknown> }>("config/set", { values });
+      return { config: changed.values };
+    }).catch((e: unknown) => setFailed(why(e)));
+  };
+
+  // Keep one of the picked program's settings, or clear it for its default.
+  const keepSetting = (key: "model" | "effort", value: string | null) => {
+    if (!provider) return;
+    const next: AgentSettings = { ...chosen };
+    if (value) next[key] = value;
+    else delete next[key];
+    keep({ agents: { ...settings, [provider.id]: next } });
+  };
 
   // Call `method`, showing why it failed.
   const act = async (method: string, params: Record<string, unknown>): Promise<boolean> => {
@@ -90,13 +136,29 @@ export function useAgent(folder: string | null): Agent {
   };
 
   return {
-    blocked: folder ? blocked(status?.agent ?? null, live) : "No project folder is open",
+    blocked: folder ? blocked(status, provider, live) : "No project folder is open",
     runs,
     failed,
     busy,
     running: live,
-    prompt: (text) => act("agent/prompt", { folder, text }),
-    answer: async (run, text) => void (await act("agent/answer", { run: run.id, text })),
+    pick: {
+      providers: status?.providers ?? [],
+      provider,
+      model: chosen.model ?? null,
+      effort: chosen.effort ?? null,
+      setProvider: (id) => keep({ agent: id }),
+      setModel: (model) => keepSetting("model", model),
+      setEffort: (effort) => keepSetting("effort", effort),
+    },
+    prompt: (text) =>
+      act("agent/prompt", {
+        folder,
+        text,
+        provider: provider?.id,
+        model: chosen.model,
+        effort: chosen.effort,
+      }),
+    answer: async (run, agent, text) => void (await act("agent/answer", { run: run.id, task: agent.id, text })),
     stop: async (run) => void (await act("agent/stop", { run: run.id })),
     undo: async (run) => void (await act("agent/undo", { folder, run: run.id })),
     preview,

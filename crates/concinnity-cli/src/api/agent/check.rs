@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use concinnity_host::store::paths::StateTree;
 
 use super::area;
+use super::claim::Claim;
 use crate::api::host::{Exit, Process, Spawned, start};
 use crate::authoring::slashed;
 use crate::authoring::{locate, top_files, validate};
@@ -127,6 +128,25 @@ pub(super) struct Routed {
     pub(super) appeared: Vec<String>,
     /// There before the run began.
     pub(super) old: Vec<String>,
+    /// In files another live task of the prompt holds: that task's, so
+    /// neither sent nor noted here.
+    pub(super) theirs: Vec<String>,
+    /// The number of the first task `theirs` waits on.
+    pub(super) waits_for: Option<String>,
+}
+
+/// Another task of the prompt that is running: its number, its title and
+/// what it holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Other {
+    pub(super) id: String,
+    pub(super) title: String,
+    pub(super) claim: Claim,
+}
+
+// The task of `others` that holds `file`.
+fn holder<'a>(others: &'a [Other], file: &str) -> Option<&'a Other> {
+    others.iter().find(|other| other.claim.covers(file))
 }
 
 impl Routed {
@@ -137,22 +157,43 @@ impl Routed {
 }
 
 /// `found` split by whose each problem is, with `before` the problems there
-/// before the run began and `wrote` the files the run wrote. A problem is the
-/// same one as an old one when its file and what it says are, whatever line it
-/// moved to, and each old one matches one problem found. A new one no file is
-/// named for is the run's when it wrote anything.
-pub(super) fn route(found: &[Problem], wrote: &BTreeSet<String>, before: &[Problem]) -> Routed {
+/// before the run began, `wrote` the files the run wrote and `others` the
+/// prompt's other running tasks. A problem there before the run began is old,
+/// wherever it is; a new one in a file one of `others` holds is that task's.
+/// A problem is the same one as an old one
+/// when its file and what it says are, whatever line it moved to, and each old
+/// one matches one problem found. A new one no file is named for is the run's
+/// when it wrote anything and no other task runs; while one does, it may be
+/// either's, so it is only noted, which keeps the cook from running.
+pub(super) fn route(
+    found: &[Problem],
+    wrote: &BTreeSet<String>,
+    before: &[Problem],
+    others: &[Other],
+) -> Routed {
     let mut left: Vec<&Problem> = before.iter().collect();
     let mut routed = Routed::default();
     for problem in found {
         let text = problem.text.clone();
-        if let Some(at) = left.iter().position(|old| old.same(problem)) {
+        let theirs = problem
+            .file
+            .as_deref()
+            .and_then(|file| holder(others, file));
+        let old = left.iter().position(|old| old.same(problem));
+        // A problem that was there before the task began is old wherever it
+        // is, so it never makes the task wait.
+        if let Some(at) = old {
             left.swap_remove(at);
             routed.old.push(text);
+        } else if let Some(other) = theirs {
+            routed.waits_for.get_or_insert_with(|| other.id.clone());
+            routed.theirs.push(text);
         } else if problem
             .file
             .as_deref()
-            .map_or(!wrote.is_empty(), |file| wrote.contains(file))
+            .map_or(!wrote.is_empty() && others.is_empty(), |file| {
+                wrote.contains(file)
+            })
         {
             routed.mine.push(text);
         } else {
@@ -184,6 +225,13 @@ pub(super) enum Verdict {
     Fix(String),
     /// The run cannot go on, for this.
     Fail(String),
+    /// Nothing is the run's, but the running task with this number holds
+    /// problems that keep the application from cooking: check again once
+    /// that one checks or ends.
+    Wait(String),
+    /// The cook failed on an id in an area the running task `id` holds: it
+    /// is that one's to fix, and this run waits.
+    Theirs { id: String, why: String },
 }
 
 /// Why a cook did not pass.
@@ -203,12 +251,16 @@ pub(super) fn verify(
     root: &Path,
     wrote: &BTreeSet<String>,
     before: &[Problem],
+    others: &[Other],
     cook: &dyn Fn(&Path) -> Result<(), CookFailed>,
 ) -> (Verdict, Routed) {
     let checked = check(root);
-    let routed = route(&checked.problems, wrote, before);
+    let routed = route(&checked.problems, wrote, before, others);
     if !routed.mine.is_empty() {
         return (Verdict::Fix(capped(&routed.mine).join("\n")), routed);
+    }
+    if let Some(other) = &routed.waits_for {
+        return (Verdict::Wait(other.clone()), routed);
     }
     // The cook checks the whole application, so it cannot pass while a
     // problem is left elsewhere.
@@ -217,10 +269,32 @@ pub(super) fn verify(
     }
     let verdict = match cook(root) {
         Ok(()) => Verdict::Clean,
-        Err(CookFailed::Broken(e)) => Verdict::Fix(format!("The cook failed: {e}")),
+        Err(CookFailed::Broken(e)) => match named_in(others, &e) {
+            Some(other) => Verdict::Theirs {
+                id: other.id.clone(),
+                why: e,
+            },
+            None => Verdict::Fix(format!("The cook failed: {e}")),
+        },
         Err(CookFailed::Ended(e)) => Verdict::Fail(format!("the cook was ended: {e}")),
     };
     (verdict, routed)
+}
+
+// The task of `others` with an area whose ids `error` names: an id in an
+// area starts with the area's name and a dot.
+fn named_in<'a>(others: &'a [Other], error: &str) -> Option<&'a Other> {
+    others.iter().find(|other| {
+        other.claim.areas.iter().any(|area| {
+            error.match_indices(&format!("{area}.")).any(|(at, _)| {
+                // The name starts there, not inside a longer one.
+                error[..at]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            })
+        })
+    })
 }
 
 /// The cook going on now, which the server ends as it stops: in a group of
@@ -396,16 +470,89 @@ mod tests {
         let text = |problems: &[usize]| -> Vec<String> {
             problems.iter().map(|&i| found[i].text.clone()).collect()
         };
-        let routed = route(&found, &market(), &before);
+        let routed = route(&found, &market(), &before, &[]);
         assert_eq!(routed.mine, text(&[0, 4]));
         assert_eq!(routed.appeared, text(&[2]));
         assert_eq!(routed.old, text(&[1, 3]));
-        let routed = route(&found, &BTreeSet::new(), &before);
+        let routed = route(&found, &BTreeSet::new(), &before, &[]);
         assert!(
             routed.mine.is_empty(),
             "a run that wrote nothing broke nothing"
         );
         assert_eq!(routed.elsewhere().len(), found.len());
+    }
+
+    fn lamps() -> Other {
+        Other {
+            id: "7.2".into(),
+            title: "Lamps".into(),
+            claim: Claim {
+                areas: BTreeSet::from(["lamps".to_string()]),
+                files: BTreeSet::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_problem_in_what_another_running_task_holds_is_that_ones() {
+        let found = [
+            problem(Some(INDEX), 1, "mine"),
+            problem(Some("areas/lamps/lamps.jsonl"), 2, "half done"),
+            problem(None, 0, "unplaced and new"),
+            problem(None, 0, "unplaced and old"),
+        ];
+        let before = [problem(None, 0, "unplaced and old")];
+        let routed = route(&found, &market(), &before, &[lamps()]);
+        assert_eq!(routed.mine, [found[0].text.clone()]);
+        assert_eq!(routed.theirs, [found[1].text.clone()]);
+        // An unplaced new one may be either task's while both run, so it is
+        // noted, never waited on: two tasks would wait on each other.
+        assert_eq!(routed.appeared, [found[2].text.clone()]);
+        assert_eq!(routed.old, [found[3].text.clone()]);
+        assert_eq!(routed.waits_for.as_deref(), Some("7.2"));
+        assert_eq!(routed.elsewhere().len(), 2, "theirs are not noted here");
+        let alone = route(&found[2..3], &market(), &[], &[]);
+        assert_eq!(
+            alone.mine.len(),
+            1,
+            "with no other running, it is the run's"
+        );
+    }
+
+    #[test]
+    fn a_clean_task_waits_while_another_holds_problems_and_is_not_cooked() {
+        let tree = TempTree::new();
+        let app = format!("{APP}[\"Include\",{{\"path\":\"areas/lamps/lamps.jsonl\"}}]\n");
+        tree.write("app.jsonl", &app);
+        tree.write(
+            INDEX,
+            "[\"Prop\",{\"$id\":\"market.stall\",\"mesh\":\"cube\",\"material\":\"warm\"}]\n",
+        );
+        tree.write("areas/lamps/lamps.jsonl", "[\"NoSuchType\",{}]\n");
+        let cooked = Cell::new(0);
+        let cook = |_: &Path| {
+            cooked.set(cooked.get() + 1);
+            Ok(())
+        };
+        let (verdict, routed) = verify(tree.path(), &market(), &[], &[lamps()], &cook);
+        assert_eq!(verdict, Verdict::Wait("7.2".into()), "{routed:?}");
+        assert_eq!(cooked.get(), 0);
+        // A problem there before the task began is old, wherever it is, so
+        // it never makes the task wait.
+        let before = check(tree.path()).problems;
+        let (verdict, routed) = verify(tree.path(), &market(), &before, &[lamps()], &cook);
+        assert_eq!(verdict, Verdict::Clean, "{routed:?}");
+        assert_eq!(routed.old.len(), 1);
+        assert_eq!(cooked.get(), 0);
+    }
+
+    #[test]
+    fn a_cook_error_naming_another_tasks_id_is_that_ones() {
+        let others = [lamps()];
+        let named = |e: &str| named_in(&others, e).map(|o| o.id.clone());
+        assert_eq!(named("mesh for 'lamps.post' not found"), Some("7.2".into()));
+        assert_eq!(named("streetlamps.post is missing"), None, "a longer name");
+        assert_eq!(named("market.stall is missing"), None);
     }
 
     #[test]
@@ -426,7 +573,7 @@ mod tests {
             problem(Some(INDEX), 2, "twice"),
         ];
         let before = [problem(Some(INDEX), 1, "twice")];
-        let routed = route(&found, &market(), &before);
+        let routed = route(&found, &market(), &before, &[]);
         assert_eq!(routed.old.len(), 1);
         assert_eq!(routed.mine.len(), 1);
     }
@@ -481,7 +628,7 @@ mod tests {
             cooked.set(cooked.get() + 1);
             Ok(())
         };
-        let (verdict, _) = verify(tree.path(), &market(), &[], &cook);
+        let (verdict, _) = verify(tree.path(), &market(), &[], &[], &cook);
         assert!(
             matches!(verdict, Verdict::Fix(ref p) if p.contains("cone")),
             "{verdict:?}"
@@ -492,18 +639,18 @@ mod tests {
             "[\"Prop\",{\"$id\":\"market.stall\",\"mesh\":\"cube\",\"material\":\"warm\"}]\n",
         );
         assert_eq!(
-            verify(tree.path(), &market(), &[], &cook),
+            verify(tree.path(), &market(), &[], &[], &cook),
             (Verdict::Clean, Routed::default())
         );
         assert_eq!(cooked.get(), 1);
         let failing = |_: &Path| Err(CookFailed::Broken("no texture".to_string()));
         assert_eq!(
-            verify(tree.path(), &market(), &[], &failing).0,
+            verify(tree.path(), &market(), &[], &[], &failing).0,
             Verdict::Fix("The cook failed: no texture".to_string())
         );
         let ended = |_: &Path| Err(CookFailed::Ended("arena: it took longer".to_string()));
         assert_eq!(
-            verify(tree.path(), &market(), &[], &ended).0,
+            verify(tree.path(), &market(), &[], &[], &ended).0,
             Verdict::Fail("the cook was ended: arena: it took longer".to_string())
         );
     }
@@ -521,7 +668,7 @@ mod tests {
         tree.write("scenes/mine.jsonl", "[\"Prop\",{\"mesh\":\"cone\"}]\n");
         let cook =
             |_: &Path| -> Result<(), CookFailed> { panic!("nothing cooks over a broken project") };
-        let (verdict, routed) = verify(tree.path(), &market(), &[], &cook);
+        let (verdict, routed) = verify(tree.path(), &market(), &[], &[], &cook);
         assert_eq!(verdict, Verdict::Clean);
         assert_eq!(routed.appeared.len(), 1, "{routed:?}");
         assert!(
@@ -619,7 +766,7 @@ mod tests {
         assert!(!before.is_empty());
         let cook =
             |_: &Path| -> Result<(), CookFailed> { panic!("nothing cooks over a broken project") };
-        let (verdict, routed) = verify(tree.path(), &market(), &before, &cook);
+        let (verdict, routed) = verify(tree.path(), &market(), &before, &[], &cook);
         assert_eq!(verdict, Verdict::Clean);
         assert_eq!(routed.old.len(), before.len());
     }

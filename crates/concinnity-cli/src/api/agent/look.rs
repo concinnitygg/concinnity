@@ -1,7 +1,9 @@
 //! A worker's look at its own work: the task's stage drawn in a session of
 //! its own, or in one the user has open on it, framed from a few sides and
 //! sent back as pictures. A session a look opened stays for the task's next
-//! look and closes with the task; one anybody else opened is never closed.
+//! look and closes with the task, or when another task's look needs the
+//! session; one anybody else opened is never closed. Tasks running at once
+//! look one at a time.
 
 use std::collections::HashSet;
 use std::io::Cursor;
@@ -87,9 +89,16 @@ pub(in crate::api) struct Look {
     pub(super) pictures: Vec<Vec<u8>>,
 }
 
-/// The looks the running task has taken, and the session they opened.
+/// The looks each running task has taken, and the session one opened.
 #[derive(Clone, Default)]
-pub(super) struct Looks(Arc<Mutex<Option<Looking>>>);
+pub(super) struct Looks(Arc<Shared>);
+
+#[derive(Default)]
+struct Shared {
+    tasks: Mutex<Vec<Looking>>,
+    // Held through a look, so looks take turns at the one session.
+    turn: Mutex<()>,
+}
 
 struct Looking {
     task: String,
@@ -104,7 +113,11 @@ impl Looks {
     /// Task `task` is over: close the session its looks opened, without
     /// waiting for it.
     pub(super) fn release(&self, task: &str, sessions: &Sessions) {
-        let ended = self.lock().take_if(|looking| looking.task == task);
+        let ended = {
+            let mut tasks = self.lock();
+            let at = tasks.iter().position(|looking| looking.task == task);
+            at.map(|at| tasks.remove(at))
+        };
         if let Some(world) = ended.and_then(|looking| looking.opened) {
             let close = sessions.clone();
             sessions.send("session-status", json!({}), move |status| {
@@ -122,7 +135,7 @@ impl Looks {
         if status["open"] != true || status["look"] != true {
             return Ok(());
         }
-        if let Some(looking) = self.lock().as_mut() {
+        for looking in self.lock().iter_mut().filter(|l| l.opened.is_some()) {
             looking.opened = None;
             looking.cut = true;
         }
@@ -131,36 +144,61 @@ impl Looks {
 
     // Start a look of `task`, unless it has had them all.
     fn begin(&self, task: &str) -> Result<(), String> {
-        let mut looking = self.lock();
-        if looking.as_ref().is_none_or(|l| l.task != task) {
-            *looking = Some(Looking {
+        let mut tasks = self.lock();
+        let at = if let Some(at) = tasks.iter().position(|l| l.task == task) {
+            at
+        } else {
+            tasks.push(Looking {
                 task: task.to_string(),
                 taken: 0,
                 opened: None,
                 cut: false,
             });
-        }
-        if looking.as_ref().is_some_and(|l| l.taken >= LOOKS) {
+            tasks.len() - 1
+        };
+        let looking = &mut tasks[at];
+        if looking.taken >= LOOKS {
             return Err(format!(
                 "a task gets {LOOKS} looks, and this one has had them; finish from what you saw"
             ));
         }
-        if let Some(looking) = looking.as_mut() {
-            looking.cut = false;
-        }
+        looking.cut = false;
         Ok(())
     }
 
     // Run `change` on `task`'s looks, unless it has ended.
     fn of<T>(&self, task: &str, change: impl FnOnce(&mut Looking) -> T) -> Option<T> {
         self.lock()
-            .as_mut()
-            .filter(|looking| looking.task == task)
+            .iter_mut()
+            .find(|looking| looking.task == task)
             .map(change)
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<Looking>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    // Whether the session `status` describes is one another task than `task`
+    // opened for its looks, which it then no longer holds.
+    fn take_from_others(&self, task: &str, status: &Value) -> bool {
+        if status["look"] != true {
+            return false;
+        }
+        self.lock()
+            .iter_mut()
+            .filter(|looking| looking.task != task)
+            .find(|looking| {
+                looking
+                    .opened
+                    .as_deref()
+                    .is_some_and(|world| on(status, world))
+            })
+            .is_some_and(|looking| looking.opened.take().is_some())
+    }
+
+    // Wait for the looks' turn at the session.
+    fn turn(&self) -> MutexGuard<'_, ()> {
+        self.0.turn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<Looking>> {
+        self.0.tasks.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -195,6 +233,7 @@ impl Looker<'_> {
     /// plays something else for longer than a look waits.
     pub(super) fn look(&self, claim: &Claim, views: &[View]) -> Result<Look, String> {
         self.looks.begin(self.task)?;
+        let _turn = self.looks.turn();
         let stage = stage::prepare(self.root, claim)?;
         let held = self.hold(&stage).map_err(|e| self.unless_cut(e))?;
         let look = match held {
@@ -253,7 +292,9 @@ impl Looker<'_> {
                 .of(self.task, |looking| looking.opened.take())
                 .ok_or(OVER)?;
             let own = opened.filter(|opened| on(&status, opened) && status["look"] == true);
-            if own.is_some() {
+            // Its own, or one another task's looks opened, which only a look
+            // uses and which is not in use while this look has the turn.
+            if own.is_some() || self.looks.take_from_others(self.task, &status) {
                 // A new world is drawn from the files as they are, and one
                 // that no longer loads says why.
                 self.sessions.ask("session-close", json!({}))?;

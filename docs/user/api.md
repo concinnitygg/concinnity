@@ -125,9 +125,9 @@ Read the reference for this engine's version: the pages `topics` names, the page
 
 ### `plan`
 
-Coordinator only. Plan the request in one call: the tasks workers carry out one at a time, in order, each writing only what it names, and no area or file given to two tasks. The plan is checked whole, and refused whole with why. With no tasks, `answer` is the reply to a request that needs no change. After a task fails, a new plan replaces the tasks not run yet.
+Coordinator only. Plan the request in one call: the tasks workers carry out, each writing only what it names, and no area or file given to two tasks. Tasks run at once unless `after` says one waits for another. The plan is checked whole, and refused whole with why. With no tasks, `answer` is the reply to a request that needs no change. After a task fails, a new plan replaces the tasks not run yet.
 
-- `tasks`: An array of objects with `title`, `brief`, `new_areas`, `areas`, `files`, `docs`. The tasks, in the order they run, at most 8.
+- `tasks`: An array of objects with `title`, `brief`, `new_areas`, `areas`, `files`, `docs`, `after`. The tasks, at most 8, each started once the tasks its `after` names are done.
 - `answer`: A string. With no tasks: the reply for the user, or why the request ends.
 
 ### `claim`
@@ -161,6 +161,43 @@ Worker only. Finish your task: a short summary for the user, and the decisions w
 
 - `summary`: A string. What was done, in a sentence or two. Required.
 - `decisions`: An array of strings. Decisions to keep, each a short sentence.
+
+### `read`
+
+Read a file of the project, each line numbered: from line `offset`, `limit` lines, at most 2000. Paths are as the project names them, such as `areas/market/market.jsonl`. Read-only.
+
+- `path`: A string. The file, as the project names it. Required.
+- `offset`: A non-negative integer. The line to start at, counted from 1.
+- `limit`: A non-negative integer. How many lines to read.
+
+### `find`
+
+Name the project's files whose path matches `pattern`: `*` and `?` within a name, `**` across folders, such as `areas/**/*.jsonl`. A pattern with no `/` matches a file's name in any folder. Hidden entries are passed by. Read-only.
+
+- `pattern`: A string. The pattern, such as `*.jsonl`. Required.
+
+### `search`
+
+List each line of the project's files that holds `text`, as `path:line: line`, at most 200. Case is ignored unless `text` has a capital. `files` keeps it to the files a pattern matches, as `find` takes it. Read-only.
+
+- `text`: A string. The text to find: words, not a pattern. Required.
+- `files`: A string. A pattern of the files to look in.
+
+### `write`
+
+Worker only. Write a whole file, making it and its folders if need be. Only a file your task holds may be written: one in your areas, or a file you hold outside them. A refusal says why; `claim` holds more.
+
+- `path`: A string. The file, as the project names it. Required.
+- `content`: A string. All of the file's text. Required.
+
+### `edit`
+
+Worker only. Replace `old` with `new` in a file your task holds: the one place `old` is, or every place with `all`. Copy `old` exactly from a read, with enough of the lines around it to be found once.
+
+- `path`: A string. The file, as the project names it. Required.
+- `old`: A string. The text to replace, exactly as it is. Required.
+- `new`: A string. The text to put in its place. Required.
+- `all`: True or false. Replace every place `old` is.
 
 ## Application
 

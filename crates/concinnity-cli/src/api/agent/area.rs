@@ -123,17 +123,9 @@ pub(super) fn create(root: &Path, app: &Path, names: &[String]) -> Result<Vec<St
     for name in names {
         unlinked(root, &root.join(index_of(name)))?;
     }
-    let app_root = file_root(Some(app), Some(root), Some(root)).unwrap_or_else(|| root.into());
     let mut lines = String::new();
-    for name in names {
-        let index = root.join(index_of(name));
-        let from_app = index.strip_prefix(&app_root).map_err(|_| {
-            format!(
-                "the application reads its includes from {}, which {AREAS}/ is not in",
-                app_root.display()
-            )
-        })?;
-        lines.push_str(&json!(["Include", { "path": slashed(from_app) }]).to_string());
+    for line in includes(root, app, names)? {
+        lines.push_str(&line);
         lines.push('\n');
     }
     let mut written = Vec::new();
@@ -201,11 +193,81 @@ fn unlinked(root: &Path, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+// The lines that include areas `names` from the application's file `app` in
+// the project at `root`, one each.
+fn includes(root: &Path, app: &Path, names: &[String]) -> Result<Vec<String>, String> {
+    let app_root = file_root(Some(app), Some(root), Some(root)).unwrap_or_else(|| root.into());
+    names
+        .iter()
+        .map(|name| {
+            let index = root.join(index_of(name));
+            let from_app = index.strip_prefix(&app_root).map_err(|_| {
+                format!(
+                    "the application reads its includes from {}, which {AREAS}/ is not in",
+                    app_root.display()
+                )
+            })?;
+            Ok(json!(["Include", { "path": slashed(from_app) }]).to_string())
+        })
+        .collect()
+}
+
+/// Take areas `names` away from the project at `root`: the lines that joined
+/// them to the application's file `app` come out of it, then their index
+/// files and folders go, and the folder of areas too when `all` says it was
+/// made for them and it is empty. A line or file no longer there is passed by.
+///
+/// # Errors
+///
+/// When the application's file cannot be read or written.
+pub(super) fn unmake(root: &Path, app: &Path, names: &[String], all: bool) -> Result<(), String> {
+    unjoin(root, app, names)?;
+    for name in names {
+        drop(std::fs::remove_file(root.join(index_of(name))));
+        drop(std::fs::remove_dir(root.join(AREAS).join(name)));
+    }
+    if all {
+        drop(std::fs::remove_dir(root.join(AREAS)));
+    }
+    Ok(())
+}
+
+// Take the lines that joined areas `names` to the application's file `app`
+// out of it, leaving the rest of it as it is now: what another task changed
+// there since stays. No agent may be writing `app` meanwhile.
+fn unjoin(root: &Path, app: &Path, names: &[String]) -> Result<(), String> {
+    let mut lines = includes(root, app, names)?;
+    let text = std::fs::read_to_string(app).map_err(|e| e.to_string())?;
+    let mut kept = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        match lines.iter().position(|ours| ours == line.trim_end()) {
+            Some(at) => drop(lines.swap_remove(at)),
+            None => kept.push_str(line),
+        }
+    }
+    if kept.len() == text.len() {
+        return Ok(());
+    }
+    rewrite(root, app, |_| kept).map_err(|e| e.to_string())
+}
+
 // Add `lines` at the end of the file at `path` in the project at `root`, on
-// lines of their own. The whole file is written beside it and moved over it
-// with its permissions, so a reader never sees it half written. A read-only
-// file, or one reached through a link, is left as it is.
+// lines of their own.
 fn append(root: &Path, path: &Path, lines: &str) -> std::io::Result<()> {
+    rewrite(root, path, |mut text| {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(lines);
+        text
+    })
+}
+
+// Write the file at `path` in the project at `root` as `change` makes its
+// text. The whole file is written beside it and moved over it with its
+// permissions, so a reader never sees it half written. A read-only file, or
+// one reached through a link, is left as it is.
+fn rewrite(root: &Path, path: &Path, change: impl FnOnce(String) -> String) -> std::io::Result<()> {
     unlinked(root, path).map_err(std::io::Error::other)?;
     let permissions = std::fs::metadata(path)?.permissions();
     if permissions.readonly() {
@@ -215,11 +277,7 @@ fn append(root: &Path, path: &Path, lines: &str) -> std::io::Result<()> {
                 .map_or_else(|_| slashed(path), slashed)
         )));
     }
-    let mut text = std::fs::read_to_string(path)?;
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
-    }
-    text.push_str(lines);
+    let text = change(std::fs::read_to_string(path)?);
     let mut partial = path.as_os_str().to_owned();
     partial.push(".partial");
     let partial = PathBuf::from(partial);

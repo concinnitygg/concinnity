@@ -135,7 +135,6 @@ pub(super) fn failed(replan: &Replan<'_>) -> String {
             let _infallible = writeln!(text, "- {} {}", line(&heard.question), line(&heard.answer));
         }
     }
-    text.push_str("\nThe plan so far was carried out one task at a time.\n");
     if replan.earlier.is_empty() {
         text.push_str("\nNo task has finished yet.\n");
     } else {
@@ -407,7 +406,6 @@ mod tests {
             text,
             "The user's request:\n\na plaza\n\
              \nThe user's answers so far, the latest last:\n\n- Which style? Gothic\n\
-             \nThe plan so far was carried out one task at a time.\n\
              \nDone, and kept:\n\n- Market: Added stalls.\n  Changed: areas/market/market.jsonl.\n\
              \nFailed, the latest last; their changes were put back unless named:\n\n\
              - Lamps: the check still fails\n- Lamps again: its agent exited\n\

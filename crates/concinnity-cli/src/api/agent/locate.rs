@@ -1,6 +1,6 @@
-//! Finding the agent program and whether it is signed in. The user installs and
-//! signs in to it themselves; the server only runs it and never handles its
-//! credentials.
+//! Finding an agent program and whether it is signed in. The user installs
+//! and signs in to it themselves; the server only runs it and never handles
+//! its credentials. What differs per program is its provider's.
 
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -8,14 +8,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use serde_json::Value;
 
-// The program's name, which the OS looks for on `PATH`.
-const PROGRAM: &str = if cfg!(windows) {
-    "claude.exe"
-} else {
-    "claude"
-};
+use super::provider::Provider;
 
 // How long the program has to say its version or its sign-in, since the page
 // waits on it.
@@ -46,17 +40,29 @@ pub(super) enum Login {
     },
 }
 
-/// The places the program is looked for, in order: the configured one alone
-/// when there is one, else `PATH` and then where its installers put it in
-/// `home`.
-pub(super) fn candidates(configured: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
+/// A program's file name on this system: `name`, with `.exe` on Windows.
+pub(super) fn executable(name: &str) -> String {
+    if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    }
+}
+
+/// The places `provider`'s program is looked for, in order: the configured
+/// one alone when there is one, else `PATH` and then where its installers put
+/// it in `home`.
+pub(super) fn candidates(
+    provider: &Provider,
+    configured: Option<&Path>,
+    home: Option<&Path>,
+) -> Vec<PathBuf> {
     if let Some(path) = configured {
         return vec![path.to_path_buf()];
     }
-    let mut places = vec![PathBuf::from(PROGRAM)];
+    let mut places = vec![PathBuf::from(executable(provider.program))];
     if let Some(home) = home {
-        places.push(home.join(".local").join("bin").join(PROGRAM));
-        places.push(home.join(".claude").join("local").join(PROGRAM));
+        places.extend((provider.installed)(home));
     }
     places
 }
@@ -74,34 +80,59 @@ pub(super) fn first(
 
 /// The version the program at `path` reports, `None` when it does not run.
 pub(super) fn version(path: &Path) -> Option<String> {
-    let (ok, out) = answer(quiet(path).arg("--version"), ANSWER).ok()?;
-    ok.then_some(())?;
-    parse_version(&out)
+    let answer = ask(path, &["--version"]).ok()?;
+    answer.ok.then_some(())?;
+    parse_version(&answer.out)
 }
 
-/// Whether the program at `path` is signed in.
-pub(super) fn login(path: &Path) -> Login {
-    match answer(quiet(path).args(["auth", "status", "--json"]), ANSWER) {
-        Ok((_, out)) => parse_login(&out),
-        Err(e) => Login::Unknown { why: e.to_string() },
-    }
+/// What a program answered: whether it succeeded, and what it wrote to its
+/// output and to its errors.
+pub(super) struct Answer {
+    pub(super) ok: bool,
+    pub(super) out: String,
+    pub(super) err: String,
+}
+
+/// Run the program at `path` with `args`, with no input, and read its answer,
+/// ending it when it has not answered in time.
+///
+/// # Errors
+///
+/// When it does not start, or does not answer in time.
+pub(super) fn ask(path: &Path, args: &[&str]) -> io::Result<Answer> {
+    answer(quiet(path).args(args), ANSWER)
 }
 
 // Run `command` and read what it writes, ending it when it has not ended
-// within `limit`. Returns whether it succeeded, and its output.
-fn answer(command: &mut Command, limit: Duration) -> io::Result<(bool, String)> {
-    let mut child = command.stdout(Stdio::piped()).spawn()?;
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| io::Error::other("its output was not opened"))?;
-    let reader = std::thread::Builder::new()
-        .name("agent-answer".to_string())
-        .spawn(move || {
-            let mut bytes = Vec::new();
-            drop(stdout.read_to_end(&mut bytes));
-            bytes
-        })?;
+// within `limit`.
+fn answer(command: &mut Command, limit: Duration) -> io::Result<Answer> {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let read = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::Builder::new()
+            .name("agent-answer".to_string())
+            .spawn(move || {
+                let mut bytes = Vec::new();
+                if let Some(mut pipe) = pipe {
+                    drop(pipe.read_to_end(&mut bytes));
+                }
+                String::from_utf8_lossy(&bytes).into_owned()
+            })
+    };
+    let out = read(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    )?;
+    let err = read(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    )?;
     let deadline = Instant::now() + limit;
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -117,84 +148,85 @@ fn answer(command: &mut Command, limit: Duration) -> io::Result<(bool, String)> 
         }
         std::thread::sleep(POLL);
     };
-    let bytes = reader
-        .join()
-        .map_err(|_| io::Error::other("its output could not be read"))?;
-    Ok((
-        status.success(),
-        String::from_utf8_lossy(&bytes).into_owned(),
-    ))
+    let joined = |reader: std::thread::JoinHandle<String>| {
+        reader
+            .join()
+            .map_err(|_| io::Error::other("its output could not be read"))
+    };
+    Ok(Answer {
+        ok: status.success(),
+        out: joined(out)?,
+        err: joined(err)?,
+    })
 }
 
-// A command for `path` with no input and nothing on the server's terminal.
+// A command for `path` with no input.
 fn quiet(path: &Path) -> Command {
     let mut command = Command::new(path);
-    command.stdin(Stdio::null()).stderr(Stdio::null());
+    command.stdin(Stdio::null());
     command
 }
 
-// `2.1.347 (Claude Code)` is version 2.1.347.
+// The first word that starts with a digit: `2.1.347 (Claude Code)` is
+// version 2.1.347, as `codex-cli 0.179.0` is 0.179.0.
 fn parse_version(text: &str) -> Option<String> {
-    text.split_whitespace().next().map(str::to_string)
-}
-
-fn parse_login(text: &str) -> Login {
-    let Ok(status) = serde_json::from_str::<Value>(text) else {
-        return Login::Unknown {
-            why: "its sign-in status could not be read".to_string(),
-        };
-    };
-    if status["loggedIn"] != true {
-        return Login::Out;
-    }
-    let method = match status["authMethod"].as_str() {
-        Some("claude.ai") => "subscription".to_string(),
-        Some(other) => other.to_string(),
-        None => "unknown".to_string(),
-    };
-    Login::In { method }
+    text.split_whitespace()
+        .find(|word| word.starts_with(|c: char| c.is_ascii_digit()))
+        .map(str::to_string)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::agent::provider::provider;
 
     #[cfg(unix)]
     #[test]
     fn a_program_that_answers_is_read_and_one_that_hangs_is_ended() {
-        let (ok, out) = answer(quiet(Path::new("echo")).arg("2.1.0"), ANSWER).unwrap();
-        assert!(ok);
-        assert_eq!(parse_version(&out).as_deref(), Some("2.1.0"));
+        let echoed = ask(Path::new("echo"), &["2.1.0"]).unwrap();
+        assert!(echoed.ok);
+        assert_eq!(parse_version(&echoed.out).as_deref(), Some("2.1.0"));
+        let said = answer_of("echo oops >&2; exit 1");
+        assert!(!said.ok);
+        assert_eq!(said.err.trim(), "oops");
         let started = Instant::now();
         let hung = answer(
             quiet(Path::new("sleep")).arg("30"),
             Duration::from_millis(100),
         );
-        assert_eq!(hung.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(hung.err().unwrap().kind(), io::ErrorKind::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    fn answer_of(script: &str) -> Answer {
+        answer(quiet(Path::new("sh")).args(["-c", script]), ANSWER).unwrap()
     }
 
     #[test]
     fn a_configured_program_is_the_only_one_looked_for() {
+        let claude = provider("claude").unwrap();
         let configured = Path::new("/opt/claude");
         assert_eq!(
-            candidates(Some(configured), Some(Path::new("/home/ada"))),
+            candidates(claude, Some(configured), Some(Path::new("/home/ada"))),
             [PathBuf::from("/opt/claude")]
         );
     }
 
     #[test]
     fn path_comes_before_the_installers_places() {
+        let claude = provider("claude").unwrap();
+        let program = executable("claude");
         let home = Path::new("/home/ada");
         assert_eq!(
-            candidates(None, Some(home)),
+            candidates(claude, None, Some(home)),
             [
-                PathBuf::from(PROGRAM),
-                home.join(".local/bin").join(PROGRAM),
-                home.join(".claude/local").join(PROGRAM),
+                PathBuf::from(&program),
+                home.join(".local/bin").join(&program),
+                home.join(".claude/local").join(&program),
             ]
         );
-        assert_eq!(candidates(None, None), [PathBuf::from(PROGRAM)]);
+        assert_eq!(candidates(claude, None, None), [PathBuf::from(&program)]);
     }
 
     #[test]
@@ -214,34 +246,15 @@ mod tests {
     }
 
     #[test]
-    fn the_version_is_its_first_word() {
+    fn the_version_is_its_first_number() {
         assert_eq!(
             parse_version("2.1.347 (Claude Code)\n").as_deref(),
             Some("2.1.347")
         );
+        assert_eq!(
+            parse_version("codex-cli 0.179.0\n").as_deref(),
+            Some("0.179.0")
+        );
         assert_eq!(parse_version(""), None);
-    }
-
-    #[test]
-    fn a_sign_in_names_its_method() {
-        let subscription = r#"{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}"#;
-        assert_eq!(
-            parse_login(subscription),
-            Login::In {
-                method: "subscription".into()
-            }
-        );
-        let key = r#"{"loggedIn":true,"authMethod":"api_key"}"#;
-        assert_eq!(
-            parse_login(key),
-            Login::In {
-                method: "api_key".into()
-            }
-        );
-        assert_eq!(parse_login(r#"{"loggedIn":false}"#), Login::Out);
-        assert!(matches!(
-            parse_login("Not logged in"),
-            Login::Unknown { .. }
-        ));
     }
 }

@@ -2,6 +2,7 @@
 //! and `cn mcp` run, in `config.json` in the per-user directory. A flag on
 //! the command line wins over it, and it wins over the defaults.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -17,6 +18,12 @@ pub(crate) const DEFAULT_PORT: u16 = 8777;
 /// otherwise.
 pub(crate) const DEFAULT_AGENT_BUDGET_USD: f64 = 3.0;
 
+/// How many of a prompt's tasks run at once unless the config says otherwise.
+pub(crate) const DEFAULT_AGENT_WORKERS: u8 = 2;
+
+/// The most of a prompt's tasks that may run at once.
+pub(crate) const MOST_AGENT_WORKERS: u8 = 4;
+
 /// The tool's settings, each at its default when the file leaves it out.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -30,13 +37,15 @@ pub(crate) struct ToolConfig {
     /// Whether a session opened from the page installs the pinned shader tools
     /// it needs when this machine has none.
     pub(crate) install_tools: bool,
-    /// The `claude` program the page's agent runs, when it is not where it is
-    /// looked for.
-    pub(crate) claude_path: Option<PathBuf>,
+    /// Each agent program's own settings, by the program's id.
+    pub(crate) agents: BTreeMap<String, AgentSettings>,
     /// The most one prompt's agents may spend together, in US dollars.
     pub(crate) agent_budget_usd: f64,
-    /// The model the page's agents run, or their own default when unset.
-    pub(crate) agent_model: Option<String>,
+    /// How many of a prompt's tasks may run at once.
+    pub(crate) agent_workers: u8,
+    /// The id of the agent program the page's prompt runs, or the first one
+    /// installed and signed in when unset.
+    pub(crate) agent: Option<String>,
     /// The graphics API sessions render with, as `--graphics-api` names it.
     pub(crate) graphics_api: Option<String>,
     /// Whether sessions turn the graphics API's validation on or off.
@@ -44,6 +53,27 @@ pub(crate) struct ToolConfig {
     /// The project folders a session may open, beside the one the server
     /// started in.
     pub(crate) projects: Vec<PathBuf>,
+    /// Claude Code's path and model, as an earlier version kept them: read
+    /// from its file, moved into `agents` once loaded, and never written.
+    #[serde(skip_serializing)]
+    pub(crate) claude_path: Option<PathBuf>,
+    #[serde(skip_serializing)]
+    pub(crate) agent_model: Option<String>,
+}
+
+/// One agent program's settings, each unset by default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct AgentSettings {
+    /// Where the program is, when it is not where it is looked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) path: Option<PathBuf>,
+    /// The model it runs, or its own default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) model: Option<String>,
+    /// How hard it thinks, as the program names it, or its own default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) effort: Option<String>,
 }
 
 impl Default for ToolConfig {
@@ -53,12 +83,15 @@ impl Default for ToolConfig {
             port: DEFAULT_PORT,
             open_browser: true,
             install_tools: true,
-            claude_path: None,
+            agents: BTreeMap::new(),
             agent_budget_usd: DEFAULT_AGENT_BUDGET_USD,
-            agent_model: None,
+            agent_workers: DEFAULT_AGENT_WORKERS,
+            agent: None,
             graphics_api: None,
             graphics_validation: None,
             projects: Vec::new(),
+            claude_path: None,
+            agent_model: None,
         }
     }
 }
@@ -71,12 +104,13 @@ pub(crate) enum FieldKind {
     Flag,
     /// A port number.
     Port,
-    /// A file on this machine, or none.
-    Path,
-    /// A line of text, or none.
-    Text,
     /// An amount in US dollars.
     Usd,
+    /// A whole number from 1 to `most`.
+    Count { most: u8 },
+    /// Where each agent program is, which the form lists from the programs
+    /// the server knows.
+    Programs,
 }
 
 /// Where a form shows a setting.
@@ -140,10 +174,10 @@ pub(crate) const FIELDS: &[Field] = &[
         section: Section::Vendor,
     },
     Field {
-        name: "claude_path",
-        label: "Claude Code",
-        description: "The claude program the prompt runs. Leave it empty to look on PATH and where its installer puts it.",
-        kind: FieldKind::Path,
+        name: "agents",
+        label: "Agent programs",
+        description: "Where each agent program is. Leave one empty to look on PATH and where its installer puts it.",
+        kind: FieldKind::Programs,
         live: true,
         section: Section::Agent,
     },
@@ -156,10 +190,12 @@ pub(crate) const FIELDS: &[Field] = &[
         section: Section::Agent,
     },
     Field {
-        name: "agent_model",
-        label: "Model",
-        description: "The model the prompt's agents run, such as sonnet or haiku. Leave it empty for the agent's default.",
-        kind: FieldKind::Text,
+        name: "agent_workers",
+        label: "Tasks at once",
+        description: "How many of a prompt's tasks may run at the same time, each with an agent of its own.",
+        kind: FieldKind::Count {
+            most: MOST_AGENT_WORKERS,
+        },
         live: true,
         section: Section::Agent,
     },
@@ -210,7 +246,21 @@ impl ToolConfig {
     /// When the file cannot be read or is not a config.
     pub(crate) fn load_named(path: &Path) -> io::Result<Self> {
         let text = std::fs::read_to_string(path).map_err(|e| at(path, &e))?;
-        serde_json::from_str(&text).map_err(|e| at(path, &e))
+        let mut config: Self = serde_json::from_str(&text).map_err(|e| at(path, &e))?;
+        config.adopt_earlier();
+        Ok(config)
+    }
+
+    // Take an earlier version's Claude Code settings as Claude Code's own,
+    // unless the config sets them there already.
+    fn adopt_earlier(&mut self) {
+        let (path, model) = (self.claude_path.take(), self.agent_model.take());
+        if path.is_none() && model.is_none() {
+            return;
+        }
+        let claude = self.agents.entry("claude".to_string()).or_default();
+        claude.path = claude.path.take().or(path);
+        claude.model = claude.model.take().or(model);
     }
 
     // The config at `path`, or the defaults when there is no file.
@@ -222,33 +272,42 @@ impl ToolConfig {
         }
     }
 
-    /// Check the agent's settings, taking a blank path or model as none.
+    /// Check the agent's settings, taking a blank program, path, model or
+    /// effort as none.
     ///
     /// # Errors
     ///
-    /// When the budget is not a positive amount.
+    /// When the budget is not a positive amount, or the tasks at once are
+    /// not from 1 to the most; what is blank is unset first all the same.
     pub(crate) fn check_agent(&mut self) -> Result<(), String> {
+        self.agent = self.agent.as_deref().and_then(unblank);
+        for settings in self.agents.values_mut() {
+            settings.path = settings
+                .path
+                .take()
+                .filter(|path| !path.as_os_str().is_empty());
+            settings.model = settings.model.as_deref().and_then(unblank);
+            settings.effort = settings.effort.as_deref().and_then(unblank);
+        }
         if !(self.agent_budget_usd.is_finite() && self.agent_budget_usd > 0.0) {
             return Err(format!(
                 "{FILE}: agent_budget_usd must be more than 0, not {}",
                 self.agent_budget_usd
             ));
         }
-        if self
-            .claude_path
-            .as_ref()
-            .is_some_and(|path| path.as_os_str().is_empty())
-        {
-            self.claude_path = None;
-        }
-        if self
-            .agent_model
-            .as_ref()
-            .is_some_and(|model| model.trim().is_empty())
-        {
-            self.agent_model = None;
+        if !(1..=MOST_AGENT_WORKERS).contains(&self.agent_workers) {
+            return Err(format!(
+                "{FILE}: agent_workers must be from 1 to {MOST_AGENT_WORKERS}, not {}",
+                self.agent_workers
+            ));
         }
         Ok(())
+    }
+
+    /// The settings of the agent program `id`, each unset when the config
+    /// names none.
+    pub(crate) fn agent_settings(&self, id: &str) -> AgentSettings {
+        self.agents.get(id).cloned().unwrap_or_default()
     }
 
     /// The launch `flags` asks for, with what they leave out taken from here.
@@ -268,6 +327,12 @@ impl ToolConfig {
         launch.graphics_validation = launch.graphics_validation.or(self.graphics_validation);
         Ok(launch)
     }
+}
+
+// `text` trimmed, or none when that leaves nothing.
+fn unblank(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
 fn at(path: &Path, e: &dyn std::fmt::Display) -> io::Error {
@@ -373,16 +438,50 @@ mod tests {
 
     #[test]
     fn the_agent_settings_take_blanks_as_unset_and_refuse_a_budget_of_nothing() {
-        let mut config =
-            load(r#"{"claude_path":"","agent_model":" ","agent_budget_usd":0.5}"#).unwrap();
+        let mut config = load(
+            r#"{"agent":" ","agents":{"codex":{"path":"","model":" ","effort":""}},"agent_budget_usd":0.5}"#,
+        )
+        .unwrap();
         config.check_agent().unwrap();
-        assert_eq!(config.claude_path, None);
-        assert_eq!(config.agent_model, None);
+        assert_eq!(config.agent, None);
+        assert_eq!(config.agent_settings("codex"), AgentSettings::default());
         assert!((config.agent_budget_usd - 0.5).abs() < f64::EPSILON);
         for budget in [0.0, -1.0] {
             config.agent_budget_usd = budget;
             assert!(config.check_agent().is_err(), "{budget}");
         }
+    }
+
+    #[test]
+    fn tasks_at_once_are_from_one_to_the_most() {
+        for (workers, ok) in [
+            (0, false),
+            (1, true),
+            (MOST_AGENT_WORKERS, true),
+            (9, false),
+        ] {
+            let mut config = ToolConfig {
+                agent_workers: workers,
+                ..ToolConfig::default()
+            };
+            assert_eq!(config.check_agent().is_ok(), ok, "{workers}");
+        }
+    }
+
+    #[test]
+    fn an_earlier_versions_claude_settings_are_claude_codes_own() {
+        let config = load(r#"{"claude_path":"/opt/claude","agent_model":"sonnet"}"#).unwrap();
+        let claude = config.agent_settings("claude");
+        assert_eq!(claude.path, Some(PathBuf::from("/opt/claude")));
+        assert_eq!(claude.model.as_deref(), Some("sonnet"));
+        let saved = serde_json::to_value(&config).unwrap();
+        assert!(saved.get("claude_path").is_none(), "{saved}");
+
+        let set = load(r#"{"claude_path":"/old","agents":{"claude":{"path":"/new"}}}"#).unwrap();
+        assert_eq!(
+            set.agent_settings("claude").path,
+            Some(PathBuf::from("/new"))
+        );
     }
 
     #[test]

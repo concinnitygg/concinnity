@@ -26,7 +26,6 @@ use concinnity_host::thread::{ThreadRole, set_current_thread_role};
 
 use super::agent::Agents;
 use super::agent::sessions::Sessions;
-use super::agent::tools::Role;
 use super::console::Console;
 use super::console::config::LiveConfig;
 use super::feed::{Event, Feed, now};
@@ -345,8 +344,6 @@ fn services<S: FnMut(&SessionSpec) -> io::Result<Spawned>>(
         config,
         projects: host.projects(),
         page,
-        agent_tools: agents.tools(Role::Worker),
-        coordinator_tools: agents.tools(Role::Coordinator),
         agents,
     }
 }

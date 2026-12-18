@@ -69,6 +69,18 @@ struct Touched {
     // undo takes away once they are empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     made: Vec<String>,
+    // When its before was noted, counted within its run: tasks that ran at
+    // once end in any order, and the earliest before is the one to put back.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    since: u64,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Touched {
@@ -92,13 +104,36 @@ pub(super) struct Recorded {
 
 /// What one task changed in the files its agent may write, which its run's
 /// record takes or which is put back.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct TaskRecord(Vec<Touched>);
 
 impl TaskRecord {
     /// Whether the task changed nothing.
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Take what it holds of the file at `path` out of it, as a record of its
+    /// own.
+    pub(super) fn take(&mut self, path: &str) -> Self {
+        let (taken, rest) = std::mem::take(&mut self.0)
+            .into_iter()
+            .partition(|t| t.path == path);
+        self.0 = rest;
+        Self(taken)
+    }
+
+    /// Add what `other` holds back to it.
+    pub(super) fn join(&mut self, other: Self) {
+        self.0.extend(other.0);
+    }
+
+    /// This record, its befores noted at `since`, counted within its run.
+    pub(super) fn since(mut self, since: u64) -> Self {
+        for t in &mut self.0 {
+            t.since = since;
+        }
+        self
     }
 }
 
@@ -194,7 +229,7 @@ impl Journal {
         scope: &Scope,
     ) -> io::Result<Recorded> {
         let (task, recorded) = Self::task(before, after, folders, by_agent, scope);
-        self.keep(run, task)?;
+        self.keep(run, task, &[])?;
         Ok(recorded)
     }
 
@@ -237,24 +272,37 @@ impl Journal {
         (TaskRecord(undoable), recorded)
     }
 
-    /// Add `task` to run `run`'s record: each file keeps its first before and
-    /// takes the task's after, and one back as it was is left out. Then let
-    /// the oldest runs go past the last few.
-    pub(super) fn keep(&self, run: &str, task: TaskRecord) -> io::Result<()> {
-        if task.0.is_empty() {
+    /// Add `task` to run `run`'s record: each file keeps its earliest before
+    /// and takes the task's after. Once no task is running, as `live`, the
+    /// snapshots of those still running, is empty, a file back as it was is
+    /// left out; until then it stays, so a task that began after the before
+    /// and ends later finds the earliest before to add to. Then let the oldest
+    /// runs go past the last few, keeping the contents `live` may yet put back.
+    pub(super) fn keep(&self, run: &str, task: TaskRecord, live: &[&Snapshot]) -> io::Result<()> {
+        if task.0.is_empty() && !live.is_empty() {
             return Ok(());
         }
         let path = self.record_path(run);
         let mut kept: Vec<Touched> = read_json(&path).unwrap_or_default();
         for t in task.0 {
             match kept.iter_mut().find(|k| k.path == t.path) {
+                // A task that began before the one kept, and ended after it.
+                Some(k) if t.since < k.since => {
+                    k.before = t.before;
+                    k.made = t.made;
+                    k.since = t.since;
+                    k.after = t.after;
+                }
                 Some(k) => k.after = t.after,
                 None => kept.push(t),
             }
         }
+        let settled = live.is_empty();
         kept.retain(|t| match (&t.before, &t.after) {
-            (Some(b), Some(a)) => b.hash != a.hash,
-            (None, None) => false,
+            (Some(b), Some(a)) => !settled || b.hash != a.hash,
+            // A file made and taken away again, whose folders an undo still
+            // takes away once they are empty.
+            (None, None) => !t.made.is_empty(),
             _ => true,
         });
         if kept.is_empty() {
@@ -262,7 +310,30 @@ impl Journal {
             return Ok(());
         }
         write_json(&path, &kept)?;
-        self.prune()
+        self.prune(live)
+    }
+
+    /// `task` with each file's after noted as it is under `root` now, as a
+    /// change made for the task, such as taking its lines out of a file
+    /// others wrote too, ends where the file is now. Of the folders a file's
+    /// task made, those gone already are left out.
+    ///
+    /// # Errors
+    ///
+    /// When a file cannot be read.
+    pub(super) fn noted_now(&self, mut task: TaskRecord, root: &Path) -> io::Result<TaskRecord> {
+        for t in &mut task.0 {
+            let file = root.join(&t.path);
+            t.after = match fs::metadata(&file) {
+                Ok(meta) => {
+                    Some(self.note(&file, meta.len(), meta.modified().map_or(0, nanos), false)?)
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                Err(e) => return Err(e),
+            };
+            t.made.retain(|folder| root.join(folder).is_dir());
+        }
+        Ok(task)
     }
 
     /// Put back the files `task` changed under `root`, unless any of them
@@ -309,7 +380,10 @@ impl Journal {
                 }
                 fs::copy(self.blob(&entry.hash), &file).map_err(io)?;
             } else {
-                fs::remove_file(&file).map_err(io)?;
+                match fs::remove_file(&file) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(io(e)),
+                    _ => {}
+                }
             }
         }
         // The folders the files' runs made, deepest first, as one task may
@@ -347,9 +421,9 @@ impl Journal {
         })
     }
 
-    // Keep the newest runs, and the contents only they and the last snapshot
-    // still need.
-    fn prune(&self) -> io::Result<()> {
+    // Keep the newest runs, and the contents only they, the last snapshot and
+    // the `live` ones still need.
+    fn prune(&self, live: &[&Snapshot]) -> io::Result<()> {
         let mut runs: Vec<PathBuf> = list(&self.dir.join(RECORDS))?;
         runs.sort_by_key(|path| run_number(path));
         let excess = runs.len().saturating_sub(KEEP_RUNS);
@@ -368,6 +442,11 @@ impl Journal {
                 .into_values()
                 .filter(|entry| entry.kept)
                 .map(|entry| entry.hash),
+        );
+        needed.extend(
+            live.iter()
+                .flat_map(|snapshot| snapshot.values())
+                .map(|entry| entry.hash.clone()),
         );
         for blob in list(&self.dir.join(BLOBS))? {
             let name = blob.file_name().map(|n| n.to_string_lossy().into_owned());
@@ -424,6 +503,7 @@ fn touched(before: &Snapshot, after: &Snapshot) -> Vec<Touched> {
                 before: b.cloned(),
                 after: a.cloned(),
                 made: Vec::new(),
+                since: 0,
             })
         })
         .collect()
@@ -768,6 +848,34 @@ mod tests {
             .unwrap();
         let after = journal.snapshot(fixture.root(), &Scope::default()).unwrap();
         assert_ne!(before["app.jsonl"].hash, after["app.jsonl"].hash);
+    }
+
+    #[test]
+    fn tasks_that_overlap_and_end_out_of_order_undo_to_the_earliest_before() {
+        let fixture = Fixture::new();
+        let journal = fixture.journal();
+        let scope = Scope::default();
+        let first = journal.snapshot(fixture.root(), &scope).unwrap();
+        fixture
+            .project
+            .write("app.jsonl", "[\"AppConfig\",{\"a\":1}]\n");
+        let second = journal.snapshot(fixture.root(), &scope).unwrap();
+        fixture
+            .project
+            .write("app.jsonl", "[\"AppConfig\",{\"a\":2}]\n");
+        let after = journal.snapshot(fixture.root(), &scope).unwrap();
+        let folders = BTreeSet::new();
+        let record = |before: &Snapshot, since: u64| {
+            Journal::task(before, &after, &folders, |_| true, &scope)
+                .0
+                .since(since)
+        };
+        // The task that began second ends first, which leaves what the first
+        // began with.
+        journal.keep("1", record(&second, 2), &[&first]).unwrap();
+        journal.keep("1", record(&first, 1), &[]).unwrap();
+        journal.undo("1", fixture.root()).unwrap();
+        assert_eq!(fixture.read("app.jsonl").unwrap(), "[\"AppConfig\",{}]\n");
     }
 
     #[test]

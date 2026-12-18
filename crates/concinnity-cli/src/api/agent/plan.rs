@@ -1,6 +1,7 @@
 //! A prompt's plan: the tasks the coordinator splits it into, each with what
-//! its worker writes, checked whole before any task runs. No area or file is
-//! given to two tasks of one plan, so tasks never write the same file.
+//! its worker writes and the tasks it needs done first, checked whole before
+//! any task runs. No area or file is given to two tasks of one plan, so tasks
+//! never write the same file, and tasks with nothing between them run at once.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -43,6 +44,10 @@ pub(in crate::api) struct Task {
     /// The reference pages its worker is given.
     #[serde(default)]
     pub(super) docs: Vec<String>,
+    /// The numbers of the tasks, counted from 1, that must be done before it
+    /// starts, each before it in the plan.
+    #[serde(default)]
+    pub(super) after: Vec<usize>,
 }
 
 impl Task {
@@ -106,6 +111,13 @@ pub(super) fn check(
                 named()
             ));
         }
+        if let Some(other) = task.after.iter().find(|other| **other == 0 || **other > n) {
+            return Err(format!(
+                "{}: `after` names task {other}; a task waits only for tasks before it, \
+                 numbered from 1",
+                named()
+            ));
+        }
         if let Some(page) = task.docs.iter().find(|page| !topic(page)) {
             return Err(format!("{}: there is no reference page {page}", named()));
         }
@@ -142,6 +154,7 @@ mod tests {
             areas: Vec::new(),
             files: files.iter().map(|f| (*f).to_string()).collect(),
             docs: Vec::new(),
+            after: Vec::new(),
         }
     }
 
@@ -160,6 +173,28 @@ mod tests {
             answer: None,
         };
         assert_eq!(checked(&tree, &plan), Ok(()));
+    }
+
+    #[test]
+    fn a_task_waits_only_for_tasks_before_it() {
+        let tree = TempTree::new();
+        tree.write("app.jsonl", APP);
+        let mut lamps = task("Lamps", &["lamps"], &[]);
+        lamps.after = vec![1];
+        let plan = |lamps: Task| Plan {
+            tasks: vec![task("Market", &["market"], &[]), lamps],
+            answer: None,
+        };
+        assert_eq!(checked(&tree, &plan(lamps.clone())), Ok(()));
+        for wrong in [0, 2, 3] {
+            lamps.after = vec![wrong];
+            let refused = checked(&tree, &plan(lamps.clone())).unwrap_err();
+            assert!(refused.starts_with("task 2 ('Lamps')"), "{refused}");
+            assert!(
+                refused.contains(&format!("names task {wrong}")),
+                "{refused}"
+            );
+        }
     }
 
     #[test]
