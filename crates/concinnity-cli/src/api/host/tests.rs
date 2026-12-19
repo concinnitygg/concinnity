@@ -206,6 +206,60 @@ fn a_hang_up_returns_once_a_closed_sessions_child_has_exited() {
     );
 }
 
+// Killing it would cut its exit short, so an open waits for it, and the calls
+// made after the open wait behind it.
+#[test]
+fn an_open_waits_for_a_closed_sessions_child_to_exit() {
+    let lingers = Duration::from_millis(300);
+    let lingering = FakeApp {
+        lingers,
+        ..FakeApp::default()
+    };
+    let host = Hosted::opening([lingering, FakeApp::default()]);
+    host.call("session-open").expect("opened");
+    let closing = Instant::now();
+    host.call("session-close").expect("closed");
+    let open = host.send("session-open", &json!({}));
+    let step = host.send("session-step", &json!({}));
+    let status = host.call("session-status").expect("status answers at once");
+    assert_eq!(status["open"], false);
+    outcome(&open).expect("another opens");
+    assert!(
+        closing.elapsed() >= lingers,
+        "the open went ahead before the child exited"
+    );
+    outcome(&step).expect("the new session steps");
+    host.hang_up();
+}
+
+// A restart waits the same way, and goes ahead of an open asked for after it.
+#[test]
+fn a_restart_waits_for_its_sessions_child_to_exit() {
+    let lingers = Duration::from_millis(300);
+    let lingering = FakeApp {
+        lingers,
+        ..FakeApp::default()
+    };
+    let host = Hosted::opening([lingering, FakeApp::default()]);
+    host.call("session-open").expect("opened");
+    let restarting = Instant::now();
+    let restart = host.send("session-restart", &json!({}));
+    // The open is asked for while the restart waits.
+    concinnity_testing::eventually("the restarted session to end", || {
+        let status = host.call("session-status").expect("status");
+        (status["open"] == false).then_some(())
+    });
+    let open = host.send("session-open", &json!({}));
+    outcome(&restart).expect("reopened");
+    assert!(
+        restarting.elapsed() >= lingers,
+        "the restart went ahead before the child exited"
+    );
+    let refused = outcome(&open).unwrap_err();
+    assert!(refused.contains("already open"), "{refused}");
+    host.hang_up();
+}
+
 #[test]
 fn a_session_says_when_it_benchmarks_and_when_it_is_the_demos() {
     let host = Hosted::opening([FakeApp::default(), FakeApp::default()]);

@@ -267,7 +267,9 @@ pub(super) struct Host<S> {
     spawn: S,
     clock: Clock,
     live: Option<Live>,
-    // Opens asked for while the live session opens, answered once it has.
+    // Opens asked for while the live session opens, or before the children of
+    // ended sessions have exited, and the calls made after one that waits for
+    // those children. Answered in order once the wait is over.
     queued: VecDeque<Call>,
     // Children whose sessions ended, given a moment to exit before they are
     // killed.
@@ -377,12 +379,18 @@ impl<S: FnMut(&SessionSpec) -> std::io::Result<Spawned>> Host<S> {
         if self.ending && !opens {
             return call.answer(Err(ENDING.to_string()));
         }
+        let waits = if let Some(live) = &self.live {
+            opens && live.opening()
+        } else {
+            let status = tool.is_some_and(|tool| tool.run == SessionCall::Status);
+            !self.leaving.is_empty() && (opens || !self.queued.is_empty() && !status)
+        };
+        if waits {
+            return self.queued.push_back(call);
+        }
         let Some(tool) = tool else {
             return self.forward(call, None);
         };
-        if opens && self.live.as_ref().is_some_and(Live::opening) {
-            return self.queued.push_back(call);
-        }
         let arguments = std::mem::take(&mut call.arguments);
         let kept = if opens { arguments.clone() } else { Map::new() };
         let args = match tool.arguments(arguments) {
@@ -486,8 +494,12 @@ impl<S: FnMut(&SessionSpec) -> std::io::Result<Spawned>> Host<S> {
             status.failed(ENDING);
             return opening.answer(Err(ENDING.to_string()));
         }
-        // A child that has not yet exited still holds the GPU.
-        self.leaving.clear();
+        // One that has not yet exited may still hold the GPU, and dropping it
+        // here would kill it part way through its exit.
+        debug_assert!(
+            self.leaving.is_empty(),
+            "an open waits for the children of ended sessions"
+        );
         let spawned = match (self.spawn)(&asked.spec) {
             Ok(spawned) => spawned,
             Err(e) => {
@@ -517,11 +529,23 @@ impl<S: FnMut(&SessionSpec) -> std::io::Result<Spawned>> Host<S> {
         self.announce(&self.status());
     }
 
-    // Carry the live session along, and tell the feed of a new state.
+    // Let go of the children that have exited or run out of time, carry the
+    // live session along, and answer the queued calls once nothing holds them
+    // up.
     fn settle(&mut self) {
         let now = (self.clock)();
         self.leaving
             .retain(|(child, deadline)| child.exit().is_none() && now < *deadline);
+        self.settle_live(now);
+        if self.leaving.is_empty() && !self.live.as_ref().is_some_and(Live::opening) {
+            for call in std::mem::take(&mut self.queued) {
+                self.dispatch(call);
+            }
+        }
+    }
+
+    // Carry the live session along, and tell the feed of a new state.
+    fn settle_live(&mut self, now: Instant) {
         let Some(live) = &mut self.live else { return };
         match live.settle(now) {
             Settled::Live { told, released } => {
@@ -536,11 +560,6 @@ impl<S: FnMut(&SessionSpec) -> std::io::Result<Spawned>> Host<S> {
                 if let Some(live) = self.live.take() {
                     self.finish(live.finish(ending), now);
                 }
-            }
-        }
-        if !self.live.as_ref().is_some_and(Live::opening) {
-            for call in std::mem::take(&mut self.queued) {
-                self.dispatch(call);
             }
         }
     }
@@ -568,7 +587,8 @@ impl<S: FnMut(&SessionSpec) -> std::io::Result<Spawned>> Host<S> {
             Outcome::Failed => None,
         };
         match (reopen, report) {
-            (Some(call), _) if !self.ending => self.reopen(call),
+            // Ahead of the opens asked for since, once the child has exited.
+            (Some(call), _) if !self.ending => self.queued.push_front(call),
             (Some(call), _) => call.answer(Err(ENDING.to_string())),
             (None, Some(mut report)) => {
                 report["open"] = json!(false);
