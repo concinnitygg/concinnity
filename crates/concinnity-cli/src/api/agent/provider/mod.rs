@@ -13,13 +13,14 @@ mod codex;
 
 use std::ffi::OsString;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::Value;
 
 use super::locate::Login;
 use super::tools::Role;
+use crate::authoring::slashed;
 
 /// The name the agent knows the server's tools under.
 pub(super) const SERVER_NAME: &str = "concinnity";
@@ -53,8 +54,9 @@ pub(super) struct Provider {
     pub(super) name: &'static str,
     /// Its program's file name, without the `.exe` Windows adds.
     pub(super) program: &'static str,
-    /// Where its installers put it, in a home folder, after `PATH`.
-    pub(super) installed: fn(&Path) -> Vec<PathBuf>,
+    /// Where its installers put it, in a home folder, by its program's file
+    /// name on this system, after `PATH`.
+    pub(super) installed: fn(&Path, &str) -> Vec<PathBuf>,
     /// Whether the program at a path is signed in.
     pub(super) login: fn(&Path) -> Login,
     /// What the user does to set it up, in order, which Settings walks
@@ -134,19 +136,20 @@ pub(super) struct Launch {
     pub(super) lines: Vec<String>,
 }
 
-/// What one line the agent wrote means: what it did, and the lines to write
-/// back to it at once.
+/// What one line the agent wrote means: what it did, the lines to write back
+/// to it at once, and what it asks leave to do.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Read {
     pub(super) activities: Vec<Activity>,
     pub(super) replies: Vec<String>,
+    pub(super) permits: Vec<Permit>,
 }
 
 impl From<Vec<Activity>> for Read {
     fn from(activities: Vec<Activity>) -> Self {
         Self {
             activities,
-            replies: Vec::new(),
+            ..Self::default()
         }
     }
 }
@@ -165,9 +168,14 @@ pub(super) enum Activity {
     /// It was let write the project's file at this path, as the project names
     /// it.
     Wrote(String),
-    /// It asks whether it may do something; the answer goes back under
-    /// `request`.
-    Permit { request: String, wants: Wants },
+}
+
+/// The agent asks whether it may do what it `wants`; the answer goes back
+/// under `request`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Permit {
+    pub(super) request: String,
+    pub(super) wants: Wants,
 }
 
 /// What an agent asks to do with its program's own tools, in the server's
@@ -255,10 +263,9 @@ pub(super) fn step(tool: &str, input: &Value, folder: &Path) -> String {
 
 // `path` as the project names it, when it is in `folder`.
 fn relative(path: &str, folder: &Path) -> String {
-    Path::new(path).strip_prefix(folder).map_or_else(
-        |_| path.to_string(),
-        |rest| rest.to_string_lossy().replace('\\', "/"),
-    )
+    Path::new(path)
+        .strip_prefix(folder)
+        .map_or_else(|_| path.to_string(), slashed)
 }
 
 /// The file at `path` as the project in `folder` names it, as the journal
@@ -271,10 +278,15 @@ pub(super) fn project_path(path: &str, folder: &Path) -> String {
     let Some(real) = real_path(Path::new(path)) else {
         return format!("../{path}");
     };
-    real.strip_prefix(folder).map_or_else(
-        |_| real.to_string_lossy().into_owned(),
-        crate::authoring::slashed,
-    )
+    real.strip_prefix(folder)
+        .map_or_else(|_| real.to_string_lossy().into_owned(), slashed)
+}
+
+/// Whether `path`, relative to a project, stays in it: it neither climbs out
+/// nor starts at a root, as [`project_path`] names what is outside.
+pub(super) fn in_project(path: &Path) -> bool {
+    path.components()
+        .all(|part| matches!(part, Component::Normal(_)))
 }
 
 // How many links one path may pass through, as systems allow.

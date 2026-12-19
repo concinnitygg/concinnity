@@ -11,8 +11,10 @@ use serde::{Deserialize, Serialize};
 
 use super::area::{self, AREAS};
 use super::lock;
-use super::provider::{Wants, project_path};
+use super::provider::{Wants, in_project, project_path};
 use super::scope::{FOLDS_CASE, Scope};
+use crate::authoring::named;
+use crate::command::App;
 
 /// What one task holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +144,10 @@ impl Claims {
         scope: &Scope,
     ) -> Result<Granted, String> {
         let wanted = wanted(folder, ask, scope)?;
+        // The walk that finds the application is made before the claims are
+        // locked, and not at all when the ask neither joins nor starts it.
+        let joins = !ask.new_areas.is_empty() || !area::has_top_app(folder);
+        let app = joins.then(|| area::only_app(folder));
         let mut held = lock(&self.0);
         if let Some((other, shared)) = held
             .iter()
@@ -152,40 +158,9 @@ impl Claims {
                 "{shared} is held by the task of run {other}; claim something else, or ask the user"
             ));
         }
-        // The first task of a new project starts its application.
-        let starts = area::is_new(folder);
-        let wrote = if ask.new_areas.is_empty() && !starts {
-            Vec::new()
-        } else {
-            // A new area joins the application's file, which no other task
-            // may be writing meanwhile.
-            let app = area::app_file(folder)?;
-            let named = crate::authoring::slashed(app.strip_prefix(folder).unwrap_or(&app));
-            if let Some(other) = held
-                .iter()
-                .find(|h| h.folder == folder && h.run != run && h.claim.covers(&named))
-            {
-                return Err(format!(
-                    "{named} is held by the task of run {}, so a new area cannot join it yet; \
-                     claim it once that task ends, or ask the user",
-                    other.run
-                ));
-            }
-            let started = starts.then(|| area::start(folder, &app)).transpose()?;
-            match area::create(folder, &app, &ask.new_areas) {
-                Ok(mut wrote) => {
-                    if !wrote.contains(&named) {
-                        wrote.push(named);
-                    }
-                    wrote
-                }
-                Err(e) => {
-                    if let Some(started) = started {
-                        started.take_back();
-                    }
-                    return Err(e);
-                }
-            }
+        let wrote = match app {
+            Some(app) => join(&held, folder, run, &ask.new_areas, app)?,
+            None => Vec::new(),
         };
         let claim = if let Some(h) = held.iter_mut().find(|h| h.run == run) {
             h.claim.take(wanted);
@@ -226,6 +201,59 @@ impl Claims {
     }
 }
 
+// Make areas `new` for run `run` and join them to the project at `folder`'s
+// application, found as `app`, starting the application of a new project:
+// the files written.
+fn join(
+    held: &[Held],
+    folder: &Path,
+    run: &str,
+    new: &[String],
+    app: Result<Option<App>, String>,
+) -> Result<Vec<String>, String> {
+    // A project with no application is looked at again now that no other task
+    // can be starting it.
+    let app = match app {
+        Ok(None) => area::only_app(folder),
+        found => found,
+    };
+    if new.is_empty() && !matches!(app, Ok(None)) {
+        return Ok(Vec::new());
+    }
+    let app = app?;
+    let starts = app.is_none();
+    // A new area joins the application's file, which no other task may be
+    // writing meanwhile.
+    let app = area::joined(folder, app);
+    let name = named(folder, &app);
+    if let Some(other) = held
+        .iter()
+        .find(|h| h.folder == folder && h.run != run && h.claim.covers(&name))
+    {
+        return Err(format!(
+            "{name} is held by the task of run {}, so a new area cannot join it yet; \
+             claim it once that task ends, or ask the user",
+            other.run
+        ));
+    }
+    // The first task of a new project starts its application.
+    let started = starts.then(|| area::start(folder, &app)).transpose()?;
+    match area::create(folder, &app, new) {
+        Ok(mut wrote) => {
+            if !wrote.contains(&name) {
+                wrote.push(name);
+            }
+            Ok(wrote)
+        }
+        Err(e) => {
+            if let Some(started) = started {
+                started.take_back();
+            }
+            Err(e)
+        }
+    }
+}
+
 /// Whether the agent may do what it `wants` in the project at `folder`, whose
 /// task holds `claim` and may write within `scope`: the project's file it
 /// writes, as the project names it, or why it may not. Only a write may be
@@ -253,10 +281,7 @@ pub(super) fn permitted(
         return Err(format!("{path} is not a full path; name the file in full"));
     }
     let path = project_path(path, folder);
-    let inside = Path::new(&path)
-        .components()
-        .all(|part| matches!(part, Component::Normal(_)));
-    if !inside {
+    if !in_project(Path::new(&path)) {
         return Err(format!("{path} is outside the project"));
     }
     if !scope.allows(&path) {
@@ -448,7 +473,7 @@ mod tests {
             .grant(tree.path(), "1", &ask(&[], &[], &["app.jsonl"]), &scope)
             .unwrap();
         assert_eq!(granted.wrote, ["app.jsonl"]);
-        assert!(!area::is_new(tree.path()));
+        assert!(area::has_top_app(tree.path()));
     }
 
     #[test]

@@ -1,16 +1,20 @@
 //! The server's own file tools, for an agent program whose own shell and file
 //! tools are off: read a file, find files by name, search them for text,
 //! write one and edit one. Each stays within the project and passes its
-//! hidden entries by, as Claude's own tools are kept to; a write is the
+//! hidden entries by, as Claude's own tools are kept to, and a find or a search
+//! passes what the cook and a run write by too; a write is the
 //! caller's to allow first, from its task's claim, as any write is.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
-use std::fs;
-use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::fs::{self, File};
+use std::io::{self, Read as _};
+use std::path::{Path, PathBuf};
 
-use super::provider::project_path;
-use crate::authoring::slashed;
+use super::canonical;
+use super::journal::authored;
+use super::provider::{in_project, project_path};
+use crate::authoring::{named, slashed};
 
 // The most lines one read answers with, and the most characters of each.
 const LINES: usize = 2000;
@@ -22,6 +26,9 @@ const MATCHES: usize = 200;
 
 // The largest file a read or a search looks into.
 const LARGEST: u64 = 4 * 1024 * 1024;
+
+// How much of a file is looked at first, to pass by one that is not text.
+const SNIFFED: u64 = 8 * 1024;
 
 // How deep a walk of the project goes.
 const DEPTH: usize = 32;
@@ -43,23 +50,15 @@ pub(super) fn resolve(folder: &Path, path: &str) -> Result<(PathBuf, String), St
     } else {
         given
     };
-    let inside = rest
-        .components()
-        .all(|part| matches!(part, Component::Normal(_)));
-    if !inside || rest.as_os_str().is_empty() {
+    if !in_project(rest) || rest.as_os_str().is_empty() {
         return Err(format!("{path} is not a file in the project"));
     }
     let named = slashed(rest);
     hidden(&named)?;
     // A link may lead out of the project, or into a hidden entry of it.
-    let root = folder
-        .canonicalize()
-        .unwrap_or_else(|_| folder.to_path_buf());
+    let root = canonical(folder);
     let real = project_path(&root.join(rest).to_string_lossy(), &root);
-    let inside = Path::new(&real)
-        .components()
-        .all(|part| matches!(part, Component::Normal(_)));
-    if !inside {
+    if !in_project(Path::new(&real)) {
         return Err(format!("{named} leads outside the project"));
     }
     hidden(&real)?;
@@ -142,12 +141,12 @@ pub(super) fn search(folder: &Path, text: &str, glob: Option<&str>) -> Vec<Strin
         let Ok(content) = text_of(full) else {
             return true;
         };
-        for (at, line) in content.lines().enumerate() {
-            let hay = if folds {
-                line.to_lowercase()
-            } else {
-                line.to_string()
-            };
+        let hay = if folds {
+            Cow::Owned(content.to_lowercase())
+        } else {
+            Cow::Borrowed(content.as_str())
+        };
+        for (at, (line, hay)) in content.lines().zip(hay.lines()).enumerate() {
             if hay.contains(&wanted) {
                 let shown: String = line.trim().chars().take(LINE_CHARS).collect();
                 found.push(format!("{named}:{}: {shown}", at + 1));
@@ -210,28 +209,32 @@ fn text_of(full: &Path) -> io::Result<String> {
     if meta.len() > LARGEST {
         return Err(io::Error::other("too large to read"));
     }
-    let bytes = fs::read(full)?;
+    let not_text = || io::Error::other("not a text file");
+    let mut file = File::open(full)?;
+    let mut bytes = Vec::new();
+    // A model or a texture shows itself early, so the rest is not read.
+    file.by_ref().take(SNIFFED).read_to_end(&mut bytes)?;
     if bytes.contains(&0) {
-        return Err(io::Error::other("not a text file"));
+        return Err(not_text());
     }
-    String::from_utf8(bytes).map_err(|_| io::Error::other("not a text file"))
+    file.read_to_end(&mut bytes)?;
+    if bytes.contains(&0) {
+        return Err(not_text());
+    }
+    String::from_utf8(bytes).map_err(|_| not_text())
 }
 
 // Hand each file under `dir` to `each`, as the project at `root` names it and
-// in full, passing hidden entries and links by, until it answers false.
+// in full, passing hidden entries, what the tools write and links by, until it
+// answers false.
 fn walk(root: &Path, dir: &Path, depth: usize, each: &mut dyn FnMut(&str, &Path) -> bool) -> bool {
     if depth > DEPTH {
         return true;
     }
-    let Ok(entries) = fs::read_dir(dir) else {
+    let Ok(entries) = authored(root, dir) else {
         return true;
     };
-    let mut entries: Vec<_> = entries.flatten().collect();
-    entries.sort_by_key(fs::DirEntry::file_name);
     for entry in entries {
-        if entry.file_name().to_string_lossy().starts_with('.') {
-            continue;
-        }
         let Ok(kind) = entry.file_type() else {
             continue;
         };
@@ -240,11 +243,8 @@ fn walk(root: &Path, dir: &Path, depth: usize, each: &mut dyn FnMut(&str, &Path)
             if !walk(root, &path, depth + 1, each) {
                 return false;
             }
-        } else if kind.is_file() {
-            let named = slashed(path.strip_prefix(root).unwrap_or(&path));
-            if !each(&named, &path) {
-                return false;
-            }
+        } else if kind.is_file() && !each(&named(root, &path), &path) {
+            return false;
         }
     }
     true
@@ -319,6 +319,10 @@ mod tests {
             "[\"Prop\",{\"$id\":\"market.stall\"}]\n[\"PointLight\",{\"$id\":\"market.Lamp\"}]\n",
         );
         tree.write(".git/config", "PointLight\n");
+        tree.write(
+            "data/market.jsonl",
+            "[\"Prop\",{\"$id\":\"market.Lamp\"}]\n",
+        );
         tree
     }
 
@@ -384,7 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn a_find_matches_names_and_folders_and_skips_hidden_ones() {
+    fn a_find_matches_names_and_folders_and_skips_hidden_and_generated_ones() {
         let tree = tree();
         let root = tree.path();
         assert_eq!(

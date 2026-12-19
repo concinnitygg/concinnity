@@ -270,8 +270,6 @@ impl Run {
                 self.wrote.insert(path);
                 return None;
             }
-            // The run's driver answers it.
-            Activity::Permit { .. } => return None,
         }
         self.view.rev += 1;
         None

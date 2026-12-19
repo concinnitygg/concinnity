@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::{
-    Activity, Adapter, Brief, Done, FileStep, Files, Launch, Provider, Read, SEARCHING,
+    Activity, Adapter, Brief, Done, FileStep, Files, Launch, Permit, Provider, Read, SEARCHING,
     SERVER_NAME, Setup, Wants, file_step, step,
 };
 use crate::api::agent::locate::{self, Login};
@@ -26,11 +26,10 @@ pub(super) const PROVIDER: Provider = Provider {
     id: "claude",
     name: "Claude Code",
     program: "claude",
-    installed: |home| {
-        let program = locate::executable("claude");
+    installed: |home, program| {
         vec![
-            home.join(".local").join("bin").join(&program),
-            home.join(".claude").join("local").join(&program),
+            home.join(".local").join("bin").join(program),
+            home.join(".claude").join("local").join(program),
         ]
     },
     login,
@@ -246,35 +245,38 @@ impl Adapter for Claude {
     }
 
     fn read(&mut self, line: &str) -> Read {
-        self.activities(line).into()
+        let Ok(line) = serde_json::from_str::<Value>(line) else {
+            return Read::default();
+        };
+        if line["type"] == "control_request" {
+            return Read {
+                permits: self.asked(line).into_iter().collect(),
+                ..Read::default()
+            };
+        }
+        self.activities(&line).into()
     }
 }
 
 impl Claude {
-    // What one line it wrote says it did.
-    fn activities(&mut self, line: &str) -> Vec<Activity> {
-        let Ok(line) = serde_json::from_str::<Value>(line) else {
-            return Vec::new();
-        };
+    // What its request `line` asks leave to do, its input kept for the answer.
+    fn asked(&mut self, mut line: Value) -> Option<Permit> {
+        let id = line["request_id"].as_str()?.to_string();
+        let request = &mut line["request"];
+        if request["subtype"] != "can_use_tool" {
+            return None;
+        }
+        let input = request["input"].take();
+        let wants = wants(request["tool_name"].as_str().unwrap_or_default(), &input);
+        // It waits on each answer, so only the last ask can be open.
+        self.asking.clear();
+        self.asking.push((id.clone(), input));
+        Some(Permit { request: id, wants })
+    }
+
+    // What any other line it wrote says it did.
+    fn activities(&mut self, line: &Value) -> Vec<Activity> {
         match (line["type"].as_str(), line["subtype"].as_str()) {
-            (Some("control_request"), _) => {
-                let request = &line["request"];
-                match (request["subtype"].as_str(), line["request_id"].as_str()) {
-                    (Some("can_use_tool"), Some(id)) => {
-                        let tool = request["tool_name"].as_str().unwrap_or_default();
-                        let input = &request["input"];
-                        // It waits on each answer, so only the last ask can be
-                        // open.
-                        self.asking.clear();
-                        self.asking.push((id.to_string(), input.clone()));
-                        vec![Activity::Permit {
-                            request: id.to_string(),
-                            wants: wants(tool, input),
-                        }]
-                    }
-                    _ => Vec::new(),
-                }
-            }
             (Some("system"), Some("init")) => {
                 self.estimate = line["apiKeySource"] == "none";
                 Vec::new()
@@ -286,7 +288,7 @@ impl Claude {
             (Some("assistant"), _) => line["message"]["content"]
                 .as_array()
                 .map_or_else(Vec::new, |content| self.content(content)),
-            (Some("result"), _) => self.result(&line),
+            (Some("result"), _) => self.result(line),
             (Some("rate_limit_event"), _) => match line["rate_limit_info"]["status"].as_str() {
                 Some("allowed") | None => Vec::new(),
                 Some(_) => vec![Activity::Step("Usage limit reached".to_string())],
@@ -503,11 +505,11 @@ mod tests {
     #[test]
     fn a_write_no_rule_allows_is_asked_and_answered() {
         let mut asked = claude();
-        let read = asked.read(ASKS).activities;
+        let read = asked.read(ASKS).permits;
         let input = json!({ "file_path": "/p/a.jsonl", "content": "[]\n" });
         assert_eq!(
             read,
-            [Activity::Permit {
+            [Permit {
                 request: "r1".into(),
                 wants: Wants::Write(Some("/p/a.jsonl".into())),
             }]
@@ -523,7 +525,7 @@ mod tests {
         assert_eq!(denied["response"]["response"]["message"], "not yours");
         let other =
             r#"{"type":"control_request","request_id":"r2","request":{"subtype":"interrupt"}}"#;
-        assert!(claude().read(other).activities.is_empty());
+        assert_eq!(claude().read(other), Read::default());
     }
 
     #[test]

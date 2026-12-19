@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 use std::io::Error;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The extension of a file of assets.
 pub(crate) const DATA_EXTENSION: &str = "jsonl";
@@ -27,10 +27,7 @@ pub(crate) struct DataFiles {
 /// with a `CACHEDIR.TAG`. Symlinks are followed.
 pub(crate) fn data_files(root: &Path, skip: &[PathBuf]) -> DataFiles {
     let mut found = DataFiles::default();
-    let mut seen: HashSet<PathBuf> = skip
-        .iter()
-        .filter_map(|d| std::fs::canonicalize(d).ok())
-        .collect();
+    let mut seen = real_dirs(skip);
     collect(root, &mut seen, &mut found);
     let mut seen = HashSet::new();
     found
@@ -39,9 +36,52 @@ pub(crate) fn data_files(root: &Path, skip: &[PathBuf]) -> DataFiles {
     found
 }
 
+/// The file `name` names relative to `root`, when [`data_files`] with the same
+/// `skip` would reach it there. Looks only at it and the directories on its
+/// way.
+pub(crate) fn data_file(root: &Path, name: &str, skip: &[PathBuf]) -> Option<PathBuf> {
+    let skip = real_dirs(skip);
+    let skipped = |dir: &Path| std::fs::canonicalize(dir).map_or(true, |d| skip.contains(&d));
+    let mut path = root.to_path_buf();
+    let mut parts = Path::new(name).components().peekable();
+    while let Some(part) = parts.next() {
+        let Component::Normal(part) = part else {
+            return None;
+        };
+        if skipped(&path) {
+            return None;
+        }
+        path.push(part);
+        if is_hidden(&path) || (parts.peek().is_some() && is_cache(&path)) {
+            return None;
+        }
+    }
+    (path.is_file() && is_data(&path)).then_some(path)
+}
+
 /// The open project's output directories, which a walk skips.
 pub(crate) fn project_outputs() -> Vec<PathBuf> {
     crate::project::tree().map_or_else(Vec::new, |tree| tree.output_dirs().into())
+}
+
+// Each of `dirs` that exists, where it really is.
+fn real_dirs(dirs: &[PathBuf]) -> HashSet<PathBuf> {
+    dirs.iter()
+        .filter_map(|d| std::fs::canonicalize(d).ok())
+        .collect()
+}
+
+fn is_hidden(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+}
+
+fn is_cache(dir: &Path) -> bool {
+    dir.join(CACHE_TAG).exists()
+}
+
+fn is_data(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == DATA_EXTENSION)
 }
 
 // Entries are walked in name order, so which spelling of a file reached twice
@@ -65,17 +105,14 @@ fn collect(dir: &Path, seen: &mut HashSet<PathBuf>, found: &mut DataFiles) {
         }
     };
     for path in paths {
-        if path
-            .file_name()
-            .is_some_and(|n| n.to_string_lossy().starts_with('.'))
-        {
+        if is_hidden(&path) {
             continue;
         }
         if path.is_dir() {
-            if !path.join(CACHE_TAG).exists() {
+            if !is_cache(&path) {
                 collect(&path, seen, found);
             }
-        } else if path.extension().is_some_and(|e| e == DATA_EXTENSION) {
+        } else if is_data(&path) {
             found.files.push(path);
         }
     }

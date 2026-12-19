@@ -10,6 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::download;
+use crate::release_files::program_file;
 use crate::vendor::Host;
 use install::{Aside, Layout};
 use release::Version;
@@ -108,17 +109,14 @@ fn verify(sums: &[u8], zip: &str, archive: &[u8]) -> io::Result<()> {
 
 // Unpack the release into `into`, refusing one without both programs.
 fn stage(archive: &[u8], url: &str, into: &Path) -> io::Result<()> {
-    crate::vendor::unpack(archive, url, &program("cn"), into, None).map_err(io::Error::other)?;
-    let player = program("concinnity");
+    crate::vendor::unpack(archive, url, &program_file("cn"), into, None)
+        .map_err(io::Error::other)?;
+    let player = program_file("concinnity");
     if into.join(&player).is_file() {
         Ok(())
     } else {
         Err(io::Error::other(format!("{url}: contains no {player}")))
     }
-}
-
-fn program(name: &str) -> String {
-    format!("{name}{}", std::env::consts::EXE_SUFFIX)
 }
 
 // Where the install script puts `cn` and the rest of the release.
@@ -132,7 +130,7 @@ struct Installed {
 // release the install script put in the tool's folder, but only for the `cn`
 // it put in its bin directory.
 fn release_dir<'a>(beside: &'a Path, installed: &'a Installed) -> io::Result<&'a Path> {
-    let player = program("concinnity");
+    let player = program_file("concinnity");
     if beside.join(&player).is_file() {
         return Ok(beside);
     }
@@ -229,9 +227,9 @@ mod tests {
             release: Some(release.clone()),
         };
         assert!(release_dir(&bin, &installed).is_err());
-        fs::write(release.join(program("concinnity")), "").unwrap();
+        fs::write(release.join(program_file("concinnity")), "").unwrap();
         assert_eq!(release_dir(&bin, &installed).unwrap(), release);
-        fs::write(bin.join(program("concinnity")), "").unwrap();
+        fs::write(bin.join(program_file("concinnity")), "").unwrap();
         assert_eq!(release_dir(&bin, &installed).unwrap(), bin);
     }
 
@@ -244,7 +242,7 @@ mod tests {
         fs::create_dir_all(&bin).unwrap();
         fs::create_dir_all(&checkout).unwrap();
         fs::create_dir_all(&release).unwrap();
-        fs::write(release.join(program("concinnity")), "").unwrap();
+        fs::write(release.join(program_file("concinnity")), "").unwrap();
         let installed = Installed {
             bin: Some(bin),
             release: Some(release),
@@ -263,8 +261,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let into = dir.path().join("bin.new");
         let root = "concinnity-0.21.0-linux-x86_64";
-        let cn = format!("{root}/{}", program("cn"));
-        let player = format!("{root}/{}", program("concinnity"));
+        let cn = format!("{root}/{}", program_file("cn"));
+        let player = format!("{root}/{}", program_file("concinnity"));
         let license = format!("{root}/LICENSE");
         let archive = zip_of(&[
             (&cn, b"cn".as_slice()),
@@ -272,7 +270,7 @@ mod tests {
             (&license, b"license"),
         ]);
         stage(&archive, "release.zip", &into).unwrap();
-        assert_eq!(fs::read(into.join(program("cn"))).unwrap(), b"cn");
+        assert_eq!(fs::read(into.join(program_file("cn"))).unwrap(), b"cn");
         assert_eq!(fs::read(into.join("LICENSE")).unwrap(), b"license");
     }
 
@@ -280,7 +278,7 @@ mod tests {
     fn a_release_without_the_player_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let into = dir.path().join("bin.new");
-        let cn = format!("release/{}", program("cn"));
+        let cn = format!("release/{}", program_file("cn"));
         let archive = zip_of(&[(&cn, b"cn".as_slice())]);
         let refused = stage(&archive, "release.zip", &into).unwrap_err();
         assert!(refused.to_string().contains("contains no"), "{refused}");
