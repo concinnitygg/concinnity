@@ -6,7 +6,8 @@ import { callTool, type Reply } from "../api/client";
 import { missingTool, opens, type App, type Busy, type Mode } from "../state/apps";
 import { useFeed } from "../state/context";
 import type { SessionStatus } from "../state/feed";
-import { why } from "../utils";
+import { useAction } from "./useAction";
+import { install } from "./vendor";
 
 // An application the page asked to run, and how.
 interface Start {
@@ -34,23 +35,11 @@ export interface SessionControl {
 
 export function useSession(): SessionControl {
   const { state, know } = useFeed();
-  const [busy, setBusy] = useState<Busy>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [busy, act] = useAction<NonNullable<Busy>>(setFailed);
+  const [downloading, fetching] = useAction<true>(setFailed);
   const [last, setLast] = useState<Start | null>(null);
   const [missing, setMissing] = useState<string | null>(null);
-  const [downloading, setDownloading] = useState(false);
-
-  const act = async (kind: Busy, run: () => Promise<void>) => {
-    setBusy(kind);
-    setFailed(null);
-    try {
-      await run();
-    } catch (e) {
-      setFailed(why(e));
-    } finally {
-      setBusy(null);
-    }
-  };
 
   // Read the session as it stands now.
   const reread = () =>
@@ -79,31 +68,20 @@ export function useSession(): SessionControl {
 
   const download = async () => {
     if (!missing || !last) return;
-    setDownloading(true);
-    setFailed(null);
-    let installed = false;
-    try {
-      const reply = await callTool("vendor-fetch", { name: missing });
-      installed = reply.ok;
-      if (!reply.ok) setFailed(reply.error ?? `${missing} did not install`);
-    } catch (e) {
-      setFailed(why(e));
-    } finally {
-      setDownloading(false);
-    }
-    if (installed) await run(last);
+    if (await fetching(true, () => install(missing))) await run(last);
   };
 
   // Close the session and keep its report, which a later status no longer
   // carries.
-  const stop = () =>
-    act("close", () =>
+  const stop = async () => {
+    await act("close", () =>
       know(async () => {
         const reply = await callTool("session-close");
         if (!reply.ok) throw new Error(reply.error ?? "The session did not close");
         return { session: { ...reply, open: false } as unknown as SessionStatus };
       }),
     );
+  };
 
   // Stop the session and open it again as it was.
   const restart = async () => {
@@ -118,7 +96,7 @@ export function useSession(): SessionControl {
     failed,
     starting: busy === "open" ? asked : null,
     missing: missing && asked ? { component: missing, ...asked } : null,
-    downloading,
+    downloading: downloading !== null,
     start: (folder, app, apps, mode) => run({ folder, app, apps, mode }),
     download,
     stop,

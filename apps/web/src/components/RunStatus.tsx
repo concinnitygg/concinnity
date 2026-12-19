@@ -13,6 +13,7 @@ import {
   liveStep,
   resultDetail,
   resultLine,
+  runningTasks,
   showsCards,
   type RunView,
   type TaskView,
@@ -163,7 +164,7 @@ function Ask({
   const asked = asker.asked;
   if (!asked) return null;
   // With several tasks at once, the user is told which one asks.
-  const named = asker.id !== run.id && (run.tasks ?? []).filter((t) => isLive(t.state)).length > 1;
+  const named = asker.id !== run.id && runningTasks(run).length > 1;
   const send = () => {
     if (text.trim()) onAnswer(text.trim());
   };

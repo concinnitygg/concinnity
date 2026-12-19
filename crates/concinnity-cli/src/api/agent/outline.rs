@@ -10,7 +10,7 @@ use concinnity_cook::authoring::world::{entry_id, entry_type_name, parse_world_l
 use concinnity_host::store::paths::StateTree;
 
 use super::area::{self, AREAS};
-use crate::authoring::slashed;
+use crate::authoring::named;
 use crate::command::{apps_under, data_files};
 
 // The most files the outline names, then how many more.
@@ -22,7 +22,7 @@ const IDS: usize = 400;
 /// The outline of the project at `root`, as a section of the coordinator's
 /// instructions.
 pub(super) fn outline(root: &Path) -> String {
-    let name = |path: &Path| slashed(path.strip_prefix(root).unwrap_or(path));
+    let name = |path: &Path| named(root, path);
     let mut text = String::from("## The project now\n\n");
     let apps: Vec<String> = apps_under(root)
         .iter()

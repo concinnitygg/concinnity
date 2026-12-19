@@ -75,9 +75,9 @@ server makes for that agent as it starts and drops once it ends or its input
 is closed (`Passes` in `runner.rs`), so a worker that has finished can reach
 nothing, let alone the next task's run. `admits` maps a live token to its
 role, its number among the prompt's agents and a worker's task (`Pass`), and
-the router builds the tools for that pass on each request. `tools/list` and
-each call are filtered by role, so neither sees the other's tools, and MCP
-clients see none of them. A worker's calls act on its own task, so workers
+the router serves that pass the tools of its role, each list built once.
+`tools/list` and each call are filtered by role, so neither sees the other's
+tools, and MCP clients see none of them. A worker's calls act on its own task, so workers
 running at once never reach each other's. The runner also numbers each
 agent it starts, and drops anything a program that is no longer the live one
 still writes.
@@ -387,14 +387,15 @@ outline, the system text, the plan's JSON or any `.jsonl` text.
 A program is a module under `provider/` and an entry in `PROVIDERS`; nothing
 outside `provider/` names one. Its `Provider` says what the page shows (name,
 its setup steps, models, efforts), the environment variables its sign-in
-reads, where it is looked for, how its sign-in is read, which file tools it uses, and its `Adapter`, which turns a `Brief` into a
-`Launch` (arguments and first lines), a message into lines, each
-line it writes into `Activity` values and replies, and answers its
-permission requests and interrupts its turn. A coordinator and a worker are two
-briefs to the same adapter.
+reads, where it is looked for, how its sign-in is read, which file tools it
+uses, and its `Adapter`, which turns a `Brief` into a `Launch` (arguments and
+first lines), a message into lines and each line it writes into a `Read`
+(`Activity` values, replies and `Permit` requests), answers those requests and
+interrupts its turn. A coordinator and a worker are two briefs to the same
+adapter.
 
 The adapter speaks the server's terms, not the program's. A permission request
-is an `Activity::Permit` whose `Wants` says what it asks: a read outside the
+is a `Permit` in its `Read`, whose `Wants` says what it asks: a read outside the
 project, a write to a full path, or another tool by the program's name; the
 adapter keeps whatever it needs to answer it. A step is named with `step` for
 the server's tools and `file_step` or `SEARCHING` for the program's own file
@@ -404,6 +405,8 @@ the turn ends, as Codex's does.
 
 The server's file tools (`files.rs`) follow links only while they stay in the
 project and out of its hidden entries, judged by the real path, as writes are.
+`find` and `search` also pass by what the cook and a run write at the project's
+top, as the journal does.
 
 It must offer streamed turns with later messages into the same context, MCP
 tools over HTTP with a bearer token, a way to turn off everything but those

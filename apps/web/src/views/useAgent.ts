@@ -3,20 +3,23 @@
 // them.
 
 import { useEffect, useState } from "react";
-import { rpc } from "../api/client";
+import { rpc, setConfig } from "../api/client";
 import {
   blocked,
   isLive,
+  pathsKey,
   pickedProvider,
   runsOf,
-  type AgentSettings,
+  withSetting,
   type AgentStatus,
+  type ProgramSettings,
   type Provider,
   type RunView,
   type TaskView,
 } from "../state/agent";
 import { useFeed } from "../state/context";
 import { why } from "../utils";
+import { useAction } from "./useAction";
 
 interface Status extends AgentStatus {
   // The folder as the server names it, which its runs carry.
@@ -65,12 +68,11 @@ export function useAgent(folder: string | null): Agent {
   const { state, link, addRuns, know } = useFeed();
   const [status, setStatus] = useState<Status | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [previewing, setPreviewing] = useState(false);
+  const [busy, act] = useAction<true>(setFailed);
+  const [previewing, open] = useAction<true>(setFailed);
   const picked = typeof state.config?.agent === "string" ? state.config.agent : null;
-  const settings = (state.config?.agents ?? {}) as Record<string, AgentSettings>;
-  // A changed path can find a program where it was not.
-  const paths = JSON.stringify(Object.entries(settings).map(([id, s]) => [id, s.path ?? null]));
+  const settings = (state.config?.agents ?? {}) as ProgramSettings;
+  const paths = pathsKey(settings);
 
   useEffect(() => {
     if (link !== "live") return;
@@ -96,54 +98,22 @@ export function useAgent(folder: string | null): Agent {
   // Keep `values` in the config, showing why that failed.
   const keep = (values: Record<string, unknown>) => {
     setFailed(null);
-    know(async () => {
-      const changed = await rpc<{ values: Record<string, unknown> }>("config/set", { values });
-      return { config: changed.values };
-    }).catch((e: unknown) => setFailed(why(e)));
-  };
-
-  // Keep one of the picked program's settings, or clear it for its default.
-  const keepSetting = (key: "effort", value: string | null) => {
-    if (!provider) return;
-    const next: AgentSettings = { ...chosen };
-    if (value) next[key] = value;
-    else delete next[key];
-    keep({ agents: { ...settings, [provider.id]: next } });
+    know(() => setConfig(values)).catch((e: unknown) => setFailed(why(e)));
   };
 
   // Call `method`, showing why it failed.
-  const act = async (method: string, params: Record<string, unknown>): Promise<boolean> => {
-    setBusy(true);
-    setFailed(null);
-    try {
-      await rpc(method, params);
-      return true;
-    } catch (e) {
-      setFailed(why(e));
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
+  const call = (method: string, params: Record<string, unknown>) => act(true, () => rpc(method, params));
 
   // Open a task's preview. The run's own buttons stay live meanwhile.
   const preview = async (run: RunView, task: TaskView): Promise<void> => {
-    setPreviewing(true);
-    setFailed(null);
-    try {
-      await rpc("agent/preview", { folder: run.folder, prompt: run.id, task: task.id });
-    } catch (e) {
-      setFailed(why(e));
-    } finally {
-      setPreviewing(false);
-    }
+    await open(true, () => rpc("agent/preview", { folder: run.folder, prompt: run.id, task: task.id }));
   };
 
   return {
     blocked: folder ? blocked(status, provider, live, chosen.effort ?? null) : "No project folder is open",
     runs,
     failed,
-    busy,
+    busy: busy !== null,
     running: live,
     pick: {
       providers: status?.providers ?? [],
@@ -151,27 +121,24 @@ export function useAgent(folder: string | null): Agent {
       model: chosen.model ?? null,
       effort: chosen.effort ?? null,
       modelOf: (id) => settings[id]?.model ?? null,
-      choose: (id, model) => {
-        const next: AgentSettings = { ...settings[id] };
-        if (model) next.model = model;
-        else delete next.model;
-        keep({ agent: id, agents: { ...settings, [id]: next } });
+      choose: (id, model) => keep({ agent: id, agents: withSetting(settings, id, "model", model) }),
+      setEffort: (effort) => {
+        if (provider) keep({ agents: withSetting(settings, provider.id, "effort", effort) });
       },
-      setEffort: (effort) => keepSetting("effort", effort),
     },
     prompt: (text) =>
-      act("agent/prompt", {
+      call("agent/prompt", {
         folder,
         text,
         provider: provider?.id,
         model: chosen.model,
         effort: chosen.effort,
       }),
-    answer: async (run, agent, text) => void (await act("agent/answer", { run: run.id, task: agent.id, text })),
-    stop: async (run) => void (await act("agent/stop", { run: run.id })),
-    undo: async (run) => void (await act("agent/undo", { folder, run: run.id })),
-    dismiss: async (run) => void (await act("agent/dismiss", { folder: run.folder, run: run.id })),
+    answer: async (run, agent, text) => void (await call("agent/answer", { run: run.id, task: agent.id, text })),
+    stop: async (run) => void (await call("agent/stop", { run: run.id })),
+    undo: async (run) => void (await call("agent/undo", { folder, run: run.id })),
+    dismiss: async (run) => void (await call("agent/dismiss", { folder: run.folder, run: run.id })),
     preview,
-    previewing,
+    previewing: previewing !== null,
   };
 }

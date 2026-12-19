@@ -25,16 +25,17 @@ use super::brief;
 use super::check::{CookFailed, Other, Problem, Routed, Verdict, check, verify};
 use super::claim::{Ask, Claim, Granted, permitted};
 use super::history::History;
-use super::journal::{Journal, Snapshot, TaskRecord, UndoError, folders};
+use super::journal::{Journal, Recorded, Snapshot, TaskRecord, UndoError};
 use super::plan::{self, Plan, Task};
 use super::process::{Agent, Output};
-use super::prompt::{Prompt, RunView};
-use super::provider::{Activity, Adapter, Brief, Wants};
+use super::prompt::{Prompt, RunView, Who};
+use super::provider::{Activity, Adapter, Brief, Permit, Provider, Read, Wants, others_keys};
 use super::run::{AfterCheck, Run, State, TurnEnd};
 use super::scope::Scope;
 use super::tools::{Role, Told};
 use crate::api::feed::now;
 use crate::api::router::token::Token;
+use crate::authoring::named;
 
 // How often a prompt looks at the clock while nothing happens.
 const TICK: Duration = Duration::from_millis(250);
@@ -93,11 +94,8 @@ pub(super) enum RunEvent {
 /// What one prompt needs beside its events.
 pub(super) struct Context {
     pub(super) program: PathBuf,
-    /// The adapter for one agent working in a folder.
-    pub(super) adapter: fn(&Path) -> Box<dyn Adapter>,
-    /// The environment variables its agents are not given: other providers'
-    /// keys.
-    pub(super) unset: Vec<&'static str>,
+    /// Whose program it is, which says how its agents are driven.
+    pub(super) provider: &'static Provider,
     pub(super) folder: PathBuf,
     /// What its workers may write.
     pub(super) scope: Scope,
@@ -292,13 +290,6 @@ struct Checks {
     busy: Option<String>,
 }
 
-// Which agent of the prompt something is from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Who {
-    Coordinator,
-    Worker(String),
-}
-
 struct Drive<'a> {
     prompt: Prompt,
     context: Context,
@@ -402,10 +393,7 @@ impl Drive<'_> {
                             .last()
                             .map_or_else(String::new, |line| format!(": {line}"));
                         let why = format!("{}{last}", exit.reason());
-                        match who {
-                            Who::Coordinator => self.coordinator_exited(&why),
-                            Who::Worker(id) => self.worker_exited(&id, &why),
-                        }
+                        self.exited(&who, &why);
                     }
                 }
             }
@@ -455,17 +443,17 @@ impl Drive<'_> {
     // What agent `number` said through the server's tools. A role is offered
     // only its own tools.
     fn told(&mut self, number: u32, told: Told) {
-        match (self.who(number), told) {
-            (Some(Who::Coordinator), Told::Planned(plan)) => self.prompt.planned(plan),
-            (Some(Who::Coordinator), Told::Asked(question)) => {
-                self.prompt.coordinator.ask(question);
-            }
-            (Some(Who::Worker(id)), Told::Asked(question)) => {
-                if let Some(run) = self.prompt.worker(&id) {
+        let Some(who) = self.who(number) else {
+            return;
+        };
+        match (who, told) {
+            (Who::Coordinator, Told::Planned(plan)) => self.prompt.planned(plan),
+            (who, Told::Asked(question)) => {
+                if let Some(run) = self.prompt.run_of(&who) {
                     run.ask(question);
                 }
             }
-            (Some(Who::Worker(id)), Told::Done { summary, decisions }) => {
+            (Who::Worker(id), Told::Done { summary, decisions }) => {
                 if let Some(run) = self.prompt.worker(&id) {
                     run.done(summary, decisions);
                 }
@@ -510,28 +498,24 @@ impl Drive<'_> {
         let Some(live) = self.live(who) else {
             return;
         };
-        let read = live.adapter.read(line);
-        if !read.replies.is_empty()
-            && let Err(e) = live.send(&read.replies)
-        {
-            live.close();
-            self.lost(who, &format!("the agent did not take a reply: {e}"));
+        let Read {
+            activities,
+            replies,
+            permits,
+        } = live.adapter.read(line);
+        if !replies.is_empty() && !self.say(who, "a reply", |_| replies) {
             return;
         }
-        for activity in read.activities {
+        for Permit { request, wants } in permits {
+            self.permit(who, &request, &wants);
+        }
+        for activity in activities {
             let spend = matches!(activity, Activity::Spend { .. });
-            match (who, activity) {
-                (_, Activity::Permit { request, wants }) => self.permit(who, &request, &wants),
-                (Who::Coordinator, activity) => {
-                    if let Some(turn) = self.prompt.coordinator.fold(activity) {
-                        self.coordinator_turn(turn);
-                    }
-                }
-                (Who::Worker(id), activity) => {
-                    let turn = self.prompt.worker(id).and_then(|run| run.fold(activity));
-                    if let Some(turn) = turn {
-                        self.worker_turn(id, turn);
-                    }
+            let turn = self.prompt.run_of(who).and_then(|run| run.fold(activity));
+            if let Some(turn) = turn {
+                match who {
+                    Who::Coordinator => self.coordinator_turn(turn),
+                    Who::Worker(id) => self.worker_turn(id, turn),
                 }
             }
             if spend {
@@ -540,65 +524,66 @@ impl Drive<'_> {
         }
     }
 
+    // Tell agent `who` the lines its adapter makes, which are `what`: whether
+    // it took them. One that did not is closed, and its run goes no further.
+    fn say(
+        &mut self,
+        who: &Who,
+        what: &str,
+        lines: impl FnOnce(&mut dyn Adapter) -> Vec<String>,
+    ) -> bool {
+        let Some(live) = self.live(who) else {
+            return false;
+        };
+        let lines = lines(live.adapter.as_mut());
+        let Err(e) = live.send(&lines) else {
+            return true;
+        };
+        live.close();
+        self.lost(who, &format!("the agent did not take {what}: {e}"));
+        false
+    }
+
+    // Close agent `who`'s input, and let its token reach nothing more.
+    fn close(&mut self, who: &Who) {
+        if let Some(live) = self.live(who) {
+            live.close();
+            let number = live.number;
+            self.retire(number);
+        }
+    }
+
     // Answer agent `who`'s `request` for what it `wants`: a write the task's
     // claim holds is allowed, and is the task's from then on; anything else
     // is refused with why. The coordinator writes nothing.
     fn permit(&mut self, who: &Who, request: &str, wants: &Wants) {
         let answer = self.allow(who, wants).err();
-        if let Some(live) = self.live(who) {
-            let lines = live.adapter.permit(request, answer.as_deref());
-            if let Err(e) = live.send(&lines) {
-                live.close();
-                self.lost(who, &format!("the agent did not take an answer: {e}"));
-            }
-        }
+        self.say(who, "an answer", |adapter| {
+            adapter.permit(request, answer.as_deref())
+        });
     }
 
     // Whether agent `who` may do what it `wants`: the project's file it
-    // writes, now the task's, or why not, which shows as its step.
+    // writes, now the task's, or why not, which shows as its step. The
+    // coordinator holds nothing, so it may write nothing.
     fn allow(&mut self, who: &Who, wants: &Wants) -> Result<String, String> {
         let (folder, scope) = (&self.context.folder, &self.context.scope);
-        match who {
-            Who::Coordinator => {
-                let why = permitted(wants, folder, &Claim::default(), scope).map_or_else(
-                    |why| why,
-                    |_| "the coordinator writes nothing; plan the work instead".to_string(),
-                );
-                self.prompt
-                    .coordinator
-                    .fold(Activity::Step(format!("Refused: {why}")));
-                Err(why)
-            }
-            Who::Worker(id) => {
-                let Some(run) = self.prompt.worker(id) else {
-                    return Err("no task is running".to_string());
-                };
-                match permitted(wants, folder, run.claim(), scope) {
-                    Ok(path) => {
-                        run.fold(Activity::Wrote(path.clone()));
-                        Ok(path)
-                    }
-                    Err(why) => {
-                        run.fold(Activity::Step(format!("Refused: {why}")));
-                        Err(why)
-                    }
-                }
-            }
-        }
+        let run = self.prompt.run_of(who).ok_or("no task is running")?;
+        let allowed = permitted(wants, folder, run.claim(), scope);
+        run.fold(match &allowed {
+            Ok(path) => Activity::Wrote(path.clone()),
+            Err(why) => Activity::Step(format!("Refused: {why}")),
+        });
+        allowed
     }
 
     // Agent `who` could not be told something, for `why`.
     fn lost(&mut self, who: &Who, why: &str) {
-        match who {
-            Who::Coordinator => {
-                self.prompt.coordinator.exited(why.to_string());
-                self.prompt.fail(format!("the coordinator stopped: {why}"));
-            }
-            Who::Worker(id) => {
-                if let Some(run) = self.prompt.worker(id) {
-                    run.exited(why.to_string());
-                }
-            }
+        if let Some(run) = self.prompt.run_of(who) {
+            run.exited(why.to_string());
+        }
+        if *who == Who::Coordinator {
+            self.prompt.fail(format!("the coordinator stopped: {why}"));
         }
     }
 
@@ -640,38 +625,19 @@ impl Drive<'_> {
         } else {
             Who::Worker(target)
         };
-        let asked = match &who {
-            Who::Coordinator => (self.prompt.coordinator.state() == State::Asking)
-                .then(|| self.prompt.coordinator.view().asked.clone())
-                .flatten(),
-            Who::Worker(id) => self
-                .prompt
-                .worker(id)
-                .filter(|run| run.state() == State::Asking)
-                .and_then(|run| run.view().asked.clone()),
-        };
+        let asked = self
+            .prompt
+            .run_of(&who)
+            .filter(|run| run.state() == State::Asking)
+            .and_then(|run| run.view().asked.clone());
         let Some(asked) = asked else {
             return;
         };
-        let Some(live) = self.live(&who) else {
-            return;
-        };
-        let lines = live.adapter.message(text);
-        match live.send(&lines) {
-            Ok(()) => {
-                let run = match &who {
-                    Who::Coordinator => Some(&mut self.prompt.coordinator),
-                    Who::Worker(id) => self.prompt.worker(id),
-                };
-                if let Some(run) = run {
-                    run.answered();
-                }
-                self.prompt.heard(asked.question, text.to_string());
+        if self.say(&who, "the answer", |adapter| adapter.message(text)) {
+            if let Some(run) = self.prompt.run_of(&who) {
+                run.answered();
             }
-            Err(e) => {
-                live.close();
-                self.lost(&who, &format!("the agent did not take the answer: {e}"));
-            }
+            self.prompt.heard(asked.question, text.to_string());
         }
     }
 
@@ -704,14 +670,6 @@ impl Drive<'_> {
         }
         for live in self.workers.iter().filter_map(|w| w.live.as_ref()) {
             live.expire();
-        }
-    }
-
-    fn close_coordinator(&mut self) {
-        if let Some(live) = self.coordinator.as_mut() {
-            live.close();
-            let number = live.number;
-            self.retire(number);
         }
     }
 
@@ -750,7 +708,7 @@ impl Drive<'_> {
         let context = &self.context;
         // A folder each, so one ending never takes the next one's files.
         let files = RunFiles::at(&context.files.join(format!("{}-{number}", role.name())));
-        let mut adapter = (context.adapter)(&context.folder);
+        let mut adapter = (context.provider.adapter)(&context.folder);
         let launch = adapter
             .start(&brief, &files.0)
             .map_err(|e| format!("the agent's files could not be written: {e}"))?;
@@ -769,7 +727,7 @@ impl Drive<'_> {
         let agent = Agent::launch(
             &context.program,
             &launch.args,
-            &context.unset,
+            &others_keys(context.provider.id),
             &context.folder,
             self.sender.clone(),
             move |output| RunEvent::Output(number, output),
@@ -831,7 +789,7 @@ impl Drive<'_> {
                     .clone()
                     .unwrap_or_else(|| "the coordinator ended".to_string());
                 self.prompt.fail(why);
-                self.close_coordinator();
+                self.close(&Who::Coordinator);
             }
             TurnEnd::Check => {
                 if let Some(plan) = self.prompt.take_plan() {
@@ -842,7 +800,7 @@ impl Drive<'_> {
                     let why = said.map(str::trim).filter(|said| !said.is_empty());
                     let why = why.unwrap_or(NO_PLAN).to_string();
                     self.prompt.fail(why);
-                    self.close_coordinator();
+                    self.close(&Who::Coordinator);
                 }
             }
         }
@@ -859,22 +817,24 @@ impl Drive<'_> {
             } else {
                 self.prompt.fail(answer);
             }
-            self.close_coordinator();
+            self.close(&Who::Coordinator);
             return;
         }
         self.prompt.take_tasks(plan.tasks);
         // Its work is done until a task fails, when a new one, capped by what
         // the workers left, plans again.
-        self.close_coordinator();
+        self.close(&Who::Coordinator);
         self.fill();
     }
 
     // Start every task that is ready, while a worker is free, or end the
     // prompt when none is left.
     fn fill(&mut self) {
+        // Found once, as starting a task never moves it.
+        let mut app = None;
         loop {
             if self.prompt.is_over() {
-                self.close_coordinator();
+                self.close(&Who::Coordinator);
                 return;
             }
             if self.replan || self.workers.len() >= self.context.workers {
@@ -883,22 +843,23 @@ impl Drive<'_> {
             if self.prompt.later().next().is_none() {
                 if self.workers.is_empty() {
                     self.prompt.finished();
-                    self.close_coordinator();
+                    self.close(&Who::Coordinator);
                 }
                 return;
             }
             if self.left() < LEAST_USD {
                 if self.workers.is_empty() {
                     self.prompt.fail(BUDGET.to_string());
-                    self.close_coordinator();
+                    self.close(&Who::Coordinator);
                 }
                 return;
             }
             // A task that makes an area, or that names the application's
             // file, waits while another task holds that file.
-            let held = self.held_app();
+            let app = app.get_or_insert_with(|| self.app_name()).as_deref();
+            let held = app.filter(|app| self.prompt.claims().any(|claim| claim.covers(app)));
             let Some((id, task)) = self.prompt.next_task(|task| {
-                held.as_deref().is_none_or(|app| {
+                held.is_none_or(|app| {
                     task.new_areas.is_empty()
                         && !task
                             .files
@@ -912,7 +873,7 @@ impl Drive<'_> {
                 if self.workers.is_empty() {
                     self.prompt
                         .fail("the tasks left wait for tasks that did not finish".to_string());
-                    self.close_coordinator();
+                    self.close(&Who::Coordinator);
                 }
                 return;
             };
@@ -931,26 +892,32 @@ impl Drive<'_> {
         }
     }
 
-    // The application's file as the project names it, while a running task
-    // holds it.
-    fn held_app(&self) -> Option<String> {
+    // The application's file as the project names it, none while the project
+    // has several. Finding it walks the whole project.
+    fn app_name(&self) -> Option<String> {
         let folder = &self.context.folder;
         let app = area::app_file(folder).ok()?;
-        let path = crate::authoring::slashed(app.strip_prefix(folder).unwrap_or(&app));
-        self.prompt
-            .claims()
-            .any(|claim| claim.covers(&path))
-            .then_some(path)
+        Some(named(folder, &app))
+    }
+
+    // Whether a running task other than `id` holds the application's file,
+    // which its agent may be writing.
+    fn app_held_beside(&self, id: &str) -> bool {
+        self.prompt.claims_but(id).next().is_some()
+            && self
+                .app_name()
+                .is_some_and(|app| self.prompt.claims_but(id).any(|claim| claim.covers(&app)))
     }
 
     // Note the project, grant the task its claim, and start its worker.
     fn start_worker(&mut self, id: &str, task: &Task) -> Result<(), String> {
         let folder = self.context.folder.clone();
-        let files = self
+        // Noted afresh for each task: the one started just before has made its
+        // areas, and its agent may be writing.
+        let (files, folders) = self
             .context
             .journal
-            .snapshot(&folder, &self.context.scope)
-            .and_then(|files| Ok((files, folders(&folder)?)))
+            .noted(&folder, &self.context.scope)
             .map_err(|e| format!("the project could not be noted: {e}"))?;
         self.noted += 1;
         self.workers.push(Worker {
@@ -958,8 +925,8 @@ impl Drive<'_> {
             since: self.noted,
             live: None,
             before: Before {
-                files: files.0,
-                folders: files.1,
+                files,
+                folders,
                 problems: check(&folder).problems,
             },
             waiting: false,
@@ -999,7 +966,7 @@ impl Drive<'_> {
     fn worker_turn(&mut self, id: &str, turn: TurnEnd) {
         match turn {
             TurnEnd::Pending | TurnEnd::AwaitAnswer => {}
-            TurnEnd::Over => self.close_worker(id),
+            TurnEnd::Over => self.close(&Who::Worker(id.to_string())),
             TurnEnd::Check => {
                 if let Some(run) = self.prompt.worker(id) {
                     run.checking();
@@ -1059,7 +1026,7 @@ impl Drive<'_> {
                     if let Some(run) = self.prompt.worker(&id) {
                         run.failed(format!("the check could not start: {e}"));
                     }
-                    self.close_worker(&id);
+                    self.close(&Who::Worker(id));
                 }
             }
         }
@@ -1123,7 +1090,7 @@ impl Drive<'_> {
         }
         match after {
             Some(AfterCheck::Retry(message)) => self.tell(id, &message),
-            Some(AfterCheck::Over) => self.close_worker(id),
+            Some(AfterCheck::Over) => self.close(&Who::Worker(id.to_string())),
             None => {}
         }
         // A check that ended other than waiting may let a waiting one cook.
@@ -1158,14 +1125,9 @@ impl Drive<'_> {
 
     // Send task `id`'s worker `message` as its next turn.
     fn tell(&mut self, id: &str, message: &str) {
-        let who = Who::Worker(id.to_string());
-        if let Some(live) = self.live(&who) {
-            let lines = live.adapter.message(message);
-            if let Err(e) = live.send(&lines) {
-                live.close();
-                self.lost(&who, &format!("the agent did not take the check: {e}"));
-            }
-        }
+        self.say(&Who::Worker(id.to_string()), "the check", |adapter| {
+            adapter.message(message)
+        });
     }
 
     // When nothing is left to check and every running task waits on another,
@@ -1194,7 +1156,7 @@ impl Drive<'_> {
                 .filter(|run| run.state() == State::Checking)
                 .map(|run| run.checked(Ok(())));
             if over == Some(AfterCheck::Over) {
-                self.close_worker(&id);
+                self.close(&Who::Worker(id));
             }
         }
     }
@@ -1203,18 +1165,16 @@ impl Drive<'_> {
     // file, once no running task holds it, and keep that in the prompt's
     // record. What could not be taken away is said on its task.
     fn unmake(&mut self) {
-        if self.unmade.is_empty() || self.held_app().is_some() {
+        if self.unmade.is_empty()
+            || self
+                .app_name()
+                .is_some_and(|app| self.prompt.claims().any(|claim| claim.covers(&app)))
+        {
             return;
         }
         let prompt_id = self.prompt.id().to_string();
-        let context = &self.context;
-        let folder = &context.folder;
-        let live: Vec<&Snapshot> = self.workers.iter().map(|w| &w.before.files).collect();
-        let kept = Kept {
-            journal: &context.journal,
-            prompt: &prompt_id,
-            live: &live,
-        };
+        let folder = &self.context.folder;
+        let kept = Kept::of(&self.context, &prompt_id, &self.workers);
         let mut left = Vec::new();
         for unmade in std::mem::take(&mut self.unmade) {
             // An index written since is not this task's to take away; one
@@ -1279,37 +1239,33 @@ impl Drive<'_> {
         }
     }
 
-    fn close_worker(&mut self, id: &str) {
-        if let Some(live) = self.worker(id).and_then(|w| w.live.as_mut()) {
-            live.close();
-            let number = live.number;
-            self.retire(number);
-        }
-    }
-
-    fn coordinator_exited(&mut self, why: &str) {
-        if let Some(live) = self.coordinator.take() {
+    // Agent `who`'s program ended, for `why`.
+    fn exited(&mut self, who: &Who, why: &str) {
+        let live = match who {
+            Who::Coordinator => self.coordinator.take(),
+            Who::Worker(id) => self.worker(id).and_then(|w| w.live.take()),
+        };
+        if let Some(live) = live {
             self.retire(live.number);
         }
-        // Ended between tasks, it cannot plan again; ended mid-turn, the
-        // prompt cannot go on.
-        if !self.prompt.is_over() && !self.prompt.coordinator.state().is_over() {
-            self.prompt
-                .coordinator
-                .exited(format!("the coordinator {why}"));
-            self.prompt.fail(format!("the coordinator {why}"));
-            self.kill();
+        match who {
+            // Ended between tasks, it cannot plan again; ended mid-turn, the
+            // prompt cannot go on.
+            Who::Coordinator => {
+                if !self.prompt.is_over() && !self.prompt.coordinator.state().is_over() {
+                    let why = format!("the coordinator {why}");
+                    self.prompt.coordinator.exited(why.clone());
+                    self.prompt.fail(why);
+                    self.kill();
+                }
+            }
+            Who::Worker(id) => {
+                if let Some(run) = self.prompt.worker(id) {
+                    run.exited(format!("the agent {why}"));
+                }
+                self.task_over(id);
+            }
         }
-    }
-
-    fn worker_exited(&mut self, id: &str, why: &str) {
-        if let Some(live) = self.worker(id).and_then(|w| w.live.take()) {
-            self.retire(live.number);
-        }
-        if let Some(run) = self.prompt.worker(id) {
-            run.exited(format!("the agent {why}"));
-        }
-        self.task_over(id);
     }
 
     // Task `id` is over: note what it changed, keep that in the prompt's
@@ -1319,81 +1275,37 @@ impl Drive<'_> {
         let at = self.workers.iter().position(|w| w.id == id);
         let worker = at.map(|at| self.workers.remove(at));
         self.checks.queue.retain(|queued| queued != id);
-        // What the prompt's other tasks wrote, and what it made for its plans,
-        // is theirs, not something else's.
-        let made = self.prompt.view().files;
-        let theirs: BTreeSet<String> = self
-            .prompt
-            .workers()
-            .filter(|run| run.view().id != id)
-            .flat_map(|run| run.wrote().clone())
-            .chain(made.into_iter().map(|f| f.path))
-            .collect();
-        // Whether another running task holds the application's file, which
-        // its agent may be writing.
-        let app_held = self
-            .held_app()
-            .is_some_and(|app| self.prompt.claims_but(id).any(|claim| claim.covers(&app)));
         // Whether the folder of areas was made while the task ran.
         let areas_made = worker
             .as_ref()
             .is_some_and(|w| !w.before.folders.contains(area::AREAS));
-        let context = &self.context;
-        let folder = &context.folder;
         let prompt_id = self.prompt.id().to_string();
         let Some(run) = self.prompt.worker(id) else {
             return;
         };
-        // Only what the agent was let write is its doing: a file the user
-        // saved meanwhile is reported, neither blamed on it nor undone. A task
-        // whose project could not be noted before it began changed nothing.
-        let noted = worker.map(|worker| {
-            context
-                .journal
-                .snapshot(folder, &context.scope)
-                .map(|after| {
-                    let (record, recorded) = Journal::task(
-                        &worker.before.files,
-                        &after,
-                        &worker.before.folders,
-                        |path| run.wrote().contains(path),
-                        &context.scope,
-                    );
-                    (record.since(worker.since), recorded)
-                })
-        });
-        let (record, mut recorded) = match noted {
-            Some(Ok(noted)) => noted,
-            Some(Err(e)) => {
-                run.exited(format!("what the task changed could not be noted: {e}"));
-                Default::default()
-            }
-            None => Default::default(),
-        };
-        recorded.others.retain(|file| !theirs.contains(&file.path));
-        let outside = context
+        let (record, mut recorded) = note(&self.context, worker, run);
+        let outside = self
+            .context
             .scope
             .outside(recorded.agent.iter().map(|file| file.path.as_str()));
         run.finish(recorded.agent, &outside);
-        (context.release)(id);
+        (self.context.release)(id);
         let state = run.state();
-        // What the other running tasks began with, which they may yet put
-        // back.
-        let live: Vec<&Snapshot> = self
-            .workers
-            .iter()
-            .map(|worker| &worker.before.files)
-            .collect();
-        let kept = Kept {
-            journal: &context.journal,
-            prompt: &prompt_id,
-            live: &live,
-        };
-        let back = if state == State::Failed && !record.is_empty() {
-            kept.put_back(record, run, folder, app_held, areas_made)
-        } else {
-            kept.keep(record);
-            PutBack::default()
+        let puts_back = state == State::Failed && !record.is_empty();
+        let app_held = puts_back && self.app_held_beside(id);
+        // What the prompt's other tasks wrote is theirs, not something else's.
+        recorded
+            .others
+            .retain(|file| !self.prompt.wrote_beside(id, &file.path));
+        let kept = Kept::of(&self.context, &prompt_id, &self.workers);
+        let back = match self.prompt.worker(id) {
+            Some(run) if puts_back => {
+                kept.put_back(record, run, &self.context.folder, app_held, areas_made)
+            }
+            _ => {
+                kept.keep(record);
+                PutBack::default()
+            }
         };
         if let Some((names, taken)) = back.later {
             self.unmade.push(Unmade {
@@ -1419,7 +1331,7 @@ impl Drive<'_> {
         }
         self.keep_so_far();
         if self.prompt.is_over() {
-            self.close_coordinator();
+            self.close(&Who::Coordinator);
             return;
         }
         if state != State::Done {
@@ -1447,7 +1359,7 @@ impl Drive<'_> {
                 format!("the task '{}' failed: {}", f.title, f.why)
             });
             self.prompt.fail(why);
-            self.close_coordinator();
+            self.close(&Who::Coordinator);
             return;
         }
         let pending: Vec<Task> = self.prompt.later().cloned().collect();
@@ -1487,6 +1399,29 @@ impl Drive<'_> {
     }
 }
 
+// Note on `run` what its task, which `worker` ran, changed: the record of it,
+// and the files. Only what the agent was let write is its doing: a file the
+// user saved meanwhile is reported, neither blamed on it nor undone. A task
+// whose project could not be noted before it began changed nothing.
+fn note(context: &Context, worker: Option<Worker>, run: &mut Run) -> (TaskRecord, Recorded) {
+    let Some(Worker { before, since, .. }) = worker else {
+        return Default::default();
+    };
+    let scope = &context.scope;
+    match context.journal.snapshot(&context.folder, scope) {
+        Ok(after) => {
+            let wrote = |path: &str| run.wrote().contains(path);
+            let (record, recorded) =
+                Journal::task(&before.files, &after, &before.folders, wrote, scope);
+            (record.since(since), recorded)
+        }
+        Err(e) => {
+            run.exited(format!("what the task changed could not be noted: {e}"));
+            Default::default()
+        }
+    }
+}
+
 // What became of a failed task's areas as it was put back: those to take
 // away once no running task holds the application's file, with what the task
 // changed in it and their index files, and those that stay, and why.
@@ -1501,10 +1436,20 @@ struct PutBack {
 struct Kept<'a> {
     journal: &'a Journal,
     prompt: &'a str,
-    live: &'a [&'a Snapshot],
+    live: Vec<&'a Snapshot>,
 }
 
-impl Kept<'_> {
+impl<'a> Kept<'a> {
+    // Where the changes of prompt `prompt`, whose tasks `workers` still run,
+    // are kept.
+    fn of(context: &'a Context, prompt: &'a str, workers: &'a [Worker]) -> Self {
+        Self {
+            journal: &context.journal,
+            prompt,
+            live: workers.iter().map(|w| &w.before.files).collect(),
+        }
+    }
+
     // Put back what failed task `run` changed, as `record` holds, or keep it
     // in the prompt's record when a file changed since, saying so on the run.
     // The areas it made joined the application's file, which another task may
@@ -1526,11 +1471,10 @@ impl Kept<'_> {
     ) -> PutBack {
         let made = run.made().to_vec();
         let joined = area::application(folder).ok().and_then(|app| {
-            let named =
-                crate::authoring::slashed(app.path.strip_prefix(folder).unwrap_or(&app.path));
+            let app_name = named(folder, &app.path);
             // A task that held the file itself is put back whole.
-            (!made.is_empty() && !run.claim().covers(&named)).then(|| {
-                let mut taken = record.take(&named);
+            (!made.is_empty() && !run.claim().covers(&app_name)).then(|| {
+                let mut taken = record.take(&app_name);
                 for name in &made {
                     taken.join(record.take(&area::index_of(name)));
                 }
@@ -1598,7 +1542,7 @@ impl Kept<'_> {
 
     // Add `record` to the prompt's, so its undo puts it back.
     fn keep(&self, record: TaskRecord) {
-        if let Err(e) = self.journal.keep(self.prompt, record, self.live) {
+        if let Err(e) = self.journal.keep(self.prompt, record, &self.live) {
             tracing::warn!("what a task changed could not be kept: {e}");
         }
     }
@@ -2005,8 +1949,7 @@ done
             };
             let context = Context {
                 program: self.store.join("work/agent.sh"),
-                adapter: provider::provider(self.provider).unwrap().adapter,
-                unset: provider::others_keys(self.provider),
+                provider: provider::provider(self.provider).unwrap(),
                 folder,
                 scope,
                 tools_url: "http://127.0.0.1:1/agent".into(),

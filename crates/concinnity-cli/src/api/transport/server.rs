@@ -6,6 +6,8 @@
 //! with the reply to answer it through, so a call that takes a while holds up
 //! no other message.
 
+use std::sync::Arc;
+
 use serde_json::{Map, Value, json};
 
 use super::jsonrpc::{self, INVALID_PARAMS, Incoming, METHOD_NOT_FOUND};
@@ -56,7 +58,7 @@ pub(in crate::api) trait Methods {
 
 /// The protocol, over the tools it was built with.
 pub(in crate::api) struct Server<E> {
-    tools: Vec<Value>,
+    tools: Arc<[Value]>,
     execute: E,
     methods: Option<Box<dyn Methods + Send + Sync>>,
 }
@@ -64,9 +66,9 @@ pub(in crate::api) struct Server<E> {
 impl<E: Executor> Server<E> {
     /// A server listing `tools`, each a `tools/list` entry, and handing calls
     /// to them to `execute`.
-    pub(in crate::api) fn new(tools: Vec<Value>, execute: E) -> Self {
+    pub(in crate::api) fn new(tools: impl Into<Arc<[Value]>>, execute: E) -> Self {
         Self {
-            tools,
+            tools: tools.into(),
             execute,
             methods: None,
         }
@@ -98,7 +100,7 @@ impl<E: Executor> Server<E> {
         let answered = match method.as_str() {
             "initialize" => Ok(initialize(&params)),
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({ "tools": self.tools })),
+            "tools/list" => Ok(json!({ "tools": self.tools[..] })),
             "tools/call" => match self.requested(&params) {
                 Ok((name, arguments)) => {
                     let reply =

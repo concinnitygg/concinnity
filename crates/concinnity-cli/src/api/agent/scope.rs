@@ -13,6 +13,7 @@ use std::path::Path;
 use concinnity_engine::launch::DEFAULT_SCREENSHOTS_DIR;
 use concinnity_host::store::paths::GENERATED;
 
+use super::canonical;
 use crate::authoring::slashed;
 use crate::cli::DEFAULT_EXPORT_DIR;
 use crate::command::apps_under;
@@ -51,7 +52,7 @@ impl Scope {
     /// The scope of the project at `root`: asset files, and the story sources
     /// its applications name as it stands now.
     pub(super) fn of(root: &Path) -> Self {
-        let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+        let root = canonical(root);
         let stories = apps_under(&root)
             .iter()
             .flat_map(|app| world_files(&app.path, Some(&root)).stories)

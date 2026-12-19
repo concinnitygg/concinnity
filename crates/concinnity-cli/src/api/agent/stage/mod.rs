@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 use super::area;
 use super::claim::Claim;
 use super::journal::hex;
-use crate::authoring::slashed;
+use crate::authoring::named;
 use crate::command::apps_under;
 
 // The folder of stages, in the tools' own hidden folder.
@@ -223,7 +223,7 @@ fn application(root: &Path, claim: &Claim) -> Result<Stage, String> {
     let held: HashSet<PathBuf> = claim.files.iter().map(|f| real(&root.join(f))).collect();
     let names = names(root, &app, |path| held.contains(path));
     Ok(Stage {
-        file: slashed(app.strip_prefix(root).unwrap_or(&app)),
+        file: named(root, &app),
         names,
         alone: false,
     })

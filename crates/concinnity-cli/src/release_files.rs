@@ -5,6 +5,11 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// A program's file name on this system: `name`, with `.exe` on Windows.
+pub(crate) fn program_file(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
 /// The installed release's folder in the tool's folder, `None` when this
 /// machine has no home directory.
 pub(crate) fn installed_dir() -> Option<PathBuf> {

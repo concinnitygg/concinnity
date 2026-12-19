@@ -16,7 +16,7 @@ use concinnity_host::store::paths::StateTree;
 use super::area;
 use super::claim::Claim;
 use crate::api::host::{Exit, Process, Spawned, start};
-use crate::authoring::slashed;
+use crate::authoring::named;
 use crate::authoring::{locate, top_files, validate};
 use crate::command::{apps_under, data_files};
 
@@ -57,7 +57,7 @@ pub(super) struct Checked {
 /// and line it is in, and each `$id` in an area that lacks its area's prefix.
 pub(super) fn check(root: &Path) -> Checked {
     let found = data_files(root, &StateTree::at(root).output_dirs());
-    let name = |path: &Path| slashed(path.strip_prefix(root).unwrap_or(path));
+    let name = |path: &Path| named(root, path);
     let mut problems: Vec<Problem> = found
         .unreadable
         .iter()

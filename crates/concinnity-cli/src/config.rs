@@ -329,8 +329,8 @@ impl ToolConfig {
     }
 }
 
-// `text` trimmed, or none when that leaves nothing.
-fn unblank(text: &str) -> Option<String> {
+/// `text` trimmed, or none when that leaves nothing.
+pub(crate) fn unblank(text: &str) -> Option<String> {
     let trimmed = text.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }

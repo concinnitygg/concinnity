@@ -2,7 +2,10 @@
 // that edits it.
 
 import { useState } from "react";
-import { standing, stepDone, type AgentSettings, type Provider } from "../state/agent";
+import { nextStep, standing, stepDone, withSetting, type AgentSettings, type Provider } from "../state/agent";
+
+// The highest port.
+const PORTS = 65535;
 
 // One setting, as the server declares it.
 export interface Field {
@@ -38,7 +41,8 @@ export function FieldRow({
   onRecheck?: () => void;
   onChange: (value: unknown) => void;
 }) {
-  if (field.kind.type === "programs") {
+  const { kind } = field;
+  if (kind.type === "programs") {
     return (
       <div className="field field-programs">
         <div className="field-text">
@@ -63,47 +67,42 @@ export function FieldRow({
           {!field.live && " Takes effect when the server next starts."}
         </div>
       </div>
-      <FieldInput field={field} value={value} onChange={onChange} />
+      <FieldInput label={field.label} kind={kind} value={value} onChange={onChange} />
     </div>
   );
 }
 
 function FieldInput({
-  field,
+  label,
+  kind,
   value,
   onChange,
 }: {
-  field: Field;
+  label: string;
+  kind: Exclude<Field["kind"], { type: "programs" }>;
   value: unknown;
   onChange: (value: unknown) => void;
 }) {
-  switch (field.kind.type) {
-    case "programs":
-      return null;
+  // A value changed elsewhere starts its input afresh.
+  const key = String(value);
+  const number = { label, value: Number(value), onChange };
+  switch (kind.type) {
     case "count":
-      return (
-        <CountInput
-          key={String(value)}
-          label={field.label}
-          value={Number(value)}
-          most={field.kind.most}
-          onChange={onChange}
-        />
-      );
+      return <NumberInput key={key} {...number} min={1} max={kind.most} step={1} accepts={wholeTo(kind.most)} />;
     case "flag":
       return (
         <input
           type="checkbox"
           className="switch"
-          aria-label={field.label}
+          aria-label={label}
           checked={value === true}
           onChange={(e) => onChange(e.target.checked)}
         />
       );
     case "port":
-      return <PortInput key={String(value)} label={field.label} value={Number(value)} onChange={onChange} />;
+      return <NumberInput key={key} {...number} min={1} max={PORTS} step={1} accepts={wholeTo(PORTS)} />;
     case "usd":
-      return <UsdInput key={String(value)} label={field.label} value={Number(value)} onChange={onChange} />;
+      return <NumberInput key={key} {...number} min={0.01} step={0.5} accepts={aboveZero} />;
   }
 }
 
@@ -117,7 +116,7 @@ function TextInput({
   label: string;
   value: string;
   placeholder: string;
-  onChange: (v: unknown) => void;
+  onChange: (v: string | null) => void;
 }) {
   const [text, setText] = useState(value);
   const commit = () => {
@@ -152,12 +151,6 @@ function Programs({
   onChange: (value: unknown) => void;
 }) {
   const settings = (value ?? {}) as Record<string, AgentSettings>;
-  const change = (id: string, path: unknown) => {
-    const next: AgentSettings = { ...settings[id] };
-    if (typeof path === "string") next.path = path;
-    else delete next.path;
-    onChange({ ...settings, [id]: next });
-  };
   return (
     <div className="programs">
       {providers.map((provider) => (
@@ -169,9 +162,9 @@ function Programs({
             label={`${label}: ${provider.name}`}
             value={settings[provider.id]?.path ?? ""}
             placeholder="Found on its own"
-            onChange={(path) => change(provider.id, path)}
+            onChange={(path) => onChange(withSetting(settings, provider.id, "path", path))}
           />
-          {provider.setup.some((step) => !stepDone(provider, step)) && (
+          {nextStep(provider) !== null && (
             <ol className="program-setup">
               {provider.setup.map((step) => (
                 <li key={step.title} className={stepDone(provider, step) ? "done" : undefined}>
@@ -187,72 +180,41 @@ function Programs({
   );
 }
 
-// A whole number from 1 to `most`, sent once the person leaves the field.
-function CountInput({
+// Whether a number is whole and from 1 to `most`.
+const wholeTo = (most: number) => (n: number) => Number.isInteger(n) && n >= 1 && n <= most;
+
+const aboveZero = (n: number) => Number.isFinite(n) && n > 0;
+
+// A number `accepts` takes, sent once the person leaves the field.
+function NumberInput({
   label,
   value,
-  most,
+  min,
+  max,
+  step,
+  accepts,
   onChange,
 }: {
   label: string;
   value: number;
-  most: number;
+  min: number;
+  max?: number;
+  step: number;
+  accepts: (n: number) => boolean;
   onChange: (v: unknown) => void;
 }) {
   const [text, setText] = useState(String(value));
   const commit = () => {
     const n = Number(text);
-    if (Number.isInteger(n) && n >= 1 && n <= most && n !== value) onChange(n);
+    if (accepts(n) && n !== value) onChange(n);
   };
   return (
     <input
       aria-label={label}
       type="number"
-      min={1}
-      max={most}
-      step={1}
-      value={text}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => e.key === "Enter" && commit()}
-    />
-  );
-}
-
-// An amount in US dollars, sent once the person leaves the field.
-function UsdInput({ label, value, onChange }: { label: string; value: number; onChange: (v: unknown) => void }) {
-  const [text, setText] = useState(String(value));
-  const commit = () => {
-    const usd = Number(text);
-    if (Number.isFinite(usd) && usd > 0 && usd !== value) onChange(usd);
-  };
-  return (
-    <input
-      aria-label={label}
-      type="number"
-      min={0.01}
-      step={0.5}
-      value={text}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => e.key === "Enter" && commit()}
-    />
-  );
-}
-
-// A port, sent once the person leaves the field.
-function PortInput({ label, value, onChange }: { label: string; value: number; onChange: (v: unknown) => void }) {
-  const [text, setText] = useState(String(value));
-  const commit = () => {
-    const port = Number(text);
-    if (Number.isInteger(port) && port > 0 && port < 65536 && port !== value) onChange(port);
-  };
-  return (
-    <input
-      aria-label={label}
-      type="number"
-      min={1}
-      max={65535}
+      min={min}
+      max={max}
+      step={step}
       value={text}
       onChange={(e) => setText(e.target.value)}
       onBlur={commit}

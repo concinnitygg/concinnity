@@ -17,6 +17,8 @@ import {
   spendText,
   standing,
   nextStep,
+  pathsKey,
+  withSetting,
   SUMMARY_CHARS,
   worthShowing,
   type AgentStatus,
@@ -286,6 +288,27 @@ describe("standing", () => {
     expect(standing(found)).toBe("Version 0.179.0");
     expect(standing({ ...found, login: { state: "out" } })).toBe("Not signed in");
     expect(standing({ ...found, found: null })).toBe("Not found");
+  });
+});
+
+describe("withSetting", () => {
+  it("sets or clears one setting of one program and keeps the rest", () => {
+    const settings = { codex: { path: "/bin/codex", effort: "low" }, claude: { model: "opus" } };
+    expect(withSetting(settings, "codex", "effort", "high")).toEqual({
+      codex: { path: "/bin/codex", effort: "high" },
+      claude: { model: "opus" },
+    });
+    expect(withSetting(settings, "claude", "model", null)).toEqual({ codex: settings.codex, claude: {} });
+    expect(withSetting({}, "codex", "path", "/opt/codex")).toEqual({ codex: { path: "/opt/codex" } });
+    expect(settings.codex.effort).toBe("low");
+  });
+});
+
+describe("pathsKey", () => {
+  it("changes with a path and with nothing else", () => {
+    const settings = { codex: { path: "/bin/codex" } };
+    expect(pathsKey(withSetting(settings, "codex", "model", "m"))).toBe(pathsKey(settings));
+    expect(pathsKey(withSetting(settings, "codex", "path", null))).not.toBe(pathsKey(settings));
   });
 });
 
