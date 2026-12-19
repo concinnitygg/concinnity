@@ -2,8 +2,7 @@ use super::line::parse_entry;
 use crate::authoring::registry::RegisteredType;
 use concinnity_engine::components::cook::AppConfig;
 
-/// The file `cn init`, and a first `cn add` in a directory
-/// with no application, start an application in.
+/// The file a first `cn add` in a directory with no application starts one in.
 pub const APP_JSONL: &str = "app.jsonl";
 
 /// The name of the application `text` declares: the `name` of its own

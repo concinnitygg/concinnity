@@ -213,13 +213,8 @@ fn prepare_path(world_path: &Path) -> std::io::Result<LoadedWorld> {
 
 // Compile the file at `json_path` into the project's state tree, showing
 // the build's status as it runs and printing every validation error before
-// failing. The CLI commands that rebuild a .jsonl file go through here.
-pub(crate) fn build_world_file(json_path: &Path) -> std::io::Result<()> {
-    build_world_file_as(json_path, json_path, Verbosity::Normal, &Reporter::none()).map(drop)
-}
-
-// `build_world_file` with the world named `shown` in the status, for a build
-// of a staged copy that stands in for it, reporting its stages to `status`.
+// failing. The status names the world `shown`, for a build of a staged copy
+// that stands in for it, and the build's stages are reported to `status`.
 // Returns the expanded entries it cooked.
 pub(crate) fn build_world_file_as(
     json_path: &Path,
@@ -230,7 +225,7 @@ pub(crate) fn build_world_file_as(
     build_world(json_path, shown, verbosity, crate::cook_targets(), status)
 }
 
-// `build_world_file` for only `targets`, for an export whose player carries
+// `build_world_file_as` for only `targets`, for an export whose player carries
 // fewer backends than this `cn`.
 pub(crate) fn build_world_file_for(
     json_path: &Path,

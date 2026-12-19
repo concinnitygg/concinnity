@@ -1,10 +1,10 @@
 //! Add assets to a .jsonl file.
 //!
 //! `cn add` funnels through `add_to_path`, which:
-//!   - bootstraps a missing world from a `.glb` / `.fbx` / `.txt` / `.md`
-//!     target (a text target becomes a `TextLabel` whose content is the file
-//!     body); the renderer stack itself is injected at build time from the
-//!     entries' companions, so no scaffold lines are written,
+//!   - creates a missing world from whatever the targets are (a `.txt` / `.md`
+//!     target becomes a `TextLabel` whose content is the file body); the
+//!     renderer stack itself is injected at build time from the entries'
+//!     companions, so no scaffold lines are written,
 //!   - appends a named content template's entries (`--template minimal-3d-world`)
 //!     when one is requested for a scene landing in a renderer-less world,
 //!   - resolves each target as a file path, a known asset type name, or an
@@ -13,8 +13,8 @@
 //!     it declares no `AppConfig` of its own,
 //!   - patches the .jsonl file atomically. Every target resolves before the
 //!     file is touched, so one bad target leaves the world as it was. A world
-//!     that checked clean is checked again after an `Include` joins it, and
-//!     put back if it no longer does. Only the
+//!     that checked clean, or is new, is checked again after an `Include`
+//!     joins it, and put back if it no longer does. Only the
 //!     requested entries are written; injected companions and engine defaults
 //!     stay build-time only, and nothing is cooked until the next `cn run` or
 //!     `cn cook`.
@@ -54,7 +54,7 @@ pub(crate) fn add_to_path<T: AsRef<str>>(
     targets: &[T],
     template: Option<&str>,
 ) -> std::io::Result<()> {
-    for line in add_in(Path::new(""), world_path, id, targets, template)? {
+    for line in add_in(Path::new(""), world_path, id, targets, template, None)? {
         println!("{line}");
     }
     Ok(())
@@ -62,13 +62,15 @@ pub(crate) fn add_to_path<T: AsRef<str>>(
 
 /// [`add_to_path`] with each path target read against `root` rather than the
 /// working directory, returning what changed, a line each, instead of
-/// printing it.
+/// printing it. `app_config` goes at the head of a file that declares no
+/// `AppConfig`, in the same edit, so what joins it is checked against it.
 pub(crate) fn add_in<T: AsRef<str>>(
     root: &Path,
     world_path: &Path,
     id: Option<&str>,
     targets: &[T],
     template: Option<&str>,
+    app_config: Option<serde_json::Value>,
 ) -> std::io::Result<Vec<String>> {
     if id.is_some() && targets.len() > 1 {
         return Err(std::io::Error::new(
@@ -96,9 +98,11 @@ pub(crate) fn add_in<T: AsRef<str>>(
         root.to_path_buf()
     };
     let content_root = Some(content_root.as_path());
-    // A world that checked clean before an `Include` joins it must still do so.
+    // A world that checked clean before an `Include` joins it must still do so,
+    // and a new one must start clean.
     let includes = resolved.iter().flatten().any(is_include);
-    let kept = if includes && !created && validate(world_path, content_root)?.is_ok() {
+    let recheck = includes && (created || validate(world_path, content_root)?.is_ok());
+    let kept = if recheck && !created {
         Some(std::fs::read_to_string(world_path)?)
     } else {
         None
@@ -120,30 +124,36 @@ pub(crate) fn add_in<T: AsRef<str>>(
         for entries in resolved {
             merge_target(assets, entries, &mut report)?;
         }
+        if let Some(config) = app_config
+            && !assets.iter().any(is_app_config)
+        {
+            assets.insert(0, config);
+        }
         Ok(())
     });
-    match patched {
-        Ok(()) => match kept {
-            Some(before) => match validate(world_path, content_root)? {
-                Ok(_) => Ok(report),
-                Err(errors) => {
-                    std::fs::write(world_path, before)?;
-                    Err(include_broke(&errors))
-                }
-            },
-            None => Ok(report),
-        },
-        Err(e) => {
-            if created {
-                #[expect(
-                    clippy::let_underscore_must_use,
-                    reason = "the patch error is what the caller needs; removing the new file is best effort"
-                )]
-                let _ = std::fs::remove_file(world_path);
-            }
-            Err(e)
+    if let Err(e) = patched {
+        if created {
+            remove_new_world(world_path);
         }
+        return Err(e);
     }
+    if recheck && let Err(errors) = validate(world_path, content_root)? {
+        match kept {
+            Some(before) => std::fs::write(world_path, before)?,
+            None => remove_new_world(world_path),
+        }
+        return Err(include_broke(&errors));
+    }
+    Ok(report)
+}
+
+// Take back the world a failed add created.
+fn remove_new_world(world_path: &Path) {
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the add's own error is what the caller needs; removing the new file is best effort"
+    )]
+    let _ = std::fs::remove_file(world_path);
 }
 
 // Merge one target's entries into the world's `assets`, describing each change
@@ -283,9 +293,8 @@ pub(crate) fn try_retarget_environment_map(
     Some((name, new_source))
 }
 
-// Decide which scaffold entries to inject, if any. Only scene and text targets
-// can create a world from nothing. An unknown `template`, or one without a scene
-// target, is an error even when no scaffold would fire.
+// Decide which scaffold entries to inject, if any. An unknown `template`, or
+// one without a scene target, is an error even when no scaffold would fire.
 fn scaffold_to_inject<T: AsRef<str>>(
     world_path: &Path,
     targets: &[T],
@@ -293,38 +302,22 @@ fn scaffold_to_inject<T: AsRef<str>>(
 ) -> std::io::Result<Vec<serde_json::Value>> {
     let template_entries = resolve_template(template)?;
 
-    let world_exists = world_path.exists();
-    let bootstrap = targets_bootstrap_kind(targets);
+    let Some(entries) = template_entries else {
+        // No default scaffold: the renderer stack is injected at build time
+        // from the targets' own assets.
+        return Ok(Vec::new());
+    };
 
-    if !world_exists && matches!(bootstrap, BootstrapKind::None) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            format!(
-                "no file at '{}': only a scene or text target starts one; create an application with `cn init` or `cn new`",
-                world_path.display()
-            ),
-        ));
-    }
-
-    if template_entries.is_some() && !matches!(bootstrap, BootstrapKind::Scene) {
+    if !targets.iter().any(|t| is_scene_target(t.as_ref())) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "--template only applies to 3D scene targets (.glb, .fbx)",
         ));
     }
-
-    match bootstrap {
-        BootstrapKind::None | BootstrapKind::Text => Ok(Vec::new()),
-        BootstrapKind::Scene => {
-            if world_exists && has_renderer_trigger(world_path)? {
-                return Ok(Vec::new());
-            }
-            // No default scaffold: the renderer stack is injected at build
-            // time from the scene's own assets. Only an explicitly requested
-            // template writes extra entries.
-            Ok(template_entries.unwrap_or_default())
-        }
+    if world_path.exists() && has_renderer_trigger(world_path)? {
+        return Ok(Vec::new());
     }
+    Ok(entries)
 }
 
 // Map a `--template <name>` value to its entries, looked up in the engine-owned
@@ -398,42 +391,16 @@ fn ensure_world_file_exists(world_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-// How a target relates to renderer scaffolding. Targets that can bootstrap a
-// world from nothing fall into `Scene` (needs the GLB scaffold injected
-// alongside) or `Text` (the TextLabel that gets emitted is itself a renderer
-// trigger and its companions inject the rest of the stack). Everything else
-// is `None`: adding a shader or font into a missing world is rejected.
-pub(crate) enum BootstrapKind {
-    None,
-    Scene,
-    Text,
-}
-
-// The strongest bootstrap any of `targets` offers: a scene wins over text,
-// since a scene is what the template scaffold serves.
-fn targets_bootstrap_kind<T: AsRef<str>>(targets: &[T]) -> BootstrapKind {
-    let kinds = targets.iter().map(|t| target_bootstrap_kind(t.as_ref()));
-    let mut best = BootstrapKind::None;
-    for kind in kinds {
-        match kind {
-            BootstrapKind::Scene => return BootstrapKind::Scene,
-            BootstrapKind::Text => best = BootstrapKind::Text,
-            BootstrapKind::None => {}
-        }
-    }
-    best
-}
-
-pub(crate) fn target_bootstrap_kind(target: &str) -> BootstrapKind {
-    let ext = Path::new(target)
+// Whether a target is a 3D scene file, the kind `--template` applies to.
+fn is_scene_target(target: &str) -> bool {
+    Path::new(target)
         .extension()
         .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase);
-    match ext.as_deref() {
-        Some("glb" | "gltf" | "fbx") => BootstrapKind::Scene,
-        Some("txt" | "md") => BootstrapKind::Text,
-        _ => BootstrapKind::None,
-    }
+        .is_some_and(|e| {
+            ["glb", "gltf", "fbx"]
+                .iter()
+                .any(|scene| e.eq_ignore_ascii_case(scene))
+        })
 }
 
 pub(crate) fn is_path_like(s: &str) -> bool {
@@ -731,6 +698,11 @@ fn include_broke(errors: &[concinnity_cook::Diagnostic]) -> std::io::Error {
     )
 }
 
+// Whether `entry` is an `AppConfig`, which makes its file an application.
+fn is_app_config(entry: &serde_json::Value) -> bool {
+    entry_type_name(entry) == Some("AppConfig")
+}
+
 // Whether `entry` is an `Include` line.
 fn is_include(entry: &serde_json::Value) -> bool {
     entry_type_name(entry) == Some(INCLUDE)
@@ -769,10 +741,7 @@ fn include_entry(disk: &Path, path_str: &str) -> std::io::Result<serde_json::Val
             format!("{path_str} is not an asset file:\n{e}"),
         )
     })?;
-    if entries
-        .iter()
-        .any(|e| entry_type_name(e) == Some("AppConfig"))
-    {
+    if entries.iter().any(is_app_config) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!(
@@ -1078,46 +1047,16 @@ mod tests {
         assert!(msg.contains(".xyz"));
     }
 
-    // target_bootstrap_kind
+    // is_scene_target
 
     #[test]
-    fn target_bootstrap_kind_glb_is_scene() {
-        assert!(matches!(
-            target_bootstrap_kind("models/scene.glb"),
-            BootstrapKind::Scene
-        ));
-        assert!(matches!(
-            target_bootstrap_kind("scene.GLB"),
-            BootstrapKind::Scene
-        ));
-    }
-
-    #[test]
-    fn target_bootstrap_kind_text_is_text() {
-        assert!(matches!(
-            target_bootstrap_kind("notes.txt"),
-            BootstrapKind::Text
-        ));
-        assert!(matches!(
-            target_bootstrap_kind("README.MD"),
-            BootstrapKind::Text
-        ));
-    }
-
-    #[test]
-    fn target_bootstrap_kind_other_is_none() {
-        assert!(matches!(
-            target_bootstrap_kind("Logger"),
-            BootstrapKind::None
-        ));
-        assert!(matches!(
-            target_bootstrap_kind("shader.vert"),
-            BootstrapKind::None
-        ));
-        assert!(matches!(
-            target_bootstrap_kind("font.ttf"),
-            BootstrapKind::None
-        ));
+    fn only_scene_files_are_scene_targets() {
+        for target in ["models/scene.glb", "scene.GLB", "scene.gltf", "scene.fbx"] {
+            assert!(is_scene_target(target), "{target}");
+        }
+        for target in ["notes.txt", "Logger", "font.ttf"] {
+            assert!(!is_scene_target(target), "{target}");
+        }
     }
 
     // jsonl_has_renderer_trigger
@@ -1227,16 +1166,6 @@ mod tests {
     }
 
     #[test]
-    fn scaffold_to_inject_errors_for_missing_world_with_non_scene_target() {
-        let dir = concinnity_testing::TempTree::new();
-        let world = dir.join("world.jsonl");
-
-        let err = scaffold_to_inject(&world, &["Logger"], None)
-            .expect_err("missing world + non-scene target must error");
-        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
-    }
-
-    #[test]
     fn scaffold_to_inject_returns_empty_for_non_scene_target_into_existing_world() {
         let dir = concinnity_testing::TempTree::new();
         let world = dir.join("world.jsonl");
@@ -1337,7 +1266,7 @@ mod tests {
         assert_eq!(entry["type"], "TextLabel");
         assert_eq!(entry["args"]["$id"], "greeting");
         assert_eq!(entry["args"]["content"], "Hello, world!");
-        // Mirrors `cn init`: short labels render centered by default.
+        // Short labels render centered by default.
         assert_eq!(entry["args"]["centered"], serde_json::json!(true));
     }
 
@@ -1551,17 +1480,6 @@ mod tests {
             .expect_err("oversized text file must fail rather than silently truncate");
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
         assert!(err.to_string().contains("capped"));
-    }
-
-    #[test]
-    fn scaffold_to_inject_empty_for_missing_world_with_text_target() {
-        // Text targets bootstrap a missing world via the TextLabel itself:
-        // no separate scaffold needed, and the missing file must not error.
-        let dir = concinnity_testing::TempTree::new();
-        let world = dir.join("world.jsonl");
-
-        let scaffold = scaffold_to_inject(&world, &["notes.txt"], None).unwrap();
-        assert!(scaffold.is_empty(), "text target should emit no scaffold");
     }
 
     #[test]
@@ -1998,22 +1916,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&world).unwrap(), "");
     }
 
-    #[test]
-    fn a_scene_among_the_targets_bootstraps_the_world() {
-        assert!(matches!(
-            targets_bootstrap_kind(&["sky.hdr", "scene.fbx"]),
-            BootstrapKind::Scene
-        ));
-        assert!(matches!(
-            targets_bootstrap_kind(&["Logger", "notes.md"]),
-            BootstrapKind::Text
-        ));
-        assert!(matches!(
-            targets_bootstrap_kind(&["sky.hdr", "Logger"]),
-            BootstrapKind::None
-        ));
-    }
-
     // is_path_like
 
     #[test]
@@ -2043,6 +1945,7 @@ mod tests {
             &tree.join("app.jsonl"),
             None,
             &["props.jsonl"],
+            None,
             None,
         )
     }
@@ -2088,6 +1991,16 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_include_starts_no_application() {
+        let tree = project("[\"NoSuchType\",{}]\n");
+        let app = tree.join("app.jsonl");
+        std::fs::remove_file(&app).unwrap();
+        let e = include(&tree).unwrap_err();
+        assert!(e.to_string().contains("NoSuchType"), "{e}");
+        assert!(!app.exists());
+    }
+
+    #[test]
     fn every_listed_extension_is_one_an_add_takes() {
         let tree = concinnity_testing::TempTree::new();
         let unknown = |ext: &str| {
@@ -2104,7 +2017,7 @@ mod tests {
     fn the_application_file_cannot_include_itself() {
         let tree = project("");
         let app = tree.join("app.jsonl");
-        let e = add_in(tree.path(), &app, None, &["app.jsonl"], None).unwrap_err();
+        let e = add_in(tree.path(), &app, None, &["app.jsonl"], None, None).unwrap_err();
         assert!(e.to_string().contains("own file"), "{e}");
     }
 }

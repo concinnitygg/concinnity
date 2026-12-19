@@ -20,13 +20,13 @@ You need:
 Create it in a new folder:
 
 ```sh
-cn new OrbHunt --claude
+mkdir OrbHunt
 cd OrbHunt
+cn install-skill claude
 ```
 
-The `--claude` argument installs a skill that teaches Claude how to use
-Concinnity. In a folder that already holds an application, running
-`cn install-skill claude` there installs the skill too.
+The last command installs a skill that teaches Claude how to use Concinnity.
+The folder holds no application yet; Claude starts one when it builds the game.
 To use Codex instead, see the [Codex Pong tutorial](codex-pong.md).
 
 ## Start Claude Code
@@ -61,8 +61,8 @@ of the screen. When all ten are collected show a win message, and when the
 time runs out show a lose message.
 ```
 
-Claude fills in the starter application: it writes the arena, lights, crates
-and orbs as assets, gives the camera a walking, jumping body, places an
+Claude starts the application and fills it in: it writes the arena, lights,
+crates and orbs as assets, gives the camera a walking, jumping body, places an
 invisible trigger around each orb, and adds behaviors that count the orbs, tick
 the clock down and show the end message. When it is done, it cooks the
 application.

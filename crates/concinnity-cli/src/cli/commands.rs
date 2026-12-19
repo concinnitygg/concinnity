@@ -5,7 +5,7 @@ use concinnity_engine::launch::LaunchArgs;
 
 use super::launch_args::{BenchScope, HostScope, LaunchArgsArg, RunScope};
 use super::value_enums::{BundleFormatArg, ControlArg, RunPlatformArg, SkillTargetArg};
-use crate::command::{SkillTarget, Target};
+use crate::command::Target;
 
 /// Where `cn export` writes when no `--out` is given.
 pub(crate) const DEFAULT_EXPORT_DIR: &str = "dist";
@@ -15,37 +15,6 @@ pub(crate) const DEFAULT_EXPORT_DIR: &str = "dist";
 // examples, each a whole command line.
 #[derive(clap::Subcommand, Debug)]
 pub(crate) enum Commands {
-    /// Create a new application in the current directory
-    ///
-    /// Writes a starter application to `app.jsonl`, named after the
-    /// directory, and a `.gitignore` for what the tools write, and cooks it.
-    /// A directory that already holds an application is left alone.
-    /// `--claude` and `--codex` also install the skill for Claude Code or
-    /// Codex, as `install-skill` does.
-    ///
-    /// ```sh
-    /// cn init
-    /// cn init --claude
-    /// cn init --codex
-    /// ```
-    #[command(name = "init", verbatim_doc_comment)]
-    Init(InitArgs),
-
-    /// Create a new application in a new directory
-    ///
-    /// Creates the directory, writes a starter application to `app.jsonl` in
-    /// it, named after the directory, and a `.gitignore` for what the tools
-    /// write, and cooks it. A directory that already holds an application is
-    /// refused.
-    ///
-    /// ```sh
-    /// cn new my-app
-    /// cn new my-app --claude
-    /// cn new my-app --codex
-    /// ```
-    #[command(name = "new", verbatim_doc_comment)]
-    New(NewArgs),
-
     /// Cook assets into binary blobs
     ///
     /// Compiles the application, or the file `-f` names, into the blobs a run
@@ -113,7 +82,8 @@ pub(crate) enum Commands {
     /// Add assets to a file
     ///
     /// Adds to the file `-f` names, else to the application. With no
-    /// application, starts one in `app.jsonl`.
+    /// application, starts one in `app.jsonl`, named after the directory, and
+    /// writes a `.gitignore` for what the tools write.
     ///
     /// Each TARGET is one of:
     ///
@@ -508,45 +478,6 @@ pub(crate) struct InstallSkillArgs {
 }
 
 #[derive(Debug, clap::Args)]
-pub(crate) struct InitArgs {
-    #[command(flatten)]
-    pub(crate) skills: SkillFlags,
-}
-
-#[derive(Debug, clap::Args)]
-pub(crate) struct NewArgs {
-    /// Directory to create the project in
-    pub(crate) path: String,
-
-    #[command(flatten)]
-    pub(crate) skills: SkillFlags,
-}
-
-#[derive(Debug, clap::Args)]
-pub(crate) struct SkillFlags {
-    /// Also install a skill that teaches Claude Code how to use Concinnity
-    #[arg(long)]
-    pub(crate) claude: bool,
-
-    /// Also install a skill that teaches Codex how to use Concinnity
-    #[arg(long)]
-    pub(crate) codex: bool,
-}
-
-impl SkillFlags {
-    /// The agents whose skill to install, in a fixed order.
-    pub(crate) fn targets(&self) -> Vec<SkillTarget> {
-        [
-            (self.claude, SkillTarget::Claude),
-            (self.codex, SkillTarget::Codex),
-        ]
-        .into_iter()
-        .filter_map(|(on, target)| on.then_some(target))
-        .collect()
-    }
-}
-
-#[derive(Debug, clap::Args)]
 pub(crate) struct CookArgs {
     #[command(flatten)]
     pub(crate) target: TargetArg,
@@ -931,49 +862,6 @@ mod tests {
         };
         assert_eq!(a.targets, ["Logger"]);
         assert_eq!(a.id.as_deref(), Some("log"));
-    }
-
-    #[test]
-    fn init_takes_only_the_skill_flags() {
-        let targets = |argv: &[&str]| {
-            let cli = Cli::try_parse_from(argv).unwrap();
-            let Commands::Init(a) = &cli.command else {
-                panic!("expected init");
-            };
-            a.skills.targets()
-        };
-        assert_eq!(targets(&["cn", "init"]), []);
-        assert_eq!(targets(&["cn", "init", "--claude"]), [SkillTarget::Claude]);
-        assert_eq!(targets(&["cn", "init", "--codex"]), [SkillTarget::Codex]);
-        assert_eq!(
-            targets(&["cn", "init", "--codex", "--claude"]),
-            [SkillTarget::Claude, SkillTarget::Codex]
-        );
-        assert!(Cli::try_parse_from(["cn", "init", "extra"]).is_err());
-    }
-
-    #[test]
-    fn new_requires_a_path() {
-        assert!(Cli::try_parse_from(["cn", "new"]).is_err());
-        let cli = Cli::try_parse_from(["cn", "new", "my-app"]).unwrap();
-        let Commands::New(a) = &cli.command else {
-            panic!("expected new");
-        };
-        assert_eq!(a.path, "my-app");
-        assert_eq!(a.skills.targets(), []);
-    }
-
-    #[test]
-    fn new_takes_the_skill_flags() {
-        let cli = Cli::try_parse_from(["cn", "new", "my-app", "--claude", "--codex"]).unwrap();
-        let Commands::New(a) = &cli.command else {
-            panic!("expected new");
-        };
-        assert_eq!(a.path, "my-app");
-        assert_eq!(
-            a.skills.targets(),
-            [SkillTarget::Claude, SkillTarget::Codex]
-        );
     }
 
     // Every command that reads one file takes the same optional `--file` or
