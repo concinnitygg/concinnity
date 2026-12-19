@@ -150,9 +150,13 @@ fn the_child_says_it_is_alive_with_its_frames() {
         .call("session-step", &json!({ "frames": 3 }))
         .expect("stepped");
     match server.notice() {
-        Notice::Heartbeat { frame, errors } => {
+        Notice::Heartbeat {
+            frame,
+            errors,
+            capped,
+        } => {
             assert!(frame >= 4, "{frame}");
-            assert!(errors.is_empty());
+            assert!(errors.is_empty() && capped.is_empty());
         }
         other => panic!("not a heartbeat: {other:?}"),
     }

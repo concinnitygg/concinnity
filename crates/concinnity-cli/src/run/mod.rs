@@ -2,13 +2,16 @@
 //! memory and hot-reloaded, or the project's application cooked and its blobs
 //! played back. `web` runs the application's web build in a browser instead.
 
+mod choices;
 mod replacement;
 pub(crate) mod web;
 
+use choices::choices;
 pub(crate) use replacement::Replacement;
 
 use concinnity_cook::authoring::world::WorldJsonlAsset;
-use concinnity_engine::launch::{LaunchArgs, LaunchRequest};
+use concinnity_engine::ecs::World;
+use concinnity_engine::launch::{AppChoices, LaunchArgs, LaunchRequest, Preferences};
 use concinnity_host::store::paths::StateTree;
 use concinnity_runtime::Runtime;
 use concinnity_runtime::runloop::RunEnd;
@@ -97,10 +100,19 @@ pub(crate) fn cooked(
 ) -> std::io::Result<Runtime> {
     let mut runtime = Runtime::new().in_tree(tree.clone()).with_launch(launch);
     runtime.load_blob()?;
-    if let Some(assets) = built_from {
-        runtime.world_mut().insert_resource(BuiltFrom(assets));
+    match built_from {
+        Some(assets) => track(runtime.world_mut(), assets),
+        None => runtime.world_mut().insert_resource(AppChoices::ALL),
     }
     Ok(runtime)
+}
+
+/// Leave in `world`, not yet started, the expanded entries it was built from:
+/// what a dev session's reload diffs saves against, and which of the person's
+/// defaults they choose over.
+pub(crate) fn track(world: &mut World, assets: Vec<WorldJsonlAsset>) {
+    world.insert_resource(choices(&assets));
+    world.insert_resource(BuiltFrom(assets));
 }
 
 /// Fix the graphics API this process renders with: the launch's, else the
@@ -124,21 +136,26 @@ pub(crate) fn select_graphics_api(args: &LaunchArgs, tree: &StateTree) {
 pub(crate) fn run_app(
     target: Target<'_>,
     args: LaunchArgs,
+    preferences: Preferences,
     tree: &StateTree,
 ) -> std::io::Result<()> {
     select_graphics_api(&args, tree);
     let source = RunSource::find(target, tree)?;
     if let RunSource::Named(path) = &source {
-        let launch = dev_launch(args);
+        let launch = dev_launch(args, preferences);
         concinnity_runtime::install_logging(launch.args.quiet);
         let reload = HotReloadDriver::new().with_world_path(path);
         let runtime = interpreted(launch, path)?;
         return start_app(runtime, Some(Box::new(reload))).map(drop);
     }
-    source.cook(&Reporter::none())?;
+    // Blobs with no source say nothing of what their app chose.
+    let app = source
+        .cook(&Reporter::none())?
+        .map_or(AppChoices::ALL, |assets| choices(&assets));
     let launch = LaunchRequest {
         dev_loop: false,
         args,
+        preferences: preferences.under(app),
     };
     concinnity_runtime::run(tree, launch)
 }
@@ -146,10 +163,11 @@ pub(crate) fn run_app(
 /// What a run under the dev tools asks of the runtime: the dev loop, unless it
 /// benchmarks, so a benchmark measures the app's own frames however it is
 /// started.
-pub(crate) fn dev_launch(args: LaunchArgs) -> LaunchRequest {
+pub(crate) fn dev_launch(args: LaunchArgs, preferences: Preferences) -> LaunchRequest {
     LaunchRequest {
         dev_loop: !args.benchmarks(),
         args,
+        preferences,
     }
 }
 
@@ -161,7 +179,7 @@ fn interpreted(launch: LaunchRequest, path: &Path) -> std::io::Result<Runtime> {
         tracing::error!("Could not build {}: {e}", path.display());
         e
     })?;
-    world.insert_resource(BuiltFrom(assets));
+    track(&mut world, assets);
     *runtime.world_mut() = world;
     Ok(runtime)
 }
@@ -252,12 +270,12 @@ mod tests {
 
     #[test]
     fn only_a_benchmark_runs_outside_the_dev_loop() {
-        assert!(dev_launch(LaunchArgs::NONE).dev_loop);
+        assert!(dev_launch(LaunchArgs::NONE, Preferences::default()).dev_loop);
         let bench = LaunchArgs {
             command: LaunchCommand::Bench,
             ..LaunchArgs::NONE
         };
-        assert!(!dev_launch(bench).dev_loop);
+        assert!(!dev_launch(bench, Preferences::default()).dev_loop);
     }
 
     // A named file compiles in memory; an application cooks before it plays,

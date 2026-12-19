@@ -14,16 +14,16 @@ use super::control::fake;
 use super::projects::Projects;
 use super::tools::{EnsureTools, GraphicsApi};
 use super::*;
-use crate::api::console::config::LiveConfig;
+use crate::api::console::settings::LiveSettings;
 use crate::api::instance::attend;
 use crate::api::router::gate::Gate;
 use crate::api::router::listen::{self, Port};
 use crate::api::router::token::Token;
 use crate::api::router::{Router, Services};
 use crate::api::transport::server::Server;
-use crate::config::ToolConfig;
 use crate::gpu_lock::GpuLock;
 use crate::session::{FakeApp, SessionEnd};
+use crate::settings::ToolSettings;
 use crate::vendor::Vendoring;
 
 const LONG: Duration = Duration::from_secs(20);
@@ -70,7 +70,7 @@ impl Hosted {
                 launch: LaunchArgs::NONE,
                 projects: Projects::new([project.path().to_path_buf()]),
                 demo: |_| Ok(DEMO.into()),
-                config: Arc::new(LiveConfig::new(ToolConfig::default(), None)),
+                settings: Arc::new(LiveSettings::new(ToolSettings::default(), None)),
                 graphics_api,
                 vendoring: Vendoring {
                     root: None,

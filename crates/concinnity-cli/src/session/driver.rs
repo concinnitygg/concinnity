@@ -84,6 +84,16 @@ impl Driver {
         self.errors.seen()
     }
 
+    /// The limits in the tool's settings that hold the app under what it asks
+    /// for, by name.
+    pub(crate) fn capped(&self) -> Vec<String> {
+        self.shared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .capped
+            .settings()
+    }
+
     /// How the app ended, once it has ended by itself.
     pub fn end(&self) -> Option<SessionEnd> {
         self.gate.end_reason()

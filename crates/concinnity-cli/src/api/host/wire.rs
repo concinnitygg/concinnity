@@ -30,6 +30,10 @@ pub(super) enum Notice {
     Heartbeat {
         frame: u64,
         errors: Vec<LoggedError>,
+        /// The limits in the tool's settings that hold the app under what it
+        /// asks for, by name.
+        #[serde(default)]
+        capped: Vec<String>,
     },
     /// A line the child logged.
     Log(LogLine),
@@ -140,6 +144,7 @@ mod tests {
                     message: "m".to_string(),
                     count: 2,
                 }],
+                capped: vec!["limit_fps".to_string()],
             },
             Notice::Log(LogLine {
                 level: "WARN".to_string(),

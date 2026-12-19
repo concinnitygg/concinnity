@@ -1,68 +1,167 @@
-// The tool's config, kept in its file and edited from the form the server
-// declares: the server's own settings, the agent the prompt runs, and the
-// third-party tools the server installs.
+// The tool's settings in a dialog, edited from the form the server declares: for
+// all projects or for one, a category at a time from the list beside it.
 
 import { useEffect, useState } from "react";
-import { rpc, setConfig } from "../api/client";
-import { useRpc } from "../api/useRpc";
-import { FieldRow, type Field } from "../components/FieldRow";
+import { rpc } from "../api/client";
+import { FieldRow } from "../components/FieldRow";
+import { Modal } from "../components/Modal";
+import { TabIcon } from "../components/TabIcon";
 import { VendorSection } from "../components/VendorSection";
 import { pathsKey, type AgentStatus, type ProgramSettings, type Provider } from "../state/agent";
 import { useFeed } from "../state/context";
-import { why } from "../utils";
+import { ALL_PROJECTS, heldNote, sectionsOf, standingOf, type Field, type Tab } from "../state/settings";
+import { baseName } from "../utils";
+import { useSettings } from "./useSettings";
 
-interface Described {
-  fields: Field[];
-  values: Record<string, unknown>;
-}
+const NO_TABS: Tab[] = [];
 
-export function SettingsView() {
-  const { state, know } = useFeed();
-  const described = useRpc<Described>("config/get");
-  const [failed, setFailed] = useState<string | null>(null);
-  const values = state.config ?? described.data?.values ?? {};
-  const fields = described.data?.fields ?? [];
-  const [providers, recheck] = usePrograms((values.agents ?? {}) as ProgramSettings);
+export function SettingsView({ onClose }: { onClose: () => void }) {
+  const { state, server } = useFeed();
+  const folders = state.projects ?? (server ? [server.folder] : []);
+  const [asked, setAsked] = useState(ALL_PROJECTS);
+  const scope = folders.includes(asked) ? asked : ALL_PROJECTS;
+  const { described, failed, change, reset } = useSettings(scope);
+  // Kept while another scope is read, so the tabs stay where they are.
+  const [tabs, setTabs] = useState(NO_TABS);
+  if (described && tabs === NO_TABS) setTabs(described.tabs);
+  const [picked, setPicked] = useState<string | null>(null);
+  const tab = picked ?? tabs[0]?.id ?? null;
+  const [providers, recheck] = usePrograms((state.settings?.agents ?? {}) as ProgramSettings);
 
-  const change = async (name: string, value: unknown) => {
-    setFailed(null);
-    try {
-      await know(() => setConfig({ [name]: value }));
-    } catch (e) {
-      setFailed(why(e));
-    }
-  };
-
-  const rows = (section: Field["section"]) =>
-    fields
-      .filter((field) => field.section === section)
-      .map((field) => (
-        <FieldRow
-          key={field.name}
-          field={field}
-          value={values[field.name]}
-          providers={providers}
-          onRecheck={recheck}
-          onChange={(v) => void change(field.name, v)}
-        />
-      ));
+  const rows = (fields: Field[]) =>
+    described &&
+    fields.map((field) => (
+      <FieldRow
+        // A row belongs to its scope, so what was typed for one never reaches
+        // another.
+        key={`${scope} ${field.name}`}
+        field={field}
+        // A limit held back shows what the project asks for, and the note what
+        // it gets.
+        value={field.name in described.held ? described.held[field.name] : described.values[field.name]}
+        note={heldNote(described, field.name)}
+        standing={standingOf(field, scope, described.overridden)}
+        providers={providers}
+        onRecheck={recheck}
+        onChange={(v) => change(field.name, v)}
+        onReset={() => reset(field.name)}
+      />
+    ));
+  const sections = described && tab ? sectionsOf(described.fields, tab) : [];
 
   return (
-    <main className="page">
-      <header className="page-head">
+    <Modal title="Settings" onClose={onClose}>
+      <div className="settings-side">
         <h1>Settings</h1>
-      </header>
-      {described.error && <p className="notice notice-error">{described.error}</p>}
-      {failed && <p className="notice notice-error">{failed}</p>}
-      <section className="card form">{rows("general")}</section>
-      <section className="card form" aria-labelledby="agent-heading">
-        <h2 id="agent-heading" className="form-heading">
-          Agent
-        </h2>
-        {rows("agent")}
-      </section>
-      <VendorSection>{rows("vendor")}</VendorSection>
-    </main>
+        <Tabs tabs={tabs} tab={tab} onTab={setPicked} />
+      </div>
+      <div className="settings-main">
+        <header className="settings-head">
+          <h2>{tabs.find(({ id }) => id === tab)?.title}</h2>
+          <ScopePicker scope={scope} folders={folders} path={described?.path ?? null} onScope={setAsked} />
+        </header>
+        {failed && <p className="notice notice-error">{failed}</p>}
+        {described?.ignored && <p className="notice notice-warn">{described.ignored}</p>}
+        <div key={tab} className="tab-panel" role="tabpanel" id="settings-panel" aria-labelledby={tab ? tabId(tab) : undefined}>
+          {tab === "apps" && (
+            <p className="muted">These apply to apps you run from here. Exported apps don't read them.</p>
+          )}
+          {tab === "tools" ? (
+            <VendorSection>{sections.map((section) => rows(section.fields))}</VendorSection>
+          ) : (
+            sections.map((section) => (
+              <section key={section.heading ?? ""} className="card form" aria-label={section.heading ?? undefined}>
+                {section.heading && (
+                  <div className="form-head">
+                    <h3 className="form-heading">{section.heading}</h3>
+                    <p className="muted">{section.note}</p>
+                  </div>
+                )}
+                {rows(section.fields)}
+              </section>
+            ))
+          )}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// Which projects the settings shown apply to, and the file they are kept in.
+function ScopePicker({
+  scope,
+  folders,
+  path,
+  onScope,
+}: {
+  scope: string;
+  folders: string[];
+  path: string | null;
+  onScope: (scope: string) => void;
+}) {
+  const names = folders.map(baseName);
+  // A folder is named whole when another has the same name.
+  const label = (folder: string, i: number) =>
+    names.filter((name) => name === names[i]).length > 1 ? folder : names[i];
+  return (
+    <div className="scope">
+      <label htmlFor="settings-scope">These settings apply to:</label>
+      <select id="settings-scope" value={scope} onChange={(e) => onScope(e.target.value)}>
+        <option value={ALL_PROJECTS}>All projects</option>
+        {folders.map((folder, i) => (
+          <option key={folder} value={folder} title={folder}>
+            {label(folder, i)}
+          </option>
+        ))}
+      </select>
+      {path && (
+        <code className="scope-path" title={path}>
+          {path}
+        </code>
+      )}
+    </div>
+  );
+}
+
+const tabId = (id: string) => `settings-tab-${id}`;
+
+function Tabs({ tabs, tab, onTab }: { tabs: Tab[]; tab: string | null; onTab: (id: string) => void }) {
+  // The arrow keys move between tabs, as in any tab list.
+  const move = (by: number) => {
+    const at = tabs.findIndex(({ id }) => id === tab);
+    const next = tabs[(at + by + tabs.length) % tabs.length];
+    if (!next) return;
+    onTab(next.id);
+    document.getElementById(tabId(next.id))?.focus();
+  };
+  return (
+    <div
+      className="tabs"
+      role="tablist"
+      aria-label="Settings"
+      aria-orientation="vertical"
+      onKeyDown={(e) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowRight") move(1);
+        if (e.key === "ArrowUp" || e.key === "ArrowLeft") move(-1);
+      }}
+    >
+      {tabs.map(({ id, title }) => (
+        <button
+          key={id}
+          id={tabId(id)}
+          type="button"
+          role="tab"
+          className="tab"
+          aria-selected={id === tab}
+          aria-controls="settings-panel"
+          tabIndex={id === tab ? 0 : -1}
+          onClick={() => onTab(id)}
+        >
+          <TabIcon tab={id} />
+          {title}
+        </button>
+      ))}
+    </div>
   );
 }
 

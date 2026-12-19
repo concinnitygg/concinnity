@@ -84,8 +84,8 @@ mod tests {
         }
     }
 
-    fn config(port: u16) -> Event<'static> {
-        Event::Config {
+    fn settings(port: u16) -> Event<'static> {
+        Event::Settings {
             values: json!({ "port": port }),
         }
     }
@@ -93,7 +93,7 @@ mod tests {
     #[test]
     fn the_kept_events_come_first_then_each_new_one_until_the_page_goes() {
         let feed = Feed::default();
-        feed.publish(&config(1));
+        feed.publish(&settings(1));
         let (sender, written) = channel();
         let streaming = {
             let feed = feed.clone();
@@ -109,15 +109,15 @@ mod tests {
         assert!(!text.contains("Content-Length"), "{text}");
         assert!(text.contains("\r\n\r\n: open\n\ndata: "), "{text}");
 
-        feed.publish(&config(2));
+        feed.publish(&settings(2));
         read_until(&written, &mut text, "{\"port\":2}}\n\n");
         assert!(
-            text.ends_with("data: {\"seq\":2,\"kind\":\"config\",\"values\":{\"port\":2}}\n\n"),
+            text.ends_with("data: {\"seq\":2,\"kind\":\"settings\",\"values\":{\"port\":2}}\n\n"),
             "{text}"
         );
 
         drop(written);
-        feed.publish(&config(3));
+        feed.publish(&settings(3));
         assert!(streaming.join().unwrap().is_err(), "the page is gone");
     }
 

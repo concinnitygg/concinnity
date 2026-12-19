@@ -1,5 +1,5 @@
 // Reads the page makes itself of what the feed also reports, marked with the
-// number of the last session, config or projects event before each.
+// number of the last session, settings or projects event before each.
 
 import type { Patch } from "./feed";
 

@@ -1,7 +1,9 @@
 use super::*;
 use concinnity_engine::budget::{MemoryBudget, ThreadBudget};
 use concinnity_engine::components::{AppConfig, FramePriority};
+use concinnity_engine::launch::Preferences;
 use concinnity_engine::protocol::FrameRateCap;
+use std::num::NonZeroU32;
 
 fn thread_budget(runtime: &Runtime) -> ThreadBudget {
     *runtime.world().resource().expect("thread budget published")
@@ -33,6 +35,34 @@ fn start_publishes_budgets_honoring_app_config_limits() {
     assert!(memory.overridden, "the AppConfig override is recorded");
     // 512 MiB is well under 85% of any test machine's RAM, so it passes through.
     assert_eq!(memory.budget_bytes, 512 * 1024 * 1024);
+}
+
+// A preferred limit holds over what the app asks for, and an app that asks for
+// nothing is held to it too.
+#[test]
+fn a_preferred_limit_lowers_the_budgets() {
+    for max_memory_mb in [0, 4096] {
+        let mut runtime = Runtime::new().with_launch(LaunchRequest {
+            preferences: Preferences {
+                max_memory_mb: NonZeroU32::new(64),
+                job_threads: NonZeroU32::new(1),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        runtime.world_mut().add_component(AppConfig {
+            home: String::new(),
+            max_memory_mb,
+            job_threads: 0,
+            frame_priority: FramePriority::default(),
+            headless: false,
+        });
+        runtime.start().unwrap();
+        assert_eq!(thread_budget(&runtime).job_threads, 1);
+        let memory = memory_budget(&runtime);
+        assert!(memory.limited);
+        assert_eq!(memory.budget_mib(), 64);
+    }
 }
 
 // With no AppConfig declared, the budgets are still published, computed

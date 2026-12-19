@@ -17,8 +17,8 @@ pub(crate) use commands::{Commands, DEFAULT_EXPORT_DIR};
 
 use concinnity_engine::launch::LaunchArgs;
 
-use crate::config::ToolConfig;
 use crate::session::{SessionSpec, Source};
+use crate::settings::ToolSettings;
 
 const BANNER: &str = r"
    ______                                
@@ -29,10 +29,10 @@ const BANNER: &str = r"
                                             /____/";
 
 /// One run of the `cn` command line: the arguments it was given, the
-/// command they name, and the tool's config for a command that reads it.
+/// command they name, and the tool's settings for a command that reads it.
 pub struct Invocation {
     cli: Cli,
-    config: ToolConfig,
+    settings: ToolSettings,
     // A bare `cn`, which opens the server's page in a browser.
     bare: bool,
 }
@@ -41,9 +41,9 @@ impl Invocation {
     /// Parse this process's arguments, exiting the process on a parse error or
     /// a `--help` / `--version` request the way a command line is expected to.
     /// A bare `cn` on a terminal is `cn serve` that opens the
-    /// page in a browser. A command that hosts sessions reads the tool's config
-    /// here, under its flags, and exits the process when the config cannot be
-    /// read.
+    /// page in a browser. A command that hosts sessions, or runs or exports
+    /// an app, reads the tool's settings here and exits the process when they
+    /// cannot be read.
     ///
     /// On macOS a command that asks for graphics validation replaces this
     /// process image here: Metal reads its validation switch out of the
@@ -65,7 +65,7 @@ impl Invocation {
             .unwrap_or_else(|e| e.exit());
         let mut cli = Cli::from_arg_matches_mut(&mut matches)
             .unwrap_or_else(|e| e.format(&mut command).exit());
-        let config = settle_config(&mut cli).unwrap_or_else(|e| {
+        let (settings, ignored) = settle_settings(&mut cli).unwrap_or_else(|e| {
             eprintln!("Error: {e}");
             std::process::exit(1)
         });
@@ -74,7 +74,15 @@ impl Invocation {
             // SAFETY: the caller guarantees no other thread is running.
             unsafe { crate::vendor::use_vendored_layers() };
         }
-        Self { cli, config, bare }
+        // After the launch, which may start this process over.
+        if let Some(ignored) = ignored {
+            eprintln!("Warning: {ignored}");
+        }
+        Self {
+            cli,
+            settings,
+            bare,
+        }
     }
 
     /// Run the command the arguments named, against `tree`.
@@ -83,7 +91,7 @@ impl Invocation {
     ///
     /// Returns the error the command failed with.
     pub fn dispatch(&self, tree: &concinnity_host::store::paths::StateTree) -> std::io::Result<()> {
-        dispatch::dispatch(&self.cli, &self.config, self.bare, tree)
+        dispatch::dispatch(&self.cli, &self.settings, self.bare, tree)
     }
 }
 
@@ -98,21 +106,39 @@ fn with_default_command(mut argv: Vec<OsString>, terminal: bool) -> (Vec<OsStrin
     (argv, bare)
 }
 
-// The tool's config for a command that hosts sessions, with its launch flags
-// over the config's. Any other command reads none.
-fn settle_config(cli: &mut Cli) -> std::io::Result<ToolConfig> {
-    let Some(host) = cli.command.host_mut() else {
-        return Ok(ToolConfig::default());
+// The tool's settings for the command in the folder it runs in. A command that
+// hosts sessions takes the person's alone, since each session reads its own
+// project's as it opens. `cn add` does too, as what it reads is the person's to
+// set. One that runs or exports an app takes the project's
+// too, with its launch filled in from them. Any other command reads none, and
+// neither does a run a server started, which was handed what it needs. With them
+// is what to tell the person of a project's that are ignored.
+fn settle_settings(cli: &mut Cli) -> std::io::Result<(ToolSettings, Option<String>)> {
+    if let Some(host) = cli.command.host() {
+        return Ok((ToolSettings::load(host.settings.as_deref())?, None));
+    }
+    if matches!(cli.command, Commands::Add(_)) {
+        return Ok((ToolSettings::load(None)?, None));
+    }
+    let here = || {
+        let folder = std::env::current_dir()?;
+        ToolSettings::load(None)?
+            .in_project(&folder)
+            .map_err(invalid)
     };
-    let config = match &host.config {
-        Some(path) => ToolConfig::load_named(path)?,
-        None => ToolConfig::load()?,
-    };
-    let launch = &mut host.launch.args;
-    *launch = config
-        .launch_under(launch)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    Ok(config)
+    if let Some(launch) = cli.command.app_launch_mut() {
+        let (settings, ignored) = here()?;
+        *launch = settings.launch_under(launch).map_err(invalid)?;
+        return Ok((settings, ignored));
+    }
+    if matches!(cli.command, Commands::Export(_)) {
+        return here();
+    }
+    Ok((ToolSettings::default(), None))
+}
+
+fn invalid(e: String) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, e)
 }
 
 #[derive(Parser, Debug)]
@@ -155,6 +181,7 @@ impl Cli {
                 quiet: self.quiet,
                 ..launch.clone()
             },
+            preferences: control.preferences.unwrap_or_default(),
             play: !control.gated,
             loading: control.loading,
         })

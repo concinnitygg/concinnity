@@ -4,11 +4,11 @@
 // `tests/cli.rs` and this crate's own tests can reach it.
 
 use super::value_enums::RunPlatformArg;
-use super::{Cli, Commands};
+use super::{Cli, Commands, DEFAULT_EXPORT_DIR};
 use crate::api::Hosting;
 use crate::command;
 use crate::command::export::ExportOptions;
-use crate::config::ToolConfig;
+use crate::settings::{ToolSettings, unblank};
 use concinnity_engine::launch::LaunchArgs;
 use concinnity_host::store::paths::StateTree;
 use std::path::Path;
@@ -28,7 +28,7 @@ fn refuse_launch_flags(args: &LaunchArgs) -> std::io::Result<()> {
 // browser.
 pub(super) fn dispatch(
     cli: &Cli,
-    config: &ToolConfig,
+    settings: &ToolSettings,
     open: bool,
     tree: &StateTree,
 ) -> std::io::Result<()> {
@@ -43,8 +43,10 @@ pub(super) fn dispatch(
     let hosting = |port: Option<u16>, args: &LaunchArgs| Hosting {
         launch: launch(args),
         port,
-        config: config.clone(),
-        config_path: crate::config::kept_at(cli.command.host().and_then(|h| h.config.as_deref())),
+        settings: settings.clone(),
+        settings_path: crate::settings::kept_at(
+            cli.command.host().and_then(|h| h.settings.as_deref()),
+        ),
     };
     // Shaders compile with the dxc `cn vendor` pinned, and a launch
     // loads the runtime SDKs it staged, which the renderer has to know of
@@ -72,17 +74,28 @@ pub(super) fn dispatch(
                 refuse_launch_flags(&args.launch.args)?;
                 crate::run_web(args.target.target(), args.from.as_deref())
             }
-            None => crate::run_app(args.target.target(), launch(&args.launch.args), tree),
+            None => crate::run_app(
+                args.target.target(),
+                launch(&args.launch.args),
+                settings.preferences(),
+                tree,
+            ),
         },
         Commands::Bench(args) => {
             let _gpu = crate::GpuLock::take()?;
-            crate::run_app(args.target.target(), launch(&args.launch.args), tree)
+            crate::run_app(
+                args.target.target(),
+                launch(&args.launch.args),
+                settings.preferences(),
+                tree,
+            )
         }
         Commands::Add(args) => command::add(
             args.target.target(),
             args.id.as_deref(),
             &args.targets,
             args.template.as_deref(),
+            settings.write_gitignore,
         ),
         Commands::Rm(args) => command::rm(args.target.target(), &args.id),
         Commands::List(args) => command::list(args.target.target(), args.expanded, args.systems),
@@ -94,14 +107,18 @@ pub(super) fn dispatch(
             name: args.name.clone(),
             version: args.version.clone(),
             platform: args.platform.clone(),
-            out: args.out.clone(),
-            format: args.format.into(),
+            out: args
+                .out
+                .clone()
+                .or_else(|| settings.export_dir.as_deref().and_then(unblank))
+                .unwrap_or_else(|| DEFAULT_EXPORT_DIR.to_string()),
+            format: args.format.map_or(settings.export_format, Into::into),
             dmg: args.dmg,
             no_shaders: args.no_shaders,
         }),
         Commands::Serve(args) => crate::api::serve(
             &hosting(args.port, &args.host.launch.args),
-            open && config.open_browser,
+            open && settings.open_browser,
             args.dev,
             tree,
         ),

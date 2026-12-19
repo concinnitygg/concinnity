@@ -1,7 +1,7 @@
 // The command tree itself: every subcommand `cn` accepts and the
 // arguments it takes. Parsing only -- what each command does lives behind
 // `dispatch`.
-use concinnity_engine::launch::LaunchArgs;
+use concinnity_engine::launch::{LaunchArgs, Preferences};
 
 use super::launch_args::{BenchScope, HostScope, LaunchArgsArg, RunScope};
 use super::value_enums::{BundleFormatArg, ControlArg, RunPlatformArg, SkillTargetArg};
@@ -83,7 +83,8 @@ pub(crate) enum Commands {
     ///
     /// Adds to the file `-f` names, else to the application. With no
     /// application, starts one in `app.jsonl`, named after the directory, and
-    /// writes a `.gitignore` for what the tools write.
+    /// writes a `.gitignore` for what the tools write, unless the settings say
+    /// not to.
     ///
     /// Each TARGET is one of:
     ///
@@ -278,20 +279,23 @@ impl Commands {
 }
 
 impl Commands {
-    // The flags of a command that hosts sessions, whose launch the tool's
-    // config fills in.
-    pub(crate) fn host(&self) -> Option<&HostArgs> {
+    // The launch of a command that runs an app here itself, which the tool's
+    // settings fill in: not in a browser, and not as a server's session.
+    pub(crate) fn app_launch_mut(&mut self) -> Option<&mut LaunchArgs> {
         match self {
-            Self::Serve(a) => Some(&a.host),
-            Self::Mcp(a) => Some(&a.host),
+            Self::Run(a) if a.platform.is_none() && a.control.control.is_none() => {
+                Some(&mut a.launch.args)
+            }
+            Self::Bench(a) if a.control.control.is_none() => Some(&mut a.launch.args),
             _ => None,
         }
     }
 
-    pub(crate) fn host_mut(&mut self) -> Option<&mut HostArgs> {
+    // The flags of a command that hosts sessions.
+    pub(crate) fn host(&self) -> Option<&HostArgs> {
         match self {
-            Self::Serve(a) => Some(&mut a.host),
-            Self::Mcp(a) => Some(&mut a.host),
+            Self::Serve(a) => Some(&a.host),
+            Self::Mcp(a) => Some(&a.host),
             _ => None,
         }
     }
@@ -367,6 +371,10 @@ pub(crate) struct ControlArgs {
     #[arg(long, value_name = "WxH", value_parser = window_size, hide = true, requires = "control")]
     pub(crate) window_size: Option<[u32; 2]>,
 
+    /// What the person prefers for the app, as JSON
+    #[arg(long, value_name = "JSON", value_parser = preferences, hide = true, requires = "control")]
+    pub(crate) preferences: Option<Preferences>,
+
     /// Draw frames only when asked for
     #[arg(long, hide = true, requires = "control")]
     pub(crate) gated: bool,
@@ -374,6 +382,10 @@ pub(crate) struct ControlArgs {
     /// Show the application's cook in a loading window
     #[arg(long, hide = true, requires = "control")]
     pub(crate) loading: bool,
+}
+
+fn preferences(value: &str) -> Result<Preferences, String> {
+    serde_json::from_str(value).map_err(|e| e.to_string())
 }
 
 // `WxH`, each side at least 1.
@@ -510,7 +522,7 @@ pub(crate) struct VendorArgs {
 pub(crate) struct ServeArgs {
     /// Listen on this port alone
     ///
-    /// Without it, the port in the tool's config or 8777, else the next free
+    /// Without it, the port in the tool's settings or 8777, else the next free
     /// one after it.
     #[arg(long)]
     pub(crate) port: Option<u16>,
@@ -527,9 +539,9 @@ pub(crate) struct ServeArgs {
 /// The flags of every command that hosts sessions.
 #[derive(Debug, clap::Args)]
 pub(crate) struct HostArgs {
-    /// Read the tool's config from this file instead of the per-user one
-    #[arg(long, value_name = "FILE")]
-    pub(crate) config: Option<std::path::PathBuf>,
+    /// Read the tool's settings from this file instead of the per-user one
+    #[arg(long, value_name = "FILE", alias = "config")]
+    pub(crate) settings: Option<std::path::PathBuf>,
 
     #[command(flatten)]
     pub(crate) launch: LaunchArgsArg<HostScope>,
@@ -568,12 +580,16 @@ pub(crate) struct ExportArgs {
     pub(crate) platform: Option<String>,
 
     /// Output directory for the exported app
-    #[arg(long, default_value = DEFAULT_EXPORT_DIR)]
-    pub(crate) out: String,
+    ///
+    /// Defaults to `export_dir` in the tool's settings, or `dist`.
+    #[arg(long)]
+    pub(crate) out: Option<String>,
 
     /// Output format
-    #[arg(long, value_enum, default_value = "zip")]
-    pub(crate) format: BundleFormatArg,
+    ///
+    /// Defaults to `export_format` in the tool's settings, or `zip`.
+    #[arg(long, value_enum)]
+    pub(crate) format: Option<BundleFormatArg>,
 
     /// Also produce a .dmg wrapping the .app (macOS-only)
     #[arg(long)]
@@ -777,19 +793,19 @@ mod tests {
     }
 
     #[test]
-    fn serve_takes_a_port_a_config_and_the_process_wide_graphics_flags() {
+    fn serve_takes_a_port_settings_and_the_process_wide_graphics_flags() {
         let cli = Cli::try_parse_from(["cn", "serve"]).unwrap();
         let Commands::Serve(a) = cli.command else {
             panic!("expected serve");
         };
-        assert_eq!((a.port, a.dev, a.host.config), (None, false, None));
+        assert_eq!((a.port, a.dev, a.host.settings), (None, false, None));
         let cli = Cli::try_parse_from([
             "cn",
             "serve",
             "--port",
             "9100",
             "--dev",
-            "--config",
+            "--settings",
             "tool.json",
         ])
         .unwrap();
@@ -797,7 +813,7 @@ mod tests {
             panic!("expected serve");
         };
         assert_eq!(
-            (a.port, a.dev, a.host.config),
+            (a.port, a.dev, a.host.settings),
             (
                 Some(9100),
                 true,
@@ -841,8 +857,7 @@ mod tests {
         let Commands::Export(e) = &cli.command else {
             panic!("expected export");
         };
-        assert_eq!(e.out, "dist");
-        assert_eq!(e.format, BundleFormatArg::Zip);
+        assert!(e.out.is_none() && e.format.is_none());
         assert!(!e.dmg);
         assert!(!e.no_shaders);
     }
@@ -1068,8 +1083,8 @@ mod tests {
         assert_eq!(e.name.as_deref(), Some("My Game"));
         assert_eq!(e.version.as_deref(), Some("2.0.0"));
         assert_eq!(e.platform.as_deref(), Some("macos"));
-        assert_eq!(e.out, "build");
-        assert_eq!(e.format, BundleFormatArg::Dir);
+        assert_eq!(e.out.as_deref(), Some("build"));
+        assert_eq!(e.format, Some(BundleFormatArg::Dir));
         assert!(e.dmg);
         assert!(e.no_shaders);
     }

@@ -12,15 +12,15 @@ use concinnity_engine::launch::{
 use serde_json::{Value, json};
 
 use crate::api::catalog;
-use crate::api::console::config::LiveConfig;
+use crate::api::console::settings::LiveSettings;
 use crate::api::topic::Topic;
 use crate::api::transport::tools::descriptor;
 use crate::api::verb::{Access, Args, Kind, Tool, optional};
 use crate::api::verbs::render::check_window_size;
 use crate::authoring::slashed;
-use crate::config;
 use crate::demo;
 use crate::session::{SessionSpec, Source};
+use crate::settings::{self, ToolSettings};
 use crate::status::Reporter;
 use crate::vendor::{MissingTool, Vendoring};
 
@@ -61,7 +61,7 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
             optional(
                 "project",
                 Kind::Name,
-                "The project's folder, one the server knows: the folder it was started in, one listed in the tool's config, or the one an MCP client was started in. Defaults to the folder the server was started in.",
+                "The project's folder, one the server knows: the folder it was started in, one listed in the tool's settings, or the one an MCP client was started in. Defaults to the folder the server was started in.",
             ),
             optional(
                 "demo",
@@ -126,7 +126,7 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
     Tool {
         name: "session-status",
         topic: Topic::Session,
-        description: "Report whether a session is open, with its state (starting, running, not_responding, stopping), the process it runs in, its world, graphics API, frames drawn and the errors it has logged; or how the last one ended, when it ended by itself or crashed, with the process's exit and the end of its stderr.",
+        description: "Report whether a session is open, with its state (starting, running, not_responding, stopping), the process it runs in, its world, graphics API, frames drawn and the errors it has logged, and the limits of the tool's settings that hold it under what it asks for as `capped`; or how the last one ended, when it ended by itself or crashed, with the process's exit and the end of its stderr.",
         access: Access::ReadOnly,
         params: &[],
         run: SessionCall::Status,
@@ -194,15 +194,15 @@ pub(in crate::api) type GraphicsApi = fn(&SessionSpec) -> Platform;
 
 /// What every session starts from: the folder the server was started in, the
 /// launch fixed for the process, the folders a session may open, how the
-/// demo is reached, the config, the graphics API a session would render with, and
-/// where and how the shader tools are found.
+/// demo is reached, the settings, the graphics API a session would render with,
+/// and where and how the shader tools are found.
 #[derive(Debug, Clone)]
 pub(in crate::api) struct Defaults {
     pub(in crate::api) project: PathBuf,
     pub(in crate::api) launch: LaunchArgs,
     pub(in crate::api) projects: Projects,
     pub(in crate::api) demo: demo::Fetch,
-    pub(in crate::api) config: Arc<LiveConfig>,
+    pub(in crate::api) settings: Arc<LiveSettings>,
     pub(in crate::api) graphics_api: GraphicsApi,
     pub(in crate::api) vendoring: Vendoring,
     pub(in crate::api) tools: EnsureTools,
@@ -276,6 +276,11 @@ pub(super) fn asked(args: Args, defaults: &Defaults, status: &Reporter) -> Resul
         _ => return Err("session-open: 'width' and 'height' go together".to_string()),
     };
     let bench = args.bench.unwrap_or(false);
+    if let Some(file) = &args.file
+        && !relative(file)
+    {
+        return Err(leaves(file));
+    }
     let mut launch = defaults.launch.clone();
     if bench {
         launch.command = LaunchCommand::Bench;
@@ -292,11 +297,6 @@ pub(super) fn asked(args: Args, defaults: &Defaults, status: &Reporter) -> Resul
                 .map_err(|e| format!("session-open: {e}"))?;
         }
     }
-    if let Some(file) = &args.file
-        && !relative(file)
-    {
-        return Err(leaves(file));
-    }
     // The demo is fetched only once the arguments alone refuse nothing.
     let project = match known {
         Some(project) => project,
@@ -307,11 +307,15 @@ pub(super) fn asked(args: Args, defaults: &Defaults, status: &Reporter) -> Resul
         Some(file) => Source::File(in_project(&project, file)?),
         None => Source::App(args.app),
     };
+    let settings = settings_in(&project, demo, defaults)?;
     let spec = SessionSpec {
+        launch: settings
+            .launch_under(&launch)
+            .map_err(|e| format!("session-open: {e}"))?,
+        preferences: settings.preferences(),
         project,
         source,
         window_size,
-        launch,
         // A benchmark runs at its own pace.
         play: bench || args.play.unwrap_or(false),
         loading: false,
@@ -321,6 +325,22 @@ pub(super) fn asked(args: Args, defaults: &Defaults, status: &Reporter) -> Resul
         demo,
         look: false,
     })
+}
+
+/// The settings a session in `project` runs under: the person's, under the
+/// project's own unless it is the demo, which is nobody's project.
+pub(super) fn settings_in(
+    project: &Path,
+    demo: bool,
+    defaults: &Defaults,
+) -> Result<ToolSettings, String> {
+    if demo {
+        return Ok(defaults.settings.current());
+    }
+    defaults
+        .settings
+        .in_project(project)
+        .map_err(|e| format!("session-open: {e}"))
 }
 
 // The project folder asked for, one the server knows.
@@ -340,7 +360,7 @@ fn project(asked: Option<&Path>, defaults: &Defaults) -> Result<PathBuf, String>
             "session-open: {} is not a project this server knows; start `cn mcp` \
              in it, or list it under `projects` in the tool's {}",
             project.display(),
-            config::FILE
+            settings::FILE
         ));
     }
     Ok(project)
@@ -404,7 +424,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::config::ToolConfig;
 
     fn arguments(name: &str, value: Value) -> Args {
         let Value::Object(map) = value else {
@@ -438,7 +457,7 @@ mod tests {
             },
             projects: Projects::new([project.path().to_path_buf(), project.join("known")]),
             demo,
-            config: Arc::new(LiveConfig::new(ToolConfig::default(), None)),
+            settings: Arc::new(LiveSettings::new(ToolSettings::default(), None)),
             graphics_api: |_| Platform::Vulkan,
             vendoring: Vendoring {
                 root: None,

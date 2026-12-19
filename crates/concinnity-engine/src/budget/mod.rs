@@ -13,6 +13,8 @@
 //! The budgets are advisory: they are computed, logged, and reported, and
 //! nothing here aborts or caps an allocation.
 
+use core::num::NonZeroU32;
+
 use crate::components::FramePriority;
 
 pub mod cpu;
@@ -42,6 +44,8 @@ pub struct ThreadBudget {
     pub job_threads: usize,
     /// Which frame threads run above normal priority (`AppConfig`'s setting).
     pub frame_priority: FramePriority,
+    /// Whether the limit the person running the app prefers lowered it.
+    pub limited: bool,
 }
 
 impl ThreadBudget {
@@ -63,6 +67,20 @@ impl ThreadBudget {
             total_cores,
             job_threads,
             frame_priority,
+            limited: false,
+        }
+    }
+
+    /// This budget with no more job threads than `limit`.
+    #[must_use]
+    pub fn limited_to(self, limit: Option<NonZeroU32>) -> Self {
+        match limit.map(|limit| limit.get() as usize) {
+            Some(limit) if limit < self.job_threads => Self {
+                job_threads: limit,
+                limited: true,
+                ..self
+            },
+            _ => self,
         }
     }
 }
@@ -78,6 +96,8 @@ pub struct MemoryBudget {
     pub budget_bytes: u64,
     /// Whether an `AppConfig` override set the budget (vs. the computed default).
     pub overridden: bool,
+    /// Whether the limit the person running the app prefers lowered it.
+    pub limited: bool,
 }
 
 impl MemoryBudget {
@@ -98,6 +118,20 @@ impl MemoryBudget {
             total_ram_bytes,
             budget_bytes,
             overridden: override_bytes.is_some(),
+            limited: false,
+        }
+    }
+
+    /// This budget, no higher than `limit_mb` mebibytes.
+    #[must_use]
+    pub fn limited_to(self, limit_mb: Option<NonZeroU32>) -> Self {
+        match limit_mb.map(|limit| u64::from(limit.get()) * 1024 * 1024) {
+            Some(limit) if limit < self.budget_bytes => Self {
+                budget_bytes: limit,
+                limited: true,
+                ..self
+            },
+            _ => self,
         }
     }
 
@@ -179,6 +213,22 @@ mod tests {
         let bare_override = MemoryBudget::compute(None, 2048);
         assert_eq!(bare_override.budget_bytes, 2048 * 1024 * 1024);
         assert!(bare_override.overridden);
+    }
+
+    #[test]
+    fn a_limit_only_ever_lowers_a_budget() {
+        let threads = ThreadBudget::compute(8, 7, 4, FramePriority::default());
+        let memory = MemoryBudget::compute(None, 2048);
+        for (limit, job_threads, limited) in [(2, 2, true), (4, 4, false), (16, 4, false)] {
+            let held = threads.limited_to(NonZeroU32::new(limit));
+            assert_eq!((held.job_threads, held.limited), (job_threads, limited));
+        }
+        for (limit, mib, limited) in [(512, 512, true), (2048, 2048, false), (9000, 2048, false)] {
+            let held = memory.limited_to(NonZeroU32::new(limit));
+            assert_eq!((held.budget_mib(), held.limited), (mib, limited));
+        }
+        assert_eq!(threads.limited_to(None), threads);
+        assert_eq!(memory.limited_to(None), memory);
     }
 
     #[test]

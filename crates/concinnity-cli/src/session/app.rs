@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use concinnity_core::platform::Platform;
 use concinnity_engine::components::Window;
 use concinnity_engine::ecs::World;
-use concinnity_engine::launch::LaunchArgs;
+use concinnity_engine::launch::LaunchRequest;
 use concinnity_host::store::paths::StateTree;
 use concinnity_runtime::Runtime;
 
@@ -89,7 +89,8 @@ pub(super) fn build(
         file: file.as_deref(),
         app: app.as_deref(),
     };
-    let mut built = bare(target, spec.launch, tree, api, Shown { status, loading })?;
+    let launch = crate::run::dev_launch(spec.launch, spec.preferences);
+    let mut built = bare(target, launch, tree, api, Shown { status, loading })?;
     if let Some(size) = size {
         size_window(built.runtime.world_mut(), size);
     }
@@ -107,13 +108,12 @@ struct Shown<'a> {
 // The app as `cn run` builds it, with the API and hot reload beside it.
 fn bare(
     target: Target<'_>,
-    args: LaunchArgs,
+    launch: LaunchRequest,
     tree: &StateTree,
     api: ApiHook,
     shown: Shown<'_>,
 ) -> io::Result<BuiltApp> {
     let source = RunSource::find(target, tree)?;
-    let launch = crate::run::dev_launch(args);
     let runtime = if shown.loading && matches!(source, RunSource::CookFirst(_)) {
         super::loading::load(&source, launch, tree, shown.status)?
     } else {

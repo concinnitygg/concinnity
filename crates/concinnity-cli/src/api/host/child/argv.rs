@@ -3,6 +3,8 @@
 
 use std::ffi::OsString;
 
+use concinnity_engine::launch::Preferences;
+
 use crate::session::{SessionSpec, Source};
 
 /// The arguments after the program that open `spec` in a child. Its project is
@@ -18,6 +20,11 @@ pub(super) fn argv(spec: &SessionSpec) -> Vec<OsString> {
     argv.extend(["--control".into(), "stdio".into()]);
     if let Some([width, height]) = spec.window_size {
         argv.extend(["--window-size".into(), format!("{width}x{height}").into()]);
+    }
+    if spec.preferences != Preferences::default()
+        && let Ok(preferences) = serde_json::to_string(&spec.preferences)
+    {
+        argv.extend(["--preferences".into(), preferences.into()]);
     }
     if !spec.play {
         argv.push("--gated".into());
@@ -83,6 +90,13 @@ mod tests {
                 limit_frames: Some(9),
                 limit_fps: Some(0),
                 ..LaunchArgs::NONE
+            },
+            preferences: Preferences {
+                window_mode: Some(WindowMode::Fullscreen),
+                hud: Some(false),
+                limit_fps: NonZeroU32::new(60),
+                max_memory_mb: NonZeroU32::new(2048),
+                job_threads: NonZeroU32::new(4),
             },
             play: true,
             loading: true,

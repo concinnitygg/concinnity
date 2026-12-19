@@ -1,5 +1,5 @@
-// The page: a bar with the brand and the few places to go, over the view the
-// route names.
+// The page: a bar with the brand and the settings, over the home view. The
+// settings have an address of their own and open in a dialog over the rest.
 
 import { codeRefused, pageToken } from "./api/token";
 import { RouterProvider, useRouter } from "./router";
@@ -8,6 +8,7 @@ import { useFeed } from "./state/context";
 import { FeedProvider } from "./state/FeedProvider";
 import { HomeView } from "./views/HomeView";
 import { SettingsView } from "./views/SettingsView";
+import { useTheme } from "./views/useTheme";
 import "./App.css";
 
 const SETTINGS = "/settings";
@@ -26,8 +27,9 @@ export default function App() {
 }
 
 function Shell() {
-  const { path } = useRouter();
+  const { path, navigate } = useRouter();
   const { link } = useFeed();
+  useTheme();
   if (link === "unauthorized") return <Locked />;
   return (
     <div className="app">
@@ -44,19 +46,15 @@ function Shell() {
           ))}
         </nav>
       </header>
-      <View path={path} />
+      <HomeView />
       <StatusBar />
+      {path === SETTINGS && <SettingsView onClose={() => navigate("/")} />}
     </div>
   );
 }
 
 function within(path: string, root: string): boolean {
   return path === root || path.startsWith(`${root}/`);
-}
-
-function View({ path }: { path: string }) {
-  if (path === SETTINGS) return <SettingsView />;
-  return <HomeView />;
 }
 
 // A page without the server's token, or with one from an earlier start.

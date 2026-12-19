@@ -113,6 +113,8 @@ impl Ask {
 pub(super) struct Granted {
     pub(super) claim: Claim,
     pub(super) wrote: Vec<String>,
+    /// Whether it started the application of a new project.
+    pub(super) started: bool,
 }
 
 // One live task's claim in one project.
@@ -158,9 +160,9 @@ impl Claims {
                 "{shared} is held by the task of run {other}; claim something else, or ask the user"
             ));
         }
-        let wrote = match app {
+        let (wrote, started) = match app {
             Some(app) => join(&held, folder, run, &ask.new_areas, app)?,
-            None => Vec::new(),
+            None => (Vec::new(), false),
         };
         let claim = if let Some(h) = held.iter_mut().find(|h| h.run == run) {
             h.claim.take(wanted);
@@ -173,7 +175,11 @@ impl Claims {
             });
             wanted
         };
-        Ok(Granted { claim, wrote })
+        Ok(Granted {
+            claim,
+            wrote,
+            started,
+        })
     }
 
     /// Let go of what task `task` holds.
@@ -203,14 +209,14 @@ impl Claims {
 
 // Make areas `new` for run `run` and join them to the project at `folder`'s
 // application, found as `app`, starting the application of a new project:
-// the files written.
+// the files written, and whether it started one.
 fn join(
     held: &[Held],
     folder: &Path,
     run: &str,
     new: &[String],
     app: Result<Option<App>, String>,
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, bool), String> {
     // A project with no application is looked at again now that no other task
     // can be starting it.
     let app = match app {
@@ -218,7 +224,7 @@ fn join(
         found => found,
     };
     if new.is_empty() && !matches!(app, Ok(None)) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
     let app = app?;
     let starts = app.is_none();
@@ -243,7 +249,7 @@ fn join(
             if !wrote.contains(&name) {
                 wrote.push(name);
             }
-            Ok(wrote)
+            Ok((wrote, starts))
         }
         Err(e) => {
             if let Some(started) = started {
@@ -463,8 +469,10 @@ mod tests {
             lines[1..],
             [r#"["Include",{"path":"areas/market/market.jsonl"}]"#]
         );
+        assert!(granted.started);
         // The next one joins it.
-        grant("2", &ask(&["lamps"], &[], &[])).unwrap();
+        let joined = grant("2", &ask(&["lamps"], &[], &[])).unwrap();
+        assert!(!joined.started);
         let app = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
         assert_eq!(app.matches("AppConfig").count(), 1, "{app}");
         // A task on the application's own file finds it started too.

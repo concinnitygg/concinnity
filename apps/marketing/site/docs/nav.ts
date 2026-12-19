@@ -20,6 +20,7 @@ const GUIDES: readonly [string, string][] = [
   ["tutorials/index.md", "Tutorials"],
   ["cli.md", "Command line"],
   ["api.md", "API"],
+  ["settings.md", "Settings"],
   [ASSET_INDEX, "Assets"],
 ];
 

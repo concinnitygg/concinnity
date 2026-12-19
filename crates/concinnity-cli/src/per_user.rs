@@ -1,6 +1,6 @@
 //! The tool's own folder under the user's home directory,
 //! `~/.local/share/concinnity`: the installed release, the GPU lock, the
-//! tool's config and the record of the running server live there.
+//! tool's settings and the record of the running server live there.
 
 use std::fs::File;
 use std::io::{self, Write};
@@ -48,13 +48,27 @@ pub(crate) fn folder() -> io::Result<PathBuf> {
 /// Replace `path` with `bytes`, readable by this user alone. A reader sees the
 /// old file or the new one, never part of one.
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace(path, bytes, create_private)
+}
+
+/// Replace `path` with `bytes` as `write_private` does, readable by whoever can
+/// read any new file, for one that is the project's rather than the person's.
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace(path, bytes, |staged| File::create(staged))
+}
+
+fn replace(
+    path: &Path,
+    bytes: &[u8],
+    create: impl FnOnce(&Path) -> io::Result<File>,
+) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let mut staged = path.as_os_str().to_owned();
     staged.push(format!(".{}", std::process::id()));
     let staged = PathBuf::from(staged);
-    let mut file = create_private(&staged)?;
+    let mut file = create(&staged)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);

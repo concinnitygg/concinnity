@@ -25,6 +25,12 @@ export function isPublished(source: string): boolean {
   return source.endsWith(".md");
 }
 
+/** The file the site publishes as it is: the schema a settings file names. */
+export const SETTINGS_SCHEMA = "settings.schema.json";
+
+/** The address `SETTINGS_SCHEMA` is served at. */
+export const SCHEMA_ROUTE = `${DOCS_ROUTE}/${SETTINGS_SCHEMA}`;
+
 /** The addresses of the page built from `source`. */
 export function pageFor(source: string): Page {
   const stem = source.replace(/\.md$/, "");

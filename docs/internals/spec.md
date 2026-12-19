@@ -399,7 +399,9 @@ Every file path a line names (an `Include`, a shader, a texture, a model) is
 relative to a root, never to the file holding the line. A file's root is
 the nearest directory at or above it, and no higher than the project root,
 holding a `.concinnity/` directory, and otherwise the project root (the content
-root of section 8, which the CLI takes from the directory it runs in). An
+root of section 8, which the CLI takes from the directory it runs in). A
+`.concinnity/` that holds nothing but a project's `settings.json` (section 8)
+marks no root, so giving a project settings changes no path. An
 included file takes its own root the same way, falling back to the root of the
 file that included it.
 
@@ -774,7 +776,7 @@ scatters state beside whatever directory it was launched from.
 
 | Host        | Root                                                                                                                                                                                                       |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Development | The CLI roots the project at the directory it was run from, so the `.jsonl` files sit beside the source that authored them, and keeps the build, writable, and cache roots there too. `.concinnity/` in that directory is reserved for the CLI's own configuration and the worlds it writes to [preview an agent's work](agent.md#preview-and-look), and holds no build or runtime output; it also marks the directory as the root a file's paths resolve against (5.3). With no `-f`, a command uses the application under that directory (5.1). |
+| Development | The CLI roots the project at the directory it was run from, so the `.jsonl` files sit beside the source that authored them, and keeps the build, writable, and cache roots there too. `.concinnity/` in that directory is reserved for the project's [`settings.json`](../user/settings.md) and the worlds it writes to [preview an agent's work](agent.md#preview-and-look), and holds no build or runtime output; unless the settings are all it holds, it also marks the directory as the root a file's paths resolve against (5.3). With no `-f`, a command uses the application under that directory (5.1). |
 | Shipped     | The player installs the directory beside its own executable (or `Contents/Resources` inside a macOS bundle).                                                                                               |
 | Embedded    | A world loaded from a blob path anchors the tree beside that blob, stepping out of a directory named `data`. A host that names its own directory overrides that.                                          |
 
@@ -917,6 +919,11 @@ It also carries the frame priority (section 23.2) to the pool and drivers.
 the lesser of 16 GiB and 70% of physical RAM, or an `AppConfig.max_memory_mb`
 override capped at 85% of physical RAM. When the RAM query fails, the hard
 ceiling (or the bare override) stands.
+
+A host may lower either budget: the CLI passes the limits in the tool's settings
+as the launch request's `Preferences`, and the smaller value wins. An exported
+application is passed none. The budgets record that a limit lowered them, which
+the server reports with the session.
 
 Budget installation is idempotent: a rebuild recomputes the same values and pool
 sizing does nothing.
@@ -3034,7 +3041,7 @@ swapped is refused, so a page opened with a stolen code shows that it was
 refused.
 
 `session-open` opens only a project the server knows: the folder it started in,
-the folders listed under `projects` in the tool's `concinnity/config.json`, and
+the folders listed under `projects` in the tool's `concinnity/settings.json`, and
 any folder a bearer of the token names in its `Concinnity-Project` header, as
 each joining `cn mcp` names the folder it started in. Asked for the `demo`, it
 opens the application in the concinnitygg/demo repository instead, downloaded
@@ -3044,13 +3051,22 @@ project it is on (`apps/list`: every `.jsonl` file that declares an
 `AppConfig`), with the PNG its `preview` names (`apps/preview`), and plays or
 benchmarks it by name, or by file when two share a name. A session's status
 carries the `project` and the `app` or `file` it was asked to open, from its
-start until its end is read, so the page knows which card it is on. That config
-also holds
-whether MCP is on, the port, whether a bare `cn` opens a browser, and the
-default graphics API and validation; a flag on the command line wins over it,
-and `--config` reads another file in its place. The page changes whether MCP is
-on, which applies at once, and the port and whether a browser opens, which apply
-at the next start. Turning MCP off refuses every call to `/mcp`, but not the
+start until its end is read, so the page knows which card it is on.
+
+The [tool's settings](../user/settings.md) are in that file, or the one
+`--settings` names, and a project's own are in its `.concinnity/settings.json`,
+which the server reads each time it needs them. One table (`settings/table.rs`
+in `concinnity-cli`) defines every setting: the file's type, the page's form
+(`settings/get` and `settings/set`, each for all projects or for one folder),
+the JSON schema and the user docs come from it. A project can set only what the
+table marks with `Scope::Project`, and a limit only lower than the user's; any
+other setting in its file is ignored with a warning. `session-open` puts the launch
+together from the call's arguments, the server's flags and the project's
+settings, and hands the session's process the rest as `Preferences`: defaults,
+which apply where the application's own assets choose nothing, and limits. While
+limits hold a session under what its application asks for, its status names them
+as `capped`. Whether MCP is on applies at once, and the port and whether a
+browser opens apply at the next start. Turning MCP off refuses every call to `/mcp`, but not the
 client a `cn mcp` that hosts its own sessions serves over stdio.
 
 An open session holds this machine's GPU, as does a `cn bench`: while one does,

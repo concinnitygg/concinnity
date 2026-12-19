@@ -44,6 +44,7 @@ fn a_tick_snapshots_the_camera_budgets_memory_pressure_and_quality_preset() {
         total_cores: 8,
         job_threads: 7,
         frame_priority: FramePriority::default(),
+        limited: false,
     });
     world.insert_resource(MemoryBudget::compute(Some(8 * 1024 * 1024 * 1024), 0));
     world.insert_resource(StreamingPressure {

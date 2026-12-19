@@ -6,7 +6,8 @@
   box-sizing: border-box;
 }
 
-/* The palette and type of the site's docs pages (apps/marketing). */
+/* The palette and type of the site's docs pages (apps/marketing),
+   and a light one the settings can choose. */
 :root {
   --bg: #08090a;
   --surface: #0e1011;
@@ -27,6 +28,11 @@
   --warn: #e6b955;
   --error: #f2817f;
   --error-soft: rgba(242, 129, 127, 0.1);
+  --shadow: rgba(0, 0, 0, 0.9);
+  --backdrop: rgba(0, 0, 0, 0.6);
+  --shadow-soft: rgba(0, 0, 0, 0.7);
+  /* The light that runs along the prompt bar. */
+  --glint: #fff;
   --radius: 16px;
   --radius-small: 10px;
   /* The glass the prompt bar and the system panel are made of. */
@@ -37,6 +43,36 @@
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #f5f7f5;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-hover: #e9edea;
+  --border: rgba(10, 30, 18, 0.1);
+  --border-strong: rgba(10, 30, 18, 0.2);
+  --border-hover: rgba(10, 30, 18, 0.36);
+  --text: #141a16;
+  --text-dim: #4e5852;
+  --text-faint: #69736d;
+  --accent: #17803d;
+  --accent-bright: #146c34;
+  --accent-deep: #17803d;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(23, 128, 61, 0.1);
+  --accent-glow: rgba(23, 128, 61, 0.3);
+  --warn: #8a5a00;
+  --error: #b3261e;
+  --error-soft: rgba(179, 38, 30, 0.07);
+  --shadow: rgba(10, 30, 18, 0.28);
+  --backdrop: rgba(10, 30, 18, 0.35);
+  --shadow-soft: rgba(10, 30, 18, 0.2);
+  --glint: var(--accent);
+  --glass: rgba(255, 255, 255, 0.72);
+  --glass-solid: #ffffff;
+  --glass-border: rgba(10, 30, 18, 0.14);
+  color-scheme: light;
 }
 
 html,
@@ -194,7 +230,7 @@ select:disabled {
 .notice-error {
   color: var(--error);
   background: var(--error-soft);
-  border-color: rgba(242, 129, 127, 0.25);
+  border-color: color-mix(in srgb, var(--error) 25%, transparent);
 }
 
 /* The frame: a bar over the view. */
@@ -312,6 +348,13 @@ select:disabled {
   }
 }
 
+.notice-warn {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  border-color: color-mix(in srgb, var(--warn) 30%, transparent);
+  overflow-wrap: anywhere;
+}
+
 .stage .notice {
   align-self: center;
   width: 100%;
@@ -411,7 +454,7 @@ select:disabled {
 .appcard-action.is-play:hover:not(:disabled) {
   color: var(--accent-ink);
   background: linear-gradient(160deg, var(--accent-bright), var(--accent) 45%, var(--accent-deep));
-  border-color: rgba(64, 212, 114, 0.6);
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
 .appcard-action.is-play:hover:not(:disabled) {
@@ -421,7 +464,7 @@ select:disabled {
 .appcard.is-starting,
 .appcard.is-running,
 .appcard.is-stopping {
-  border-color: rgba(64, 212, 114, 0.55);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   box-shadow: 0 0 60px -12px var(--accent-glow);
 }
 
@@ -457,7 +500,7 @@ select:disabled {
   gap: 8px;
   padding: 12px 14px 12px 18px;
   background: var(--surface);
-  border: 1px solid rgba(64, 212, 114, 0.4);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
   border-radius: var(--radius);
 }
 
@@ -482,9 +525,16 @@ select:disabled {
   color: var(--text-dim);
 }
 
+.session-text .session-capped {
+  display: inline-block;
+  margin-top: 4px;
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+}
+
 .session-stop:not(:disabled) {
   color: var(--error);
-  border-color: rgba(242, 129, 127, 0.4);
+  border-color: color-mix(in srgb, var(--error) 40%, transparent);
 }
 
 .host {
@@ -493,7 +543,7 @@ select:disabled {
   border-radius: var(--radius);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.03),
-    0 20px 50px -20px rgba(0, 0, 0, 0.7);
+    0 20px 50px -20px var(--shadow-soft);
   border-color: var(--glass-border);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
@@ -530,7 +580,7 @@ select:disabled {
 .chip-accent {
   color: var(--accent-bright);
   background: var(--accent-soft);
-  border-color: rgba(64, 212, 114, 0.3);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 .chip-off {
@@ -637,27 +687,170 @@ select:disabled {
   }
 }
 
-/* Settings and other pages of cards. */
+/* A dialog over the page. It keeps its height whatever it shows. */
 
-.page {
-  flex: 1;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  width: 100%;
-  max-width: 760px;
-  margin: 0 auto;
-  padding: 24px 24px 48px;
+.modal {
+  width: min(920px, calc(100vw - 32px));
+  max-width: none;
+  height: min(660px, calc(100dvh - 32px));
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 32px 80px -24px var(--shadow);
 }
 
-.page-head h1 {
-  font-size: 24px;
-  letter-spacing: -0.025em;
+.modal::backdrop {
+  background: var(--backdrop);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+}
+
+.modal-content {
+  position: relative;
+  display: flex;
+  height: 100%;
+}
+
+.modal-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-color: transparent;
+  background: none;
+  color: var(--text-dim);
+}
+
+.modal-close:hover {
+  color: var(--text);
+}
+
+/* The settings: their categories down the side, and the one picked beside them
+   under what it applies to, which stays put while its form scrolls. */
+
+.settings-side {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 14px;
+  width: 208px;
+  padding: 20px 12px;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.settings-side h1 {
+  padding: 0 10px;
+  font-size: 16px;
+}
+
+.settings-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 20px 24px 0;
+}
+
+.settings-head {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.settings-head h2 {
+  padding-right: 40px;
+  font-size: 20px;
+  letter-spacing: -0.02em;
 }
 
 .form {
   padding: 4px 20px;
+}
+
+/* What the settings shown apply to, and the file they are kept in. */
+.scope {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.scope label {
+  flex-shrink: 0;
+  font-weight: 500;
+}
+
+.scope select {
+  flex-shrink: 0;
+  max-width: 220px;
+  text-overflow: ellipsis;
+}
+
+.scope .scope-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+}
+
+.tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-color: transparent;
+  background: none;
+  color: var(--text-dim);
+  text-align: left;
+}
+
+.tab:hover:not(:disabled) {
+  border-color: transparent;
+  color: var(--text);
+}
+
+.tab[aria-selected="true"],
+.tab[aria-selected="true"]:hover {
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+}
+
+/* What scrolls in the dialog, out to its edges. */
+.tab-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  margin: 0 -24px;
+  padding: 0 24px 24px;
+  overflow-y: auto;
+}
+
+.tab-panel > * {
+  flex-shrink: 0;
+}
+
+.form-head {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
 }
 
 .field {
@@ -678,6 +871,50 @@ select:disabled {
 
 .field-text .muted {
   font-size: 13px;
+}
+
+.field-note {
+  margin-top: 4px;
+  color: var(--warn);
+  font-size: 13px;
+}
+
+.field.is-disabled .field-text > .muted,
+.field.is-disabled .field-limit {
+  opacity: 0.6;
+}
+
+.field select {
+  max-width: 260px;
+}
+
+/* A setting a project has its own of, or may not have. */
+.field-label .chip {
+  margin-left: 8px;
+}
+
+.field-reset,
+.field-reset:hover:not(:disabled) {
+  margin-left: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-bright);
+  font-size: 12.5px;
+  text-decoration: underline;
+}
+
+.field-limit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.field-limit input {
+  width: 104px;
 }
 
 .field > input[type="number"] {
@@ -766,7 +1003,7 @@ select:disabled {
   backdrop-filter: var(--glass-blur);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 24px 60px -24px rgba(0, 0, 0, 0.9);
+    0 24px 60px -24px var(--shadow);
   transition:
     border-color 0.15s,
     box-shadow 0.15s;
@@ -829,9 +1066,9 @@ select:disabled {
   background: linear-gradient(
     60deg,
     transparent 34%,
-    rgba(255, 255, 255, 0.15) 44%,
-    rgba(255, 255, 255, 0.5) 50%,
-    rgba(255, 255, 255, 0.15) 56%,
+    color-mix(in srgb, var(--glint) 15%, transparent) 44%,
+    color-mix(in srgb, var(--glint) 50%, transparent) 50%,
+    color-mix(in srgb, var(--glint) 15%, transparent) 56%,
     transparent 66%
   );
   animation: glint-left 0.45s cubic-bezier(0.3, 0, 0.2, 1) 0.3s 1 both;
@@ -841,9 +1078,9 @@ select:disabled {
   background: linear-gradient(
     120deg,
     transparent 26%,
-    rgba(255, 255, 255, 0.12) 40%,
-    rgba(255, 255, 255, 0.4) 50%,
-    rgba(255, 255, 255, 0.12) 60%,
+    color-mix(in srgb, var(--glint) 12%, transparent) 40%,
+    color-mix(in srgb, var(--glint) 40%, transparent) 50%,
+    color-mix(in srgb, var(--glint) 12%, transparent) 60%,
     transparent 74%
   );
   animation: glint-right 0.62s cubic-bezier(0.45, 0, 0.25, 1) 0.38s 1 both;
@@ -1064,7 +1301,7 @@ select:disabled {
 }
 
 .strip.is-failed {
-  border-color: rgba(242, 129, 127, 0.3);
+  border-color: color-mix(in srgb, var(--error) 30%, transparent);
 }
 
 .strip.is-failed .strip-text,
@@ -1085,7 +1322,7 @@ p.strip.is-failed {
 }
 
 .strip-ask {
-  border-color: rgba(236, 217, 164, 0.35);
+  border-color: color-mix(in srgb, var(--warn) 35%, transparent);
 }
 
 .strip-row {
@@ -1475,7 +1712,7 @@ p.strip.is-failed {
 
 .task-card.is-asking,
 .task-card.is-failed {
-  border-color: rgba(242, 129, 127, 0.45);
+  border-color: color-mix(in srgb, var(--error) 45%, transparent);
 }
 
 /* The meta gives way long before the title does. */
@@ -1582,7 +1819,7 @@ p.strip.is-failed {
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-small);
   background: var(--glass-solid);
-  box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.9);
+  box-shadow: 0 24px 60px -20px var(--shadow);
   font-size: 13px;
 }
 
@@ -1684,4 +1921,63 @@ p.strip.is-failed {
   border-color: var(--accent-deep);
   background: var(--accent-soft);
   color: var(--accent-bright);
+}
+
+/* On a narrow screen the settings' categories are a list over the form. */
+@media (max-width: 720px) {
+  .modal-content {
+    flex-direction: column;
+  }
+
+  .settings-side {
+    gap: 10px;
+    width: auto;
+    padding: 16px 12px 10px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .tabs {
+    flex-flow: row wrap;
+  }
+
+  .tab {
+    gap: 6px;
+    padding: 5px 9px;
+    font-size: 13px;
+  }
+
+  .settings-main {
+    flex: 1;
+    min-height: 0;
+    padding: 14px 16px 0;
+  }
+
+  .tab-panel {
+    margin: 0 -16px;
+    padding: 0 16px 16px;
+  }
+
+  .scope {
+    flex-wrap: wrap;
+  }
+
+  .field:has(> .field-line, > select, > .field-limit) {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .field > .field-line,
+  .programs .field-line {
+    width: 100%;
+  }
+
+  .programs {
+    grid-template-columns: auto 1fr;
+  }
+
+  .program > .field-line {
+    grid-column: 1 / -1;
+  }
 }

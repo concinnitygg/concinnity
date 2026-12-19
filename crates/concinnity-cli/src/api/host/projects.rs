@@ -1,6 +1,6 @@
 //! The project folders a session may open, so a client of the server cannot
 //! open any folder on this machine: the one the server started in, the ones the
-//! person listed in the tool's config, and the folder each `cn mcp`
+//! person listed in the tool's settings, and the folder each `cn mcp`
 //! that joined the server was started in.
 
 use std::io;
@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 pub(in crate::api) enum Grant {
     /// The server started in it.
     Start,
-    /// The tool's config lists it.
-    Config,
+    /// The tool's settings list it.
+    Settings,
     /// A client that joined the server named it.
     Client,
 }
@@ -22,7 +22,7 @@ impl Grant {
     fn bit(self) -> u8 {
         match self {
             Self::Start => 1,
-            Self::Config => 2,
+            Self::Settings => 2,
             Self::Client => 4,
         }
     }
@@ -75,17 +75,17 @@ impl Projects {
         Ok(true)
     }
 
-    /// Grant exactly `folders` as the config's, and say whether that changed
+    /// Grant exactly `folders` as the settings', and say whether that changed
     /// the folders sessions may open. One that does not exist is left out with
     /// a warning.
     pub(in crate::api) fn configure(&self, folders: &[PathBuf]) -> bool {
         let before = self.folders();
-        let config = Grant::Config.bit();
+        let settings = Grant::Settings.bit();
         for entry in self.lock().iter_mut() {
-            entry.grants &= !config;
+            entry.grants &= !settings;
         }
         for folder in folders {
-            self.grant_or_warn(folder, Grant::Config);
+            self.grant_or_warn(folder, Grant::Settings);
         }
         self.lock().retain(|entry| entry.grants != 0);
         self.folders() != before
@@ -193,10 +193,10 @@ mod tests {
         assert!(shared.add(&dir.join("missing"), Grant::Client).is_err());
     }
 
-    // A folder the config no longer lists goes, unless something else grants
+    // A folder the settings no longer list goes, unless something else grants
     // it too.
     #[test]
-    fn the_configs_folders_follow_the_config() {
+    fn the_settings_folders_follow_the_settings() {
         let dir = TempTree::new();
         for folder in ["home", "arena", "joined"] {
             dir.write(&format!("{folder}/app.jsonl"), b"");

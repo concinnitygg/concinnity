@@ -607,7 +607,7 @@ impl Drive<'_> {
         if run.state().is_over() {
             return Err("the task has ended".to_string());
         }
-        let Granted { claim, wrote } = grant(id, ask)?;
+        let Granted { claim, wrote, .. } = grant(id, ask)?;
         run.claimed(claim.clone(), wrote, &ask.new_areas);
         run.note_preview(&self.context.folder);
         Ok(claim)
@@ -931,7 +931,7 @@ impl Drive<'_> {
             },
             waiting: false,
         });
-        let Granted { claim, wrote } = (self.context.grant)(id, &task.ask())
+        let Granted { claim, wrote, .. } = (self.context.grant)(id, &task.ask())
             .map_err(|why| format!("its claim was refused: {why}"))?;
         if let Some(run) = self.prompt.worker(id) {
             run.claimed(claim.clone(), wrote, &task.new_areas);

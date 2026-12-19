@@ -13,8 +13,6 @@ use concinnity_host::thread::asset_id::{self, BuildTables};
 use concinnity_runtime::Runtime;
 use concinnity_runtime::live_edit::PendingBackend;
 
-use crate::hot_reload::BuiltFrom;
-
 /// A compiled world, ready to replace the running one.
 pub(crate) struct Replacement {
     world: World,
@@ -102,7 +100,7 @@ impl Replacement {
         let (mut world, tables) =
             crate::authoring::isolated(|| crate::authoring::world_from_assets(previous.clone()))
                 .map_err(|e| format!("the world that ran could not be rebuilt: {e}"))?;
-        world.insert_resource(BuiltFrom(previous));
+        super::track(&mut world, previous);
         start(host, world, tables, pose, backend)
             .map_err(|e| format!("the world that ran failed to restart: {e}"))?;
         tracing::info!("world reload: restarted the world that ran before the save");

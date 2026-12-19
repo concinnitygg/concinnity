@@ -577,6 +577,7 @@ mod tests {
             total_cores: 12,
             job_threads: 11,
             frame_priority: crate::components::FramePriority::default(),
+            limited: false,
         });
         let budget = MemoryBudget::compute(Some(16 * 1024 * 1024 * 1024), 0);
         world.insert_resource(budget);

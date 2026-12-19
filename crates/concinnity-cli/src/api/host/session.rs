@@ -39,8 +39,8 @@ pub(super) struct Live {
     // Calls made while it opens, forwarded once it has.
     held: VecDeque<Call>,
     stopping: Option<Stopping>,
-    // The state the feed was last told.
-    told: Option<State>,
+    // The state and the limits that hold it the feed was last told.
+    told: (State, Vec<String>),
 }
 
 // A stop under way, and the calls waiting on it.
@@ -54,8 +54,8 @@ struct Stopping {
 
 /// What became of the live session.
 pub(super) enum Settled {
-    /// It goes on: whether its state changed, and the calls held while it
-    /// opened, to forward now.
+    /// It goes on: whether its state or what caps it changed, and the calls
+    /// held while it opened, to forward now.
     Live { told: bool, released: Vec<Call> },
     /// It is over, as `finish` reports.
     Over(Ending),
@@ -89,7 +89,7 @@ impl Live {
             opening: Some(opening),
             held: VecDeque::new(),
             stopping: None,
-            told: Some(State::Starting),
+            told: (State::Starting, Vec::new()),
         }
     }
 
@@ -191,6 +191,7 @@ impl Live {
         if self.fields.is_some() {
             status["frame"] = json!(self.child.frame());
             status["errors"] = errors_json(&self.child.errors());
+            status["capped"] = json!(self.child.capped());
         }
         status
     }
@@ -219,9 +220,9 @@ impl Live {
                 None => {}
             }
         }
-        let state = self.child.state(now);
-        let told = self.told != Some(state);
-        self.told = Some(state);
+        let tell = (self.child.state(now), self.child.capped());
+        let told = self.told != tell;
+        self.told = tell;
         Settled::Live { told, released }
     }
 

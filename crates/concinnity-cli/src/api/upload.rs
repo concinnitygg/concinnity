@@ -112,14 +112,19 @@ impl Upload {
     }
 
     /// Write the file the upload carries on `input` into its project, and add
-    /// it to the application. Returns what changed, a line each.
+    /// it to the application; `ignore` gives one this starts a `.gitignore`.
+    /// Returns what changed, a line each.
     ///
     /// # Errors
     ///
     /// When a file of its name is there and it may not replace it, the body is
     /// short, or the file cannot be written or added; the project is then left
     /// as it was.
-    pub(in crate::api) fn receive<R: Read>(&self, input: &mut R) -> Result<Vec<String>, Refused> {
+    pub(in crate::api) fn receive<R: Read>(
+        &self,
+        input: &mut R,
+        ignore: bool,
+    ) -> Result<Vec<String>, Refused> {
         let target = self.folder.join(&self.name);
         if is_app_file(&self.folder, &target) {
             return Err(Refused::new(422, own_file(&self.name)));
@@ -162,7 +167,7 @@ impl Upload {
                 format!("{} could not be written: {e}", self.name),
             ));
         }
-        let added = match add_to_project(&self.folder, std::slice::from_ref(&self.name)) {
+        let added = match add_to_project(&self.folder, std::slice::from_ref(&self.name), ignore) {
             // The application already names a replaced file, which is what
             // the user meant.
             Err(e) if existed && e.kind() == io::ErrorKind::AlreadyExists => {
@@ -260,11 +265,13 @@ fn is_app_file(root: &Path, target: &Path) -> bool {
 }
 
 /// Answer the upload `head` opened, whose body is still on `input`. `busy`
-/// says why no upload may land now, such as a prompt's run.
+/// says why no upload may land now, such as a prompt's run, and `ignore`
+/// whether an application it starts is given a `.gitignore`.
 pub(in crate::api) fn serve<R: BufRead, W: Write>(
     head: &Head,
     projects: &Projects,
     busy: Option<&str>,
+    ignore: bool,
     input: &mut R,
     output: &mut W,
 ) -> io::Result<()> {
@@ -273,7 +280,7 @@ pub(in crate::api) fn serve<R: BufRead, W: Write>(
     }
     let received = match busy {
         Some(why) => Err(Refused::new(409, why)),
-        None => Upload::of(head, projects).and_then(|upload| upload.receive(input)),
+        None => Upload::of(head, projects).and_then(|upload| upload.receive(input, ignore)),
     };
     match received {
         Ok(report) => write_json(output, 200, &json!({ "report": report })),
@@ -383,6 +390,7 @@ mod tests {
     struct Fixture {
         tree: TempTree,
         projects: Projects,
+        ignore: bool,
     }
 
     impl Fixture {
@@ -391,7 +399,11 @@ mod tests {
             tree.write("lamp/app.jsonl", "[\"AppConfig\",{\"name\":\"lamp\"}]\n");
             let projects = Projects::default();
             projects.add(&tree.join("lamp"), Grant::Client).unwrap();
-            Self { tree, projects }
+            Self {
+                tree,
+                projects,
+                ignore: true,
+            }
         }
 
         fn folder(&self) -> PathBuf {
@@ -415,7 +427,15 @@ mod tests {
             let mut input = Cursor::new(request.into_bytes());
             let head = read_head(&mut input).unwrap().unwrap();
             let mut output = Vec::new();
-            serve(&head, &self.projects, None, &mut input, &mut output).unwrap();
+            serve(
+                &head,
+                &self.projects,
+                None,
+                self.ignore,
+                &mut input,
+                &mut output,
+            )
+            .unwrap();
             let text = String::from_utf8(output).unwrap();
             let status = text[9..12].parse().unwrap();
             let body = text.split_once("\r\n\r\n").unwrap().1;
@@ -448,6 +468,20 @@ mod tests {
         );
         assert!(fixture.app().contains("Hello"), "{}", fixture.app());
         assert_eq!(fixture.left(), ["app.jsonl", "intro note.txt"]);
+    }
+
+    #[test]
+    fn an_upload_that_starts_an_application_gives_it_a_gitignore_when_told_to() {
+        for ignore in [true, false] {
+            let fixture = Fixture {
+                ignore,
+                ..Fixture::new()
+            };
+            fs::remove_file(fixture.folder().join("app.jsonl")).unwrap();
+            let (status, body) = fixture.upload("intro.txt", "Hello", false);
+            assert_eq!(status, 200, "{body}");
+            assert_eq!(fixture.folder().join(".gitignore").exists(), ignore);
+        }
     }
 
     #[test]
@@ -587,7 +621,7 @@ mod tests {
             replace: false,
             length: 100,
         };
-        let refused = upload.receive(&mut Cursor::new(b"only ten b".to_vec()));
+        let refused = upload.receive(&mut Cursor::new(b"only ten b".to_vec()), true);
         assert_eq!(refused.unwrap_err().status, 400);
         assert_eq!(fixture.left(), ["app.jsonl"]);
     }
@@ -603,6 +637,7 @@ mod tests {
             &head,
             &fixture.projects,
             Some("a prompt is running"),
+            true,
             &mut input,
             &mut output,
         )

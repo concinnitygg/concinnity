@@ -1,10 +1,10 @@
 // Publishes the repository's user docs folder under /docs: each page as HTML built
 // into the docs page template, beside its markdown.
 
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Plugin } from "vite";
-import { DOCS_ROUTE, requestFor } from "./pages.ts";
+import { DOCS_ROUTE, requestFor, SCHEMA_ROUTE, SETTINGS_SCHEMA } from "./pages.ts";
 import { folderSources, loadSite, markdownOf, renderPage } from "./site.ts";
 
 export interface DocsOptions {
@@ -32,6 +32,7 @@ export function docsSite({ root, template }: DocsOptions): Plugin {
         write(join(outDir, page.htmlFile), renderPage(site, page, shell));
         write(join(outDir, page.markdownRoute), markdownOf(site, page));
       }
+      copyFileSync(join(root, SETTINGS_SCHEMA), join(outDir, SCHEMA_ROUTE));
       rmSync(built);
     },
     configureServer(server) {
@@ -43,6 +44,11 @@ export function docsSite({ root, template }: DocsOptions): Plugin {
         const path = requestPath(req.url);
         if (!path?.startsWith(DOCS_ROUTE)) {
           next();
+          return;
+        }
+        if (path === SCHEMA_ROUTE) {
+          res.setHeader("Content-Type", "application/json; charset=utf-8");
+          res.end(readFileSync(join(root, SETTINGS_SCHEMA)));
           return;
         }
         const site = loadSite(folderSources(root));

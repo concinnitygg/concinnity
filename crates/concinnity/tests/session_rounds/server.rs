@@ -1,5 +1,5 @@
-//! A spawned `cn mcp --standalone`, driven over its pipes. It reads a
-//! config of its own, so the person's leaves it alone, and shares the per-user
+//! A spawned `cn mcp --standalone`, driven over its pipes. It reads
+//! settings of its own, so the person's leave it alone, and shares the per-user
 //! GPU lock with this process.
 
 use std::io::{BufRead, BufReader, Lines, Write};
@@ -14,11 +14,11 @@ const BIN: &str = env!("CARGO_BIN_EXE_cn");
 /// Open a session in `project`, have it log, and close it, holding every line
 /// the server prints to being the reply to the last call.
 pub(crate) fn drive(project: &Path) -> Result<(), String> {
-    // The config is bound, so it lives as long as the server that reads it.
+    // The settings are bound, so they live as long as the server that reads it.
     let Spawned {
         mut child,
         mut client,
-        _config,
+        _settings,
     } = Spawned::start(project)?;
     let driven = client.session();
     let rest = client.hang_up();
@@ -37,17 +37,17 @@ pub(crate) fn drive(project: &Path) -> Result<(), String> {
 pub(crate) struct Spawned {
     child: Child,
     client: Client,
-    // Holds the server's config.
-    _config: TempTree,
+    // Holds the server's settings.
+    _settings: TempTree,
 }
 
 impl Spawned {
     pub(crate) fn start(project: &Path) -> Result<Self, String> {
-        let config = TempTree::new();
-        config.write("config.json", b"{}");
+        let settings = TempTree::new();
+        settings.write("settings.json", b"{}");
         let mut child = Command::new(BIN)
-            .args(["mcp", "--standalone", "--config"])
-            .arg(config.join("config.json"))
+            .args(["mcp", "--standalone", "--settings"])
+            .arg(settings.join("settings.json"))
             .current_dir(project)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -65,7 +65,7 @@ impl Spawned {
         Ok(Self {
             child,
             client,
-            _config: config,
+            _settings: settings,
         })
     }
 

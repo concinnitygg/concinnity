@@ -37,7 +37,7 @@
 //   transport  the protocol calls arrive in
 //   router     the local HTTP server: its checks, the UI's files, the page's
 //              calls and feed, and MCP
-//   console    the page's own methods: the config, projects and docs
+//   console    the page's own methods: the settings, projects and docs
 //   feed       what the page is told as it happens
 //   agent      the page's prompt: one agent's run, its tools and its undo
 //   upload     files the page uploads into a project and adds to it

@@ -394,8 +394,8 @@ impl Runtime {
         self.world.insert_resource(tree);
     }
 
-    // Compute the thread and memory budgets from the machine and `AppConfig`, size
-    // the job pool, and publish both as world resources before systems start.
+    // Compute the thread and memory budgets from the machine, `AppConfig` and the
+    // limits the launch carries, size the job pool, and publish both as world resources before systems start.
     // Idempotent across an editor rebuild.
     fn install_budgets(&mut self) {
         let config = self
@@ -410,8 +410,10 @@ impl Runtime {
             jobs::default_threads(),
             config.job_threads,
             config.frame_priority,
-        );
-        let memory = MemoryBudget::compute(memory::total_physical_bytes(), config.max_memory_mb);
+        )
+        .limited_to(self.launch.preferences.job_threads);
+        let memory = MemoryBudget::compute(memory::total_physical_bytes(), config.max_memory_mb)
+            .limited_to(self.launch.preferences.max_memory_mb);
 
         let sized = configure(threads.job_threads, threads.frame_priority);
         let job_workers = pool().workers();
@@ -428,20 +430,12 @@ impl Runtime {
             threads.total_cores,
             threads.job_threads,
             threads.frame_priority,
-            if config.job_threads > 0 {
-                " [AppConfig override]"
-            } else {
-                ""
-            }
+            budget_source(config.job_threads > 0, threads.limited)
         );
         tracing::info!(
             "Memory budget: {} MiB{} (total RAM {})",
             memory.budget_mib(),
-            if memory.overridden {
-                " [AppConfig override]"
-            } else {
-                ""
-            },
+            budget_source(memory.overridden, memory.limited),
             match memory.total_ram_bytes {
                 Some(bytes) => format!("{} MiB", bytes / (1024 * 1024)),
                 None => "unknown".to_string(),
@@ -542,6 +536,15 @@ impl Runtime {
     /// [`start`](Self::start)).
     pub fn run(self) -> Result<(), WorldError> {
         crate::app::run::start_runtime(self)
+    }
+}
+
+// What set a budget other than the machine, for its log line.
+fn budget_source(by_app: bool, limited: bool) -> &'static str {
+    match (limited, by_app) {
+        (true, _) => " [limited by the tool's settings]",
+        (false, true) => " [AppConfig override]",
+        (false, false) => "",
     }
 }
 

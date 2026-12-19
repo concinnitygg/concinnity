@@ -43,9 +43,9 @@ export function VendorSection({ children }: { children: ReactNode }) {
 
   return (
     <section className="card form vendor" aria-labelledby="vendor-heading">
-      <h2 id="vendor-heading" className="form-heading">
+      <h3 id="vendor-heading" className="form-heading">
         Third-party tools
-      </h2>
+      </h3>
       {children}
       {failed && <p className="notice notice-error">{failed}</p>}
       {note && <p className={note.error ? "notice notice-error" : "notice"}>{note.text}</p>}

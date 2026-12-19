@@ -102,6 +102,7 @@ struct Watched {
     // Whether the open has been handed to the host.
     taken: bool,
     errors: Vec<LoggedError>,
+    capped: Vec<String>,
     ended: Option<Ended>,
     exit: Option<Exit>,
     stderr: VecDeque<String>,
@@ -133,6 +134,7 @@ impl Supervised {
             opened: None,
             taken: false,
             errors: Vec::new(),
+            capped: Vec::new(),
             ended: None,
             exit: None,
             stderr: VecDeque::new(),
@@ -282,6 +284,12 @@ impl Supervised {
             .map_or_else(|| watched.errors.clone(), |ended| ended.errors.clone())
     }
 
+    /// The limits in the tool's settings that hold its app under what it asks
+    /// for, by name.
+    pub(super) fn capped(&self) -> Vec<String> {
+        lock(&self.watched).capped.clone()
+    }
+
     /// The last `count` lines the child wrote to stderr.
     pub(super) fn stderr_tail(&self, count: usize) -> Vec<String> {
         let watched = lock(&self.watched);
@@ -421,10 +429,15 @@ impl Watchers {
                 drop(watched);
                 (self.hooks.wake)();
             }
-            Notice::Heartbeat { frame, errors } => {
+            Notice::Heartbeat {
+                frame,
+                errors,
+                capped,
+            } => {
                 let mut watched = lock(&self.watched);
                 watched.health.beat(frame, now);
                 watched.errors = errors;
+                watched.capped = capped;
             }
             Notice::Log(line) => (self.hooks.log)(line),
             Notice::Ended { end, errors } => {

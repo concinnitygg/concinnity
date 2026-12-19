@@ -25,15 +25,15 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/mcp -d '{"jsonrpc"
 ```
 
 The server's page calls the same tools at `/api`, with methods of its own that
-read and change the tool's config and projects and describe the machine the
+read and change the tool's settings and projects and describe the machine the
 server runs on, and reads a live feed of sessions, status lines and log lines
 at `/events`. Both take only the page's own token, which `server.json` does not
 hold, so no MCP client reaches them: the server prints it in the page's address
 when it starts, and a page it opens swaps a one-time code for it. The page can
 turn MCP off, which refuses every call to `/mcp`; that applies at once and is
-kept in the tool's `config.json`. The running server owns that file, so a
-change made to it by hand while the server runs is replaced by the page's next
-change.
+kept in the tool's [`settings.json`](settings.md). The running server owns that
+file, so a change made to it by hand while the server runs is replaced by the
+page's next change.
 
 The server holds one session at a time. `session-open` starts one in a project
 folder the server knows, or in the demo it downloads, and every tool outside
@@ -46,7 +46,7 @@ the server ready to open another. Each session runs in a process of its own,
 so one that crashes or stops responding leaves the server running:
 `session-status` says where it stands, and `session-close` always ends it. Before it compiles anything, `session-open`
 from the server's page installs the pinned shader compiler when this machine
-has none, unless the tool's config turns `install_tools` off. From an MCP
+has none, unless the tool's settings turn `install_tools` off. From an MCP
 client it installs nothing, and MCP clients are not offered `vendor-fetch`.
 
 The result's text is a JSON object: `{"ok":true}` with the tool's own fields,
@@ -68,7 +68,7 @@ Open a session in a process of its own and draw its first frame: a .jsonl file c
 
 - `file`: A string. A .jsonl file to open, relative to the project. Defaults to the project's application.
 - `app`: A string. The application to open, by its [`AppConfig`](assets/AppConfig.md) name. Defaults to the project's only one.
-- `project`: A string. The project's folder, one the server knows: the folder it was started in, one listed in the tool's config, or the one an MCP client was started in. Defaults to the folder the server was started in.
+- `project`: A string. The project's folder, one the server knows: the folder it was started in, one listed in the tool's settings, or the one an MCP client was started in. Defaults to the folder the server was started in.
 - `demo`: True or false. Open the demo in place of a project, downloaded first when this machine does not have it. Defaults to false.
 - `width`: A non-negative integer. The window's width, given with `height`. Defaults to the world's own.
 - `height`: A non-negative integer. The window's height, given with `width`. Defaults to the world's own.
@@ -87,7 +87,7 @@ Draw frames in the open session and wait until they have finished.
 
 ### `session-status`
 
-Report whether a session is open, with its state (starting, running, not_responding, stopping), the process it runs in, its world, graphics API, frames drawn and the errors it has logged; or how the last one ended, when it ended by itself or crashed, with the process's exit and the end of its stderr. Read-only.
+Report whether a session is open, with its state (starting, running, not_responding, stopping), the process it runs in, its world, graphics API, frames drawn and the errors it has logged, and the limits of the tool's settings that hold it under what it asks for as `capped`; or how the last one ended, when it ended by itself or crashed, with the process's exit and the end of its stderr. Read-only.
 
 ### `session-close`
 
