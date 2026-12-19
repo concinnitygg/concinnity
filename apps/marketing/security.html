@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Security Policy | Concinnity</title>
+    <meta
+      name="description"
+      content="How to report a security problem in Concinnity privately, and how to make sure your download is genuine."
+    />
+    <meta name="theme-color" content="#08090a" />
+    <link rel="canonical" href="https://concinnity.gg/security" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/src/style.css" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <svg class="sprite" aria-hidden="true">
+      <symbol id="logo" viewBox="0 46 136 130">
+        <polygon points="14,92 37,102 23,109 0,99" />
+        <polygon points="47,77 70,87 56,94 33,84" />
+        <polygon points="80,62 103,72 89,79 66,69" />
+        <polygon points="113,47 136,57 122,64 99,54" />
+        <polygon points="14,128 37,118 23,111 0,121" />
+        <polygon points="47,143 70,133 56,126 33,136" />
+        <polygon points="80,158 103,148 89,141 66,151" />
+        <polygon points="113,173 136,163 122,156 99,166" />
+        <polygon points="0,124.64 0,174.64 110,174.64" />
+      </symbol>
+      <symbol id="icon-github" viewBox="0 0 16 16">
+        <path
+          d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.01.08-2.11 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.91.08 2.11.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.19c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"
+        />
+      </symbol>
+    </svg>
+
+    <header class="topbar">
+      <div class="wrap topbar-row">
+        <a class="brand" href="/" aria-label="Concinnity home">
+          <svg class="brand-mark" aria-hidden="true"><use href="#logo" /></svg>
+          <span>Concinnity</span>
+        </a>
+        <nav class="topnav" aria-label="Primary">
+          <a href="/docs/">Docs</a>
+          <a href="/download/">Download</a>
+        </nav>
+        <a class="github" href="https://github.com/concinnitygg/concinnity" aria-label="GitHub">
+          <svg aria-hidden="true"><use href="#icon-github" /></svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </header>
+    <main>
+      <section class="hero">
+        <div class="wrap hero-inner">
+          <h1>Security <span class="grad">Policy.</span></h1>
+          <p class="lede">
+            Found a security problem? Here's how to tell us privately, what happens next, and how
+            to make sure the Concinnity you download is really ours.
+          </p>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="wrap policy">
+          <p class="policy-date">Last updated December 18, 2026</p>
+
+          <h2>Reporting a vulnerability</h2>
+          <p>
+            Please report security issues privately, not in a public issue, pull request or
+            discussion. Use GitHub's
+            <a href="https://github.com/concinnitygg/concinnity/security/advisories/new">private vulnerability reporting</a>: open
+            the repository's Security tab and choose Report a vulnerability. Only the maintainers
+            can see the report.
+          </p>
+          <p>
+            Include what you can of the affected version (<code>cn --version</code>) and platform,
+            what an attacker could do and what they need first, and the steps or files that
+            reproduce it.
+          </p>
+          <p>
+            Please don't post it in a public issue. A private report gives us time to fix the
+            problem before anyone can take advantage of it.
+          </p>
+
+          <h2>What to expect</h2>
+          <p>
+            We aim to acknowledge a report within 7 days, and to keep you updated until it is
+            resolved. Once a fix is released, we publish a GitHub security advisory and credit
+            you, unless you would rather not be named. Please give us a chance to release a fix
+            before you disclose the issue publicly.
+          </p>
+
+          <h2>Supported versions</h2>
+          <p>
+            Concinnity is before 1.0, and only the latest stable release gets security fixes.
+            Fixes ship as a new release, so update with <code>cn update</code> or the install
+            script.
+          </p>
+
+          <h2>In scope</h2>
+          <ul>
+            <li>The <code>cn</code> CLI, the engine and the player.</li>
+            <li>
+              The release archives and the install scripts, <code>install.sh</code> and
+              <code>install.ps1</code>.
+            </li>
+            <li>The local servers <code>cn</code> starts, which listen only on your own machine.</li>
+            <li>This website, concinnity.gg.</li>
+          </ul>
+          <p>
+            Issues in a third-party dependency belong with that project, but tell us too if
+            Concinnity is affected.
+          </p>
+
+          <h2>Getting Concinnity safely</h2>
+          <p>
+            Concinnity only comes from three places: the <a href="/download/">download page</a> on
+            this site, including its install command, the
+            <a href="https://github.com/concinnitygg/concinnity/releases">Releases page</a> on
+            GitHub, and <a href="https://crates.io/crates/concinnity">crates.io</a> for Rust
+            developers. A copy from anywhere else isn't ours, so don't run it.
+          </p>
+          <p>
+            The installer and <code>cn update</code> check every download before installing it,
+            and refuse one that has been damaged or tampered with. To check a download yourself,
+            see <a href="/docs/install">Install</a>.
+          </p>
+
+          <h2>Questions</h2>
+          <p>
+            For anything that is not a vulnerability, <a href="https://github.com/concinnitygg/concinnity/issues">open an issue on
+            GitHub</a>. The same policy is in the repository's
+            <a href="https://github.com/concinnitygg/concinnity/blob/main/SECURITY.md">SECURITY.md</a>.
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="wrap footer-row">
+        <p>&copy; 2026 Grant Wilkes. Released under the MIT license.</p>
+        <nav aria-label="Footer">
+          <a href="https://github.com/concinnitygg/concinnity">GitHub</a>
+          <a href="/docs/">Docs</a>
+          <a href="/download/">Download</a>
+          <a href="https://crates.io/crates/concinnity">crates.io</a>
+          <a href="/privacy-policy">Privacy</a>
+          <a href="/security">Security</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>
