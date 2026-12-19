@@ -18,13 +18,14 @@ You need:
 Create it in a new folder:
 
 ```sh
-cn new Pong --codex
+mkdir Pong
 cd Pong
+cn install-skill codex
 ```
 
-The `--codex` argument installs a skill that teaches Codex how to use
-Concinnity, in `.agents/skills/concinnity`. In a folder that already holds an
-application, running `cn install-skill codex` there installs the skill too.
+The last command installs a skill that teaches Codex how to use Concinnity, in
+`.agents/skills/concinnity`. The folder holds no application yet; Codex starts
+one when it builds the game.
 
 ## Start Codex
 
@@ -51,10 +52,10 @@ wins. Draw a dividing line down the middle between the two sides.
 ```
 
 `$concinnity` names the skill. Codex also uses it on its own when a prompt
-asks for Concinnity work. Codex fills in the starter application: it writes the
-paddles, ball, dividing line, scoreboard and sound as assets, and moves them
-with behaviors that read the arrow keys. When it is done, it cooks the
-application.
+asks for Concinnity work. Codex starts the application and fills it in: it
+writes the paddles, ball, dividing line, scoreboard and sound as assets, and
+moves them with behaviors that read the arrow keys. When it is done, it cooks
+the application.
 
 ## Play it
 

@@ -163,11 +163,11 @@ The public framework is one library facade over these parts. It is tiered:
 
 ### 3.2 Products
 
-| Product      | Purpose                                                                                                                                               |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cn`         | Developer CLI: `init`, `new`, `cook`, `check`, `run`, `bench`, `add`, `rm`, `list`, `explain`, `export`, `docs`, `serve`, `mcp`, `vendor`, `version`. |
-| `concinnity` | The shipped player. Loads compiled blobs relative to its own executable and plays them. No API, no compiler.                                          |
-| Library      | The framework facade, for applications that construct and run worlds in code.                                                                         |
+| Product      | Purpose                                                                                                                                |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `cn`         | Developer CLI: `cook`, `check`, `run`, `bench`, `add`, `rm`, `list`, `explain`, `export`, `docs`, `serve`, `mcp`, `vendor`, `version`. |
+| `concinnity` | The shipped player. Loads compiled blobs relative to its own executable and plays them. No API, no compiler.                           |
+| Library      | The framework facade, for applications that construct and run worlds in code.                                                          |
 
 `cn run` and the player drive the same loop; they differ in where the state root
 is anchored and how missing content is reported. `cn run -f` cooks a file in
@@ -376,8 +376,7 @@ runs in. With exactly one it uses it, with several it lists them and asks for
 (except `cn run`, which plays the blobs already cooked in place, and `cn add`,
 which starts an application in `app.jsonl`). Only the file's own lines count,
 so a file that includes an application is not one itself. An application and
-everything it includes declare at most one `AppConfig`. `cn init` and `cn new`
-write a starter application to `app.jsonl`, named after its directory.
+everything it includes declare at most one `AppConfig`.
 
 ### 5.2 Includes
 
@@ -2912,8 +2911,6 @@ reproducible across hosts.
 
 | Command         | Purpose                                                           |
 | --------------- | ----------------------------------------------------------------- |
-| `init`          | Create a new application in the current directory.                |
-| `new`           | Create a new application in a new directory.                      |
 | `cook`          | Cook the application, or `-f` one file, into blobs.               |
 | `check`         | Validate every `.jsonl` file under the directory, or `-f` one.    |
 | `run`           | Cook the application first, then run it, or `-f` in memory.       |
@@ -2935,8 +2932,7 @@ log output and leaves the command's own output.
 
 `install-skill claude` installs a skill that teaches Claude Code how to use
 Concinnity, in `.claude/skills/`, and `install-skill codex` installs the same
-skill for Codex, in `.agents/skills/`. `init` and `new` install it as they
-scaffold with `--claude`, `--codex` or both. Running it again refreshes it. The
+skill for Codex, in `.agents/skills/`. Running it again refreshes it. The
 skill sends the agent to `cn docs` for the reference, which lists the topics,
 prints one page or searches them, all from what the build compiled in, so it
 never goes stale against the installed CLI. `cn docs` only prints. The pages

@@ -8,48 +8,6 @@
 
 - `-q, --quiet`: Do not print log messages.
 
-## `cn init`
-
-Create a new application in the current directory
-
-Writes a starter application to `app.jsonl`, named after the
-directory, and a `.gitignore` for what the tools write, and cooks it.
-A directory that already holds an application is left alone.
-`--claude` and `--codex` also install the skill for Claude Code or
-Codex, as `install-skill` does.
-
-```sh
-cn init
-cn init --claude
-cn init --codex
-```
-
-Usage: `cn init [OPTIONS]`
-
-- `--claude`: Also install a skill that teaches Claude Code how to use Concinnity.
-- `--codex`: Also install a skill that teaches Codex how to use Concinnity.
-
-## `cn new`
-
-Create a new application in a new directory
-
-Creates the directory, writes a starter application to `app.jsonl` in
-it, named after the directory, and a `.gitignore` for what the tools
-write, and cooks it. A directory that already holds an application is
-refused.
-
-```sh
-cn new my-app
-cn new my-app --claude
-cn new my-app --codex
-```
-
-Usage: `cn new [OPTIONS] <PATH>`
-
-- `<PATH>`: Directory to create the project in.
-- `--claude`: Also install a skill that teaches Claude Code how to use Concinnity.
-- `--codex`: Also install a skill that teaches Codex how to use Concinnity.
-
 ## `cn cook`
 
 Cook assets into binary blobs
@@ -188,7 +146,8 @@ Usage: `cn bench [OPTIONS]`
 Add assets to a file
 
 Adds to the file `-f` names, else to the application. With no
-application, starts one in `app.jsonl`.
+application, starts one in `app.jsonl`, named after the directory, and
+writes a `.gitignore` for what the tools write.
 
 Each TARGET is one of:
 

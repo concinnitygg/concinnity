@@ -21,7 +21,7 @@ A file that declares an `AppConfig` is an application.
 {cli}
 The commands below find the application under the current directory; with
 several, pick one with `--app NAME`, or name a file with `-f FILE`. With none,
-`cn init` starts one in `app.jsonl`.
+`cn add` starts one in `app.jsonl`.
 {end}
 
 ## Look things up first

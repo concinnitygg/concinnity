@@ -19,10 +19,13 @@ On Windows the executables end in `.exe`.
 Put this directory on your `PATH`, then, from a folder of your own:
 
 ```sh
-cn new my-app
+mkdir my-app
 cd my-app
+cn add Atmosphere
 cn run
 ```
+
+This starts an app in `app.jsonl` and opens a window on its sky.
 
 `cn --help` lists every command.
 `cn update` updates both programs to the latest release.

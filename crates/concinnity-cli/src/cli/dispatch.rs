@@ -58,8 +58,6 @@ pub(super) fn dispatch(
         return crate::api::control(spec);
     }
     match &cli.command {
-        Commands::Init(args) => command::init(&args.skills.targets()),
-        Commands::New(args) => command::new(Path::new(&args.path), &args.skills.targets()),
         Commands::Cook(args) => command::cook(
             args.target.target(),
             if args.verbose {

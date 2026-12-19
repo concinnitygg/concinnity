@@ -1,9 +1,8 @@
-// `install-skill`, and `--claude` / `--codex` on `init` and `new`: the skill
-// a project gets for working with Concinnity in a coding agent. It stays
-// small and sends the agent to `cn docs` for the reference, so it never
-// copies pages that a newer build would change. The page's agents are given
-// the same skill's web variants, one per role, which name their tools instead
-// of commands.
+// `install-skill`: the skill a project gets for working with Concinnity in a
+// coding agent. It stays small and sends the agent to `cn docs` for the
+// reference, so it never copies pages that a newer build would change. The
+// page's agents are given the same skill's web variants, one per role, which
+// name their tools instead of commands.
 
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -64,8 +63,8 @@ impl SkillTarget {
     }
 }
 
-/// Where the skill for `target` lives in the project at `dir`.
-pub(crate) fn path_in(dir: &Path, target: SkillTarget) -> PathBuf {
+// Where the skill for `target` lives in the project at `dir`.
+fn path_in(dir: &Path, target: SkillTarget) -> PathBuf {
     let mut path = dir.to_path_buf();
     path.extend(target.skills_dir());
     path.push(NAME);

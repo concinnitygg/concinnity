@@ -118,8 +118,8 @@ pub(crate) fn select(
 pub(crate) fn no_application() -> Error {
     Error::new(
         ErrorKind::NotFound,
-        "no application found: declare an AppConfig in a .jsonl file, run \
-         `cn init`, or name a file with `-f`",
+        "no application found: start one in app.jsonl with `cn add`, declare an \
+         AppConfig in a .jsonl file, or name a file with `-f`",
     )
 }
 

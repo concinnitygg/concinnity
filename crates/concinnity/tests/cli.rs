@@ -2,7 +2,7 @@
 //! that never touch the renderer: `--help`, an unknown subcommand, `cn mcp` and
 //! `cn serve` with no session open, and every authoring subcommand
 //! (`cook` / `add` / `rm` / `list` / `explain` / `check` / `docs` / `export` /
-//! `init` / `new`). They exercise `fn main()` and the command dispatch (which the
+//! `install-skill`). They exercise `fn main()` and the command dispatch (which the
 //! in-crate unit tests cannot, since those never run the binary), plus the
 //! application discovery each command reaches for when no `-f` is given,
 //! which read process-global path anchors that a unit test in the shared test
@@ -678,13 +678,12 @@ fn add_edits_the_file_it_is_given() {
 #[test]
 fn add_without_an_application_starts_one_in_app_jsonl() {
     let project = Project::empty();
-    std::fs::write(project.path().join("notes.txt"), "hello").expect("write notes");
-    let out = project.cn(&["add", "./notes.txt"]);
+    let out = project.cn(&["add", "PointLight"]);
     expect_ok(&out, "add into an empty project");
 
     let app = std::fs::read_to_string(project.path().join("app.jsonl")).expect("read app");
     assert!(app.starts_with("[\"AppConfig\","), "{app}");
-    assert!(app.contains("\"notes\""), "{app}");
+    assert!(app.contains("\"PointLight\""), "{app}");
 }
 
 // An `app.jsonl` that declares no AppConfig is not an application yet, so `cn
@@ -701,17 +700,18 @@ fn add_declares_an_app_config_in_an_app_jsonl_without_one() {
     assert!(app.contains("\"Window\""), "{app}");
 }
 
-// A target that cannot start a file names the file it would have started.
+// A target that does not resolve starts no application.
 #[test]
-fn add_without_an_application_names_app_jsonl() {
+fn add_of_an_unresolvable_target_starts_no_application() {
     let project = Project::empty();
     let out = project.cn(&["add", "NotARealAssetType"]);
-    assert!(!out.status.success(), "an empty project should fail");
+    assert!(!out.status.success(), "an unresolvable target should fail");
     assert!(
-        stderr(&out).contains("no file at 'app.jsonl'"),
+        stderr(&out).contains("could not resolve"),
         "{}",
         stderr(&out)
     );
+    assert!(!project.path().join("app.jsonl").exists());
 }
 
 // `cn docs` renders the rustdoc compiled into the binary, so it needs
@@ -783,37 +783,6 @@ fn export_packages_the_player_beside_the_built_data() {
     assert!(zipped, "no zip in {}", dist.display());
 }
 
-// A directory that already declares an application counts as a scaffolded
-// project, so `cn init` over one leaves it alone.
-#[test]
-fn init_skips_a_directory_that_already_has_an_application() {
-    let project = Project::empty();
-    project.write("apps/hello.jsonl", HELLO_APP);
-
-    let out = project.cn(&["init"]);
-    expect_ok(&out, "cn init");
-    assert!(stdout(&out).contains("skipping init"), "{}", stdout(&out));
-}
-
-// `--claude` writes the skill even when the application step is skipped, which
-// is how an existing project gets it.
-#[test]
-fn init_with_claude_writes_the_skill_beside_an_existing_application() {
-    let project = Project::empty();
-    project.write("apps/hello.jsonl", HELLO_APP);
-
-    let out = project.cn(&["init", "--claude"]);
-    expect_ok(&out, "cn init --claude");
-    let skill = std::fs::read_to_string(project.path().join(".claude/skills/concinnity/SKILL.md"))
-        .expect("no skill written");
-    assert!(skill.starts_with("---\nname: concinnity\n"), "{skill}");
-    assert!(stdout(&out).contains("skipping init"), "{}", stdout(&out));
-
-    let out = project.cn(&["init", "--claude"]);
-    expect_ok(&out, "cn init --claude again");
-    assert!(stdout(&out).contains("up to date"), "{}", stdout(&out));
-}
-
 // `install-skill claude` installs the skill in any directory, application or not, and
 // a second run leaves it as it is.
 #[test]
@@ -823,37 +792,13 @@ fn install_skill_claude_writes_the_skill_without_an_application() {
     let out = project.cn(&["install-skill", "claude"]);
     expect_ok(&out, "cn install-skill claude");
     assert!(stdout(&out).contains("Created"), "{}", stdout(&out));
-    assert!(
-        project
-            .path()
-            .join(".claude/skills/concinnity/SKILL.md")
-            .is_file()
-    );
+    let skill = std::fs::read_to_string(project.path().join(".claude/skills/concinnity/SKILL.md"))
+        .expect("no skill written");
+    assert!(skill.starts_with("---\nname: concinnity\n"), "{skill}");
     assert!(!project.path().join("app.jsonl").exists());
 
     let out = project.cn(&["install-skill", "claude"]);
     expect_ok(&out, "cn install-skill claude again");
-    assert!(stdout(&out).contains("up to date"), "{}", stdout(&out));
-}
-
-// `--codex` writes the Codex skill beside an existing application, naming its
-// own refresh command.
-#[test]
-fn init_with_codex_writes_the_skill_beside_an_existing_application() {
-    let project = Project::empty();
-    project.write("apps/hello.jsonl", HELLO_APP);
-
-    let out = project.cn(&["init", "--codex"]);
-    expect_ok(&out, "cn init --codex");
-    let skill = std::fs::read_to_string(project.path().join(".agents/skills/concinnity/SKILL.md"))
-        .expect("no skill written");
-    assert!(skill.starts_with("---\nname: concinnity\n"), "{skill}");
-    assert!(skill.contains("`cn install-skill codex`"), "{skill}");
-    assert!(!project.path().join(".claude").exists());
-    assert!(stdout(&out).contains("skipping init"), "{}", stdout(&out));
-
-    let out = project.cn(&["init", "--codex"]);
-    expect_ok(&out, "cn init --codex again");
     assert!(stdout(&out).contains("up to date"), "{}", stdout(&out));
 }
 
@@ -866,12 +811,11 @@ fn install_skill_codex_writes_the_skill_without_an_application() {
     let out = project.cn(&["install-skill", "codex"]);
     expect_ok(&out, "cn install-skill codex");
     assert!(stdout(&out).contains("Created"), "{}", stdout(&out));
-    assert!(
-        project
-            .path()
-            .join(".agents/skills/concinnity/SKILL.md")
-            .is_file()
-    );
+    let skill = std::fs::read_to_string(project.path().join(".agents/skills/concinnity/SKILL.md"))
+        .expect("no skill written");
+    assert!(skill.starts_with("---\nname: concinnity\n"), "{skill}");
+    assert!(skill.contains("`cn install-skill codex`"), "{skill}");
+    assert!(!project.path().join(".claude").exists());
     assert!(!project.path().join("app.jsonl").exists());
 
     let out = project.cn(&["install-skill", "codex"]);
@@ -891,68 +835,6 @@ fn docs_prints_one_topic() {
     let out = project.cn(&["docs", "NoSuchPage"]);
     assert!(!out.status.success(), "an unknown topic should fail");
     assert!(stderr(&out).contains("NoSuchPage"), "{}", stderr(&out));
-}
-
-// The full scaffold: a new directory, the starter application written into it,
-// and an initial build over it.
-#[test]
-fn new_scaffolds_and_builds_a_fresh_project() {
-    let project = Project::empty();
-    let target = project.path().join("fresh");
-    let target_arg = target.to_string_lossy().into_owned();
-
-    let out = project.cn(&["new", &target_arg]);
-    expect_ok(&out, "cn new");
-    let app = std::fs::read_to_string(target.join("app.jsonl")).expect("no starter app");
-    assert!(
-        app.starts_with(r#"["AppConfig",{"name":"fresh"}]"#),
-        "{app}"
-    );
-    assert!(stdout(&out).contains("Created"), "{}", stdout(&out));
-}
-
-// `--claude` and `--codex` together give a new project both agents' skills.
-#[test]
-fn new_with_both_skill_flags_writes_both_skills() {
-    let project = Project::empty();
-    let target = project.path().join("agents");
-    let target_arg = target.to_string_lossy().into_owned();
-
-    let out = project.cn(&["new", &target_arg, "--claude", "--codex"]);
-    expect_ok(&out, "cn new --claude --codex");
-    assert!(target.join("app.jsonl").is_file());
-    for dir in [".claude", ".agents"] {
-        let skill = target.join(dir).join("skills/concinnity/SKILL.md");
-        assert!(skill.is_file(), "no skill at {}", skill.display());
-    }
-}
-
-// A pre-existing but empty directory is a valid target: only an existing
-// application in it is refused.
-#[test]
-fn new_accepts_a_pre_existing_empty_directory() {
-    let project = Project::empty();
-    let target = project.path().join("prepared");
-    std::fs::create_dir_all(&target).expect("create target dir");
-
-    let out = project.cn(&["new", &target.to_string_lossy()]);
-    expect_ok(&out, "cn new into an empty directory");
-    assert!(target.join("app.jsonl").exists(), "no starter app");
-}
-
-#[test]
-fn new_refuses_a_directory_that_already_has_an_application() {
-    let project = Project::empty();
-    project.write("taken/app.jsonl", HELLO_APP);
-    let target = project.path().join("taken");
-
-    let out = project.cn(&["new", &target.to_string_lossy()]);
-    assert!(!out.status.success(), "an occupied directory should fail");
-    assert!(
-        stderr(&out).contains("already contains"),
-        "{}",
-        stderr(&out)
-    );
 }
 
 // The glTF half of [`skinned_morph_glb`]. Buffer layout, in bytes: POSITION at
