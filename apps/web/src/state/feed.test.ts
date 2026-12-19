@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { RunState, RunView } from "./agent";
 import {
+  crashOutput,
   EMPTY,
   errorCount,
   MAX_LOGS,
@@ -181,5 +182,23 @@ describe("errorCount", () => {
   it("counts the lines logged as errors", () => {
     const state = fold([log("a"), log("b", "ERROR"), log("c", "ERROR")]);
     expect(errorCount(state.logs)).toBe(2);
+  });
+});
+
+describe("crashOutput", () => {
+  const exit = { code: 101, signal: null, reason: "exited with code 101 (a panic)" };
+
+  it("shows what a crashed session wrote last", () => {
+    const stderr_tail = ["thread 'main' panicked", "at src/app.rs:9"];
+    expect(crashOutput({ open: false, state: "crashed", exit, stderr_tail })).toBe(
+      "thread 'main' panicked\nat src/app.rs:9",
+    );
+  });
+
+  it("shows nothing for a session that is open, ended as asked, or wrote nothing", () => {
+    expect(crashOutput({ open: false, state: "crashed", exit, stderr_tail: [] })).toBeNull();
+    expect(crashOutput({ open: false, state: "ended", stderr_tail: ["closed"] })).toBeNull();
+    expect(crashOutput({ open: true, state: "running" })).toBeNull();
+    expect(crashOutput(null)).toBeNull();
   });
 });

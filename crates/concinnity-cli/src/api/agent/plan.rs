@@ -123,7 +123,7 @@ pub(super) fn check(
         }
     }
     if plan.tasks.iter().any(|task| !task.new_areas.is_empty()) {
-        area::application(folder)?;
+        area::app_file(folder)?;
     }
     Ok(())
 }
@@ -300,17 +300,17 @@ mod tests {
     }
 
     #[test]
-    fn a_new_area_needs_one_application() {
+    fn a_new_area_is_planned_in_a_new_project_but_not_among_several_applications() {
         let tree = TempTree::new();
         let plan = Plan {
             tasks: vec![task("Lamps", &["lamps"], &[])],
             answer: None,
         };
-        assert!(
-            checked(&tree, &plan)
-                .unwrap_err()
-                .contains("no application")
-        );
+        assert_eq!(checked(&tree, &plan), Ok(()));
+        tree.write("a/app.jsonl", APP);
+        tree.write("b/app.jsonl", APP);
+        let refused = checked(&tree, &plan).unwrap_err();
+        assert!(refused.contains("several applications"), "{refused}");
     }
 
     #[test]

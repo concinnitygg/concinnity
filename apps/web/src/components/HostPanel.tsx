@@ -1,6 +1,6 @@
 // The machine the server runs on and how the server is doing: the GPU a
-// session renders on, the OS, CPU and memory, then the link, the session and
-// the errors logged.
+// session renders on, the OS, CPU and memory, then the link and the errors
+// logged.
 
 import type { ReactNode } from "react";
 import { cpuSummary, gpuSummary } from "../host/info";
@@ -8,7 +8,7 @@ import { useHost } from "../host/useHost";
 import { useNow } from "../host/useNow";
 import { useFeed } from "../state/context";
 import { errorCount } from "../state/feed";
-import { baseName, fmtBytes, fmtUptime } from "../utils";
+import { fmtBytes, fmtUptime } from "../utils";
 
 const LINK = { live: "Connected", lost: "Reconnecting", connecting: "Connecting", unauthorized: "Locked out" };
 
@@ -61,9 +61,6 @@ export function HostPanel() {
           {server && <span className="muted"> v{server.version}</span>}
         </Row>
         {server && now !== null && <Row label="Uptime">{fmtUptime(now - server.started)}</Row>}
-        <Row label="Session">
-          {session?.open ? `Open: ${baseName(session.project ?? session.world ?? "")}` : "None"}
-        </Row>
         <Row label="Errors">
           <span className={errors > 0 ? "error" : undefined}>{errors}</span>
         </Row>

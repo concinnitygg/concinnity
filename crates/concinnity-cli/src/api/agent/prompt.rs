@@ -49,6 +49,10 @@ pub(in crate::api) struct RunView {
     pub(super) error: Option<String>,
     /// Whether its changes can be put back.
     pub(super) undoable: bool,
+    /// Whether the user closed its line once it ended, so the page does not
+    /// show it again.
+    #[serde(default)]
+    pub(super) dismissed: bool,
     /// What the last check found that its tasks did not break: the first 50,
     /// then how many more. While any is left, the application is not cooked.
     #[serde(default)]
@@ -96,6 +100,15 @@ impl RunView {
         Self {
             state: State::Undone,
             undoable: false,
+            rev: self.rev + 1,
+            ..self.clone()
+        }
+    }
+
+    /// This prompt, ended and seen by the user.
+    pub(super) fn dismissed(&self) -> Self {
+        Self {
+            dismissed: true,
             rev: self.rev + 1,
             ..self.clone()
         }
@@ -251,6 +264,7 @@ impl Prompt {
             others: self.others.clone(),
             error: self.error.clone(),
             undoable: self.undoable,
+            dismissed: false,
             elsewhere: checked.map_or_default(|t| t.elsewhere.clone()),
             elsewhere_count: checked.map_or(0, |t| t.elsewhere_count),
             tasks,

@@ -1,0 +1,132 @@
+// The applications in a project folder and the session that runs one: which
+// card the session is on, where it is between stopped and playing, and what
+// the page says of it.
+
+import type { Reply } from "../api/client";
+import { baseName } from "../utils";
+import type { RunView } from "./agent";
+import type { SessionStatus } from "./feed";
+
+// An application as `apps/list` reports it.
+export interface App {
+  // The name its `AppConfig` declares.
+  name: string;
+  // The file that declares it, as the project names it.
+  file: string;
+  // Whether it names a preview image.
+  preview: boolean;
+}
+
+// How a card runs its application: for a person to play, or through its
+// benchmark.
+export type Mode = "play" | "bench";
+
+// The call about the session that has not been answered.
+export type Busy = "open" | "close" | null;
+
+export type Phase =
+  | "waiting"
+  | "ready"
+  | "starting"
+  | "running"
+  | "not_responding"
+  | "stopping"
+  | "crashed";
+
+export function phaseOf(session: SessionStatus | null, busy: Busy): Phase {
+  if (busy === "open") return "starting";
+  if (busy === "close") return "stopping";
+  if (!session) return "waiting";
+  if (!session.open) return session.state === "crashed" ? "crashed" : "ready";
+  switch (session.state) {
+    case "starting":
+    case "not_responding":
+    case "stopping":
+      return session.state;
+    default:
+      return "running";
+  }
+}
+
+// What tells `session-open` to run `app`, one of `apps`: its name, or its file
+// when another has the same name.
+export function opens(app: App, apps: App[]): { app: string } | { file: string } {
+  const shared = apps.filter((other) => other.name === app.name).length > 1;
+  return shared ? { file: app.file } : { app: app.name };
+}
+
+// The file of the application among `apps`, those in `folder`, that the
+// session runs or last ran, or null when it is on something else.
+export function appOf(session: SessionStatus | null, folder: string | null, apps: App[]): string | null {
+  if (!session || session.demo || session.look || !folder || session.project !== folder) return null;
+  const named = apps.filter((app) =>
+    session.file ? app.file === session.file : session.app ? app.name === session.app : true,
+  );
+  return named.length === 1 ? named[0].file : null;
+}
+
+// What an open session runs, as a person knows it.
+export function sessionName(session: SessionStatus): string {
+  if (session.demo) return "Demo";
+  return session.app ?? baseName(session.file ?? session.project ?? session.world ?? "");
+}
+
+// How the last session ended, when it is worth saying: one the page closed
+// itself ended as asked.
+export function endNote(session: SessionStatus | null): string | null {
+  if (!session || session.open) return null;
+  // `ended` goes on to tell a client what to call next.
+  const end = session.ended?.split(";")[0] ?? session.end;
+  if (!end || end === "closed") return null;
+  return end.charAt(0).toUpperCase() + end.slice(1);
+}
+
+// What the page says of a session in `phase`, or null when there is nothing to
+// say.
+export function caption(phase: Phase, session: SessionStatus | null): string | null {
+  switch (phase) {
+    case "starting":
+      return "Starting";
+    case "stopping":
+      return "Stopping";
+    case "running":
+      if (session?.bench) return "Benchmarking";
+      return session?.play ? "Playing" : "Open, drawing when a client asks";
+    case "not_responding":
+      return "Not responding";
+    case "waiting":
+    case "ready":
+    case "crashed":
+      return endNote(session);
+  }
+}
+
+// Why no application can start now, or null when one can: one session is open
+// at a time.
+export function startBlocked(session: SessionStatus | null, busy: Busy): string | null {
+  if (!session) return "Waiting for the server";
+  if (busy === "open") return "A session is starting";
+  if (busy === "close") return "The session is stopping";
+  if (!session.open) return null;
+  return session.look ? "The agent is looking at its work" : `${sessionName(session)} is open. Stop it first.`;
+}
+
+// The component an open was refused for lacking, or null for any other reply.
+export function missingTool(reply: Reply): string | null {
+  return reply.code === "missing_tool" && typeof reply.component === "string" ? reply.component : null;
+}
+
+// What a card says when a shader tool it needs is missing, and while it
+// downloads.
+export function missingNote(component: string, downloading: boolean): string {
+  const tool = component === "tint" ? "WebGPU shader translator" : "shader compiler";
+  return downloading ? `Installing the ${tool}` : `The ${tool} isn't installed`;
+}
+
+// Changes whenever a prompt's run may have added or removed an application.
+export function appsRev(runs: Record<string, RunView>): string {
+  return Object.values(runs)
+    .map((run) => `${run.folder} ${run.id} ${run.state} ${run.files.length}`)
+    .sort()
+    .join("\n");
+}

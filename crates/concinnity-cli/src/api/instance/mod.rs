@@ -333,7 +333,6 @@ fn services<S: FnMut(&SessionSpec) -> io::Result<Spawned>>(
         host.projects(),
         feed.clone(),
         folder.to_path_buf(),
-        crate::demo::preview,
         agents.clone(),
     );
     Services {

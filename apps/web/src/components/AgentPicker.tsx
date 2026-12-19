@@ -1,108 +1,226 @@
-// What the prompt runs, picked by the prompt bar: the agent program, its
-// model and how hard it thinks. Each program offers its own models and
-// efforts, beside its own default; another model can be named.
+// What the prompt runs, picked by the prompt bar: one button that names the
+// agent program, its model and how hard it thinks, and opens a menu of every
+// program's models, grouped by program, with the picked one's efforts below.
+// Each program offers its own models beside its own default; another model
+// can be named.
 
-import { useState } from "react";
-import { standing, type Provider } from "../state/agent";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { nextStep, standing, type Provider } from "../state/agent";
 import type { Pick } from "../views/useAgent";
 
-// The option that asks for a model by name.
-const OTHER = "\u0000other";
+// The tallest the menu gets; past it, or the room there is, it scrolls.
+const TALLEST = 520;
+
+// The gap between the button, the menu and the page's edge.
+const GAP = 6;
+
+interface Place {
+  left: number;
+  side: { top?: number; bottom?: number; maxHeight: number };
+}
+
+function placeBy(button: DOMRect, height: number): Place {
+  const over = button.top - 2 * GAP;
+  const under = height - button.bottom - 2 * GAP;
+  const side =
+    over > under
+      ? { bottom: height - button.top + GAP, maxHeight: Math.min(over, TALLEST) }
+      : { top: button.bottom + GAP, maxHeight: Math.min(under, TALLEST) };
+  return { left: button.left, side };
+}
 
 export function AgentPicker({ pick }: { pick: Pick }) {
   const { provider } = pick;
+  // Where the menu opens: over or under the button, wherever there is more
+  // room. The prompt bar clips what leaves it, so the menu is drawn outside it.
+  const [at, setAt] = useState<Place | null>(null);
+  const open = at !== null;
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const setOpen = (on: boolean) => {
+    const box = button.current?.getBoundingClientRect();
+    setAt(on && box ? placeBy(box, window.innerHeight) : null);
+  };
+
+  // A click outside, Escape or a resize closes the menu.
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (!button.current?.contains(target) && !menu.current?.contains(target)) setAt(null);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setAt(null);
+    };
+    const resize = () => setAt(null);
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", escape);
+    window.addEventListener("resize", resize);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", escape);
+      window.removeEventListener("resize", resize);
+    };
+  }, [open]);
+
   if (!provider) return null;
+  const label = [provider.name, pick.model ?? "Default model", pick.effort && `${pick.effort} effort`]
+    .filter(Boolean)
+    .join(" \u00b7 ");
+  const choose = (id: string, model: string | null) => {
+    pick.choose(id, model);
+    setOpen(false);
+  };
+
   return (
     <>
-      {pick.providers.length > 1 && (
-        <select
-          className="promptbar-folder"
-          aria-label="Agent"
-          value={provider.id}
-          onChange={(e) => pick.setProvider(e.target.value)}
-        >
-          {pick.providers.map((p) => (
-            <option key={p.id} value={p.id} title={standing(p)}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      )}
-      <ModelPicker key={provider.id} provider={provider} model={pick.model} onModel={pick.setModel} />
-      {provider.efforts.length > 0 && (
-        <select
-          className="promptbar-folder"
-          aria-label="Effort"
-          value={pick.effort ?? ""}
-          onChange={(e) => pick.setEffort(e.target.value || null)}
-        >
-          <option value="">Default effort</option>
-          {provider.efforts.map((effort) => (
-            <option key={effort} value={effort}>
-              {effort} effort
-            </option>
-          ))}
-        </select>
-      )}
+      <button
+        ref={button}
+        type="button"
+        className={`promptbar-folder agent-picker-button${open ? " is-open" : ""}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        title={label}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="agent-picker-label">{pick.model ?? provider.name}</span>
+        <Caret />
+      </button>
+      {at &&
+        createPortal(
+          <div
+            ref={menu}
+            className="agent-menu"
+            role="dialog"
+            aria-label="Agent and model"
+            // Held 8px inside a narrow page; 288px is the menu's width and that gap.
+            style={{ left: `max(8px, min(${at.left}px, 100vw - 288px))`, ...at.side }}
+          >
+            {pick.providers.map((p) => (
+              <ModelGroup
+                key={p.id}
+                provider={p}
+                picked={p.id === provider.id}
+                model={p.id === provider.id ? pick.model : pick.modelOf(p.id)}
+                onChoose={(model) => choose(p.id, model)}
+              />
+            ))}
+            {provider.efforts.length > 0 && (
+              <div className="agent-menu-group">
+                <div className="agent-menu-head">Effort</div>
+                <div className="agent-menu-efforts" role="radiogroup" aria-label="Effort">
+                  {[null, ...provider.efforts].map((effort) => (
+                    <button
+                      key={effort ?? ""}
+                      type="button"
+                      role="radio"
+                      aria-checked={pick.effort === effort}
+                      className={`agent-menu-effort${pick.effort === effort ? " is-picked" : ""}`}
+                      onClick={() => pick.setEffort(effort)}
+                    >
+                      {effort ?? "Default"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
     </>
   );
 }
 
-// The model: the program's default, one it offers, or one named.
-function ModelPicker({
+// One program's models: its default, those it offers, the one kept if it
+// offers it not, and a way to name another.
+function ModelGroup({
   provider,
+  picked,
   model,
-  onModel,
+  onChoose,
 }: {
   provider: Provider;
+  picked: boolean;
   model: string | null;
-  onModel: (model: string | null) => void;
+  onChoose: (model: string | null) => void;
 }) {
   const [naming, setNaming] = useState(false);
-  const [text, setText] = useState(model ?? "");
-  if (naming) {
-    const commit = () => {
-      setNaming(false);
-      onModel(text.trim() || null);
-    };
-    return (
-      <input
-        className="promptbar-folder promptbar-model"
-        aria-label="Model"
-        placeholder={`A ${provider.name} model`}
-        autoFocus
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") commit();
-          if (e.key === "Escape") setNaming(false);
-        }}
-      />
-    );
-  }
+  const [text, setText] = useState("");
+  const step = nextStep(provider);
   const offered = model && !provider.models.includes(model) ? [...provider.models, model] : provider.models;
+  const item = (value: string | null, name: string) => {
+    const on = picked && model === value;
+    return (
+      <button
+        key={value ?? ""}
+        type="button"
+        role="radio"
+        aria-checked={on}
+        className={`agent-menu-item${on ? " is-picked" : ""}`}
+        onClick={() => onChoose(value)}
+      >
+        <span className="agent-menu-check" aria-hidden="true">
+          {on ? "\u2713" : ""}
+        </span>
+        {name}
+      </button>
+    );
+  };
+  const commit = () => {
+    setNaming(false);
+    if (text.trim()) onChoose(text.trim());
+  };
   return (
-    <select
-      className="promptbar-folder"
-      aria-label="Model"
-      value={model ?? ""}
-      onChange={(e) => {
-        if (e.target.value === OTHER) {
-          setText(model ?? "");
-          setNaming(true);
-        } else {
-          onModel(e.target.value || null);
-        }
-      }}
-    >
-      <option value="">Default model</option>
-      {offered.map((m) => (
-        <option key={m} value={m}>
-          {m}
-        </option>
-      ))}
-      <option value={OTHER}>Other model...</option>
-    </select>
+    <div className="agent-menu-group" role="radiogroup" aria-label={provider.name}>
+      <div className="agent-menu-head">
+        {provider.name}
+        {step && (
+          <span className="agent-menu-standing" title={step.how}>
+            {standing(provider)}
+          </span>
+        )}
+      </div>
+      {item(null, "Default model")}
+      {offered.map((m) => item(m, m))}
+      {naming ? (
+        <input
+          className="agent-menu-name"
+          aria-label={`A ${provider.name} model`}
+          placeholder={`A ${provider.name} model`}
+          autoFocus
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commit();
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              setNaming(false);
+            }
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          className="agent-menu-item agent-menu-other"
+          onClick={() => {
+            setText("");
+            setNaming(true);
+          }}
+        >
+          <span className="agent-menu-check" aria-hidden="true" />
+          Other model...
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Caret() {
+  return (
+    <svg className="agent-picker-caret" viewBox="0 0 10 6" width="9" height="6" aria-hidden="true">
+      <path d="M1 5l4-4 4 4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
   );
 }

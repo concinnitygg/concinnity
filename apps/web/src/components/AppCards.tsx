@@ -1,0 +1,76 @@
+// A card for each application in the project: its preview image, its name, how
+// its session goes, and the buttons that play and benchmark it, or download a
+// tool it lacks. What runs is stopped beside the system panel.
+
+import { useRpc } from "../api/useRpc";
+import { appOf, caption, missingNote, phaseOf, startBlocked, type App, type Mode } from "../state/apps";
+import type { SessionControl } from "../views/useSession";
+
+// What the benchmark button says when pointed at.
+const BENCH_HINT = "Runs the benchmark. The frame report prints where cn runs.";
+
+export function AppCards({ folder, apps, control }: { folder: string; apps: App[]; control: SessionControl }) {
+  const { session, busy, starting, missing, downloading } = control;
+  if (apps.length === 0) return null;
+  const on = starting ? (starting.folder === folder ? starting.file : null) : appOf(session, folder, apps);
+  const blocked = downloading ? "A tool is installing" : startBlocked(session, busy);
+
+  return (
+    <section className="appcards" aria-label="Applications">
+      {apps.map((app) => {
+        const mine = app.file === on;
+        const phase = mine ? phaseOf(session, busy) : "ready";
+        const lacks = missing?.folder === folder && missing.file === app.file ? missing.component : null;
+        const says = lacks ? missingNote(lacks, downloading) : mine ? caption(phase, session) : null;
+        const button = (mode: Mode, label: string, hint?: string) => (
+          <button
+            type="button"
+            className={`appcard-action is-${mode}`}
+            title={blocked ?? hint}
+            disabled={blocked !== null}
+            onClick={() => void control.start(folder, app, apps, mode)}
+          >
+            {label}
+          </button>
+        );
+        return (
+          <article key={app.file} className={`appcard is-${phase}`} aria-label={app.name}>
+            <div className="appcard-art" aria-hidden="true">
+              {app.preview && <Preview folder={folder} file={app.file} />}
+            </div>
+            <div className="appcard-text">
+              <h2 title={app.name}>{app.name}</h2>
+              <p className="appcard-caption" role="status" title={app.file}>
+                {says ?? app.file}
+              </p>
+            </div>
+            <div className="appcard-actions">
+              {lacks ? (
+                <button
+                  type="button"
+                  className="appcard-action is-play"
+                  aria-busy={downloading}
+                  disabled={blocked !== null}
+                  onClick={() => void control.download()}
+                >
+                  {downloading ? "Downloading" : "Download"}
+                </button>
+              ) : (
+                <>
+                  {button("play", "Play")}
+                  {button("bench", "Bench", BENCH_HINT)}
+                </>
+              )}
+            </div>
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
+// The image the application names. One that cannot be read leaves plain art.
+function Preview({ folder, file }: { folder: string; file: string }) {
+  const { data } = useRpc<{ png: string | null }>("apps/preview", { folder, file });
+  return data?.png ? <img src={`data:image/png;base64,${data.png}`} alt="" /> : null;
+}

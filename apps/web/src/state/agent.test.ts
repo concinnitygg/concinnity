@@ -188,6 +188,11 @@ describe("worthShowing", () => {
     expect(worthShowing(run("1", 1, { state: "stopped", undoable: true }))).toBe(true);
     expect(worthShowing(run("1", 1, { state: "done" })) && worthShowing(run("1", 1))).toBe(true);
   });
+
+  it("hides a run the user closed, whatever it left", () => {
+    expect(worthShowing(run("1", 1, { state: "failed", dismissed: true }))).toBe(false);
+    expect(worthShowing(run("1", 1, { state: "done", undoable: true, dismissed: true }))).toBe(false);
+  });
 });
 
 describe("resultLine", () => {
@@ -262,7 +267,17 @@ describe("blocked", () => {
     );
     expect(blocked(status, found, true)).toMatch(/running/);
     expect(blocked(status, found, false)).toBeNull();
-    expect(blocked(status, { ...found, login: { state: "unknown", why: "?" } }, false)).toBeNull();
+  });
+
+  it("says what the server would refuse a prompt for", () => {
+    expect(blocked({ ...status, refusal: "/work is read-only" }, found, false)).toBe(
+      "No prompt can run here: /work is read-only",
+    );
+    expect(blocked(status, { ...found, login: { state: "unknown", why: "timed out" } }, false)).toBe(
+      "Codex's sign-in could not be read: timed out",
+    );
+    expect(blocked(status, { ...found, efforts: ["low"] }, false, "max")).toMatch(/no effort called max/);
+    expect(blocked(status, { ...found, efforts: ["low"] }, false, "low")).toBeNull();
   });
 });
 

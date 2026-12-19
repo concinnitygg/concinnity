@@ -59,14 +59,23 @@ pub(crate) fn app_file(root: &Path) -> std::io::Result<PathBuf> {
     Ok(select(apps_under(root), None, root)?.map_or_else(|| root.join(APP_JSONL), |app| app.path))
 }
 
-// Make the file at `path` an application, named after its directory.
-fn declare_app(path: &Path) -> std::io::Result<()> {
+/// Make the file at `path` an application, named after its directory, writing
+/// it when it is not there.
+///
+/// # Errors
+///
+/// When the file cannot be written, or does not parse.
+pub(crate) fn declare_app(path: &Path) -> std::io::Result<()> {
     let dir = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let entry = parse_entry(&app_config_line(dir))
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let line = app_config_line(dir);
+    if !path.exists() {
+        return std::fs::write(path, format!("{line}\n"));
+    }
+    let entry =
+        parse_entry(&line).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     patch_world_jsonl_to(path, path, |assets| {
         assets.insert(0, entry);
         Ok(())

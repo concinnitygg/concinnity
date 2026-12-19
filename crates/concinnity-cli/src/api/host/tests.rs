@@ -210,12 +210,17 @@ fn a_hang_up_returns_once_a_closed_sessions_child_has_exited() {
 fn a_session_says_when_it_benchmarks_and_when_it_is_the_demos() {
     let host = Hosted::opening([FakeApp::default(), FakeApp::default()]);
     let bench = host
-        .call_with("session-open", &json!({ "bench": true }))
+        .call_with("session-open", &json!({ "app": "Arena", "bench": true }))
         .expect("opened");
     assert_eq!(bench["bench"], true);
+    assert_eq!(
+        (&bench["app"], &bench["file"]),
+        (&json!("Arena"), &Value::Null)
+    );
     assert_eq!(bench["play"], true, "a benchmark draws freely");
     assert_eq!(bench["demo"], false);
-    host.call("session-close").expect("closed");
+    let closed = host.call("session-close").expect("closed");
+    assert_eq!(closed["app"], "Arena", "an ended session says what it ran");
 
     let demo = host
         .call_with("session-open", &json!({ "demo": true, "play": true }))
@@ -298,7 +303,7 @@ fn events(feed: &Feed, kind: &str) -> Vec<Value> {
 #[test]
 fn the_feed_hears_how_each_open_went() {
     let host = Hosted::opening([FakeApp::default()]);
-    host.call_with("session-open", &json!({ "play": true }))
+    host.call_with("session-open", &json!({ "app": "Arena", "play": true }))
         .expect("opened");
     host.call("session-close").expect("closed");
     host.call("session-open").expect_err("no more apps");
@@ -307,13 +312,11 @@ fn the_feed_hears_how_each_open_went() {
         .iter()
         .map(|line| (&line["run"], &line["state"], &line["line"]))
         .collect();
-    let played = lines[1]["line"].as_str().unwrap();
-    assert!(played.starts_with("Playing "), "{played}");
     assert_eq!(
         runs,
         [
             (&json!(1), &json!("running"), &json!(fake::COOKING)),
-            (&json!(1), &json!("done"), &json!(played)),
+            (&json!(1), &json!("done"), &json!("Playing Arena")),
             (
                 &json!(2),
                 &json!("failed"),

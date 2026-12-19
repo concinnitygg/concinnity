@@ -48,6 +48,9 @@ const LEAST_USD: f64 = 0.05;
 // Why a prompt that spent its budget ended.
 const BUDGET: &str = "the prompt reached its budget";
 
+// Why a prompt failed whose coordinator planned nothing and said nothing.
+const NO_PLAN: &str = "the coordinator ended its turn without a plan";
+
 /// What a prompt is told.
 pub(super) enum RunEvent {
     /// What one of its agents wrote, by its number among the agents the
@@ -834,8 +837,11 @@ impl Drive<'_> {
                 if let Some(plan) = self.prompt.take_plan() {
                     self.follow(plan);
                 } else {
-                    self.prompt
-                        .fail("the coordinator ended its turn without a plan".to_string());
+                    // What it said instead is why, as far as it knows.
+                    let said = self.prompt.coordinator.view().said.as_deref();
+                    let why = said.map(str::trim).filter(|said| !said.is_empty());
+                    let why = why.unwrap_or(NO_PLAN).to_string();
+                    self.prompt.fail(why);
                     self.close_coordinator();
                 }
             }
@@ -929,8 +935,8 @@ impl Drive<'_> {
     // holds it.
     fn held_app(&self) -> Option<String> {
         let folder = &self.context.folder;
-        let app = area::application(folder).ok()?;
-        let path = crate::authoring::slashed(app.path.strip_prefix(folder).unwrap_or(&app.path));
+        let app = area::app_file(folder).ok()?;
+        let path = crate::authoring::slashed(app.strip_prefix(folder).unwrap_or(&app));
         self.prompt
             .claims()
             .any(|claim| claim.covers(&path))
@@ -2103,6 +2109,47 @@ done
     #[cfg(unix)]
     fn states(view: &RunView) -> Vec<State> {
         view.tasks.iter().map(|t| t.state).collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_prompt_in_a_new_project_starts_its_application_and_undoes_it() {
+        let fixture = Fixture {
+            workers: 2,
+            ..Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#)
+        };
+        let app = fixture.project.join("app.jsonl");
+        fs::remove_file(&app).unwrap();
+        let view = fixture.run(&["market", "lamps"]);
+        assert_eq!(view.state, State::Done, "{:?}", view.error);
+        let text = fs::read_to_string(&app).unwrap();
+        assert!(text.starts_with("[\"AppConfig\""), "{text}");
+        for area in ["market", "lamps"] {
+            assert!(text.contains(&area::index_of(area)), "{text}");
+        }
+        let added = view.files.iter().find(|f| f.path == "app.jsonl").unwrap();
+        assert_eq!(added.change, crate::api::agent::run::Change::Added);
+        Journal::at(fixture.store.join("journal"))
+            .undo("1", &fixture.folder)
+            .unwrap();
+        assert!(!app.exists() && !fixture.project.join("areas").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_coordinator_that_plans_nothing_fails_the_prompt_with_what_it_said() {
+        let fixture = Fixture::new(r#"["NotARealAssetType",{}]"#);
+        let program = fixture.store.join("work/agent.sh");
+        let said = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Pick a style first."}]}}"#;
+        let script = fs::read_to_string(&program).unwrap().replacen(
+            "while read message; do",
+            &format!("while read message; do\n    echo '{said}'"),
+            1,
+        );
+        fs::write(&program, script).unwrap();
+        let view = fixture.run(&["market"]);
+        assert_eq!(view.state, State::Failed);
+        assert_eq!(view.error.as_deref(), Some("Pick a style first."));
     }
 
     #[cfg(unix)]

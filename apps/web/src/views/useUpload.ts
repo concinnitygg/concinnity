@@ -37,8 +37,9 @@ export interface Uploads {
   clear: () => void;
 }
 
-// `blocked` says why no upload may start now, such as a prompt's run.
-export function useUpload(folder: string | null, blocked: string | null): Uploads {
+// `blocked` says why no upload may start now, such as a prompt's run. Each file
+// the server answers for is told to `onSent`.
+export function useUpload(folder: string | null, blocked: string | null, onSent: () => void): Uploads {
   const [batch, setBatch] = useState<Batch | null>(null);
   const [extensions, setExtensions] = useState<string[] | null>(null);
   useEffect(() => {
@@ -64,6 +65,7 @@ export function useUpload(folder: string | null, blocked: string | null): Upload
     try {
       const sent = await upload(to, file, replacing);
       settle(answered(sent, replacing), sent.lines);
+      onSent();
     } catch (e) {
       settle("failed", [why(e)]);
     }

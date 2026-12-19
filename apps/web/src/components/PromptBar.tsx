@@ -1,4 +1,4 @@
-// The bar at the foot of the home page: what to ask the agent, the project it
+// The home page's prompt bar: what to ask the agent, the project it
 // works in, the agent program and model it runs, why nothing can be sent when
 // that is so, and the files to add to
 // the project, picked or dropped onto it, with lines over it for the latest run

@@ -4,7 +4,6 @@
 // coordinator that plans its tasks, and the tasks, several at once where the
 // plan lets them.
 
-import { TAKEN } from "../views/play";
 import type { SessionStatus } from "./feed";
 
 export type RunState =
@@ -95,6 +94,8 @@ export interface RunView {
   others: FileChange[];
   error: string | null;
   undoable: boolean;
+  // Whether the user closed its line once it ended; unset on an older record.
+  dismissed?: boolean;
   // What its last check found outside what its task holds and did not break.
   elsewhere: string[];
   // How many problems were left elsewhere in all; `elsewhere` keeps the first
@@ -125,6 +126,8 @@ export interface AgentStatus {
   // What is wrong with the agent settings, which keeps any prompt from
   // starting until it is fixed in Settings.
   problem?: string | null;
+  // Why no prompt can run in the folder asked about, whatever runs it.
+  refusal?: string | null;
 }
 
 // One step of setting an agent program up, and what shows it done.
@@ -281,7 +284,7 @@ export function lineTask(run: RunView): TaskView | null {
 // worker's look to make way for it.
 export function previewBlocked(session: SessionStatus | null): string | null {
   if (!session) return "Waiting for the server";
-  return session.open && !session.look ? TAKEN : null;
+  return session.open && !session.look ? "Another session is open" : null;
 }
 
 // What a run has cost, as a person reads it.
@@ -291,9 +294,11 @@ export function spendText(spend: Spend): string {
   return spend.estimate ? `about ${amount}` : amount;
 }
 
-// Whether a run's line shows over the bar: a run the user stopped or undid
-// says nothing they do not know, unless it left changes to undo.
+// Whether a run's line shows over the bar: not once the user has closed it,
+// and a run they stopped or undid says nothing they do not know, unless it
+// left changes to undo.
 export function worthShowing(run: RunView): boolean {
+  if (run.dismissed) return false;
   return !(run.state === "stopped" || run.state === "undone") || run.undoable;
 }
 
@@ -330,13 +335,26 @@ export function resultDetail(run: RunView): string | undefined {
   return parts.length > 0 ? parts.join("\n\n") : undefined;
 }
 
-// Why no prompt can be sent with `provider`, or null when one can.
-export function blocked(status: AgentStatus | null, provider: Provider | null, live: boolean): string | null {
+// Why no prompt can be sent with `provider` at `effort`, or null when one can:
+// all the server would refuse it for, said before it is sent.
+export function blocked(
+  status: AgentStatus | null,
+  provider: Provider | null,
+  live: boolean,
+  effort: string | null = null,
+): string | null {
   if (!status) return "Looking for the agent programs";
   if (status.problem) return `The agent settings are wrong: ${status.problem}. Fix them in Settings.`;
+  if (status.refusal) return `No prompt can run here: ${status.refusal}`;
   if (!provider) return "No agent program is known";
   const next = nextStep(provider);
   if (next) return `${provider.name} is not set up. Next: ${next.title}, with ${next.how}. Settings walks you through it.`;
+  if (provider.login?.state === "unknown") {
+    return `${provider.name}'s sign-in could not be read: ${provider.login.why}`;
+  }
+  if (effort && !provider.efforts.includes(effort)) {
+    return `${provider.name} has no effort called ${effort}. Pick another in the model menu.`;
+  }
   if (live) return "A prompt is running";
   return null;
 }

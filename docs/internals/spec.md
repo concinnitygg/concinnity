@@ -3043,9 +3043,13 @@ any folder a bearer of the token names in its `Concinnity-Project` header, as
 each joining `cn mcp` names the folder it started in. Asked for the `demo`, it
 opens the application in the concinnitygg/demo repository instead, downloaded
 over HTTPS at the commit the build is pinned to and kept in `concinnity/demo` in
-the per-user directory. The page shows the demo's `AppConfig` `preview` before
-that download, fetched alone from the same commit and kept in
-`concinnity/demo-preview`. That config also holds
+the per-user directory. The page shows a card for each application in the
+project it is on (`apps/list`: every `.jsonl` file that declares an
+`AppConfig`), with the PNG its `preview` names (`apps/preview`), and plays or
+benchmarks it by name, or by file when two share a name. A session's status
+carries the `project` and the `app` or `file` it was asked to open, from its
+start until its end is read, so the page knows which card it is on. That config
+also holds
 whether MCP is on, the port, whether a bare `cn` opens a browser, and the
 default graphics API and validation; a flag on the command line wins over it,
 and `--config` reads another file in its place. The page changes whether MCP is
