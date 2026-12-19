@@ -61,12 +61,12 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::console::config::LiveConfig;
+use super::console::settings::LiveSettings;
 use super::feed::{Event, Feed, now};
 use super::host::projects::Projects;
 use super::transport::server::Server;
 use crate::command::WebRole;
-use crate::config::{ToolConfig, unblank};
+use crate::settings::{ToolSettings, unblank};
 use claim::{Ask, Claim, Claims};
 use history::{History, project_dir};
 use journal::Journal;
@@ -103,7 +103,7 @@ pub(in crate::api) struct Agents(Arc<Shared>);
 
 struct Shared {
     feed: Feed,
-    config: Arc<LiveConfig>,
+    settings: Arc<LiveSettings>,
     projects: Projects,
     // Where the agent reaches its tools.
     tools_url: String,
@@ -145,7 +145,7 @@ impl Finder {
     // Where each provider's program is and whether it is signed in, in the
     // order of `PROVIDERS`, each asked on a thread of its own since each
     // answer may take a while.
-    fn survey(self, config: &ToolConfig) -> Vec<Surveyed> {
+    fn survey(self, settings: &ToolSettings) -> Vec<Surveyed> {
         std::thread::scope(|scope| {
             #[expect(
                 clippy::needless_collect,
@@ -154,7 +154,7 @@ impl Finder {
             let asked: Vec<_> = PROVIDERS
                 .iter()
                 .map(|provider| {
-                    let path = config.agent_settings(provider.id).path;
+                    let path = settings.agent_settings(provider.id).path;
                     scope.spawn(move || {
                         let found = (self.find)(provider, path.as_deref());
                         let login = found
@@ -239,7 +239,7 @@ impl Agents {
     /// the server's `port`, are kept in `store` and are seen in `sessions`.
     pub(in crate::api) fn new(
         feed: Feed,
-        config: Arc<LiveConfig>,
+        settings: Arc<LiveSettings>,
         projects: Projects,
         port: u16,
         store: Option<PathBuf>,
@@ -247,7 +247,7 @@ impl Agents {
     ) -> Self {
         Self(Arc::new(Shared {
             feed,
-            config,
+            settings,
             projects,
             tools_url: format!("http://127.0.0.1:{port}{AGENT_PATH}"),
             store,
@@ -338,13 +338,13 @@ impl Agents {
             folder: Option<String>,
         }
         let asked: Asked = parse(params)?;
-        let mut config = self.0.config.current();
+        let folder = asked.folder.map(|folder| canonical(Path::new(&folder)));
         // A problem with the settings is shown, not failed on, so the page
         // still lists the programs where it is fixed.
-        let problem = config.check_agent().err();
-        let surveyed = self.0.finder.survey(&config);
-        let chosen = chosen(&surveyed, config.agent.as_deref()).map(|s| s.provider.id);
-        let folder = asked.folder.map(|folder| canonical(Path::new(&folder)));
+        let mut settings = self.0.settings.current();
+        let problem = settings.check().err();
+        let surveyed = self.0.finder.survey(&settings);
+        let chosen = chosen(&surveyed, settings.agent.as_deref()).map(|s| s.provider.id);
         let live = self.live().as_ref().map(|live| lock(&live.view).clone());
         let runs = match (&folder, &self.0.store) {
             (Some(folder), Some(store)) => listed(store, folder, live.as_ref()),
@@ -353,7 +353,7 @@ impl Agents {
         Ok(json!({
             "providers": surveyed.iter().map(Surveyed::shown).collect::<Vec<_>>(),
             "provider": chosen,
-            "workers": config.agent_workers,
+            "workers": settings.agent_workers,
             "problem": problem,
             "refusal": folder.as_deref().and_then(|folder| self.refusal(folder)),
             "folder": folder,
@@ -407,10 +407,10 @@ impl Agents {
             return Err(why);
         }
         let store = self.0.store.clone().ok_or(NO_STORE)?;
-        let mut config = self.0.config.current();
-        config.check_agent()?;
+        let mut settings = self.0.settings.current();
+        settings.check()?;
         let picked = self.pick(
-            &config,
+            &settings,
             provider.as_deref(),
             model.as_deref(),
             effort.as_deref(),
@@ -428,7 +428,7 @@ impl Agents {
         let context = Context {
             passes: Arc::clone(&passes),
             stopping: Arc::clone(&stopping),
-            ..self.context(&config, picked, &folder, project_dir(&store, &folder))?
+            ..self.context(&settings, picked, &folder, project_dir(&store, &folder))?
         };
         let id = self.next_id().to_string();
         let run = Prompt::new(
@@ -466,17 +466,17 @@ impl Agents {
         Ok(json!({ "run": id }))
     }
 
-    // The provider a prompt runs, `named` or the config's or the first ready,
-    // with `model` and `effort` or the config's for it.
+    // The provider a prompt runs, `named` or the settings' or the first ready,
+    // with `model` and `effort` or the settings' for it.
     fn pick(
         &self,
-        config: &ToolConfig,
+        settings: &ToolSettings,
         named: Option<&str>,
         model: Option<&str>,
         effort: Option<&str>,
     ) -> Result<Picked, String> {
-        let surveyed = self.0.finder.survey(config);
-        let named = named.or(config.agent.as_deref());
+        let surveyed = self.0.finder.survey(settings);
+        let named = named.or(settings.agent.as_deref());
         if let Some(id) = named
             && provider::provider(id).is_none()
         {
@@ -505,9 +505,9 @@ impl Agents {
                 ));
             }
         }
-        let settings = config.agent_settings(provider.id);
-        let model = model.and_then(unblank).or(settings.model);
-        let effort = effort.and_then(unblank).or(settings.effort);
+        let own = settings.agent_settings(provider.id);
+        let model = model.and_then(unblank).or(own.model);
+        let effort = effort.and_then(unblank).or(own.effort);
         if let Some(effort) = &effort
             && !provider.efforts.contains(&effort.as_str())
         {
@@ -526,10 +526,10 @@ impl Agents {
     }
 
     // What a prompt in `folder`, whose runs are kept in `dir`, needs to run
-    // `picked` as `config` says.
+    // `picked` as `settings` say.
     fn context(
         &self,
-        config: &ToolConfig,
+        settings: &ToolSettings,
         picked: Picked,
         folder: &Path,
         dir: PathBuf,
@@ -540,7 +540,14 @@ impl Agents {
         let grant = {
             let agents = self.clone();
             let (folder, scope) = (folder.to_path_buf(), scope.clone());
-            Box::new(move |task: &str, ask: &Ask| agents.0.claims.grant(&folder, task, ask, &scope))
+            let write_gitignore = settings.write_gitignore;
+            Box::new(move |task: &str, ask: &Ask| {
+                let granted = agents.0.claims.grant(&folder, task, ask, &scope)?;
+                if granted.started && write_gitignore {
+                    ignore_generated(&folder);
+                }
+                Ok(granted)
+            })
         };
         let release = {
             let agents = self.clone();
@@ -557,10 +564,10 @@ impl Agents {
             scope,
             tools_url: self.0.tools_url.clone(),
             passes: Arc::default(),
-            budget_usd: config.agent_budget_usd,
+            budget_usd: settings.agent_budget_usd,
             model: picked.model,
             effort: picked.effort,
-            workers: usize::from(config.agent_workers),
+            workers: usize::from(settings.agent_workers),
             worker_system: brief::system(
                 &crate::command::web_skill(WebRole::Worker),
                 &decisions,
@@ -937,6 +944,14 @@ fn parse<T: serde::de::DeserializeOwned>(params: &Value) -> Result<T, String> {
     serde_json::from_value(params.clone()).map_err(|e| e.to_string())
 }
 
+// Leave out of git what the tools write in the new project at `folder`. The
+// project is as good without it, so a failure is only logged.
+fn ignore_generated(folder: &Path) {
+    if let Err(e) = crate::command::write_gitignore(folder) {
+        tracing::warn!("{} was given no .gitignore: {e}", folder.display());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -962,7 +977,7 @@ mod tests {
         login: |_, _| locate::Login::Out,
     };
 
-    // Every program, where the config says or at a made-up path, signed in
+    // Every program, where the settings say or at a made-up path, signed in
     // but for Claude Code.
     const EVERYWHERE: Finder = Finder {
         find: |provider, path| {
@@ -988,10 +1003,10 @@ mod tests {
         let host = FakeHost::default();
         let feed = Feed::default();
         let projects = Projects::new([project.path().to_path_buf()]);
-        let config = Arc::new(LiveConfig::new(ToolConfig::default(), None));
+        let settings = Arc::new(LiveSettings::new(ToolSettings::default(), None));
         let agents = Agents::new(
             feed.clone(),
-            config,
+            settings,
             projects,
             8777,
             Some(store.path().to_path_buf()),
@@ -1031,6 +1046,20 @@ mod tests {
         run.close(2, true);
         History::at(dir).save(&run.view(), &folder).unwrap();
         run.view()
+    }
+
+    // What agents spend and how many run is the person's say alone.
+    #[test]
+    fn a_projects_file_changes_nothing_for_agents() {
+        let fixture = fixture();
+        let file = r#"{"agent_workers":3,"agent_budget_usd":500}"#;
+        fixture.project.write(".concinnity/settings.json", file);
+        let asked = json!({ "folder": fixture.project.path().to_string_lossy() });
+        let status = call(&fixture.agents, "agent/status", &asked).unwrap();
+        assert_eq!(
+            (&status["workers"], &status["problem"]),
+            (&json!(2), &Value::Null)
+        );
     }
 
     #[test]
@@ -1344,17 +1373,17 @@ while read more; do :; done
             .store
             .write("agent.sh", STAND_IN.replace("STORE", &store));
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let settings = crate::config::AgentSettings {
+        let own = crate::settings::AgentSettings {
             path: Some(program),
             ..Default::default()
         };
-        let config = ToolConfig {
+        let settings = ToolSettings {
             agent: Some("claude".into()),
-            agents: [("claude".to_string(), settings)].into(),
-            ..ToolConfig::default()
+            agents: [("claude".to_string(), own)].into(),
+            ..ToolSettings::default()
         };
         let agents = Agents(Arc::new(Shared {
-            config: Arc::new(LiveConfig::new(config, None)),
+            settings: Arc::new(LiveSettings::new(settings, None)),
             finder: Finder {
                 find: |_, path| {
                     Some(locate::Found {

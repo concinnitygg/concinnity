@@ -21,8 +21,8 @@ pub(in crate::api) enum Event<'a> {
         message: &'a str,
         at: u64,
     },
-    /// The tool's config changed.
-    Config { values: Value },
+    /// The tool's settings changed.
+    Settings { values: Value },
     /// The project folders sessions may open changed.
     Projects { folders: &'a [String] },
     /// A long task's status line, for people. Every line of one task carries
@@ -40,12 +40,12 @@ pub(in crate::api) enum Event<'a> {
 }
 
 impl Event<'_> {
-    /// Whether this reports the session, the config or the projects, which
+    /// Whether this reports the session, the settings or the projects, which
     /// the page also reads itself.
     pub(in crate::api) fn reports_state(&self) -> bool {
         matches!(
             self,
-            Self::Session { .. } | Self::Config { .. } | Self::Projects { .. }
+            Self::Session { .. } | Self::Settings { .. } | Self::Projects { .. }
         )
     }
 }

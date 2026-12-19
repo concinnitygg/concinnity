@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 
 use crate::api::queue::EngineEnd;
 use crate::api::state::{
-    AssetEntry, BudgetMemory, BudgetSnapshot, BudgetThreads, CameraSnapshot, PressureSnapshot,
-    WorldSnapshot,
+    AssetEntry, BudgetMemory, BudgetSnapshot, BudgetThreads, CameraSnapshot, Capped,
+    PressureSnapshot, WorldSnapshot,
 };
 use crate::api::verbs::camera::{self, CameraMotion};
 use crate::frame_hook::FrameHook;
@@ -164,6 +164,7 @@ impl FrameHook for ApiHook {
                 },
             });
         }
+        state.capped = Capped::of(world);
         // Opportunistically pick up the shader-reload flag the backend exposes
         // (Some only under `cn run -f` on hot-reload backends); once captured,
         // the `reload-shaders` verb can fire the flag. The backend sits in

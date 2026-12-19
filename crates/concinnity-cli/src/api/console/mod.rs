@@ -1,14 +1,14 @@
 //! What the page asks the server beside the tools: the server itself, the
-//! machine it runs on, the tool's config, the project folders sessions may
+//! machine it runs on, the tool's settings, the project folders sessions may
 //! open, the applications in each and the prompt's runs. MCP clients never
 //! reach these, so an agent cannot change what it is allowed.
 //!
-//!   config  the tool's config, kept in its file and applied as it changes
-//!   host    the machine: its OS, CPU, memory and GPU
+//!   settings  the tool's settings, kept in their files and applied as they change
+//!   host      the machine: its OS, CPU, memory and GPU
 
 mod apps;
-pub(in crate::api) mod config;
 mod host;
+pub(in crate::api) mod settings;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,12 +19,15 @@ use super::agent::Agents;
 use super::feed::{Event, Feed, now};
 use super::host::projects::{Grant, Projects};
 use super::transport::server::Methods;
-use crate::config::ToolConfig;
-use config::LiveConfig;
+use crate::settings::ToolSettings;
+use settings::LiveSettings;
+
+// The scope of the person's own settings, beside a project's folder.
+const ALL_PROJECTS: &str = "all";
 
 /// The page's own methods.
 pub(in crate::api) struct Console {
-    config: Arc<LiveConfig>,
+    settings: Arc<LiveSettings>,
     projects: Projects,
     feed: Feed,
     // The folder the server started in.
@@ -36,14 +39,14 @@ pub(in crate::api) struct Console {
 
 impl Console {
     pub(in crate::api) fn new(
-        config: Arc<LiveConfig>,
+        settings: Arc<LiveSettings>,
         projects: Projects,
         feed: Feed,
         folder: PathBuf,
         agents: Agents,
     ) -> Self {
         Self {
-            config,
+            settings,
             projects,
             feed,
             folder,
@@ -60,43 +63,74 @@ impl Console {
         })
     }
 
-    // The config changed, with the folders it lists that cannot be opened now.
-    fn set_config(&self, params: &Value) -> Result<Value, String> {
-        // Applied under the config's lock, so concurrent changes apply in the
+    // The settings a form asks for: the person's, or a project's over them.
+    fn get_settings(&self, params: &Value) -> Result<Value, String> {
+        match self.scope(params)? {
+            None => Ok(self.settings.describe()),
+            Some(folder) => self.settings.describe_project(&folder),
+        }
+    }
+
+    // The project whose settings `params` name, `None` for the person's own,
+    // which hold for all projects.
+    fn scope(&self, params: &Value) -> Result<Option<PathBuf>, String> {
+        match params["scope"].as_str() {
+            None | Some(ALL_PROJECTS) => Ok(None),
+            Some(folder) => self.projects.admitted(folder).map(Some),
+        }
+    }
+
+    // Change the settings of the scope `params` name. The person's say which
+    // of the folders they list cannot be opened now.
+    fn set_settings(&self, params: &Value) -> Result<Value, String> {
+        let reset: Vec<String> = match &params["reset"] {
+            Value::Null => Vec::new(),
+            names => serde_json::from_value(names.clone()).map_err(|e| e.to_string())?,
+        };
+        if let Some(folder) = self.scope(params)? {
+            return self
+                .settings
+                .change_project(&folder, &params["values"], &reset);
+        }
+        if !reset.is_empty() {
+            return Err("only a project's settings are reset".to_string());
+        }
+        // Applied under the settings' lock, so concurrent changes apply in the
         // order they are kept.
         let mut inactive = Vec::new();
-        let config = self.config.change(&params["values"], |config| {
-            self.publish(config);
-            inactive = self.apply_projects(config);
+        let settings = self.settings.change(&params["values"], |settings| {
+            self.publish(settings);
+            inactive = self.apply_projects(settings);
         })?;
         Ok(json!({
-            "values": serde_json::to_value(&config).map_err(|e| e.to_string())?,
+            "values": serde_json::to_value(&settings).map_err(|e| e.to_string())?,
             "inactive": inactive,
         }))
     }
 
-    // Take one folder out of the config's projects, as the config is now, so
+    // Take one folder out of the settings' projects, as they are now, so
     // a removal made from an older list leaves every other folder alone.
     fn remove_project(&self, params: &Value) -> Result<Value, String> {
         let folder = params["folder"]
             .as_str()
             .ok_or("projects/remove needs a folder")?;
-        self.config.forget(Path::new(folder), |config, changed| {
-            if changed {
-                self.publish(config);
-                self.apply_projects(config);
-            }
-        })?;
+        self.settings
+            .forget(Path::new(folder), |settings, changed| {
+                if changed {
+                    self.publish(settings);
+                    self.apply_projects(settings);
+                }
+            })?;
         Ok(folders(&self.projects))
     }
 
-    // Let sessions open the folders `config` lists, telling the page when that
+    // Let sessions open the folders `settings` list, telling the page when that
     // changes them, and return the listed ones that cannot be opened now.
-    fn apply_projects(&self, config: &ToolConfig) -> Vec<String> {
-        if self.projects.configure(&config.projects) {
+    fn apply_projects(&self, settings: &ToolSettings) -> Vec<String> {
+        if self.projects.configure(&settings.projects) {
             announce(&self.feed, &self.projects);
         }
-        config
+        settings
             .projects
             .iter()
             .filter(|folder| !self.projects.admits(folder))
@@ -108,22 +142,22 @@ impl Console {
         let folder = params["folder"]
             .as_str()
             .ok_or("projects/add needs a folder")?;
-        let folder = config::folder(Path::new(folder))?;
+        let folder = settings::folder(Path::new(folder))?;
         // Kept first, so a folder the server cannot keep is not opened either,
-        // and opened under the config's lock as `set_config` applies a change.
+        // and opened under the settings' lock as `set_settings` applies a change.
         let mut added = Ok(false);
-        self.config.remember(&folder, |config, changed| {
+        self.settings.remember(&folder, |settings, changed| {
             if changed {
-                self.publish(config);
+                self.publish(settings);
             }
-            added = self.projects.add(&folder, Grant::Config);
+            added = self.projects.add(&folder, Grant::Settings);
             if matches!(added, Ok(true)) {
                 announce(&self.feed, &self.projects);
             }
         })?;
         added.map_err(|e| {
             format!(
-                "{} is kept in the config but cannot be opened: {e}",
+                "{} is kept in the settings but cannot be opened: {e}",
                 folder.display()
             )
         })?;
@@ -133,10 +167,10 @@ impl Console {
         }))
     }
 
-    // Tell the page the config is now `config`.
-    fn publish(&self, config: &ToolConfig) {
-        if let Ok(values) = serde_json::to_value(config) {
-            self.feed.publish(&Event::Config { values });
+    // Tell the page the settings are now `settings`.
+    fn publish(&self, settings: &ToolSettings) {
+        if let Ok(values) = serde_json::to_value(settings) {
+            self.feed.publish(&Event::Settings { values });
         }
     }
 }
@@ -147,8 +181,8 @@ impl Methods for Console {
             "server/info" => Ok(self.info()),
             "host/info" => Ok(host::info()),
             "feed/state-seq" => Ok(json!(self.feed.state_seq())),
-            "config/get" => Ok(self.config.describe()),
-            "config/set" => self.set_config(params),
+            "settings/get" => self.get_settings(params),
+            "settings/set" => self.set_settings(params),
             "projects/list" => Ok(folders(&self.projects)),
             "projects/add" => self.add_project(params),
             "projects/remove" => self.remove_project(params),
@@ -186,7 +220,7 @@ mod tests {
 
     use super::super::agent::sessions::Sessions;
     use super::*;
-    use crate::config::{FILE, ToolConfig};
+    use crate::settings::{FILE, ToolSettings};
 
     struct Fixture {
         console: Console,
@@ -198,24 +232,24 @@ mod tests {
         kept(true)
     }
 
-    // A console whose config is kept in a file when `kept`.
+    // A console whose settings are kept in a file when `kept`.
     fn kept(kept: bool) -> Fixture {
         let dir = TempTree::new();
         dir.write("home/app.jsonl", b"");
         dir.write("arena/app.jsonl", b"");
         let feed = Feed::default();
         let path = kept.then(|| dir.join(FILE));
-        let config = Arc::new(LiveConfig::new(ToolConfig::default(), path));
+        let settings = Arc::new(LiveSettings::new(ToolSettings::default(), path));
         let projects = Projects::new([dir.join("home")]);
         let agents = Agents::new(
             feed.clone(),
-            Arc::clone(&config),
+            Arc::clone(&settings),
             projects.clone(),
             0,
             None,
             Sessions::none(),
         );
-        let console = Console::new(config, projects, feed.clone(), dir.join("home"), agents);
+        let console = Console::new(settings, projects, feed.clone(), dir.join("home"), agents);
         Fixture { console, feed, dir }
     }
 
@@ -267,9 +301,9 @@ mod tests {
         assert_eq!(listed["folders"].as_array().unwrap().len(), 2);
         let canonical = arena.canonicalize().unwrap();
         assert_eq!(listed["folder"], canonical.to_string_lossy().as_ref());
-        let kept = ToolConfig::load_named(&fixture.dir.join(FILE)).unwrap();
+        let kept = ToolSettings::load_named(&fixture.dir.join(FILE)).unwrap();
         assert_eq!(kept.projects, [arena.canonicalize().unwrap()]);
-        assert_eq!(fixture.kinds(), [r#""config""#, r#""projects""#]);
+        assert_eq!(fixture.kinds(), [r#""settings""#, r#""projects""#]);
 
         let missing = json!({ "folder": fixture.dir.join("missing").to_string_lossy() });
         assert!(fixture.ask("projects/add", &missing).is_err());
@@ -277,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn a_project_the_config_cannot_keep_is_not_opened() {
+    fn a_project_the_settings_cannot_keep_is_not_opened() {
         let fixture = kept(false);
         let arena = json!({ "folder": fixture.dir.join("arena").to_string_lossy() });
         assert!(fixture.ask("projects/add", &arena).is_err());
@@ -286,21 +320,54 @@ mod tests {
     }
 
     #[test]
-    fn a_config_change_is_kept_and_announced() {
+    fn a_settings_change_is_kept_and_announced() {
         let fixture = fixture();
         let changed = fixture
-            .ask("config/set", &json!({ "values": { "mcp": false } }))
+            .ask("settings/set", &json!({ "values": { "mcp": false } }))
             .unwrap();
         assert_eq!(changed["values"]["mcp"], false);
         assert_eq!(changed["inactive"], json!([]));
-        assert!(!fixture.console.config.admits_mcp());
-        assert_eq!(fixture.kinds(), [r#""config""#]);
-        let refused = fixture.ask("config/set", &json!({ "values": { "mcp": "no" } }));
+        assert!(!fixture.console.settings.admits_mcp());
+        assert_eq!(fixture.kinds(), [r#""settings""#]);
+        let refused = fixture.ask("settings/set", &json!({ "values": { "mcp": "no" } }));
         assert!(refused.is_err());
     }
 
     #[test]
-    fn a_project_the_config_drops_is_closed_at_once() {
+    fn a_projects_settings_are_its_own() {
+        let fixture = fixture();
+        let home = fixture.dir.join("home").to_string_lossy().into_owned();
+        let set = fixture
+            .ask(
+                "settings/set",
+                &json!({ "scope": home, "values": { "hud": false } }),
+            )
+            .unwrap();
+        assert_eq!(set["overridden"], json!(["hud"]));
+        assert!(fixture.kinds().is_empty(), "the person's are unchanged");
+        let get = |scope: &str| {
+            fixture
+                .ask("settings/get", &json!({ "scope": scope }))
+                .unwrap()
+        };
+        assert_eq!(get(&home)["values"]["hud"], false);
+        assert_eq!(get(ALL_PROJECTS)["values"]["hud"], true);
+
+        fixture
+            .ask("settings/set", &json!({ "scope": home, "reset": ["hud"] }))
+            .unwrap();
+        assert_eq!(get(&home)["values"]["hud"], true);
+        let arena = fixture.dir.join("arena").to_string_lossy().into_owned();
+        for refused in [
+            json!({ "scope": arena, "values": { "hud": false } }),
+            json!({ "scope": "all", "reset": ["hud"] }),
+        ] {
+            assert!(fixture.ask("settings/set", &refused).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_project_the_settings_drops_is_closed_at_once() {
         let fixture = fixture();
         let arena = fixture.dir.join("arena");
         fixture
@@ -310,22 +377,22 @@ mod tests {
             )
             .unwrap();
         fixture
-            .ask("config/set", &json!({ "values": { "projects": [] } }))
+            .ask("settings/set", &json!({ "values": { "projects": [] } }))
             .unwrap();
         assert!(!fixture.console.projects.admits(&arena));
         assert!(fixture.console.projects.admits(&fixture.dir.join("home")));
         assert_eq!(
             fixture.kinds(),
             [
-                r#""config""#,
+                r#""settings""#,
                 r#""projects""#,
-                r#""config""#,
+                r#""settings""#,
                 r#""projects""#
             ]
         );
     }
 
-    // Each removal takes its own folder out of the config as it is now, so
+    // Each removal takes its own folder out of the settings as they are now, so
     // two made from the same older list both hold.
     #[test]
     fn removing_a_project_leaves_the_others() {
@@ -347,7 +414,7 @@ mod tests {
                 .ask("projects/remove", &json!({ "folder": folder }))
                 .unwrap();
         }
-        let kept = ToolConfig::load_named(&fixture.dir.join(FILE)).unwrap();
+        let kept = ToolSettings::load_named(&fixture.dir.join(FILE)).unwrap();
         assert!(kept.projects.is_empty());
         assert!(!fixture.console.projects.admits(&fixture.dir.join("arena")));
         assert!(
@@ -371,7 +438,7 @@ mod tests {
         let kept = gone.canonicalize().unwrap();
         std::fs::remove_dir(&gone).unwrap();
         let changed = fixture
-            .ask("config/set", &json!({ "values": { "mcp": false } }))
+            .ask("settings/set", &json!({ "values": { "mcp": false } }))
             .unwrap();
         assert_eq!(changed["values"]["mcp"], false);
         assert_eq!(changed["values"]["projects"].as_array().unwrap().len(), 1);
@@ -394,7 +461,7 @@ mod tests {
         let fixture = fixture();
         assert_eq!(fixture.ask("feed/state-seq", &Value::Null).unwrap(), 0);
         fixture
-            .ask("config/set", &json!({ "values": { "mcp": false } }))
+            .ask("settings/set", &json!({ "values": { "mcp": false } }))
             .unwrap();
         assert_eq!(fixture.ask("feed/state-seq", &Value::Null).unwrap(), 1);
     }

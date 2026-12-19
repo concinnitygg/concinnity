@@ -129,7 +129,15 @@ fn serve<R, W>(
                         while stopped.recv_timeout(HEARTBEAT) == Err(RecvTimeoutError::Timeout) {
                             let frame = driver.frames_drawn();
                             let errors = driver.errors();
-                            tell(output, &Notice::Heartbeat { frame, errors });
+                            let capped = driver.capped();
+                            tell(
+                                output,
+                                &Notice::Heartbeat {
+                                    frame,
+                                    errors,
+                                    capped,
+                                },
+                            );
                         }
                     });
                     let done = running.serve();

@@ -80,6 +80,7 @@ impl Project {
     fn cn(&self, args: &[&str]) -> Output {
         Command::new(BIN)
             .args(args)
+            .envs(per_user(self.path()))
             .current_dir(self.path())
             .output()
             .expect("spawn cn binary")
@@ -196,7 +197,7 @@ fn quiet_keeps_a_commands_own_output() {
 }
 
 // Every per-user folder a platform names, pointed at `dir`, so a run sees no
-// GPU lock, server record or config of this machine's.
+// GPU lock, server record or settings of this machine's.
 fn per_user(dir: &Path) -> [(&'static str, &Path); 4] {
     ["HOME", "XDG_DATA_HOME", "USERPROFILE", "LOCALAPPDATA"].map(|key| (key, dir))
 }
@@ -756,12 +757,19 @@ fn export_rejects_a_foreign_platform() {
 // Export builds the application and writes the player beside its data, as a
 // bundle and a zip of it. It skips the shader precompile, which
 // `the_shipped_file_holds_every_planned_web_program` in concinnity-device covers.
+// The project's settings say where it goes, and one that is not a project's to
+// set is ignored with a warning.
 #[test]
 fn export_packages_the_player_beside_the_built_data() {
     let project = Project::with_app(HELLO_APP);
-    let out = project.cn(&["export", "--out", "dist", "--no-shaders"]);
+    project.write(
+        ".concinnity/settings.json",
+        r#"{"export_dir":"packed","port":9000}"#,
+    );
+    let out = project.cn(&["export", "--no-shaders"]);
     expect_ok(&out, "cn export");
-    let dist = project.path().join("dist");
+    assert!(stderr(&out).contains("ignored port"), "{}", stderr(&out));
+    let dist = project.path().join("packed");
     let (player, data) = if cfg!(target_os = "macos") {
         let contents = dist.join("Hello.app/Contents");
         (

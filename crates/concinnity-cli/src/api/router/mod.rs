@@ -31,7 +31,7 @@ use token::Token;
 
 use super::agent::{AGENT_PATH, Agents};
 use super::console::announce;
-use super::console::config::LiveConfig;
+use super::console::settings::LiveSettings;
 use super::feed::Feed;
 use super::host::projects::{Grant, Projects};
 use super::transport::http::read_body;
@@ -84,8 +84,8 @@ pub(in crate::api) struct Services<E> {
     /// The tools and the page's own methods, for the page.
     pub(in crate::api) console: Server<E>,
     pub(in crate::api) feed: Feed,
-    /// Whether MCP clients are admitted, among the rest of the tool's config.
-    pub(in crate::api) config: Arc<LiveConfig>,
+    /// Whether MCP clients are admitted, among the rest of the tool's settings.
+    pub(in crate::api) settings: Arc<LiveSettings>,
     pub(in crate::api) projects: Projects,
     pub(in crate::api) page: Arc<dyn Page>,
     /// The page's prompt, whose live agents reach their tools here.
@@ -109,14 +109,17 @@ impl Page for NoPage {
 #[cfg(test)]
 impl<E> Services<E> {
     /// `mcp` and `console` with MCP admitted, no folder known, and the default
-    /// config kept nowhere.
+    /// settings kept nowhere.
     pub(in crate::api) fn admitting(mcp: Server<E>, console: Server<E>) -> Self {
         let feed = Feed::default();
-        let config = Arc::new(LiveConfig::new(crate::config::ToolConfig::default(), None));
+        let settings = Arc::new(LiveSettings::new(
+            crate::settings::ToolSettings::default(),
+            None,
+        ));
         let projects = Projects::default();
         let agents = Agents::new(
             feed.clone(),
-            Arc::clone(&config),
+            Arc::clone(&settings),
             projects.clone(),
             0,
             None,
@@ -127,7 +130,7 @@ impl<E> Services<E> {
             console,
             agents,
             feed,
-            config,
+            settings,
             projects,
             page: Arc::new(NoPage),
         }
@@ -198,7 +201,8 @@ impl<E: Executor> Router<E> {
                 // Held until the file is in, so no prompt or undo overlaps it.
                 let landing = self.services.agents.uploading();
                 let busy = landing.as_ref().err().copied();
-                upload::serve(&head, &self.services.projects, busy, input, output)
+                let ignore = self.services.settings.current().write_gitignore;
+                upload::serve(&head, &self.services.projects, busy, ignore, input, output)
             }
             _ if head.method == "GET" => {
                 events::serve(&self.services.feed, "", events::KEEP_ALIVE, output)
@@ -316,12 +320,12 @@ impl<E: Executor> Router<E> {
                 }
             }
         }
-        if !self.services.config.admits_mcp() {
+        if !self.services.settings.admits_mcp() {
             return write_text(
                 output,
                 403,
                 proven,
-                "MCP is turned off in the tool's config",
+                "MCP is turned off in the tool's settings",
             );
         }
         if head.method != "POST" {
@@ -345,7 +349,7 @@ mod tests {
     use super::super::transport::tools::text_result;
     use super::token::Secrets;
     use super::*;
-    use crate::config::ToolConfig;
+    use crate::settings::ToolSettings;
 
     struct Always;
 
@@ -389,23 +393,23 @@ mod tests {
         let secrets = Secrets::generate().unwrap();
         let projects = Projects::default();
         let feed = Feed::default();
-        let config = Arc::new(LiveConfig::new(
-            ToolConfig {
+        let settings = Arc::new(LiveSettings::new(
+            ToolSettings {
                 mcp: mcp_on,
-                ..ToolConfig::default()
+                ..ToolSettings::default()
             },
             None,
         ));
         let agents = Agents::new(
             feed.clone(),
-            Arc::clone(&config),
+            Arc::clone(&settings),
             projects.clone(),
             8777,
             None,
             Sessions::none(),
         );
         let console = Console::new(
-            Arc::clone(&config),
+            Arc::clone(&settings),
             projects.clone(),
             feed.clone(),
             "/home".into(),
@@ -417,7 +421,7 @@ mod tests {
             mcp: Server::new(tools(), Always),
             console: Server::new(tools(), Always).with_methods(console),
             feed,
-            config,
+            settings,
             projects: projects.clone(),
             page: Arc::new(shown.clone()),
             agents,
@@ -609,7 +613,7 @@ mod tests {
     fn the_page_needs_its_own_token_and_mcp_the_clients() {
         let fixture = fixture(false);
         let set =
-            r#"{"jsonrpc":"2.0","id":1,"method":"config/set","params":{"values":{"mcp":true}}}"#;
+            r#"{"jsonrpc":"2.0","id":1,"method":"settings/set","params":{"values":{"mcp":true}}}"#;
         for headers in [String::new(), fixture.bearer()] {
             let response = fixture.post_to(API_PATH, &headers, set);
             assert_eq!(status(&response), "401", "{response}");
@@ -618,7 +622,7 @@ mod tests {
             ));
             assert_eq!(status(&events), "401", "{events}");
         }
-        assert!(!fixture.router.services.config.admits_mcp());
+        assert!(!fixture.router.services.settings.admits_mcp());
         let response = fixture.post(&fixture.page());
         assert_eq!(status(&response), "401", "{response}");
         assert!(!fixture.proven(&response), "{response}");

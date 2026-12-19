@@ -1,55 +1,66 @@
-// One setting of the tool's config, as the server declares it, with the input
-// that edits it.
+// One of the tool's settings, as the server declares it, with the input that
+// edits it.
 
 import { useState } from "react";
 import { nextStep, standing, stepDone, withSetting, type AgentSettings, type Provider } from "../state/agent";
+import type { Field, Standing } from "../state/settings";
 
-// The highest port.
+// The highest port, and the most a limit can be.
 const PORTS = 65535;
-
-// One setting, as the server declares it.
-export interface Field {
-  name: string;
-  label: string;
-  description: string;
-  kind:
-    | { type: "flag" }
-    | { type: "port" }
-    | { type: "usd" }
-    // A whole number from 1 to `most`.
-    | { type: "count"; most: number }
-    // Where each agent program is, by its id.
-    | { type: "programs" };
-  // Whether a running server takes a change at once.
-  live: boolean;
-  // Which part of the settings page shows it.
-  section: "general" | "vendor" | "agent";
-}
+const MOST = 2 ** 32 - 1;
 
 export function FieldRow({
   field,
   value,
+  standing,
+  note,
   providers,
   onRecheck,
   onChange,
+  onReset,
 }: {
   field: Field;
   value: unknown;
+  // Whether the form's scope may set it, and whether it does.
+  standing: Standing;
+  // What else to say of its value.
+  note: string | null;
   // The agent programs the server knows, for a field of them, and how to
   // look for them again.
   providers: Provider[];
   onRecheck?: () => void;
   onChange: (value: unknown) => void;
+  onReset: () => void;
 }) {
   const { kind } = field;
+  const disabled = standing === "user-only";
+  const text = (
+    <div className="field-text">
+      <div className="field-label">
+        {field.label}
+        {standing === "overridden" && (
+          <>
+            <span className="chip chip-accent">Set for this project</span>
+            <button type="button" className="field-reset" aria-label={`Reset ${field.label}`} onClick={onReset}>
+              Reset
+            </button>
+          </>
+        )}
+        {disabled && <span className="chip chip-off">Applies to all projects</span>}
+      </div>
+      <div className="muted">
+        <Prose text={field.description} />
+        {!field.live && " Takes effect when the server next starts."}
+      </div>
+      {note && <div className="field-note">{note}</div>}
+    </div>
+  );
+  const className = disabled ? "field is-disabled" : "field";
   if (kind.type === "programs") {
     return (
-      <div className="field field-programs">
-        <div className="field-text">
-          <div className="field-label">{field.label}</div>
-          <div className="muted">{field.description}</div>
-        </div>
-        <Programs label={field.label} value={value} providers={providers} onChange={onChange} />
+      <div className={`${className} field-programs`}>
+        {text}
+        <Programs label={field.label} value={value} providers={providers} disabled={disabled} onChange={onChange} />
         {providers.length > 0 && onRecheck && (
           <button type="button" className="programs-recheck" onClick={onRecheck}>
             Check again
@@ -59,33 +70,33 @@ export function FieldRow({
     );
   }
   return (
-    <div className="field">
-      <div className="field-text">
-        <div className="field-label">{field.label}</div>
-        <div className="muted">
-          {field.description}
-          {!field.live && " Takes effect when the server next starts."}
-        </div>
-      </div>
-      <FieldInput label={field.label} kind={kind} value={value} onChange={onChange} />
+    <div className={className}>
+      {text}
+      <FieldInput field={field} value={value} disabled={disabled} onChange={onChange} />
     </div>
   );
 }
 
+// `text` with what it has in backquotes as code.
+function Prose({ text }: { text: string }) {
+  return text.split("`").map((part, i) => (i % 2 === 1 ? <code key={i}>{part}</code> : part));
+}
+
 function FieldInput({
-  label,
-  kind,
+  field,
   value,
+  disabled,
   onChange,
 }: {
-  label: string;
-  kind: Exclude<Field["kind"], { type: "programs" }>;
+  field: Field;
   value: unknown;
+  disabled: boolean;
   onChange: (value: unknown) => void;
 }) {
+  const { kind, label, unset } = field;
   // A value changed elsewhere starts its input afresh.
   const key = String(value);
-  const number = { label, value: Number(value), onChange };
+  const number = { label, disabled, value: typeof value === "number" ? value : null, onChange };
   switch (kind.type) {
     case "count":
       return <NumberInput key={key} {...number} min={1} max={kind.most} step={1} accepts={wholeTo(kind.most)} />;
@@ -95,6 +106,7 @@ function FieldInput({
           type="checkbox"
           className="switch"
           aria-label={label}
+          disabled={disabled}
           checked={value === true}
           onChange={(e) => onChange(e.target.checked)}
         />
@@ -103,6 +115,53 @@ function FieldInput({
       return <NumberInput key={key} {...number} min={1} max={PORTS} step={1} accepts={wholeTo(PORTS)} />;
     case "usd":
       return <NumberInput key={key} {...number} min={0.01} step={0.5} accepts={aboveZero} />;
+    case "limit":
+      return (
+        <span className="field-limit">
+          At most
+          <NumberInput key={key} {...number} min={1} max={MOST} step={1} unset={unset} accepts={wholeTo(MOST)} />
+          {kind.unit}
+        </span>
+      );
+    case "choice":
+    case "switch": {
+      const options =
+        kind.type === "choice"
+          ? kind.options
+          : [
+              { value: "true", label: "On" },
+              { value: "false", label: "Off" },
+            ];
+      const chosen = (text: string) => (text === "" ? null : kind.type === "switch" ? text === "true" : text);
+      return (
+        <select
+          aria-label={label}
+          disabled={disabled}
+          value={value === null || value === undefined ? "" : String(value)}
+          onChange={(e) => onChange(chosen(e.target.value))}
+        >
+          {unset && <option value="">{unset}</option>}
+          {options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      );
+    }
+    case "folder":
+      return (
+        <TextInput
+          key={key}
+          label={label}
+          disabled={disabled}
+          value={typeof value === "string" ? value : ""}
+          placeholder={unset}
+          onChange={onChange}
+        />
+      );
+    case "programs":
+      return null;
   }
 }
 
@@ -111,11 +170,13 @@ function TextInput({
   label,
   value,
   placeholder,
+  disabled,
   onChange,
 }: {
   label: string;
   value: string;
   placeholder: string;
+  disabled: boolean;
   onChange: (v: string | null) => void;
 }) {
   const [text, setText] = useState(value);
@@ -127,6 +188,7 @@ function TextInput({
     <input
       aria-label={label}
       className="field-line"
+      disabled={disabled}
       placeholder={placeholder}
       value={text}
       onChange={(e) => setText(e.target.value)}
@@ -143,11 +205,13 @@ function Programs({
   label,
   value,
   providers,
+  disabled,
   onChange,
 }: {
   label: string;
   value: unknown;
   providers: Provider[];
+  disabled: boolean;
   onChange: (value: unknown) => void;
 }) {
   const settings = (value ?? {}) as Record<string, AgentSettings>;
@@ -162,6 +226,7 @@ function Programs({
             label={`${label}: ${provider.name}`}
             value={settings[provider.id]?.path ?? ""}
             placeholder="Found on its own"
+            disabled={disabled}
             onChange={(path) => onChange(withSetting(settings, provider.id, "path", path))}
           />
           {nextStep(provider) !== null && (
@@ -185,28 +250,40 @@ const wholeTo = (most: number) => (n: number) => Number.isInteger(n) && n >= 1 &
 
 const aboveZero = (n: number) => Number.isFinite(n) && n > 0;
 
-// A number `accepts` takes, sent once the person leaves the field.
+// A number `accepts` takes, sent once the person leaves the field. One that may
+// be `unset` shows what that means, and clearing it unsets it.
 function NumberInput({
   label,
   value,
   min,
   max,
   step,
+  unset,
+  disabled,
   accepts,
   onChange,
 }: {
   label: string;
-  value: number;
+  value: number | null;
   min: number;
   max?: number;
   step: number;
+  unset?: string;
+  disabled: boolean;
   accepts: (n: number) => boolean;
   onChange: (v: unknown) => void;
 }) {
-  const [text, setText] = useState(String(value));
+  const kept = value === null ? "" : String(value);
+  const [text, setText] = useState(kept);
   const commit = () => {
-    const n = Number(text);
-    if (accepts(n) && n !== value) onChange(n);
+    const next = text.trim();
+    if (next === "" && unset) {
+      if (value !== null) onChange(null);
+    } else if (next !== "" && accepts(Number(next))) {
+      if (Number(next) !== value) onChange(Number(next));
+    } else {
+      setText(kept);
+    }
   };
   return (
     <input
@@ -215,6 +292,8 @@ function NumberInput({
       min={min}
       max={max}
       step={step}
+      disabled={disabled}
+      placeholder={unset}
       value={text}
       onChange={(e) => setText(e.target.value)}
       onBlur={commit}

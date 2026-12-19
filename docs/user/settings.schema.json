@@ -1,0 +1,209 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://concinnity.gg/docs/settings.schema.json",
+  "$comment": "Auto-generated - do not edit.",
+  "title": "Concinnity settings",
+  "description": "Settings for the cn tool, in the per-user settings.json or a project's .concinnity/settings.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The schema this file is checked against."
+    },
+    "port": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535,
+      "default": 8777,
+      "description": "The port the server listens on, or the next free one after it. Ignored in a project's file."
+    },
+    "mcp": {
+      "type": "boolean",
+      "default": true,
+      "description": "Admit MCP clients, such as an agent that runs `cn mcp`. Ignored in a project's file."
+    },
+    "open_browser": {
+      "type": "boolean",
+      "default": true,
+      "description": "Open the server's page when a bare `cn` starts the server. Ignored in a project's file."
+    },
+    "theme": {
+      "type": "string",
+      "enum": [
+        "system",
+        "light",
+        "dark"
+      ],
+      "default": "system",
+      "description": "How the server's page looks. Ignored in a project's file."
+    },
+    "write_gitignore": {
+      "type": "boolean",
+      "default": true,
+      "description": "Write a `.gitignore` for what the tools generate when `cn add`, an upload or an agent starts an application in a folder that has none. Ignored in a project's file."
+    },
+    "agents": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the program is."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model it runs."
+          },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How hard it thinks."
+          }
+        }
+      },
+      "default": {},
+      "description": "Where each agent program is. Leave one empty to look on `PATH` and where its installer puts it. Ignored in a project's file."
+    },
+    "agent": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null,
+      "description": "The id of the agent program the prompt runs, picked in the prompt bar. Ignored in a project's file."
+    },
+    "agent_budget_usd": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "default": 3.0,
+      "description": "The most one prompt's agents may spend together, in US dollars. Ignored in a project's file."
+    },
+    "agent_workers": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4,
+      "default": 2,
+      "description": "How many of a prompt's tasks may run at the same time, each with an agent of its own. Ignored in a project's file."
+    },
+    "window_mode": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "windowed",
+        "fullscreen",
+        "borderless",
+        null
+      ],
+      "default": null,
+      "description": "How an app's window opens when its `Window` names no `mode`. A choice saved in the app's own settings menu still wins. A default."
+    },
+    "hud": {
+      "type": "boolean",
+      "default": true,
+      "description": "Start with the stats HUD shown, in an app that has one and does not say itself. A default."
+    },
+    "graphics_api": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "metal",
+        "directx",
+        "vulkan",
+        null
+      ],
+      "default": null,
+      "description": "The graphics API apps render with, where this machine has it. A default."
+    },
+    "graphics_validation": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "default": null,
+      "description": "Run the graphics API's validation layer, which finds mistakes and slows frames down. A default."
+    },
+    "screenshots_dir": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null,
+      "description": "The folder screenshots are written to, relative to the project. A default."
+    },
+    "limit_fps": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "maximum": 4294967295,
+      "default": null,
+      "description": "The most frames a second an app draws. A benchmark is not held to it. A limit: the smaller of it and what the app asks for wins. A project's file can only lower yours."
+    },
+    "max_memory_mb": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "maximum": 4294967295,
+      "default": null,
+      "description": "The most memory an app aims to use, in mebibytes. It is a target the engine streams assets to stay under. A limit: the smaller of it and what the app asks for wins. A project's file can only lower yours."
+    },
+    "job_threads": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "maximum": 4294967295,
+      "default": null,
+      "description": "The most worker threads an app's job pool runs. A limit: the smaller of it and what the app asks for wins. A project's file can only lower yours."
+    },
+    "export_format": {
+      "type": "string",
+      "enum": [
+        "zip",
+        "dir"
+      ],
+      "default": "zip",
+      "description": "How `cn export` writes the app, unless `--format` says. A default."
+    },
+    "export_dir": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null,
+      "description": "The folder `cn export` writes to, relative to the project, unless `--out` says. A default."
+    },
+    "install_tools": {
+      "type": "boolean",
+      "default": true,
+      "description": "Download the pinned shader compiler when a session opened from the server's page needs it and this machine has none. Ignored in a project's file."
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "description": "The project folders sessions may open, beside the one the server started in. The page adds and removes them. Ignored in a project's file."
+    }
+  }
+}

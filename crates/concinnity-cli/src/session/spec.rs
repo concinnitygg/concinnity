@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use concinnity_engine::launch::LaunchArgs;
+use concinnity_engine::launch::{LaunchArgs, Preferences};
 use concinnity_runtime::runloop::{RunEnd, StopCause};
 
 /// What a session runs.
@@ -28,6 +28,8 @@ pub struct SessionSpec {
     pub window_size: Option<[u32; 2]>,
     /// What its launch asks of the run.
     pub launch: LaunchArgs,
+    /// What the person running it prefers, under its launch and the app.
+    pub preferences: Preferences,
     /// Whether frames draw freely, as a run's do, rather than only when the
     /// driver asks for them.
     pub play: bool,
@@ -44,6 +46,7 @@ impl SessionSpec {
             source,
             window_size: None,
             launch: LaunchArgs::NONE,
+            preferences: Preferences::default(),
             play: false,
             loading: false,
         }

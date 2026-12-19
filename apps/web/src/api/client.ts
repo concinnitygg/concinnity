@@ -38,10 +38,11 @@ export async function rpc<T>(method: string, params?: unknown): Promise<T> {
   return message.result as T;
 }
 
-// Change the config's `values`, and answer with all it holds then.
-export async function setConfig(values: Record<string, unknown>): Promise<{ config: Record<string, unknown> }> {
-  const changed = await rpc<{ values: Record<string, unknown> }>("config/set", { values });
-  return { config: changed.values };
+// Change the tool's settings for all projects to `values`, and answer with all
+// of them as they are then.
+export async function setSettings(values: Record<string, unknown>): Promise<{ settings: Record<string, unknown> }> {
+  const changed = await rpc<{ values: Record<string, unknown> }>("settings/set", { values });
+  return { settings: changed.values };
 }
 
 // A tool's reply: `ok`, then the tool's fields or its `error`.

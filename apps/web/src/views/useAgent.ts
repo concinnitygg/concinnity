@@ -3,7 +3,7 @@
 // them.
 
 import { useEffect, useState } from "react";
-import { rpc, setConfig } from "../api/client";
+import { rpc, setSettings } from "../api/client";
 import {
   blocked,
   isLive,
@@ -70,8 +70,8 @@ export function useAgent(folder: string | null): Agent {
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, act] = useAction<true>(setFailed);
   const [previewing, open] = useAction<true>(setFailed);
-  const picked = typeof state.config?.agent === "string" ? state.config.agent : null;
-  const settings = (state.config?.agents ?? {}) as ProgramSettings;
+  const picked = typeof state.settings?.agent === "string" ? state.settings.agent : null;
+  const settings = (state.settings?.agents ?? {}) as ProgramSettings;
   const paths = pathsKey(settings);
 
   useEffect(() => {
@@ -95,10 +95,10 @@ export function useAgent(folder: string | null): Agent {
   const provider = pickedProvider(status, picked);
   const chosen = provider ? (settings[provider.id] ?? {}) : {};
 
-  // Keep `values` in the config, showing why that failed.
+  // Keep `values` in the settings, showing why that failed.
   const keep = (values: Record<string, unknown>) => {
     setFailed(null);
-    know(() => setConfig(values)).catch((e: unknown) => setFailed(why(e)));
+    know(() => setSettings(values)).catch((e: unknown) => setFailed(why(e)));
   };
 
   // Call `method`, showing why it failed.

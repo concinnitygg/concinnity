@@ -1,4 +1,4 @@
-use super::LaunchArgs;
+use super::{LaunchArgs, Preferences};
 use crate::ecs::{Resources, World};
 use crate::gfx::view_modes::{ShowFlags, ViewMode};
 use crate::protocol::ViewOverrides;
@@ -19,12 +19,15 @@ pub struct LaunchRequest {
     /// What the launch's command and flags ask of the run. An app's own
     /// [`LaunchArgs`] resource, published before start, replaces these.
     pub args: LaunchArgs,
+    /// What the person running the app prefers, under the launch and the app.
+    pub preferences: Preferences,
 }
 
 impl LaunchRequest {
     /// Publish the request into `world` before it starts, with what it arms:
     /// the world's own [`LaunchArgs`] replace the request's, a benchmark run is
-    /// armed, and the view overrides are inserted.
+    /// armed, the view overrides are inserted, and the preferred defaults the
+    /// app leaves open are applied.
     pub fn publish(&mut self, world: &mut World) {
         if let Some(args) = world.remove_resource::<LaunchArgs>() {
             self.args = args;
@@ -36,9 +39,7 @@ impl LaunchRequest {
         if let Some(view) = self.view_overrides() {
             world.insert_resource(view);
         }
-        if self.args.hud == Some(false) {
-            world.insert_resource(crate::protocol::HudHidden(true));
-        }
+        self.preferences.apply(world, self.args.hud);
     }
 
     /// The view state the run starts with, or `None` for the shipping frame.

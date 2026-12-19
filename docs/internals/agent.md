@@ -186,8 +186,8 @@ the real files, so what the worker saves reaches an open preview by hot reload.
 A part a world has only one of, and the floor, are left out when the area has
 its own. The folder is hidden, so no agent may write it and the check, the
 outline and the journal pass it by. The first preview or look in a project
-creates `.concinnity/` at its top when it has none, which also marks that
-folder as a [root its files' paths resolve against](spec.md#53-file-paths).
+writes into `.concinnity/` at its top, which also marks that folder as a
+[root its files' paths resolve against](spec.md#53-file-paths).
 
 Beside it, `<area>.deps.jsonl` holds copies of the application's entries the
 areas reference, closed over what those reference (`stage/deps.rs`). A copy
@@ -294,17 +294,18 @@ the tasks before it did stays, for the prompt's Undo.
 
 ## Budget and stopping
 
-`agent_budget_usd` in the tool's config (default $3) is per prompt, and every
-agent's spend adds up to it. Each agent starts with a share of what is left
-as its own cap: the coordinator all of it, as no worker runs beside it, and a
-worker what is left over the workers that may yet run beside it (the free
-slots or the tasks left, whichever is fewer), in whole cents rounded down. A
-program that caps itself (`--max-budget-usd`) stops a turn that would pass it;
-one that does not, such as Codex, has its turn interrupted, then is killed.
-That is why the coordinator ends once its plan is in, rather than waiting idle
-to be woken: a replan starts a new coordinator, capped by what the workers left,
-where an idle one would still hold the cap it started with. No agent starts
-when less than $0.05 is left; the prompt fails for its budget instead.
+`agent_budget_usd` in the person's settings (default $3) is per prompt, and a
+project's file cannot set it. Every agent's spend adds up to it. Each agent
+starts with a share of what is left as its own cap: the coordinator all of it,
+as no worker runs beside it, and a worker what is left over the workers that may
+yet run beside it (the free slots or the tasks left, whichever is fewer), in
+whole cents rounded down. A program that caps itself (`--max-budget-usd`) stops
+a turn that would pass it; one that does not, such as Codex, has its turn
+interrupted, then is killed. That is why the coordinator ends once its plan is
+in, rather than waiting idle to be woken: a replan starts a new coordinator,
+capped by what the workers left, where an idle one would still hold the cap it
+started with. No agent starts when less than $0.05 is left; the prompt fails for
+its budget instead.
 
 The server also sums each spend an agent reports, at the end of each of its
 turns, and fails the prompt and kills its agents once the sum reaches the
@@ -369,7 +370,7 @@ prompt and revision, and draws them in `RunStatus.tsx`:
 - A question from any agent takes the line, with an answer field, naming the
   task that asks while several run; `agent/answer` names it by `task`.
 - By the prompt bar, the provider, its model (its own default, one it offers,
-  or one named) and its effort, kept in the config per provider. Settings shows
+  or one named) and its effort, kept in the settings per provider. Settings shows
   each provider's path, whether it is found and signed in, and until it can
   run, its setup steps (install, sign in) with what to run for each, and a
   Check again button.
@@ -412,7 +413,7 @@ It must offer streamed turns with later messages into the same context, MCP
 tools over HTTP with a bearer token, a way to turn off everything but those
 tools (or to confine its own file tools to the project), and a spend report or
 token counts to price. A program whose own writes cannot be asked of the
-server uses `Files::Server`. The config keeps each provider's settings under
+server uses `Files::Server`. The settings keep each provider's settings under
 its id in `agents`, so a new one adds no setting.
 
 ## Changing it

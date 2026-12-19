@@ -14,11 +14,15 @@
 
 use std::path::{Component, Path, PathBuf};
 
-/// The directory whose presence marks its parent as a library root.
+/// The directory whose presence marks its parent as a library root, unless all
+/// it holds is the project's [`SETTINGS_FILE`].
 pub const LIBRARY_MARKER: &str = ".concinnity";
 
-/// The nearest directory at or above `file` holding a [`LIBRARY_MARKER`]
-/// directory, looking no higher than `within` (the build's root), so a marker
+/// The file in a project's [`LIBRARY_MARKER`] directory its settings for the
+/// tools are kept in, which marks nothing by itself.
+pub const SETTINGS_FILE: &str = "settings.json";
+
+/// The nearest library root at or above `file`, looking no higher than `within` (the build's root), so a marker
 /// outside the tree being built never takes a file over.
 pub fn marked_root(file: &Path, within: &Path) -> Option<PathBuf> {
     let within = normalized(within);
@@ -26,8 +30,30 @@ pub fn marked_root(file: &Path, within: &Path) -> Option<PathBuf> {
         .ancestors()
         .skip(1)
         .take_while(|dir| dir.starts_with(&within))
-        .find(|dir| dir.join(LIBRARY_MARKER).is_dir())
+        .find(|dir| marks(&dir.join(LIBRARY_MARKER)))
         .map(Path::to_path_buf)
+}
+
+// Whether `marker` is a directory that marks its parent: one that holds
+// something besides the settings, or nothing at all. So giving a project
+// settings never changes what its files name.
+fn marks(marker: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(marker) else {
+        return marker.is_dir();
+    };
+    let mut settings = false;
+    for entry in entries.flatten() {
+        // The settings, or a copy of them on its way to replacing them.
+        if !entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(SETTINGS_FILE)
+        {
+            return true;
+        }
+        settings = true;
+    }
+    !settings
 }
 
 /// Whether `path` carries its own root or drive (`/x`, `C:\x`, or `\x` and
@@ -212,6 +238,24 @@ mod tests {
             marked_root(&world, dir.path()),
             Some(normalized(dir.path()))
         );
+    }
+
+    // A project's settings sit in the marker directory and mark nothing, so a
+    // file resolves the same before and after a project is given some.
+    #[test]
+    fn settings_alone_do_not_mark_a_library_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path();
+        let world = project.join("worlds/w.jsonl");
+        let root = || marked_root(&world, project);
+        assert_eq!(root(), None);
+        marked(project);
+        assert_eq!(root(), Some(normalized(project)));
+        let marker = project.join(LIBRARY_MARKER);
+        std::fs::write(marker.join(SETTINGS_FILE), b"{}").unwrap();
+        assert_eq!(root(), None);
+        std::fs::write(marker.join(".gitkeep"), b"").unwrap();
+        assert_eq!(root(), Some(normalized(project)));
     }
 
     // A marker that is a file, not a directory, marks nothing.

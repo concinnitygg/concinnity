@@ -204,9 +204,11 @@ fn a_child_starts_opens_once_and_runs_while_it_beats() {
         &Notice::Heartbeat {
             frame: 7,
             errors: Vec::new(),
+            capped: vec!["limit_fps".to_string()],
         },
     );
     assert_eq!(child.supervised.frame(), 7);
+    assert_eq!(child.supervised.capped(), ["limit_fps"]);
     assert_eq!(child.supervised.state(child.at(36)), State::Running);
 }
 
@@ -220,6 +222,7 @@ fn a_played_session_whose_frames_stall_is_not_responding() {
             &Notice::Heartbeat {
                 frame: 10,
                 errors: Vec::new(),
+                capped: Vec::new(),
             },
         );
     }

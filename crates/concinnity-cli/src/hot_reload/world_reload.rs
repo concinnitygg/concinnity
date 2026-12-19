@@ -287,7 +287,7 @@ fn restart(
 ) -> Replacement {
     tracing::info!("world reload: {fallback}, so the world restarts");
     let mut world = compiled.world;
-    world.insert_resource(BuiltFrom(compiled.assets));
+    crate::run::track(&mut world, compiled.assets);
     Replacement::new(world, compiled.tables, keeps_camera, previous)
 }
 

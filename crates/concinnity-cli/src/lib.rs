@@ -29,7 +29,6 @@ mod build_status;
 // The API and the transports it is served over, hot reload, the session log,
 // and the run loop.
 mod api;
-mod config;
 mod demo;
 mod download;
 mod frame_hook;
@@ -39,6 +38,7 @@ mod log;
 mod per_user;
 mod release_files;
 mod run;
+mod settings;
 mod status;
 mod update;
 mod vendor;

@@ -2,6 +2,7 @@ use concinnity_engine::render::backend::recording::{SharedRecording, recording_b
 use serde_json::json;
 
 use super::*;
+use crate::hot_reload::BuiltFrom;
 
 fn camera_at(position: [f32; 3], yaw: f32) -> Camera3D {
     let mut camera = Camera3D::bake(concinnity_engine::components::cook::Camera3D::default());

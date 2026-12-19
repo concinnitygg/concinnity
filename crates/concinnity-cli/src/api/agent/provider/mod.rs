@@ -48,7 +48,7 @@ pub(super) enum Files {
 /// An agent program: what the page shows of it, where it is looked for, and
 /// how a prompt drives it.
 pub(super) struct Provider {
-    /// Its name in the config and the page's methods, such as `claude`.
+    /// Its name in the settings and the page's methods, such as `claude`.
     pub(super) id: &'static str,
     /// What the page calls it.
     pub(super) name: &'static str,

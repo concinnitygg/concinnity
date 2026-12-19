@@ -1,0 +1,206 @@
+use concinnity_core::platform::Platform;
+use concinnity_engine::launch::{GRAPHICS_API_VALUES, WINDOW_MODE_VALUES};
+use concinnity_testing::TempTree;
+use serde_json::{Value, json};
+
+use super::*;
+
+fn load(text: &str) -> std::io::Result<ToolSettings> {
+    let dir = TempTree::new();
+    dir.write(FILE, text.as_bytes());
+    ToolSettings::load_in(dir.path())
+}
+
+#[test]
+fn no_file_is_the_defaults() {
+    let dir = TempTree::new();
+    let settings = ToolSettings::load_in(dir.path()).unwrap();
+    assert_eq!(settings, ToolSettings::default());
+    assert!(ToolSettings::load_named(&dir.join(FILE)).is_err());
+    assert!(settings.mcp && settings.open_browser && settings.install_tools);
+    assert_eq!(settings.port, DEFAULT_PORT);
+    assert_eq!(settings.preferences(), Preferences::default());
+}
+
+#[test]
+fn a_file_sets_what_it_names_and_leaves_the_rest() {
+    let settings = load(r#"{"mcp":false,"projects":["/work/arena"]}"#).unwrap();
+    assert!(!settings.mcp);
+    assert_eq!(settings.projects, [PathBuf::from("/work/arena")]);
+    assert_eq!(settings.port, DEFAULT_PORT);
+}
+
+#[test]
+fn a_file_that_does_not_hold_settings_is_named() {
+    for text in [
+        "{",
+        r#"{"mcp":"yes"}"#,
+        r#"{"prot":9000}"#,
+        r#"{"theme":"mauve"}"#,
+        r#"{"limit_fps":0}"#,
+    ] {
+        let refused = load(text).expect_err(text).to_string();
+        assert!(refused.contains(FILE), "{refused}");
+    }
+}
+
+// An earlier version's file is read until there is a newer one, which the next
+// save writes.
+#[test]
+fn an_earlier_versions_file_is_read_until_one_is_saved() {
+    let dir = TempTree::new();
+    dir.write("config.json", r#"{"port":9100}"#);
+    let mut settings = ToolSettings::load_in(dir.path()).unwrap();
+    assert_eq!(settings.port, 9100);
+    settings.port = 9200;
+    settings.save(&dir.join(FILE)).unwrap();
+    assert_eq!(ToolSettings::load_in(dir.path()).unwrap().port, 9200);
+}
+
+#[test]
+fn the_schema_a_file_names_is_kept() {
+    let dir = TempTree::new();
+    let settings = load(&json!({ "$schema": SCHEMA_URL }).to_string()).unwrap();
+    settings.save(&dir.join(FILE)).unwrap();
+    let saved: Value = serde_json::from_slice(&std::fs::read(dir.join(FILE)).unwrap()).unwrap();
+    assert_eq!(saved["$schema"], SCHEMA_URL);
+    let plain = serde_json::to_value(ToolSettings::default()).unwrap();
+    assert!(plain.get("$schema").is_none());
+}
+
+#[test]
+fn a_flag_wins_over_a_setting_and_a_setting_over_the_default() {
+    let settings =
+        load(r#"{"graphics_api":"vulkan","graphics_validation":false,"screenshots_dir":"shots"}"#)
+            .unwrap();
+    let unset = settings.launch_under(&LaunchArgs::NONE).unwrap();
+    assert_eq!(unset.graphics_api, Some(Platform::Vulkan));
+    assert_eq!(unset.graphics_validation, Some(false));
+    assert_eq!(unset.screenshots_dir.as_deref(), Some("shots"));
+
+    let mut flags = LaunchArgs::NONE;
+    flags.set("graphics-validation", None).unwrap();
+    flags.set("screenshots-dir", Some("mine")).unwrap();
+    let flagged = settings.launch_under(&flags).unwrap();
+    assert_eq!(flagged.graphics_validation, Some(true));
+    assert_eq!(flagged.screenshots_dir.as_deref(), Some("mine"));
+
+    let none = ToolSettings::default()
+        .launch_under(&LaunchArgs::NONE)
+        .unwrap();
+    assert_eq!(none, LaunchArgs::NONE);
+}
+
+#[test]
+fn saved_settings_load_as_they_were() {
+    let dir = TempTree::new();
+    let settings = load(r#"{"port":9100,"graphics_validation":true,"max_memory_mb":512}"#).unwrap();
+    settings.save(&dir.join("nested").join(FILE)).unwrap();
+    assert_eq!(
+        ToolSettings::load_named(&dir.join("nested").join(FILE)).unwrap(),
+        settings
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_file_is_saved_where_the_link_leads() {
+    let dir = TempTree::new();
+    let target = dir.write("dotfiles/settings.json", "{}");
+    let link = dir.join(FILE);
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let settings = load(r#"{"port":9100}"#).unwrap();
+    settings.save(&link).unwrap();
+    assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert_eq!(ToolSettings::load_named(&target).unwrap(), settings);
+}
+
+// A choice the form offers is one the setting takes, and the launch flags that
+// name the same things offer the same names.
+#[test]
+fn each_choice_is_a_value_its_setting_takes() {
+    for field in FIELDS {
+        let FieldKind::Choice { options } = field.kind else {
+            continue;
+        };
+        for option in options {
+            let text = json!({ field.name: option.value }).to_string();
+            load(&text).expect(&text).check().expect(&text);
+        }
+        let names: Vec<&str> = options.iter().map(|o| o.value).collect();
+        match field.name {
+            "graphics_api" => assert_eq!(names, GRAPHICS_API_VALUES),
+            "window_mode" => assert_eq!(names, WINDOW_MODE_VALUES),
+            _ => {}
+        }
+    }
+}
+
+// The form says what an unset value means for each setting that can be unset.
+#[test]
+fn a_setting_that_can_be_unset_says_what_that_means() {
+    let values = serde_json::to_value(ToolSettings::default()).unwrap();
+    for field in FIELDS {
+        assert_eq!(
+            values[field.name].is_null(),
+            !field.unset.is_empty(),
+            "{}",
+            field.name
+        );
+    }
+}
+
+#[test]
+fn a_check_takes_blanks_as_unset_and_refuses_a_budget_of_nothing() {
+    let mut settings = load(
+        r#"{"agent":" ","export_dir":"","agents":{"codex":{"path":"","model":" ","effort":""}},"agent_budget_usd":0.5}"#,
+    )
+    .unwrap();
+    settings.check().unwrap();
+    assert_eq!((&settings.agent, &settings.export_dir), (&None, &None));
+    assert_eq!(settings.agent_settings("codex"), AgentSettings::default());
+    for budget in [0.0, -1.0] {
+        settings.agent_budget_usd = budget;
+        assert!(settings.check().is_err(), "{budget}");
+    }
+}
+
+#[test]
+fn tasks_at_once_are_from_one_to_the_most() {
+    for (workers, ok) in [
+        (0, false),
+        (1, true),
+        (MOST_AGENT_WORKERS, true),
+        (9, false),
+    ] {
+        let mut settings = ToolSettings {
+            agent_workers: workers,
+            ..ToolSettings::default()
+        };
+        assert_eq!(settings.check().is_ok(), ok, "{workers}");
+    }
+}
+
+#[test]
+fn an_earlier_versions_claude_settings_are_claude_codes_own() {
+    let settings = load(r#"{"claude_path":"/opt/claude","agent_model":"sonnet"}"#).unwrap();
+    let claude = settings.agent_settings("claude");
+    assert_eq!(claude.path, Some(PathBuf::from("/opt/claude")));
+    assert_eq!(claude.model.as_deref(), Some("sonnet"));
+    let saved = serde_json::to_value(&settings).unwrap();
+    assert!(saved.get("claude_path").is_none(), "{saved}");
+
+    let set = load(r#"{"claude_path":"/old","agents":{"claude":{"path":"/new"}}}"#).unwrap();
+    assert_eq!(
+        set.agent_settings("claude").path,
+        Some(PathBuf::from("/new"))
+    );
+}
+
+#[test]
+fn an_unknown_graphics_api_is_refused() {
+    let mut settings = load(r#"{"graphics_api":"glide"}"#).unwrap();
+    let refused = settings.launch_under(&LaunchArgs::NONE).unwrap_err();
+    assert!(refused.starts_with(FILE), "{refused}");
+    assert!(settings.check().is_err());
+}

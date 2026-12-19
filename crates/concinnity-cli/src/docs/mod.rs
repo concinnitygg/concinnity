@@ -13,6 +13,7 @@ mod render;
 mod search;
 mod settings;
 mod summary;
+mod tool_settings;
 
 pub use page::AUTOGEN_MARKER;
 
@@ -58,9 +59,10 @@ fn asset_pages(docs: &[AssetDoc]) -> BTreeMap<String, String> {
 
 /// Every reference page this build generates, keyed by its `/`-separated path
 /// relative to the root of the reference tree: the asset pages under
-/// `docs/user/assets/`, the command line reference and the API reference.
+/// `docs/user/assets/`, the command line, API and settings
+/// references, and the JSON schema of a settings file.
 ///
-/// Each page opens with [`AUTOGEN_MARKER`].
+/// Each markdown page opens with [`AUTOGEN_MARKER`].
 pub fn reference_pages() -> BTreeMap<String, String> {
     let docs = reference::build(&reference::registry_assets());
     let mut pages: BTreeMap<String, String> = asset_pages(&docs)
@@ -69,6 +71,11 @@ pub fn reference_pages() -> BTreeMap<String, String> {
         .collect();
     pages.insert(cli::PAGE.to_string(), cli::render());
     pages.insert(api::PAGE.to_string(), api::render(&docs));
+    pages.insert(tool_settings::PAGE.to_string(), tool_settings::render());
+    pages.insert(
+        tool_settings::SCHEMA.to_string(),
+        crate::settings::render_schema(),
+    );
     pages
 }
 
@@ -100,11 +107,12 @@ fn searchable_pages(docs: &[AssetDoc]) -> Vec<(String, String)> {
         .collect();
     pages.push(("cli".to_string(), cli::render()));
     pages.push(("api".to_string(), api::render(docs)));
+    pages.push(("settings".to_string(), tool_settings::render()));
     pages
 }
 
 /// The reference page `topic` names: an asset type such as `PointLight`,
-/// `assets` (or `index`) for the index of every type, `cli` or `api`. Case is
+/// `assets` (or `index`) for the index of every type, `cli`, `api` or `settings`. Case is
 /// ignored, and a `.md` suffix and leading directories are dropped, so a link
 /// read off a page names its target.
 ///
@@ -124,6 +132,9 @@ fn find_topic(docs: &[AssetDoc], topic: &str) -> io::Result<String> {
     }
     if name.eq_ignore_ascii_case("api") {
         return Ok(api::render(docs));
+    }
+    if name.eq_ignore_ascii_case("settings") {
+        return Ok(tool_settings::render());
     }
     let name = if name.eq_ignore_ascii_case(INDEX_TOPIC) {
         "index"
@@ -545,6 +556,10 @@ mod tests {
         assert_eq!(find_topic(&docs, "cli").unwrap(), cli::render());
         assert_eq!(find_topic(&docs, "cli.md").unwrap(), cli::render());
         assert_eq!(find_topic(&docs, "API").unwrap(), api::render(&docs));
+        assert_eq!(
+            find_topic(&docs, "settings.md").unwrap(),
+            tool_settings::render()
+        );
     }
 
     #[test]
@@ -574,7 +589,7 @@ mod tests {
     fn no_asset_type_shares_a_named_topic() {
         let docs = reference::build(&reference::registry_assets());
         for d in &docs {
-            for topic in ["cli", "api", INDEX_TOPIC, "index"] {
+            for topic in ["cli", "api", "settings", INDEX_TOPIC, "index"] {
                 assert!(!d.type_name.eq_ignore_ascii_case(topic), "{}", d.type_name);
             }
         }

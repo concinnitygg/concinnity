@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 use concinnity_core::platform::Platform;
 use serde_json::{Map, Value, json};
 
-use super::console::config::LiveConfig;
+use super::console::settings::LiveSettings;
 use super::feed::{Event as FeedEvent, Feed};
 use super::transport::server::{Executor, Reply};
 use super::transport::tools::{call_result, error_result};
@@ -325,9 +325,9 @@ impl<S: FnMut(&SessionSpec) -> std::io::Result<Spawned>> Host<S> {
         self.defaults.projects.clone()
     }
 
-    /// The config its sessions run under.
-    pub(super) fn config(&self) -> Arc<LiveConfig> {
-        Arc::clone(&self.defaults.config)
+    /// The settings its sessions run under.
+    pub(super) fn settings(&self) -> Arc<LiveSettings> {
+        Arc::clone(&self.defaults.settings)
     }
 
     /// Answer calls on this thread until hung up on, then wait for the
@@ -453,7 +453,14 @@ impl<S: FnMut(&SessionSpec) -> std::io::Result<Spawned>> Host<S> {
         // open in.
         asked.spec.loading = call.caller == Caller::Console && asked.spec.play;
         asked.look = call.caller == Caller::Look;
-        if let Err(missing) = self.ensure_tools(&asked.spec, call.caller, &status) {
+        let install = match tools::settings_in(&asked.spec.project, asked.demo, &self.defaults) {
+            Ok(settings) => call.caller.installs() && settings.install_tools,
+            Err(e) => {
+                status.failed(&e);
+                return call.answer(Err(e));
+            }
+        };
+        if let Err(missing) = self.ensure_tools(&asked.spec, install, &status) {
             let error = format!("session-open: {}", missing.reason);
             status.failed(&error);
             let reply = match call.caller {
@@ -468,16 +475,15 @@ impl<S: FnMut(&SessionSpec) -> std::io::Result<Spawned>> Host<S> {
     }
 
     // Make sure the shader tools `spec` compiles with resolve for the graphics
-    // API it would render with, installing them for the page when the config
+    // API it would render with, installing them for the page when `install`
     // allows.
     fn ensure_tools(
         &self,
         spec: &SessionSpec,
-        caller: Caller,
+        install: bool,
         status: &Reporter,
     ) -> Result<(), MissingTool> {
         let webgpu = (self.defaults.graphics_api)(spec) == Platform::WebGpu;
-        let install = caller.installs() && self.defaults.config.installs_tools();
         (self.defaults.tools)(&self.defaults.vendoring, webgpu, install, status)
     }
 

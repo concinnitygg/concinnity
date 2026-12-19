@@ -9,6 +9,7 @@ const INTRO: &str = "Reference pages. `cn docs TOPIC` prints one, and\n\
                      `cn docs assets` prints the asset types as one page.\n";
 
 const CLI_SUMMARY: &str = "Every command and its options.";
+const SETTINGS_SUMMARY: &str = "Every setting of the tool, and the files they are kept in.";
 const API_SUMMARY: &str = "Every tool the concinnity server serves, by topic.";
 
 /// A group's heading and its topics, each with a summary.
@@ -16,12 +17,13 @@ type Group<'a> = (&'a str, Vec<(&'a str, String)>);
 
 /// Every topic for the types in `docs`, grouped by kind under a heading, each
 /// with its summary in plain text.
-fn groups(docs: &[AssetDoc]) -> [Group<'_>; 4] {
+fn groups(docs: &[AssetDoc]) -> [Group<'_>; 5] {
     [
         ("Asset types", rows(docs, false)),
         ("Reference types", rows(docs, true)),
         ("Command line", vec![("cli", CLI_SUMMARY.to_string())]),
         ("API", vec![("api", API_SUMMARY.to_string())]),
+        ("Settings", vec![("settings", SETTINGS_SUMMARY.to_string())]),
     ]
 }
 
@@ -89,7 +91,9 @@ mod tests {
              \nCommand line\n\
              \x20 cli         Every command and its options.\n\
              \nAPI\n\
-             \x20 api         Every tool the concinnity server serves, by topic.\n"
+             \x20 api         Every tool the concinnity server serves, by topic.\n\
+             \nSettings\n\
+             \x20 settings    Every setting of the tool, and the files they are kept in.\n"
         );
     }
 
@@ -97,6 +101,6 @@ mod tests {
     fn an_empty_group_is_left_out() {
         let list = render(&[doc("Prop", "A prop.", false)]);
         assert!(!list.contains("Reference types"), "{list}");
-        assert!(list.contains("\n  Prop  A prop.\n"), "{list}");
+        assert!(list.contains("\n  Prop      A prop.\n"), "{list}");
     }
 }

@@ -147,7 +147,8 @@ Add assets to a file
 
 Adds to the file `-f` names, else to the application. With no
 application, starts one in `app.jsonl`, named after the directory, and
-writes a `.gitignore` for what the tools write.
+writes a `.gitignore` for what the tools write, unless the settings say
+not to.
 
 Each TARGET is one of:
 
@@ -292,8 +293,8 @@ Usage: `cn export [OPTIONS]`
 - `-n, --name <NAME>`: Override the application name.
 - `--version <VERSION>`: Override the application version.
 - `--platform <PLATFORM>`: Target platform: this machine's (`macos`, `windows` or `linux`), or `web` for web browsers.
-- `--out <OUT>`: Output directory for the exported app. Defaults to `dist`.
-- `--format <FORMAT>`: Output format. One of `zip`, `dir`. Defaults to `zip`.
+- `--out <OUT>`: Output directory for the exported app. Defaults to `export_dir` in the tool's settings, or `dist`.
+- `--format <FORMAT>`: Output format. Defaults to `export_format` in the tool's settings, or `zip`. One of `zip`, `dir`.
 - `--dmg`: Also produce a .dmg wrapping the .app (macOS-only).
 
 ## `cn serve`
@@ -318,9 +319,9 @@ cn serve --graphics-api vulkan --no-graphics-validation
 
 Usage: `cn serve [OPTIONS]`
 
-- `--port <PORT>`: Listen on this port alone. Without it, the port in the tool's config or 8777, else the next free one after it.
+- `--port <PORT>`: Listen on this port alone. Without it, the port in the tool's settings or 8777, else the next free one after it.
 - `--dev`: Also answer the page Vite's dev server serves, on port 8777, where it sends the page's calls.
-- `--config <FILE>`: Read the tool's config from this file instead of the per-user one.
+- `--settings <FILE>`: Read the tool's settings from this file instead of the per-user one.
 - `--graphics-api <API>`: Render with this graphics API. One of `metal`, `directx`, `vulkan`.
 - `--[no-]graphics-validation`: Turn the graphics API's validation layer on or off (default: on in debug builds).
 
@@ -346,7 +347,7 @@ Usage: `cn mcp [OPTIONS]`
 
 - `--standalone`: Host sessions here over stdio alone, apart from any running server.
 - `--port <PORT>`: Listen on this port alone when no server is running.
-- `--config <FILE>`: Read the tool's config from this file instead of the per-user one.
+- `--settings <FILE>`: Read the tool's settings from this file instead of the per-user one.
 - `--graphics-api <API>`: Render with this graphics API. One of `metal`, `directx`, `vulkan`.
 - `--[no-]graphics-validation`: Turn the graphics API's validation layer on or off (default: on in debug builds).
 

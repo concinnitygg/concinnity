@@ -149,7 +149,7 @@ export function nextStep(provider: Provider): SetupStep | null {
   return provider.setup.find((step) => !stepDone(provider, step)) ?? null;
 }
 
-// One agent program's settings, as the config keeps them by its id.
+// One agent program's settings, as the tool's settings keep them by its id.
 export interface AgentSettings {
   path?: string;
   model?: string;

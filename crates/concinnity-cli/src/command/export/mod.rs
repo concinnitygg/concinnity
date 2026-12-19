@@ -58,7 +58,8 @@ struct AppMeta {
 }
 
 /// How an exported bundle is written to the output directory.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum BundleFormat {
     /// The bundle archived to a `.zip`.
     #[default]

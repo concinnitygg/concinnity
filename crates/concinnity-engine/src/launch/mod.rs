@@ -12,6 +12,7 @@ mod flags;
 mod frame_cap;
 mod parse;
 mod pipeline;
+mod preferences;
 mod request;
 mod screenshots;
 
@@ -21,8 +22,9 @@ pub use flags::{
     LaunchCommand, LaunchFlag, QUALITY_PRESET_VALUES, RENDER_SCALE_VALUES, RT_DYNAMIC_VALUES,
     UPSCALER_VALUES, WINDOW_MODE_VALUES, flag, short_flag, usage,
 };
-pub use frame_cap::frame_cap;
+pub use frame_cap::{fps_limited, frame_cap};
 pub use pipeline::PipelineMode;
+pub use preferences::{AppChoices, Preferences};
 pub use request::{DEFAULT_SCREENSHOTS_DIR, LaunchRequest};
 pub(crate) use screenshots::screenshot_system;
 pub use screenshots::takes_screenshots;

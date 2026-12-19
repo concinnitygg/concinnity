@@ -1,9 +1,9 @@
 // What the page knows from the server's feed: the log, the status of long
-// tasks, the session, the config, the project folders and the prompt's runs.
+// tasks, the session, the settings, the project folders and the prompt's runs.
 // Each event the server sends is folded in by `reduce`.
 //
 // The server numbers its events. What the page reads itself is marked with the
-// number of the last session, config or projects event before the read, and is
+// number of the last session, settings or projects event before the read, and is
 // folded in only when no later event of its kind has been, so an old read never
 // hides a newer event. Reads are also numbered as they begin, so one that began
 // before another of the same kind that has been folded in is dropped.
@@ -50,6 +50,9 @@ export interface SessionStatus {
   end?: string;
   ended?: string;
   errors?: LoggedError[];
+  // The limits in the tool's settings that hold the app under what it asks
+  // for, by name.
+  capped?: string[];
   // Once its process has exited.
   exit?: ExitStatus;
   // The last lines its process wrote to stderr, once it has exited.
@@ -62,7 +65,7 @@ export type FeedEvent = { seq: number } & EventBody;
 export type EventBody =
   | { kind: "session"; status: SessionStatus }
   | { kind: "log"; level: string; target: string; message: string; at: number }
-  | { kind: "config"; values: Record<string, unknown> }
+  | { kind: "settings"; values: Record<string, unknown> }
   | { kind: "projects"; folders: string[] }
   | ({ kind: "status" } & Omit<StatusLine, "seq">)
   | ({ kind: "agent" } & RunView);
@@ -90,7 +93,7 @@ export interface StatusLine {
 }
 
 // What the page reads itself, beside the feed.
-export type Known = "session" | "config" | "projects";
+export type Known = "session" | "settings" | "projects";
 
 export interface FeedState {
   logs: LogEntry[];
@@ -99,7 +102,7 @@ export interface FeedState {
   // dropped.
   runStarts: Record<number, RunStart>;
   session: SessionStatus | null;
-  config: Record<string, unknown> | null;
+  settings: Record<string, unknown> | null;
   projects: string[] | null;
   // The prompt's runs, from the feed and from `agent/status`.
   runs: Runs;
@@ -121,14 +124,14 @@ export interface RunStart {
   ended: boolean;
 }
 
-const UNREAD: Record<Known, number> = { session: -1, config: -1, projects: -1 };
+const UNREAD: Record<Known, number> = { session: -1, settings: -1, projects: -1 };
 
 export const EMPTY: FeedState = {
   logs: [],
   statuses: [],
   runStarts: {},
   session: null,
-  config: null,
+  settings: null,
   projects: null,
   runs: {},
   revs: UNREAD,
@@ -171,7 +174,7 @@ function known(state: FeedState, rev: number, read: number, patch: Patch): FeedS
     next.revs[key] = rev;
     next.reads[key] = read;
     if (key === "session") next.session = patch.session ?? null;
-    if (key === "config") next.config = patch.config ?? null;
+    if (key === "settings") next.settings = patch.settings ?? null;
     if (key === "projects") next.projects = patch.projects ?? null;
   }
   return next;
@@ -204,9 +207,9 @@ function apply(state: FeedState, event: FeedEvent): FeedState {
       const statuses = capped([...state.statuses, line], MAX_STATUSES);
       return { ...state, statuses, runStarts: runStarts(state.runStarts, line, statuses) };
     }
-    case "config":
-      if (event.seq <= state.revs.config) return state;
-      return { ...state, config: event.values, revs: revised(state, "config", event.seq) };
+    case "settings":
+      if (event.seq <= state.revs.settings) return state;
+      return { ...state, settings: event.values, revs: revised(state, "settings", event.seq) };
     case "projects":
       if (event.seq <= state.revs.projects) return state;
       return { ...state, projects: event.folders, revs: revised(state, "projects", event.seq) };

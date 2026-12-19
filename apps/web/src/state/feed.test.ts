@@ -48,17 +48,17 @@ describe("reduce", () => {
     expect(state.revs.session).toBe(2);
   });
 
-  it("follows the session, config and projects, and a fresh link forgets the replayed lists", () => {
+  it("follows the session, settings and projects, and a fresh link forgets the replayed lists", () => {
     const state = fold([
       log("x"),
       { kind: "session", status: { open: true, world: "app.jsonl" } },
-      { kind: "config", values: { mcp: false } },
+      { kind: "settings", values: { mcp: false } },
       { kind: "projects", folders: ["/work/arena"] },
     ]);
     const fresh = reduce(state, { type: "fresh" });
     expect(fresh.logs).toEqual([]);
     expect(fresh.session?.world).toBe("app.jsonl");
-    expect(fresh.config).toEqual({ mcp: false });
+    expect(fresh.settings).toEqual({ mcp: false });
     expect(fresh.projects).toEqual(["/work/arena"]);
   });
 });
@@ -146,12 +146,12 @@ describe("status", () => {
 
 describe("known", () => {
   it("never puts an older read over a newer event", () => {
-    const set = fold([{ kind: "config", values: { mcp: false } }], EMPTY, 5);
-    const stale = reduce(set, { type: "known", rev: 4, read: 1, patch: { config: { mcp: true }, projects: ["/a"] } });
-    expect(stale.config).toEqual({ mcp: false });
+    const set = fold([{ kind: "settings", values: { mcp: false } }], EMPTY, 5);
+    const stale = reduce(set, { type: "known", rev: 4, read: 1, patch: { settings: { mcp: true }, projects: ["/a"] } });
+    expect(stale.settings).toEqual({ mcp: false });
     expect(stale.projects).toEqual(["/a"]);
-    const current = reduce(set, { type: "known", rev: 5, read: 1, patch: { config: { mcp: true } } });
-    expect(current.config).toEqual({ mcp: true });
+    const current = reduce(set, { type: "known", rev: 5, read: 1, patch: { settings: { mcp: true } } });
+    expect(current.settings).toEqual({ mcp: true });
   });
 
   it("never puts a replayed event over a newer read", () => {
@@ -171,10 +171,10 @@ describe("known", () => {
   });
 
   it("takes any read again once a fresh link may number from the start", () => {
-    const set = fold([{ kind: "config", values: { mcp: false } }], EMPTY, 9);
+    const set = fold([{ kind: "settings", values: { mcp: false } }], EMPTY, 9);
     const fresh = reduce(set, { type: "fresh" });
-    const read = reduce(fresh, { type: "known", rev: 0, read: 1, patch: { config: { mcp: true } } });
-    expect(read.config).toEqual({ mcp: true });
+    const read = reduce(fresh, { type: "known", rev: 0, read: 1, patch: { settings: { mcp: true } } });
+    expect(read.settings).toEqual({ mcp: true });
   });
 });
 

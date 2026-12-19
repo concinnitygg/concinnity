@@ -27,7 +27,7 @@ use concinnity_host::thread::{ThreadRole, set_current_thread_role};
 use super::agent::Agents;
 use super::agent::sessions::Sessions;
 use super::console::Console;
-use super::console::config::LiveConfig;
+use super::console::settings::LiveSettings;
 use super::feed::{Event, Feed, now};
 use super::host::projects::Projects;
 use super::host::tools::{self, Defaults};
@@ -39,34 +39,36 @@ use super::router::token::{Secrets, Token};
 use super::router::{Page, Router, Services};
 use super::transport::server::{Executor, Server};
 use super::transport::{forward, stdio, stdout};
-use crate::config::{self, ToolConfig};
 use crate::log::Watching;
 use crate::session::SessionSpec;
+use crate::settings::{self, ToolSettings};
 use crate::vendor::Vendoring;
 use browser::Handoff;
 
 /// How the command line asks a server to host sessions.
 #[derive(Debug, Clone)]
 pub(crate) struct Hosting {
-    /// What every session starts from: the flags over the config.
+    /// What every session starts from: the command line's flags, which
+    /// win over every setting.
     pub(crate) launch: LaunchArgs,
     /// The port the command line names, which no other port stands in for.
     pub(crate) port: Option<u16>,
-    pub(crate) config: ToolConfig,
-    /// The file `config` was read from and changes are kept in, `None` when
+    pub(crate) settings: ToolSettings,
+    /// The file `settings` were read from and changes are kept in, `None` when
     /// there is nowhere to keep it.
-    pub(crate) config_path: Option<PathBuf>,
+    pub(crate) settings_path: Option<PathBuf>,
 }
 
 // The folder, in the tool's per-user folder, the prompt's runs are kept in.
 const AGENT_DIR: &str = "agent";
 
 // The port Vite's dev server sends the page's calls to.
-const PROXIED_PORT: u16 = config::DEFAULT_PORT;
+const PROXIED_PORT: u16 = settings::DEFAULT_PORT;
 
 impl Hosting {
     fn port(&self) -> Port {
-        self.port.map_or(Port::From(self.config.port), Port::Exact)
+        self.port
+            .map_or(Port::From(self.settings.port), Port::Exact)
     }
 
     // The port a server for Vite's dev server listens on: the one Vite sends
@@ -178,10 +180,10 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, tree: &StateTree) -> io::
              opens the UI",
         ));
     }
-    if !hosting.config.mcp {
+    if !hosting.settings.mcp {
         return Err(io::Error::other(format!(
             "MCP is turned off in the tool's {}",
-            config::FILE
+            settings::FILE
         )));
     }
     crate::log::install(hosting.launch.quiet);
@@ -277,16 +279,16 @@ fn host(
     crate::project::close();
     let folder = tree.content_root().to_path_buf();
     let projects = Projects::new([folder.clone()]);
-    projects.configure(&hosting.config.projects);
+    projects.configure(&hosting.settings.projects);
     Host::new(
         Defaults {
             project: folder,
             launch: hosting.launch.clone(),
             projects,
             demo: crate::demo::fetch,
-            config: Arc::new(LiveConfig::new(
-                hosting.config.clone(),
-                hosting.config_path.clone(),
+            settings: Arc::new(LiveSettings::new(
+                hosting.settings.clone(),
+                hosting.settings_path.clone(),
             )),
             graphics_api: crate::session::graphics_api,
             vendoring: Vendoring::here(),
@@ -319,17 +321,17 @@ fn services<S: FnMut(&SessionSpec) -> io::Result<Spawned>>(
     page: Arc<dyn Page>,
     port: u16,
 ) -> Services<Calls> {
-    let config = host.config();
+    let settings = host.settings();
     let agents = Agents::new(
         feed.clone(),
-        Arc::clone(&config),
+        Arc::clone(&settings),
         host.projects(),
         port,
         crate::per_user::dir().map(|dir| dir.join(AGENT_DIR)),
         Sessions::new(host.calls(Caller::Console), host.calls(Caller::Look)),
     );
     let console = Console::new(
-        Arc::clone(&config),
+        Arc::clone(&settings),
         host.projects(),
         feed.clone(),
         folder.to_path_buf(),
@@ -340,7 +342,7 @@ fn services<S: FnMut(&SessionSpec) -> io::Result<Spawned>>(
         console: Server::new(tools::list(Caller::Console), host.calls(Caller::Console))
             .with_methods(console),
         feed: feed.clone(),
-        config,
+        settings,
         projects: host.projects(),
         page,
         agents,
@@ -452,11 +454,11 @@ mod tests {
         let hosting = |port| Hosting {
             launch: LaunchArgs::NONE,
             port,
-            config: ToolConfig::default(),
-            config_path: None,
+            settings: ToolSettings::default(),
+            settings_path: None,
         };
         assert_eq!(hosting(Some(9100)).port(), Port::Exact(9100));
-        assert_eq!(hosting(None).port(), Port::From(config::DEFAULT_PORT));
+        assert_eq!(hosting(None).port(), Port::From(settings::DEFAULT_PORT));
         assert_eq!(hosting(None).dev_port().unwrap(), Port::Exact(PROXIED_PORT));
         let proxied = hosting(Some(PROXIED_PORT)).dev_port().unwrap();
         assert_eq!(proxied, Port::Exact(PROXIED_PORT));

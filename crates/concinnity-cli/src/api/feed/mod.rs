@@ -1,5 +1,5 @@
 //! What the server tells the UI as it happens: the session opening and closing,
-//! the log, the status of long tasks, and changes to the config and the
+//! the log, the status of long tasks, and changes to the settings and the
 //! projects. Each event goes to
 //! every subscriber, numbered in the order it was published, and the most
 //! recent are kept for one that subscribes later.
@@ -92,7 +92,7 @@ impl Feed {
         }
     }
 
-    /// The number of the last event that reported the session, the config or
+    /// The number of the last event that reported the session, the settings or
     /// the projects. Those read after this are at least as new as every event
     /// numbered up to it.
     pub(in crate::api) fn state_seq(&self) -> u64 {
@@ -143,8 +143,8 @@ mod tests {
 
     use super::*;
 
-    fn config(port: u16) -> Event<'static> {
-        Event::Config {
+    fn settings(port: u16) -> Event<'static> {
+        Event::Settings {
             values: json!({ "port": port }),
         }
     }
@@ -156,9 +156,9 @@ mod tests {
     #[test]
     fn a_subscriber_gets_what_was_kept_and_then_each_new_event() {
         let feed = Feed::default();
-        feed.publish(&config(1));
+        feed.publish(&settings(1));
         let subscription = feed.subscribe();
-        feed.publish(&config(2));
+        feed.publish(&settings(2));
         let kept: Vec<Value> = subscription.backlog.iter().map(port).collect();
         assert_eq!(kept, [json!(1)]);
         assert_eq!(port(&subscription.events.try_recv().unwrap()), json!(2));
@@ -169,7 +169,7 @@ mod tests {
     fn only_the_most_recent_events_are_kept() {
         let feed = Feed::default();
         for n in 0..=BACKLOG {
-            feed.publish(&config(u16::try_from(n).unwrap()));
+            feed.publish(&settings(u16::try_from(n).unwrap()));
         }
         let backlog = feed.subscribe().backlog;
         assert_eq!(backlog.len(), BACKLOG);
@@ -179,7 +179,7 @@ mod tests {
     #[test]
     fn the_kept_events_fit_in_their_bytes() {
         let feed = Feed::default();
-        let large = |n: u8| Event::Config {
+        let large = |n: u8| Event::Settings {
             values: json!({ "port": n, "pad": "x".repeat(BACKLOG_BYTES / 3) }),
         };
         for n in 0..4 {
@@ -192,7 +192,7 @@ mod tests {
             feed.lock().backlog_bytes,
             backlog.iter().map(|text| text.len()).sum::<usize>()
         );
-        feed.publish(&Event::Config {
+        feed.publish(&Event::Settings {
             values: json!("x".repeat(BACKLOG_BYTES)),
         });
         assert!(feed.subscribe().backlog.is_empty(), "too large to keep");
@@ -205,7 +205,7 @@ mod tests {
         let gone = feed.subscribe();
         drop(gone.events);
         for _ in 0..=QUEUE {
-            feed.publish(&config(0));
+            feed.publish(&settings(0));
         }
         assert!(feed.lock().subscribers.is_empty());
         let mut received = 0;
@@ -218,8 +218,8 @@ mod tests {
     #[test]
     fn events_are_numbered_in_the_order_they_are_published() {
         let feed = Feed::default();
-        feed.publish(&config(1));
-        feed.publish(&config(2));
+        feed.publish(&settings(1));
+        feed.publish(&settings(2));
         let backlog = feed.subscribe().backlog;
         let numbers: Vec<Value> = backlog
             .iter()
@@ -227,7 +227,7 @@ mod tests {
             .collect();
         assert_eq!(numbers, [json!(1), json!(2)]);
         let first: Value = serde_json::from_str(&backlog[0]).unwrap();
-        assert_eq!(first["kind"], "config");
+        assert_eq!(first["kind"], "settings");
     }
 
     #[test]
@@ -264,7 +264,7 @@ mod tests {
     fn only_state_events_move_the_state_number() {
         let feed = Feed::default();
         assert_eq!(feed.state_seq(), 0);
-        feed.publish(&config(1));
+        feed.publish(&settings(1));
         assert_eq!(feed.state_seq(), 1);
         feed.publish(&Event::Log {
             level: "INFO",

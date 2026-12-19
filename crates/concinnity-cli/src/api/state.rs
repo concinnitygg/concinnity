@@ -3,6 +3,9 @@
 //! from it. Kept as plain data (no sockets, no engine driving) so the verbs
 //! stay unit-testable against a hand-built snapshot.
 
+use concinnity_engine::budget::{MemoryBudget, ThreadBudget};
+use concinnity_engine::ecs::World;
+use concinnity_engine::launch::fps_limited;
 use concinnity_engine::profile;
 use concinnity_engine::render::streaming::pools::StreamingStats;
 use concinnity_engine::settings::QualityPreset;
@@ -70,6 +73,9 @@ pub(crate) struct WorldSnapshot {
     // Process thread + memory budgets, refreshed every tick for the `budget`
     // query. `None` until `Runtime::start` has published them.
     pub(super) budget: Option<BudgetSnapshot>,
+    // Which of the person's limits hold the app under what it asks for,
+    // refreshed every tick.
+    pub(crate) capped: Capped,
     // Live RAM back-off pressure on streaming, refreshed every tick for the
     // `streaming` query. `None` until StreamingSystem publishes its first sample
     // (or when the valve is inert: no `MemoryBudget` / RSS available).
@@ -83,6 +89,43 @@ impl WorldSnapshot {
     /// queues will run.
     pub(crate) fn app_is_gone(&self) -> bool {
         self.queue.is_closed()
+    }
+}
+
+/// Which of the limits in the tool's settings hold an app under what it asks
+/// for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Capped {
+    fps: bool,
+    memory: bool,
+    threads: bool,
+}
+
+impl Capped {
+    /// What holds the app `world` runs.
+    pub(super) fn of(world: &World) -> Self {
+        Self {
+            fps: fps_limited(world),
+            memory: world
+                .resource::<MemoryBudget>()
+                .is_some_and(|budget| budget.limited),
+            threads: world
+                .resource::<ThreadBudget>()
+                .is_some_and(|budget| budget.limited),
+        }
+    }
+
+    /// The settings that set them.
+    pub(crate) fn settings(self) -> Vec<String> {
+        [
+            (self.fps, "limit_fps"),
+            (self.memory, "max_memory_mb"),
+            (self.threads, "job_threads"),
+        ]
+        .into_iter()
+        .filter(|(holds, _)| *holds)
+        .map(|(_, name)| name.to_string())
+        .collect()
     }
 }
 
