@@ -1,0 +1,123 @@
+import { describe, expect, it } from "vitest";
+import type { RunView } from "./agent";
+import {
+  appOf,
+  appsRev,
+  caption,
+  endNote,
+  missingNote,
+  missingTool,
+  opens,
+  phaseOf,
+  sessionName,
+  startBlocked,
+  type App,
+} from "./apps";
+
+const app = (name: string, file: string): App => ({ name, file, preview: false });
+const ARENA = app("Arena", "arena.jsonl");
+const GARDEN = app("Garden", "apps/garden.jsonl");
+const APPS = [GARDEN, ARENA];
+
+describe("opens", () => {
+  it("names an application, or its file when another shares the name", () => {
+    expect(opens(ARENA, APPS)).toEqual({ app: "Arena" });
+    const copy = app("Arena", "copy.jsonl");
+    expect(opens(copy, [...APPS, copy])).toEqual({ file: "copy.jsonl" });
+  });
+});
+
+describe("appOf", () => {
+  const on = (asked: object) => appOf({ open: true, project: "/work", ...asked }, "/work", APPS);
+
+  it("finds the card of what the session was asked to run, open or ended", () => {
+    expect(on({ app: "Arena", file: null })).toBe("arena.jsonl");
+    expect(on({ app: null, file: "apps/garden.jsonl" })).toBe("apps/garden.jsonl");
+    expect(on({ open: false, app: "Garden" })).toBe("apps/garden.jsonl");
+  });
+
+  it("takes an open that named none to be on the only application", () => {
+    expect(appOf({ open: true, project: "/work" }, "/work", [ARENA])).toBe("arena.jsonl");
+    expect(on({})).toBeNull();
+  });
+
+  it("finds none for another folder, a preview, the demo or an agent's look", () => {
+    expect(on({ project: "/other", app: "Arena" })).toBeNull();
+    expect(on({ file: ".concinnity/preview/lamps.jsonl" })).toBeNull();
+    expect(on({ demo: true, app: "Arena" })).toBeNull();
+    expect(on({ look: true, file: "arena.jsonl" })).toBeNull();
+    expect(appOf(null, "/work", APPS)).toBeNull();
+  });
+});
+
+describe("phaseOf", () => {
+  it("follows the call in flight over the session", () => {
+    expect(phaseOf({ open: false }, "open")).toBe("starting");
+    expect(phaseOf({ open: true, state: "not_responding" }, "close")).toBe("stopping");
+  });
+
+  it("follows where the server says the session stands", () => {
+    expect(phaseOf(null, null)).toBe("waiting");
+    expect(phaseOf({ open: true }, null)).toBe("running");
+    expect(phaseOf({ open: true, state: "stopping" }, null)).toBe("stopping");
+    expect(phaseOf({ open: false, state: "ended" }, null)).toBe("ready");
+    expect(phaseOf({ open: false, state: "crashed" }, null)).toBe("crashed");
+  });
+});
+
+describe("startBlocked", () => {
+  it("holds every card while a session is open or a call is in flight", () => {
+    expect(startBlocked({ open: false }, null)).toBeNull();
+    expect(startBlocked({ open: true, app: "Arena" }, null)).toBe("Arena is open. Stop it first.");
+    expect(startBlocked({ open: true, look: true }, null)).toMatch(/agent is looking/);
+    expect(startBlocked({ open: false }, "open")).toMatch(/starting/);
+    expect(startBlocked(null, null)).toMatch(/Waiting/);
+  });
+});
+
+describe("sessionName", () => {
+  it("names what the session runs", () => {
+    expect(sessionName({ open: true, app: "Arena", project: "/work" })).toBe("Arena");
+    expect(sessionName({ open: true, file: "areas/lamps.jsonl", project: "/work" })).toBe("lamps.jsonl");
+    expect(sessionName({ open: true, project: "/work" })).toBe("work");
+    expect(sessionName({ open: true, demo: true, project: "/kept/demo" })).toBe("Demo");
+  });
+});
+
+describe("caption", () => {
+  it("tells a benchmark from a session a person plays and one a client steps", () => {
+    expect(caption("running", { open: true, play: true, bench: true })).toBe("Benchmarking");
+    expect(caption("running", { open: true, play: true })).toBe("Playing");
+    expect(caption("running", { open: true })).toBe("Open, drawing when a client asks");
+  });
+
+  it("says how a session ended by itself, and nothing of one that was closed", () => {
+    const ended = "the benchmark finished; the session has ended, call session-open to start another";
+    expect(caption("ready", { open: false, ended })).toBe("The benchmark finished");
+    expect(caption("crashed", { open: false, end: "the app crashed: killed" })).toBe("The app crashed: killed");
+    expect(endNote({ open: false, end: "closed" })).toBeNull();
+    expect(caption("ready", null)).toBeNull();
+  });
+});
+
+describe("missingTool", () => {
+  it("names the component a refused open lacks", () => {
+    expect(missingTool({ ok: false, error: "no dxc", code: "missing_tool", component: "dxc" })).toBe("dxc");
+    expect(missingTool({ ok: false, error: "no window" })).toBeNull();
+  });
+
+  it("says which tool is missing, and that it installs", () => {
+    expect(missingNote("dxc", false)).toBe("The shader compiler isn't installed");
+    expect(missingNote("tint", true)).toBe("Installing the WebGPU shader translator");
+  });
+});
+
+describe("appsRev", () => {
+  it("changes as a run writes files, ends or is undone, and not with its other news", () => {
+    const run = { id: "1", folder: "/work", state: "running", files: [], rev: 1 } as unknown as RunView;
+    const rev = (change: object) => appsRev({ a: { ...run, ...change } as RunView });
+    expect(rev({ rev: 2 })).toBe(rev({}));
+    expect(rev({ state: "done" })).not.toBe(rev({}));
+    expect(rev({ files: [{ path: "app.jsonl" }] })).not.toBe(rev({}));
+  });
+});

@@ -1,19 +1,18 @@
 //! What the page asks the server beside the tools: the server itself, the
 //! machine it runs on, the tool's config, the project folders sessions may
-//! open, the demo's preview image and the prompt's runs. MCP clients never reach these, so an
-//! agent cannot change what it is allowed.
+//! open, the applications in each and the prompt's runs. MCP clients never
+//! reach these, so an agent cannot change what it is allowed.
 //!
 //!   config  the tool's config, kept in its file and applied as it changes
 //!   host    the machine: its OS, CPU, memory and GPU
 
+mod apps;
 pub(in crate::api) mod config;
 mod host;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Value, json};
 
 use super::agent::Agents;
@@ -21,7 +20,6 @@ use super::feed::{Event, Feed, now};
 use super::host::projects::{Grant, Projects};
 use super::transport::server::Methods;
 use crate::config::ToolConfig;
-use crate::demo;
 use config::LiveConfig;
 
 /// The page's own methods.
@@ -33,7 +31,6 @@ pub(in crate::api) struct Console {
     folder: PathBuf,
     // When the server started, in milliseconds since the epoch.
     started: u64,
-    preview: demo::Preview,
     agents: Agents,
 }
 
@@ -43,7 +40,6 @@ impl Console {
         projects: Projects,
         feed: Feed,
         folder: PathBuf,
-        preview: demo::Preview,
         agents: Agents,
     ) -> Self {
         Self {
@@ -52,16 +48,8 @@ impl Console {
             feed,
             folder,
             started: now(),
-            preview,
             agents,
         }
-    }
-
-    // The demo's preview image, base64-encoded, or null when it has none.
-    fn demo_preview(&self) -> Result<Value, String> {
-        let png = (self.preview)()
-            .map_err(|e| format!("the demo's preview could not be fetched: {e}"))?;
-        Ok(json!({ "png": png.map(|png| BASE64.encode(png)) }))
     }
 
     fn info(&self) -> Value {
@@ -164,7 +152,8 @@ impl Methods for Console {
             "projects/list" => Ok(folders(&self.projects)),
             "projects/add" => self.add_project(params),
             "projects/remove" => self.remove_project(params),
-            "demo/preview" => self.demo_preview(),
+            "apps/list" => apps::list(&self.projects, params),
+            "apps/preview" => apps::preview(&self.projects, params),
             "upload/clashes" => super::upload::clashes(&self.projects, params),
             "upload/extensions" => Ok(json!(crate::authoring::EXTENSIONS)),
             _ => return self.agents.answer(method, params),
@@ -226,14 +215,7 @@ mod tests {
             None,
             Sessions::none(),
         );
-        let console = Console::new(
-            config,
-            projects,
-            feed.clone(),
-            dir.join("home"),
-            || Ok(Some(b"png".to_vec())),
-            agents,
-        );
+        let console = Console::new(config, projects, feed.clone(), dir.join("home"), agents);
         Fixture { console, feed, dir }
     }
 
@@ -425,20 +407,5 @@ mod tests {
                 .answer("tools/list", &Value::Null)
                 .is_none()
         );
-    }
-
-    #[test]
-    fn the_demos_preview_is_sent_as_base64() {
-        let mut fixture = fixture();
-        let preview = fixture.ask("demo/preview", &Value::Null).unwrap();
-        assert_eq!(preview, json!({ "png": "cG5n" }));
-
-        fixture.console.preview = || Ok(None);
-        let none = fixture.ask("demo/preview", &Value::Null).unwrap();
-        assert_eq!(none, json!({ "png": null }));
-
-        fixture.console.preview = || Err(std::io::Error::other("offline"));
-        let offline = fixture.ask("demo/preview", &Value::Null).unwrap_err();
-        assert!(offline.ends_with("offline"), "{offline}");
     }
 }

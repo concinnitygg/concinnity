@@ -9,7 +9,7 @@ use concinnity_core::platform::Platform;
 use concinnity_engine::launch::{
     LaunchArgs, LaunchCommand, QUALITY_PRESET_VALUES, WINDOW_MODE_VALUES,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::api::catalog;
 use crate::api::console::config::LiveConfig;
@@ -17,6 +17,7 @@ use crate::api::topic::Topic;
 use crate::api::transport::tools::descriptor;
 use crate::api::verb::{Access, Args, Kind, Tool, optional};
 use crate::api::verbs::render::check_window_size;
+use crate::authoring::slashed;
 use crate::config;
 use crate::demo;
 use crate::session::{SessionSpec, Source};
@@ -215,6 +216,22 @@ pub(super) struct Asked {
     pub(super) demo: bool,
     /// Whether a worker opened it to look at its own work.
     pub(super) look: bool,
+}
+
+impl Asked {
+    /// Add what the session was asked to run to `report`: its project, and the
+    /// application or file named in it, null where the open named none.
+    pub(super) fn tell(&self, report: &mut Value) {
+        let (app, file) = match &self.spec.source {
+            Source::App(app) => (json!(app), Value::Null),
+            Source::File(file) => (Value::Null, json!(slashed(file))),
+        };
+        report["project"] = json!(self.spec.project.to_string_lossy());
+        report["app"] = app;
+        report["file"] = file;
+        report["demo"] = json!(self.demo);
+        report["look"] = json!(self.look);
+    }
 }
 
 #[derive(Default, serde::Deserialize)]

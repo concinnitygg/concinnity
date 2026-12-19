@@ -91,6 +91,9 @@ const UPLOADING: &str = "files are being added to a project; try again once they
 // The folder, in a project's, of the files the live run's agent started with.
 const RUN_FILES: &str = "run";
 
+// Why no prompt runs on a machine with no per-user folder.
+const NO_STORE: &str = "this machine has no per-user folder to keep runs in";
+
 // How long a claim waits for its run to grant it, which a cook can hold up.
 const CLAIM_WAIT: Duration = Duration::from_mins(20);
 
@@ -314,6 +317,7 @@ impl Agents {
             "agent/answer" => self.reply(params),
             "agent/stop" => self.stop(params),
             "agent/undo" => self.undo(params),
+            "agent/dismiss" => self.dismiss(params),
             "agent/preview" => self.preview(params),
             _ => return None,
         })
@@ -342,10 +346,28 @@ impl Agents {
             "provider": chosen,
             "workers": config.agent_workers,
             "problem": problem,
+            "refusal": folder.as_deref().and_then(|folder| self.refusal(folder)),
             "folder": folder,
             "live": live,
             "runs": runs,
         }))
+    }
+
+    // Why no prompt can run in `folder`, whichever agent is picked, or none:
+    // told to the page before one is sent, and checked again as one is.
+    fn refusal(&self, folder: &Path) -> Option<String> {
+        if self.0.store.is_none() {
+            return Some(NO_STORE.to_string());
+        }
+        match folder.metadata() {
+            Ok(meta) if !meta.is_dir() => Some(format!("{} is not a folder", folder.display())),
+            // On Windows the flag on a folder says nothing of writing in it.
+            Ok(meta) if cfg!(unix) && meta.permissions().readonly() => {
+                Some(format!("{} is read-only", folder.display()))
+            }
+            Ok(_) => None,
+            Err(e) => Some(format!("{} cannot be read: {e}", folder.display())),
+        }
     }
 
     fn prompt(&self, params: &Value) -> Result<Value, String> {
@@ -372,11 +394,10 @@ impl Agents {
         if self.uploads_landing() {
             return Err(UPLOADING.to_string());
         }
-        let store = self
-            .0
-            .store
-            .clone()
-            .ok_or("this machine has no per-user folder to keep runs in")?;
+        if let Some(why) = self.refusal(&folder) {
+            return Err(why);
+        }
+        let store = self.0.store.clone().ok_or(NO_STORE)?;
         let mut config = self.0.config.current();
         config.check_agent()?;
         let surveyed = self.0.finder.survey(&config);
@@ -586,6 +607,40 @@ impl Agents {
         self.0.feed.publish(&Event::Agent(&undone));
         drop(live);
         Ok(json!({ "run": run, "restored": restored }))
+    }
+
+    // Keep that the user closed a finished run's line, so no page shows it
+    // again.
+    fn dismiss(&self, params: &Value) -> Result<Value, String> {
+        #[derive(Deserialize)]
+        struct Asked {
+            folder: String,
+            run: String,
+        }
+        let Asked { folder, run } = parse(params)?;
+        let folder = self.project(&folder)?;
+        let store = self
+            .0
+            .store
+            .as_ref()
+            .ok_or("no runs are kept on this machine")?;
+        // Held while saving, as a live run in this project saves to the same
+        // file.
+        let live = self.live();
+        if live.as_ref().is_some_and(|live| live.folder == folder) {
+            return Err("a prompt is running in this project".to_string());
+        }
+        let dir = project_dir(store, &folder);
+        let history = History::at(dir.clone());
+        let mut dismissed = history.find(&run).ok_or("no such run")?.dismissed();
+        history
+            .save(&dismissed, &folder)
+            .map_err(|e| e.to_string())?;
+        dismissed.undoable = dismissed.undoable && Journal::at(dir).has(&run);
+        dismissed.note_previews(&folder);
+        self.0.feed.publish(&Event::Agent(&dismissed));
+        drop(live);
+        Ok(json!({ "run": run }))
     }
 
     // Open the stage of one of a prompt's tasks for the user to fly around,
@@ -952,6 +1007,22 @@ mod tests {
     }
 
     #[test]
+    fn a_dismissed_run_stays_dismissed_when_the_page_loads_again() {
+        let fixture = fixture();
+        let asked = json!({ "folder": fixture.project.path().to_string_lossy(), "run": "7" });
+        let ran = ran(&fixture);
+        let status = || call(&fixture.agents, "agent/status", &asked).unwrap()["runs"][0].clone();
+        assert_eq!(status()["dismissed"], false);
+        let subscription = fixture.feed.subscribe();
+        call(&fixture.agents, "agent/dismiss", &asked).unwrap();
+        let told: Value = serde_json::from_str(&subscription.events.try_recv().unwrap()).unwrap();
+        assert_eq!(told["dismissed"], true);
+        assert!(told["rev"].as_u64().unwrap() > ran.rev);
+        assert_eq!(status()["dismissed"], true);
+        assert_eq!(status()["undoable"], true);
+    }
+
+    #[test]
     fn a_kept_run_is_listed_and_its_undo_puts_the_project_back() {
         let fixture = fixture();
         let folder = fixture.project.path().to_string_lossy().into_owned();
@@ -987,6 +1058,22 @@ mod tests {
         .unwrap();
         assert_eq!(status["runs"][0]["state"], "undone");
         assert_eq!(status["runs"][0]["undoable"], false);
+    }
+
+    #[test]
+    fn the_page_is_told_before_a_prompt_that_its_folder_cannot_take_one() {
+        let fixture = fixture();
+        let refusal = |folder: &Path| {
+            let asked = json!({ "folder": folder.to_string_lossy() });
+            call(&fixture.agents, "agent/status", &asked).unwrap()["refusal"].clone()
+        };
+        // A folder with no application is a new project, which can.
+        assert!(refusal(fixture.project.path()).is_null());
+        let gone = refusal(&fixture.project.join("gone"));
+        assert!(gone.as_str().unwrap().contains("cannot be read"), "{gone}");
+        fixture.project.write("notes.txt", "");
+        let file = refusal(&fixture.project.join("notes.txt"));
+        assert!(file.as_str().unwrap().contains("is not a folder"), "{file}");
     }
 
     #[test]

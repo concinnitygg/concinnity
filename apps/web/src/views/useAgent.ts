@@ -32,8 +32,10 @@ export interface Pick {
   provider: Provider | null;
   model: string | null;
   effort: string | null;
-  setProvider: (id: string) => void;
-  setModel: (model: string | null) => void;
+  // The model kept for program `id`, or null for its default.
+  modelOf: (id: string) => string | null;
+  // Run program `id` with `model`, or its default for null.
+  choose: (id: string, model: string | null) => void;
   setEffort: (effort: string | null) => void;
 }
 
@@ -52,6 +54,8 @@ export interface Agent {
   answer: (run: RunView, agent: TaskView, text: string) => Promise<void>;
   stop: (run: RunView) => Promise<void>;
   undo: (run: RunView) => Promise<void>;
+  // Close a finished run's line for good.
+  dismiss: (run: RunView) => Promise<void>;
   preview: (run: RunView, task: TaskView) => Promise<void>;
   // Whether a preview is opening.
   previewing: boolean;
@@ -99,7 +103,7 @@ export function useAgent(folder: string | null): Agent {
   };
 
   // Keep one of the picked program's settings, or clear it for its default.
-  const keepSetting = (key: "model" | "effort", value: string | null) => {
+  const keepSetting = (key: "effort", value: string | null) => {
     if (!provider) return;
     const next: AgentSettings = { ...chosen };
     if (value) next[key] = value;
@@ -136,7 +140,7 @@ export function useAgent(folder: string | null): Agent {
   };
 
   return {
-    blocked: folder ? blocked(status, provider, live) : "No project folder is open",
+    blocked: folder ? blocked(status, provider, live, chosen.effort ?? null) : "No project folder is open",
     runs,
     failed,
     busy,
@@ -146,8 +150,13 @@ export function useAgent(folder: string | null): Agent {
       provider,
       model: chosen.model ?? null,
       effort: chosen.effort ?? null,
-      setProvider: (id) => keep({ agent: id }),
-      setModel: (model) => keepSetting("model", model),
+      modelOf: (id) => settings[id]?.model ?? null,
+      choose: (id, model) => {
+        const next: AgentSettings = { ...settings[id] };
+        if (model) next.model = model;
+        else delete next.model;
+        keep({ agent: id, agents: { ...settings, [id]: next } });
+      },
       setEffort: (effort) => keepSetting("effort", effort),
     },
     prompt: (text) =>
@@ -161,6 +170,7 @@ export function useAgent(folder: string | null): Agent {
     answer: async (run, agent, text) => void (await act("agent/answer", { run: run.id, task: agent.id, text })),
     stop: async (run) => void (await act("agent/stop", { run: run.id })),
     undo: async (run) => void (await act("agent/undo", { folder, run: run.id })),
+    dismiss: async (run) => void (await act("agent/dismiss", { folder: run.folder, run: run.id })),
     preview,
     previewing,
   };

@@ -105,7 +105,8 @@ impl Ask {
 }
 
 /// A claim granted: all the task now holds, and the files the server wrote to
-/// make its new areas, which are the run's changes.
+/// make its new areas and to start a new project's application, which are the
+/// run's changes.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Granted {
     pub(super) claim: Claim,
@@ -125,7 +126,8 @@ pub(super) struct Claims(Mutex<Vec<Held>>);
 
 impl Claims {
     /// Grant `ask` to the task of run `run` in the project at `folder`, all or
-    /// nothing, and make its new areas.
+    /// nothing, and make its new areas, and the application of a project that
+    /// has none yet.
     ///
     /// # Errors
     ///
@@ -150,14 +152,15 @@ impl Claims {
                 "{shared} is held by the task of run {other}; claim something else, or ask the user"
             ));
         }
-        let wrote = if ask.new_areas.is_empty() {
+        // The first task of a new project starts its application.
+        let starts = area::is_new(folder);
+        let wrote = if ask.new_areas.is_empty() && !starts {
             Vec::new()
         } else {
             // A new area joins the application's file, which no other task
             // may be writing meanwhile.
-            let app = area::application(folder)?;
-            let named =
-                crate::authoring::slashed(app.path.strip_prefix(folder).unwrap_or(&app.path));
+            let app = area::app_file(folder)?;
+            let named = crate::authoring::slashed(app.strip_prefix(folder).unwrap_or(&app));
             if let Some(other) = held
                 .iter()
                 .find(|h| h.folder == folder && h.run != run && h.claim.covers(&named))
@@ -168,7 +171,21 @@ impl Claims {
                     other.run
                 ));
             }
-            area::create(folder, &app.path, &ask.new_areas)?
+            let started = starts.then(|| area::start(folder, &app)).transpose()?;
+            match area::create(folder, &app, &ask.new_areas) {
+                Ok(mut wrote) => {
+                    if !wrote.contains(&named) {
+                        wrote.push(named);
+                    }
+                    wrote
+                }
+                Err(e) => {
+                    if let Some(started) = started {
+                        started.take_back();
+                    }
+                    return Err(e);
+                }
+            }
         };
         let claim = if let Some(h) = held.iter_mut().find(|h| h.run == run) {
             h.claim.take(wanted);
@@ -404,6 +421,34 @@ mod tests {
         assert!(
             more.claim.covers("areas/hall/x.jsonl") && more.claim.covers("areas/lamps/l.jsonl")
         );
+    }
+
+    #[test]
+    fn the_first_claim_in_a_new_project_starts_its_application() {
+        let claims = Claims::default();
+        let scope = Scope::default();
+        let tree = TempTree::new();
+        let grant = |run: &str, ask: &Ask| claims.grant(tree.path(), run, ask, &scope);
+        let granted = grant("1", &ask(&["market"], &[], &[])).unwrap();
+        assert_eq!(granted.wrote, ["areas/market/market.jsonl", "app.jsonl"]);
+        let app = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
+        let lines: Vec<&str> = app.lines().collect();
+        assert!(lines[0].starts_with("[\"AppConfig\""), "{app}");
+        assert_eq!(
+            lines[1..],
+            [r#"["Include",{"path":"areas/market/market.jsonl"}]"#]
+        );
+        // The next one joins it.
+        grant("2", &ask(&["lamps"], &[], &[])).unwrap();
+        let app = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
+        assert_eq!(app.matches("AppConfig").count(), 1, "{app}");
+        // A task on the application's own file finds it started too.
+        let tree = TempTree::new();
+        let granted = Claims::default()
+            .grant(tree.path(), "1", &ask(&[], &[], &["app.jsonl"]), &scope)
+            .unwrap();
+        assert_eq!(granted.wrote, ["app.jsonl"]);
+        assert!(!area::is_new(tree.path()));
     }
 
     #[test]

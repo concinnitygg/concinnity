@@ -35,6 +35,10 @@ export interface SessionStatus {
   pid?: number;
   world?: string;
   project?: string;
+  // What the open named, by its `AppConfig` name or its file in the project.
+  // Both are null when it named neither.
+  app?: string | null;
+  file?: string | null;
   graphics_api?: string;
   graphics_validation?: boolean;
   play?: boolean;
@@ -215,6 +219,14 @@ function apply(state: FeedState, event: FeedEvent): FeedState {
 
 function capped<T>(items: T[], max: number): T[] {
   return items.length > max ? items.slice(items.length - max) : items;
+}
+
+// What a crashed session's process last wrote to stderr, or null when there is
+// none to show.
+export function crashOutput(session: SessionStatus | null): string | null {
+  if (session?.open !== false || session.state !== "crashed") return null;
+  const lines = session.stderr_tail ?? [];
+  return lines.length > 0 ? lines.join("\n") : null;
 }
 
 // How many of the log's lines are errors.

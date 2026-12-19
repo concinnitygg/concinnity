@@ -110,9 +110,7 @@ function Line({
   }
   return (
     <div className={`strip is-${run.state}`} role="status" aria-label={run.prompt}>
-      <span className="strip-text" title={resultDetail(run)}>
-        {resultLine(run)}
-      </span>
+      <Result run={run} />
       {preview}
       {run.undoable && (
         <button
@@ -129,6 +127,19 @@ function Line({
         &times;
       </button>
     </div>
+  );
+}
+
+// How the run ended, in a line that opens to all it said when that was cut.
+function Result({ run }: { run: RunView }) {
+  const line = resultLine(run);
+  const detail = resultDetail(run);
+  if (!detail || line.endsWith(detail)) return <span className="strip-text">{line}</span>;
+  return (
+    <details className="strip-result">
+      <summary className="strip-text">{line}</summary>
+      <p>{detail}</p>
+    </details>
   );
 }
 

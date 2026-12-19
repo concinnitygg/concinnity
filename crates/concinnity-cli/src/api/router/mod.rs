@@ -409,7 +409,6 @@ mod tests {
             projects.clone(),
             feed.clone(),
             "/home".into(),
-            || Ok(None),
             agents.clone(),
         );
         let tools = || vec![json!({ "name": "ping" })];

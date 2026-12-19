@@ -41,7 +41,12 @@ checks, check and cook, undo, budget and the summary, is server code.
 ## A prompt, start to end
 
 One prompt is live at a time across the server, in a project folder the server
-knows, and never while an upload is going on.
+knows, and never while an upload is going on. What can be told without an agent
+is told before one is asked: `agent/status` carries what is wrong with the
+settings (`problem`) and with the folder (`refusal`), and whether each program
+is found and signed in, so the page says why and holds Send (`blocked` in
+`agent.ts`). `agent/prompt` refuses the same cases. A folder with no
+application is not one of them: it is a new project.
 
 1. The server starts the **coordinator**. Its brief is the skill's coordinator
    part, the decisions so far, the last five requests and how they ended, and
@@ -51,7 +56,7 @@ knows, and never while an upload is going on.
 2. The coordinator reads what it needs and calls `plan` once, or `ask`s the
    user first. A plan with no tasks carries an `answer`, which ends the prompt
    done with that answer as its summary. A turn that ends with neither a plan
-   nor a question fails the prompt.
+   nor a question fails the prompt, with what the coordinator said as why.
 3. The coordinator ends once its plan is in. The server runs the plan's tasks,
    each with a fresh **worker** (below): each task starts once the tasks its
    `after` names are done and a worker is free, so tasks with nothing between
@@ -118,7 +123,8 @@ with why, so the coordinator fixes it within the same turn:
 
 - at most 8 tasks, each with a title and a brief;
 - each task's parts pass `claim`'s own checks: names, paths, a new area's
-  folder free and an existing one there, one application for a new area;
+  folder free and an existing one there, and for a new area at most one
+  application;
 - no area or file belongs to two tasks of one prompt, so tasks running at once
   never write the same file;
 - each task's `after` names only tasks before it, by number from 1, so the
@@ -142,6 +148,12 @@ file, then appends its `Include` to the application's file, in that order, so
 the hot reload never walks an `Include` to a file that is not there yet. Since
 that writes the application's file, a new area is refused while another task
 holds that file, and a task with new areas waits to start until it is free.
+
+The first grant in a project with no application starts one (`area::start`): an
+`AppConfig` named after the folder, at the head of the `app.jsonl` at the
+project's top, as `cn add` does. The file counts as that task's, so the prompt's
+Undo takes it away; when the task fails, its areas go but the application stays
+for the next plan.
 
 A worker calls `claim` only to hold more. That is granted at once, unless a
 task of the same prompt that has not run yet writes that part: then it is
@@ -344,7 +356,9 @@ prompt and revision, and draws them in `RunStatus.tsx`:
 - One line over the prompt bar: "Planning", then the running task ("Lamps (2
   of 3) in areas/lamps") with its latest step, or "2 tasks at once" with each
   one's latest step; Stop while live, then the summary, the spend, the files,
-  Undo, and the problems noted elsewhere.
+  Undo, and the problems noted elsewhere. A result too long for the line opens
+  to all of it. Closing the line is kept with the prompt's record
+  (`agent/dismiss`), so no page shows it again.
 - With two or more tasks, a row of task cards (`TaskCards.tsx`) over the line:
   title, a state dot (muted while pending, pulsing while working, red while
   asking or failed), the areas it writes and its spend. A card opens to its
@@ -359,6 +373,11 @@ prompt and revision, and draws them in `RunStatus.tsx`:
   each provider's path, whether it is found and signed in, and until it can
   run, its setup steps (install, sign in) with what to run for each, and a
   Check again button.
+
+Over the prompt is a card for each application in the project, read again as a
+run writes files, ends or is undone, so one the agent just started gets its
+card at once. A new project has none, and its prompt is in the middle of the
+page.
 
 Steps name files and asset types only. The page never shows a brief, the
 outline, the system text, the plan's JSON or any `.jsonl` text.

@@ -178,13 +178,12 @@ impl Live {
         let spec = &self.asked.spec;
         let pace = Pace::of(spec);
         let mut status = self.fields.clone().unwrap_or_else(|| {
-            json!({
-                "project": spec.project.to_string_lossy(),
+            let mut status = json!({
                 "play": pace != Pace::Gated,
                 "bench": pace == Pace::Bench,
-                "demo": self.asked.demo,
-                "look": self.asked.look,
-            })
+            });
+            self.asked.tell(&mut status);
+            status
         });
         status["open"] = json!(true);
         status["state"] = json!(self.child.state(now));
@@ -229,12 +228,8 @@ impl Live {
     // The session drew its first frame: answer the open with what it opened
     // on, and hand back the calls held meanwhile.
     fn opened(&mut self, mut fields: Value) -> Vec<Call> {
-        let spec = &self.asked.spec;
-        fields["project"] = json!(spec.project.to_string_lossy());
-        fields["demo"] = json!(self.asked.demo);
-        fields["look"] = json!(self.asked.look);
-        self.status
-            .done(&doing(Pace::of(spec), self.asked.demo, &spec.project));
+        self.asked.tell(&mut fields);
+        self.status.done(&doing(&self.asked));
         if let Some(opening) = self.opening.take() {
             opening.answer(Ok(fields.clone()));
         }
@@ -247,6 +242,7 @@ impl Live {
     fn over(&self, failed: Option<String>) -> Option<Ending> {
         if let Some(ended) = self.child.ended() {
             return Some(Ending::Past(Past {
+                asked: Box::new(self.asked.clone()),
                 end: ended.end,
                 errors: ended.errors,
                 crashed: false,
@@ -265,6 +261,7 @@ impl Live {
             STOPPED.to_string()
         };
         Some(Ending::Past(Past {
+            asked: Box::new(self.asked.clone()),
             end,
             errors: self.child.errors(),
             crashed,

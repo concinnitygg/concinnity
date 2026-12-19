@@ -29,7 +29,11 @@ pub(super) fn outline(root: &Path) -> String {
         .map(|app| format!("{} (`{}`)", app.name, name(&app.path)))
         .collect();
     if apps.is_empty() {
-        text.push_str("No file declares an `AppConfig`, so there is no application yet.\n");
+        text.push_str(
+            "This is a new project, with no application yet. The server starts one in \
+             `app.jsonl`, named after the folder, as the first task starts, so plan the request \
+             as for any project. Never ask the user to make one.\n",
+        );
     } else {
         let _infallible = writeln!(text, "Applications: {}.", apps.join(", "));
     }
@@ -146,7 +150,7 @@ mod tests {
     fn an_empty_project_says_so() {
         let tree = TempTree::new();
         let text = outline(tree.path());
-        assert!(text.contains("no application yet"), "{text}");
+        assert!(text.contains("This is a new project"), "{text}");
         assert!(text.contains("No areas yet"), "{text}");
     }
 }

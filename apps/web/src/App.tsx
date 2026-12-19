@@ -8,8 +8,6 @@ import { useFeed } from "./state/context";
 import { FeedProvider } from "./state/FeedProvider";
 import { HomeView } from "./views/HomeView";
 import { SettingsView } from "./views/SettingsView";
-import type { Run } from "./views/play";
-import { useRun } from "./views/useRun";
 import "./App.css";
 
 const SETTINGS = "/settings";
@@ -29,8 +27,7 @@ export default function App() {
 
 function Shell() {
   const { path } = useRouter();
-  const { link, state } = useFeed();
-  const [run, setRun] = useRun(state.session);
+  const { link } = useFeed();
   if (link === "unauthorized") return <Locked />;
   return (
     <div className="app">
@@ -47,7 +44,7 @@ function Shell() {
           ))}
         </nav>
       </header>
-      <View path={path} run={run} onRun={setRun} />
+      <View path={path} />
       <StatusBar />
     </div>
   );
@@ -57,9 +54,9 @@ function within(path: string, root: string): boolean {
   return path === root || path.startsWith(`${root}/`);
 }
 
-function View({ path, run, onRun }: { path: string; run: Run | null; onRun: (run: Run) => void }) {
+function View({ path }: { path: string }) {
   if (path === SETTINGS) return <SettingsView />;
-  return <HomeView run={run} onRun={onRun} />;
+  return <HomeView />;
 }
 
 // A page without the server's token, or with one from an earlier start.

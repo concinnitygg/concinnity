@@ -39,7 +39,7 @@ use super::console::config::LiveConfig;
 use super::feed::{Event as FeedEvent, Feed};
 use super::transport::server::{Executor, Reply};
 use super::transport::tools::{call_result, error_result};
-use crate::session::{LoggedError, SessionSpec};
+use crate::session::{LoggedError, SessionSpec, Source};
 use crate::status::Reporter;
 use crate::vendor::MissingTool;
 use child::Clock;
@@ -200,18 +200,22 @@ impl Opened {
     }
 }
 
-// What a session is doing once it has drawn, for a status line.
-fn doing(pace: Pace, demo: bool, project: &Path) -> String {
-    let what = if demo {
-        "the demo".to_string()
-    } else {
-        project
-            .file_name()
-            .unwrap_or(project.as_os_str())
+// What a session is doing once it has drawn, for a status line: it is named by
+// the application or file its open named, else by its project.
+fn doing(asked: &Asked) -> String {
+    let base = |path: &Path| {
+        path.file_name()
+            .unwrap_or(path.as_os_str())
             .to_string_lossy()
             .into_owned()
     };
-    match pace {
+    let what = match &asked.spec.source {
+        _ if asked.demo => "the demo".to_string(),
+        Source::App(Some(app)) => app.clone(),
+        Source::App(None) => base(&asked.spec.project),
+        Source::File(file) => base(file),
+    };
+    match Pace::of(&asked.spec) {
         Pace::Gated => format!("Opened {what}"),
         Pace::Play => format!("Playing {what}"),
         Pace::Bench => format!("Benchmarking {what}"),
@@ -222,6 +226,8 @@ fn doing(pace: Pace, demo: bool, project: &Path) -> String {
 /// An open that fails leaves it.
 #[derive(Debug, Clone)]
 struct Past {
+    // What it was asked to run.
+    asked: Box<Asked>,
     end: String,
     errors: Vec<LoggedError>,
     // Whether its child exited without ending it.
@@ -242,6 +248,7 @@ impl Past {
     // What `session-close` answers for it.
     fn report(&self) -> Value {
         let mut report = closed(&self.end, &self.errors);
+        self.asked.tell(&mut report);
         report["state"] = json!(self.state());
         if let Some(exit) = self.exit {
             report["exit"] = exit.to_json();
@@ -607,6 +614,7 @@ impl<S: FnMut(&SessionSpec) -> std::io::Result<Spawned>> Host<S> {
                     "ended": ended(&past.end),
                     "errors": errors_json(&past.errors),
                 });
+                past.asked.tell(&mut status);
                 if let Some(exit) = past.exit {
                     status["exit"] = exit.to_json();
                     status["stderr_tail"] = json!(past.stderr);

@@ -6,13 +6,13 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use concinnity_cook::authoring::world::{entry_id, parse_world_lines};
+use concinnity_cook::authoring::world::{APP_JSONL, entry_id, parse_world_lines};
 use concinnity_cook::build_only::include::file_root;
 use serde_json::json;
 
 use super::scope::FOLDS_CASE;
 use crate::authoring::slashed;
-use crate::command::{App, apps_under};
+use crate::command::{App, apps_under, declare_app};
 
 /// The folder, at the project's top, that holds its areas.
 pub(super) const AREAS: &str = "areas";
@@ -84,10 +84,26 @@ pub(super) fn is_free(root: &Path, name: &str) -> bool {
 ///
 /// When the project has no application, or several.
 pub(super) fn application(root: &Path) -> Result<App, String> {
+    only_app(root)?
+        .ok_or_else(|| "the project has no application (no file declares an AppConfig)".to_string())
+}
+
+/// The file of the application new areas join in the project at `root`. A
+/// project with none yet is a new one, whose application will be the
+/// `app.jsonl` at its top, which [`start`] makes.
+///
+/// # Errors
+///
+/// When the project has several applications.
+pub(super) fn app_file(root: &Path) -> Result<PathBuf, String> {
+    Ok(only_app(root)?.map_or_else(|| root.join(APP_JSONL), |app| app.path))
+}
+
+// The one application of the project at `root`, or none in a new project.
+fn only_app(root: &Path) -> Result<Option<App>, String> {
     let mut apps = apps_under(root);
     match apps.len() {
-        1 => Ok(apps.remove(0)),
-        0 => Err("the project has no application (no file declares an AppConfig)".to_string()),
+        0 | 1 => Ok(apps.pop()),
         _ => {
             let names: Vec<String> = apps
                 .iter()
@@ -102,6 +118,50 @@ pub(super) fn application(root: &Path) -> Result<App, String> {
             ))
         }
     }
+}
+
+/// Whether the project at `root` is a new one: it has no application yet.
+pub(super) fn is_new(root: &Path) -> bool {
+    apps_under(root).is_empty()
+}
+
+/// An application just started, which can be taken back.
+pub(super) struct Started {
+    app: PathBuf,
+    // What its file held before, when it was there.
+    before: Option<Vec<u8>>,
+}
+
+impl Started {
+    /// Leave its file as it was.
+    pub(super) fn take_back(self) {
+        drop(match self.before {
+            Some(before) => std::fs::write(&self.app, before),
+            None => std::fs::remove_file(&self.app),
+        });
+    }
+}
+
+/// Start the application of the new project at `root` in the file `app`, named
+/// after the project's folder, keeping what that file already holds.
+///
+/// # Errors
+///
+/// When the file cannot be written, does not parse, or is reached through a
+/// link, as for [`create`].
+pub(super) fn start(root: &Path, app: &Path) -> Result<Started, String> {
+    unlinked(root, app)?;
+    let failed = |e: std::io::Error| format!("the project's application could not be started: {e}");
+    let before = match std::fs::read(app) {
+        Ok(before) => Some(before),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(failed(e)),
+    };
+    declare_app(app).map_err(failed)?;
+    Ok(Started {
+        app: app.to_path_buf(),
+        before,
+    })
 }
 
 /// Make the areas `names` in the project at `root` and join each to `app`:
@@ -543,6 +603,27 @@ mod tests {
             several.contains("arena (app.jsonl)") && several.contains("bench (other/app.jsonl)"),
             "{several}"
         );
+    }
+
+    #[test]
+    fn a_new_projects_application_starts_in_a_file_of_its_own_or_one_there() {
+        let tree = TempTree::new();
+        let app = app_file(tree.path()).unwrap();
+        assert!(is_new(tree.path()) && app == tree.join("app.jsonl"));
+        let started = start(tree.path(), &app).unwrap();
+        assert!(!is_new(tree.path()));
+        started.take_back();
+        assert!(!app.exists());
+        let light = "[\"PointLight\",{\"$id\":\"sun\"}]\n";
+        tree.write("app.jsonl", light);
+        let started = start(tree.path(), &app).unwrap();
+        let text = std::fs::read_to_string(&app).unwrap();
+        assert!(
+            text.starts_with("[\"AppConfig\"") && text.contains("sun"),
+            "{text}"
+        );
+        started.take_back();
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), light);
     }
 
     #[test]
