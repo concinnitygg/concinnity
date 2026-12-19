@@ -66,7 +66,7 @@ use super::feed::{Event, Feed, now};
 use super::host::projects::Projects;
 use super::transport::server::Server;
 use crate::command::WebRole;
-use crate::config::ToolConfig;
+use crate::config::{ToolConfig, unblank};
 use claim::{Ask, Claim, Claims};
 use history::{History, project_dir};
 use journal::Journal;
@@ -208,6 +208,15 @@ impl Surveyed {
             "login": self.login,
         })
     }
+}
+
+// What a prompt runs: the provider, its program, and the model and effort,
+// each unset for the program's own default.
+struct Picked {
+    provider: &'static Provider,
+    program: PathBuf,
+    model: Option<String>,
+    effort: Option<String>,
 }
 
 // The prompt going on now.
@@ -390,7 +399,7 @@ impl Agents {
         if text.is_empty() {
             return Err("the prompt is empty".to_string());
         }
-        let folder = self.project(&folder)?;
+        let folder = self.0.projects.admitted(&folder)?;
         if self.uploads_landing() {
             return Err(UPLOADING.to_string());
         }
@@ -400,8 +409,74 @@ impl Agents {
         let store = self.0.store.clone().ok_or(NO_STORE)?;
         let mut config = self.0.config.current();
         config.check_agent()?;
-        let surveyed = self.0.finder.survey(&config);
-        let named = provider.as_deref().or(config.agent.as_deref());
+        let picked = self.pick(
+            &config,
+            provider.as_deref(),
+            model.as_deref(),
+            effort.as_deref(),
+        )?;
+        let mut live = self.live();
+        if live.is_some() {
+            return Err("a prompt is already running; stop it first".to_string());
+        }
+        if self.uploads_landing() {
+            return Err(UPLOADING.to_string());
+        }
+        let passes = Arc::new(Mutex::new(Passes::default()));
+        let stopping = Arc::new(AtomicBool::new(false));
+        let files = picked.provider.files;
+        let context = Context {
+            passes: Arc::clone(&passes),
+            stopping: Arc::clone(&stopping),
+            ..self.context(&config, picked, &folder, project_dir(&store, &folder))?
+        };
+        let id = self.next_id().to_string();
+        let run = Prompt::new(
+            id.clone(),
+            folder.to_string_lossy().into_owned(),
+            text.to_string(),
+            now(),
+        );
+        let view = Arc::new(Mutex::new(run.view()));
+        let (events, received) = channel();
+        let sender = events.clone();
+        let agents = self.clone();
+        let shared = Arc::clone(&view);
+        let ended = id.clone();
+        std::thread::Builder::new()
+            .name("agent-run".to_string())
+            .spawn(move || {
+                let publish = |view: &RunView| {
+                    *lock(&shared) = view.clone();
+                    agents.0.feed.publish(&Event::Agent(view));
+                };
+                runner::drive(run, context, &received, &sender, &publish);
+                agents.ended(&ended);
+            })
+            .map_err(|e| format!("the run could not start: {e}"))?;
+        *live = Some(Live {
+            id: id.clone(),
+            folder,
+            stopping,
+            files,
+            passes,
+            events,
+            view,
+        });
+        Ok(json!({ "run": id }))
+    }
+
+    // The provider a prompt runs, `named` or the config's or the first ready,
+    // with `model` and `effort` or the config's for it.
+    fn pick(
+        &self,
+        config: &ToolConfig,
+        named: Option<&str>,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> Result<Picked, String> {
+        let surveyed = self.0.finder.survey(config);
+        let named = named.or(config.agent.as_deref());
         if let Some(id) = named
             && provider::provider(id).is_none()
         {
@@ -431,8 +506,8 @@ impl Agents {
             }
         }
         let settings = config.agent_settings(provider.id);
-        let model = unblank(model).or(settings.model);
-        let effort = unblank(effort).or(settings.effort);
+        let model = model.and_then(unblank).or(settings.model);
+        let effort = effort.and_then(unblank).or(settings.effort);
         if let Some(effort) = &effort
             && !provider.efforts.contains(&effort.as_str())
         {
@@ -442,23 +517,29 @@ impl Agents {
                 provider.efforts.join(", ")
             ));
         }
-        let mut live = self.live();
-        if live.is_some() {
-            return Err("a prompt is already running; stop it first".to_string());
-        }
-        if self.uploads_landing() {
-            return Err(UPLOADING.to_string());
-        }
-        let dir = project_dir(&store, &folder);
+        Ok(Picked {
+            provider,
+            program: found.path,
+            model,
+            effort,
+        })
+    }
+
+    // What a prompt in `folder`, whose runs are kept in `dir`, needs to run
+    // `picked` as `config` says.
+    fn context(
+        &self,
+        config: &ToolConfig,
+        picked: Picked,
+        folder: &Path,
+        dir: PathBuf,
+    ) -> Result<Context, String> {
         let history = History::at(dir.clone());
-        let passes = Arc::new(Mutex::new(Passes::default()));
-        let id = self.next_id().to_string();
         let decisions = history.decisions();
-        let scope = Scope::of(&folder);
-        let stopping = Arc::new(AtomicBool::new(false));
+        let scope = Scope::of(folder);
         let grant = {
             let agents = self.clone();
-            let (folder, scope) = (folder.clone(), scope.clone());
+            let (folder, scope) = (folder.to_path_buf(), scope.clone());
             Box::new(move |task: &str, ask: &Ask| agents.0.claims.grant(&folder, task, ask, &scope))
         };
         let release = {
@@ -469,31 +550,30 @@ impl Agents {
             })
         };
         let cn = std::env::current_exe().map_err(|e| format!("cn could not find itself: {e}"))?;
-        let context = Context {
-            program: found.path,
-            adapter: provider.adapter,
-            unset: provider::others_keys(provider.id),
-            folder: folder.clone(),
+        Ok(Context {
+            program: picked.program,
+            provider: picked.provider,
+            folder: folder.to_path_buf(),
             scope,
             tools_url: self.0.tools_url.clone(),
-            passes: Arc::clone(&passes),
+            passes: Arc::default(),
             budget_usd: config.agent_budget_usd,
-            model,
-            effort,
+            model: picked.model,
+            effort: picked.effort,
             workers: usize::from(config.agent_workers),
-            coordinator_system: {
-                let skill = crate::command::web_skill(WebRole::Coordinator);
-                let (decisions, recent) = (decisions.clone(), history.recent(brief::RECENT));
-                let folder = folder.clone();
-                Box::new(move || {
-                    brief::coordinator(&skill, &decisions, &recent, &outline::outline(&folder))
-                })
-            },
             worker_system: brief::system(
                 &crate::command::web_skill(WebRole::Worker),
                 &decisions,
                 &[],
             ),
+            coordinator_system: {
+                let skill = crate::command::web_skill(WebRole::Coordinator);
+                let recent = history.recent(brief::RECENT);
+                let folder = folder.to_path_buf();
+                Box::new(move || {
+                    brief::coordinator(&skill, &decisions, &recent, &outline::outline(&folder))
+                })
+            },
             files: dir.join(RUN_FILES),
             journal: Journal::at(dir),
             history,
@@ -506,41 +586,8 @@ impl Agents {
             grant,
             release,
             pages: tools::pages,
-            stopping: Arc::clone(&stopping),
-        };
-        let run = Prompt::new(
-            id.clone(),
-            folder.to_string_lossy().into_owned(),
-            text.to_string(),
-            now(),
-        );
-        let view = Arc::new(Mutex::new(run.view()));
-        let (events, received) = channel();
-        let sender = events.clone();
-        let agents = self.clone();
-        let shared = Arc::clone(&view);
-        let ended = id.clone();
-        std::thread::Builder::new()
-            .name("agent-run".to_string())
-            .spawn(move || {
-                let publish = |view: &RunView| {
-                    *lock(&shared) = view.clone();
-                    agents.0.feed.publish(&Event::Agent(view));
-                };
-                runner::drive(run, context, &received, &sender, &publish);
-                agents.ended(&ended);
-            })
-            .map_err(|e| format!("the run could not start: {e}"))?;
-        *live = Some(Live {
-            id: id.clone(),
-            folder,
-            stopping,
-            files: provider.files,
-            passes,
-            events,
-            view,
-        });
-        Ok(json!({ "run": id }))
+            stopping: Arc::default(),
+        })
     }
 
     fn reply(&self, params: &Value) -> Result<Value, String> {
@@ -581,7 +628,7 @@ impl Agents {
             run: String,
         }
         let Asked { folder, run } = parse(params)?;
-        let folder = self.project(&folder)?;
+        let folder = self.0.projects.admitted(&folder)?;
         let store = self
             .0
             .store
@@ -618,7 +665,7 @@ impl Agents {
             run: String,
         }
         let Asked { folder, run } = parse(params)?;
-        let folder = self.project(&folder)?;
+        let folder = self.0.projects.admitted(&folder)?;
         let store = self
             .0
             .store
@@ -657,7 +704,7 @@ impl Agents {
             prompt,
             task,
         } = parse(params)?;
-        let folder = self.project(&folder)?;
+        let folder = self.0.projects.admitted(&folder)?;
         let claim = self
             .run(&folder, &prompt)
             .and_then(|run| run.tasks.into_iter().find(|t| t.id == task))
@@ -687,19 +734,6 @@ impl Agents {
             .filter(|live| live.id == id && live.folder == folder)
             .map(|live| lock(&live.view).clone());
         live.or_else(|| History::at(project_dir(self.0.store.as_ref()?, folder)).find(id))
-    }
-
-    // The folder the page names, one the server knows.
-    fn project(&self, folder: &str) -> Result<PathBuf, String> {
-        let folder = Path::new(folder);
-        if self.0.projects.admits(folder) {
-            Ok(canonical(folder))
-        } else {
-            Err(format!(
-                "{} is not a project the server knows",
-                folder.display()
-            ))
-        }
     }
 
     // The task of the worker `pass` names, while it runs: its project, its
@@ -887,13 +921,6 @@ fn chosen<'a>(surveyed: &'a [Surveyed], named: Option<&str>) -> Option<&'a Surve
             .find(|s| s.ready())
             .or_else(|| surveyed.first()),
     }
-}
-
-// `text` trimmed, or none when that leaves nothing.
-fn unblank(text: Option<String>) -> Option<String> {
-    let text = text?;
-    let trimmed = text.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

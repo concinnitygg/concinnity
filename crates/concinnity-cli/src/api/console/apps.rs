@@ -2,17 +2,16 @@
 
 use std::fs::File;
 use std::io::Read as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use concinnity_cook::authoring::world::declared_app_preview;
 use concinnity_cook::build_only::include::file_root;
 use serde_json::{Value, json};
 
 use crate::api::host::projects::Projects;
-use crate::authoring::slashed;
-use crate::command::{App, apps_under};
+use crate::authoring::named;
+use crate::command::{App, app_at, apps_under};
 
 // The bytes every PNG starts with.
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -28,14 +27,14 @@ const PREVIEW_BYTES: u64 = 16 * 1024 * 1024;
 ///
 /// When the folder is not a project in `projects`.
 pub(super) fn list(projects: &Projects, params: &Value) -> Result<Value, String> {
-    let root = folder(projects, params)?;
+    let root = projects.admitted(folder(params)?)?;
     Ok(apps_under(&root)
         .iter()
         .map(|app| {
             json!({
                 "name": app.name,
-                "file": file_of(&root, app),
-                "preview": declared_preview(app).is_some(),
+                "file": named(&root, &app.path),
+                "preview": app.preview.is_some(),
             })
         })
         .collect())
@@ -49,45 +48,26 @@ pub(super) fn list(projects: &Projects, params: &Value) -> Result<Value, String>
 /// When no application in the folder is in that file, or its preview is not a
 /// PNG in the project.
 pub(super) fn preview(projects: &Projects, params: &Value) -> Result<Value, String> {
-    let root = folder(projects, params)?;
+    let root = projects.admitted(folder(params)?)?;
     let file = params["file"].as_str().ok_or("apps/preview needs a file")?;
-    let app = apps_under(&root)
-        .into_iter()
-        .find(|app| file_of(&root, app) == file)
-        .ok_or_else(|| format!("no application is in {file}"))?;
-    let png = match declared_preview(&app) {
-        Some(named) => Some(read_png(&root, &app, &named)?),
+    let app = app_at(&root, file).ok_or_else(|| format!("no application is in {file}"))?;
+    let png = match &app.preview {
+        Some(preview) => Some(read_png(&root, &app, preview)?),
         None => None,
     };
     Ok(json!({ "png": png.map(|png| BASE64.encode(png)) }))
 }
 
-fn folder(projects: &Projects, params: &Value) -> Result<PathBuf, String> {
-    let folder = Path::new(params["folder"].as_str().ok_or("a folder is needed")?);
-    if projects.admits(folder) {
-        Ok(folder.to_path_buf())
-    } else {
-        Err(format!(
-            "{} is not a project the server knows",
-            folder.display()
-        ))
-    }
+fn folder(params: &Value) -> Result<&str, &'static str> {
+    params["folder"].as_str().ok_or("a folder is needed")
 }
 
-fn file_of(root: &Path, app: &App) -> String {
-    slashed(app.path.strip_prefix(root).unwrap_or(&app.path))
-}
-
-fn declared_preview(app: &App) -> Option<String> {
-    declared_app_preview(&std::fs::read_to_string(&app.path).ok()?)
-}
-
-// The PNG `app` names as `named`, which neither the path nor a link on it
+// The PNG `app` names as `preview`, which neither the path nor a link on it
 // takes out of the project at `root`.
-fn read_png(root: &Path, app: &App, named: &str) -> Result<Vec<u8>, String> {
-    let failed = |why: &str| format!("the preview {named} of {} {why}", app.name);
+fn read_png(root: &Path, app: &App, preview: &str) -> Result<Vec<u8>, String> {
+    let failed = |why: &str| format!("the preview {preview} of {} {why}", app.name);
     let from = file_root(Some(&app.path), Some(root), Some(root)).unwrap_or_else(|| root.into());
-    let (Ok(real), Ok(top)) = (from.join(named).canonicalize(), root.canonicalize()) else {
+    let (Ok(real), Ok(top)) = (from.join(preview).canonicalize(), root.canonicalize()) else {
         return Err(failed("is not there"));
     };
     if !real.starts_with(top) {
@@ -164,6 +144,12 @@ mod tests {
         ] {
             tree.write(&format!("work/{file}.jsonl"), app(file, preview));
         }
+        // Files the list leaves out are no more an application here.
+        tree.write("work/props.jsonl", "[\"Logger\",{}]\n");
+        tree.write("work/target/CACHEDIR.TAG", "");
+        for file in ["beside", "work/.kept/arena", "work/target/arena"] {
+            tree.write(&format!("{file}.jsonl"), app(file, ""));
+        }
         let projects = Projects::new([tree.join("work")]);
         let ask = |file: &str| {
             let folder = tree.join("work");
@@ -180,6 +166,10 @@ mod tests {
             ("text.jsonl", "is not a PNG"),
             ("outside.jsonl", "is not in the project"),
             ("art/arena.png", "no application is in"),
+            ("props.jsonl", "no application is in"),
+            ("../beside.jsonl", "no application is in"),
+            (".kept/arena.jsonl", "no application is in"),
+            ("target/arena.jsonl", "no application is in"),
         ] {
             let refused = ask(file).unwrap_err();
             assert!(refused.contains(why), "{refused}");

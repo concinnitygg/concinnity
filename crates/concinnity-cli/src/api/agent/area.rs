@@ -11,8 +11,8 @@ use concinnity_cook::build_only::include::file_root;
 use serde_json::json;
 
 use super::scope::FOLDS_CASE;
-use crate::authoring::slashed;
-use crate::command::{App, apps_under, declare_app};
+use crate::authoring::{named, slashed};
+use crate::command::{App, app_at, apps_under, declare_app};
 
 /// The folder, at the project's top, that holds its areas.
 pub(super) const AREAS: &str = "areas";
@@ -88,29 +88,43 @@ pub(super) fn application(root: &Path) -> Result<App, String> {
         .ok_or_else(|| "the project has no application (no file declares an AppConfig)".to_string())
 }
 
-/// The file of the application new areas join in the project at `root`. A
-/// project with none yet is a new one, whose application will be the
-/// `app.jsonl` at its top, which [`start`] makes.
+/// The file of the application new areas join in the project at `root`, by
+/// [`joined`].
 ///
 /// # Errors
 ///
 /// When the project has several applications.
 pub(super) fn app_file(root: &Path) -> Result<PathBuf, String> {
-    Ok(only_app(root)?.map_or_else(|| root.join(APP_JSONL), |app| app.path))
+    Ok(joined(root, only_app(root)?))
 }
 
-// The one application of the project at `root`, or none in a new project.
-fn only_app(root: &Path) -> Result<Option<App>, String> {
+/// The file new areas join in the project at `root`, whose one application is
+/// `app`. A project with none yet is a new one, whose application will be the
+/// `app.jsonl` at its top, which [`start`] makes.
+pub(super) fn joined(root: &Path, app: Option<App>) -> PathBuf {
+    app.map_or_else(|| root.join(APP_JSONL), |app| app.path)
+}
+
+/// Whether the file new applications start in, at the top of the project at
+/// `root`, declares one, so the project is not a new one. Reads that file
+/// alone.
+pub(super) fn has_top_app(root: &Path) -> bool {
+    app_at(root, APP_JSONL).is_some()
+}
+
+/// The one application of the project at `root`, or none in a new project.
+///
+/// # Errors
+///
+/// When the project has several applications.
+pub(super) fn only_app(root: &Path) -> Result<Option<App>, String> {
     let mut apps = apps_under(root);
     match apps.len() {
         0 | 1 => Ok(apps.pop()),
         _ => {
             let names: Vec<String> = apps
                 .iter()
-                .map(|app| {
-                    let path = app.path.strip_prefix(root).unwrap_or(&app.path);
-                    format!("{} ({})", app.name, slashed(path))
-                })
+                .map(|app| format!("{} ({})", app.name, named(root, &app.path)))
                 .collect();
             Err(format!(
                 "the project has several applications, so a new area cannot pick one: {}",
@@ -118,11 +132,6 @@ fn only_app(root: &Path) -> Result<Option<App>, String> {
             ))
         }
     }
-}
-
-/// Whether the project at `root` is a new one: it has no application yet.
-pub(super) fn is_new(root: &Path) -> bool {
-    apps_under(root).is_empty()
 }
 
 /// An application just started, which can be taken back.
@@ -222,10 +231,7 @@ pub(super) fn create(root: &Path, app: &Path, names: &[String]) -> Result<Vec<St
         undo(&written, &made);
         return Err(format!("the application's file could not be written: {e}"));
     }
-    let app_path = app
-        .strip_prefix(root)
-        .map_or_else(|_| slashed(app), slashed);
-    written.push(app_path);
+    written.push(named(root, app));
     Ok(written)
 }
 
@@ -238,7 +244,7 @@ fn unlinked(root: &Path, path: &Path) -> Result<(), String> {
     let mut at = root.to_path_buf();
     for part in inside.components() {
         at.push(part);
-        let name = at.strip_prefix(root).map_or_else(|_| slashed(&at), slashed);
+        let name = named(root, &at);
         let meta = match std::fs::symlink_metadata(&at) {
             Ok(meta) => meta,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -333,8 +339,7 @@ fn rewrite(root: &Path, path: &Path, change: impl FnOnce(String) -> String) -> s
     if permissions.readonly() {
         return Err(std::io::Error::other(format!(
             "{} is read-only",
-            path.strip_prefix(root)
-                .map_or_else(|_| slashed(path), slashed)
+            named(root, path)
         )));
     }
     let text = change(std::fs::read_to_string(path)?);
@@ -609,9 +614,9 @@ mod tests {
     fn a_new_projects_application_starts_in_a_file_of_its_own_or_one_there() {
         let tree = TempTree::new();
         let app = app_file(tree.path()).unwrap();
-        assert!(is_new(tree.path()) && app == tree.join("app.jsonl"));
+        assert!(!has_top_app(tree.path()) && app == tree.join("app.jsonl"));
         let started = start(tree.path(), &app).unwrap();
-        assert!(!is_new(tree.path()));
+        assert!(has_top_app(tree.path()));
         started.take_back();
         assert!(!app.exists());
         let light = "[\"PointLight\",{\"$id\":\"sun\"}]\n";

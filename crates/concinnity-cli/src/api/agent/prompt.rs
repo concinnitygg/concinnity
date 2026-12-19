@@ -138,6 +138,14 @@ struct Waiting {
     after: Vec<String>,
 }
 
+/// Which agent of the prompt something is from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Who {
+    Coordinator,
+    /// The worker of the task by this number.
+    Worker(String),
+}
+
 /// A question one of the prompt's agents asked, and the user's answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Heard {
@@ -162,7 +170,7 @@ pub(super) struct Prompt {
     // Its tasks that ran or never will, in order.
     past: Vec<TaskView>,
     // The tasks running now, in the order they started.
-    working: Vec<(Run, Task)>,
+    working: Vec<Run>,
     // The tasks not run yet, in plan order.
     pending: VecDeque<Waiting>,
     // The plan its coordinator sent, read once its turn ends.
@@ -218,7 +226,7 @@ impl Prompt {
     /// The prompt as the page shows it now.
     pub(super) fn view(&self) -> RunView {
         let mut tasks = self.past.clone();
-        tasks.extend(self.working.iter().map(|(run, _)| run.view().clone()));
+        tasks.extend(self.working.iter().map(|run| run.view().clone()));
         tasks.extend(self.pending.iter().map(|waiting| {
             TaskView::pending(waiting.id.clone(), waiting.task.title.clone(), self.plans)
         }));
@@ -281,7 +289,7 @@ impl Prompt {
         if let Some(end) = self.end {
             return end;
         }
-        let workers = || self.working.iter().map(|(run, _)| run.state());
+        let workers = || self.working.iter().map(Run::state);
         if self.coordinator.state() == State::Asking || workers().any(|s| s == State::Asking) {
             return State::Asking;
         }
@@ -304,7 +312,24 @@ impl Prompt {
 
     /// What all its agents have cost so far.
     pub(super) fn spent(&self) -> f64 {
-        self.view().spend.usd
+        let working = self.working.iter().map(Run::view);
+        std::iter::once(self.coordinator.view())
+            .chain(&self.past)
+            .chain(working)
+            .map(|agent| agent.spend.usd)
+            .sum()
+    }
+
+    /// Whether a task of the prompt other than `id` wrote the project's file
+    /// at `path`.
+    pub(super) fn wrote_beside(&self, id: &str, path: &str) -> bool {
+        self.past
+            .iter()
+            .any(|task| task.files.iter().any(|file| file.path == path))
+            || self
+                .working
+                .iter()
+                .any(|run| run.view().id != id && run.wrote().contains(path))
     }
 
     /// The coordinator sent `plan`, which is read once its turn ends.
@@ -364,28 +389,33 @@ impl Prompt {
             .position(|waiting| waiting.after.iter().all(done) && may(&waiting.task))?;
         let Waiting { id, task, .. } = self.pending.remove(ready)?;
         let run = Run::new(id.clone(), task.title.clone(), self.plans);
-        self.working.push((run, task.clone()));
+        self.working.push(run);
         Some((id, task))
     }
 
     /// Task `id`, while it runs.
     pub(super) fn worker(&mut self, id: &str) -> Option<&mut Run> {
-        self.working
-            .iter_mut()
-            .map(|(run, _)| run)
-            .find(|run| run.view().id == id)
+        self.working.iter_mut().find(|run| run.view().id == id)
+    }
+
+    /// The run of agent `who`, a task's while it runs.
+    pub(super) fn run_of(&mut self, who: &Who) -> Option<&mut Run> {
+        match who {
+            Who::Coordinator => Some(&mut self.coordinator),
+            Who::Worker(id) => self.worker(id),
+        }
     }
 
     /// The tasks running now.
     pub(super) fn workers(&mut self) -> impl Iterator<Item = &mut Run> {
-        self.working.iter_mut().map(|(run, _)| run)
+        self.working.iter_mut()
     }
 
     /// The title of task `id`, running or past.
     pub(super) fn title(&self, id: &str) -> Option<String> {
         self.working
             .iter()
-            .map(|(run, _)| run.view())
+            .map(Run::view)
             .chain(&self.past)
             .find(|task| task.id == id)
             .map(|task| task.title.clone())
@@ -393,15 +423,15 @@ impl Prompt {
 
     /// What the tasks running now hold.
     pub(super) fn claims(&self) -> impl Iterator<Item = &Claim> {
-        self.working.iter().map(|(run, _)| &run.view().claim)
+        self.working.iter().map(|run| &run.view().claim)
     }
 
     /// What each running task but `id` holds.
     pub(super) fn claims_but(&self, id: &str) -> impl Iterator<Item = &Claim> {
         self.working
             .iter()
-            .filter(move |(run, _)| run.view().id != id)
-            .map(|(run, _)| &run.view().claim)
+            .filter(move |run| run.view().id != id)
+            .map(|run| &run.view().claim)
     }
 
     /// The first agent asking the user something: the coordinator, by the
@@ -412,8 +442,8 @@ impl Prompt {
         }
         self.working
             .iter()
-            .find(|(run, _)| run.state() == State::Asking)
-            .map(|(run, _)| run.view().id.clone())
+            .find(|run| run.state() == State::Asking)
+            .map(|run| run.view().id.clone())
     }
 
     /// The tasks not run yet.
@@ -424,8 +454,8 @@ impl Prompt {
     /// Task `id` is over: it joins the past, and `others` are the files
     /// something else changed while it ran.
     pub(super) fn task_over(&mut self, id: &str, others: Vec<FileChange>) {
-        let at = self.working.iter().position(|(run, _)| run.view().id == id);
-        if let Some((run, _)) = at.map(|at| self.working.remove(at)) {
+        let at = self.working.iter().position(|run| run.view().id == id);
+        if let Some(run) = at.map(|at| self.working.remove(at)) {
             let view = run.view();
             if view.state == State::Failed {
                 self.failures.push(Failure {

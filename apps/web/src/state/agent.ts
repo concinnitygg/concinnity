@@ -156,6 +156,29 @@ export interface AgentSettings {
   effort?: string;
 }
 
+// Each program's settings, by its id.
+export type ProgramSettings = Record<string, AgentSettings>;
+
+// `settings` with program `id`'s `key` set to `value`, or cleared for its
+// default when there is none.
+export function withSetting(
+  settings: ProgramSettings,
+  id: string,
+  key: keyof AgentSettings,
+  value: string | null,
+): ProgramSettings {
+  const next: AgentSettings = { ...settings[id] };
+  if (value) next[key] = value;
+  else delete next[key];
+  return { ...settings, [id]: next };
+}
+
+// Where each program is set to be, as one value to compare: a changed path can
+// find a program where it was not.
+export function pathsKey(settings: ProgramSettings): string {
+  return JSON.stringify(Object.entries(settings).map(([id, s]) => [id, s.path ?? null]));
+}
+
 // Whether a program can run, in a few words.
 export function standing(provider: Provider): string {
   if (!provider.found) return "Not found";
@@ -228,11 +251,6 @@ export function claimText(claim: Claim): string | null {
 // The tasks running now, in the order they started.
 export function runningTasks(run: RunView): TaskView[] {
   return (run.tasks ?? []).filter((task) => isLive(task.state));
-}
-
-// The first task running now, if any.
-export function runningTask(run: RunView): TaskView | null {
-  return runningTasks(run)[0] ?? null;
 }
 
 // The agent whose question waits, the coordinator's or a task's.

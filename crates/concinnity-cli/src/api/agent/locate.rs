@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use super::provider::Provider;
+use crate::release_files::program_file;
 
 // How long the program has to say its version or its sign-in, since the page
 // waits on it.
@@ -40,15 +41,6 @@ pub(super) enum Login {
     },
 }
 
-/// A program's file name on this system: `name`, with `.exe` on Windows.
-pub(super) fn executable(name: &str) -> String {
-    if cfg!(windows) {
-        format!("{name}.exe")
-    } else {
-        name.to_string()
-    }
-}
-
 /// The places `provider`'s program is looked for, in order: the configured
 /// one alone when there is one, else `PATH` and then where its installers put
 /// it in `home`.
@@ -60,9 +52,10 @@ pub(super) fn candidates(
     if let Some(path) = configured {
         return vec![path.to_path_buf()];
     }
-    let mut places = vec![PathBuf::from(executable(provider.program))];
+    let program = program_file(provider.program);
+    let mut places = vec![PathBuf::from(&program)];
     if let Some(home) = home {
-        places.extend((provider.installed)(home));
+        places.extend((provider.installed)(home, &program));
     }
     places
 }
@@ -216,7 +209,7 @@ mod tests {
     #[test]
     fn path_comes_before_the_installers_places() {
         let claude = provider("claude").unwrap();
-        let program = executable("claude");
+        let program = program_file("claude");
         let home = Path::new("/home/ada");
         assert_eq!(
             candidates(claude, None, Some(home)),

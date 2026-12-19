@@ -5,7 +5,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { callTool } from "../api/client";
 import { why } from "../utils";
-import { actionOf, fetchedNote, installedText, type Component } from "../views/vendor";
+import { useAction } from "../views/useAction";
+import { actionOf, fetchedNote, install, installedText, type Component } from "../views/vendor";
 
 export function VendorSection({ children }: { children: ReactNode }) {
   const [components, setComponents] = useState<Component[] | null>(null);
@@ -13,7 +14,7 @@ export function VendorSection({ children }: { children: ReactNode }) {
   // What the last install has to add, such as when an SDK applies.
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
   // The component downloading now.
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, act] = useAction<string>(setFailed);
   // Bumped to list the components again.
   const [revision, setRevision] = useState(0);
 
@@ -33,22 +34,11 @@ export function VendorSection({ children }: { children: ReactNode }) {
   }, [revision]);
 
   const download = async (component: Component) => {
-    setBusy(component.name);
-    setFailed(null);
     setNote(null);
-    try {
-      const reply = await callTool("vendor-fetch", {
-        name: component.name,
-        ...(component.accept ? { accept: true } : {}),
-      });
-      if (reply.ok) setNote(fetchedNote(component.name, reply));
-      else setFailed(reply.error ?? `${component.name} did not install`);
-    } catch (e) {
-      setFailed(why(e));
-    } finally {
-      setBusy(null);
-      setRevision((n) => n + 1);
-    }
+    await act(component.name, async () =>
+      setNote(fetchedNote(component.name, await install(component.name, component.accept))),
+    );
+    setRevision((n) => n + 1);
   };
 
   return (

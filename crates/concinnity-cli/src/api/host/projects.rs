@@ -110,9 +110,24 @@ impl Projects {
     /// Whether a session may open `folder`: it is one of these, not a folder
     /// inside one.
     pub(in crate::api) fn admits(&self, folder: &Path) -> bool {
-        folder
-            .canonicalize()
-            .is_ok_and(|folder| self.lock().iter().any(|entry| entry.folder == folder))
+        self.known(folder).is_some()
+    }
+
+    /// The folder a page names as `folder`, where it really is.
+    ///
+    /// # Errors
+    ///
+    /// When a session may not open it.
+    pub(in crate::api) fn admitted(&self, folder: &str) -> Result<PathBuf, String> {
+        self.known(Path::new(folder))
+            .ok_or_else(|| format!("{folder} is not a project the server knows"))
+    }
+
+    // `folder` where it really is, when it is one of these.
+    fn known(&self, folder: &Path) -> Option<PathBuf> {
+        let folder = folder.canonicalize().ok()?;
+        let known = self.lock().iter().any(|entry| entry.folder == folder);
+        known.then_some(folder)
     }
 
     fn grant_or_warn(&self, folder: &Path, grant: Grant) {

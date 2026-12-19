@@ -3,11 +3,11 @@
 // third-party tools the server installs.
 
 import { useEffect, useState } from "react";
-import { rpc } from "../api/client";
+import { rpc, setConfig } from "../api/client";
 import { useRpc } from "../api/useRpc";
 import { FieldRow, type Field } from "../components/FieldRow";
 import { VendorSection } from "../components/VendorSection";
-import type { AgentSettings, AgentStatus, Provider } from "../state/agent";
+import { pathsKey, type AgentStatus, type ProgramSettings, type Provider } from "../state/agent";
 import { useFeed } from "../state/context";
 import { why } from "../utils";
 
@@ -22,15 +22,12 @@ export function SettingsView() {
   const [failed, setFailed] = useState<string | null>(null);
   const values = state.config ?? described.data?.values ?? {};
   const fields = described.data?.fields ?? [];
-  const [providers, recheck] = usePrograms(values.agents as Record<string, AgentSettings> | undefined);
+  const [providers, recheck] = usePrograms((values.agents ?? {}) as ProgramSettings);
 
   const change = async (name: string, value: unknown) => {
     setFailed(null);
     try {
-      await know(async () => {
-        const changed = await rpc<Pick<Described, "values">>("config/set", { values: { [name]: value } });
-        return { config: changed.values };
-      });
+      await know(() => setConfig({ [name]: value }));
     } catch (e) {
       setFailed(why(e));
     }
@@ -72,10 +69,10 @@ export function SettingsView() {
 // The agent programs the server knows, read again when a path changes, as a
 // program may then be found where it was not, and when the person asks, as
 // after installing one or signing in.
-function usePrograms(settings: Record<string, AgentSettings> | undefined): [Provider[], () => void] {
+function usePrograms(settings: ProgramSettings): [Provider[], () => void] {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [asked, setAsked] = useState(0);
-  const paths = JSON.stringify(Object.entries(settings ?? {}).map(([id, s]) => [id, s.path ?? null]));
+  const paths = pathsKey(settings);
   useEffect(() => {
     let current = true;
     rpc<AgentStatus>("agent/status", {}).then(

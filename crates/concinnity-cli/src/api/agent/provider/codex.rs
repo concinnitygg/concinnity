@@ -31,11 +31,10 @@ pub(super) const PROVIDER: Provider = Provider {
     id: "codex",
     name: "Codex",
     program: "codex",
-    installed: |home| {
-        let program = locate::executable("codex");
+    installed: |home, program| {
         vec![
-            home.join(".local").join("bin").join(&program),
-            home.join(".codex").join("bin").join(&program),
+            home.join(".local").join("bin").join(program),
+            home.join(".codex").join("bin").join(program),
         ]
     },
     login,
@@ -176,7 +175,6 @@ impl Codex {
     fn answered(&mut self, id: u64, result: &Value, error: &Value) -> Read {
         match id {
             INITIALIZE => Read {
-                activities: Vec::new(),
                 replies: vec![
                     json!({ "method": "initialized" }).to_string(),
                     request(
@@ -185,6 +183,7 @@ impl Codex {
                         &json!({ "includeLayers": false, "cwd": self.folder }),
                     ),
                 ],
+                ..Read::default()
             },
             CONFIG => {
                 let Some(mut start) = self.start.take() else {
@@ -200,8 +199,8 @@ impl Codex {
                     }
                 }
                 Read {
-                    activities: Vec::new(),
                     replies: vec![request(THREAD, "thread/start", &start)],
+                    ..Read::default()
                 }
             }
             THREAD => {
@@ -212,8 +211,8 @@ impl Codex {
                 self.model = result["model"].as_str().map(str::to_string);
                 self.thread = Some(thread);
                 Read {
-                    activities: Vec::new(),
                     replies: self.next_turn(),
+                    ..Read::default()
                 }
             }
             _ => match self.starting.iter().position(|asked| *asked == id) {
@@ -227,6 +226,7 @@ impl Codex {
                             error: Some(message(error)),
                         }],
                         replies: self.next_turn(),
+                        ..Read::default()
                     }
                 }
                 Some(at) => {
@@ -269,6 +269,7 @@ impl Codex {
             return Read {
                 activities: vec![Activity::TurnEnded { error }],
                 replies: self.next_turn(),
+                ..Read::default()
             };
         }
         self.activities(method, params).into()
@@ -401,6 +402,7 @@ impl Adapter for Codex {
             (Some(method), Some(id)) => Read {
                 activities: vec![Activity::Step(format!("Refused {}", asked(method)))],
                 replies: vec![decline(id, method)],
+                ..Read::default()
             },
             (Some(method), None) => self.notified(method, &line["params"]),
             (None, Some(id)) => match id.as_u64() {

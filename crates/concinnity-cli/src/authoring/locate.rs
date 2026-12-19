@@ -73,6 +73,12 @@ pub(crate) fn slashed(path: &Path) -> String {
     parts.join("/")
 }
 
+/// The file at `path` as the project at `root` names it, or in full when it is
+/// not in there.
+pub(crate) fn named(root: &Path, path: &Path) -> String {
+    slashed(path.strip_prefix(root).unwrap_or(path))
+}
+
 /// Where each of `errors`, found validating `world_path` with its includes
 /// resolved against `root`, is written. An `Include` that does not resolve is
 /// named at its own line; an error that names no authored asset is left

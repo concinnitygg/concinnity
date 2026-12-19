@@ -6,6 +6,7 @@
 //! agent's turn, and the answer comes as its next message.
 
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -311,8 +312,20 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
 ];
 
 /// The tools `role` is offered when its program writes `files` as it does,
-/// as `tools/list` entries.
-pub(super) fn list(role: Role, files: Files) -> Vec<Value> {
+/// as `tools/list` entries. Each list is built once, as every request of an
+/// agent's asks for its own.
+pub(super) fn list(role: Role, files: Files) -> Arc<[Value]> {
+    static LISTS: [OnceLock<Arc<[Value]>>; 4] = [const { OnceLock::new() }; 4];
+    let at = match (role, files) {
+        (Role::Coordinator, Files::Own) => 0,
+        (Role::Coordinator, Files::Server) => 1,
+        (Role::Worker, Files::Own) => 2,
+        (Role::Worker, Files::Server) => 3,
+    };
+    Arc::clone(LISTS[at].get_or_init(|| entries(role, files)))
+}
+
+fn entries(role: Role, files: Files) -> Arc<[Value]> {
     let offered = role.tools(files);
     AGENT_TOOLS
         .iter()
@@ -958,7 +971,7 @@ mod tests {
     fn each_role_is_listed_its_tools_with_their_schemas() {
         let names = |role| -> Vec<Value> {
             list(role, Files::Own)
-                .into_iter()
+                .iter()
                 .map(|tool| tool["name"].clone())
                 .collect()
         };
@@ -990,7 +1003,7 @@ mod tests {
     fn the_servers_file_tools_are_offered_only_to_a_program_that_uses_them() {
         let names = |role, files| -> Vec<String> {
             list(role, files)
-                .into_iter()
+                .iter()
                 .map(|tool| tool["name"].as_str().unwrap().to_string())
                 .collect()
         };

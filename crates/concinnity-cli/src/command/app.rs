@@ -5,35 +5,48 @@ use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use concinnity_cook::authoring::registry::RegisteredType;
-use concinnity_cook::authoring::world::declared_app_name;
+use concinnity_cook::authoring::world::{declared_app_name, declared_app_preview};
 
-use crate::command::data_files::{data_files, project_outputs};
+use crate::command::data_files::{data_file, data_files, project_outputs};
 
-/// One application: the name its `AppConfig` declares, and the file declaring it.
+/// One application: the name its `AppConfig` declares, the file declaring it,
+/// and the preview image it names, if any.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct App {
     pub(crate) name: String,
     pub(crate) path: PathBuf,
+    pub(crate) preview: Option<String>,
 }
 
 /// Every application under `root`, in path order. A file that cannot be read
 /// is not one; `check` reports it.
 pub(crate) fn apps_under(root: &Path) -> Vec<App> {
-    let app_config = RegisteredType::AppConfig.as_str();
     data_files(root, &project_outputs())
         .files
         .into_iter()
-        .filter_map(|path| {
-            let text = std::fs::read_to_string(&path).ok()?;
-            // Most files are not applications, and naming the type is cheaper
-            // than parsing every line to find that out.
-            if !text.contains(app_config) {
-                return None;
-            }
-            let name = declared_app_name(&text)?;
-            Some(App { name, path })
-        })
+        .filter_map(read_app)
         .collect()
+}
+
+/// The application in the file the project at `root` names `file`, when it is
+/// one of [`apps_under`]'s. Reads that file alone.
+pub(crate) fn app_at(root: &Path, file: &str) -> Option<App> {
+    read_app(data_file(root, file, &project_outputs())?)
+}
+
+// The application the file at `path` declares.
+fn read_app(path: PathBuf) -> Option<App> {
+    let text = std::fs::read_to_string(&path).ok()?;
+    // Most files are not applications, and naming the type is cheaper than
+    // parsing every line to find that out.
+    if !text.contains(RegisteredType::AppConfig.as_str()) {
+        return None;
+    }
+    Some(App {
+        name: declared_app_name(&text)?,
+        preview: declared_app_preview(&text),
+        path,
+    })
 }
 
 /// The application among `apps` a command means: the one named `wanted`, or
@@ -118,6 +131,7 @@ mod tests {
         App {
             name: name.to_string(),
             path: PathBuf::from(path),
+            preview: None,
         }
     }
 

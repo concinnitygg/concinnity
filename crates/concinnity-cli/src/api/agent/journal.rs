@@ -171,17 +171,29 @@ impl Journal {
         Self { dir }
     }
 
+    /// The project under `root` as [`Journal::noted`] notes it, but for its
+    /// folders.
+    pub(super) fn snapshot(&self, root: &Path, scope: &Scope) -> io::Result<Snapshot> {
+        Ok(self.noted(root, scope)?.0)
+    }
+
     /// Note every file under `root`, keeping the contents of each new one
     /// `scope` lets the agent write. A file whose size and time are as last
     /// noted, and whose time was well before that snapshot, is not read again.
-    /// The manifest is written only when something in it changed.
-    pub(super) fn snapshot(&self, root: &Path, scope: &Scope) -> io::Result<Snapshot> {
+    /// The manifest is written only when something in it changed. Returns the
+    /// files, and the folders by their `/`-separated paths.
+    pub(super) fn noted(
+        &self,
+        root: &Path,
+        scope: &Scope,
+    ) -> io::Result<(Snapshot, BTreeSet<String>)> {
         let taken = nanos(SystemTime::now());
         let last: Manifest = read_json(&self.dir.join(MANIFEST)).unwrap_or_default();
         let settled = last.taken.saturating_sub(SETTLED_NS);
         let mut snapshot = Snapshot::new();
         let mut files = Vec::new();
-        walk(root, root, &mut files, &mut BTreeSet::new())?;
+        let mut folders = BTreeSet::new();
+        walk(root, root, &mut files, &mut folders)?;
         for (path, file) in files {
             let meta = fs::metadata(&file)?;
             let modified = meta.modified().map_or(0, nanos);
@@ -207,9 +219,9 @@ impl Journal {
                 files: snapshot,
             };
             write_json(&self.dir.join(MANIFEST), &manifest)?;
-            return Ok(manifest.files);
+            return Ok((manifest.files, folders));
         }
-        Ok(snapshot)
+        Ok((snapshot, folders))
     }
 
     /// Keep what run `run` changed between `before` and `after` in the files
@@ -466,11 +478,8 @@ impl Journal {
     }
 }
 
-/// The folders under `root` the journal notes, by their `/`-separated paths.
-///
-/// # Errors
-///
-/// When a folder cannot be read.
+// The folders under `root` the journal notes, by their `/`-separated paths.
+#[cfg(test)]
 pub(super) fn folders(root: &Path) -> io::Result<BTreeSet<String>> {
     let mut folders = BTreeSet::new();
     let mut files = Vec::new();
@@ -509,6 +518,23 @@ fn touched(before: &Snapshot, after: &Snapshot) -> Vec<Touched> {
         .collect()
 }
 
+/// What is in the folder `dir` of the project at `root`, in name order, but
+/// for hidden entries and, at the top, what the tools write.
+///
+/// # Errors
+///
+/// When the folder cannot be read.
+pub(super) fn authored(root: &Path, dir: &Path) -> io::Result<Vec<fs::DirEntry>> {
+    let mut entries: Vec<fs::DirEntry> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
+    entries.retain(|entry| {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        !(name.starts_with('.') || dir == root && PROTECTED.contains(&name.as_ref()))
+    });
+    entries.sort_by_key(fs::DirEntry::file_name);
+    Ok(entries)
+}
+
 // Every file under `dir` the journal notes, with its path in `root`.
 fn walk(
     root: &Path,
@@ -516,14 +542,7 @@ fn walk(
     files: &mut Vec<(String, PathBuf)>,
     folders: &mut BTreeSet<String>,
 ) -> io::Result<()> {
-    let mut entries: Vec<fs::DirEntry> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
-    entries.sort_by_key(fs::DirEntry::file_name);
-    for entry in entries {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with('.') || (dir == root && PROTECTED.contains(&name.as_ref())) {
-            continue;
-        }
+    for entry in authored(root, dir)? {
         let kind = entry.file_type()?;
         let path = entry.path();
         if kind.is_dir() {

@@ -1,6 +1,8 @@
 // The pinned third-party components as `vendor-list` reports them, and what
 // the settings page offers for each.
 
+import { callTool, type Reply } from "../api/client";
+
 export interface License {
   name: string;
   url: string;
@@ -54,6 +56,14 @@ export function installedText(component: Component): string {
     case "installed":
       return "Installed";
   }
+}
+
+// Install the component `name`, its terms accepted when `accept` says so, and
+// answer with what `vendor-fetch` replied. Throws why it did not install.
+export async function install(name: string, accept = false): Promise<Reply> {
+  const reply = await callTool("vendor-fetch", { name, ...(accept ? { accept: true } : {}) });
+  if (!reply.ok) throw new Error(reply.error ?? `${name} did not install`);
+  return reply;
 }
 
 // What a row says once `vendor-fetch` installed a component: when an SDK
