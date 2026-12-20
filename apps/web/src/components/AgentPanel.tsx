@@ -33,6 +33,7 @@ export function AgentPanel({
     <PromptBar
       pick={agent.pick}
       blocked={waitFor(agent.blocked, uploads.busy)}
+      hushed={agent.hushed}
       busy={agent.busy}
       onSend={agent.prompt}
       uploads={uploads}
