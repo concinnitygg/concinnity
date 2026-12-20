@@ -21,6 +21,10 @@ import { useFeed } from "../state/context";
 import { why } from "../utils";
 import { useAction } from "./useAction";
 
+// How long the page waits for the agent programs before it says it is
+// looking: a quick answer needs no word.
+const LOOKING_GRACE_MS = 400;
+
 interface Status extends AgentStatus {
   // The folder as the server names it, which its runs carry.
   folder: string | null;
@@ -45,6 +49,9 @@ export interface Pick {
 export interface Agent {
   // Why no prompt can be sent now, or null.
   blocked: string | null;
+  // Whether to keep `blocked` unsaid for now: the agent programs are still
+  // being looked for, and a quick answer needs no word.
+  hushed: boolean;
   // The folder's runs, newest first.
   runs: RunView[];
   failed: string | null;
@@ -67,6 +74,7 @@ export interface Agent {
 export function useAgent(folder: string | null): Agent {
   const { state, link, addRuns, know } = useFeed();
   const [status, setStatus] = useState<Status | null>(null);
+  const slow = useLate(status === null, LOOKING_GRACE_MS);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, act] = useAction<true>(setFailed);
   const [previewing, open] = useAction<true>(setFailed);
@@ -110,7 +118,8 @@ export function useAgent(folder: string | null): Agent {
   };
 
   return {
-    blocked: folder ? blocked(status, provider, live, chosen.effort ?? null) : "No project folder is open",
+    blocked: !status || folder ? blocked(status, provider, live, chosen.effort ?? null) : "No project folder is open",
+    hushed: status === null && !slow,
     runs,
     failed,
     busy: busy !== null,
@@ -141,4 +150,18 @@ export function useAgent(folder: string | null): Agent {
     preview,
     previewing: previewing !== null,
   };
+}
+
+// Whether `on` has held for `ms` milliseconds.
+function useLate(on: boolean, ms: number): boolean {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!on) return;
+    const timer = window.setTimeout(() => setLate(true), ms);
+    return () => {
+      window.clearTimeout(timer);
+      setLate(false);
+    };
+  }, [on, ms]);
+  return on && late;
 }
