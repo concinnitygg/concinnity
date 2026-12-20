@@ -31,7 +31,8 @@ pub(crate) enum Step {
     Doctest,
     /// cargo xtask docs --check
     Docs,
-    /// npm ci, then npm run check (lane: when apps/ or the root npm files changed)
+    /// pnpm install --frozen-lockfile, then pnpm run check (lane: when apps/ or
+    /// a root pnpm file changed)
     Web,
 }
 
@@ -143,8 +144,8 @@ fn run_step(root: &Path, step: Step) -> io::Result<()> {
         Step::Doctest => cargo(&[&["test"], &ALL[..], &["--doc", "--workspace"]].concat()),
         Step::Docs => docs::run(root, true),
         Step::Web => {
-            cmd::run(root, cmd::NPM, &["ci"])?;
-            cmd::run(root, cmd::NPM, &["run", "check"])
+            cmd::run(root, "pnpm", &["install", "--frozen-lockfile"])?;
+            cmd::run(root, "pnpm", &["run", "check"])
         }
     }
 }
@@ -208,7 +209,7 @@ impl Changes {
                 "no third-party crate in Cargo.lock or deny.toml changed since {base}"
             )),
             Step::Web if !web => Some(format!(
-                "nothing under apps/ and no root npm file changed since {base}"
+                "nothing under apps/ and no root pnpm file changed since {base}"
             )),
             _ => None,
         }
@@ -232,7 +233,11 @@ fn third_party_changed(before: &str, after: &str) -> bool {
 }
 
 fn touches_web(path: &str) -> bool {
-    path.starts_with("apps/") || path == "package.json" || path == "package-lock.json"
+    path.starts_with("apps/")
+        || matches!(
+            path,
+            "package.json" | "pnpm-lock.yaml" | "pnpm-workspace.yaml"
+        )
 }
 
 #[cfg(test)]
@@ -272,9 +277,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
     }
 
     #[test]
-    fn the_web_step_follows_apps_and_the_npm_files() {
+    fn the_web_step_follows_apps_and_the_pnpm_files() {
         assert!(touches_web("apps/web/src/main.ts"));
-        assert!(touches_web("package-lock.json"));
+        assert!(touches_web("package.json"));
+        assert!(touches_web("pnpm-lock.yaml"));
+        assert!(touches_web("pnpm-workspace.yaml"));
         assert!(!touches_web("crates/concinnity-web/src/lib.rs"));
         assert!(!touches_web("docs/apps.md"));
     }

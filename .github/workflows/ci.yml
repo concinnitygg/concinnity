@@ -53,7 +53,7 @@ jobs:
         uses: ./.github/actions/ui
 
       - name: Lint, Typecheck & Test
-        run: npm run check -w apps/web
+        run: pnpm --filter ./apps/web run check
 
   marketing:
     name: Marketing Site
@@ -63,18 +63,21 @@ jobs:
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
       - name: Install Node
         uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: package-lock.json
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
 
       - name: Lint, Typecheck, Test & Build
         run: |
-          npm ci
-          npm run check -w apps/marketing
-          npm run build -w apps/marketing
+          pnpm install --frozen-lockfile
+          pnpm --filter ./apps/marketing run check
+          pnpm --filter ./apps/marketing run build
 
   build:
     name: Clippy, Build & Test (${{ matrix.os }})

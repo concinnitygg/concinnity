@@ -4,10 +4,10 @@ The public site at <https://concinnity.gg>: the home page, a download page and
 the docs, built as static files with Vite. From the repository root:
 
 ```sh
-npm install
-npm run dev -w apps/marketing
-npm run check -w apps/marketing
-npm run build -w apps/marketing
+pnpm install
+pnpm --filter ./apps/marketing run dev
+pnpm --filter ./apps/marketing run check
+pnpm --filter ./apps/marketing run build
 ```
 
 The build writes `dist/`, with `scripts/install.sh` and `scripts/install.ps1`
@@ -33,14 +33,14 @@ scoped to the one account.
 To deploy by hand, from the repository root:
 
 ```sh
-npm run build -w apps/marketing
-npx wrangler deploy -c apps/marketing/wrangler.toml
+pnpm --filter ./apps/marketing run build
+pnpm --dir apps/marketing exec wrangler deploy
 ```
 
 To preview a build as Cloudflare serves it, with the headers in
 `public/_headers` applied, from the repository root:
 
 ```sh
-npm run build -w apps/marketing
-npx wrangler dev -c apps/marketing/wrangler.toml
+pnpm --filter ./apps/marketing run build
+pnpm --dir apps/marketing exec wrangler dev
 ```

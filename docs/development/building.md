@@ -152,17 +152,24 @@ pages for the installed version.
 ## Web apps
 
 `apps/web` (the UI `cn serve` embeds) and `apps/marketing` (the public site)
-are npm workspaces sharing the root lockfile:
+form a [pnpm](https://pnpm.io/installation) workspace sharing the root
+lockfile. Install the pnpm version `package.json` names in `packageManager`,
+then:
 
 ```sh
-npm ci
-npm run check
+pnpm install
+pnpm run check
 ```
 
+A dependency both apps use has its version in the `catalog` in
+`pnpm-workspace.yaml`, and each app lists it as `catalog:`. One that only one
+app uses has its version in that app's `package.json`.
+
 The web UI builds into `crates/concinnity-cli/ui/dist`, which the CLI embeds;
-a build without it serves a placeholder page. `npm run build -w apps/web`
-builds it in. To work on it with hot reload, run `npm run dev -w apps/web` and
-`cn serve --dev`, then open the address the server prints.
+a build without it serves a placeholder page.
+`pnpm --filter ./apps/web run build` builds it in. To work on it with hot
+reload, run `pnpm --filter ./apps/web run dev` and `cn serve --dev`, then open
+the address the server prints.
 
 ## Tools repository
 
@@ -206,22 +213,22 @@ cargo xtask ci
 It runs these steps in order, prints each command, stops at the first failure
 and ends with a summary:
 
-| Step      | Runs                                                       |
-| --------- | ---------------------------------------------------------- |
-| `fmt`     | `cargo fmt --all --check`                                  |
-| `deny`    | `cargo deny check`, when needed (below)                    |
-| `clippy`  | `cargo clippy` over every target and feature               |
-| `vendor`  | `cn vendor`, a quick no-op once the binaries are staged    |
-| `test`    | `cargo nextest run`, suites excluded                       |
-| `suites`  | `cargo nextest run --profile suites`                       |
-| `doctest` | `cargo test --doc`                                         |
-| `docs`    | `cargo xtask docs --check`                                 |
-| `web`     | `npm ci` then `npm run check`, when needed (below)         |
+| Step      | Runs                                                                        |
+| --------- | --------------------------------------------------------------------------- |
+| `fmt`     | `cargo fmt --all --check`                                                   |
+| `deny`    | `cargo deny check`, when needed (below)                                     |
+| `clippy`  | `cargo clippy` over every target and feature                                |
+| `vendor`  | `cn vendor`, a quick no-op once the binaries are staged                     |
+| `test`    | `cargo nextest run`, suites excluded                                        |
+| `suites`  | `cargo nextest run --profile suites`                                        |
+| `doctest` | `cargo test --doc`                                                          |
+| `docs`    | `cargo xtask docs --check`                                                  |
+| `web`     | `pnpm install --frozen-lockfile` then `pnpm run check`, when needed (below) |
 
 `deny` runs when a third-party crate in `Cargo.lock` or `deny.toml` changed,
-and `web` when anything under `apps/`, `package.json` or `package-lock.json`
-changed, both compared with the merge base of `origin/main` (`--base` picks
-another).
+and `web` when anything under `apps/`, `package.json`, `pnpm-lock.yaml` or
+`pnpm-workspace.yaml` changed, both compared with the merge base of
+`origin/main` (`--base` picks another).
 `--all` runs every step whatever changed, `--skip <step>` leaves one out, and
 naming steps (`cargo xtask ci clippy test`) runs just those.
 
