@@ -3,15 +3,16 @@
 //! Adds to the file `-f` names, else the project's application. With no
 //! application, it adds to `app.jsonl` in the working directory and declares
 //! the `AppConfig` that makes it one when the file lacks it; a file it creates
-//! gets a `.gitignore` beside it, unless the settings say not to. The page's upload adds the same way to a
-//! project the server knows.
+//! gets a `.gitignore` beside it, unless the settings say not to. The page's
+//! upload adds the same way to a project the server knows. An application
+//! found, rather than named, is not changed through a link out of the project.
 
 use concinnity_cook::authoring::world::{APP_JSONL, parse_entry, patch_world_jsonl_to};
 use concinnity_host::store::paths::GENERATED;
 
 use crate::authoring::{add_in, add_to_path};
 use crate::command::Target;
-use crate::command::app::{apps_under, select};
+use crate::command::app::{apps_under, select, stays_under};
 use std::fs::File;
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
@@ -26,7 +27,7 @@ pub(crate) fn add(
     template: Option<&str>,
     ignore: Option<&[String]>,
 ) -> std::io::Result<()> {
-    if let Some(path) = target.find()? {
+    if let Some(path) = target.find_to_change()? {
         return add_to_path(&path, name, targets, template);
     }
     let path = Path::new(APP_JSONL);
@@ -43,7 +44,8 @@ pub(crate) fn add(
 ///
 /// # Errors
 ///
-/// When the project has several applications, or a target cannot be added.
+/// When the project has several applications, a link leads its file out of the
+/// project, or a target cannot be added.
 pub(crate) fn add_to_project(
     root: &Path,
     targets: &[String],
@@ -65,6 +67,7 @@ fn add_to_app(
     template: Option<&str>,
     ignore: Option<&[String]>,
 ) -> std::io::Result<Vec<String>> {
+    stays_under(root, path)?;
     let dir = dir_of(path);
     let created = !path.exists();
     let report = add_in(root, path, name, targets, template, Some(app_config(dir)?))?;
@@ -196,6 +199,59 @@ mod tests {
         assert!(app.contains("Hello"), "{app}");
         let missing = add_to_project(&root, &["gone.glb".to_string()], None).unwrap_err();
         assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_project_adds_nothing_through_a_link_out_of_it() {
+        use std::os::unix::fs::symlink;
+
+        let dir = concinnity_testing::TempTree::new();
+        // One application, and one file yet to be made one.
+        let app = "[\"AppConfig\",{\"name\":\"Arena\"}]\n";
+        dir.write("outside/app.jsonl", app);
+        dir.write("plain/app.jsonl", "");
+        for (project, link, to, why) in [
+            ("folder", "apps", "../outside", "leads out of"),
+            ("file", "app.jsonl", "../outside/app.jsonl", "leads out of"),
+            ("bare", "app.jsonl", "../plain/app.jsonl", "leads out of"),
+            (
+                "gone",
+                "app.jsonl",
+                "../missing.jsonl",
+                "app.jsonl is a link to nothing",
+            ),
+        ] {
+            let root = dir.join(project);
+            dir.write(&format!("{project}/intro.txt"), "Hello\n");
+            symlink(to, root.join(link)).unwrap();
+            let refused = add_to_project(&root, &["intro.txt".to_string()], Some(&[]));
+            let refused = refused.unwrap_err().to_string();
+            assert!(refused.contains(why), "{project}: {refused}");
+            assert!(root.join(link).is_symlink(), "{project}");
+            assert!(!root.join(".gitignore").exists(), "{project}");
+        }
+        assert!(!dir.join("missing.jsonl").exists());
+        for (folder, text) in [("outside", app), ("plain", "")] {
+            let folder = dir.join(folder);
+            assert_eq!(
+                std::fs::read_to_string(folder.join(APP_JSONL)).unwrap(),
+                text
+            );
+            assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_stays_in_the_project_is_followed() {
+        let dir = concinnity_testing::TempTree::new();
+        dir.write("shared/app.jsonl", "[\"AppConfig\",{\"name\":\"Arena\"}]\n");
+        dir.write("intro.txt", "Hello\n");
+        std::os::unix::fs::symlink("shared", dir.join("apps")).unwrap();
+        add_to_project(dir.path(), &["intro.txt".to_string()], None).unwrap();
+        let app = std::fs::read_to_string(dir.join("shared/app.jsonl")).unwrap();
+        assert!(app.contains("Hello"), "{app}");
     }
 
     #[cfg(unix)]

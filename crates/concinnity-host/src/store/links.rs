@@ -163,7 +163,14 @@ fn followed(path: &Path) -> io::Result<Option<PathBuf>> {
     match path.symlink_metadata() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(at(path, &e)),
-        Ok(_) => path.canonicalize().map(Some).map_err(|e| at(path, &e)),
+        Ok(_) => match path.canonicalize() {
+            Ok(to) => Ok(Some(to)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Err(io::Error::new(
+                e.kind(),
+                format!("{} is a link to nothing", path.display()),
+            )),
+            Err(e) => Err(at(path, &e)),
+        },
     }
 }
 

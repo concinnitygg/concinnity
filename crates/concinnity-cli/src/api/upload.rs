@@ -132,7 +132,11 @@ impl Upload {
         if is_app_file(&self.folder, &target) {
             return Err(Refused::new(422, own_file(&self.name)));
         }
-        let existed = target.exists();
+        // Moved aside, a folder would take what is in it out of the project.
+        if target.is_dir() {
+            return Err(Refused::new(422, folder_there(&self.name)));
+        }
+        let existed = is_taken(&target);
         if existed && !self.replace {
             return Err(Refused {
                 clash: true,
@@ -251,6 +255,18 @@ impl Checked {
     }
 }
 
+// Why an upload does not take the place of the folder `name`, or of a link to
+// one.
+fn folder_there(name: &str) -> String {
+    format!("{name} is a folder in the project")
+}
+
+// Whether an upload to `target` takes the place of something there, a link to
+// nothing included.
+fn is_taken(target: &Path) -> bool {
+    target.symlink_metadata().is_ok()
+}
+
 // Why the file `name`, the application's own, is not uploaded.
 fn own_file(name: &str) -> String {
     format!("Skipped {name}, your app's own file")
@@ -329,7 +345,11 @@ pub(in crate::api) fn clashes(projects: &Projects, params: &Value) -> Result<Val
             Ok(name) if is_app_file(folder, &folder.join(&name)) => {
                 skipped.insert(name.clone(), own_file(&name).into());
             }
-            Ok(name) if folder.join(&name).exists() => clashes.push(name),
+            Ok(name) if folder.join(&name).is_dir() => {
+                let why = folder_there(&name);
+                refused.insert(name, why.into());
+            }
+            Ok(name) if is_taken(&folder.join(&name)) => clashes.push(name),
             Ok(_) => {}
             Err(why) => {
                 refused.insert(name, why.into());
@@ -561,6 +581,110 @@ mod tests {
         let (status, answer) = fixture.upload("intro.txt", "Hello again\n", true);
         assert_eq!(status, 200, "{answer}");
         assert_eq!(fixture.left(), ["app.jsonl", "intro.txt", "sky.hdr"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_application_a_link_leads_out_takes_no_upload() {
+        let fixture = Fixture::new();
+        let app = "[\"AppConfig\",{\"name\":\"Arena\"}]\n";
+        fixture.tree.write("outside/arena.jsonl", app);
+        fixture.tree.write("lamp/old.txt", "old");
+        fs::remove_file(fixture.tree.join("lamp/app.jsonl")).unwrap();
+        std::os::unix::fs::symlink("../outside", fixture.tree.join("lamp/apps")).unwrap();
+        for (name, replace) in [("new.txt", false), ("old.txt", true)] {
+            let (status, answer) = fixture.upload(name, "Hello\n", replace);
+            assert_eq!(status, 422, "{name}: {answer}");
+            let why = answer["error"].as_str().unwrap();
+            assert!(why.contains("leads out of"), "{name}: {why}");
+        }
+        let lamp = fixture.tree.join("lamp");
+        assert!(!lamp.join("new.txt").exists());
+        assert_eq!(fs::read_to_string(lamp.join("old.txt")).unwrap(), "old");
+        let outside = fixture.tree.join("outside");
+        assert_eq!(
+            fs::read_to_string(outside.join("arena.jsonl")).unwrap(),
+            app
+        );
+        assert_eq!(fs::read_dir(outside).unwrap().count(), 1);
+    }
+
+    // Uploads over `name` in `fixture`'s project, where it is a folder, change
+    // nothing, and the page never offers to replace it.
+    fn assert_folder_kept(fixture: &Fixture, name: &str) {
+        let before = fixture.left();
+        for replace in [false, true] {
+            let (status, answer) = fixture.upload(name, "Hello\n", replace);
+            assert_eq!(status, 422, "{answer}");
+            let why = answer["error"].as_str().unwrap();
+            assert!(why.contains("is a folder in the project"), "{why}");
+            assert_eq!(fixture.left(), before);
+        }
+        let asked = json!({ "folder": fixture.folder(), "names": [name] });
+        let clashes = clashes(&fixture.projects, &asked).unwrap();
+        assert_eq!(clashes["clashes"], json!([]));
+        assert!(clashes["refused"][name].is_string(), "{clashes}");
+    }
+
+    #[test]
+    fn a_folder_is_never_replaced() {
+        let app = "[\"AppConfig\",{\"name\":\"Arena\"}]\n";
+        // With the application elsewhere, and in the folder itself.
+        let fixture = Fixture::new();
+        fixture.tree.write("lamp/old.txt/note.txt", "mine");
+        assert_folder_kept(&fixture, "old.txt");
+        fixture.tree.write("lamp/old.txt/arena.jsonl", app);
+        fs::remove_file(fixture.folder().join("app.jsonl")).unwrap();
+        assert_folder_kept(&fixture, "old.txt");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_folder_is_never_replaced() {
+        use std::os::unix::fs::symlink;
+
+        let app = "[\"AppConfig\",{\"name\":\"Arena\"}]\n";
+        for (at, to) in [("outside", "../outside"), ("lamp/shared", "shared")] {
+            let fixture = Fixture::new();
+            let lamp = fixture.folder();
+            fs::remove_file(lamp.join("app.jsonl")).unwrap();
+            fixture.tree.write(&format!("{at}/arena.jsonl"), app);
+            symlink(to, lamp.join("apps.txt")).unwrap();
+            symlink("apps.txt", lamp.join("chain.txt")).unwrap();
+            for name in ["apps.txt", "chain.txt"] {
+                assert_folder_kept(&fixture, name);
+            }
+            assert_eq!(fs::read_link(lamp.join("apps.txt")).unwrap(), Path::new(to));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_nothing_is_a_clash_and_a_refused_upload_keeps_it() {
+        for (name, body, linked_out) in [
+            ("new.txt", "Hello\n", true),
+            ("new.xyz", "Hello\n", false),
+            ("app.jsonl", "[\"Window\",{}]\n", false),
+        ] {
+            let fixture = Fixture::new();
+            let lamp = fixture.tree.join("lamp");
+            fs::remove_file(lamp.join("app.jsonl")).unwrap();
+            if linked_out {
+                let app = "[\"AppConfig\",{\"name\":\"Arena\"}]\n";
+                fixture.tree.write("outside/arena.jsonl", app);
+                std::os::unix::fs::symlink("../outside", lamp.join("apps")).unwrap();
+            }
+            std::os::unix::fs::symlink("../none", lamp.join(name)).unwrap();
+            for (replace, refused) in [(false, 409), (true, 422)] {
+                let (status, answer) = fixture.upload(name, body, replace);
+                assert_eq!(status, refused, "{name}: {answer}");
+                let to = fs::read_link(lamp.join(name)).unwrap();
+                assert_eq!(to, Path::new("../none"), "{name}");
+            }
+            assert!(!fixture.tree.join("none").exists(), "{name}");
+            let kept = format!(".{name}.{PARTIAL}-kept");
+            assert!(lamp.join(kept).symlink_metadata().is_err(), "{name}");
+        }
     }
 
     #[test]

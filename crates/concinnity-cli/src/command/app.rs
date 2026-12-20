@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use concinnity_cook::authoring::registry::RegisteredType;
 use concinnity_cook::authoring::world::{declared_app_name, declared_app_preview};
+use concinnity_host::store::links::stay_in;
 
 use crate::command::data_files::{data_file, data_files, project_outputs};
 
@@ -111,6 +112,17 @@ pub(crate) fn select(
             ),
         )),
     }
+}
+
+/// Check that no link leads the application's file at `path`, found under
+/// `root`, out of it. A project may be anyone's, so this comes before a change
+/// to a file nobody named.
+///
+/// # Errors
+///
+/// When a link leads it out or to nothing.
+pub(crate) fn stays_under(root: &Path, path: &Path) -> std::io::Result<()> {
+    stay_in(root, path.strip_prefix(root).unwrap_or(path))
 }
 
 /// The error a command that needs an application reports when the project

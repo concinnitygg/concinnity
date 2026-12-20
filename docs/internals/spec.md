@@ -376,7 +376,9 @@ runs in. With exactly one it uses it, with several it lists them and asks for
 (except `cn run`, which plays the blobs already cooked in place, and `cn add`,
 which starts an application in `app.jsonl`). Only the file's own lines count,
 so a file that includes an application is not one itself. An application and
-everything it includes declare at most one `AppConfig`.
+everything it includes declare at most one `AppConfig`. `cn add`, `cn rm` and an
+upload refuse to change an application they found when a link leads its file out
+of the project. A file named with `-f` is changed wherever it is.
 
 ### 5.2 Includes
 
@@ -2944,12 +2946,13 @@ log output and leaves the command's own output.
 
 `install-skill claude` installs a skill that teaches Claude Code how to use
 Concinnity, in `.claude/skills/`, and `install-skill codex` installs the same
-skill for Codex, in `.agents/skills/`. Running it again refreshes it. The
-skill sends the agent to `cn docs` for the reference, which lists the topics,
-prints one page or searches them, all from what the build compiled in, so it
-never goes stale against the installed CLI. `cn docs` only prints. The pages
-checked in under `docs/user/` come from the same generator through `cargo xtask
-docs`, a workspace task that is not shipped.
+skill for Codex, in `.agents/skills/`. Running it again refreshes it. A link
+that leads that folder out of the project is refused. The skill sends the agent
+to `cn docs` for the reference, which lists the topics, prints one page or
+searches them, all from what the build compiled in, so it never goes stale
+against the installed CLI. `cn docs` only prints. The pages checked in under
+`docs/user/` come from the same generator through `cargo xtask docs`, a
+workspace task that is not shipped.
 
 Every command that works on one file takes `-f FILE`, or `--app NAME` to pick
 among several applications (5.1); with neither it uses the only application.

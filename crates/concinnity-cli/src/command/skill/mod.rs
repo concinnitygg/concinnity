@@ -4,8 +4,12 @@
 // page's agents are given the same skill's web variants, one per role, which
 // name their tools instead of commands.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
+
+use concinnity_host::store::atomic;
+use concinnity_host::store::links::stay_in;
 
 use super::version::VERSION;
 
@@ -73,9 +77,18 @@ fn path_in(dir: &Path, target: SkillTarget) -> PathBuf {
 }
 
 /// Write the skill for `target` into the project at `dir`, replacing whatever
-/// copy is there.
+/// copy is there, a link included.
+///
+/// # Errors
+///
+/// When a link leads the skill's folder out of the project, or the file cannot
+/// be written.
 pub(crate) fn write(dir: &Path, target: SkillTarget) -> io::Result<()> {
     let path = path_in(dir, target);
+    // A project may be anyone's, and a link in it may lead anywhere.
+    if let Some(folder) = path_in(Path::new(""), target).parent() {
+        stay_in(dir, folder)?;
+    }
     match write_to(&path, &render(target))? {
         Outcome::Created => println!("Created {}", path.display()),
         Outcome::Updated => println!("Updated {}", path.display()),
@@ -158,10 +171,7 @@ fn write_to(path: &Path, skill: &str) -> io::Result<Outcome> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Outcome::Created,
         Err(e) => return Err(e),
     };
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(path, skill)?;
+    atomic::replace(path, |out| out.write_all(skill.as_bytes()))?;
     Ok(outcome)
 }
 
@@ -201,6 +211,46 @@ mod tests {
             assert_eq!(fs::read_to_string(&path).unwrap(), skill);
             assert_eq!(write_to(&path, &skill).unwrap(), Outcome::Unchanged);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_skill_is_not_written_through_a_link_out_of_the_project() {
+        use std::os::unix::fs::symlink;
+
+        let dir = concinnity_testing::TempTree::new();
+        dir.write("outside/SKILL.md", "theirs");
+        for (project, link) in [
+            ("top", ".claude"),
+            ("skills", ".claude/skills"),
+            ("own", ".claude/skills/concinnity"),
+        ] {
+            let link = dir.join(project).join(link);
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            symlink(dir.join("outside"), link).unwrap();
+            let refused = write(&dir.join(project), SkillTarget::Claude);
+            assert!(refused.is_err(), "{project}");
+        }
+        // A link at the file itself is replaced, and one that stays is used.
+        let root = dir.join("file");
+        fs::create_dir_all(root.join(".agents/skills/concinnity")).unwrap();
+        fs::create_dir(root.join(".claude")).unwrap();
+        symlink("../.agents/skills", root.join(".claude/skills")).unwrap();
+        let path = path_in(&root, SkillTarget::Codex);
+        symlink(dir.join("outside/SKILL.md"), &path).unwrap();
+        write(&root, SkillTarget::Claude).unwrap();
+        assert!(!path.is_symlink());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            render(SkillTarget::Claude)
+        );
+
+        let outside = dir.join("outside");
+        assert_eq!(
+            fs::read_to_string(outside.join("SKILL.md")).unwrap(),
+            "theirs"
+        );
+        assert_eq!(fs::read_dir(outside).unwrap().count(), 1);
     }
 
     #[test]
