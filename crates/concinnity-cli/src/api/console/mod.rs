@@ -5,22 +5,30 @@
 //!
 //!   settings  the tool's settings, kept in their files and applied as they change
 //!   host      the machine: its OS, CPU, memory and GPU
+//!   dialog    the system's folder dialog, which adds the folder picked
+//!   refuse    what a folder the page adds is refused for
 
 mod apps;
+mod dialog;
 mod host;
+mod refuse;
 pub(in crate::api) mod settings;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
 use super::agent::Agents;
 use super::feed::{Event, Feed, now};
-use super::host::projects::{Grant, Projects};
+use super::host::projects::{self, Grant, Projects};
 use super::transport::server::Methods;
 use crate::settings::ToolSettings;
+use dialog::{Dialog, Picked};
 use settings::LiveSettings;
+
+// What shows the person a folder dialog and says what they picked.
+type Picker = Box<dyn Fn() -> Picked + Send + Sync>;
 
 // The scope of the person's own settings, beside a project's folder.
 const ALL_PROJECTS: &str = "all";
@@ -35,6 +43,12 @@ pub(in crate::api) struct Console {
     // When the server started, in milliseconds since the epoch.
     started: u64,
     agents: Agents,
+    // The person's home folder, canonical, which is not added as a project.
+    home: Option<PathBuf>,
+    pick: Picker,
+    // Held from a folder's checks to its adding, so two adds cannot both pass
+    // the checks against a list neither is on yet.
+    adding: Mutex<()>,
 }
 
 impl Console {
@@ -45,6 +59,7 @@ impl Console {
         folder: PathBuf,
         agents: Agents,
     ) -> Self {
+        let dialog = Dialog::default();
         Self {
             settings,
             projects,
@@ -52,6 +67,9 @@ impl Console {
             folder,
             started: now(),
             agents,
+            home: std::env::home_dir().and_then(|home| home.canonicalize().ok()),
+            pick: Box::new(move || dialog.pick()),
+            adding: Mutex::new(()),
         }
     }
 
@@ -114,6 +132,9 @@ impl Console {
         let folder = params["folder"]
             .as_str()
             .ok_or("projects/remove needs a folder")?;
+        if self.projects.started_in(Path::new(folder)) {
+            return Err("cn started in this folder, so it stays on the list".to_string());
+        }
         self.settings
             .forget(Path::new(folder), |settings, changed| {
                 if changed {
@@ -142,7 +163,35 @@ impl Console {
         let folder = params["folder"]
             .as_str()
             .ok_or("projects/add needs a folder")?;
-        let folder = settings::folder(Path::new(folder))?;
+        self.add_folder(Path::new(folder))
+    }
+
+    // Show the system's folder dialog and add the folder picked. Cancelling it,
+    // or a machine that cannot show one, is an outcome, not a failure.
+    fn pick_project(&self) -> Result<Value, String> {
+        match (self.pick)() {
+            Picked::Folder(folder) => {
+                let mut added = self.add_folder(&folder)?;
+                added["outcome"] = json!("added");
+                Ok(added)
+            }
+            Picked::Cancelled => Ok(json!({ "outcome": "cancelled" })),
+            Picked::Unavailable(why) => Ok(json!({ "outcome": "unavailable", "why": why })),
+        }
+    }
+
+    // Add `folder` as a project, kept in the settings, unless it is refused. A
+    // folder listed already is opened as it is.
+    fn add_folder(&self, folder: &Path) -> Result<Value, String> {
+        let folder = settings::folder(folder)?;
+        let _adding = self.adding.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.projects.admits(&folder) {
+            let listed = self.projects.folders();
+            if let Some(why) = refuse::refusal(&folder, self.home.as_deref(), &listed) {
+                return Err(why);
+            }
+            refuse::writable(&folder)?;
+        }
         // Kept first, so a folder the server cannot keep is not opened either,
         // and opened under the settings' lock as `set_settings` applies a change.
         let mut added = Ok(false);
@@ -161,10 +210,10 @@ impl Console {
                 folder.display()
             )
         })?;
-        Ok(json!({
-            "folder": folder.to_string_lossy(),
-            "folders": folders(&self.projects),
-        }))
+        let id = projects::id(&folder);
+        let folders = self.projects.listed();
+        let added = folders.iter().find(|listed| listed.id == id).cloned();
+        Ok(json!({ "folder": added, "folders": folders }))
     }
 
     // Tell the page the settings are now `settings`.
@@ -185,6 +234,7 @@ impl Methods for Console {
             "settings/set" => self.set_settings(params),
             "projects/list" => Ok(folders(&self.projects)),
             "projects/add" => self.add_project(params),
+            "projects/pick" => self.pick_project(),
             "projects/remove" => self.remove_project(params),
             "apps/list" => apps::list(&self.projects, params),
             "apps/preview" => apps::preview(&self.projects, params),
@@ -202,21 +252,11 @@ impl Methods for Console {
 
 /// Tell the page which folders sessions may open now.
 pub(in crate::api) fn announce(feed: &Feed, projects: &Projects) {
-    projects.publish_with(|folders| {
-        let folders: Vec<String> = folders
-            .iter()
-            .map(|folder| folder.to_string_lossy().into_owned())
-            .collect();
-        feed.publish(&Event::Projects { folders: &folders });
-    });
+    projects.publish_with(|folders| feed.publish(&Event::Projects { folders }));
 }
 
 fn folders(projects: &Projects) -> Value {
-    projects
-        .folders()
-        .iter()
-        .map(|folder| Value::String(folder.to_string_lossy().into_owned()))
-        .collect()
+    serde_json::to_value(projects.listed()).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -242,6 +282,7 @@ mod tests {
         let dir = TempTree::new();
         dir.write("home/app.jsonl", b"");
         dir.write("arena/app.jsonl", b"");
+        dir.write("person/notes.txt", b"");
         let feed = Feed::default();
         let path = kept.then(|| dir.join(FILE));
         let settings = Arc::new(LiveSettings::new(ToolSettings::default(), path));
@@ -254,8 +295,17 @@ mod tests {
             None,
             Sessions::none(),
         );
-        let console = Console::new(settings, projects, feed.clone(), dir.join("home"), agents);
+        let mut console = Console::new(settings, projects, feed.clone(), dir.join("home"), agents);
+        console.home = Some(dir.join("person").canonicalize().unwrap());
         Fixture { console, feed, dir }
+    }
+
+    // A console whose folder dialog answers `picked` of the fixture's folder.
+    fn picking(picked: impl Fn(&Path) -> Picked + Send + Sync + 'static) -> Fixture {
+        let mut fixture = fixture();
+        let dir = fixture.dir.path().to_path_buf();
+        fixture.console.pick = Box::new(move || picked(&dir));
+        fixture
     }
 
     impl Fixture {
@@ -305,7 +355,12 @@ mod tests {
             .unwrap();
         assert_eq!(listed["folders"].as_array().unwrap().len(), 2);
         let canonical = arena.canonicalize().unwrap();
-        assert_eq!(listed["folder"], canonical.to_string_lossy().as_ref());
+        assert_eq!(
+            listed["folder"]["path"],
+            canonical.to_string_lossy().as_ref()
+        );
+        assert_eq!(listed["folder"]["id"], projects::id(&canonical));
+        assert_eq!(listed["folders"][1], listed["folder"]);
         let kept = ToolSettings::load_named(&fixture.dir.join(FILE)).unwrap();
         assert_eq!(kept.projects, [arena.canonicalize().unwrap()]);
         assert_eq!(fixture.kinds(), [r#""settings""#, r#""projects""#]);
@@ -402,7 +457,8 @@ mod tests {
     #[test]
     fn removing_a_project_leaves_the_others() {
         let fixture = fixture();
-        let listed: Vec<String> = ["arena", "home"]
+        fixture.dir.write("third/app.jsonl", b"");
+        let listed: Vec<String> = ["arena", "third"]
             .iter()
             .map(|name| {
                 let added = fixture
@@ -411,7 +467,7 @@ mod tests {
                         &json!({ "folder": fixture.dir.join(name).to_string_lossy() }),
                     )
                     .unwrap();
-                added["folder"].as_str().unwrap().to_string()
+                added["folder"]["path"].as_str().unwrap().to_string()
             })
             .collect();
         for folder in &listed {
@@ -422,10 +478,10 @@ mod tests {
         let kept = ToolSettings::load_named(&fixture.dir.join(FILE)).unwrap();
         assert!(kept.projects.is_empty());
         assert!(!fixture.console.projects.admits(&fixture.dir.join("arena")));
-        assert!(
-            fixture.console.projects.admits(&fixture.dir.join("home")),
-            "the server started in it"
-        );
+        let home = json!({ "folder": fixture.dir.join("home").to_string_lossy() });
+        let refused = fixture.ask("projects/remove", &home).unwrap_err();
+        assert!(refused.contains("cn started in"), "{refused}");
+        assert!(fixture.console.projects.admits(&fixture.dir.join("home")));
         let unknown = json!({ "folder": fixture.dir.join("other").to_string_lossy() });
         assert!(fixture.ask("projects/remove", &unknown).is_ok());
         assert!(fixture.ask("projects/remove", &json!({})).is_err());
@@ -459,6 +515,52 @@ mod tests {
             .ask("projects/add", &json!({ "folder": gone.to_string_lossy() }))
             .unwrap();
         assert!(fixture.console.projects.admits(&gone));
+    }
+
+    #[test]
+    fn a_folder_is_refused_with_the_reason() {
+        let fixture = fixture();
+        fixture.dir.write("person/games/app.jsonl", b"");
+        fixture.dir.write("home/levels/app.jsonl", b"");
+        let ask = |folder: &str| {
+            let folder = fixture.dir.join(folder).to_string_lossy().into_owned();
+            fixture.ask("projects/add", &json!({ "folder": folder }))
+        };
+        let home = ask("person").unwrap_err();
+        assert!(home.starts_with("This is your home folder."), "{home}");
+        let inside = ask("home/levels").unwrap_err();
+        assert!(inside.starts_with("This is inside home"), "{inside}");
+        assert!(fixture.kinds().is_empty(), "nothing was added");
+
+        ask("person/games").unwrap();
+        ask("home").unwrap();
+    }
+
+    #[test]
+    fn a_picked_folder_is_added_and_opened() {
+        let fixture = picking(|dir| Picked::Folder(dir.join("arena")));
+        let picked = fixture.ask("projects/pick", &Value::Null).unwrap();
+        assert_eq!(picked["outcome"], "added");
+        assert_eq!(picked["folder"]["name"], "arena");
+        assert!(fixture.console.projects.admits(&fixture.dir.join("arena")));
+    }
+
+    #[test]
+    fn a_pick_cancelled_or_with_no_dialog_adds_nothing() {
+        let cancelled = picking(|_| Picked::Cancelled);
+        let answered = cancelled.ask("projects/pick", &Value::Null).unwrap();
+        assert_eq!(answered, json!({ "outcome": "cancelled" }));
+        let none = picking(|_| Picked::Unavailable("no desktop".to_string()));
+        let answered = none.ask("projects/pick", &Value::Null).unwrap();
+        assert_eq!(
+            answered,
+            json!({ "outcome": "unavailable", "why": "no desktop" })
+        );
+        let refused = picking(|dir| Picked::Folder(dir.join("person")));
+        assert!(refused.ask("projects/pick", &Value::Null).is_err());
+        for fixture in [cancelled, none, refused] {
+            assert!(fixture.kinds().is_empty());
+        }
     }
 
     #[test]

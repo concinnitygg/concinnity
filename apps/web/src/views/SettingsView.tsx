@@ -1,30 +1,42 @@
 // The tool's settings in a dialog, edited from the form the server declares: for
-// all projects or for one, a category at a time from the list beside it.
+// all projects or for one, a category at a time from the list beside it. The
+// page adds a Folders tab of its own, for the list of project folders.
 
 import { useEffect, useState } from "react";
 import { rpc } from "../api/client";
 import { FieldRow } from "../components/FieldRow";
+import { FoldersTab } from "../components/FoldersTab";
 import { Modal } from "../components/Modal";
 import { TabIcon } from "../components/TabIcon";
 import { VendorSection } from "../components/VendorSection";
 import { pathsKey, type AgentStatus, type ProgramSettings, type Provider } from "../state/agent";
 import { useFeed } from "../state/context";
+import type { Folder } from "../state/folders";
 import { ALL_PROJECTS, heldNote, sectionsOf, standingOf, type Field, type Tab } from "../state/settings";
-import { baseName } from "../utils";
 import { useSettings } from "./useSettings";
 
 const NO_TABS: Tab[] = [];
 
-export function SettingsView({ onClose }: { onClose: () => void }) {
-  const { state, server } = useFeed();
-  const folders = state.projects ?? (server ? [server.folder] : []);
+// The page's own tab, after the server's.
+const FOLDERS: Tab = { id: "folders", title: "Folders" };
+
+// `tab` is the tab to open on, as the address names it.
+export function SettingsView({ tab: opening, onClose }: { tab: string | null; onClose: () => void }) {
+  const { state } = useFeed();
+  const folders = state.projects ?? [];
   const [asked, setAsked] = useState(ALL_PROJECTS);
-  const scope = folders.includes(asked) ? asked : ALL_PROJECTS;
+  const scope = folders.some((folder) => folder.path === asked) ? asked : ALL_PROJECTS;
   const { described, failed, change, reset } = useSettings(scope);
   // Kept while another scope is read, so the tabs stay where they are.
   const [tabs, setTabs] = useState(NO_TABS);
-  if (described && tabs === NO_TABS) setTabs(described.tabs);
-  const [picked, setPicked] = useState<string | null>(null);
+  if (described && tabs === NO_TABS) setTabs([...described.tabs, FOLDERS]);
+  const [picked, setPicked] = useState<string | null>(opening);
+  // Asked for by the address again while open.
+  const [opened, setOpened] = useState(opening);
+  if (opening !== opened) {
+    setOpened(opening);
+    if (opening) setPicked(opening);
+  }
   const tab = picked ?? tabs[0]?.id ?? null;
   const [providers, recheck] = usePrograms((state.settings?.agents ?? {}) as ProgramSettings);
 
@@ -58,15 +70,19 @@ export function SettingsView({ onClose }: { onClose: () => void }) {
       <div className="settings-main">
         <header className="settings-head">
           <h2>{tabs.find(({ id }) => id === tab)?.title}</h2>
-          <ScopePicker scope={scope} folders={folders} path={described?.path ?? null} onScope={setAsked} />
+          {tab !== FOLDERS.id && (
+            <ScopePicker scope={scope} folders={folders} path={described?.path ?? null} onScope={setAsked} />
+          )}
         </header>
-        {failed && <p className="notice notice-error">{failed}</p>}
-        {described?.ignored && <p className="notice notice-warn">{described.ignored}</p>}
+        {tab !== FOLDERS.id && failed && <p className="notice notice-error">{failed}</p>}
+        {tab !== FOLDERS.id && described?.ignored && <p className="notice notice-warn">{described.ignored}</p>}
         <div key={tab} className="tab-panel" role="tabpanel" id="settings-panel" aria-labelledby={tab ? tabId(tab) : undefined}>
           {tab === "apps" && (
             <p className="muted">These apply to apps you run from here. Exported apps don't read them.</p>
           )}
-          {tab === "tools" ? (
+          {tab === FOLDERS.id ? (
+            <FoldersTab />
+          ) : tab === "tools" ? (
             <VendorSection>{sections.map((section) => rows(section.fields))}</VendorSection>
           ) : (
             sections.map((section) => (
@@ -95,22 +111,21 @@ function ScopePicker({
   onScope,
 }: {
   scope: string;
-  folders: string[];
+  folders: Folder[];
   path: string | null;
   onScope: (scope: string) => void;
 }) {
-  const names = folders.map(baseName);
   // A folder is named whole when another has the same name.
-  const label = (folder: string, i: number) =>
-    names.filter((name) => name === names[i]).length > 1 ? folder : names[i];
+  const label = (folder: Folder) =>
+    folders.filter((other) => other.name === folder.name).length > 1 ? folder.path : folder.name;
   return (
     <div className="scope">
       <label htmlFor="settings-scope">These settings apply to:</label>
       <select id="settings-scope" value={scope} onChange={(e) => onScope(e.target.value)}>
         <option value={ALL_PROJECTS}>All projects</option>
-        {folders.map((folder, i) => (
-          <option key={folder} value={folder} title={folder}>
-            {label(folder, i)}
+        {folders.map((folder) => (
+          <option key={folder.id} value={folder.path} title={folder.path}>
+            {label(folder)}
           </option>
         ))}
       </select>
