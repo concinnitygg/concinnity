@@ -38,12 +38,18 @@ pub(in crate::api) struct Dialog {
 struct Open {
     process: Arc<dyn Process>,
     input: Box<dyn Write + Send>,
+    // Whether closing its stdin ends it. Such a tool is not killed: killing
+    // the shell before it has started its watcher would leave the dialog's own
+    // process behind.
+    guarded: bool,
 }
 
 impl Open {
     fn close(self) {
         drop(self.input);
-        self.process.kill();
+        if !self.guarded {
+            self.process.kill();
+        }
     }
 }
 
@@ -82,18 +88,18 @@ impl Dialog {
                 drop(errors.read_to_string(&mut text));
                 text
             });
-        let stderr = match stderr {
-            Ok(stderr) => stderr,
-            Err(e) => {
-                drop(spawned.input);
-                process.kill();
-                process.wait();
-                return Err(e);
-            }
-        };
         let open = Open {
             process: Arc::clone(&process),
             input: spawned.input,
+            guarded: tool.guarded,
+        };
+        let stderr = match stderr {
+            Ok(stderr) => stderr,
+            Err(e) => {
+                open.close();
+                process.wait();
+                return Err(e);
+            }
         };
         if let Some(before) = self.lock().replace(open) {
             before.close();
@@ -138,6 +144,8 @@ struct Tool {
     // The code it exits with when the person cancels, where it does not
     // print nothing and succeed.
     cancelled: Option<i32>,
+    // Whether it runs under `STDIN_GUARD`, so closing its stdin ends it.
+    guarded: bool,
 }
 
 // What the tool's exit and output say the person did.
@@ -177,11 +185,7 @@ fn tools() -> Vec<Tool> {
     ];
     let mut args = vec!["osascript".to_string()];
     args.extend(script.into_iter().flat_map(|line| ["-e".to_string(), line]));
-    vec![Tool {
-        program: "/bin/sh",
-        args: with_stdin_guard(args),
-        cancelled: None,
-    }]
+    vec![Tool::guarded(args, None)]
 }
 
 // The shell that runs `command` and ends it once the shell's stdin closes, as
@@ -198,12 +202,20 @@ status=$?
 kill $watcher 2>/dev/null
 exit $status";
 
-// The arguments of a `/bin/sh` that runs `command` under `STDIN_GUARD`.
 #[cfg(all(unix, any(target_os = "macos", test)))]
-fn with_stdin_guard(command: Vec<String>) -> Vec<String> {
-    let mut args = vec!["-c".to_string(), STDIN_GUARD.to_string(), "sh".to_string()];
-    args.extend(command);
-    args
+impl Tool {
+    // A `/bin/sh` that runs `command` under `STDIN_GUARD`, so closing its
+    // stdin ends it.
+    fn guarded(command: Vec<String>, cancelled: Option<i32>) -> Self {
+        let mut args = vec!["-c".to_string(), STDIN_GUARD.to_string(), "sh".to_string()];
+        args.extend(command);
+        Self {
+            program: "/bin/sh",
+            args,
+            cancelled,
+            guarded: true,
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -224,6 +236,7 @@ fn tools() -> Vec<Tool> {
         program: "powershell",
         args: args.iter().map(|arg| (*arg).to_string()).collect(),
         cancelled: None,
+        guarded: false,
     }]
 }
 
@@ -239,11 +252,13 @@ fn tools() -> Vec<Tool> {
                 title.clone(),
             ],
             cancelled: Some(1),
+            guarded: false,
         },
         Tool {
             program: "kdialog",
             args: vec!["--getexistingdirectory".into(), ".".into(), title],
             cancelled: Some(1),
+            guarded: false,
         },
     ]
 }
@@ -270,11 +285,7 @@ mod tests {
     #[cfg(unix)]
     fn waiting(line: &str) -> Tool {
         let script = format!("echo {line}; exec sleep 60");
-        Tool {
-            program: "/bin/sh",
-            args: with_stdin_guard(vec!["sh".into(), "-c".into(), script]),
-            cancelled: None,
-        }
+        Tool::guarded(vec!["sh".into(), "-c".into(), script], None)
     }
 
     // A pick a newer one closes is answered as cancelled, not as a dialog that
