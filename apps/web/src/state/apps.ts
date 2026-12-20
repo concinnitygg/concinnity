@@ -17,6 +17,13 @@ export interface App {
   preview: boolean;
 }
 
+// An application in the project's archive, as `apps/archived` reports it.
+export interface ArchivedApp {
+  name: string;
+  // The file it was archived from, which restoring puts it back at.
+  file: string;
+}
+
 // How a card runs its application: for a person to play, or through its
 // benchmark.
 export type Mode = "play" | "bench";

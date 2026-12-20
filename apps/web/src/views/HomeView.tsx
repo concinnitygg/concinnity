@@ -7,6 +7,7 @@
 import { useState } from "react";
 import { AgentPanel } from "../components/AgentPanel";
 import { AppCards } from "../components/AppCards";
+import { ArchivedApps } from "../components/ArchivedApps";
 import { HostPanel } from "../components/HostPanel";
 import { SessionPanel } from "../components/SessionPanel";
 import { useFeed } from "../state/context";
@@ -19,14 +20,15 @@ export function HomeView() {
   const folders = state.projects ?? (server ? [server.folder] : []);
   const [chosen, setChosen] = useState<string | null>(null);
   const folder = chosen && folders.includes(chosen) ? chosen : (server?.folder ?? folders[0] ?? null);
-  const { apps, layout, reread } = useApps(folder);
+  const { apps, archived, layout, reread } = useApps(folder);
   const control = useSession();
 
   return (
     <main className={`home is-${layout}`}>
       <div className="stage">
         <SessionNotices session={state.session} failed={control.failed} />
-        {folder && <AppCards folder={folder} apps={apps} control={control} />}
+        {folder && <AppCards folder={folder} apps={apps} control={control} onChanged={reread} />}
+        {folder && <ArchivedApps folder={folder} archived={archived} onChanged={reread} />}
       </div>
       <div className="dock">
         <AgentPanel folders={folders} folder={folder} onFolder={setChosen} onUploaded={reread} />

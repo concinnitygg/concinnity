@@ -1,9 +1,20 @@
 // A dialog over the page, which shows dimmed behind it and takes no input until
-// the dialog closes: by its button, Escape, or a click outside it.
+// the dialog closes: by its button, Escape, or a click outside it. `className`
+// sizes it for what it shows; without one it takes most of the page.
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({
+  title,
+  className,
+  onClose,
+  children,
+}: {
+  title: string;
+  className?: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   // Whether the press a click ends began outside too, so dragging out of a
   // field to select its text closes nothing.
@@ -19,7 +30,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   return (
     <dialog
       ref={dialog}
-      className="modal"
+      className={className ? `modal ${className}` : "modal"}
       aria-label={title}
       onCancel={(e) => {
         e.preventDefault();

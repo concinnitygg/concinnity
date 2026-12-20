@@ -1,15 +1,33 @@
 // A card for each application in the project: its preview image, its name, how
-// its session goes, and the buttons that play and benchmark it, or download a
-// tool it lacks. What runs is stopped beside the system panel.
+// its session goes, the buttons that play and benchmark it, or download a tool
+// it lacks, and a menu of what else can be done to it. What runs is stopped
+// beside the system panel.
 
 import { useRpc } from "../api/useRpc";
-import { appOf, caption, missingNote, phaseOf, startBlocked, type App, type Mode } from "../state/apps";
+import { AppMenu } from "./AppMenu";
+import { appOf, caption, missingNote, phaseOf, startBlocked, type App, type Mode, type Phase } from "../state/apps";
 import type { SessionControl } from "../views/useSession";
 
 // What the benchmark button says when pointed at.
 const BENCH_HINT = "Runs the benchmark. The frame report prints where cn runs.";
 
-export function AppCards({ folder, apps, control }: { folder: string; apps: App[]; control: SessionControl }) {
+// Why an application whose card is in `phase` cannot be changed now, or null
+// when it can.
+function changeBlocked(phase: Phase): string | null {
+  return phase === "ready" || phase === "waiting" || phase === "crashed" ? null : "Stop it first";
+}
+
+export function AppCards({
+  folder,
+  apps,
+  control,
+  onChanged,
+}: {
+  folder: string;
+  apps: App[];
+  control: SessionControl;
+  onChanged: () => void;
+}) {
   const { session, busy, starting, missing, downloading } = control;
   if (apps.length === 0) return null;
   const on = starting ? (starting.folder === folder ? starting.file : null) : appOf(session, folder, apps);
@@ -38,6 +56,7 @@ export function AppCards({ folder, apps, control }: { folder: string; apps: App[
             <div className="appcard-art" aria-hidden="true">
               {app.preview && <Preview folder={folder} file={app.file} />}
             </div>
+            <AppMenu folder={folder} app={app} blocked={changeBlocked(phase)} onChanged={onChanged} />
             <div className="appcard-text">
               <h2 title={app.name}>{app.name}</h2>
               <p className="appcard-caption" role="status" title={app.file}>

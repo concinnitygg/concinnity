@@ -309,6 +309,30 @@ impl Agents {
         Ok(Uploading(self.clone()))
     }
 
+    /// Make `change` to the project at `folder`, a canonical project folder,
+    /// while no prompt runs there, no undo runs and no upload lands, so it
+    /// races none of them on the project's files.
+    ///
+    /// # Errors
+    ///
+    /// Why the change must wait, or why `change` failed.
+    pub(in crate::api) fn between_runs<T>(
+        &self,
+        folder: &Path,
+        change: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let live = self.live();
+        if live.as_ref().is_some_and(|live| live.folder == folder) {
+            return Err("a prompt is running in this project; stop it first".to_string());
+        }
+        if self.uploads_landing() {
+            return Err(UPLOADING.to_string());
+        }
+        let changed = change();
+        drop(live);
+        changed
+    }
+
     // Whether an upload is landing now; read with `live` held.
     fn uploads_landing(&self) -> bool {
         self.0.upload.load(Ordering::Relaxed)
@@ -1288,6 +1312,42 @@ mod tests {
             &json!({ "folder": folder, "run": "7" }),
         );
         assert!(undo.is_ok(), "{undo:?}");
+    }
+
+    #[test]
+    fn a_change_between_runs_waits_for_a_run_in_its_project_or_an_upload() {
+        let fixture = fixture();
+        let folder = canonical(fixture.project.path());
+        let changed = || Ok::<_, String>("changed");
+        let upload = fixture.agents.uploading().unwrap();
+        assert_eq!(
+            fixture.agents.between_runs(&folder, changed).unwrap_err(),
+            UPLOADING
+        );
+        drop(upload);
+        let (events, _received) = channel();
+        let run = |folder: PathBuf| Live {
+            id: "8".into(),
+            folder,
+            stopping: Arc::default(),
+            files: Files::Own,
+            passes: Arc::default(),
+            events: events.clone(),
+            view: Arc::new(Mutex::new(
+                Prompt::new("8".into(), String::new(), "add".into(), 1).view(),
+            )),
+        };
+        *fixture.agents.live() = Some(run(folder.clone()));
+        assert!(fixture.agents.between_runs(&folder, changed).is_err());
+        *fixture.agents.live() = Some(run(PathBuf::from("elsewhere")));
+        assert_eq!(fixture.agents.between_runs(&folder, changed), Ok("changed"));
+        *fixture.agents.live() = None;
+        assert_eq!(
+            fixture
+                .agents
+                .between_runs(&folder, || Err::<(), _>("failed".to_string())),
+            Err("failed".to_string())
+        );
     }
 
     #[test]
