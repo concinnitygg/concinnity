@@ -127,7 +127,7 @@
         null
       ],
       "default": null,
-      "description": "The graphics API apps render with, where this machine has it. A default."
+      "description": "The graphics API apps render with, where this machine has it. A choice saved in the app's own settings menu still wins. A default."
     },
     "graphics_validation": {
       "type": [

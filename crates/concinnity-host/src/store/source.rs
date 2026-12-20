@@ -15,12 +15,12 @@
 use std::path::{Component, Path, PathBuf};
 
 /// The directory whose presence marks its parent as a library root, unless all
-/// it holds is the project's [`SETTINGS_FILE`].
+/// it holds is the project's [`TOOL_SETTINGS_FILE`].
 pub const LIBRARY_MARKER: &str = ".concinnity";
 
 /// The file in a project's [`LIBRARY_MARKER`] directory its settings for the
 /// tools are kept in, which marks nothing by itself.
-pub const SETTINGS_FILE: &str = "settings.json";
+pub const TOOL_SETTINGS_FILE: &str = "settings.json";
 
 /// The nearest library root at or above `file`, looking no higher than `within` (the build's root), so a marker
 /// outside the tree being built never takes a file over.
@@ -47,7 +47,7 @@ fn marks(marker: &Path) -> bool {
         if !entry
             .file_name()
             .to_string_lossy()
-            .starts_with(SETTINGS_FILE)
+            .starts_with(TOOL_SETTINGS_FILE)
         {
             return true;
         }
@@ -252,7 +252,7 @@ mod tests {
         marked(project);
         assert_eq!(root(), Some(normalized(project)));
         let marker = project.join(LIBRARY_MARKER);
-        std::fs::write(marker.join(SETTINGS_FILE), b"{}").unwrap();
+        std::fs::write(marker.join(TOOL_SETTINGS_FILE), b"{}").unwrap();
         assert_eq!(root(), None);
         std::fs::write(marker.join(".gitkeep"), b"").unwrap();
         assert_eq!(root(), Some(normalized(project)));

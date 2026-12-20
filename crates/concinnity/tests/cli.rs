@@ -791,6 +791,69 @@ fn export_packages_the_player_beside_the_built_data() {
     assert!(zipped, "no zip in {}", dist.display());
 }
 
+// A link a project came with must not have an export write or delete where it
+// leads. The export stops before it builds, so this costs no cook.
+#[cfg(unix)]
+#[test]
+fn export_refuses_a_folder_linked_out_of_the_project() {
+    let outside = Project::empty();
+    outside.write("Hello/kept", "");
+    let project = Project::with_app(HELLO_APP);
+    project.write(".concinnity/settings.json", r#"{"export_dir":"out"}"#);
+    std::os::unix::fs::symlink(outside.path(), project.path().join("out")).expect("link");
+    let out = project.cn(&["export", "--no-shaders"]);
+    assert!(!out.status.success(), "an export left the project");
+    assert!(
+        stderr(&out).contains("export_dir: out leads out of"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(outside.path().join("Hello/kept").is_file());
+}
+
+// What a cook or a run writes beside the application may be linked out too. Each
+// stops before it builds.
+#[cfg(unix)]
+#[test]
+fn a_cook_an_export_and_a_run_refuse_outputs_linked_out_of_the_project() {
+    let outside = Project::empty();
+    outside.write("data/1", "mine");
+    outside.write("lock", "mine");
+    for (name, target) in [("data", "data"), ("cook-lock.json", "lock")] {
+        let project = Project::with_app(HELLO_APP);
+        std::os::unix::fs::symlink(outside.path().join(target), project.path().join(name))
+            .expect("link");
+        for args in [&["cook"][..], &["export", "--no-shaders"], &["run"]] {
+            let out = project.cn(args);
+            assert!(!out.status.success(), "{args:?} with a linked {name}");
+            let said = stderr(&out);
+            assert!(said.contains(&format!("{name} leads out of")), "{said}");
+        }
+    }
+    for kept in ["data/1", "lock"] {
+        let text = std::fs::read(outside.path().join(kept)).expect("kept");
+        assert_eq!(text, b"mine", "{kept}");
+    }
+}
+
+// A world runs from its blobs, or from the file `-f` names.
+#[test]
+fn a_run_refuses_a_home_outside_the_project() {
+    for args in [&["run"][..], &["run", "-f", "app.jsonl"]] {
+        let project = Project::with_app(
+            "[\"AppConfig\",{\"name\":\"Hello\",\"home\":\"../cn-test-outside\",\"headless\":true}]\n",
+        );
+        let out = project.cn(args);
+        assert!(!out.status.success(), "{args:?}");
+        assert!(
+            stderr(&out).contains("AppConfig home '../cn-test-outside' is refused"),
+            "{}",
+            stderr(&out)
+        );
+        assert!(!project.path().join("../cn-test-outside").exists());
+    }
+}
+
 // `install-skill claude` installs the skill in any directory, application or not, and
 // a second run leaves it as it is.
 #[test]

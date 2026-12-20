@@ -77,12 +77,12 @@ pub fn install_logging(quiet: bool) {
 ///
 /// # Errors
 ///
-/// Returns an error if the world in `data/` cannot be loaded or the runtime
-/// fails to start.
+/// Returns an error if the world in `data/` cannot be loaded, its
+/// `AppConfig.home` leads out of the project, or the runtime fails to start.
 pub fn run(tree: &StateTree, launch: LaunchRequest) -> std::io::Result<()> {
     install_logging(launch.args.quiet);
 
-    let mut runtime = Runtime::new().in_tree(tree.clone()).with_launch(launch);
+    let mut runtime = Runtime::new().in_project(tree.clone()).with_launch(launch);
     let data_dir = tree.data_dir();
     if let Err(error) = load_world(&mut runtime, &BlobSource::Directory(data_dir)) {
         return Err(report_startup_error(&error));

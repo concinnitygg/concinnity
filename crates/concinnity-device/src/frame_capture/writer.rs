@@ -1,6 +1,7 @@
 // The Background-role thread that turns read-back frames into PNG files, so
 // decoding, compressing and writing never run on the thread that presents.
 
+use concinnity_host::store::links::ShotFolders;
 use std::sync::{Arc, mpsc};
 
 use concinnity_engine::render::backend::error::RenderResult;
@@ -56,8 +57,9 @@ impl RetiredCapture {
     }
 }
 
-// Writes read-back bytes laid out as the image to a path.
-type Encode = fn(&str, &CaptureImage, &[u8]) -> RenderResult<()>;
+// Writes read-back bytes laid out as the image to a path no link leads out of
+// the folders.
+type Encode = fn(&ShotFolders, &str, &CaptureImage, &[u8]) -> RenderResult<()>;
 
 /// Where retired captures go to be written. Cloned into whatever learns that a
 /// frame retired, such as a Metal completion handler.
@@ -81,20 +83,21 @@ struct Running {
 /// on the first capture, and on drop writes every capture already sent before it
 /// is joined.
 pub(crate) struct CaptureWriter {
+    folders: ShotFolders,
     outstanding: Arc<Pending>,
     encode: Encode,
     running: Option<Running>,
 }
 
-impl Default for CaptureWriter {
-    fn default() -> Self {
-        Self::with_encode(save_png)
-    }
-}
-
 impl CaptureWriter {
-    fn with_encode(encode: Encode) -> Self {
+    /// A writer for a run whose screenshots no link leads out of `folders`.
+    pub(crate) fn new(folders: ShotFolders) -> Self {
+        Self::with_encode(folders, save_png)
+    }
+
+    fn with_encode(folders: ShotFolders, encode: Encode) -> Self {
         Self {
+            folders,
             outstanding: Arc::default(),
             encode,
             running: None,
@@ -119,7 +122,7 @@ impl CaptureWriter {
     /// Start the thread now, so the first capture does not.
     pub(crate) fn start(&mut self) {
         if self.running.is_none() {
-            self.running = spawn(self.encode);
+            self.running = spawn(self.folders.clone(), self.encode);
         }
     }
 
@@ -157,14 +160,14 @@ impl Drop for CaptureWriter {
     }
 }
 
-fn spawn(encode: Encode) -> Option<Running> {
+fn spawn(folders: ShotFolders, encode: Encode) -> Option<Running> {
     let (tx, rx) = mpsc::channel::<RetiredCapture>();
     let thread = std::thread::Builder::new()
         .name("frame-capture".to_string())
         .spawn(move || {
             set_current_thread_role(ThreadRole::Background);
             for RetiredCapture(capture) in rx {
-                write(capture, encode);
+                write(capture, &folders, encode);
             }
         });
     match thread {
@@ -181,7 +184,7 @@ fn spawn(encode: Encode) -> Option<Running> {
 
 // Decode, compress and write the capture straight from its read-back buffer,
 // then hand the buffer back.
-fn write(capture: PendingCapture, encode: Encode) {
+fn write(capture: PendingCapture, folders: &ShotFolders, encode: Encode) {
     let PendingCapture {
         path,
         image,
@@ -189,7 +192,7 @@ fn write(capture: PendingCapture, encode: Encode) {
         _ticket,
     } = capture;
     // SAFETY: a `RetiredCapture` is only built once its copy completed.
-    let saved = encode(&path, &image, unsafe { lease.bytes() });
+    let saved = encode(folders, &path, &image, unsafe { lease.bytes() });
     drop(lease);
     match saved {
         Ok(()) => tracing::info!("frame capture saved: {path}"),
@@ -239,7 +242,7 @@ mod tests {
         let tree = concinnity_testing::TempTree::new();
         let path = tree.join("shot.png");
         let mut pool = pool_over(&BYTES);
-        let mut writer = CaptureWriter::default();
+        let mut writer = CaptureWriter::new(ShotFolders::new("", ""));
         let capture = pending(&writer, &mut pool, path.to_str().unwrap());
         // SAFETY: nothing writes the host stand-in's bytes.
         writer
@@ -268,13 +271,13 @@ mod tests {
             clippy::unnecessary_wraps,
             reason = "stands in for the image encoder, which can fail"
         )]
-        fn slow_save(_: &str, _: &CaptureImage, _: &[u8]) -> RenderResult<()> {
+        fn slow_save(_: &ShotFolders, _: &str, _: &CaptureImage, _: &[u8]) -> RenderResult<()> {
             std::thread::sleep(std::time::Duration::from_millis(30));
             SAVED.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
         let mut pool = pool_over(&BYTES);
-        let mut writer = CaptureWriter::with_encode(slow_save);
+        let mut writer = CaptureWriter::with_encode(ShotFolders::new("", ""), slow_save);
         let capture = pending(&writer, &mut pool, "slow.png");
         // SAFETY: nothing writes the host stand-in's bytes.
         writer
@@ -292,13 +295,13 @@ mod tests {
             clippy::unnecessary_wraps,
             reason = "stands in for the image encoder, which can fail"
         )]
-        fn slow_save(_: &str, _: &CaptureImage, _: &[u8]) -> RenderResult<()> {
+        fn slow_save(_: &ShotFolders, _: &str, _: &CaptureImage, _: &[u8]) -> RenderResult<()> {
             std::thread::sleep(std::time::Duration::from_millis(10));
             SAVED.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
         let mut pool = pool_over(&BYTES);
-        let mut writer = CaptureWriter::with_encode(slow_save);
+        let mut writer = CaptureWriter::with_encode(ShotFolders::new("", ""), slow_save);
         let sender = writer.sender();
         for path in ["a.png", "b.png"] {
             let capture = pending(&writer, &mut pool, path);
@@ -314,7 +317,7 @@ mod tests {
     fn an_abandoned_capture_no_longer_holds_up_flush() {
         static BYTES: [u8; 8] = [0; 8];
         let mut pool = pool_over(&BYTES);
-        let writer = CaptureWriter::default();
+        let writer = CaptureWriter::new(ShotFolders::new("", ""));
         pending(&writer, &mut pool, "lost.png").abandon("the frame was not submitted");
         writer.flush();
     }
@@ -322,11 +325,11 @@ mod tests {
     #[test]
     fn a_failed_save_still_returns_the_buffer_and_releases_flush() {
         static BYTES: [u8; 8] = [0; 8];
-        fn failing_save(_: &str, _: &CaptureImage, _: &[u8]) -> RenderResult<()> {
+        fn failing_save(_: &ShotFolders, _: &str, _: &CaptureImage, _: &[u8]) -> RenderResult<()> {
             Err(RenderError::Other("disk full".into()))
         }
         let mut pool = pool_over(&BYTES);
-        let mut writer = CaptureWriter::with_encode(failing_save);
+        let mut writer = CaptureWriter::with_encode(ShotFolders::new("", ""), failing_save);
         let capture = pending(&writer, &mut pool, "full.png");
         // SAFETY: nothing writes the host stand-in's bytes.
         writer

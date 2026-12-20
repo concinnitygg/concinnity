@@ -42,11 +42,16 @@ pub use spec::{SessionEnd, SessionSpec, Source};
 use gate::{FrameGate, GateHook};
 
 /// The graphics API a session `spec` asks for would render with: the
-/// process's, else the launch's or the project's saved choice. It chooses
-/// nothing, so the open still takes the GPU before it settles the API.
+/// process's, else the launch's, the project's saved choice or the preferred
+/// one. It chooses nothing, so the open still takes the GPU before it settles
+/// the API.
 pub(crate) fn graphics_api(spec: &SessionSpec) -> Platform {
     let tree = StateTree::at(&spec.project);
-    concinnity_runtime::platform::planned(spec.launch.graphics_api, Some(&tree))
+    concinnity_runtime::platform::planned(
+        spec.launch.graphics_api,
+        Some(&tree),
+        spec.preferences.graphics_api,
+    )
 }
 
 /// An app over one world, built and ready to run on this thread.

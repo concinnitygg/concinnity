@@ -1,7 +1,10 @@
 // The shape of a read-back frame and turning its bytes into a PNG.
 
+use std::path::Path;
+
 use concinnity_engine::gfx::image_decode::{self, PixelLayout};
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_host::store::links::ShotFolders;
 
 use crate::png_encode::encode_png_rows;
 
@@ -59,10 +62,19 @@ impl CaptureImage {
 
 /// Decode `bytes` laid out as `image` and write them to a PNG at `path`, a row
 /// at a time, so no full-size copy of the frame is made. A missing parent
-/// directory is created.
-pub(crate) fn save_png(path: &str, image: &CaptureImage, bytes: &[u8]) -> RenderResult<()> {
+/// directory is created. A path a link leads out of `folders` is refused: a world
+/// may be anyone's, and names its shots.
+pub(crate) fn save_png(
+    folders: &ShotFolders,
+    path: &str,
+    image: &CaptureImage,
+    bytes: &[u8],
+) -> RenderResult<()> {
     let mut rows = image.rows(bytes)?;
-    if let Some(dir) = std::path::Path::new(path).parent()
+    folders
+        .check(Path::new(path))
+        .map_err(|e| RenderError::Other(format!("capture: {e}")))?;
+    if let Some(dir) = Path::new(path).parent()
         && !dir.as_os_str().is_empty()
     {
         std::fs::create_dir_all(dir)
@@ -138,8 +150,43 @@ mod tests {
         let tree = concinnity_testing::TempTree::new();
         let path = tree.join("shots").join("day").join("shot.png");
         let image = CaptureImage::tight(1, 1, PixelLayout::Rgba8);
-        save_png(path.to_str().unwrap(), &image, &[0; 4]).unwrap();
+        save_png(
+            &ShotFolders::new("", tree.path()),
+            path.to_str().unwrap(),
+            &image,
+            &[0; 4],
+        )
+        .unwrap();
         assert!(path.is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shot_a_link_leads_out_of_the_directory_is_refused() {
+        let tree = concinnity_testing::TempTree::new();
+        tree.write("outside/kept", "");
+        tree.write("arena/shots/day/a.png", "");
+        std::os::unix::fs::symlink("../../outside", tree.join("arena/shots/out")).unwrap();
+        std::os::unix::fs::symlink("../outside", tree.join("arena/pictures")).unwrap();
+        let dir = tree.join("arena/shots");
+        let folders = ShotFolders::new(tree.join("arena"), &dir);
+        let image = CaptureImage::tight(1, 1, PixelLayout::Rgba8);
+        for (file, taken) in [
+            ("a.png", true),
+            ("day/a.png", true),
+            ("new/a.png", true),
+            ("out/a.png", false),
+            ("out/new/a.png", false),
+            ("../pictures/a.png", false),
+        ] {
+            let path = dir.join(file);
+            let saved = save_png(&folders, path.to_str().unwrap(), &image, &[0; 4]);
+            assert_eq!(saved.is_ok(), taken, "{file}");
+        }
+        assert_eq!(std::fs::read_dir(tree.join("outside")).unwrap().count(), 1);
+        // A path elsewhere is one the caller chose.
+        let chosen = tree.join("outside/a.png");
+        assert!(save_png(&folders, chosen.to_str().unwrap(), &image, &[0; 4]).is_ok());
     }
 
     #[test]
@@ -148,7 +195,15 @@ mod tests {
         let dir = tree.join("shots");
         let image = CaptureImage::tight(1, 1, PixelLayout::Rgba8);
         let path = dir.join("shot.png");
-        assert!(save_png(path.to_str().unwrap(), &image, &[]).is_err());
+        assert!(
+            save_png(
+                &ShotFolders::new("", &dir),
+                path.to_str().unwrap(),
+                &image,
+                &[]
+            )
+            .is_err()
+        );
         assert!(!dir.exists());
     }
 }

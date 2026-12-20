@@ -21,13 +21,14 @@ use crate::hot_reload::world_files;
 
 /// What the tools write beside the authored files, by its name at the
 /// project's top, which no agent writes.
-pub(super) const PROTECTED: [&str; 8] = [
+pub(super) const PROTECTED: [&str; 9] = [
     GENERATED[0],
     GENERATED[1],
     GENERATED[2],
     GENERATED[3],
     GENERATED[4],
     GENERATED[5],
+    GENERATED[6],
     DEFAULT_SCREENSHOTS_DIR,
     DEFAULT_EXPORT_DIR,
 ];

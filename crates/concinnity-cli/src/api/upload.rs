@@ -13,9 +13,11 @@ use std::fs::{self, File};
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
+use concinnity_host::store::atomic::create_afresh;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::console::settings::LiveSettings;
 use super::host::projects::Projects;
 use crate::authoring::validate;
 use crate::command::{add_to_project, app_file};
@@ -112,7 +114,8 @@ impl Upload {
     }
 
     /// Write the file the upload carries on `input` into its project, and add
-    /// it to the application; `ignore` gives one this starts a `.gitignore`.
+    /// it to the application; one this starts gets a `.gitignore` with
+    /// the folders in `ignore` too, or none without any.
     /// Returns what changed, a line each.
     ///
     /// # Errors
@@ -123,7 +126,7 @@ impl Upload {
     pub(in crate::api) fn receive<R: Read>(
         &self,
         input: &mut R,
-        ignore: bool,
+        ignore: Option<&[String]>,
     ) -> Result<Vec<String>, Refused> {
         let target = self.folder.join(&self.name);
         if is_app_file(&self.folder, &target) {
@@ -265,13 +268,13 @@ fn is_app_file(root: &Path, target: &Path) -> bool {
 }
 
 /// Answer the upload `head` opened, whose body is still on `input`. `busy`
-/// says why no upload may land now, such as a prompt's run, and `ignore`
+/// says why no upload may land now, such as a prompt's run. `settings` say
 /// whether an application it starts is given a `.gitignore`.
 pub(in crate::api) fn serve<R: BufRead, W: Write>(
     head: &Head,
     projects: &Projects,
     busy: Option<&str>,
-    ignore: bool,
+    settings: &LiveSettings,
     input: &mut R,
     output: &mut W,
 ) -> io::Result<()> {
@@ -280,7 +283,20 @@ pub(in crate::api) fn serve<R: BufRead, W: Write>(
     }
     let received = match busy {
         Some(why) => Err(Refused::new(409, why)),
-        None => Upload::of(head, projects).and_then(|upload| upload.receive(input, ignore)),
+        None => Upload::of(head, projects).and_then(|upload| {
+            // Only an application this starts is given a `.gitignore`, so
+            // a project whose settings do not read still takes files.
+            let starts = app_file(&upload.folder).is_ok_and(|app| !app.exists());
+            let ignore = if starts {
+                settings
+                    .in_project(&upload.folder)
+                    .map_err(|why| Refused::new(422, why))?
+                    .ignored_folders()
+            } else {
+                None
+            };
+            upload.receive(input, ignore.as_deref())
+        }),
     };
     match received {
         Ok(report) => write_json(output, 200, &json!({ "report": report })),
@@ -359,7 +375,7 @@ fn reserved(name: &str) -> bool {
 // Copy `length` bytes of `input` to a new file at `path`, returning how many
 // came. The copy goes through a fixed buffer, whatever the length.
 fn write_body<R: Read>(input: &mut R, length: u64, path: &Path) -> io::Result<u64> {
-    let mut file = File::create(path)?;
+    let mut file = create_afresh(path, File::options().write(true))?;
     let written = io::copy(&mut input.take(length), &mut file)?;
     file.sync_all()?;
     Ok(written)
@@ -386,11 +402,12 @@ mod tests {
     use super::*;
     use crate::api::host::projects::Grant;
     use crate::http::{encode_field, read_head};
+    use crate::settings::ToolSettings;
 
     struct Fixture {
         tree: TempTree,
         projects: Projects,
-        ignore: bool,
+        settings: LiveSettings,
     }
 
     impl Fixture {
@@ -402,7 +419,7 @@ mod tests {
             Self {
                 tree,
                 projects,
-                ignore: true,
+                settings: LiveSettings::new(ToolSettings::default(), None),
             }
         }
 
@@ -431,7 +448,7 @@ mod tests {
                 &head,
                 &self.projects,
                 None,
-                self.ignore,
+                &self.settings,
                 &mut input,
                 &mut output,
             )
@@ -474,14 +491,52 @@ mod tests {
     fn an_upload_that_starts_an_application_gives_it_a_gitignore_when_told_to() {
         for ignore in [true, false] {
             let fixture = Fixture {
-                ignore,
+                settings: LiveSettings::new(
+                    ToolSettings {
+                        write_gitignore: ignore,
+                        ..ToolSettings::default()
+                    },
+                    None,
+                ),
                 ..Fixture::new()
             };
             fs::remove_file(fixture.folder().join("app.jsonl")).unwrap();
+            fixture.tree.write(
+                "lamp/.concinnity/settings.json",
+                r#"{"export_dir":"packed"}"#,
+            );
             let (status, body) = fixture.upload("intro.txt", "Hello", false);
             assert_eq!(status, 200, "{body}");
-            assert_eq!(fixture.folder().join(".gitignore").exists(), ignore);
+            let written = fs::read_to_string(fixture.folder().join(".gitignore")).ok();
+            assert_eq!(written.is_some(), ignore);
+            // The folder the project's own settings name.
+            assert!(written.is_none_or(|text| text.contains("/packed\n")));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_staged_copy_is_never_written_through() {
+        let fixture = Fixture::new();
+        let kept = fixture.tree.write("kept", "mine");
+        let staged = fixture.folder().join(format!(".intro.txt.{PARTIAL}"));
+        std::os::unix::fs::symlink(&kept, staged).unwrap();
+        assert_eq!(fixture.upload("intro.txt", "Hello", false).0, 200);
+        assert_eq!(fs::read(&kept).unwrap(), b"mine");
+        assert_eq!(
+            fs::read(fixture.folder().join("intro.txt")).unwrap(),
+            b"Hello"
+        );
+    }
+
+    #[test]
+    fn settings_that_do_not_read_stop_only_an_upload_that_starts_an_application() {
+        let fixture = Fixture::new();
+        fixture.tree.write("lamp/.concinnity/settings.json", "{");
+        assert_eq!(fixture.upload("intro.txt", "Hello", false).0, 200);
+        fs::remove_file(fixture.folder().join("app.jsonl")).unwrap();
+        assert_eq!(fixture.upload("more.txt", "Hello", false).0, 422);
+        assert_eq!(fixture.left(), [".concinnity", "intro.txt"]);
     }
 
     #[test]
@@ -621,7 +676,7 @@ mod tests {
             replace: false,
             length: 100,
         };
-        let refused = upload.receive(&mut Cursor::new(b"only ten b".to_vec()), true);
+        let refused = upload.receive(&mut Cursor::new(b"only ten b".to_vec()), None);
         assert_eq!(refused.unwrap_err().status, 400);
         assert_eq!(fixture.left(), ["app.jsonl"]);
     }
@@ -637,7 +692,7 @@ mod tests {
             &head,
             &fixture.projects,
             Some("a prompt is running"),
-            true,
+            &fixture.settings,
             &mut input,
             &mut output,
         )

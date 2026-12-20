@@ -6,7 +6,7 @@ use concinnity_host::scratch;
 use std::path::Path;
 use std::{fs, io};
 
-use super::files::{copy_blobs, copy_tree, make_executable, reset_dir, zip_tree};
+use super::files::{copy_blobs, copy_tree, make_executable, remove_old, reset_dir, zip_tree};
 use super::meta::{artifact_stem, platform_tag, slug};
 use super::shaders::write_shipped_shaders;
 use super::{AppMeta, Built, report_export};
@@ -187,9 +187,7 @@ fn build_dmg(app_dir: &Path, slug: &str, volume_name: &str, dmg_path: &Path) -> 
     let staging = scratch::Scratch::dir(&format!("{slug}-dmg"))?;
     copy_tree(app_dir, &staging.path().join(format!("{slug}.app")))?;
 
-    if dmg_path.exists() {
-        fs::remove_file(dmg_path)?;
-    }
+    remove_old(dmg_path)?;
     run_tool(
         "hdiutil",
         &[

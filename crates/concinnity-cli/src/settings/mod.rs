@@ -7,23 +7,27 @@
 //!   table    every setting, described once
 //!   file     the person's file
 //!   project  a project's file
+//!   folder   the folders either names in a project
 //!   schema   the JSON schema of the files
 
 mod field;
 mod file;
+mod folder;
 mod project;
 mod schema;
 mod table;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use concinnity_engine::launch::{LaunchArgs, Preferences};
+use concinnity_engine::launch::{DEFAULT_SCREENSHOTS_DIR, LaunchArgs, Preferences};
 
 pub(crate) use field::{Field, FieldKind, Role, Scope, Tab};
 pub(crate) use file::{FILE, kept_at};
 pub(crate) use project::ProjectSettings;
 pub(crate) use schema::{SCHEMA_URL, render as render_schema};
 pub(crate) use table::{FIELDS, ToolSettings};
+
+use crate::cli::DEFAULT_EXPORT_DIR;
 
 /// The port the server listens on unless something names another.
 pub(crate) const DEFAULT_PORT: u16 = 8777;
@@ -112,31 +116,74 @@ impl ToolSettings {
         self.agents.get(id).cloned().unwrap_or_default()
     }
 
-    /// The launch `flags` asks for, with what they leave out taken from here.
+    /// The launch `flags` asks for in the project at `project`, with what they
+    /// leave out taken from here. The screenshots folder stays unset when nothing
+    /// sets it, and the default it then means is checked all the same.
     ///
     /// # Errors
     ///
-    /// When these name a graphics API this tool does not know.
-    pub(crate) fn launch_under(&self, flags: &LaunchArgs) -> Result<LaunchArgs, String> {
+    /// When no flag names the screenshots folder and it leads out of the project.
+    pub(crate) fn launch_under(
+        &self,
+        flags: &LaunchArgs,
+        project: &Path,
+    ) -> Result<LaunchArgs, String> {
         let mut launch = flags.clone();
-        if launch.graphics_api.is_none()
-            && let Some(api) = &self.graphics_api
-        {
-            launch
-                .set("graphics-api", Some(api))
-                .map_err(|e| format!("{FILE}: {e}"))?;
-        }
         launch.graphics_validation = launch.graphics_validation.or(self.graphics_validation);
-        launch.screenshots_dir = launch
-            .screenshots_dir
-            .or_else(|| self.screenshots_dir.as_deref().and_then(unblank));
+        if launch.screenshots_dir.is_none() {
+            launch.screenshots_dir = self.screenshots_dir.as_deref().and_then(unblank);
+            folder::check_links(
+                project,
+                "screenshots_dir",
+                &self.screenshots_folder_named(),
+                "--screenshots-dir",
+            )?;
+        }
         Ok(launch)
+    }
+
+    /// The folder `cn export` writes to in the project at `project` when no
+    /// flag names one.
+    ///
+    /// # Errors
+    ///
+    /// When it leads out of the project.
+    pub(crate) fn export_folder(&self, project: &Path) -> Result<String, String> {
+        let out = self.export_folder_named();
+        folder::check_links(project, "export_dir", &out, "--out")?;
+        Ok(out)
+    }
+
+    fn export_folder_named(&self) -> String {
+        self.export_dir
+            .as_deref()
+            .and_then(unblank)
+            .unwrap_or_else(|| DEFAULT_EXPORT_DIR.to_string())
+    }
+
+    fn screenshots_folder_named(&self) -> String {
+        self.screenshots_dir
+            .as_deref()
+            .and_then(unblank)
+            .unwrap_or_else(|| DEFAULT_SCREENSHOTS_DIR.to_string())
+    }
+
+    /// The folders in a project that screenshots and exports are written to,
+    /// for its `.gitignore`, or `None` when it is to be given none.
+    pub(crate) fn ignored_folders(&self) -> Option<Vec<String>> {
+        self.write_gitignore.then(|| {
+            [self.screenshots_folder_named(), self.export_folder_named()]
+                .into_iter()
+                .filter(|named| folder::stays(named))
+                .collect()
+        })
     }
 
     /// What an app run under these settings is told of them: the defaults it
     /// may choose over, and the limits it is held to.
     pub(crate) fn preferences(&self) -> Preferences {
         Preferences {
+            graphics_api: self.graphics_api,
             window_mode: self.window_mode,
             hud: (!self.hud).then_some(false),
             limit_fps: self.limit_fps,

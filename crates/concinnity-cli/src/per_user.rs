@@ -3,8 +3,10 @@
 //! tool's settings and the record of the running server live there.
 
 use std::fs::File;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
+
+use concinnity_host::store::atomic::replace_durable_with;
 
 /// The tool's folder, `None` when this machine has no home directory.
 pub(crate) fn dir() -> Option<PathBuf> {
@@ -48,51 +50,12 @@ pub(crate) fn folder() -> io::Result<PathBuf> {
 /// Replace `path` with `bytes`, readable by this user alone. A reader sees the
 /// old file or the new one, never part of one.
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    replace(path, bytes, create_private)
-}
-
-/// Replace `path` with `bytes` as `write_private` does, readable by whoever can
-/// read any new file, for one that is the project's rather than the person's.
-pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    replace(path, bytes, |staged| File::create(staged))
-}
-
-fn replace(
-    path: &Path,
-    bytes: &[u8],
-    create: impl FnOnce(&Path) -> io::Result<File>,
-) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let mut staged = path.as_os_str().to_owned();
-    staged.push(format!(".{}", std::process::id()));
-    let staged = PathBuf::from(staged);
-    let mut file = create(&staged)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(&staged, path).inspect_err(|_| {
-        // Nothing to do when the staged copy is already gone.
-        drop(std::fs::remove_file(&staged));
-    })
-}
-
-#[cfg(unix)]
-fn create_private(path: &Path) -> io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    File::options()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)
-}
-
-// The per-user directory is the user's own.
-#[cfg(not(unix))]
-fn create_private(path: &Path) -> io::Result<File> {
-    File::create(path)
+    let mut options = File::options();
+    options.write(true);
+    // Elsewhere the per-user directory is the user's own.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    replace_durable_with(path, &mut options, bytes)
 }
 
 #[cfg(test)]

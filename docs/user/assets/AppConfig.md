@@ -12,6 +12,8 @@ Empty string fields mean unset.
 
 `home` sets where the application writes settings, saves, crash reports and
 caches: beside its data by default, or relative to it, or an absolute path.
+While a project is run with the tools it must be inside the project, with no
+`..` in it.
 
 `max_memory_mb` and `job_threads` are `0` for auto. `headless` keeps the
 application from opening a window.

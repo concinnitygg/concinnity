@@ -248,4 +248,13 @@ mod tests {
             .expect("later report added");
         assert!(first < later);
     }
+
+    // A project leaves the dump out of version control, and checks it for links.
+    #[test]
+    fn the_dump_is_among_what_a_tree_generates() {
+        use concinnity_host::store::paths::{GENERATED, StateTree};
+
+        let dump = dump_path(&StateTree::at("").crash_log_path());
+        assert!(GENERATED.contains(&dump.to_str().unwrap()));
+    }
 }

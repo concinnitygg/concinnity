@@ -29,6 +29,14 @@ fn slug_is_filesystem_safe() {
     assert_eq!(slug("keep_dots.and-dashes"), "keep_dots.and-dashes");
     assert_eq!(slug("***"), "app");
     assert_eq!(slug(""), "app");
+    for (name, safe) in [
+        (".", "app"),
+        ("..", "app"),
+        ("../..", "app"),
+        ("foo.", "foo"),
+    ] {
+        assert_eq!(slug(name), safe, "{name}");
+    }
 }
 
 #[test]
@@ -500,6 +508,27 @@ fn reset_dir_clears_previous_content() {
     reset_dir(&dir).unwrap();
     assert!(dir.exists());
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+}
+
+// What an export replaces may be a link a project came with.
+#[cfg(unix)]
+#[test]
+fn an_export_replaces_a_link_and_not_what_it_leads_to() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let at = |name: &str| tmp.path().join(name);
+    fs::create_dir(at("outside")).unwrap();
+    fs::write(at("outside/kept"), b"mine").unwrap();
+    symlink(at("outside"), at("bundle")).unwrap();
+    symlink(at("outside/kept"), at("app.zip")).unwrap();
+
+    reset_dir(&at("bundle")).unwrap();
+    fs::write(at("bundle/player"), b"new").unwrap();
+    zip_tree(&at("bundle"), "bundle", None, &at("app.zip")).unwrap();
+    assert_eq!(fs::read(at("outside/kept")).unwrap(), b"mine");
+    assert_eq!(fs::read_dir(at("outside")).unwrap().count(), 1);
+    assert!(at("app.zip").symlink_metadata().unwrap().is_file());
 }
 
 #[test]

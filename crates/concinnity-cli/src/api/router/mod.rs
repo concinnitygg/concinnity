@@ -201,8 +201,14 @@ impl<E: Executor> Router<E> {
                 // Held until the file is in, so no prompt or undo overlaps it.
                 let landing = self.services.agents.uploading();
                 let busy = landing.as_ref().err().copied();
-                let ignore = self.services.settings.current().write_gitignore;
-                upload::serve(&head, &self.services.projects, busy, ignore, input, output)
+                upload::serve(
+                    &head,
+                    &self.services.projects,
+                    busy,
+                    &self.services.settings,
+                    input,
+                    output,
+                )
             }
             _ if head.method == "GET" => {
                 events::serve(&self.services.feed, "", events::KEEP_ALIVE, output)

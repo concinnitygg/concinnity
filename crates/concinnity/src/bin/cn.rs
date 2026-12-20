@@ -18,7 +18,12 @@ fn main() -> std::process::ExitCode {
     // report written from here on lands in the project rather than nowhere,
     // and handed to the dev library, which builds and runs against it.
     let tree = project_tree();
-    player::install_crash_hooks(Some(&tree.crash_log_path()));
+    // A project whose links lead what it generates elsewhere gets no report.
+    let crash_log = tree
+        .check_generated()
+        .is_ok()
+        .then(|| tree.crash_log_path());
+    player::install_crash_hooks(crash_log.as_deref());
     concinnity_cli::project::open(tree.clone());
 
     // Printed with Display rather than the Debug a returned error gets, so a

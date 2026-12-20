@@ -755,6 +755,7 @@ Everything the engine writes for a project lives under one state directory.
 |-- *.jsonl          asset files and applications         authored
 |-- saves/           runtime save files                   runtime-writable
 |-- crash.log        the latest run's crashes (25.1)      runtime-writable
+|-- crash.dmp        that crash's minidump (25.1)         runtime-writable
 `-- settings         persisted settings (CBOR)            runtime-writable
 ```
 
@@ -762,9 +763,11 @@ The tree has four roots, and a host that keeps them together gets the layout
 above. The **content** root holds what a person authors (the `.jsonl` files and
 the sources they name); the **build** root holds what a build produces
 (`data/`, with `data/shaders` in an exported app, and `cook-lock.json`); the
-**writable** root holds what a run writes (`saves/`, `settings`, `crash.log`);
-the **cache** root holds the regenerable segments. Each of the last three
-defaults to the content root and may be split away on its own.
+**writable** root holds what a run writes (`saves/`, `settings`, `crash.log`,
+`crash.dmp`); the **cache** root holds the regenerable segments. Each of the
+last three defaults to the content root and may be split away on its own. The
+tools refuse to build or run a project in which a link leads one of these names
+out of its root.
 
 ### 8.1 Root resolution
 
@@ -782,7 +785,9 @@ scatters state beside whatever directory it was launched from.
 
 An application's `AppConfig.home` overrides where the runtime-writable half goes: an
 absolute path verbatim, a relative one against the content root, empty for
-"beside the data".
+"beside the data". The tools do not start a project's world whose `home`, links
+followed, is outside the project or has a `..` in it; an exported application
+may write anywhere.
 
 **Read-only install.** When the player cannot write beside its data (for
 example under Program Files), only `saves/`, `settings`, `crash.log`, and the
@@ -2989,10 +2994,16 @@ clock, named for the moment to the millisecond when `FILE` is left out and given
 `.png` extension when it has none. `--screenshots-dir DIR` puts them all under
 `DIR` (default `screenshots`). A shot whose file would leave that directory, or
 that writes a file another shot writes, is refused at startup; one past the end of
-a benchmark, never reached, or due while the window is hidden is reported. Every
-shot is saved as a PNG: a `--screenshot-at` `FILE` with an extension other than
-`.png` is refused, and a world's `Screenshot` whose `file` does not end in `.png`
-is refused by `cn check` and not taken.
+a benchmark, never reached, or due while the window is hidden is reported. One
+that a link leads out of the directory, or out of the project, is not saved: the
+log has a warning that names it. A shot replaces the file or link already at its
+path. Every shot is saved as a PNG: a `--screenshot-at` `FILE` with an extension
+other than `.png` is refused, and a world's `Screenshot` whose `file` does not
+end in `.png` is refused by `cn check` and not taken.
+
+The API's `screenshot` and `screenshot-burst` save where their caller says, in or
+out of the project. They refuse a path that enters the project or the screenshot
+directory and that a link there leads out, before they remove the file there.
 
 ### 26.2 API
 
@@ -3063,7 +3074,8 @@ table marks with `Scope::Project`, and a limit only lower than the user's; any
 other setting in its file is ignored with a warning. `session-open` puts the launch
 together from the call's arguments, the server's flags and the project's
 settings, and hands the session's process the rest as `Preferences`: defaults,
-which apply where the application's own assets choose nothing, and limits. While
+which apply where the application's own assets and the player's saved settings
+choose nothing, and limits. While
 limits hold a session under what its application asks for, its status names them
 as `capped`. Whether MCP is on applies at once, and the port and whether a
 browser opens apply at the next start. Turning MCP off refuses every call to `/mcp`, but not the

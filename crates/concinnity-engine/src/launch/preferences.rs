@@ -3,17 +3,22 @@
 
 use core::num::NonZeroU32;
 
+use concinnity_core::platform::Platform;
+
 use crate::ecs::World;
 use crate::protocol::HudHidden;
 use crate::window::WindowMode;
 
-/// What the person running the app prefers for every app they run. The first
-/// two are defaults, used where neither the launch nor the app chooses; the
-/// rest are limits, which lower what the app asks for. A `None` leaves the app
-/// as it is.
+/// What the person running the app prefers for every app they run. The graphics
+/// API, window mode and HUD are defaults, used where neither the launch nor the
+/// app chooses; the rest are limits, which lower what the app asks for. A `None`
+/// leaves the app as it is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Preferences {
+    /// The graphics API rendered with until the player saves a choice of their
+    /// own in the app's settings menu.
+    pub graphics_api: Option<Platform>,
     /// How the window is presented when the app's `Window` names no mode.
     pub window_mode: Option<WindowMode>,
     /// Whether the stats HUD starts shown when the app does not say.
@@ -80,6 +85,7 @@ mod tests {
     use crate::window::Window;
 
     const PREFERRED: Preferences = Preferences {
+        graphics_api: None,
         window_mode: Some(WindowMode::Borderless),
         hud: Some(false),
         limit_fps: None,

@@ -108,30 +108,26 @@ fn with_default_command(mut argv: Vec<OsString>, terminal: bool) -> (Vec<OsStrin
 
 // The tool's settings for the command in the folder it runs in. A command that
 // hosts sessions takes the person's alone, since each session reads its own
-// project's as it opens. `cn add` does too, as what it reads is the person's to
-// set. One that runs or exports an app takes the project's
-// too, with its launch filled in from them. Any other command reads none, and
-// neither does a run a server started, which was handed what it needs. With them
-// is what to tell the person of a project's that are ignored.
+// project's as it opens. One that runs, exports or adds to an app takes the
+// project's too, with a run's launch filled in from them. Any other command
+// reads none, and neither does a run a server started, which was handed what it
+// needs. With them is what to tell the person of a project's that are ignored.
 fn settle_settings(cli: &mut Cli) -> std::io::Result<(ToolSettings, Option<String>)> {
     if let Some(host) = cli.command.host() {
         return Ok((ToolSettings::load(host.settings.as_deref())?, None));
     }
-    if matches!(cli.command, Commands::Add(_)) {
-        return Ok((ToolSettings::load(None)?, None));
-    }
+    let folder = Path::new(".");
     let here = || {
-        let folder = std::env::current_dir()?;
         ToolSettings::load(None)?
-            .in_project(&folder)
+            .in_project(folder)
             .map_err(invalid)
     };
     if let Some(launch) = cli.command.app_launch_mut() {
         let (settings, ignored) = here()?;
-        *launch = settings.launch_under(launch).map_err(invalid)?;
+        *launch = settings.launch_under(launch, folder).map_err(invalid)?;
         return Ok((settings, ignored));
     }
-    if matches!(cli.command, Commands::Export(_)) {
+    if matches!(cli.command, Commands::Add(_) | Commands::Export(_)) {
         return here();
     }
     Ok((ToolSettings::default(), None))

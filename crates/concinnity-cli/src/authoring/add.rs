@@ -376,7 +376,8 @@ fn jsonl_has_renderer_trigger(content: &str) -> bool {
 
 // Make sure `world_path` (and its parent directory) exists so
 // `patch_world_jsonl_to` can read from it. Creates an empty file when missing;
-// no-op when the file already exists.
+// no-op when the file already exists. A link to nothing is refused rather than
+// written through.
 fn ensure_world_file_exists(world_path: &Path) -> std::io::Result<()> {
     if world_path.exists() {
         return Ok(());
@@ -386,7 +387,7 @@ fn ensure_world_file_exists(world_path: &Path) -> std::io::Result<()> {
     {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(world_path, "")?;
+    std::fs::File::create_new(world_path)?;
     tracing::info!("created empty file at {}", world_path.display());
     Ok(())
 }

@@ -166,6 +166,7 @@ impl MtlContext {
             launch,
             hot_reload,
             capture,
+            capture_dirs,
             embedded_surface,
             // The object / draw-args transient rings grow to `cull_count()`
             // each frame; the cull ICBs are first built for the scene's whole
@@ -379,7 +380,7 @@ impl MtlContext {
         let n_instances = instanced.clusters.iter().map(|c| c.instances.len()).sum();
 
         let mut ctx = Self {
-            frame_capture: crate::frame_capture::FrameCaptures::new(capture),
+            frame_capture: crate::frame_capture::FrameCaptures::new(capture, capture_dirs),
             cull,
             arg_buffers,
             state: SceneState::new(

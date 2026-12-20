@@ -221,3 +221,26 @@ fn tasks_holding_different_areas_have_stages_of_their_own() {
     // Too many to spell out still differ by any one of them.
     assert_ne!(file(&all[2..]), file(&all[2..10]));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_stage_is_never_written_through_a_link() {
+    use std::os::unix::fs::symlink;
+
+    let outside = TempTree::new();
+    let kept = outside.write("kept", "mine");
+    let tree = project(&[], &[BOX]);
+    std::fs::create_dir_all(tree.join(".concinnity/preview")).unwrap();
+    for file in [STAGE, DEPS, ".concinnity/preview/.gitignore"] {
+        symlink(&kept, tree.join(file)).unwrap();
+    }
+    market(&tree);
+    assert!(problems(&tree).is_empty());
+    assert_eq!(std::fs::read(&kept).unwrap(), b"mine");
+
+    let tree = project(&[], &[BOX]);
+    std::fs::create_dir_all(tree.join(".concinnity")).unwrap();
+    symlink(outside.path(), tree.join(".concinnity/preview")).unwrap();
+    assert!(prepare(tree.path(), &holding(&["market"], &[])).is_err());
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 1);
+}
