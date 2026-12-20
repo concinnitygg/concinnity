@@ -92,6 +92,7 @@ mod tests {
                 ..LaunchArgs::NONE
             },
             preferences: Preferences {
+                graphics_api: Some(Platform::Metal),
                 window_mode: Some(WindowMode::Fullscreen),
                 hud: Some(false),
                 limit_fps: NonZeroU32::new(60),

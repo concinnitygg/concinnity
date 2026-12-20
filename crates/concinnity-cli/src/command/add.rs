@@ -7,23 +7,24 @@
 //! project the server knows.
 
 use concinnity_cook::authoring::world::{APP_JSONL, parse_entry, patch_world_jsonl_to};
-use concinnity_engine::launch::DEFAULT_SCREENSHOTS_DIR;
 use concinnity_host::store::paths::GENERATED;
 
 use crate::authoring::{add_in, add_to_path};
-use crate::cli::DEFAULT_EXPORT_DIR;
 use crate::command::Target;
 use crate::command::app::{apps_under, select};
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::io::Write as _;
+use std::path::{Component, Path, PathBuf};
 
-/// Add the assets `targets` name to the file `target` names. `ignore` gives an
-/// application this starts a `.gitignore`.
+/// Add the assets `targets` name to the file `target` names. An application
+/// this starts gets a `.gitignore` with the folders in `ignore` too, or none
+/// without any.
 pub(crate) fn add(
     target: Target<'_>,
     name: Option<&str>,
     targets: &[String],
     template: Option<&str>,
-    ignore: bool,
+    ignore: Option<&[String]>,
 ) -> std::io::Result<()> {
     if let Some(path) = target.find()? {
         return add_to_path(&path, name, targets, template);
@@ -36,8 +37,9 @@ pub(crate) fn add(
 }
 
 /// Add the files `targets` name, relative to `root`, to the application of
-/// the project at `root`, as `cn add` run there does. `ignore` gives an
-/// application this starts a `.gitignore`. Returns what changed, a line each.
+/// the project at `root`, as `cn add` run there does. An application this
+/// starts gets a `.gitignore` with the folders in `ignore` too, or none without
+/// any. Returns what changed, a line each.
 ///
 /// # Errors
 ///
@@ -45,7 +47,7 @@ pub(crate) fn add(
 pub(crate) fn add_to_project(
     root: &Path,
     targets: &[String],
-    ignore: bool,
+    ignore: Option<&[String]>,
 ) -> std::io::Result<Vec<String>> {
     let path = app_file(root)?;
     add_to_app(root, &path, None, targets, None, ignore)
@@ -53,21 +55,22 @@ pub(crate) fn add_to_project(
 
 // Add `targets`, read against `root`, to the application at `path`, declaring
 // its `AppConfig` when it has none. A file this creates gets a `.gitignore`
-// beside it when `ignore` says so; a failure leaves neither behind.
+// beside it, with the folders in `ignore` too, unless that is `None`; a failure
+// leaves neither behind.
 fn add_to_app(
     root: &Path,
     path: &Path,
     name: Option<&str>,
     targets: &[String],
     template: Option<&str>,
-    ignore: bool,
+    ignore: Option<&[String]>,
 ) -> std::io::Result<Vec<String>> {
     let dir = dir_of(path);
     let created = !path.exists();
     let report = add_in(root, path, name, targets, template, Some(app_config(dir)?))?;
     if created
-        && ignore
-        && let Err(e) = write_gitignore(dir)
+        && let Some(folders) = ignore
+        && let Err(e) = write_gitignore(dir, folders)
     {
         drop(std::fs::remove_file(path));
         return Err(e);
@@ -94,7 +97,8 @@ pub(crate) fn app_file(root: &Path) -> std::io::Result<PathBuf> {
 pub(crate) fn declare_app(path: &Path) -> std::io::Result<()> {
     let dir = dir_of(path);
     if !path.exists() {
-        return std::fs::write(path, format!("{}\n", app_config_line(dir)));
+        // A link to nothing is refused rather than written through.
+        return File::create_new(path)?.write_all(format!("{}\n", app_config_line(dir)).as_bytes());
     }
     let entry = app_config(dir)?;
     patch_world_jsonl_to(path, path, |assets| {
@@ -125,29 +129,55 @@ fn app_config_line(dir: &Path) -> String {
     serde_json::json!(["AppConfig", {"name": name}]).to_string()
 }
 
-/// Leave out of git what the tools write when `dir` has no `.gitignore` yet.
+/// Leave out of git what the tools write, and the folders in it `folders` names,
+/// when `dir` has no `.gitignore` yet.
 ///
 /// # Errors
 ///
 /// When the file cannot be written.
-pub(crate) fn write_gitignore(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn write_gitignore(dir: &Path, folders: &[String]) -> std::io::Result<()> {
     let path = dir.join(".gitignore");
     // A link counts as one even when it leads nowhere.
     if path.symlink_metadata().is_ok() {
         return Ok(());
     }
-    std::fs::write(path, gitignore())
+    std::fs::write(path, gitignore(folders))
 }
 
-fn gitignore() -> String {
-    let dirs = [DEFAULT_SCREENSHOTS_DIR, DEFAULT_EXPORT_DIR];
+fn gitignore(folders: &[String]) -> String {
     let mut text = String::new();
-    for name in GENERATED.iter().chain(&dirs) {
+    for name in GENERATED {
         text.push('/');
         text.push_str(name);
         text.push('\n');
     }
+    for folder in folders {
+        let line = pattern(folder);
+        // The project itself is no folder to leave out.
+        if !line.is_empty() {
+            text.push_str(&line);
+            text.push('\n');
+        }
+    }
     text
+}
+
+// The line that leaves out `folder` alone, each character git reads as more
+// than itself escaped.
+fn pattern(folder: &str) -> String {
+    let mut line = String::new();
+    for part in Path::new(folder).components() {
+        if let Component::Normal(name) = part {
+            line.push('/');
+            for c in name.to_string_lossy().chars() {
+                if matches!(c, '*' | '?' | '[' | '\\') {
+                    line.push('\\');
+                }
+                line.push(c);
+            }
+        }
+    }
+    line
 }
 
 #[cfg(test)]
@@ -159,13 +189,27 @@ mod tests {
         let dir = concinnity_testing::TempTree::new();
         dir.write("lamp/intro.txt", "Hello\n");
         let root = dir.join("lamp");
-        let report = add_to_project(&root, &["intro.txt".to_string()], true).unwrap();
+        let report = add_to_project(&root, &["intro.txt".to_string()], None).unwrap();
         assert_eq!(report, ["Added TextLabel 'intro'"]);
         let app = std::fs::read_to_string(root.join(APP_JSONL)).unwrap();
         assert!(app.starts_with(r#"["AppConfig",{"name":"lamp"}]"#), "{app}");
         assert!(app.contains("Hello"), "{app}");
-        let missing = add_to_project(&root, &["gone.glb".to_string()], true).unwrap_err();
+        let missing = add_to_project(&root, &["gone.glb".to_string()], None).unwrap_err();
         assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_application_is_never_started_through_a_link() {
+        let dir = concinnity_testing::TempTree::new();
+        dir.write("lamp/intro.txt", "Hello\n");
+        let root = dir.join("lamp");
+        let app = root.join(APP_JSONL);
+        std::os::unix::fs::symlink("../outside.jsonl", &app).unwrap();
+        assert!(declare_app(&app).is_err());
+        assert!(add_to_project(&root, &["intro.txt".to_string()], None).is_err());
+        assert!(!dir.join("outside.jsonl").exists());
+        assert!(app.is_symlink());
     }
 
     #[test]
@@ -193,18 +237,19 @@ mod tests {
 
     #[test]
     fn the_gitignore_leaves_out_what_the_tools_write() {
-        let text = gitignore();
+        let text = gitignore(&["./shots/today".into(), "out[1]".into(), ".".into()]);
         for name in [
             "/data",
             "/cook-lock.json",
             "/cache",
             "/settings",
-            "/screenshots",
-            "/dist",
+            "/shots/today",
+            "/out\\[1]",
         ] {
             assert!(text.lines().any(|line| line == name), "{name}: {text}");
         }
         assert!(!text.contains("jsonl"));
+        assert!(text.lines().all(|line| line.len() > 1), "{text}");
     }
 
     #[test]
@@ -212,7 +257,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".gitignore");
         std::fs::write(&path, "mine\n").unwrap();
-        write_gitignore(dir.path()).unwrap();
+        write_gitignore(dir.path(), &[]).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine\n");
     }
 
@@ -220,18 +265,22 @@ mod tests {
     fn only_the_add_that_starts_an_application_writes_a_gitignore() {
         let dir = concinnity_testing::TempTree::new();
         let ignored = dir.join(".gitignore");
-        add_to_project(dir.path(), &["PointLight".to_string()], true).unwrap();
-        assert_eq!(std::fs::read_to_string(&ignored).unwrap(), gitignore());
+        let shots = ["shots".to_string()];
+        add_to_project(dir.path(), &["PointLight".to_string()], Some(&shots)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&ignored).unwrap(),
+            gitignore(&shots)
+        );
 
         std::fs::remove_file(&ignored).unwrap();
-        add_to_project(dir.path(), &["PointLight".to_string()], true).unwrap();
+        add_to_project(dir.path(), &["PointLight".to_string()], Some(&shots)).unwrap();
         assert!(!ignored.exists());
     }
 
     #[test]
     fn an_add_told_not_to_starts_an_application_without_a_gitignore() {
         let dir = concinnity_testing::TempTree::new();
-        add_to_project(dir.path(), &["PointLight".to_string()], false).unwrap();
+        add_to_project(dir.path(), &["PointLight".to_string()], None).unwrap();
         assert!(dir.join(APP_JSONL).exists());
         assert!(!dir.join(".gitignore").exists());
     }
@@ -246,7 +295,7 @@ mod tests {
             "[\"Include\",{\"path\":\"../other/app.jsonl\"}]\n",
         );
         let root = dir.join("lamp");
-        let e = add_to_project(&root, &["wrapper.jsonl".to_string()], true).unwrap_err();
+        let e = add_to_project(&root, &["wrapper.jsonl".to_string()], Some(&[])).unwrap_err();
         assert!(e.to_string().contains("AppConfig"), "{e}");
         assert!(!root.join(APP_JSONL).exists());
         assert!(!root.join(".gitignore").exists());

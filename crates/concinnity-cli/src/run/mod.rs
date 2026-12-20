@@ -10,6 +10,7 @@ use choices::choices;
 pub(crate) use replacement::Replacement;
 
 use concinnity_cook::authoring::world::WorldJsonlAsset;
+use concinnity_core::platform::Platform;
 use concinnity_engine::ecs::World;
 use concinnity_engine::launch::{AppChoices, LaunchArgs, LaunchRequest, Preferences};
 use concinnity_host::store::paths::StateTree;
@@ -98,7 +99,7 @@ pub(crate) fn cooked(
     tree: &StateTree,
     built_from: Option<Vec<WorldJsonlAsset>>,
 ) -> std::io::Result<Runtime> {
-    let mut runtime = Runtime::new().in_tree(tree.clone()).with_launch(launch);
+    let mut runtime = Runtime::new().in_project(tree.clone()).with_launch(launch);
     runtime.load_blob()?;
     match built_from {
         Some(assets) => track(runtime.world_mut(), assets),
@@ -116,16 +117,20 @@ pub(crate) fn track(world: &mut World, assets: Vec<WorldJsonlAsset>) {
 }
 
 /// Fix the graphics API this process renders with: the launch's, else the
-/// player's settings-menu choice in `tree`. Runs before anything cooks or
-/// probes the device, so an application's shaders are built for the API that
-/// draws them.
-pub(crate) fn select_graphics_api(args: &LaunchArgs, tree: &StateTree) {
+/// player's settings-menu choice in `tree`, else the `preferred` one. Runs
+/// before anything cooks or probes the device, so an application's shaders are
+/// built for the API that draws them.
+pub(crate) fn select_graphics_api(
+    args: &LaunchArgs,
+    preferred: Option<Platform>,
+    tree: &StateTree,
+) {
     match args.graphics_api {
         Some(api) => {
             concinnity_runtime::platform::select(Some(api));
         }
         None => {
-            concinnity_runtime::platform::select_persisted(Some(tree));
+            concinnity_runtime::platform::select_persisted(Some(tree), preferred);
         }
     }
 }
@@ -139,7 +144,8 @@ pub(crate) fn run_app(
     preferences: Preferences,
     tree: &StateTree,
 ) -> std::io::Result<()> {
-    select_graphics_api(&args, tree);
+    tree.check_generated()?;
+    select_graphics_api(&args, preferences.graphics_api, tree);
     let source = RunSource::find(target, tree)?;
     if let RunSource::Named(path) = &source {
         let launch = dev_launch(args, preferences);

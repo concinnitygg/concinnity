@@ -10,7 +10,7 @@
 //! image in memory and one streaming a payload it never materializes both go
 //! through the same publish.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,12 +26,20 @@ static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 ///
 /// Returns an error if `path` has no parent, the directory cannot be created,
 /// `write` fails, or the temp file cannot be renamed over `path`.
+pub fn replace(
+    path: &Path,
+    write: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
+) -> io::Result<()> {
+    replace_with(path, File::options().write(true), write)
+}
+
 #[expect(
     clippy::let_underscore_must_use,
     reason = "the publish error is what the caller needs; removing the temp is best effort"
 )]
-pub fn replace(
+fn replace_with(
     path: &Path,
+    options: &mut OpenOptions,
     write: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
 ) -> io::Result<()> {
     let dir = path
@@ -39,7 +47,7 @@ pub fn replace(
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no parent"))?;
     fs::create_dir_all(dir)?;
     let tmp = temp_path(path);
-    let published = emit(&tmp, write).and_then(|()| fs::rename(&tmp, path));
+    let published = emit(&tmp, options, write).and_then(|()| fs::rename(&tmp, path));
     if published.is_err() {
         let _ = fs::remove_file(&tmp);
     }
@@ -61,17 +69,50 @@ fn temp_path(path: &Path) -> PathBuf {
 ///
 /// Returns an error if writing, syncing, or renaming the file fails.
 pub fn replace_durable(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    replace(path, |out| {
+    replace_durable_with(path, File::options().write(true), bytes)
+}
+
+/// [`replace_durable`], with the new file opened by `options`, which set what a
+/// file is made with, such as who may read it.
+///
+/// # Errors
+///
+/// Returns an error if writing, syncing, or renaming the file fails.
+pub fn replace_durable_with(
+    path: &Path,
+    options: &mut OpenOptions,
+    bytes: &[u8],
+) -> io::Result<()> {
+    replace_with(path, options, |out| {
         out.write_all(bytes)?;
         out.flush()?;
         out.get_ref().sync_all()
     })
 }
 
+/// Make the file at `path` anew, opened by `options`. What is there goes first,
+/// a link as itself, so nothing is ever written to where one leads: the names
+/// the tools give their files can be guessed, and a project may be anyone's.
+///
+/// # Errors
+///
+/// Returns an error if what is there cannot be removed, or the file made.
+pub fn create_afresh(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    options.create_new(true).open(path)
+}
+
 // The temp file's whole life: created, written through a buffer, flushed, and
 // closed before the rename can publish it.
-fn emit(tmp: &Path, write: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>) -> io::Result<()> {
-    let mut out = BufWriter::new(File::create(tmp)?);
+fn emit(
+    tmp: &Path,
+    options: &mut OpenOptions,
+    write: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut out = BufWriter::new(create_afresh(tmp, options)?);
     write(&mut out)?;
     out.flush()?;
     Ok(())
@@ -98,6 +139,28 @@ mod tests {
             .filter(|e| e.path().extension().is_some_and(|x| x == "tmp"))
             .count();
         assert_eq!(leftovers, 0, "temp files must not survive a write");
+    }
+
+    // A project may come with links at the names its temps will have.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_planted_at_a_temp_is_never_written_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        fs::write(&victim, b"mine").unwrap();
+        let path = dir.path().join("project").join("1");
+        fs::create_dir(path.parent().unwrap()).unwrap();
+        // More than other tests of this process can take meanwhile.
+        let next = NEXT_TEMP.load(Ordering::Relaxed);
+        for n in next..next + 1000 {
+            let tmp = format!("1.{}.{n}.tmp", std::process::id());
+            std::os::unix::fs::symlink(&victim, path.with_file_name(tmp)).unwrap();
+        }
+        replace(&path, |out| out.write_all(b"first")).unwrap();
+        replace_durable(&path, b"second").unwrap();
+        assert_eq!(fs::read(&victim).unwrap(), b"mine");
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        assert!(path.symlink_metadata().unwrap().is_file());
     }
 
     // A producer that fails part-way leaves the previous file in place: the

@@ -4,14 +4,17 @@
 //! does.
 
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
+use concinnity_host::store::atomic::replace_durable;
+use concinnity_host::store::links::stay_in;
 use concinnity_host::store::source::LIBRARY_MARKER;
 use serde_json::{Map, Value};
 
 use super::ToolSettings;
 use super::field::{Field, FieldKind, Role, Scope};
 use super::file::{FILE, at, linked};
+use super::folder::stays;
 use super::table::{FIELDS, field};
 
 // The key an editor reads the file's schema from, which is no setting.
@@ -137,17 +140,22 @@ impl ProjectSettings {
         serde_json::from_value(values).map_err(|e| wrong(&e))
     }
 
-    /// Keep them in their file, or the one it links to.
+    /// Keep them in their file, or the one it links to in the project.
     ///
     /// # Errors
     ///
-    /// When the file cannot be written.
+    /// When a link leads the file out of the project, or it cannot be written.
     pub(crate) fn save(&self) -> io::Result<()> {
         let mut text = serde_json::to_string_pretty(&self.values).map_err(io::Error::other)?;
         text.push('\n');
+        let project = self
+            .path
+            .ancestors()
+            .nth(2)
+            .unwrap_or_else(|| Path::new(""));
+        stay_in(project, &Path::new(LIBRARY_MARKER).join(FILE)).map_err(|e| at(&self.path, &e))?;
         self.keep_marker().map_err(|e| at(&self.path, &e))?;
-        crate::per_user::write_whole(&linked(&self.path), text.as_bytes())
-            .map_err(|e| at(&self.path, &e))
+        replace_durable(&linked(&self.path), text.as_bytes()).map_err(|e| at(&self.path, &e))
     }
 
     // An empty marker directory marks a library and one holding only settings
@@ -170,10 +178,13 @@ impl ToolSettings {
     ///
     /// # Errors
     ///
-    /// When the project's file cannot be read or used.
+    /// When the project's file cannot be read or used, or a setting is not
+    /// within what it may hold.
     pub(crate) fn in_project(&self, folder: &Path) -> Result<(Self, Option<String>), String> {
         let project = ProjectSettings::load(folder).map_err(|e| e.to_string())?;
-        Ok((project.over(self)?, project.ignored()))
+        let mut settings = project.over(self)?;
+        settings.check()?;
+        Ok((settings, project.ignored()))
     }
 }
 
@@ -202,16 +213,12 @@ fn raises(asked: &Value, own: &Value) -> bool {
     }
 }
 
-// Refuse a folder outside the project, so opening a project from elsewhere
-// never writes where its settings point.
+// Refuse a folder whose path leaves the project, so opening a project from
+// elsewhere never writes where its settings point. A link on it is followed
+// when the folder is used.
 fn contained(field: &Field, value: &Value) -> Result<(), String> {
-    let stays = |folder: &str| {
-        Path::new(folder.trim())
-            .components()
-            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
-    };
     match value.as_str() {
-        Some(folder) if field.kind == FieldKind::Folder && !stays(folder) => Err(format!(
+        Some(folder) if field.kind == FieldKind::Folder && !stays(folder.trim()) => Err(format!(
             "{} must be a folder in the project, not {folder}",
             field.name
         )),
@@ -341,6 +348,34 @@ mod tests {
         ] {
             let dir = written(&json!({ "screenshots_dir": folder }).to_string());
             assert_eq!(ProjectSettings::load(dir.path()).is_ok(), stays, "{folder}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_linked_out_of_the_project_is_never_written() {
+        use std::os::unix::fs::symlink;
+
+        let dir = TempTree::new();
+        let kept = dir.write("outside/settings.json", "{}");
+        for (project, link, target) in [
+            (
+                "file",
+                ".concinnity/settings.json",
+                "../../outside/settings.json",
+            ),
+            ("folder", ".concinnity", "../outside"),
+        ] {
+            let folder = dir.join(project);
+            let link = folder.join(link);
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            symlink(target, link).unwrap();
+            let mut settings = ProjectSettings::load(&folder).unwrap();
+            settings
+                .change(json!({ "hud": false }).as_object().unwrap(), &[])
+                .unwrap();
+            assert!(settings.save().is_err(), "{project}");
+            assert_eq!(std::fs::read(&kept).unwrap(), b"{}");
         }
     }
 

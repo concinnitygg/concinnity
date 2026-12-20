@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 
+use concinnity_core::platform::Platform;
 use concinnity_engine::launch::DEFAULT_SCREENSHOTS_DIR;
 use concinnity_engine::window::WindowMode;
 
@@ -140,8 +141,8 @@ settings! {
         role: Role::Default,
         scope: Scope::Project,
     }
-    graphics_api: Option<String> = None,
-    "The graphics API apps render with, where this machine has it." {
+    graphics_api: Option<Platform> = None,
+    "The graphics API apps render with, where this machine has it. A choice saved in the app's own settings menu still wins." {
         label: "Graphics API",
         kind: FieldKind::Choice {
             options: &[

@@ -540,11 +540,11 @@ impl Agents {
         let grant = {
             let agents = self.clone();
             let (folder, scope) = (folder.to_path_buf(), scope.clone());
-            let write_gitignore = settings.write_gitignore;
+            let settings = settings.clone();
             Box::new(move |task: &str, ask: &Ask| {
                 let granted = agents.0.claims.grant(&folder, task, ask, &scope)?;
-                if granted.started && write_gitignore {
-                    ignore_generated(&folder);
+                if granted.started {
+                    ignore_generated(&folder, &settings);
                 }
                 Ok(granted)
             })
@@ -944,10 +944,16 @@ fn parse<T: serde::de::DeserializeOwned>(params: &Value) -> Result<T, String> {
     serde_json::from_value(params.clone()).map_err(|e| e.to_string())
 }
 
-// Leave out of git what the tools write in the new project at `folder`. The
-// project is as good without it, so a failure is only logged.
-fn ignore_generated(folder: &Path) {
-    if let Err(e) = crate::command::write_gitignore(folder) {
+// Leave out of git what the tools write in the new project at `folder`, unless
+// the person's `settings` say not to. The project is as good without it, so a
+// failure is only logged.
+fn ignore_generated(folder: &Path, settings: &ToolSettings) {
+    let written = settings.in_project(folder).and_then(|(settings, _)| {
+        settings.ignored_folders().map_or(Ok(()), |folders| {
+            crate::command::write_gitignore(folder, &folders).map_err(|e| e.to_string())
+        })
+    });
+    if let Err(e) = written {
         tracing::warn!("{} was given no .gitignore: {e}", folder.display());
     }
 }

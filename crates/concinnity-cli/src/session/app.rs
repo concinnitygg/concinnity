@@ -38,6 +38,7 @@ impl Drop for OpenProject {
 
 impl Scope {
     pub(super) fn open(tree: StateTree, quiet: bool, log: SessionLog) -> io::Result<Self> {
+        tree.check_generated()?;
         let gpu = GpuLock::take()?;
         if !crate::log::install(quiet) {
             return Err(io::Error::other(
@@ -75,7 +76,7 @@ pub(super) fn build(
     let asked = spec.launch.graphics_api;
     let size = spec.window_size;
     let loading = spec.loading;
-    crate::run::select_graphics_api(&spec.launch, tree);
+    crate::run::select_graphics_api(&spec.launch, spec.preferences.graphics_api, tree);
     check_graphics_api(asked, concinnity_runtime::platform::current())?;
 
     let (file, app) = match spec.source {

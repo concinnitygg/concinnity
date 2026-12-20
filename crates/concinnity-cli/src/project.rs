@@ -24,10 +24,18 @@ fn opened() -> &'static Mutex<Option<StateTree>> {
 }
 
 /// Open `tree` as this session's project, and point the build cache at the
-/// segment it names. Until a host calls this the session has no project: every
+/// segment it names, unless a link leads what it generates elsewhere: a command
+/// that only reads the project then goes without, and one that builds or runs it
+/// refuses. Until a host calls this the session has no project: every
 /// build resolves no `assets/`, has nowhere to write blobs, and warms nothing.
 pub fn open(tree: StateTree) {
-    concinnity_cook::cache::anchor(&tree.build_cache_path());
+    match tree.check_generated() {
+        Ok(()) => concinnity_cook::cache::anchor(&tree.build_cache_path()),
+        Err(e) => {
+            tracing::warn!("build cache: not used, since {e}");
+            concinnity_cook::cache::clear_anchor();
+        }
+    }
     *opened()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tree);
@@ -55,7 +63,7 @@ pub fn tree() -> Option<StateTree> {
 pub(crate) fn runtime() -> concinnity_runtime::Runtime {
     let runtime = concinnity_runtime::Runtime::new();
     match tree() {
-        Some(tree) => runtime.in_tree(tree),
+        Some(tree) => runtime.in_project(tree),
         None => runtime,
     }
 }

@@ -501,8 +501,9 @@ impl GraphicsSystem {
         // scene-scoped feature before any backend resource is sized), and
         // hand the result to the backend this process renders with.
         use concinnity_engine::render::backend::init::{
-            BackendInit, MediaPayloads, PlanarBudget, SceneData, WorldShader,
+            BackendInit, CaptureDirs, MediaPayloads, PlanarBudget, SceneData, WorldShader,
         };
+        let content_root = self.content_root();
         let mut backend_init = BackendInit {
             platform: crate::platform::current(),
             window: settings.window(),
@@ -516,6 +517,13 @@ impl GraphicsSystem {
             // spawns the filesystem watcher.
             hot_reload: capture_sources,
             capture,
+            capture_dirs: CaptureDirs {
+                content_root: content_root
+                    .as_deref()
+                    .and_then(std::path::Path::to_str)
+                    .unwrap_or_default(),
+                screenshots: launch.screenshots_dir(),
+            },
             embedded_surface,
             scene: SceneData {
                 vertices: &all_vertices,

@@ -310,7 +310,7 @@ pub(super) fn asked(args: Args, defaults: &Defaults, status: &Reporter) -> Resul
     let settings = settings_in(&project, demo, defaults)?;
     let spec = SessionSpec {
         launch: settings
-            .launch_under(&launch)
+            .launch_under(&launch, &project)
             .map_err(|e| format!("session-open: {e}"))?,
         preferences: settings.preferences(),
         project,

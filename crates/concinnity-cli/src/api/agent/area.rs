@@ -3,11 +3,13 @@
 //! what it holds, outlives the task that made it, and every `$id` its files
 //! declare starts with its name and a dot, so no two areas declare one id.
 
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use concinnity_cook::authoring::world::{APP_JSONL, entry_id, parse_world_lines};
 use concinnity_cook::build_only::include::file_root;
+use concinnity_host::store::atomic::create_afresh;
 use serde_json::json;
 
 use super::scope::FOLDS_CASE;
@@ -346,20 +348,10 @@ fn rewrite(root: &Path, path: &Path, change: impl FnOnce(String) -> String) -> s
     let mut partial = path.as_os_str().to_owned();
     partial.push(".partial");
     let partial = PathBuf::from(partial);
-    // One left from before goes, a link as itself, and the new one is made
-    // afresh, so nothing written follows a link out of the project.
-    match std::fs::remove_file(&partial) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&partial)
-        .and_then(|mut file| {
-            file.write_all(text.as_bytes())?;
-            file.set_permissions(permissions)
-        });
+    let written = create_afresh(&partial, File::options().write(true)).and_then(|mut file| {
+        file.write_all(text.as_bytes())?;
+        file.set_permissions(permissions)
+    });
     written
         .and_then(|()| std::fs::rename(&partial, path))
         .inspect_err(|_| drop(std::fs::remove_file(&partial)))

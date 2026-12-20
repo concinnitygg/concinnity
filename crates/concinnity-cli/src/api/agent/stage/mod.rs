@@ -11,12 +11,14 @@
 mod deps;
 
 use std::collections::HashSet;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use concinnity_cook::authoring::registry::RegisteredType;
 use concinnity_cook::authoring::world::{entry_handles, entry_type, write_world_jsonl};
 use concinnity_cook::build_only::include::{SourcedEntry, is_include};
+use concinnity_host::store::atomic;
+use concinnity_host::store::links::stay_in;
 use concinnity_host::store::source::LIBRARY_MARKER;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -137,8 +139,10 @@ fn write(root: &Path, areas: &[&str]) -> io::Result<()> {
         .concat();
     let needed = deps::needed(&own, &elsewhere(root, &indexes), root);
 
-    let folder = root.join(LIBRARY_MARKER).join(FOLDER);
-    std::fs::create_dir_all(&folder)?;
+    // A link a project came with may lead the folder anywhere.
+    let folder = Path::new(LIBRARY_MARKER).join(FOLDER);
+    stay_in(root, &folder)?;
+    let folder = root.join(folder);
     // The project's history has no use for them.
     write_changed(&folder.join(".gitignore"), "*\n")?;
     write_changed(&root.join(&deps_file), &write_world_jsonl(&needed)?)?;
@@ -152,12 +156,12 @@ fn write(root: &Path, areas: &[&str]) -> io::Result<()> {
 }
 
 // Write `text` to `path` unless it holds that already, so a running preview
-// is told only of a change.
+// is told only of a change. A link there is replaced, not written through.
 fn write_changed(path: &Path, text: &str) -> io::Result<()> {
     if std::fs::read(path).is_ok_and(|now| now == text.as_bytes()) {
         return Ok(());
     }
-    std::fs::write(path, text)
+    atomic::replace(path, |out| out.write_all(text.as_bytes()))
 }
 
 // The stage's file: its own assets, then what the areas reference, which is

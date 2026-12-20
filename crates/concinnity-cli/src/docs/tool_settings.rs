@@ -87,7 +87,12 @@ run, or install tools on your machine.
 - A project can lower a limit but never raise it. If it asks for more than your
   own limit, or for none, yours is used and the page says so.
 - Folders must be inside the project. A file that names one outside it is an
-  error.
+  error, and so is using one that a link leads outside, the default folders
+  included. To write elsewhere, name the folder on the command line: `--out` for
+  an export, `--screenshots-dir` for screenshots.
+- What the tools write in a project, such as `data/`, `cache/`, `saves/` and
+  `cook-lock.json`, must be in it too. `cn cook`, `cn run` and `cn export` refuse
+  one that a link leads outside.
 
 ## Which value wins
 
@@ -102,7 +107,8 @@ does to an app depends on the setting's kind:
   run. The page marks a running session that a limit holds back.
 
 `graphics_api`, `graphics_validation` and `screenshots_dir` have no key in an
-app's `.jsonl`, so they stand in for the flag when it is left out.
+app's `.jsonl`. `graphics_api` and `window_mode` also give way to a choice saved in
+the app's own settings menu.
 "
     )
 }

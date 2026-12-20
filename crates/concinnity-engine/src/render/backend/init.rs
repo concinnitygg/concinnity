@@ -26,6 +26,16 @@ use alloc::vec;
 use alloc::vec::Vec;
 use concinnity_core::platform::Platform;
 
+/// The directories no link may lead a frame capture out of, each empty for the
+/// working directory.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CaptureDirs<'a> {
+    /// The one the world's files are in.
+    pub content_root: &'a str,
+    /// The one the run's screenshots go under.
+    pub screenshots: &'a str,
+}
+
 /// Static scene geometry and the draw lists built over it.
 pub struct SceneData<'a> {
     /// The world's shared static vertex buffer.
@@ -309,6 +319,8 @@ pub struct BackendInit<'a> {
     /// otherwise pays nothing for it (Metal leaves the drawable
     /// framebuffer-only and retains nothing).
     pub capture: bool,
+    /// The directories no link may lead a capture out of.
+    pub capture_dirs: CaptureDirs<'a>,
     /// A host-owned view to render into instead of opening a window, or `None`
     /// for a window of the backend's own.
     pub embedded_surface: Option<EmbeddedSurface>,
@@ -447,6 +459,7 @@ impl<'a> BackendInit<'a> {
             launch: RenderLaunch::default(),
             hot_reload: false,
             capture: false,
+            capture_dirs: CaptureDirs::default(),
             embedded_surface: None,
             scene: SceneData {
                 vertices: &[],

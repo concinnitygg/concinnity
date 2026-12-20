@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use super::ToolSettings;
 
 /// The name of a settings file, the person's or a project's.
-pub(crate) const FILE: &str = concinnity_host::store::source::SETTINGS_FILE;
+pub(crate) const FILE: &str = concinnity_host::store::source::TOOL_SETTINGS_FILE;
 
 // What an earlier version called the person's file: read while there is no
 // `FILE` beside it, and never written.

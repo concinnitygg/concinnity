@@ -22,7 +22,7 @@ use std::sync::OnceLock;
 
 use concinnity_core::platform::select::{native_platform, resolve};
 use concinnity_core::platform::{GraphicsApiStatus, Platform, PlatformSet};
-use concinnity_engine::settings::api_trial::Step;
+use concinnity_engine::settings::api_trial::{Launch, Step};
 use concinnity_host::store::paths::StateTree;
 
 static CHOICE: choice::ApiChoice = choice::ApiChoice::new();
@@ -104,28 +104,33 @@ pub(crate) fn api_status() -> GraphicsApiStatus {
 }
 
 /// Choose the graphics API from the settings-menu choice persisted in `tree`,
-/// as [`select`] would from a request. Does nothing when this process already
-/// chose (an explicit request outranks the persisted choice).
+/// as [`select`] would from a request, or from `preferred` when there is none.
+/// Does nothing when this process already chose (an explicit request outranks
+/// both).
 ///
 /// A newly chosen API is tried and kept only once this launch draws a frame on
 /// it; when the last launch on it never did, this launch starts on the native
 /// API and drops the choice.
-pub fn select_persisted(tree: Option<&StateTree>) -> Platform {
+pub fn select_persisted(tree: Option<&StateTree>, preferred: Option<Platform>) -> Platform {
     if CHOICE.chosen().is_some() {
         return current();
     }
-    select(persisted_request(tree))
+    select(persisted_request(tree, preferred))
 }
 
 /// The graphics API a launch asking for `requested`, else for the choice
-/// persisted in `tree`, renders with: the one this process chose, else the one
-/// [`select`] would. Unlike [`select_persisted`], it chooses nothing and leaves
-/// the persisted choice's trial as it is.
-pub fn planned(requested: Option<Platform>, tree: Option<&StateTree>) -> Platform {
+/// persisted in `tree`, else for `preferred`, renders with: the one this process
+/// chose, else the one [`select`] would. Unlike [`select_persisted`], it chooses
+/// nothing and leaves the persisted choice's trial as it is.
+pub fn planned(
+    requested: Option<Platform>,
+    tree: Option<&StateTree>,
+    preferred: Option<Platform>,
+) -> Platform {
     if let Some(chosen) = CHOICE.chosen() {
         return chosen;
     }
-    let request = requested.or_else(|| planned_request(tree));
+    let request = requested.or_else(|| planned_request(tree, preferred));
     resolve(request, native(), compiled(), |platform| {
         device::probe_device_on(platform).is_some()
     })
@@ -134,10 +139,22 @@ pub fn planned(requested: Option<Platform>, tree: Option<&StateTree>) -> Platfor
 
 // The API the settings in `tree` ask the next launch for, read without moving
 // the choice's trial along.
-fn planned_request(tree: Option<&StateTree>) -> Option<Platform> {
+fn planned_request(tree: Option<&StateTree>, preferred: Option<Platform>) -> Option<Platform> {
     let graphics = crate::persist::settings::load(tree).graphics;
-    concinnity_engine::settings::api_trial::plan(graphics.graphics_api, graphics.graphics_api_trial)
-        .request
+    let launch = concinnity_engine::settings::api_trial::plan(
+        graphics.graphics_api,
+        graphics.graphics_api_trial,
+    );
+    request(launch, preferred)
+}
+
+// The API `launch` asks for, else `preferred`. A launch that gives a choice up
+// starts on the native API, which is known to draw.
+fn request(launch: Launch, preferred: Option<Platform>) -> Option<Platform> {
+    match launch.step {
+        Some(Step::Revert(_)) => None,
+        _ => launch.request.or(preferred),
+    }
 }
 
 // The API the settings in `tree` ask this launch for, after moving the choice's
@@ -146,7 +163,7 @@ fn planned_request(tree: Option<&StateTree>) -> Option<Platform> {
     clippy::let_underscore_must_use,
     reason = "the first launch decision of a process is the one that stands"
 )]
-fn persisted_request(tree: Option<&StateTree>) -> Option<Platform> {
+fn persisted_request(tree: Option<&StateTree>, preferred: Option<Platform>) -> Option<Platform> {
     let mut settings = crate::persist::settings::load(tree);
     let launch = concinnity_engine::settings::api_trial::plan(
         settings.graphics.graphics_api,
@@ -159,7 +176,7 @@ fn persisted_request(tree: Option<&StateTree>) -> Option<Platform> {
             tracing::warn!("graphics API choice: could not save settings: {e}");
         }
     }
-    launch.request
+    request(launch, preferred)
 }
 
 // What the target renders with when nothing is selected.
@@ -187,11 +204,11 @@ mod tests {
         settings.graphics.graphics_api_trial = Some(GraphicsApiTrial::Untried);
         crate::persist::settings::save(&settings, Some(&tree)).unwrap();
 
-        assert_eq!(persisted_request(Some(&tree)), Some(Platform::Vulkan));
+        assert_eq!(persisted_request(Some(&tree), None), Some(Platform::Vulkan));
         let stored = crate::persist::settings::load(Some(&tree)).graphics;
         assert_eq!(stored.graphics_api_trial, Some(GraphicsApiTrial::Trying));
 
-        assert_eq!(persisted_request(Some(&tree)), None);
+        assert_eq!(persisted_request(Some(&tree), None), None);
         let stored = crate::persist::settings::load(Some(&tree)).graphics;
         assert_eq!(stored.graphics_api, None);
         assert_eq!(stored.graphics_api_trial, None);
@@ -211,10 +228,35 @@ mod tests {
         crate::persist::settings::save(&settings, Some(&tree)).unwrap();
         let before = std::fs::read(tree.settings_path()).unwrap();
 
-        assert_eq!(planned_request(Some(&tree)), Some(Platform::WebGpu));
-        assert_eq!(planned_request(Some(&tree)), Some(Platform::WebGpu));
+        assert_eq!(planned_request(Some(&tree), None), Some(Platform::WebGpu));
+        assert_eq!(planned_request(Some(&tree), None), Some(Platform::WebGpu));
         assert_eq!(std::fs::read(tree.settings_path()).unwrap(), before);
         assert_eq!(CHOICE.chosen(), None);
+    }
+
+    // A preference stands in for a choice never made. The launch that gives a
+    // failed choice up does not try the preference in its place.
+    #[test]
+    fn a_preferred_api_yields_to_the_persisted_choice() {
+        use concinnity_engine::settings::GraphicsApiTrial;
+
+        let preferred = Some(Platform::Metal);
+        let dir = concinnity_testing::TempTree::new();
+        let tree = StateTree::at(dir.path());
+        let asked = |choice, trial| {
+            let mut settings = concinnity_engine::settings::StoredSettings::default();
+            settings.graphics.graphics_api = choice;
+            settings.graphics.graphics_api_trial = trial;
+            crate::persist::settings::save(&settings, Some(&tree)).unwrap();
+            let planned = planned_request(Some(&tree), preferred);
+            assert_eq!(persisted_request(Some(&tree), preferred), planned);
+            planned
+        };
+        let vulkan = Some(Platform::Vulkan);
+        assert_eq!(asked(None, None), preferred);
+        assert_eq!(asked(vulkan, None), vulkan);
+        assert_eq!(asked(vulkan, Some(GraphicsApiTrial::Untried)), vulkan);
+        assert_eq!(asked(vulkan, Some(GraphicsApiTrial::Trying)), None);
     }
 
     #[test]
@@ -226,7 +268,7 @@ mod tests {
         crate::persist::settings::save(&settings, Some(&tree)).unwrap();
         let before = std::fs::read(tree.settings_path()).unwrap();
 
-        assert_eq!(persisted_request(Some(&tree)), Some(Platform::Vulkan));
+        assert_eq!(persisted_request(Some(&tree), None), Some(Platform::Vulkan));
         assert_eq!(std::fs::read(tree.settings_path()).unwrap(), before);
     }
 

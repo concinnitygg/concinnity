@@ -14,6 +14,8 @@ pub(crate) use readback::Mapped;
 pub(crate) use writer::{PendingCapture, RetiredCapture};
 
 use concinnity_engine::render::backend::error::RenderResult;
+use concinnity_engine::render::backend::init::CaptureDirs;
+use concinnity_host::store::links::ShotFolders;
 
 use readback::ReadbackPool;
 use writer::CaptureWriter;
@@ -35,10 +37,12 @@ pub(crate) struct FrameCaptures<B, T> {
 }
 
 impl<B, T> FrameCaptures<B, T> {
-    /// Captures for a run that `enabled` frame capture, or did not. A run
-    /// that did starts its writer thread now, so no capture starts one.
-    pub(crate) fn new(enabled: bool) -> Self {
-        let mut writer = CaptureWriter::default();
+    /// Captures for a run that `enabled` frame capture, or did not, and whose
+    /// screenshots no link leads out of `dirs`. A run that did starts its
+    /// writer thread now, so no capture starts one.
+    pub(crate) fn new(enabled: bool, dirs: CaptureDirs<'_>) -> Self {
+        let folders = ShotFolders::new(dirs.content_root, dirs.screenshots);
+        let mut writer = CaptureWriter::new(folders);
         if enabled {
             writer.start();
         }
@@ -212,13 +216,21 @@ mod tests {
 
     #[test]
     fn a_run_that_captures_starts_its_writer_up_front() {
-        assert!(FrameCaptures::<(), u64>::new(true).writer.is_running());
-        assert!(!FrameCaptures::<(), u64>::new(false).writer.is_running());
+        assert!(
+            FrameCaptures::<(), u64>::new(true, CaptureDirs::default())
+                .writer
+                .is_running()
+        );
+        assert!(
+            !FrameCaptures::<(), u64>::new(false, CaptureDirs::default())
+                .writer
+                .is_running()
+        );
     }
 
     #[test]
     fn an_armed_capture_is_taken_once() {
-        let mut captures = FrameCaptures::<(), u64>::new(true);
+        let mut captures = FrameCaptures::<(), u64>::new(true, CaptureDirs::default());
         captures.arm(Some("a.png"));
         assert_eq!(captures.take_armed().as_deref(), Some("a.png"));
         assert_eq!(captures.take_armed(), None);
@@ -226,7 +238,7 @@ mod tests {
 
     #[test]
     fn a_request_waits_for_a_frame_that_asks_for_no_capture() {
-        let mut captures = FrameCaptures::<(), u64>::new(false);
+        let mut captures = FrameCaptures::<(), u64>::new(false, CaptureDirs::default());
         captures.request("shot.png");
         captures.arm(Some("own.png"));
         assert_eq!(captures.take_armed().as_deref(), Some("own.png"));
@@ -238,7 +250,7 @@ mod tests {
 
     #[test]
     fn a_capture_its_frame_never_recorded_does_not_carry_over() {
-        let mut captures = FrameCaptures::<(), u64>::new(true);
+        let mut captures = FrameCaptures::<(), u64>::new(true, CaptureDirs::default());
         captures.arm(Some("a.png"));
         captures.arm(None);
         assert_eq!(captures.take_armed(), None);
@@ -247,7 +259,7 @@ mod tests {
     #[test]
     fn only_captures_whose_frames_retired_leave_for_the_writer() {
         let tree = concinnity_testing::TempTree::new();
-        let mut captures = FrameCaptures::<(), u64>::new(true);
+        let mut captures = FrameCaptures::<(), u64>::new(true, CaptureDirs::default());
         for fence in [3, 4, 5] {
             let path = tree.join(&format!("{fence}.png"));
             let capture = begin(&mut captures, path.to_str().unwrap());
@@ -268,7 +280,7 @@ mod tests {
     fn finishing_writes_every_parked_capture() {
         let tree = concinnity_testing::TempTree::new();
         let path = tree.join("last.png");
-        let mut captures = FrameCaptures::<(), u64>::new(true);
+        let mut captures = FrameCaptures::<(), u64>::new(true, CaptureDirs::default());
         let capture = begin(&mut captures, path.to_str().unwrap());
         captures.park(9, capture);
         // SAFETY: the host stand-in has no GPU work.
@@ -282,7 +294,7 @@ mod tests {
         let tree = concinnity_testing::TempTree::new();
         let path = tree.join("closed.png");
         let buffer = std::rc::Rc::new(());
-        let mut captures = FrameCaptures::<std::rc::Rc<()>, u64>::new(true);
+        let mut captures = FrameCaptures::<std::rc::Rc<()>, u64>::new(true, CaptureDirs::default());
         let image = CaptureImage::tight(2, 1, PixelLayout::Rgba8);
         let (_, capture) = captures
             .begin(path.to_str().unwrap().to_string(), image, |_| {
@@ -302,7 +314,7 @@ mod tests {
 
     #[test]
     fn a_capture_dropped_unsubmitted_does_not_block_finishing() {
-        let mut captures = FrameCaptures::<(), u64>::new(true);
+        let mut captures = FrameCaptures::<(), u64>::new(true, CaptureDirs::default());
         let capture = begin(&mut captures, "never.png");
         drop(capture);
         // SAFETY: the host stand-in has no GPU work.

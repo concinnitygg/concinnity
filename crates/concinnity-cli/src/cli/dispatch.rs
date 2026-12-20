@@ -4,11 +4,11 @@
 // `tests/cli.rs` and this crate's own tests can reach it.
 
 use super::value_enums::RunPlatformArg;
-use super::{Cli, Commands, DEFAULT_EXPORT_DIR};
+use super::{Cli, Commands};
 use crate::api::Hosting;
 use crate::command;
 use crate::command::export::ExportOptions;
-use crate::settings::{ToolSettings, unblank};
+use crate::settings::ToolSettings;
 use concinnity_engine::launch::LaunchArgs;
 use concinnity_host::store::paths::StateTree;
 use std::path::Path;
@@ -95,7 +95,7 @@ pub(super) fn dispatch(
             args.id.as_deref(),
             &args.targets,
             args.template.as_deref(),
-            settings.write_gitignore,
+            settings.ignored_folders().as_deref(),
         ),
         Commands::Rm(args) => command::rm(args.target.target(), &args.id),
         Commands::List(args) => command::list(args.target.target(), args.expanded, args.systems),
@@ -107,11 +107,12 @@ pub(super) fn dispatch(
             name: args.name.clone(),
             version: args.version.clone(),
             platform: args.platform.clone(),
-            out: args
-                .out
-                .clone()
-                .or_else(|| settings.export_dir.as_deref().and_then(unblank))
-                .unwrap_or_else(|| DEFAULT_EXPORT_DIR.to_string()),
+            out: match &args.out {
+                Some(out) => out.clone(),
+                None => settings
+                    .export_folder(Path::new("."))
+                    .map_err(super::invalid)?,
+            },
             format: args.format.map_or(settings.export_format, Into::into),
             dmg: args.dmg,
             no_shaders: args.no_shaders,

@@ -11,11 +11,13 @@ use concinnity_engine::blob::{
     MeshBoundsRecord, PhysicsBudgetRecord, SceneGroup, WorldManifest, encode_cnb, payload_section,
 };
 use concinnity_engine::ecs::PayloadLocator;
+use concinnity_host::store::atomic;
 #[cfg(test)]
 pub(crate) use concinnity_host::store::blob::read_cnb;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::Write as _;
 use std::path::Path;
 
 /// Per-blob entry in the lock file
@@ -179,12 +181,13 @@ pub(crate) struct PackResult {
     pub blob_paths: Vec<std::path::PathBuf>,
 }
 
-// Encode one blob image and write it out. The format crate performs no I/O, so
-// the write lives here alongside the rest of the build's file output.
+// Encode one blob image and write it out, over a link rather than through it.
+// The format crate performs no I/O, so the write lives here alongside the rest
+// of the build's file output.
 fn write_cnb(meta: &BlobMeta, payload: &[u8], path: &Path) -> std::io::Result<()> {
     let image = encode_cnb(concinnity_engine::blob::world_stamp(), meta, payload)
         .map_err(|e| std::io::Error::other(format!("encoding {}: {e:?}", path.display())))?;
-    fs::write(path, image)
+    atomic::replace(path, |out| out.write_all(&image))
 }
 
 // The record streams one build produces, packed into blob 0's metadata block.
@@ -207,9 +210,6 @@ pub(crate) fn write_blobs(
     blob_payloads: &[Vec<u8>],
     primary: &Path,
 ) -> std::io::Result<PackResult> {
-    if let Some(dir) = primary.parent().filter(|d| !d.as_os_str().is_empty()) {
-        fs::create_dir_all(dir)?;
-    }
     // Blob 0 is the file named; every overflow blob is its sibling named by
     // index, which is the layout the runtime reads back.
     let blob_file = |index: u32| {
@@ -377,11 +377,8 @@ pub(crate) fn write_lock(
             .collect(),
     };
 
-    let path = tree.cook_lock_path();
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(path, serde_json::to_string_pretty(&lock)?)
+    let text = serde_json::to_string_pretty(&lock)?;
+    atomic::replace(&tree.cook_lock_path(), |out| out.write_all(text.as_bytes()))
 }
 
 // Helpers
@@ -522,6 +519,31 @@ mod tests {
             &fs::read(&paths[1]).unwrap()[overflow_start..],
             &[4, 5, 6, 7]
         );
+    }
+
+    // A blob, the lock or a stale overflow blob may be a link a project came with.
+    #[cfg(unix)]
+    #[test]
+    fn a_build_replaces_links_and_not_what_they_lead_to() {
+        use std::os::unix::fs::symlink;
+
+        let output = Output::new();
+        let outside = concinnity_testing::TempTree::new();
+        let kept = outside.write("kept", "mine");
+        let data_dir = output.data_dir();
+        fs::create_dir_all(&data_dir).unwrap();
+        for link in [data_dir.join("0"), data_dir.join("1"), output.lock_path()] {
+            symlink(&kept, link).unwrap();
+        }
+        let paths = write_blobs(streams(&[], &[]), &[], &output.primary())
+            .expect("write_blobs")
+            .blob_paths;
+        write_lock(output.tree(), &[], &[], &[], &[], &paths).expect("write_lock");
+        assert_eq!(fs::read(&kept).unwrap(), b"mine");
+        for written in [&paths[0], &output.lock_path()] {
+            assert!(written.symlink_metadata().unwrap().is_file());
+        }
+        assert!(data_dir.join("1").symlink_metadata().is_err());
     }
 
     // The physics reservation rides in blob 0's metadata beside the manifest,

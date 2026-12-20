@@ -123,7 +123,9 @@ pub(super) fn string_arg(
 
 // A filesystem-safe slug for the bundle folder, executable, and archive name.
 // Keeps alphanumerics, `.`, `-`, `_`; collapses runs of other characters
-// (including spaces) to a single `-`. Falls back to "app" when empty.
+// (including spaces) to a single `-`. Leaves no `.` or `-` at either end, so it
+// never names the folder it is in or the one above, nor a name Windows opens as
+// another. Falls back to "app" when empty.
 pub(super) fn slug(name: &str) -> String {
     let mut out = String::new();
     let mut pending_dash = false;
@@ -138,7 +140,7 @@ pub(super) fn slug(name: &str) -> String {
             pending_dash = true;
         }
     }
-    let trimmed = out.trim_matches('-');
+    let trimmed = out.trim_matches(['-', '.']);
     if trimmed.is_empty() {
         "app".to_string()
     } else {

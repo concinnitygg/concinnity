@@ -70,23 +70,28 @@ fn the_schema_a_file_names_is_kept() {
 
 #[test]
 fn a_flag_wins_over_a_setting_and_a_setting_over_the_default() {
+    let dir = TempTree::new();
     let settings =
         load(r#"{"graphics_api":"vulkan","graphics_validation":false,"screenshots_dir":"shots"}"#)
             .unwrap();
-    let unset = settings.launch_under(&LaunchArgs::NONE).unwrap();
-    assert_eq!(unset.graphics_api, Some(Platform::Vulkan));
+    let unset = settings
+        .launch_under(&LaunchArgs::NONE, dir.path())
+        .unwrap();
+    // The app's own menu may choose over it, so it is no flag.
+    assert_eq!(unset.graphics_api, None);
+    assert_eq!(settings.preferences().graphics_api, Some(Platform::Vulkan));
     assert_eq!(unset.graphics_validation, Some(false));
     assert_eq!(unset.screenshots_dir.as_deref(), Some("shots"));
 
     let mut flags = LaunchArgs::NONE;
     flags.set("graphics-validation", None).unwrap();
     flags.set("screenshots-dir", Some("mine")).unwrap();
-    let flagged = settings.launch_under(&flags).unwrap();
+    let flagged = settings.launch_under(&flags, dir.path()).unwrap();
     assert_eq!(flagged.graphics_validation, Some(true));
     assert_eq!(flagged.screenshots_dir.as_deref(), Some("mine"));
 
     let none = ToolSettings::default()
-        .launch_under(&LaunchArgs::NONE)
+        .launch_under(&LaunchArgs::NONE, dir.path())
         .unwrap();
     assert_eq!(none, LaunchArgs::NONE);
 }
@@ -199,8 +204,57 @@ fn an_earlier_versions_claude_settings_are_claude_codes_own() {
 
 #[test]
 fn an_unknown_graphics_api_is_refused() {
-    let mut settings = load(r#"{"graphics_api":"glide"}"#).unwrap();
-    let refused = settings.launch_under(&LaunchArgs::NONE).unwrap_err();
-    assert!(refused.starts_with(FILE), "{refused}");
-    assert!(settings.check().is_err());
+    let refused = load(r#"{"graphics_api":"glide"}"#).unwrap_err().to_string();
+    assert!(refused.contains(FILE), "{refused}");
+    // One this tool knows but never renders with.
+    let webgpu = r#"{"graphics_api":"webgpu"}"#;
+    assert!(load(webgpu).unwrap().check().is_err());
+    let project = TempTree::new();
+    project.write(".concinnity/settings.json", webgpu);
+    let refused = ToolSettings::default()
+        .in_project(project.path())
+        .unwrap_err();
+    assert!(refused.contains("graphics_api"), "{refused}");
+}
+
+// A flag names a folder of the person's choosing, so it is taken as it is.
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_that_leads_out_is_refused_unless_a_flag_names_it() {
+    let dir = TempTree::new();
+    dir.write("arena/app.jsonl", "");
+    dir.write("outside/kept", "");
+    let project = dir.join("arena");
+    for link in ["dist", "screenshots", "shots"] {
+        std::os::unix::fs::symlink("../outside", project.join(link)).unwrap();
+    }
+    let default = ToolSettings::default();
+    let refused = default.export_folder(&project).unwrap_err();
+    assert!(refused.contains("--out"), "{refused}");
+    let refused = default
+        .launch_under(&LaunchArgs::NONE, &project)
+        .unwrap_err();
+    assert!(refused.contains("--screenshots-dir"), "{refused}");
+    let linked = load(r#"{"screenshots_dir":"shots","export_dir":"packed"}"#).unwrap();
+    assert_eq!(linked.export_folder(&project).as_deref(), Ok("packed"));
+    assert!(linked.launch_under(&LaunchArgs::NONE, &project).is_err());
+    let mut flags = LaunchArgs::NONE;
+    flags.set("screenshots-dir", Some("shots")).unwrap();
+    assert_eq!(linked.launch_under(&flags, &project), Ok(flags));
+}
+
+#[test]
+fn only_folders_in_the_project_are_kept_out_of_git() {
+    for (text, expected) in [
+        ("{}", Some(vec!["screenshots", "dist"])),
+        (
+            r#"{"screenshots_dir":"shots","export_dir":"build/out"}"#,
+            Some(vec!["shots", "build/out"]),
+        ),
+        (r#"{"export_dir":"../out"}"#, Some(vec!["screenshots"])),
+        (r#"{"write_gitignore":false}"#, None),
+    ] {
+        let expected = expected.map(|names| names.into_iter().map(String::from).collect());
+        assert_eq!(load(text).unwrap().ignored_folders(), expected, "{text}");
+    }
 }

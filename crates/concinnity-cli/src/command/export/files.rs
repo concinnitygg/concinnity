@@ -11,6 +11,15 @@ pub(super) fn reset_dir(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)
 }
 
+// Remove the file at `path` an earlier export left, if any. A link goes itself,
+// so what is written next never lands where it leads.
+pub(super) fn remove_old(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 // Copy every compiled blob (the integer-named files) from the build's data
 // directory into `data_dst`, skipping the shader-compile intermediates the
 // build leaves there (named after their asset), and report how many were
@@ -105,6 +114,7 @@ pub(super) fn zip_tree(
     collect_files(src_dir, &mut files)?;
     files.sort();
 
+    remove_old(zip_path)?;
     let file = fs::File::create(zip_path)?;
     let mut zw = zip::ZipWriter::new(file);
     for path in files {

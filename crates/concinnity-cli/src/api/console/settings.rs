@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use concinnity_engine::launch::LaunchArgs;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -101,7 +100,7 @@ impl LiveSettings {
         }
         let mut changed: ToolSettings =
             serde_json::from_value(values).map_err(|e| e.to_string())?;
-        check(&mut changed)?;
+        changed.check()?;
         for project in &mut changed.projects {
             if !settings.projects.contains(project) {
                 *project = folder(project)?;
@@ -136,7 +135,7 @@ impl LiveSettings {
         let user = self.lock();
         let mut project = ProjectSettings::load(folder).map_err(|e| e.to_string())?;
         project.change(patch, reset)?;
-        check(&mut project.over(&user)?)?;
+        project.over(&user)?.check()?;
         project.save().map_err(|e| e.to_string())?;
         drop(user);
         self.describe_project(folder)
@@ -209,11 +208,6 @@ fn named(patch: &Value) -> Result<&Map<String, Value>, String> {
     patch
         .as_object()
         .ok_or_else(|| "the settings to change must be an object".to_string())
-}
-
-fn check(settings: &mut ToolSettings) -> Result<(), String> {
-    settings.launch_under(&LaunchArgs::NONE)?;
-    settings.check()
 }
 
 fn described(path: Option<&Path>, settings: &ToolSettings) -> Value {

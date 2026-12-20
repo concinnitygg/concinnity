@@ -7,11 +7,16 @@
 //! `decal-add` and `emitter-add` answer with the stable slot index the matching
 //! remove takes. Their fields mirror the `Decal` and `ParticleEmitter` assets.
 
+use std::path::Path;
+
 use concinnity_engine::components::{ParticleEmitter, Vocabulary, WindowMode};
+use concinnity_engine::launch::{DEFAULT_SCREENSHOTS_DIR, LaunchRequest};
 use concinnity_engine::render::decal::{self, DecalRecord};
 use concinnity_engine::render::particles::ParticleEmitterRecord;
 use concinnity_engine::render::render_graph::{Layer, PassDecisions};
 use concinnity_engine::render::world_load::source_maps::TextureNameSlots;
+use concinnity_host::store::links::ShotFolders;
+use concinnity_host::store::paths::StateTree;
 use concinnity_host::thread::asset_id;
 use serde_json::{Value, json};
 
@@ -334,7 +339,7 @@ fn emitter_remove(call: &Call<'_>, args: Args) -> Reply {
 // The path is checked and written as the same trimmed value.
 fn screenshot(call: &Call<'_>, args: Args) -> Reply {
     let path = args.parse::<Screenshot>()?.path.trim().to_string();
-    let is_png = std::path::Path::new(&path)
+    let is_png = Path::new(&path)
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("png"));
     if !is_png {
@@ -362,6 +367,21 @@ fn screenshot_burst(call: &Call<'_>, args: Args) -> Reply {
 // after the last for every file. Each entry is the frame a capture was asked
 // on and its path.
 fn capture_frames(call: &Call<'_>, paths: Vec<String>) -> Result<Vec<(u64, String)>, String> {
+    // Checked before anything is removed, as each is again before it is saved.
+    let folders = call.on_world(|world, _| {
+        let project = world
+            .resource::<StateTree>()
+            .map_or_else(|| Path::new(""), StateTree::content_root);
+        let dir = world
+            .resource::<LaunchRequest>()
+            .map_or(DEFAULT_SCREENSHOTS_DIR, LaunchRequest::screenshots_dir);
+        Ok(ShotFolders::new(project, dir))
+    })?;
+    for path in &paths {
+        folders
+            .check(Path::new(path))
+            .map_err(|e| format!("screenshot: {e}"))?;
+    }
     // A file left by an earlier capture would pass for this one.
     for path in &paths {
         if let Err(e) = std::fs::remove_file(path)
@@ -387,7 +407,7 @@ fn capture_frames(call: &Call<'_>, paths: Vec<String>) -> Result<Vec<(u64, Strin
         .into_iter()
         .filter_map(|(frame, path)| path.map(|path| (frame, path)))
         .map(|(frame, path)| {
-            if std::path::Path::new(&path).is_file() {
+            if Path::new(&path).is_file() {
                 Ok((frame, path))
             } else {
                 Err(format!("screenshot: {path} was not written (see the log)"))
@@ -406,7 +426,7 @@ fn burst_paths(burst: &ScreenshotBurst) -> Result<Vec<String>, String> {
     if prefix.contains(['/', '\\']) {
         return Err("screenshot-burst: 'prefix' must be a file name".to_string());
     }
-    let dir = std::path::Path::new(burst.dir.trim());
+    let dir = Path::new(burst.dir.trim());
     Ok((0..burst.count)
         .map(|i| {
             dir.join(format!("{prefix}_{i:02}.png"))
@@ -637,6 +657,51 @@ mod tests {
         assert!(!dir.exists());
     }
 
+    // A capture clears the old file first, so the check must come before that.
+    #[cfg(unix)]
+    #[test]
+    fn a_shot_a_link_leads_out_removes_nothing() {
+        use concinnity_engine::launch::LaunchArgs;
+
+        let tree = concinnity_testing::TempTree::new();
+        let kept = [
+            tree.write("outside/a.png", "mine"),
+            tree.write("outside/b_00.png", "mine"),
+        ];
+        let dir = tree.join("shots");
+        std::fs::create_dir(&dir).unwrap();
+        std::os::unix::fs::symlink("../outside", dir.join("out")).unwrap();
+        let project = tree.join("arena");
+        std::fs::create_dir(&project).unwrap();
+        std::os::unix::fs::symlink("../outside", project.join("pictures")).unwrap();
+        let mut world = World::new();
+        world.insert_resource(StateTree::at(&project));
+        world.insert_resource(LaunchRequest {
+            args: LaunchArgs {
+                screenshots_dir: Some(dir.to_str().unwrap().to_string()),
+                ..LaunchArgs::NONE
+            },
+            ..LaunchRequest::default()
+        });
+        let mut engine = Engine::new(world);
+        let out = dir.join("out");
+        for (verb, args) in [
+            ("screenshot", json!({ "path": out.join("a.png") })),
+            (
+                "screenshot",
+                json!({ "path": project.join("pictures/a.png") }),
+            ),
+            (
+                "screenshot-burst",
+                json!({ "dir": out, "prefix": "b", "count": 1 }),
+            ),
+        ] {
+            let error = engine.call(verb, &args).expect_err(verb);
+            assert!(error.contains("leads out of"), "{verb}: {error}");
+        }
+        assert!(kept.iter().all(|file| file.is_file()));
+    }
+
     // The emitter's defaults are the asset's, so a bare call spawns the same
     // emitter an authored one with no fields would.
     #[test]
@@ -675,12 +740,7 @@ mod tests {
         };
         let expected: Vec<String> = ["orbit_00.png", "orbit_01.png", "orbit_02.png"]
             .iter()
-            .map(|name| {
-                std::path::Path::new("out/burst")
-                    .join(name)
-                    .display()
-                    .to_string()
-            })
+            .map(|name| Path::new("out/burst").join(name).display().to_string())
             .collect();
         assert_eq!(burst_paths(&burst), Ok(expected));
     }

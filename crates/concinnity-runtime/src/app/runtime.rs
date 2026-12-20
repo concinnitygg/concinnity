@@ -44,6 +44,8 @@ pub struct Runtime {
     // to the world at `start` so the systems are told rather than resolving
     // paths of their own.
     state: Option<StateTree>,
+    // Whether a world's `AppConfig.home` must stay in the tree's content root.
+    keeps_home: bool,
     shutdown: ShutdownToken,
     // FPS-cap pacer, run before each world step so no system pays the sleep
     // inside its own step time (see `app::pacing`).
@@ -77,6 +79,7 @@ impl Runtime {
             status: RuntimeStatus::Created,
             world: World::new(),
             state: None,
+            keeps_home: false,
             shutdown: ShutdownToken::new(),
             pacer: FramePacer::default(),
             clock: SimClock::default(),
@@ -93,6 +96,14 @@ impl Runtime {
     pub fn in_tree(mut self, tree: StateTree) -> Self {
         self.state = Some(tree);
         self
+    }
+
+    /// [`in_tree`](Self::in_tree) for a project under development, which may be
+    /// anyone's: a world whose `AppConfig.home` leads out of it does not start.
+    #[must_use]
+    pub fn in_project(mut self, tree: StateTree) -> Self {
+        self.keeps_home = true;
+        self.in_tree(tree)
     }
 
     /// A runtime that arms what `launch` asks for: a development session, forced
@@ -250,8 +261,9 @@ impl Runtime {
     ///
     /// # Errors
     ///
-    /// Returns an error if the runtime has already started, no renderer can
-    /// serve the resolved render mode, or a system's `init` fails.
+    /// Returns an error if the runtime has already started, a project's world
+    /// asks to write outside it, no renderer can serve the resolved render
+    /// mode, or a system's `init` fails.
     pub fn start(&mut self) -> Result<(), WorldError> {
         if self.status != RuntimeStatus::Created {
             return Err(WorldError::AlreadyStarted);
@@ -264,6 +276,7 @@ impl Runtime {
                 clamped.to
             );
         }
+        self.check_home()?;
         self.install_home();
         self.publish_state_tree();
         self.install_budgets();
@@ -318,18 +331,38 @@ impl Runtime {
     }
 
     // Choose the graphics API this process renders with: the launch's, else the
-    // player's choice from the settings the world's home holds. A process that
-    // already chose keeps its choice.
+    // player's choice from the settings the world's home holds, else the one the
+    // person prefers. A process that already chose keeps its choice.
     fn choose_graphics_api(&self) -> Platform {
         match self.launch_graphics_api() {
             Some(api) => crate::platform::select(Some(api)),
-            None => crate::platform::select_persisted(self.writable_tree().as_ref()),
+            None => crate::platform::select_persisted(
+                self.writable_tree().as_ref(),
+                self.launch.preferences.graphics_api,
+            ),
         }
     }
 
     // The graphics API the launch asks for.
     fn launch_graphics_api(&self) -> Option<Platform> {
         self.launch_args().graphics_api
+    }
+
+    // Refuse an `AppConfig.home` that leads out of the project the runtime is in.
+    fn check_home(&self) -> Result<(), WorldError> {
+        let (true, Some(tree), Ok(Some(dir))) =
+            (self.keeps_home, self.state.as_ref(), self.home_dir())
+        else {
+            return Ok(());
+        };
+        tree.check_home(&dir).map_err(|e| WorldError::HomeRefused {
+            home: self
+                .world
+                .query::<AppConfig>()
+                .next()
+                .map_or_else(String::new, |c| c.home.clone()),
+            message: e.to_string(),
+        })
     }
 
     // Point runtime-writable state at the world's `AppConfig.home`, before systems
