@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::command::app::{apps_under, no_application, select};
+use concinnity_cook::authoring::world::APP_JSONL;
+
+use crate::command::app::{apps_under, no_application, select, stays_under};
 
 /// What a command was pointed at: a file named with `-f`, or the project's
 /// application, picked by `--app` when there are several.
@@ -44,17 +46,58 @@ impl<'a> Target<'a> {
     /// application to pick.
     pub(crate) fn find(self) -> std::io::Result<Option<PathBuf>> {
         if let Some(file) = self.file {
-            return if Path::new(file).exists() {
-                Ok(Some(PathBuf::from(file)))
+            let path = Path::new(file);
+            if path.exists() {
+                return Ok(Some(path.to_path_buf()));
+            }
+            let why = if path.is_symlink() {
+                format!("{file} is a link to nothing")
             } else {
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    format!("file not found: {file}"),
-                ))
+                format!("file not found: {file}")
             };
+            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, why));
         }
         let root = crate::project::root_or_cwd();
         Ok(select(apps_under(&root), self.app, &root)?.map(|app| app.path))
+    }
+
+    /// [`resolve`](Self::resolve) for a command that changes the file.
+    ///
+    /// # Errors
+    ///
+    /// As for [`resolve`](Self::resolve) and
+    /// [`find_to_change`](Self::find_to_change), and when the project's
+    /// `app.jsonl` is a link to nothing.
+    pub(crate) fn resolve_to_change(self) -> std::io::Result<PathBuf> {
+        if let Some(path) = self.find_to_change()? {
+            return Ok(path);
+        }
+        // A link there says more than that no application was found.
+        let root = crate::project::root_or_cwd();
+        stays_under(&root, &root.join(APP_JSONL))?;
+        Err(no_application())
+    }
+
+    /// [`find`](Self::find) for a command that changes the file. A `-f` path is
+    /// the caller's choice, links and all; a file found is not.
+    ///
+    /// # Errors
+    ///
+    /// As for [`find`](Self::find), and when a link leads the application's
+    /// file out of the project.
+    pub(crate) fn find_to_change(self) -> std::io::Result<Option<PathBuf>> {
+        let found = self.find()?;
+        if self.file.is_none()
+            && let Some(path) = &found
+        {
+            stays_under(&crate::project::root_or_cwd(), path).map_err(|e| {
+                std::io::Error::new(
+                    e.kind(),
+                    format!("{e}; name the file with `-f` to change it there"),
+                )
+            })?;
+        }
+        Ok(found)
     }
 }
 
@@ -109,5 +152,97 @@ mod tests {
         assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
         assert_eq!(found.unwrap(), app);
         assert_eq!(named.unwrap(), app);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_application_a_link_leads_out_is_read_but_not_changed() {
+        use std::os::unix::fs::symlink;
+
+        crate::test_support::own_process();
+        let dir = concinnity_testing::TempTree::new();
+        let text = "[\"AppConfig\",{\"name\":\"Arena\"}]\n[\"Window\",{\"$id\":\"hud\"}]\n";
+        dir.write("outside/arena.jsonl", text);
+        for (project, link, to) in [
+            ("folder", "apps", "../outside"),
+            ("file", "arena.jsonl", "../outside/arena.jsonl"),
+        ] {
+            let root = dir.join(project);
+            std::fs::create_dir(&root).unwrap();
+            symlink(to, root.join(link)).unwrap();
+            crate::project::open(concinnity_host::store::paths::StateTree::at(&root));
+            let read = Target::default().resolve();
+            let changed = Target::default().resolve_to_change();
+            let added =
+                crate::command::add(Target::default(), None, &["Logger".to_string()], None, None);
+            let removed = crate::command::rm(Target::default(), "hud");
+            let path = read.as_ref().unwrap().to_string_lossy().into_owned();
+            let named = Target::file(&path).resolve_to_change();
+            let window = ["Window".to_string()];
+            crate::command::add(Target::file(&path), Some(project), &window, None, None).unwrap();
+            let there = std::fs::read_to_string(dir.join("outside/arena.jsonl")).unwrap();
+            crate::command::rm(Target::file(&path), project).unwrap();
+            crate::test_support::isolate_state_dir();
+            assert!(there.contains(&format!("\"{project}\"")), "{there}");
+
+            let err = changed.unwrap_err().to_string();
+            assert!(
+                err.contains("leads out of") && err.contains("`-f`"),
+                "{err}"
+            );
+            assert!(added.is_err() && removed.is_err(), "{project}");
+            assert_eq!(named.unwrap(), read.unwrap());
+            assert!(root.join(link).is_symlink(), "{project}");
+        }
+        let outside = dir.join("outside");
+        assert_eq!(
+            std::fs::read_to_string(outside.join("arena.jsonl")).unwrap(),
+            text
+        );
+        assert_eq!(std::fs::read_dir(outside).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_application_linked_inside_the_project_is_changed_where_it_is() {
+        use std::os::unix::fs::symlink;
+
+        crate::test_support::own_process();
+        let dir = concinnity_testing::TempTree::new();
+        dir.write(
+            "shared/real.jsonl",
+            "[\"AppConfig\",{\"name\":\"Arena\"}]\n",
+        );
+        symlink("shared/real.jsonl", dir.join(APP_JSONL)).unwrap();
+        crate::project::open(concinnity_host::store::paths::StateTree::at(dir.path()));
+        let window = ["Window".to_string()];
+        let added = crate::command::add(Target::default(), Some("hud"), &window, None, None);
+        let there = std::fs::read_to_string(dir.join("shared/real.jsonl")).unwrap();
+        let removed = crate::command::rm(Target::default(), "hud");
+        crate::test_support::isolate_state_dir();
+
+        added.unwrap();
+        removed.unwrap();
+        assert!(there.contains("\"hud\""), "{there}");
+        assert!(dir.join(APP_JSONL).is_symlink());
+        let now = std::fs::read_to_string(dir.join("shared/real.jsonl")).unwrap();
+        assert!(!now.contains("\"hud\""), "{now}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_app_file_linked_to_nothing_is_named() {
+        crate::test_support::own_process();
+        let dir = concinnity_testing::TempTree::new();
+        std::os::unix::fs::symlink("gone.jsonl", dir.join(APP_JSONL)).unwrap();
+        crate::project::open(concinnity_host::store::paths::StateTree::at(dir.path()));
+        let link = dir.join(APP_JSONL).to_string_lossy().into_owned();
+        let found = crate::command::rm(Target::default(), "hud");
+        let named = crate::command::rm(Target::file(&link), "hud");
+        crate::test_support::isolate_state_dir();
+        for refused in [found, named] {
+            let err = refused.unwrap_err().to_string();
+            assert!(err.contains("app.jsonl is a link to nothing"), "{err}");
+        }
     }
 }

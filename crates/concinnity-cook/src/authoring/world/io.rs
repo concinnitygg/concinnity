@@ -80,7 +80,9 @@ fn take_entry_id_from_args(args: &mut serde_json::Value) -> Option<String> {
 
 /// Read `src_path`, apply a fallible mutation to the asset list, and write
 /// the result to `dst_path`, replacing it atomically so a failed write leaves
-/// the old file whole. src and dst may be the same path or different.
+/// the old file whole. src and dst may be the same path or different. A link at
+/// `dst_path` is followed, so the file it leads to changes and the link stays;
+/// whether it may lead there is for the caller to check.
 ///
 /// # Errors
 ///
@@ -102,7 +104,13 @@ where
     f(&mut assets)?;
 
     let text = write_world_jsonl(&assets)?;
-    concinnity_host::store::atomic::replace(dst_path, |out| {
+    // The rename would put the new file in a link's place.
+    let dst = if dst_path.is_symlink() {
+        dst_path.canonicalize()?
+    } else {
+        dst_path.to_path_buf()
+    };
+    concinnity_host::store::atomic::replace(&dst, |out| {
         std::io::Write::write_all(out, text.as_bytes())
     })
 }
@@ -240,6 +248,23 @@ mod tests {
         let parsed = parse_world_jsonl(&content).unwrap();
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[1]["args"]["$id"], "b");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn patch_world_jsonl_to_changes_the_file_a_link_leads_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.jsonl");
+        let link = dir.path().join("link.jsonl");
+        std::fs::write(&real, "[\"Window\",{}]\n").unwrap();
+        std::os::unix::fs::symlink("real.jsonl", &link).unwrap();
+        patch_world_jsonl_to(&link, &link, |assets| {
+            assets.clear();
+            Ok(())
+        })
+        .unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap().trim(), "");
     }
 
     #[test]
