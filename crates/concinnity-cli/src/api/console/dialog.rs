@@ -264,7 +264,12 @@ fn tools() -> Vec<Tool> {
 }
 
 // Why this machine has no desktop to show a dialog on, where it can tell.
+// Without one, zenity and kdialog exit as they do when cancelled.
 #[cfg(all(unix, not(target_os = "macos")))]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the display servers a desktop session runs are published as environment variables"
+)]
 fn no_desktop() -> Option<String> {
     let shown = ["DISPLAY", "WAYLAND_DISPLAY"]
         .iter()
