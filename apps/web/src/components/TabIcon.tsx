@@ -11,6 +11,8 @@ const PATHS: Record<string, string> = {
   export: "M8 10V2M5 5l3-3 3 3M2 10v4h12v-4",
   // A box.
   tools: "M8 2l6 3v6l-6 3-6-3V5zM2 5l6 3 6-3M8 8v6",
+  // A folder.
+  folders: "M2 4.5V12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3.5H3a1 1 0 0 0-1 1z",
 };
 
 export function TabIcon({ tab }: { tab: string }) {

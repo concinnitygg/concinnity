@@ -6,6 +6,7 @@ import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } 
 import { callTool, rpc } from "../api/client";
 import { follow, type Link } from "../api/events";
 import { FeedContext, type ServerInfo } from "./context";
+import type { Folder } from "./folders";
 import { EMPTY, reduce, type Patch, type SessionStatus } from "./feed";
 import type { RunView } from "./agent";
 import { readKnown } from "./known";
@@ -33,7 +34,7 @@ export function FeedProvider({ children }: { children: ReactNode }) {
         setServer(await rpc<ServerInfo>("server/info"));
         await know(async () => {
           const [projects, settings, status] = await Promise.all([
-            rpc<string[]>("projects/list"),
+            rpc<Folder[]>("projects/list"),
             rpc<{ values: Record<string, unknown> }>("settings/get"),
             callTool("session-status"),
           ]);

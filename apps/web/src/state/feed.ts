@@ -9,6 +9,7 @@
 // before another of the same kind that has been folded in is dropped.
 
 import { foldRuns, type RunView, type Runs } from "./agent";
+import type { Folder } from "./folders";
 
 export interface LoggedError {
   key: string;
@@ -66,7 +67,7 @@ export type EventBody =
   | { kind: "session"; status: SessionStatus }
   | { kind: "log"; level: string; target: string; message: string; at: number }
   | { kind: "settings"; values: Record<string, unknown> }
-  | { kind: "projects"; folders: string[] }
+  | { kind: "projects"; folders: Folder[] }
   | ({ kind: "status" } & Omit<StatusLine, "seq">)
   | ({ kind: "agent" } & RunView);
 
@@ -103,7 +104,7 @@ export interface FeedState {
   runStarts: Record<number, RunStart>;
   session: SessionStatus | null;
   settings: Record<string, unknown> | null;
-  projects: string[] | null;
+  projects: Folder[] | null;
   // The prompt's runs, from the feed and from `agent/status`.
   runs: Runs;
   // The feed's number as of what each of those last came from.

@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::api::agent::prompt::RunView;
+use crate::api::host::projects::Listed;
 use crate::status::State;
 
 /// One thing that happened.
@@ -24,7 +25,7 @@ pub(in crate::api) enum Event<'a> {
     /// The tool's settings changed.
     Settings { values: Value },
     /// The project folders sessions may open changed.
-    Projects { folders: &'a [String] },
+    Projects { folders: &'a [Listed] },
     /// A long task's status line, for people. Every line of one task carries
     /// its `run`.
     Status {

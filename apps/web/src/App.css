@@ -287,6 +287,250 @@ select:disabled {
   background: var(--accent-soft);
 }
 
+.topbar-start {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* The header's folder switcher and its menu. */
+
+.folder-menu {
+  position: relative;
+  min-width: 0;
+}
+
+.folder-menu-button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 320px;
+  padding: 5px 10px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.folder-menu-button.is-open {
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+}
+
+.folder-menu-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-menu-caret {
+  flex-shrink: 0;
+  color: var(--text-faint);
+}
+
+.folder-menu-list {
+  position: absolute;
+  z-index: 50;
+  top: calc(100% + 6px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  max-height: min(520px, calc(100vh - 80px));
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-small);
+  background: var(--glass-solid);
+  box-shadow: 0 24px 60px -20px var(--shadow);
+  font-size: 13px;
+}
+
+.folder-menu-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-weight: 400;
+  text-align: left;
+}
+
+.folder-menu-item:hover:not(:disabled),
+.folder-menu-item:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+  outline: none;
+}
+
+.folder-menu-item.is-open {
+  color: var(--text);
+}
+
+.folder-menu-check {
+  flex-shrink: 0;
+  width: 14px;
+  color: var(--accent);
+}
+
+.folder-menu-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.folder-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.folder-menu-parent {
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-menu-sep {
+  margin: 4px 0;
+  border-top: 1px solid var(--border);
+}
+
+.folder-menu-refused {
+  margin: 2px 8px 4px 28px;
+  color: var(--error);
+  font-size: 12.5px;
+}
+
+.folder-menu .pathbox {
+  margin: 2px 8px 6px 28px;
+}
+
+.folder-tag {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Where a folder's path is typed when no folder picker can show. */
+
+.pathbox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.pathbox-row {
+  display: flex;
+  gap: 6px;
+}
+
+.pathbox-row input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.button-accent:not(:disabled) {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.button-accent:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--accent-bright);
+}
+
+/* The Folders tab of the settings. */
+
+.folders {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.folders-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.folders-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.folders-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+}
+
+.folders-row + .folders-row {
+  border-top: 1px solid var(--border);
+}
+
+.folders-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.folders-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.folders-text .folders-path {
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folders-games {
+  flex-shrink: 0;
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+
+.folders-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 260px;
+  font-size: 12.5px;
+}
+
 /* Home: the cards in the middle, the system panel in the corner, and the prompt
    at the foot of the page, or in the middle while there are no cards. */
 

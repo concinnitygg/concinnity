@@ -1,11 +1,19 @@
 //! The project folders a session may open, so a client of the server cannot
 //! open any folder on this machine: the one the server started in, the ones the
 //! person listed in the tool's settings, and the folder each `cn mcp`
-//! that joined the server was started in.
+//! that joined the server was started in. Each has an id made from its path,
+//! which the page keys it by.
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use serde::Serialize;
+
+use crate::download::sha256_hex;
+
+// How many hex digits of the path's digest make a folder's id.
+const ID_DIGITS: usize = 12;
 
 /// Why sessions may open a folder. A folder stays while anything grants it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +41,49 @@ struct Known {
     folder: PathBuf,
     // The grants' bits.
     grants: u8,
+}
+
+impl Known {
+    fn has(&self, grant: Grant) -> bool {
+        self.grants & grant.bit() != 0
+    }
+
+    fn listed(&self) -> Listed {
+        let text =
+            |path: Option<&Path>| path.map_or(String::new(), |p| p.to_string_lossy().into_owned());
+        Listed {
+            id: id(&self.folder),
+            path: text(Some(&self.folder)),
+            name: text(self.folder.file_name().map(Path::new)),
+            parent: text(self.folder.parent()),
+            started: self.has(Grant::Start),
+            removable: self.grants == Grant::Settings.bit(),
+        }
+    }
+}
+
+/// A folder as the page lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(in crate::api) struct Listed {
+    /// The same for as long as the folder's path is, so the page keys the
+    /// folder by it and not by where it is.
+    pub(in crate::api) id: String,
+    pub(in crate::api) path: String,
+    pub(in crate::api) name: String,
+    /// The folder it is in, empty for a drive's top folder.
+    pub(in crate::api) parent: String,
+    /// The server started in it.
+    pub(in crate::api) started: bool,
+    /// Taking it out of the settings takes it off the list, as nothing else
+    /// grants it.
+    pub(in crate::api) removable: bool,
+}
+
+/// The id of the canonical `folder`.
+pub(in crate::api) fn id(folder: &Path) -> String {
+    let mut digest = sha256_hex(folder.as_os_str().as_encoded_bytes());
+    digest.truncate(ID_DIGITS);
+    digest
 }
 
 /// The folders a session may open, each canonical, shared by everything that
@@ -99,12 +150,28 @@ impl Projects {
             .collect()
     }
 
-    /// Hand `publish` the folders while no other change can come between, so
-    /// what each caller publishes follows the order of the changes.
-    pub(in crate::api) fn publish_with(&self, publish: impl FnOnce(&[&Path])) {
+    /// Every folder as the page lists it, in the order each was added.
+    pub(in crate::api) fn listed(&self) -> Vec<Listed> {
+        self.lock().iter().map(Known::listed).collect()
+    }
+
+    /// Hand `publish` the folders as the page lists them while no other change
+    /// can come between, so what each caller publishes follows the order of
+    /// the changes.
+    pub(in crate::api) fn publish_with(&self, publish: impl FnOnce(&[Listed])) {
         let known = self.lock();
-        let folders: Vec<&Path> = known.iter().map(|entry| entry.folder.as_path()).collect();
-        publish(&folders);
+        let listed: Vec<Listed> = known.iter().map(Known::listed).collect();
+        publish(&listed);
+    }
+
+    /// Whether the server started in `folder`, which then stays listed.
+    pub(in crate::api) fn started_in(&self, folder: &Path) -> bool {
+        let Ok(folder) = folder.canonicalize() else {
+            return false;
+        };
+        self.lock()
+            .iter()
+            .any(|entry| entry.folder == folder && entry.has(Grant::Start))
     }
 
     /// Whether a session may open `folder`: it is one of these, not a folder
@@ -213,5 +280,30 @@ mod tests {
         assert!(projects.admits(&dir.join("home")));
         assert!(projects.admits(&dir.join("joined")));
         assert_eq!(projects.folders().len(), 2);
+    }
+
+    #[test]
+    fn a_folder_is_listed_with_an_id_that_follows_its_path() {
+        let dir = TempTree::new();
+        for folder in ["home", "arena", "joined"] {
+            dir.write(&format!("{folder}/app.jsonl"), b"");
+        }
+        let projects = Projects::new([dir.join("home")]);
+        projects.add(&dir.join("arena"), Grant::Settings).unwrap();
+        projects.add(&dir.join("joined"), Grant::Client).unwrap();
+        projects.add(&dir.join("joined"), Grant::Settings).unwrap();
+        let listed = projects.listed();
+        let home = dir.join("home").canonicalize().unwrap();
+        assert_eq!(listed[0].name, "home");
+        assert_eq!(listed[0].path, home.to_string_lossy());
+        assert_eq!(listed[0].parent, home.parent().unwrap().to_string_lossy());
+        let flags: Vec<_> = listed.iter().map(|f| (f.started, f.removable)).collect();
+        assert_eq!(flags, [(true, false), (false, true), (false, false)]);
+        assert!(projects.started_in(&dir.join("home")));
+        assert!(!projects.started_in(&dir.join("arena")));
+
+        assert_eq!(listed[0].id, id(&home), "the same path, the same id");
+        assert_ne!(listed[0].id, listed[1].id);
+        assert_eq!(listed[0].id.len(), ID_DIGITS);
     }
 }

@@ -12,6 +12,9 @@ import {
   type FeedState,
   type StatusState,
 } from "./feed";
+import type { Folder } from "./folders";
+
+const ARENA: Folder = { id: "a1", path: "/work/arena", name: "arena", parent: "/work", started: true, removable: false };
 
 // `events` folded in, numbered from `first`.
 function fold(events: EventBody[], state: FeedState = EMPTY, first = 1): FeedState {
@@ -53,13 +56,13 @@ describe("reduce", () => {
       log("x"),
       { kind: "session", status: { open: true, world: "app.jsonl" } },
       { kind: "settings", values: { mcp: false } },
-      { kind: "projects", folders: ["/work/arena"] },
+      { kind: "projects", folders: [ARENA] },
     ]);
     const fresh = reduce(state, { type: "fresh" });
     expect(fresh.logs).toEqual([]);
     expect(fresh.session?.world).toBe("app.jsonl");
     expect(fresh.settings).toEqual({ mcp: false });
-    expect(fresh.projects).toEqual(["/work/arena"]);
+    expect(fresh.projects).toEqual([ARENA]);
   });
 });
 
@@ -147,9 +150,9 @@ describe("status", () => {
 describe("known", () => {
   it("never puts an older read over a newer event", () => {
     const set = fold([{ kind: "settings", values: { mcp: false } }], EMPTY, 5);
-    const stale = reduce(set, { type: "known", rev: 4, read: 1, patch: { settings: { mcp: true }, projects: ["/a"] } });
+    const stale = reduce(set, { type: "known", rev: 4, read: 1, patch: { settings: { mcp: true }, projects: [ARENA] } });
     expect(stale.settings).toEqual({ mcp: false });
-    expect(stale.projects).toEqual(["/a"]);
+    expect(stale.projects).toEqual([ARENA]);
     const current = reduce(set, { type: "known", rev: 5, read: 1, patch: { settings: { mcp: true } } });
     expect(current.settings).toEqual({ mcp: true });
   });
