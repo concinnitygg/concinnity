@@ -1,9 +1,9 @@
 {
   "name": "concinnity-apps",
   "private": true,
-  "workspaces": ["apps/*"],
+  "packageManager": "pnpm@12.30.1",
   "scripts": {
-    "check": "npm run check --workspaces",
-    "build": "npm run build --workspaces"
+    "check": "pnpm -r run check",
+    "build": "pnpm -r run build"
   }
 }
