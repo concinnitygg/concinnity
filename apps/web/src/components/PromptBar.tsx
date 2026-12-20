@@ -1,13 +1,11 @@
-// The home page's prompt bar: what to ask the agent, the project it
-// works in, the agent program and model it runs, why nothing can be sent when
-// that is so, and the files to add to
-// the project, picked or dropped onto it, with lines over it for the latest run
-// and the files on their way. Two glints run apart along its border once when
+// The home page's prompt bar: what to ask the agent, the agent program and
+// model it runs, why nothing can be sent when that is so, and the files to add
+// to the open project, picked or dropped onto it, with lines over it for the
+// latest run and the files on their way. Two glints run apart along its border once when
 // the page first loads.
 
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { accept, tally } from "../state/upload";
-import { baseName } from "../utils";
 import type { Pick } from "../views/useAgent";
 import type { Uploads } from "../views/useUpload";
 import { AgentPicker } from "./AgentPicker";
@@ -19,9 +17,6 @@ let shone = false;
 const LAST_GLINT = "glint-right";
 
 export function PromptBar({
-  folders,
-  folder,
-  onFolder,
   pick,
   blocked,
   busy,
@@ -30,9 +25,6 @@ export function PromptBar({
   uploadBlocked,
   children,
 }: {
-  folders: string[];
-  folder: string | null;
-  onFolder: (folder: string) => void;
   // What the prompt runs.
   pick: Pick;
   // Why nothing can be sent now, or null.
@@ -133,26 +125,6 @@ export function PromptBar({
               e.target.value = "";
             }}
           />
-          {folders.length > 1 ? (
-            <select
-              className="promptbar-folder"
-              aria-label="Project"
-              value={folder ?? ""}
-              onChange={(e) => onFolder(e.target.value)}
-            >
-              {folders.map((f) => (
-                <option key={f} value={f} title={f}>
-                  {baseName(f)}
-                </option>
-              ))}
-            </select>
-          ) : (
-            folder && (
-              <span className="promptbar-folder" title={folder}>
-                {baseName(folder)}
-              </span>
-            )
-          )}
           <AgentPicker pick={pick} />
           <span className={`promptbar-reason${blocked || dragging ? "" : " is-hint"}`} role="status">
             {blocked ?? (dragging ? "Drop to add the files to the project" : "Enter sends, Shift+Enter starts a line")}

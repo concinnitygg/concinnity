@@ -3057,7 +3057,23 @@ refused.
 `session-open` opens only a project the server knows: the folder it started in,
 the folders listed under `projects` in the tool's `concinnity/settings.json`, and
 any folder a bearer of the token names in its `Concinnity-Project` header, as
-each joining `cn mcp` names the folder it started in. Asked for the `demo`, it
+each joining `cn mcp` names the folder it started in. The page lists them
+(`projects/list`), each with an id made from its path that the page keys it by,
+and adds one by its path (`projects/add`) or through the system's own folder
+dialog, which `projects/pick` opens on the server's machine with its own tool
+(`osascript` on macOS, PowerShell on Windows, `zenity` or `kdialog` on Linux)
+and which says so when none can open, so the page asks for a path instead. The
+tool is guarded as a session's child is, so it ends with the server; on macOS a
+shell around `osascript` ends it once its stdin closes. One dialog is open at a
+time: a new pick closes the one before, whose call is answered as cancelled. A
+dialog stays open when the page that asked for it goes, until the person
+answers it or the server ends. Both calls refuse the home folder and the
+folders around it, a drive's top folder, a system folder (the system's Library
+in the home folder too, but not iCloud Drive or the cloud drives in it), a
+folder inside or around one already listed, and one the server cannot write
+to; one listed already is just opened. `projects/remove` takes a
+folder out of the settings and deletes nothing, and refuses the folder the
+server started in. Asked for the `demo`, it
 opens the application in the concinnitygg/demo repository instead, downloaded
 over HTTPS at the commit the build is pinned to and kept in `concinnity/demo` in
 the per-user directory. The page shows a card for each application in the

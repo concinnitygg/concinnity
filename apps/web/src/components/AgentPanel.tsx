@@ -10,15 +10,11 @@ import { PromptBar } from "./PromptBar";
 import { RunStatus } from "./RunStatus";
 
 export function AgentPanel({
-  folders,
   folder,
-  onFolder,
   onUploaded,
 }: {
-  // The project folders, and the one the prompt is for.
-  folders: string[];
+  // The project folder the prompt is for.
   folder: string | null;
-  onFolder: (folder: string) => void;
   // Called once a file was sent to the project.
   onUploaded: () => void;
 }) {
@@ -35,9 +31,6 @@ export function AgentPanel({
 
   return (
     <PromptBar
-      folders={folders}
-      folder={folder}
-      onFolder={onFolder}
       pick={agent.pick}
       blocked={waitFor(agent.blocked, uploads.busy)}
       busy={agent.busy}

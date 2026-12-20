@@ -1,11 +1,14 @@
-// The page: a bar with the brand and the settings, over the home view. The
-// settings have an address of their own and open in a dialog over the rest.
+// The page: a bar with the brand, the open folder and the settings, over the
+// home view. The settings have an address of their own, a tab's under it, and
+// open in a dialog over the rest.
 
 import { codeRefused, pageToken } from "./api/token";
 import { RouterProvider, useRouter } from "./router";
+import { FolderMenu } from "./components/FolderMenu";
 import { StatusBar } from "./components/StatusBar";
 import { useFeed } from "./state/context";
 import { FeedProvider } from "./state/FeedProvider";
+import { FolderProvider } from "./state/FolderProvider";
 import { HomeView } from "./views/HomeView";
 import { SettingsView } from "./views/SettingsView";
 import { useTheme } from "./views/useTheme";
@@ -20,7 +23,9 @@ export default function App() {
   return (
     <RouterProvider>
       <FeedProvider>
-        <Shell />
+        <FolderProvider>
+          <Shell />
+        </FolderProvider>
       </FeedProvider>
     </RouterProvider>
   );
@@ -34,10 +39,12 @@ function Shell() {
   return (
     <div className="app">
       <header className="topbar">
-        <a className="brand" href="/">
-          <img src="/favicon.svg" alt="" width={22} height={22} />
-          Concinnity
-        </a>
+        <div className="topbar-start">
+          <a className="brand" href="/" aria-label="Concinnity">
+            <img src="/favicon.svg" alt="" width={22} height={22} />
+          </a>
+          <FolderMenu />
+        </div>
         <nav className="nav">
           {LINKS.map((to) => (
             <a key={to.path} href={to.path} aria-current={within(path, to.path) ? "page" : undefined}>
@@ -48,7 +55,9 @@ function Shell() {
       </header>
       <HomeView />
       <StatusBar />
-      {path === SETTINGS && <SettingsView onClose={() => navigate("/")} />}
+      {within(path, SETTINGS) && (
+        <SettingsView tab={path.slice(SETTINGS.length + 1) || null} onClose={() => navigate("/")} />
+      )}
     </div>
   );
 }

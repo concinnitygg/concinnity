@@ -4,21 +4,19 @@
 // project. In a new project, with no application yet, the prompt is in the
 // middle.
 
-import { useState } from "react";
 import { AgentPanel } from "../components/AgentPanel";
 import { AppCards } from "../components/AppCards";
 import { HostPanel } from "../components/HostPanel";
 import { SessionPanel } from "../components/SessionPanel";
 import { useFeed } from "../state/context";
+import { useFolders } from "../state/folderContext";
 import { crashOutput, type SessionStatus } from "../state/feed";
 import { useApps } from "./useApps";
 import { useSession } from "./useSession";
 
 export function HomeView() {
-  const { state, server } = useFeed();
-  const folders = state.projects ?? (server ? [server.folder] : []);
-  const [chosen, setChosen] = useState<string | null>(null);
-  const folder = chosen && folders.includes(chosen) ? chosen : (server?.folder ?? folders[0] ?? null);
+  const { state } = useFeed();
+  const folder = useFolders().open?.path ?? null;
   const { apps, layout, reread } = useApps(folder);
   const control = useSession();
 
@@ -29,7 +27,7 @@ export function HomeView() {
         {folder && <AppCards folder={folder} apps={apps} control={control} />}
       </div>
       <div className="dock">
-        <AgentPanel folders={folders} folder={folder} onFolder={setChosen} onUploaded={reread} />
+        <AgentPanel folder={folder} onUploaded={reread} />
       </div>
       <div className="side">
         <SessionPanel control={control} />
