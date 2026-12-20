@@ -582,7 +582,7 @@ fn hash_file(file: &Path) -> io::Result<String> {
 }
 
 /// `bytes` as lowercase hex.
-pub(super) fn hex(bytes: &[u8]) -> String {
+pub(in crate::api) fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut text = String::with_capacity(bytes.len() * 2);
     for byte in bytes {

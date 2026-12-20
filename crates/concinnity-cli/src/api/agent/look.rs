@@ -6,19 +6,18 @@
 //! look one at a time.
 
 use std::collections::HashSet;
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use concinnity_engine::bake::texture::downscale_rgba;
 use concinnity_host::scratch::Scratch;
 use serde_json::{Value, json};
 
 use super::claim::Claim;
 use super::sessions::Sessions;
 use super::stage::{self, Stage};
+use crate::api::picture;
 
 /// How many looks one task gets.
 pub(super) const LOOKS: u32 = 3;
@@ -417,7 +416,7 @@ impl Looker<'_> {
             .ask("screenshot", json!({ "path": file.path() }))?;
         let shot = std::fs::read(file.path())
             .map_err(|e| format!("the picture could not be read: {e}"))?;
-        shrink(&shot)
+        picture::shrink(&shot, WIDTH)
     }
 }
 
@@ -450,31 +449,6 @@ fn listed(names: &[String]) -> String {
         0 => shown,
         more => format!("{shown} and {more} more"),
     }
-}
-
-// The PNG `bytes`, no wider than a look's pictures: a window on a dense
-// display draws more pixels than it was asked for.
-fn shrink(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let bad = |e: &dyn std::fmt::Display| format!("the picture could not be read: {e}");
-    let mut decoder = png::Decoder::new(Cursor::new(bytes));
-    decoder.set_transformations(png::Transformations::ALPHA | png::Transformations::STRIP_16);
-    let mut reader = decoder.read_info().map_err(|e| bad(&e))?;
-    let size = reader.output_buffer_size().ok_or_else(|| bad(&"size"))?;
-    let mut pixels = vec![0; size];
-    let info = reader.next_frame(&mut pixels).map_err(|e| bad(&e))?;
-    if info.width.max(info.height) <= WIDTH || info.color_type != png::ColorType::Rgba {
-        return Ok(bytes.to_vec());
-    }
-    let (width, height, pixels) = downscale_rgba(info.width, info.height, pixels, WIDTH);
-    let mut out = Vec::new();
-    let mut encoder = png::Encoder::new(&mut out, width, height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder
-        .write_header()
-        .and_then(|mut writer| writer.write_image_data(&pixels))
-        .map_err(|e| bad(&e))?;
-    Ok(out)
 }
 
 #[cfg(test)]

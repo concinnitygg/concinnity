@@ -188,6 +188,7 @@ impl Methods for Console {
             "projects/remove" => self.remove_project(params),
             "apps/list" => apps::list(&self.projects, params),
             "apps/preview" => apps::preview(&self.projects, params),
+            "apps/capture" => apps::capture(&self.projects, self.agents.sessions(), params),
             "upload/clashes" => super::upload::clashes(&self.projects, params),
             "upload/extensions" => Ok(json!(crate::authoring::EXTENSIONS)),
             _ => return self.agents.answer(method, params),
