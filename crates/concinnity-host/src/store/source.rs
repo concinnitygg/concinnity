@@ -27,6 +27,8 @@ pub const TOOL_SETTINGS_FILE: &str = "settings.json";
 /// keeps the pictures on its application cards in, which marks nothing by
 /// itself.
 pub const TOOL_THUMBNAILS_DIR: &str = "thumbnails";
+
+/// The folder in a project's [`LIBRARY_MARKER`] directory the server's page
 /// keeps the applications archived out of the project in, which marks nothing
 /// by itself.
 pub const TOOL_ARCHIVE_DIR: &str = "archive";

@@ -3090,18 +3090,19 @@ application, shrinks the picture to 640 pixels on its long edge and keeps it in
 `.concinnity/thumbnails/` under a hash of the file's name, a folder its own
 `.gitignore` keeps out of version control. Neither that folder
 nor `.concinnity/` may be a link, and a capture also removes the pictures of
-applications the project no longer has, touching only files with the names it
-gives. `apps/preview` falls back to it, and `apps/list` says which of the two a
-card shows. Each play takes the picture again, so the card follows the
-application as it changes. A card's menu archives its
+applications that are no longer in the project or its archive, touching only
+files with the names it gives. `apps/preview` falls back to it, and `apps/list`
+says which of the two a card shows. Each play takes the picture again, so the
+card follows the application as it changes. A card's menu archives its
 application (`apps/archive`): its file, and that file alone, moves to the same
 path under the project's `.concinnity/archive`, where no command finds it; the
 page lists those apart (`apps/archived`) and puts one back (`apps/restore`).
 The menu also moves the file, from the project or the archive, to the system's
-trash (`apps/delete`). Each change is refused while a prompt runs in the
-project or an upload lands. A session's status carries the `project` and the
-`app` or `file` it was asked to open, from its start until its end is read, so
-the page knows which card it is on.
+trash (`apps/delete`), and removes the picture taken of it unless an application
+at that path in the project or its archive still uses it. Each change is refused
+while a prompt runs in the project or an upload lands. A session's status
+carries the `project` and the `app` or `file` it was asked to open, from its
+start until its end is read, so the page knows which card it is on.
 
 The [tool's settings](../user/settings.md) are in that file, or the one
 `--settings` names, and a project's own are in its `.concinnity/settings.json`,

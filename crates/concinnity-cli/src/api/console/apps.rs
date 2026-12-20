@@ -121,6 +121,21 @@ pub(super) fn delete(
         if archived {
             prune_archive(&archive_dir(&root), &app.path);
         }
+        // An application archived from the same path, or one now at the path an
+        // archived one came from, shares the picture: it stays for that one.
+        let name = if archived {
+            named(&archive_dir(&root), &app.path)
+        } else {
+            named(&root, &app.path)
+        };
+        let other = if archived {
+            app_at(&root, &name)
+        } else {
+            app_at(&archive_dir(&root), &name)
+        };
+        if other.is_none() {
+            forget_picture(&root, &name);
+        }
         Ok(())
     })?;
     Ok(json!({ "file": file }))
@@ -418,9 +433,20 @@ fn keep(root: &Path, file: &str, png: &[u8]) -> io::Result<()> {
     atomic::replace(&folder.join(picture_name(file)), |out| out.write_all(png))
 }
 
+// Remove the picture kept of the application that was in `file` in the project
+// at `root`, once its file has gone to the trash.
+fn forget_picture(root: &Path, file: &str) {
+    if let Some(shot) = kept(root, file)
+        && let Err(e) = std::fs::remove_file(&shot)
+    {
+        tracing::debug!("{} was not removed: {e}", shot.display());
+    }
+}
+
 // Remove the pictures kept for applications the project at `root` no longer
-// has, as one renamed or deleted leaves behind. Only the tools' own pictures
-// are removed: files of their own with the names they give.
+// has in it or in its archive, as one renamed or deleted leaves behind. Only
+// the tools' own pictures are removed: files of their own with the names they
+// give.
 fn prune(root: &Path) {
     let Ok(folder) = pictures(root, false) else {
         return;
@@ -428,9 +454,20 @@ fn prune(root: &Path) {
     let Ok(entries) = std::fs::read_dir(&folder) else {
         return;
     };
+    let archive = archive_dir(root);
+    let archived = if stays_under(root, &archive).is_ok() {
+        apps_under(&archive)
+    } else {
+        Vec::new()
+    };
     let current: Vec<String> = apps_under(root)
         .iter()
         .map(|app| picture_name(&named(root, &app.path)))
+        .chain(
+            archived
+                .iter()
+                .map(|app| picture_name(&named(&archive, &app.path))),
+        )
         .collect();
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -1015,5 +1052,43 @@ mod tests {
             Value::Null,
             "nothing through the link is taken for a picture"
         );
+    }
+
+    // An archived application keeps its picture for when it is restored; one
+    // moved to the trash takes its picture with it.
+    #[test]
+    fn a_picture_stays_with_an_archived_application_and_goes_with_a_trashed_one() {
+        let tree = TempTree::new();
+        tree.write("arena.jsonl", app("Arena", ""));
+        tree.write("garden.jsonl", app("Garden", ""));
+        let projects = Projects::new([tree.path().to_path_buf()]);
+        let agents = agents(&projects);
+        let root = tree.path().canonicalize().unwrap();
+        for file in ["arena.jsonl", "garden.jsonl"] {
+            keep(&root, file, PNG).unwrap();
+        }
+        archive(&projects, &agents, &asked(&tree, "arena.jsonl")).unwrap();
+        prune(&root);
+        assert!(
+            kept(&root, "arena.jsonl").is_some(),
+            "the archived one keeps it"
+        );
+        let trash = |params: &Value| {
+            delete(&projects, &agents, params, |path| {
+                std::fs::remove_file(path).map_err(|e| e.to_string())
+            })
+        };
+        trash(&asked(&tree, "garden.jsonl")).unwrap();
+        assert!(kept(&root, "garden.jsonl").is_none());
+        tree.write("arena.jsonl", app("Arena 2", ""));
+        let mut params = asked(&tree, "arena.jsonl");
+        params["archived"] = json!(true);
+        trash(&params).unwrap();
+        assert!(
+            kept(&root, "arena.jsonl").is_some(),
+            "the new one at that path keeps it"
+        );
+        trash(&asked(&tree, "arena.jsonl")).unwrap();
+        assert!(kept(&root, "arena.jsonl").is_none());
     }
 }
