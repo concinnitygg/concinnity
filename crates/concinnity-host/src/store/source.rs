@@ -16,7 +16,7 @@ use std::path::{Component, Path, PathBuf};
 
 /// The directory whose presence marks its parent as a library root, unless all
 /// it holds is what the tools keep there for the project: its
-/// [`TOOL_SETTINGS_FILE`] and its [`TOOL_ARCHIVE_DIR`].
+/// [`TOOL_SETTINGS_FILE`], its [`TOOL_THUMBNAILS_DIR`] and its [`TOOL_ARCHIVE_DIR`].
 pub const LIBRARY_MARKER: &str = ".concinnity";
 
 /// The file in a project's [`LIBRARY_MARKER`] directory its settings for the
@@ -24,6 +24,9 @@ pub const LIBRARY_MARKER: &str = ".concinnity";
 pub const TOOL_SETTINGS_FILE: &str = "settings.json";
 
 /// The folder in a project's [`LIBRARY_MARKER`] directory the server's page
+/// keeps the pictures on its application cards in, which marks nothing by
+/// itself.
+pub const TOOL_THUMBNAILS_DIR: &str = "thumbnails";
 /// keeps the applications archived out of the project in, which marks nothing
 /// by itself.
 pub const TOOL_ARCHIVE_DIR: &str = "archive";
@@ -42,8 +45,8 @@ pub fn marked_root(file: &Path, within: &Path) -> Option<PathBuf> {
 
 // Whether `marker` is a directory that marks its parent: one that holds
 // something besides what the tools keep there for the project, or nothing at
-// all. So giving a project settings, or archiving one of its applications,
-// never changes what its files name.
+// all. So giving a project settings, playing it from the page, or archiving
+// one of its applications, never changes what its files name.
 fn marks(marker: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(marker) else {
         return marker.is_dir();
@@ -53,8 +56,11 @@ fn marks(marker: &Path) -> bool {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         // The settings, or a copy of them on its way to replacing them, and
-        // the archived applications.
-        if !(name.starts_with(TOOL_SETTINGS_FILE) || name == TOOL_ARCHIVE_DIR) {
+        // the cards' pictures and the archived applications.
+        if !(name.starts_with(TOOL_SETTINGS_FILE)
+            || name == TOOL_THUMBNAILS_DIR
+            || name == TOOL_ARCHIVE_DIR)
+        {
             return true;
         }
         tools = true;
@@ -246,9 +252,10 @@ mod tests {
         );
     }
 
-    // A project's settings and its archived applications sit in the marker
-    // directory and mark nothing, so a file resolves the same before and after
-    // a project is given settings or one of its applications is archived.
+    // A project's settings, its cards' pictures and its archived applications
+    // sit in the marker directory and mark nothing, so a file resolves the same
+    // before and after a project is given settings, played from the page or has
+    // one of its applications archived.
     #[test]
     fn what_the_tools_keep_alone_does_not_mark_a_library_root() {
         let dir = tempfile::tempdir().unwrap();
@@ -261,10 +268,16 @@ mod tests {
         let marker = project.join(LIBRARY_MARKER);
         std::fs::write(marker.join(TOOL_SETTINGS_FILE), b"{}").unwrap();
         assert_eq!(root(), None);
+        std::fs::create_dir(marker.join(TOOL_THUMBNAILS_DIR)).unwrap();
+        assert_eq!(root(), None);
         std::fs::create_dir(marker.join(TOOL_ARCHIVE_DIR)).unwrap();
         assert_eq!(root(), None);
         std::fs::remove_file(marker.join(TOOL_SETTINGS_FILE)).unwrap();
-        assert_eq!(root(), None, "the archive alone marks nothing either");
+        assert_eq!(
+            root(),
+            None,
+            "the pictures and the archive alone mark nothing either"
+        );
         std::fs::write(marker.join(".gitkeep"), b"").unwrap();
         assert_eq!(root(), Some(normalized(project)));
     }

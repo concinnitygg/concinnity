@@ -40,6 +40,7 @@ export function AgentPanel({
       onFolder={onFolder}
       pick={agent.pick}
       blocked={waitFor(agent.blocked, uploads.busy)}
+      hushed={agent.hushed}
       busy={agent.busy}
       onSend={agent.prompt}
       uploads={uploads}

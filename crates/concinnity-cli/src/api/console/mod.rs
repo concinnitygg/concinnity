@@ -192,6 +192,7 @@ impl Methods for Console {
             "apps/archive" => apps::archive(&self.projects, &self.agents, params),
             "apps/archived" => apps::archived(&self.projects, params),
             "apps/restore" => apps::restore(&self.projects, &self.agents, params),
+            "apps/capture" => apps::capture(&self.projects, self.agents.sessions(), params),
             "upload/clashes" => super::upload::clashes(&self.projects, params),
             "upload/extensions" => Ok(json!(crate::authoring::EXTENSIONS)),
             _ => return self.agents.answer(method, params),

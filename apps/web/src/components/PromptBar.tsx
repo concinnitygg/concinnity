@@ -24,6 +24,7 @@ export function PromptBar({
   onFolder,
   pick,
   blocked,
+  hushed,
   busy,
   onSend,
   uploads,
@@ -37,6 +38,8 @@ export function PromptBar({
   pick: Pick;
   // Why nothing can be sent now, or null.
   blocked: string | null;
+  // Whether to show the usual hint in place of `blocked`, which is too new to say.
+  hushed: boolean;
   // Whether a call is in flight.
   busy: boolean;
   // Send the prompt; true when it went.
@@ -55,6 +58,7 @@ export function PromptBar({
     shone = true;
   }, []);
 
+  const reason = hushed ? null : blocked;
   const canSend = !busy && blocked === null && text.trim() !== "";
   const canUpload = uploadBlocked === null && !uploads.busy;
 
@@ -154,8 +158,8 @@ export function PromptBar({
             )
           )}
           <AgentPicker pick={pick} />
-          <span className={`promptbar-reason${blocked || dragging ? "" : " is-hint"}`} role="status">
-            {blocked ?? (dragging ? "Drop to add the files to the project" : "Enter sends, Shift+Enter starts a line")}
+          <span className={`promptbar-reason${reason || dragging ? "" : " is-hint"}`} role="status">
+            {reason ?? (dragging ? "Drop to add the files to the project" : "Enter sends, Shift+Enter starts a line")}
           </span>
           <button
             type="button"
