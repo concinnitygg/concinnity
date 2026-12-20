@@ -1,3 +1,5 @@
+use std::io::Cursor;
+
 use concinnity_testing::{TempTree, fixtures};
 use serde_json::Map;
 

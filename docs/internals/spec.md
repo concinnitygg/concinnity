@@ -403,7 +403,8 @@ the nearest directory at or above it, and no higher than the project root,
 holding a `.concinnity/` directory, and otherwise the project root (the content
 root of section 8, which the CLI takes from the directory it runs in). A
 `.concinnity/` that holds nothing but a project's `settings.json` (section 8)
-marks no root, so giving a project settings changes no path. An
+and the pictures the server's page takes for its cards (`thumbnails/`, 26.2)
+marks no root, so giving a project settings or playing it changes no path. An
 included file takes its own root the same way, falling back to the root of the
 file that included it.
 
@@ -781,7 +782,7 @@ scatters state beside whatever directory it was launched from.
 
 | Host        | Root                                                                                                                                                                                                       |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Development | The CLI roots the project at the directory it was run from, so the `.jsonl` files sit beside the source that authored them, and keeps the build, writable, and cache roots there too. `.concinnity/` in that directory is reserved for the project's [`settings.json`](../user/settings.md) and the worlds it writes to [preview an agent's work](agent.md#preview-and-look), and holds no build or runtime output; unless the settings are all it holds, it also marks the directory as the root a file's paths resolve against (5.3). With no `-f`, a command uses the application under that directory (5.1). |
+| Development | The CLI roots the project at the directory it was run from, so the `.jsonl` files sit beside the source that authored them, and keeps the build, writable, and cache roots there too. `.concinnity/` in that directory is reserved for the project's [`settings.json`](../user/settings.md), the worlds it writes to [preview an agent's work](agent.md#preview-and-look) and the pictures the server's page takes for its application cards (`thumbnails/`, 26.2), and holds no build or runtime output; unless the settings and the pictures are all it holds, it also marks the directory as the root a file's paths resolve against (5.3). With no `-f`, a command uses the application under that directory (5.1). |
 | Shipped     | The player installs the directory beside its own executable (or `Contents/Resources` inside a macOS bundle).                                                                                               |
 | Embedded    | A world loaded from a blob path anchors the tree beside that blob, stepping out of a directory named `data`. A host that names its own directory overrides that.                                          |
 
@@ -3063,9 +3064,20 @@ over HTTPS at the commit the build is pinned to and kept in `concinnity/demo` in
 the per-user directory. The page shows a card for each application in the
 project it is on (`apps/list`: every `.jsonl` file that declares an
 `AppConfig`), with the PNG its `preview` names (`apps/preview`), and plays or
-benchmarks it by name, or by file when two share a name. A session's status
-carries the `project` and the `app` or `file` it was asked to open, from its
-start until its end is read, so the page knows which card it is on.
+benchmarks it by name, or by file when two share a name. For an application
+that names no preview, the page takes a picture once its play has run a few
+seconds (`apps/capture`), never in a benchmark, which a picture would stall: the
+server screenshots the session, refusing one that is not playing that
+application, shrinks the picture to 640 pixels on its long edge and keeps it in
+`.concinnity/thumbnails/` under a hash of the file's name, a folder its own
+`.gitignore` keeps out of version control. Neither that folder
+nor `.concinnity/` may be a link, and a capture also removes the pictures of
+applications the project no longer has, touching only files with the names it
+gives. `apps/preview` falls back to it, and `apps/list` says which of the two a
+card shows. Each play takes the picture again, so the card follows the
+application as it changes. A session's status carries the `project` and the
+`app` or `file` it was asked to open, from its start until its end is read, so
+the page knows which card it is on.
 
 The [tool's settings](../user/settings.md) are in that file, or the one
 `--settings` names, and a project's own are in its `.concinnity/settings.json`,

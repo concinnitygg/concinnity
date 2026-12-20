@@ -4,6 +4,7 @@ import {
   appOf,
   appsRev,
   caption,
+  captureOf,
   endNote,
   missingNote,
   missingTool,
@@ -14,7 +15,7 @@ import {
   type App,
 } from "./apps";
 
-const app = (name: string, file: string): App => ({ name, file, preview: false });
+const app = (name: string, file: string): App => ({ name, file, preview: null });
 const ARENA = app("Arena", "arena.jsonl");
 const GARDEN = app("Garden", "apps/garden.jsonl");
 const APPS = [GARDEN, ARENA];
@@ -47,6 +48,24 @@ describe("appOf", () => {
     expect(on({ demo: true, app: "Arena" })).toBeNull();
     expect(on({ look: true, file: "arena.jsonl" })).toBeNull();
     expect(appOf(null, "/work", APPS)).toBeNull();
+  });
+});
+
+describe("captureOf", () => {
+  const playing = { open: true, play: true, pid: 7 };
+
+  it("takes a picture from a session that plays an application with no preview", () => {
+    expect(captureOf(ARENA, "running", playing)).toBe(7);
+    expect(captureOf({ ...ARENA, preview: "captured" }, "running", playing)).toBe(7);
+  });
+
+  it("takes none of one that names a preview, before it plays, or of a benchmark", () => {
+    expect(captureOf({ ...ARENA, preview: "named" }, "running", playing)).toBeNull();
+    expect(captureOf(ARENA, "starting", playing)).toBeNull();
+    expect(captureOf(ARENA, "not_responding", playing)).toBeNull();
+    expect(captureOf(ARENA, "running", { ...playing, play: false })).toBeNull();
+    expect(captureOf(ARENA, "running", { ...playing, bench: true })).toBeNull();
+    expect(captureOf(ARENA, "running", null)).toBeNull();
   });
 });
 

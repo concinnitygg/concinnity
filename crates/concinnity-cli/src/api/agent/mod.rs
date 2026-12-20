@@ -79,6 +79,8 @@ use scope::Scope;
 use sessions::Sessions;
 use tools::{AgentCalls, Runs, Told};
 
+pub(in crate::api) use journal::hex;
+
 /// The path the agent reaches its tools at.
 pub(in crate::api) const AGENT_PATH: &str = "/agent";
 
@@ -260,6 +262,11 @@ impl Agents {
             looks: Looks::default(),
             cooking: Arc::default(),
         }))
+    }
+
+    /// The host's sessions, as the page reaches them.
+    pub(in crate::api) fn sessions(&self) -> &Sessions {
+        &self.0.sessions
     }
 
     /// The server is stopping: stop the live run, and end its cook now, which

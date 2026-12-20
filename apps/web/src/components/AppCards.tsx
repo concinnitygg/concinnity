@@ -1,9 +1,10 @@
-// A card for each application in the project: its preview image, its name, how
-// its session goes, and the buttons that play and benchmark it, or download a
-// tool it lacks. What runs is stopped beside the system panel.
+// A card for each application in the project: its picture, its name, how its
+// session goes, and the buttons that play and benchmark it, or download a tool
+// it lacks. What runs is stopped beside the system panel.
 
 import { useRpc } from "../api/useRpc";
 import { appOf, caption, missingNote, phaseOf, startBlocked, type App, type Mode } from "../state/apps";
+import { pictureKey, useCaptures } from "../views/useCaptures";
 import type { SessionControl } from "../views/useSession";
 
 // What the benchmark button says when pointed at.
@@ -11,8 +12,10 @@ const BENCH_HINT = "Runs the benchmark. The frame report prints where cn runs.";
 
 export function AppCards({ folder, apps, control }: { folder: string; apps: App[]; control: SessionControl }) {
   const { session, busy, starting, missing, downloading } = control;
-  if (apps.length === 0) return null;
   const on = starting ? (starting.folder === folder ? starting.file : null) : appOf(session, folder, apps);
+  const playing = apps.find((app) => app.file === on) ?? null;
+  const shots = useCaptures(folder, playing, phaseOf(session, busy), session);
+  if (apps.length === 0) return null;
   const blocked = downloading ? "A tool is installing" : startBlocked(session, busy);
 
   return (
@@ -36,7 +39,7 @@ export function AppCards({ folder, apps, control }: { folder: string; apps: App[
         return (
           <article key={app.file} className={`appcard is-${phase}`} aria-label={app.name}>
             <div className="appcard-art" aria-hidden="true">
-              {app.preview && <Preview folder={folder} file={app.file} />}
+              <Picture folder={folder} app={app} shot={shots[pictureKey(folder, app.file)]} />
             </div>
             <div className="appcard-text">
               <h2 title={app.name}>{app.name}</h2>
@@ -69,8 +72,18 @@ export function AppCards({ folder, apps, control }: { folder: string; apps: App[
   );
 }
 
-// The image the application names. One that cannot be read leaves plain art.
-function Preview({ folder, file }: { folder: string; file: string }) {
+// The card's picture: one taken since the page loaded, else the one the server
+// has. One that cannot be read leaves plain art.
+function Picture({ folder, app, shot }: { folder: string; app: App; shot: string | undefined }) {
+  if (shot) return <Png data={shot} />;
+  return app.preview ? <Kept folder={folder} file={app.file} /> : null;
+}
+
+function Kept({ folder, file }: { folder: string; file: string }) {
   const { data } = useRpc<{ png: string | null }>("apps/preview", { folder, file });
-  return data?.png ? <img src={`data:image/png;base64,${data.png}`} alt="" /> : null;
+  return data?.png ? <Png data={data.png} /> : null;
+}
+
+function Png({ data }: { data: string }) {
+  return <img src={`data:image/png;base64,${data}`} alt="" />;
 }

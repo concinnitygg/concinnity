@@ -41,6 +41,7 @@
 //   feed       what the page is told as it happens
 //   agent      the page's prompt: one agent's run, its tools and its undo
 //   upload     files the page uploads into a project and adds to it
+//   picture    pictures a session draws, made small to send on
 //   instance   `cn serve` and `cn mcp`: the host with its transports
 pub(crate) mod agent;
 mod call;
@@ -52,6 +53,7 @@ mod hook;
 pub(crate) mod host;
 mod instance;
 mod memory;
+mod picture;
 mod queue;
 mod router;
 pub(crate) mod state;

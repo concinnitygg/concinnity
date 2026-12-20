@@ -1,5 +1,6 @@
-//! The host's sessions as the prompt's agents and the page's previews reach
-//! them: the calls the page itself makes, with each answer read back.
+//! The host's sessions as the prompt's agents, the page's previews and its
+//! application cards reach them: the calls the page itself makes, with each
+//! answer read back.
 
 use std::sync::Arc;
 use std::sync::mpsc::channel;
@@ -54,7 +55,7 @@ impl Sessions {
     /// # Errors
     ///
     /// Why the call failed, or that the host is gone.
-    pub(super) fn ask(&self, name: &str, arguments: Value) -> Result<Value, String> {
+    pub(in crate::api) fn ask(&self, name: &str, arguments: Value) -> Result<Value, String> {
         ask(self.page.as_ref(), name, arguments)
     }
 

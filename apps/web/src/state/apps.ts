@@ -13,8 +13,9 @@ export interface App {
   name: string;
   // The file that declares it, as the project names it.
   file: string;
-  // Whether it names a preview image.
-  preview: boolean;
+  // Where its card's picture comes from: the preview image it names, one the
+  // page took while it played, or neither.
+  preview: "named" | "captured" | null;
 }
 
 // How a card runs its application: for a person to play, or through its
@@ -46,6 +47,15 @@ export function phaseOf(session: SessionStatus | null, busy: Busy): Phase {
     default:
       return "running";
   }
+}
+
+// The session, and the process it runs in, from which the page takes a picture
+// for the card of `app`, which `phase` says how it goes, or null when it takes
+// none: one the card started and that plays, not a benchmark a picture would
+// stall, for an application that names no preview of its own.
+export function captureOf(app: App, phase: Phase, session: SessionStatus | null): number | null {
+  if (app.preview === "named" || phase !== "running" || !session?.play || session.bench) return null;
+  return session.pid ?? null;
 }
 
 // What tells `session-open` to run `app`, one of `apps`: its name, or its file
