@@ -1,17 +1,20 @@
 //! The demo: the application in the concinnitygg/demo repository, downloaded
 //! at the commit this build is pinned to and kept in the tool's per-user
-//! folder, where a session opens it as it does any project.
+//! folder, where a session opens it as it does any project. The repository
+//! holds the application at its top, so its archive is unpacked into the
+//! folder's assets folder, which is where a project's files are read.
 
 use std::io;
 use std::path::{Path, PathBuf};
-
-use concinnity_cook::authoring::world::APP_JSONL;
 
 use crate::status::{DownloadLines, Reporter};
 use crate::{download, per_user, vendor};
 
 /// The commit of the demo this build plays.
 const COMMIT: &str = "cb535b0ed9c68f1de36f204d14c5cc52d633f6a4";
+
+// The demo's application, at the top of the repository's archive.
+const APP: &str = "app.jsonl";
 
 // The file in the demo's folder that names the commit the folder holds.
 const MARKER: &str = ".commit";
@@ -38,9 +41,9 @@ pub(crate) fn fetch(status: &Reporter) -> io::Result<PathBuf> {
     Ok(folder)
 }
 
-// Fill `folder` with the pinned commit, downloaded with `get`, unless it holds
-// it already. A folder that holds another commit is replaced whole, with what
-// was cooked from it.
+// Fill the assets folder of `folder` with the pinned commit, downloaded with
+// `get`, unless it holds it already. A folder that holds anything else is
+// replaced whole.
 fn fetch_into(folder: &Path, get: impl FnOnce(&str) -> io::Result<Vec<u8>>) -> io::Result<()> {
     // Held until the folder is whole, so a process that fetches meanwhile
     // waits and then finds it, rather than unpacking over this one.
@@ -50,13 +53,18 @@ fn fetch_into(folder: &Path, get: impl FnOnce(&str) -> io::Result<Vec<u8>>) -> i
     }
     let url = format!("https://github.com/concinnitygg/demo/archive/{COMMIT}.tar.gz");
     let archive = get(&url)?;
-    vendor::unpack(&archive, &url, APP_JSONL, folder, None).map_err(io::Error::other)?;
+    match std::fs::remove_dir_all(folder) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let assets = crate::project::assets_of(folder);
+    vendor::unpack(&archive, &url, APP, &assets, None).map_err(io::Error::other)?;
     std::fs::write(folder.join(MARKER), COMMIT)
 }
 
 fn fetched(folder: &Path) -> bool {
     std::fs::read_to_string(folder.join(MARKER)).is_ok_and(|commit| commit == COMMIT)
-        && folder.join(APP_JSONL).is_file()
+        && crate::project::assets_of(folder).join(APP).is_file()
 }
 
 #[cfg(test)]
@@ -87,7 +95,7 @@ mod tests {
         let mut asked = Vec::new();
         fetch_into(&folder, |url| {
             asked.push(url.to_string());
-            Ok(archive_of(&[(APP_JSONL, b"app"), (".gitignore", b"")]))
+            Ok(archive_of(&[(APP, b"app"), (".gitignore", b"")]))
         })
         .unwrap();
         assert_eq!(
@@ -96,7 +104,11 @@ mod tests {
                 "https://github.com/concinnitygg/demo/archive/{COMMIT}.tar.gz"
             )]
         );
-        assert_eq!(std::fs::read(folder.join(APP_JSONL)).unwrap(), b"app");
+        assert_eq!(
+            std::fs::read(folder.join("assets/app.jsonl")).unwrap(),
+            b"app"
+        );
+        assert!(!folder.join("app.jsonl").exists());
 
         fetch_into(&folder, |_| Err(io::Error::other("fetched again"))).unwrap();
     }
@@ -104,13 +116,16 @@ mod tests {
     #[test]
     fn a_folder_holding_another_commit_is_replaced() {
         let dir = TempTree::new();
-        dir.write("demo/app.jsonl", b"old");
+        dir.write("demo/assets/app.jsonl", b"old");
+        dir.write("demo/assets/gone.png", b"old");
         dir.write("demo/.commit", b"0000");
-        dir.write("demo/data/0", b"cooked from the old one");
         let folder = dir.join("demo");
-        fetch_into(&folder, |_| Ok(archive_of(&[(APP_JSONL, b"new")]))).unwrap();
-        assert_eq!(std::fs::read(folder.join(APP_JSONL)).unwrap(), b"new");
-        assert!(!folder.join("data").exists());
+        fetch_into(&folder, |_| Ok(archive_of(&[(APP, b"new")]))).unwrap();
+        assert_eq!(
+            std::fs::read(folder.join("assets/app.jsonl")).unwrap(),
+            b"new"
+        );
+        assert!(!folder.join("assets/gone.png").exists());
         assert!(fetched(&folder));
     }
 
@@ -132,7 +147,7 @@ mod tests {
             "it downloaded while another fetch held the lock"
         );
 
-        dir.write("demo/app.jsonl", b"app");
+        dir.write("demo/assets/app.jsonl", b"app");
         dir.write("demo/.commit", COMMIT.as_bytes());
         drop(held);
         waiting.join().unwrap().unwrap();

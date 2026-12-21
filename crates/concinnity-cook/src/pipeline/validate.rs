@@ -73,7 +73,7 @@ fn check_one(asset_type: &str, name: &str, args: &serde_json::Value) -> Result<(
 /// resolution, but stops short of compiling payloads: intended for fast
 /// server-side pre-deploy checks where shader compilation is not needed.
 /// `root` is the root every relative path resolves under; presets are looked
-/// up by name under its `assets/`.
+/// up by name under it.
 ///
 /// # Errors
 ///

@@ -9,7 +9,7 @@ use concinnity_testing::TempTree;
 use crate::files::{self, Version};
 
 // The world's file name in the project.
-const WORLD: &str = "world.jsonl";
+const WORLD: &str = "assets/world.jsonl";
 
 // A sphere ringed by a torus: the raymarched surface.
 const ORB: &str = "static const float3 ORB_CENTER = float3(-2.5, 1.2, 0.0);
@@ -80,8 +80,8 @@ const BULGE: f32 = 0.6;
 
 /// Write the world and its shaders into `project`, and return the world's path.
 pub(crate) fn write(project: &TempTree) -> PathBuf {
-    project.write("shaders/orb.hlsl", ORB);
-    project.write("shaders/haze.hlsl", HAZE);
+    project.write("assets/shaders/orb.hlsl", ORB);
+    project.write("assets/shaders/haze.hlsl", HAZE);
     files::write(project, Version::Initial);
     project.write(WORLD, format!("{}{SCENE}{}", files::ENTRIES, column()))
 }

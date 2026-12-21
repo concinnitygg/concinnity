@@ -1,5 +1,7 @@
-//! The applications under a project: each `.jsonl` file that declares an
-//! `AppConfig` of its own, and which one a command means.
+//! The applications of a project: each `.jsonl` file directly in its assets
+//! folder that declares an `AppConfig` of its own, and which one a command
+//! means. A file in a subfolder is what applications include, whatever it
+//! declares.
 
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -8,7 +10,7 @@ use concinnity_cook::authoring::registry::RegisteredType;
 use concinnity_cook::authoring::world::{declared_app_name, declared_app_preview};
 use concinnity_host::store::links::stay_in;
 
-use crate::command::data_files::{data_file, data_files, project_outputs};
+use crate::command::data_files::{top_data_file, top_data_files};
 
 /// One application: the name its `AppConfig` declares, the file declaring it,
 /// and the preview image it names, if any.
@@ -19,20 +21,20 @@ pub(crate) struct App {
     pub(crate) preview: Option<String>,
 }
 
-/// Every application under `root`, in path order. A file that cannot be read
-/// is not one; `check` reports it.
+/// Every application directly in the folder `root`, a project's assets
+/// folder, in path order. A file that cannot be read is not one; `check`
+/// reports it.
 pub(crate) fn apps_under(root: &Path) -> Vec<App> {
-    data_files(root, &project_outputs())
-        .files
+    top_data_files(root)
         .into_iter()
         .filter_map(read_app)
         .collect()
 }
 
-/// The application in the file the project at `root` names `file`, when it is
-/// one of [`apps_under`]'s. Reads that file alone.
+/// The application in the file `file` directly in `root`, when it is one of
+/// [`apps_under`]'s. Reads that file alone.
 pub(crate) fn app_at(root: &Path, file: &str) -> Option<App> {
-    read_app(data_file(root, file, &project_outputs())?)
+    read_app(top_data_file(root, file)?)
 }
 
 // The application the file at `path` declares.
@@ -128,11 +130,19 @@ pub(crate) fn stays_under(root: &Path, path: &Path) -> std::io::Result<()> {
 /// The error a command that needs an application reports when the project
 /// has none.
 pub(crate) fn no_application() -> Error {
-    Error::new(
-        ErrorKind::NotFound,
-        "no application found: start one in app.jsonl with `cn add`, declare an \
-         AppConfig in a .jsonl file, or name a file with `-f`",
-    )
+    let assets = crate::project::ASSETS_DIR;
+    let why = if crate::project::root_or_cwd().is_dir() {
+        format!(
+            "no application found in {assets}/: start one in {assets}/app.jsonl with `cn add`, \
+             declare an AppConfig in a .jsonl file directly in {assets}/, or name a file with `-f`"
+        )
+    } else {
+        format!(
+            "no {assets}/ folder here, which is where a project's applications are: start one \
+             in {assets}/app.jsonl with `cn add`, or name a file with `-f`"
+        )
+    };
+    Error::new(ErrorKind::NotFound, why)
 }
 
 #[cfg(test)]
@@ -154,37 +164,39 @@ mod tests {
     }
 
     #[test]
-    fn only_files_declaring_an_app_config_are_applications() {
+    fn only_top_files_declaring_an_app_config_are_applications() {
         let dir = tempfile::tempdir().unwrap();
-        write(
-            dir.path(),
-            "apps/arena.jsonl",
-            "[\"AppConfig\",{\"name\":\"Arena\"}]\n",
-        );
-        write(
-            dir.path(),
-            "apps/garden.jsonl",
-            "[\"AppConfig\",{\"name\":\"Garden\"}]\n",
-        );
-        write(dir.path(), "props/kit.jsonl", "[\"Logger\",{}]\n");
+        let config = |name: &str| format!("[\"AppConfig\",{{\"name\":\"{name}\"}}]\n");
+        write(dir.path(), "arena.jsonl", &config("Arena"));
+        write(dir.path(), "garden.jsonl", &config("Garden"));
+        write(dir.path(), ".hidden.jsonl", &config("Hidden"));
+        write(dir.path(), "parts/nested.jsonl", &config("Nested"));
+        write(dir.path(), "kit.jsonl", "[\"Logger\",{}]\n");
         write(
             dir.path(),
             "wrapper.jsonl",
-            "[\"Include\",{\"path\":\"apps/arena.jsonl\"}]\n",
+            "[\"Include\",{\"path\":\"arena.jsonl\"}]\n",
         );
+        let at = |file: &str| dir.path().join(file).to_string_lossy().into_owned();
         assert_eq!(
             apps_under(dir.path()),
             [
-                app(
-                    "Arena",
-                    &dir.path().join("apps/arena.jsonl").to_string_lossy()
-                ),
-                app(
-                    "Garden",
-                    &dir.path().join("apps/garden.jsonl").to_string_lossy()
-                ),
+                app("Arena", &at("arena.jsonl")),
+                app("Garden", &at("garden.jsonl")),
             ]
         );
+        assert_eq!(
+            app_at(dir.path(), "arena.jsonl"),
+            Some(app("Arena", &at("arena.jsonl")))
+        );
+        for not_one in [
+            "parts/nested.jsonl",
+            ".hidden.jsonl",
+            "kit.jsonl",
+            "../x.jsonl",
+        ] {
+            assert_eq!(app_at(dir.path(), not_one), None, "{not_one}");
+        }
     }
 
     #[test]

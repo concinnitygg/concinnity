@@ -1,7 +1,7 @@
 //! Preset file loading utilities shared by the expansion modules. A preset is a
-//! named JSON snippet under the build's asset search root, in a `<subdir>/`
-//! (palettes, prefabs, light_rigs, shots) that an authored asset references by
-//! name; the cook pipeline inlines it at build time. Build-only, so it lives
+//! named JSON snippet anywhere under the build's content root, or in its
+//! `<subdir>/` (palettes, prefabs, light_rigs, shots), that an authored asset
+//! references by name; the cook pipeline inlines it at build time. Build-only, so it lives
 //! here rather than in the runtime foundation.
 
 use concinnity_host::store::source::find_in;
@@ -22,7 +22,7 @@ fn preset_path_in(assets: &Path, filename: &str, subdir: &str) -> Option<PathBuf
     path.exists().then_some(path)
 }
 
-/// Load a JSON object from `<assets_dir>/<subdir>/<name>.json`.
+/// Load the JSON object in `<name>.json`, found anywhere under `assets_dir`.
 pub fn load_preset_obj(name: &str, subdir: &str, assets_dir: Option<&Path>) -> serde_json::Value {
     let filename = format!("{name}.json");
     let path = find_preset_path(&filename, subdir, assets_dir);

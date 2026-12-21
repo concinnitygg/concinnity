@@ -56,10 +56,10 @@ impl Project {
         }
     }
 
-    // A project whose `app.jsonl` holds `content`.
+    // A project whose `assets/app.jsonl` holds `content`.
     fn with_app(content: &str) -> Self {
         let project = Self::empty();
-        project.write("app.jsonl", content);
+        project.write("assets/app.jsonl", content);
         project
     }
 
@@ -77,7 +77,10 @@ impl Project {
     // The path of the file `with_app` wrote, for the subcommands that take an
     // explicit `--file` instead of discovering one.
     fn app_path(&self) -> String {
-        self.path().join("app.jsonl").to_string_lossy().into_owned()
+        self.path()
+            .join("assets/app.jsonl")
+            .to_string_lossy()
+            .into_owned()
     }
 
     fn cn(&self, args: &[&str]) -> Output {
@@ -89,8 +92,8 @@ impl Project {
             .expect("spawn cn binary")
     }
 
-    // Write a source file into the project's `assets/`, which a file names as
-    // `assets/<name>`.
+    // Write a source file into the project's `assets/`, which a line names as
+    // `<name>`.
     fn write_asset(&self, name: &str, bytes: &[u8]) {
         let dir = self.path().join("assets");
         std::fs::create_dir_all(&dir).expect("create assets dir");
@@ -253,7 +256,7 @@ fn the_home_directory_is_not_a_project() {
     let left: Vec<_> = std::fs::read_dir(project.path())
         .expect("the folder reads")
         .map(|entry| entry.expect("an entry").file_name())
-        .filter(|name| name != "app.jsonl" && name != ".concinnity")
+        .filter(|name| name != "assets" && name != ".concinnity")
         .collect();
     assert!(left.is_empty(), "{left:?}");
 }
@@ -555,9 +558,15 @@ fn list_finds_the_application_and_prints_the_asset_table() {
 fn several_applications_are_picked_by_name() {
     let project = Project::with_app(HELLO_APP);
     project.write(
-        "apps/arena.jsonl",
+        "assets/arena.jsonl",
         "[\"AppConfig\",{\"name\":\"Arena\"}]\n[\"Logger\",{\"$id\":\"arena_log\"}]\n",
     );
+    // Only a file directly in the assets folder is an application.
+    project.write(
+        "assets/kits/deep.jsonl",
+        "[\"AppConfig\",{\"name\":\"Deep\"}]\n",
+    );
+    project.write("app.jsonl", "[\"AppConfig\",{\"name\":\"Top\"}]\n");
 
     let out = project.cn(&["list"]);
     assert!(!out.status.success(), "two applications need a name");
@@ -565,6 +574,10 @@ fn several_applications_are_picked_by_name() {
     assert!(failure.contains("--app"), "{failure}");
     assert!(failure.contains("Hello"), "{failure}");
     assert!(failure.contains("Arena"), "{failure}");
+    assert!(
+        !failure.contains("Deep") && !failure.contains("Top"),
+        "{failure}"
+    );
 
     let out = project.cn(&["list", "--app", "Arena"]);
     expect_ok(&out, "cn list --app Arena");
@@ -575,11 +588,21 @@ fn several_applications_are_picked_by_name() {
     assert!(stderr(&out).contains("Nope"), "{}", stderr(&out));
 }
 
-// A project without an application says so rather than guessing at a file.
+// A project without an application says so rather than guessing at a file,
+// and one without an assets folder says that.
 #[test]
 fn a_project_without_an_application_is_reported() {
     let project = Project::empty();
-    project.write("props/kit.jsonl", "[\"Logger\",{}]\n");
+    project.write("app.jsonl", HELLO_APP);
+    let out = project.cn(&["list"]);
+    assert!(!out.status.success(), "no assets folder should fail");
+    assert!(
+        stderr(&out).contains("no assets/ folder"),
+        "{}",
+        stderr(&out)
+    );
+
+    project.write("assets/props/kit.jsonl", "[\"Logger\",{}]\n");
     let out = project.cn(&["list"]);
     assert!(!out.status.success(), "no application should fail");
     assert!(
@@ -701,7 +724,7 @@ fn cook_compiles_the_application_and_an_explicit_file() {
         })
         .collect();
     left.sort();
-    assert_eq!(left, [HOME, "app.jsonl", "cook-lock.json", "data"]);
+    assert_eq!(left, [HOME, "assets", "cook-lock.json", "data"]);
     // The saves moved over, and the blobs no build reads are named once.
     assert_eq!(
         std::fs::read(outputs.join("saves/slot")).expect("saves"),
@@ -748,13 +771,36 @@ fn add_of_an_unresolvable_target_fails() {
 #[test]
 fn add_edits_the_application_with_every_target_and_cooks_nothing() {
     let project = Project::with_app(HELLO_APP);
-    std::fs::write(project.path().join("notes.txt"), "hello").expect("write notes");
-    let out = project.cn(&["add", "./notes.txt", "Window"]);
+    project.write("assets/notes.txt", "hello");
+    project.write("notes.txt", "elsewhere");
+    // A file outside the assets folder is refused, and nothing is copied.
+    let out = project.cn(&["add", "notes.txt"]);
+    assert!(!out.status.success(), "a file outside the assets folder");
+    assert!(stderr(&out).contains("assets folder"), "{}", stderr(&out));
+    // A path is read from the working directory, never found in the assets
+    // folder instead.
+    project.write("assets/only.txt", "there");
+    let out = project.cn(&["add", "only.txt"]);
+    assert!(!out.status.success(), "a file only the assets folder holds");
+    assert!(stderr(&out).contains("no such file"), "{}", stderr(&out));
+    // A target is named from the working directory, and its line from the
+    // assets folder.
+    // A whole entry is taken as one, whatever its text holds, and so is a
+    // type name.
+    let out = project.cn(&[
+        "add",
+        "./assets/notes.txt",
+        "Window",
+        r#"["Camera3D",{"position":[0.0,4.0,22.5]}]"#,
+        r#"["Shader",{"$id":"water","fragment":"shaders/water.hlsl"}]"#,
+    ]);
     expect_ok(&out, "add");
 
-    let app = std::fs::read_to_string(project.path().join("app.jsonl")).expect("read app");
+    let app = std::fs::read_to_string(project.path().join("assets/app.jsonl")).expect("read app");
     assert!(app.contains("\"notes\""), "{app}");
     assert!(app.contains("\"Window\""), "{app}");
+    assert!(app.contains("22.5"), "{app}");
+    assert!(app.contains("shaders/water.hlsl"), "{app}");
     assert!(!project.path().join("data").exists(), "add wrote blobs");
 }
 
@@ -775,19 +821,19 @@ fn add_edits_the_file_it_is_given() {
 
     let kit = std::fs::read_to_string(project.path().join("props/kit.jsonl")).expect("read kit");
     assert!(kit.contains("\"kit_log\""), "{kit}");
-    let app = std::fs::read_to_string(project.path().join("app.jsonl")).expect("read app");
+    let app = std::fs::read_to_string(project.path().join("assets/app.jsonl")).expect("read app");
     assert!(!app.contains("kit_log"), "{app}");
 }
 
-// With no application, `cn add` starts one in `app.jsonl` in the working
-// directory, declaring its AppConfig.
+// With no application, `cn add` makes the assets folder and starts one in its
+// `app.jsonl`, declaring its AppConfig.
 #[test]
 fn add_without_an_application_starts_one_in_app_jsonl() {
     let project = Project::empty();
     let out = project.cn(&["add", "PointLight"]);
     expect_ok(&out, "add into an empty project");
 
-    let app = std::fs::read_to_string(project.path().join("app.jsonl")).expect("read app");
+    let app = std::fs::read_to_string(project.path().join("assets/app.jsonl")).expect("read app");
     assert!(app.starts_with("[\"AppConfig\","), "{app}");
     assert!(app.contains("\"PointLight\""), "{app}");
 }
@@ -800,7 +846,7 @@ fn add_declares_an_app_config_in_an_app_jsonl_without_one() {
     let out = project.cn(&["add", "Window"]);
     expect_ok(&out, "add into an app.jsonl without an AppConfig");
 
-    let app = std::fs::read_to_string(project.path().join("app.jsonl")).expect("read app");
+    let app = std::fs::read_to_string(project.path().join("assets/app.jsonl")).expect("read app");
     assert!(app.starts_with("[\"AppConfig\","), "{app}");
     assert!(app.contains("\"log\""), "{app}");
     assert!(app.contains("\"Window\""), "{app}");
@@ -817,7 +863,7 @@ fn add_of_an_unresolvable_target_starts_no_application() {
         "{}",
         stderr(&out)
     );
-    assert!(!project.path().join("app.jsonl").exists());
+    assert!(!project.path().join("assets/app.jsonl").exists());
 }
 
 // `cn docs` renders the rustdoc compiled into the binary, so it needs
@@ -959,7 +1005,7 @@ fn install_skill_claude_writes_the_skill_without_an_application() {
     let skill = std::fs::read_to_string(project.path().join(".claude/skills/concinnity/SKILL.md"))
         .expect("no skill written");
     assert!(skill.starts_with("---\nname: concinnity\n"), "{skill}");
-    assert!(!project.path().join("app.jsonl").exists());
+    assert!(!project.path().join("assets/app.jsonl").exists());
 
     let out = project.cn(&["install-skill", "claude"]);
     expect_ok(&out, "cn install-skill claude again");
@@ -980,7 +1026,7 @@ fn install_skill_codex_writes_the_skill_without_an_application() {
     assert!(skill.starts_with("---\nname: concinnity\n"), "{skill}");
     assert!(skill.contains("`cn install-skill codex`"), "{skill}");
     assert!(!project.path().join(".claude").exists());
-    assert!(!project.path().join("app.jsonl").exists());
+    assert!(!project.path().join("assets/app.jsonl").exists());
 
     let out = project.cn(&["install-skill", "codex"]);
     expect_ok(&out, "cn install-skill codex again");
@@ -1087,9 +1133,9 @@ const SKINNED_APP: &str = concat!(
     "\n",
     r#"["Material",{"$id":"skin_mat","roughness":0.55,"tint":[0.85,0.62,0.5]}]"#,
     "\n",
-    r#"["SkinnedMesh",{"$id":"body","source":"assets/body.glb","material":"skin_mat","position":[0,0,0],"scale":[1,1,1]}]"#,
+    r#"["SkinnedMesh",{"$id":"body","source":"body.glb","material":"skin_mat","position":[0,0,0],"scale":[1,1,1]}]"#,
     "\n",
-    r#"["SkinnedMesh",{"$id":"npc","source":"assets/body.glb","material":"skin_mat","position":[2,0,0],"scale":[1,1,1],"capsule":{"half_height":0.9,"radius":0.35}}]"#,
+    r#"["SkinnedMesh",{"$id":"npc","source":"body.glb","material":"skin_mat","position":[2,0,0],"scale":[1,1,1],"capsule":{"half_height":0.9,"radius":0.35}}]"#,
     "\n",
     r#"["CharacterShape",{"$id":"npc_shape","target":"npc","bake":true,"sliders":[{"name":"wide","value":0.5}],"proportions":[{"joint":"root","scale":1.2},{"joint":"tip","length":0.25}]}]"#,
     "\n",
@@ -1181,7 +1227,7 @@ fn every_build_names_what_a_scene_import_leaves_out() {
     let project = Project::with_app(concat!(
         r#"["AppConfig",{"name":"Imported"}]"#,
         "\n",
-        r#"["SceneImport",{"$id":"body","source":"assets/body.glb"}]"#,
+        r#"["SceneImport",{"$id":"body","source":"body.glb"}]"#,
         "\n",
     ));
     let json =

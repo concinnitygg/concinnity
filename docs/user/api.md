@@ -19,7 +19,7 @@ changes each time it starts:
 RECORD="$HOME/.concinnity/server.json"
 PORT=$(jq .port "$RECORD")
 TOKEN=$(jq -r .token "$RECORD")
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"session-open","arguments":{"file":"arena.jsonl"}}}'
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"session-open","arguments":{"file":"assets/arena.jsonl"}}}'
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/mcp -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"camera-set","arguments":{"position":[0,2,5]}}}'
 ```
 
@@ -65,7 +65,7 @@ Opening, stepping and closing the session every other tool acts on.
 
 Open a session in a process of its own and draw its first frame: a .jsonl file compiled in memory, each save applied to the running world or restarting it, or the project's application cooked and played. One session is open at a time on this machine, and none beside a benchmark. It draws only while a call is in flight or when `session-step` asks, unless `play` or `bench` is set.
 
-- `file`: A string. A .jsonl file to open, relative to the project. Defaults to the project's application.
+- `file`: A string. A .jsonl file to open, relative to the project folder, such as `assets/arena.jsonl`. Defaults to the project's application.
 - `app`: A string. The application to open, by its [`AppConfig`](assets/AppConfig.md) name. Defaults to the project's only one.
 - `project`: A string. The project's folder, one the server knows: the folder it was started in, one listed in the tool's settings, or the one an MCP client was started in. Defaults to the folder the server was started in.
 - `demo`: True or false. Open the demo in place of a project, downloaded first when this machine does not have it. Defaults to false.
@@ -135,7 +135,7 @@ Worker only. Claim more than your task holds, in one call: areas to make (`new_a
 
 - `new_areas`: An array of strings. Areas to make, each named for what it holds in lowercase words joined by dashes, such as `market`.
 - `areas`: An array of strings. Areas already in `areas/` to change.
-- `files`: An array of strings. Files outside `areas/` to change or make, as the project names them, such as `app.jsonl`.
+- `files`: An array of strings. Files outside `areas/` to change or make, named from the assets folder, such as `app.jsonl`.
 
 ### `check`
 
@@ -163,9 +163,9 @@ Worker only. Finish your task: a short summary for the user, and the decisions w
 
 ### `read`
 
-Read a file of the project, each line numbered: from line `offset`, `limit` lines, at most 2000. Paths are as the project names them, such as `areas/market/market.jsonl`. Read-only.
+Read a file of the project, each line numbered: from line `offset`, `limit` lines, at most 2000. Paths are named from the assets folder, such as `areas/market/market.jsonl`. Read-only.
 
-- `path`: A string. The file, as the project names it. Required.
+- `path`: A string. The file, named from the assets folder. Required.
 - `offset`: A non-negative integer. The line to start at, counted from 1.
 - `limit`: A non-negative integer. How many lines to read.
 
@@ -186,14 +186,14 @@ List each line of the project's files that holds `text`, as `path:line: line`, a
 
 Worker only. Write a whole file, making it and its folders if need be. Only a file your task holds may be written: one in your areas, or a file you hold outside them. A refusal says why; `claim` holds more.
 
-- `path`: A string. The file, as the project names it. Required.
+- `path`: A string. The file, named from the assets folder. Required.
 - `content`: A string. All of the file's text. Required.
 
 ### `edit`
 
 Worker only. Replace `old` with `new` in a file your task holds: the one place `old` is, or every place with `all`. Copy `old` exactly from a read, with enough of the lines around it to be found once.
 
-- `path`: A string. The file, as the project names it. Required.
+- `path`: A string. The file, named from the assets folder. Required.
 - `old`: A string. The text to replace, exactly as it is. Required.
 - `new`: A string. The text to put in its place. Required.
 - `all`: True or false. Replace every place `old` is.

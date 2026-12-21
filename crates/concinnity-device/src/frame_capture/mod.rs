@@ -41,7 +41,7 @@ impl<B, T> FrameCaptures<B, T> {
     /// screenshots no link leads out of `dirs`. A run that did starts its
     /// writer thread now, so no capture starts one.
     pub(crate) fn new(enabled: bool, dirs: CaptureDirs<'_>) -> Self {
-        let folders = ShotFolders::new(dirs.content_root, dirs.screenshots);
+        let folders = ShotFolders::new(dirs.project, dirs.screenshots);
         let mut writer = CaptureWriter::new(folders);
         if enabled {
             writer.start();

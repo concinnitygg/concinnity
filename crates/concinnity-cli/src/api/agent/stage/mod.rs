@@ -1,10 +1,11 @@
 //! The stage a task is previewed on: a small world of its own with a camera,
 //! a sun, a sky and a floor, which includes the task's areas as they are, so
-//! what the agent saves there reaches a running preview by hot reload. Beside
-//! it is a file of copies of what the areas reference elsewhere in the
-//! application. Both are in a hidden folder, which no agent writes, no check
-//! reads and no undo notes. A task that holds no area is previewed in the
-//! whole application instead.
+//! what the agent saves there reaches a running preview by hot reload. It
+//! holds copies of what the areas reference elsewhere in the application. It
+//! is kept out of the project, in the folder the tools write the project's
+//! outputs to, so no agent writes it, no check reads it and no undo notes it;
+//! its paths are read from the project's assets folder as any file's are. A
+//! task that holds no area is previewed in the whole application instead.
 //!
 //!   deps  what the areas reference elsewhere
 
@@ -18,8 +19,6 @@ use concinnity_cook::authoring::registry::RegisteredType;
 use concinnity_cook::authoring::world::{entry_handles, entry_type, write_world_jsonl};
 use concinnity_cook::build_only::include::{SourcedEntry, is_include};
 use concinnity_host::store::atomic;
-use concinnity_host::store::links::stay_in;
-use concinnity_host::store::source::LIBRARY_MARKER;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -28,9 +27,6 @@ use super::claim::Claim;
 use super::journal::hex;
 use crate::authoring::named;
 use crate::command::apps_under;
-
-// The folder of stages, in the tools' own hidden folder.
-const FOLDER: &str = "preview";
 
 // The longest name that spells its areas out; a longer one is hashed, well
 // within what a file system takes.
@@ -46,7 +42,8 @@ const FLOOR_THICK: f32 = 0.5;
 /// What a preview of a task opens.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Stage {
-    /// The file, as the project names it.
+    /// The file, as a session is asked to open it: the stage's full path, or
+    /// the application's from the top of the project.
     pub(super) file: String,
     /// What the task's own files declare in it, by the names the world gives.
     pub(super) names: Vec<String>,
@@ -54,29 +51,31 @@ pub(super) struct Stage {
     pub(super) alone: bool,
 }
 
-/// The stage of a task holding `claim` in the project at `root`, with its
-/// files written as the project stands now.
+/// The stage of a task holding `claim` in the project in `folder`, written as
+/// the project stands now.
 ///
 /// # Errors
 ///
 /// When the task holds nothing that can be opened, or a file cannot be read or
 /// written.
-pub(super) fn prepare(root: &Path, claim: &Claim) -> Result<Stage, String> {
+pub(super) fn prepare(folder: &Path, claim: &Claim) -> Result<Stage, String> {
+    let root = &crate::project::assets_of(folder);
     let areas = areas(root, claim);
     if areas.is_empty() {
         // Areas since taken back leave nothing of the task's to show.
         if claim.files.is_empty() || !claim.areas.is_empty() {
             return Err("the task has nothing to preview".to_string());
         }
-        return application(root, claim);
+        return application(folder, root, claim);
     }
-    let (file, _) = paths(&areas);
-    write(root, &areas).map_err(|e| format!("the preview could not be written: {e}"))?;
+    let file = path(folder, &areas);
+    write(folder, root, &file, &areas)
+        .map_err(|e| format!("the preview could not be written: {e}"))?;
     let indexes: Vec<PathBuf> = areas.iter().map(|a| root.join(area::index_of(a))).collect();
     let own = sources(root, &indexes);
-    let names = names(root, &root.join(&file), |path| own.contains(path));
+    let names = names(root, &file, |path| own.contains(path));
     Ok(Stage {
-        file,
+        file: file.to_string_lossy().into_owned(),
         names,
         alone: true,
     })
@@ -88,18 +87,21 @@ pub(super) fn prepare(root: &Path, claim: &Claim) -> Result<Stage, String> {
 /// # Errors
 ///
 /// When a file cannot be read or written.
-pub(super) fn refresh(root: &Path, claim: &Claim) -> io::Result<()> {
+pub(super) fn refresh(folder: &Path, claim: &Claim) -> io::Result<()> {
+    let root = &crate::project::assets_of(folder);
     let areas = areas(root, claim);
-    if areas.is_empty() || !root.join(paths(&areas).0).exists() {
+    let file = path(folder, &areas);
+    if areas.is_empty() || !file.exists() {
         return Ok(());
     }
-    write(root, &areas)
+    write(folder, root, &file, &areas)
 }
 
-/// Whether a task holding `claim` has an area to preview in the project at
-/// `root`.
-pub(super) fn previews(root: &Path, claim: &Claim) -> bool {
-    claim.areas.iter().any(|area| area::exists(root, area))
+/// Whether a task holding `claim` has an area to preview in the project in
+/// `folder`.
+pub(super) fn previews(folder: &Path, claim: &Claim) -> bool {
+    let root = crate::project::assets_of(folder);
+    claim.areas.iter().any(|area| area::exists(&root, area))
 }
 
 // The areas `claim` holds that are there now.
@@ -112,25 +114,20 @@ fn areas<'a>(root: &Path, claim: &'a Claim) -> Vec<&'a str> {
         .collect()
 }
 
-// The stage of `areas`, named after them all so no other set shares it, and
-// the file of what they reference, as the project
-// names them.
-fn paths(areas: &[&str]) -> (String, String) {
+// The stage of `areas` for the project in `folder`, named after them all so
+// no other set shares it.
+fn path(folder: &Path, areas: &[&str]) -> PathBuf {
     let mut slug = areas.join("+");
     if slug.len() > NAME_CHARS {
         let digest = hex(&Sha256::digest(&slug)[..8]);
         slug = format!("{}+{digest}", areas.first().copied().unwrap_or_default());
     }
-    let at = |name: String| format!("{LIBRARY_MARKER}/{FOLDER}/{name}");
-    (
-        at(format!("{slug}.jsonl")),
-        at(format!("{slug}.deps.jsonl")),
-    )
+    crate::project::previews_of(folder).join(format!("{slug}.jsonl"))
 }
 
-// Write the stage of `areas`, after the file it includes.
-fn write(root: &Path, areas: &[&str]) -> io::Result<()> {
-    let (stage, deps_file) = paths(areas);
+// Write the stage of `areas`, whose files are in the assets folder `root` of
+// the project in `folder`, to `stage`.
+fn write(folder: &Path, root: &Path, stage: &Path, areas: &[&str]) -> io::Result<()> {
     let indexes: Vec<PathBuf> = areas.iter().map(|a| root.join(area::index_of(a))).collect();
     let own: Vec<SourcedEntry> = indexes
         .iter()
@@ -138,21 +135,18 @@ fn write(root: &Path, areas: &[&str]) -> io::Result<()> {
         .collect::<io::Result<Vec<_>>>()?
         .concat();
     let needed = deps::needed(&own, &elsewhere(root, &indexes), root);
-
-    // A link a project came with may lead the folder anywhere.
-    let folder = Path::new(LIBRARY_MARKER).join(FOLDER);
-    stay_in(root, &folder)?;
-    let folder = root.join(folder);
-    // The project's history has no use for them.
-    write_changed(&folder.join(".gitignore"), "*\n")?;
-    write_changed(&root.join(&deps_file), &write_world_jsonl(&needed)?)?;
+    if let Some(previews) = stage.parent() {
+        // A link a project came with may lead the folder anywhere.
+        crate::project::previews_stay(folder, previews)?;
+        std::fs::create_dir_all(previews)?;
+    }
     let there: HashSet<RegisteredType> = own
         .iter()
         .map(|sourced| &sourced.entry)
         .chain(&needed)
         .filter_map(entry_type)
         .collect();
-    write_changed(&root.join(&stage), &text(&there, &deps_file, areas)?)
+    write_changed(stage, &text(&there, needed, areas)?)
 }
 
 // Write `text` to `path` unless it holds that already, so a running preview
@@ -168,7 +162,7 @@ fn write_changed(path: &Path, text: &str) -> io::Result<()> {
 // declared ahead of what they do with it, then the areas. A part of which a
 // world has only one is left to the areas when `there` has it, and so is the
 // ground.
-fn text(there: &HashSet<RegisteredType>, deps: &str, areas: &[&str]) -> io::Result<String> {
+fn text(there: &HashSet<RegisteredType>, deps: Vec<Value>, areas: &[&str]) -> io::Result<String> {
     let grounded = [
         RegisteredType::Planet,
         RegisteredType::Terrain,
@@ -216,18 +210,18 @@ fn text(there: &HashSet<RegisteredType>, deps: &str, areas: &[&str]) -> io::Resu
         ]);
     }
     let include = |path: &str| entry(RegisteredType::Include, json!({ "path": path }));
-    stage.push(include(deps));
+    stage.extend(deps);
     stage.extend(areas.iter().map(|name| include(&area::index_of(name))));
     write_world_jsonl(&stage)
 }
 
 // The whole application, with what `claim`'s files declare in it.
-fn application(root: &Path, claim: &Claim) -> Result<Stage, String> {
+fn application(folder: &Path, root: &Path, claim: &Claim) -> Result<Stage, String> {
     let app = area::application(root)?.path;
     let held: HashSet<PathBuf> = claim.files.iter().map(|f| real(&root.join(f))).collect();
     let names = names(root, &app, |path| held.contains(path));
     Ok(Stage {
-        file: named(root, &app),
+        file: named(folder, &app),
         names,
         alone: false,
     })

@@ -87,11 +87,11 @@ impl RunView {
         self
     }
 
-    /// Note which of its tasks have an area in the project at `root` now, to
+    /// Note which of its tasks have an area in the project in `folder` now, to
     /// preview.
-    pub(super) fn note_previews(&mut self, root: &Path) {
+    pub(super) fn note_previews(&mut self, folder: &Path) {
         for task in &mut self.tasks {
-            task.note_preview(root);
+            task.note_preview(folder);
         }
     }
 

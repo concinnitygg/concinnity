@@ -24,21 +24,21 @@ pub(crate) enum Commands {
     /// ```sh
     /// cn cook
     /// cn cook --app Arena
-    /// cn cook -f arena.jsonl --verbose
+    /// cn cook -f assets/arena.jsonl --verbose
     /// ```
     #[command(name = "cook", verbatim_doc_comment)]
     Cook(CookArgs),
 
     /// Validate assets without cooking them
     ///
-    /// Without `-f`, checks every `.jsonl` file under the current directory,
-    /// skipping hidden files and directories such as `.git`. A file another
+    /// Without `-f`, checks every `.jsonl` file in the project's `assets/`
+    /// folder, skipping hidden files and directories. A file another
     /// one includes is checked within it, so it may use what its includer
     /// declares. Each problem names the file and line it is written at.
     ///
     /// ```sh
     /// cn check
-    /// cn check -f arena.jsonl
+    /// cn check -f assets/arena.jsonl
     /// ```
     #[command(name = "check", verbatim_doc_comment)]
     Check(CheckArgs),
@@ -58,7 +58,7 @@ pub(crate) enum Commands {
     /// ```sh
     /// cn run
     /// cn run --app Arena
-    /// cn run -f arena.jsonl
+    /// cn run -f assets/arena.jsonl
     /// cn run --graphics-api vulkan --graphics-quality high --no-vsync
     /// cn run --platform web
     /// cn run --platform web --from dist/Arena-web
@@ -82,20 +82,23 @@ pub(crate) enum Commands {
     /// Add assets to a file
     ///
     /// Adds to the file `-f` names, else to the application. With no
-    /// application, starts one in `app.jsonl`, named after the directory, and
-    /// writes a `.gitignore` for the folders the tools write to, unless the
-    /// settings say not to.
+    /// application, makes the `assets/` folder and starts one in
+    /// `assets/app.jsonl`, named after the project's directory, and writes a
+    /// `.gitignore` for the folders the tools write to, unless the settings
+    /// say not to.
     ///
     /// Each TARGET is one of:
     ///
-    /// - A file path, such as `shaders/pbr.hlsl` or `models/scene.glb`. The
-    ///   file is in the project and named relative to it: one outside it, or
-    ///   named by an absolute path, is refused, and nothing is copied. The type
-    ///   comes from the file extension or the JSON `type` field. A `.jsonl`
-    ///   file joins with an `Include` line, once its lines parse and it
-    ///   declares no `AppConfig`.
-    /// - A directory, such as `props/`, in the project and named the same
-    ///   way. Each `.jsonl` file under it joins as a file does, unless the
+    /// - A file path, such as `assets/shaders/pbr.hlsl` or
+    ///   `assets/models/scene.glb`, relative to the working directory as any
+    ///   command's is. The file is in the project's `assets/` folder, and the
+    ///   line added names it from there (`models/scene.glb`): one outside that
+    ///   folder is refused, and nothing is copied. The type comes from the
+    ///   file extension or the JSON `type` field. A `.jsonl` file joins with
+    ///   an `Include` line, once its lines parse and it declares no
+    ///   `AppConfig`.
+    /// - A directory, such as `assets/props/`, in that folder and named the
+    ///   same way. Each `.jsonl` file under it joins as a file does, unless the
     ///   file added to or another file there already includes it. Run it again
     ///   to add the files that are new since.
     /// - A type name, such as `PointLight`. The asset takes the type's
@@ -106,13 +109,13 @@ pub(crate) enum Commands {
     /// resolves before the file is written, so one bad target adds nothing.
     ///
     /// ```sh
-    /// cn add models/scene.glb sky.hdr
-    /// cn add props/outdoor.jsonl
-    /// cn add props/
-    /// cn add models/scene.glb --template minimal-3d-world
+    /// cn add assets/models/scene.glb assets/sky.hdr
+    /// cn add assets/props/outdoor.jsonl
+    /// cn add assets/props/
+    /// cn add assets/models/scene.glb --template minimal-3d-world
     /// cn add PointLight --id lamp
     /// cn add '["Window", {}]'
-    /// cn add PointLight --id lamp -f props/lights.jsonl
+    /// cn add PointLight --id lamp -f assets/props/lights.jsonl
     /// ```
     #[command(name = "add", verbatim_doc_comment)]
     Add(AddArgs),
@@ -125,7 +128,7 @@ pub(crate) enum Commands {
     ///
     /// ```sh
     /// cn rm lamp
-    /// cn rm 'Prop#3' -f props/outdoor.jsonl
+    /// cn rm 'Prop#3' -f assets/props/outdoor.jsonl
     /// ```
     #[command(name = "rm", verbatim_doc_comment)]
     Rm(RmArgs),
@@ -147,7 +150,7 @@ pub(crate) enum Commands {
     ///
     /// ```sh
     /// cn explain lamp
-    /// cn explain 'Window#0' -f arena.jsonl
+    /// cn explain 'Window#0' -f assets/arena.jsonl
     /// ```
     #[command(name = "explain", verbatim_doc_comment)]
     Explain(ExplainArgs),
@@ -331,8 +334,8 @@ impl Commands {
 pub(crate) struct TargetArg {
     /// Path to a .jsonl file
     ///
-    /// Defaults to the application: the .jsonl file under the current
-    /// directory that declares an `AppConfig`.
+    /// Defaults to the application: the .jsonl file directly in the project's
+    /// `assets/` folder that declares an `AppConfig`.
     #[arg(short = 'f', long, conflicts_with = "app")]
     file: Option<String>,
 
@@ -456,7 +459,7 @@ pub(crate) struct RmArgs {
 pub(crate) struct CheckArgs {
     /// Path to a .jsonl file
     ///
-    /// Defaults to every `.jsonl` file under the current directory.
+    /// Defaults to every `.jsonl` file in the project's `assets/` folder.
     #[arg(short = 'f', long)]
     pub(crate) file: Option<String>,
 }

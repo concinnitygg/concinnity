@@ -291,7 +291,7 @@ mod tests {
     fn a_run_is_named_cooked_first_or_cooked() {
         crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
-        crate::project::open(StateTree::at(dir.path()));
+        crate::project::open_at(dir.path());
         let file = dir.path().join("scene.jsonl");
         std::fs::write(&file, "").unwrap();
         let named = file.to_string_lossy().into_owned();
@@ -299,8 +299,7 @@ mod tests {
             RunSource::of(Target::default(), true).unwrap(),
             RunSource::of(Target::default(), false).unwrap_err().kind(),
         );
-        let app = dir.path().join("app.jsonl");
-        std::fs::write(&app, "[\"AppConfig\"]\n").unwrap();
+        let app = dir.write("assets/app.jsonl", "[\"AppConfig\"]\n");
         let sources = [
             RunSource::of(Target::file(&named), false).unwrap(),
             RunSource::of(Target::default(), true).unwrap(),

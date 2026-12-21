@@ -30,8 +30,9 @@ use concinnity_core::platform::Platform;
 /// working directory.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CaptureDirs<'a> {
-    /// The one the world's files are in.
-    pub content_root: &'a str,
+    /// The project's folder, which is the one the world's files are in unless
+    /// the host named another.
+    pub project: &'a str,
     /// The one the run's screenshots go under.
     pub screenshots: &'a str,
 }

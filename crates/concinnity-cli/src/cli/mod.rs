@@ -92,7 +92,8 @@ impl Invocation {
         }
     }
 
-    /// Run the command the arguments named, against `tree`.
+    /// Run the command the arguments named, against the `tree` of the project
+    /// it was run in.
     ///
     /// # Errors
     ///

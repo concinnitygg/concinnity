@@ -1,6 +1,9 @@
 //! The applications in a project folder, which the page shows a card for each,
 //! and the pictures on those cards: the preview an application names, else
-//! one the page took while the application played.
+//! one the page took while the application played. An application's file is
+//! named from the top of its project, as a session is asked to open it, so one
+//! in the assets folder is `assets/app.jsonl`. The archive keeps each at the
+//! same path under it.
 
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
@@ -21,7 +24,8 @@ use crate::api::agent::sessions::Sessions;
 use crate::api::host::projects::Projects;
 use crate::api::picture;
 use crate::authoring::named;
-use crate::command::{app_at, apps_under, stays_under};
+use crate::command::{App, app_at, apps_under, stays_under};
+use crate::project::{ASSETS_DIR, assets_of};
 
 // The bytes every PNG starts with.
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -46,7 +50,7 @@ const CAPTURED_EDGE: u32 = 640;
 /// When the folder is not a project in `projects`.
 pub(super) fn list(projects: &Projects, params: &Value) -> Result<Value, String> {
     let root = projects.admitted(folder(params)?)?;
-    Ok(apps_under(&root)
+    Ok(apps_in(&root)
         .iter()
         .map(|app| {
             let file = named(&root, &app.path);
@@ -73,12 +77,13 @@ pub(super) fn list(projects: &Projects, params: &Value) -> Result<Value, String>
 pub(super) fn preview(projects: &Projects, params: &Value) -> Result<Value, String> {
     let root = projects.admitted(folder(params)?)?;
     let file = file(params)?;
-    let app = app_at(&root, file).ok_or_else(|| format!("no application is in {file}"))?;
+    let app = app_in(&root, file).ok_or_else(|| format!("no application is in {file}"))?;
     let png = if let Some(preview) = &app.preview {
-        let from =
-            file_root(Some(&app.path), Some(&root), Some(&root)).unwrap_or_else(|| root.clone());
+        let assets = assets_of(&root);
+        let from = file_root(Some(&app.path), Some(&assets), Some(&assets))
+            .unwrap_or_else(|| assets.clone());
         let failed = |why: &str| format!("the preview {preview} of {} {why}", app.name);
-        Some(read_png(&root, &from.join(preview), failed)?)
+        Some(read_png(&assets, &from.join(preview), failed)?)
     } else {
         let failed = |why: &str| format!("the picture taken of {} {why}", app.name);
         kept(&root, &named(&root, &app.path))
@@ -111,10 +116,10 @@ pub(super) fn delete(
     agents.between_runs(&root, || {
         // Found with the runs held off, so it is the file there now.
         let app = if archived {
-            app_at(&archive_dir(&root), file)
+            app_in(&archive_dir(&root), file)
                 .ok_or_else(|| format!("no archived application is in {file}"))?
         } else {
-            app_at(&root, file).ok_or_else(|| format!("no application is in {file}"))?
+            app_in(&root, file).ok_or_else(|| format!("no application is in {file}"))?
         };
         stays_under(&root, &app.path).map_err(|e| format!("{file} is not deleted: {e}"))?;
         discard(&app.path).map_err(|e| format!("{file} could not be moved to the trash: {e}"))?;
@@ -129,9 +134,9 @@ pub(super) fn delete(
             named(&root, &app.path)
         };
         let other = if archived {
-            app_at(&root, &name)
+            app_in(&root, &name)
         } else {
-            app_at(&archive_dir(&root), &name)
+            app_in(&archive_dir(&root), &name)
         };
         if other.is_none() {
             forget_picture(&root, &name);
@@ -159,7 +164,7 @@ pub(super) fn archive(
     let root = projects.admitted(folder(params)?)?;
     let file = file(params)?;
     agents.between_runs(&root, || {
-        let app = app_at(&root, file).ok_or_else(|| format!("no application is in {file}"))?;
+        let app = app_in(&root, file).ok_or_else(|| format!("no application is in {file}"))?;
         let to = under(&archive_dir(&root), file);
         if shift(&root, &app.path, &to).map_err(|e| format!("{file} is not archived: {e}"))? {
             return Ok(());
@@ -183,7 +188,7 @@ pub(super) fn archived(projects: &Projects, params: &Value) -> Result<Value, Str
     if stays_under(&root, &archive).is_err() {
         return Ok(json!([]));
     }
-    Ok(apps_under(&archive)
+    Ok(apps_in(&archive)
         .iter()
         .map(|app| json!({ "name": app.name, "file": named(&archive, &app.path) }))
         .collect())
@@ -205,7 +210,7 @@ pub(super) fn restore(
     let root = projects.admitted(folder(params)?)?;
     let file = file(params)?;
     agents.between_runs(&root, || {
-        let app = app_at(&archive_dir(&root), file)
+        let app = app_in(&archive_dir(&root), file)
             .ok_or_else(|| format!("no archived application is in {file}"))?;
         let to = under(&root, file);
         if !shift(&root, &app.path, &to).map_err(|e| format!("{file} is not restored: {e}"))? {
@@ -217,6 +222,18 @@ pub(super) fn restore(
         Ok(())
     })?;
     Ok(json!({ "file": file }))
+}
+
+// The applications of the project at `root`, or of what is kept as one is:
+// those in its assets folder.
+fn apps_in(root: &Path) -> Vec<App> {
+    apps_under(&assets_of(root))
+}
+
+// The application in `file`, as `root` names it, among [`apps_in`].
+fn app_in(root: &Path, file: &str) -> Option<App> {
+    let name = Path::new(file).strip_prefix(ASSETS_DIR).ok()?;
+    app_at(&assets_of(root), name.to_str()?)
 }
 
 // The folder of the project at `root` that its archived applications are in.
@@ -259,8 +276,7 @@ fn shift(root: &Path, from: &Path, to: &Path) -> io::Result<bool> {
 }
 
 // Take away the folders `moved`, a file that has left the archive at
-// `archive`, was in that are empty now. The archive itself stays, so the
-// tools' folder never goes empty, which would mark the project as a library.
+// `archive`, was in that are empty now. The archive itself stays.
 fn prune_archive(archive: &Path, moved: &Path) {
     for dir in moved.ancestors().skip(1) {
         if dir == archive || !dir.starts_with(archive) || std::fs::remove_dir(dir).is_err() {
@@ -311,7 +327,7 @@ pub(super) fn capture(
 ) -> Result<Value, String> {
     let root = projects.admitted(folder(params)?)?;
     let file = file(params)?;
-    let app = app_at(&root, file).ok_or_else(|| format!("no application is in {file}"))?;
+    let app = app_in(&root, file).ok_or_else(|| format!("no application is in {file}"))?;
     if app.preview.is_some() {
         return Err(format!("{} names its own preview", app.name));
     }
@@ -386,7 +402,7 @@ fn pictures(root: &Path, make: bool) -> io::Result<PathBuf> {
     let marker_made = there(&marker, make)?;
     let folder = marker.join(TOOL_THUMBNAILS_DIR);
     if let Err(e) = there(&folder, make) {
-        // A marker made here and left empty would mark the project as a root.
+        // A folder made here for nothing is not left behind.
         if marker_made && let Err(e) = std::fs::remove_dir(&marker) {
             tracing::debug!("{} was not removed: {e}", marker.display());
         }
@@ -456,11 +472,11 @@ fn prune(root: &Path) {
     };
     let archive = archive_dir(root);
     let archived = if stays_under(root, &archive).is_ok() {
-        apps_under(&archive)
+        apps_in(&archive)
     } else {
         Vec::new()
     };
-    let current: Vec<String> = apps_under(root)
+    let current: Vec<String> = apps_in(root)
         .iter()
         .map(|app| picture_name(&named(root, &app.path)))
         .chain(
@@ -481,8 +497,9 @@ fn prune(root: &Path) {
     }
 }
 
-// The PNG at `path`, which neither the path nor a link on it takes out of the
-// project at `root`. `failed` says why it cannot be read.
+// The PNG at `path`, which neither the path nor a link on it takes out of
+// `root`, the project's folder or its assets folder. `failed` says why it
+// cannot be read.
 fn read_png(root: &Path, path: &Path, failed: impl Fn(&str) -> String) -> Result<Vec<u8>, String> {
     let (Ok(real), Ok(top)) = (path.canonicalize(), root.canonicalize()) else {
         return Err(failed("is not there"));
@@ -537,19 +554,22 @@ mod tests {
         let list = |tree: &TempTree| list(&projects, &asked(tree, "")).unwrap();
         assert_eq!(list(&tree), json!([]), "a new project has none");
 
-        tree.write("arena.jsonl", app("Arena", "art/arena.png"));
-        tree.write("apps/garden.jsonl", app("Garden", ""));
-        tree.write("props.jsonl", "[\"Logger\",{}]\n");
-        tree.write("areas/lamps/lamps.jsonl", "[\"PointLight\",{}]\n");
+        tree.write("assets/arena.jsonl", app("Arena", "art/arena.png"));
+        tree.write("assets/garden.jsonl", app("Garden", ""));
+        tree.write("assets/props.jsonl", "[\"Logger\",{}]\n");
+        tree.write("assets/areas/lamps/lamps.jsonl", "[\"PointLight\",{}]\n");
         tree.write(
-            "wrapper.jsonl",
+            "assets/wrapper.jsonl",
             "[\"Include\",{\"path\":\"arena.jsonl\"}]\n",
         );
+        // Only a file directly in the assets folder is an application.
+        tree.write("assets/apps/deep.jsonl", app("Deep", ""));
+        tree.write("top.jsonl", app("Top", ""));
         assert_eq!(
             list(&tree),
             json!([
-                { "name": "Garden", "file": "apps/garden.jsonl", "preview": null },
-                { "name": "Arena", "file": "arena.jsonl", "preview": "named" },
+                { "name": "Arena", "file": "assets/arena.jsonl", "preview": "named" },
+                { "name": "Garden", "file": "assets/garden.jsonl", "preview": null },
             ])
         );
         let other = TempTree::new();
@@ -559,9 +579,9 @@ mod tests {
     #[test]
     fn an_applications_preview_is_a_png_in_its_project() {
         let tree = TempTree::new();
-        tree.write("secret.png", PNG);
-        tree.write("work/art/arena.png", PNG);
-        tree.write("work/art/notes.png", "text");
+        tree.write("work/secret.png", PNG);
+        tree.write("work/assets/art/arena.png", PNG);
+        tree.write("work/assets/art/notes.png", "text");
         for (file, preview) in [
             ("arena", "art/arena.png"),
             ("plain", ""),
@@ -569,17 +589,21 @@ mod tests {
             ("text", "art/notes.png"),
             ("outside", "../secret.png"),
         ] {
-            tree.write(&format!("work/{file}.jsonl"), app(file, preview));
+            tree.write(&format!("work/assets/{file}.jsonl"), app(file, preview));
         }
         // Files the list leaves out are no more an application here.
-        tree.write("work/props.jsonl", "[\"Logger\",{}]\n");
-        tree.write("work/target/CACHEDIR.TAG", "");
-        for file in ["beside", "work/.kept/arena", "work/target/arena"] {
+        tree.write("work/assets/props.jsonl", "[\"Logger\",{}]\n");
+        for file in [
+            "work/beside",
+            "work/assets/.kept/arena",
+            "work/assets/deep/arena",
+        ] {
             tree.write(&format!("{file}.jsonl"), app(file, ""));
         }
         let projects = Projects::new([tree.join("work")]);
         let ask = |file: &str| {
             let folder = tree.join("work");
+            let file = format!("assets/{file}");
             let params = json!({ "folder": folder.to_string_lossy(), "file": file });
             preview(&projects, &params)
         };
@@ -596,7 +620,7 @@ mod tests {
             ("props.jsonl", "no application is in"),
             ("../beside.jsonl", "no application is in"),
             (".kept/arena.jsonl", "no application is in"),
-            ("target/arena.jsonl", "no application is in"),
+            ("deep/arena.jsonl", "no application is in"),
         ] {
             let refused = ask(file).unwrap_err();
             assert!(refused.contains(why), "{refused}");
@@ -606,10 +630,10 @@ mod tests {
     #[test]
     fn deleting_an_application_discards_its_file_alone() {
         let tree = TempTree::new();
-        tree.write("work/arena.jsonl", app("Arena", ""));
-        tree.write("work/props.jsonl", "[\"Logger\",{}]\n");
-        tree.write("work/.kept/arena.jsonl", app("Kept", ""));
-        tree.write("beside.jsonl", app("Beside", ""));
+        tree.write("work/assets/arena.jsonl", app("Arena", ""));
+        tree.write("work/assets/props.jsonl", "[\"Logger\",{}]\n");
+        tree.write("work/assets/.kept/arena.jsonl", app("Kept", ""));
+        tree.write("work/beside.jsonl", app("Beside", ""));
         let projects = Projects::new([tree.join("work")]);
         let agents = agents(&projects);
         let discarded = RefCell::new(Vec::<PathBuf>::new());
@@ -621,8 +645,8 @@ mod tests {
             })
         };
         assert_eq!(
-            ask("arena.jsonl").unwrap(),
-            json!({ "file": "arena.jsonl" })
+            ask("assets/arena.jsonl").unwrap(),
+            json!({ "file": "assets/arena.jsonl" })
         );
         assert_eq!(
             discarded.borrow().as_slice(),
@@ -630,13 +654,14 @@ mod tests {
                 .join("work")
                 .canonicalize()
                 .unwrap()
-                .join("arena.jsonl")]
+                .join("assets/arena.jsonl")]
         );
         for file in [
-            "props.jsonl",
-            ".kept/arena.jsonl",
-            "../beside.jsonl",
-            "gone.jsonl",
+            "assets/props.jsonl",
+            "assets/.kept/arena.jsonl",
+            "beside.jsonl",
+            "assets/../beside.jsonl",
+            "assets/gone.jsonl",
         ] {
             let refused = ask(file).unwrap_err();
             assert!(refused.contains("no application is in"), "{refused}");
@@ -646,12 +671,12 @@ mod tests {
         let failed = delete(
             &projects,
             &agents,
-            &json!({ "folder": tree.join("work").to_string_lossy(), "file": "arena.jsonl" }),
+            &json!({ "folder": tree.join("work").to_string_lossy(), "file": "assets/arena.jsonl" }),
             |_| Err("the trash is full".to_string()),
         );
         assert_eq!(
             failed.unwrap_err(),
-            "arena.jsonl could not be moved to the trash: the trash is full"
+            "assets/arena.jsonl could not be moved to the trash: the trash is full"
         );
     }
 
@@ -671,9 +696,9 @@ mod tests {
     #[test]
     fn an_archived_application_is_listed_apart_until_restored() {
         let tree = TempTree::new();
-        tree.write("apps/arena.jsonl", app("Arena", ""));
-        tree.write("garden.jsonl", app("Garden", ""));
-        tree.write("props.jsonl", "[\"Logger\",{}]\n");
+        tree.write("assets/arena.jsonl", app("Arena", ""));
+        tree.write("assets/garden.jsonl", app("Garden", ""));
+        tree.write("assets/props.jsonl", "[\"Logger\",{}]\n");
         let projects = Projects::new([tree.path().to_path_buf()]);
         let agents = agents(&projects);
         let ask = |file: &str| asked(&tree, file);
@@ -687,36 +712,39 @@ mod tests {
         };
         assert_eq!(archived(&projects, &ask("")).unwrap(), json!([]));
 
-        archive(&projects, &agents, &ask("apps/arena.jsonl")).unwrap();
-        assert!(!tree.join("apps/arena.jsonl").exists());
-        assert_eq!(names(list(&projects, &ask("")).unwrap()), ["garden.jsonl"]);
+        archive(&projects, &agents, &ask("assets/arena.jsonl")).unwrap();
+        assert!(!tree.join("assets/arena.jsonl").exists());
+        assert_eq!(
+            names(list(&projects, &ask("")).unwrap()),
+            ["assets/garden.jsonl"]
+        );
         assert_eq!(
             archived(&projects, &ask("")).unwrap(),
-            json!([{ "name": "Arena", "file": "apps/arena.jsonl" }])
+            json!([{ "name": "Arena", "file": "assets/arena.jsonl" }])
         );
         assert!(
-            app_at(tree.path(), "apps/arena.jsonl").is_none(),
+            app_at(&assets_of(tree.path()), "arena.jsonl").is_none(),
             "no command finds it"
         );
 
         // One archived from the same path waits for the first to leave.
-        tree.write("apps/arena.jsonl", app("Arena 2", ""));
-        let refused = archive(&projects, &agents, &ask("apps/arena.jsonl")).unwrap_err();
+        tree.write("assets/arena.jsonl", app("Arena 2", ""));
+        let refused = archive(&projects, &agents, &ask("assets/arena.jsonl")).unwrap_err();
         assert!(refused.contains("still in the archive"), "{refused}");
-        let refused = restore(&projects, &agents, &ask("apps/arena.jsonl")).unwrap_err();
+        let refused = restore(&projects, &agents, &ask("assets/arena.jsonl")).unwrap_err();
         assert!(refused.contains("in the project again"), "{refused}");
-        std::fs::remove_file(tree.join("apps/arena.jsonl")).unwrap();
+        std::fs::remove_file(tree.join("assets/arena.jsonl")).unwrap();
 
-        restore(&projects, &agents, &ask("apps/arena.jsonl")).unwrap();
+        restore(&projects, &agents, &ask("assets/arena.jsonl")).unwrap();
         assert_eq!(
-            std::fs::read_to_string(tree.join("apps/arena.jsonl")).unwrap(),
+            std::fs::read_to_string(tree.join("assets/arena.jsonl")).unwrap(),
             app("Arena", "")
         );
         assert_eq!(archived(&projects, &ask("")).unwrap(), json!([]));
         for refused in [
-            archive(&projects, &agents, &ask("props.jsonl")),
+            archive(&projects, &agents, &ask("assets/props.jsonl")),
             archive(&projects, &agents, &ask("../garden.jsonl")),
-            restore(&projects, &agents, &ask("garden.jsonl")),
+            restore(&projects, &agents, &ask("assets/garden.jsonl")),
         ] {
             assert!(
                 refused.unwrap_err().contains("no "),
@@ -724,8 +752,8 @@ mod tests {
             );
         }
 
-        archive(&projects, &agents, &ask("garden.jsonl")).unwrap();
-        let mut params = ask("garden.jsonl");
+        archive(&projects, &agents, &ask("assets/garden.jsonl")).unwrap();
+        let mut params = ask("assets/garden.jsonl");
         params["archived"] = json!(true);
         let mut discarded = Vec::new();
         delete(&projects, &agents, &params, |path| {
@@ -741,6 +769,7 @@ mod tests {
                 .unwrap()
                 .join(".concinnity")
                 .join("archive")
+                .join("assets")
                 .join("garden.jsonl")]
         );
     }
@@ -754,8 +783,8 @@ mod tests {
 
         for linked in [".concinnity", ".concinnity/archive"] {
             let tree = TempTree::new();
-            tree.write("work/garden.jsonl", app("Garden", ""));
-            tree.write("outside/archive/arena.jsonl", app("Arena", ""));
+            tree.write("work/assets/garden.jsonl", app("Garden", ""));
+            tree.write("outside/archive/assets/arena.jsonl", app("Arena", ""));
             tree.write("outside/arena.jsonl", app("Arena", ""));
             let target = if linked == ".concinnity" {
                 "outside"
@@ -776,43 +805,43 @@ mod tests {
                 "{linked}"
             );
             assert!(
-                archive(&projects, &agents, &ask("garden.jsonl")).is_err(),
+                archive(&projects, &agents, &ask("assets/garden.jsonl")).is_err(),
                 "{linked}"
             );
-            assert!(tree.join("work/garden.jsonl").exists(), "{linked}");
+            assert!(tree.join("work/assets/garden.jsonl").exists(), "{linked}");
             assert!(
-                restore(&projects, &agents, &ask("arena.jsonl")).is_err(),
+                restore(&projects, &agents, &ask("assets/arena.jsonl")).is_err(),
                 "{linked}"
             );
             assert!(
-                tree.join("outside/archive/arena.jsonl").exists(),
+                tree.join("outside/archive/assets/arena.jsonl").exists(),
                 "{linked}"
             );
-            assert!(!tree.join("work/arena.jsonl").exists(), "{linked}");
-            let mut trashed = ask("arena.jsonl");
+            assert!(!tree.join("work/assets/arena.jsonl").exists(), "{linked}");
+            let mut trashed = ask("assets/arena.jsonl");
             trashed["archived"] = json!(true);
             let refused = delete(&projects, &agents, &trashed, |_| {
                 panic!("nothing is discarded")
             });
             assert!(refused.is_err(), "{linked}");
             assert!(
-                tree.join("outside/archive/arena.jsonl").exists(),
+                tree.join("outside/archive/assets/arena.jsonl").exists(),
                 "{linked}"
             );
         }
 
         let tree = TempTree::new();
         tree.write("outside/arena.jsonl", app("Arena", ""));
-        std::fs::create_dir_all(tree.join("work")).unwrap();
+        std::fs::create_dir_all(tree.join("work/assets")).unwrap();
         symlink(
             tree.join("outside/arena.jsonl"),
-            tree.join("work/arena.jsonl"),
+            tree.join("work/assets/arena.jsonl"),
         )
         .unwrap();
         let projects = Projects::new([tree.join("work")]);
         let agents = agents(&projects);
         let params =
-            json!({ "folder": tree.join("work").to_string_lossy(), "file": "arena.jsonl" });
+            json!({ "folder": tree.join("work").to_string_lossy(), "file": "assets/arena.jsonl" });
         let refused = delete(&projects, &agents, &params, |_| {
             panic!("nothing is discarded")
         });
@@ -824,25 +853,25 @@ mod tests {
     #[test]
     fn emptied_archive_folders_are_taken_away() {
         let tree = TempTree::new();
-        tree.write("apps/deep/arena.jsonl", app("Arena", ""));
-        tree.write("apps/deep/garden.jsonl", app("Garden", ""));
+        tree.write("assets/arena.jsonl", app("Arena", ""));
+        tree.write("assets/garden.jsonl", app("Garden", ""));
         let projects = Projects::new([tree.path().to_path_buf()]);
         let agents = agents(&projects);
         let ask = |file: &str| asked(&tree, file);
-        archive(&projects, &agents, &ask("apps/deep/arena.jsonl")).unwrap();
-        archive(&projects, &agents, &ask("apps/deep/garden.jsonl")).unwrap();
-        restore(&projects, &agents, &ask("apps/deep/arena.jsonl")).unwrap();
+        archive(&projects, &agents, &ask("assets/arena.jsonl")).unwrap();
+        archive(&projects, &agents, &ask("assets/garden.jsonl")).unwrap();
+        restore(&projects, &agents, &ask("assets/arena.jsonl")).unwrap();
         assert!(
-            tree.join(".concinnity/archive/apps/deep").is_dir(),
+            tree.join(".concinnity/archive/assets").is_dir(),
             "one is still archived"
         );
-        let mut params = ask("apps/deep/garden.jsonl");
+        let mut params = ask("assets/garden.jsonl");
         params["archived"] = json!(true);
         delete(&projects, &agents, &params, |path| {
             std::fs::remove_file(path).map_err(|e| e.to_string())
         })
         .unwrap();
-        assert!(!tree.join(".concinnity/archive/apps").exists());
+        assert!(!tree.join(".concinnity/archive/assets").exists());
         assert!(
             tree.join(".concinnity/archive").is_dir(),
             "the archive stays"
@@ -893,10 +922,10 @@ mod tests {
     #[test]
     fn a_card_keeps_a_picture_of_its_application_at_play() {
         let tree = TempTree::new();
-        tree.write("arena.jsonl", app("Arena", ""));
-        tree.write("apps/garden.jsonl", app("Garden", ""));
-        tree.write("art/named.png", PNG);
-        tree.write("named.jsonl", app("Named", "art/named.png"));
+        tree.write("assets/arena.jsonl", app("Arena", ""));
+        tree.write("assets/garden.jsonl", app("Garden", ""));
+        tree.write("assets/art/named.png", PNG);
+        tree.write("assets/named.jsonl", app("Named", "art/named.png"));
         let projects = Projects::new([tree.path().to_path_buf()]);
         let host = Host::default();
         let sessions = Sessions::new(host.clone(), host.clone());
@@ -915,10 +944,10 @@ mod tests {
         let capture = |file: &str| capture(&projects, &sessions, &asked(&tree, file));
 
         // A picture of an application since renamed or deleted.
-        let stale = tree.path().join(captured("gone.jsonl"));
+        let stale = tree.path().join(captured("assets/gone.jsonl"));
         tree.write(&named(tree.path(), &stale), PNG);
-        host.set(playing("arena.jsonl", json!({})));
-        let taken = capture("arena.jsonl").unwrap();
+        host.set(playing("assets/arena.jsonl", json!({})));
+        let taken = capture("assets/arena.jsonl").unwrap();
         assert!(!stale.exists(), "a capture clears what is left of others");
         let png = BASE64.decode(taken["png"].as_str().unwrap()).unwrap();
         let info = png::Decoder::new(io::Cursor::new(&png))
@@ -928,19 +957,19 @@ mod tests {
             .clone();
         assert_eq!((info.width, info.height), (640, 360), "shrunk to a card's");
         assert_eq!(
-            preview(&projects, &asked(&tree, "arena.jsonl")).unwrap(),
+            preview(&projects, &asked(&tree, "assets/arena.jsonl")).unwrap(),
             taken,
             "kept for the next visit"
         );
         assert_eq!(
             list(&projects, &asked(&tree, "")).unwrap(),
             json!([
-                { "name": "Garden", "file": "apps/garden.jsonl", "preview": null },
-                { "name": "Arena", "file": "arena.jsonl", "preview": "captured" },
-                { "name": "Named", "file": "named.jsonl", "preview": "named" },
+                { "name": "Arena", "file": "assets/arena.jsonl", "preview": "captured" },
+                { "name": "Garden", "file": "assets/garden.jsonl", "preview": null },
+                { "name": "Named", "file": "assets/named.jsonl", "preview": "named" },
             ])
         );
-        let kept = tree.path().join(captured("arena.jsonl"));
+        let kept = tree.path().join(captured("assets/arena.jsonl"));
         assert_eq!(
             std::fs::read_to_string(kept.with_file_name(".gitignore")).unwrap(),
             "*\n",
@@ -949,38 +978,38 @@ mod tests {
 
         for (file, status, why) in [
             (
-                "named.jsonl",
-                playing("named.jsonl", json!({})),
+                "assets/named.jsonl",
+                playing("assets/named.jsonl", json!({})),
                 "names its own preview",
             ),
             (
-                "apps/garden.jsonl",
-                playing("arena.jsonl", json!({})),
+                "assets/garden.jsonl",
+                playing("assets/arena.jsonl", json!({})),
                 "is not playing",
             ),
             (
-                "arena.jsonl",
-                playing("arena.jsonl", json!({ "play": false })),
+                "assets/arena.jsonl",
+                playing("assets/arena.jsonl", json!({ "play": false })),
                 "is not playing",
             ),
             (
-                "arena.jsonl",
-                playing("arena.jsonl", json!({ "look": true })),
+                "assets/arena.jsonl",
+                playing("assets/arena.jsonl", json!({ "look": true })),
                 "is not playing",
             ),
             (
-                "arena.jsonl",
-                playing("arena.jsonl", json!({ "bench": true })),
+                "assets/arena.jsonl",
+                playing("assets/arena.jsonl", json!({ "bench": true })),
                 "is not playing",
             ),
             (
-                "arena.jsonl",
-                playing("arena.jsonl", json!({ "open": false })),
+                "assets/arena.jsonl",
+                playing("assets/arena.jsonl", json!({ "open": false })),
                 "is not playing",
             ),
             (
-                "props.jsonl",
-                playing("arena.jsonl", json!({})),
+                "assets/props.jsonl",
+                playing("assets/arena.jsonl", json!({})),
                 "no application is in",
             ),
         ] {
@@ -988,9 +1017,9 @@ mod tests {
             let refused = capture(file).unwrap_err();
             assert!(refused.contains(why), "{file}: {refused}");
         }
-        assert!(!tree.path().join(captured("apps/garden.jsonl")).exists());
+        assert!(!tree.path().join(captured("assets/garden.jsonl")).exists());
 
-        assert!(is_picture_name(&picture_name("arena.jsonl")));
+        assert!(is_picture_name(&picture_name("assets/arena.jsonl")));
         for name in [
             "notes.png",
             "0123456789ABCDEF.png",
@@ -1002,11 +1031,11 @@ mod tests {
 
         // A session that moved on while the picture was taken may have drawn
         // another application.
-        host.set(playing("apps/garden.jsonl", json!({})));
-        *host.next.lock().unwrap() = Some(playing("arena.jsonl", json!({})));
-        let refused = capture("apps/garden.jsonl").unwrap_err();
+        host.set(playing("assets/garden.jsonl", json!({})));
+        *host.next.lock().unwrap() = Some(playing("assets/arena.jsonl", json!({})));
+        let refused = capture("assets/garden.jsonl").unwrap_err();
         assert!(refused.contains("is not playing"), "{refused}");
-        assert!(!tree.path().join(captured("apps/garden.jsonl")).exists());
+        assert!(!tree.path().join(captured("assets/garden.jsonl")).exists());
     }
 
     // A pictures' folder that is a link may lead anywhere, the project's own
@@ -1015,10 +1044,13 @@ mod tests {
     #[test]
     fn no_picture_is_kept_or_pruned_through_a_link() {
         let tree = TempTree::new();
-        tree.write("arena.jsonl", app("Arena", ""));
+        tree.write("assets/arena.jsonl", app("Arena", ""));
         tree.write("art/notes.png", PNG);
         // Named as a picture of an application the project does not have.
-        let art = tree.path().join("art").join(picture_name("gone.jsonl"));
+        let art = tree
+            .path()
+            .join("art")
+            .join(picture_name("assets/gone.jsonl"));
         std::fs::write(&art, PNG).unwrap();
         std::fs::create_dir(tree.path().join(LIBRARY_MARKER)).unwrap();
         std::os::unix::fs::symlink(
@@ -1032,10 +1064,11 @@ mod tests {
             "open": true,
             "play": true,
             "project": tree.path(),
-            "world": tree.join("arena.jsonl"),
+            "world": tree.join("assets/arena.jsonl"),
         }));
         let sessions = Sessions::new(host.clone(), host);
-        let refused = capture(&projects, &sessions, &asked(&tree, "arena.jsonl")).unwrap_err();
+        let refused =
+            capture(&projects, &sessions, &asked(&tree, "assets/arena.jsonl")).unwrap_err();
         assert!(refused.contains("not a folder of its own"), "{refused}");
         assert!(
             tree.path().join(LIBRARY_MARKER).is_dir(),
@@ -1059,18 +1092,18 @@ mod tests {
     #[test]
     fn a_picture_stays_with_an_archived_application_and_goes_with_a_trashed_one() {
         let tree = TempTree::new();
-        tree.write("arena.jsonl", app("Arena", ""));
-        tree.write("garden.jsonl", app("Garden", ""));
+        tree.write("assets/arena.jsonl", app("Arena", ""));
+        tree.write("assets/garden.jsonl", app("Garden", ""));
         let projects = Projects::new([tree.path().to_path_buf()]);
         let agents = agents(&projects);
         let root = tree.path().canonicalize().unwrap();
-        for file in ["arena.jsonl", "garden.jsonl"] {
+        for file in ["assets/arena.jsonl", "assets/garden.jsonl"] {
             keep(&root, file, PNG).unwrap();
         }
-        archive(&projects, &agents, &asked(&tree, "arena.jsonl")).unwrap();
+        archive(&projects, &agents, &asked(&tree, "assets/arena.jsonl")).unwrap();
         prune(&root);
         assert!(
-            kept(&root, "arena.jsonl").is_some(),
+            kept(&root, "assets/arena.jsonl").is_some(),
             "the archived one keeps it"
         );
         let trash = |params: &Value| {
@@ -1078,17 +1111,17 @@ mod tests {
                 std::fs::remove_file(path).map_err(|e| e.to_string())
             })
         };
-        trash(&asked(&tree, "garden.jsonl")).unwrap();
-        assert!(kept(&root, "garden.jsonl").is_none());
-        tree.write("arena.jsonl", app("Arena 2", ""));
-        let mut params = asked(&tree, "arena.jsonl");
+        trash(&asked(&tree, "assets/garden.jsonl")).unwrap();
+        assert!(kept(&root, "assets/garden.jsonl").is_none());
+        tree.write("assets/arena.jsonl", app("Arena 2", ""));
+        let mut params = asked(&tree, "assets/arena.jsonl");
         params["archived"] = json!(true);
         trash(&params).unwrap();
         assert!(
-            kept(&root, "arena.jsonl").is_some(),
+            kept(&root, "assets/arena.jsonl").is_some(),
             "the new one at that path keeps it"
         );
-        trash(&asked(&tree, "arena.jsonl")).unwrap();
-        assert!(kept(&root, "arena.jsonl").is_none());
+        trash(&asked(&tree, "assets/arena.jsonl")).unwrap();
+        assert!(kept(&root, "assets/arena.jsonl").is_none());
     }
 }

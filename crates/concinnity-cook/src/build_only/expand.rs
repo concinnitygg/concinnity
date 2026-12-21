@@ -211,8 +211,8 @@ pub(crate) fn expand_world(
     // Imports expand first so the assets they generate (materials, meshes,
     // props, a framed camera) flow through every later pass, including
     // companion injection.
-    let presets = root.map(concinnity_host::store::paths::assets_dir_of);
-    let presets = presets.as_deref();
+    // A preset is found by name, anywhere under the root.
+    let presets = root;
     expand_scene_imports(assets, &mut report, root)?;
     // Stories expand to External UI assets (Screens, TextLabels, HitRegions)
     // that need no further expansion but must exist before companion

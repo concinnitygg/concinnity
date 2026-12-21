@@ -129,8 +129,8 @@ struct Held {
 pub(super) struct Claims(Mutex<Vec<Held>>);
 
 impl Claims {
-    /// Grant `ask` to the task of run `run` in the project at `folder`, all or
-    /// nothing, and make its new areas, and the application of a project that
+    /// Grant `ask` to the task of run `run` in the assets folder `folder` of
+    /// the project at `project`, all or nothing, and make its new areas, and the application of a project that
     /// has none yet.
     ///
     /// # Errors
@@ -140,6 +140,7 @@ impl Claims {
     /// for a new area, the application's file.
     pub(super) fn grant(
         &self,
+        project: &Path,
         folder: &Path,
         run: &str,
         ask: &Ask,
@@ -161,7 +162,7 @@ impl Claims {
             ));
         }
         let (wrote, started) = match app {
-            Some(app) => join(&held, folder, run, &ask.new_areas, app)?,
+            Some(app) => join(&held, project, folder, run, &ask.new_areas, app)?,
             None => (Vec::new(), false),
         };
         let claim = if let Some(h) = held.iter_mut().find(|h| h.run == run) {
@@ -212,6 +213,7 @@ impl Claims {
 // the files written, and whether it started one.
 fn join(
     held: &[Held],
+    project: &Path,
     folder: &Path,
     run: &str,
     new: &[String],
@@ -243,7 +245,9 @@ fn join(
         ));
     }
     // The first task of a new project starts its application.
-    let started = starts.then(|| area::start(folder, &app)).transpose()?;
+    let started = starts
+        .then(|| area::start(project, folder, &app))
+        .transpose()?;
     match area::create(folder, &app, new) {
         Ok(mut wrote) => {
             if !wrote.contains(&name) {
@@ -432,6 +436,7 @@ mod tests {
         let granted = claims
             .grant(
                 tree.path(),
+                tree.path(),
                 "1",
                 &ask(&["market"], &["hall"], &["app.jsonl"]),
                 &Scope::default(),
@@ -443,6 +448,7 @@ mod tests {
         // A second call adds to what is held.
         let more = claims
             .grant(
+                tree.path(),
                 tree.path(),
                 "1",
                 &ask(&["lamps"], &[], &[]),
@@ -459,7 +465,7 @@ mod tests {
         let claims = Claims::default();
         let scope = Scope::default();
         let tree = TempTree::new();
-        let grant = |run: &str, ask: &Ask| claims.grant(tree.path(), run, ask, &scope);
+        let grant = |run: &str, ask: &Ask| claims.grant(tree.path(), tree.path(), run, ask, &scope);
         let granted = grant("1", &ask(&["market"], &[], &[])).unwrap();
         assert_eq!(granted.wrote, ["areas/market/market.jsonl", "app.jsonl"]);
         let app = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
@@ -478,7 +484,13 @@ mod tests {
         // A task on the application's own file finds it started too.
         let tree = TempTree::new();
         let granted = Claims::default()
-            .grant(tree.path(), "1", &ask(&[], &[], &["app.jsonl"]), &scope)
+            .grant(
+                tree.path(),
+                tree.path(),
+                "1",
+                &ask(&[], &[], &["app.jsonl"]),
+                &scope,
+            )
             .unwrap();
         assert_eq!(granted.wrote, ["app.jsonl"]);
         assert!(area::has_top_app(tree.path()));
@@ -507,7 +519,7 @@ mod tests {
             (ask(&[], &[], &[]), "names nothing"),
         ] {
             let refused = claims
-                .grant(tree.path(), "1", &bad, &Scope::default())
+                .grant(tree.path(), tree.path(), "1", &bad, &Scope::default())
                 .unwrap_err();
             assert!(refused.contains(why), "{refused}");
         }
@@ -521,10 +533,22 @@ mod tests {
         let claims = Claims::default();
         let scope = Scope::default();
         claims
-            .grant(tree.path(), "7.1", &ask(&[], &[], &["app.jsonl"]), &scope)
+            .grant(
+                tree.path(),
+                tree.path(),
+                "7.1",
+                &ask(&[], &[], &["app.jsonl"]),
+                &scope,
+            )
             .unwrap();
         let refused = claims
-            .grant(tree.path(), "7.2", &ask(&["market"], &[], &[]), &scope)
+            .grant(
+                tree.path(),
+                tree.path(),
+                "7.2",
+                &ask(&["market"], &[], &[]),
+                &scope,
+            )
             .unwrap_err();
         assert!(
             refused.starts_with("app.jsonl is held by the task of run 7.1"),
@@ -533,7 +557,13 @@ mod tests {
         assert!(!tree.join("areas/market").exists());
         claims.release("7.1");
         claims
-            .grant(tree.path(), "7.2", &ask(&["market"], &[], &[]), &scope)
+            .grant(
+                tree.path(),
+                tree.path(),
+                "7.2",
+                &ask(&["market"], &[], &[]),
+                &scope,
+            )
             .unwrap();
     }
 
@@ -542,6 +572,7 @@ mod tests {
         let tree = project();
         let granted = Claims::default()
             .grant(
+                tree.path(),
                 tree.path(),
                 "1",
                 &ask(&[], &[], &["./scenes//hall.jsonl"]),
@@ -564,13 +595,20 @@ mod tests {
         claims
             .grant(
                 tree.path(),
+                tree.path(),
                 "1",
                 &ask(&[], &["hall"], &["app.jsonl"]),
                 &scope,
             )
             .unwrap();
         let refused = claims
-            .grant(tree.path(), "2", &ask(&["market"], &["hall"], &[]), &scope)
+            .grant(
+                tree.path(),
+                tree.path(),
+                "2",
+                &ask(&["market"], &["hall"], &[]),
+                &scope,
+            )
             .unwrap_err();
         assert!(
             refused.contains("areas/hall is held by the task of run 1"),
@@ -578,20 +616,44 @@ mod tests {
         );
         assert!(!tree.join("areas/market").exists());
         let refused = claims
-            .grant(tree.path(), "2", &ask(&[], &[], &["app.jsonl"]), &scope)
+            .grant(
+                tree.path(),
+                tree.path(),
+                "2",
+                &ask(&[], &[], &["app.jsonl"]),
+                &scope,
+            )
             .unwrap_err();
         assert!(refused.contains("app.jsonl is held"), "{refused}");
-        let folded = claims.grant(tree.path(), "2", &ask(&[], &[], &["App.jsonl"]), &scope);
+        let folded = claims.grant(
+            tree.path(),
+            tree.path(),
+            "2",
+            &ask(&[], &[], &["App.jsonl"]),
+            &scope,
+        );
         assert_eq!(folded.is_err(), FOLDS_CASE, "{folded:?}");
         // Another project's claims never clash.
         let other = project();
         claims
-            .grant(other.path(), "3", &ask(&[], &["hall"], &[]), &scope)
+            .grant(
+                other.path(),
+                other.path(),
+                "3",
+                &ask(&[], &["hall"], &[]),
+                &scope,
+            )
             .unwrap();
         claims.release("1");
         assert_eq!(claims.held("1"), Claim::default());
         claims
-            .grant(tree.path(), "2", &ask(&[], &["hall"], &[]), &scope)
+            .grant(
+                tree.path(),
+                tree.path(),
+                "2",
+                &ask(&[], &["hall"], &[]),
+                &scope,
+            )
             .unwrap();
     }
 
@@ -642,10 +704,11 @@ mod tests {
     #[test]
     fn a_new_area_needs_one_application() {
         let tree = TempTree::new();
-        tree.write("a/app.jsonl", APP);
-        tree.write("b/app.jsonl", "[\"AppConfig\",{\"name\":\"bench\"}]\n");
+        tree.write("a.jsonl", APP);
+        tree.write("b.jsonl", "[\"AppConfig\",{\"name\":\"bench\"}]\n");
         let refused = Claims::default()
             .grant(
+                tree.path(),
                 tree.path(),
                 "1",
                 &ask(&["market"], &[], &[]),

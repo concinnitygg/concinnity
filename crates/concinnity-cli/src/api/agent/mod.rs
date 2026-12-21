@@ -58,6 +58,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use concinnity_host::store::links::stay_in;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -66,6 +67,7 @@ use super::feed::{Event, Feed, now};
 use super::host::projects::Projects;
 use super::transport::server::Server;
 use crate::command::WebRole;
+use crate::project::{ASSETS_DIR, assets_of};
 use crate::settings::{ToolSettings, unblank};
 use claim::{Ask, Claim, Claims};
 use history::{History, project_dir};
@@ -224,7 +226,10 @@ struct Picked {
 // The prompt going on now.
 struct Live {
     id: String,
+    // The project's folder.
     folder: PathBuf,
+    // Its assets folder, where it really is: the folder its agents work in.
+    assets: PathBuf,
     // Set when the user stops it, which a cook it is waiting on reads.
     stopping: Arc<AtomicBool>,
     // How its program's workers write the project's files.
@@ -461,6 +466,7 @@ impl Agents {
             stopping: Arc::clone(&stopping),
             ..self.context(&settings, picked, &folder, project_dir(&store, &folder))?
         };
+        let assets = context.folder.clone();
         let id = self.next_id().to_string();
         let run = Prompt::new(
             id.clone(),
@@ -488,6 +494,7 @@ impl Agents {
         *live = Some(Live {
             id: id.clone(),
             folder,
+            assets,
             stopping,
             files,
             passes,
@@ -567,13 +574,20 @@ impl Agents {
     ) -> Result<Context, String> {
         let history = History::at(dir.clone());
         let decisions = history.decisions();
-        let scope = Scope::of(folder);
+        // Where its agents work: a new project is given the folder now.
+        // Its real path, as the paths an agent's program gives are real ones.
+        let root = assets_of(folder);
+        let root = stay_in(folder, Path::new(ASSETS_DIR))
+            .and_then(|()| std::fs::create_dir_all(&root))
+            .and_then(|()| root.canonicalize())
+            .map_err(|e| format!("the project's {ASSETS_DIR} folder could not be made: {e}"))?;
+        let scope = Scope::of(&root);
         let grant = {
             let agents = self.clone();
-            let (folder, scope) = (folder.to_path_buf(), scope.clone());
+            let (folder, root, scope) = (folder.to_path_buf(), root.clone(), scope.clone());
             let settings = settings.clone();
             Box::new(move |task: &str, ask: &Ask| {
-                let granted = agents.0.claims.grant(&folder, task, ask, &scope)?;
+                let granted = agents.0.claims.grant(&folder, &root, task, ask, &scope)?;
                 if granted.started {
                     ignore_generated(&folder, &settings);
                 }
@@ -591,7 +605,8 @@ impl Agents {
         Ok(Context {
             program: picked.program,
             provider: picked.provider,
-            folder: folder.to_path_buf(),
+            project: folder.to_path_buf(),
+            folder: root.clone(),
             scope,
             tools_url: self.0.tools_url.clone(),
             passes: Arc::default(),
@@ -607,9 +622,8 @@ impl Agents {
             coordinator_system: {
                 let skill = crate::command::web_skill(WebRole::Coordinator);
                 let recent = history.recent(brief::RECENT);
-                let folder = folder.to_path_buf();
                 Box::new(move || {
-                    brief::coordinator(&skill, &decisions, &recent, &outline::outline(&folder))
+                    brief::coordinator(&skill, &decisions, &recent, &outline::outline(&root))
                 })
             },
             files: dir.join(RUN_FILES),
@@ -617,8 +631,9 @@ impl Agents {
             history,
             cook: {
                 let cooking = Arc::clone(&self.0.cooking);
+                let project = folder.to_path_buf();
                 Arc::new(move |root: &Path, stop: &AtomicBool| {
-                    check::cook(&cn, root, stop, &cooking)
+                    check::cook(&cn, &project, root, stop, &cooking)
                 })
             },
             grant,
@@ -684,7 +699,7 @@ impl Agents {
         let history = History::at(dir.clone());
         let kept = history.find(&run).ok_or("no such run")?;
         let restored = Journal::at(dir)
-            .undo(&run, &folder)
+            .undo(&run, &assets_of(&folder))
             .map_err(|e| e.to_string())?;
         let mut undone = kept.undone();
         undone.note_previews(&folder);
@@ -858,7 +873,7 @@ impl Drop for Uploading {
 
 impl Runs for Agents {
     fn folder(&self) -> Option<PathBuf> {
-        self.live().as_ref().map(|live| live.folder.clone())
+        self.live().as_ref().map(|live| live.assets.clone())
     }
 
     fn tell(&self, pass: &Pass, told: Told) -> bool {
@@ -1066,15 +1081,41 @@ mod tests {
         agents.answer(method, params).expect(method)
     }
 
+    // The paths an agent's program gives are real ones, so the folder its
+    // agents work in is the real one of an assets folder that is a link.
+    #[cfg(unix)]
+    #[test]
+    fn agents_work_in_the_real_folder_of_a_linked_assets_folder() {
+        let fixture = fixture();
+        let folder = canonical(fixture.project.path());
+        std::fs::create_dir_all(folder.join("kept/content")).unwrap();
+        std::os::unix::fs::symlink("kept/content", folder.join("assets")).unwrap();
+        let picked = Picked {
+            provider: provider::provider("claude").unwrap(),
+            program: PathBuf::from("claude"),
+            model: None,
+            effort: None,
+        };
+        let dir = fixture.store.path().to_path_buf();
+        let context = fixture
+            .agents
+            .context(&ToolSettings::default(), picked, &folder, dir)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(context.folder, folder.join("kept/content"));
+        assert_eq!(context.project, folder);
+    }
+
     // A finished run of the fixture's project that added `scene.jsonl`.
     fn ran(fixture: &Fixture) -> RunView {
         let folder = canonical(fixture.project.path());
         let dir = project_dir(fixture.store.path(), &folder);
         let journal = Journal::at(dir.clone());
         let scope = Scope::default();
-        let before = journal.snapshot(&folder, &scope).unwrap();
-        fixture.project.write("scene.jsonl", "[]\n");
-        let after = journal.snapshot(&folder, &scope).unwrap();
+        let assets = assets_of(&folder);
+        std::fs::create_dir_all(&assets).unwrap();
+        let before = journal.snapshot(&assets, &scope).unwrap();
+        fixture.project.write("assets/scene.jsonl", "[]\n");
+        let after = journal.snapshot(&assets, &scope).unwrap();
         journal
             .record("7", &before, &after, &BTreeSet::new(), |_| true, &scope)
             .unwrap();
@@ -1137,7 +1178,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(undone["restored"], json!(["scene.jsonl"]));
-        assert!(!fixture.project.join("scene.jsonl").exists());
+        assert!(!fixture.project.join("assets/scene.jsonl").exists());
         let told: Value = serde_json::from_str(&subscription.events.try_recv().unwrap()).unwrap();
         assert_eq!(
             (told["kind"].clone(), told["state"].clone()),
@@ -1299,6 +1340,7 @@ mod tests {
         *fixture.agents.live() = Some(Live {
             id: "8".into(),
             folder: PathBuf::new(),
+            assets: PathBuf::new(),
             stopping: Arc::default(),
             files: Files::Own,
             passes: Arc::default(),
@@ -1335,6 +1377,7 @@ mod tests {
         let (events, _received) = channel();
         let run = |folder: PathBuf| Live {
             id: "8".into(),
+            assets: assets_of(&folder),
             folder,
             stopping: Arc::default(),
             files: Files::Own,
@@ -1376,7 +1419,7 @@ mod tests {
         let fixture = fixture();
         let folder = canonical(fixture.project.path());
         fixture.project.write(
-            "areas/lamps/lamps.jsonl",
+            "assets/areas/lamps/lamps.jsonl",
             "[\"Prop\",{\"$id\":\"lamps.post\"}]\n",
         );
         let mut run = ran(&fixture);
@@ -1392,10 +1435,10 @@ mod tests {
         };
         assert_eq!(shown(), [true, false]);
 
-        assert_eq!(
-            open(&fixture, "7.1").unwrap()["file"],
-            ".concinnity/preview/lamps.jsonl"
-        );
+        // The stage is kept out of the project.
+        let stage = crate::project::previews_of(&folder).join("lamps.jsonl");
+        assert_eq!(open(&fixture, "7.1").unwrap()["file"], json!(stage));
+        assert!(stage.is_file() && !fixture.project.join(".concinnity").exists());
         assert_eq!(fixture.host.take_calls(), ["session-open", "camera-frame"]);
         let taken = open(&fixture, "7.1").unwrap_err();
         assert!(taken.contains("already open"), "{taken}");
@@ -1403,11 +1446,11 @@ mod tests {
         assert!(open(&fixture, "7.2").unwrap_err().contains("nothing"));
         assert_eq!(open(&fixture, "7.3").unwrap_err(), "no such task");
 
-        std::fs::remove_dir_all(fixture.project.join("areas/lamps")).unwrap();
+        std::fs::remove_dir_all(fixture.project.join("assets/areas/lamps")).unwrap();
         assert_eq!(shown(), [false, false]);
         fixture
             .project
-            .write("app.jsonl", "[\"AppConfig\",{\"name\":\"arena\"}]\n");
+            .write("assets/app.jsonl", "[\"AppConfig\",{\"name\":\"arena\"}]\n");
         assert!(open(&fixture, "7.1").unwrap_err().contains("nothing"));
     }
 

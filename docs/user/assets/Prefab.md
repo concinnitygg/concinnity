@@ -16,7 +16,7 @@ positioned relative to the instance's transform.
 fields (`position`, `rotation_deg`, `scale`) act as the instance's world
 transform.
 
-**Library presets** (JSON files in `assets/prefabs/`):
+**Library presets** (JSON files in the assets folder's `prefabs/`):
 
 ## Parameters
 

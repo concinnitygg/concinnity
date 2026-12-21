@@ -231,7 +231,7 @@ fn walk(root: &Path, dir: &Path, depth: usize, each: &mut dyn FnMut(&str, &Path)
     if depth > DEPTH {
         return true;
     }
-    let Ok(entries) = authored(root, dir) else {
+    let Ok(entries) = authored(dir) else {
         return true;
     };
     for entry in entries {
@@ -319,10 +319,6 @@ mod tests {
             "[\"Prop\",{\"$id\":\"market.stall\"}]\n[\"PointLight\",{\"$id\":\"market.Lamp\"}]\n",
         );
         tree.write(".git/config", "PointLight\n");
-        tree.write(
-            "dist/market.jsonl",
-            "[\"Prop\",{\"$id\":\"market.Lamp\"}]\n",
-        );
         tree
     }
 
@@ -343,6 +339,24 @@ mod tests {
             assert!(resolve(root, outside).is_err(), "{outside}");
         }
         assert!(resolve(root, ".git/config").unwrap_err().contains("hidden"));
+    }
+
+    // A program gives full paths from its working directory, which is the
+    // real folder of an assets folder that is a link.
+    #[cfg(unix)]
+    #[test]
+    fn a_full_path_is_taken_from_the_real_folder() {
+        let tree = tree();
+        let linked = TempTree::new();
+        let link = linked.join("assets");
+        std::os::unix::fs::symlink(tree.path(), &link).unwrap();
+        let real = canonical(&link);
+        let full = real.join("areas/market/market.jsonl");
+        let (found, named) = resolve(&real, &full.to_string_lossy()).unwrap();
+        assert_eq!((found, named.as_str()), (full, "areas/market/market.jsonl"));
+        // The link's own spelling is not where the program works.
+        let spelled = link.join("areas/market/market.jsonl");
+        assert!(resolve(&real, &spelled.to_string_lossy()).is_err());
     }
 
     #[cfg(unix)]
@@ -388,7 +402,7 @@ mod tests {
     }
 
     #[test]
-    fn a_find_matches_names_and_folders_and_skips_hidden_and_generated_ones() {
+    fn a_find_matches_names_and_folders_and_skips_hidden_ones() {
         let tree = tree();
         let root = tree.path();
         assert_eq!(

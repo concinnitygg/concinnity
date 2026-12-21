@@ -28,7 +28,9 @@ pub(crate) fn check_at_path(
 }
 
 /// [`check_at_path`], printing each problem at the file and line it is
-/// written, and returning them: none when every asset passes.
+/// written, and returning them: none when every asset passes. A file is named
+/// from the folder that holds `root`, the project's, as a command line names
+/// it.
 ///
 /// # Errors
 ///
@@ -46,8 +48,9 @@ pub(crate) fn check_located(
         Err(errors) => {
             eprintln!("failed: {label}");
             let located = locate(world_path, root, errors);
+            let project = crate::project::folder();
             for e in &located {
-                eprintln!("error:   {}", e.shown(root));
+                eprintln!("error:   {}", e.shown(project.as_deref()));
             }
             eprintln!("\nvalidation failed ({} error(s))", located.len());
             Ok(located)

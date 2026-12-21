@@ -32,6 +32,7 @@ pub(super) fn dispatch(
     open: bool,
     tree: &StateTree,
 ) -> std::io::Result<()> {
+    let folder = tree.project_dir();
     // A command that launches an application installs its own logging as it starts.
     if cli.quiet && cli.command.launch_args(cli.quiet).is_none() {
         concinnity_runtime::install_logging(true);
@@ -56,7 +57,7 @@ pub(super) fn dispatch(
         crate::vendor::use_staged_runtime();
     }
     // A run the server started as one of its sessions.
-    if let Some(spec) = cli.session_spec(tree.content_root()) {
+    if let Some(spec) = cli.session_spec(folder) {
         return crate::api::control(spec);
     }
     match &cli.command {
@@ -121,12 +122,12 @@ pub(super) fn dispatch(
             &hosting(args.port, &args.host.launch.args),
             open && settings.open_browser,
             args.dev,
-            tree,
+            folder,
         ),
         Commands::Mcp(args) => crate::api::mcp(
             &hosting(args.port, &args.host.launch.args),
             args.standalone,
-            tree,
+            folder,
         ),
         Commands::Vendor(args) => crate::vendor::vendor(&crate::vendor::VendorRequest {
             components: &args.components,

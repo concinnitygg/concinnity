@@ -21,7 +21,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use concinnity_engine::launch::LaunchArgs;
-use concinnity_host::store::paths::StateTree;
 use concinnity_host::thread::{ThreadRole, set_current_thread_role};
 
 use super::agent::Agents;
@@ -95,7 +94,7 @@ impl Hosting {
 /// When the server's port cannot be bound or its record cannot be written,
 /// `dev` asks a running server that does not answer Vite's dev server, or the
 /// running server does not take the folder.
-pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) -> io::Result<()> {
+pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, folder: &Path) -> io::Result<()> {
     crate::log::install(hosting.launch.quiet);
     let record = crate::per_user::file(record::FILE)?;
     let startup = record::startup(&record)?;
@@ -109,7 +108,6 @@ pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) 
             )));
         }
         // Started in the home directory, it brings the server no project.
-        let folder = tree.content_root();
         if !crate::per_user::is_home(folder) {
             running.join(folder).map_err(|e| {
                 io::Error::new(
@@ -144,11 +142,11 @@ pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) 
     let page = page(port, dev)?;
     let feed = Feed::default();
     let _watching = watch_log(&feed);
-    let host = host(hosting, tree, feed.clone());
+    let host = host(hosting, folder, feed.clone());
     let services = services(
         &host,
         &feed,
-        tree.content_root(),
+        folder,
         Arc::clone(&page) as Arc<dyn Page>,
         port,
     );
@@ -177,7 +175,7 @@ pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) 
 /// # Errors
 ///
 /// When no client is on stdin, MCP is turned off, or the server cannot start.
-pub(crate) fn mcp(hosting: &Hosting, standalone: bool, tree: &StateTree) -> io::Result<()> {
+pub(crate) fn mcp(hosting: &Hosting, standalone: bool, folder: &Path) -> io::Result<()> {
     if io::stdin().is_terminal() {
         return Err(io::Error::other(
             "no client on stdin: an MCP client spawns `cn mcp`, and `cn` \
@@ -191,7 +189,7 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, tree: &StateTree) -> io::
         )));
     }
     crate::log::install(hosting.launch.quiet);
-    let folder = tree.content_root().to_path_buf();
+    let folder = folder.to_path_buf();
     let record = if standalone {
         None
     } else {
@@ -220,7 +218,7 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, tree: &StateTree) -> io::
     let protocol = stdout::claim()?;
     let feed = Feed::default();
     let _watching = watch_log(&feed);
-    let host = host(hosting, tree, feed.clone());
+    let host = host(hosting, &folder, feed.clone());
     let claim = match (listener, &record) {
         (Some(listener), Some(record)) => {
             let port = listener.local_addr()?.port();
@@ -280,11 +278,11 @@ pub(super) fn attend<E: Executor, R: BufRead, W: Write + Send + 'static>(
 // directory, which is no project, it knows only the ones the settings list.
 fn host(
     hosting: &Hosting,
-    tree: &StateTree,
+    folder: &Path,
     feed: Feed,
 ) -> Host<impl FnMut(&SessionSpec) -> io::Result<Spawned>> {
     crate::project::close();
-    let folder = tree.content_root().to_path_buf();
+    let folder = folder.to_path_buf();
     let start = (!crate::per_user::is_home(&folder)).then(|| folder.clone());
     let projects = Projects::new(start);
     projects.configure(&hosting.settings.projects);

@@ -96,6 +96,9 @@ pub(super) struct Context {
     pub(super) program: PathBuf,
     /// Whose program it is, which says how its agents are driven.
     pub(super) provider: &'static Provider,
+    /// The project's folder, which its runs are kept for and its cooks run in.
+    pub(super) project: PathBuf,
+    /// The project's assets folder, which its agents work in.
     pub(super) folder: PathBuf,
     /// What its workers may write.
     pub(super) scope: Scope,
@@ -609,7 +612,7 @@ impl Drive<'_> {
         }
         let Granted { claim, wrote, .. } = grant(id, ask)?;
         run.claimed(claim.clone(), wrote, &ask.new_areas);
-        run.note_preview(&self.context.folder);
+        run.note_preview(&self.context.project);
         Ok(claim)
     }
 
@@ -935,7 +938,7 @@ impl Drive<'_> {
             .map_err(|why| format!("its claim was refused: {why}"))?;
         if let Some(run) = self.prompt.worker(id) {
             run.claimed(claim.clone(), wrote, &task.new_areas);
-            run.note_preview(&folder);
+            run.note_preview(&self.context.project);
         }
         let message = brief::task(
             self.prompt.text(),
@@ -1381,7 +1384,7 @@ impl Drive<'_> {
             undoable: self.context.journal.has(self.prompt.id()),
             ..self.last.clone()
         };
-        if let Err(e) = self.context.history.save(&view, &self.context.folder) {
+        if let Err(e) = self.context.history.save(&view, &self.context.project) {
             tracing::warn!("the prompt could not be kept: {e}");
         }
     }
@@ -1392,7 +1395,7 @@ impl Drive<'_> {
         let undoable = self.context.journal.has(&id);
         self.prompt.close(now(), undoable);
         self.show();
-        if let Err(e) = self.context.history.save(&self.last, &self.context.folder) {
+        if let Err(e) = self.context.history.save(&self.last, &self.context.project) {
             tracing::warn!("the prompt could not be kept: {e}");
         }
         self.last
@@ -1434,6 +1437,7 @@ struct PutBack {
 // Where a prompt's tasks' changes are kept: the journal, the prompt, and
 // what the tasks still running began with, which they may yet put back.
 struct Kept<'a> {
+    project: &'a Path,
     journal: &'a Journal,
     prompt: &'a str,
     live: Vec<&'a Snapshot>,
@@ -1444,6 +1448,7 @@ impl<'a> Kept<'a> {
     // are kept.
     fn of(context: &'a Context, prompt: &'a str, workers: &'a [Worker]) -> Self {
         Self {
+            project: &context.project,
             journal: &context.journal,
             prompt,
             live: workers.iter().map(|w| &w.before.files).collect(),
@@ -1508,7 +1513,7 @@ impl<'a> Kept<'a> {
                     }
                 }
                 run.put_back(None);
-                run.note_preview(folder);
+                run.note_preview(self.project);
                 back
             }
             Err(e) => {
@@ -1880,9 +1885,10 @@ done
         fn with(line: &str, usd: f64, lose: bool, pair: Pair) -> Self {
             use std::os::unix::fs::PermissionsExt;
             let project = TempTree::new();
-            project.write("app.jsonl", APP);
+            project.write("assets/app.jsonl", APP);
             let store = TempTree::new();
-            let folder = project.path().canonicalize().unwrap();
+            // Where its agents work.
+            let folder = project.path().canonicalize().unwrap().join("assets");
             store.write(
                 "work/agent.sh",
                 agent(&folder, store.path(), line, usd, lose, pair),
@@ -1942,14 +1948,20 @@ done
         fn run_plan(&self, tasks: &[(&str, &[usize])], first: Vec<RunEvent>) -> RunView {
             let claims = Arc::new(Claims::default());
             let folder = self.folder.clone();
+            // The fixture's assets folder is directly in its project's.
+            let project = folder.parent().unwrap().to_path_buf();
             let scope = Scope::of(&folder);
             let grant: Grant = {
                 let (claims, folder, scope) = (Arc::clone(&claims), folder.clone(), scope.clone());
-                Box::new(move |task: &str, ask: &Ask| claims.grant(&folder, task, ask, &scope))
+                let project = project.clone();
+                Box::new(move |task: &str, ask: &Ask| {
+                    claims.grant(&project, &folder, task, ask, &scope)
+                })
             };
             let context = Context {
                 program: self.store.join("work/agent.sh"),
                 provider: provider::provider(self.provider).unwrap(),
+                project,
                 folder,
                 scope,
                 tools_url: "http://127.0.0.1:1/agent".into(),
@@ -2039,8 +2051,8 @@ done
 
         // Whether the project is as it began.
         fn untouched(&self) -> bool {
-            fs::read_to_string(self.project.join("app.jsonl")).unwrap() == APP
-                && !self.project.join("areas").exists()
+            fs::read_to_string(self.folder.join("app.jsonl")).unwrap() == APP
+                && !self.folder.join("areas").exists()
         }
     }
 
@@ -2061,7 +2073,7 @@ done
             workers: 2,
             ..Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#)
         };
-        let app = fixture.project.join("app.jsonl");
+        let app = fixture.folder.join("app.jsonl");
         fs::remove_file(&app).unwrap();
         let view = fixture.run(&["market", "lamps"]);
         assert_eq!(view.state, State::Done, "{:?}", view.error);
@@ -2075,7 +2087,7 @@ done
         Journal::at(fixture.store.join("journal"))
             .undo("1", &fixture.folder)
             .unwrap();
-        assert!(!app.exists() && !fixture.project.join("areas").exists());
+        assert!(!app.exists() && !fixture.folder.join("areas").exists());
     }
 
     #[cfg(unix)]
@@ -2258,8 +2270,8 @@ done
     fn a_task_whose_project_cannot_be_noted_ends_and_is_planned_again() {
         use std::os::unix::fs::PermissionsExt;
         let fixture = Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
-        fixture.project.write("locked.jsonl", "");
-        let locked = fixture.project.join("locked.jsonl");
+        fixture.project.write("assets/locked.jsonl", "");
+        let locked = fixture.folder.join("locked.jsonl");
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
         let view = fixture.run(&["market"]);
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o644)).unwrap();
@@ -2386,8 +2398,10 @@ done
         // The stalls are there already, so that task leaves the
         // application's file alone until it claims it.
         let joined = format!("{APP}[\"Include\",{{\"path\":\"areas/stalls/stalls.jsonl\"}}]\n");
-        fixture.project.write("app.jsonl", &joined);
-        fixture.project.write("areas/stalls/stalls.jsonl", "");
+        fixture.project.write("assets/app.jsonl", &joined);
+        fixture
+            .project
+            .write("assets/areas/stalls/stalls.jsonl", "");
         let view = fixture.run(&["market", "stalls"]);
         assert_eq!(
             states(&view),

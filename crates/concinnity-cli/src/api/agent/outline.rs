@@ -18,8 +18,8 @@ const FILES: usize = 200;
 // The most ids it names in all, then how many more in each file.
 const IDS: usize = 400;
 
-/// The outline of the project at `root`, as a section of the coordinator's
-/// instructions.
+/// The outline of the project whose assets folder is `root`, as a section of
+/// the coordinator's instructions.
 pub(super) fn outline(root: &Path) -> String {
     let name = |path: &Path| named(root, path);
     let mut text = String::from("## The project now\n\n");
@@ -36,7 +36,7 @@ pub(super) fn outline(root: &Path) -> String {
     } else {
         let _infallible = writeln!(text, "Applications: {}.", apps.join(", "));
     }
-    let found = data_files(root, &crate::project::tree_for(root).output_dirs());
+    let found = data_files(root);
     let files: Vec<String> = found.files.iter().map(|file| name(file)).collect();
     let areas: Vec<String> = files
         .iter()

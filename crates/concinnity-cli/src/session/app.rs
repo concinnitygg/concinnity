@@ -81,7 +81,7 @@ pub(super) fn build(
 
     let (file, app) = match spec.source {
         Source::File(path) => {
-            let path = tree.content_root().join(path);
+            let path = spec.project.join(path);
             (Some(path.to_string_lossy().into_owned()), None)
         }
         Source::App(name) => (None, name),

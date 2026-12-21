@@ -795,10 +795,13 @@ mod tests {
     fn lamp(fixture: &Fixture) -> TempTree {
         let tree = TempTree::new();
         tree.write(
-            "app.jsonl",
+            "assets/app.jsonl",
             "[\"AppConfig\",{\"name\":\"lamp\"}]\n[\"Include\",{\"path\":\"props.jsonl\"}]\n",
         );
-        tree.write("props.jsonl", "[\"TextLabel\",{\"content\":\"Hi\"}]\n");
+        tree.write(
+            "assets/props.jsonl",
+            "[\"TextLabel\",{\"content\":\"Hi\"}]\n",
+        );
         fixture.projects.add(tree.path(), Grant::Client).unwrap();
         tree
     }
@@ -814,14 +817,14 @@ mod tests {
             let refused = fixture.answer(&second);
             assert_eq!(status(&refused), "409", "{refused}");
             assert!(refused.contains("another file is being added"), "{refused}");
-            assert!(!tree.join("b.txt").exists());
+            assert!(!tree.join("assets/b.txt").exists());
             go.send(()).unwrap();
             let answer = answer.join().unwrap();
             assert_eq!(status(&answer), "200", "{answer}");
         });
         let added = fixture.answer(&second);
         assert_eq!(status(&added), "200", "{added}");
-        let app = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
+        let app = std::fs::read_to_string(tree.join("assets/app.jsonl")).unwrap();
         assert!(app.contains("Alpha") && app.contains("Beta"), "{app}");
     }
 
@@ -839,9 +842,9 @@ mod tests {
             assert_eq!(status(&answer), "422", "{answer}");
         });
         assert_eq!(status(&fixture.answer(&other)), "200");
-        let app = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
+        let app = std::fs::read_to_string(tree.join("assets/app.jsonl")).unwrap();
         assert!(app.contains("Beta") && app.contains("props.jsonl"), "{app}");
-        let props = std::fs::read_to_string(tree.join("props.jsonl")).unwrap();
+        let props = std::fs::read_to_string(tree.join("assets/props.jsonl")).unwrap();
         assert!(props.contains("Hi"), "{props}");
     }
 }

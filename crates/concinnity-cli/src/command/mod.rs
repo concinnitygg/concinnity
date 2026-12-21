@@ -25,7 +25,7 @@ pub(crate) use add::{add, add_to_project, app_file, declare_app, write_gitignore
 pub(crate) use app::{App, app_at, apps_under, no_application, stays_under};
 pub(crate) use check::check;
 pub(crate) use cook::{Verbosity, cook, cook_path};
-pub(crate) use data_files::{data_files, project_outputs};
+pub(crate) use data_files::data_files;
 pub(crate) use docs::docs;
 pub(crate) use explain::explain;
 pub(crate) use list::{list, provenance};

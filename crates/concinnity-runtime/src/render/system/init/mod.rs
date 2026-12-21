@@ -503,7 +503,10 @@ impl GraphicsSystem {
         use concinnity_engine::render::backend::init::{
             BackendInit, CaptureDirs, MediaPayloads, PlanarBudget, SceneData, WorldShader,
         };
-        let content_root = self.content_root();
+        let project = self
+            .state
+            .as_ref()
+            .map(|tree| tree.project_dir().to_path_buf());
         let mut backend_init = BackendInit {
             platform: crate::platform::current(),
             window: settings.window(),
@@ -518,7 +521,7 @@ impl GraphicsSystem {
             hot_reload: capture_sources,
             capture,
             capture_dirs: CaptureDirs {
-                content_root: content_root
+                project: project
                     .as_deref()
                     .and_then(std::path::Path::to_str)
                     .unwrap_or_default(),

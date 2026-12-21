@@ -1,6 +1,6 @@
 //! Every `.jsonl` file under a directory, the walk `check` validates and
-//! application discovery reads. It leaves out what a build or run writes, so
-//! a project's outputs and a Cargo `target/` cost nothing to skip past.
+//! application discovery reads the top of: a project's assets folder, which
+//! holds nothing a build or a run writes.
 
 use std::collections::HashSet;
 use std::io::Error;
@@ -22,13 +22,11 @@ pub(crate) struct DataFiles {
 }
 
 /// Every `.jsonl` file under `root`, sorted, each file and directory once.
-/// Hidden entries are skipped, which leaves out `.git` and the CLI's own
-/// `.concinnity`, as are the directories in `skip` and any tagged as a cache
-/// with a `CACHEDIR.TAG`. Symlinks are followed.
-pub(crate) fn data_files(root: &Path, skip: &[PathBuf]) -> DataFiles {
+/// Hidden entries are skipped, as is any directory tagged as a cache with a
+/// `CACHEDIR.TAG`. Symlinks are followed.
+pub(crate) fn data_files(root: &Path) -> DataFiles {
     let mut found = DataFiles::default();
-    let mut seen = real_dirs(skip);
-    collect(root, &mut seen, &mut found);
+    collect(root, &mut HashSet::new(), &mut found);
     let mut seen = HashSet::new();
     found
         .files
@@ -36,39 +34,30 @@ pub(crate) fn data_files(root: &Path, skip: &[PathBuf]) -> DataFiles {
     found
 }
 
-/// The file `name` names relative to `root`, when [`data_files`] with the same
-/// `skip` would reach it there. Looks only at it and the directories on its
-/// way.
-pub(crate) fn data_file(root: &Path, name: &str, skip: &[PathBuf]) -> Option<PathBuf> {
-    let skip = real_dirs(skip);
-    let skipped = |dir: &Path| std::fs::canonicalize(dir).map_or(true, |d| skip.contains(&d));
-    let mut path = root.to_path_buf();
-    let mut parts = Path::new(name).components().peekable();
-    while let Some(part) = parts.next() {
-        let Component::Normal(part) = part else {
-            return None;
-        };
-        if skipped(&path) {
-            return None;
-        }
-        path.push(part);
-        if is_hidden(&path) || (parts.peek().is_some() && is_cache(&path)) {
-            return None;
-        }
-    }
-    (path.is_file() && is_data(&path)).then_some(path)
+/// Every `.jsonl` file directly in `root`, sorted. Hidden files are skipped,
+/// and a link is followed.
+pub(crate) fn top_data_files(root: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| !is_hidden(path) && is_data(path) && path.is_file())
+        .collect();
+    files.sort();
+    files
 }
 
-/// The open project's output directories, which a walk skips.
-pub(crate) fn project_outputs() -> Vec<PathBuf> {
-    crate::project::tree().map_or_else(Vec::new, |tree| tree.output_dirs().into())
-}
-
-// Each of `dirs` that exists, where it really is.
-fn real_dirs(dirs: &[PathBuf]) -> HashSet<PathBuf> {
-    dirs.iter()
-        .filter_map(|d| std::fs::canonicalize(d).ok())
-        .collect()
+/// The file called `name` directly in `root`, when [`top_data_files`] would
+/// list it. Looks only at it.
+pub(crate) fn top_data_file(root: &Path, name: &str) -> Option<PathBuf> {
+    let mut parts = Path::new(name).components();
+    let (Some(Component::Normal(part)), None) = (parts.next(), parts.next()) else {
+        return None;
+    };
+    let path = root.join(part);
+    (!is_hidden(&path) && is_data(&path) && path.is_file()).then_some(path)
 }
 
 fn is_hidden(path: &Path) -> bool {
@@ -129,7 +118,7 @@ mod tests {
     }
 
     fn relative(root: &Path) -> Vec<String> {
-        data_files(root, &[])
+        data_files(root)
             .files
             .iter()
             .map(|f| {
@@ -171,16 +160,12 @@ mod tests {
     }
 
     #[test]
-    fn data_files_skip_the_named_and_the_tagged_directories() {
+    fn data_files_skip_the_tagged_directories() {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), "app.jsonl");
-        write(dir.path(), "data/stale.jsonl");
         write(dir.path(), "target/CACHEDIR.TAG");
         write(dir.path(), "target/debug/fixture.jsonl");
-        let found = data_files(
-            dir.path(),
-            &[dir.path().join("data"), dir.path().join("absent")],
-        );
+        let found = data_files(dir.path());
         assert_eq!(found.files, [dir.path().join("app.jsonl")]);
         assert!(found.unreadable.is_empty());
     }

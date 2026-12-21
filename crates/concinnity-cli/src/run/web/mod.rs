@@ -45,13 +45,12 @@ fn serve(folder: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use concinnity_host::store::paths::StateTree;
 
     #[test]
     fn with_no_application_the_run_asks_for_a_folder() {
         crate::test_support::own_process();
         let dir = concinnity_testing::TempTree::new();
-        crate::project::open(StateTree::at(dir.path()));
+        crate::project::open_at(dir.path());
         let refused = run_web(Target::default(), None).unwrap_err();
         crate::test_support::isolate_state_dir();
 

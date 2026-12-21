@@ -49,12 +49,12 @@ pub(super) struct Checked {
     pub(super) problems: Vec<Problem>,
 }
 
-/// Validate every asset file in the project at `root`, with includes resolved
+/// Validate every asset file in the assets folder `root`, with includes resolved
 /// against `root`: each file no other one includes as a whole, which checks
 /// the files it includes within it. Each problem once, prefixed with the file
 /// and line it is in, and each `$id` in an area that lacks its area's prefix.
 pub(super) fn check(root: &Path) -> Checked {
-    let found = data_files(root, &crate::project::tree_for(root).output_dirs());
+    let found = data_files(root);
     let name = |path: &Path| named(root, path);
     let mut problems: Vec<Problem> = found
         .unreadable
@@ -322,12 +322,14 @@ impl Drop for Cooked<'_> {
     }
 }
 
-/// Cook each application of the project at `root` with the `cn` at `cn`, in a
-/// process of its own, as `cn cook` would, kept in `cooking` while it runs:
+/// Cook each application of the project whose assets folder is `root` with the
+/// `cn` at `cn`, in a process of its own run at the top of the project, as `cn
+/// cook` would, kept in `cooking` while it runs:
 /// nothing, or why one failed. A cook is ended, with all it started, once
 /// `stop` is set or once it has taken 15 minutes.
 pub(super) fn cook(
     cn: &Path,
+    project: &Path,
     root: &Path,
     stop: &AtomicBool,
     cooking: &Cooking,
@@ -338,7 +340,7 @@ pub(super) fn cook(
             .arg("cook")
             .arg("-f")
             .arg(&app.path)
-            .current_dir(root);
+            .current_dir(project);
         // Its own process group, so ending it ends what it started.
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -719,7 +721,8 @@ mod tests {
                 }
                 stop.store(true, Ordering::Relaxed);
             });
-            let failed = cook(&cn, tree.path(), &stop, &Cooking::default()).unwrap_err();
+            let failed =
+                cook(&cn, tree.path(), tree.path(), &stop, &Cooking::default()).unwrap_err();
             assert!(
                 matches!(&failed, CookFailed::Ended(why) if why.ends_with("it was stopped")),
                 "{failed:?}"
@@ -739,7 +742,7 @@ mod tests {
         let cn = endless(&tree);
         let (stop, cooking) = (AtomicBool::new(false), Cooking::default());
         std::thread::scope(|scope| {
-            let cooked = scope.spawn(|| cook(&cn, tree.path(), &stop, &cooking));
+            let cooked = scope.spawn(|| cook(&cn, tree.path(), tree.path(), &stop, &cooking));
             while std::fs::read_to_string(tree.join("tick")).is_err() {
                 std::thread::sleep(Duration::from_millis(20));
             }

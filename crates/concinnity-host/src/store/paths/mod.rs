@@ -4,7 +4,7 @@
 //! Everything the engine writes for a project lives under one tree: the
 //! compiled blobs (`data/`), the regenerable cache (`cache/`: `0` for the
 //! running application, `1` for a build, the baked asset thumbnails included),
-//! fetched source assets (`assets/`), the runtime save files (`saves/`), and the
+//! authored files (a project's `assets/`), the runtime save files (`saves/`), and the
 //! mutable settings file (`settings`).
 //!
 //! [`StateTree`] is a value, not a process-wide install. Whatever runs the
@@ -30,4 +30,4 @@ mod tree;
 
 pub use install::per_user_base;
 pub use install::tree_for_exe;
-pub use tree::{GENERATED, SAVES_DIR, SETTINGS_FILE, StateTree, assets_dir_of};
+pub use tree::{GENERATED, SAVES_DIR, SETTINGS_FILE, StateTree};

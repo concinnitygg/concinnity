@@ -4,7 +4,7 @@
 //! file and whether it may replace one of the same name. The page asks
 //! `upload/clashes` first, so a refused name costs no upload.
 //!
-//! A file lands at the project's top under its own name, which must be a
+//! A file lands at the top of the project's assets folder under its own name, which must be a
 //! plain one: no folder, no hidden or reserved name. It is written beside its
 //! place first and moved there whole, and a file it replaces comes back when
 //! the add fails.
@@ -14,6 +14,7 @@ use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 
 use concinnity_host::store::atomic::create_afresh;
+use concinnity_host::store::links::stay_in;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -22,6 +23,7 @@ use super::host::projects::Projects;
 use crate::authoring::validate;
 use crate::command::{add_to_project, app_file};
 use crate::http::{Head, decode_field, write_head};
+use crate::project::{ASSETS_DIR, assets_of};
 
 /// The path the page uploads a file at.
 pub(in crate::api) const UPLOAD_PATH: &str = "/upload";
@@ -113,8 +115,8 @@ impl Upload {
         })
     }
 
-    /// Write the file the upload carries on `input` into its project, and add
-    /// it to the application; one this starts gets a `.gitignore` with
+    /// Write the file the upload carries on `input` into its project's assets
+    /// folder, made when it is not there, and add it to the application; one this starts gets a `.gitignore` with
     /// the folders in `ignore` too, or none without any.
     /// Returns what changed, a line each.
     ///
@@ -128,7 +130,25 @@ impl Upload {
         input: &mut R,
         ignore: Option<&[String]>,
     ) -> Result<Vec<String>, Refused> {
-        let target = self.folder.join(&self.name);
+        let assets = assets_of(&self.folder);
+        let made = !assets.exists();
+        let received = self.receive_into(&assets, input, ignore);
+        if made && received.is_err() {
+            // Only an empty one goes, so nothing a person put there does.
+            drop(fs::remove_dir(&assets));
+        }
+        received
+    }
+
+    // [`receive`](Self::receive) into the project's assets folder `assets`,
+    // which it makes when it is not there.
+    fn receive_into<R: Read>(
+        &self,
+        assets: &Path,
+        input: &mut R,
+        ignore: Option<&[String]>,
+    ) -> Result<Vec<String>, Refused> {
+        let target = assets.join(&self.name);
         if is_app_file(&self.folder, &target) {
             return Err(Refused::new(422, own_file(&self.name)));
         }
@@ -143,12 +163,16 @@ impl Upload {
                 ..Refused::new(409, format!("{} is already in the project", self.name))
             });
         }
-        let staged = self.folder.join(format!(".{}.{PARTIAL}", self.name));
-        let kept = self.folder.join(format!(".{}.{PARTIAL}-kept", self.name));
+        let staged = assets.join(format!(".{}.{PARTIAL}", self.name));
+        let kept = assets.join(format!(".{}.{PARTIAL}-kept", self.name));
         let failed = |status: u16, why: String| {
             drop(fs::remove_file(&staged));
             Refused::new(status, why)
         };
+        // A new project is given the folder with its first file.
+        stay_in(&self.folder, Path::new(ASSETS_DIR))
+            .and_then(|()| fs::create_dir_all(assets))
+            .map_err(|e| Refused::new(500, format!("the {ASSETS_DIR} folder: {e}")))?;
         let written = write_body(input, self.length, &staged)
             .map_err(|e| failed(400, format!("{} did not arrive whole: {e}", self.name)))?;
         if written != self.length {
@@ -230,13 +254,13 @@ impl Checked {
     fn of(root: &Path) -> Option<Self> {
         let path = app_file(root).ok()?;
         let text = fs::read_to_string(&path).ok()?;
-        validate(&path, Some(root)).ok()?.ok()?;
+        validate(&path, Some(&assets_of(root))).ok()?.ok()?;
         Some(Self { path, text })
     }
 
     // What fails check in the application now, if anything does.
     fn broken_by(&self, root: &Path) -> Option<String> {
-        match validate(&self.path, Some(root)) {
+        match validate(&self.path, Some(&assets_of(root))) {
             Ok(Ok(_)) => None,
             Ok(Err(errors)) => Some(
                 errors
@@ -325,7 +349,8 @@ pub(in crate::api) fn serve<R: BufRead, W: Write>(
 }
 
 /// The page's `upload/clashes` method: which of `names` are already in the
-/// project `folder`, and why any of them cannot be uploaded at all.
+/// assets folder of the project `folder`, and why any of them cannot be
+/// uploaded at all.
 pub(in crate::api) fn clashes(projects: &Projects, params: &Value) -> Result<Value, String> {
     #[derive(Deserialize)]
     struct Asked {
@@ -337,19 +362,20 @@ pub(in crate::api) fn clashes(projects: &Projects, params: &Value) -> Result<Val
     if !projects.admits(folder) {
         return Err("that folder is not a project the server knows".to_string());
     }
+    let assets = assets_of(folder);
     let mut clashes = Vec::new();
     let mut refused = serde_json::Map::new();
     let mut skipped = serde_json::Map::new();
     for name in asked.names {
         match plain_name(&name) {
-            Ok(name) if is_app_file(folder, &folder.join(&name)) => {
+            Ok(name) if is_app_file(folder, &assets.join(&name)) => {
                 skipped.insert(name.clone(), own_file(&name).into());
             }
-            Ok(name) if folder.join(&name).is_dir() => {
+            Ok(name) if assets.join(&name).is_dir() => {
                 let why = folder_there(&name);
                 refused.insert(name, why.into());
             }
-            Ok(name) if is_taken(&folder.join(&name)) => clashes.push(name),
+            Ok(name) if is_taken(&assets.join(&name)) => clashes.push(name),
             Ok(_) => {}
             Err(why) => {
                 refused.insert(name, why.into());
@@ -359,7 +385,7 @@ pub(in crate::api) fn clashes(projects: &Projects, params: &Value) -> Result<Val
     Ok(json!({ "clashes": clashes, "refused": refused, "skipped": skipped }))
 }
 
-// `name` when it names a file at a project's top: one plain part, not hidden,
+// `name` when it names a file at the top of an assets folder: one plain part, not hidden,
 // and nothing a file system reads as more than a name.
 fn plain_name(name: &str) -> Result<String, String> {
     let refuse = |why: &str| Err(format!("{name}: {why}"));
@@ -433,7 +459,10 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             let tree = TempTree::new();
-            tree.write("lamp/app.jsonl", "[\"AppConfig\",{\"name\":\"lamp\"}]\n");
+            tree.write(
+                "lamp/assets/app.jsonl",
+                "[\"AppConfig\",{\"name\":\"lamp\"}]\n",
+            );
             let projects = Projects::default();
             projects.add(&tree.join("lamp"), Grant::Client).unwrap();
             Self {
@@ -445,6 +474,11 @@ mod tests {
 
         fn folder(&self) -> PathBuf {
             self.tree.join("lamp")
+        }
+
+        // Where the project's files, an upload among them, are.
+        fn assets(&self) -> PathBuf {
+            assets_of(&self.folder())
         }
 
         // Upload `body` as `name`, returning the status and the answer.
@@ -480,11 +514,11 @@ mod tests {
         }
 
         fn app(&self) -> String {
-            fs::read_to_string(self.folder().join("app.jsonl")).unwrap()
+            fs::read_to_string(self.assets().join("app.jsonl")).unwrap()
         }
 
         fn left(&self) -> Vec<String> {
-            let mut names: Vec<String> = fs::read_dir(self.folder())
+            let mut names: Vec<String> = fs::read_dir(self.assets())
                 .unwrap()
                 .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
                 .collect();
@@ -494,13 +528,13 @@ mod tests {
     }
 
     #[test]
-    fn an_uploaded_file_lands_in_the_project_and_is_added() {
+    fn an_uploaded_file_lands_in_the_assets_folder_and_is_added() {
         let fixture = Fixture::new();
         let (status, answer) = fixture.upload("intro note.txt", "Hello\n", false);
         assert_eq!(status, 200, "{answer}");
         assert_eq!(answer["report"][0], "Added TextLabel 'intro note'");
         assert_eq!(
-            fs::read_to_string(fixture.folder().join("intro note.txt")).unwrap(),
+            fs::read_to_string(fixture.assets().join("intro note.txt")).unwrap(),
             "Hello\n"
         );
         assert!(fixture.app().contains("Hello"), "{}", fixture.app());
@@ -520,7 +554,7 @@ mod tests {
                 ),
                 ..Fixture::new()
             };
-            fs::remove_file(fixture.folder().join("app.jsonl")).unwrap();
+            fs::remove_file(fixture.assets().join("app.jsonl")).unwrap();
             fixture.tree.write(
                 "lamp/.concinnity/settings.json",
                 r#"{"export_dir":"packed"}"#,
@@ -539,12 +573,12 @@ mod tests {
     fn a_link_at_the_staged_copy_is_never_written_through() {
         let fixture = Fixture::new();
         let kept = fixture.tree.write("kept", "mine");
-        let staged = fixture.folder().join(format!(".intro.txt.{PARTIAL}"));
+        let staged = fixture.assets().join(format!(".intro.txt.{PARTIAL}"));
         std::os::unix::fs::symlink(&kept, staged).unwrap();
         assert_eq!(fixture.upload("intro.txt", "Hello", false).0, 200);
         assert_eq!(fs::read(&kept).unwrap(), b"mine");
         assert_eq!(
-            fs::read(fixture.folder().join("intro.txt")).unwrap(),
+            fs::read(fixture.assets().join("intro.txt")).unwrap(),
             b"Hello"
         );
     }
@@ -554,19 +588,19 @@ mod tests {
         let fixture = Fixture::new();
         fixture.tree.write("lamp/.concinnity/settings.json", "{");
         assert_eq!(fixture.upload("intro.txt", "Hello", false).0, 200);
-        fs::remove_file(fixture.folder().join("app.jsonl")).unwrap();
+        fs::remove_file(fixture.assets().join("app.jsonl")).unwrap();
         assert_eq!(fixture.upload("more.txt", "Hello", false).0, 422);
-        assert_eq!(fixture.left(), [".concinnity", "intro.txt"]);
+        assert_eq!(fixture.left(), ["intro.txt"]);
     }
 
     #[test]
     fn a_clash_is_refused_unless_replacing_and_a_replaced_file_is_kept_in_use() {
         let fixture = Fixture::new();
-        fixture.tree.write("lamp/sky.hdr", "old");
+        fixture.tree.write("lamp/assets/sky.hdr", "old");
         let (status, answer) = fixture.upload("sky.hdr", "new", false);
         assert_eq!((status, &answer["clash"]), (409, &json!(true)));
         assert_eq!(
-            fs::read_to_string(fixture.folder().join("sky.hdr")).unwrap(),
+            fs::read_to_string(fixture.assets().join("sky.hdr")).unwrap(),
             "old"
         );
         let clashes = clashes(
@@ -576,7 +610,7 @@ mod tests {
         .unwrap();
         assert_eq!(clashes["clashes"], json!(["sky.hdr"]));
         assert!(clashes["refused"]["../up.txt"].is_string());
-        fixture.tree.write("lamp/intro.txt", "Hi\n");
+        fixture.tree.write("lamp/assets/intro.txt", "Hi\n");
         assert_eq!(fixture.upload("intro.txt", "Hi\n", false).0, 409);
         let (status, answer) = fixture.upload("intro.txt", "Hello again\n", true);
         assert_eq!(status, 200, "{answer}");
@@ -589,16 +623,17 @@ mod tests {
         let fixture = Fixture::new();
         let app = "[\"AppConfig\",{\"name\":\"Arena\"}]\n";
         fixture.tree.write("outside/arena.jsonl", app);
-        fixture.tree.write("lamp/old.txt", "old");
-        fs::remove_file(fixture.tree.join("lamp/app.jsonl")).unwrap();
-        std::os::unix::fs::symlink("../outside", fixture.tree.join("lamp/apps")).unwrap();
+        fixture.tree.write("lamp/assets/old.txt", "old");
+        fs::remove_file(fixture.assets().join("app.jsonl")).unwrap();
+        let link = fixture.assets().join("arena.jsonl");
+        std::os::unix::fs::symlink("../../outside/arena.jsonl", link).unwrap();
         for (name, replace) in [("new.txt", false), ("old.txt", true)] {
             let (status, answer) = fixture.upload(name, "Hello\n", replace);
             assert_eq!(status, 422, "{name}: {answer}");
             let why = answer["error"].as_str().unwrap();
             assert!(why.contains("leads out of"), "{name}: {why}");
         }
-        let lamp = fixture.tree.join("lamp");
+        let lamp = fixture.assets();
         assert!(!lamp.join("new.txt").exists());
         assert_eq!(fs::read_to_string(lamp.join("old.txt")).unwrap(), "old");
         let outside = fixture.tree.join("outside");
@@ -628,13 +663,8 @@ mod tests {
 
     #[test]
     fn a_folder_is_never_replaced() {
-        let app = "[\"AppConfig\",{\"name\":\"Arena\"}]\n";
-        // With the application elsewhere, and in the folder itself.
         let fixture = Fixture::new();
-        fixture.tree.write("lamp/old.txt/note.txt", "mine");
-        assert_folder_kept(&fixture, "old.txt");
-        fixture.tree.write("lamp/old.txt/arena.jsonl", app);
-        fs::remove_file(fixture.folder().join("app.jsonl")).unwrap();
+        fixture.tree.write("lamp/assets/old.txt/note.txt", "mine");
         assert_folder_kept(&fixture, "old.txt");
     }
 
@@ -643,12 +673,13 @@ mod tests {
     fn a_link_to_a_folder_is_never_replaced() {
         use std::os::unix::fs::symlink;
 
-        let app = "[\"AppConfig\",{\"name\":\"Arena\"}]\n";
-        for (at, to) in [("outside", "../outside"), ("lamp/shared", "shared")] {
+        for (at, to) in [
+            ("outside", "../../outside"),
+            ("lamp/assets/shared", "shared"),
+        ] {
             let fixture = Fixture::new();
-            let lamp = fixture.folder();
-            fs::remove_file(lamp.join("app.jsonl")).unwrap();
-            fixture.tree.write(&format!("{at}/arena.jsonl"), app);
+            let lamp = fixture.assets();
+            fixture.tree.write(&format!("{at}/note.txt"), "mine");
             symlink(to, lamp.join("apps.txt")).unwrap();
             symlink("apps.txt", lamp.join("chain.txt")).unwrap();
             for name in ["apps.txt", "chain.txt"] {
@@ -667,19 +698,20 @@ mod tests {
             ("app.jsonl", "[\"Window\",{}]\n", false),
         ] {
             let fixture = Fixture::new();
-            let lamp = fixture.tree.join("lamp");
+            let lamp = fixture.assets();
             fs::remove_file(lamp.join("app.jsonl")).unwrap();
             if linked_out {
                 let app = "[\"AppConfig\",{\"name\":\"Arena\"}]\n";
                 fixture.tree.write("outside/arena.jsonl", app);
-                std::os::unix::fs::symlink("../outside", lamp.join("apps")).unwrap();
+                let link = lamp.join("arena.jsonl");
+                std::os::unix::fs::symlink("../../outside/arena.jsonl", link).unwrap();
             }
-            std::os::unix::fs::symlink("../none", lamp.join(name)).unwrap();
+            std::os::unix::fs::symlink("../../none", lamp.join(name)).unwrap();
             for (replace, refused) in [(false, 409), (true, 422)] {
                 let (status, answer) = fixture.upload(name, body, replace);
                 assert_eq!(status, refused, "{name}: {answer}");
                 let to = fs::read_link(lamp.join(name)).unwrap();
-                assert_eq!(to, Path::new("../none"), "{name}");
+                assert_eq!(to, Path::new("../../none"), "{name}");
             }
             assert!(!fixture.tree.join("none").exists(), "{name}");
             let kept = format!(".{name}.{PARTIAL}-kept");
@@ -694,10 +726,10 @@ mod tests {
         let (status, answer) = fixture.upload("notes.xyz", "?", false);
         assert_eq!(status, 422, "{answer}");
         assert_eq!(fixture.left(), ["app.jsonl"]);
-        fixture.tree.write("lamp/old.xyz", "kept");
+        fixture.tree.write("lamp/assets/old.xyz", "kept");
         assert_eq!(fixture.upload("old.xyz", "new", true).0, 422);
         assert_eq!(
-            fs::read_to_string(fixture.folder().join("old.xyz")).unwrap(),
+            fs::read_to_string(fixture.assets().join("old.xyz")).unwrap(),
             "kept"
         );
         assert_eq!(fixture.left(), ["app.jsonl", "old.xyz"]);
@@ -746,7 +778,7 @@ mod tests {
             "{answer}"
         );
         assert_eq!(
-            fs::read_to_string(fixture.folder().join("props.jsonl")).unwrap(),
+            fs::read_to_string(fixture.assets().join("props.jsonl")).unwrap(),
             old
         );
         assert_eq!(fixture.app(), app);
@@ -754,7 +786,7 @@ mod tests {
         let new = "[\"TextLabel\",{\"content\":\"Hello\"}]\n";
         assert_eq!(fixture.upload("props.jsonl", new, true).0, 200);
         assert_eq!(
-            fs::read_to_string(fixture.folder().join("props.jsonl")).unwrap(),
+            fs::read_to_string(fixture.assets().join("props.jsonl")).unwrap(),
             new
         );
     }
@@ -803,6 +835,11 @@ mod tests {
         let refused = upload.receive(&mut Cursor::new(b"only ten b".to_vec()), None);
         assert_eq!(refused.unwrap_err().status, 400);
         assert_eq!(fixture.left(), ["app.jsonl"]);
+        // Nor the assets folder it made for a project with none.
+        fs::remove_dir_all(fixture.assets()).unwrap();
+        let refused = upload.receive(&mut Cursor::new(b"only ten b".to_vec()), None);
+        assert_eq!(refused.unwrap_err().status, 400);
+        assert!(!fixture.assets().exists());
     }
 
     #[test]

@@ -154,21 +154,7 @@ impl ProjectSettings {
             .nth(2)
             .unwrap_or_else(|| Path::new(""));
         stay_in(project, &Path::new(LIBRARY_MARKER).join(FILE)).map_err(|e| at(&self.path, &e))?;
-        self.keep_marker().map_err(|e| at(&self.path, &e))?;
         replace_durable(&linked(&self.path), text.as_bytes()).map_err(|e| at(&self.path, &e))
-    }
-
-    // An empty marker directory marks a library and one holding only settings
-    // does not, so one that is empty now is given a file that keeps it a mark.
-    fn keep_marker(&self) -> io::Result<()> {
-        let Some(marker) = self.path.parent() else {
-            return Ok(());
-        };
-        let empty = std::fs::read_dir(marker).is_ok_and(|mut entries| entries.next().is_none());
-        if empty {
-            std::fs::write(marker.join(".gitkeep"), "")?;
-        }
-        Ok(())
     }
 }
 
@@ -376,29 +362,6 @@ mod tests {
                 .unwrap();
             assert!(settings.save().is_err(), "{project}");
             assert_eq!(std::fs::read(&kept).unwrap(), b"{}");
-        }
-    }
-
-    // What a project's files name is the same once it has settings, whether or
-    // not it was marked as a library.
-    #[test]
-    fn saving_settings_changes_no_path_resolution() {
-        use concinnity_host::store::source::marked_root;
-
-        for marked in [false, true] {
-            let dir = TempTree::new();
-            if marked {
-                std::fs::create_dir(dir.join(LIBRARY_MARKER)).unwrap();
-            }
-            let root = || marked_root(&dir.join("worlds/w.jsonl"), dir.path());
-            let before = root();
-            assert_eq!(before.is_some(), marked);
-            let mut project = ProjectSettings::load(dir.path()).unwrap();
-            project
-                .change(json!({ "hud": false }).as_object().unwrap(), &[])
-                .unwrap();
-            project.save().unwrap();
-            assert_eq!(root(), before);
         }
     }
 
