@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseName, fmtBytes, fmtUptime, why } from "./utils";
+import { baseName, fmtBytes, fmtUptime, placeMenu, why } from "./utils";
 
 describe("fmtBytes", () => {
   it("reads in the unit that fits", () => {
@@ -34,5 +34,28 @@ describe("why", () => {
   it("is an error's message or the thing itself", () => {
     expect(why(new Error("gone"))).toBe("gone");
     expect(why("refused")).toBe("refused");
+  });
+});
+
+describe("placeMenu", () => {
+  const button = (top: number, right: number) => ({ top, bottom: top + 30, right });
+
+  it("opens under its button, its right edge on the button's", () => {
+    expect(placeMenu(button(100, 500), 200, 1000, 800)).toEqual({
+      left: 300,
+      side: { top: 136, maxHeight: 656 },
+    });
+  });
+
+  it("opens over its button when there is more room there", () => {
+    expect(placeMenu(button(700, 500), 200, 1000, 800)).toEqual({
+      left: 300,
+      side: { bottom: 106, maxHeight: 686 },
+    });
+  });
+
+  it("stays inside the page's sides", () => {
+    expect(placeMenu(button(100, 1100), 200, 1000, 800).left).toBe(792);
+    expect(placeMenu(button(100, 50), 200, 1000, 800).left).toBe(8);
   });
 });

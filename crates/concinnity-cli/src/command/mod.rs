@@ -22,7 +22,7 @@ mod target;
 mod version;
 
 pub(crate) use add::{add, add_to_project, app_file, declare_app, write_gitignore};
-pub(crate) use app::{App, app_at, apps_under, no_application};
+pub(crate) use app::{App, app_at, apps_under, no_application, stays_under};
 pub(crate) use check::check;
 pub(crate) use cook::{Verbosity, cook, cook_path};
 pub(crate) use data_files::data_files;
