@@ -114,11 +114,11 @@ impl Fixture {
     fn new() -> Self {
         let project = TempTree::new();
         project.write(
-            "app.jsonl",
+            "assets/app.jsonl",
             "[\"AppConfig\",{\"name\":\"arena\"}]\n[\"Include\",{\"path\":\"areas/market/market.jsonl\"}]\n",
         );
         project.write(
-            "areas/market/market.jsonl",
+            "assets/areas/market/market.jsonl",
             "[\"Prop\",{\"$id\":\"market.stall\"}]\n",
         );
         Self {
@@ -161,7 +161,7 @@ impl Fixture {
     }
 
     fn stage(&self) -> PathBuf {
-        self.project.join(".concinnity/preview/market.jsonl")
+        crate::project::previews_of(self.project.path()).join("market.jsonl")
     }
 }
 
@@ -193,11 +193,11 @@ fn a_look_draws_the_stage_in_a_session_the_task_closes() {
 fn tasks_running_at_once_take_turns_at_the_session_and_keep_their_own_counts() {
     let fixture = Fixture::new();
     fixture.project.write(
-        "app.jsonl",
+        "assets/app.jsonl",
         "[\"AppConfig\",{\"name\":\"arena\"}]\n[\"Include\",{\"path\":\"areas/market/market.jsonl\"}]\n[\"Include\",{\"path\":\"areas/lamps/lamps.jsonl\"}]\n",
     );
     fixture.project.write(
-        "areas/lamps/lamps.jsonl",
+        "assets/areas/lamps/lamps.jsonl",
         "[\"Prop\",{\"$id\":\"lamps.post\"}]\n",
     );
     let lamps = |fixture: &Fixture| fixture.look_as("1.2", "lamps", Duration::ZERO, &View::USUAL);
@@ -238,9 +238,8 @@ fn a_task_gets_three_looks_each_at_the_files_as_they_are() {
 #[test]
 fn the_users_own_preview_is_looked_through_and_left_open() {
     let fixture = Fixture::new();
-    fixture
-        .project
-        .write(".concinnity/preview/market.jsonl", "");
+    std::fs::create_dir_all(fixture.stage().parent().unwrap()).unwrap();
+    std::fs::write(fixture.stage(), "").unwrap();
     fixture.host.playing(&fixture.stage());
     fixture.look().unwrap();
     let calls = fixture.host.take_calls();
@@ -253,7 +252,9 @@ fn the_users_own_preview_is_looked_through_and_left_open() {
 #[test]
 fn a_look_waits_for_another_session_then_gives_up() {
     let fixture = Fixture::new();
-    fixture.host.playing(&fixture.project.join("app.jsonl"));
+    fixture
+        .host
+        .playing(&fixture.project.join("assets/app.jsonl"));
     assert_eq!(fixture.look().unwrap_err(), PLAYING);
     assert!(fixture.host.is_open());
     std::thread::scope(|scope| {

@@ -1,5 +1,7 @@
 //! Areas: the parts of a project's world a task writes, each a folder under
-//! `areas/` whose index file the application includes. An area is named for
+//! `areas/` in the project's assets folder, whose index file the application
+//! includes. Every `root` here is that assets folder, and a file is named
+//! from it, as an `Include` names it. An area is named for
 //! what it holds, outlives the task that made it, and every `$id` its files
 //! declare starts with its name and a dot, so no two areas declare one id.
 
@@ -16,7 +18,7 @@ use super::scope::FOLDS_CASE;
 use crate::authoring::{named, slashed};
 use crate::command::{App, app_at, apps_under, declare_app};
 
-/// The folder, at the project's top, that holds its areas.
+/// The folder, at the top of the assets folder, that holds a project's areas.
 pub(super) const AREAS: &str = "areas";
 
 // The longest name an area takes.
@@ -102,13 +104,13 @@ pub(super) fn app_file(root: &Path) -> Result<PathBuf, String> {
 
 /// The file new areas join in the project at `root`, whose one application is
 /// `app`. A project with none yet is a new one, whose application will be the
-/// `app.jsonl` at its top, which [`start`] makes.
+/// `app.jsonl` at the top of its assets folder, which [`start`] makes.
 pub(super) fn joined(root: &Path, app: Option<App>) -> PathBuf {
     app.map_or_else(|| root.join(APP_JSONL), |app| app.path)
 }
 
-/// Whether the file new applications start in, at the top of the project at
-/// `root`, declares one, so the project is not a new one. Reads that file
+/// Whether the file new applications start in, at the top of the assets
+/// folder `root`, declares one, so the project is not a new one. Reads that file
 /// alone.
 pub(super) fn has_top_app(root: &Path) -> bool {
     app_at(root, APP_JSONL).is_some()
@@ -160,7 +162,7 @@ impl Started {
 ///
 /// When the file cannot be written, does not parse, or is reached through a
 /// link, as for [`create`].
-pub(super) fn start(root: &Path, app: &Path) -> Result<Started, String> {
+pub(super) fn start(project: &Path, root: &Path, app: &Path) -> Result<Started, String> {
     unlinked(root, app)?;
     let failed = |e: std::io::Error| format!("the project's application could not be started: {e}");
     let before = match std::fs::read(app) {
@@ -168,7 +170,7 @@ pub(super) fn start(root: &Path, app: &Path) -> Result<Started, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(failed(e)),
     };
-    declare_app(app).map_err(failed)?;
+    declare_app(project, app).map_err(failed)?;
     Ok(Started {
         app: app.to_path_buf(),
         before,
@@ -594,10 +596,13 @@ mod tests {
         );
         tree.write("app.jsonl", APP);
         assert_eq!(application(tree.path()).unwrap().name, "arena");
+        // One in a subfolder is what an application includes, not another.
         tree.write("other/app.jsonl", "[\"AppConfig\",{\"name\":\"bench\"}]");
+        assert_eq!(application(tree.path()).unwrap().name, "arena");
+        tree.write("bench.jsonl", "[\"AppConfig\",{\"name\":\"bench\"}]");
         let several = application(tree.path()).unwrap_err();
         assert!(
-            several.contains("arena (app.jsonl)") && several.contains("bench (other/app.jsonl)"),
+            several.contains("arena (app.jsonl)") && several.contains("bench (bench.jsonl)"),
             "{several}"
         );
     }
@@ -607,13 +612,13 @@ mod tests {
         let tree = TempTree::new();
         let app = app_file(tree.path()).unwrap();
         assert!(!has_top_app(tree.path()) && app == tree.join("app.jsonl"));
-        let started = start(tree.path(), &app).unwrap();
+        let started = start(tree.path(), tree.path(), &app).unwrap();
         assert!(has_top_app(tree.path()));
         started.take_back();
         assert!(!app.exists());
         let light = "[\"PointLight\",{\"$id\":\"sun\"}]\n";
         tree.write("app.jsonl", light);
-        let started = start(tree.path(), &app).unwrap();
+        let started = start(tree.path(), tree.path(), &app).unwrap();
         let text = std::fs::read_to_string(&app).unwrap();
         assert!(
             text.starts_with("[\"AppConfig\"") && text.contains("sun"),

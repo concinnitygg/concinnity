@@ -148,9 +148,9 @@ impl TaskView {
         }
     }
 
-    /// Note whether its areas are in the project at `root` now, to preview.
-    pub(super) fn note_preview(&mut self, root: &Path) {
-        self.preview = stage::previews(root, &self.claim);
+    /// Note whether its areas are in the project in `folder` now, to preview.
+    pub(super) fn note_preview(&mut self, folder: &Path) {
+        self.preview = stage::previews(folder, &self.claim);
     }
 
     /// This task, never run.
@@ -406,9 +406,9 @@ impl Run {
         self.view.rev += 1;
     }
 
-    /// Note whether its areas are in the project at `root` now, to preview.
-    pub(super) fn note_preview(&mut self, root: &Path) {
-        self.view.note_preview(root);
+    /// Note whether its areas are in the project in `folder` now, to preview.
+    pub(super) fn note_preview(&mut self, folder: &Path) {
+        self.view.note_preview(folder);
     }
 
     /// The areas the server made for it, which joined the application's file.

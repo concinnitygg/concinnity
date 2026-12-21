@@ -18,9 +18,9 @@
 /// - a bullet list of links is a choice menu; each link targets a heading
 ///   (`[Into the wood](#the-wood)`)
 /// - a paragraph that is a single link jumps to its target when clicked
-/// - `[music](assets/theme.ogg)` loops music from the next page on, and
-///   `[sound](assets/door.wav)` plays once on the next page
-/// - `![bg](assets/inn.png)` sets the backdrop; `![left](ana.png)`,
+/// - `[music](theme.ogg)` loops music from the next page on, and
+///   `[sound](door.wav)` plays once on the next page
+/// - `![bg](inn.png)` sets the backdrop; `![left](ana.png)`,
 ///   `![center](mid.png)` and `![right](ben.png)` place a portrait until
 ///   replaced, and a backdrop change clears them
 /// - a node whose last page has no link falls through to the next heading; the
@@ -65,7 +65,7 @@
 /// ```rust
 /// # use concinnity_cook::authoring::registry::build_only::StoryImport;
 /// StoryImport {
-///     source: "assets/crossroads.md".into(),
+///     source: "crossroads.md".into(),
 ///     ..Default::default()
 /// };
 /// ```

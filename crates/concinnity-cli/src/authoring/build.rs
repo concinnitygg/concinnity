@@ -248,8 +248,7 @@ fn build_world(
     targets: concinnity_core::platform::PlatformSet,
     status: &Reporter,
 ) -> std::io::Result<Vec<WorldJsonlAsset>> {
-    let tree = crate::project::require()?;
-    crate::project::prepare(&tree)?;
+    let tree = crate::project::prepare_open()?;
     let content = std::fs::read_to_string(json_path)?;
     let board = BuildStatus::start(&shown.display().to_string(), targets, verbosity);
     let source = WorldSource::file(&content, json_path, Some(tree.content_root()));

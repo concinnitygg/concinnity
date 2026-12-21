@@ -66,6 +66,10 @@ pub(crate) fn add_to_path<T: AsRef<str>>(
 /// working directory, returning what changed, a line each, instead of
 /// printing it. `app_config` goes at the head of a file that declares no
 /// `AppConfig`, in the same edit, so what joins it is checked against it.
+///
+/// A file or directory target is named as a command line names it, from
+/// `root`, and written into the world as its lines name it, from the
+/// project's assets folder, which holds it.
 pub(crate) fn add_in<T: AsRef<str>>(
     root: &Path,
     world_path: &Path,
@@ -80,19 +84,22 @@ pub(crate) fn add_in<T: AsRef<str>>(
             "--id names a single asset; add the targets one at a time to give each an id",
         ));
     }
-    // Where the world's includes resolve, as `cn check` finds it.
+    // Where the world's paths resolve, as `cn check` finds it.
     let content_root = if root.as_os_str().is_empty() {
-        crate::project::content_root().unwrap_or_else(|| ".".into())
+        crate::project::root_or_cwd()
     } else {
         root.to_path_buf()
     };
-    for target in targets {
-        stays_in_the_project(root, &content_root, target.as_ref())?;
-    }
+    let targets = targets
+        .iter()
+        .map(|target| from_assets(root, &content_root, target.as_ref()))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    // From here every target reads against the assets folder.
+    let root = content_root.as_path();
     let Expanded {
         targets,
         mut report,
-    } = expand_directories(root, &content_root, world_path, id, targets)?;
+    } = expand_directories(root, world_path, id, &targets)?;
     let scaffold = scaffold_to_inject(world_path, &targets, template)?;
 
     let mut resolved = Vec::with_capacity(targets.len());
@@ -412,29 +419,53 @@ fn is_scene_target(target: &str) -> bool {
         })
 }
 
-// Refuse a file or directory `target`, read against `root`, that the project
-// at `content_root` does not hold, or that is named from its own root or
-// drive: the line added would name a path no build reads. A target that is no
-// path on disk is left to whatever reads it next.
-fn stays_in_the_project(root: &Path, content_root: &Path, target: &str) -> std::io::Result<()> {
-    if RegisteredType::parse(target).is_some() || !root.join(target).exists() {
-        return Ok(());
+// The file or directory `target`, read against `root`, as the assets folder
+// `content_root` names it. One it does not hold is refused: the line added
+// would name a path no build reads, and nothing is copied. A target that is no
+// path on disk is returned as it is, for whatever reads it next, unless it
+// would then be found in the assets folder, where `root` did not hold it.
+fn from_assets(root: &Path, content_root: &Path, target: &str) -> std::io::Result<String> {
+    use concinnity_host::store::source::normalized;
+
+    if RegisteredType::parse(target).is_some() {
+        return Ok(target.to_string());
     }
-    let refused = |why: String| std::io::Error::new(std::io::ErrorKind::InvalidInput, why);
-    if concinnity_host::store::source::is_anchored(Path::new(target)) {
-        return Err(refused(format!(
-            "'{target}' is an absolute path. Name a file in the project relative to its folder"
-        )));
+    if !root.join(target).exists() {
+        let elsewhere = normalized(root) != normalized(content_root);
+        if elsewhere && (is_path_like(target) || content_root.join(target).exists()) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("no such file: '{target}'"),
+            ));
+        }
+        return Ok(target.to_string());
     }
-    concinnity_host::store::links::stay_in(content_root, Path::new(target)).map_err(|e| {
-        refused(format!(
-            "'{target}' is outside the project ({e}). Put it in the project folder and name it \
-             from there"
-        ))
-    })
+    let refused = |why: String| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "'{target}' is not in the project's assets folder{why}; a file is added from \
+                 there, and nothing is copied"
+            ),
+        )
+    };
+    let on_disk = normalized(&root.join(target));
+    let Ok(named) = on_disk.strip_prefix(normalized(content_root)) else {
+        return Err(refused(String::new()));
+    };
+    concinnity_host::store::links::stay_in(content_root, named)
+        .map_err(|e| refused(format!(" ({e})")))?;
+    if named.as_os_str().is_empty() {
+        return Ok(".".to_string());
+    }
+    Ok(crate::authoring::locate::slashed(named))
 }
 
 pub(crate) fn is_path_like(s: &str) -> bool {
+    // A whole entry is no path, whatever its text holds.
+    if s.trim_start().starts_with('[') {
+        return false;
+    }
     if s.contains('/') || s.contains('\\') {
         return true;
     }
@@ -539,8 +570,8 @@ fn entry_from_path(path_str: &str) -> std::io::Result<Vec<serde_json::Value>> {
 }
 
 // [`entry_from_path`] with a relative `path_str` read against `root`. The
-// entries keep `path_str` as written, so they resolve against the project the
-// way every authored path does.
+// entries keep `path_str` as written, so they resolve against the assets folder
+// the way every authored path does.
 pub(crate) fn entry_from_path_in(
     root: &Path,
     path_str: &str,
@@ -1871,41 +1902,46 @@ mod tests {
     fn several_targets_land_in_one_edit_without_a_cook() {
         let dir = crate::test_support::in_temp_cwd();
         let world = dir.root().join("world.jsonl");
-        std::fs::write("notes.txt", "hello").unwrap();
+        std::fs::create_dir("assets").unwrap();
+        std::fs::write("assets/notes.txt", "hello").unwrap();
 
         add_to_path(
             &world,
             None,
-            &["notes.txt", r#"["Window",{"$id":"main"}]"#],
+            &["assets/notes.txt", r#"["Window",{"$id":"main"}]"#],
             None,
         )
         .unwrap();
 
-        let ids = concinnity_cook::authoring::world::known_names(&world, Some(dir.root())).unwrap();
+        let assets = dir.root().join("assets");
+        let ids = concinnity_cook::authoring::world::known_names(&world, Some(&assets)).unwrap();
         assert_eq!(ids, ["notes", "main"]);
         assert!(!dir.root().join("data").exists(), "add cooks nothing");
     }
 
     #[test]
-    fn a_file_outside_the_project_is_refused() {
+    fn a_file_is_named_from_the_assets_folder_and_one_outside_is_refused() {
         let dir = concinnity_testing::TempTree::new();
         let world = dir.join("project/world.jsonl");
         dir.write("project/notes.txt", "hello");
+        dir.write("project/kits/more.txt", "hello");
         dir.write("notes.txt", "hello");
         let root = dir.join("project");
-        let inside = dir.join("project/notes.txt");
 
         let outside = add_in(&root, &world, None, &["../notes.txt"], None, None).unwrap_err();
+        let outside = outside.to_string();
         assert!(
-            outside.to_string().contains("outside the project"),
+            outside.contains("not in the project's assets folder"),
             "{outside}"
         );
-        let absolute = add_in(&root, &world, None, &[inside.to_str().unwrap()], None, None);
-        let absolute = absolute.unwrap_err();
-        assert!(absolute.to_string().contains("absolute path"), "{absolute}");
         assert!(!world.exists());
 
-        add_in(&root, &world, None, &["./notes.txt"], None, None).unwrap();
+        // However a target is spelled, its line names it from the folder.
+        let absolute = dir.join("project/kits/more.txt");
+        let targets = ["./kits/../notes.txt", absolute.to_str().unwrap()];
+        add_in(&root, &world, None, &targets, None, None).unwrap();
+        let ids = concinnity_cook::authoring::world::known_names(&world, Some(&root)).unwrap();
+        assert_eq!(ids, ["notes", "more"]);
     }
 
     #[test]
@@ -1925,10 +1961,12 @@ mod tests {
     fn a_failed_add_does_not_leave_a_new_world_behind() {
         let dir = crate::test_support::in_temp_cwd();
         let world = dir.root().join("world.jsonl");
-        std::fs::write("notes.txt", "hello").unwrap();
+        std::fs::create_dir("assets").unwrap();
+        std::fs::write("assets/notes.txt", "hello").unwrap();
         let window = r#"["Window",{"$id":"main"}]"#;
+        let targets = ["assets/notes.txt", window, window];
 
-        let err = add_to_path(&world, None, &["notes.txt", window, window], None).unwrap_err();
+        let err = add_to_path(&world, None, &targets, None).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
         assert!(!world.exists());
     }

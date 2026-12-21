@@ -108,11 +108,12 @@ pub(crate) fn write(project: &TempTree, version: Version) {
     put(project, "env/sky.hdr", sky(version.zenith()));
 }
 
-// Write `bytes` beside `name`, then move them over it, so the running app's
-// watcher never reads a file half written.
+// Write `bytes` beside `name` in the project's assets folder, then move them
+// over it, so the running app's watcher never reads a file half written.
 fn put(project: &TempTree, name: &str, bytes: impl AsRef<[u8]>) {
-    let staged = project.write(&format!("{name}.part"), bytes);
-    std::fs::rename(staged, project.join(name)).expect("move the file into place");
+    let staged = project.write(&format!("assets/{name}.part"), bytes);
+    let file = project.join(&format!("assets/{name}"));
+    std::fs::rename(staged, file).expect("move the file into place");
 }
 
 // An 8x8 checkerboard of `colors`.

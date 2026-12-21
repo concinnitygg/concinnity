@@ -5,7 +5,7 @@ use std::io::{Error, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 
 use crate::authoring::locate::{includes, top_files};
-use crate::command::{data_files, project_outputs};
+use crate::command::data_files;
 
 /// The targets of an add with no directory left among them.
 #[derive(Default)]
@@ -18,7 +18,7 @@ pub(super) struct Expanded {
 /// `targets` with each directory, read against `root`, replaced by the
 /// `.jsonl` files under it, named as they would be on their own. Left out are
 /// `world_path` itself, and each file that it or another file under the
-/// directory already includes, however deep, resolved against `content_root`.
+/// directory already includes, however deep, resolved against `root`.
 ///
 /// # Errors
 ///
@@ -26,7 +26,6 @@ pub(super) struct Expanded {
 /// include or cannot be read throughout.
 pub(super) fn expand_directories<T: AsRef<str>>(
     root: &Path,
-    content_root: &Path,
     world_path: &Path,
     id: Option<&str>,
     targets: &[T],
@@ -46,7 +45,7 @@ pub(super) fn expand_directories<T: AsRef<str>>(
             ));
         }
         let mut files = files_under(root, world_path, target)?;
-        let included = includes(world_path, content_root);
+        let included = includes(world_path, root);
         files.retain(|file| {
             let new = !file.canonicalize().is_ok_and(|f| included.contains(&f));
             if !new {
@@ -55,7 +54,7 @@ pub(super) fn expand_directories<T: AsRef<str>>(
             }
             new
         });
-        for file in top_files(&files, content_root) {
+        for file in top_files(&files, root) {
             expanded.targets.push(target_name(root, target, &file));
         }
     }
@@ -65,12 +64,7 @@ pub(super) fn expand_directories<T: AsRef<str>>(
 // The `.jsonl` files under the directory `target`, in path order, without
 // `world_path`.
 fn files_under(root: &Path, world_path: &Path, target: &str) -> std::io::Result<Vec<PathBuf>> {
-    let outputs = if root.as_os_str().is_empty() {
-        project_outputs()
-    } else {
-        crate::project::tree_for(root).output_dirs().into()
-    };
-    let mut found = data_files(&root.join(target), &outputs);
+    let mut found = data_files(&root.join(target));
     if let Some((unreadable, e)) = found.unreadable.first() {
         return Err(Error::new(
             e.kind(),
@@ -201,28 +195,25 @@ mod tests {
     }
 
     #[test]
-    fn a_directory_outside_the_project_is_refused() {
+    fn a_directory_outside_the_assets_folder_is_refused() {
         let tree = project();
         tree.write("props/a.jsonl", "");
         let outside = TempTree::new();
         outside.write("kit/b.jsonl", "");
-        let before = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
-        // Named from its own root, or reached by climbing out.
+        let before = app(&tree);
         for dir in [
-            tree.join("props").to_str().unwrap().to_string(),
             outside.join("kit").to_str().unwrap().to_string(),
             "props/../..".to_string(),
         ] {
             let e = add(&tree, &dir, None).unwrap_err().to_string();
-            assert!(
-                e.contains("outside the project") || e.contains("absolute path"),
-                "{e}"
-            );
+            assert!(e.contains("not in the project's assets folder"), "{e}");
         }
-        assert_eq!(
-            std::fs::read_to_string(tree.join("app.jsonl")).unwrap(),
-            before
-        );
+        assert_eq!(app(&tree), before);
+
+        // Named from its own root, one in there is added as its lines name it.
+        let dir = tree.join("props").to_str().unwrap().to_string();
+        add(&tree, &dir, None).unwrap();
+        assert_eq!(included(&tree), ["props/a.jsonl"]);
     }
 
     #[test]

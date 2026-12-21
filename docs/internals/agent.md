@@ -133,8 +133,14 @@ with why, so the coordinator fixes it within the same turn:
 
 ## Areas and claims
 
-An area is a folder of authored content, `areas/<slug>/`, joined to the
-application by one `Include` of its index file `areas/<slug>/<slug>.jsonl`. It
+The agents work in the project's assets folder, and every file name they give
+or are given is relative to it, as an `Include` writes it: `app.jsonl` is
+`<project>/assets/app.jsonl`. A prompt makes the folder when the project has
+none.
+
+An area is a folder of authored content, `areas/<slug>/` in the assets folder,
+joined to the application by one `Include` of its index file
+`areas/<slug>/<slug>.jsonl`. It
 is named for what it holds (`market`, `lamps`) and outlives the task that made
 it, so a later prompt changes it in place. Every `$id` declared in an area's
 files starts with `<slug>.`, which the check enforces, so two tasks never
@@ -150,8 +156,8 @@ that writes the application's file, a new area is refused while another task
 holds that file, and a task with new areas waits to start until it is free.
 
 The first grant in a project with no application starts one (`area::start`): an
-`AppConfig` named after the folder, at the head of the `app.jsonl` at the
-project's top, as `cn add` does. The file counts as that task's, so the prompt's
+`AppConfig` named after the project's folder, at the head of the `app.jsonl`
+at the top of the assets folder, as `cn add` does. The file counts as that task's, so the prompt's
 Undo takes it away; when the task fails, its areas go but the application stays
 for the next plan.
 
@@ -167,8 +173,8 @@ Every write a worker makes is asked of the server first. Claude runs with
 `Edit` comes out as a permission request with its path, and the runner answers
 it. The server's own `write` and `edit` ask the runner the same way before they
 write. A write is allowed only when `scope` allows the file (a `.jsonl` file,
-or a story `.md` an application names, never in the screenshots or export
-folder or a hidden entry) and the task's claim covers it. A refusal says why
+or a story `.md` an application names, in the assets folder and never a hidden
+entry) and the task's claim covers it. A refusal says why
 and names `claim`, and shows as a step. The coordinator is refused every write.
 Reads never ask.
 
@@ -179,23 +185,23 @@ save of a refused file is neither blamed nor undone.
 ## Preview and look
 
 A preview opens a generated **stage**, never the application. `stage::prepare`
-writes it to `.concinnity/preview/<area>.jsonl`, named after all of the task's
-areas (`lamps+market.jsonl`), so tasks share one only when they hold the same
-areas. It holds a camera, a sun, a sky, a floor just under height 0, an
-`Include` of the copies below and one of each area's index file. The areas are
-the real files, so what the worker saves reaches an open preview by hot reload.
-A part a world has only one of, and the floor, are left out when the area has
-its own. The folder is hidden, so no agent may write it and the check, the
-outline and the journal pass it by. The first preview or look in a project
-writes into `.concinnity/` at its top, which also marks that folder as a
-[root its files' paths resolve against](spec.md#53-file-paths).
+writes it to `preview/<area>.jsonl` in the project's
+[outputs folder](spec.md#81-root-resolution), named after all of the
+task's areas (`lamps+market.jsonl`), so tasks share one only when they hold the
+same areas. It holds a camera, a sun, a sky, a floor just under height 0, the
+copies below and an `Include` of each area's index file, whose path resolves
+against the assets folder as any file's does. The areas are the real files, so
+what the worker saves reaches an open preview by hot reload. A part a world has
+only one of, and the floor, are left out when the area has its own. The stage
+is outside the project, so no agent may write it and the check, the outline and
+the journal never see it. `session-open` takes an absolute file only when it
+is in that folder.
 
-Beside it, `<area>.deps.jsonl` holds copies of the application's entries the
-areas reference, closed over what those reference (`stage/deps.rs`). A copy
-drops its references to the application's cameras, lights, behaviors, stories
-and interface. One of those an area names itself is copied all the same, since
-the area would not load without it. The file is written again at each worker
-`check`.
+The copies are the application's entries the areas reference, closed over what
+those reference (`stage/deps.rs`). A copy drops its references to the
+application's cameras, lights, behaviors, stories and interface. One of those
+an area names itself is copied all the same, since the area would not load
+without it. The stage is written again at each worker `check`.
 
 A task that holds only loose files has no stage: a look at it opens the whole
 application, and the page offers no preview.

@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::run::{Change, FileChange};
-use super::scope::{PROTECTED, Scope};
+use super::scope::Scope;
 use crate::authoring::slashed;
 
 // How many runs can be undone.
@@ -518,25 +518,15 @@ fn touched(before: &Snapshot, after: &Snapshot) -> Vec<Touched> {
         .collect()
 }
 
-/// What is in the folder `dir` of the project at `root`, in name order, but
-/// for hidden entries and, at the top, the folders the tools write to and what
-/// an earlier version's builds left there, which may be very large.
+/// What is in the folder `dir` of a project's assets folder, in name order,
+/// but for hidden entries.
 ///
 /// # Errors
 ///
 /// When the folder cannot be read.
-pub(super) fn authored(root: &Path, dir: &Path) -> io::Result<Vec<fs::DirEntry>> {
+pub(super) fn authored(dir: &Path) -> io::Result<Vec<fs::DirEntry>> {
     let mut entries: Vec<fs::DirEntry> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
-    entries.retain(|entry| {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        // A leftover stops being one once it holds a file of the person's or
-        // an agent's, so it may come into the walk during a run: its old
-        // files are then noted as any others, and nothing is lost.
-        let tools =
-            || PROTECTED.contains(&name.as_ref()) || crate::project::is_leftover(root, &name);
-        !(name.starts_with('.') || dir == root && tools())
-    });
+    entries.retain(|entry| !entry.file_name().to_string_lossy().starts_with('.'));
     entries.sort_by_key(fs::DirEntry::file_name);
     Ok(entries)
 }
@@ -548,7 +538,7 @@ fn walk(
     files: &mut Vec<(String, PathBuf)>,
     folders: &mut BTreeSet<String>,
 ) -> io::Result<()> {
-    for entry in authored(root, dir)? {
+    for entry in authored(dir)? {
         let kind = entry.file_type()?;
         let path = entry.path();
         if kind.is_dir() {
@@ -793,12 +783,8 @@ mod tests {
     }
 
     #[test]
-    fn what_the_tools_write_and_hidden_files_are_not_noted() {
+    fn hidden_files_are_not_noted() {
         let fixture = Fixture::new();
-        fixture.project.write("dist/app.zip", "b");
-        // What an earlier version's build left, which nothing reads.
-        fixture.project.write("data/0", "b");
-        fixture.project.write("cook-lock.json", "{}");
         fixture.project.write(".git/HEAD", "ref");
         fixture.project.write("scenes/.swap", "s");
         let snapshot = fixture

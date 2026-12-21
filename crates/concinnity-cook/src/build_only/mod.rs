@@ -62,7 +62,7 @@ pub struct LoadedWorld {
 ///
 /// `source` is the world text, with the file it was read from and the root
 /// every path in it resolves against; presets are looked up by name under that
-/// root's `assets/`. With no root a relative path stays as written.
+/// root. With no root a relative path stays as written.
 ///
 /// # Errors
 ///

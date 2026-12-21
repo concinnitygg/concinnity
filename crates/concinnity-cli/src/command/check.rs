@@ -1,5 +1,6 @@
-//! `cn check`: validate one named file, or every `.jsonl` file under the
-//! working directory, each included file within the files that include it.
+//! `cn check`: validate one named file, or every `.jsonl` file in the
+//! project's assets folder, each included file within the files that include
+//! it.
 
 use std::collections::HashSet;
 use std::io::{Error, ErrorKind};
@@ -7,12 +8,12 @@ use std::path::{Path, PathBuf};
 
 use crate::authoring::{check_at_path, check_located, top_files};
 use crate::command::Target;
-use crate::command::data_files::{DATA_EXTENSION, data_files, project_outputs};
+use crate::command::data_files::{DATA_EXTENSION, data_files};
 
 /// Validate files of assets and report their errors without building blobs.
 ///
 /// `json_path` names one file, which must exist; `None` checks every `.jsonl`
-/// file under the working directory.
+/// file in the assets folder of the project in the working directory.
 pub(crate) fn check(json_path: Option<&str>) -> std::io::Result<()> {
     match json_path {
         Some(file) => {
@@ -20,7 +21,7 @@ pub(crate) fn check(json_path: Option<&str>) -> std::io::Result<()> {
             let root = crate::project::content_root();
             check_at_path(&path, root.as_deref(), &path.display().to_string())
         }
-        None => check_tree(Path::new(".")),
+        None => check_tree(Path::new(crate::project::ASSETS_DIR)),
     }
 }
 
@@ -29,20 +30,22 @@ pub(crate) fn check(json_path: Option<&str>) -> std::io::Result<()> {
 // includes within it. Fail when any file holds a problem or a directory could
 // not be read.
 fn check_tree(root: &Path) -> std::io::Result<()> {
-    let found = data_files(root, &project_outputs());
+    if !root.is_dir() {
+        let why = format!(
+            "no {} folder here, which is where a project's .{DATA_EXTENSION} files are",
+            root.display()
+        );
+        return Err(Error::new(ErrorKind::NotFound, why));
+    }
+    let found = data_files(root);
     let total = found.files.len() + found.unreadable.len();
     if total == 0 {
-        return Err(Error::new(
-            ErrorKind::NotFound,
-            format!("no .{DATA_EXTENSION} files under {}", root.display()),
-        ));
+        let why = format!("no .{DATA_EXTENSION} files in {}", root.display());
+        return Err(Error::new(ErrorKind::NotFound, why));
     }
-    let label = |path: &Path| {
-        path.strip_prefix(root)
-            .unwrap_or(path)
-            .display()
-            .to_string()
-    };
+    // `root` is named from the project's folder, as a command line names a
+    // file, and so is each file under it.
+    let label = |path: &Path| path.display().to_string();
     for (dir, e) in &found.unreadable {
         eprintln!("failed: {}\nerror:   {e}", label(dir));
     }
@@ -201,5 +204,7 @@ mod tests {
         write(dir.path(), "notes.txt", "");
         let err = check_tree(dir.path()).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::NotFound);
+        let err = check_tree(&dir.path().join("assets")).unwrap_err();
+        assert!(err.to_string().contains("folder here"), "{err}");
     }
 }

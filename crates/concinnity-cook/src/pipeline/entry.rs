@@ -23,7 +23,7 @@ use crate::authoring::world::WorldJsonlAsset;
 use crate::world_builder::WorldBuildError;
 
 /// Build the world at `json_path` for `platform` into `tree` and write its
-/// blobs to disk: sources resolve under the tree's `assets/` and the blobs land
+/// blobs to disk: sources resolve under the tree's content root and the blobs land
 /// in its `data/`. The whole-tree entry point; a host that builds against
 /// unrelated directories calls
 /// [`prepare_world`](crate::build_only::prepare_world) + [`build_compiled`].
@@ -74,7 +74,7 @@ pub struct ThumbnailReport {
 
 /// Compile a world that already passed
 /// [`prepare_world`](crate::build_only::prepare_world) against the tree's
-/// `assets/`, and write its blobs and lock into `tree`. The tail of
+/// content root, and write its blobs and lock into `tree`. The tail of
 /// [`build_from_path`], for a host that reports validation errors itself.
 ///
 /// # Errors

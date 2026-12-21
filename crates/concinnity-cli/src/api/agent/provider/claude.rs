@@ -18,7 +18,6 @@ use super::{
     SERVER_NAME, Setup, Wants, file_step, step,
 };
 use crate::api::agent::locate::{self, Login};
-use crate::api::agent::scope::PROTECTED;
 use crate::api::agent::tools::Role;
 
 /// Claude Code.
@@ -363,20 +362,13 @@ fn allowed(tools: &[&str]) -> Vec<String> {
         .collect()
 }
 
-// Writes refused whatever else allows them: the folders the tools write
-// screenshots and exports to, and hidden entries, such as `.git` and the
-// tools' own folders, which the journal does not note. Claude Code 2.1.347
-// refused each of these, `Write` included, in a probe. It also refused a write
-// through a symlink that leads out of the project, which the journal does not
-// follow either.
+// Writes refused whatever else allows them: hidden entries, which the journal
+// does not note. Claude Code 2.1.347 refused each of these, `Write` included,
+// in a probe. It also refused a write through a symlink that leads out of the
+// folder it runs in, which the journal does not follow either.
 fn denied() -> Vec<String> {
-    let hidden = ["**/.*", "**/.*/**"].map(str::to_string);
-    let protected = PROTECTED
-        .iter()
-        .flat_map(|name| [(*name).to_string(), format!("{name}/**")]);
-    hidden
+    ["**/.*", "**/.*/**"]
         .into_iter()
-        .chain(protected)
         .flat_map(|path| [format!("Edit({path})"), format!("Write({path})")])
         .collect()
 }
@@ -591,9 +583,6 @@ mod tests {
         );
         let denied = rules("deny");
         for rule in [
-            "Edit(dist/**)",
-            "Write(dist/**)",
-            "Edit(screenshots)",
             "Edit(**/.*)",
             "Edit(**/.*/**)",
             "Write(**/.*)",

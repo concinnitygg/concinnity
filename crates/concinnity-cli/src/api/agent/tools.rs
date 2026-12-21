@@ -183,7 +183,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
             optional(
                 "files",
                 Kind::TextList,
-                "Files outside `areas/` to change or make, as the project names them, such as `app.jsonl`.",
+                "Files outside `areas/` to change or make, named from the assets folder, such as `app.jsonl`.",
             ),
         ],
         run: AgentCall::Claim,
@@ -245,10 +245,14 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "read",
         topic: Topic::Agent,
-        description: "Read a file of the project, each line numbered: from line `offset`, `limit` lines, at most 2000. Paths are as the project names them, such as `areas/market/market.jsonl`.",
+        description: "Read a file of the project, each line numbered: from line `offset`, `limit` lines, at most 2000. Paths are named from the assets folder, such as `areas/market/market.jsonl`.",
         access: Access::ReadOnly,
         params: &[
-            required("path", Kind::Name, "The file, as the project names it."),
+            required(
+                "path",
+                Kind::Name,
+                "The file, named from the assets folder.",
+            ),
             optional(
                 "offset",
                 Kind::Count,
@@ -291,7 +295,11 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
         description: "Worker only. Write a whole file, making it and its folders if need be. Only a file your task holds may be written: one in your areas, or a file you hold outside them. A refusal says why; `claim` holds more.",
         access: Access::Mutating,
         params: &[
-            required("path", Kind::Name, "The file, as the project names it."),
+            required(
+                "path",
+                Kind::Name,
+                "The file, named from the assets folder.",
+            ),
             required("content", Kind::Text, "All of the file's text."),
         ],
         run: AgentCall::Write,
@@ -302,7 +310,11 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
         description: "Worker only. Replace `old` with `new` in a file your task holds: the one place `old` is, or every place with `all`. Copy `old` exactly from a read, with enough of the lines around it to be found once.",
         access: Access::Mutating,
         params: &[
-            required("path", Kind::Name, "The file, as the project names it."),
+            required(
+                "path",
+                Kind::Name,
+                "The file, named from the assets folder.",
+            ),
             required("old", Kind::Name, "The text to replace, exactly as it is."),
             required("new", Kind::Text, "The text to put in its place."),
             optional("all", Kind::Flag, "Replace every place `old` is."),
@@ -351,8 +363,8 @@ pub(in crate::api) enum Told {
     },
 }
 
-/// Where the agent tools reach the live prompt: its folder, where what an
-/// agent tells goes, and the claim of the task of the agent `pass` names.
+/// Where the agent tools reach the live prompt: the assets folder its agents
+/// work in, where what an agent tells goes, and the claim of the task of the agent `pass` names.
 /// `None` when no prompt is live.
 pub(in crate::api) trait Runs: Send + Sync {
     fn folder(&self) -> Option<std::path::PathBuf>;

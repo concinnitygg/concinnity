@@ -16,7 +16,7 @@ use alloc::string::String;
 /// ```rust
 /// # use concinnity_engine::components::Font;
 /// Font {
-///     path: "assets/fonts/JetBrainsMono-Regular.ttf".into(),
+///     path: "fonts/JetBrainsMono-Regular.ttf".into(),
 ///     size_px: 20,
 ///     ..Default::default()
 /// };

@@ -16,15 +16,15 @@ import {
 } from "./apps";
 
 const app = (name: string, file: string): App => ({ name, file, preview: null });
-const ARENA = app("Arena", "arena.jsonl");
-const GARDEN = app("Garden", "apps/garden.jsonl");
+const ARENA = app("Arena", "assets/arena.jsonl");
+const GARDEN = app("Garden", "assets/garden.jsonl");
 const APPS = [GARDEN, ARENA];
 
 describe("opens", () => {
   it("names an application, or its file when another shares the name", () => {
     expect(opens(ARENA, APPS)).toEqual({ app: "Arena" });
-    const copy = app("Arena", "copy.jsonl");
-    expect(opens(copy, [...APPS, copy])).toEqual({ file: "copy.jsonl" });
+    const copy = app("Arena", "assets/copy.jsonl");
+    expect(opens(copy, [...APPS, copy])).toEqual({ file: "assets/copy.jsonl" });
   });
 });
 
@@ -32,21 +32,21 @@ describe("appOf", () => {
   const on = (asked: object) => appOf({ open: true, project: "/work", ...asked }, "/work", APPS);
 
   it("finds the card of what the session was asked to run, open or ended", () => {
-    expect(on({ app: "Arena", file: null })).toBe("arena.jsonl");
-    expect(on({ app: null, file: "apps/garden.jsonl" })).toBe("apps/garden.jsonl");
-    expect(on({ open: false, app: "Garden" })).toBe("apps/garden.jsonl");
+    expect(on({ app: "Arena", file: null })).toBe("assets/arena.jsonl");
+    expect(on({ app: null, file: "assets/garden.jsonl" })).toBe("assets/garden.jsonl");
+    expect(on({ open: false, app: "Garden" })).toBe("assets/garden.jsonl");
   });
 
   it("takes an open that named none to be on the only application", () => {
-    expect(appOf({ open: true, project: "/work" }, "/work", [ARENA])).toBe("arena.jsonl");
+    expect(appOf({ open: true, project: "/work" }, "/work", [ARENA])).toBe("assets/arena.jsonl");
     expect(on({})).toBeNull();
   });
 
   it("finds none for another folder, a preview, the demo or an agent's look", () => {
     expect(on({ project: "/other", app: "Arena" })).toBeNull();
-    expect(on({ file: ".concinnity/preview/lamps.jsonl" })).toBeNull();
+    expect(on({ file: "/home/me/.concinnity/projects/work-0123456789ab/preview/lamps.jsonl" })).toBeNull();
     expect(on({ demo: true, app: "Arena" })).toBeNull();
-    expect(on({ look: true, file: "arena.jsonl" })).toBeNull();
+    expect(on({ look: true, file: "assets/arena.jsonl" })).toBeNull();
     expect(appOf(null, "/work", APPS)).toBeNull();
   });
 });

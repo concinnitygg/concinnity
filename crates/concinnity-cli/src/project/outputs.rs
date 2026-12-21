@@ -22,18 +22,17 @@ const RECORD: &str = "project.json";
 // The most of a project folder's name its own folder's name takes.
 const NAME_LIMIT: usize = 40;
 
-/// The tree of the project in `folder`: what a person authors is read there,
-/// and what a build or a run writes goes to the project's own folder in the
-/// tool's. On a machine with no per-user folder the project's holds both.
+/// The tree of the project in `folder`: what a person authors is read from
+/// its assets folder, and what a build or a run writes goes to the project's
+/// own folder in the tool's. On a machine with no per-user folder that is the
+/// top of the project's.
 pub fn tree_for(folder: &Path) -> StateTree {
-    let tree = StateTree::at(folder);
-    match per_user::dir() {
-        Some(tools) => {
-            let outputs = outputs_in(&tools, folder);
-            tree.with_build(&outputs).with_writable(outputs)
-        }
-        None => tree,
-    }
+    let outputs =
+        per_user::dir().map_or_else(|| folder.to_path_buf(), |tools| outputs_in(&tools, folder));
+    StateTree::at(super::assets_of(folder))
+        .with_project(folder)
+        .with_build(&outputs)
+        .with_writable(outputs)
 }
 
 // The folder in `tools` for the project in `folder`: the project folder's name,
@@ -81,7 +80,8 @@ fn outputs_in(tools: &Path, folder: &Path) -> PathBuf {
 ///
 /// When the folder or its record cannot be written.
 pub(super) fn settle(tree: &StateTree) -> io::Result<()> {
-    let (project, outputs) = (tree.content_root(), tree.writable_root());
+    let project = tree.project_dir();
+    let outputs = tree.writable_root();
     if outputs == project {
         return Ok(());
     }
@@ -141,13 +141,6 @@ const COOK_LOCK: &str = "cook-lock.json";
 // The names an earlier build or run wrote and nothing reads now, the saves and
 // settings apart.
 const UNUSED: [&str; 5] = ["data", COOK_LOCK, "cache", "crash.log", "crash.dmp"];
-
-/// Whether the entry called `name` at the top of the project in `project` is
-/// what an earlier version built or ran there and nothing reads now, so no
-/// one need look through it: a folder of blobs may be very large.
-pub(super) fn is_leftover(project: &Path, name: &str) -> bool {
-    UNUSED.contains(&name) && written_by_the_tools(name, &project.join(name))
-}
 
 // Whether `path` is a file and no link.
 fn is_file(path: &Path) -> bool {

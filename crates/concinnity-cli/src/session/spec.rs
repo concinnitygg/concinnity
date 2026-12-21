@@ -19,8 +19,8 @@ pub enum Source {
 /// A session to open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionSpec {
-    /// The project's root, which is where it reads its assets and writes its
-    /// state.
+    /// The project's folder: its assets folder holds what it reads, and what
+    /// it writes is kept for it outside the project.
     pub project: PathBuf,
     /// What it runs.
     pub source: Source,

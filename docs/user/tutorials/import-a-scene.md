@@ -8,21 +8,22 @@ no hand-written `.jsonl` file. It uses the Amazon Lumberyard Bistro, but any
 
 Download the Bistro pack from NVIDIA's
 [Open Research Content Archive](https://developer.nvidia.com/orca/amazon-lumberyard-bistro)
-and unzip it into a new folder:
+and unzip it into the `assets` folder of a new project. Everything a project
+authors goes in that folder:
 
 ```sh
-mkdir bistro
+mkdir -p bistro/assets
 cd bistro
-unzip ~/Downloads/Bistro_v5_2.zip
+unzip ~/Downloads/Bistro_v5_2.zip -d assets
 ```
 
 ## Add the scene and the sky
 
 ```sh
-cn add Bistro_v5_2/BistroExterior.fbx Bistro_v5_2/san_giuseppe_bridge_4k.hdr
+cn add assets/Bistro_v5_2/BistroExterior.fbx assets/Bistro_v5_2/san_giuseppe_bridge_4k.hdr
 ```
 
-This creates `app.jsonl` with an [AppConfig](../assets/AppConfig.md), a
+This creates `assets/app.jsonl` with an [AppConfig](../assets/AppConfig.md), a
 [SceneImport](../assets/SceneImport.md) for the scene, and an
 [EnvironmentMap](../assets/EnvironmentMap.md) for the sky. The cook fills in
 everything else: meshes, materials, a camera, a window and a sun.
@@ -48,7 +49,7 @@ mouse.
 ## Next steps
 
 - [Assets](../assets/index.md) lists every asset type, so you can add lights,
-  props or UI to `app.jsonl` with `cn add`.
+  props or UI to `assets/app.jsonl` with `cn add`.
 - [Command line](../cli.md) lists every command and its options.
 - [Make a first-person orb hunt with Claude Code](claude-orb-hunt.md) has a
   coding agent build an app from a prompt.

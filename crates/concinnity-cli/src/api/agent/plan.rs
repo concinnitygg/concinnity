@@ -307,8 +307,8 @@ mod tests {
             answer: None,
         };
         assert_eq!(checked(&tree, &plan), Ok(()));
-        tree.write("a/app.jsonl", APP);
-        tree.write("b/app.jsonl", APP);
+        tree.write("a.jsonl", APP);
+        tree.write("b.jsonl", APP);
         let refused = checked(&tree, &plan).unwrap_err();
         assert!(refused.contains("several applications"), "{refused}");
     }

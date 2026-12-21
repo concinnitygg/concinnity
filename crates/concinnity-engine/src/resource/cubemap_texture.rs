@@ -11,7 +11,7 @@ use alloc::string::String;
 /// ```rust
 /// # use concinnity_engine::components::CubemapTexture;
 /// CubemapTexture {
-///     source: "assets/hdri/studio.hdr".into(),
+///     source: "hdri/studio.hdr".into(),
 ///     face_size: 512,
 ///     ..Default::default()
 /// };

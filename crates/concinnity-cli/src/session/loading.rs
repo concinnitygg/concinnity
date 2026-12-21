@@ -324,7 +324,7 @@ mod tests {
     #[test]
     fn the_opened_world_carries_what_the_cook_built_it_from() {
         crate::test_support::isolate_state_dir();
-        let tree = crate::project::require().unwrap();
+        let tree = crate::project::tree().unwrap();
         std::fs::write(
             tree.content_root().join("app.jsonl"),
             "[\"AppConfig\",{\"name\":\"tale\"}]\n[\"PhysicsConfig\",{\"$id\":\"phys\"}]\n",

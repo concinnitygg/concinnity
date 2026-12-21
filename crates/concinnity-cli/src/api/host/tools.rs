@@ -19,6 +19,7 @@ use crate::api::verb::{Access, Args, Kind, Tool, optional};
 use crate::api::verbs::render::check_window_size;
 use crate::authoring::slashed;
 use crate::demo;
+use crate::project::previews_of;
 use crate::session::{SessionSpec, Source};
 use crate::settings::{self, ToolSettings};
 use crate::status::Reporter;
@@ -51,7 +52,7 @@ pub(crate) const SESSION_TOOLS: &[SessionTool] = &[
             optional(
                 "file",
                 Kind::Name,
-                "A .jsonl file to open, relative to the project. Defaults to the project's application.",
+                "A .jsonl file to open, relative to the project folder, such as `assets/arena.jsonl`. Defaults to the project's application.",
             ),
             optional(
                 "app",
@@ -375,8 +376,19 @@ fn project(asked: Option<&Path>, defaults: &Defaults) -> Result<PathBuf, String>
 }
 
 // A file named relative to `project`, which neither its path nor a link on it
-// leaves.
+// leaves, or one of the worlds the tools keep to preview an agent's work in
+// it, by its full path.
 fn in_project(project: &Path, file: PathBuf) -> Result<PathBuf, String> {
+    let previews = previews_of(project);
+    if file.is_absolute()
+        && file.parent() == Some(&previews)
+        && crate::project::previews_stay(project, &previews).is_ok()
+        && let (Ok(kept), Ok(real)) = (previews.canonicalize(), file.canonicalize())
+        && real.is_file()
+        && real.starts_with(kept)
+    {
+        return Ok(file);
+    }
     if !project.join(&file).is_file() {
         return Err(format!(
             "session-open: no file {} in {}",
@@ -621,6 +633,37 @@ mod tests {
             .expect_err("a link out");
         assert!(refused.contains("leaves it"), "{refused}");
         assert!(open_in(&tree, json!({ "project": "known", "file": "near.jsonl" })).is_ok());
+    }
+
+    // A world the tools keep to preview a project's work is opened by its
+    // full path; no other absolute path is, another project's preview
+    // included.
+    #[test]
+    fn only_the_projects_own_preview_is_opened_by_its_full_path() {
+        let tree = TempTree::new();
+        let (project, other) = (tree.join("known"), tree.join("other"));
+        let stage = |project: &Path| {
+            let folder = previews_of(project);
+            std::fs::create_dir_all(&folder).unwrap();
+            let file = folder.join("lamps.jsonl");
+            std::fs::write(&file, b"").unwrap();
+            file
+        };
+        let (own, theirs) = (stage(&project), stage(&other));
+        let outside = tree.write("outside.jsonl", b"");
+
+        assert_eq!(in_project(&project, own.clone()), Ok(own.clone()));
+        for file in [theirs, outside.clone()] {
+            let refused = in_project(&project, file).expect_err("not this project's preview");
+            assert!(refused.contains("leaves it"), "{refused}");
+        }
+        #[cfg(unix)]
+        {
+            let linked = own.with_file_name("linked.jsonl");
+            std::os::unix::fs::symlink(&outside, &linked).unwrap();
+            let refused = in_project(&project, linked).expect_err("a link out");
+            assert!(refused.contains("leaves it"), "{refused}");
+        }
     }
 
     #[test]

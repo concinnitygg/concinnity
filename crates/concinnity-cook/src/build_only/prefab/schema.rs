@@ -17,7 +17,7 @@ use concinnity_engine::ecs::NameRef;
 /// fields (`position`, `rotation_deg`, `scale`) act as the instance's world
 /// transform.
 ///
-/// **Library presets** (JSON files in `assets/prefabs/`):
+/// **Library presets** (JSON files in the assets folder's `prefabs/`):
 #[derive(
     Debug, Default, Clone, serde::Serialize, serde::Deserialize, concinnity_engine::ecs::AssetFields,
 )]

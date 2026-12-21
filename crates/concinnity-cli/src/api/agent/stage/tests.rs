@@ -4,24 +4,25 @@ use concinnity_cook::authoring::world::parse_world_lines;
 use concinnity_testing::TempTree;
 
 use super::*;
-use crate::api::agent::check::check;
-use crate::api::agent::journal::{Journal, folders};
-use crate::api::agent::outline::outline;
-use crate::api::agent::scope::Scope;
+use crate::project::{assets_of, previews_of};
 
-const STAGE: &str = ".concinnity/preview/market.jsonl";
-const DEPS: &str = ".concinnity/preview/market.deps.jsonl";
+const AREA: &str = "assets/areas/market/market.jsonl";
 
-// An application with a `market` area: `app` is the application's own lines
-// after its name, and `market` the area's.
+// A project whose application has a `market` area: `app` is the application's
+// own lines after its name, and `market` the area's.
 fn project(app: &[&str], market: &[&str]) -> TempTree {
     let tree = TempTree::new();
     let mut lines = vec![r#"["AppConfig",{"name":"arena"}]"#];
     lines.extend(app);
     lines.push(r#"["Include",{"path":"areas/market/market.jsonl"}]"#);
-    tree.write("app.jsonl", lines.join("\n"));
-    tree.write("areas/market/market.jsonl", market.join("\n"));
+    tree.write("assets/app.jsonl", lines.join("\n"));
+    tree.write(AREA, market.join("\n"));
     tree
+}
+
+// Where the stage of the `market` area of the project in `tree` is kept.
+fn stage_of(tree: &TempTree) -> PathBuf {
+    previews_of(tree.path()).join("market.jsonl")
 }
 
 fn holding(areas: &[&str], files: &[&str]) -> Claim {
@@ -36,19 +37,22 @@ fn market(tree: &TempTree) -> Stage {
     prepare(tree.path(), &holding(&["market"], &[])).unwrap()
 }
 
-// The ids of the copies beside the stage, in order.
+// The ids of the copies the stage holds, in order.
 fn copied(tree: &TempTree) -> Vec<String> {
-    let text = std::fs::read_to_string(tree.join(DEPS)).unwrap();
+    let text = std::fs::read_to_string(stage_of(tree)).unwrap();
     parse_world_lines(&text)
         .unwrap()
         .iter()
-        .map(|(_, e)| e["args"]["$id"].as_str().unwrap().to_string())
+        .filter_map(|(_, e)| e["args"]["$id"].as_str())
+        .filter(|id| !id.starts_with("_stage."))
+        .map(str::to_string)
         .collect()
 }
 
 // Why the stage does not load, if it does not.
 fn problems(tree: &TempTree) -> Vec<String> {
-    match crate::authoring::validate(&tree.join(STAGE), Some(tree.path())).unwrap() {
+    let assets = assets_of(tree.path());
+    match crate::authoring::validate(&stage_of(tree), Some(&assets)).unwrap() {
         Ok(_) => Vec::new(),
         Err(errors) => errors.iter().map(ToString::to_string).collect(),
     }
@@ -71,7 +75,10 @@ fn what_an_area_uses_of_the_application_is_copied_with_what_that_uses() {
         &[BOX, r#"["Prop",{"model":"crate"}]"#],
     );
     let stage = market(&tree);
-    assert_eq!(stage.file, STAGE);
+    // It is kept out of the project, which is given nothing.
+    assert_eq!(Path::new(&stage.file), stage_of(&tree));
+    assert!(!stage_of(&tree).starts_with(tree.path()));
+    assert!(!tree.join(".concinnity").exists());
     assert_eq!(copied(&tree), ["brick", "brick_map", "lid", "crate"]);
     assert_eq!(stage.names, ["market.box", "Prop#0"]);
     assert_eq!(problems(&tree), Vec::<String>::new());
@@ -92,8 +99,8 @@ fn a_copy_lets_go_of_the_applications_camera_and_parents_end() {
     );
     market(&tree);
     assert_eq!(copied(&tree), ["day", "a", "b"], "a cycle ends");
-    let deps = std::fs::read_to_string(tree.join(DEPS)).unwrap();
-    assert!(!deps.contains("eye"), "{deps}");
+    let stage = std::fs::read_to_string(stage_of(&tree)).unwrap();
+    assert!(!stage.contains("eye"), "{stage}");
     // The name nothing declares stays the area's own problem.
     assert!(
         problems(&tree).iter().any(|p| p.contains("nowhere")),
@@ -106,7 +113,7 @@ fn a_copy_lets_go_of_the_applications_camera_and_parents_end() {
 fn the_stage_holds_a_floor_and_a_sky_unless_the_area_does() {
     let tree = project(&[r#"["Material",{"$id":"brick"}]"#], &[BOX, STALL]);
     let types = |tree: &TempTree| -> Vec<String> {
-        parse_world_lines(&std::fs::read_to_string(tree.join(STAGE)).unwrap())
+        parse_world_lines(&std::fs::read_to_string(stage_of(tree)).unwrap())
             .unwrap()
             .iter()
             .map(|(_, e)| e["type"].as_str().unwrap().to_string())
@@ -122,19 +129,13 @@ fn the_stage_holds_a_floor_and_a_sky_unless_the_area_does() {
             "ProceduralMesh",
             "Material",
             "Prop",
-            "Include",
+            "Material",
             "Include"
         ]
     );
-    tree.write(
-        "areas/market/market.jsonl",
-        "[\"Atmosphere\",{}]\n[\"Planet\",{}]\n",
-    );
+    tree.write(AREA, "[\"Atmosphere\",{}]\n[\"Planet\",{}]\n");
     market(&tree);
-    assert_eq!(
-        types(&tree),
-        ["Camera3D", "DirectionalLight", "Include", "Include"]
-    );
+    assert_eq!(types(&tree), ["Camera3D", "DirectionalLight", "Include"]);
 }
 
 #[test]
@@ -142,10 +143,10 @@ fn a_refresh_follows_the_area_once_it_has_a_stage() {
     let tree = project(&[r#"["Material",{"$id":"brick"}]"#], &[BOX]);
     let claim = holding(&["market"], &[]);
     refresh(tree.path(), &claim).unwrap();
-    assert!(!tree.join(STAGE).exists(), "nobody asked for one");
+    assert!(!stage_of(&tree).exists(), "nobody asked for one");
     market(&tree);
     assert!(copied(&tree).is_empty());
-    tree.write("areas/market/market.jsonl", format!("{BOX}\n{STALL}\n"));
+    tree.write(AREA, format!("{BOX}\n{STALL}\n"));
     refresh(tree.path(), &claim).unwrap();
     assert_eq!(copied(&tree), ["brick"]);
 }
@@ -159,45 +160,19 @@ fn a_task_with_only_loose_files_is_shown_in_the_application() {
         ],
         &[],
     );
-    tree.write("lamps.jsonl", r#"["PointLight",{}]"#);
+    tree.write("assets/lamps.jsonl", r#"["PointLight",{}]"#);
     let claim = holding(&[], &["lamps.jsonl"]);
     let stage = prepare(tree.path(), &claim).unwrap();
     assert_eq!(
         stage,
         Stage {
-            file: "app.jsonl".into(),
+            file: "assets/app.jsonl".into(),
             names: vec!["PointLight#0".into()],
             alone: false,
         }
     );
     assert!(!previews(tree.path(), &claim));
     assert!(previews(tree.path(), &holding(&["market"], &[])));
-    assert!(!tree.join(".concinnity").exists());
-}
-
-// The check, the outline, the journal and the agents' scope all pass the
-// stage by.
-#[test]
-fn nothing_else_of_the_agents_sees_the_stage() {
-    let tree = project(&[r#"["Material",{"$id":"brick"}]"#], &[BOX, STALL]);
-    let journal = TempTree::new();
-    let journal = Journal::at(journal.path().to_path_buf());
-    let seen = || {
-        let scope = Scope::of(tree.path());
-        (
-            check(tree.path()),
-            outline(tree.path()),
-            journal.snapshot(tree.path(), &scope).unwrap(),
-            folders(tree.path()).unwrap(),
-        )
-    };
-    let before = seen();
-    market(&tree);
-    assert!(tree.join(STAGE).exists());
-    assert_eq!(seen(), before);
-    for file in [STAGE, DEPS] {
-        assert!(!Scope::of(tree.path()).allows(file), "{file}");
-    }
 }
 
 #[test]
@@ -207,17 +182,15 @@ fn tasks_holding_different_areas_have_stages_of_their_own() {
     let mut all = vec!["lamps", "well"];
     all.extend(long.iter().map(String::as_str));
     for area in &all {
-        tree.write(&format!("areas/{area}/{area}.jsonl"), "");
+        tree.write(&format!("assets/areas/{area}/{area}.jsonl"), "");
     }
-    let file = |areas: &[&str]| prepare(tree.path(), &holding(areas, &[])).unwrap().file;
-    assert_eq!(
-        file(&["market", "lamps"]),
-        ".concinnity/preview/lamps+market.jsonl"
-    );
-    assert_eq!(
-        file(&["lamps", "well"]),
-        ".concinnity/preview/lamps+well.jsonl"
-    );
+    let file = |areas: &[&str]| {
+        let stage = prepare(tree.path(), &holding(areas, &[])).unwrap().file;
+        let name = Path::new(&stage).file_name().unwrap();
+        name.to_string_lossy().into_owned()
+    };
+    assert_eq!(file(&["market", "lamps"]), "lamps+market.jsonl");
+    assert_eq!(file(&["lamps", "well"]), "lamps+well.jsonl");
     // Too many to spell out still differ by any one of them.
     assert_ne!(file(&all[2..]), file(&all[2..10]));
 }
@@ -225,22 +198,12 @@ fn tasks_holding_different_areas_have_stages_of_their_own() {
 #[cfg(unix)]
 #[test]
 fn a_stage_is_never_written_through_a_link() {
-    use std::os::unix::fs::symlink;
-
     let outside = TempTree::new();
     let kept = outside.write("kept", "mine");
     let tree = project(&[], &[BOX]);
-    std::fs::create_dir_all(tree.join(".concinnity/preview")).unwrap();
-    for file in [STAGE, DEPS, ".concinnity/preview/.gitignore"] {
-        symlink(&kept, tree.join(file)).unwrap();
-    }
+    std::fs::create_dir_all(previews_of(tree.path())).unwrap();
+    std::os::unix::fs::symlink(&kept, stage_of(&tree)).unwrap();
     market(&tree);
     assert!(problems(&tree).is_empty());
     assert_eq!(std::fs::read(&kept).unwrap(), b"mine");
-
-    let tree = project(&[], &[BOX]);
-    std::fs::create_dir_all(tree.join(".concinnity")).unwrap();
-    symlink(outside.path(), tree.join(".concinnity/preview")).unwrap();
-    assert!(prepare(tree.path(), &holding(&["market"], &[])).is_err());
-    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 1);
 }

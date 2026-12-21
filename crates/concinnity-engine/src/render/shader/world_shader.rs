@@ -31,13 +31,13 @@ pub enum ShaderStage {
 /// # use concinnity_engine::components::Shader;
 /// // Custom shading only; the engine still places every vertex.
 /// let water = Shader {
-///     fragment: "assets/shaders/water.hlsl".into(),
+///     fragment: "shaders/water.hlsl".into(),
 ///     ..Default::default()
 /// };
 /// // Both hooks: a sway displacement, then the surface.
 /// let reeds = Shader {
-///     vertex: Some("assets/shaders/reeds_sway.hlsl".into()),
-///     fragment: "assets/shaders/reeds.hlsl".into(),
+///     vertex: Some("shaders/reeds_sway.hlsl".into()),
+///     fragment: "shaders/reeds.hlsl".into(),
 ///     ..Default::default()
 /// };
 /// assert!(water.vertex.is_none() && reeds.vertex.is_some());

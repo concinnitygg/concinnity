@@ -6,17 +6,10 @@ use std::path::{Path, PathBuf};
 
 use crate::store::links::stay_in;
 
-/// The `assets/` directory under the content root `content`: where a preset is
-/// looked up by name.
-pub fn assets_dir_of(content: &Path) -> PathBuf {
-    content.join(ASSETS_DIR)
-}
-
 // The tree's layout, spelled once. Private: a caller asks the tree for a path
 // rather than for a segment's name, so nothing outside this module has to know
 // that a build's cache is `cache/1`. The settings file and saves directory are
 // the exceptions, since a browser keeps the same records without a tree.
-const ASSETS_DIR: &str = "assets";
 const DATA_DIR: &str = "data";
 const COOK_LOCK_FILE: &str = "cook-lock.json";
 const SHIPPED_SHADERS_FILE: &str = "shaders";
@@ -51,8 +44,8 @@ pub const GENERATED: [&str; 7] = [
 ///
 /// Four roots, because the four fall apart on real installs:
 ///
-/// - the **content** root holds what a person authors (`assets/` and the
-///   .jsonl files beside it),
+/// - the **content** root holds what a person authors (the .jsonl files and
+///   the files they name; a project's `assets/`),
 /// - the **build** root holds what a build produces (`data/`, the cook lock),
 ///   split away when the authored content should stay visible and the output
 ///   should not,
@@ -64,8 +57,14 @@ pub const GENERATED: [&str; 7] = [
 ///
 /// An unsplit tree resolves all four at the content root, which is the
 /// single-folder layout a portable install uses.
+///
+/// A host whose content root is a folder inside a project also names the
+/// project's own folder. Nothing is read from it or written to it as a root:
+/// it is the folder a person works in, which no link may lead a run's
+/// screenshots out of.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateTree {
+    project: Option<PathBuf>,
     content: PathBuf,
     build: Option<PathBuf>,
     writable: Option<PathBuf>,
@@ -76,6 +75,7 @@ impl StateTree {
     /// A tree with every root at `content`.
     pub fn at<P: Into<PathBuf>>(content: P) -> Self {
         Self {
+            project: None,
             content: content.into(),
             build: None,
             writable: None,
@@ -93,6 +93,13 @@ impl StateTree {
             return Some(Self::at(dir.parent().unwrap_or(dir)));
         }
         Some(Self::at(dir))
+    }
+
+    /// Name `dir` as the folder of the project the content root is in.
+    #[must_use]
+    pub fn with_project<P: Into<PathBuf>>(mut self, dir: P) -> Self {
+        self.project = Some(dir.into());
+        self
     }
 
     /// Move what a build produces to `dir`, leaving the authored content where
@@ -125,6 +132,12 @@ impl StateTree {
         &self.content
     }
 
+    /// The folder of the project the content root is in, which is the content
+    /// root itself unless the host named another.
+    pub fn project_dir(&self) -> &Path {
+        self.project.as_deref().unwrap_or(&self.content)
+    }
+
     /// The root holding what a build produces.
     pub fn build_root(&self) -> &Path {
         self.build.as_deref().unwrap_or(&self.content)
@@ -135,21 +148,17 @@ impl StateTree {
         self.writable.as_deref().unwrap_or(&self.content)
     }
 
-    /// An authored writable `home` resolved against the content root: an
-    /// absolute path is used verbatim, a relative one hangs off the content
-    /// root. `None` when a relative path has no root to hang off, which leaves
+    /// An authored writable `home` resolved against the project's folder,
+    /// which is the content root unless the host named another: an absolute
+    /// path is used verbatim, a relative one hangs off that folder. `None` when a relative path has no root to hang off, which leaves
     /// the tree in place rather than resolving against the working directory.
     pub fn resolve_home(&self, home: &str) -> Option<PathBuf> {
         let home = Path::new(home);
         if home.is_absolute() {
             return Some(home.to_path_buf());
         }
-        (!self.content.as_os_str().is_empty()).then(|| self.content.join(home))
-    }
-
-    /// The content root's `assets/` directory, holding authored source files.
-    pub fn assets_dir(&self) -> PathBuf {
-        assets_dir_of(&self.content)
+        let project = self.project_dir();
+        (!project.as_os_str().is_empty()).then(|| project.join(home))
     }
 
     /// The build root's `data/` directory, holding the blobs a build writes
@@ -212,17 +221,6 @@ impl StateTree {
             .join(BUILD_CACHE_SEGMENT)
     }
 
-    /// The directories a build or a run writes into, none of which holds
-    /// authored content: the blobs, both cache directories and the saves.
-    pub fn output_dirs(&self) -> [PathBuf; 4] {
-        [
-            self.data_dir(),
-            self.cache_root_for_build().join(CACHE_DIR),
-            self.cache_root_for_runtime().join(CACHE_DIR),
-            self.saves_dir(),
-        ]
-    }
-
     /// Check that no link leads what a build or a run writes out of the root it
     /// is written under. A project may be anyone's, so whoever opens one checks
     /// it before building or running there.
@@ -273,9 +271,9 @@ mod tests {
         let root = Path::new("/flat");
 
         assert_eq!(tree.content_root(), root);
+        assert_eq!(tree.project_dir(), root);
         assert_eq!(tree.build_root(), root);
         assert_eq!(tree.writable_root(), root);
-        assert_eq!(tree.assets_dir(), root.join("assets"));
         assert_eq!(tree.data_dir(), root.join("data"));
         assert_eq!(tree.cook_lock_path(), root.join(COOK_LOCK_FILE));
         assert_eq!(
@@ -289,23 +287,17 @@ mod tests {
         assert_eq!(tree.build_cache_path(), root.join("cache").join("1"));
     }
 
-    // What a build or run writes, wherever each root went, and nothing authored.
     #[test]
-    fn the_output_dirs_follow_their_roots() {
-        let tree = StateTree::at("/content")
-            .with_build("/build")
-            .with_writable("/state")
-            .with_cache("/caches");
+    fn a_named_project_folder_moves_no_root() {
+        let tree = StateTree::at("/work/arena/assets").with_project("/work/arena");
+        assert_eq!(tree.project_dir(), Path::new("/work/arena"));
+        assert_eq!(tree.content_root(), Path::new("/work/arena/assets"));
         assert_eq!(
-            tree.output_dirs()
-                .map(|d| d.to_string_lossy().replace('\\', "/")),
-            [
-                "/build/data",
-                "/caches/cache",
-                "/caches/cache",
-                "/state/saves",
-            ]
+            tree.resolve_home("state"),
+            Some(PathBuf::from("/work/arena/state"))
         );
+        assert_eq!(tree.build_root(), tree.content_root());
+        assert_eq!(tree.writable_root(), tree.content_root());
     }
 
     // A read-only install: only what the application writes moves. The content
@@ -325,7 +317,6 @@ mod tests {
 
         assert_eq!(tree.data_dir(), content.join("data"));
         assert_eq!(tree.cook_lock_path(), content.join(COOK_LOCK_FILE));
-        assert_eq!(tree.assets_dir(), content.join("assets"));
         assert_eq!(tree.build_cache_path(), content.join("cache").join("1"));
     }
 
@@ -353,7 +344,6 @@ mod tests {
             .with_writable("/home/u/app")
             .with_cache("/var/cache/app");
 
-        assert_eq!(tree.assets_dir(), Path::new("/opt/app/assets"));
         assert_eq!(tree.data_dir(), Path::new("/opt/app/out/data"));
         assert_eq!(
             tree.shipped_shaders_path(),
@@ -375,7 +365,7 @@ mod tests {
         let out = Path::new("/proj/out");
         let tree = StateTree::at(project).with_writable(out).with_build(out);
 
-        assert_eq!(tree.assets_dir(), project.join("assets"));
+        assert_eq!(tree.content_root(), project);
 
         assert_eq!(tree.data_dir(), out.join("data"));
         assert_eq!(tree.cook_lock_path(), out.join(COOK_LOCK_FILE));
@@ -415,8 +405,8 @@ mod tests {
             "a writable root leaves the build segment with the content"
         );
         assert_eq!(
-            base.clone().with_build("/b").assets_dir(),
-            base.assets_dir(),
+            base.clone().with_build("/b").content_root(),
+            base.content_root(),
             "a build root leaves the authored content where it is"
         );
         assert_eq!(

@@ -27,7 +27,7 @@ use concinnity_engine::ecs::NameRef;
 /// ```rust
 /// # use concinnity_cook::authoring::registry::build_only::SceneImport;
 /// SceneImport {
-///     source: "assets/Bistro/BistroExterior.fbx".into(),
+///     source: "Bistro/BistroExterior.fbx".into(),
 ///     texture_max_size: 512,
 ///     ..Default::default()
 /// };

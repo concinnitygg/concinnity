@@ -17,10 +17,11 @@ fn main() -> std::process::ExitCode {
     // Where this run reads and writes. Resolved before the crash hooks, so a
     // report written from here on lands with the project's outputs, not nowhere,
     // and handed to the dev library, which builds and runs against it.
-    let tree = project_tree();
+    let folder = project_folder();
+    let tree = concinnity_cli::project::tree_for(&folder);
     // The home directory is no project: a server started there has none until
     // the person opens one, and every command that needs one has refused.
-    let project = !concinnity_cli::project::is_home(&tree);
+    let project = !concinnity_cli::project::is_home(&folder);
     // A project whose links lead what it generates elsewhere gets no report.
     let crash_log = (project && tree.check_generated().is_ok()).then(|| tree.crash_log_path());
     player::install_crash_hooks(crash_log.as_deref());
@@ -39,11 +40,10 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-// The tree of the project in the working directory, resolved once for every
-// subcommand. Falls back to a relative path if it cannot be read.
-fn project_tree() -> player::StateTree {
-    let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    concinnity_cli::project::tree_for(&root)
+// The folder of the project in the working directory, resolved once for
+// every subcommand. Falls back to a relative path if it cannot be read.
+fn project_folder() -> PathBuf {
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
 #[cfg(test)]
@@ -79,12 +79,12 @@ mod tests {
     fn no_output_lands_in_the_working_directory() {
         let home = concinnity_testing::TempTree::new();
         concinnity_cli::keep_tool_files_in(home.path());
-        let tree = super::project_tree();
+        let tree = concinnity_cli::project::tree_for(&super::project_folder());
         let (root, outputs) = (tree.content_root(), tree.build_root());
 
         assert!(root.is_absolute(), "{root:?} should be anchored to the cwd");
         assert!(outputs.starts_with(home.join("projects")), "{outputs:?}");
-        assert_eq!(tree.assets_dir(), root.join("assets"));
+        assert!(root.ends_with(concinnity_cli::project::ASSETS_DIR));
         assert_eq!(tree.writable_root(), outputs);
         assert_eq!(tree.data_dir(), outputs.join("data"));
         assert_eq!(tree.cook_lock_path().parent(), Some(outputs));

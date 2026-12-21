@@ -40,7 +40,7 @@ impl EnvironmentMapTable {
 /// ```rust
 /// # use concinnity_engine::components::EnvironmentMap;
 /// EnvironmentMap {
-///     source: "assets/hdri/studio.hdr".into(),
+///     source: "hdri/studio.hdr".into(),
 ///     ..Default::default()
 /// };
 /// // Light with the map but keep the clear color behind the scene.

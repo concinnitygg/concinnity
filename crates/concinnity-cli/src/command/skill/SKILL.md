@@ -17,11 +17,17 @@ is no scripting language. Behavior comes from assets such as `Behavior`,
 content it finds. The cook compiles the assets into binary blobs that a run
 loads and an export ships.
 
-A file that declares an `AppConfig` is an application.
 {cli}
-The commands below find the application under the current directory; with
-several, pick one with `--app NAME`, or name a file with `-f FILE`. With none,
-`cn add` starts one in `app.jsonl`.
+Everything you author is in the project's `assets/` folder: the `.jsonl` files
+and the files they name. A `.jsonl` file directly in that folder that declares
+an `AppConfig` is an application. The commands below run at the top of the
+project and find the application there; with several, pick one with `--app
+NAME`, or name a file with `-f FILE`. With none, `cn add` makes the folder and
+starts one in `assets/app.jsonl`.
+{web}
+The folder you work in is the project's assets folder, which holds everything
+it authors: the `.jsonl` files and the files they name. A `.jsonl` file at its
+top that declares an `AppConfig` is an application.
 {end}
 
 ## Look things up first
@@ -78,7 +84,7 @@ Do the least that builds what the user asked for.
 
 ```sh
 cn add PointLight --id lamp
-cn add models/scene.glb sky.hdr
+cn add assets/models/scene.glb assets/sky.hdr
 cn cook
 cn list --expanded
 cn explain lamp
@@ -165,12 +171,14 @@ a few short choices, then end your turn. The answer comes as the next message.
 - Each entry is one line. Never spread an entry over several lines.
 - Give an entry a `$id` only when something references it. A reference is the
   other asset's `$id` as a plain string.
-- File paths in an entry are relative to the project root, not to the file
-  that names them, and name a file in the project: an absolute path, or one
-  that leaves the project by `..` or a link, is refused.
+- File paths in an entry are relative to the assets folder, not to the file
+  that names them: `assets/models/scene.glb` is `models/scene.glb` in an entry.
+  A path names a file in that folder: an absolute one, or one that leaves it
+  by `..` or a link, is refused.
 - Split a large application into files joined with `["Include",{"path":"..."}]`.
-- The project holds only what you author. What a build or a run writes (blobs,
-  caches, saves, settings) is kept out of it, in `~/.concinnity/projects/`.
+- The assets folder holds only what you author. What a build or a run writes
+  (blobs, caches, saves, settings) is kept out of the project, in
+  `~/.concinnity/projects/`.
 - A camera the player does not fly, such as a 2D view or a scripted shot, sets
   `"controller": null` on its `Camera3D`. Without it the camera flies on WASD
   and the mouse, and captures the cursor.

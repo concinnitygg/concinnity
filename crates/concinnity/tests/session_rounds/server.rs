@@ -105,7 +105,7 @@ impl Client {
     }
 
     fn open(&mut self) -> Result<(), String> {
-        self.call("session-open", &json!({ "file": "app.jsonl" }))
+        self.call("session-open", &json!({ "file": "assets/app.jsonl" }))
             .map(drop)
     }
 
