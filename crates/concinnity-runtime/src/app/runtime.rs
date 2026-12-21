@@ -44,8 +44,9 @@ pub struct Runtime {
     // to the world at `start` so the systems are told rather than resolving
     // paths of their own.
     state: Option<StateTree>,
-    // Whether a world's `AppConfig.home` must stay in the tree's content root.
-    keeps_home: bool,
+    // Whether the tree is a project's, which keeps its writable state where its
+    // host put it whatever the world's `AppConfig.home` says.
+    in_project: bool,
     shutdown: ShutdownToken,
     // FPS-cap pacer, run before each world step so no system pays the sleep
     // inside its own step time (see `app::pacing`).
@@ -79,7 +80,7 @@ impl Runtime {
             status: RuntimeStatus::Created,
             world: World::new(),
             state: None,
-            keeps_home: false,
+            in_project: false,
             shutdown: ShutdownToken::new(),
             pacer: FramePacer::default(),
             clock: SimClock::default(),
@@ -98,11 +99,11 @@ impl Runtime {
         self
     }
 
-    /// [`in_tree`](Self::in_tree) for a project under development, which may be
-    /// anyone's: a world whose `AppConfig.home` leads out of it does not start.
+    /// [`in_tree`](Self::in_tree) for a project under development: its host
+    /// chose where the run writes, so a world's `AppConfig.home` moves nothing.
     #[must_use]
     pub fn in_project(mut self, tree: StateTree) -> Self {
-        self.keeps_home = true;
+        self.in_project = true;
         self.in_tree(tree)
     }
 
@@ -276,7 +277,6 @@ impl Runtime {
                 clamped.to
             );
         }
-        self.check_home()?;
         self.install_home();
         self.publish_state_tree();
         self.install_budgets();
@@ -348,25 +348,9 @@ impl Runtime {
         self.launch_args().graphics_api
     }
 
-    // Refuse an `AppConfig.home` that leads out of the project the runtime is in.
-    fn check_home(&self) -> Result<(), WorldError> {
-        let (true, Some(tree), Ok(Some(dir))) =
-            (self.keeps_home, self.state.as_ref(), self.home_dir())
-        else {
-            return Ok(());
-        };
-        tree.check_home(&dir).map_err(|e| WorldError::HomeRefused {
-            home: self
-                .world
-                .query::<AppConfig>()
-                .next()
-                .map_or_else(String::new, |c| c.home.clone()),
-            message: e.to_string(),
-        })
-    }
-
     // Point runtime-writable state at the world's `AppConfig.home`, before systems
-    // start or settings are read. An empty `home` keeps the host's tree.
+    // start or settings are read. An empty `home` keeps the host's tree, and so
+    // does any `home` in a project.
     fn install_home(&mut self) {
         match self.home_dir() {
             Ok(None) => {}
@@ -379,8 +363,12 @@ impl Runtime {
     }
 
     // The directory the world's `AppConfig.home` names, resolved against the
-    // state tree: `None` for no home, an error saying why one cannot be used.
+    // state tree: `None` for no home or a project, an error saying why one
+    // cannot be used.
     fn home_dir(&self) -> Result<Option<PathBuf>, String> {
+        if self.in_project {
+            return Ok(None);
+        }
         let Some(home) = self
             .world
             .query::<AppConfig>()

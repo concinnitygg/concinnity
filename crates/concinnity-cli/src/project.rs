@@ -12,11 +12,17 @@
 //! down from.
 //!
 //! So the session holds it, and the `cn` binary [`open`]s it once at
-//! startup from whatever directory it decided the project lives in. Nothing
-//! here resolves a root: `open` is given one.
+//! startup from whatever directory it decided the project lives in.
+//! [`tree_for`] is the one place a project folder becomes a tree: its content
+//! root is the folder, and its builds and runs write to a folder of the
+//! project's own in the tool's per-user folder.
 
 use concinnity_host::store::paths::StateTree;
 use std::sync::{Mutex, OnceLock};
+
+mod outputs;
+
+pub use outputs::tree_for;
 
 fn opened() -> &'static Mutex<Option<StateTree>> {
     static OPENED: OnceLock<Mutex<Option<StateTree>>> = OnceLock::new();
@@ -39,6 +45,25 @@ pub fn open(tree: StateTree) {
     *opened()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tree);
+}
+
+/// Check `tree` and make it ready, before a build or a run writes under it:
+/// that no link leads what is written out of the root it is written under, and
+/// that the folder a project's outputs go to is there and holds what an earlier
+/// version kept in the project.
+///
+/// # Errors
+///
+/// When a link leads out or cannot be read, or the folder cannot be written.
+pub(crate) fn prepare(tree: &StateTree) -> std::io::Result<()> {
+    tree.check_generated()?;
+    outputs::settle(tree)
+}
+
+/// Whether the entry called `name` at the top of the project in `folder` is
+/// what an earlier version built or ran there, which nothing reads now.
+pub(crate) fn is_leftover(folder: &std::path::Path, name: &str) -> bool {
+    outputs::is_leftover(folder, name)
 }
 
 /// Whether `tree` is rooted at the person's home directory, which is no

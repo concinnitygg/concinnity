@@ -26,7 +26,6 @@ use std::sync::Arc;
 
 use concinnity_core::platform::Platform;
 use concinnity_engine::shutdown::ShutdownToken;
-use concinnity_host::store::paths::StateTree;
 use concinnity_runtime::runloop::RunEnd;
 
 use crate::api::ApiHook;
@@ -45,11 +44,16 @@ use gate::{FrameGate, GateHook};
 /// process's, else the launch's, the project's saved choice or the preferred
 /// one. It chooses nothing, so the open still takes the GPU before it settles
 /// the API.
+///
+/// The project's saved choice is read where its runs write, so that folder is
+/// made ready first, as the open does: settings an earlier version kept in the
+/// project are there by then. A project the open would refuse has none read.
 pub(crate) fn graphics_api(spec: &SessionSpec) -> Platform {
-    let tree = StateTree::at(&spec.project);
+    let tree = crate::project::tree_for(&spec.project);
+    let ready = crate::project::prepare(&tree).is_ok();
     concinnity_runtime::platform::planned(
         spec.launch.graphics_api,
-        Some(&tree),
+        ready.then_some(&tree),
         spec.preferences.graphics_api,
     )
 }
@@ -100,7 +104,7 @@ impl Session {
     /// [`open`](Self::open), reporting the cook's stages to `status`.
     pub(crate) fn open_reporting(spec: SessionSpec, status: &Reporter) -> io::Result<Self> {
         let log = SessionLog::default();
-        let tree = StateTree::at(&spec.project);
+        let tree = crate::project::tree_for(&spec.project);
         let scope = app::Scope::open(tree.clone(), spec.launch.quiet, log.clone())?;
 
         let api = ApiHook::new();

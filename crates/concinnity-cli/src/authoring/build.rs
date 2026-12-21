@@ -249,7 +249,7 @@ fn build_world(
     status: &Reporter,
 ) -> std::io::Result<Vec<WorldJsonlAsset>> {
     let tree = crate::project::require()?;
-    tree.check_generated()?;
+    crate::project::prepare(&tree)?;
     let content = std::fs::read_to_string(json_path)?;
     let board = BuildStatus::start(&shown.display().to_string(), targets, verbosity);
     let source = WorldSource::file(&content, json_path, Some(tree.content_root()));

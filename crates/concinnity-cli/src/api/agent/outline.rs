@@ -7,7 +7,6 @@ use std::fmt::Write;
 use std::path::Path;
 
 use concinnity_cook::authoring::world::{entry_id, entry_type_name, parse_world_lines};
-use concinnity_host::store::paths::StateTree;
 
 use super::area::{self, AREAS};
 use crate::authoring::named;
@@ -37,7 +36,7 @@ pub(super) fn outline(root: &Path) -> String {
     } else {
         let _infallible = writeln!(text, "Applications: {}.", apps.join(", "));
     }
-    let found = data_files(root, &StateTree::at(root).output_dirs());
+    let found = data_files(root, &crate::project::tree_for(root).output_dirs());
     let files: Vec<String> = found.files.iter().map(|file| name(file)).collect();
     let areas: Vec<String> = files
         .iter()

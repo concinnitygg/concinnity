@@ -747,7 +747,7 @@ checked helpers (section 24.1).
 
 ## 8. State tree on disk
 
-Everything the engine writes for a project lives under one state directory.
+Everything the engine reads and writes for a project lives in one state tree.
 
 ```
 <state root>/
@@ -764,15 +764,16 @@ Everything the engine writes for a project lives under one state directory.
 `-- settings         persisted settings (CBOR)            runtime-writable
 ```
 
-The tree has four roots, and a host that keeps them together gets the layout
-above. The **content** root holds what a person authors (the `.jsonl` files and
-the sources they name); the **build** root holds what a build produces
-(`data/`, with `data/shaders` in an exported app, and `cook-lock.json`); the
-**writable** root holds what a run writes (`saves/`, `settings`, `crash.log`,
-`crash.dmp`); the **cache** root holds the regenerable segments. Each of the
-last three defaults to the content root and may be split away on its own. The
-tools refuse to build or run a project in which a link leads one of these names
-out of its root.
+The tree has four roots, and a host that keeps them together, as an exported
+application does, gets the layout above. The **content** root holds what a
+person authors (the `.jsonl` files and the sources they name); the **build**
+root holds what a build produces (`data/`, with `data/shaders` in an exported
+app, and `cook-lock.json`); the **writable** root holds what a run writes
+(`saves/`, `settings`, `crash.log`, `crash.dmp`); the **cache** root holds the
+regenerable segments. Each of the last three defaults to the content root and
+may be split away on its own. The tools split all three from a project (8.1),
+and refuse to build or run one in which a link leads one of these names out of
+its root.
 
 ### 8.1 Root resolution
 
@@ -784,15 +785,35 @@ scatters state beside whatever directory it was launched from.
 
 | Host        | Root                                                                                                                                                                                                       |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Development | The CLI roots the project at the directory it was run from, so the `.jsonl` files sit beside the source that authored them, and keeps the build, writable, and cache roots there too. `.concinnity/` in that directory is reserved for the project's [`settings.json`](../user/settings.md), the worlds it writes to [preview an agent's work](agent.md#preview-and-look), the pictures the server's page takes for its application cards (`thumbnails/`, 26.2) and the applications archived out of it (`archive/`), and holds no build or runtime output; unless the settings, the pictures and the archive are all it holds, it also marks the directory as the root a file's paths resolve against (5.3). With no `-f`, a command uses the application under that directory (5.1). |
+| Development | The CLI takes the directory it was run from as the project's content root, so the `.jsonl` files sit beside the source that authored them, and the server takes each project folder it opens the same way. The build, writable, and cache roots are one folder of the project's own in the tool's per-user folder (below), so the project holds only what a person authors. `.concinnity/` in that directory is reserved for the project's [`settings.json`](../user/settings.md), the worlds it writes to [preview an agent's work](agent.md#preview-and-look), the pictures the server's page takes for its application cards (`thumbnails/`, 26.2) and the applications archived out of it (`archive/`), and holds no build or runtime output; unless the settings, the pictures and the archive are all it holds, it also marks the directory as the root a file's paths resolve against (5.3). With no `-f`, a command uses the application under that directory (5.1). |
 | Shipped     | The player installs the directory beside its own executable (or `Contents/Resources` inside a macOS bundle).                                                                                               |
 | Embedded    | A world loaded from a blob path anchors the tree beside that blob, stepping out of a directory named `data`. A host that names its own directory overrides that.                                          |
 
+**A project's outputs.** What the tools build and write for the project in
+`<folder>` goes to `~/.concinnity/projects/<name>-<hash>/`: the folder's name,
+with every character but ASCII letters, digits and `_` replaced by `-` and cut
+to 40 characters, then 12 hex digits of a hash of the folder's real path. Two
+checkouts of one project so get a folder each. `project.json` in it names the
+project folder it is for. No setting, flag or environment variable moves it.
+The folder is made, and the record written, before the first build or run. An
+earlier version kept these files in the project, which a `cook-lock.json`
+there shows. Before each build or run of such a project, `saves/` and
+`settings` move over when the folder has none; one that cannot be moved is said
+each time. Whatever else was left (`data/`, `cache/`, `cook-lock.json`, the
+crash files) is named once, when the record is written, as no longer used, and
+is not touched. The agent's journal passes over those while they read as the
+tools' own. Only what reads as the tools' own is moved or named: `settings` as one
+file, `saves/` as files with no extension and the temporary files of writes
+that did not finish, `data/` as numbered files and `shaders`, `cache/` as `0`
+and `1`; a link never is. A `saves/` or `settings` that stays in such a project
+is named in a warning. What a world's `home` kept in a subfolder is not moved.
+On a machine with no home directory the project's own folder holds all four
+roots.
+
 An application's `AppConfig.home` overrides where the runtime-writable half goes: an
 absolute path verbatim, a relative one against the content root, empty for
-"beside the data". The tools do not start a project's world whose `home`, links
-followed, is outside the project or has a `..` in it; an exported application
-may write anywhere.
+"beside the data". It applies to an exported application, which may write
+anywhere; a project run with the tools ignores it.
 
 **Read-only install.** When the player cannot write beside its data (for
 example under Program Files), only `saves/`, `settings`, `crash.log`, and the

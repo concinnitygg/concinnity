@@ -166,10 +166,11 @@ Every write a worker makes is asked of the server first. Claude runs with
 `--permission-prompts host --permission-prompt-tool stdio`, so each `Write` or
 `Edit` comes out as a permission request with its path, and the runner answers
 it. The server's own `write` and `edit` ask the runner the same way before they
-write. A write is allowed only when `scope` allows the file (a `.jsonl` file, or a
-story `.md` an application names, never what the tools write or a hidden
-entry) and the task's claim covers it. A refusal says why and names `claim`,
-and shows as a step. The coordinator is refused every write. Reads never ask.
+write. A write is allowed only when `scope` allows the file (a `.jsonl` file,
+or a story `.md` an application names, never in the screenshots or export
+folder or a hidden entry) and the task's claim covers it. A refusal says why
+and names `claim`, and shows as a step. The coordinator is refused every write.
+Reads never ask.
 
 A task's files are the writes the server let through, plus the files it made
 for its new areas. A write the agent only tried is not the task's, so a user's

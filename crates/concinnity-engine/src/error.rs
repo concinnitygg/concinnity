@@ -127,15 +127,6 @@ pub enum WorldError {
     #[error("this world has already started")]
     AlreadyStarted,
 
-    /// The world's `AppConfig` asks to write somewhere its host does not let it.
-    #[error("AppConfig home '{home}' is refused: {message}")]
-    HomeRefused {
-        /// The `home` the world gives.
-        home: String,
-        /// Why it is refused.
-        message: String,
-    },
-
     /// A world declares at most one `EngineDefaults`: which of several applied
     /// would be arbitrary.
     #[error("a world declares at most one EngineDefaults, but this one declares {count}")]

@@ -168,7 +168,8 @@ a few short choices, then end your turn. The answer comes as the next message.
 - File paths in an entry are relative to the project root, not to the file
   that names them.
 - Split a large application into files joined with `["Include",{"path":"..."}]`.
-- Never edit what the cook writes (`data/`, `cache/`, `cook-lock.json`).
+- The project holds only what you author. What a build or a run writes (blobs,
+  caches, saves, settings) is kept out of it, in `~/.concinnity/projects/`.
 - A camera the player does not fly, such as a 2D view or a scripted shot, sets
   `"controller": null` on its `Camera3D`. Without it the camera flies on WASD
   and the mouse, and captures the cursor.

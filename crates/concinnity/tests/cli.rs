@@ -97,9 +97,25 @@ impl Project {
         std::fs::write(dir.join(name), bytes).expect("write asset");
     }
 
+    // The folder a build or a run of this project writes to: the only one in
+    // the stand-in home's `projects`.
+    fn outputs(&self) -> PathBuf {
+        let projects = self.path().join(HOME).join(".concinnity").join("projects");
+        let mut found = std::fs::read_dir(&projects)
+            .expect("a build made the folder")
+            .map(|entry| entry.expect("entry").path());
+        let outputs = found.next().expect("one project's folder");
+        assert!(
+            found.next().is_none(),
+            "a second folder in {}",
+            projects.display()
+        );
+        outputs
+    }
+
     // The blob a build wrote.
     fn blob(&self) -> Vec<u8> {
-        std::fs::read(self.path().join("data").join("0")).expect("read blob")
+        std::fs::read(self.outputs().join("data").join("0")).expect("read blob")
     }
 }
 
@@ -655,28 +671,51 @@ fn check_reports_an_invalid_file() {
 #[test]
 fn cook_compiles_the_application_and_an_explicit_file() {
     let project = Project::with_app(HELLO_APP);
+    // What an earlier version left in the project.
+    project.write("cook-lock.json", "{}");
+    project.write("saves/slot", "mine");
+    project.write("data/0", "old");
 
     let out = project.cn(&["cook"]);
     expect_ok(&out, "cn cook");
-    // The blobs and the lock file land in the directory the command ran from,
-    // not in the developer's tree, and nothing goes under `.concinnity/`.
+    // The blobs and the lock file land in the project's folder in the tool's
+    // own, which names the project, and the project is left as authored.
+    let outputs = project.outputs();
+    assert!(outputs.join("data").join("0").exists(), "no blob written");
     assert!(
-        project.path().join("data").join("0").exists(),
-        "no blob written"
-    );
-    assert!(
-        concinnity::player::StateTree::at(project.path())
-            .cook_lock_path()
-            .exists(),
+        outputs.join("cook-lock.json").exists(),
         "no lock file written"
     );
-    assert!(
-        !project.path().join(".concinnity").exists(),
-        "`.concinnity/` holds CLI configuration, not build output"
+    let record = std::fs::read_to_string(outputs.join("project.json")).expect("record");
+    let record: Value = serde_json::from_str(&record).expect("record parses");
+    let real = project.path().canonicalize().expect("project");
+    assert_eq!(record["project"], real.to_str().expect("utf-8"));
+    let mut left: Vec<String> = std::fs::read_dir(project.path())
+        .expect("project")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .into_string()
+                .expect("utf-8")
+        })
+        .collect();
+    left.sort();
+    assert_eq!(left, [HOME, "app.jsonl", "cook-lock.json", "data"]);
+    // The saves moved over, and the blobs no build reads are named once.
+    assert_eq!(
+        std::fs::read(outputs.join("saves/slot")).expect("saves"),
+        b"mine"
     );
+    assert_eq!(
+        std::fs::read(project.path().join("data/0")).expect("kept"),
+        b"old"
+    );
+    assert!(stderr(&out).contains("no longer used"), "{}", stderr(&out));
 
     let out = project.cn(&["cook", "-f", &project.app_path()]);
     expect_ok(&out, "cn cook -f");
+    assert!(!stderr(&out).contains("no longer used"), "{}", stderr(&out));
 }
 
 // Removing a name the file does not declare reports the ones it does, so a typo
@@ -877,18 +916,24 @@ fn export_refuses_a_folder_linked_out_of_the_project() {
     assert!(outside.path().join("Hello/kept").is_file());
 }
 
-// What a cook or a run writes beside the application may be linked out too. Each
-// stops before it builds.
+// What a cook or a run writes may be linked out of the folder it is written to.
+// Each stops before it builds.
 #[cfg(unix)]
 #[test]
-fn a_cook_an_export_and_a_run_refuse_outputs_linked_out_of_the_project() {
+fn a_cook_an_export_and_a_run_refuse_outputs_linked_out_of_their_folder() {
     let outside = Project::empty();
     outside.write("data/1", "mine");
     outside.write("lock", "mine");
     for (name, target) in [("data", "data"), ("cook-lock.json", "lock")] {
         let project = Project::with_app(HELLO_APP);
-        std::os::unix::fs::symlink(outside.path().join(target), project.path().join(name))
-            .expect("link");
+        expect_ok(&project.cn(&["cook"]), "cn cook");
+        let linked = project.outputs().join(name);
+        if linked.is_dir() {
+            std::fs::remove_dir_all(&linked).expect("remove");
+        } else {
+            std::fs::remove_file(&linked).expect("remove");
+        }
+        std::os::unix::fs::symlink(outside.path().join(target), &linked).expect("link");
         for args in [&["cook"][..], &["export", "--no-shaders"], &["run"]] {
             let out = project.cn(args);
             assert!(!out.status.success(), "{args:?} with a linked {name}");
@@ -899,24 +944,6 @@ fn a_cook_an_export_and_a_run_refuse_outputs_linked_out_of_the_project() {
     for kept in ["data/1", "lock"] {
         let text = std::fs::read(outside.path().join(kept)).expect("kept");
         assert_eq!(text, b"mine", "{kept}");
-    }
-}
-
-// A world runs from its blobs, or from the file `-f` names.
-#[test]
-fn a_run_refuses_a_home_outside_the_project() {
-    for args in [&["run"][..], &["run", "-f", "app.jsonl"]] {
-        let project = Project::with_app(
-            "[\"AppConfig\",{\"name\":\"Hello\",\"home\":\"../cn-test-outside\",\"headless\":true}]\n",
-        );
-        let out = project.cn(args);
-        assert!(!out.status.success(), "{args:?}");
-        assert!(
-            stderr(&out).contains("AppConfig home '../cn-test-outside' is refused"),
-            "{}",
-            stderr(&out)
-        );
-        assert!(!project.path().join("../cn-test-outside").exists());
     }
 }
 

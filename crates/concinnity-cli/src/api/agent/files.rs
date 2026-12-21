@@ -320,7 +320,7 @@ mod tests {
         );
         tree.write(".git/config", "PointLight\n");
         tree.write(
-            "data/market.jsonl",
+            "dist/market.jsonl",
             "[\"Prop\",{\"$id\":\"market.Lamp\"}]\n",
         );
         tree

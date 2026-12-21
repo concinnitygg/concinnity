@@ -363,11 +363,12 @@ fn allowed(tools: &[&str]) -> Vec<String> {
         .collect()
 }
 
-// Writes refused whatever else allows them: what the cook and a run write,
-// and hidden entries, such as `.git` and the tools' own folders, which the
-// journal does not note. Claude Code 2.1.347 refused each of these, `Write`
-// included, in a probe. It also refused a write through a symlink that leads
-// out of the project, which the journal does not follow either.
+// Writes refused whatever else allows them: the folders the tools write
+// screenshots and exports to, and hidden entries, such as `.git` and the
+// tools' own folders, which the journal does not note. Claude Code 2.1.347
+// refused each of these, `Write` included, in a probe. It also refused a write
+// through a symlink that leads out of the project, which the journal does not
+// follow either.
 fn denied() -> Vec<String> {
     let hidden = ["**/.*", "**/.*/**"].map(str::to_string);
     let protected = PROTECTED
@@ -590,9 +591,9 @@ mod tests {
         );
         let denied = rules("deny");
         for rule in [
-            "Edit(data/**)",
-            "Write(data/**)",
-            "Edit(cook-lock.json)",
+            "Edit(dist/**)",
+            "Write(dist/**)",
+            "Edit(screenshots)",
             "Edit(**/.*)",
             "Edit(**/.*/**)",
             "Write(**/.*)",

@@ -50,9 +50,10 @@ run, or install tools on your machine.
   error, and so is using one that a link leads outside, the default folders
   included. To write elsewhere, name the folder on the command line: `--out` for
   an export, `--screenshots-dir` for screenshots.
-- What the tools write in a project, such as `data/`, `cache/`, `saves/` and
-  `cook-lock.json`, must be in it too. `cn cook`, `cn run` and `cn export` refuse
-  one that a link leads outside.
+- What a build or a run writes, such as `data/`, `cache/`, `saves/` and
+  `cook-lock.json`, is kept out of the project, in a folder of the project's own
+  in `~/.concinnity/projects`. `cn cook`, `cn run` and `cn export` refuse one
+  that a link leads out of that folder.
 
 ## Which value wins
 
@@ -78,7 +79,7 @@ the app's own settings menu.
 | `mcp` | boolean | `true` |  | User | Yes | Admit MCP clients, such as an agent that runs `cn mcp`. |
 | `open_browser` | boolean | `true` |  | User | Yes | Open the server's page when a bare `cn` starts the server. |
 | `theme` | `"system"`, `"light"`, `"dark"` | `"system"` |  | User | Yes | How the server's page looks. |
-| `write_gitignore` | boolean | `true` |  | User | Yes | Write a `.gitignore` for what the tools generate when `cn add`, an upload or an agent starts an application in a folder that has none. |
+| `write_gitignore` | boolean | `true` |  | User | Yes | Write a `.gitignore` for the screenshots and export folders when `cn add`, an upload or an agent starts an application in a folder that has none. |
 | `projects` | array of strings | `[]` |  | User | No | The project folders sessions may open, beside the one the server started in. The page adds and removes them. |
 
 ## Agent

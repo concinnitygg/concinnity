@@ -23,8 +23,20 @@ static ELSEWHERE: OnceLock<PathBuf> = OnceLock::new();
 pub(crate) fn dir() -> Option<PathBuf> {
     match ELSEWHERE.get() {
         Some(folder) => Some(folder.clone()),
-        None => Some(std::env::home_dir()?.join(FOLDER)),
+        None => in_home(),
     }
+}
+
+#[cfg(not(test))]
+fn in_home() -> Option<PathBuf> {
+    Some(std::env::home_dir()?.join(FOLDER))
+}
+
+// A test's is its process's own, so none reads or writes the person's.
+#[cfg(test)]
+#[expect(clippy::unnecessary_wraps, reason = "as the one outside tests")]
+fn in_home() -> Option<PathBuf> {
+    Some(concinnity_testing::shared_state_dir("concinnity-cli-tools"))
 }
 
 /// Keep the tool's folder at `folder` for the rest of the process. The first
@@ -141,13 +153,13 @@ fn merge(earlier: &Path, now: &Path) -> io::Result<Adopted> {
 }
 
 // Whether anything is at `path`, a link that leads nowhere included.
-fn present(path: &Path) -> bool {
+pub(crate) fn present(path: &Path) -> bool {
     path.symlink_metadata().is_ok()
 }
 
 // Move the file or folder `from` to `to`, by a copy when they are on two
 // file systems.
-fn carry(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn carry(from: &Path, to: &Path) -> io::Result<()> {
     match std::fs::rename(from, to) {
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => copy_over(from, to),
         outcome => outcome,

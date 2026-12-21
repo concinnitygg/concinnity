@@ -8,7 +8,6 @@
 //! found, rather than named, is not changed through a link out of the project.
 
 use concinnity_cook::authoring::world::{APP_JSONL, parse_entry, patch_world_jsonl_to};
-use concinnity_host::store::paths::GENERATED;
 
 use crate::authoring::{add_in, add_to_path};
 use crate::command::Target;
@@ -132,8 +131,10 @@ fn app_config_line(dir: &Path) -> String {
     serde_json::json!(["AppConfig", {"name": name}]).to_string()
 }
 
-/// Leave out of git what the tools write, and the folders in it `folders` names,
-/// when `dir` has no `.gitignore` yet.
+/// Leave out of git the folders in `dir` that `folders` names, which the tools
+/// write screenshots and exports to, when `dir` has no `.gitignore` yet. What
+/// a build or a run writes is kept out of the project, so it needs no line, and
+/// with no folder to name no file is written.
 ///
 /// # Errors
 ///
@@ -141,19 +142,15 @@ fn app_config_line(dir: &Path) -> String {
 pub(crate) fn write_gitignore(dir: &Path, folders: &[String]) -> std::io::Result<()> {
     let path = dir.join(".gitignore");
     // A link counts as one even when it leads nowhere.
-    if path.symlink_metadata().is_ok() {
+    let text = gitignore(folders);
+    if text.is_empty() || path.symlink_metadata().is_ok() {
         return Ok(());
     }
-    std::fs::write(path, gitignore(folders))
+    std::fs::write(path, text)
 }
 
 fn gitignore(folders: &[String]) -> String {
     let mut text = String::new();
-    for name in GENERATED {
-        text.push('/');
-        text.push_str(name);
-        text.push('\n');
-    }
     for folder in folders {
         let line = pattern(folder);
         // The project itself is no folder to leave out.
@@ -292,20 +289,14 @@ mod tests {
     }
 
     #[test]
-    fn the_gitignore_leaves_out_what_the_tools_write() {
+    fn the_gitignore_leaves_out_the_folders_the_tools_write_to() {
         let text = gitignore(&["./shots/today".into(), "out[1]".into(), ".".into()]);
-        for name in [
-            "/data",
-            "/cook-lock.json",
-            "/cache",
-            "/settings",
-            "/shots/today",
-            "/out\\[1]",
-        ] {
-            assert!(text.lines().any(|line| line == name), "{name}: {text}");
-        }
-        assert!(!text.contains("jsonl"));
-        assert!(text.lines().all(|line| line.len() > 1), "{text}");
+        assert_eq!(text, "/shots/today\n/out\\[1]\n");
+
+        // With no folder in the project to leave out there is no file to write.
+        let dir = tempfile::tempdir().unwrap();
+        write_gitignore(dir.path(), &[".".into()]).unwrap();
+        assert!(!dir.path().join(".gitignore").exists());
     }
 
     #[test]
@@ -313,7 +304,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".gitignore");
         std::fs::write(&path, "mine\n").unwrap();
-        write_gitignore(dir.path(), &[]).unwrap();
+        write_gitignore(dir.path(), &["shots".into()]).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine\n");
     }
 

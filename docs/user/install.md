@@ -61,6 +61,20 @@ project keeps its own settings in a `.concinnity` folder as well, `cn` does not
 take your home directory as a project: run there, `cn` opens its page with no
 project, for you to add a folder from.
 
+What `cn` builds and writes for a project (its compiled data, caches, saves,
+settings and crash reports) goes to a folder of that project's own in
+`~/.concinnity/projects`, so the project folder holds only what you author,
+plus the screenshots and exports you ask for. Earlier releases wrote these
+into the project folder. While such a project still has its `cook-lock.json`,
+each build or run moves its `saves` and `settings` over, unless the new folder
+has its own by then; `data`, `cache`, `cook-lock.json` and the crash files are
+no longer used, and `cn` says once that you can delete them. It moves and
+names only what it wrote itself: a folder of one of these names that holds
+your own files stays as it is. An application whose `AppConfig` set `home`
+kept its saves and settings in that folder of the project instead; `cn` no
+longer reads them there and does not move them, so move them yourself if you
+want them.
+
 Releases up to 0.20 kept `cn`'s own files, such as the SDKs `cn vendor`
 downloads, in `~/Library/Application Support/concinnity` on macOS and
 `%LOCALAPPDATA%\concinnity` on Windows. Newer releases no longer read them, so
