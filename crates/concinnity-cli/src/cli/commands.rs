@@ -92,6 +92,9 @@ pub(crate) enum Commands {
     ///   comes from the file extension or the JSON `type` field. A `.jsonl`
     ///   file joins with an `Include` line, once its lines parse and it
     ///   declares no `AppConfig`.
+    /// - A directory, such as `props/`. Each `.jsonl` file under it joins the
+    ///   same way, unless the file added to or another file there already
+    ///   includes it. Run it again to add the files that are new since.
     /// - A type name, such as `PointLight`. The asset takes the type's
     ///   registered default args.
     /// - A whole entry, such as `'["Window", {}]'`.
@@ -102,6 +105,7 @@ pub(crate) enum Commands {
     /// ```sh
     /// cn add models/scene.glb sky.hdr
     /// cn add props/outdoor.jsonl
+    /// cn add props/
     /// cn add models/scene.glb --template minimal-3d-world
     /// cn add PointLight --id lamp
     /// cn add '["Window", {}]'
@@ -401,7 +405,7 @@ pub(crate) struct AddArgs {
     #[command(flatten)]
     pub(crate) target: TargetArg,
 
-    /// Paths to asset files, type names, or entries like '["Window", {}]'
+    /// Paths to asset files or directories, type names, or entries like '["Window", {}]'
     #[arg(value_name = "TARGET", required = true)]
     pub(crate) targets: Vec<String>,
 

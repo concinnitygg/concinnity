@@ -10,7 +10,8 @@
 //!   - resolves each target as a file path, a known asset type name, or an
 //!     inline `["Type", {args}]` entry, building one or more asset entries;
 //!     a `.jsonl` file joins with an `Include` line once its lines parse and
-//!     it declares no `AppConfig` of its own,
+//!     it declares no `AppConfig` of its own, and a directory stands for each
+//!     `.jsonl` file under it that nothing includes yet,
 //!   - patches the .jsonl file atomically. Every target resolves before the
 //!     file is touched, so one bad target leaves the world as it was. A world
 //!     that checked clean, or is new, is checked again after an `Include`
@@ -29,6 +30,7 @@ use concinnity_cook::authoring::world::{
 };
 use std::path::Path;
 
+use crate::authoring::directory::{Expanded, expand_directories, same_file};
 use crate::authoring::validate;
 
 // The type of a line that inlines another file's entries.
@@ -78,12 +80,22 @@ pub(crate) fn add_in<T: AsRef<str>>(
             "--id names a single asset; add the targets one at a time to give each an id",
         ));
     }
-    let scaffold = scaffold_to_inject(world_path, targets, template)?;
+    // Where the world's includes resolve, as `cn check` finds it.
+    let content_root = if root.as_os_str().is_empty() {
+        crate::project::content_root().unwrap_or_else(|| ".".into())
+    } else {
+        root.to_path_buf()
+    };
+    let Expanded {
+        targets,
+        mut report,
+    } = expand_directories(root, &content_root, world_path, id, targets)?;
+    let scaffold = scaffold_to_inject(world_path, &targets, template)?;
 
     let mut resolved = Vec::with_capacity(targets.len());
-    for target in targets {
-        refuse_self_include(root, world_path, target.as_ref())?;
-        let mut entries = resolve_add_target_in(root, target.as_ref())?;
+    for target in &targets {
+        refuse_self_include(root, world_path, target)?;
+        let mut entries = resolve_add_target_in(root, target)?;
         if let Some(id) = id {
             apply_id_override(&mut entries, id);
         }
@@ -91,12 +103,6 @@ pub(crate) fn add_in<T: AsRef<str>>(
     }
 
     let created = !world_path.exists();
-    // Where the world's includes resolve, as `cn check` finds it.
-    let content_root = if root.as_os_str().is_empty() {
-        crate::project::content_root().unwrap_or_else(|| ".".into())
-    } else {
-        root.to_path_buf()
-    };
     let content_root = Some(content_root.as_path());
     // A world that checked clean before an `Include` joins it must still do so,
     // and a new one must start clean.
@@ -108,7 +114,6 @@ pub(crate) fn add_in<T: AsRef<str>>(
         None
     };
     ensure_world_file_exists(world_path)?;
-    let mut report = Vec::new();
     let patched = patch_world_jsonl_to(world_path, world_path, |assets| {
         // Append template entries first so the new assets' own systems (e.g. a
         // glTF's Camera3D) run alongside the template's setup. Any template
@@ -719,11 +724,8 @@ fn included_path(entry: &serde_json::Value) -> Option<&str> {
 // Refuse `target` when it is the world file itself, which cannot include
 // itself.
 fn refuse_self_include(root: &Path, world_path: &Path, target: &str) -> std::io::Result<()> {
-    let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
-    };
-    if target.to_ascii_lowercase().ends_with(".jsonl") && same(&root.join(target), world_path) {
+    if target.to_ascii_lowercase().ends_with(".jsonl") && same_file(&root.join(target), world_path)
+    {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!("{target} is the application's own file; edit it directly"),

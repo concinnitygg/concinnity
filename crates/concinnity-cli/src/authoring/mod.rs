@@ -6,6 +6,7 @@
 mod add;
 mod build;
 mod check;
+mod directory;
 mod locate;
 mod rm;
 mod template_spec;
