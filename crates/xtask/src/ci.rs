@@ -113,7 +113,16 @@ fn run_step(root: &Path, step: Step) -> io::Result<()> {
     match step {
         Step::Fmt => cargo(&["fmt", "--all", "--check"]),
         Step::Deny => cargo(&["deny", "check"]),
-        Step::Clippy => cargo(&[&["clippy"], &ALL[..], &["--all-targets", "--workspace"]].concat()),
+        // A warning fails it, here as on CI, whose toolchain turns warnings
+        // into errors for every step.
+        Step::Clippy => cargo(
+            &[
+                &["clippy"],
+                &ALL[..],
+                &["--all-targets", "--workspace", "--", "-D", "warnings"],
+            ]
+            .concat(),
+        ),
         // Leaves out this crate: its binary is running, and Windows refuses to
         // overwrite it. Clippy and the tests still cover it.
         Step::Build => cargo(
