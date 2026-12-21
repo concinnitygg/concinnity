@@ -152,13 +152,16 @@ settings say not to.
 
 Each TARGET is one of:
 
-- A file path, such as `shaders/pbr.hlsl` or `models/scene.glb`. The type
+- A file path, such as `shaders/pbr.hlsl` or `models/scene.glb`. The
+  file is in the project and named relative to it: one outside it, or
+  named by an absolute path, is refused, and nothing is copied. The type
   comes from the file extension or the JSON `type` field. A `.jsonl`
   file joins with an `Include` line, once its lines parse and it
   declares no `AppConfig`.
-- A directory, such as `props/`. Each `.jsonl` file under it joins the
-  same way, unless the file added to or another file there already
-  includes it. Run it again to add the files that are new since.
+- A directory, such as `props/`, in the project and named the same
+  way. Each `.jsonl` file under it joins as a file does, unless the
+  file added to or another file there already includes it. Run it again
+  to add the files that are new since.
 - A type name, such as `PointLight`. The asset takes the type's
   registered default args.
 - A whole entry, such as `'["Window", {}]'`.

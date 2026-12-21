@@ -86,6 +86,9 @@ pub(crate) fn add_in<T: AsRef<str>>(
     } else {
         root.to_path_buf()
     };
+    for target in targets {
+        stays_in_the_project(root, &content_root, target.as_ref())?;
+    }
     let Expanded {
         targets,
         mut report,
@@ -407,6 +410,28 @@ fn is_scene_target(target: &str) -> bool {
                 .iter()
                 .any(|scene| e.eq_ignore_ascii_case(scene))
         })
+}
+
+// Refuse a file or directory `target`, read against `root`, that the project
+// at `content_root` does not hold, or that is named from its own root or
+// drive: the line added would name a path no build reads. A target that is no
+// path on disk is left to whatever reads it next.
+fn stays_in_the_project(root: &Path, content_root: &Path, target: &str) -> std::io::Result<()> {
+    if RegisteredType::parse(target).is_some() || !root.join(target).exists() {
+        return Ok(());
+    }
+    let refused = |why: String| std::io::Error::new(std::io::ErrorKind::InvalidInput, why);
+    if concinnity_host::store::source::is_anchored(Path::new(target)) {
+        return Err(refused(format!(
+            "'{target}' is an absolute path. Name a file in the project relative to its folder"
+        )));
+    }
+    concinnity_host::store::links::stay_in(content_root, Path::new(target)).map_err(|e| {
+        refused(format!(
+            "'{target}' is outside the project ({e}). Put it in the project folder and name it \
+             from there"
+        ))
+    })
 }
 
 pub(crate) fn is_path_like(s: &str) -> bool {
@@ -1844,23 +1869,43 @@ mod tests {
 
     #[test]
     fn several_targets_land_in_one_edit_without_a_cook() {
-        crate::test_support::own_process();
-        let dir = concinnity_testing::TempTree::new();
-        let world = dir.join("world.jsonl");
-        let notes = dir.join("notes.txt");
-        std::fs::write(&notes, "hello").unwrap();
+        let dir = crate::test_support::in_temp_cwd();
+        let world = dir.root().join("world.jsonl");
+        std::fs::write("notes.txt", "hello").unwrap();
 
         add_to_path(
             &world,
             None,
-            &[notes.to_str().unwrap(), r#"["Window",{"$id":"main"}]"#],
+            &["notes.txt", r#"["Window",{"$id":"main"}]"#],
             None,
         )
         .unwrap();
 
-        let ids = concinnity_cook::authoring::world::known_names(&world, Some(dir.path())).unwrap();
+        let ids = concinnity_cook::authoring::world::known_names(&world, Some(dir.root())).unwrap();
         assert_eq!(ids, ["notes", "main"]);
-        assert!(!dir.join("data").exists(), "add cooks nothing");
+        assert!(!dir.root().join("data").exists(), "add cooks nothing");
+    }
+
+    #[test]
+    fn a_file_outside_the_project_is_refused() {
+        let dir = concinnity_testing::TempTree::new();
+        let world = dir.join("project/world.jsonl");
+        dir.write("project/notes.txt", "hello");
+        dir.write("notes.txt", "hello");
+        let root = dir.join("project");
+        let inside = dir.join("project/notes.txt");
+
+        let outside = add_in(&root, &world, None, &["../notes.txt"], None, None).unwrap_err();
+        assert!(
+            outside.to_string().contains("outside the project"),
+            "{outside}"
+        );
+        let absolute = add_in(&root, &world, None, &[inside.to_str().unwrap()], None, None);
+        let absolute = absolute.unwrap_err();
+        assert!(absolute.to_string().contains("absolute path"), "{absolute}");
+        assert!(!world.exists());
+
+        add_in(&root, &world, None, &["./notes.txt"], None, None).unwrap();
     }
 
     #[test]
@@ -1878,20 +1923,12 @@ mod tests {
 
     #[test]
     fn a_failed_add_does_not_leave_a_new_world_behind() {
-        crate::test_support::own_process();
-        let dir = concinnity_testing::TempTree::new();
-        let world = dir.join("world.jsonl");
-        let notes = dir.join("notes.txt");
-        std::fs::write(&notes, "hello").unwrap();
+        let dir = crate::test_support::in_temp_cwd();
+        let world = dir.root().join("world.jsonl");
+        std::fs::write("notes.txt", "hello").unwrap();
         let window = r#"["Window",{"$id":"main"}]"#;
 
-        let err = add_to_path(
-            &world,
-            None,
-            &[notes.to_str().unwrap(), window, window],
-            None,
-        )
-        .unwrap_err();
+        let err = add_to_path(&world, None, &["notes.txt", window, window], None).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
         assert!(!world.exists());
     }

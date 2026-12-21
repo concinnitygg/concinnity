@@ -10,6 +10,6 @@ pub(crate) mod resolve;
 pub(crate) mod schema;
 
 pub use resolve::{
-    BrokenInclude, SourcedEntry, file_root, is_include, rebase_files, resolve_includes,
-    with_includes, with_includes_lenient,
+    BrokenLine, SourcedEntry, file_root, is_include, rebase_files, resolve_includes, with_includes,
+    with_includes_lenient,
 };

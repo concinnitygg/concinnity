@@ -6,6 +6,12 @@
 //! and the build sees every other file path an entry holds rebased onto the
 //! build's root, so a library included from a project names its files as it
 //! does on its own.
+//!
+//! A build with a root holds these paths to it: an `Include` path, or a file
+//! path an entry names, that leaves the root by a `..`, by naming its own root
+//! or drive, or by a link, is refused here, where every entry of the world
+//! passes once. What a file read that way names in turn (a shader's
+//! `#include`, a glTF's URIs) is left to its reader.
 
 use std::path::{Path, PathBuf};
 
@@ -13,7 +19,7 @@ use concinnity_host::store::source;
 use serde_json::Value;
 
 use super::schema::Include;
-use crate::authoring::field_path::map_leaves;
+use crate::authoring::field_path::{map_leaves, string_leaves};
 use crate::authoring::registry::RegisteredType;
 use crate::authoring::world::{ID_KEY, parse_world_lines};
 
@@ -33,9 +39,10 @@ pub struct SourcedEntry {
     pub line: Option<usize>,
 }
 
-/// An `Include` line [`with_includes_lenient`] could not resolve.
+/// A line [`with_includes_lenient`] could not resolve: an `Include`, or an
+/// entry naming a file outside the build's root.
 #[derive(Debug, Clone, PartialEq)]
-pub struct BrokenInclude {
+pub struct BrokenLine {
     /// The file the line is written in.
     pub file: Option<PathBuf>,
     /// Its 1-based line in that file.
@@ -81,6 +88,49 @@ pub fn rebase_files(entry: &mut Value, from: &Path, to: &Path) {
     }
 }
 
+// Check that `path`, relative to the build's root `root`, names a file in it,
+// links followed: one that names its own root or drive, climbs out of `root`,
+// or is led out or to nothing by a link, is refused. `written` is how its line
+// spells it, which the error shows.
+fn confined(root: &Path, path: &str, written: &str) -> Result<(), String> {
+    if source::is_anchored(Path::new(path)) {
+        return Err(format!(
+            "'{written}' is an absolute path; a path is relative to the content root and stays \
+             in it"
+        ));
+    }
+    concinnity_host::store::links::stay_in(root, Path::new(path))
+        .map_err(|e| format!("'{written}' is outside the content root: {e}"))
+}
+
+// Check every file path `entry` holds, read from the root `from` of the file
+// `file` it is written in, against the build's root `within` with
+// [`confined`]. The error names the path as it is written.
+fn confine_files(
+    entry: &Value,
+    from: &Path,
+    within: &Path,
+    file: Option<&Path>,
+) -> Result<(), String> {
+    let Some(ty) = entry
+        .get("type")
+        .and_then(Value::as_str)
+        .and_then(RegisteredType::parse)
+    else {
+        return Ok(());
+    };
+    let Some(args) = entry.get("args") else {
+        return Ok(());
+    };
+    for field in ty.file_fields() {
+        for (_, path) in string_leaves(args, field) {
+            confined(within, &source::rebase(path, from, within), path)
+                .map_err(|e| format!("{}{}: {e}", ty.as_str(), in_file(file)))?;
+        }
+    }
+    Ok(())
+}
+
 /// Replace every `Include` in `entries` with the entries of the file it names,
 /// recursively: the world the build sees, with every file path rebased onto
 /// `root`.
@@ -93,7 +143,8 @@ pub fn rebase_files(entry: &mut Value, from: &Path, to: &Path) {
 /// # Errors
 ///
 /// Returns an error if an `Include` has malformed args, its file cannot be read
-/// or parsed, or the includes form a cycle.
+/// or parsed, or the includes form a cycle; and, with a `root`, if an `Include`
+/// path or a file path an entry names is absolute or leaves it.
 pub fn resolve_includes(
     entries: Vec<Value>,
     world_file: Option<&Path>,
@@ -114,7 +165,8 @@ pub fn resolve_includes(
 ///
 /// # Errors
 ///
-/// Returns an error under the same conditions as [`resolve_includes`].
+/// Returns an error under the same conditions as [`resolve_includes`], but
+/// for an entry's file path: only an `Include` path is held to `root` here.
 pub fn with_includes(
     entries: Vec<Value>,
     world_file: Option<&Path>,
@@ -127,12 +179,14 @@ pub fn with_includes(
 /// [`with_includes`] over `entries` given with their 1-based lines, going on
 /// past an `Include` that does not resolve: it is left out, with the entries it
 /// would have inlined, and returned beside the others with where it is written
-/// and why. Every `Include` that does resolve is kept, however deep.
+/// and why. Every `Include` that does resolve is kept, however deep. An entry
+/// naming a file that is absolute or leaves `root` is returned the same way,
+/// and kept among the entries.
 pub fn with_includes_lenient(
     entries: Vec<(usize, Value)>,
     world_file: Option<&Path>,
     root: Option<&Path>,
-) -> (Vec<SourcedEntry>, Vec<BrokenInclude>) {
+) -> (Vec<SourcedEntry>, Vec<BrokenLine>) {
     let entries = entries
         .into_iter()
         .map(|(line, entry)| (Some(line), entry))
@@ -162,8 +216,8 @@ struct Walk<'a> {
     // The files being read, outermost first, as canonical paths beside the
     // spelling an error shows.
     stack: Vec<(PathBuf, PathBuf)>,
-    // In a lenient walk, each `Include` that did not resolve.
-    broken: Option<Vec<BrokenInclude>>,
+    // In a lenient walk, each line that did not resolve.
+    broken: Option<Vec<BrokenLine>>,
 }
 
 impl<'a> Walk<'a> {
@@ -213,16 +267,28 @@ impl<'a> Walk<'a> {
             _ => None,
         };
         for (line, mut entry) in entries {
-            if !is_include(&entry) {
+            let resolved = if is_include(&entry) {
+                self.include(line, entry, file, file_root, included, out)
+            } else {
+                // The authored view of a world that will not build still shows
+                // its entries, so only a build or a lenient walk refuses one.
+                let refused = match (file_root, self.root) {
+                    (Some(from), Some(within))
+                        if self.mode == Mode::Build || self.broken.is_some() =>
+                    {
+                        confine_files(&entry, from, within, file)
+                    }
+                    _ => Ok(()),
+                };
                 if let Some((from, to)) = rebase {
                     rebase_files(&mut entry, from, to);
                 }
                 out.push(sourced(line, entry));
-                continue;
-            }
-            if let Err(message) = self.include(line, entry, file, file_root, included, out) {
+                refused
+            };
+            if let Err(message) = resolved {
                 match &mut self.broken {
-                    Some(broken) => broken.push(BrokenInclude {
+                    Some(broken) => broken.push(BrokenLine {
                         file: file.map(Path::to_path_buf),
                         line,
                         message,
@@ -245,7 +311,7 @@ impl<'a> Walk<'a> {
         included: Option<&Path>,
         out: &mut Vec<SourcedEntry>,
     ) -> Result<(), String> {
-        let target = target_path(&entry, file, file_root)?;
+        let target = target_path(&entry, file, file_root, self.root)?;
         let at = |msg: String| format!("Include '{}'{}: {msg}", target.display(), in_file(file));
         let canonical = std::fs::canonicalize(&target).map_err(|e| at(e.to_string()))?;
         if let Some(start) = self.stack.iter().position(|(c, _)| *c == canonical) {
@@ -289,11 +355,13 @@ impl<'a> Walk<'a> {
     }
 }
 
-// The file an `Include` line in `file` names, joined onto that file's root.
+// The file an `Include` line in `file` names, joined onto that file's root,
+// which the build's root `within` holds.
 fn target_path(
     entry: &Value,
     file: Option<&Path>,
     file_root: Option<&Path>,
+    within: Option<&Path>,
 ) -> Result<PathBuf, String> {
     let at = |msg: String| format!("Include{}: {msg}", in_file(file));
     let mut args = entry.get("args").cloned().unwrap_or(Value::Null);
@@ -315,6 +383,21 @@ fn target_path(
             "'{}' is relative, and there is no root to resolve it against",
             include.path
         )));
+    }
+    if let (Some(from), Some(within)) = (file_root, within) {
+        // The file is read as its line spells it, so a link on the way is
+        // followed before a `..` after it: check that spelling from the
+        // build's root, which holds the file's root however each is written.
+        let (from, held) = (source::normalized(from), source::normalized(within));
+        let Ok(to_root) = from.strip_prefix(&held) else {
+            return Err(at(format!(
+                "'{}' is read from {}, outside the content root",
+                include.path,
+                from.display()
+            )));
+        };
+        let path = to_root.join(&include.path);
+        confined(within, &path.to_string_lossy(), &include.path).map_err(at)?;
     }
     Ok(source::resolve(&include.path, file_root))
 }
@@ -728,5 +811,161 @@ mod tests {
         assert_eq!(entry["args"]["fragment"], "lib/a.hlsl");
         assert_eq!(entry["args"]["vertex"], "/abs/v.hlsl");
         assert_eq!(entry["args"]["$id"], "s");
+    }
+
+    fn texture(source: &str) -> Value {
+        json!({"type": "Texture", "args": {"$id": "t", "source": source}})
+    }
+
+    // A build reads nothing outside its root: an `Include` or a file path that
+    // names its own root, or climbs out, is refused, and one that climbs and
+    // comes back is not.
+    #[test]
+    fn a_path_that_leaves_the_root_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        let world = write(&root, "world.jsonl", "");
+        write(&root, "kits/kit.jsonl", "[\"Window\",{\"$id\":\"kit\"}]\n");
+        let outside = write(dir.path(), "outside.jsonl", "");
+        let absolute = outside.to_str().unwrap();
+        let inside = root.join("kits/kit.jsonl");
+
+        for path in ["../outside.jsonl", "kits/../../outside.jsonl", absolute] {
+            let e = resolve(vec![include(path)], &root, &world).unwrap_err();
+            assert!(e.contains(&format!("in {}", world.display())), "{e}");
+            let e = resolve(vec![texture(path)], &root, &world).unwrap_err();
+            assert!(e.starts_with("Texture in "), "{e}");
+        }
+        // A path that names its own root is refused wherever it leads.
+        let e = resolve(vec![include(inside.to_str().unwrap())], &root, &world).unwrap_err();
+        assert!(e.contains("is an absolute path"), "{e}");
+
+        let out = resolve(vec![include("kits/../kits/kit.jsonl")], &root, &world).unwrap();
+        assert_eq!(ids(&out), ["kit"]);
+        resolve(vec![texture("kits/../moss.png")], &root, &world).unwrap();
+    }
+
+    // A refused path is named as written, with its file; a lenient walk
+    // records the same error at its line and keeps the entry.
+    #[test]
+    fn a_refused_path_names_where_it_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let world = write(dir.path(), "world.jsonl", "");
+        let kit = write(
+            dir.path(),
+            "kit.jsonl",
+            "[\"Window\",{}]\n[\"Texture\",{\"$id\":\"t\",\"source\":\"../moss.png\"}]\n",
+        );
+        let e = resolve(vec![include("kit.jsonl")], dir.path(), &world).unwrap_err();
+        assert!(
+            e.starts_with(&format!("Texture in {}: '../moss.png'", kit.display())),
+            "{e}"
+        );
+
+        let (entries, broken) = with_includes_lenient(
+            vec![(1, include("kit.jsonl"))],
+            Some(&world),
+            Some(dir.path()),
+        );
+        assert_eq!(entries.len(), 3);
+        assert_eq!(broken.len(), 1);
+        assert_eq!(broken[0].message, e);
+        assert_eq!(
+            (broken[0].file.as_deref(), broken[0].line),
+            (Some(&*kit), Some(2))
+        );
+        // The authored view is of the world as written, buildable or not.
+        let authored = with_includes(vec![include("kit.jsonl")], Some(&world), Some(dir.path()));
+        assert_eq!(authored.unwrap().len(), 3);
+    }
+
+    // A link in the root may lead anywhere, so a path through one that leads
+    // out is refused, and one that stays in is read.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_leads_out_of_the_root_is_refused() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        let world = write(&root, "world.jsonl", "");
+        write(&root, "kits/kit.jsonl", "[\"Window\",{\"$id\":\"kit\"}]\n");
+        write(dir.path(), "shared/kit.jsonl", "");
+        symlink(dir.path().join("shared"), root.join("out")).unwrap();
+        symlink("kits", root.join("alias")).unwrap();
+
+        for entry in [
+            include("out/kit.jsonl"),
+            texture("out/moss.png"),
+            include("out/../kit.jsonl"),
+        ] {
+            let e = resolve(vec![entry], &root, &world).unwrap_err();
+            assert!(e.contains("leads out of"), "{e}");
+        }
+        let out = resolve(vec![include("alias/kit.jsonl")], &root, &world).unwrap();
+        assert_eq!(ids(&out), ["kit"]);
+    }
+
+    // A root written relative to the working directory holds a library's
+    // includes as an absolute one does: a link in the library is followed
+    // before the `..` after it.
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_root_holds_a_library_link() {
+        use std::os::unix::fs::symlink;
+
+        let (dir, lib) = project_with_library();
+        let outside = tempfile::tempdir().unwrap();
+        write(outside.path(), "deep/x", "");
+        write(
+            outside.path(),
+            "secret.jsonl",
+            "[\"Window\",{\"$id\":\"secret\"}]\n",
+        );
+        symlink(outside.path().join("deep"), lib.join("out")).unwrap();
+        write(
+            &lib,
+            "leak.jsonl",
+            "[\"Include\",{\"path\":\"out/../secret.jsonl\"}]\n",
+        );
+        write(&lib, "secret.jsonl", "[\"Window\",{\"$id\":\"decoy\"}]\n");
+        let world = write(dir.path(), "world.jsonl", "");
+
+        let cwd = std::env::current_dir().unwrap();
+        let root = PathBuf::from(source::relative_from(&cwd, dir.path()));
+        assert!(root.is_relative());
+        let e = resolve(vec![include("assets/leak.jsonl")], &root, &world).unwrap_err();
+        assert!(e.contains("leads out of"), "{e}");
+        let out = resolve(vec![include("assets/kits/look.jsonl")], &root, &world).unwrap();
+        assert_eq!(ids(&out), ["toon", "look"]);
+    }
+
+    // A library's files may name what is beside the library, as long as it is
+    // in the build's root; the world file itself may be anywhere.
+    #[test]
+    fn a_library_reaches_the_rest_of_the_root_and_no_further() {
+        let (dir, lib) = project_with_library();
+        let root = dir.path();
+        write(root, "shared.jsonl", "[\"Window\",{\"$id\":\"shared\"}]\n");
+        write(
+            &lib,
+            "up.jsonl",
+            "[\"Include\",{\"path\":\"../shared.jsonl\"}]\n",
+        );
+        write(
+            &lib,
+            "out.jsonl",
+            "[\"Include\",{\"path\":\"../../x.jsonl\"}]\n",
+        );
+        let scratch = tempfile::tempdir().unwrap();
+        let elsewhere = write(scratch.path(), "world.jsonl", "");
+
+        let out = resolve(vec![include("assets/up.jsonl")], root, &elsewhere).unwrap();
+        assert_eq!(ids(&out), ["shared"]);
+        let e = resolve(vec![include("assets/out.jsonl")], root, &elsewhere).unwrap_err();
+        assert!(
+            e.contains("'../../x.jsonl' is outside the content root"),
+            "{e}"
+        );
     }
 }

@@ -8,8 +8,10 @@
 /// as if they had been written here. `path` is relative to the root of the
 /// file the line is in, like every other path a line names: the nearest
 /// directory above it (within the project) holding a `.concinnity/` directory,
-/// else the root of the file that included it, else the project root. A file
-/// that includes itself, directly or through another file, is an error.
+/// else the root of the file that included it, else the project root. It names
+/// a file in the project: an absolute path, or one that leaves the project by
+/// a `..` or a link, is an error. A file that includes itself, directly or
+/// through another file, is an error.
 ///
 /// An `Include` declares no `$id`: it is replaced by the entries it names and
 /// is never an asset of its own.

@@ -167,9 +167,11 @@ fn an_added_behavior_with_a_sound_restarts_a_world_that_queued_no_clips() {
     let path = tree.path().join("world.jsonl");
     write(&path, &[box_mesh(), prop_at(1.0)]);
     let (mut world, mut reload) = running_with_draws(&path);
-    let wav = tree.path().join("bell.wav");
-    std::fs::write(&wav, concinnity_testing::fixtures::wav::silence(8000, 10)).unwrap();
-    let bell = json!(["AudioClip", {"$id": "bell", "source": wav.to_str().unwrap()}]);
+    in_project(
+        "bell.wav",
+        concinnity_testing::fixtures::wav::silence(8000, 10),
+    );
+    let bell = json!(["AudioClip", {"$id": "bell", "source": "bell.wav"}]);
     let ring =
         json!(["Behavior", {"$id": "ring", "on": "start", "do": [{"sound": {"clip": "bell"}}]}]);
     write(&path, &[box_mesh(), prop_at(1.0), bell, ring]);

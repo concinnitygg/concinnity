@@ -7,7 +7,8 @@
 //! names its own files the same whether it is run on its own or sits inside a
 //! project. Once a file is read, every path in it is [`rebase`]d onto the one
 //! root the build was given, and everything after that [`resolve`]s against
-//! that root. An [`is_anchored`] path names itself everywhere.
+//! that root. A build with a root refuses an [`is_anchored`] path, which names
+//! itself everywhere, and any other that leaves the root.
 //!
 //! The root is the caller's: nothing here picks one, so two builds may resolve
 //! against different trees in one process.

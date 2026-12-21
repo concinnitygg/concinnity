@@ -166,7 +166,8 @@ a few short choices, then end your turn. The answer comes as the next message.
 - Give an entry a `$id` only when something references it. A reference is the
   other asset's `$id` as a plain string.
 - File paths in an entry are relative to the project root, not to the file
-  that names them.
+  that names them, and name a file in the project: an absolute path, or one
+  that leaves the project by `..` or a link, is refused.
 - Split a large application into files joined with `["Include",{"path":"..."}]`.
 - The project holds only what you author. What a build or a run writes (blobs,
   caches, saves, settings) is kept out of it, in `~/.concinnity/projects/`.
