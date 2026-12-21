@@ -217,7 +217,7 @@ and ends with a summary:
 | --------- | --------------------------------------------------------------------------- |
 | `fmt`     | `cargo fmt --all --check`                                                   |
 | `deny`    | `cargo deny check`, when needed (below)                                     |
-| `clippy`  | `cargo clippy` over every target and feature                                |
+| `clippy`  | `cargo clippy` over every target and feature, where a warning fails it      |
 | `vendor`  | `cn vendor`, a quick no-op once the binaries are staged                     |
 | `test`    | `cargo nextest run`, suites excluded                                        |
 | `suites`  | `cargo nextest run --profile suites`                                        |
