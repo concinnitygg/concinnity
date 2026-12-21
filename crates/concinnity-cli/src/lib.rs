@@ -61,6 +61,15 @@ pub unsafe fn use_vendored() {
     unsafe { vendor::use_vendored_layers() };
 }
 
+/// Keep the tool's own files (the GPU lock, its settings, the release and the
+/// vendored tools it looks for) in `folder` for the rest of the process, and
+/// not in the person's `~/.concinnity`. For a host that has to leave the
+/// person's alone, such as a test suite: call it before anything else here.
+/// The first call wins.
+pub fn keep_tool_files_in(folder: &std::path::Path) {
+    per_user::keep_in(folder.to_path_buf());
+}
+
 /// The `cn` command line: the arguments a run was given, and the command they
 /// name.
 pub mod cli;

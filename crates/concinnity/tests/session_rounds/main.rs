@@ -22,7 +22,7 @@ use concinnity_engine::render::frame::submit::lose_device_on_next_draw;
 use concinnity_testing::TempTree;
 use concinnity_testing::suite::{self, Report};
 use serde_json::{Value, json};
-use session_support::{no_errors, no_renderer};
+use session_support::{no_errors, no_renderer, own_home};
 
 const ROUNDS: usize = 5;
 const FRAMES: u64 = 10;
@@ -47,6 +47,7 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Report {
+    let home = own_home();
     // SAFETY: the suite's first act on the main thread, before any thread
     // starts.
     unsafe { concinnity::dev::use_vendored() };
@@ -74,8 +75,14 @@ fn run() -> Report {
     report.check("loses_its_device", lose_device(project.path()));
     let next = visit(spec(project.path()));
     report.check("opens_after_a_lost_device", next);
-    report.check("a_spawned_server", server::drive(project.path()));
-    report.check("one_session_per_gpu", one_per_gpu(project.path()));
+    report.check(
+        "a_spawned_server",
+        server::drive(project.path(), home.path()),
+    );
+    report.check(
+        "one_session_per_gpu",
+        one_per_gpu(project.path(), home.path()),
+    );
     report
 }
 
@@ -131,8 +138,8 @@ fn lose_device(project: &Path) -> Result<(), String> {
 // GPU in turn, until the server is killed with it open. Its child then outlives
 // it for a moment, until the OS ends it with the server or, on macOS, the
 // child's own watchdog does, so the GPU is free once that is over.
-fn one_per_gpu(project: &Path) -> Result<(), String> {
-    let mut server = server::Spawned::start(project)?;
+fn one_per_gpu(project: &Path, home: &Path) -> Result<(), String> {
+    let mut server = server::Spawned::start(project, home)?;
     let refused = Session::open(spec(project))
         .and_then(|session| session.run(|_| server.open()))
         .map_err(|e| did_not_run(&e))?;

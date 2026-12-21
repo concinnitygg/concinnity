@@ -1,6 +1,7 @@
 //! A spawned `cn mcp --standalone`, driven over its pipes. It reads
-//! settings of its own, so the person's leave it alone, and shares the per-user
-//! GPU lock with this process.
+//! settings of its own and is given the suite's home directory, so the person's
+//! leave it alone and it leaves theirs, and it shares the GPU lock in that home
+//! with this process.
 
 use std::io::{BufRead, BufReader, Lines, Write};
 use std::path::Path;
@@ -12,14 +13,15 @@ use serde_json::{Value, json};
 const BIN: &str = env!("CARGO_BIN_EXE_cn");
 
 /// Open a session in `project`, have it log, and close it, holding every line
-/// the server prints to being the reply to the last call.
-pub(crate) fn drive(project: &Path) -> Result<(), String> {
+/// the server prints to being the reply to the last call. `home` is the
+/// server's home directory.
+pub(crate) fn drive(project: &Path, home: &Path) -> Result<(), String> {
     // The settings are bound, so they live as long as the server that reads it.
     let Spawned {
         mut child,
         mut client,
         _settings,
-    } = Spawned::start(project)?;
+    } = Spawned::start(project, home)?;
     let driven = client.session();
     let rest = client.hang_up();
     let status = child.wait().map_err(|e| e.to_string())?;
@@ -42,12 +44,14 @@ pub(crate) struct Spawned {
 }
 
 impl Spawned {
-    pub(crate) fn start(project: &Path) -> Result<Self, String> {
+    pub(crate) fn start(project: &Path, home: &Path) -> Result<Self, String> {
         let settings = TempTree::new();
         settings.write("settings.json", b"{}");
         let mut child = Command::new(BIN)
             .args(["mcp", "--standalone", "--settings"])
             .arg(settings.join("settings.json"))
+            // Every variable `cn` finds its own folder by, on any platform.
+            .envs(["HOME", "USERPROFILE", "XDG_DATA_HOME"].map(|key| (key, home)))
             .current_dir(project)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

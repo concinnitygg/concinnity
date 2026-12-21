@@ -41,6 +41,13 @@ pub fn open(tree: StateTree) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tree);
 }
 
+/// Whether `tree` is rooted at the person's home directory, which is no
+/// project: its `.concinnity` folder is the tool's own. The binary opens no
+/// project there, so nothing is built, cached or reported into it.
+pub fn is_home(tree: &StateTree) -> bool {
+    crate::per_user::is_home(tree.content_root())
+}
+
 /// Close the session's project, leaving it with none.
 pub fn close() {
     concinnity_cook::cache::clear_anchor();

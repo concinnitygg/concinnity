@@ -26,7 +26,7 @@ use std::process::ExitCode;
 use concinnity::dev::{Session, SessionSpec, Source};
 use concinnity_testing::TempTree;
 use concinnity_testing::suite::{self, Report};
-use session_support::{no_errors, no_renderer};
+use session_support::{no_errors, no_renderer, own_home};
 
 // Frames drawn before the tour starts.
 const WARMUP_FRAMES: u64 = 30;
@@ -36,6 +36,7 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Report {
+    let _home = own_home();
     // SAFETY: the suite's first act on the main thread, before any thread
     // starts.
     unsafe { concinnity::dev::use_vendored() };

@@ -3035,8 +3035,8 @@ came in on. Under `cn mcp` stdout carries only the protocol; the log goes to
 stderr.
 
 The server makes a random token and a random proof each time it starts and
-records them with its port in `concinnity/server.json` in the per-user
-directory, readable by that user alone; a second `cn serve` or a `cn mcp` finds
+records them with its port in `server.json` in the tool's folder,
+`~/.concinnity`, readable by that user alone; a second `cn serve` or a `cn mcp` finds
 the server there, and trusts it only once it answers with the proof. A request
 must name the server itself as its `Host`, and a page's `Origin` must be the
 server's own. `/mcp` and `/open` answer only a bearer of that token. `/api`,
@@ -3053,14 +3053,18 @@ address that carries a one-time code instead, which the page swaps at `/claim`
 for its token. On Linux, which tells the server the user behind each
 connection, the browser gets that address itself and only this user's
 connections may swap its code. Elsewhere it gets a redirect page in the
-per-user directory, which goes with the swap or a minute later. A code already
+tool's folder, which goes with the swap or a minute later. A code already
 swapped is refused, so a page opened with a stolen code shows that it was
 refused.
 
 `session-open` opens only a project the server knows: the folder it started in,
-the folders listed under `projects` in the tool's `concinnity/settings.json`, and
+the folders listed under `projects` in the tool's `~/.concinnity/settings.json`, and
 any folder a bearer of the token names in its `Concinnity-Project` header, as
-each joining `cn mcp` names the folder it started in. The page lists them
+each joining `cn mcp` names the folder it started in. The home directory is
+never one: its `.concinnity` is the tool's folder and not a project's. A
+server started there starts with no project of its own, a `cn serve` or
+`cn mcp` started there brings a running server none, and every other command
+that works on a project refuses to run in it. The page lists them
 (`projects/list`), each with an id made from its path that the page keys it by,
 and adds one by its path (`projects/add`) or through the system's own folder
 dialog, which `projects/pick` opens on the server's machine with its own tool
@@ -3078,8 +3082,8 @@ to; one listed already is just opened. `projects/remove` takes a
 folder out of the settings and deletes nothing, and refuses the folder the
 server started in. Asked for the `demo`, it
 opens the application in the concinnitygg/demo repository instead, downloaded
-over HTTPS at the commit the build is pinned to and kept in `concinnity/demo` in
-the per-user directory. The page shows a card for each application in the
+over HTTPS at the commit the build is pinned to and kept in `demo` in
+the tool's folder. The page shows a card for each application in the
 project it is on (`apps/list`: every `.jsonl` file that declares an
 `AppConfig`), with the PNG its `preview` names (`apps/preview`), and plays or
 benchmarks it by name, or by file when two share a name. For an application
@@ -3123,7 +3127,7 @@ client a `cn mcp` that hosts its own sessions serves over stdio.
 
 An open session holds this machine's GPU, as does a `cn bench`: while one does,
 `session-open` and `cn bench` are refused. The hold is an operating system lock on
-`concinnity/gpu.lock` in the per-user directory, so it goes when the session ends
+`gpu.lock` in the tool's folder, so it goes when the session ends
 or its process does, and a server with no session open holds nothing.
 
 The server holds one **session** at a time: `session-open` starts a `.jsonl` file

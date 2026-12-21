@@ -86,8 +86,9 @@ impl Hosting {
 
 /// Run the server for the folder `tree` names and open its page in a browser
 /// when `open`, or let the one already running open sessions in that folder
-/// and open its page. `dev` also answers the page Vite's dev server serves,
-/// and opens no browser.
+/// and open its page. The home directory is no project, so a server started
+/// there has none until the person adds one. `dev` also answers the page Vite's
+/// dev server serves, and opens no browser.
 ///
 /// # Errors
 ///
@@ -107,16 +108,19 @@ pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, tree: &StateTree) 
                  server; stop it and run `cn serve --dev`"
             )));
         }
+        // Started in the home directory, it brings the server no project.
         let folder = tree.content_root();
-        running.join(folder).map_err(|e| {
-            io::Error::new(
-                e.kind(),
-                format!(
-                    "the Concinnity server running on port {port} did not take {}: {e}",
-                    folder.display()
-                ),
-            )
-        })?;
+        if !crate::per_user::is_home(folder) {
+            running.join(folder).map_err(|e| {
+                io::Error::new(
+                    e.kind(),
+                    format!(
+                        "the Concinnity server running on port {port} did not take {}: {e}",
+                        folder.display()
+                    ),
+                )
+            })?;
+        }
         if open && !dev {
             println!("Concinnity is already running on port {port}; opening its page");
             if let Err(e) = running.show_page() {
@@ -197,7 +201,9 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, tree: &StateTree) -> io::
     if let Some(mut running) = record.as_deref().and_then(record::running) {
         drop(startup);
         // Named once, so the calls that follow do not need the folder to last.
-        if let Err(e) = running.join(&folder) {
+        if !crate::per_user::is_home(&folder)
+            && let Err(e) = running.join(&folder)
+        {
             eprintln!("The running server did not take {}: {e}", folder.display());
         }
         let mut client = running.client;
@@ -270,7 +276,8 @@ pub(super) fn attend<E: Executor, R: BufRead, W: Write + Send + 'static>(
 }
 
 // A host for the sessions `hosting` asks for, in the projects it knows, telling
-// `feed` of each. The project is each session's own.
+// `feed` of each. The project is each session's own. Started in the home
+// directory, which is no project, it knows only the ones the settings list.
 fn host(
     hosting: &Hosting,
     tree: &StateTree,
@@ -278,7 +285,8 @@ fn host(
 ) -> Host<impl FnMut(&SessionSpec) -> io::Result<Spawned>> {
     crate::project::close();
     let folder = tree.content_root().to_path_buf();
-    let projects = Projects::new([folder.clone()]);
+    let start = (!crate::per_user::is_home(&folder)).then(|| folder.clone());
+    let projects = Projects::new(start);
     projects.configure(&hosting.settings.projects);
     Host::new(
         Defaults {

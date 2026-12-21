@@ -18,15 +18,18 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 // Path to the freshly built binary, provided by Cargo to integration tests.
 const BIN: &str = env!("CARGO_BIN_EXE_cn");
 
+// Run `cn` in the working directory, with a home directory of its own.
 fn run(args: &[&str]) -> Output {
+    let home = tempfile::tempdir().expect("create temp home dir");
     Command::new(BIN)
         .args(args)
+        .envs(homed(home.path()))
         .output()
         .expect("spawn cn binary")
 }
@@ -196,19 +199,81 @@ fn quiet_keeps_a_commands_own_output() {
     assert!(stdout(&out).contains("passed"), "{}", stdout(&out));
 }
 
-// Every per-user folder a platform names, pointed at `dir`, so a run sees no
-// GPU lock, server record or settings of this machine's.
-fn per_user(dir: &Path) -> [(&'static str, &Path); 4] {
-    ["HOME", "XDG_DATA_HOME", "USERPROFILE", "LOCALAPPDATA"].map(|key| (key, dir))
+// The home directory holds the tool's own `.concinnity`, so it is no project:
+// a command that works on one refuses it, and one about the tool still runs.
+// A server started there knows no project, so it opens the application beside
+// it for nobody and builds nothing into the folder.
+#[test]
+fn the_home_directory_is_not_a_project() {
+    let project = Project::with_app(HELLO_APP);
+    let at_home = |args: &[&str]| {
+        Command::new(BIN)
+            .args(args)
+            .envs(homed(project.path()))
+            .current_dir(project.path())
+            .output()
+            .expect("spawn cn binary")
+    };
+    let refused = at_home(&["check"]);
+    assert!(!refused.status.success());
+    let why = String::from_utf8_lossy(&refused.stderr);
+    assert!(why.contains("home directory"), "{why}");
+    expect_ok(&at_home(&["version"]), "cn version");
+
+    let replies = mcp_homed(
+        &project,
+        project.path(),
+        &[],
+        &[
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"session-open"}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"session-status"}}"#,
+        ],
+    );
+    let result = &replies[&1]["result"];
+    assert_eq!(result["isError"], true, "{result}");
+    let text = result["content"][0]["text"].to_string();
+    assert!(text.contains("name the project folder to open"), "{text}");
+    assert_ne!(replies[&2]["result"]["isError"], true, "{replies:?}");
+    let left: Vec<_> = std::fs::read_dir(project.path())
+        .expect("the folder reads")
+        .map(|entry| entry.expect("an entry").file_name())
+        .filter(|name| name != "app.jsonl" && name != ".concinnity")
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+// The folder in `dir` that stands in for the home directory.
+const HOME: &str = ".home";
+
+// Every per-user folder a platform names, pointed into `dir`, so a run sees no
+// GPU lock, server record or settings of this machine's. Not `dir` itself,
+// which a run would refuse as a project in the home directory.
+fn per_user(dir: &Path) -> [(&'static str, PathBuf); 4] {
+    homed(&dir.join(HOME))
+}
+
+// Every per-user folder a platform names, with `home` the home directory.
+fn homed(home: &Path) -> [(&'static str, PathBuf); 4] {
+    ["HOME", "XDG_DATA_HOME", "USERPROFILE", "LOCALAPPDATA"].map(|key| (key, home.to_path_buf()))
 }
 
 // Drive `cn mcp --standalone` over stdin in `project`, one JSON-RPC message per
 // line, and collect its replies by id. Every line it prints must be one.
 fn mcp(project: &Project, args: &[&str], messages: &[&str]) -> BTreeMap<u64, Value> {
+    mcp_homed(project, &project.path().join(HOME), args, messages)
+}
+
+// `mcp` with `home` the home directory.
+fn mcp_homed(
+    project: &Project,
+    home: &Path,
+    args: &[&str],
+    messages: &[&str],
+) -> BTreeMap<u64, Value> {
     let mut child = Command::new(BIN)
         .args(["mcp", "--standalone"])
         .args(args)
-        .envs(per_user(project.dir.path()))
+        .envs(homed(home))
         .current_dir(project.dir.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -322,16 +387,10 @@ fn post(address: &str, fields: &str, body: &str) -> String {
     response
 }
 
-// The token the running server recorded for its clients, in the per-user
-// folder `dir` stands in for on every platform.
+// The token the running server recorded for its clients, in the tool's folder
+// of the home directory in `dir`.
 fn recorded_token(dir: &Path) -> String {
-    let record = [
-        dir.join("concinnity/server.json"),
-        dir.join(".local/share/concinnity/server.json"),
-    ]
-    .into_iter()
-    .find(|path| path.exists())
-    .expect("the server records itself");
+    let record = dir.join(HOME).join(".concinnity/server.json");
     let text = std::fs::read_to_string(record).expect("the record reads");
     let fields: Value = serde_json::from_str(&text).expect("the record is JSON");
     fields["token"].as_str().expect("a token").to_string()
@@ -411,6 +470,13 @@ fn a_server_serves_its_token_holders_and_is_found_by_the_next_command() {
     assert!(stdout(&again).contains(&running), "{}", stdout(&again));
     let known = post(address, &bearer, &open_levels);
     assert!(known.contains("not both"), "{known}");
+
+    // A `cn serve` in the home directory finds the server and brings it no
+    // project.
+    let home = project.dir.path().join(HOME);
+    let at_home = start(&home, &["serve"]).wait_with_output().expect("ends");
+    assert!(at_home.status.success(), "{}", at_home.status);
+    assert!(stdout(&at_home).contains(&running), "{}", stdout(&at_home));
 
     // A client started in another folder joins the server with it.
     let tools = project.dir.path().join("tools");

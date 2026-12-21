@@ -18,13 +18,15 @@ fn main() -> std::process::ExitCode {
     // report written from here on lands in the project rather than nowhere,
     // and handed to the dev library, which builds and runs against it.
     let tree = project_tree();
+    // The home directory is no project: a server started there has none until
+    // the person opens one, and every command that needs one has refused.
+    let project = !concinnity_cli::project::is_home(&tree);
     // A project whose links lead what it generates elsewhere gets no report.
-    let crash_log = tree
-        .check_generated()
-        .is_ok()
-        .then(|| tree.crash_log_path());
+    let crash_log = (project && tree.check_generated().is_ok()).then(|| tree.crash_log_path());
     player::install_crash_hooks(crash_log.as_deref());
-    concinnity_cli::project::open(tree.clone());
+    if project {
+        concinnity_cli::project::open(tree.clone());
+    }
 
     // Printed with Display rather than the Debug a returned error gets, so a
     // multi-line report such as a shader diagnostic reads as written.

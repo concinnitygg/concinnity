@@ -108,12 +108,13 @@ impl Projects {
     ///
     /// # Errors
     ///
-    /// When `folder` is not a folder.
+    /// When `folder` is not a folder, or is the person's home directory.
     pub(in crate::api) fn add(&self, folder: &Path, grant: Grant) -> io::Result<bool> {
         let folder = folder.canonicalize()?;
         if !folder.is_dir() {
             return Err(io::Error::new(io::ErrorKind::NotADirectory, "not a folder"));
         }
+        crate::per_user::refuse_home(&folder)?;
         let mut known = self.lock();
         if let Some(entry) = known.iter_mut().find(|entry| entry.folder == folder) {
             entry.grants |= grant.bit();
