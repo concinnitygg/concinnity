@@ -8,7 +8,7 @@
 #   curl -fsSL https://concinnity.gg/install.sh | bash -s 0.20.0
 #
 # It installs cn to ~/.local/bin and the rest of the release to
-# ~/.local/share/concinnity/release, replacing any earlier install. When
+# ~/.concinnity/release, replacing any earlier install. When
 # ~/.local/bin is not on PATH, it adds it in the shell's startup file, unless
 # given --no-modify-path.
 #
@@ -167,11 +167,14 @@ drop_old_path_line() {
 }
 
 remove_old_install() {
-  local old="$HOME/.local/share/concinnity/bin" rc removed=0
-  if [ -d "$old" ] && is_release_dir "$old"; then
-    rm -rf "$old"
-    removed=1
-  fi
+  local old rc removed=0
+  # Where it was, and where it is once that folder has moved to ~/.concinnity.
+  for old in "$HOME/.local/share/concinnity/bin" "$HOME/.concinnity/bin"; do
+    if [ -d "$old" ] && is_release_dir "$old"; then
+      rm -rf "$old"
+      removed=1
+    fi
+  done
   for rc in "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" \
     "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"; do
     if ! { [ -f "$rc" ] && grep -qF '.local/share/concinnity/bin' "$rc"; }; then continue; fi
@@ -184,6 +187,32 @@ remove_old_install() {
   if [ "$removed" = 1 ]; then
     note "Removed the previous install from ~/.local/share/concinnity/bin."
   fi
+}
+
+# Temporary, with the move of cn's folder in main: move each entry of the
+# folder `from` that the folder `to` lacks into it, replacing nothing, and
+# remove `from` once it is empty. A release an install set aside there is
+# removed, as the install removes its own. Sets MOVED to 1 when anything moved and LEFT
+# to the names of what stayed.
+MOVED=0
+LEFT=''
+merge_earlier() {
+  local from=$1 to=$2 entry name
+  for entry in "$from"/* "$from"/.*; do
+    # An unmatched glob stays as written and names nothing.
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    name=${entry##*/}
+    case "$name" in . | ..) continue ;; esac
+    if [ "$name" = release.old ] && [ -d "$entry" ] && [ ! -L "$entry" ] && is_release_dir "$entry"; then
+      rm -rf "$entry"
+    elif [ "$name" = release.old ] || [ -e "$to/$name" ] || [ -L "$to/$name" ] ||
+      ! mv "$entry" "$to/$name" 2> /dev/null; then
+      LEFT="$LEFT${LEFT:+, }$name"
+    else
+      MOVED=1
+    fi
+  done
+  if [ -z "$LEFT" ]; then rmdir "$from" 2> /dev/null || true; fi
 }
 
 main() {
@@ -201,7 +230,7 @@ main() {
   need unzip "install it with your package manager (for example: sudo apt install unzip)"
   command -v sha256sum > /dev/null 2>&1 || need shasum
 
-  local slug tag version asset base data release bin expected actual
+  local slug tag version asset base data earlier kept merge release bin expected actual
   slug=$(host_slug)
   if [ -n "$requested" ]; then
     tag="v${requested#v}"
@@ -212,19 +241,34 @@ main() {
   asset="concinnity-$version-$slug"
   base="https://github.com/$REPO/releases/download/$tag"
   bin="$HOME/.local/bin"
-  # cn reads $XDG_DATA_HOME on Linux only.
+  data="$HOME/.concinnity"
+  # Temporary: earlier releases kept cn's folder in ~/.local/share, or in
+  # $XDG_DATA_HOME on Linux. It moves to $data below, once the new release is
+  # ready to go in, so a failed download leaves that install working. Where
+  # $data is there already, what it lacks moves into it. Remove this once those
+  # releases are no longer in use.
   if [ "$(uname -s)" = Linux ] && [ -n "${XDG_DATA_HOME:-}" ]; then
-    data="$XDG_DATA_HOME/concinnity"
+    earlier="$XDG_DATA_HOME/concinnity"
   else
-    data="$HOME/.local/share/concinnity"
+    earlier="$HOME/.local/share/concinnity"
   fi
-  release="$data/release"
+  # The folder that holds what cn keeps until then.
+  kept="$data" merge=0
+  if [ -d "$earlier" ]; then
+    if [ -e "$data" ]; then merge=1; else kept="$earlier"; fi
+  fi
+  release="$kept/release"
 
   if [ -e "$release" ] && ! { [ -d "$release" ] && is_release_dir "$release"; }; then
     err "$release holds files that are not part of a Concinnity release; move it aside and try again"
   fi
   if [ -e "$release.old" ] && ! { [ -d "$release.old" ] && is_release_dir "$release.old"; }; then
     err "$release.old is in the way and holds files that are not part of a Concinnity release; move it aside and try again"
+  fi
+  # An earlier release that moves into $data is replaced there too.
+  if [ "$merge" = 1 ] && [ ! -e "$release" ] && [ -e "$earlier/release" ] &&
+    ! { [ -d "$earlier/release" ] && is_release_dir "$earlier/release"; }; then
+    err "$earlier/release holds files that are not part of a Concinnity release; move it aside and try again"
   fi
   if [ -d "$bin/cn" ]; then
     err "$bin/cn is a directory; move it aside and try again"
@@ -235,8 +279,8 @@ main() {
 
   # Global, so the EXIT trap still sees it after main returns. Beside the
   # install, so the release moves into place by a rename, never a copy.
-  mkdir -p "$data" "$bin"
-  tmp=$(mktemp -d "$data/.install.XXXXXX")
+  mkdir -p "$kept" "$bin"
+  tmp=$(mktemp -d "$kept/.install.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
 
   if [ -t 2 ] && [ "${TERM:-}" != dumb ]; then
@@ -261,6 +305,15 @@ main() {
     [ -f "$tmp/$asset/$program" ] || err "$asset.zip does not hold the expected $asset/$program"
   done
 
+  if [ "$kept" != "$data" ]; then
+    mv "$kept" "$data" || err "could not move $kept to $data"
+    MOVED=1
+    tmp="$data/${tmp##*/}"
+    release="$data/release"
+  elif [ "$merge" = 1 ]; then
+    merge_earlier "$earlier" "$data"
+  fi
+
   # cn finds the rest of the release in $release, so that goes in first,
   # replacing any earlier one whole, and cn last.
   mv "$tmp/$asset/cn" "$tmp/cn"
@@ -282,6 +335,13 @@ main() {
   say "  Location: $(tilde "$bin/cn")"
   say ""
 
+  if [ "$MOVED" = 1 ]; then
+    note "Moved cn's files from $(tilde "$earlier") to $(tilde "$data")."
+    note "Restart any cn that is still running: an older one keeps writing to the folder they were in."
+  fi
+  if [ -n "$LEFT" ]; then
+    note "Left $LEFT in $(tilde "$earlier"), which cn no longer reads."
+  fi
   remove_old_install
   case ":$PATH:" in
     *":$bin:"*) ;;

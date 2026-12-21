@@ -355,6 +355,14 @@ fn project(asked: Option<&Path>, defaults: &Defaults) -> Result<PathBuf, String>
             project.display()
         ));
     }
+    // Where a server started there opens a session that names no project.
+    if crate::per_user::is_home(&project) {
+        return Err(format!(
+            "session-open: {} is your home directory, which is not a project; name the \
+             project folder to open as 'project'",
+            project.display()
+        ));
+    }
     if !defaults.projects.admits(&project) {
         return Err(format!(
             "session-open: {} is not a project this server knows; start `cn mcp` \

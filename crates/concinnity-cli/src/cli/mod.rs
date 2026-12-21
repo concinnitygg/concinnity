@@ -43,7 +43,9 @@ impl Invocation {
     /// A bare `cn` on a terminal is `cn serve` that opens the
     /// page in a browser. A command that hosts sessions, or runs or exports
     /// an app, reads the tool's settings here and exits the process when they
-    /// cannot be read.
+    /// cannot be read, as does one that works on a project when it is run in
+    /// the home directory. The folder an earlier version kept for the tool
+    /// moves to where it is now.
     ///
     /// On macOS a command that asks for graphics validation replaces this
     /// process image here: Metal reads its validation switch out of the
@@ -65,7 +67,12 @@ impl Invocation {
             .unwrap_or_else(|e| e.exit());
         let mut cli = Cli::from_arg_matches_mut(&mut matches)
             .unwrap_or_else(|e| e.format(&mut command).exit());
-        let (settings, ignored) = settle_settings(&mut cli).unwrap_or_else(|e| {
+        let unmoved = crate::per_user::adopt_earlier();
+        let settled = refuse_home(&cli).and_then(|()| settle_settings(&mut cli));
+        let (settings, ignored) = settled.unwrap_or_else(|e| {
+            if let Some(unmoved) = &unmoved {
+                eprintln!("Warning: {unmoved}");
+            }
             eprintln!("Error: {e}");
             std::process::exit(1)
         });
@@ -75,8 +82,8 @@ impl Invocation {
             unsafe { crate::vendor::use_vendored_layers() };
         }
         // After the launch, which may start this process over.
-        if let Some(ignored) = ignored {
-            eprintln!("Warning: {ignored}");
+        for warning in [unmoved, ignored].into_iter().flatten() {
+            eprintln!("Warning: {warning}");
         }
         Self {
             cli,
@@ -104,6 +111,15 @@ fn with_default_command(mut argv: Vec<OsString>, terminal: bool) -> (Vec<OsStrin
         argv.push("serve".into());
     }
     (argv, bare)
+}
+
+// A command that works on the project in the folder it runs in refuses the
+// home directory, before anything reads a project's settings out of it.
+fn refuse_home(cli: &Cli) -> std::io::Result<()> {
+    if cli.command.opens_project() {
+        crate::per_user::refuse_home(Path::new("."))?;
+    }
+    Ok(())
 }
 
 // The tool's settings for the command in the folder it runs in. A command that

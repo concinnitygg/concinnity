@@ -7,7 +7,7 @@
 #   & ([scriptblock]::Create((irm https://concinnity.gg/install.ps1))) 0.20.0
 #
 # It installs cn.exe to %USERPROFILE%\.local\bin and the rest of the release to
-# %USERPROFILE%\.local\share\concinnity\release, replacing any earlier install,
+# %USERPROFILE%\.concinnity\release, replacing any earlier install,
 # and adds %USERPROFILE%\.local\bin to the user PATH unless given
 # -NoModifyPath.
 #
@@ -72,9 +72,23 @@ function Install-Concinnity([string]$Version, [bool]$ModifyPath) {
     $asset = "concinnity-$version-$slug"
     $base = "https://github.com/$repo/releases/download/$tag"
     $bin = Join-Path $HOME '.local\bin'
-    $data = Join-Path $HOME '.local\share\concinnity'
+    $data = Join-Path $HOME '.concinnity'
     $release = Join-Path $data 'release'
     $old = "$release.old"
+    # Temporary: earlier releases kept cn's folder in
+    # %USERPROFILE%\.local\share. It moves to $data below, once the new release
+    # is ready to go in, so a failed download leaves that install working.
+    # Where $data is there already, what it lacks moves into it. Both folders
+    # are in the home folder, so on one volume. Remove this once those releases
+    # are no longer in use.
+    $earlier = Join-Path $HOME '.local\share\concinnity'
+    $found = Test-Path -LiteralPath $earlier -PathType Container
+    $moves = $found -and -not (Test-Path -LiteralPath $data)
+    $merges = $found -and -not $moves
+    $moved = $false
+    $left = @()
+    # The folder that holds what cn keeps until then.
+    $kept = if ($moves) { $earlier } else { $data }
 
     # Whether `path` holds nothing but what a release zip installs, so replacing
     # or deleting it can never take a user's own files with it.
@@ -86,11 +100,13 @@ function Install-Concinnity([string]$Version, [bool]$ModifyPath) {
         }
         return $true
     }
-    if ((Test-Path -LiteralPath $release) -and -not (Test-ReleaseDir $release)) {
-        throw "$release holds files that are not part of a Concinnity release; move it aside and try again."
-    }
-    if ((Test-Path -LiteralPath $old) -and -not (Test-ReleaseDir $old)) {
-        throw "$old is in the way and holds files that are not part of a Concinnity release; move it aside and try again."
+    $checked = @((Join-Path $kept 'release'), (Join-Path $kept 'release.old'))
+    # An earlier release that moves into $data is replaced there too.
+    if ($merges -and -not (Test-Path -LiteralPath $release)) { $checked += Join-Path $earlier 'release' }
+    foreach ($path in $checked) {
+        if ((Test-Path -LiteralPath $path) -and -not (Test-ReleaseDir $path)) {
+            throw "$path is in the way and holds files that are not part of a Concinnity release; move it aside and try again."
+        }
     }
 
     Write-Host 'Setting up Concinnity...'
@@ -120,6 +136,32 @@ function Install-Concinnity([string]$Version, [bool]$ModifyPath) {
             throw "Checksum mismatch for $asset.zip (expected $expected, got $actual)."
         }
 
+        if ($moves) {
+            try {
+                Move-Item -LiteralPath $earlier -Destination $data
+            } catch {
+                throw "Could not move $earlier to $data; close any running cn or concinnity processes and try again."
+            }
+            $moved = $true
+        } elseif ($merges) {
+            # Nothing in $data is replaced. A release an install set aside
+            # there is removed, as the install removes its own.
+            foreach ($entry in Get-ChildItem -LiteralPath $earlier -Force) {
+                $to = Join-Path $data $entry.Name
+                if ($entry.Name -eq 'release.old' -and (Test-ReleaseDir $entry.FullName)) {
+                    Remove-Item -LiteralPath $entry.FullName -Recurse -Force -ErrorAction SilentlyContinue
+                    if (-not (Test-Path -LiteralPath $entry.FullName)) { continue }
+                }
+                if ($entry.Name -eq 'release.old' -or (Test-Path -LiteralPath $to)) { $left += $entry.Name; continue }
+                try {
+                    Move-Item -LiteralPath $entry.FullName -Destination $to
+                    $moved = $true
+                } catch {
+                    $left += $entry.Name
+                }
+            }
+            if ($left.Count -eq 0) { Remove-Item -LiteralPath $earlier -Force -ErrorAction SilentlyContinue }
+        }
         # Extract beside $release: Windows PowerShell 5.1 cannot move a
         # directory across volumes, and %TEMP% may be on another one.
         New-Item -ItemType Directory -Force -Path $data, $bin | Out-Null
@@ -182,6 +224,13 @@ function Install-Concinnity([string]$Version, [bool]$ModifyPath) {
 
     $notes = @()
     $pathChanged = $false
+    if ($moved) {
+        $notes += "  Moved cn's files from $(Get-Shown $earlier) to $(Get-Shown $data)."
+        $notes += '  Restart any cn that is still running: an older one keeps writing to the folder they were in.'
+    }
+    if ($left.Count -gt 0) {
+        $notes += "  Left $($left -join ', ') in $(Get-Shown $earlier), which cn no longer reads."
+    }
 
     # The user PATH, read and written as the registry holds it: [Environment]'s
     # accessors expand %VARIABLES% in the stored PATH and save it as a plain string.

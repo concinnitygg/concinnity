@@ -193,7 +193,7 @@ pub mod dev {
     pub use concinnity_cli::session::{
         Driver, LoggedError, Ran, Session, SessionEnd, SessionSpec, Source,
     };
-    pub use concinnity_cli::{GpuLock, use_vendored};
+    pub use concinnity_cli::{GpuLock, keep_tool_files_in, use_vendored};
 }
 
 /// The heap figures the counting allocator keeps. `stats` is `None` in a

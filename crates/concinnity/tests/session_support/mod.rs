@@ -3,12 +3,23 @@
 use std::io;
 
 use concinnity::dev::LoggedError;
+use concinnity_testing::TempTree;
 
 // What the app reports when this host has no window platform or no usable GPU,
 // the two reasons a suite skips rather than fails.
 const NO_RENDERER: [&str; 2] = ["no window platform", "no usable GPU was found"];
 // Distinct logged errors a failure lists.
 const REPORTED_ERRORS: usize = 8;
+
+/// A home directory of the suite's own, with the tool's files kept in its
+/// `.concinnity` as a `cn` started with it as its home keeps them, so the
+/// suite neither reads nor writes the person's. Call it first, and hold it for
+/// the run.
+pub(crate) fn own_home() -> TempTree {
+    let home = TempTree::new();
+    concinnity::dev::keep_tool_files_in(&home.join(".concinnity"));
+    home
+}
 
 /// Why the suite skips, when `error` says this host can run no session.
 pub(crate) fn no_renderer(error: &io::Error) -> Option<String> {

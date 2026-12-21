@@ -10,12 +10,11 @@ opens. An application's own settings menu is separate: see
 
 | Scope | File | Applies to |
 | --- | --- | --- |
-| User | `~/.local/share/concinnity/settings.json` | Every project you run on this machine |
+| User | `~/.concinnity/settings.json` | Every project you run on this machine |
 | Project | `.concinnity/settings.json` in the project folder | That project, for everyone who has it |
 
-On Linux the user file is in `$XDG_DATA_HOME/concinnity` when that is set, and
-on Windows in `%USERPROFILE%\.local\share\concinnity`. `cn serve` and `cn mcp`
-read another user file with `--settings FILE`.
+On Windows the user file is in `%USERPROFILE%\.concinnity`. `cn serve` and
+`cn mcp` read another user file with `--settings FILE`.
 
 Change either file in the page's Settings, under "These settings apply to", or
 by hand. The running server owns the user file, so change that one by hand only

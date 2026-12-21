@@ -72,8 +72,8 @@ pub(super) fn refusal(folder: &Path, home: Option<&Path>, listed: &[PathBuf]) ->
     if let Some(why) = too_broad(folder, home) {
         return Some(format!("{why} {JUST_FOR_GAMES}"));
     }
-    // A listed folder too broad to add, such as the home folder the server
-    // was started in, holds no other back.
+    // A listed folder too broad to add, such as a drive's top folder the
+    // server was started in, holds no other back.
     let others = listed
         .iter()
         .filter(|other| *other != folder && too_broad(other, home).is_none());
@@ -260,8 +260,8 @@ mod tests {
         );
     }
 
-    // The server may start in the home folder, which then keeps no folder in it
-    // from being added.
+    // The server may start in a folder too broad to add, which then keeps no
+    // folder in it from being added.
     #[test]
     fn a_listed_folder_too_broad_to_add_holds_none_back() {
         let fixture = Fixture::new();

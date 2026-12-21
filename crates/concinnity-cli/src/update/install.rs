@@ -306,23 +306,14 @@ mod tests {
 
     #[test]
     fn staging_sits_beside_the_install() {
-        let aside = Aside::of(Path::new("/home/me/.local/share/concinnity/bin"));
-        assert_eq!(
-            aside.lock,
-            Path::new("/home/me/.local/share/concinnity/bin.lock")
-        );
-        assert_eq!(
-            aside.new,
-            Path::new("/home/me/.local/share/concinnity/bin.new")
-        );
+        let aside = Aside::of(Path::new("/home/me/.concinnity/bin"));
+        assert_eq!(aside.lock, Path::new("/home/me/.concinnity/bin.lock"));
+        assert_eq!(aside.new, Path::new("/home/me/.concinnity/bin.new"));
         assert_eq!(
             aside.incoming,
-            Path::new("/home/me/.local/share/concinnity/.bin.new.incoming")
+            Path::new("/home/me/.concinnity/.bin.new.incoming")
         );
-        assert_eq!(
-            aside.old,
-            Path::new("/home/me/.local/share/concinnity/bin.old")
-        );
+        assert_eq!(aside.old, Path::new("/home/me/.concinnity/bin.old"));
     }
 
     #[test]

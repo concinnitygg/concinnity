@@ -295,6 +295,22 @@ impl Commands {
         }
     }
 
+    // Whether the command works on the project in the folder it runs in, as
+    // every command does but the ones about the tool itself and the ones that
+    // host sessions, which start with no project where there is none.
+    pub(crate) fn opens_project(&self) -> bool {
+        !matches!(
+            self,
+            Self::Docs(_)
+                | Self::InstallSkill(_)
+                | Self::Serve(_)
+                | Self::Mcp(_)
+                | Self::Vendor(_)
+                | Self::Update
+                | Self::Version
+        )
+    }
+
     // The flags of a command that hosts sessions.
     pub(crate) fn host(&self) -> Option<&HostArgs> {
         match self {
