@@ -652,15 +652,15 @@ mod tests {
         let (own, theirs) = (stage(&project), stage(&other));
         let outside = tree.write("outside.jsonl", b"");
 
-        assert_eq!(in_project(&project, own.clone()), Ok(own.clone()));
-        for file in [theirs, outside.clone()] {
+        assert_eq!(in_project(&project, own.clone()), Ok(own));
+        for file in [theirs, outside] {
             let refused = in_project(&project, file).expect_err("not this project's preview");
             assert!(refused.contains("leaves it"), "{refused}");
         }
         #[cfg(unix)]
         {
-            let linked = own.with_file_name("linked.jsonl");
-            std::os::unix::fs::symlink(&outside, &linked).unwrap();
+            let linked = previews_of(&project).join("linked.jsonl");
+            std::os::unix::fs::symlink(tree.join("outside.jsonl"), &linked).unwrap();
             let refused = in_project(&project, linked).expect_err("a link out");
             assert!(refused.contains("leaves it"), "{refused}");
         }
