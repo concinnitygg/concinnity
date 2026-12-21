@@ -332,14 +332,18 @@ mod tests {
         assert!(!dir.join(".gitignore").exists());
     }
 
-    // The file added declares no AppConfig itself; one it includes does.
+    // The file added declares no AppConfig itself; one it includes does, from a
+    // hidden folder no application is looked for in.
     #[test]
     fn a_first_add_that_brings_in_another_application_leaves_nothing() {
         let dir = concinnity_testing::TempTree::new();
-        dir.write("other/app.jsonl", "[\"AppConfig\",{\"name\":\"other\"}]\n");
+        dir.write(
+            "lamp/.kit/other.jsonl",
+            "[\"AppConfig\",{\"name\":\"other\"}]\n",
+        );
         dir.write(
             "lamp/wrapper.jsonl",
-            "[\"Include\",{\"path\":\"../other/app.jsonl\"}]\n",
+            "[\"Include\",{\"path\":\".kit/other.jsonl\"}]\n",
         );
         let root = dir.join("lamp");
         let e = add_to_project(&root, &["wrapper.jsonl".to_string()], Some(&[])).unwrap_err();

@@ -201,12 +201,28 @@ mod tests {
     }
 
     #[test]
-    fn an_absolute_directory_names_its_files_in_full() {
+    fn a_directory_outside_the_project_is_refused() {
         let tree = project();
         tree.write("props/a.jsonl", "");
-        let dir = tree.join("props").to_str().unwrap().replace('\\', "/");
-        add(&tree, &dir, None).unwrap();
-        assert_eq!(included(&tree), [format!("{dir}/a.jsonl")]);
+        let outside = TempTree::new();
+        outside.write("kit/b.jsonl", "");
+        let before = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
+        // Named from its own root, or reached by climbing out.
+        for dir in [
+            tree.join("props").to_str().unwrap().to_string(),
+            outside.join("kit").to_str().unwrap().to_string(),
+            "props/../..".to_string(),
+        ] {
+            let e = add(&tree, &dir, None).unwrap_err().to_string();
+            assert!(
+                e.contains("outside the project") || e.contains("absolute path"),
+                "{e}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(tree.join("app.jsonl")).unwrap(),
+            before
+        );
     }
 
     #[test]

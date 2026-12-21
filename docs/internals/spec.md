@@ -415,10 +415,20 @@ files from there (`shaders/toon.hlsl`), and reads the same whether it is
 checked on its own or sits at `assets/` in a project whose application includes
 `assets/shaders/shaders.jsonl`. Once the includes are resolved, the build sees
 every path rebased onto the project root (`assets/shaders/toon.hlsl`), so
-everything after it resolves against that one root. An absolute path names
-itself everywhere. A name with no directory is a file at the root, never
-searched for. Presets are the exception: they are named, not pathed, and are
-looked up under the project root's `assets/`.
+everything after it resolves against that one root. A name with no directory
+is a file at the root, never searched for. Presets are the exception: they are
+named, not pathed, and are looked up under the project root's `assets/`.
+
+An `Include` path and every file path an entry names are held to the project
+root. One that names its own root or drive, one whose `..` climbs out of the
+project root, and one a link leads out of it are each a cook error naming the
+path as written and its file, which `cn check` gives with its line. A library's
+files may name what is beside the library as long as it is in the project, and
+a file named with `-f` may itself be anywhere: only the paths in it are held to
+the root. The rule covers the paths written in a line: what a source file names
+in turn, such as a shader's `#include` or a glTF's buffers, is left to whatever
+reads that file, and a build given no root holds nothing. `cn add` refuses a
+file or directory outside the project the same way, and copies nothing.
 
 ### 5.4 References
 

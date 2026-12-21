@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use concinnity_cook::Diagnostic;
 use concinnity_cook::authoring::world::{duplicate_id_message, entry_handles, parse_world_lines};
 use concinnity_cook::build_only::include::{
-    BrokenInclude, SourcedEntry, is_include, with_includes_lenient,
+    BrokenLine, SourcedEntry, is_include, with_includes_lenient,
 };
 use concinnity_host::store::source::resolve;
 
@@ -112,7 +112,7 @@ struct Places {
     first: HashMap<String, Place>,
     // Each handle's second entry, which a duplicate `$id` is reported against.
     second: HashMap<String, Place>,
-    broken: Vec<BrokenInclude>,
+    broken: Vec<BrokenLine>,
 }
 
 impl Places {
@@ -379,6 +379,32 @@ mod tests {
             .collect();
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].starts_with("app.jsonl:3: Include "), "{lines:?}");
+    }
+
+    #[test]
+    fn a_path_that_leaves_the_project_is_named_at_its_line() {
+        let tree = TempTree::new();
+        tree.write(
+            "app.jsonl",
+            format!("{APP}[\"Include\",{{\"path\":\"parts/lamps.jsonl\"}}]\n"),
+        );
+        tree.write(
+            "parts/lamps.jsonl",
+            "\n[\"Texture\",{\"$id\":\"moss\",\"source\":\"../moss.png\"}]\n",
+        );
+        let lines: Vec<String> = errors(&tree, "app.jsonl")
+            .iter()
+            .map(|e| e.shown(Some(tree.path())).to_string())
+            .collect();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].starts_with("parts/lamps.jsonl:2: Texture "),
+            "{lines:?}"
+        );
+        assert!(
+            lines[0].contains("'../moss.png' is outside the content root"),
+            "{lines:?}"
+        );
     }
 
     #[test]

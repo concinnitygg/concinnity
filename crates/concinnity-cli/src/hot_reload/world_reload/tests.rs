@@ -195,6 +195,14 @@ fn write(path: &Path, lines: &[serde_json::Value]) {
     std::fs::write(path, text).unwrap();
 }
 
+// Write the source file `name` in the open project, where a line names it
+// from: a build reads no file outside its root.
+fn in_project(name: &str, bytes: impl AsRef<[u8]>) -> PathBuf {
+    let path = crate::project::content_root().unwrap().join(name);
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
 fn crate_at(x: f32) -> serde_json::Value {
     json!(["Prop", {"$id": "crate", "mesh": "box", "position": [x, 0.0, 0.0]}])
 }
@@ -327,11 +335,11 @@ fn a_story_edit_applies_in_place() {
     crate::test_support::isolate_state_dir();
     let tree = concinnity_testing::TempTree::new();
     let page = |text: &str| format!("---\ntitle: Tale\n---\n\n# start\n\n{text}\n");
-    let md = tree.write("tale.md", page("Hello there."));
+    let md = in_project("tale.md", page("Hello there."));
     let path = tree.path().join("world.jsonl");
     write(
         &path,
-        &[json!(["StoryImport", {"$id": "tale", "source": md.to_str().unwrap()}])],
+        &[json!(["StoryImport", {"$id": "tale", "source": "tale.md"}])],
     );
     let (mut world, mut reload) = running(&path);
     let mut cursor = EventCursor::default();
@@ -705,9 +713,9 @@ fn a_story_edited_after_an_insert_names_the_running_scaffold() {
     crate::test_support::isolate_state_dir();
     let tree = concinnity_testing::TempTree::new();
     let page = |text: &str| format!("---\ntitle: Tale\n---\n\n# start\n\n{text}\n");
-    let md = tree.write("tale.md", page("Hello there."));
+    let md = in_project("tale.md", page("Hello there."));
     let path = tree.path().join("world.jsonl");
-    let story = json!(["StoryImport", {"$id": "tale", "source": md.to_str().unwrap()}]);
+    let story = json!(["StoryImport", {"$id": "tale", "source": "tale.md"}]);
     write(&path, &[box_mesh(), prop_at(1.0), story.clone()]);
     let (mut world, mut reload) = running_with_draws(&path);
     let screen = |story: &Story| story.scaffold.screen.map(Ref::id);
@@ -888,12 +896,10 @@ fn an_added_texture_is_registered_for_later_edits() {
     crate::test_support::isolate_state_dir();
     let tree = concinnity_testing::TempTree::new();
     let path = tree.path().join("world.jsonl");
-    let png = tree.path().join("moss.png");
-    std::fs::write(
-        &png,
+    in_project(
+        "moss.png",
         concinnity_testing::fixtures::png::solid(4, 4, [40, 120, 40, 255]),
-    )
-    .unwrap();
+    );
     write(&path, &[box_mesh(), prop_at(1.0)]);
     let (mut world, mut reload, _) = running_with_renderer(&path);
     let loaded = world
@@ -902,7 +908,7 @@ fn an_added_texture_is_registered_for_later_edits() {
     world.insert_resource(TexturePoolSlots(loaded + 4));
     world.insert_resource(TextureNameSlots::default());
 
-    let moss = json!(["Texture", {"$id": "moss", "source": png.to_str().unwrap()}]);
+    let moss = json!(["Texture", {"$id": "moss", "source": "moss.png"}]);
     let mossy = json!(["Material", {"$id": "mossy", "albedo": "moss"}]);
     write(&path, &[box_mesh(), prop_at(1.0), moss, mossy]);
     let (mut files, mut skinned, mut procedural, mut textures) = Default::default();
