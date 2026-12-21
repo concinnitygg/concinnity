@@ -90,7 +90,7 @@ settings! {
         },
     }
     write_gitignore: bool = true,
-    "Write a `.gitignore` for what the tools generate when `cn add`, an upload or an agent starts an application in a folder that has none." {
+    "Write a `.gitignore` for the screenshots and export folders when `cn add`, an upload or an agent starts an application in a folder that has none." {
         label: "Write .gitignore",
     }
     agents: BTreeMap<String, AgentSettings> = BTreeMap::new(),

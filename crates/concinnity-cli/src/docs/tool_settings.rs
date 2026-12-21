@@ -89,9 +89,10 @@ run, or install tools on your machine.
   error, and so is using one that a link leads outside, the default folders
   included. To write elsewhere, name the folder on the command line: `--out` for
   an export, `--screenshots-dir` for screenshots.
-- What the tools write in a project, such as `data/`, `cache/`, `saves/` and
-  `cook-lock.json`, must be in it too. `cn cook`, `cn run` and `cn export` refuse
-  one that a link leads outside.
+- What a build or a run writes, such as `data/`, `cache/`, `saves/` and
+  `cook-lock.json`, is kept out of the project, in a folder of the project's own
+  in `~/.concinnity/projects`. `cn cook`, `cn run` and `cn export` refuse one
+  that a link leads out of that folder.
 
 ## Which value wins
 

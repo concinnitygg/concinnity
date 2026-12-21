@@ -83,8 +83,8 @@ pub(crate) enum Commands {
     ///
     /// Adds to the file `-f` names, else to the application. With no
     /// application, starts one in `app.jsonl`, named after the directory, and
-    /// writes a `.gitignore` for what the tools write, unless the settings say
-    /// not to.
+    /// writes a `.gitignore` for the folders the tools write to, unless the
+    /// settings say not to.
     ///
     /// Each TARGET is one of:
     ///

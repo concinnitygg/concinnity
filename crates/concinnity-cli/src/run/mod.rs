@@ -144,7 +144,7 @@ pub(crate) fn run_app(
     preferences: Preferences,
     tree: &StateTree,
 ) -> std::io::Result<()> {
-    tree.check_generated()?;
+    crate::project::prepare(tree)?;
     select_graphics_api(&args, preferences.graphics_api, tree);
     let source = RunSource::find(target, tree)?;
     if let RunSource::Named(path) = &source {

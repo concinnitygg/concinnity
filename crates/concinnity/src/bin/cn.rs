@@ -15,7 +15,7 @@ fn main() -> std::process::ExitCode {
     let invocation = unsafe { concinnity_cli::cli::Invocation::from_args() };
 
     // Where this run reads and writes. Resolved before the crash hooks, so a
-    // report written from here on lands in the project rather than nowhere,
+    // report written from here on lands with the project's outputs, not nowhere,
     // and handed to the dev library, which builds and runs against it.
     let tree = project_tree();
     // The home directory is no project: a server started there has none until
@@ -39,11 +39,11 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-// The project tree rooted at the working directory, resolved once for every
+// The tree of the project in the working directory, resolved once for every
 // subcommand. Falls back to a relative path if it cannot be read.
 fn project_tree() -> player::StateTree {
     let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    player::StateTree::at(root)
+    concinnity_cli::project::tree_for(&root)
 }
 
 #[cfg(test)]
@@ -71,33 +71,26 @@ mod tests {
         drop(core::hint::black_box(held));
     }
 
-    // The project's roots are anchored under the working directory, not left
-    // relative: every subcommand resolves the same tree however it chdirs.
+    // What the CLI's layout is: the working directory holds what a person
+    // authors, and every byte a build or run writes goes to one folder that is
+    // not in it. The roots are anchored, not left relative, so every subcommand
+    // resolves the same tree however it chdirs.
     #[test]
-    fn the_project_roots_are_anchored_absolutely() {
+    fn no_output_lands_in_the_working_directory() {
+        let home = concinnity_testing::TempTree::new();
+        concinnity_cli::keep_tool_files_in(home.path());
         let tree = super::project_tree();
-        assert!(
-            tree.content_root().is_absolute(),
-            "{:?} should be anchored to the cwd",
-            tree.content_root()
-        );
-    }
+        let (root, outputs) = (tree.content_root(), tree.build_root());
 
-    // What the CLI's layout is: authored content and every byte a build or run
-    // writes share the working directory.
-    #[test]
-    fn every_output_lands_in_the_working_directory() {
-        let tree = super::project_tree();
-        let root = tree.content_root();
-
-        assert_eq!(tree.build_root(), root);
-        assert_eq!(tree.writable_root(), root);
+        assert!(root.is_absolute(), "{root:?} should be anchored to the cwd");
+        assert!(outputs.starts_with(home.join("projects")), "{outputs:?}");
         assert_eq!(tree.assets_dir(), root.join("assets"));
-        assert_eq!(tree.data_dir(), root.join("data"));
-        assert_eq!(tree.cook_lock_path().parent(), Some(root));
-        assert_eq!(tree.settings_path(), root.join("settings"));
-        assert_eq!(tree.crash_log_path(), root.join("crash.log"));
-        assert_eq!(tree.build_cache_path(), root.join("cache").join("1"));
-        assert_eq!(tree.runtime_cache_path(), root.join("cache").join("0"));
+        assert_eq!(tree.writable_root(), outputs);
+        assert_eq!(tree.data_dir(), outputs.join("data"));
+        assert_eq!(tree.cook_lock_path().parent(), Some(outputs));
+        assert_eq!(tree.settings_path(), outputs.join("settings"));
+        assert_eq!(tree.crash_log_path(), outputs.join("crash.log"));
+        assert_eq!(tree.build_cache_path(), outputs.join("cache").join("1"));
+        assert_eq!(tree.runtime_cache_path(), outputs.join("cache").join("0"));
     }
 }

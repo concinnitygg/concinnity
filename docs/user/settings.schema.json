@@ -41,7 +41,7 @@
     "write_gitignore": {
       "type": "boolean",
       "default": true,
-      "description": "Write a `.gitignore` for what the tools generate when `cn add`, an upload or an agent starts an application in a folder that has none. Ignored in a project's file."
+      "description": "Write a `.gitignore` for the screenshots and export folders when `cn add`, an upload or an agent starts an application in a folder that has none. Ignored in a project's file."
     },
     "agents": {
       "type": "object",

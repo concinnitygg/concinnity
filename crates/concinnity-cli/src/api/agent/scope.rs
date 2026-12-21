@@ -1,7 +1,7 @@
 //! What an agent may write in a project: its `.jsonl` asset files and the
 //! Markdown story sources its applications name. The project is the user's, so
-//! every other file is left alone, and what the cook and a run write most of
-//! all, and hidden entries.
+//! every other file is left alone, and the folders the tools write screenshots
+//! and exports to most of all, and hidden entries.
 //!
 //! Symlinks: the journal does not follow them, and Claude Code 2.1.347 under
 //! `--restricted` resolves a path before it confines it, so it refused, in a
@@ -11,7 +11,6 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use concinnity_engine::launch::DEFAULT_SCREENSHOTS_DIR;
-use concinnity_host::store::paths::GENERATED;
 
 use super::canonical;
 use crate::authoring::slashed;
@@ -19,19 +18,10 @@ use crate::cli::DEFAULT_EXPORT_DIR;
 use crate::command::apps_under;
 use crate::hot_reload::world_files;
 
-/// What the tools write beside the authored files, by its name at the
-/// project's top, which no agent writes.
-pub(super) const PROTECTED: [&str; 9] = [
-    GENERATED[0],
-    GENERATED[1],
-    GENERATED[2],
-    GENERATED[3],
-    GENERATED[4],
-    GENERATED[5],
-    GENERATED[6],
-    DEFAULT_SCREENSHOTS_DIR,
-    DEFAULT_EXPORT_DIR,
-];
+/// The folders the tools write into a project, by their names at its top,
+/// which no agent writes. What a build or a run writes is kept out of the
+/// project, so a folder called `data` or `saves` is the person's.
+pub(super) const PROTECTED: [&str; 2] = [DEFAULT_SCREENSHOTS_DIR, DEFAULT_EXPORT_DIR];
 
 // The extension of an asset file.
 const ASSETS: &str = ".jsonl";
@@ -88,7 +78,8 @@ impl Scope {
     }
 }
 
-// Whether `path` is outside what the tools write and outside hidden entries.
+// Whether `path` is outside the folders the tools write to and outside hidden
+// entries.
 fn writable(path: &str) -> bool {
     let top = path.split('/').next().unwrap_or_default();
     let protected = PROTECTED.iter().any(|name| {
@@ -110,12 +101,14 @@ mod tests {
     #[test]
     fn asset_files_are_allowed_anywhere_but_where_the_tools_write() {
         let scope = Scope::default();
-        assert!(scope.allows("app.jsonl"));
-        assert!(scope.allows("scenes/hall.jsonl"));
+        // No build or run writes into the project, so `data` is a folder as any.
+        for path in ["app.jsonl", "scenes/hall.jsonl", "data/levels.jsonl"] {
+            assert!(scope.allows(path), "{path}");
+        }
         for path in [
             "notes.txt",
-            "data/app.jsonl",
-            "cache/1/x.jsonl",
+            "screenshots/app.jsonl",
+            "dist/1/x.jsonl",
             "cook-lock.json",
             ".claude/app.jsonl",
             "scenes/.backup/hall.jsonl",
@@ -123,7 +116,7 @@ mod tests {
         ] {
             assert!(!scope.allows(path), "{path}");
         }
-        assert_eq!(scope.allows("Cache/x.jsonl"), !FOLDS_CASE);
+        assert_eq!(scope.allows("Dist/x.jsonl"), !FOLDS_CASE);
     }
 
     #[test]
@@ -138,12 +131,12 @@ mod tests {
                 "\n",
                 r#"["StoryImport",{"source":"story/tale.txt"}]"#,
                 "\n",
-                r#"["StoryImport",{"source":"data/cooked.md"}]"#,
+                r#"["StoryImport",{"source":"dist/packed.md"}]"#,
                 "\n"
             ),
         );
         tree.write("story/tale.txt", "Once\n");
-        tree.write("data/cooked.md", "# Cooked\n");
+        tree.write("dist/packed.md", "# Packed\n");
         tree.write("story/intro.md", "# Intro\n");
         tree.write("story/other.md", "# Other\n");
         let scope = Scope::of(tree.path());

@@ -519,7 +519,8 @@ fn touched(before: &Snapshot, after: &Snapshot) -> Vec<Touched> {
 }
 
 /// What is in the folder `dir` of the project at `root`, in name order, but
-/// for hidden entries and, at the top, what the tools write.
+/// for hidden entries and, at the top, the folders the tools write to and what
+/// an earlier version's builds left there, which may be very large.
 ///
 /// # Errors
 ///
@@ -529,7 +530,12 @@ pub(super) fn authored(root: &Path, dir: &Path) -> io::Result<Vec<fs::DirEntry>>
     entries.retain(|entry| {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        !(name.starts_with('.') || dir == root && PROTECTED.contains(&name.as_ref()))
+        // A leftover stops being one once it holds a file of the person's or
+        // an agent's, so it may come into the walk during a run: its old
+        // files are then noted as any others, and nothing is lost.
+        let tools =
+            || PROTECTED.contains(&name.as_ref()) || crate::project::is_leftover(root, &name);
+        !(name.starts_with('.') || dir == root && tools())
     });
     entries.sort_by_key(fs::DirEntry::file_name);
     Ok(entries)
@@ -789,7 +795,9 @@ mod tests {
     #[test]
     fn what_the_tools_write_and_hidden_files_are_not_noted() {
         let fixture = Fixture::new();
-        fixture.project.write("data/app.blob", "b");
+        fixture.project.write("dist/app.zip", "b");
+        // What an earlier version's build left, which nothing reads.
+        fixture.project.write("data/0", "b");
         fixture.project.write("cook-lock.json", "{}");
         fixture.project.write(".git/HEAD", "ref");
         fixture.project.write("scenes/.swap", "s");

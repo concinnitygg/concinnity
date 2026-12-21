@@ -1,7 +1,6 @@
 //! Directory targets of an add: each stands for the `.jsonl` files under it.
 
 use concinnity_cook::authoring::registry::RegisteredType;
-use concinnity_host::store::paths::StateTree;
 use std::io::{Error, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 
@@ -69,7 +68,7 @@ fn files_under(root: &Path, world_path: &Path, target: &str) -> std::io::Result<
     let outputs = if root.as_os_str().is_empty() {
         project_outputs()
     } else {
-        StateTree::at(root).output_dirs().into()
+        crate::project::tree_for(root).output_dirs().into()
     };
     let mut found = data_files(&root.join(target), &outputs);
     if let Some((unreadable, e)) = found.unreadable.first() {
@@ -166,12 +165,13 @@ mod tests {
     }
 
     #[test]
-    fn the_project_directory_leaves_out_the_application_and_the_outputs() {
+    fn the_project_directory_leaves_out_the_application() {
         let tree = project();
         tree.write("lights.jsonl", "");
+        // No build writes into the project, so every folder in it is authored.
         tree.write("data/built.jsonl", "");
         add(&tree, ".", None).unwrap();
-        assert_eq!(included(&tree), ["lights.jsonl"]);
+        assert_eq!(included(&tree), ["data/built.jsonl", "lights.jsonl"]);
     }
 
     // Loading a file twice would double its entries.

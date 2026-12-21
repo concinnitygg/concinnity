@@ -2,7 +2,7 @@
 // and every file and directory name in its layout.
 
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use crate::store::links::stay_in;
 
@@ -30,8 +30,8 @@ const CACHE_DIR: &str = "cache";
 const RUNTIME_CACHE_SEGMENT: &str = "0";
 const BUILD_CACHE_SEGMENT: &str = "1";
 
-/// Every name a build or a run writes beside the authored files, in a tree that
-/// keeps its roots together: what a project's version control leaves out.
+/// Every name a build or a run writes under the tree's roots, which is beside
+/// the authored files in a tree that keeps its roots together.
 pub const GENERATED: [&str; 7] = [
     DATA_DIR,
     COOK_LOCK_FILE,
@@ -243,44 +243,6 @@ impl StateTree {
             }
         }
         Ok(())
-    }
-
-    /// Check that `dir`, the writable root an application asks for, is in the
-    /// content root, and that no link leads it or what is written there out.
-    ///
-    /// # Errors
-    ///
-    /// When it is elsewhere, its path has a `..`, a link leads out, or one
-    /// cannot be read.
-    pub fn check_home(&self, dir: &Path) -> io::Result<()> {
-        let content = if self.content.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            &self.content
-        };
-        // An absolute one may spell the root as it is or as a link to it.
-        let real = content.canonicalize().ok();
-        let home = [Some(self.content.as_path()), real.as_deref()]
-            .into_iter()
-            .flatten()
-            .find_map(|root| dir.strip_prefix(root).ok().filter(|home| !home.has_root()))
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("{} is not in {}", dir.display(), content.display()),
-                )
-            })?;
-        // Where a `..` leads can change once the folder before it is made, so
-        // what is checked now would not be what is written.
-        if home.components().any(|part| part == Component::ParentDir) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("{} has a `..`", dir.display()),
-            ));
-        }
-        GENERATED
-            .iter()
-            .try_for_each(|name| stay_in(&self.content, &home.join(name)))
     }
 
     // Without a cache root the runtime segment follows what the application
@@ -539,58 +501,5 @@ mod tests {
             let split = StateTree::at(dir.join("elsewhere")).with_writable(&root);
             assert!(split.check_generated().is_err(), "{name}");
         }
-    }
-
-    #[test]
-    fn a_home_stays_in_the_content_root() {
-        let dir = concinnity_testing::TempTree::new();
-        dir.write("arena/app.jsonl", "");
-        let root = dir.join("arena");
-        let tree = StateTree::at(&root);
-        let check =
-            |home: &Path| tree.check_home(&tree.resolve_home(home.to_str().unwrap()).unwrap());
-        for home in [
-            Path::new("state"),
-            Path::new("."),
-            Path::new("a/b"),
-            &root.join("state"),
-        ] {
-            assert!(check(home).is_ok(), "{home:?}");
-        }
-        for home in [
-            Path::new("../outside"),
-            Path::new("state/../../outside"),
-            Path::new("new/../state"),
-            &dir.join("outside"),
-            &root.join("../outside"),
-        ] {
-            assert!(check(home).is_err(), "{home:?}");
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_home_a_link_leads_out_is_refused() {
-        use std::os::unix::fs::symlink;
-
-        let dir = concinnity_testing::TempTree::new();
-        dir.write("outside/kept", "");
-        dir.write("arena/held/app.jsonl", "");
-        let root = dir.join("arena");
-        symlink("../outside", root.join("state")).unwrap();
-        symlink("../../outside", root.join("held/saves")).unwrap();
-        symlink("arena", dir.join("alias")).unwrap();
-        let tree = StateTree::at(&root);
-        for home in ["state", "state/new", "new/../state", "held", "new/../held"] {
-            assert!(tree.check_home(&root.join(home)).is_err(), "{home}");
-        }
-        assert!(tree.check_home(&root.join("new")).is_ok());
-        // The root itself may be opened through a link.
-        let linked = StateTree::at(dir.join("alias"));
-        assert!(
-            linked
-                .check_home(&root.canonicalize().unwrap().join("new"))
-                .is_ok()
-        );
     }
 }

@@ -11,8 +11,6 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use concinnity_host::store::paths::StateTree;
-
 use super::area;
 use super::claim::Claim;
 use crate::api::host::{Exit, Process, Spawned, start};
@@ -56,7 +54,7 @@ pub(super) struct Checked {
 /// the files it includes within it. Each problem once, prefixed with the file
 /// and line it is in, and each `$id` in an area that lacks its area's prefix.
 pub(super) fn check(root: &Path) -> Checked {
-    let found = data_files(root, &StateTree::at(root).output_dirs());
+    let found = data_files(root, &crate::project::tree_for(root).output_dirs());
     let name = |path: &Path| named(root, path);
     let mut problems: Vec<Problem> = found
         .unreadable

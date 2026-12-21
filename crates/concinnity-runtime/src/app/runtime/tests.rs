@@ -283,44 +283,30 @@ fn an_app_config_home_moves_only_the_writable_root() {
     );
 }
 
-// A project may be anyone's, so its world writes nowhere else. An exported app
-// may, whatever folder it names.
+// A project's host chose where its runs write, so the world's `home` moves
+// nothing there. An exported app's does.
 #[test]
-fn only_a_projects_home_must_stay_in_it() {
+fn a_home_moves_nothing_in_a_project() {
     // Starting one with a tree anchors the process-wide runtime cache.
     concinnity_testing::own_process();
     let dir = concinnity_testing::TempTree::new();
-    dir.write("arena/app.jsonl", "");
-    dir.write("outside/kept", "");
-    let tree = StateTree::at(dir.join("arena"));
-    let absolute = dir.join("outside").to_str().unwrap().to_string();
-    #[cfg(unix)]
-    std::os::unix::fs::symlink("../outside", dir.join("arena/state")).unwrap();
-    let linked = cfg!(unix).then(|| "state".to_string());
-    let homes = [absolute, "../outside".to_string()];
-    let holding = |home: &str, mut runtime: Runtime| {
+    let tree = StateTree::at(dir.join("arena")).with_writable(dir.join("kept"));
+    let holding = |mut runtime: Runtime| {
         runtime.world_mut().add_component(AppConfig {
-            home: home.to_string(),
+            home: "state".to_string(),
             max_memory_mb: 0,
             job_threads: 0,
             frame_priority: FramePriority::default(),
             headless: false,
         });
-        runtime
+        runtime.start().unwrap();
+        runtime.world().resource::<StateTree>().cloned().unwrap()
     };
-    for home in homes.into_iter().chain(linked) {
-        let refused = holding(&home, Runtime::new().in_project(tree.clone())).start();
-        assert!(
-            matches!(refused, Err(WorldError::HomeRefused { .. })),
-            "{home}"
-        );
-        holding(&home, Runtime::new().in_tree(tree.clone()))
-            .start()
-            .unwrap();
-    }
-    holding("held", Runtime::new().in_project(tree))
-        .start()
-        .unwrap();
+    assert_eq!(holding(Runtime::new().in_project(tree.clone())), tree);
+    assert_eq!(
+        holding(Runtime::new().in_tree(tree)).writable_root(),
+        dir.join("arena/state")
+    );
 }
 
 // A runtime with no tree touches no disk, and publishes nothing for the

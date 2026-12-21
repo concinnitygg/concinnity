@@ -38,7 +38,7 @@ impl Drop for OpenProject {
 
 impl Scope {
     pub(super) fn open(tree: StateTree, quiet: bool, log: SessionLog) -> io::Result<Self> {
-        tree.check_generated()?;
+        crate::project::prepare(&tree)?;
         let gpu = GpuLock::take()?;
         if !crate::log::install(quiet) {
             return Err(io::Error::other(
