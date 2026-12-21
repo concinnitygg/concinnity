@@ -1,10 +1,11 @@
-// The applications in one project folder, read again when a prompt or an upload
-// may have changed them, when a session ends, and when the user comes back to
-// the page, as they may have edited the files elsewhere.
+// The applications in one project folder, and those in its archive, read again
+// when a prompt, an upload or the page itself may have changed them, when a
+// session ends, and when the user comes back to the page, as they may have
+// edited the files elsewhere.
 
 import { useCallback, useEffect, useState } from "react";
 import { rpc } from "../api/client";
-import { appsRev, type App } from "../state/apps";
+import { appsRev, type App, type ArchivedApp } from "../state/apps";
 import { useFeed } from "../state/context";
 
 // How the home page is laid out: for a project with applications, for a new one
@@ -13,6 +14,7 @@ export type Layout = "apps" | "new" | "finding";
 
 export interface Apps {
   apps: App[];
+  archived: ArchivedApp[];
   // As of the last folder read, so switching folders moves nothing until the
   // next one's applications are known.
   layout: Layout;
@@ -21,7 +23,7 @@ export interface Apps {
 
 export function useApps(folder: string | null): Apps {
   const { state, link } = useFeed();
-  const [read, setRead] = useState<{ folder: string; apps: App[] } | null>(null);
+  const [read, setRead] = useState<{ folder: string; apps: App[]; archived: ArchivedApp[] } | null>(null);
   const [asks, setAsks] = useState(0);
   const reread = useCallback(() => setAsks((n) => n + 1), []);
   const rev = appsRev(state.runs);
@@ -35,10 +37,10 @@ export function useApps(folder: string | null): Apps {
   useEffect(() => {
     if (link !== "live" || !folder) return;
     let current = true;
-    rpc<App[]>("apps/list", { folder }).then(
-      (apps) => current && setRead({ folder, apps }),
+    Promise.all([rpc<App[]>("apps/list", { folder }), rpc<ArchivedApp[]>("apps/archived", { folder })]).then(
+      ([apps, archived]) => current && setRead({ folder, apps, archived }),
       // The cards stay as they were; the next read asks again.
-      () => current && setRead((kept) => kept ?? { folder, apps: [] }),
+      () => current && setRead((kept) => kept ?? { folder, apps: [], archived: [] }),
     );
     return () => {
       current = false;
@@ -47,6 +49,7 @@ export function useApps(folder: string | null): Apps {
 
   return {
     apps: read && read.folder === folder ? read.apps : [],
+    archived: read && read.folder === folder ? read.archived : [],
     layout: !read ? "finding" : read.apps.length > 0 ? "apps" : "new",
     reread,
   };

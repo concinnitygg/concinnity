@@ -38,3 +38,34 @@ export function baseName(path: string): string {
 export function why(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
+
+// The gap between a menu's button, the menu and the page's edge.
+const MENU_GAP = 6;
+
+// The least room from the page's edge to a menu.
+const MENU_MARGIN = 8;
+
+// Where a menu `width` wide opens by its button, in a page `pageWidth` by
+// `pageHeight`: under the button, or over it when there is more room there,
+// its right edge on the button's, held inside the page. Past the room it has,
+// it scrolls.
+export interface MenuPlace {
+  left: number;
+  side: { top?: number; bottom?: number; maxHeight: number };
+}
+
+export function placeMenu(
+  button: { top: number; bottom: number; right: number },
+  width: number,
+  pageWidth: number,
+  pageHeight: number,
+): MenuPlace {
+  const under = pageHeight - button.bottom - MENU_GAP - MENU_MARGIN;
+  const over = button.top - MENU_GAP - MENU_MARGIN;
+  const side =
+    over > under
+      ? { bottom: pageHeight - button.top + MENU_GAP, maxHeight: over }
+      : { top: button.bottom + MENU_GAP, maxHeight: under };
+  const left = Math.max(MENU_MARGIN, Math.min(button.right - width, pageWidth - width - MENU_MARGIN));
+  return { left, side };
+}
