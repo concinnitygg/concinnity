@@ -5,52 +5,57 @@ use concinnity_engine::components::cook::AppConfig;
 /// The file a first `cn add` in a directory with no application starts one in.
 pub const APP_JSONL: &str = "app.jsonl";
 
-/// The name of the application `text` declares: the `name` of its own
-/// `AppConfig` line, or the default name when the line leaves it unset. `None`
-/// when no line of `text` declares an `AppConfig`.
+/// The application a file declares: what its own `AppConfig` line says of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeclaredApp {
+    /// The line's `name`, or the default name when the line leaves it unset.
+    pub name: String,
+    /// The `preview` image the line names, as written, when it names one.
+    pub preview: Option<String>,
+}
+
+/// The application `text` declares, read from its own `AppConfig` line.
+/// `None` when no line of `text` declares an `AppConfig`.
 ///
 /// Only the file's own lines count, not what it includes, so a file that
 /// includes another application's file is not an application itself. Lines
-/// that do not parse are skipped; validating them is `check`'s job.
-pub fn declared_app_name(text: &str) -> Option<String> {
-    declared_app(text).map(|args| {
-        if args.name.is_empty() {
+/// that do not parse are skipped; validating them is `check`'s job. Only a
+/// line that spells the type's name is parsed, so a long file costs one pass
+/// over its text.
+pub fn declared_app(text: &str) -> Option<DeclaredApp> {
+    let kind = RegisteredType::AppConfig.as_str();
+    let entry = text
+        .lines()
+        .filter(|line| line.contains(kind))
+        .filter_map(|line| parse_entry(line.trim()).ok())
+        .find(|entry| entry.get("type").and_then(serde_json::Value::as_str) == Some(kind))?;
+    // Args that do not parse are the defaults.
+    let args: AppConfig = entry
+        .get("args")
+        .and_then(|args| serde_json::from_value(args.clone()).ok())
+        .unwrap_or_default();
+    let preview = args.preview.trim();
+    Some(DeclaredApp {
+        preview: (!preview.is_empty()).then(|| preview.to_string()),
+        name: if args.name.is_empty() {
             AppConfig::default().name
         } else {
             args.name
-        }
+        },
     })
-}
-
-/// The `preview` image the `AppConfig` line of `text` names, as written. `None`
-/// when no line declares an `AppConfig` or it names no preview. Reads lines as
-/// [`declared_app_name`] does.
-pub fn declared_app_preview(text: &str) -> Option<String> {
-    declared_app(text)
-        .map(|args| args.preview.trim().to_string())
-        .filter(|preview| !preview.is_empty())
-}
-
-// The args of `text`'s own `AppConfig` line, defaulted where they do not
-// parse.
-fn declared_app(text: &str) -> Option<AppConfig> {
-    text.lines()
-        .filter_map(|line| parse_entry(line.trim()).ok())
-        .find(|entry| {
-            entry.get("type").and_then(serde_json::Value::as_str)
-                == Some(RegisteredType::AppConfig.as_str())
-        })
-        .map(|entry| {
-            entry
-                .get("args")
-                .and_then(|args| serde_json::from_value(args.clone()).ok())
-                .unwrap_or_default()
-        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn declared_app_name(text: &str) -> Option<String> {
+        declared_app(text).map(|app| app.name)
+    }
+
+    fn declared_app_preview(text: &str) -> Option<String> {
+        declared_app(text)?.preview
+    }
 
     #[test]
     fn a_file_with_an_app_config_line_is_named_by_it() {
@@ -87,6 +92,24 @@ mod tests {
         let text = "{ not json\n[\"AppConfig\",{\"name\":\"Kept\"}]\n";
         assert_eq!(declared_app_name(text).as_deref(), Some("Kept"));
         assert_eq!(declared_app_name("[\"AppConfig\",{\"name\":\n"), None);
+    }
+
+    // Another entry that spells the type's name in a string, or a line that
+    // spells it and does not parse, is not the application's line.
+    #[test]
+    fn a_line_that_only_mentions_the_type_is_passed_over() {
+        let text = "[\"Note\",{\"text\":\"see the AppConfig below\",\"name\":\"No\"}]\n\
+                    // AppConfig goes here\n\
+                    [\"AppConfig\",{\"name\":\"Arena\",\"preview\":\"p.png\"}]\n";
+        assert_eq!(
+            declared_app(text),
+            Some(DeclaredApp {
+                name: "Arena".to_string(),
+                preview: Some("p.png".to_string()),
+            })
+        );
+        let mentioned = "[\"Note\",{\"text\":\"AppConfig\"}]\n{ AppConfig\n";
+        assert_eq!(declared_app(mentioned), None);
     }
 
     #[test]
