@@ -1,4 +1,4 @@
-// The latest run over the prompt bar, kept to a line or two: while it runs, how
+// The run a page shows, kept to a line or two: while it runs, how
 // it stands and its Stop, or a question with the answers it offers; once it
 // ends, how it ended with its Undo, until the user dismisses it. A run with
 // several tasks shows a card for each over the line. Its full story is kept

@@ -776,8 +776,7 @@ select:disabled {
   font-size: 12.5px;
 }
 
-/* The view: the home page or an application's own, over the prompt at the foot
-   of the page, or in the middle of a home page with no cards yet. */
+/* The view: the home page or an application's own. */
 
 .view {
   position: relative;
@@ -802,16 +801,6 @@ select:disabled {
   padding: 32px 24px;
 }
 
-/* The bar stays at the foot of the scrolling page, and what scrolls under it
-   shows through. */
-.dock {
-  position: sticky;
-  bottom: 0;
-  z-index: 5;
-  padding: 12px 24px 18px;
-  background: linear-gradient(to top, var(--bg) 30%, transparent);
-}
-
 /* The home page: its cards start at the top. */
 
 .view .stage:has(.appcards) {
@@ -822,7 +811,7 @@ select:disabled {
   max-width: 760px;
 }
 
-/* What New and "Change..." open over the page. */
+/* What New and Change open over the page. */
 .modal.is-ask {
   width: min(680px, calc(100vw - 32px));
   /* A modal dialog is held to every edge of the page, so `auto` would fill it. */
@@ -1518,10 +1507,6 @@ select:disabled {
     padding: 16px 10px;
   }
 
-  .dock {
-    padding-inline: 10px;
-  }
-
   .promptbar-folder {
     max-width: 110px;
   }
@@ -1868,15 +1853,13 @@ button.is-danger:hover:not(:disabled) {
   align-self: flex-start;
 }
 
-/* The prompt bar, with its runs over it. */
+/* The prompt bar, under the lines shown over it. */
 
 .promptbar-wrap {
   display: flex;
   flex-direction: column;
   gap: 8px;
   width: 100%;
-  max-width: 760px;
-  margin: 0 auto;
 }
 
 .promptbar {
@@ -1916,8 +1899,8 @@ button.is-danger:hover:not(:disabled) {
     0 0 0 3px var(--accent-soft);
 }
 
-/* Two glints of light along the bar's hairline border when the page first
-   loads: soft, slanted bands that start near the middle and run apart, one to
+/* Two glints of light along the bar's hairline border the first time one is
+   shown: soft, slanted bands that start near the middle and run apart, one to
    each end, at different starts and speeds. The glint layer is masked to a
    ring; the bar clips to its padding box, so the ring is the pixel just inside
    its border. Only the bands' transform and opacity change, so no frame lays

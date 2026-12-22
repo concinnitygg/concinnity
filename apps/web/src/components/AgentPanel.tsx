@@ -20,7 +20,6 @@ export function AgentPanel({
   onText,
   onSent,
   onClose,
-  eager,
   cue,
 }: {
   prompt: Prompt;
@@ -32,9 +31,7 @@ export function AgentPanel({
   onSent: () => void;
   // Close the bar, where it can be closed by itself.
   onClose?: () => void;
-  // Whether it takes the cursor as it opens, and again each time `cue`
-  // changes.
-  eager?: boolean;
+  // The bar takes the cursor again each time this changes.
   cue?: number;
 }) {
   const { agent, uploads, uploadBlocked } = prompt;
@@ -59,7 +56,6 @@ export function AgentPanel({
       uploads={uploads}
       uploadBlocked={uploadBlocked}
       onClose={onClose}
-      eager={eager}
       cue={cue}
     >
       {agent.failed && <p className="strip is-failed">{agent.failed}</p>}
