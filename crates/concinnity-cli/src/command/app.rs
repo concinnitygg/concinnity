@@ -6,8 +6,7 @@
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use concinnity_cook::authoring::registry::RegisteredType;
-use concinnity_cook::authoring::world::{declared_app_name, declared_app_preview};
+use concinnity_cook::authoring::world::declared_app;
 use concinnity_host::store::links::stay_in;
 
 use crate::command::data_files::{top_data_file, top_data_files};
@@ -40,14 +39,10 @@ pub(crate) fn app_at(root: &Path, file: &str) -> Option<App> {
 // The application the file at `path` declares.
 fn read_app(path: PathBuf) -> Option<App> {
     let text = std::fs::read_to_string(&path).ok()?;
-    // Most files are not applications, and naming the type is cheaper than
-    // parsing every line to find that out.
-    if !text.contains(RegisteredType::AppConfig.as_str()) {
-        return None;
-    }
+    let declared = declared_app(&text)?;
     Some(App {
-        name: declared_app_name(&text)?,
-        preview: declared_app_preview(&text),
+        name: declared.name,
+        preview: declared.preview,
         path,
     })
 }

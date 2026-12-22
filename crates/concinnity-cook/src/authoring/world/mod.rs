@@ -12,7 +12,7 @@ mod io;
 mod line;
 mod source;
 
-pub use app::{APP_JSONL, declared_app_name, declared_app_preview};
+pub use app::{APP_JSONL, DeclaredApp, declared_app};
 pub use entry_check::entry_errors;
 pub use identity::{
     ID_KEY, anonymous_label, args_with_id, args_without_id, entry_handle, entry_handles, entry_id,
