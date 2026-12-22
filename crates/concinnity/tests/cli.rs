@@ -13,13 +13,16 @@
 //! Only the non-engine paths are driven here; `cn run` and `cn bench` stand up
 //! a renderer + window and are verified by screenshot probes instead.
 
+mod server_support;
+
 use concinnity_core::math::SaturatingFrom;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+
+use server_support::{homed, served};
 
 // Path to the freshly built binary, provided by Cargo to integration tests.
 const BIN: &str = env!("CARGO_BIN_EXE_cn");
@@ -271,11 +274,6 @@ fn per_user(dir: &Path) -> [(&'static str, PathBuf); 4] {
     homed(&dir.join(HOME))
 }
 
-// Every per-user folder a platform names, with `home` the home directory.
-fn homed(home: &Path) -> [(&'static str, PathBuf); 4] {
-    ["HOME", "XDG_DATA_HOME", "USERPROFILE", "LOCALAPPDATA"].map(|key| (key, home.to_path_buf()))
-}
-
 // Drive `cn mcp --standalone` over stdin in `project`, one JSON-RPC message per
 // line, and collect its replies by id. Every line it prints must be one.
 fn mcp(project: &Project, args: &[&str], messages: &[&str]) -> BTreeMap<u64, Value> {
@@ -394,16 +392,7 @@ impl Drop for Server {
 // Post `body` to `/mcp` at `address` with the extra header `fields`, and return
 // the response.
 fn post(address: &str, fields: &str, body: &str) -> String {
-    let mut stream = TcpStream::connect(address).expect("listening");
-    write!(
-        stream,
-        "POST /mcp HTTP/1.1\r\nHost: {address}\r\n{fields}Content-Length: {}\r\n\r\n{body}",
-        body.len()
-    )
-    .expect("sent");
-    let mut response = String::new();
-    stream.read_to_string(&mut response).expect("a response");
-    response
+    server_support::post(address, "/mcp", fields, body).expect("a response")
 }
 
 // The token the running server recorded for its clients, in the tool's folder
@@ -435,19 +424,9 @@ fn a_server_serves_its_token_holders_and_is_found_by_the_next_command() {
     };
     let mut server = Server(start(project.dir.path(), &["serve", "--port", "0"]));
     let mut out = BufReader::new(server.0.stdout.take().expect("piped stdout")).lines();
-    let page = out
-        .find_map(|line| {
-            let line = line.expect("an output line");
-            Some(
-                line.split_once("http://")?
-                    .1
-                    .split_whitespace()
-                    .next()?
-                    .to_string(),
-            )
-        })
-        .expect("the server prints its page");
-    let (address, page_token) = page.split_once("/#t=").expect("the page carries its token");
+    let printed = out.by_ref().map(|line| line.expect("an output line"));
+    let (address, page_token) = served(printed).expect("the server prints its page");
+    let address = address.as_str();
     let token = recorded_token(project.dir.path());
     assert_ne!(token, page_token);
 
