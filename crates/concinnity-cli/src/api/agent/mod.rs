@@ -67,7 +67,7 @@ use super::feed::{Event, Feed, now};
 use super::host::projects::Projects;
 use super::transport::server::Server;
 use crate::command::WebRole;
-use crate::project::{ASSETS_DIR, assets_of};
+use crate::project::{assets_name, assets_of};
 use crate::settings::{ToolSettings, unblank};
 use claim::{Ask, Claim, Claims};
 use history::{History, project_dir};
@@ -576,11 +576,12 @@ impl Agents {
         let decisions = history.decisions();
         // Where its agents work: a new project is given the folder now.
         // Its real path, as the paths an agent's program gives are real ones.
-        let root = assets_of(folder);
-        let root = stay_in(folder, Path::new(ASSETS_DIR))
+        let name = assets_name(folder).map_err(|e| e.to_string())?;
+        let root = folder.join(&name);
+        let root = stay_in(folder, Path::new(&name))
             .and_then(|()| std::fs::create_dir_all(&root))
             .and_then(|()| root.canonicalize())
-            .map_err(|e| format!("the project's {ASSETS_DIR} folder could not be made: {e}"))?;
+            .map_err(|e| format!("the project's {name} folder could not be made: {e}"))?;
         let scope = Scope::of(&root);
         let grant = {
             let agents = self.clone();
@@ -698,8 +699,9 @@ impl Agents {
         let dir = project_dir(store, &folder);
         let history = History::at(dir.clone());
         let kept = history.find(&run).ok_or("no such run")?;
+        let assets = assets_of(&folder).map_err(|e| e.to_string())?;
         let restored = Journal::at(dir)
-            .undo(&run, &assets_of(&folder))
+            .undo(&run, &assets)
             .map_err(|e| e.to_string())?;
         let mut undone = kept.undone();
         undone.note_previews(&folder);
@@ -1111,7 +1113,7 @@ mod tests {
         let dir = project_dir(fixture.store.path(), &folder);
         let journal = Journal::at(dir.clone());
         let scope = Scope::default();
-        let assets = assets_of(&folder);
+        let assets = assets_of(&folder).unwrap();
         std::fs::create_dir_all(&assets).unwrap();
         let before = journal.snapshot(&assets, &scope).unwrap();
         fixture.project.write("assets/scene.jsonl", "[]\n");
@@ -1377,7 +1379,7 @@ mod tests {
         let (events, _received) = channel();
         let run = |folder: PathBuf| Live {
             id: "8".into(),
-            assets: assets_of(&folder),
+            assets: assets_of(&folder).unwrap(),
             folder,
             stopping: Arc::default(),
             files: Files::Own,

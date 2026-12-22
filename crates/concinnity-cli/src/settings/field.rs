@@ -24,6 +24,9 @@ pub(crate) enum FieldKind {
     Choice { options: &'static [Choice] },
     /// A folder, relative to the project.
     Folder,
+    /// The name of a folder at the top of the project: one plain name, no
+    /// path.
+    FolderName,
     /// Where each agent program is, which the form lists from the programs
     /// the server knows.
     Programs,
@@ -90,6 +93,9 @@ pub(crate) enum Scope {
     /// The person's, and a project's over it, which lowers a limit but never
     /// raises it.
     Project,
+    /// A project's alone: it says what the project is, so everyone who has
+    /// the project reads the same, whatever their own settings hold.
+    ProjectOnly,
 }
 
 /// How a setting meets what an app or a command asks for itself.
@@ -166,6 +172,11 @@ impl Field {
                     names.join(", ")
                 ))
             }
+            FieldKind::FolderName => match value.as_str() {
+                Some(folder) => super::folder::plain(folder)
+                    .map_err(|why| format!("{name} must be one folder name, and {folder} {why}")),
+                None => Ok(()),
+            },
             _ => Ok(()),
         }
     }

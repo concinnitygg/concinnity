@@ -55,6 +55,8 @@ impl ToolSettings {
         let text = std::fs::read_to_string(path).map_err(|e| at(path, &e))?;
         let mut settings: Self = serde_json::from_str(&text).map_err(|e| at(path, &e))?;
         settings.adopt_earlier();
+        // A project's alone to set, so one here is ignored, whatever it holds.
+        settings.assets_dir = None;
         Ok(settings)
     }
 

@@ -37,15 +37,24 @@ sets.
 
 ## What a project can set
 
-A project's file can set only the keys whose scope below is "User, project":
+A project's file can set only the keys whose scope below names the project:
 how its apps run and where their files go. Every other key is yours alone. A
 project you cloned can't raise what its agents spend, pick the programs that
 run, or install tools on your machine.
 
 - A user-only key in a project's file is ignored. The tool prints a warning that
   names the file and the key, and the page shows it.
+- A key whose scope is "Project" says what the project is, so only its file
+  sets it, and it is ignored in yours.
 - A project can lower a limit but never raise it. If it asks for more than your
   own limit, or for none, yours is used and the page says so.
+- `assets_dir` is one folder name at the top of the project: not a path, not
+  hidden, not a name the tools write under such as `data` or `cache`, and not
+  the screenshots or export folder. Changing it moves no files: the tools read
+  the folder it names from then on. A file that names no usable folder stops
+  every command that works on the project until it is fixed; `cn serve`,
+  `cn mcp`, `cn docs`, `cn install-skill`, `cn vendor`, `cn update` and
+  `cn version` warn and run with no project opened.
 - Folders must be inside the project. A file that names one outside it is an
   error, and so is using one that a link leads outside, the default folders
   included. To write elsewhere, name the folder on the command line: `--out` for
@@ -80,6 +89,7 @@ the app's own settings menu.
 | `open_browser` | boolean | `true` |  | User | Yes | Open the server's page when a bare `cn` starts the server. |
 | `theme` | `"system"`, `"light"`, `"dark"` | `"system"` |  | User | Yes | How the server's page looks. |
 | `write_gitignore` | boolean | `true` |  | User | Yes | Write a `.gitignore` for the screenshots and export folders when `cn add`, an upload or an agent starts an application in a folder that has none. |
+| `assets_dir` | string, one folder name | Unset: `assets` |  | Project | Yes | The folder at the top of the project that holds its `.jsonl` files and the files they name. Changing it moves no files. |
 | `projects` | array of strings | `[]` |  | User | No | The project folders sessions may open, beside the one the server started in. The page adds and removes them. |
 
 ## Agent

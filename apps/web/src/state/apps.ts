@@ -140,6 +140,10 @@ export function missingNote(component: string, downloading: boolean): string {
   return downloading ? `Installing the ${tool}` : `The ${tool} isn't installed`;
 }
 
+// The window event that says a project's applications may be at other paths
+// now, as when its settings name another assets folder.
+export const APPS_MOVED = "concinnity:apps-moved";
+
 // Changes whenever a prompt's run may have added or removed an application.
 export function appsRev(runs: Record<string, RunView>): string {
   return Object.values(runs)

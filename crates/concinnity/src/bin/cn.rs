@@ -18,10 +18,23 @@ fn main() -> std::process::ExitCode {
     // report written from here on lands with the project's outputs, not nowhere,
     // and handed to the dev library, which builds and runs against it.
     let folder = project_folder();
-    let tree = concinnity_cli::project::tree_for(&folder);
+    // A project whose settings cannot be used is not guessed at: they name
+    // the folder its content is in. A command that opens no project runs
+    // without one, as in the home directory.
+    let (tree, usable) = match concinnity_cli::project::tree_for(&folder) {
+        Ok(tree) => (tree, true),
+        Err(e) if invocation.opens_project() => {
+            eprintln!("Error: {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+        Err(e) => {
+            eprintln!("Warning: {e}; no project is opened here");
+            (concinnity_cli::project::tree_apart(&folder), false)
+        }
+    };
     // The home directory is no project: a server started there has none until
     // the person opens one, and every command that needs one has refused.
-    let project = !concinnity_cli::project::is_home(&folder);
+    let project = usable && !concinnity_cli::project::is_home(&folder);
     // A project whose links lead what it generates elsewhere gets no report.
     let crash_log = (project && tree.check_generated().is_ok()).then(|| tree.crash_log_path());
     player::install_crash_hooks(crash_log.as_deref());
@@ -79,7 +92,7 @@ mod tests {
     fn no_output_lands_in_the_working_directory() {
         let home = concinnity_testing::TempTree::new();
         concinnity_cli::keep_tool_files_in(home.path());
-        let tree = concinnity_cli::project::tree_for(&super::project_folder());
+        let tree = concinnity_cli::project::tree_for(&super::project_folder()).unwrap();
         let (root, outputs) = (tree.content_root(), tree.build_root());
 
         assert!(root.is_absolute(), "{root:?} should be anchored to the cwd");

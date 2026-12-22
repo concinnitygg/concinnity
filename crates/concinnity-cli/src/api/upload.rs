@@ -23,7 +23,7 @@ use super::host::projects::Projects;
 use crate::authoring::validate;
 use crate::command::{add_to_project, app_file};
 use crate::http::{Head, decode_field, write_head};
-use crate::project::{ASSETS_DIR, assets_of};
+use crate::project::{assets_name, assets_of};
 
 /// The path the page uploads a file at.
 pub(in crate::api) const UPLOAD_PATH: &str = "/upload";
@@ -130,9 +130,11 @@ impl Upload {
         input: &mut R,
         ignore: Option<&[String]>,
     ) -> Result<Vec<String>, Refused> {
-        let assets = assets_of(&self.folder);
+        // Read once, so the folder checked is the folder written.
+        let name = assets_name(&self.folder).map_err(|e| Refused::new(422, e.to_string()))?;
+        let assets = self.folder.join(&name);
         let made = !assets.exists();
-        let received = self.receive_into(&assets, input, ignore);
+        let received = self.receive_into(&name, &assets, input, ignore);
         if made && received.is_err() {
             // Only an empty one goes, so nothing a person put there does.
             drop(fs::remove_dir(&assets));
@@ -144,6 +146,7 @@ impl Upload {
     // which it makes when it is not there.
     fn receive_into<R: Read>(
         &self,
+        name: &str,
         assets: &Path,
         input: &mut R,
         ignore: Option<&[String]>,
@@ -170,9 +173,9 @@ impl Upload {
             Refused::new(status, why)
         };
         // A new project is given the folder with its first file.
-        stay_in(&self.folder, Path::new(ASSETS_DIR))
+        stay_in(&self.folder, Path::new(name))
             .and_then(|()| fs::create_dir_all(assets))
-            .map_err(|e| Refused::new(500, format!("the {ASSETS_DIR} folder: {e}")))?;
+            .map_err(|e| Refused::new(500, format!("the {name} folder: {e}")))?;
         let written = write_body(input, self.length, &staged)
             .map_err(|e| failed(400, format!("{} did not arrive whole: {e}", self.name)))?;
         if written != self.length {
@@ -254,13 +257,17 @@ impl Checked {
     fn of(root: &Path) -> Option<Self> {
         let path = app_file(root).ok()?;
         let text = fs::read_to_string(&path).ok()?;
-        validate(&path, Some(&assets_of(root))).ok()?.ok()?;
+        validate(&path, Some(&assets_of(root).ok()?)).ok()?.ok()?;
         Some(Self { path, text })
     }
 
     // What fails check in the application now, if anything does.
     fn broken_by(&self, root: &Path) -> Option<String> {
-        match validate(&self.path, Some(&assets_of(root))) {
+        let assets = match assets_of(root) {
+            Ok(assets) => assets,
+            Err(e) => return Some(e.to_string()),
+        };
+        match validate(&self.path, Some(&assets)) {
             Ok(Ok(_)) => None,
             Ok(Err(errors)) => Some(
                 errors
@@ -324,8 +331,7 @@ pub(in crate::api) fn serve<R: BufRead, W: Write>(
     let received = match busy {
         Some(why) => Err(Refused::new(409, why)),
         None => Upload::of(head, projects).and_then(|upload| {
-            // Only an application this starts is given a `.gitignore`, so
-            // a project whose settings do not read still takes files.
+            // Only an application this starts is given a `.gitignore`.
             let starts = app_file(&upload.folder).is_ok_and(|app| !app.exists());
             let ignore = if starts {
                 settings
@@ -362,7 +368,7 @@ pub(in crate::api) fn clashes(projects: &Projects, params: &Value) -> Result<Val
     if !projects.admits(folder) {
         return Err("that folder is not a project the server knows".to_string());
     }
-    let assets = assets_of(folder);
+    let assets = assets_of(folder).map_err(|e| e.to_string())?;
     let mut clashes = Vec::new();
     let mut refused = serde_json::Map::new();
     let mut skipped = serde_json::Map::new();
@@ -398,24 +404,10 @@ fn plain_name(name: &str) -> Result<String, String> {
     if name.starts_with('.') {
         return refuse("hidden files are not uploaded");
     }
-    if name.ends_with([' ', '.']) || reserved(name) {
+    if name.ends_with([' ', '.']) || crate::settings::reserved(name) {
         return refuse("not a name every system takes");
     }
     Ok(name.to_string())
-}
-
-// Whether Windows reserves `name`, whatever its extension.
-fn reserved(name: &str) -> bool {
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_uppercase();
-    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || ["COM", "LPT"].iter().any(|device| {
-            stem.strip_prefix(device)
-                .is_some_and(|n| n.len() == 1 && n.bytes().all(|b| b.is_ascii_digit()))
-        })
 }
 
 // Copy `length` bytes of `input` to a new file at `path`, returning how many
@@ -478,7 +470,7 @@ mod tests {
 
         // Where the project's files, an upload among them, are.
         fn assets(&self) -> PathBuf {
-            assets_of(&self.folder())
+            assets_of(&self.folder()).unwrap()
         }
 
         // Upload `body` as `name`, returning the status and the answer.
@@ -583,14 +575,15 @@ mod tests {
         );
     }
 
+    // The settings name the folder an upload lands in, so one that cannot be
+    // read lands nowhere.
     #[test]
-    fn settings_that_do_not_read_stop_only_an_upload_that_starts_an_application() {
+    fn settings_that_do_not_read_stop_an_upload() {
         let fixture = Fixture::new();
         fixture.tree.write("lamp/.concinnity/settings.json", "{");
-        assert_eq!(fixture.upload("intro.txt", "Hello", false).0, 200);
-        fs::remove_file(fixture.assets().join("app.jsonl")).unwrap();
-        assert_eq!(fixture.upload("more.txt", "Hello", false).0, 422);
-        assert_eq!(fixture.left(), ["intro.txt"]);
+        let (status, answer) = fixture.upload("intro.txt", "Hello", false);
+        assert_eq!(status, 422, "{answer}");
+        assert!(!fixture.folder().join("assets/intro.txt").exists());
     }
 
     #[test]

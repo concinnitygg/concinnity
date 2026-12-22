@@ -49,11 +49,12 @@ use gate::{FrameGate, GateHook};
 /// made ready first, as the open does: settings an earlier version kept in the
 /// project are there by then. A project the open would refuse has none read.
 pub(crate) fn graphics_api(spec: &SessionSpec) -> Platform {
-    let tree = crate::project::tree_for(&spec.project);
-    let ready = crate::project::prepare(&tree).is_ok();
+    let tree = crate::project::tree_for(&spec.project)
+        .ok()
+        .filter(|tree| crate::project::prepare(tree).is_ok());
     concinnity_runtime::platform::planned(
         spec.launch.graphics_api,
-        ready.then_some(&tree),
+        tree.as_ref(),
         spec.preferences.graphics_api,
     )
 }
@@ -104,7 +105,7 @@ impl Session {
     /// [`open`](Self::open), reporting the cook's stages to `status`.
     pub(crate) fn open_reporting(spec: SessionSpec, status: &Reporter) -> io::Result<Self> {
         let log = SessionLog::default();
-        let tree = crate::project::tree_for(&spec.project);
+        let tree = crate::project::tree_for(&spec.project)?;
         let scope = app::Scope::open(tree.clone(), spec.launch.quiet, log.clone())?;
 
         let api = ApiHook::new();

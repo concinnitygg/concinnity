@@ -17,6 +17,8 @@ export type FieldKind =
   | { type: "limit"; unit: string }
   | { type: "choice"; options: { value: string; label: string }[] }
   | { type: "folder" }
+  // One folder name, no path.
+  | { type: "folder_name" }
   // Where each agent program is, by its id.
   | { type: "programs" };
 
@@ -31,8 +33,8 @@ export interface Field {
   // Whether a running server takes a change at once.
   live: boolean;
   tab: string;
-  // Whether a project can set its own.
-  scope: "user" | "project";
+  // Whether a project can set its own, or it alone sets it.
+  scope: "user" | "project" | "project_only";
   // Whether it is the tool's own, or what apps get when they do not choose,
   // or the most they get.
   role: "own" | "default" | "limit";

@@ -30,6 +30,9 @@ use settings::LiveSettings;
 // What shows the person a folder dialog and says what they picked.
 type Picker = Box<dyn Fn() -> Picked + Send + Sync>;
 
+// The setting that names a project's assets folder.
+const ASSETS_DIR_KEY: &str = "assets_dir";
+
 // The scope of the person's own settings, beside a project's folder.
 const ALL_PROJECTS: &str = "all";
 
@@ -106,9 +109,26 @@ impl Console {
             names => serde_json::from_value(names.clone()).map_err(|e| e.to_string())?,
         };
         if let Some(folder) = self.scope(params)? {
-            return self
-                .settings
-                .change_project(&folder, &params["values"], &reset);
+            let change = || {
+                self.settings
+                    .change_project(&folder, &params["values"], &reset)
+            };
+            // What a run or an open session works in is the folder it started
+            // with, so the name changes only while neither is there.
+            let renames = params["values"].get(ASSETS_DIR_KEY).is_some()
+                || reset.iter().any(|name| name == ASSETS_DIR_KEY);
+            if !renames {
+                return change();
+            }
+            return self.agents.between_runs(&folder, || {
+                if self.session_open_in(&folder)? {
+                    return Err(
+                        "a session of this project is open; close it to change its assets folder"
+                            .to_string(),
+                    );
+                }
+                change()
+            });
         }
         if !reset.is_empty() {
             return Err("only a project's settings are reset".to_string());
@@ -124,6 +144,22 @@ impl Console {
             "values": serde_json::to_value(&settings).map_err(|e| e.to_string())?,
             "inactive": inactive,
         }))
+    }
+
+    // Whether the open session is of the project at `folder`.
+    //
+    // # Errors
+    //
+    // When the session's status cannot be read, so it may be.
+    fn session_open_in(&self, folder: &Path) -> Result<bool, String> {
+        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let status = self
+            .agents
+            .sessions()
+            .ask("session-status", json!({}))
+            .map_err(|e| format!("whether a session of this project is open is not known: {e}"))?;
+        Ok(status["open"] == true
+            && status["project"].as_str().map(|path| real(Path::new(path))) == Some(real(folder)))
     }
 
     // Take one folder out of the settings' projects, as they are now, so
@@ -263,8 +299,14 @@ fn folders(projects: &Projects) -> Value {
 mod tests {
     use concinnity_testing::TempTree;
 
+    use std::sync::Mutex;
+
+    use serde_json::Map;
+
     use super::super::agent::sessions::Sessions;
     use super::*;
+    use crate::api::transport::server::{Executor, Reply};
+    use crate::api::transport::tools::call_result;
     use crate::settings::{FILE, ToolSettings};
 
     struct Fixture {
@@ -277,8 +319,36 @@ mod tests {
         kept(true)
     }
 
+    // A session host that answers `session-status` with what it was last set
+    // to, and fails until then.
+    #[derive(Clone)]
+    struct Status(Arc<Mutex<Result<Value, String>>>);
+
+    impl Default for Status {
+        fn default() -> Self {
+            Self(Arc::new(Mutex::new(Err("no answer".to_string()))))
+        }
+    }
+
+    impl Status {
+        fn set(&self, status: Result<Value, String>) {
+            *self.0.lock().unwrap() = status;
+        }
+    }
+
+    impl Executor for Status {
+        fn call(&self, _: &str, _: Map<String, Value>, reply: Reply) {
+            reply.send(call_result(self.0.lock().unwrap().clone()));
+        }
+    }
+
     // A console whose settings are kept in a file when `kept`.
     fn kept(kept: bool) -> Fixture {
+        hosted(kept, Sessions::none())
+    }
+
+    // That console, with `sessions` as its session host.
+    fn hosted(kept: bool, sessions: Sessions) -> Fixture {
         let dir = TempTree::new();
         dir.write("home/app.jsonl", b"");
         dir.write("arena/app.jsonl", b"");
@@ -293,7 +363,7 @@ mod tests {
             projects.clone(),
             0,
             None,
-            Sessions::none(),
+            sessions,
         );
         let mut console = Console::new(settings, projects, feed.clone(), dir.join("home"), agents);
         console.home = Some(dir.join("person").canonicalize().unwrap());
@@ -391,6 +461,37 @@ mod tests {
         assert_eq!(fixture.kinds(), [r#""settings""#]);
         let refused = fixture.ask("settings/set", &json!({ "values": { "mcp": "no" } }));
         assert!(refused.is_err());
+    }
+
+    // A run or an upload works in the folder it started with, so the name
+    // waits for it; the project's other settings do not.
+    #[test]
+    fn the_assets_folder_is_not_renamed_under_work_in_the_project() {
+        let status = Status::default();
+        let fixture = hosted(true, Sessions::new(status.clone(), status.clone()));
+        let home = fixture.dir.join("home").to_string_lossy().into_owned();
+        let rename = json!({ "scope": home, "values": { "assets_dir": "content" } });
+        let other = json!({ "scope": home, "values": { "hud": false } });
+
+        // A status that cannot be read may be of a session open here.
+        let refused = fixture.ask("settings/set", &rename).unwrap_err();
+        assert!(refused.contains("not known"), "{refused}");
+        status.set(Ok(json!({ "open": true, "project": home })));
+        let refused = fixture.ask("settings/set", &rename).unwrap_err();
+        assert!(refused.contains("close it"), "{refused}");
+        assert!(fixture.ask("settings/set", &other).is_ok());
+
+        // A session of another project holds nothing here.
+        let arena = fixture.dir.join("arena");
+        status.set(Ok(json!({ "open": true, "project": arena })));
+        let upload = fixture.console.agents.uploading().unwrap();
+        assert!(fixture.ask("settings/set", &rename).is_err());
+        drop(upload);
+        let set = fixture.ask("settings/set", &rename).unwrap();
+        assert_eq!(set["values"]["assets_dir"], "content");
+        status.set(Ok(json!({ "open": false })));
+        let reset = json!({ "scope": home, "reset": ["assets_dir"] });
+        assert!(fixture.ask("settings/set", &reset).is_ok());
     }
 
     #[test]

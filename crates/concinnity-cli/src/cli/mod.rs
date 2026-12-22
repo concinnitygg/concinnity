@@ -92,6 +92,11 @@ impl Invocation {
         }
     }
 
+    /// Whether the command works on the project in the folder it runs in.
+    pub fn opens_project(&self) -> bool {
+        self.cli.command.opens_project()
+    }
+
     /// Run the command the arguments named, against the `tree` of the project
     /// it was run in.
     ///

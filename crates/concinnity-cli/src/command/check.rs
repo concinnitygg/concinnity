@@ -21,7 +21,7 @@ pub(crate) fn check(json_path: Option<&str>) -> std::io::Result<()> {
             let root = crate::project::content_root();
             check_at_path(&path, root.as_deref(), &path.display().to_string())
         }
-        None => check_tree(Path::new(crate::project::ASSETS_DIR)),
+        None => check_tree(Path::new(&crate::project::assets_name(Path::new("."))?)),
     }
 }
 

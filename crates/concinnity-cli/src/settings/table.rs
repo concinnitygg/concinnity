@@ -93,6 +93,13 @@ settings! {
     "Write a `.gitignore` for the screenshots and export folders when `cn add`, an upload or an agent starts an application in a folder that has none." {
         label: "Write .gitignore",
     }
+    assets_dir: Option<String> = None,
+    "The folder at the top of the project that holds its `.jsonl` files and the files they name. Changing it moves no files." {
+        label: "Assets folder",
+        kind: FieldKind::FolderName,
+        unset: super::DEFAULT_ASSETS_DIR,
+        scope: Scope::ProjectOnly,
+    }
     agents: BTreeMap<String, AgentSettings> = BTreeMap::new(),
     "Where each agent program is. Leave one empty to look on `PATH` and where its installer puts it." {
         label: "Agent programs",

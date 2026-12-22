@@ -23,11 +23,16 @@ use concinnity_engine::launch::{DEFAULT_SCREENSHOTS_DIR, LaunchArgs, Preferences
 
 pub(crate) use field::{Field, FieldKind, Role, Scope, Tab};
 pub(crate) use file::{FILE, kept_at};
-pub(crate) use project::ProjectSettings;
+pub(crate) use folder::reserved;
+pub(crate) use project::{ProjectSettings, assets_dir_in};
 pub(crate) use schema::{SCHEMA_URL, render as render_schema};
 pub(crate) use table::{FIELDS, ToolSettings};
 
 use crate::cli::DEFAULT_EXPORT_DIR;
+
+/// The folder of a project that holds what a person authors, unless the
+/// project's settings name another.
+pub(crate) const DEFAULT_ASSETS_DIR: &str = "assets";
 
 /// The port the server listens on unless something names another.
 pub(crate) const DEFAULT_PORT: u16 = 8777;
@@ -89,6 +94,7 @@ impl ToolSettings {
     pub(crate) fn check(&mut self) -> Result<(), String> {
         for text in [
             &mut self.agent,
+            &mut self.assets_dir,
             &mut self.screenshots_dir,
             &mut self.export_dir,
         ] {
@@ -107,6 +113,29 @@ impl ToolSettings {
             field
                 .check(&values[field.name])
                 .map_err(|e| format!("{FILE}: {e}"))?;
+        }
+        self.check_assets_apart()
+    }
+
+    // Check that neither folder the tools write to in a project is its assets
+    // folder, whose names differ only by case on some file systems.
+    fn check_assets_apart(&self) -> Result<(), String> {
+        let assets = self.assets_dir.as_deref().unwrap_or(DEFAULT_ASSETS_DIR);
+        for (name, folder) in [
+            ("screenshots_dir", self.screenshots_folder_named()),
+            ("export_dir", self.export_folder_named()),
+        ] {
+            let same = Path::new(&folder)
+                .components()
+                .filter(|part| !matches!(part, std::path::Component::CurDir))
+                .map(|part| part.as_os_str().to_string_lossy().to_lowercase())
+                .eq([assets.to_lowercase()]);
+            if same {
+                return Err(format!(
+                    "{FILE}: {name} is the assets folder, {assets}; what is written there \
+                     would be read as the project's content"
+                ));
+            }
         }
         Ok(())
     }

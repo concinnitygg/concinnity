@@ -14,7 +14,7 @@
 //! So the session holds it, and the `cn` binary [`open`]s it once at
 //! startup from whatever directory it decided the project lives in.
 //! [`tree_for`] is the one place a project folder becomes a tree: its content
-//! root is the folder's [`ASSETS_DIR`], the only place authored content is
+//! root is the folder's assets folder ([`assets_of`]), the only place authored content is
 //! looked for, and its builds and runs write to a folder of the project's own
 //! in the tool's per-user folder. What belongs to the project rather than its
 //! content (its `.concinnity/`, its `.gitignore`, its screenshots and exports)
@@ -26,21 +26,46 @@ use std::sync::{Mutex, OnceLock};
 
 mod outputs;
 
-pub use outputs::tree_for;
+pub use outputs::{tree_apart, tree_for};
 
-/// The folder of a project that holds what a person authors: its `.jsonl`
-/// files and the files they name. Nothing outside it is content.
-pub const ASSETS_DIR: &str = "assets";
+/// The name of the folder of a project that holds what a person authors,
+/// its `.jsonl` files and the files they name, unless the project's settings
+/// name another. Nothing outside that folder is content.
+pub const ASSETS_DIR: &str = crate::settings::DEFAULT_ASSETS_DIR;
+
+/// The name of the assets folder of the project in `folder`: the one its
+/// `assets_dir` setting names, else [`ASSETS_DIR`]. Every path into a
+/// project's content starts from here.
+///
+/// # Errors
+///
+/// When the project's settings file cannot be read or used: nothing is read
+/// from a folder the project may not mean.
+pub fn assets_name(folder: &Path) -> std::io::Result<String> {
+    // The home directory's `.concinnity` is the tool's own, and no project's.
+    if is_home(folder) {
+        return Ok(ASSETS_DIR.to_string());
+    }
+    crate::settings::assets_dir_in(folder)
+}
 
 /// The assets folder of the project in `folder`: its content root.
-pub fn assets_of(folder: &Path) -> PathBuf {
-    folder.join(ASSETS_DIR)
+///
+/// # Errors
+///
+/// As [`assets_name`].
+pub fn assets_of(folder: &Path) -> std::io::Result<PathBuf> {
+    Ok(folder.join(assets_name(folder)?))
 }
+
+/// The folder among a project's outputs that the worlds previewing an agent's
+/// work are written to.
+pub(crate) const PREVIEW_DIR: &str = "preview";
 
 /// The folder the worlds that preview an agent's work are written to, for the
 /// project in `folder`: one among what the tools write for it.
 pub(crate) fn previews_of(folder: &Path) -> PathBuf {
-    tree_for(folder).writable_root().join("preview")
+    outputs::outputs_of(folder).join(PREVIEW_DIR)
 }
 
 /// Check that no link leads the preview folder `previews` of the project in
@@ -84,7 +109,7 @@ pub fn open(tree: StateTree) {
 /// [`open`] the project in `folder` with the tree [`tree_for`] gives it.
 #[cfg(test)]
 pub(crate) fn open_at(folder: &Path) {
-    open(tree_for(folder));
+    open(tree_for(folder).expect("the project's settings"));
 }
 
 /// Check a project's `tree` and make it ready, before a build or a run writes
@@ -224,7 +249,7 @@ mod tests {
 
         assert_eq!(folder(), None);
 
-        let assets = assets_of(dir.path());
+        let assets = assets_of(dir.path()).unwrap();
         open(
             StateTree::at(&assets)
                 .with_project(dir.path())

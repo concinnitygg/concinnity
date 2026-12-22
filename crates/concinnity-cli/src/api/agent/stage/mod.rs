@@ -59,7 +59,7 @@ pub(super) struct Stage {
 /// When the task holds nothing that can be opened, or a file cannot be read or
 /// written.
 pub(super) fn prepare(folder: &Path, claim: &Claim) -> Result<Stage, String> {
-    let root = &crate::project::assets_of(folder);
+    let root = &crate::project::assets_of(folder).map_err(|e| e.to_string())?;
     let areas = areas(root, claim);
     if areas.is_empty() {
         // Areas since taken back leave nothing of the task's to show.
@@ -88,7 +88,7 @@ pub(super) fn prepare(folder: &Path, claim: &Claim) -> Result<Stage, String> {
 ///
 /// When a file cannot be read or written.
 pub(super) fn refresh(folder: &Path, claim: &Claim) -> io::Result<()> {
-    let root = &crate::project::assets_of(folder);
+    let root = &crate::project::assets_of(folder)?;
     let areas = areas(root, claim);
     let file = path(folder, &areas);
     if areas.is_empty() || !file.exists() {
@@ -100,8 +100,8 @@ pub(super) fn refresh(folder: &Path, claim: &Claim) -> io::Result<()> {
 /// Whether a task holding `claim` has an area to preview in the project in
 /// `folder`.
 pub(super) fn previews(folder: &Path, claim: &Claim) -> bool {
-    let root = crate::project::assets_of(folder);
-    claim.areas.iter().any(|area| area::exists(&root, area))
+    crate::project::assets_of(folder)
+        .is_ok_and(|root| claim.areas.iter().any(|area| area::exists(&root, area)))
 }
 
 // The areas `claim` holds that are there now.
