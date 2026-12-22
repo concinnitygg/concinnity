@@ -11,11 +11,11 @@ use concinnity_host::store::links::stay_in;
 use concinnity_host::store::source::LIBRARY_MARKER;
 use serde_json::{Map, Value};
 
-use super::ToolSettings;
 use super::field::{Field, FieldKind, Role, Scope};
 use super::file::{FILE, at, linked};
 use super::folder::stays;
 use super::table::{FIELDS, field};
+use super::{DEFAULT_ASSETS_DIR, ToolSettings, unblank};
 
 // The key an editor reads the file's schema from, which is no setting.
 const SCHEMA_KEY: &str = "$schema";
@@ -46,7 +46,7 @@ impl ProjectSettings {
             known(key)
                 .and_then(|field| match field.scope {
                     Scope::User => Ok(()),
-                    Scope::Project => contained(field, value),
+                    Scope::Project | Scope::ProjectOnly => contained(field, value),
                 })
                 .map_err(|e| at(&path, &e))?;
         }
@@ -60,13 +60,13 @@ impl ProjectSettings {
 
     /// The settings the project sets.
     pub(crate) fn overridden(&self) -> Vec<&str> {
-        self.holding(Scope::Project)
+        self.holding(|scope| scope != Scope::User)
     }
 
     /// What to tell the person of the settings the file holds that are not a
     /// project's to set, if any.
     pub(crate) fn ignored(&self) -> Option<String> {
-        let keys = self.holding(Scope::User);
+        let keys = self.holding(|scope| scope == Scope::User);
         (!keys.is_empty()).then(|| {
             format!(
                 "{}: ignored {}, which only your own {FILE} can set",
@@ -90,11 +90,12 @@ impl ProjectSettings {
             .collect()
     }
 
-    // The settings of `scope` the file holds, in the table's order.
-    fn holding(&self, scope: Scope) -> Vec<&'static str> {
+    // The settings of a scope `wanted` takes that the file holds, in the
+    // table's order.
+    fn holding(&self, wanted: impl Fn(Scope) -> bool) -> Vec<&'static str> {
         FIELDS
             .iter()
-            .filter(|field| field.scope == scope && self.values.contains_key(field.name))
+            .filter(|field| wanted(field.scope) && self.values.contains_key(field.name))
             .map(|field| field.name)
             .collect()
     }
@@ -122,6 +123,19 @@ impl ProjectSettings {
         Ok(())
     }
 
+    /// The project's settings as they stand alone, over no person's: what
+    /// everyone who has the project reads its assets folder from.
+    ///
+    /// # Errors
+    ///
+    /// When they hold what the tool cannot use.
+    pub(crate) fn alone(&self) -> Result<ToolSettings, String> {
+        let mut settings = self.over(&ToolSettings::default())?;
+        // The check names the file itself.
+        settings.check()?;
+        Ok(settings)
+    }
+
     /// The person's settings `user` with this project's over them, except a
     /// limit it would raise.
     ///
@@ -131,6 +145,11 @@ impl ProjectSettings {
     pub(crate) fn over(&self, user: &ToolSettings) -> Result<ToolSettings, String> {
         let wrong = |e: &dyn std::fmt::Display| format!("{}: {e}", self.path.display());
         let mut values = serde_json::to_value(user).map_err(|e| wrong(&e))?;
+        // What only a project sets is never the person's.
+        let defaults = serde_json::to_value(ToolSettings::default()).map_err(|e| wrong(&e))?;
+        for field in FIELDS.iter().filter(|f| f.scope == Scope::ProjectOnly) {
+            values[field.name] = defaults[field.name].clone();
+        }
         let held = self.held(user);
         for key in self.overridden() {
             if !held.contains_key(key) {
@@ -182,7 +201,7 @@ fn known(key: &str) -> Result<&'static Field, String> {
 fn settable(key: &str) -> Result<&'static Field, String> {
     let field = known(key)?;
     match field.scope {
-        Scope::Project => Ok(field),
+        Scope::Project | Scope::ProjectOnly => Ok(field),
         Scope::User => Err(format!(
             "{key} applies to all projects, so it goes in your own {FILE}, not a project's"
         )),
@@ -208,8 +227,30 @@ fn contained(field: &Field, value: &Value) -> Result<(), String> {
             "{} must be a folder in the project, not {folder}",
             field.name
         )),
+        // A blank one is unset, as it is once the settings are checked.
+        Some(name) if field.kind == FieldKind::FolderName => match unblank(name) {
+            Some(name) => field.check(&Value::String(name)),
+            None => Ok(()),
+        },
         _ => Ok(()),
     }
+}
+
+/// The name of the assets folder of the project at `folder`: what its
+/// settings name, or the default when they name none. The project's file is
+/// checked as it stands alone, over no person's settings, so the folder is
+/// the same for everyone who has the project.
+///
+/// # Errors
+///
+/// When the project's file cannot be read or used.
+pub(crate) fn assets_dir_in(folder: &Path) -> io::Result<String> {
+    let settings = ProjectSettings::load(folder)?
+        .alone()
+        .map_err(io::Error::other)?;
+    Ok(settings
+        .assets_dir
+        .unwrap_or_else(|| DEFAULT_ASSETS_DIR.to_string()))
 }
 
 #[cfg(test)]
@@ -272,6 +313,54 @@ mod tests {
                 "export_dir",
             ]
         );
+    }
+
+    #[test]
+    fn only_a_project_names_its_assets_folder() {
+        let own = ToolSettings {
+            assets_dir: Some("mine".to_string()),
+            ..user()
+        };
+        let none = TempTree::new();
+        assert_eq!(own.in_project(none.path()).unwrap().0.assets_dir, None);
+        assert_eq!(assets_dir_in(none.path()).unwrap(), "assets");
+
+        let dir = written(r#"{"assets_dir":" content "}"#);
+        let (settings, _) = own.in_project(dir.path()).unwrap();
+        assert_eq!(settings.assets_dir.as_deref(), Some("content"));
+        assert_eq!(assets_dir_in(dir.path()).unwrap(), "content");
+        let project = ProjectSettings::load(dir.path()).unwrap();
+        assert_eq!(project.overridden(), ["assets_dir"]);
+    }
+
+    #[test]
+    fn an_assets_folder_is_one_plain_name_apart_from_what_the_tools_write() {
+        for name in [
+            "a/b", "a\\b", "..", ".", ".hidden", "nul", "COM1.txt", "content.", "a:b", "a*",
+            "Data", "saves", "preview",
+        ] {
+            let dir = written(&json!({ "assets_dir": name }).to_string());
+            assert!(user().in_project(dir.path()).is_err(), "{name}");
+            assert!(assets_dir_in(dir.path()).is_err(), "{name}");
+        }
+        // The person's screenshots folder is "shots", and export's is the
+        // default.
+        for (text, clash) in [
+            (r#"{"assets_dir":"Shots"}"#, "screenshots_dir"),
+            (r#"{"assets_dir":"dist"}"#, "export_dir"),
+            (r#"{"export_dir":"./assets"}"#, "export_dir"),
+        ] {
+            let dir = written(text);
+            let refused = user().in_project(dir.path()).unwrap_err();
+            assert!(refused.contains(clash), "{text}: {refused}");
+            // What the project's file says alone is refused wherever the
+            // folder is read; the first clash is with this person's own.
+            assert_eq!(assets_dir_in(dir.path()).is_err(), clash == "export_dir");
+        }
+        // A file that cannot be used names no folder.
+        assert!(assets_dir_in(written(r#"{"hudd":true}"#).path()).is_err());
+        let apart = written(r#"{"assets_dir":"content","export_dir":"content/out"}"#);
+        assert!(user().in_project(apart.path()).is_ok());
     }
 
     #[test]

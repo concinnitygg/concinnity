@@ -369,7 +369,8 @@ Line-oriented JSON is deliberate: it diffs cleanly, appends cheaply, and makes
 tooling (`cn add`, `cn rm`) a line edit rather than a document rewrite.
 
 **Applications.** A project keeps everything a person authors in its assets
-folder, `assets/` at its top, which is its content root (section 8): the tools
+folder, `assets/` at its top unless the project's `assets_dir` setting names
+another, which is its content root (section 8): the tools
 look for content nowhere else, so a `.jsonl` file beside that folder is not
 read unless it is named with `-f`. A `.jsonl` file directly in the assets
 folder that declares an `AppConfig` line of its own is an application: the unit
@@ -804,7 +805,7 @@ scatters state beside whatever directory it was launched from.
 
 | Host        | Root                                                                                                                                                                                                       |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Development | The CLI takes the directory it was run from as the project folder, and the server takes each project folder it opens the same way. The content root is the `assets` folder in it, which holds the `.jsonl` files and every file they name; the tools read nothing a project authors from anywhere else, so a `.jsonl` file beside that folder is no part of the project. The build, writable, and cache roots are one folder of the project's own in the tool's per-user folder (below), so the project holds only what a person authors. `.concinnity/` in the project folder holds the project's [`settings.json`](../user/settings.md), the pictures the server's page takes for its application cards (`thumbnails/`, 26.2) and the applications archived out of it (`archive/`), and holds no build or runtime output; it is above the content root, so it marks no root for a file's paths (5.3). With no `-f`, a command uses the application in the assets folder (5.1), and one run where there is no such folder says so. |
+| Development | The CLI takes the directory it was run from as the project folder, and the server takes each project folder it opens the same way. The content root is the assets folder in it, `assets` unless the project's own `assets_dir` setting names another folder at its top (changing it moves no files), which holds the `.jsonl` files and every file they name; the tools read nothing a project authors from anywhere else, so a `.jsonl` file beside that folder is no part of the project. The build, writable, and cache roots are one folder of the project's own in the tool's per-user folder (below), so the project holds only what a person authors. `.concinnity/` in the project folder holds the project's [`settings.json`](../user/settings.md), the pictures the server's page takes for its application cards (`thumbnails/`, 26.2) and the applications archived out of it (`archive/`), and holds no build or runtime output; it is above the content root, so it marks no root for a file's paths (5.3). With no `-f`, a command uses the application in the assets folder (5.1), and one run where there is no such folder says so. |
 | Shipped     | The player installs the directory beside its own executable (or `Contents/Resources` inside a macOS bundle).                                                                                               |
 | Embedded    | A world loaded from a blob path anchors the tree beside that blob, stepping out of a directory named `data`. A host that names its own directory overrides that.                                          |
 
@@ -3136,15 +3137,17 @@ that names no preview, the page takes a picture once its play has run a few
 seconds (`apps/capture`), never in a benchmark, which a picture would stall: the
 server screenshots the session, refusing one that is not playing that
 application, shrinks the picture to 640 pixels on its long edge and keeps it in
-`.concinnity/thumbnails/` under a hash of the file's name, a folder its own
+`.concinnity/thumbnails/` under a hash of the file's path in the assets folder,
+a folder its own
 `.gitignore` keeps out of version control. Neither that folder
 nor `.concinnity/` may be a link, and a capture also removes the pictures of
 applications that are no longer in the project or its archive, touching only
 files with the names it gives. `apps/preview` falls back to it, and `apps/list`
 says which of the two a card shows. Each play takes the picture again, so the
 card follows the application as it changes. A card's menu archives its
-application (`apps/archive`): its file, and that file alone, moves to the same
-path under the project's `.concinnity/archive`, where no command finds it; the
+application (`apps/archive`): its file, and that file alone, moves to its path
+in the assets folder under the project's `.concinnity/archive`, where no command
+finds it and a renamed assets folder still has it; the
 page lists those apart (`apps/archived`) and puts one back (`apps/restore`).
 The menu also moves the file, from the project or the archive, to the system's
 trash (`apps/delete`), and removes the picture taken of it unless an application
@@ -3159,7 +3162,8 @@ which the server reads each time it needs them. One table (`settings/table.rs`
 in `concinnity-cli`) defines every setting: the file's type, the page's form
 (`settings/get` and `settings/set`, each for all projects or for one folder),
 the JSON schema and the user docs come from it. A project can set only what the
-table marks with `Scope::Project`, and a limit only lower than the user's; any
+table marks with `Scope::Project` or `Scope::ProjectOnly` (what only a project
+sets, such as its assets folder), and a limit only lower than the user's; any
 other setting in its file is ignored with a warning. `session-open` puts the launch
 together from the call's arguments, the server's flags and the project's
 settings, and hands the session's process the rest as `Preferences`: defaults,

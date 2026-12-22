@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { rpc } from "../api/client";
-import { appsRev, type App, type ArchivedApp } from "../state/apps";
+import { APPS_MOVED, appsRev, type App, type ArchivedApp } from "../state/apps";
 import { useFeed } from "../state/context";
 
 // How the home page is laid out: for a project with applications, for a new one
@@ -33,7 +33,11 @@ export function useApps(folder: string | null): Apps {
 
   useEffect(() => {
     window.addEventListener("focus", reread);
-    return () => window.removeEventListener("focus", reread);
+    window.addEventListener(APPS_MOVED, reread);
+    return () => {
+      window.removeEventListener("focus", reread);
+      window.removeEventListener(APPS_MOVED, reread);
+    };
   }, [reread]);
 
   useEffect(() => {

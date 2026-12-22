@@ -65,6 +65,7 @@ fn described(field: &Field) -> String {
         (Scope::Project, Role::Limit) => {
             text.push_str(" A project's file can only lower yours.");
         }
+        (Scope::ProjectOnly, _) => text.push_str(" Set in a project's file alone."),
         (Scope::Project, _) => {}
     }
     text
@@ -83,7 +84,9 @@ fn shape(kind: FieldKind) -> Value {
             let names: Vec<&str> = options.iter().map(|o| o.value).collect();
             json!({ "type": "string", "enum": names })
         }
-        FieldKind::Folder | FieldKind::Program => json!({ "type": "string" }),
+        FieldKind::Folder | FieldKind::FolderName | FieldKind::Program => {
+            json!({ "type": "string" })
+        }
         FieldKind::Folders => json!({ "type": "array", "items": { "type": "string" } }),
         FieldKind::Programs => json!({
             "type": "object",

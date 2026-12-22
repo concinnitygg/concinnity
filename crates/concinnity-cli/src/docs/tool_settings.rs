@@ -76,15 +76,24 @@ sets.
 
 ## What a project can set
 
-A project's file can set only the keys whose scope below is \"User, project\":
+A project's file can set only the keys whose scope below names the project:
 how its apps run and where their files go. Every other key is yours alone. A
 project you cloned can't raise what its agents spend, pick the programs that
 run, or install tools on your machine.
 
 - A user-only key in a project's file is ignored. The tool prints a warning that
   names the file and the key, and the page shows it.
+- A key whose scope is \"Project\" says what the project is, so only its file
+  sets it, and it is ignored in yours.
 - A project can lower a limit but never raise it. If it asks for more than your
   own limit, or for none, yours is used and the page says so.
+- `assets_dir` is one folder name at the top of the project: not a path, not
+  hidden, not a name the tools write under such as `data` or `cache`, and not
+  the screenshots or export folder. Changing it moves no files: the tools read
+  the folder it names from then on. A file that names no usable folder stops
+  every command that works on the project until it is fixed; `cn serve`,
+  `cn mcp`, `cn docs`, `cn install-skill`, `cn vendor`, `cn update` and
+  `cn version` warn and run with no project opened.
 - Folders must be inside the project. A file that names one outside it is an
   error, and so is using one that a link leads outside, the default folders
   included. To write elsewhere, name the folder on the command line: `--out` for
@@ -122,6 +131,7 @@ fn row(field: &Field, default: &Value) -> String {
     let scope = match field.scope {
         Scope::User => "User",
         Scope::Project => "User, project",
+        Scope::ProjectOnly => "Project",
     };
     let shown = if field.shown { "Yes" } else { "No" };
     format!(
@@ -146,6 +156,7 @@ fn kind_of(kind: FieldKind) -> String {
             .collect::<Vec<_>>()
             .join(", "),
         FieldKind::Folder | FieldKind::Program => "string".to_string(),
+        FieldKind::FolderName => "string, one folder name".to_string(),
         FieldKind::Folders => "array of strings".to_string(),
         FieldKind::Programs => {
             "object of `{\"path\", \"model\", \"effort\"}` by program id".to_string()
@@ -156,7 +167,7 @@ fn kind_of(kind: FieldKind) -> String {
 fn default_of(field: &Field, default: &Value) -> String {
     if default.is_null() {
         match field.kind {
-            FieldKind::Folder => format!("Unset: `{}`", field.unset),
+            FieldKind::Folder | FieldKind::FolderName => format!("Unset: `{}`", field.unset),
             _ => format!("Unset: {}", field.unset),
         }
     } else {

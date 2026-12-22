@@ -681,6 +681,52 @@ fn check_validates_the_files_under_the_directory() {
     assert!(stdout(&out).contains("passed"), "{}", stdout(&out));
 }
 
+// A project that names its assets folder is read from that folder alone:
+// what is in `assets/` is no longer its content.
+#[test]
+fn a_project_that_renames_its_assets_folder_is_worked_on_there() {
+    let project = Project::empty();
+    project.write(".concinnity/settings.json", r#"{"assets_dir":"content"}"#);
+    project.write("assets/app.jsonl", "[\"NotARealAssetType\",{}]\n");
+    project.write("content/intro.txt", "Hello\n");
+
+    let out = project.cn(&["add", "content/intro.txt"]);
+    expect_ok(&out, "cn add");
+    let app = std::fs::read_to_string(project.path().join("content/app.jsonl")).expect("the app");
+    assert!(app.contains("Hello"), "{app}");
+
+    let out = project.cn(&["check"]);
+    expect_ok(&out, "cn check");
+    let checked = Path::new("content").join("app.jsonl");
+    assert!(
+        stdout(&out).contains(&*checked.to_string_lossy()),
+        "{}",
+        stdout(&out)
+    );
+    let out = project.cn(&["list"]);
+    expect_ok(&out, "cn list");
+    assert!(stdout(&out).contains("content"), "{}", stdout(&out));
+
+    let out = project.cn(&["add", "assets/app.jsonl"]);
+    assert!(!out.status.success(), "a file outside the named folder");
+
+    // Settings that name no usable folder stop a command, which reads no
+    // other folder in their place.
+    project.write(".concinnity/settings.json", r#"{"assets_dir":"a/b"}"#);
+    project.write("assets/app.jsonl", HELLO_APP);
+    for command in ["check", "list"] {
+        let out = project.cn(&[command]);
+        assert!(!out.status.success(), "cn {command}");
+        assert!(stderr(&out).contains("assets_dir"), "{}", stderr(&out));
+    }
+    // A command about the tool itself opens no project, so it says what is
+    // wrong and runs.
+    let out = project.cn(&["version"]);
+    expect_ok(&out, "cn version");
+    assert!(stderr(&out).contains("Warning"), "{}", stderr(&out));
+    assert!(stderr(&out).contains("assets_dir"), "{}", stderr(&out));
+}
+
 #[test]
 fn check_reports_an_invalid_file() {
     let project = Project::with_app("[\"NotARealAssetType\",{\"$id\":\"x\"}]\n");

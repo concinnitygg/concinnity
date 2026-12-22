@@ -150,6 +150,7 @@ function FieldInput({
       );
     }
     case "folder":
+    case "folder_name":
       return (
         <TextInput
           key={key}

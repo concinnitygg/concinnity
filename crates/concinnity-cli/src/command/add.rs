@@ -54,7 +54,7 @@ pub(crate) fn add_to_project(
     ignore: Option<&[String]>,
 ) -> std::io::Result<Vec<String>> {
     let path = app_file(folder)?;
-    let assets = crate::project::assets_of(folder);
+    let assets = crate::project::assets_of(folder)?;
     add_to_app(folder, &assets, &path, None, targets, None, ignore)
 }
 
@@ -104,7 +104,7 @@ fn add_to_app(
 ///
 /// When the project has several applications.
 pub(crate) fn app_file(folder: &Path) -> std::io::Result<PathBuf> {
-    let assets = crate::project::assets_of(folder);
+    let assets = crate::project::assets_of(folder)?;
     Ok(select(apps_under(&assets), None, folder)?
         .map_or_else(|| assets.join(APP_JSONL), |app| app.path))
 }

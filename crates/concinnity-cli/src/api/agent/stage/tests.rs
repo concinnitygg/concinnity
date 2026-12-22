@@ -51,7 +51,7 @@ fn copied(tree: &TempTree) -> Vec<String> {
 
 // Why the stage does not load, if it does not.
 fn problems(tree: &TempTree) -> Vec<String> {
-    let assets = assets_of(tree.path());
+    let assets = assets_of(tree.path()).unwrap();
     match crate::authoring::validate(&stage_of(tree), Some(&assets)).unwrap() {
         Ok(_) => Vec::new(),
         Err(errors) => errors.iter().map(ToString::to_string).collect(),

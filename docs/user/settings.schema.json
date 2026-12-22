@@ -43,6 +43,14 @@
       "default": true,
       "description": "Write a `.gitignore` for the screenshots and export folders when `cn add`, an upload or an agent starts an application in a folder that has none. Ignored in a project's file."
     },
+    "assets_dir": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null,
+      "description": "The folder at the top of the project that holds its `.jsonl` files and the files they name. Changing it moves no files. Set in a project's file alone."
+    },
     "agents": {
       "type": "object",
       "additionalProperties": {

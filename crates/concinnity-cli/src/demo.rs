@@ -57,14 +57,14 @@ fn fetch_into(folder: &Path, get: impl FnOnce(&str) -> io::Result<Vec<u8>>) -> i
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
-    let assets = crate::project::assets_of(folder);
+    let assets = folder.join(crate::project::ASSETS_DIR);
     vendor::unpack(&archive, &url, APP, &assets, None).map_err(io::Error::other)?;
     std::fs::write(folder.join(MARKER), COMMIT)
 }
 
 fn fetched(folder: &Path) -> bool {
     std::fs::read_to_string(folder.join(MARKER)).is_ok_and(|commit| commit == COMMIT)
-        && crate::project::assets_of(folder).join(APP).is_file()
+        && folder.join(crate::project::ASSETS_DIR).join(APP).is_file()
 }
 
 #[cfg(test)]

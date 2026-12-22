@@ -130,8 +130,12 @@ pub(crate) fn stays_under(root: &Path, path: &Path) -> std::io::Result<()> {
 /// The error a command that needs an application reports when the project
 /// has none.
 pub(crate) fn no_application() -> Error {
-    let assets = crate::project::ASSETS_DIR;
-    let why = if crate::project::root_or_cwd().is_dir() {
+    let root = crate::project::root_or_cwd();
+    let assets = root.file_name().map_or_else(
+        || crate::project::ASSETS_DIR.into(),
+        |name| name.to_string_lossy(),
+    );
+    let why = if root.is_dir() {
         format!(
             "no application found in {assets}/: start one in {assets}/app.jsonl with `cn add`, \
              declare an AppConfig in a .jsonl file directly in {assets}/, or name a file with `-f`"

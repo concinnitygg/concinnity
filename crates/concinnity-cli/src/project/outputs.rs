@@ -26,13 +26,32 @@ const NAME_LIMIT: usize = 40;
 /// its assets folder, and what a build or a run writes goes to the project's
 /// own folder in the tool's. On a machine with no per-user folder that is the
 /// top of the project's.
-pub fn tree_for(folder: &Path) -> StateTree {
-    let outputs =
-        per_user::dir().map_or_else(|| folder.to_path_buf(), |tools| outputs_in(&tools, folder));
-    StateTree::at(super::assets_of(folder))
+///
+/// # Errors
+///
+/// When the project's settings file, which names its assets folder, cannot be
+/// read or used.
+pub fn tree_for(folder: &Path) -> io::Result<StateTree> {
+    Ok(tree_at(folder, super::assets_of(folder)?))
+}
+
+/// Where a command that opens no project reads and writes when run in
+/// `folder`, whose settings it does not read.
+pub fn tree_apart(folder: &Path) -> StateTree {
+    tree_at(folder, folder.join(super::ASSETS_DIR))
+}
+
+fn tree_at(folder: &Path, assets: PathBuf) -> StateTree {
+    let outputs = outputs_of(folder);
+    StateTree::at(assets)
         .with_project(folder)
         .with_build(&outputs)
         .with_writable(outputs)
+}
+
+// Where a build or a run of the project in `folder` writes.
+pub(super) fn outputs_of(folder: &Path) -> PathBuf {
+    per_user::dir().map_or_else(|| folder.to_path_buf(), |tools| outputs_in(&tools, folder))
 }
 
 // The folder in `tools` for the project in `folder`: the project folder's name,

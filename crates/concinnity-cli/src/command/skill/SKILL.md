@@ -23,7 +23,8 @@ and the files they name. A `.jsonl` file directly in that folder that declares
 an `AppConfig` is an application. The commands below run at the top of the
 project and find the application there; with several, pick one with `--app
 NAME`, or name a file with `-f FILE`. With none, `cn add` makes the folder and
-starts one in `assets/app.jsonl`.
+starts one in `assets/app.jsonl`. A project whose `.concinnity/settings.json`
+sets `assets_dir` keeps all of this in the folder it names instead.
 {web}
 The folder you work in is the project's assets folder, which holds everything
 it authors: the `.jsonl` files and the files they name. A `.jsonl` file at its

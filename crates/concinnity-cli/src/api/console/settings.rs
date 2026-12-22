@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::settings::{FIELDS, ProjectSettings, Tab, ToolSettings};
+use crate::settings::{FIELDS, ProjectSettings, Scope, Tab, ToolSettings};
 
 /// The person's settings the server runs with, and the file they are kept in. A
 /// project's are read from its own file each time they are asked for, so an
@@ -58,7 +58,7 @@ impl LiveSettings {
     /// The person's settings as a form shows them: where they are kept, the
     /// fields, and their values.
     pub(in crate::api) fn describe(&self) -> Value {
-        described(self.path.as_deref(), &self.current())
+        described(self.path.as_deref(), &self.current(), false)
     }
 
     /// The settings of the project at `folder` as a form shows them, with the
@@ -71,7 +71,7 @@ impl LiveSettings {
     pub(in crate::api) fn describe_project(&self, folder: &Path) -> Result<Value, String> {
         let project = ProjectSettings::load(folder).map_err(|e| e.to_string())?;
         let user = self.current();
-        let mut form = described(Some(project.path()), &project.over(&user)?);
+        let mut form = described(Some(project.path()), &project.over(&user)?, true);
         form["overridden"] = json!(project.overridden());
         form["held"] = Value::Object(project.held(&user));
         form["ignored"] = json!(project.ignored());
@@ -93,6 +93,15 @@ impl LiveSettings {
         then: impl FnOnce(&ToolSettings),
     ) -> Result<ToolSettings, String> {
         let patch = named(patch)?;
+        if let Some(field) = FIELDS
+            .iter()
+            .find(|f| f.scope == Scope::ProjectOnly && patch.contains_key(f.name))
+        {
+            return Err(format!(
+                "{} is a project's own, so it goes in the project's settings, not yours",
+                field.name
+            ));
+        }
         let mut settings = self.lock();
         let mut values = serde_json::to_value(&*settings).map_err(|e| e.to_string())?;
         if let Value::Object(values) = &mut values {
@@ -136,6 +145,8 @@ impl LiveSettings {
         let mut project = ProjectSettings::load(folder).map_err(|e| e.to_string())?;
         project.change(patch, reset)?;
         project.over(&user)?.check()?;
+        // What reads the project's assets folder checks its file alone.
+        project.alone()?;
         project.save().map_err(|e| e.to_string())?;
         drop(user);
         self.describe_project(folder)
@@ -210,7 +221,9 @@ fn named(patch: &Value) -> Result<&Map<String, Value>, String> {
         .ok_or_else(|| "the settings to change must be an object".to_string())
 }
 
-fn described(path: Option<&Path>, settings: &ToolSettings) -> Value {
+// The form for the file at `path`, a project's or the person's, which shows
+// nothing that only a project sets.
+fn described(path: Option<&Path>, settings: &ToolSettings, project: bool) -> Value {
     #[derive(Serialize)]
     struct Titled {
         id: Tab,
@@ -223,7 +236,10 @@ fn described(path: Option<&Path>, settings: &ToolSettings) -> Value {
     json!({
         "path": path.map(Path::to_string_lossy),
         "tabs": tabs,
-        "fields": FIELDS.iter().filter(|field| field.shown).collect::<Vec<_>>(),
+        "fields": FIELDS
+            .iter()
+            .filter(|field| field.shown && (project || field.scope != Scope::ProjectOnly))
+            .collect::<Vec<_>>(),
         "values": serde_json::to_value(settings).unwrap_or_default(),
         "overridden": [],
         "held": {},
@@ -357,6 +373,35 @@ mod tests {
         assert_eq!(described["held"], json!({ "limit_fps": 240 }));
     }
 
+    // The assets folder is a project's to name and nobody else's, so only a
+    // project's form shows it.
+    #[test]
+    fn only_a_projects_form_names_its_assets_folder() {
+        let dir = TempTree::new();
+        dir.write("arena/app.jsonl", b"");
+        let settings = live(&dir);
+        let shows = |form: &Value| {
+            form["fields"]
+                .as_array()
+                .is_some_and(|fields| fields.iter().any(|field| field["name"] == "assets_dir"))
+        };
+        assert!(!shows(&settings.describe()));
+        let refused = settings
+            .change(&json!({ "assets_dir": "content" }), |_| {})
+            .unwrap_err();
+        assert!(refused.contains("a project's own"), "{refused}");
+
+        let described = settings
+            .change_project(&dir.join("arena"), &json!({ "assets_dir": "content" }), &[])
+            .unwrap();
+        assert!(shows(&described));
+        assert_eq!(described["values"]["assets_dir"], "content");
+        assert_eq!(
+            crate::project::assets_name(&dir.join("arena")).unwrap(),
+            "content"
+        );
+    }
+
     #[test]
     fn a_project_change_it_cannot_take_writes_nothing() {
         let dir = TempTree::new();
@@ -367,6 +412,7 @@ mod tests {
             json!({ "agent_budget_usd": 1 }),
             json!({ "limit_fps": 0 }),
             json!({ "export_dir": "../out" }),
+            json!({ "assets_dir": "art/content" }),
         ] {
             assert!(
                 settings
@@ -375,6 +421,14 @@ mod tests {
                 "{patch}"
             );
         }
+        // Apart from this person's export folder, and still the one a project
+        // exports to unless it says otherwise.
+        settings
+            .change(&json!({ "export_dir": "out" }), |_| {})
+            .unwrap();
+        let clash = json!({ "assets_dir": "dist" });
+        let refused = settings.change_project(&dir.join("arena"), &clash, &[]);
+        assert!(refused.unwrap_err().contains("export_dir"));
         assert!(!dir.join("arena/.concinnity").exists());
     }
 }
