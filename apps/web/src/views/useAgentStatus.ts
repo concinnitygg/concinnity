@@ -1,29 +1,57 @@
-// The agent programs the server knows, read again when a path changes, as a
-// program may then be found where it was not, and when asked, as after the
-// person installs one or signs in.
+// The agent programs the server knows and the runs of the open folder's
+// prompt, read once for the whole page: the sidebar, the prompt and the
+// settings all show it. It is read again when the folder or the link changes,
+// when a path changes, as a program may then be found where it was not, when
+// the settings open or close, and when asked, as after the person installs a
+// program or signs in.
 
 import { useEffect, useState } from "react";
 import { rpc } from "../api/client";
-import { pathsKey, type AgentStatus, type ProgramSettings } from "../state/agent";
+import { pathsKey, type AgentStatus, type ProgramSettings, type RunView } from "../state/agent";
 import { useFeed } from "../state/context";
+import { why } from "../utils";
 
-// The status, null until read, and a call that reads it again. It is read
-// while `on`, and again each time `on` comes back.
-export function useAgentStatus(on = true): [AgentStatus | null, () => void] {
-  const { state } = useFeed();
-  const [status, setStatus] = useState<AgentStatus | null>(null);
+// What `agent/status` answers for a folder.
+export interface FolderStatus extends AgentStatus {
+  // The folder as the server names it, which its runs carry.
+  folder: string | null;
+  live: RunView | null;
+  runs: RunView[];
+}
+
+export interface AgentRead {
+  // Null until first read. A read that fails leaves the last one.
+  status: FolderStatus | null;
+  // Why the last read failed, or null.
+  failed: string | null;
+  recheck: () => void;
+}
+
+// `folder` is the path of the open project folder, and `settings` whether the
+// settings are open.
+export function useAgentStatus(folder: string | null, settings: boolean): AgentRead {
+  const { state, link, addRuns } = useFeed();
+  const [status, setStatus] = useState<FolderStatus | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const [asked, setAsked] = useState(0);
   const paths = pathsKey((state.settings?.agents ?? {}) as ProgramSettings);
+
   useEffect(() => {
-    if (!on) return;
+    if (link !== "live") return;
     let current = true;
-    rpc<AgentStatus>("agent/status", {}).then(
-      (read) => current && setStatus(read),
-      () => current && setStatus(null),
+    rpc<FolderStatus>("agent/status", folder ? { folder } : {}).then(
+      (read) => {
+        if (!current) return;
+        setStatus(read);
+        setFailed(null);
+        addRuns(read.live ? [...read.runs, read.live] : read.runs);
+      },
+      (e: unknown) => current && setFailed(why(e)),
     );
     return () => {
       current = false;
     };
-  }, [on, paths, asked]);
-  return [status, () => setAsked((n) => n + 1)];
+  }, [folder, link, paths, settings, asked, addRuns]);
+
+  return { status, failed, recheck: () => setAsked((n) => n + 1) };
 }

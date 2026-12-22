@@ -776,12 +776,12 @@ select:disabled {
   font-size: 12.5px;
 }
 
-/* Home: the cards in the middle, the system panel in the corner, and the prompt
-   at the foot of the page, or in the middle while there are no cards. */
+/* The view: the home page or an application's own, over the prompt at the foot
+   of the page, or in the middle of a home page with no cards yet. */
 
-.home {
+.view {
   position: relative;
-  container: home / inline-size;
+  container: view / inline-size;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -789,18 +789,17 @@ select:disabled {
   overflow-y: auto;
 }
 
-.home > * {
+.view > * {
   flex-shrink: 0;
 }
 
-/* The side padding keeps what is in the middle clear of the system panel. */
 .stage {
   display: flex;
   flex: 1 0 auto;
   flex-direction: column;
   justify-content: center;
   gap: 20px;
-  padding: 32px 360px;
+  padding: 32px 24px;
 }
 
 /* The bar stays at the foot of the scrolling page, and what scrolls under it
@@ -813,22 +812,22 @@ select:disabled {
   background: linear-gradient(to top, var(--bg) 30%, transparent);
 }
 
-.home:not(.is-apps) .stage {
+.view:not(.is-apps) .stage {
   flex: none;
   margin-top: auto;
   padding-block: 0;
 }
 
-.home:not(.is-apps) .dock {
+.view:not(.is-apps) .dock {
   position: static;
   margin-bottom: auto;
-  padding: 12px 360px;
+  padding: 12px 24px 32px;
   background: none;
 }
 
 /* Held back a moment until the page knows where the prompt goes, so it does not
    jump there. */
-.home.is-finding .dock {
+.view.is-finding .dock {
   animation: reveal 0s 0.6s both;
 }
 
@@ -845,7 +844,8 @@ select:disabled {
   overflow-wrap: anywhere;
 }
 
-.stage .notice {
+.stage .notice,
+.stage .session-panel {
   align-self: center;
   width: 100%;
   max-width: 760px;
@@ -894,15 +894,21 @@ select:disabled {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
 }
 
-.appcard-art {
+.appcard-art,
+.appview-art {
+  display: block;
   aspect-ratio: 16 / 9;
   background:
-    radial-gradient(190px 130px at 50% 125%, rgba(64, 212, 114, 0.32), transparent 70%),
+    radial-gradient(60% 70% at 50% 125%, rgba(64, 212, 114, 0.32), transparent 70%),
     linear-gradient(180deg, #0a1410, #0f1f17);
+}
+
+.appcard-art {
   border-bottom: 1px solid var(--border);
 }
 
-.appcard-art img {
+.appcard-art img,
+.appview-art img {
   display: block;
   width: 100%;
   height: 100%;
@@ -947,7 +953,20 @@ select:disabled {
   font-size: 15px;
 }
 
-.appcard-caption {
+.appcard-text h2 a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.appcard-text h2 a:hover {
+  text-decoration: underline;
+}
+
+/* How the session goes. It keeps its line when there is nothing to say, so
+   the cards stay one height. */
+.appcard-caption,
+.appview-caption {
+  min-height: 1.5em;
   margin: 2px 0 0;
   font-size: 12.5px;
   color: var(--text-dim);
@@ -959,40 +978,46 @@ select:disabled {
   padding: 12px 14px 14px;
 }
 
-.appcard-action {
+.appcard-actions button {
   flex: 1;
   padding: 6px 10px;
 }
 
-.appcard-action.is-play:not(:disabled),
-.appcard-action.is-play:hover:not(:disabled) {
+.session-start:not(:disabled),
+.session-start:hover:not(:disabled) {
   color: var(--accent-ink);
   background: linear-gradient(160deg, var(--accent-bright), var(--accent) 45%, var(--accent-deep));
   border-color: color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
-.appcard-action.is-play:hover:not(:disabled) {
+.session-start:hover:not(:disabled) {
   filter: brightness(1.08);
 }
 
 .appcard.is-starting,
 .appcard.is-running,
-.appcard.is-stopping {
+.appcard.is-stopping,
+.appview.is-starting .appview-art,
+.appview.is-running .appview-art,
+.appview.is-stopping .appview-art {
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   box-shadow: 0 0 60px -12px var(--accent-glow);
 }
 
 .appcard.is-running .appcard-caption,
+.appview.is-running .appview-caption,
 .session-panel.is-running .session-caption {
   color: var(--accent-bright);
 }
 
 .appcard.is-not_responding .appcard-caption,
+.appview.is-not_responding .appview-caption,
 .session-panel.is-not_responding .session-caption {
   color: var(--warn);
 }
 
-.appcard.is-crashed .appcard-caption {
+.appcard.is-crashed .appcard-caption,
+.appview.is-crashed .appview-caption {
   color: var(--error);
 }
 
@@ -1105,17 +1130,101 @@ select:disabled {
   background: var(--error-soft);
 }
 
-/* The corner: what is running, over the system panel. */
+/* An application's own page: its picture, large, beside its name and the
+   buttons that drive its session, over the latest prompt. */
 
-.side {
-  position: absolute;
-  top: 8px;
-  right: 20px;
+.view .stage:has(.appview) {
+  justify-content: flex-start;
+}
+
+.appview,
+.appview-run {
+  align-self: center;
+  width: 100%;
+  max-width: 960px;
+}
+
+.appview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  align-items: start;
+  gap: 24px;
+}
+
+.appview-art {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.appview-side {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  width: 320px;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
 }
+
+.appview-side h1 {
+  max-width: 100%;
+  font-size: 24px;
+  overflow-wrap: anywhere;
+}
+
+.appview-caption {
+  margin: 0;
+}
+
+.appview-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.appview-controls .session-start {
+  min-width: 84px;
+}
+
+/* The menu's button sits in the row here, not over the corner of the art. */
+.appview-controls .appcard-more {
+  position: static;
+  border-color: var(--border);
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.appview-controls .appcard-failed {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.appview-run {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.appview-run h2 {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.appview-run q {
+  color: var(--text);
+}
+
+@container view (max-width: 760px) {
+  .appview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The open session, where the page shows it on no application of its own. */
 
 .session-panel {
   display: flex;
@@ -1160,16 +1269,9 @@ select:disabled {
   border-color: color-mix(in srgb, var(--error) 40%, transparent);
 }
 
+/* The settings' This computer tab. */
+
 .host {
-  background: var(--glass);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.03),
-    0 20px 50px -20px var(--shadow-soft);
-  border-color: var(--glass-border);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
   font-size: 13px;
 }
 
@@ -1254,46 +1356,13 @@ select:disabled {
   background: var(--error);
 }
 
-/* In a view narrower than this there is no room beside the prompt, so the
-   system panel goes under it. */
-@container home (max-width: 1180px) {
-  .stage {
-    padding: 32px 24px;
-  }
-
-  .home:not(.is-apps) .dock {
-    padding: 12px 24px 32px;
-  }
-
-  .home.is-apps .dock {
-    order: 1;
-  }
-
-  .side {
-    display: contents;
-  }
-
-  .host,
-  .session-panel {
-    width: calc(100% - 20px);
-    max-width: 420px;
-    margin: 0 auto 32px;
-  }
-
-  /* What is running stays in sight, over the prompt. */
-  .session-panel {
-    order: -1;
-    margin: 8px auto 0;
-  }
-}
-
 @media (max-width: 640px) {
   .stage {
     padding: 16px 10px;
   }
 
   .dock,
-  .home:not(.is-apps) .dock {
+  .view:not(.is-apps) .dock {
     padding-inline: 10px;
   }
 
@@ -1675,8 +1744,7 @@ button.is-danger:hover:not(:disabled) {
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .promptbar,
-  .host {
+  .promptbar {
     background: var(--glass-solid);
   }
 }
@@ -1791,6 +1859,20 @@ button.is-danger:hover:not(:disabled) {
   .promptbar-glint {
     display: none;
   }
+}
+
+/* The application the prompt changes, on that application's page. */
+.promptbar-about {
+  overflow: hidden;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.promptbar-about strong {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .promptbar textarea {

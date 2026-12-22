@@ -18,6 +18,8 @@ const PATHS: Record<string, string> = {
   help: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM6.3 6.3a1.8 1.8 0 1 1 2.6 1.6c-.6.3-.9.7-.9 1.3M8 11.3v.1",
   // Three bars.
   menu: "M2.5 4.5h11M2.5 8h11M2.5 11.5h11",
+  // A screen on a stand.
+  computer: "M2 3h12v8H2zM6 14h4M8 11v3",
   // A folder.
   folders: "M2 4.5V12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3.5H3a1 1 0 0 0-1 1z",
 };

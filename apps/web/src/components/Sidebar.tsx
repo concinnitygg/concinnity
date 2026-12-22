@@ -4,13 +4,14 @@
 // opens the tab that deals with it.
 
 import { useRouter } from "../router";
+import type { AgentStatus } from "../state/agent";
 import { workOf, type App } from "../state/apps";
 import { attention } from "../state/attention";
 import { useFeed } from "../state/context";
 import type { Folder } from "../state/folders";
 import { HELP, HOME, PROMPT_ID, SETTINGS, appPath, within } from "../state/routes";
-import { useAgentStatus } from "../views/useAgentStatus";
 import { pictureKey, type Captures } from "../views/useCaptures";
+import { Picture } from "./Picture";
 import { TabIcon } from "./TabIcon";
 
 export const SIDEBAR_ID = "sidebar";
@@ -19,6 +20,7 @@ const WORK = { running: "running", changing: "being changed" };
 
 export function Sidebar({
   folder,
+  status,
   apps,
   known,
   pictures,
@@ -27,6 +29,8 @@ export function Sidebar({
   onClose,
 }: {
   folder: Folder | null;
+  // The agent programs, or null until they are read.
+  status: AgentStatus | null;
   apps: App[];
   // Whether the folder's applications are known, so none is not said too soon.
   known: boolean;
@@ -42,8 +46,6 @@ export function Sidebar({
   const { state, link } = useFeed();
   const { path } = useRouter();
   const settings = within(path, SETTINGS);
-  // Read again once the settings close, as the person may have set the agent up.
-  const [status] = useAgentStatus(link === "live" && !settings);
   const picked = typeof state.settings?.agent === "string" ? state.settings.agent : null;
   const trouble = attention(link, status, picked);
   const work = workOf(state.session, state.runs, folder?.path ?? null, apps);
@@ -94,7 +96,7 @@ export function Sidebar({
                       title={label}
                     >
                       <span className="sidebar-thumb">
-                        {png && <img src={`data:image/png;base64,${png}`} alt="" />}
+                        <Picture shot={png} />
                         {doing && <span className={`sidebar-dot is-${doing}`} />}
                       </span>
                       <span className="sidebar-label">{app.name}</span>
@@ -110,7 +112,7 @@ export function Sidebar({
         <div className="sidebar-foot">
           <a
             className="sidebar-item"
-            href={trouble?.tab ? `${SETTINGS}/${trouble.tab}` : SETTINGS}
+            href={trouble ? `${SETTINGS}/${trouble.tab}` : SETTINGS}
             aria-current={settings ? "page" : undefined}
             aria-label={trouble ? `Settings: ${trouble.why}` : "Settings"}
             title={trouble?.why ?? "Settings"}

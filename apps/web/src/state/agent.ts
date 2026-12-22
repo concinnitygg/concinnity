@@ -4,6 +4,7 @@
 // coordinator that plans its tasks, and the tasks, several at once where the
 // plan lets them.
 
+import { baseName } from "../utils";
 import type { SessionStatus } from "./feed";
 
 export type RunState =
@@ -283,7 +284,7 @@ export function liveStep(run: RunView): string {
     return running.map((task) => `${task.title}: ${latest(task) ?? stateLabel(task.state)}`).join(" \u00b7 ");
   }
   const agent = running[0] ?? run.coordinator;
-  return latest(agent) ?? run.prompt;
+  return latest(agent) ?? typedOf(run.prompt);
 }
 
 // Whether a run shows a card for each task: only when there are several.
@@ -318,6 +319,41 @@ export function spendText(spend: Spend): string {
 export function worthShowing(run: RunView): boolean {
   if (run.dismissed) return false;
   return !(run.state === "stopped" || run.state === "undone") || run.undoable;
+}
+
+// What a prompt sent from an application's page opens with, which tells the
+// agent the application it is about: its name, and its file as the agent
+// names it, which works inside the folder the applications are in.
+const LEAD = /^About the app (.+?) \(([^()]+)\): /;
+
+// An application, as much as a prompt says of it.
+interface Named {
+  name: string;
+  // The file that declares it, as the project names it.
+  file: string;
+}
+
+// `text` as the page of `app` sends it to the agent.
+export function promptAbout(app: Named, text: string): string {
+  return `About the app ${app.name} (${baseName(app.file)}): ${text}`;
+}
+
+// `prompt` as the page shows it: what the person typed, after the name of the
+// application it was sent about, unless that is `on`, the one whose page
+// shows it. A prompt about no application is given whole.
+export function typedOf(prompt: string, on?: Named): string {
+  const lead = LEAD.exec(prompt);
+  if (!lead) return prompt;
+  const [opening, name, file] = lead;
+  const typed = prompt.slice(opening.length);
+  return on && on.name === name && baseName(on.file) === file ? typed : `${name}: ${typed}`;
+}
+
+// The run the page shows of `runs`, a folder's with the newest first: the
+// latest, when it is worth showing.
+export function shownRun(runs: RunView[]): RunView | null {
+  const latest = runs[0];
+  return latest && worthShowing(latest) ? latest : null;
 }
 
 // The longest summary a finished run's line shows.

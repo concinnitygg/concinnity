@@ -1,10 +1,12 @@
-// The home page's prompt bar: what to ask the agent, the agent program and
-// model it runs, why nothing can be sent when that is so, and the files to add
-// to the open project, picked or dropped onto it, with lines over it for the
-// latest run and the files on their way. Two glints run apart along its border once when
-// the page first loads.
+// The prompt bar: what to ask the agent, the agent program and model it runs,
+// why nothing can be sent when that is so, and the files to add to the open
+// project, picked or dropped onto it, with lines over it for the files on
+// their way and whatever else its page puts there. On an application's page it
+// names the application it changes. Two glints run apart along its border once
+// when the page first loads.
 
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import type { App } from "../state/apps";
 import { PROMPT_ID } from "../state/routes";
 import { accept, tally } from "../state/upload";
 import type { Pick } from "../views/useAgent";
@@ -18,6 +20,7 @@ let shone = false;
 const LAST_GLINT = "glint-right";
 
 export function PromptBar({
+  about,
   pick,
   blocked,
   hushed,
@@ -27,6 +30,8 @@ export function PromptBar({
   uploadBlocked,
   children,
 }: {
+  // The application the prompt changes, or null for the folder at large.
+  about: App | null;
   // What the prompt runs.
   pick: Pick;
   // Why nothing can be sent now, or null.
@@ -44,6 +49,14 @@ export function PromptBar({
   children?: ReactNode;
 }) {
   const [text, setText] = useState("");
+  // What was typed for one application is not sent about another. It is kept
+  // through the home page, and when its application goes away.
+  const subject = about?.file ?? null;
+  const [typedFor, setTypedFor] = useState(subject);
+  if (subject !== null && subject !== typedFor) {
+    setTypedFor(subject);
+    if (typedFor !== null) setText("");
+  }
   const [dragging, setDragging] = useState(false);
   const [shine, setShine] = useState(() => !shone);
   const picker = useRef<HTMLInputElement>(null);
@@ -95,10 +108,15 @@ export function PromptBar({
             <span className="glint-right" />
           </span>
         )}
+        {about && (
+          <label className="promptbar-about" htmlFor={PROMPT_ID} title={about.name}>
+            Change <strong>{about.name}</strong>
+          </label>
+        )}
         <textarea
           id={PROMPT_ID}
-          aria-label="What to build"
-          placeholder="Describe what to build or change"
+          aria-label={about ? undefined : "What to build"}
+          placeholder={about ? "Describe what to change" : "Describe what to build or change"}
           rows={1}
           value={text}
           onChange={(e) => setText(e.target.value)}

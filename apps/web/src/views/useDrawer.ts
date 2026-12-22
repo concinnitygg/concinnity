@@ -29,8 +29,13 @@ export function useDrawer(id: string, button: string, covered: boolean): Drawer 
   const wasCovered = useRef(false);
 
   useEffect(() => {
-    if (shown) document.getElementById(id)?.querySelector("a")?.focus();
-    else if (was.current) document.getElementById(after.current ?? button)?.focus();
+    if (shown) {
+      document.getElementById(id)?.querySelector("a")?.focus();
+    } else if (was.current) {
+      document.getElementById(after.current ?? button)?.focus();
+      // Where the cursor went this once, not each time the drawer goes away.
+      after.current = null;
+    }
     was.current = shown;
   }, [shown, id, button]);
 

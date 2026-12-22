@@ -1,36 +1,54 @@
 // The tool's settings in a dialog, edited from the form the server declares: for
 // all projects or for one, a category at a time from the list beside it. The
-// page adds a Folders tab of its own, for the list of project folders.
+// page adds two tabs of its own: Folders, for the list of project folders, and
+// This computer, for the machine the server runs on and how the server is
+// doing.
 
 import { useState } from "react";
 import { FieldRow } from "../components/FieldRow";
 import { FoldersTab } from "../components/FoldersTab";
+import { HostPanel } from "../components/HostPanel";
 import { Modal } from "../components/Modal";
 import { TabIcon } from "../components/TabIcon";
 import { VendorSection } from "../components/VendorSection";
 import type { Provider } from "../state/agent";
 import { useFeed } from "../state/context";
 import type { Folder } from "../state/folders";
+import { COMPUTER_TAB } from "../state/routes";
 import { ALL_PROJECTS, heldNote, sectionsOf, standingOf, type Field, type Tab } from "../state/settings";
-import { useAgentStatus } from "./useAgentStatus";
+import type { AgentRead } from "./useAgentStatus";
 import { useSettings } from "./useSettings";
 
 const NO_TABS: Tab[] = [];
 const NO_PROVIDERS: Provider[] = [];
 
-// The page's own tab, after the server's.
+// The page's own tabs, after the server's. Neither is a form of settings.
 const FOLDERS: Tab = { id: "folders", title: "Folders" };
+const COMPUTER: Tab = { id: COMPUTER_TAB, title: "This computer" };
+const OWN = [FOLDERS, COMPUTER];
 
-// `tab` is the tab to open on, as the address names it.
-export function SettingsView({ tab: opening, onClose }: { tab: string | null; onClose: () => void }) {
+// `tab` is the tab to open on, as the address names it. `agents` is the page's
+// read of the agent programs.
+export function SettingsView({
+  tab: opening,
+  agents,
+  onClose,
+}: {
+  tab: string | null;
+  agents: AgentRead;
+  onClose: () => void;
+}) {
   const { state } = useFeed();
   const folders = state.projects ?? [];
   const [asked, setAsked] = useState(ALL_PROJECTS);
   const scope = folders.some((folder) => folder.path === asked) ? asked : ALL_PROJECTS;
   const { described, failed, change, reset } = useSettings(scope);
-  // Kept while another scope is read, so the tabs stay where they are.
-  const [tabs, setTabs] = useState(NO_TABS);
-  if (described && tabs === NO_TABS) setTabs([...described.tabs, FOLDERS]);
+  // The server's tabs, kept while another scope is read, so they stay where
+  // they are. The page's own are there before the server answers, and when it
+  // does not.
+  const [served, setServed] = useState(NO_TABS);
+  if (described && served === NO_TABS) setServed(described.tabs);
+  const tabs = [...served, ...OWN];
   const [picked, setPicked] = useState<string | null>(opening);
   // Asked for by the address again while open.
   const [opened, setOpened] = useState(opening);
@@ -38,9 +56,9 @@ export function SettingsView({ tab: opening, onClose }: { tab: string | null; on
     setOpened(opening);
     if (opening) setPicked(opening);
   }
-  const tab = picked ?? tabs[0]?.id ?? null;
-  const [status, recheck] = useAgentStatus();
-  const providers = status?.providers ?? NO_PROVIDERS;
+  const tab = picked ?? served[0]?.id ?? null;
+  const form = !OWN.some(({ id }) => id === tab);
+  const providers = agents.status?.providers ?? NO_PROVIDERS;
 
   const rows = (fields: Field[]) =>
     described &&
@@ -56,7 +74,7 @@ export function SettingsView({ tab: opening, onClose }: { tab: string | null; on
         note={heldNote(described, field.name)}
         standing={standingOf(field, scope, described.overridden)}
         providers={providers}
-        onRecheck={recheck}
+        onRecheck={agents.recheck}
         onChange={(v) => change(field.name, v)}
         onReset={() => reset(field.name)}
       />
@@ -72,18 +90,18 @@ export function SettingsView({ tab: opening, onClose }: { tab: string | null; on
       <div className="settings-main">
         <header className="settings-head">
           <h2>{tabs.find(({ id }) => id === tab)?.title}</h2>
-          {tab !== FOLDERS.id && (
-            <ScopePicker scope={scope} folders={folders} path={described?.path ?? null} onScope={setAsked} />
-          )}
+          {form && <ScopePicker scope={scope} folders={folders} path={described?.path ?? null} onScope={setAsked} />}
         </header>
-        {tab !== FOLDERS.id && failed && <p className="notice notice-error">{failed}</p>}
-        {tab !== FOLDERS.id && described?.ignored && <p className="notice notice-warn">{described.ignored}</p>}
+        {form && failed && <p className="notice notice-error">{failed}</p>}
+        {form && described?.ignored && <p className="notice notice-warn">{described.ignored}</p>}
         <div key={tab} className="tab-panel" role="tabpanel" id="settings-panel" aria-labelledby={tab ? tabId(tab) : undefined}>
           {tab === "apps" && (
             <p className="muted">These apply to apps you run from here. Exported apps don't read them.</p>
           )}
           {tab === FOLDERS.id ? (
             <FoldersTab />
+          ) : tab === COMPUTER.id ? (
+            <HostPanel />
           ) : tab === "tools" ? (
             <VendorSection>{sections.map((section) => rows(section.fields))}</VendorSection>
           ) : (

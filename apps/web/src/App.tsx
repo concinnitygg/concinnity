@@ -1,26 +1,35 @@
 // The page: the sidebar beside a header and the view, over the status bar. The
 // header is a breadcrumb: the open folder, which is the folder switcher, then
-// the application whose page is open. An application's page has an address of
-// its own, and so do the settings, a tab's under it; the settings open in a
-// dialog over whichever page was open.
+// the application whose page is open. The view is the home page or an
+// application's own, each over the prompt at its foot, or in the middle of the
+// home page of a folder with no application yet. An application's page has an
+// address of its own, and so do the settings, a tab's under it; the settings
+// open in a dialog over whichever page was open.
 
 import { useState } from "react";
 import { codeRefused, pageToken } from "./api/token";
 import { RouterProvider, useRouter } from "./router";
+import { AgentPanel } from "./components/AgentPanel";
 import { FolderMenu } from "./components/FolderMenu";
 import { SIDEBAR_ID, Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { TabIcon } from "./components/TabIcon";
+import { onOf, phaseOf } from "./state/apps";
 import { useFeed } from "./state/context";
 import { FeedProvider } from "./state/FeedProvider";
 import { useFolders } from "./state/folderContext";
 import { FolderProvider } from "./state/FolderProvider";
 import { HOME, SETTINGS, appRoute, within } from "./state/routes";
+import { AppView } from "./views/AppView";
 import { HomeView } from "./views/HomeView";
 import { SettingsView } from "./views/SettingsView";
+import { useAgentStatus } from "./views/useAgentStatus";
 import { useApps } from "./views/useApps";
+import { pictureKey, useCaptures } from "./views/useCaptures";
 import { useDrawer } from "./views/useDrawer";
 import { usePictures } from "./views/usePictures";
+import { usePrompt } from "./views/usePrompt";
+import { useSession } from "./views/useSession";
 import { useTheme } from "./views/useTheme";
 import "./App.css";
 
@@ -43,13 +52,21 @@ function Shell() {
   const { path, navigate } = useRouter();
   const { link } = useFeed();
   const folder = useFolders().open;
-  const listed = useApps(folder?.path ?? null);
-  const [pictures, captured] = usePictures(folder?.path ?? null, listed.apps);
+  const at = folder?.path ?? null;
+  const listed = useApps(at);
+  const [pictures, captured] = usePictures(at, listed.apps);
   // The page under the settings dialog: the last one open.
   const [under, setUnder] = useState(HOME);
   const settings = within(path, SETTINGS);
   const drawer = useDrawer(SIDEBAR_ID, MENU_BUTTON_ID, settings);
   if (!settings && path !== under) setUnder(path);
+  const control = useSession();
+  const agents = useAgentStatus(at, settings);
+  const prompt = usePrompt(at, agents, listed.reread);
+  // The application the session is on, whose picture is taken as it plays.
+  const on = onOf(control.starting, control.session, at, listed.apps);
+  const playing = listed.apps.find((one) => one.file === on) ?? null;
+  useCaptures(at ?? "", playing, phaseOf(control.session, control.busy), control.session, captured);
   useTheme();
   if (link === "unauthorized") return <Locked />;
 
@@ -59,12 +76,13 @@ function Shell() {
   const route = asked && asked.folder === folder?.id ? asked : null;
   const app = route ? (listed.apps.find((one) => one.file === route.file) ?? null) : null;
   const left = settings && !route;
-  const only = app ?? (asked && !left && listed.known ? "missing" : null);
+  const missing = !app && asked !== null && !left && listed.known;
 
   return (
     <div className="app">
       <Sidebar
         folder={folder}
+        status={agents.status}
         apps={listed.apps}
         known={listed.known}
         pictures={pictures}
@@ -100,13 +118,45 @@ function Shell() {
               )}
             </nav>
           </header>
-          <HomeView folder={folder?.path ?? null} listed={listed} pictures={pictures} onCaptured={captured} only={only} />
+          <main className={`view ${app || missing ? "is-apps" : `is-${listed.layout}`}`}>
+            {folder && app ? (
+              <AppView
+                // What one application's page holds, such as why its menu
+                // failed, is not shown on another's.
+                key={app.file}
+                folder={folder}
+                app={app}
+                apps={listed.apps}
+                picture={pictures[pictureKey(folder.path, app.file)]}
+                on={on}
+                control={control}
+                prompt={prompt}
+                onChanged={() => {
+                  listed.reread();
+                  navigate(HOME);
+                }}
+              />
+            ) : (
+              <HomeView
+                folder={folder}
+                listed={listed}
+                pictures={pictures}
+                on={on}
+                control={control}
+                missing={missing}
+              />
+            )}
+            <div className="dock">
+              <AgentPanel prompt={prompt} about={app} />
+            </div>
+          </main>
         </div>
         <StatusBar />
       </div>
       {settings && (
         <SettingsView
           tab={path.slice(SETTINGS.length + 1) || null}
+          agents={agents}
           onClose={() => navigate(route ? under : HOME)}
         />
       )}

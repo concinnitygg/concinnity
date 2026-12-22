@@ -4,6 +4,11 @@
 export const HOME = "/";
 export const SETTINGS = "/settings";
 
+// The settings tabs the page links to: the agent's, which the server declares,
+// and the page's own for the machine and the server.
+export const AGENT_TAB = "agent";
+export const COMPUTER_TAB = "computer";
+
 // The tutorials, on the site.
 export const HELP = "https://concinnity.gg/docs/tutorials/";
 

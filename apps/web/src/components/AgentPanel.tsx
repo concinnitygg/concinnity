@@ -1,60 +1,39 @@
-// The prompt: a bar that asks an agent to build something in a project folder
-// and takes files to add to it, with the latest run's status in a line over it.
+// The prompt: a bar that asks an agent to build something in the open project
+// folder and takes files to add to it. At home the latest run's status is in a
+// line over it. On an application's page the bar names the application, what
+// it sends says which one it is about, and the run is shown on the page.
 
-import { previewBlocked, worthShowing } from "../state/agent";
+import { promptAbout, shownRun } from "../state/agent";
+import type { App } from "../state/apps";
 import { waitFor } from "../state/upload";
-import { useFeed } from "../state/context";
-import { useAgent } from "../views/useAgent";
-import { useUpload } from "../views/useUpload";
+import type { Prompt } from "../views/usePrompt";
+import { LatestRun } from "./LatestRun";
 import { PromptBar } from "./PromptBar";
-import { RunStatus } from "./RunStatus";
 
 export function AgentPanel({
-  folder,
-  onUploaded,
+  prompt,
+  about,
 }: {
-  // The project folder the prompt is for.
-  folder: string | null;
-  // Called once a file was sent to the project.
-  onUploaded: () => void;
+  prompt: Prompt;
+  // The application whose page the bar is on, or null at home.
+  about: App | null;
 }) {
-  const { state } = useFeed();
-  const agent = useAgent(folder);
-  const uploadBlocked = agent.running
-    ? "Files can be added once the prompt ends"
-    : folder
-      ? null
-      : "No project folder is open";
-  const uploads = useUpload(folder, uploadBlocked, onUploaded);
-  const latest = agent.runs[0];
-  const shown = latest && worthShowing(latest) ? latest : null;
+  const { agent, uploads, uploadBlocked } = prompt;
+  const run = about ? null : shownRun(agent.runs);
 
   return (
     <PromptBar
+      about={about}
       pick={agent.pick}
       blocked={waitFor(agent.blocked, uploads.busy)}
       hushed={agent.hushed}
       busy={agent.busy}
-      onSend={agent.prompt}
+      onSend={(text) => agent.prompt(about ? promptAbout(about, text) : text)}
       uploads={uploads}
       uploadBlocked={uploadBlocked}
     >
       {agent.failed && <p className="strip is-failed">{agent.failed}</p>}
-      {shown && (
-        <RunStatus
-          run={shown}
-          busy={agent.busy}
-          undoBlocked={waitFor(null, uploads.busy)}
-          previews={{
-            open: (task) => void agent.preview(shown, task),
-            blocked: agent.previewing ? "Opening the preview" : previewBlocked(state.session),
-          }}
-          onAnswer={(asker, answer) => void agent.answer(shown, asker, answer)}
-          onStop={() => void agent.stop(shown)}
-          onUndo={() => void agent.undo(shown)}
-          onDismiss={() => void agent.dismiss(shown)}
-        />
-      )}
+      {run && <LatestRun prompt={prompt} run={run} />}
     </PromptBar>
   );
 }

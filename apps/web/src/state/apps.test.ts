@@ -8,6 +8,7 @@ import {
   endNote,
   missingNote,
   missingTool,
+  onOf,
   opens,
   phaseOf,
   sessionName,
@@ -49,6 +50,16 @@ describe("appOf", () => {
     expect(on({ demo: true, app: "Arena" })).toBeNull();
     expect(on({ look: true, file: "assets/arena.jsonl" })).toBeNull();
     expect(appOf(null, "/work", APPS)).toBeNull();
+  });
+});
+
+describe("onOf", () => {
+  const session = { open: true, project: "/work", app: "Arena" };
+
+  it("puts what is being started before what the session runs", () => {
+    expect(onOf(null, session, "/work", APPS)).toBe("assets/arena.jsonl");
+    expect(onOf({ folder: "/work", file: "assets/garden.jsonl" }, session, "/work", APPS)).toBe("assets/garden.jsonl");
+    expect(onOf({ folder: "/other", file: "assets/garden.jsonl" }, session, "/work", APPS)).toBeNull();
   });
 });
 
