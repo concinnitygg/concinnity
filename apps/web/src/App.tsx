@@ -147,7 +147,7 @@ function Shell() {
               />
             )}
             <div className="dock">
-              <AgentPanel prompt={prompt} about={app} />
+              <AgentPanel prompt={prompt} folder={folder?.id ?? null} about={app} />
             </div>
           </main>
         </div>

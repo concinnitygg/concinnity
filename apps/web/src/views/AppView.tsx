@@ -1,8 +1,8 @@
 // An application's own page, over the prompt that changes it: its picture,
 // large, beside its name, how its session goes and the buttons that play,
-// restart and stop it, then the folder's latest prompt: its tasks while it
-// runs, and once it ends what it changed, with its Undo. A session on another
-// application is shown over these, to be stopped.
+// restart and stop it, then its own latest prompt, or the one going on now:
+// its tasks while it runs, and once it ends what it changed, with its Undo. A
+// session on another application is shown over these, to be stopped.
 
 import { AppMenu } from "../components/AppMenu";
 import { CappedChip } from "../components/CappedChip";
@@ -11,9 +11,10 @@ import { Picture } from "../components/Picture";
 import { RestartButton, StartButton, StopButton } from "../components/SessionButtons";
 import { SessionNotices } from "../components/SessionNotices";
 import { SessionPanel } from "../components/SessionPanel";
-import { isLive, shownRun, typedOf, type RunView } from "../state/agent";
+import { isLive, shownRunOf, type RunView } from "../state/agent";
 import type { App } from "../state/apps";
 import type { Folder } from "../state/folders";
+import { baseName } from "../utils";
 import type { Prompt } from "./usePrompt";
 import { appState, type SessionControl } from "./useSession";
 
@@ -42,7 +43,10 @@ export function AppView({
 }) {
   const state = appState(control, folder.path, app, on);
   const mine = app.file === on;
-  const run = shownRun(prompt.agent.runs);
+  const run = shownRunOf(prompt.agent.runs, app.file);
+  // The prompt going on now may be about another application, which is named.
+  const other = run?.app && run.app !== app.file ? run.app : null;
+  const otherName = other && (apps.find((a) => a.file === other)?.name ?? baseName(other));
 
   return (
     <div className="stage">
@@ -76,7 +80,8 @@ export function AppView({
       {run && (
         <section className="appview-run" aria-labelledby="appview-run-title">
           <h2 id="appview-run-title">
-            {runHeading(run)} <q>{typedOf(run.prompt, app)}</q>
+            {runHeading(run)} {otherName && `${otherName}: `}
+            <q>{run.prompt}</q>
           </h2>
           <LatestRun prompt={prompt} run={run} />
         </section>
@@ -85,7 +90,7 @@ export function AppView({
   );
 }
 
-// What the page calls the folder's latest prompt: at work, or what it left.
+// What the page calls the prompt it shows: at work, or what it left.
 function runHeading(run: RunView): string {
   if (isLive(run.state)) return "Working on";
   return run.files.length > 0 ? "Last change:" : "Last prompt:";

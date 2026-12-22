@@ -3,6 +3,7 @@ import {
   askingAgent,
   blocked,
   claimText,
+  draftDropped,
   foldRuns,
   isLive,
   lineTask,
@@ -13,6 +14,7 @@ import {
   resultDetail,
   resultLine,
   runsOf,
+  shownRunOf,
   showsCards,
   spendText,
   standing,
@@ -25,8 +27,6 @@ import {
   type Provider,
   type RunView,
   type TaskView,
-  promptAbout,
-  typedOf,
 } from "./agent";
 
 const run = (id: string, rev: number, more: Partial<RunView> = {}): RunView => ({
@@ -332,22 +332,36 @@ describe("pickedProvider", () => {
   });
 });
 
-describe("promptAbout", () => {
-  const ARENA = { name: "Arena", file: "assets/arena.jsonl" };
+describe("shownRunOf", () => {
+  const ARENA = "assets/arena.jsonl";
+  const about = (id: string, app: string | undefined, state: RunView["state"] = "done"): RunView =>
+    run(id, 1, { app, state });
 
-  it("names the application and its file as the agent names it", () => {
-    expect(promptAbout(ARENA, "add lamps")).toBe("About the app Arena (arena.jsonl): add lamps");
+  it("is the application's own latest prompt, passing by the others'", () => {
+    const runs = [about("4", "assets/garden.jsonl"), about("3", undefined), about("2", ARENA), about("1", ARENA)];
+    expect(shownRunOf(runs, ARENA)?.id).toBe("2");
+    expect(shownRunOf(runs, "assets/bench.jsonl")).toBeNull();
   });
 
-  it("is shown as typed on the application's page, and after its name elsewhere", () => {
-    const sent = promptAbout(ARENA, "add lamps");
-    expect(typedOf(sent, ARENA)).toBe("add lamps");
-    expect(typedOf(sent)).toBe("Arena: add lamps");
-    expect(typedOf(sent, { name: "Garden", file: "assets/garden.jsonl" })).toBe("Arena: add lamps");
-    expect(typedOf(sent, { ...ARENA, name: "Colosseum" })).toBe("Arena: add lamps");
+  it("is the prompt going on now, whatever it is about", () => {
+    const runs = [about("3", "assets/garden.jsonl", "working"), about("2", ARENA)];
+    expect(shownRunOf(runs, ARENA)?.id).toBe("3");
   });
 
-  it("gives a prompt about no application whole", () => {
-    expect(typedOf("add lamps", ARENA)).toBe("add lamps");
+  it("is none once the person closed the application's latest", () => {
+    expect(shownRunOf([{ ...about("2", ARENA), dismissed: true }, about("1", ARENA)], ARENA)).toBeNull();
+  });
+});
+
+describe("draftDropped", () => {
+  it("drops what was typed for one application as another's page opens", () => {
+    expect(draftDropped("f1/assets/arena.jsonl", "f1/assets/garden.jsonl")).toBe(true);
+    expect(draftDropped("f1/assets/app.jsonl", "f2/assets/app.jsonl")).toBe(true);
+  });
+
+  it("keeps what was typed at home, and what is taken home or back", () => {
+    expect(draftDropped(null, "f1/assets/garden.jsonl")).toBe(false);
+    expect(draftDropped("f1/assets/arena.jsonl", null)).toBe(false);
+    expect(draftDropped("f1/assets/arena.jsonl", "f1/assets/arena.jsonl")).toBe(false);
   });
 });
