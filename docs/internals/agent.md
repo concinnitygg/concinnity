@@ -387,11 +387,110 @@ the last 100 prompts; the page lists the last 20. While the prompt runs, the
 page shows it live instead of its record. A record saved mid-prompt that is
 read back once that prompt is gone, because the server stopped, reads as
 failed, with its running task failed, the tasks not run skipped, and what its
-finished tasks did undoable. What the running task wrote before the server
-stopped was never added to the journal, so Undo leaves it in place; and since
-Undo puts files back only where each still matches what the finished tasks
-left, it refuses when that task changed one of them since, such as `app.jsonl`,
-which gains an `Include` for each new area.
+finished tasks did undoable.
+
+A task the server stopped under is put back like one that failed. Before a
+task's grant writes anything, the journal keeps an open record of it
+(`open/RUN.N.json`, by the task's id): the snapshot it began from, the areas it
+is to make, and, once granted, its claim and what the grant wrote. A claim its
+worker makes later keeps the record again the same way: before the grant with
+the areas it is to make, and after it with what the task then holds, or as it
+was when the grant refuses. Only a name nothing is under is kept as an area to
+make. Each file its agent is let write is added to a list beside it
+(`open/RUN.N.let`). Both are dropped when the task ends. While workers run, the
+runner also stamps the time each second (`open/RUN.alive`), and the prompt's
+record is saved before its first task's grant, so there is always a prompt to
+find.
+
+The next call about the folder with no prompt live in it and no upload landing
+(`agent/status`, `prompt`, `undo` or `dismiss`) finds the records left
+(`settle` in `mod.rs`) and recovers in two steps (`recover.rs`). The plan reads
+the project once, with one snapshot, and decides for each open task, the last
+begun first, whether it is put back or stays, writing nothing. Then the plan is
+carried out.
+
+What is a task's is only what the grant wrote, what its agent was let write,
+the index files of its new areas and its `Include` lines in the application's
+file: a file its claim covers that the user saved while it ran is not, and
+stays. A task is put back only when all of this is known:
+
+- The project could be read. If not, nothing is written and the whole prompt is
+  put off for a minute (`open/RUN.later`); after three tries, or when the count
+  of them cannot be kept, its tasks stay as they are, so a project that stays
+  unreadable holds no later prompt up.
+- The stamp can be read, and is not more than five seconds ahead of now as one
+  noted before the clock was set back is, so what changed after the server
+  stopped can be told.
+- The application's file is found, and is the one the task began with or wrote.
+  A file renamed, left half written or joined by a second application since is
+  not.
+- Nothing the task changed has changed since: no file of its record has a
+  modified time, or a time the file itself last changed (a file moved or copied
+  in keeps the modified time of its contents), more than three seconds past the
+  last stamp.
+- Every area to take away was made for it: the grant said it wrote the area's
+  index, and the index was not there before the task. An area the record names
+  that is there now, was not before, and that the grant never said it made,
+  leaves that in doubt.
+- A task of the prompt that stays shares no file with it, whichever began
+  first.
+- No task of the prompt that ended while it ran changed a file it would be put
+  back onto. When a task ends, the files it changed are noted beside each task
+  still running (`open/RUN.N.beside`), before any of them is put back. The
+  application's file does not count for a task that only joined areas to it,
+  whose lines alone come out.
+
+In any doubt the whole task stays as it is, its error says why, and none of it
+goes to the prompt's undo record, since an undo that took part of it away could
+leave an `Include` of a file that is gone. Where an earlier, finished task
+changed one of its files too, the record still holds that file, and the Undo is
+refused, naming it. A task that is put back goes as a failed one does: its
+files go, and its lines come out of the application's file, whose other lines
+stay as they are. For either, nothing is written unless each file to put back
+and each area's index to take away still reads as the task left it, and the
+lines come out of the application's file first, so a write of it that fails
+leaves everything in place. A line is the area's by what it says, an `Include`
+of the area's index however it is spaced; when another line, not a comment,
+still names the index, nothing is taken away. Someone else may have written the
+application's file while a stopped task ran, which cannot be told from the
+task, so the prompt's record takes that file as it is with the lines out only
+where it held the file just as it was; otherwise its entry is left, or none is
+added, and an Undo that would take the other writing away is refused or leaves
+the file alone. An application started for the prompt stays while a task of it
+does. Each task is settled once. Putting one back rewrites files the tasks
+before it share, so those are noted again as they then are, and only those,
+before the next is put back. While a prompt waits, because it ran moments ago
+or was put off, `prompt` and `undo` are refused with a line to try again in a
+moment, or in about a minute.
+
+The limits of this are known and lean toward leaving files alone:
+
+- A stamp less than five seconds old is taken for a server that may still be
+  running, and the prompt is left for a later call.
+- The three seconds allow for a write that lands just after the last stamp. An
+  edit the user saves within them, to a file that is the task's, is taken for
+  the task's and put back.
+- A step that holds the runner for longer than that, such as a slow snapshot of
+  a large project, stamps late, so what an agent wrote meanwhile can read as
+  changed since, and then stays.
+- The stamp and the file times are wall-clock times. A clock set back between
+  them by a few seconds makes a later edit look like the task's, and by more
+  leaves the stamp unknown, so the task stays; one set forward makes the task's
+  files look edited, and they stay.
+- A file the user replaced during the task, at a path the agent was let write,
+  cannot be told from the agent's own.
+- A file of the task's that the user deleted after the stop has no time to
+  read, so it is brought back as it was before the task.
+- A server that stops while a grant is making an area, before the record says
+  it did, leaves the area in place, empty, with its `Include`.
+- A failed task's areas that waited to be taken away when the server stopped,
+  as another task held the application's file, stay, empty, until the prompt's
+  Undo.
+- A server that stops before a new project's first task begins leaves its
+  application's file, with only its `AppConfig`.
+- Recovery that is itself cut off between two tasks leaves the rest in place:
+  the files it had written read as changed since, so the tasks still open stay,
+  and an area made for one of them can stay, empty.
 
 Listing the kept runs (in `agent/status`) marks the undoable runs a page
 shows, which are the latest of all and the latest about each application, with

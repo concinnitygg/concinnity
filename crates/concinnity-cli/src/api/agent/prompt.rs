@@ -16,7 +16,7 @@ use super::run::{FileChange, Run, Spend, State, TaskView};
 pub(super) const REPLANS: u32 = 2;
 
 // Why a prompt kept while it ran never ended.
-const CUT_SHORT: &str = "the server stopped before the prompt ended";
+pub(super) const CUT_SHORT: &str = "the server stopped before the prompt ended";
 
 /// A prompt as the page shows it. Each change raises `rev`, so an older copy
 /// never replaces a newer one.

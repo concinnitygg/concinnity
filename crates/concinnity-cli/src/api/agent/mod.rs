@@ -45,6 +45,7 @@ mod plan;
 mod process;
 pub(in crate::api) mod prompt;
 mod provider;
+mod recover;
 mod run;
 mod runner;
 mod scope;
@@ -77,6 +78,7 @@ use journal::Journal;
 use look::{Look, Looker, Looks, View};
 use prompt::{Prompt, RunView};
 use provider::{Files, PROVIDERS, Provider};
+use recover::Wait;
 use run::TaskView;
 use runner::{Context, Pass, Passes, Routing, RunEvent};
 use scope::Scope;
@@ -90,6 +92,18 @@ pub(in crate::api) const AGENT_PATH: &str = "/agent";
 
 // How many past runs the page is shown.
 const LISTED: usize = 20;
+
+// Why a prompt or an undo waits while what a server that stopped left of
+// the last prompt is still to be put back, for as long as `wait` says.
+fn settling(wait: Wait) -> String {
+    let when = match wait {
+        Wait::Moment => "in a moment",
+        Wait::Minute => "in about a minute",
+    };
+    format!(
+        "the last prompt was cut short, and what it left is still being put back; try again {when}"
+    )
+}
 
 // Why a prompt or an undo waits while files are uploaded.
 const UPLOADING: &str = "files are being added to a project; try again once they are in";
@@ -400,11 +414,23 @@ impl Agents {
         let problem = settings.check().err();
         let surveyed = self.0.finder.survey(&settings);
         let chosen = chosen(&surveyed, settings.agent.as_deref()).map(|s| s.provider.id);
-        let live = self.live().as_ref().map(|live| lock(&live.view).clone());
+        // Held while the runs are read, so no prompt starts while what a
+        // server that stopped left is put back.
+        let running = self.live();
+        let live = running.as_ref().map(|live| lock(&live.view).clone());
         let runs = match (&folder, &self.0.store) {
-            (Some(folder), Some(store)) => listed(store, folder, live.as_ref()),
+            (Some(folder), Some(store)) => {
+                // Not while a file is on its way in either, as before a
+                // prompt or an undo.
+                let idle = running.as_ref().is_none_or(|live| live.folder != *folder);
+                if idle && !self.uploads_landing() {
+                    settle(store, folder);
+                }
+                listed(store, folder, live.as_ref())
+            }
             _ => Vec::new(),
         };
+        drop(running);
         Ok(json!({
             "providers": surveyed.iter().map(Surveyed::shown).collect::<Vec<_>>(),
             "provider": chosen,
@@ -506,6 +532,9 @@ impl Agents {
         let passes = Arc::new(Mutex::new(Passes::default()));
         let stopping = Arc::new(AtomicBool::new(false));
         let files = picked.provider.files;
+        if let Some(wait) = settle(&store, &folder) {
+            return Err(settling(wait));
+        }
         let dir = project_dir(&store, &folder);
         let name = assets_name(&folder).map_err(|e| e.to_string())?;
         let subject = Subject {
@@ -812,6 +841,9 @@ impl Agents {
         if self.uploads_landing() {
             return Err(UPLOADING.to_string());
         }
+        if let Some(wait) = settle(store, &folder) {
+            return Err(settling(wait));
+        }
         let dir = project_dir(store, &folder);
         let history = History::at(dir.clone());
         let kept = history.find(&run).ok_or("no such run")?;
@@ -861,6 +893,11 @@ impl Agents {
         let live = self.live();
         if live.as_ref().is_some_and(|live| live.folder == folder) {
             return Err("a prompt is running in this project".to_string());
+        }
+        // What a server that stopped left waits while a file is on its way
+        // in, as elsewhere; closing the line does not.
+        if !self.uploads_landing() {
+            settle(store, &folder);
         }
         let dir = project_dir(store, &folder);
         let history = History::at(dir.clone());
@@ -1113,6 +1150,33 @@ fn about(assets: &str, root: &Path, app: &str) -> Result<String, String> {
 // Why a prompt cannot be about the file `app`.
 fn no_app(app: &str) -> String {
     format!("no application is in {app}")
+}
+
+// Put back what a server that stopped left of the prompts of the project at
+// `folder`, kept in `store`, before its runs are read or another starts. No
+// prompt may be running there. Returns how long some of it still waits to be
+// put back, if any does, so nothing more should be written there yet.
+fn settle(store: &Path, folder: &Path) -> Option<Wait> {
+    let dir = project_dir(store, folder);
+    let journal = Journal::at(dir.clone());
+    if journal.interrupted().is_empty() {
+        return None;
+    }
+    let (Ok(assets), Ok(name)) = (assets_of(folder), assets_name(folder)) else {
+        return None;
+    };
+    // Its real path, as a prompt's agents work under it.
+    let assets = assets.canonicalize().unwrap_or(assets);
+    let within = |app: &str| within_assets(&name, app).map(str::to_string);
+    recover::recover(
+        folder,
+        &assets,
+        &journal,
+        &History::at(dir),
+        &Scope::of(&assets),
+        &within,
+        journal::nanos(std::time::SystemTime::now()),
+    )
 }
 
 // The latest runs of the project at `folder` kept in `store`, but for the
@@ -1755,6 +1819,47 @@ mod tests {
         assert!(fixture.agents.tools("anything").is_none());
         assert!(fixture.agents.folder().is_none());
         assert!(fixture.agents.answer("agent/unknown", &json!({})).is_none());
+    }
+
+    // A prompt whose server stopped a moment ago may be running yet, so
+    // nothing more is written to its project until it is put back.
+    #[test]
+    fn a_prompt_or_an_undo_waits_while_a_stopped_prompt_is_still_to_be_put_back() {
+        let fixture = fixture();
+        // An agent program is there, so a prompt gets as far as starting.
+        let agents = Agents(Arc::new(Shared {
+            finder: EVERYWHERE,
+            ..Arc::into_inner(fixture.agents.0).unwrap()
+        }));
+        let folder = canonical(fixture.project.path());
+        fixture.project.write("assets/scene.jsonl", "[]\n");
+        let journal = Journal::at(project_dir(fixture.store.path(), &folder));
+        let assets = assets_of(&folder).unwrap();
+        let (before, folders) = journal.noted(&assets, &Scope::of(&assets)).unwrap();
+        let open = journal::Open {
+            task: "7.2".into(),
+            title: String::new(),
+            since: 2,
+            before,
+            folders,
+            claim: Claim::default(),
+            wrote: Vec::new(),
+            made: Vec::new(),
+        };
+        journal.open(&open).unwrap();
+        journal.alive("7");
+        let folder = fixture.project.path().to_string_lossy().into_owned();
+        let asked = json!({ "folder": folder, "text": "add a lamp", "provider": "codex" });
+        let prompt = call(&agents, "agent/prompt", &asked);
+        assert_eq!(prompt.unwrap_err(), settling(Wait::Moment));
+        let undo = call(
+            &agents,
+            "agent/undo",
+            &json!({ "folder": folder, "run": "7" }),
+        );
+        assert_eq!(undo.unwrap_err(), settling(Wait::Moment));
+        assert!(agents.live().is_none());
+        assert_eq!(journal.interrupted(), ["7"]);
     }
 
     #[test]
