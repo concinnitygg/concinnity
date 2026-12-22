@@ -468,6 +468,15 @@ impl Run {
         self.view.rev += 1;
     }
 
+    /// Its changes were put back but for what `why` names.
+    pub(super) fn left_behind(&mut self, why: &str) {
+        if let Some(error) = &mut self.view.error {
+            error.push_str(", but ");
+            error.push_str(why);
+        }
+        self.view.rev += 1;
+    }
+
     /// Why it failed, without what became of its changes.
     pub(super) fn cause(&self) -> Option<&str> {
         self.cause.as_deref()

@@ -17,6 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::claim::Claim;
 use super::run::{Change, FileChange};
 use super::scope::Scope;
 use crate::authoring::slashed;
@@ -31,6 +32,38 @@ const MAX_KEPT: u64 = 16 << 20;
 const BLOBS: &str = "blobs";
 const RECORDS: &str = "undo";
 const MANIFEST: &str = "manifest.json";
+const OPEN: &str = "open";
+// The file, among a run's open tasks, that says when its prompt last ran.
+const ALIVE: &str = "alive";
+// The file, among a run's open tasks, that says when putting them back was
+// last put off.
+const LATER: &str = "later";
+// The file, beside an open task's, of what its agent was let write.
+const LET: &str = "let";
+// The file, beside an open task's, of what the prompt's other tasks changed
+// as they ended while it ran.
+const BESIDE: &str = "beside";
+
+// A file changed this long after its prompt last said it ran was changed by
+// someone else: the prompt says so every second.
+pub(super) const SINCE_ALIVE_NS: u128 = 3_000_000_000;
+
+/// A prompt that said it ran less than this long ago may be running yet, in a
+/// server that is slow to answer, so nothing of it is put back meanwhile.
+pub(super) const MAYBE_ALIVE_NS: u128 = 5_000_000_000;
+
+/// A time this far past now is not one to go by: the clock was set back since
+/// it was noted, and waiting for it could take any time.
+pub(super) const AHEAD_NS: u128 = 5_000_000_000;
+
+/// How long putting a run's open tasks back is put off once the project could
+/// not be read for it, so a project that stays unreadable is not read again
+/// on every call.
+pub(super) const PUT_OFF_NS: u128 = 60_000_000_000;
+
+/// How many times a project is read for a run's open tasks before they are
+/// left as they are, so one that stays unreadable holds no later prompt up.
+pub(super) const PUT_OFF_TRIES: u32 = 3;
 
 // A file changed this close to a snapshot may have changed again within its
 // time's resolution, so the next snapshot reads it again: two seconds covers
@@ -128,6 +161,11 @@ impl TaskRecord {
         self.0.extend(other.0);
     }
 
+    /// The files it holds.
+    pub(super) fn paths(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(|t| t.path.as_str())
+    }
+
     /// This record, its befores noted at `since`, counted within its run.
     pub(super) fn since(mut self, since: u64) -> Self {
         for t in &mut self.0 {
@@ -135,6 +173,27 @@ impl TaskRecord {
         }
         self
     }
+}
+
+/// A task that has begun and is not over, kept before the first write made
+/// for it, so a server that stops meanwhile can still put it back: the project
+/// before it, and what is its to write.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Open {
+    /// The task's id, which begins with its run's.
+    pub(super) task: String,
+    pub(super) title: String,
+    /// When `before` was noted, counted within its run.
+    pub(super) since: u64,
+    pub(super) before: Snapshot,
+    /// The project's folders before it.
+    pub(super) folders: BTreeSet<String>,
+    /// What it holds, none until its claim is granted.
+    pub(super) claim: Claim,
+    /// The files the server wrote for it.
+    pub(super) wrote: Vec<String>,
+    /// The areas made for it.
+    pub(super) made: Vec<String>,
 }
 
 /// Why a run could not be undone.
@@ -402,6 +461,172 @@ impl Journal {
         Ok(touched.iter().map(|t| t.path.clone()).collect())
     }
 
+    /// Keep `open`, in place of an older copy of it, until its task is over.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be written.
+    pub(super) fn open(&self, open: &Open) -> io::Result<()> {
+        write_json(&self.open_path(&open.task), open)
+    }
+
+    /// Task `task` is over: what it changed is kept or put back.
+    pub(super) fn shut(&self, task: &str) {
+        drop(fs::remove_file(self.open_path(task)));
+        drop(fs::remove_file(self.let_path(task)));
+        drop(fs::remove_file(self.beside_path(task)));
+    }
+
+    /// Note that the agent of open task `task` was let write the project's
+    /// file at `path`, beside its open record, which is too large to write
+    /// again for each file.
+    pub(super) fn let_write(&self, task: &str, path: &str) {
+        if let Err(e) = add_lines(&self.let_path(task), [path]) {
+            tracing::warn!("a file a task was let write could not be noted: {e}");
+        }
+    }
+
+    /// The project's files the agent of open task `task` was let write.
+    pub(super) fn let_written(&self, task: &str) -> BTreeSet<String> {
+        lines_of(&self.let_path(task))
+    }
+
+    /// Note, beside open task `task`, that another task of its prompt
+    /// changed the project's files at `paths` as it ended: what `task` holds
+    /// of them from before is no longer what they should go back to.
+    pub(super) fn beside<'a>(&self, task: &str, paths: impl IntoIterator<Item = &'a str>) {
+        if let Err(e) = add_lines(&self.beside_path(task), paths) {
+            tracing::warn!("what changed beside a task could not be noted: {e}");
+        }
+    }
+
+    /// The project's files other tasks changed as they ended while open task
+    /// `task` ran.
+    pub(super) fn changed_beside(&self, task: &str) -> BTreeSet<String> {
+        lines_of(&self.beside_path(task))
+    }
+
+    /// Whether run `run`'s record holds the file at `path` as it is under
+    /// `root` now, so nothing but the run has changed it. Not so when the
+    /// record holds no such file, or it cannot be read.
+    pub(super) fn kept_as_now(&self, run: &str, path: &str, root: &Path) -> bool {
+        let kept: Vec<Touched> = read_json(&self.record_path(run)).unwrap_or_default();
+        kept.iter().find(|t| t.path == path).is_some_and(|t| {
+            let after = t.after.as_ref().map(|entry| entry.hash.clone());
+            current(&root.join(path)).is_ok_and(|now| now == after)
+        })
+    }
+
+    /// Whether each file of `task` is under `root` as the task left it, so
+    /// putting it back would be refused for none.
+    ///
+    /// # Errors
+    ///
+    /// With the files that changed since, or when one cannot be read.
+    pub(super) fn unchanged(task: &TaskRecord, root: &Path) -> Result<(), UndoError> {
+        let changed = changed(&task.0, root).map_err(|e| UndoError::Io(e.to_string()))?;
+        if changed.is_empty() {
+            Ok(())
+        } else {
+            Err(UndoError::Changed(changed))
+        }
+    }
+
+    /// Note that run `run`'s prompt runs now.
+    pub(super) fn alive(&self, run: &str) {
+        let path = self.alive_path(run);
+        if let Err(e) = write_json(&path, &nanos(SystemTime::now())) {
+            tracing::warn!("when the prompt last ran could not be noted: {e}");
+        }
+    }
+
+    /// Run `run`'s prompt is over, so nothing of it is open.
+    pub(super) fn over(&self, run: &str) {
+        drop(fs::remove_file(self.alive_path(run)));
+        drop(fs::remove_file(self.later_path(run)));
+    }
+
+    /// Put off putting run `run`'s open tasks back, from `now`, once more.
+    ///
+    /// # Errors
+    ///
+    /// When that cannot be kept, so how often it was put off is not known.
+    pub(super) fn put_off_from(&self, run: &str, now: u128) -> io::Result<()> {
+        let times = self.put_offs(run) + 1;
+        write_json(&self.later_path(run), &(now, times))
+    }
+
+    /// Whether putting run `run`'s open tasks back is still put off at `now`.
+    /// A time it was put off from that is yet to come, as after the clock was
+    /// set back, puts nothing off.
+    pub(super) fn put_off(&self, run: &str, now: u128) -> bool {
+        read_json::<(u128, u32)>(&self.later_path(run))
+            .is_some_and(|(from, _)| from <= now && now < from + PUT_OFF_NS)
+    }
+
+    /// How many times putting run `run`'s open tasks back was put off.
+    pub(super) fn put_offs(&self, run: &str) -> u32 {
+        read_json::<(u128, u32)>(&self.later_path(run)).map_or(0, |(_, times)| times)
+    }
+
+    /// The runs with a task still open, which no prompt running now accounts
+    /// for when the server stopped under them.
+    pub(super) fn interrupted(&self) -> Vec<String> {
+        let mut runs: Vec<String> = list(&self.dir.join(OPEN))
+            .unwrap_or_default()
+            .iter()
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .filter_map(|path| read_json::<Open>(path))
+            .filter_map(|open| Some(open.task.split_once('.')?.0.to_string()))
+            .collect();
+        runs.sort();
+        runs.dedup();
+        runs
+    }
+
+    /// The open tasks of run `run`, the last begun first: each is put back
+    /// onto what the one before it left.
+    pub(super) fn opened(&self, run: &str) -> Vec<Open> {
+        let mut open: Vec<Open> = list(&self.dir.join(OPEN))
+            .unwrap_or_default()
+            .iter()
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .filter_map(|path| read_json::<Open>(path))
+            .filter(|open| open.task.split_once('.').is_some_and(|(of, _)| of == run))
+            .collect();
+        open.sort_by_key(|open| std::cmp::Reverse(open.since));
+        open
+    }
+
+    /// When run `run`'s prompt last noted that it ran, or `None` when that
+    /// cannot be read.
+    pub(super) fn last_alive(&self, run: &str) -> Option<u128> {
+        read_json(&self.alive_path(run))
+    }
+
+    /// Note that run `run`'s prompt last ran at `at`.
+    #[cfg(test)]
+    pub(super) fn alive_at(&self, run: &str, at: u128) {
+        write_json(&self.alive_path(run), &at).unwrap();
+    }
+
+    /// Those of the files at `paths` under `root` that changed, or came to
+    /// be where they are, after a prompt that last ran at `alive` could have
+    /// written them: someone else's doing.
+    pub(super) fn later<'a>(
+        alive: u128,
+        paths: impl Iterator<Item = &'a str>,
+        root: &Path,
+    ) -> Vec<String> {
+        paths
+            .filter(|path| {
+                fs::metadata(root.join(path))
+                    .is_ok_and(|meta| stamped(&meta) > alive + SINCE_ALIVE_NS)
+            })
+            .map(str::to_string)
+            .collect()
+    }
+
     /// The files run `run` changed under `root` that changed again since, or
     /// were too large to keep, so its undo would be refused: none when it can
     /// be undone, or when nothing of it is kept.
@@ -461,6 +686,12 @@ impl Journal {
                 .flat_map(|snapshot| snapshot.values())
                 .map(|entry| entry.hash.clone()),
         );
+        // What a task left open by a server that stopped may yet put back.
+        for open in list(&self.dir.join(OPEN))? {
+            if let Some(open) = read_json::<Open>(&open) {
+                needed.extend(open.before.into_values().map(|entry| entry.hash));
+            }
+        }
         for blob in list(&self.dir.join(BLOBS))? {
             let name = blob.file_name().map(|n| n.to_string_lossy().into_owned());
             if name.is_none_or(|name| !needed.contains(&name)) {
@@ -476,6 +707,26 @@ impl Journal {
 
     fn record_path(&self, run: &str) -> PathBuf {
         self.dir.join(RECORDS).join(format!("{run}.json"))
+    }
+
+    fn open_path(&self, task: &str) -> PathBuf {
+        self.dir.join(OPEN).join(format!("{task}.json"))
+    }
+
+    fn let_path(&self, task: &str) -> PathBuf {
+        self.dir.join(OPEN).join(format!("{task}.{LET}"))
+    }
+
+    fn beside_path(&self, task: &str) -> PathBuf {
+        self.dir.join(OPEN).join(format!("{task}.{BESIDE}"))
+    }
+
+    fn later_path(&self, run: &str) -> PathBuf {
+        self.dir.join(OPEN).join(format!("{run}.{LATER}"))
+    }
+
+    fn alive_path(&self, run: &str) -> PathBuf {
+        self.dir.join(OPEN).join(format!("{run}.{ALIVE}"))
     }
 }
 
@@ -494,6 +745,34 @@ fn parents(path: &str) -> impl Iterator<Item = &str> {
         .rev()
         .filter(|&(_, c)| c == '/')
         .map(move |(at, _)| &path[..at])
+}
+
+// Add each of `lines` to the file at `path`, one a line.
+fn add_lines<'a>(path: &Path, lines: impl IntoIterator<Item = &'a str>) -> io::Result<()> {
+    let text: String = lines
+        .into_iter()
+        .map(|line| serde_json::to_string(line).unwrap_or_default() + "\n")
+        .collect();
+    if text.is_empty() {
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::File::options()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut file| io::Write::write_all(&mut file, text.as_bytes()))
+}
+
+// The lines kept in the file at `path` by `add_lines`, or none.
+fn lines_of(path: &Path) -> BTreeSet<String> {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
 }
 
 // Those of `touched` that are not under `root` as their run left them, or
@@ -620,8 +899,24 @@ fn list(dir: &Path) -> io::Result<Vec<PathBuf>> {
     }
 }
 
+// When the file `meta` describes last changed or came to be where it is: the
+// later of when its contents were written and when the file itself changed,
+// as a file moved or copied in keeps the time of its contents.
+fn stamped(meta: &fs::Metadata) -> u128 {
+    let modified = meta.modified().map_or(0, nanos);
+    #[cfg(unix)]
+    let placed = {
+        use std::os::unix::fs::MetadataExt;
+        let nanos = i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec());
+        u128::try_from(nanos).unwrap_or(0)
+    };
+    #[cfg(not(unix))]
+    let placed = meta.created().map_or(0, nanos);
+    modified.max(placed)
+}
+
 // `time` in nanoseconds since the epoch, or 0 before it.
-fn nanos(time: SystemTime) -> u128 {
+pub(super) fn nanos(time: SystemTime) -> u128 {
     time.duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos())
 }

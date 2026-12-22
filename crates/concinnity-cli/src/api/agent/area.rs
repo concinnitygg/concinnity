@@ -370,9 +370,9 @@ fn unlinked(root: &Path, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-// The lines that include areas `names` from the application's file `app` in
-// the project at `root`, one each.
-fn includes(root: &Path, app: &Path, names: &[String]) -> Result<Vec<String>, String> {
+// The paths the application's file `app` in the project at `root` includes
+// areas `names` by, one each.
+fn included(root: &Path, app: &Path, names: &[String]) -> Result<Vec<String>, String> {
     let app_root = file_root(Some(app), Some(root), Some(root)).unwrap_or_else(|| root.into());
     names
         .iter()
@@ -384,9 +384,29 @@ fn includes(root: &Path, app: &Path, names: &[String]) -> Result<Vec<String>, St
                     app_root.display()
                 )
             })?;
-            Ok(json!(["Include", { "path": slashed(from_app) }]).to_string())
+            Ok(slashed(from_app))
         })
         .collect()
+}
+
+// The lines that include areas `names` from the application's file `app` in
+// the project at `root`, one each.
+fn includes(root: &Path, app: &Path, names: &[String]) -> Result<Vec<String>, String> {
+    let paths = included(root, app, names)?;
+    Ok(paths
+        .iter()
+        .map(|path| json!(["Include", { "path": path }]).to_string())
+        .collect())
+}
+
+// The path `line` of an application's file includes, when it is an `Include`.
+fn include_of(line: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(line).ok()?;
+    let [kind, fields] = value.as_array()?.as_slice() else {
+        return None;
+    };
+    let path = fields.get("path")?.as_str()?;
+    (kind == "Include").then(|| path.trim_start_matches("./").to_string())
 }
 
 /// Take areas `names` away from the project at `root`: the lines that joined
@@ -409,18 +429,34 @@ pub(super) fn unmake(root: &Path, app: &Path, names: &[String], all: bool) -> Re
     Ok(())
 }
 
-// Take the lines that joined areas `names` to the application's file `app`
-// out of it, leaving the rest of it as it is now: what another task changed
-// there since stays. No agent may be writing `app` meanwhile.
-fn unjoin(root: &Path, app: &Path, names: &[String]) -> Result<(), String> {
-    let mut lines = includes(root, app, names)?;
+/// Take the lines that joined areas `names` to the application's file `app`
+/// out of it, leaving the rest of it as it is now: what another task changed
+/// there since stays. A line is one of them by what it says, an `Include` of
+/// the area's index, however it is spaced. No agent may be writing `app`
+/// meanwhile.
+///
+/// # Errors
+///
+/// When the application's file cannot be read or written, or when a line
+/// that cannot be read as an `Include` still names an area's index, so the
+/// area may still be joined: nothing is written then.
+pub(super) fn unjoin(root: &Path, app: &Path, names: &[String]) -> Result<(), String> {
+    let paths = included(root, app, names)?;
     let text = std::fs::read_to_string(app).map_err(|e| e.to_string())?;
     let mut kept = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
-        match lines.iter().position(|ours| ours == line.trim_end()) {
-            Some(at) => drop(lines.swap_remove(at)),
-            None => kept.push_str(line),
+        if include_of(line).is_some_and(|path| paths.contains(&path)) {
+            continue;
         }
+        // A comment joins nothing, whatever it names.
+        if line.trim_start().starts_with("//") {
+            kept.push_str(line);
+            continue;
+        }
+        if let Some(path) = paths.iter().find(|path| line.contains(path.as_str())) {
+            return Err(format!("a line of {} still names {path}", named(root, app)));
+        }
+        kept.push_str(line);
     }
     if kept.len() == text.len() {
         return Ok(());
@@ -504,6 +540,34 @@ mod tests {
     use super::*;
 
     const APP: &str = "[\"AppConfig\",{\"name\":\"arena\"}]";
+
+    #[test]
+    fn an_include_comes_out_however_its_line_is_spaced() {
+        let tree = TempTree::new();
+        let app = tree.join("app.jsonl");
+        let names = ["market".to_string()];
+        for line in [
+            r#"["Include",{"path":"areas/market/market.jsonl"}]"#,
+            r#"[ "Include", { "path": "areas/market/market.jsonl" } ]"#,
+            r#"["Include",{"path":"./areas/market/market.jsonl"}]"#,
+        ] {
+            tree.write("app.jsonl", format!("{APP}\n{line}\n[\"Other\",{{}}]\n"));
+            unjoin(tree.path(), &app, &names).unwrap();
+            let text = std::fs::read_to_string(&app).unwrap();
+            assert_eq!(text, format!("{APP}\n[\"Other\",{{}}]\n"), "{line}");
+        }
+        // A comment that names the index stays, and holds nothing up.
+        let noted = format!("{APP}\n// [\"Include\",{{\"path\":\"areas/market/market.jsonl\"}}]\n");
+        tree.write("app.jsonl", &noted);
+        unjoin(tree.path(), &app, &names).unwrap();
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), noted);
+        // A line that names the index and cannot be read is not passed by.
+        let broken = format!("{APP}\n[\"Include\" {{\"path\":\"areas/market/market.jsonl\"}}]\n");
+        tree.write("app.jsonl", &broken);
+        let refused = unjoin(tree.path(), &app, &names).unwrap_err();
+        assert!(refused.contains("still names"), "{refused}");
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), broken);
+    }
 
     #[cfg(unix)]
     #[test]

@@ -24,7 +24,7 @@ use super::brief;
 use super::check::{CookFailed, Other, Problem, Routed, Verdict, check, verify};
 use super::claim::{Ask, Claim, Granted, permitted};
 use super::history::History;
-use super::journal::{Journal, Recorded, Snapshot, TaskRecord, UndoError};
+use super::journal::{Journal, Open, Recorded, Snapshot, TaskRecord, UndoError};
 use super::plan::{self, Plan, Task};
 use super::process::{Agent, Output};
 use super::prompt::{Prompt, RunView, Who};
@@ -38,6 +38,10 @@ use crate::authoring::named;
 
 // How often a prompt looks at the clock while nothing happens.
 const TICK: Duration = Duration::from_millis(250);
+
+// How often a prompt with a task running notes that it still runs, so what
+// changed after a server stopped is told from what its tasks wrote.
+const ALIVE: Duration = Duration::from_secs(1);
 
 // How long an agent whose input closed has to end before it is killed.
 const GRACE: Duration = Duration::from_secs(5);
@@ -233,6 +237,7 @@ pub(super) fn drive(
         started: 0,
         noted: 0,
         unmade: Vec::new(),
+        alive: Instant::now(),
     };
     publish(&drive.last);
     let text = drive.prompt.text().to_string();
@@ -247,6 +252,7 @@ pub(super) fn drive(
             Err(RecvTimeoutError::Timeout) => drive.expire(),
             Err(RecvTimeoutError::Disconnected) => break,
         }
+        drive.alive();
         drive.show();
     }
     // A check still going on ends with the prompt: its cook reads the flag.
@@ -329,6 +335,8 @@ struct Drive<'a> {
     // Areas of failed tasks still joined to the application's file, which
     // another running task holds: they are taken away once none does.
     unmade: Vec<Unmade>,
+    // When it last noted that it runs.
+    alive: Instant,
 }
 
 // The areas a failed task made, still joined to the application's file while
@@ -589,6 +597,11 @@ impl Drive<'_> {
         let (folder, scope) = (&self.context.folder, &self.context.scope);
         let run = self.prompt.run_of(who).ok_or("no task is running")?;
         let allowed = permitted(wants, folder, run.claim(), scope);
+        // Kept with the open task too, so a server that stops knows what
+        // was the agent's to put back.
+        if let (Ok(path), Who::Worker(id)) = (&allowed, who) {
+            self.context.journal.let_write(id, path);
+        }
         run.fold(match &allowed {
             Ok(path) => Activity::Wrote(path.clone()),
             Err(why) => Activity::Step(format!("Refused: {why}")),
@@ -621,15 +634,59 @@ impl Drive<'_> {
                  claim something else, or ask the user"
             ));
         }
-        let grant = &self.context.grant;
         let run = self.prompt.worker(id).ok_or("no task is running")?;
         if run.state().is_over() {
             return Err("the task has ended".to_string());
         }
-        let Granted { claim, wrote, .. } = grant(id, ask)?;
+        // Kept before the grant makes them, as when the task began, so a
+        // server that stops from here on takes the new areas away too.
+        if !ask.new_areas.is_empty() {
+            self.reopen(id, &ask.new_areas)
+                .map_err(|e| format!("the project could not be noted: {e}"))?;
+        }
+        let granted = (self.context.grant)(id, ask);
+        if granted.is_err()
+            && let Err(e) = self.reopen(id, &[])
+        {
+            tracing::warn!("what the task holds could not be kept: {e}");
+        }
+        let Granted { claim, wrote, .. } = granted?;
+        let run = self.prompt.worker(id).ok_or("no task is running")?;
         run.claimed(claim.clone(), wrote, &ask.new_areas);
         run.note_preview(&self.context.project);
+        if let Err(e) = self.reopen(id, &[]) {
+            tracing::warn!("what the task holds could not be kept: {e}");
+        }
         Ok(claim)
+    }
+
+    // Keep running task `id`'s open record again, as the task stands now,
+    // with the areas `more` about to be made for it.
+    fn reopen(&mut self, id: &str, more: &[String]) -> std::io::Result<()> {
+        let Some(run) = self.prompt.worker(id) else {
+            return Ok(());
+        };
+        let (title, claim) = (run.view().title.clone(), run.claim().clone());
+        let wrote = run.wrote().iter().cloned().collect();
+        // Only a name nothing is under: an area that is there is not the
+        // task's, and the grant refuses it.
+        let free = more
+            .iter()
+            .filter(|name| area::is_free(&self.context.folder, name));
+        let made = run.made().iter().chain(free).cloned().collect();
+        let Some(worker) = self.workers.iter().find(|w| w.id == id) else {
+            return Ok(());
+        };
+        self.context.journal.open(&Open {
+            task: id.to_string(),
+            title,
+            since: worker.since,
+            before: worker.before.files.clone(),
+            folders: worker.before.folders.clone(),
+            claim,
+            wrote,
+            made,
+        })
     }
 
     // The user answered a question waiting: that of `to`, or the first one.
@@ -936,6 +993,33 @@ impl Drive<'_> {
             .noted(&folder, &self.context.scope)
             .map_err(|e| format!("the project could not be noted: {e}"))?;
         self.noted += 1;
+        // Kept before anything is written for the task, so a server that
+        // stops from here on can still put it back.
+        let mut open = Open {
+            task: id.to_string(),
+            title: task.title.clone(),
+            since: self.noted,
+            before: files.clone(),
+            folders: folders.clone(),
+            claim: Claim::default(),
+            wrote: Vec::new(),
+            // Only a name nothing is under, as for a later claim.
+            made: task
+                .new_areas
+                .iter()
+                .filter(|name| area::is_free(&folder, name))
+                .cloned()
+                .collect(),
+        };
+        self.context.journal.alive(self.prompt.id());
+        self.alive = Instant::now();
+        self.context
+            .journal
+            .open(&open)
+            .map_err(|e| format!("the project could not be noted: {e}"))?;
+        // The prompt is kept before the first write for its first task too,
+        // so a server that stops from here on finds it.
+        self.keep_so_far();
         self.workers.push(Worker {
             id: id.to_string(),
             since: self.noted,
@@ -949,10 +1033,17 @@ impl Drive<'_> {
         });
         let Granted { claim, wrote, .. } = (self.context.grant)(id, &task.ask())
             .map_err(|why| format!("its claim was refused: {why}"))?;
+        open.claim = claim.clone();
+        open.wrote.clone_from(&wrote);
+        if let Err(e) = self.context.journal.open(&open) {
+            tracing::warn!("what the task holds could not be kept: {e}");
+        }
         if let Some(run) = self.prompt.worker(id) {
             run.claimed(claim.clone(), wrote, &task.new_areas);
             run.note_preview(&self.context.project);
         }
+        // Kept with the task begun, so a server that stops shows it so.
+        self.keep_so_far();
         let message = brief::task(
             self.prompt.text(),
             task,
@@ -969,6 +1060,14 @@ impl Drive<'_> {
             run.sent();
         }
         Ok(())
+    }
+
+    // Note that the prompt still runs, while a task does.
+    fn alive(&mut self) {
+        if !self.workers.is_empty() && self.alive.elapsed() >= ALIVE {
+            self.context.journal.alive(self.prompt.id());
+            self.alive = Instant::now();
+        }
     }
 
     // What follows the end of one of task `id`'s worker's turns.
@@ -1331,11 +1430,22 @@ impl Drive<'_> {
         recorded
             .others
             .retain(|file| !self.prompt.wrote_beside(id, &file.path));
+        // Noted beside each task still running, before any of it is put
+        // back: a server that stops must not put one of those back onto
+        // what it began with where this task changed it since.
+        for worker in &self.workers {
+            self.context.journal.beside(&worker.id, record.paths());
+        }
         let kept = Kept::of(&self.context, &prompt_id, &self.workers);
         let back = match self.prompt.worker(id) {
-            Some(run) if puts_back => {
-                kept.put_back(record, run, &self.context.folder, app_held, areas_made)
-            }
+            Some(run) if puts_back => kept.put_back(
+                record,
+                run,
+                &self.context.folder,
+                app_held,
+                areas_made,
+                Ended::Failed,
+            ),
             _ => {
                 kept.keep(record);
                 PutBack::default()
@@ -1349,6 +1459,7 @@ impl Drive<'_> {
                 taken,
             });
         }
+        self.context.journal.shut(id);
         self.prompt.task_over(id, recorded.others);
         if let Some((why, names)) = back.stayed {
             self.left_behind(id, &why, &names);
@@ -1423,6 +1534,7 @@ impl Drive<'_> {
     // The prompt is over: keep it, and tell `publish`.
     fn end(mut self) -> RunView {
         let id = self.prompt.id().to_string();
+        self.context.journal.over(&id);
         let undoable = self.context.journal.has(&id);
         self.drop_unused_app(undoable);
         self.prompt.close(now(), undoable);
@@ -1479,20 +1591,32 @@ fn note(context: &Context, worker: Option<Worker>, run: &mut Run) -> (TaskRecord
 // away once no running task holds the application's file, with what the task
 // changed in it and their index files, and those that stay, and why.
 #[derive(Default)]
-struct PutBack {
+pub(super) struct PutBack {
     later: Option<(Vec<String>, TaskRecord)>,
-    stayed: Option<(String, Vec<String>)>,
+    pub(super) stayed: Option<(String, Vec<String>)>,
+}
+
+// How a task that is put back ended.
+#[derive(Clone, Copy)]
+pub(super) enum Ended {
+    // It failed in a running prompt: what cannot go back is kept for the
+    // prompt's undo.
+    Failed,
+    // A server stopped under it: what cannot go back stays, and none of it
+    // is the undo's. `wrote_app` says whether its agent was let write the
+    // application's file itself.
+    Halted { wrote_app: bool },
 }
 
 // Where a prompt's tasks' changes are kept: the journal, the prompt, and
 // what the tasks still running began with, which they may yet put back.
-struct Kept<'a> {
-    project: &'a Path,
+pub(super) struct Kept<'a> {
+    pub(super) project: &'a Path,
     // The file of the application the prompt is about, when it names one.
-    app: Option<&'a str>,
-    journal: &'a Journal,
-    prompt: &'a str,
-    live: Vec<&'a Snapshot>,
+    pub(super) app: Option<&'a str>,
+    pub(super) journal: &'a Journal,
+    pub(super) prompt: &'a str,
+    pub(super) live: Vec<&'a Snapshot>,
 }
 
 impl<'a> Kept<'a> {
@@ -1519,30 +1643,65 @@ impl<'a> Kept<'a> {
     // empty, and the areas to take away later are returned, with what the
     // task changed in those files. Areas that could not be taken away or
     // emptied are returned too, to be said on the task once it is over.
-    fn put_back(
+    pub(super) fn put_back(
         &self,
         mut record: TaskRecord,
         run: &mut Run,
         folder: &Path,
         app_held: bool,
         all: bool,
+        ended: Ended,
     ) -> PutBack {
         let made = run.made().to_vec();
+        let halted = matches!(ended, Ended::Halted { .. });
         let joined = area::application(folder, self.app).ok().and_then(|app| {
             let app_name = named(folder, &app.path);
-            // A task that held the file itself is put back whole.
-            (!made.is_empty() && !run.claim().covers(&app_name)).then(|| {
-                let mut taken = record.take(&app_name);
+            // A task that held the file itself, or whose agent was let
+            // write it under a server that stopped, is put back whole.
+            let whole = match ended {
+                Ended::Failed => run.claim().covers(&app_name),
+                Ended::Halted { wrote_app } => wrote_app,
+            };
+            (!made.is_empty() && !whole).then(|| {
+                let taken = record.take(&app_name);
+                let mut indexes = TaskRecord::default();
                 for name in &made {
-                    taken.join(record.take(&area::index_of(name)));
+                    indexes.join(record.take(&area::index_of(name)));
                 }
-                (taken, app.path)
+                // With a task a server stopped under, whoever else wrote the
+                // file while it ran cannot be told from the task: the
+                // prompt's record takes the file as it is once the lines are
+                // out only where it held the file just as it is now.
+                let ours = !halted || self.journal.kept_as_now(self.prompt, &app_name, folder);
+                (taken, indexes, app.path, ours)
             })
         });
-        match self.journal.put_back(&record, folder) {
+        // Nothing is written unless all of it can be: each file to put back
+        // and each index to take away is as the task left it, and the areas'
+        // lines come out of the application's file first, so a write of it
+        // that fails leaves everything in place.
+        let ready = Journal::unchanged(&record, folder).and_then(|()| match &joined {
+            Some((_, indexes, app, _)) => {
+                Journal::unchanged(indexes, folder)?;
+                if app_held {
+                    return Ok(());
+                }
+                area::unjoin(folder, app, &made).map_err(|e| {
+                    UndoError::Io(format!(
+                        "its areas could not be taken out of the application's file: {e}"
+                    ))
+                })
+            }
+            None => Ok(()),
+        });
+        match ready.and_then(|()| self.journal.put_back(&record, folder)) {
             Ok(_) => {
                 let mut back = PutBack::default();
-                if let Some((taken, app)) = joined {
+                if let Some((mut taken, indexes, app, ours)) = joined {
+                    if !ours {
+                        taken = TaskRecord::default();
+                    }
+                    taken.join(indexes);
                     if app_held {
                         for name in &made {
                             if let Err(e) = fs::write(folder.join(area::index_of(name)), "") {
@@ -1569,9 +1728,16 @@ impl<'a> Kept<'a> {
                 run.note_preview(self.project);
                 back
             }
+            // In doubt, a task a server stopped under stays as it is, and
+            // none of it goes to the prompt's undo.
+            Err(e) if halted => {
+                run.put_back(Some(why_kept(e)));
+                PutBack::default()
+            }
             Err(e) => {
-                if let Some((taken, _)) = joined {
+                if let Some((taken, indexes, ..)) = joined {
                     record.join(taken);
+                    record.join(indexes);
                 }
                 self.kept_back(record, run, e);
                 PutBack::default()
@@ -1581,11 +1747,7 @@ impl<'a> Kept<'a> {
 
     // Keep `record`, which could not be put back for `e`, saying so on `run`.
     fn kept_back(&self, record: TaskRecord, run: &mut Run, e: UndoError) {
-        let why = match e {
-            UndoError::Changed(paths) => format!("these changed since: {}", paths.join(", ")),
-            e => e.to_string(),
-        };
-        run.put_back(Some(why));
+        run.put_back(Some(why_kept(e)));
         self.keep(record);
     }
 
@@ -1603,6 +1765,14 @@ impl<'a> Kept<'a> {
         if let Err(e) = self.journal.keep(self.prompt, record, &self.live) {
             tracing::warn!("what a task changed could not be kept: {e}");
         }
+    }
+}
+
+// Why what a task changed could not be put back, for `e`.
+fn why_kept(e: UndoError) -> String {
+    match e {
+        UndoError::Changed(paths) => format!("these changed since: {}", paths.join(", ")),
+        e => e.to_string(),
     }
 }
 
@@ -1665,6 +1835,32 @@ mod tests {
     // The answer to the test's claim, in the store.
     #[cfg(unix)]
     const CLAIMED: &str = "claimed";
+
+    // What was noted beside the task on the application's file once the
+    // market's had ended.
+    #[cfg(unix)]
+    const BESIDE: &str = "beside";
+
+    // The open tasks' records as the latest grant found them, and as the
+    // test's claim left them, in the store.
+    #[cfg(unix)]
+    const OPENING: &str = "opening";
+    #[cfg(unix)]
+    const OPENED: &str = "opened";
+
+    // The records of the tasks open in the journal in `store`, as kept.
+    #[cfg(unix)]
+    fn open_records(store: &Path) -> String {
+        let mut records: Vec<String> = fs::read_dir(store.join("journal/open"))
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| path.extension().is_some_and(|e| e == "json"))
+            .filter_map(|path| fs::read_to_string(path).ok())
+            .collect();
+        records.sort();
+        records.join("\n")
+    }
 
     // A stand-in for Claude Code in both roles, which notes each token it is
     // given. As the coordinator, which is given only the reading tools, it
@@ -1755,8 +1951,11 @@ while read more; do echo '{worker}'; done
                 Pair::Meet => "if [ $area != stalls ]; then\n  n=0\n  while [ $n -lt 200 ] && ! { [ -s areas/market/market.jsonl ] && [ -s areas/lamps/lamps.jsonl ]; }; do sleep 0.05; n=$((n+1)); done\nfi".to_string(),
                 Pair::Hold => "if [ $area != stalls ]; then\n  n=0\n  while [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done\nfi".to_string(),
                 Pair::Outlast => format!(
-                    "if [ $area = app ]; then\n  n=0\n  while [ $n -lt 200 ] && ! grep -q 'end market' '{order}'; do sleep 0.05; n=$((n+1)); done\n  while [ $n -lt 400 ] && [ -s areas/market/market.jsonl ]; do sleep 0.05; n=$((n+1)); done\nfi",
-                    order = store.join(ORDER).display()
+                    "if [ $area = app ]; then\n  n=0\n  while [ $n -lt 200 ] && ! grep -q 'end market' '{order}'; do sleep 0.05; n=$((n+1)); done\n  while [ $n -lt 400 ] && [ -s areas/market/market.jsonl ]; do sleep 0.05; n=$((n+1)); done\n  cat '{open}'/*.{beside} > '{noted}' 2>/dev/null\nfi",
+                    order = store.join(ORDER).display(),
+                    open = store.join("journal/open").display(),
+                    beside = "beside",
+                    noted = store.join(BESIDE).display(),
                 ),
                 Pair::Claimed => format!(
                     "n=0\nif [ $area = app ]; then\n  while [ $n -lt 200 ] && ! grep -q 'end market' '{order}'; do sleep 0.05; n=$((n+1)); done\n  while [ $n -lt 400 ] && [ -s areas/market/market.jsonl ]; do sleep 0.05; n=$((n+1)); done\nfi\nif [ $area = stalls ]; then\n  while [ $n -lt 400 ] && {{ [ -d areas/market ] || ! grep -q 'end market' '{order}'; }}; do sleep 0.05; n=$((n+1)); done\nfi\nif [ $area != market ]; then\n  while [ $n -lt 600 ] && [ ! -f '{claimed}' ]; do sleep 0.05; n=$((n+1)); done\nfi\nif [ $area = stalls ]; then\n  echo '{app}'\n  read again\n  case \"$again\" in *'\"allow\"'*) printf '%s\\n' '{line}' | sed s/AREA/app/ >> app.jsonl;; esac\nfi",
@@ -2024,7 +2223,9 @@ done
             let grant: Grant = {
                 let (claims, folder, scope) = (Arc::clone(&claims), folder.clone(), scope.clone());
                 let (project, app) = (project.clone(), self.app.clone());
+                let store = self.store.path().to_path_buf();
                 Box::new(move |task: &str, ask: &Ask| {
+                    drop(fs::write(store.join(OPENING), open_records(&store)));
                     claims.grant(&project, &folder, app.as_deref(), task, ask, &scope)
                 })
             };
@@ -2114,6 +2315,7 @@ done
                     let (reply, answer) = channel();
                     drop(sender.send(RunEvent::Claim { agent, ask, reply }));
                     let answered = answer.recv_timeout(Duration::from_secs(10));
+                    drop(fs::write(store.join(OPENED), open_records(&store)));
                     drop(fs::write(store.join(CLAIMED), format!("{answered:?}")));
                 });
             }
@@ -2298,7 +2500,7 @@ done
         let fixture = Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
         let view = fixture.run(&["market", "lamps"]);
         assert_eq!(view.state, State::Done, "{:?}", view.error);
-        // The second worker found the first task kept.
+        // The second worker found the first task kept, and its own begun.
         let kept: Vec<RunView> = serde_json::from_str(&fixture.noted(KEPT)).unwrap();
         let kept = kept.into_iter().next().unwrap();
         assert_eq!(kept.state, State::Working);
@@ -2306,7 +2508,7 @@ done
         assert!(kept.undoable);
         let read = kept.cut_short();
         assert_eq!(read.state, State::Failed);
-        assert_eq!(states(&read), [State::Done, State::Skipped]);
+        assert_eq!(states(&read), [State::Done, State::Failed]);
         assert!(read.undoable);
     }
 
@@ -2459,6 +2661,12 @@ done
             "the other task's edit stays: {app}"
         );
         assert!(!fixture.folder.join("areas/market").exists());
+        // What the market's task changed as it ended was noted beside the
+        // one still running, for a server that stops before that one ends.
+        let beside = fixture.noted(BESIDE);
+        for path in ["app.jsonl", "areas/market/market.jsonl"] {
+            assert!(beside.contains(&format!("{path:?}")), "{beside}");
+        }
         // Taking its lines out is the prompt's too, which still undoes.
         Journal::at(fixture.store.join("journal"))
             .undo("1", &fixture.folder)
@@ -2570,6 +2778,80 @@ done
             .undo("1", &fixture.folder)
             .unwrap();
         assert!(fixture.untouched());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_claim_partway_through_a_task_is_kept_with_its_open_record() {
+        let fixture = Fixture {
+            // The market's task asks for a second area once it has started,
+            // and is stopped once that was answered.
+            claim: Some((
+                |store, _| {
+                    fs::read_to_string(store.join(ORDER)).is_ok_and(|o| o.contains("start market"))
+                },
+                2,
+                Ask {
+                    new_areas: vec!["yard".to_string()],
+                    ..Ask::default()
+                },
+            )),
+            stop_when: Some(|store| store.join(CLAIMED).exists()),
+            ..Fixture::with(
+                r#"["PointLight",{"$id":"AREA.lamp"}]"#,
+                1_000,
+                false,
+                Pair::Hold,
+            )
+        };
+        let view = fixture.run(&["market"]);
+        assert_eq!(view.state, State::Stopped);
+        let claimed = fixture.noted(CLAIMED);
+        assert!(claimed.starts_with("Ok(Ok("), "{claimed}");
+        // Before the grant made the area, the record said it would be made.
+        let opening: Open = serde_json::from_str(&fixture.noted(OPENING)).unwrap();
+        assert_eq!(opening.made, ["market", "yard"]);
+        assert!(!opening.wrote.iter().any(|path| path.contains("yard")));
+        // After it, what the grant wrote for it as well.
+        let opened: Open = serde_json::from_str(&fixture.noted(OPENED)).unwrap();
+        assert_eq!(opened.made, ["market", "yard"]);
+        let yard = area::index_of("yard");
+        assert!(opened.wrote.contains(&yard), "{:?}", opened.wrote);
+        Journal::at(fixture.store.join("journal"))
+            .undo("1", &fixture.folder)
+            .unwrap();
+        assert!(fixture.untouched());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_claim_that_is_refused_leaves_the_open_record_as_it_was() {
+        let fixture = Fixture {
+            // The market's task asks for its own area as a new one, which is
+            // there already.
+            claim: Some((
+                |store, _| {
+                    fs::read_to_string(store.join(ORDER)).is_ok_and(|o| o.contains("start market"))
+                },
+                2,
+                Ask {
+                    new_areas: vec!["market".to_string()],
+                    ..Ask::default()
+                },
+            )),
+            stop_when: Some(|store| store.join(CLAIMED).exists()),
+            ..Fixture::with(
+                r#"["PointLight",{"$id":"AREA.lamp"}]"#,
+                1_000,
+                false,
+                Pair::Hold,
+            )
+        };
+        fixture.run(&["market"]);
+        let claimed = fixture.noted(CLAIMED);
+        assert!(claimed.starts_with("Ok(Err("), "{claimed}");
+        let opened: Open = serde_json::from_str(&fixture.noted(OPENED)).unwrap();
+        assert_eq!(opened.made, ["market"]);
     }
 
     #[cfg(unix)]
