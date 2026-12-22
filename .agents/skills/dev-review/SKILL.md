@@ -44,6 +44,13 @@ Correctness first, then the rules.
 - Does it break any caller or any other platform or backend? Search for uses
   of everything whose behavior or signature changed.
 
+**Risky changes**: ones that can delete, overwrite or restore a user's files,
+or that must stay correct across crashes or parallel work
+- Test real failures, such as killing the process partway through, and not
+  only unit tests.
+- Check the change against the failure cases agreed for it, where there are
+  any.
+
 **The rules every change follows** (AGENTS.md, "Always")
 - Builds, passes tests, lints with no warnings; no new `#[allow]` without a
   reason.
@@ -84,8 +91,11 @@ Lead with the verdict.
   might otherwise wonder about.
 - **Fixes needed**: a numbered list. Each item names the file and line, says
   what is wrong and why it matters, and suggests the fix. Order by severity:
-  bugs, then rule breaks, then smaller points. Mark an item "optional" when
-  it is a judgment call rather than a defect.
+  bugs, then rule breaks, then smaller points. Say how likely each problem is
+  to happen, so that a rare one is easier to move to a follow-up. Mark an item
+  "optional" when it is a judgment call rather than a defect.
+
+With either verdict, say what you ran and what you only read.
 
 Report only real problems. Leave out style preferences the rules do not
 state, and problems that existed before the change unless the change makes
