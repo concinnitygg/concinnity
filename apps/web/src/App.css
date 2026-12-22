@@ -812,29 +812,153 @@ select:disabled {
   background: linear-gradient(to top, var(--bg) 30%, transparent);
 }
 
-.view:not(.is-apps) .stage {
-  flex: none;
-  margin-top: auto;
-  padding-block: 0;
+/* The home page: its cards start at the top. */
+
+.view .stage:has(.appcards) {
+  justify-content: flex-start;
 }
 
-.view:not(.is-apps) .dock {
-  position: static;
-  margin-bottom: auto;
-  padding: 12px 24px 32px;
+.stage:has(.appcards) .runsection {
+  max-width: 760px;
+}
+
+/* What New and "Change..." open over the page. */
+.modal.is-ask {
+  width: min(680px, calc(100vw - 32px));
+  /* A modal dialog is held to every edge of the page, so `auto` would fill it. */
+  height: fit-content;
+  /* In a window too short for it, it scrolls. */
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+
+.modal.is-ask .modal-content {
+  height: auto;
+}
+
+/* Held from the top, so the choices stay under the cursor as the extras
+   come in under them. */
+.modal.is-ask:not(.is-bare) {
+  --ask-top: min(16dvh, 140px);
+  margin-top: var(--ask-top);
+  max-height: calc(100dvh - var(--ask-top) - 16px);
+}
+
+/* The prompt bar alone over the dimmed page, as it looks anywhere. */
+.modal.is-bare {
+  overflow: visible;
+  border: 0;
   background: none;
+  box-shadow: none;
 }
 
-/* Held back a moment until the page knows where the prompt goes, so it does not
-   jump there. */
-.view.is-finding .dock {
-  animation: reveal 0s 0.6s both;
+/* What a new application starts from, over the prompt for it. */
+.ask-new {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+  padding: 28px;
 }
 
-@keyframes reveal {
-  from {
-    visibility: hidden;
+.createcard {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 28px;
+}
+
+.ask-new .createcard {
+  padding: 0;
+}
+
+/* A small window gives it all the room there is. */
+@media (max-width: 520px), (max-height: 600px) {
+  .modal.is-ask:not(.is-bare) {
+    --ask-top: 16px;
   }
+
+  .ask-new {
+    padding: 20px;
+  }
+}
+
+.createcard h2 {
+  padding-right: 32px;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.createcard-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.createcard-tile {
+  min-height: 52px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+
+.createcard-tile:hover:not(:disabled),
+.createcard-tile:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.createcard-tile.is-picked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* What the kind picked can be made with. */
+.createcard-extras {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.createcard-with {
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.createcard-extra {
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--text-dim);
+  font-size: 13px;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+
+.createcard-extra:hover:not(:disabled),
+.createcard-extra:focus-visible {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.createcard-extra.is-picked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
 }
 
 .notice-warn {
@@ -905,6 +1029,39 @@ select:disabled {
 
 .appcard-art {
   border-bottom: 1px solid var(--border);
+}
+
+/* The card that starts a new application: a plus where the others have their
+   picture. */
+.appcard-new {
+  padding: 0;
+  border-style: dashed;
+  color: var(--text-dim);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.appcard-new:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.appcard-new .appcard-art {
+  display: grid;
+  place-items: center;
+  background: none;
+}
+
+.appcard-new .appcard-art svg {
+  width: 36px;
+  height: 36px;
+}
+
+.appcard-new .appcard-text {
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px 18px;
 }
 
 .appcard-art img,
@@ -1138,7 +1295,7 @@ select:disabled {
 }
 
 .appview,
-.appview-run {
+.runsection {
   align-self: center;
   width: 100%;
   max-width: 960px;
@@ -1201,20 +1358,20 @@ select:disabled {
   margin: 0;
 }
 
-.appview-run {
+.runsection {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.appview-run h2 {
+.runsection h2 {
   font-size: 13px;
   font-weight: 500;
   color: var(--text-dim);
   overflow-wrap: anywhere;
 }
 
-.appview-run q {
+.runsection q {
   color: var(--text);
 }
 
@@ -1361,8 +1518,7 @@ select:disabled {
     padding: 16px 10px;
   }
 
-  .dock,
-  .view:not(.is-apps) .dock {
+  .dock {
     padding-inline: 10px;
   }
 
@@ -1861,7 +2017,16 @@ button.is-danger:hover:not(:disabled) {
   }
 }
 
-/* The application the prompt changes, on that application's page. */
+/* What the prompt is about, and the button that closes a prompt opened on
+   request. */
+.promptbar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
 .promptbar-about {
   overflow: hidden;
   font-size: 12.5px;
@@ -2594,6 +2759,26 @@ p.strip.is-failed {
   font-weight: 500;
   letter-spacing: 0;
   text-transform: none;
+}
+
+.agent-menu-item .agent-menu-standing {
+  margin-left: auto;
+  font-size: 11.5px;
+}
+
+/* The picked program's model and effort, closed until asked for. */
+.agent-menu-advanced > summary {
+  padding: 5px 8px;
+  border-radius: 6px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.agent-menu-advanced > summary:hover,
+.agent-menu-advanced > summary:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+  outline: none;
 }
 
 .agent-menu-item {

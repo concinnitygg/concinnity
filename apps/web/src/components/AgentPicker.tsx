@@ -1,8 +1,8 @@
 // What the prompt runs, picked by the prompt bar: one button that names the
-// agent program, its model and how hard it thinks, and opens a menu of every
-// program's models, grouped by program, with the picked one's efforts below.
-// Each program offers its own models beside its own default; another model
-// can be named.
+// agent program and opens a menu of the programs. The picked program's model
+// and how hard it thinks are under Advanced there, closed until asked for: its
+// own models beside its own default, or another that is named, and its
+// efforts.
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -33,14 +33,20 @@ function placeBy(button: DOMRect, height: number): Place {
 export function AgentPicker({ pick }: { pick: Pick }) {
   const { provider } = pick;
   // Where the menu opens: over or under the button, wherever there is more
-  // room. The prompt bar clips what leaves it, so the menu is drawn outside it.
-  const [at, setAt] = useState<Place | null>(null);
+  // room. The prompt bar clips what leaves it, so the menu is drawn outside
+  // it: in the dialog the bar is in, which is over the rest of the page, or
+  // else in the page.
+  const [at, setAt] = useState<(Place & { into: Element }) | null>(null);
   const open = at !== null;
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const setOpen = (on: boolean) => {
-    const box = button.current?.getBoundingClientRect();
-    setAt(on && box ? placeBy(box, window.innerHeight) : null);
+    const from = button.current;
+    setAt(
+      on && from
+        ? { ...placeBy(from.getBoundingClientRect(), window.innerHeight), into: from.closest("dialog") ?? document.body }
+        : null,
+    );
   };
 
   // A click outside, Escape or a resize closes the menu.
@@ -51,7 +57,10 @@ export function AgentPicker({ pick }: { pick: Pick }) {
       if (!button.current?.contains(target) && !menu.current?.contains(target)) setAt(null);
     };
     const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setAt(null);
+      if (e.key !== "Escape") return;
+      // The menu alone closes, not a dialog it is in.
+      e.preventDefault();
+      setAt(null);
     };
     const resize = () => setAt(null);
     document.addEventListener("pointerdown", away);
@@ -84,7 +93,7 @@ export function AgentPicker({ pick }: { pick: Pick }) {
         title={label}
         onClick={() => setOpen(!open)}
       >
-        <span className="agent-picker-label">{pick.model ?? provider.name}</span>
+        <span className="agent-picker-label">{provider.name}</span>
         <Caret />
       </button>
       {at &&
@@ -93,64 +102,80 @@ export function AgentPicker({ pick }: { pick: Pick }) {
             ref={menu}
             className="agent-menu"
             role="dialog"
-            aria-label="Agent and model"
+            aria-label="Agent"
             // Held 8px inside a narrow page; 288px is the menu's width and that gap.
             style={{ left: `max(8px, min(${at.left}px, 100vw - 288px))`, ...at.side }}
           >
-            {pick.providers.map((p) => (
-              <ModelGroup
-                key={p.id}
-                provider={p}
-                picked={p.id === provider.id}
-                model={p.id === provider.id ? pick.model : pick.modelOf(p.id)}
-                onChoose={(model) => choose(p.id, model)}
-              />
-            ))}
-            {provider.efforts.length > 0 && (
-              <div className="agent-menu-group">
-                <div className="agent-menu-head">Effort</div>
-                <div className="agent-menu-efforts" role="radiogroup" aria-label="Effort">
-                  {[null, ...provider.efforts].map((effort) => (
-                    <button
-                      key={effort ?? ""}
-                      type="button"
-                      role="radio"
-                      aria-checked={pick.effort === effort}
-                      className={`agent-menu-effort${pick.effort === effort ? " is-picked" : ""}`}
-                      onClick={() => pick.setEffort(effort)}
-                    >
-                      {effort ?? "Default"}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+            <div className="agent-menu-group" role="radiogroup" aria-label="Agent">
+              {pick.providers.map((p) => {
+                const on = p.id === provider.id;
+                const step = nextStep(p);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    className={`agent-menu-item${on ? " is-picked" : ""}`}
+                    onClick={() => choose(p.id, pick.modelOf(p.id))}
+                  >
+                    <Check on={on} />
+                    {p.name}
+                    {step && (
+                      <span className="agent-menu-standing" title={step.how}>
+                        {standing(p)}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <details className="agent-menu-group agent-menu-advanced">
+              <summary>Advanced</summary>
+              <Models provider={provider} model={pick.model} onChoose={(model) => pick.choose(provider.id, model)} />
+              {provider.efforts.length > 0 && (
+                <>
+                  <div className="agent-menu-head">Effort</div>
+                  <div className="agent-menu-efforts" role="radiogroup" aria-label="Effort">
+                    {[null, ...provider.efforts].map((effort) => (
+                      <button
+                        key={effort ?? ""}
+                        type="button"
+                        role="radio"
+                        aria-checked={pick.effort === effort}
+                        className={`agent-menu-effort${pick.effort === effort ? " is-picked" : ""}`}
+                        onClick={() => pick.setEffort(effort)}
+                      >
+                        {effort ?? "Default"}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </details>
           </div>,
-          document.body,
+          at.into,
         )}
     </>
   );
 }
 
-// One program's models: its default, those it offers, the one kept if it
-// offers it not, and a way to name another.
-function ModelGroup({
+// The picked program's models: its default, those it offers, the one kept if
+// it offers it not, and a way to name another.
+function Models({
   provider,
-  picked,
   model,
   onChoose,
 }: {
   provider: Provider;
-  picked: boolean;
   model: string | null;
   onChoose: (model: string | null) => void;
 }) {
   const [naming, setNaming] = useState(false);
   const [text, setText] = useState("");
-  const step = nextStep(provider);
   const offered = model && !provider.models.includes(model) ? [...provider.models, model] : provider.models;
   const item = (value: string | null, name: string) => {
-    const on = picked && model === value;
+    const on = model === value;
     return (
       <button
         key={value ?? ""}
@@ -160,9 +185,7 @@ function ModelGroup({
         className={`agent-menu-item${on ? " is-picked" : ""}`}
         onClick={() => onChoose(value)}
       >
-        <span className="agent-menu-check" aria-hidden="true">
-          {on ? "\u2713" : ""}
-        </span>
+        <Check on={on} />
         {name}
       </button>
     );
@@ -172,15 +195,8 @@ function ModelGroup({
     if (text.trim()) onChoose(text.trim());
   };
   return (
-    <div className="agent-menu-group" role="radiogroup" aria-label={provider.name}>
-      <div className="agent-menu-head">
-        {provider.name}
-        {step && (
-          <span className="agent-menu-standing" title={step.how}>
-            {standing(provider)}
-          </span>
-        )}
-      </div>
+    <div role="radiogroup" aria-label={`${provider.name} model`}>
+      <div className="agent-menu-head">Model</div>
       {item(null, "Default model")}
       {offered.map((m) => item(m, m))}
       {naming ? (
@@ -209,11 +225,19 @@ function ModelGroup({
             setNaming(true);
           }}
         >
-          <span className="agent-menu-check" aria-hidden="true" />
+          <Check on={false} />
           Other model...
         </button>
       )}
     </div>
+  );
+}
+
+function Check({ on }: { on: boolean }) {
+  return (
+    <span className="agent-menu-check" aria-hidden="true">
+      {on ? "\u2713" : ""}
+    </span>
   );
 }
 

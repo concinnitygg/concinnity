@@ -1,14 +1,14 @@
 // The prompt bar: what to ask the agent, the agent program and model it runs,
 // why nothing can be sent when that is so, and the files to add to the open
 // project, picked or dropped onto it, with lines over it for the files on
-// their way and whatever else its page puts there. On an application's page it
-// names the application it changes. Two glints run apart along its border once
-// when the page first loads.
+// their way and whatever else its page puts there. It names what it is about:
+// the application it changes, or a new one and the starter picked for it.
+// Its text is kept by whoever shows it. Where it is opened on request it can
+// be closed again. Two glints run apart along its border once when the page
+// first loads.
 
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
-import { draftDropped } from "../state/agent";
 import type { App } from "../state/apps";
-import { PROMPT_ID } from "../state/routes";
 import { accept, tally } from "../state/upload";
 import type { Pick } from "../views/useAgent";
 import type { Uploads } from "../views/useUpload";
@@ -17,12 +17,16 @@ import { AgentPicker } from "./AgentPicker";
 // Whether the bar has shone since the page loaded, so it shines once only.
 let shone = false;
 
+const PROMPT_ID = "prompt";
+
 // The glint that ends last, after which the shine is taken away.
 const LAST_GLINT = "glint-right";
 
 export function PromptBar({
   about,
-  subject,
+  starter,
+  text,
+  onText,
   pick,
   blocked,
   hushed,
@@ -30,12 +34,18 @@ export function PromptBar({
   onSend,
   uploads,
   uploadBlocked,
+  onClose,
+  eager = false,
+  cue,
   children,
 }: {
-  // The application the prompt changes, or null for the folder at large.
+  // The application the prompt changes, or null for a new one.
   about: App | null;
-  // What tells that application from every other, in any folder, or null.
-  subject: string | null;
+  // The label of the starter picked for a new one, or null.
+  starter: string | null;
+  // What is typed in it.
+  text: string;
+  onText: (text: string) => void;
   // What the prompt runs.
   pick: Pick;
   // Why nothing can be sent now, or null.
@@ -49,22 +59,30 @@ export function PromptBar({
   uploads: Uploads;
   // Why no file can be added now, or null.
   uploadBlocked: string | null;
+  // Close it, where it can be closed by itself.
+  onClose?: () => void;
+  // Whether it takes the cursor as it opens, and again each time `cue`
+  // changes, as something put text in it.
+  eager?: boolean;
+  cue?: number;
   // The lines shown over the bar.
   children?: ReactNode;
 }) {
-  const [text, setText] = useState("");
-  // Where the text was last edited: an application's page, or home.
-  const [editedOn, setEditedOn] = useState(subject);
-  if (draftDropped(editedOn, subject)) {
-    setEditedOn(subject);
-    setText("");
-  }
   const [dragging, setDragging] = useState(false);
   const [shine, setShine] = useState(() => !shone);
   const picker = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     shone = true;
   }, []);
+  // The cursor goes after the text it opens with, and after what a pick put
+  // there.
+  useEffect(() => {
+    const field = box.current;
+    if (!eager || !field) return;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  }, [eager, cue]);
 
   const reason = hushed ? null : blocked;
   const canSend = !busy && blocked === null && text.trim() !== "";
@@ -72,7 +90,7 @@ export function PromptBar({
 
   const send = async () => {
     if (!canSend) return;
-    if (await onSend(text.trim())) setText("");
+    await onSend(text.trim());
   };
 
   const take = (files: FileList | null) => {
@@ -110,21 +128,32 @@ export function PromptBar({
             <span className="glint-right" />
           </span>
         )}
-        {about && (
-          <label className="promptbar-about" htmlFor={PROMPT_ID} title={about.name}>
-            Change <strong>{about.name}</strong>
+        <div className="promptbar-head">
+          <label className="promptbar-about" htmlFor={PROMPT_ID} title={about?.name}>
+            {about ? (
+              <>
+                Change <strong>{about.name}</strong>
+              </>
+            ) : (
+              <>
+                <strong>New app</strong>
+                {starter && `: ${starter}`}
+              </>
+            )}
           </label>
-        )}
+          {onClose && (
+            <button type="button" className="strip-close" aria-label="Close" onClick={onClose}>
+              &times;
+            </button>
+          )}
+        </div>
         <textarea
+          ref={box}
           id={PROMPT_ID}
-          aria-label={about ? undefined : "What to build"}
-          placeholder={about ? "Describe what to change" : "Describe what to build or change"}
+          placeholder={about ? "Describe what to change" : "Describe what to make"}
           rows={1}
           value={text}
-          onChange={(e) => {
-            setText(e.target.value);
-            setEditedOn(subject);
-          }}
+          onChange={(e) => onText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();

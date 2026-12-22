@@ -1,43 +1,68 @@
-// The prompt: a bar that asks an agent to build something in the open project
-// folder and takes files to add to it. At home the latest run's status is in a
-// line over it. On an application's page the bar names the application, the
-// prompt is sent about it, and the run is shown on the page.
+// The prompt: a bar that asks an agent to change an application of the open
+// project folder, or to make a new one, and takes files to add to the folder.
+// The bar names what it is about and the prompt is sent about that. Its text
+// is kept by whoever shows it, who is told once it is sent.
 
-import { shownRun } from "../state/agent";
 import type { App } from "../state/apps";
+import type { Starter } from "../state/starters";
 import { waitFor } from "../state/upload";
 import type { Prompt } from "../views/usePrompt";
-import { LatestRun } from "./LatestRun";
 import { PromptBar } from "./PromptBar";
+
+// What the bar is about: an application, or a new one from a starter, or
+// from nothing when that is null.
+export type Asking = { app: App } | { starter: Starter | null };
 
 export function AgentPanel({
   prompt,
-  folder,
-  about,
+  asking,
+  text,
+  onText,
+  onSent,
+  onClose,
+  eager,
+  cue,
 }: {
   prompt: Prompt;
-  // The id of the open folder, or null with none open.
-  folder: string | null;
-  // The application whose page the bar is on, or null at home.
-  about: App | null;
+  asking: Asking;
+  // What is typed in it.
+  text: string;
+  onText: (text: string) => void;
+  // Told the prompt went.
+  onSent: () => void;
+  // Close the bar, where it can be closed by itself.
+  onClose?: () => void;
+  // Whether it takes the cursor as it opens, and again each time `cue`
+  // changes.
+  eager?: boolean;
+  cue?: number;
 }) {
   const { agent, uploads, uploadBlocked } = prompt;
-  const run = about ? null : shownRun(agent.runs);
+  const about = "app" in asking ? asking.app : null;
+  const starter = "app" in asking ? null : asking.starter;
 
   return (
     <PromptBar
       about={about}
-      subject={about && folder ? `${folder}/${about.file}` : null}
+      starter={starter?.label ?? null}
+      text={text}
+      onText={onText}
       pick={agent.pick}
       blocked={waitFor(agent.blocked, uploads.busy)}
       hushed={agent.hushed}
       busy={agent.busy}
-      onSend={(text) => agent.prompt(text, about?.file)}
+      onSend={async (text) => {
+        const sent = await agent.prompt(text, about ? { app: about.file } : { starter: starter?.label ?? null });
+        if (sent) onSent();
+        return sent;
+      }}
       uploads={uploads}
       uploadBlocked={uploadBlocked}
+      onClose={onClose}
+      eager={eager}
+      cue={cue}
     >
       {agent.failed && <p className="strip is-failed">{agent.failed}</p>}
-      {run && <LatestRun prompt={prompt} run={run} />}
     </PromptBar>
   );
 }

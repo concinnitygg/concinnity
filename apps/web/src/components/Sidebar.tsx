@@ -1,7 +1,7 @@
-// The sidebar: the way home, New app, the open folder's applications, each with
-// its picture and a dot while it runs or a prompt changes it, then Settings and
-// Help. A dot on Settings says the server or the agent needs attention, and it
-// opens the tab that deals with it.
+// The sidebar: the way home, New app, which asks what to make, the open
+// folder's applications, each with its picture and a dot while it runs or a
+// prompt changes it, then Settings and Help. A dot on Settings says the server
+// or the agent needs attention, and it opens the tab that deals with it.
 
 import { useRouter } from "../router";
 import type { AgentStatus } from "../state/agent";
@@ -9,7 +9,7 @@ import { workOf, type App } from "../state/apps";
 import { attention } from "../state/attention";
 import { useFeed } from "../state/context";
 import type { Folder } from "../state/folders";
-import { HELP, HOME, PROMPT_ID, SETTINGS, appPath, within } from "../state/routes";
+import { HELP, HOME, SETTINGS, appPath, within } from "../state/routes";
 import { pictureKey, type Captures } from "../views/useCaptures";
 import { Picture } from "./Picture";
 import { TabIcon } from "./TabIcon";
@@ -26,6 +26,7 @@ export function Sidebar({
   pictures,
   on,
   shown,
+  onNew,
   onClose,
 }: {
   folder: Folder | null;
@@ -40,8 +41,10 @@ export function Sidebar({
   on: string | null;
   // Whether it is out over the page, on a screen too narrow to keep it beside.
   shown: boolean;
-  // Put it away, with the cursor on the element with id `focus` if given.
-  onClose: (focus?: string) => void;
+  // Start a new application.
+  onNew: () => void;
+  // Put it away.
+  onClose: () => void;
 }) {
   const { state, link } = useFeed();
   const { path } = useRouter();
@@ -57,27 +60,28 @@ export function Sidebar({
         id={SIDEBAR_ID}
         className={`sidebar${shown ? " is-shown" : ""}`}
         aria-label="Apps and settings"
-        // Going anywhere puts it away, with the cursor where the link says.
+        // Going anywhere puts it away.
         onClick={(e) => {
-          const link = (e.target as HTMLElement).closest("a");
-          if (link) onClose(link.dataset.focus);
+          if ((e.target as HTMLElement).closest("a")) onClose();
         }}
       >
         <a className="brand" href={HOME} aria-label="Concinnity, home">
           <img src="/favicon.svg" alt="" width={22} height={22} />
           <span className="sidebar-label">Concinnity</span>
         </a>
-        <a
+        <button
+          type="button"
           className="sidebar-item sidebar-new"
-          href={HOME}
           aria-label="New app"
           title="New app"
-          data-focus={PROMPT_ID}
-          onClick={() => document.getElementById(PROMPT_ID)?.focus()}
+          onClick={() => {
+            onClose();
+            onNew();
+          }}
         >
           <TabIcon tab="new" />
           <span className="sidebar-label">New app</span>
-        </a>
+        </button>
         <nav className="sidebar-apps" aria-label="Apps">
           <h2 className="sidebar-heading">Apps</h2>
           {folder && apps.length > 0 ? (

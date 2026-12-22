@@ -12,9 +12,6 @@ export const COMPUTER_TAB = "computer";
 // The tutorials, on the site.
 export const HELP = "https://concinnity.gg/docs/tutorials/";
 
-// The id of the prompt's text box, which New app puts the cursor in.
-export const PROMPT_ID = "prompt";
-
 export function within(path: string, root: string): boolean {
   return path === root || path.startsWith(`${root}/`);
 }

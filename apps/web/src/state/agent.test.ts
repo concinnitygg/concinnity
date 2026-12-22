@@ -3,7 +3,6 @@ import {
   askingAgent,
   blocked,
   claimText,
-  draftDropped,
   foldRuns,
   isLive,
   lineTask,
@@ -350,18 +349,5 @@ describe("shownRunOf", () => {
 
   it("is none once the person closed the application's latest", () => {
     expect(shownRunOf([{ ...about("2", ARENA), dismissed: true }, about("1", ARENA)], ARENA)).toBeNull();
-  });
-});
-
-describe("draftDropped", () => {
-  it("drops what was typed for one application as another's page opens", () => {
-    expect(draftDropped("f1/assets/arena.jsonl", "f1/assets/garden.jsonl")).toBe(true);
-    expect(draftDropped("f1/assets/app.jsonl", "f2/assets/app.jsonl")).toBe(true);
-  });
-
-  it("keeps what was typed at home, and what is taken home or back", () => {
-    expect(draftDropped(null, "f1/assets/garden.jsonl")).toBe(false);
-    expect(draftDropped("f1/assets/arena.jsonl", null)).toBe(false);
-    expect(draftDropped("f1/assets/arena.jsonl", "f1/assets/arena.jsonl")).toBe(false);
   });
 });

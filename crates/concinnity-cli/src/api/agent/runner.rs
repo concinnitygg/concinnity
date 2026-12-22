@@ -103,6 +103,10 @@ pub(super) struct Context {
     /// The file, in that folder, of the application the prompt is about, when
     /// it names one: new areas join it.
     pub(super) app: Option<String>,
+    /// What that application's file was started with, when it was started
+    /// for the prompt, which asked for a new one: it goes when the prompt ends
+    /// with nothing kept.
+    pub(super) started: Option<String>,
     /// What its workers may write.
     pub(super) scope: Scope,
     /// Where its agents reach their tools, and the token each live one
@@ -134,6 +138,16 @@ pub(super) struct Context {
     /// Set once the user stops the prompt, ahead of the stop itself, so a
     /// cook that holds it up ends.
     pub(super) stopping: Arc<AtomicBool>,
+}
+
+impl Context {
+    /// The application started for the prompt, when one was.
+    pub(super) fn new_app(&self) -> Option<area::NewApp> {
+        Some(area::NewApp {
+            file: self.app.clone()?,
+            text: self.started.clone()?,
+        })
+    }
 }
 
 /// Who presents a token: the role, the agent's number among the prompt's
@@ -1397,12 +1411,31 @@ impl Drive<'_> {
     fn end(mut self) -> RunView {
         let id = self.prompt.id().to_string();
         let undoable = self.context.journal.has(&id);
+        self.drop_unused_app(undoable);
         self.prompt.close(now(), undoable);
         self.show();
         if let Err(e) = self.context.history.save(&self.last, &self.context.project) {
             tracing::warn!("the prompt could not be kept: {e}");
         }
         self.last
+    }
+}
+
+impl Drive<'_> {
+    // Take away the application started for the prompt when it ends with
+    // none of its changes `kept`, so a prompt that failed or was stopped
+    // before a task finished leaves no empty application. Kept changes are
+    // the Undo's to take away, the application with them.
+    fn drop_unused_app(&self, kept: bool) {
+        if kept {
+            return;
+        }
+        if let Some(started) = self.context.new_app()
+            && let Err(e) = started.take_away(&self.context.folder)
+        {
+            let app = &started.file;
+            tracing::warn!("the unused application in {app} could not be taken away: {e}");
+        }
     }
 }
 
@@ -1814,6 +1847,8 @@ done
         provider: &'static str,
         // The file of the application the prompt is about.
         app: Option<String>,
+        // What that application was started with, when for the prompt.
+        started: Option<String>,
     }
 
     #[cfg(unix)]
@@ -1916,6 +1951,7 @@ done
                 claim: None,
                 provider: "claude",
                 app: None,
+                started: None,
             }
         }
 
@@ -1974,6 +2010,7 @@ done
                 project,
                 folder,
                 app: self.app.clone(),
+                started: self.started.clone(),
                 scope,
                 tools_url: "http://127.0.0.1:1/agent".into(),
                 passes: Arc::clone(&self.passes),
@@ -2137,6 +2174,29 @@ done
             fs::read_to_string(fixture.folder.join("bench.jsonl")).unwrap(),
             BENCH
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_application_started_for_a_prompt_goes_when_the_prompt_keeps_nothing() {
+        let started = |line: &str| {
+            let mut fixture = Fixture::new(line);
+            fixture.app = Some("app-2.jsonl".into());
+            let app = "[\"AppConfig\",{\"name\":\"bench\"}]\n";
+            fixture.started = Some(app.to_string());
+            fixture.project.write("assets/app-2.jsonl", app);
+            fixture
+        };
+        let fixture = started(r#"["NotARealAssetType",{}]"#);
+        let view = fixture.run(&["market"]);
+        assert_eq!(view.state, State::Failed);
+        assert!(!view.undoable);
+        assert!(!fixture.folder.join("app-2.jsonl").exists());
+        assert!(fixture.folder.join("app.jsonl").exists());
+        let fixture = started(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
+        let view = fixture.run(&["market"]);
+        assert_eq!(view.state, State::Done, "{:?}", view.error);
+        assert!(view.undoable && fixture.folder.join("app-2.jsonl").exists());
     }
 
     #[cfg(unix)]

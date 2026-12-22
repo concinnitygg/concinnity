@@ -33,17 +33,28 @@ const LINE: usize = 300;
 // message; it reads the rest with `docs`.
 const PAGES: usize = 60_000;
 
+/// What a request is about.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct About<'a> {
+    /// The file of the application it is about, when it names one.
+    pub(super) app: Option<&'a str>,
+    /// Whether that application was started for it, as it asks for a new one.
+    pub(super) fresh: bool,
+    /// What the user picked to start a new one from, if anything.
+    pub(super) starter: Option<&'a str>,
+}
+
 /// The coordinator's instructions, for a project with `decisions` noted,
-/// `recent` requests before this one, and `outline`, and a request about the
-/// application in the file `app` when it names one.
+/// `recent` requests before this one, and `outline`, and a request `about`
+/// an application when it names one.
 pub(super) fn coordinator(
     skill: &str,
     decisions: &[String],
     recent: &[RunView],
-    app: Option<&str>,
+    about: About<'_>,
     outline: &str,
 ) -> String {
-    let mut text = system(skill, decisions, recent, app);
+    let mut text = system(skill, decisions, recent, about);
     text.push('\n');
     text.push_str(outline.trim_end());
     text.push('\n');
@@ -185,13 +196,13 @@ pub(super) fn failed(replan: &Replan<'_>) -> String {
 }
 
 /// The instructions for an agent working on a project with `decisions` noted
-/// and `recent` requests before this one, on a request about the application
-/// in the file `app` when it names one.
+/// and `recent` requests before this one, on a request `about` an application
+/// when it names one.
 pub(super) fn system(
     skill: &str,
     decisions: &[String],
     recent: &[RunView],
-    app: Option<&str>,
+    about: About<'_>,
 ) -> String {
     let mut text = skill.trim_end().to_string();
     if !decisions.is_empty() {
@@ -216,14 +227,32 @@ pub(super) fn system(
             text.push('\n');
         }
     }
-    if let Some(app) = app {
+    if let Some(app) = about.app {
         text.truncate(text.trim_end().len());
-        let _infallible = write!(
-            text,
-            "\n\n## The application\n\nThe request is about the application in `{app}`. New \
-             areas join it. Leave the project's other applications as they are unless the \
-             request names them.\n"
-        );
+        text.push_str("\n\n## The application\n\n");
+        if about.fresh {
+            let _infallible = writeln!(
+                text,
+                "The request is for a new application, which was started for it in `{app}` and \
+                 holds nothing yet. New areas join it. Have a task give its `AppConfig` a name \
+                 that fits the request, which none of the project's other applications has. \
+                 Leave those as they are unless the request names them."
+            );
+            if let Some(starter) = about.starter {
+                let _infallible = writeln!(
+                    text,
+                    "\nThe user picked \"{}\" to start from: take it as the kind of application \
+                     asked for, wherever the request's own words do not say otherwise.",
+                    line(starter)
+                );
+            }
+        } else {
+            let _infallible = writeln!(
+                text,
+                "The request is about the application in `{app}`. New areas join it. Leave the \
+                 project's other applications as they are unless the request names them."
+            );
+        }
     }
     text.truncate(text.trim_end().len());
     text.push('\n');
@@ -289,7 +318,10 @@ mod tests {
 
     #[test]
     fn a_first_prompt_is_told_the_skill_alone() {
-        assert_eq!(system("# Skill\n\n", &[], &[], None), "# Skill\n");
+        assert_eq!(
+            system("# Skill\n\n", &[], &[], About::default()),
+            "# Skill\n"
+        );
     }
 
     #[test]
@@ -298,7 +330,10 @@ mod tests {
             "# Skill",
             &["lights are warm".into()],
             &[],
-            Some("bench.jsonl"),
+            About {
+                app: Some("bench.jsonl"),
+                ..About::default()
+            },
         );
         let (before, after) = text.split_once("\n\n## The application\n\n").unwrap();
         assert!(before.ends_with("- lights are warm"), "{before}");
@@ -309,13 +344,50 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_for_a_new_application_names_its_file_and_what_was_picked() {
+        let about = About {
+            app: Some("app-2.jsonl"),
+            fresh: true,
+            starter: Some("Racing"),
+        };
+        let text = system("# Skill", &[], &[], about);
+        let (_, told) = text.split_once("\n\n## The application\n\n").unwrap();
+        assert!(
+            told.starts_with(
+                "The request is for a new application, which was started for it in `app-2.jsonl`"
+            ),
+            "{told}"
+        );
+        assert!(told.contains("give its `AppConfig` a name"), "{told}");
+        assert!(
+            told.ends_with("say otherwise.\n") && told.contains("picked \"Racing\""),
+            "{told}"
+        );
+        let plain = system(
+            "# Skill",
+            &[],
+            &[],
+            About {
+                starter: None,
+                ..about
+            },
+        );
+        assert!(!plain.contains("picked"), "{plain}");
+    }
+
+    #[test]
     fn the_decisions_and_earlier_requests_follow_the_skill() {
         let recent = [
             view("add a lamp", State::Done),
             view("add a\ndoor", State::Stopped),
             view("add a cat", State::Failed),
         ];
-        let text = system("# Skill", &["lights are warm".into()], &recent, None);
+        let text = system(
+            "# Skill",
+            &["lights are warm".into()],
+            &recent,
+            About::default(),
+        );
         assert!(text.starts_with("# Skill\n\n## Decisions so far"), "{text}");
         assert!(text.contains("- lights are warm\n"), "{text}");
         assert!(text.contains("- \"add a lamp\": Added a lamp.\n"), "{text}");
@@ -334,7 +406,12 @@ mod tests {
         let long = "word ".repeat(LINE);
         let mut run = view(&long, State::Failed);
         run.error = Some("e".repeat(LINE * 2));
-        let text = system("# Skill", &["\u{e9}".repeat(LINE + 1)], &[run], None);
+        let text = system(
+            "# Skill",
+            &["\u{e9}".repeat(LINE + 1)],
+            &[run],
+            About::default(),
+        );
         let lines: Vec<&str> = text.lines().filter(|l| l.starts_with("- ")).collect();
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0], format!("- {}...", "\u{e9}".repeat(LINE)));
@@ -346,7 +423,7 @@ mod tests {
     #[test]
     fn only_the_latest_decisions_are_told() {
         let decisions: Vec<String> = (0..DECISIONS + 3).map(|n| format!("d{n}")).collect();
-        let text = system("# Skill", &decisions, &[], None);
+        let text = system("# Skill", &decisions, &[], About::default());
         assert!(!text.contains("- d2\n"));
         assert!(text.contains("- d3\n"));
     }
@@ -502,7 +579,13 @@ mod tests {
             text.contains(&format!("- Lamps: {}...\n", "x".repeat(LINE))),
             "{text}"
         );
-        let outline = coordinator("# Skill", &[], &[], None, "## The project now\n");
+        let outline = coordinator(
+            "# Skill",
+            &[],
+            &[],
+            About::default(),
+            "## The project now\n",
+        );
         assert_eq!(outline, "# Skill\n\n## The project now\n");
     }
 }

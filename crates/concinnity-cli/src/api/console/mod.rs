@@ -8,7 +8,7 @@
 //!   dialog    the system's folder dialog, which adds the folder picked
 //!   refuse    what a folder the page adds is refused for
 
-mod apps;
+pub(in crate::api) mod apps;
 mod dialog;
 mod host;
 mod refuse;

@@ -38,6 +38,10 @@ export interface Pick {
   setEffort: (effort: string | null) => void;
 }
 
+// What a prompt is sent about: an application, by its file, or a new one,
+// with the label of the starter picked for it, if any.
+export type PromptOn = { app: string } | { starter: string | null };
+
 export interface Agent {
   // Why no prompt can be sent now, or null.
   blocked: string | null;
@@ -51,7 +55,7 @@ export interface Agent {
   // Whether a prompt's run is going on, in any folder.
   running: boolean;
   pick: Pick;
-  prompt: (text: string, app?: string) => Promise<boolean>;
+  prompt: (text: string, on: PromptOn) => Promise<boolean>;
   // Answer the question `agent` asked: the coordinator's or a task's.
   answer: (run: RunView, agent: TaskView, text: string) => Promise<void>;
   stop: (run: RunView) => Promise<void>;
@@ -110,10 +114,10 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
         if (provider) keep({ agents: withSetting(settings, provider.id, "effort", effort) });
       },
     },
-    prompt: (text, app) =>
+    prompt: (text, on) =>
       call("agent/prompt", {
         folder,
-        app,
+        ...("app" in on ? { app: on.app } : { new: true, starter: on.starter ?? undefined }),
         text,
         provider: provider?.id,
         model: chosen.model,
