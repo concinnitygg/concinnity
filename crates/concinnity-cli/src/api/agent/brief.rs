@@ -34,14 +34,16 @@ const LINE: usize = 300;
 const PAGES: usize = 60_000;
 
 /// The coordinator's instructions, for a project with `decisions` noted,
-/// `recent` requests before this one, and `outline`.
+/// `recent` requests before this one, and `outline`, and a request about the
+/// application in the file `app` when it names one.
 pub(super) fn coordinator(
     skill: &str,
     decisions: &[String],
     recent: &[RunView],
+    app: Option<&str>,
     outline: &str,
 ) -> String {
-    let mut text = system(skill, decisions, recent);
+    let mut text = system(skill, decisions, recent, app);
     text.push('\n');
     text.push_str(outline.trim_end());
     text.push('\n');
@@ -183,8 +185,14 @@ pub(super) fn failed(replan: &Replan<'_>) -> String {
 }
 
 /// The instructions for an agent working on a project with `decisions` noted
-/// and `recent` requests before this one.
-pub(super) fn system(skill: &str, decisions: &[String], recent: &[RunView]) -> String {
+/// and `recent` requests before this one, on a request about the application
+/// in the file `app` when it names one.
+pub(super) fn system(
+    skill: &str,
+    decisions: &[String],
+    recent: &[RunView],
+    app: Option<&str>,
+) -> String {
     let mut text = skill.trim_end().to_string();
     if !decisions.is_empty() {
         text.push_str(
@@ -207,6 +215,15 @@ pub(super) fn system(skill: &str, decisions: &[String], recent: &[RunView]) -> S
             text.push_str(&outcome(run));
             text.push('\n');
         }
+    }
+    if let Some(app) = app {
+        text.truncate(text.trim_end().len());
+        let _infallible = write!(
+            text,
+            "\n\n## The application\n\nThe request is about the application in `{app}`. New \
+             areas join it. Leave the project's other applications as they are unless the \
+             request names them.\n"
+        );
     }
     text.truncate(text.trim_end().len());
     text.push('\n');
@@ -272,7 +289,23 @@ mod tests {
 
     #[test]
     fn a_first_prompt_is_told_the_skill_alone() {
-        assert_eq!(system("# Skill\n\n", &[], &[]), "# Skill\n");
+        assert_eq!(system("# Skill\n\n", &[], &[], None), "# Skill\n");
+    }
+
+    #[test]
+    fn a_prompt_about_an_application_names_its_file_last() {
+        let text = system(
+            "# Skill",
+            &["lights are warm".into()],
+            &[],
+            Some("bench.jsonl"),
+        );
+        let (before, after) = text.split_once("\n\n## The application\n\n").unwrap();
+        assert!(before.ends_with("- lights are warm"), "{before}");
+        assert!(
+            after.starts_with("The request is about the application in `bench.jsonl`."),
+            "{after}"
+        );
     }
 
     #[test]
@@ -282,7 +315,7 @@ mod tests {
             view("add a\ndoor", State::Stopped),
             view("add a cat", State::Failed),
         ];
-        let text = system("# Skill", &["lights are warm".into()], &recent);
+        let text = system("# Skill", &["lights are warm".into()], &recent, None);
         assert!(text.starts_with("# Skill\n\n## Decisions so far"), "{text}");
         assert!(text.contains("- lights are warm\n"), "{text}");
         assert!(text.contains("- \"add a lamp\": Added a lamp.\n"), "{text}");
@@ -301,7 +334,7 @@ mod tests {
         let long = "word ".repeat(LINE);
         let mut run = view(&long, State::Failed);
         run.error = Some("e".repeat(LINE * 2));
-        let text = system("# Skill", &["\u{e9}".repeat(LINE + 1)], &[run]);
+        let text = system("# Skill", &["\u{e9}".repeat(LINE + 1)], &[run], None);
         let lines: Vec<&str> = text.lines().filter(|l| l.starts_with("- ")).collect();
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0], format!("- {}...", "\u{e9}".repeat(LINE)));
@@ -313,7 +346,7 @@ mod tests {
     #[test]
     fn only_the_latest_decisions_are_told() {
         let decisions: Vec<String> = (0..DECISIONS + 3).map(|n| format!("d{n}")).collect();
-        let text = system("# Skill", &decisions, &[]);
+        let text = system("# Skill", &decisions, &[], None);
         assert!(!text.contains("- d2\n"));
         assert!(text.contains("- d3\n"));
     }
@@ -469,7 +502,7 @@ mod tests {
             text.contains(&format!("- Lamps: {}...\n", "x".repeat(LINE))),
             "{text}"
         );
-        let outline = coordinator("# Skill", &[], &[], "## The project now\n");
+        let outline = coordinator("# Skill", &[], &[], None, "## The project now\n");
         assert_eq!(outline, "# Skill\n\n## The project now\n");
     }
 }

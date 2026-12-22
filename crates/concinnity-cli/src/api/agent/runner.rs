@@ -100,6 +100,9 @@ pub(super) struct Context {
     pub(super) project: PathBuf,
     /// The project's assets folder, which its agents work in.
     pub(super) folder: PathBuf,
+    /// The file, in that folder, of the application the prompt is about, when
+    /// it names one: new areas join it.
+    pub(super) app: Option<String>,
     /// What its workers may write.
     pub(super) scope: Scope,
     /// Where its agents reach their tools, and the token each live one
@@ -896,10 +899,11 @@ impl Drive<'_> {
     }
 
     // The application's file as the project names it, none while the project
-    // has several. Finding it walks the whole project.
+    // has several and the prompt is about none. Finding it may walk the whole
+    // project.
     fn app_name(&self) -> Option<String> {
         let folder = &self.context.folder;
-        let app = area::app_file(folder).ok()?;
+        let app = area::app_file(folder, self.context.app.as_deref()).ok()?;
         Some(named(folder, &app))
     }
 
@@ -1186,7 +1190,7 @@ impl Drive<'_> {
                 unmade.names.into_iter().partition(|name| {
                     fs::metadata(folder.join(area::index_of(name))).is_ok_and(|m| m.len() > 0)
                 });
-            let taken = area::application(folder)
+            let taken = area::application(folder, self.context.app.as_deref())
                 .and_then(|app| area::unmake(folder, &app.path, &gone, unmade.all));
             kept.keep_now(unmade.taken, folder);
             match taken {
@@ -1438,6 +1442,8 @@ struct PutBack {
 // what the tasks still running began with, which they may yet put back.
 struct Kept<'a> {
     project: &'a Path,
+    // The file of the application the prompt is about, when it names one.
+    app: Option<&'a str>,
     journal: &'a Journal,
     prompt: &'a str,
     live: Vec<&'a Snapshot>,
@@ -1449,6 +1455,7 @@ impl<'a> Kept<'a> {
     fn of(context: &'a Context, prompt: &'a str, workers: &'a [Worker]) -> Self {
         Self {
             project: &context.project,
+            app: context.app.as_deref(),
             journal: &context.journal,
             prompt,
             live: workers.iter().map(|w| &w.before.files).collect(),
@@ -1475,7 +1482,7 @@ impl<'a> Kept<'a> {
         all: bool,
     ) -> PutBack {
         let made = run.made().to_vec();
-        let joined = area::application(folder).ok().and_then(|app| {
+        let joined = area::application(folder, self.app).ok().and_then(|app| {
             let app_name = named(folder, &app.path);
             // A task that held the file itself is put back whole.
             (!made.is_empty() && !run.claim().covers(&app_name)).then(|| {
@@ -1805,6 +1812,8 @@ done
         claim: Option<Claimer>,
         // The provider whose protocol the stand-in speaks.
         provider: &'static str,
+        // The file of the application the prompt is about.
+        app: Option<String>,
     }
 
     #[cfg(unix)]
@@ -1906,6 +1915,7 @@ done
                 stop_when: None,
                 claim: None,
                 provider: "claude",
+                app: None,
             }
         }
 
@@ -1953,9 +1963,9 @@ done
             let scope = Scope::of(&folder);
             let grant: Grant = {
                 let (claims, folder, scope) = (Arc::clone(&claims), folder.clone(), scope.clone());
-                let project = project.clone();
+                let (project, app) = (project.clone(), self.app.clone());
                 Box::new(move |task: &str, ask: &Ask| {
-                    claims.grant(&project, &folder, task, ask, &scope)
+                    claims.grant(&project, &folder, app.as_deref(), task, ask, &scope)
                 })
             };
             let context = Context {
@@ -1963,6 +1973,7 @@ done
                 provider: provider::provider(self.provider).unwrap(),
                 project,
                 folder,
+                app: self.app.clone(),
                 scope,
                 tools_url: "http://127.0.0.1:1/agent".into(),
                 passes: Arc::clone(&self.passes),
@@ -2088,6 +2099,44 @@ done
             .undo("1", &fixture.folder)
             .unwrap();
         assert!(!app.exists() && !fixture.folder.join("areas").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_area_joins_the_application_the_prompt_is_about_and_leaves_it_when_it_fails() {
+        const BENCH: &str = "[\"AppConfig\",{\"name\":\"bench\"}]\n";
+        let about = |line: &str| {
+            let fixture = Fixture {
+                app: Some("bench.jsonl".into()),
+                ..Fixture::new(line)
+            };
+            fixture.project.write("assets/bench.jsonl", BENCH);
+            fixture
+        };
+        let fixture = about(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
+        let view = fixture.run(&["market"]);
+        assert_eq!(view.state, State::Done, "{:?}", view.error);
+        assert_eq!(
+            paths(&view.files),
+            ["areas/market/market.jsonl", "bench.jsonl"]
+        );
+        let bench = fs::read_to_string(fixture.folder.join("bench.jsonl")).unwrap();
+        assert_eq!(
+            bench,
+            format!("{BENCH}[\"Include\",{{\"path\":\"areas/market/market.jsonl\"}}]\n")
+        );
+        assert_eq!(
+            fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap(),
+            APP
+        );
+        let fixture = about(r#"["NotARealAssetType",{}]"#);
+        let view = fixture.run(&["market"]);
+        assert_eq!(states(&view), [State::Failed]);
+        assert!(fixture.untouched());
+        assert_eq!(
+            fs::read_to_string(fixture.folder.join("bench.jsonl")).unwrap(),
+            BENCH
+        );
     }
 
     #[cfg(unix)]

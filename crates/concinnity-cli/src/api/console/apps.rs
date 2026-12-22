@@ -25,7 +25,7 @@ use crate::api::host::projects::Projects;
 use crate::api::picture;
 use crate::authoring::named;
 use crate::command::{App, app_at, apps_under, stays_under};
-use crate::project::assets_name;
+use crate::project::{assets_name, within_assets};
 
 // The bytes every PNG starts with.
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -139,7 +139,7 @@ pub(super) fn delete(
             archived_in(&root, assets, &name)
         };
         if other.is_none()
-            && let Some(inside) = within(assets, &name)
+            && let Some(inside) = within_assets(assets, &name)
         {
             forget_picture(&root, inside);
         }
@@ -169,7 +169,7 @@ pub(super) fn archive(
     agents.between_runs(&root, || {
         let none = || format!("no application is in {file}");
         let app = app_in(&root, assets, file).ok_or_else(none)?;
-        let to = under(&archive_dir(&root), within(assets, file).ok_or_else(none)?);
+        let to = under(&archive_dir(&root), within_assets(assets, file).ok_or_else(none)?);
         if shift(&root, &app.path, &to).map_err(|e| format!("{file} is not archived: {e}"))? {
             return Ok(());
         }
@@ -241,14 +241,9 @@ fn apps_in(root: &Path, assets: &str) -> Vec<App> {
     apps_under(&root.join(assets))
 }
 
-// `file`, as a project names it, as its folder called `assets` does.
-fn within<'a>(assets: &str, file: &'a str) -> Option<&'a str> {
-    Path::new(file).strip_prefix(assets).ok()?.to_str()
-}
-
 // The application in `file`, as `root` names it, among [`apps_in`].
 fn app_in(root: &Path, assets: &str, file: &str) -> Option<App> {
-    app_at(&root.join(assets), within(assets, file)?)
+    app_at(&root.join(assets), within_assets(assets, file)?)
 }
 
 // The archived application of the project at `root` that came from `file`.
@@ -256,7 +251,7 @@ fn app_in(root: &Path, assets: &str, file: &str) -> Option<App> {
 // folder is called, so one archived before the folder was renamed is still
 // found, and goes back to the folder as it is called now.
 fn archived_in(root: &Path, assets: &str, file: &str) -> Option<App> {
-    app_at(&archive_dir(root), within(assets, file)?)
+    app_at(&archive_dir(root), within_assets(assets, file)?)
 }
 
 // The file the archived application at `path` goes back to, as the project

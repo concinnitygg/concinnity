@@ -82,29 +82,31 @@ pub(super) fn is_free(root: &Path, name: &str) -> bool {
     std::fs::read_dir(root.join(AREAS).join(name)).map_or(true, |mut dir| dir.next().is_none())
 }
 
-/// The application of the project at `root` that new areas join.
+/// The application of the project at `root` that new areas join, by
+/// [`app_of`].
 ///
 /// # Errors
 ///
-/// When the project has no application, or several.
-pub(super) fn application(root: &Path) -> Result<App, String> {
-    only_app(root)?
+/// When the project has no application, or [`app_of`] finds none.
+pub(super) fn application(root: &Path, chosen: Option<&str>) -> Result<App, String> {
+    app_of(root, chosen)?
         .ok_or_else(|| "the project has no application (no file declares an AppConfig)".to_string())
 }
 
 /// The file of the application new areas join in the project at `root`, by
-/// [`joined`].
+/// [`app_of`] and [`joined`].
 ///
 /// # Errors
 ///
-/// When the project has several applications.
-pub(super) fn app_file(root: &Path) -> Result<PathBuf, String> {
-    Ok(joined(root, only_app(root)?))
+/// When [`app_of`] finds no application.
+pub(super) fn app_file(root: &Path, chosen: Option<&str>) -> Result<PathBuf, String> {
+    Ok(joined(root, app_of(root, chosen)?))
 }
 
-/// The file new areas join in the project at `root`, whose one application is
-/// `app`. A project with none yet is a new one, whose application will be the
-/// `app.jsonl` at the top of its assets folder, which [`start`] makes.
+/// The file new areas join in the project at `root`, whose application for
+/// them is `app`. A project with none yet is a new one, whose application
+/// will be the `app.jsonl` at the top of its assets folder, which [`start`]
+/// makes.
 pub(super) fn joined(root: &Path, app: Option<App>) -> PathBuf {
     app.map_or_else(|| root.join(APP_JSONL), |app| app.path)
 }
@@ -116,12 +118,20 @@ pub(super) fn has_top_app(root: &Path) -> bool {
     app_at(root, APP_JSONL).is_some()
 }
 
-/// The one application of the project at `root`, or none in a new project.
+/// The application new areas join in the project at `root`: the one in the
+/// file `chosen` at the top of it, which the prompt is about, else the only
+/// one, or none in a new project.
 ///
 /// # Errors
 ///
-/// When the project has several applications.
-pub(super) fn only_app(root: &Path) -> Result<Option<App>, String> {
+/// When `chosen` is no application's file, or none is chosen and the project
+/// has several applications.
+pub(super) fn app_of(root: &Path, chosen: Option<&str>) -> Result<Option<App>, String> {
+    if let Some(file) = chosen {
+        return app_at(root, file)
+            .map(Some)
+            .ok_or_else(|| format!("no application is in {file}"));
+    }
     let mut apps = apps_under(root);
     match apps.len() {
         0 | 1 => Ok(apps.pop()),
@@ -590,17 +600,17 @@ mod tests {
     fn new_areas_join_the_one_application() {
         let tree = TempTree::new();
         assert!(
-            application(tree.path())
+            application(tree.path(), None)
                 .unwrap_err()
                 .contains("no application")
         );
         tree.write("app.jsonl", APP);
-        assert_eq!(application(tree.path()).unwrap().name, "arena");
+        assert_eq!(application(tree.path(), None).unwrap().name, "arena");
         // One in a subfolder is what an application includes, not another.
         tree.write("other/app.jsonl", "[\"AppConfig\",{\"name\":\"bench\"}]");
-        assert_eq!(application(tree.path()).unwrap().name, "arena");
+        assert_eq!(application(tree.path(), None).unwrap().name, "arena");
         tree.write("bench.jsonl", "[\"AppConfig\",{\"name\":\"bench\"}]");
-        let several = application(tree.path()).unwrap_err();
+        let several = application(tree.path(), None).unwrap_err();
         assert!(
             several.contains("arena (app.jsonl)") && several.contains("bench (bench.jsonl)"),
             "{several}"
@@ -610,7 +620,7 @@ mod tests {
     #[test]
     fn a_new_projects_application_starts_in_a_file_of_its_own_or_one_there() {
         let tree = TempTree::new();
-        let app = app_file(tree.path()).unwrap();
+        let app = app_file(tree.path(), None).unwrap();
         assert!(!has_top_app(tree.path()) && app == tree.join("app.jsonl"));
         let started = start(tree.path(), tree.path(), &app).unwrap();
         assert!(has_top_app(tree.path()));

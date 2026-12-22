@@ -131,7 +131,8 @@ pub(super) struct Claims(Mutex<Vec<Held>>);
 impl Claims {
     /// Grant `ask` to the task of run `run` in the assets folder `folder` of
     /// the project at `project`, all or nothing, and make its new areas, and the application of a project that
-    /// has none yet.
+    /// has none yet. New areas join the application in the file `app`, which
+    /// the prompt is about, or the project's only one.
     ///
     /// # Errors
     ///
@@ -142,6 +143,7 @@ impl Claims {
         &self,
         project: &Path,
         folder: &Path,
+        app: Option<&str>,
         run: &str,
         ask: &Ask,
         scope: &Scope,
@@ -150,7 +152,7 @@ impl Claims {
         // The walk that finds the application is made before the claims are
         // locked, and not at all when the ask neither joins nor starts it.
         let joins = !ask.new_areas.is_empty() || !area::has_top_app(folder);
-        let app = joins.then(|| area::only_app(folder));
+        let found = joins.then(|| area::app_of(folder, app));
         let mut held = lock(&self.0);
         if let Some((other, shared)) = held
             .iter()
@@ -161,8 +163,8 @@ impl Claims {
                 "{shared} is held by the task of run {other}; claim something else, or ask the user"
             ));
         }
-        let (wrote, started) = match app {
-            Some(app) => join(&held, project, folder, run, &ask.new_areas, app)?,
+        let (wrote, started) = match found {
+            Some(found) => join(&held, project, folder, app, run, &ask.new_areas, found)?,
             None => (Vec::new(), false),
         };
         let claim = if let Some(h) = held.iter_mut().find(|h| h.run == run) {
@@ -209,12 +211,14 @@ impl Claims {
 }
 
 // Make areas `new` for run `run` and join them to the project at `folder`'s
-// application, found as `app`, starting the application of a new project:
+// application, `chosen` or its only one, found as `app`, starting the
+// application of a new project:
 // the files written, and whether it started one.
 fn join(
     held: &[Held],
     project: &Path,
     folder: &Path,
+    chosen: Option<&str>,
     run: &str,
     new: &[String],
     app: Result<Option<App>, String>,
@@ -222,7 +226,7 @@ fn join(
     // A project with no application is looked at again now that no other task
     // can be starting it.
     let app = match app {
-        Ok(None) => area::only_app(folder),
+        Ok(None) => area::app_of(folder, chosen),
         found => found,
     };
     if new.is_empty() && !matches!(app, Ok(None)) {
@@ -437,6 +441,7 @@ mod tests {
             .grant(
                 tree.path(),
                 tree.path(),
+                None,
                 "1",
                 &ask(&["market"], &["hall"], &["app.jsonl"]),
                 &Scope::default(),
@@ -450,6 +455,7 @@ mod tests {
             .grant(
                 tree.path(),
                 tree.path(),
+                None,
                 "1",
                 &ask(&["lamps"], &[], &[]),
                 &Scope::default(),
@@ -465,7 +471,8 @@ mod tests {
         let claims = Claims::default();
         let scope = Scope::default();
         let tree = TempTree::new();
-        let grant = |run: &str, ask: &Ask| claims.grant(tree.path(), tree.path(), run, ask, &scope);
+        let grant =
+            |run: &str, ask: &Ask| claims.grant(tree.path(), tree.path(), None, run, ask, &scope);
         let granted = grant("1", &ask(&["market"], &[], &[])).unwrap();
         assert_eq!(granted.wrote, ["areas/market/market.jsonl", "app.jsonl"]);
         let app = std::fs::read_to_string(tree.join("app.jsonl")).unwrap();
@@ -487,6 +494,7 @@ mod tests {
             .grant(
                 tree.path(),
                 tree.path(),
+                None,
                 "1",
                 &ask(&[], &[], &["app.jsonl"]),
                 &scope,
@@ -519,7 +527,7 @@ mod tests {
             (ask(&[], &[], &[]), "names nothing"),
         ] {
             let refused = claims
-                .grant(tree.path(), tree.path(), "1", &bad, &Scope::default())
+                .grant(tree.path(), tree.path(), None, "1", &bad, &Scope::default())
                 .unwrap_err();
             assert!(refused.contains(why), "{refused}");
         }
@@ -536,6 +544,7 @@ mod tests {
             .grant(
                 tree.path(),
                 tree.path(),
+                None,
                 "7.1",
                 &ask(&[], &[], &["app.jsonl"]),
                 &scope,
@@ -545,6 +554,7 @@ mod tests {
             .grant(
                 tree.path(),
                 tree.path(),
+                None,
                 "7.2",
                 &ask(&["market"], &[], &[]),
                 &scope,
@@ -560,6 +570,7 @@ mod tests {
             .grant(
                 tree.path(),
                 tree.path(),
+                None,
                 "7.2",
                 &ask(&["market"], &[], &[]),
                 &scope,
@@ -574,6 +585,7 @@ mod tests {
             .grant(
                 tree.path(),
                 tree.path(),
+                None,
                 "1",
                 &ask(&[], &[], &["./scenes//hall.jsonl"]),
                 &Scope::default(),
@@ -596,6 +608,7 @@ mod tests {
             .grant(
                 tree.path(),
                 tree.path(),
+                None,
                 "1",
                 &ask(&[], &["hall"], &["app.jsonl"]),
                 &scope,
@@ -605,6 +618,7 @@ mod tests {
             .grant(
                 tree.path(),
                 tree.path(),
+                None,
                 "2",
                 &ask(&["market"], &["hall"], &[]),
                 &scope,
@@ -619,6 +633,7 @@ mod tests {
             .grant(
                 tree.path(),
                 tree.path(),
+                None,
                 "2",
                 &ask(&[], &[], &["app.jsonl"]),
                 &scope,
@@ -628,6 +643,7 @@ mod tests {
         let folded = claims.grant(
             tree.path(),
             tree.path(),
+            None,
             "2",
             &ask(&[], &[], &["App.jsonl"]),
             &scope,
@@ -639,6 +655,7 @@ mod tests {
             .grant(
                 other.path(),
                 other.path(),
+                None,
                 "3",
                 &ask(&[], &["hall"], &[]),
                 &scope,
@@ -650,6 +667,7 @@ mod tests {
             .grant(
                 tree.path(),
                 tree.path(),
+                None,
                 "2",
                 &ask(&[], &["hall"], &[]),
                 &scope,
@@ -702,19 +720,28 @@ mod tests {
     }
 
     #[test]
-    fn a_new_area_needs_one_application() {
+    fn a_new_area_among_several_applications_joins_the_one_the_prompt_is_about() {
         let tree = TempTree::new();
         tree.write("a.jsonl", APP);
-        tree.write("b.jsonl", "[\"AppConfig\",{\"name\":\"bench\"}]\n");
-        let refused = Claims::default()
-            .grant(
-                tree.path(),
-                tree.path(),
-                "1",
-                &ask(&["market"], &[], &[]),
-                &Scope::default(),
-            )
-            .unwrap_err();
+        let bench = "[\"AppConfig\",{\"name\":\"bench\"}]\n";
+        tree.write("b.jsonl", bench);
+        let claims = Claims::default();
+        let scope = Scope::default();
+        let grant = |app: Option<&str>| {
+            let ask = ask(&["market"], &[], &[]);
+            claims.grant(tree.path(), tree.path(), app, "1", &ask, &scope)
+        };
+        let refused = grant(None).unwrap_err();
         assert!(refused.contains("several applications"), "{refused}");
+        let refused = grant(Some("c.jsonl")).unwrap_err();
+        assert_eq!(refused, "no application is in c.jsonl");
+        let granted = grant(Some("b.jsonl")).unwrap();
+        assert_eq!(granted.wrote, ["areas/market/market.jsonl", "b.jsonl"]);
+        assert!(!granted.started);
+        assert_eq!(std::fs::read_to_string(tree.join("a.jsonl")).unwrap(), APP);
+        assert_eq!(
+            std::fs::read_to_string(tree.join("b.jsonl")).unwrap(),
+            format!("{bench}[\"Include\",{{\"path\":\"areas/market/market.jsonl\"}}]\n")
+        );
     }
 }

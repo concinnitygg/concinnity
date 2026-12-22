@@ -58,6 +58,12 @@ pub fn assets_of(folder: &Path) -> std::io::Result<PathBuf> {
     Ok(folder.join(assets_name(folder)?))
 }
 
+/// `file`, as a project names it, as its folder called `assets` does: what
+/// follows that folder's name.
+pub(crate) fn within_assets<'a>(assets: &str, file: &'a str) -> Option<&'a str> {
+    Path::new(file).strip_prefix(assets).ok()?.to_str()
+}
+
 /// The folder among a project's outputs that the worlds previewing an agent's
 /// work are written to.
 pub(crate) const PREVIEW_DIR: &str = "preview";

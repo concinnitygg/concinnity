@@ -12,6 +12,7 @@
 mod deps;
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
@@ -52,13 +53,14 @@ pub(super) struct Stage {
 }
 
 /// The stage of a task holding `claim` in the project in `folder`, written as
-/// the project stands now.
+/// the project stands now. Its prompt is about the application in the file
+/// `app`, when it names one.
 ///
 /// # Errors
 ///
 /// When the task holds nothing that can be opened, or a file cannot be read or
 /// written.
-pub(super) fn prepare(folder: &Path, claim: &Claim) -> Result<Stage, String> {
+pub(super) fn prepare(folder: &Path, app: Option<&str>, claim: &Claim) -> Result<Stage, String> {
     let root = &crate::project::assets_of(folder).map_err(|e| e.to_string())?;
     let areas = areas(root, claim);
     if areas.is_empty() {
@@ -66,10 +68,10 @@ pub(super) fn prepare(folder: &Path, claim: &Claim) -> Result<Stage, String> {
         if claim.files.is_empty() || !claim.areas.is_empty() {
             return Err("the task has nothing to preview".to_string());
         }
-        return application(folder, root, claim);
+        return application(folder, root, app, claim);
     }
     let file = path(folder, &areas);
-    write(folder, root, &file, &areas)
+    write(folder, root, app, &file, &areas)
         .map_err(|e| format!("the preview could not be written: {e}"))?;
     let indexes: Vec<PathBuf> = areas.iter().map(|a| root.join(area::index_of(a))).collect();
     let own = sources(root, &indexes);
@@ -82,19 +84,20 @@ pub(super) fn prepare(folder: &Path, claim: &Claim) -> Result<Stage, String> {
 }
 
 /// Write the stage of a task holding `claim` again, when it has one, so what
-/// its areas reference now is there.
+/// its areas reference now is there. Its prompt is about the application in
+/// the file `app`, when it names one.
 ///
 /// # Errors
 ///
 /// When a file cannot be read or written.
-pub(super) fn refresh(folder: &Path, claim: &Claim) -> io::Result<()> {
+pub(super) fn refresh(folder: &Path, app: Option<&str>, claim: &Claim) -> io::Result<()> {
     let root = &crate::project::assets_of(folder)?;
     let areas = areas(root, claim);
     let file = path(folder, &areas);
     if areas.is_empty() || !file.exists() {
         return Ok(());
     }
-    write(folder, root, &file, &areas)
+    write(folder, root, app, &file, &areas)
 }
 
 /// Whether a task holding `claim` has an area to preview in the project in
@@ -126,15 +129,22 @@ fn path(folder: &Path, areas: &[&str]) -> PathBuf {
 }
 
 // Write the stage of `areas`, whose files are in the assets folder `root` of
-// the project in `folder`, to `stage`.
-fn write(folder: &Path, root: &Path, stage: &Path, areas: &[&str]) -> io::Result<()> {
+// the project in `folder`, to `stage`, with what they reference in the
+// application in the file `app`, or in any when it names none.
+fn write(
+    folder: &Path,
+    root: &Path,
+    app: Option<&str>,
+    stage: &Path,
+    areas: &[&str],
+) -> io::Result<()> {
     let indexes: Vec<PathBuf> = areas.iter().map(|a| root.join(area::index_of(a))).collect();
     let own: Vec<SourcedEntry> = indexes
         .iter()
         .map(|index| entries(root, index))
         .collect::<io::Result<Vec<_>>>()?
         .concat();
-    let needed = deps::needed(&own, &elsewhere(root, &indexes), root);
+    let needed = deps::needed(&own, &elsewhere(root, app, &indexes), root);
     if let Some(previews) = stage.parent() {
         // A link a project came with may lead the folder anywhere.
         crate::project::previews_stay(folder, previews)?;
@@ -215,9 +225,15 @@ fn text(there: &HashSet<RegisteredType>, deps: Vec<Value>, areas: &[&str]) -> io
     write_world_jsonl(&stage)
 }
 
-// The whole application, with what `claim`'s files declare in it.
-fn application(folder: &Path, root: &Path, claim: &Claim) -> Result<Stage, String> {
-    let app = area::application(root)?.path;
+// The whole application, the one in the file `chosen` or the project's only
+// one, with what `claim`'s files declare in it.
+fn application(
+    folder: &Path,
+    root: &Path,
+    chosen: Option<&str>,
+    claim: &Claim,
+) -> Result<Stage, String> {
+    let app = area::application(root, chosen)?.path;
     let held: HashSet<PathBuf> = claim.files.iter().map(|f| real(&root.join(f))).collect();
     let names = names(root, &app, |path| held.contains(path));
     Ok(Stage {
@@ -243,11 +259,15 @@ fn names(root: &Path, file: &Path, of: impl Fn(&Path) -> bool) -> Vec<String> {
 }
 
 // The application's entries that are in none of the files `indexes` include:
-// the first application that includes them all, or nothing when none does.
-fn elsewhere(root: &Path, indexes: &[PathBuf]) -> Vec<SourcedEntry> {
+// the first application that includes them all, the one in the file `chosen`
+// before the others, or nothing when none does.
+fn elsewhere(root: &Path, chosen: Option<&str>, indexes: &[PathBuf]) -> Vec<SourcedEntry> {
     let own = sources(root, indexes);
-    apps_under(root)
-        .into_iter()
+    let mut apps = apps_under(root);
+    if let Some(chosen) = chosen {
+        apps.sort_by_key(|app| app.path.file_name() != Some(OsStr::new(chosen)));
+    }
+    apps.into_iter()
         .filter_map(|app| entries(root, &app.path).ok())
         .find(|all| {
             indexes.iter().all(|index| {

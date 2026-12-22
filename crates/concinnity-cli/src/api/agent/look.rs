@@ -216,6 +216,8 @@ pub(super) struct Looker<'a> {
     pub(super) looks: &'a Looks,
     /// The project.
     pub(super) root: &'a Path,
+    /// The file of the application its prompt is about, when it names one.
+    pub(super) app: Option<&'a str>,
     pub(super) task: &'a str,
     /// Set once the prompt is stopping.
     pub(super) stopping: &'a AtomicBool,
@@ -233,7 +235,7 @@ impl Looker<'_> {
     pub(super) fn look(&self, claim: &Claim, views: &[View]) -> Result<Look, String> {
         self.looks.begin(self.task)?;
         let _turn = self.looks.turn();
-        let stage = stage::prepare(self.root, claim)?;
+        let stage = stage::prepare(self.root, self.app, claim)?;
         let held = self.hold(&stage).map_err(|e| self.unless_cut(e))?;
         let look = match held {
             Held::Own => self.draw(&stage, views),
