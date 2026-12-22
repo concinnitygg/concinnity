@@ -1,5 +1,5 @@
 // The Folders tab of the settings: every folder with its path and how many
-// games it holds, a way to add one through the system's folder dialog, and a
+// apps it holds, a way to add one through the system's folder dialog, and a
 // way to take one off the list, which deletes nothing in it.
 
 import { useEffect, useState } from "react";
@@ -15,7 +15,7 @@ import { PathBox } from "./PathBox";
 export function FoldersTab() {
   const { folders, remove } = useFolders();
   const adding = useAddFolder();
-  const games = useGameCounts(folders);
+  const apps = useAppCounts(folders);
   // The folder whose removal waits to be confirmed.
   const [asking, setAsking] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -33,7 +33,7 @@ export function FoldersTab() {
   return (
     <div className="folders">
       <div className="folders-head">
-        <p className="muted">The folders your games are kept in.</p>
+        <p className="muted">The folders your apps are kept in.</p>
         <button type="button" className="button-accent" disabled={adding.busy} onClick={adding.start}>
           {adding.busy && adding.typing === null ? "Waiting for the folder picker..." : "Add folder"}
         </button>
@@ -57,7 +57,7 @@ export function FoldersTab() {
                 {folder.path}
               </code>
             </div>
-            <span className="folders-games">{gamesLabel(games[folder.id])}</span>
+            <span className="folders-apps">{appsLabel(apps[folder.id])}</span>
             {asking === folder.id ? (
               <div className="folders-confirm">
                 <span>Take it off the list? Nothing in it is deleted.</span>
@@ -91,13 +91,13 @@ export function FoldersTab() {
   );
 }
 
-function gamesLabel(count: number | undefined): string {
+function appsLabel(count: number | undefined): string {
   if (count === undefined) return "";
-  return count === 1 ? "1 game" : `${count} games`;
+  return count === 1 ? "1 app" : `${count} apps`;
 }
 
-// How many games each folder holds, by id, read again as the list changes.
-function useGameCounts(folders: Folder[]): Record<string, number> {
+// How many apps each folder holds, by id, read again as the list changes.
+function useAppCounts(folders: Folder[]): Record<string, number> {
   const { link } = useFeed();
   const [counts, setCounts] = useState<Record<string, number>>({});
   const key = folders.map((folder) => folder.id).join(" ");

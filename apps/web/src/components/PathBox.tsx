@@ -22,7 +22,7 @@ export function PathBox({ adding }: { adding: Adding }) {
       <div className="pathbox-row">
         <input
           aria-label="Folder path"
-          placeholder="/path/to/my-games"
+          placeholder="/path/to/my-apps"
           autoFocus
           value={path}
           onChange={(e) => setPath(e.target.value)}

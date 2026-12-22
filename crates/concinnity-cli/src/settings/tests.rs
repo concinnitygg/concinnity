@@ -156,18 +156,16 @@ fn a_setting_that_can_be_unset_says_what_that_means() {
 }
 
 #[test]
-fn a_check_takes_blanks_as_unset_and_refuses_a_budget_of_nothing() {
+fn a_check_takes_blanks_as_unset_and_refuses_a_token_limit_of_nothing() {
     let mut settings = load(
-        r#"{"agent":" ","export_dir":"","agents":{"codex":{"path":"","model":" ","effort":""}},"agent_budget_usd":0.5}"#,
+        r#"{"agent":" ","export_dir":"","agents":{"codex":{"path":"","model":" ","effort":""}},"agent_token_limit":5000}"#,
     )
     .unwrap();
     settings.check().unwrap();
     assert_eq!((&settings.agent, &settings.export_dir), (&None, &None));
     assert_eq!(settings.agent_settings("codex"), AgentSettings::default());
-    for budget in [0.0, -1.0] {
-        settings.agent_budget_usd = budget;
-        assert!(settings.check().is_err(), "{budget}");
-    }
+    settings.agent_token_limit = 0;
+    assert!(settings.check().is_err());
 }
 
 #[test]

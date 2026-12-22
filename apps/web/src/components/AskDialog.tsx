@@ -1,6 +1,6 @@
 // What the person asked to do with a prompt, over the page, which is dimmed
-// behind it: for a new application, what it can start from with the prompt
-// bar under that, in one dialog; for an application they asked to change, the
+// behind it: for a new application, the prompt bar with what it can start
+// from under that, in one dialog; for an application they asked to change, the
 // prompt bar alone. With no folder open it asks for one first. It closes when
 // asked and once the prompt is sent, as the page shows the run. What is typed
 // in its bar, and what is picked over it, are kept by whoever shows it.
@@ -45,7 +45,11 @@ export function AskDialog({
     onClose();
   };
   if (ask === "new") {
-    return <NewApp prompt={prompt} draft={draft} onDraft={onDraft} onSent={sent} onClose={onClose} />;
+    return (
+      <Modal title="New app" className="is-ask" onClose={onClose}>
+        <NewApp prompt={prompt} draft={draft} onDraft={onDraft} onSent={sent} />
+      </Modal>
+    );
   }
   return (
     <Modal title={`Change ${ask.app.name}`} className="is-ask is-bare" bare onClose={onClose}>
@@ -61,19 +65,20 @@ export function AskDialog({
   );
 }
 
-// What a new application starts from, over the prompt bar for it.
-function NewApp({
+// The prompt bar for a new application, over what it can start from, so the
+// bar stays where it is and in view as picks write in it: what the dialog
+// for a new one holds, and what the home page of a folder with no
+// application has on the page itself in place of its cards.
+export function NewApp({
   prompt,
   draft,
   onDraft,
   onSent,
-  onClose,
 }: {
   prompt: Prompt;
   draft: Draft | undefined;
   onDraft: (draft: Draft | null) => void;
   onSent: () => void;
-  onClose: () => void;
 }) {
   // Raised by a pick made with the mouse, after which the bar takes the
   // cursor. One made with the keyboard or by touch leaves it on what was
@@ -92,25 +97,27 @@ function NewApp({
       added: added.length > 0 ? added : undefined,
     });
   return (
-    <Modal title="New app" className="is-ask" onClose={onClose}>
-      <div className="ask-new">
-        <CreateCard
-          picked={picked}
-          onPick={(to, byMouse) => {
-            kept(retold(told, picked, to), to);
-            if (byMouse) setCue(cue + 1);
-          }}
-        />
-        <AgentPanel
-          prompt={prompt}
-          asking={{ starter }}
-          text={text}
-          onText={(text) => kept({ ...told, text }, picked)}
-          onSent={onSent}
-          cue={cue}
-        />
-      </div>
-    </Modal>
+    <div className="ask-new">
+      <header className="ask-new-head">
+        <h2>What do you want to make?</h2>
+        <p className="muted">Say it in your own words, or pick a place to start.</p>
+      </header>
+      <AgentPanel
+        prompt={prompt}
+        asking={{ starter }}
+        text={text}
+        onText={(text) => kept({ ...told, text }, picked)}
+        onSent={onSent}
+        cue={cue}
+      />
+      <CreateCard
+        picked={picked}
+        onPick={(to, byMouse) => {
+          kept(retold(told, picked, to), to);
+          if (byMouse) setCue(cue + 1);
+        }}
+      />
+    </div>
   );
 }
 

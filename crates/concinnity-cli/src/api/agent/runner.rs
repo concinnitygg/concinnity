@@ -6,11 +6,10 @@
 //! tasks running have ended, start a coordinator to plan again, and keep what
 //! it changed after each task and once it has ended.
 //!
-//! Each agent is a program of its own, started with its share of what is
-//! left of the budget as its cap and a token of its own, which goes when it
-//! ends: the coordinator ends once its plan is in, so a later one is capped by
-//! what the workers left, and what an agent that ended still sends reaches no
-//! one.
+//! Each agent is a program of its own, started with a token of its own,
+//! which goes when it ends: the coordinator ends once its plan is in, and
+//! what an agent that ended still sends reaches no one. The tokens they all
+//! use add up to the prompt's limit, checked each time one reports its use.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::fs;
@@ -43,11 +42,11 @@ const TICK: Duration = Duration::from_millis(250);
 // How long an agent whose input closed has to end before it is killed.
 const GRACE: Duration = Duration::from_secs(5);
 
-// The least budget left that a new agent is started with.
-const LEAST_USD: f64 = 0.05;
+// The fewest tokens left that a new agent is started with.
+const LEAST_TOKENS: u64 = 10_000;
 
-// Why a prompt that spent its budget ended.
-const BUDGET: &str = "the prompt reached its budget";
+// Why a prompt that used its tokens ended.
+const BUDGET: &str = "the prompt reached its token limit";
 
 // Why a prompt failed whose coordinator planned nothing and said nothing.
 const NO_PLAN: &str = "the coordinator ended its turn without a plan";
@@ -113,8 +112,8 @@ pub(super) struct Context {
     /// presents.
     pub(super) tools_url: String,
     pub(super) passes: Arc<Mutex<Passes>>,
-    /// What all its agents may spend together.
-    pub(super) budget_usd: f64,
+    /// The tokens all its agents may use together.
+    pub(super) token_limit: u64,
     pub(super) model: Option<String>,
     pub(super) effort: Option<String>,
     /// How many workers may run at once.
@@ -661,9 +660,9 @@ impl Drive<'_> {
         }
     }
 
-    // End the prompt for having spent its budget.
+    // End the prompt for having used its tokens.
     fn budget(&mut self) {
-        if !self.prompt.is_over() && self.prompt.spent() >= self.context.budget_usd {
+        if !self.prompt.is_over() && self.prompt.spent() >= self.context.token_limit {
             self.context.stopping.store(true, Ordering::Relaxed);
             self.prompt.fail(BUDGET.to_string());
             self.kill();
@@ -693,23 +692,22 @@ impl Drive<'_> {
         }
     }
 
-    // What the budget leaves for a new agent.
-    fn left(&self) -> f64 {
-        self.context.budget_usd - self.prompt.spent()
+    // The tokens the limit leaves for a new agent.
+    fn left(&self) -> u64 {
+        self.context.token_limit.saturating_sub(self.prompt.spent())
     }
 
     // Start agent `role`, for task `task` when it is a worker, with `system`,
-    // and send it `message`. It is capped at `cap`, and refused when what the
-    // budget leaves is too little to start an agent with.
+    // and send it `message`. It is refused when the limit leaves too few
+    // tokens to start an agent with.
     fn launch(
         &mut self,
         role: Role,
         task: Option<String>,
         system: String,
         message: &str,
-        cap: f64,
     ) -> Result<Live, String> {
-        if self.left() < LEAST_USD {
+        if self.left() < LEAST_TOKENS {
             return Err(BUDGET.to_string());
         }
         self.started += 1;
@@ -720,7 +718,6 @@ impl Drive<'_> {
             system,
             tools_url: self.context.tools_url.clone(),
             token: token.as_str().to_string(),
-            budget_usd: cap,
             model: self.context.model.clone(),
             effort: self.context.effort.clone(),
             folder: self.context.folder.clone(),
@@ -776,12 +773,10 @@ impl Drive<'_> {
     }
 
     // Start a coordinator and send it `message`: the prompt, or why a task
-    // failed. An earlier one has ended, or is ending, and is killed. It runs
-    // alone, so it may spend all that is left.
+    // failed. An earlier one has ended, or is ending, and is killed.
     fn start_coordinator(&mut self, message: &str) {
         let system = (self.context.coordinator_system)();
-        let cap = self.left();
-        match self.launch(Role::Coordinator, None, system, message, cap) {
+        match self.launch(Role::Coordinator, None, system, message) {
             Ok(live) => {
                 if let Some(old) = self.coordinator.replace(live) {
                     old.agent.kill();
@@ -867,7 +862,7 @@ impl Drive<'_> {
                 }
                 return;
             }
-            if self.left() < LEAST_USD {
+            if self.left() < LEAST_TOKENS {
                 if self.workers.is_empty() {
                     self.prompt.fail(BUDGET.to_string());
                     self.close(&Who::Coordinator);
@@ -965,15 +960,8 @@ impl Drive<'_> {
             &self.prompt.earlier(),
             &(self.context.pages)(&task.docs),
         );
-        // A share of what is left: the workers that may yet run beside it
-        // start with theirs.
-        let beside = self.workers.iter().filter(|w| w.live.is_some()).count();
-        let free = self.context.workers.saturating_sub(beside).max(1);
-        let ahead = self.prompt.later().count() + 1;
-        let share = self.left() / free.min(ahead) as f64;
-        let cap = share.max(LEAST_USD.min(self.left()));
         let system = self.context.worker_system.clone();
-        let live = self.launch(Role::Worker, Some(id.to_string()), system, &message, cap)?;
+        let live = self.launch(Role::Worker, Some(id.to_string()), system, &message)?;
         if let Some(worker) = self.worker(id) {
             worker.live = Some(live);
         }
@@ -998,6 +986,21 @@ impl Drive<'_> {
                 self.pump();
             }
         }
+    }
+
+    // The index files of the areas made for task `id` that hold nothing.
+    fn left_empty(&mut self, id: &str) -> Vec<String> {
+        let made = self
+            .prompt
+            .worker(id)
+            .map_or_else(Vec::new, |run| run.made().to_vec());
+        made.iter()
+            .map(|name| area::index_of(name))
+            .filter(|index| {
+                fs::read_to_string(self.context.folder.join(index))
+                    .is_ok_and(|text| text.trim().is_empty())
+            })
+            .collect()
     }
 
     // Check the next task waiting for it, on a thread of its own, unless one
@@ -1062,6 +1065,16 @@ impl Drive<'_> {
         if self.context.stopping.load(Ordering::Relaxed) {
             return;
         }
+        // A task is not done while an area made for it holds nothing: the
+        // agent is told, as of any problem of its own.
+        let empty = self.left_empty(id);
+        let verdict = match verdict {
+            Verdict::Clean if !empty.is_empty() => Verdict::Fix(format!(
+                "These areas were made for the task and their index files are still empty: {}. Write each area's assets in its index file.",
+                empty.join(", ")
+            )),
+            verdict => verdict,
+        };
         // The running task this one's cook waits on, if any.
         let waits_on = match &verdict {
             Verdict::Wait(other) | Verdict::Theirs { id: other, .. } => Some(other.clone()),
@@ -1658,7 +1671,7 @@ mod tests {
     // notes how it was started and each message, and ends each turn. As a
     // worker, it first copies the prompt's kept record, then asks to write
     // its area's index file and writes `line` there once allowed, then ends
-    // each turn it is given, reporting `usd` spent, until its input closes.
+    // each turn it is given, reporting `used` tokens, until its input closes.
     // With `lose`, it then deletes the journal's copies, so what it wrote
     // cannot be put back. With `Pair::Meet`, the workers of the market and
     // the lamps each wait, for a while, until both have written; with
@@ -1667,7 +1680,14 @@ mod tests {
     // that names no area is for a task on the application's file, which it
     // adds `line` to. Each notes when it starts and ends.
     #[cfg(unix)]
-    fn agent(project: &Path, store: &Path, line: &str, usd: f64, lose: bool, pair: Pair) -> String {
+    fn agent(
+        project: &Path,
+        store: &Path,
+        line: &str,
+        used: u64,
+        lose: bool,
+        pair: Pair,
+    ) -> String {
         let ask = |area: &str| {
             let file = if area == "app" {
                 project.join("app.jsonl")
@@ -1682,9 +1702,9 @@ mod tests {
             })
             .to_string()
         };
-        let result = |usd: f64| {
+        let result = |used: u64| {
             format!(
-                r#"{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":{usd}}}"#
+                r#"{{"type":"result","subtype":"success","is_error":false,"modelUsage":{{"m":{{"inputTokens":{used},"outputTokens":0}}}}}}"#
             )
         };
         format!(
@@ -1750,8 +1770,8 @@ while read more; do echo '{worker}'; done
                     cooking = store.join(COOKING).display()
                 ),
             },
-            coordinator = result(0.01),
-            worker = result(usd),
+            coordinator = result(1_000),
+            worker = result(used),
             tokens = store.join(TOKENS).display(),
             coordinators = store.join(COORDINATORS).display(),
             woken = store.join(WOKEN).display(),
@@ -1770,7 +1790,7 @@ while read more; do echo '{worker}'; done
     // thread, and ends each turn it is given, reporting tokens; as a worker,
     // which its instructions name, it says what it built first.
     #[cfg(unix)]
-    fn codex(store: &Path) -> String {
+    fn codex(project: &Path, store: &Path) -> String {
         format!(
             r#"#!/bin/sh
 role=coordinator
@@ -1789,11 +1809,13 @@ while IFS= read -r line; do
     echo "{{"method":"turn/started","params":{{"turn":{{"id":"tu$id"}}}}}}"
     echo "turn $role" >> '{order}'
     echo '{{"method":"thread/tokenUsage/updated","params":{{"tokenUsage":{{"total":{{"inputTokens":1000,"cachedInputTokens":0,"outputTokens":100}}}}}}}}'
+    [ $role = worker ] && echo '["PointLight",{{"$id":"market.lamp"}}]' > '{index}'
     [ $role = worker ] && echo '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","text":"Built it."}}}}}}'
     echo '{{"method":"turn/completed","params":{{"turn":{{"status":"completed"}}}}}}';;
   esac
 done
 "#,
+            index = project.join("areas/market/market.jsonl").display(),
             threads = store.join(THREADS).display(),
             order = store.join(ORDER).display(),
         )
@@ -1835,7 +1857,7 @@ done
         project: TempTree,
         store: TempTree,
         folder: PathBuf,
-        budget_usd: f64,
+        token_limit: u64,
         workers: usize,
         passes: Arc<Mutex<Passes>>,
         cook: Cook,
@@ -1854,26 +1876,26 @@ done
     #[cfg(unix)]
     impl Fixture {
         // A project whose stand-in worker writes `line`, with `AREA` for its
-        // area's name, and spends a cent a turn.
+        // area's name, and uses a thousand tokens.
         fn new(line: &str) -> Self {
-            Self::spending(line, 0.01)
+            Self::spending(line, 1_000)
         }
 
-        // As `new`, with a worker that spends `usd` a turn.
-        fn spending(line: &str, usd: f64) -> Self {
-            Self::with(line, usd, false, Pair::Apart)
+        // As `new`, with a worker that uses `used` tokens.
+        fn spending(line: &str, used: u64) -> Self {
+            Self::with(line, used, false, Pair::Apart)
         }
 
         // As `new`, with a worker that leaves nothing to put its changes
         // back from.
         fn losing(line: &str) -> Self {
-            Self::with(line, 0.01, true, Pair::Apart)
+            Self::with(line, 1_000, true, Pair::Apart)
         }
 
         // As `new`, running two tasks at once, whose cook fails on the
         // market's ids while the market's index holds anything.
         fn failing_market(line: &str, pair: Pair) -> Self {
-            let fixture = Self::with(line, 0.01, false, pair);
+            let fixture = Self::with(line, 1_000, false, pair);
             let index = fixture.folder.join("areas/market/market.jsonl");
             Self {
                 workers: 2,
@@ -1894,7 +1916,7 @@ done
         fn meeting(line: &str) -> Self {
             Self {
                 workers: 2,
-                ..Self::with(line, 0.01, false, Pair::Meet)
+                ..Self::with(line, 1_000, false, Pair::Meet)
             }
         }
 
@@ -1902,7 +1924,7 @@ done
         // it began, waits for the lamps' worker to exit, and fails on an id
         // in the lamps' area; every later cook passes.
         fn vanishing(line: &str) -> Self {
-            let fixture = Self::with(line, 0.01, false, Pair::Vanish);
+            let fixture = Self::with(line, 1_000, false, Pair::Vanish);
             let (passes, cooking) = (Arc::clone(&fixture.passes), fixture.store.join(COOKING));
             let cooks = std::sync::atomic::AtomicU32::new(0);
             Self {
@@ -1926,7 +1948,7 @@ done
             }
         }
 
-        fn with(line: &str, usd: f64, lose: bool, pair: Pair) -> Self {
+        fn with(line: &str, used: u64, lose: bool, pair: Pair) -> Self {
             use std::os::unix::fs::PermissionsExt;
             let project = TempTree::new();
             project.write("assets/app.jsonl", APP);
@@ -1935,7 +1957,7 @@ done
             let folder = project.path().canonicalize().unwrap().join("assets");
             store.write(
                 "work/agent.sh",
-                agent(&folder, store.path(), line, usd, lose, pair),
+                agent(&folder, store.path(), line, used, lose, pair),
             );
             let program = store.join("work/agent.sh");
             fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
@@ -1943,7 +1965,7 @@ done
                 project,
                 store,
                 folder,
-                budget_usd: 1.0,
+                token_limit: 100_000,
                 workers: 1,
                 passes: Arc::default(),
                 cook: Arc::new(|_, _| Ok(())),
@@ -1955,13 +1977,15 @@ done
             }
         }
 
-        // As `new`, with a stand-in for Codex's app server in both roles.
+        // As `new`, with a stand-in for Codex's app server in both roles,
+        // whose worker writes the market's index.
         fn codex() -> Self {
             use std::os::unix::fs::PermissionsExt;
             let fixture = Self::new("");
-            fixture
-                .store
-                .write("work/agent.sh", codex(fixture.store.path()));
+            fixture.store.write(
+                "work/agent.sh",
+                codex(&fixture.folder, fixture.store.path()),
+            );
             let program = fixture.store.join("work/agent.sh");
             fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
             Self {
@@ -2014,7 +2038,7 @@ done
                 scope,
                 tools_url: "http://127.0.0.1:1/agent".into(),
                 passes: Arc::clone(&self.passes),
-                budget_usd: self.budget_usd,
+                token_limit: self.token_limit,
                 model: None,
                 effort: None,
                 workers: self.workers,
@@ -2288,7 +2312,7 @@ done
 
     #[cfg(unix)]
     #[test]
-    fn a_failed_task_is_put_back_before_a_coordinator_capped_by_what_is_left_plans_again() {
+    fn a_failed_task_is_put_back_before_a_coordinator_plans_again() {
         let fixture = Fixture::new(r#"["NotARealAssetType",{}]"#);
         let asked = Question {
             question: "Which style?".into(),
@@ -2325,14 +2349,6 @@ done
         ] {
             assert!(replan.contains(told), "{told} in {replan}");
         }
-        // The first coordinator was capped by the whole budget, the second by
-        // what the first and the worker left of it.
-        let caps: Vec<String> = fixture
-            .noted(COORDINATORS)
-            .lines()
-            .map(|args| args.rsplit("--max-budget-usd ").next().unwrap().to_string())
-            .collect();
-        assert_eq!(caps, ["1.00", "0.98"]);
         assert!(fixture.untouched());
         assert!(view.files.is_empty());
         assert!(!view.undoable);
@@ -2363,8 +2379,8 @@ done
 
     #[cfg(unix)]
     #[test]
-    fn a_task_that_spends_the_budget_is_put_back_and_the_prompt_fails_unplanned() {
-        let fixture = Fixture::spending(r#"["PointLight",{"$id":"AREA.lamp"}]"#, 2.0);
+    fn a_task_that_reaches_the_token_limit_is_put_back_and_the_prompt_fails_unplanned() {
+        let fixture = Fixture::spending(r#"["PointLight",{"$id":"AREA.lamp"}]"#, 200_000);
         let view = fixture.run(&["market", "lamps"]);
         assert_eq!(view.state, State::Failed);
         assert_eq!(view.error.as_deref(), Some(BUDGET));
@@ -2568,7 +2584,7 @@ done
             workers: 2,
             ..Fixture::with(
                 r#"["PointLight",{"$id":"AREA.lamp"}]"#,
-                0.01,
+                1_000,
                 false,
                 Pair::Hold,
             )
@@ -2593,9 +2609,8 @@ done
         let view = fixture.run(&["market"]);
         assert_eq!(view.state, State::Done, "{:?}", view.tasks);
         assert_eq!(view.tasks[0].summary.as_deref(), Some("Built it."));
-        // Its tokens are priced, as an estimate.
-        let spend = view.tasks[0].spend;
-        assert!(spend.estimate && spend.usd > 0.0, "{spend:?}");
+        // Its tokens are counted.
+        assert!(view.tasks[0].spend.tokens > 0, "{:?}", view.tasks[0].spend);
         // Each agent's thread reached the server with its own token, in the
         // thread's settings, with the user's own servers turned off.
         let threads = fixture.noted(THREADS);
@@ -2632,6 +2647,20 @@ done
             "{:?}",
             view.tasks
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_task_that_leaves_its_new_area_empty_is_not_done() {
+        let fixture = Fixture::new("");
+        let view = fixture.run(&["market"]);
+        assert_eq!(view.state, State::Failed);
+        let error = view.tasks[0].error.as_deref().unwrap();
+        assert!(
+            error.contains("still empty: areas/market/market.jsonl"),
+            "{error}"
+        );
+        assert!(fixture.untouched());
     }
 
     #[cfg(unix)]

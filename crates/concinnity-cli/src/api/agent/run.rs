@@ -76,12 +76,12 @@ pub(in crate::api) struct FileChange {
     pub(super) change: Change,
 }
 
-/// What a run has cost.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// What a run has used: the tokens its agents read afresh and wrote. Input
+/// read back from a program's cache is left out, as it is read again on
+/// every call and would count many times over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::api) struct Spend {
-    pub(super) usd: f64,
-    /// Whether it is an estimate at list price, as under a subscription.
-    pub(super) estimate: bool,
+    pub(super) tokens: u64,
 }
 
 /// One agent as the page shows it: the coordinator, or one task's worker.
@@ -196,9 +196,9 @@ pub(super) struct Run {
     made: Vec<String>,
     // Whether the agent was told of problems that appeared outside its files.
     told_elsewhere: bool,
-    // What its earlier programs spent, once it is started again: a program
-    // reports what it spent from its own start.
-    spent_before: f64,
+    // What its earlier programs used, once it is started again: a program
+    // reports what it used from its own start.
+    spent_before: u64,
     // Why it failed, before any note on what became of its changes.
     cause: Option<String>,
 }
@@ -215,15 +215,15 @@ impl Run {
             wrote: BTreeSet::new(),
             made: Vec::new(),
             told_elsewhere: false,
-            spent_before: 0.0,
+            spent_before: 0,
             cause: None,
         }
     }
 
     /// A new program carries it on, such as a coordinator started to plan
-    /// again: what that one spends adds to what this one has.
+    /// again: what that one uses adds to what this one has.
     pub(super) fn restarted(&mut self) {
-        self.spent_before = self.view.spend.usd;
+        self.spent_before = self.view.spend.tokens;
     }
 
     pub(super) fn view(&self) -> &TaskView {
@@ -259,11 +259,8 @@ impl Run {
                 self.view.steps.push(step);
             }
             Activity::Said(text) => self.view.said = Some(text),
-            Activity::Spend { usd, estimate } => {
-                self.view.spend = Spend {
-                    usd: (self.spent_before + usd).max(self.view.spend.usd),
-                    estimate,
-                };
+            Activity::Spend { tokens } => {
+                self.view.spend.tokens = (self.spent_before + tokens).max(self.view.spend.tokens);
             }
             Activity::TurnEnded { error } => return Some(self.turn_ended(error)),
             Activity::Wrote(path) => {
@@ -648,22 +645,13 @@ mod tests {
         }
         assert_eq!(run.view().steps.len(), STEPS);
         assert_eq!(run.view().steps[0], "step 4");
-        run.fold(Activity::Spend {
-            usd: 0.5,
-            estimate: true,
-        });
-        run.fold(Activity::Spend {
-            usd: 0.25,
-            estimate: true,
-        });
-        assert!((run.view().spend.usd - 0.5).abs() < f64::EPSILON);
+        run.fold(Activity::Spend { tokens: 500 });
+        run.fold(Activity::Spend { tokens: 250 });
+        assert_eq!(run.view().spend.tokens, 500);
         // A program started again counts from nothing, and adds to it.
         run.restarted();
-        run.fold(Activity::Spend {
-            usd: 0.25,
-            estimate: true,
-        });
-        assert!((run.view().spend.usd - 0.75).abs() < f64::EPSILON);
+        run.fold(Activity::Spend { tokens: 250 });
+        assert_eq!(run.view().spend.tokens, 750);
     }
 
     #[test]

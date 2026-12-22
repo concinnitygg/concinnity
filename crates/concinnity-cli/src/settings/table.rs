@@ -114,10 +114,10 @@ settings! {
         tab: Tab::Agent,
         shown: false,
     }
-    agent_budget_usd: f64 = super::DEFAULT_AGENT_BUDGET_USD,
-    "The most one prompt's agents may spend together, in US dollars." {
-        label: "Budget per prompt",
-        kind: FieldKind::Usd,
+    agent_token_limit: u64 = super::DEFAULT_AGENT_TOKEN_LIMIT,
+    "The most tokens one prompt's agents may use together: what they read afresh and what they write. A prompt that reaches it is stopped." {
+        label: "Token limit per prompt",
+        kind: FieldKind::Tokens,
         tab: Tab::Agent,
     }
     agent_workers: u8 = super::DEFAULT_AGENT_WORKERS,
@@ -236,6 +236,11 @@ settings! {
     "The project folders sessions may open, beside the one the server started in. The page adds and removes them." {
         label: "Projects",
         kind: FieldKind::Folders,
+        shown: false,
+    }
+    setup_hidden: bool = false,
+    "Whether the setup on the server's page stays closed until it is asked for from the settings: it then neither opens by itself nor says a step is still to do. The page sets it." {
+        label: "Setup hidden",
         shown: false,
     }
 }

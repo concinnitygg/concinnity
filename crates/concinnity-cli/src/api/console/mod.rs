@@ -15,7 +15,7 @@ mod refuse;
 pub(in crate::api) mod settings;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use serde_json::{Value, json};
 
@@ -49,6 +49,9 @@ pub(in crate::api) struct Console {
     // The person's home folder, canonical, which is not added as a project.
     home: Option<PathBuf>,
     pick: Picker,
+    // Why the folder the server started in is no place to keep apps, found
+    // when first asked for.
+    unfit: OnceLock<Option<String>>,
     // Held from a folder's checks to its adding, so two adds cannot both pass
     // the checks against a list neither is on yet.
     adding: Mutex<()>,
@@ -72,15 +75,24 @@ impl Console {
             agents,
             home: std::env::home_dir().and_then(|home| home.canonicalize().ok()),
             pick: Box::new(move || dialog.pick()),
+            unfit: OnceLock::new(),
             adding: Mutex::new(()),
         }
     }
 
     fn info(&self) -> Value {
+        let unfit = self.unfit.get_or_init(|| {
+            let folder = self.folder.canonicalize();
+            let folder = folder.as_deref().unwrap_or(&self.folder);
+            refuse::unfit(folder, self.home.as_deref())
+        });
         json!({
             "version": env!("CARGO_PKG_VERSION"),
             "folder": self.folder.to_string_lossy(),
             "started": self.started,
+            // Why the folder it started in is no place to keep apps, so the
+            // page asks for another.
+            "unfit": unfit,
         })
     }
 
@@ -404,6 +416,15 @@ mod tests {
             fixture.dir.join("home").to_string_lossy().as_ref()
         );
         assert!(info["started"].as_u64().unwrap() <= now());
+        assert_eq!(info["unfit"], Value::Null);
+    }
+
+    #[test]
+    fn a_server_started_in_the_home_folder_says_it_is_unfit() {
+        let mut fixture = fixture();
+        fixture.console.home = Some(fixture.dir.join("home").canonicalize().unwrap());
+        let info = fixture.ask("server/info", &Value::Null).unwrap();
+        assert_eq!(info["unfit"], "This is your home folder.");
     }
 
     #[test]
@@ -621,7 +642,7 @@ mod tests {
     #[test]
     fn a_folder_is_refused_with_the_reason() {
         let fixture = fixture();
-        fixture.dir.write("person/games/app.jsonl", b"");
+        fixture.dir.write("person/apps/app.jsonl", b"");
         fixture.dir.write("home/levels/app.jsonl", b"");
         let ask = |folder: &str| {
             let folder = fixture.dir.join(folder).to_string_lossy().into_owned();
@@ -633,7 +654,7 @@ mod tests {
         assert!(inside.starts_with("This is inside home"), "{inside}");
         assert!(fixture.kinds().is_empty(), "nothing was added");
 
-        ask("person/games").unwrap();
+        ask("person/apps").unwrap();
         ask("home").unwrap();
     }
 

@@ -10,7 +10,8 @@ export type FieldKind =
   // On, off or unset.
   | { type: "switch" }
   | { type: "port" }
-  | { type: "usd" }
+  // A count of tokens, a whole number from 1.
+  | { type: "tokens" }
   // A whole number from 1 to `most`.
   | { type: "count"; most: number }
   // The most of something, in `unit`, or unset for no limit.

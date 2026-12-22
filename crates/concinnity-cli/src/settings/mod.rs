@@ -37,9 +37,9 @@ pub(crate) const DEFAULT_ASSETS_DIR: &str = "assets";
 /// The port the server listens on unless something names another.
 pub(crate) const DEFAULT_PORT: u16 = 8777;
 
-/// What one prompt's agents may spend together unless a setting says
+/// The tokens one prompt's agents may use together unless a setting says
 /// otherwise.
-const DEFAULT_AGENT_BUDGET_USD: f64 = 3.0;
+const DEFAULT_AGENT_TOKEN_LIMIT: u64 = 500_000;
 
 /// How many of a prompt's tasks run at once unless a setting says otherwise.
 const DEFAULT_AGENT_WORKERS: u8 = 2;

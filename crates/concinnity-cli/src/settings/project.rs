@@ -269,7 +269,7 @@ mod tests {
     fn user() -> ToolSettings {
         ToolSettings {
             port: 9100,
-            agent_budget_usd: 7.0,
+            agent_token_limit: 7_000,
             screenshots_dir: Some("shots".to_string()),
             ..ToolSettings::default()
         }
@@ -365,7 +365,7 @@ mod tests {
 
     #[test]
     fn a_setting_for_all_projects_is_ignored_in_one_and_named() {
-        let dir = written(r#"{"agent_budget_usd":500,"install_tools":"x","hud":false}"#);
+        let dir = written(r#"{"agent_token_limit":500,"install_tools":"x","hud":false}"#);
         let (settings, ignored) = user().in_project(dir.path()).unwrap();
         assert_eq!(
             settings,
@@ -376,7 +376,7 @@ mod tests {
         );
         let ignored = ignored.unwrap();
         assert!(
-            ignored.contains("settings.json: ignored agent_budget_usd, install_tools,"),
+            ignored.contains("settings.json: ignored agent_token_limit, install_tools,"),
             "{ignored}"
         );
         let project = ProjectSettings::load(dir.path()).unwrap();

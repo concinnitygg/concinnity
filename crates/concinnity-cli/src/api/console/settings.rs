@@ -409,7 +409,7 @@ mod tests {
         let settings = live(&dir);
         for patch in [
             json!({ "port": 9000 }),
-            json!({ "agent_budget_usd": 1 }),
+            json!({ "agent_token_limit": 1 }),
             json!({ "limit_fps": 0 }),
             json!({ "export_dir": "../out" }),
             json!({ "assets_dir": "art/content" }),

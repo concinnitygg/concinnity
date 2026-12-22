@@ -20,6 +20,8 @@ const PATHS: Record<string, string> = {
   menu: "M2.5 4.5h11M2.5 8h11M2.5 11.5h11",
   // A screen on a stand.
   computer: "M2 3h12v8H2zM6 14h4M8 11v3",
+  // A flag.
+  setup: "M3.5 14V2.5M3.5 3h8l-1.8 2.6L11.5 8.2h-8",
   // A folder.
   folders: "M2 4.5V12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3.5H3a1 1 0 0 0-1 1z",
 };

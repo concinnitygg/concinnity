@@ -78,7 +78,7 @@ sets.
 
 A project's file can set only the keys whose scope below names the project:
 how its apps run and where their files go. Every other key is yours alone. A
-project you cloned can't raise what its agents spend, pick the programs that
+project you cloned can't raise what its agents use, pick the programs that
 run, or install tools on your machine.
 
 - A user-only key in a project's file is ignored. The tool prints a warning that
@@ -147,9 +147,8 @@ fn kind_of(kind: FieldKind) -> String {
     match kind {
         FieldKind::Flag | FieldKind::Switch => "boolean".to_string(),
         FieldKind::Port => "port number".to_string(),
-        FieldKind::Usd => "number".to_string(),
         FieldKind::Count { most } => format!("integer, 1 to {most}"),
-        FieldKind::Limit { .. } => "integer, 1 or more".to_string(),
+        FieldKind::Tokens | FieldKind::Limit { .. } => "integer, 1 or more".to_string(),
         FieldKind::Choice { options } => options
             .iter()
             .map(|option| format!("`\"{}\"`", option.value))

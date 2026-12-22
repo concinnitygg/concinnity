@@ -37,10 +37,9 @@ export interface Claim {
   files: string[];
 }
 
+// What a run has used: the tokens its agents read afresh and wrote.
 export interface Spend {
-  usd: number;
-  // Whether it is an estimate at list price, as under a subscription.
-  estimate: boolean;
+  tokens: number;
 }
 
 // One of a run's agents: its coordinator, or one task's worker.
@@ -90,7 +89,7 @@ export interface RunView {
   coordinator?: TaskView | null;
   // Its tasks in the order they run.
   tasks?: TaskView[];
-  // What all its agents have cost.
+  // What all its agents have used.
   spend: Spend;
   summary: string | null;
   decisions: string[];
@@ -100,6 +99,9 @@ export interface RunView {
   others: FileChange[];
   error: string | null;
   undoable: boolean;
+  // The files it changed that changed again since, so its undo would be
+  // refused; absent when none did.
+  changed_since?: string[];
   // Whether the user closed its line once it ended; unset on an older record.
   dismissed?: boolean;
   // What its last check found outside what its task holds and did not break.
@@ -190,6 +192,11 @@ export function standing(provider: Provider): string {
   if (!provider.found) return "Not found";
   if (provider.login?.state === "out") return "Not signed in";
   return `Version ${provider.found.version}`;
+}
+
+// The id of the agent program `settings` name, or null when they name none.
+export function namedAgent(settings: Record<string, unknown> | null): string | null {
+  return typeof settings?.agent === "string" ? settings.agent : null;
 }
 
 // The agent program the prompt runs: the one picked, else the server's.
@@ -311,11 +318,18 @@ export function previewBlocked(session: SessionStatus | null): string | null {
   return session.open && !session.look ? "Another session is open" : null;
 }
 
-// What a run has cost, as a person reads it.
+// A count of tokens as a person reads it: whole under a thousand, then in
+// thousands or millions to three figures at most.
+export function tokensText(tokens: number): string {
+  const short = (n: number, unit: string) => `${n >= 100 ? Math.round(n) : Number(n.toFixed(1))}${unit}`;
+  // What would round up to a thousand of one unit is said in the next.
+  if (tokens < 1000) return `${Math.round(tokens)} tokens`;
+  return `${tokens < 999_500 ? short(tokens / 1000, "k") : short(tokens / 1_000_000, "M")} tokens`;
+}
+
+// What a run has used, as a person reads it, or nothing while it has used none.
 export function spendText(spend: Spend): string {
-  if (spend.usd <= 0) return "";
-  const amount = spend.usd < 0.01 ? "<$0.01" : `$${spend.usd.toFixed(2)}`;
-  return spend.estimate ? `about ${amount}` : amount;
+  return spend.tokens > 0 ? tokensText(spend.tokens) : "";
 }
 
 // Whether a run's line shows over the bar: not once the user has closed it,
@@ -347,17 +361,30 @@ export function shownRunOf(runs: RunView[], file: string): RunView | null {
 // The longest summary a finished run's line shows.
 export const SUMMARY_CHARS = 140;
 
-// A finished run in one line: how it ended, what it changed and cost, and what
-// it said, cut to fit. A run the user stopped needs no word on how it ended.
+// Why a run that failed did, in plain words that blame no one: what the
+// server says of it is kept for the detail.
+export function failureText(error: string | null): string {
+  if (error?.includes("the server stopped before the prompt ended")) {
+    return "This change was interrupted before it finished";
+  }
+  if (error?.includes("token limit")) return "This change stopped at its token limit";
+  return "This change didn't finish";
+}
+
+// A finished run in one line: how it ended, what it changed and used, and,
+// of one that went well, what it said, cut to fit. A run that failed says so
+// in plain words, with what its server said left to the detail. A run the
+// user stopped needs no word on how it ended.
 export function resultLine(run: RunView): string {
-  const parts = run.state === "stopped" ? [] : [stateLabel(run.state)];
+  const failed = run.state === "failed";
+  const parts = run.state === "stopped" ? [] : [failed ? failureText(run.error) : stateLabel(run.state)];
   const n = run.files.length;
   if (n > 0) parts.push(n === 1 ? "1 file changed" : `${n} files changed`);
   const spend = spendText(run.spend);
   if (spend) parts.push(spend);
   const left = run.elsewhere_count;
   if (left > 0) parts.push(`not cooked: ${left === 1 ? "1 problem" : `${left} problems`} elsewhere`);
-  const said = run.error ?? run.summary;
+  const said = failed ? null : (run.error ?? run.summary);
   if (said) {
     const line = said.replace(/\s+/g, " ").trim();
     parts.push(line.length > SUMMARY_CHARS ? `${line.slice(0, SUMMARY_CHARS - 3).trimEnd()}...` : line);
@@ -365,9 +392,32 @@ export function resultLine(run: RunView): string {
   return parts.join(" \u00b7 ");
 }
 
-// The run's result in full, for the line's tooltip: its error or summary, and
-// each problem the check found that is not the run's, which keep the
-// application from cooking.
+// The files of `paths` named in a few words: the first, and how many more.
+function namedFiles(paths: string[]): string {
+  const more = paths.length - 1;
+  return more > 0 ? `${paths[0]} and ${more} more` : (paths[0] ?? "a file");
+}
+
+// Why a run's changes cannot be put back though they are kept, or null when
+// they can: files of it were changed again since, which an undo never
+// overwrites.
+export function undoBarred(run: RunView): string | null {
+  const since = run.changed_since ?? [];
+  if (!run.undoable || since.length === 0) return null;
+  return `Can't undo: ${namedFiles(since)} changed since`;
+}
+
+// Why an undo that was asked for was refused, in plain words, or null when
+// `why` is something else.
+export function undoRefused(why: string): string | null {
+  const since = /^these files changed after the run, so it was not undone: (.+)$/.exec(why);
+  if (!since) return null;
+  return `Nothing was undone, as ${namedFiles(since[1].split(", "))} changed after this change was made`;
+}
+
+// The run's result in full, behind its line: its error or summary, and each
+// problem the check found that is not the run's, which keep the application
+// from cooking.
 export function resultDetail(run: RunView): string | undefined {
   const said = run.error ?? run.summary;
   const parts = said ? [said] : [];

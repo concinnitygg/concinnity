@@ -371,15 +371,7 @@ impl Journal {
     // Put back each of `touched` under `root`, all or none: none when any
     // changed since or was too large to keep.
     fn restore(&self, touched: &[Touched], root: &Path) -> Result<Vec<String>, UndoError> {
-        let mut changed = Vec::new();
-        for t in touched {
-            let now = current(&root.join(&t.path)).map_err(|e| UndoError::Io(e.to_string()))?;
-            let after = t.after.as_ref().map(|entry| entry.hash.as_str());
-            let unkept = t.before.as_ref().is_some_and(|entry| !entry.kept);
-            if now.as_deref() != after || unkept {
-                changed.push(t.path.clone());
-            }
-        }
+        let changed = changed(touched, root).map_err(|e| UndoError::Io(e.to_string()))?;
         if !changed.is_empty() {
             return Err(UndoError::Changed(changed));
         }
@@ -408,6 +400,15 @@ impl Journal {
             drop(fs::remove_dir(root.join(folder)));
         }
         Ok(touched.iter().map(|t| t.path.clone()).collect())
+    }
+
+    /// The files run `run` changed under `root` that changed again since, or
+    /// were too large to keep, so its undo would be refused: none when it can
+    /// be undone, or when nothing of it is kept.
+    pub(super) fn stale(&self, run: &str, root: &Path) -> Vec<String> {
+        read_json::<Vec<Touched>>(&self.record_path(run))
+            .and_then(|touched| changed(&touched, root).ok())
+            .unwrap_or_default()
     }
 
     /// Whether run `run` can still be undone.
@@ -493,6 +494,21 @@ fn parents(path: &str) -> impl Iterator<Item = &str> {
         .rev()
         .filter(|&(_, c)| c == '/')
         .map(move |(at, _)| &path[..at])
+}
+
+// Those of `touched` that are not under `root` as their run left them, or
+// whose contents before it were too large to keep.
+fn changed(touched: &[Touched], root: &Path) -> io::Result<Vec<String>> {
+    let mut changed = Vec::new();
+    for t in touched {
+        let now = current(&root.join(&t.path))?;
+        let after = t.after.as_ref().map(|entry| entry.hash.as_str());
+        let unkept = t.before.as_ref().is_some_and(|entry| !entry.kept);
+        if now.as_deref() != after || unkept {
+            changed.push(t.path.clone());
+        }
+    }
+    Ok(changed)
 }
 
 // The files `before` and `after` disagree on.
@@ -767,9 +783,15 @@ mod tests {
     fn undo_refuses_when_a_file_changed_since_and_changes_nothing() {
         let fixture = Fixture::new();
         fixture.run("1");
+        assert!(fixture.journal().stale("1", fixture.root()).is_empty());
         fixture
             .project
             .write("scenes/hall.jsonl", "[\"PointLight\",{}]\n");
+        // Said before an undo is asked for, so none is offered.
+        assert_eq!(
+            fixture.journal().stale("1", fixture.root()),
+            ["scenes/hall.jsonl"]
+        );
         let refused = fixture.journal().undo("1", fixture.root()).unwrap_err();
         assert_eq!(
             refused,

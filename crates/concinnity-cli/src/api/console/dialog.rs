@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use crate::api::host::{Exit, Process, start};
 
 // The dialog's title, or its prompt where it has no title.
-const PROMPT: &str = "Pick a folder for your games";
+const PROMPT: &str = "Pick a folder for your apps";
 
 /// What the person did with the dialog.
 #[derive(Debug, PartialEq, Eq)]
@@ -330,7 +330,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn closing_its_stdin_ends_the_tool() {
-        let tool = waiting("/games");
+        let tool = waiting("/apps");
         let mut command = Command::new(tool.program);
         command.args(&tool.args);
         let spawned = start(command, |_| Ok(())).unwrap();
@@ -342,12 +342,12 @@ mod tests {
 
     #[test]
     fn the_folder_printed_is_the_pick() {
-        let picked = answer(Exit::Code(0), "/work/games/\n", "", None);
-        assert_eq!(picked, Picked::Folder(PathBuf::from("/work/games/")));
-        let picked = answer(Exit::Code(0), "C:\\games\r\n", "", None);
-        assert_eq!(picked, Picked::Folder(PathBuf::from("C:\\games")));
-        let marked = answer(Exit::Code(0), "\u{feff}C:\\games\r\n", "", None);
-        assert_eq!(marked, Picked::Folder(PathBuf::from("C:\\games")));
+        let picked = answer(Exit::Code(0), "/work/apps/\n", "", None);
+        assert_eq!(picked, Picked::Folder(PathBuf::from("/work/apps/")));
+        let picked = answer(Exit::Code(0), "C:\\apps\r\n", "", None);
+        assert_eq!(picked, Picked::Folder(PathBuf::from("C:\\apps")));
+        let marked = answer(Exit::Code(0), "\u{feff}C:\\apps\r\n", "", None);
+        assert_eq!(marked, Picked::Folder(PathBuf::from("C:\\apps")));
         assert_eq!(
             answer(Exit::Code(0), "\u{feff}\r\n", "", None),
             Picked::Cancelled

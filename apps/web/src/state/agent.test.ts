@@ -16,6 +16,9 @@ import {
   shownRunOf,
   showsCards,
   spendText,
+  failureText,
+  undoBarred,
+  undoRefused,
   standing,
   nextStep,
   pathsKey,
@@ -38,7 +41,7 @@ const run = (id: string, rev: number, more: Partial<RunView> = {}): RunView => (
   ended: null,
   coordinator: null,
   tasks: [],
-  spend: { usd: 0, estimate: false },
+  spend: { tokens: 0 },
   summary: null,
   decisions: [],
   files: [],
@@ -58,7 +61,7 @@ const task = (id: string, title: string, more: Partial<TaskView> = {}): TaskView
   steps: [],
   said: null,
   asked: null,
-  spend: { usd: 0, estimate: false },
+  spend: { tokens: 0 },
   summary: null,
   decisions: [],
   files: [],
@@ -207,12 +210,12 @@ describe("resultLine", () => {
     const done = run("1", 5, {
       state: "done",
       files,
-      spend: { usd: 0.126, estimate: true },
+      spend: { tokens: 12_640 },
       summary: "Added a hall\n  with two lamps.",
     });
-    expect(resultLine(done)).toBe("Done \u00b7 2 files changed \u00b7 about $0.13 \u00b7 Added a hall with two lamps.");
-    const long = resultLine(run("2", 5, { state: "failed", summary: "x", error: "y".repeat(400) }));
-    expect(long).toBe(`Failed \u00b7 ${"y".repeat(SUMMARY_CHARS - 3)}...`);
+    expect(resultLine(done)).toBe("Done \u00b7 2 files changed \u00b7 12.6k tokens \u00b7 Added a hall with two lamps.");
+    const long = resultLine(run("2", 5, { state: "done", summary: "y".repeat(400) }));
+    expect(long).toBe(`Done \u00b7 ${"y".repeat(SUMMARY_CHARS - 3)}...`);
     const stopped = run("3", 5, { state: "stopped", files: files.slice(1), undoable: true });
     expect(resultLine(stopped)).toBe("1 file changed");
   });
@@ -248,10 +251,39 @@ describe("claimText", () => {
 });
 
 describe("spendText", () => {
-  it("rounds, floors small amounts and marks an estimate", () => {
-    expect(spendText({ usd: 0, estimate: false })).toBe("");
-    expect(spendText({ usd: 0.004, estimate: false })).toBe("<$0.01");
-    expect(spendText({ usd: 0.126, estimate: true })).toBe("about $0.13");
+  it("says nothing of none, and counts in thousands and millions", () => {
+    expect(spendText({ tokens: 0 })).toBe("");
+    expect(spendText({ tokens: 850 })).toBe("850 tokens");
+    expect(spendText({ tokens: 12_440 })).toBe("12.4k tokens");
+    expect(spendText({ tokens: 500_000 })).toBe("500k tokens");
+    expect(spendText({ tokens: 999_600 })).toBe("1M tokens");
+    expect(spendText({ tokens: 1_250_000 })).toBe("1.3M tokens");
+  });
+});
+
+describe("a failed run", () => {
+  it("says in plain words why, and keeps what the server said for the detail", () => {
+    const cut = run("1", 5, {
+      state: "failed",
+      files: [{ path: "app.jsonl", change: "changed" }],
+      error: "the server stopped before the prompt ended",
+    });
+    expect(resultLine(cut)).toBe("This change was interrupted before it finished \u00b7 1 file changed");
+    expect(resultDetail(cut)).toBe("the server stopped before the prompt ended");
+    expect(failureText("the prompt reached its token limit")).toBe("This change stopped at its token limit");
+    expect(failureText("the coordinator exited")).toBe("This change didn't finish");
+  });
+
+  it("offers no undo that would be refused, and says a refused one plainly", () => {
+    const kept = run("1", 5, { state: "failed", undoable: true });
+    expect(undoBarred(kept)).toBeNull();
+    expect(undoBarred({ ...kept, changed_since: ["app.jsonl", "a.jsonl"] })).toBe(
+      "Can't undo: app.jsonl and 1 more changed since",
+    );
+    expect(undoRefused("these files changed after the run, so it was not undone: app.jsonl")).toBe(
+      "Nothing was undone, as app.jsonl changed after this change was made",
+    );
+    expect(undoRefused("a prompt is running in this project; stop it first")).toBeNull();
   });
 });
 
