@@ -1,10 +1,13 @@
-// A card for each application in the project: its picture and its name, which
-// open its page, how its session goes, the button that plays it, stops it, or
-// downloads a tool it lacks, and a menu of what else can be done with it.
+// The cards of a project: one that starts a new application, then one for
+// each application it has: its picture and its name, which open its page, how
+// its session goes, the button that plays it, stops it, or downloads a tool it
+// lacks, and a menu of what else can be done with it, changing it with a
+// prompt among that.
 
 import { AppMenu } from "./AppMenu";
 import { Picture } from "./Picture";
 import { StartButton, StopButton } from "./SessionButtons";
+import { TabIcon } from "./TabIcon";
 import type { App } from "../state/apps";
 import type { Folder } from "../state/folders";
 import { appPath } from "../state/routes";
@@ -17,6 +20,8 @@ export function AppCards({
   pictures,
   on,
   control,
+  onNew,
+  onPrompt,
   onChanged,
 }: {
   folder: Folder;
@@ -26,12 +31,23 @@ export function AppCards({
   // The file of the application the session is on, or null.
   on: string | null;
   control: SessionControl;
+  // Start a new application.
+  onNew: () => void;
+  // Open the prompt that changes an application.
+  onPrompt: (app: App) => void;
   onChanged: () => void;
 }) {
-  if (apps.length === 0) return null;
-
   return (
     <section className="appcards" aria-label="Applications">
+      <button type="button" className="appcard appcard-new" onClick={onNew}>
+        <span className="appcard-art" aria-hidden="true">
+          <TabIcon tab="new" />
+        </span>
+        <span className="appcard-text">
+          <strong>New</strong>
+          <span className="appcard-caption">Make a new app</span>
+        </span>
+      </button>
       {apps.map((app) => {
         const state = appState(control, folder.path, app, on);
         const href = appPath(folder.id, app.file);
@@ -45,6 +61,7 @@ export function AppCards({
               app={app}
               phase={state.phase}
               startBlocked={state.blocked}
+              onPrompt={() => onPrompt(app)}
               onMeasure={() => void control.start(folder.path, app, apps, "bench")}
               onChanged={onChanged}
             />

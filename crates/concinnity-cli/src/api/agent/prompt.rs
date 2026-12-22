@@ -28,6 +28,11 @@ pub(in crate::api) struct RunView {
     /// it names one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) app: Option<String>,
+    /// What that application's file was started with, when it was started for
+    /// the prompt, which asked for a new one: its Undo takes the application
+    /// away when the file reads so again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) new_app: Option<String>,
     pub(super) prompt: String,
     pub(super) state: State,
     pub(super) rev: u64,
@@ -162,6 +167,7 @@ pub(super) struct Prompt {
     id: String,
     folder: String,
     app: Option<String>,
+    new_app: Option<String>,
     text: String,
     started: u64,
     ended: Option<u64>,
@@ -196,6 +202,7 @@ impl Prompt {
             id,
             folder,
             app: None,
+            new_app: None,
             text,
             started: now,
             ended: None,
@@ -220,6 +227,13 @@ impl Prompt {
     /// names it, when it names one.
     pub(super) fn about(mut self, app: Option<String>) -> Self {
         self.app = app;
+        self
+    }
+
+    /// This prompt, whose application was started for it with the text
+    /// `new_app`, when it has one.
+    pub(super) fn starting(mut self, new_app: Option<String>) -> Self {
+        self.new_app = new_app;
         self
     }
 
@@ -273,6 +287,7 @@ impl Prompt {
             id: self.id.clone(),
             folder: self.folder.clone(),
             app: self.app.clone(),
+            new_app: self.new_app.clone(),
             prompt: self.text.clone(),
             state: self.state(),
             rev: self.rev,

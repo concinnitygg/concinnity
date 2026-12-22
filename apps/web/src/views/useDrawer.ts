@@ -1,7 +1,6 @@
 // The sidebar as a drawer, on a screen too narrow to keep it beside the page:
 // whether it is out, and the keyboard's part in it. Escape puts it away, the
-// cursor moves into it as it comes out, and after to its button or to what it
-// was put away for.
+// cursor moves into it as it comes out, and after to its button.
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
@@ -12,9 +11,8 @@ export interface Drawer {
   // Whether it is out over the page.
   shown: boolean;
   toggle: () => void;
-  // Put it away, with the cursor on the element with id `focus`, or on its
-  // button.
-  close: (focus?: string) => void;
+  // Put it away, with the cursor on its button.
+  close: () => void;
 }
 
 // `id` is the drawer's element, and `button` that of the button that brings it
@@ -25,16 +23,13 @@ export function useDrawer(id: string, button: string, covered: boolean): Drawer 
   const narrow = useSyncExternalStore(watchNarrow, isNarrow);
   const shown = asked && narrow;
   const was = useRef(false);
-  const after = useRef<string | null>(null);
   const wasCovered = useRef(false);
 
   useEffect(() => {
     if (shown) {
       document.getElementById(id)?.querySelector("a")?.focus();
     } else if (was.current) {
-      document.getElementById(after.current ?? button)?.focus();
-      // Where the cursor went this once, not each time the drawer goes away.
-      after.current = null;
+      document.getElementById(button)?.focus();
     }
     was.current = shown;
   }, [shown, id, button]);
@@ -51,9 +46,7 @@ export function useDrawer(id: string, button: string, covered: boolean): Drawer 
   useEffect(() => {
     if (!shown) return;
     const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      after.current = null;
-      setAsked(false);
+      if (e.key === "Escape") setAsked(false);
     };
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
@@ -62,11 +55,7 @@ export function useDrawer(id: string, button: string, covered: boolean): Drawer 
   // A window made wide puts it away for good.
   if (asked && !narrow) setAsked(false);
 
-  const close = (focus?: string) => {
-    after.current = focus ?? null;
-    setAsked(false);
-  };
-  return { shown, toggle: () => setAsked(!shown), close };
+  return { shown, toggle: () => setAsked(!shown), close: () => setAsked(false) };
 }
 
 function isNarrow(): boolean {

@@ -78,6 +78,9 @@ export interface RunView {
   // The file of the application it is about, as the project names it; none
   // on a prompt about the folder at large.
   app?: string;
+  // What that application's file was started with, when it was started for
+  // the prompt, which asked for a new one.
+  new_app?: string;
   prompt: string;
   state: RunState;
   rev: number;
@@ -341,16 +344,6 @@ export function shownRunOf(runs: RunView[], file: string): RunView | null {
   return own && worthShowing(own) ? own : null;
 }
 
-// Whether a prompt not sent yet, last edited on the page of the application
-// `editedOn` or at home when that is null, is dropped as the page of the
-// application `subject` opens, or home when that is null; each names its
-// folder and its file, as two folders may each have an `app.jsonl`: what was typed
-// for one application is not sent about another, and what was typed at home
-// goes wherever the person takes it.
-export function draftDropped(editedOn: string | null, subject: string | null): boolean {
-  return editedOn !== null && subject !== null && editedOn !== subject;
-}
-
 // The longest summary a finished run's line shows.
 export const SUMMARY_CHARS = 140;
 
@@ -402,7 +395,7 @@ export function blocked(
     return `${provider.name}'s sign-in could not be read: ${provider.login.why}`;
   }
   if (effort && !provider.efforts.includes(effort)) {
-    return `${provider.name} has no effort called ${effort}. Pick another in the model menu.`;
+    return `${provider.name} has no effort called ${effort}. Pick another under Advanced in the agent menu.`;
   }
   if (live) return "A prompt is running";
   return null;

@@ -8,16 +8,9 @@ import { rpc } from "../api/client";
 import { APPS_MOVED, appsRev, type App, type ArchivedApp } from "../state/apps";
 import { useFeed } from "../state/context";
 
-// How the home page is laid out: for a project with applications, for a new one
-// with none, or not yet known, until the first read answers.
-export type Layout = "apps" | "new" | "finding";
-
 export interface Apps {
   apps: App[];
   archived: ArchivedApp[];
-  // As of the last folder read, so switching folders moves nothing until the
-  // next one's applications are known.
-  layout: Layout;
   // Whether the folder's own applications are known: a read of them answered.
   known: boolean;
   reread: () => void;
@@ -61,7 +54,6 @@ export function useApps(folder: string | null): Apps {
     apps: read && read.folder === folder ? read.apps : NO_APPS,
     archived: read && read.folder === folder ? read.archived : NO_ARCHIVED,
     known: read?.folder === folder && read.ok,
-    layout: !read ? "finding" : read.apps.length > 0 ? "apps" : "new",
     reread,
   };
 }

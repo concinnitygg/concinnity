@@ -21,7 +21,9 @@ mod skill;
 mod target;
 mod version;
 
-pub(crate) use add::{add, add_to_project, app_file, declare_app, write_gitignore};
+pub(crate) use add::{
+    add, add_to_project, app_config_line, app_file, declare_app, folder_name, write_gitignore,
+};
 pub(crate) use app::{App, app_at, apps_under, no_application, stays_under};
 pub(crate) use check::check;
 pub(crate) use cook::{Verbosity, cook, cook_path};

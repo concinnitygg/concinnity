@@ -6,12 +6,12 @@
 
 import { AppMenu } from "../components/AppMenu";
 import { CappedChip } from "../components/CappedChip";
-import { LatestRun } from "../components/LatestRun";
 import { Picture } from "../components/Picture";
+import { RunSection } from "../components/RunSection";
 import { RestartButton, StartButton, StopButton } from "../components/SessionButtons";
 import { SessionNotices } from "../components/SessionNotices";
 import { SessionPanel } from "../components/SessionPanel";
-import { isLive, shownRunOf, type RunView } from "../state/agent";
+import { shownRunOf } from "../state/agent";
 import type { App } from "../state/apps";
 import type { Folder } from "../state/folders";
 import { baseName } from "../utils";
@@ -77,21 +77,7 @@ export function AppView({
           </div>
         </div>
       </article>
-      {run && (
-        <section className="appview-run" aria-labelledby="appview-run-title">
-          <h2 id="appview-run-title">
-            {runHeading(run)} {otherName && `${otherName}: `}
-            <q>{run.prompt}</q>
-          </h2>
-          <LatestRun prompt={prompt} run={run} />
-        </section>
-      )}
+      {run && <RunSection prompt={prompt} run={run} about={otherName} />}
     </div>
   );
-}
-
-// What the page calls the prompt it shows: at work, or what it left.
-function runHeading(run: RunView): string {
-  if (isLive(run.state)) return "Working on";
-  return run.files.length > 0 ? "Last change:" : "Last prompt:";
 }

@@ -1,21 +1,25 @@
 // The page: the sidebar beside a header and the view, over the status bar. The
 // header is a breadcrumb: the open folder, which is the folder switcher, then
 // the application whose page is open. The view is the home page or an
-// application's own, each over the prompt at its foot, or in the middle of the
-// home page of a folder with no application yet. An application's page has an
-// address of its own, and so do the settings, a tab's under it; the settings
-// open in a dialog over whichever page was open.
+// application's own. An application's page has the prompt that changes it at
+// its foot; the home page has none. There a prompt is asked for, from New or
+// an application's menu, and opens in a dialog over the page. An application's
+// page has an address of its own, and so do the settings, a tab's under it;
+// the settings open in a dialog over whichever page was open.
 
 import { useState } from "react";
 import { codeRefused, pageToken } from "./api/token";
 import { RouterProvider, useRouter } from "./router";
 import { AgentPanel } from "./components/AgentPanel";
+import { AskDialog, type Ask } from "./components/AskDialog";
 import { FolderMenu } from "./components/FolderMenu";
 import { SIDEBAR_ID, Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { TabIcon } from "./components/TabIcon";
+import { isLive } from "./state/agent";
 import { onOf, phaseOf } from "./state/apps";
 import { useFeed } from "./state/context";
+import { draftKey, withDraft, withoutGone, type Draft, type Drafts } from "./state/drafts";
 import { FeedProvider } from "./state/FeedProvider";
 import { useFolders } from "./state/folderContext";
 import { FolderProvider } from "./state/FolderProvider";
@@ -58,11 +62,27 @@ function Shell() {
   // The page under the settings dialog: the last one open.
   const [under, setUnder] = useState(HOME);
   const settings = within(path, SETTINGS);
-  const drawer = useDrawer(SIDEBAR_ID, MENU_BUTTON_ID, settings);
+  // What was asked on the home page of a folder, which holds there alone:
+  // another page or folder drops it, so coming back shows no dialog.
+  const [wanted, setWanted] = useState<{ ask: Ask; folder: string | null } | null>(null);
+  const held = wanted !== null && path === HOME && wanted.folder === at;
+  if (wanted && !held) setWanted(null);
+  const ask = held ? wanted.ask : null;
+  // What was typed in a prompt bar and not sent, by what the bar was about.
+  const [drafts, setDrafts] = useState<Drafts>({});
+  const draft = (key: string, to: Draft | null) => setDrafts((drafts) => withDraft(drafts, key, to));
+  const drawer = useDrawer(SIDEBAR_ID, MENU_BUTTON_ID, settings || ask !== null);
   if (!settings && path !== under) setUnder(path);
   const control = useSession();
   const agents = useAgentStatus(at, settings);
   const prompt = usePrompt(at, agents, listed.reread);
+  // A draft about an application the folder no longer has is dropped: one
+  // moved to the trash, or undone with its prompt. An archived one may come
+  // back, and while a prompt runs a file being written may not be listed.
+  const settled = listed.known && !prompt.agent.runs.some((run) => isLive(run.state));
+  const had = [...listed.apps, ...listed.archived].map((one) => one.file);
+  const current = settled ? withoutGone(drafts, at, had) : drafts;
+  if (current !== drafts) setDrafts(current);
   // The application the session is on, whose picture is taken as it plays.
   const on = onOf(control.starting, control.session, at, listed.apps);
   const playing = listed.apps.find((one) => one.file === on) ?? null;
@@ -88,6 +108,10 @@ function Shell() {
         pictures={pictures}
         on={app?.file ?? null}
         shown={drawer.shown}
+        onNew={() => {
+          navigate(HOME);
+          setWanted({ ask: "new", folder: at });
+        }}
         onClose={drawer.close}
       />
       <div className="app-rest" inert={drawer.shown}>
@@ -118,7 +142,7 @@ function Shell() {
               )}
             </nav>
           </header>
-          <main className={`view ${app || missing ? "is-apps" : `is-${listed.layout}`}`}>
+          <main className="view">
             {folder && app ? (
               <AppView
                 // What one application's page holds, such as why its menu
@@ -143,16 +167,39 @@ function Shell() {
                 pictures={pictures}
                 on={on}
                 control={control}
+                prompt={prompt}
+                onAsk={(ask) => setWanted({ ask, folder: at })}
                 missing={missing}
               />
             )}
-            <div className="dock">
-              <AgentPanel prompt={prompt} folder={folder?.id ?? null} about={app} />
-            </div>
+            {app && (
+              <div className="dock">
+                <AgentPanel
+                  key={`${folder?.id} ${app.file}`}
+                  prompt={prompt}
+                  asking={{ app }}
+                  text={drafts[draftKey(at, app.file)]?.text ?? ""}
+                  onText={(text) => draft(draftKey(at, app.file), { text })}
+                  onSent={() => draft(draftKey(at, app.file), null)}
+                />
+              </div>
+            )}
           </main>
         </div>
         <StatusBar />
       </div>
+      {ask && !missing && (
+        <AskDialog
+          // Each thing asked opens afresh.
+          key={askKey(at, ask)}
+          folder={folder}
+          prompt={prompt}
+          ask={ask}
+          draft={drafts[askKey(at, ask)]}
+          onDraft={(to) => draft(askKey(at, ask), to)}
+          onClose={() => setWanted(null)}
+        />
+      )}
       {settings && (
         <SettingsView
           tab={path.slice(SETTINGS.length + 1) || null}
@@ -162,6 +209,11 @@ function Shell() {
       )}
     </div>
   );
+}
+
+// The key of the draft about what is asked in `folder`.
+function askKey(folder: string | null, ask: Ask): string {
+  return ask === "new" ? draftKey(folder) : draftKey(folder, ask.app.file);
 }
 
 // A page without the server's token, or with one from an earlier start.

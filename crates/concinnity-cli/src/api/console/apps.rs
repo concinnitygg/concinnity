@@ -260,8 +260,8 @@ fn archived_name(root: &Path, assets: &str, path: &Path) -> String {
     format!("{assets}/{}", named(&archive_dir(root), path))
 }
 
-// The folder of the project at `root` that its archived applications are in.
-fn archive_dir(root: &Path) -> PathBuf {
+/// The folder of the project at `root` that its archived applications are in.
+pub(in crate::api) fn archive_dir(root: &Path) -> PathBuf {
     root.join(LIBRARY_MARKER).join(TOOL_ARCHIVE_DIR)
 }
 

@@ -73,7 +73,7 @@ fn add_to_app(
     ignore: Option<&[String]>,
 ) -> std::io::Result<Vec<String>> {
     stays_under(folder, path)?;
-    let config = Some(app_config(folder)?);
+    let config = Some(app_config(&folder_name(folder))?);
     let created = !path.exists();
     let assets = path.parent().filter(|dir| created && !dir.exists());
     if let Some(assets) = assets {
@@ -116,12 +116,13 @@ pub(crate) fn app_file(folder: &Path) -> std::io::Result<PathBuf> {
 ///
 /// When the file cannot be written, or does not parse.
 pub(crate) fn declare_app(folder: &Path, path: &Path) -> std::io::Result<()> {
+    let name = folder_name(folder);
     if !path.exists() {
         // A link to nothing is refused rather than written through.
         return File::create_new(path)?
-            .write_all(format!("{}\n", app_config_line(folder)).as_bytes());
+            .write_all(format!("{}\n", app_config_line(&name)).as_bytes());
     }
-    let entry = app_config(folder)?;
+    let entry = app_config(&name)?;
     patch_world_jsonl_to(path, path, |assets| {
         assets.insert(0, entry);
         Ok(())
@@ -129,19 +130,22 @@ pub(crate) fn declare_app(folder: &Path, path: &Path) -> std::io::Result<()> {
 }
 
 // [`app_config_line`] as an entry.
-fn app_config(dir: &Path) -> std::io::Result<serde_json::Value> {
-    parse_entry(&app_config_line(dir))
+fn app_config(name: &str) -> std::io::Result<serde_json::Value> {
+    parse_entry(&app_config_line(name))
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
-// The `AppConfig` line that starts an application of the project in `dir`,
-// named after it.
-fn app_config_line(dir: &Path) -> String {
-    let name = std::fs::canonicalize(dir)
+/// The `AppConfig` line that starts an application called `name`.
+pub(crate) fn app_config_line(name: &str) -> String {
+    serde_json::json!(["AppConfig", {"name": name}]).to_string()
+}
+
+/// The name of the folder `dir`, which an application started in it takes.
+pub(crate) fn folder_name(dir: &Path) -> String {
+    std::fs::canonicalize(dir)
         .ok()
         .and_then(|dir| dir.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .unwrap_or_default();
-    serde_json::json!(["AppConfig", {"name": name}]).to_string()
+        .unwrap_or_default()
 }
 
 /// Leave out of git the folders in `dir` that `folders` names, which the tools
@@ -329,7 +333,10 @@ mod tests {
         let parent = tempfile::tempdir().unwrap();
         let dir = parent.path().join("my-app");
         std::fs::create_dir(&dir).unwrap();
-        assert_eq!(app_config_line(&dir), r#"["AppConfig",{"name":"my-app"}]"#);
+        assert_eq!(
+            app_config_line(&folder_name(&dir)),
+            r#"["AppConfig",{"name":"my-app"}]"#
+        );
     }
 
     #[test]

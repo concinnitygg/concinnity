@@ -1,7 +1,7 @@
 // The menu on an application's card and on its page, of what else can be done
-// with the application: measure its performance, archive it, out of the way
-// until it is restored, or move its file to the trash, which a dialog asks
-// about first.
+// with the application: change it with a prompt, where the page offers that
+// here, measure its performance, archive it, out of the way until it is
+// restored, or move its file to the trash, which a dialog asks about first.
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -19,13 +19,15 @@ const MEASURE_HINT = "Runs its benchmark. The frame report prints where cn runs.
 
 // `phase` says where the application's session is, which decides whether it
 // can be changed now. `startBlocked` says why it cannot start, or is null when
-// it can, and `onMeasure` starts its benchmark. `onChanged` is told once the
+// it can, and `onMeasure` starts its benchmark. `onPrompt`, where given, opens
+// the prompt that changes it. `onChanged` is told once the
 // application has been archived or trashed.
 export function AppMenu({
   folder,
   app,
   phase,
   startBlocked,
+  onPrompt,
   onMeasure,
   onChanged,
 }: {
@@ -33,6 +35,7 @@ export function AppMenu({
   app: App;
   phase: Phase;
   startBlocked: string | null;
+  onPrompt?: () => void;
   onMeasure: () => void;
   onChanged: () => void;
 }) {
@@ -118,6 +121,19 @@ export function AppMenu({
             aria-label={app.name}
             style={{ left: at.left, width: WIDTH, ...at.side }}
           >
+            {onPrompt && (
+              <button
+                type="button"
+                role="menuitem"
+                className="card-menu-item"
+                onClick={() => {
+                  setAt(null);
+                  onPrompt();
+                }}
+              >
+                Change...
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"

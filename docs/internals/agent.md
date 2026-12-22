@@ -60,6 +60,28 @@ file. A prompt with no `app` uses the project's only application; in a project
 with several it still runs, but a plan with a new area is refused, as nothing
 says which application the area joins.
 
+`agent/prompt` with `new: true`, and no `app`, asks for a new application,
+whatever the project already has. The server starts one before the prompt runs
+(`area::start_new`): an `AppConfig` alone, in the first of `app.jsonl`,
+`app-2.jsonl` and so on at the top of the assets folder that nothing is in,
+there or at the same path in the project's archive, so restoring an archived
+application never meets it. A file that a prompt whose changes are kept started
+an application in is passed over too, though the file is gone. It is named
+after the project's folder, with a number when an application there or in the
+archive has that name, and every agent is told to have a task name it for the
+request. From then on the prompt is about that file as if `app` had named it,
+and its `RunView` carries `new_app`, the text the file was started with. The
+file was there before any task began, so no task's record holds it: when the
+prompt ends with none of its changes kept, the server takes the file away, and
+`agent/undo` takes it away once the prompt's changes are put back. Either does
+so only while the file reads as it was started (`NewApp::take_away`), so a file
+changed since, or another application that took its place, stays. A prompt that
+kept some changes and then failed or was stopped keeps its application, as any
+prompt keeps what its finished tasks did, until it is undone. An optional
+`starter`, one line of at most 60 characters and only with `new`, is what the
+person picked to start from on the page; the agents are told it as the kind of
+application asked for.
+
 1. The server starts the **coordinator**. Its brief is the skill's coordinator
    part, the decisions so far, the last five requests and how they ended, and
    an outline of the project (`outline.rs`): each application, each area, and
@@ -376,7 +398,7 @@ reads as a prompt with no tasks.
 The page folds `agent` feed events in `apps/web/src/state/agent.ts`, keyed by
 prompt and revision, and draws them in `RunStatus.tsx`:
 
-- One line over the prompt bar: "Planning", then the running task ("Lamps (2
+- One line under the prompt's text: "Planning", then the running task ("Lamps (2
   of 3) in areas/lamps") with its latest step, or "2 tasks at once" with each
   one's latest step; Stop while live, then the summary, the spend, the files,
   Undo, and the problems noted elsewhere. A result too long for the line opens
@@ -391,24 +413,48 @@ prompt and revision, and draws them in `RunStatus.tsx`:
   while the task has an area in the project.
 - A question from any agent takes the line, with an answer field, naming the
   task that asks while several run; `agent/answer` names it by `task`.
-- By the prompt bar, the provider, its model (its own default, one it offers,
-  or one named) and its effort, kept in the settings per provider. Settings shows
+- In the prompt bar, a button that names the provider and opens a menu of them.
+  Its model (its own default, one it offers, or one named) and its effort are
+  under Advanced in that menu, closed until asked for (`AgentPicker.tsx`). Each
+  is kept in the settings per provider. Settings shows
   each provider's path, whether it is found and signed in, and until it can
   run, its setup steps (install, sign in) with what to run for each, and a
   Check again button.
 
-Over the home page's prompt is a card for each application in the project,
-read again as a run writes files, ends or is undone, so one the agent just
-started gets its card at once. A new project has none, and its prompt is in the
-middle of the page.
+The home page (`HomeView.tsx`) has no prompt bar of its own. It is the folder's
+latest prompt, under its text and with a link to the application it is about,
+and then a card for each application in the project, after a first card named
+New. The cards are read again as a run writes files, ends or is undone, so an
+application started for a prompt gets its card at once. The New card, and "New
+app" in the sidebar, open a dialog (`AskDialog.tsx`) that asks what to make
+(`CreateCard.tsx`) over the prompt bar for a new application. It has a tile for
+each kind in `state/starters.ts` and, once a kind is picked, a row of the
+extras that kind lists. Picking a kind puts its sentence in the bar and an
+extra joins it ("A racing app with a timer and obstacles"); letting one go
+takes it out. `retold` there rewrites only the sentence the picks made: what
+the person typed after it stays, and in a prompt they made their own an extra
+is added at the end, unless the end says it already, and only one added so is
+taken out again. A pick made with the mouse moves the cursor into the bar; one
+made with the keyboard or by touch leaves it on what was pressed. The prompt is
+sent with `new` and the kind's label as `starter`; the extras reach the agents
+in the prompt's text alone. "Change..." in an application's menu opens the bar
+alone in the same dialog, about that application. The dialog closes when asked,
+when the prompt is sent, and when another page or folder opens. With no folder
+open, the dialog asks for one first.
 
-An application's own page (`AppView.tsx`) has the same prompt bar at its foot,
+What is typed in a prompt bar and not sent is kept (`state/drafts.ts`), by
+folder and by what the bar is about, with what was picked for a new
+application, until it is sent, the application is gone from the folder and its
+archive with no prompt running, or the page is loaded again. So the dialog
+opens with it again, and the bar on an application's page, which shares it with
+that application's "Change...", has it after a visit elsewhere.
+
+An application's own page (`AppView.tsx`) has the prompt bar at its foot,
 which names the application and sends its file as the prompt's `app`. That
-page shows a prompt's line and cards under the prompt's text, in the page
-itself, not over the bar. The prompt it shows is the one going on now,
-whatever it is about, else the latest about that application (`shownRunOf` in
-`state/agent.ts`). Text typed on one application's page is dropped when
-another's opens; text typed at home is kept.
+page shows a prompt's line and cards under the prompt's text too
+(`RunSection.tsx`). The prompt it shows is the one going on now, whatever it
+is about, else the latest about that application (`shownRunOf` in
+`state/agent.ts`).
 
 Steps name files and asset types only. The page never shows a brief, the
 outline, the system text, the plan's JSON or any `.jsonl` text.
