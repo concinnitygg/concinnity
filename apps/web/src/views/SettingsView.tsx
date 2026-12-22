@@ -2,20 +2,21 @@
 // all projects or for one, a category at a time from the list beside it. The
 // page adds a Folders tab of its own, for the list of project folders.
 
-import { useEffect, useState } from "react";
-import { rpc } from "../api/client";
+import { useState } from "react";
 import { FieldRow } from "../components/FieldRow";
 import { FoldersTab } from "../components/FoldersTab";
 import { Modal } from "../components/Modal";
 import { TabIcon } from "../components/TabIcon";
 import { VendorSection } from "../components/VendorSection";
-import { pathsKey, type AgentStatus, type ProgramSettings, type Provider } from "../state/agent";
+import type { Provider } from "../state/agent";
 import { useFeed } from "../state/context";
 import type { Folder } from "../state/folders";
 import { ALL_PROJECTS, heldNote, sectionsOf, standingOf, type Field, type Tab } from "../state/settings";
+import { useAgentStatus } from "./useAgentStatus";
 import { useSettings } from "./useSettings";
 
 const NO_TABS: Tab[] = [];
+const NO_PROVIDERS: Provider[] = [];
 
 // The page's own tab, after the server's.
 const FOLDERS: Tab = { id: "folders", title: "Folders" };
@@ -38,7 +39,8 @@ export function SettingsView({ tab: opening, onClose }: { tab: string | null; on
     if (opening) setPicked(opening);
   }
   const tab = picked ?? tabs[0]?.id ?? null;
-  const [providers, recheck] = usePrograms((state.settings?.agents ?? {}) as ProgramSettings);
+  const [status, recheck] = useAgentStatus();
+  const providers = status?.providers ?? NO_PROVIDERS;
 
   const rows = (fields: Field[]) =>
     described &&
@@ -178,24 +180,4 @@ function Tabs({ tabs, tab, onTab }: { tabs: Tab[]; tab: string | null; onTab: (i
       ))}
     </div>
   );
-}
-
-// The agent programs the server knows, read again when a path changes, as a
-// program may then be found where it was not, and when the person asks, as
-// after installing one or signing in.
-function usePrograms(settings: ProgramSettings): [Provider[], () => void] {
-  const [providers, setProviders] = useState<Provider[]>([]);
-  const [asked, setAsked] = useState(0);
-  const paths = pathsKey(settings);
-  useEffect(() => {
-    let current = true;
-    rpc<AgentStatus>("agent/status", {}).then(
-      (status) => current && setProviders(status.providers),
-      () => current && setProviders([]),
-    );
-    return () => {
-      current = false;
-    };
-  }, [paths, asked]);
-  return [providers, () => setAsked((n) => n + 1)];
 }

@@ -18,12 +18,14 @@ export interface Apps {
   // As of the last folder read, so switching folders moves nothing until the
   // next one's applications are known.
   layout: Layout;
+  // Whether the folder's own applications are known: a read of them answered.
+  known: boolean;
   reread: () => void;
 }
 
 export function useApps(folder: string | null): Apps {
   const { state, link } = useFeed();
-  const [read, setRead] = useState<{ folder: string; apps: App[]; archived: ArchivedApp[] } | null>(null);
+  const [read, setRead] = useState<{ folder: string; apps: App[]; archived: ArchivedApp[]; ok: boolean } | null>(null);
   const [asks, setAsks] = useState(0);
   const reread = useCallback(() => setAsks((n) => n + 1), []);
   const rev = appsRev(state.runs);
@@ -38,9 +40,9 @@ export function useApps(folder: string | null): Apps {
     if (link !== "live" || !folder) return;
     let current = true;
     Promise.all([rpc<App[]>("apps/list", { folder }), rpc<ArchivedApp[]>("apps/archived", { folder })]).then(
-      ([apps, archived]) => current && setRead({ folder, apps, archived }),
+      ([apps, archived]) => current && setRead({ folder, apps, archived, ok: true }),
       // The cards stay as they were; the next read asks again.
-      () => current && setRead((kept) => kept ?? { folder, apps: [], archived: [] }),
+      () => current && setRead((kept) => kept ?? { folder, apps: [], archived: [], ok: false }),
     );
     return () => {
       current = false;
@@ -50,6 +52,7 @@ export function useApps(folder: string | null): Apps {
   return {
     apps: read && read.folder === folder ? read.apps : [],
     archived: read && read.folder === folder ? read.archived : [],
+    known: read?.folder === folder && read.ok,
     layout: !read ? "finding" : read.apps.length > 0 ? "apps" : "new",
     reread,
   };

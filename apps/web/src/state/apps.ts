@@ -4,7 +4,7 @@
 
 import type { Reply } from "../api/client";
 import { baseName } from "../utils";
-import type { RunView } from "./agent";
+import { isLive, type RunView } from "./agent";
 import type { SessionStatus } from "./feed";
 
 // An application as `apps/list` reports it.
@@ -80,6 +80,29 @@ export function appOf(session: SessionStatus | null, folder: string | null, apps
     session.file ? app.file === session.file : session.app ? app.name === session.app : true,
   );
   return named.length === 1 ? named[0].file : null;
+}
+
+// What an application is busy with: a session runs it, or a prompt still going
+// has changed it.
+export type Work = "running" | "changing";
+
+// The applications among `apps`, those in `folder`, that are at work, by file.
+export function workOf(
+  session: SessionStatus | null,
+  runs: Record<string, RunView>,
+  folder: string | null,
+  apps: App[],
+): Map<string, Work> {
+  const work = new Map<string, Work>();
+  for (const run of Object.values(runs)) {
+    if (run.folder !== folder || !isLive(run.state)) continue;
+    for (const { path } of run.files) {
+      if (apps.some((app) => app.file === path)) work.set(path, "changing");
+    }
+  }
+  const on = session?.open ? appOf(session, folder, apps) : null;
+  if (on) work.set(on, "running");
+  return work;
 }
 
 // What an open session runs, as a person knows it.

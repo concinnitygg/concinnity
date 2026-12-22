@@ -12,6 +12,7 @@ import {
   phaseOf,
   sessionName,
   startBlocked,
+  workOf,
   type App,
 } from "./apps";
 
@@ -138,5 +139,25 @@ describe("appsRev", () => {
     expect(rev({ rev: 2 })).toBe(rev({}));
     expect(rev({ state: "done" })).not.toBe(rev({}));
     expect(rev({ files: [{ path: "app.jsonl" }] })).not.toBe(rev({}));
+  });
+});
+
+describe("workOf", () => {
+  const run = (change: object) =>
+    ({ id: "1", folder: "/work", state: "working", files: [{ path: ARENA.file }], ...change }) as unknown as RunView;
+
+  it("marks what an open session runs and what a live prompt has changed", () => {
+    const session = { open: true, project: "/work", app: "Garden" };
+    const work = workOf(session, { a: run({ files: [{ path: ARENA.file }, { path: "notes.md" }] }) }, "/work", APPS);
+    expect([...work]).toEqual([
+      [ARENA.file, "changing"],
+      [GARDEN.file, "running"],
+    ]);
+  });
+
+  it("leaves out an ended session, a finished prompt and another folder's", () => {
+    const ended = { open: false, project: "/work", app: "Garden" };
+    const runs = { a: run({ state: "done" }), b: run({ id: "2", folder: "/other" }) };
+    expect(workOf(ended, runs, "/work", APPS).size).toBe(0);
   });
 });

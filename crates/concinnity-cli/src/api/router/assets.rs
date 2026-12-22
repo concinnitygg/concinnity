@@ -24,6 +24,9 @@ pub(super) static FILES: &[File] = include!(concat!(env!("OUT_DIR"), "/ui_files.
 
 const INDEX: &str = "/index.html";
 
+/// Where the page keeps its address for each application.
+const APP_ROUTE: &str = "/app/";
+
 /// Answer a request for one of `files`.
 pub(super) fn respond<W: Write>(files: &[File], head: &Head, output: &mut W) -> io::Result<()> {
     let with_body = match head.method.as_str() {
@@ -64,12 +67,14 @@ pub(super) fn respond<W: Write>(files: &[File], head: &Head, output: &mut W) -> 
 }
 
 // The file `path` names: `/` is the page, and so is a route that names no file.
+// An application's route ends in the name of the file that declares it, so
+// every path under `APP_ROUTE` is the page.
 fn find<'a>(files: &'a [File], path: &str) -> Option<&'a File> {
     let path = if path == "/" { INDEX } else { path };
     let named = |name: &str| files.iter().find(|(file, _)| *file == name);
     named(path).or_else(|| {
         let last = path.rsplit('/').next().unwrap_or_default();
-        if last.contains('.') {
+        if last.contains('.') && !path.starts_with(APP_ROUTE) {
             None
         } else {
             named(INDEX)
@@ -153,7 +158,10 @@ mod tests {
 
     #[test]
     fn a_route_is_the_page_and_a_missing_file_is_not_found() {
-        assert!(answer("GET /sessions/3?x=1 HTTP/1.1\r\n\r\n").ends_with("<p>page</p>"));
+        for target in ["/sessions/3?x=1", "/app/3f9a/arena.jsonl"] {
+            let response = answer(&format!("GET {target} HTTP/1.1\r\n\r\n"));
+            assert!(response.ends_with("<p>page</p>"), "{target}: {response}");
+        }
         for target in ["/assets/gone.js", "/robots.txt"] {
             let response = answer(&format!("GET {target} HTTP/1.1\r\n\r\n"));
             assert!(
