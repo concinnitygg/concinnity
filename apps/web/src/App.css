@@ -233,21 +233,296 @@ select:disabled {
   border-color: color-mix(in srgb, var(--error) 25%, transparent);
 }
 
-/* The frame: a bar over the view. */
+/* The frame: the sidebar beside the header and the view, over the status bar. */
 
 .app {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100%;
+}
+
+/* Holds what the sidebar, out as a drawer, keeps the keyboard from. */
+.app-rest {
+  display: contents;
+}
+
+.page {
+  grid-area: 1 / 2;
   display: flex;
   flex-direction: column;
-  height: 100%;
+  min-width: 0;
+  min-height: 0;
 }
 
 .topbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 8px;
   height: 56px;
   padding: 0 20px;
   flex-shrink: 0;
+}
+
+/* The breadcrumb: the open folder, then the application whose page is open. */
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.crumbs-sep {
+  color: var(--text-faint);
+}
+
+.crumbs-app {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Brings the sidebar out where the screen is too narrow to keep it beside. */
+.menu-button {
+  display: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: var(--text-dim);
+}
+
+.menu-button:hover {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+/* The sidebar. */
+
+.sidebar {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 232px;
+  min-height: 0;
+  padding: 0 10px 10px;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.sidebar .brand {
+  height: 56px;
+  padding: 0 8px;
+  flex-shrink: 0;
+}
+
+.sidebar-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border-radius: var(--radius-small);
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+.sidebar-item:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.sidebar-item[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+}
+
+.sidebar-new {
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+}
+
+.sidebar-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-apps {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  margin: 12px -10px 0;
+  padding: 0 10px;
+  overflow-y: auto;
+}
+
+.sidebar-apps ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sidebar-heading {
+  padding: 4px 8px;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.sidebar-empty {
+  margin: 0;
+  padding: 4px 8px;
+  font-size: 12.5px;
+}
+
+.sidebar-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+/* An application's picture, small, on the art its card has without one. */
+.sidebar-thumb,
+.sidebar-icon {
+  position: relative;
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+}
+
+.sidebar-thumb {
+  width: 40px;
+  height: 26px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #0a1410, #0f1f17);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.sidebar-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+
+/* A dot on the corner: an application at work, or settings that need a look. */
+.sidebar-dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.sidebar-dot.is-changing,
+.sidebar-dot.is-warn {
+  background: var(--warn);
+}
+
+.sidebar-dot.is-error {
+  background: var(--error);
+}
+
+.sidebar-backdrop {
+  display: none;
+}
+
+/* Too narrow for names beside the page: the sidebar is a rail of icons. */
+@media (min-width: 641px) and (max-width: 1100px) {
+  .sidebar {
+    width: 60px;
+    padding-inline: 6px;
+  }
+
+  .sidebar-label,
+  .sidebar-heading,
+  .sidebar-empty {
+    display: none;
+  }
+
+  .sidebar .brand,
+  .sidebar-item {
+    justify-content: center;
+    padding-inline: 0;
+  }
+
+  .sidebar-apps {
+    margin-inline: -6px;
+    padding-inline: 6px;
+  }
+}
+
+/* Too narrow for a rail: the sidebar comes out over the page from a button. */
+@media (max-width: 640px) {
+  .menu-button {
+    display: grid;
+  }
+
+  .topbar {
+    padding: 0 10px;
+  }
+
+  .page {
+    grid-column: 1 / -1;
+  }
+
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 61;
+    width: min(280px, 85vw);
+    visibility: hidden;
+    transform: translateX(-100%);
+    transition:
+      transform 0.18s ease,
+      visibility 0.18s;
+  }
+
+  /* Seen at once as it comes out, so the cursor can move into it. */
+  .sidebar.is-shown {
+    visibility: visible;
+    transform: none;
+    transition: transform 0.18s ease;
+    box-shadow: 0 0 40px var(--shadow);
+  }
+
+  .sidebar-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: block;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: var(--backdrop);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar,
+  .sidebar.is-shown {
+    transition: none;
+  }
 }
 
 .brand {
@@ -262,36 +537,6 @@ select:disabled {
 
 .brand:hover {
   text-decoration: none;
-}
-
-.nav {
-  display: flex;
-  gap: 2px;
-}
-
-.nav a {
-  padding: 6px 12px;
-  border-radius: var(--radius-small);
-  color: var(--text-dim);
-  font-weight: 500;
-}
-
-.nav a:hover {
-  color: var(--text);
-  background: var(--surface-raised);
-  text-decoration: none;
-}
-
-.nav a[aria-current="page"] {
-  color: var(--accent-bright);
-  background: var(--accent-soft);
-}
-
-.topbar-start {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
 }
 
 /* The header's folder switcher and its menu. */
@@ -536,6 +781,7 @@ select:disabled {
 
 .home {
   position: relative;
+  container: home / inline-size;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -1008,9 +1254,9 @@ select:disabled {
   background: var(--error);
 }
 
-/* Narrower than this there is no room beside the prompt, so the system
-   panel goes under it. */
-@media (max-width: 1180px) {
+/* In a view narrower than this there is no room beside the prompt, so the
+   system panel goes under it. */
+@container home (max-width: 1180px) {
   .stage {
     padding: 32px 24px;
   }
@@ -1921,6 +2167,7 @@ p.strip.is-failed {
 
 .statusbar {
   position: relative;
+  grid-column: 1 / -1;
   flex-shrink: 0;
   border-top: 1px solid var(--border);
   background: var(--surface);

@@ -3,7 +3,7 @@
 // what the application looks like. The server keeps each one for the next
 // visit; a session gives one at most.
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { rpc } from "../api/client";
 import { captureOf, type App, type Phase } from "../state/apps";
 import type { SessionStatus } from "../state/feed";
@@ -12,22 +12,23 @@ import type { SessionStatus } from "../state/feed";
 // shows while it loads.
 const SETTLE_MS = 5000;
 
-// The pictures taken since the page loaded, a PNG in base64 by the folder and
-// file of the application, as `pictureKey` spells them.
+// Pictures, each a PNG in base64, by the folder and file of the application,
+// as `pictureKey` spells them.
 export type Captures = Record<string, string>;
 
 export function pictureKey(folder: string, file: string): string {
   return `${folder}\n${file}`;
 }
 
-// Take a picture for `app`, in `folder`, whose session `phase` says how it goes.
+// Take a picture for `app`, in `folder`, whose session `phase` says how it goes,
+// and hand it to `taken` under the application's key.
 export function useCaptures(
   folder: string,
   app: App | null,
   phase: Phase,
   session: SessionStatus | null,
-): Captures {
-  const [shots, setShots] = useState<Captures>({});
+  taken: (key: string, png: string) => void,
+) {
   const pid = app && captureOf(app, phase, session);
   const due = app && pid !== null ? JSON.stringify([folder, app.file, pid]) : null;
 
@@ -38,13 +39,11 @@ export function useCaptures(
     // has stopped; one not yet asked for is not taken.
     const timer = setTimeout(() => {
       rpc<{ png: string }>("apps/capture", { folder: at, file }).then(
-        ({ png }) => setShots((kept) => ({ ...kept, [pictureKey(at, file)]: png })),
+        ({ png }) => taken(pictureKey(at, file), png),
         // The card keeps what it shows; the next play takes another.
         () => {},
       );
     }, SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [due]);
-
-  return shots;
+  }, [due, taken]);
 }

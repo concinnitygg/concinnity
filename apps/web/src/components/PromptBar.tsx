@@ -5,6 +5,7 @@
 // the page first loads.
 
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { PROMPT_ID } from "../state/routes";
 import { accept, tally } from "../state/upload";
 import type { Pick } from "../views/useAgent";
 import type { Uploads } from "../views/useUpload";
@@ -95,6 +96,7 @@ export function PromptBar({
           </span>
         )}
         <textarea
+          id={PROMPT_ID}
           aria-label="What to build"
           placeholder="Describe what to build or change"
           rows={1}

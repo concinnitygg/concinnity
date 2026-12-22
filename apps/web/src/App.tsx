@@ -1,22 +1,30 @@
-// The page: a bar with the brand, the open folder and the settings, over the
-// home view. The settings have an address of their own, a tab's under it, and
-// open in a dialog over the rest.
+// The page: the sidebar beside a header and the view, over the status bar. The
+// header is a breadcrumb: the open folder, which is the folder switcher, then
+// the application whose page is open. An application's page has an address of
+// its own, and so do the settings, a tab's under it; the settings open in a
+// dialog over whichever page was open.
 
+import { useState } from "react";
 import { codeRefused, pageToken } from "./api/token";
 import { RouterProvider, useRouter } from "./router";
 import { FolderMenu } from "./components/FolderMenu";
+import { SIDEBAR_ID, Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
+import { TabIcon } from "./components/TabIcon";
 import { useFeed } from "./state/context";
 import { FeedProvider } from "./state/FeedProvider";
+import { useFolders } from "./state/folderContext";
 import { FolderProvider } from "./state/FolderProvider";
+import { HOME, SETTINGS, appRoute, within } from "./state/routes";
 import { HomeView } from "./views/HomeView";
 import { SettingsView } from "./views/SettingsView";
+import { useApps } from "./views/useApps";
+import { useDrawer } from "./views/useDrawer";
+import { usePictures } from "./views/usePictures";
 import { useTheme } from "./views/useTheme";
 import "./App.css";
 
-const SETTINGS = "/settings";
-
-const LINKS = [{ path: SETTINGS, label: "Settings" }];
+const MENU_BUTTON_ID = "menu-button";
 
 export default function App() {
   if (!pageToken()) return <Locked />;
@@ -34,36 +42,76 @@ export default function App() {
 function Shell() {
   const { path, navigate } = useRouter();
   const { link } = useFeed();
+  const folder = useFolders().open;
+  const listed = useApps(folder?.path ?? null);
+  const [pictures, captured] = usePictures(folder?.path ?? null, listed.apps);
+  // The page under the settings dialog: the last one open.
+  const [under, setUnder] = useState(HOME);
+  const settings = within(path, SETTINGS);
+  const drawer = useDrawer(SIDEBAR_ID, MENU_BUTTON_ID, settings);
+  if (!settings && path !== under) setUnder(path);
   useTheme();
   if (link === "unauthorized") return <Locked />;
+
+  // An application's page is the open folder's. Under the settings, where
+  // another folder may have been opened, another's gives way to home.
+  const asked = appRoute(settings ? under : path);
+  const route = asked && asked.folder === folder?.id ? asked : null;
+  const app = route ? (listed.apps.find((one) => one.file === route.file) ?? null) : null;
+  const left = settings && !route;
+  const only = app ?? (asked && !left && listed.known ? "missing" : null);
+
   return (
     <div className="app">
-      <header className="topbar">
-        <div className="topbar-start">
-          <a className="brand" href="/" aria-label="Concinnity">
-            <img src="/favicon.svg" alt="" width={22} height={22} />
-          </a>
-          <FolderMenu />
+      <Sidebar
+        folder={folder}
+        apps={listed.apps}
+        known={listed.known}
+        pictures={pictures}
+        on={app?.file ?? null}
+        shown={drawer.shown}
+        onClose={drawer.close}
+      />
+      <div className="app-rest" inert={drawer.shown}>
+        <div className="page">
+          <header className="topbar">
+            <button
+              type="button"
+              className="menu-button"
+              aria-label="Menu"
+              aria-expanded={drawer.shown}
+              aria-controls={SIDEBAR_ID}
+              id={MENU_BUTTON_ID}
+              onClick={drawer.toggle}
+            >
+              <TabIcon tab="menu" />
+            </button>
+            <nav className="crumbs" aria-label="Breadcrumb">
+              <FolderMenu />
+              {app && (
+                <>
+                  <span className="crumbs-sep" aria-hidden="true">
+                    /
+                  </span>
+                  <span className="crumbs-app" aria-current="page" title={app.name}>
+                    {app.name}
+                  </span>
+                </>
+              )}
+            </nav>
+          </header>
+          <HomeView folder={folder?.path ?? null} listed={listed} pictures={pictures} onCaptured={captured} only={only} />
         </div>
-        <nav className="nav">
-          {LINKS.map((to) => (
-            <a key={to.path} href={to.path} aria-current={within(path, to.path) ? "page" : undefined}>
-              {to.label}
-            </a>
-          ))}
-        </nav>
-      </header>
-      <HomeView />
-      <StatusBar />
-      {within(path, SETTINGS) && (
-        <SettingsView tab={path.slice(SETTINGS.length + 1) || null} onClose={() => navigate("/")} />
+        <StatusBar />
+      </div>
+      {settings && (
+        <SettingsView
+          tab={path.slice(SETTINGS.length + 1) || null}
+          onClose={() => navigate(route ? under : HOME)}
+        />
       )}
     </div>
   );
-}
-
-function within(path: string, root: string): boolean {
-  return path === root || path.startsWith(`${root}/`);
 }
 
 // A page without the server's token, or with one from an earlier start.

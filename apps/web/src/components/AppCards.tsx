@@ -3,10 +3,9 @@
 // lacks, and a menu of what else can be done to it. What runs is stopped beside
 // the system panel.
 
-import { useRpc } from "../api/useRpc";
 import { AppMenu } from "./AppMenu";
 import { appOf, caption, missingNote, phaseOf, startBlocked, type App, type Mode, type Phase } from "../state/apps";
-import { pictureKey, useCaptures } from "../views/useCaptures";
+import { pictureKey, useCaptures, type Captures } from "../views/useCaptures";
 import type { SessionControl } from "../views/useSession";
 
 // What the benchmark button says when pointed at.
@@ -21,24 +20,34 @@ function changeBlocked(phase: Phase): string | null {
 export function AppCards({
   folder,
   apps,
+  pictures,
+  onCaptured,
+  only,
   control,
   onChanged,
 }: {
   folder: string;
   apps: App[];
+  // The picture of each that has one, as `pictureKey` spells them.
+  pictures: Captures;
+  // Takes a picture the page took of one as it played.
+  onCaptured: (key: string, png: string) => void;
+  // The file of the one application to show a card for, or null for all.
+  only: string | null;
   control: SessionControl;
   onChanged: () => void;
 }) {
   const { session, busy, starting, missing, downloading } = control;
   const on = starting ? (starting.folder === folder ? starting.file : null) : appOf(session, folder, apps);
   const playing = apps.find((app) => app.file === on) ?? null;
-  const shots = useCaptures(folder, playing, phaseOf(session, busy), session);
+  useCaptures(folder, playing, phaseOf(session, busy), session, onCaptured);
   if (apps.length === 0) return null;
   const blocked = downloading ? "A tool is installing" : startBlocked(session, busy);
 
   return (
     <section className="appcards" aria-label="Applications">
       {apps.map((app) => {
+        if (only !== null && app.file !== only) return null;
         const mine = app.file === on;
         const phase = mine ? phaseOf(session, busy) : "ready";
         const lacks = missing?.folder === folder && missing.file === app.file ? missing.component : null;
@@ -57,7 +66,7 @@ export function AppCards({
         return (
           <article key={app.file} className={`appcard is-${phase}`} aria-label={app.name}>
             <div className="appcard-art" aria-hidden="true">
-              <Picture folder={folder} app={app} shot={shots[pictureKey(folder, app.file)]} />
+              <Picture shot={pictures[pictureKey(folder, app.file)]} />
             </div>
             <AppMenu folder={folder} app={app} blocked={changeBlocked(phase)} onChanged={onChanged} />
             <div className="appcard-text">
@@ -91,18 +100,7 @@ export function AppCards({
   );
 }
 
-// The card's picture: one taken since the page loaded, else the one the server
-// has. One that cannot be read leaves plain art.
-function Picture({ folder, app, shot }: { folder: string; app: App; shot: string | undefined }) {
-  if (shot) return <Png data={shot} />;
-  return app.preview ? <Kept folder={folder} file={app.file} /> : null;
-}
-
-function Kept({ folder, file }: { folder: string; file: string }) {
-  const { data } = useRpc<{ png: string | null }>("apps/preview", { folder, file });
-  return data?.png ? <Png data={data.png} /> : null;
-}
-
-function Png({ data }: { data: string }) {
-  return <img src={`data:image/png;base64,${data}`} alt="" />;
+// The card's picture. Without one, the card keeps plain art.
+function Picture({ shot }: { shot: string | undefined }) {
+  return shot ? <img src={`data:image/png;base64,${shot}`} alt="" /> : null;
 }

@@ -1,4 +1,5 @@
-// The small icon beside each category of the settings, by the category's id.
+// The page's small line icons, by name. A category of the settings has one
+// under its id.
 
 const PATHS: Record<string, string> = {
   // Sliders.
@@ -11,6 +12,12 @@ const PATHS: Record<string, string> = {
   export: "M8 10V2M5 5l3-3 3 3M2 10v4h12v-4",
   // A box.
   tools: "M8 2l6 3v6l-6 3-6-3V5zM2 5l6 3 6-3M8 8v6",
+  // A plus.
+  new: "M8 3v10M3 8h10",
+  // A question mark in a ring.
+  help: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM6.3 6.3a1.8 1.8 0 1 1 2.6 1.6c-.6.3-.9.7-.9 1.3M8 11.3v.1",
+  // Three bars.
+  menu: "M2.5 4.5h11M2.5 8h11M2.5 11.5h11",
   // A folder.
   folders: "M2 4.5V12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3.5H3a1 1 0 0 0-1 1z",
 };
