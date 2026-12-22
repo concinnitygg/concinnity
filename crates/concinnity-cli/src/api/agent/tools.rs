@@ -368,6 +368,9 @@ pub(in crate::api) enum Told {
 /// `None` when no prompt is live.
 pub(in crate::api) trait Runs: Send + Sync {
     fn folder(&self) -> Option<std::path::PathBuf>;
+    /// The file, in that folder, of the application the live prompt is about,
+    /// when it names one.
+    fn app(&self) -> Option<String>;
     fn tell(&self, pass: &Pass, told: Told) -> bool;
     /// Grant `ask` to the agent's task: all it now holds, or why not.
     fn claim(&self, pass: &Pass, ask: &Ask) -> Result<Claim, String>;
@@ -430,7 +433,14 @@ impl<R: Runs> AgentCalls<R> {
             AgentCall::Plan => {
                 let planned: Plan = args.parse()?;
                 let topic = |page: &str| crate::docs::topic_page(page).is_ok();
-                plan::check(&folder, &planned, &Scope::of(&folder), topic)?;
+                let app = self.runs.app();
+                plan::check(
+                    &folder,
+                    app.as_deref(),
+                    &planned,
+                    &Scope::of(&folder),
+                    topic,
+                )?;
                 let tasks = planned.tasks.len();
                 self.tell(Told::Planned(planned))?;
                 Ok(json!({
@@ -663,6 +673,8 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         folder: Option<PathBuf>,
+        // The file of the application the live prompt is about.
+        app: Option<String>,
         told: Mutex<Vec<String>>,
         routing: Option<(BTreeSet<String>, Vec<Problem>, Vec<Other>)>,
         // Why a write is refused, when it is.
@@ -672,6 +684,10 @@ mod tests {
     impl Runs for &Fake {
         fn folder(&self) -> Option<PathBuf> {
             self.folder.clone()
+        }
+
+        fn app(&self) -> Option<String> {
+            self.app.clone()
         }
 
         fn tell(&self, pass: &Pass, told: Told) -> bool {
@@ -943,6 +959,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(planned["planned"], 2);
+        // Among several applications, a new area needs the one the live
+        // prompt is about.
+        tree.write("bench.jsonl", "[\"AppConfig\",{\"name\":\"bench\"}]\n");
+        let lamps = json!({ "tasks": [task("Lamps", "lamps")] });
+        let refused = called(&fake, Role::Coordinator, "plan", lamps.clone()).unwrap_err();
+        assert!(refused.contains("several applications"), "{refused}");
+        let about = Fake {
+            app: Some("bench.jsonl".into()),
+            ..live(&tree)
+        };
+        let planned = called(&about, Role::Coordinator, "plan", lamps).unwrap();
+        assert_eq!(planned["planned"], 1);
+        std::fs::remove_file(tree.join("bench.jsonl")).unwrap();
         let answered = called(
             &fake,
             Role::Coordinator,

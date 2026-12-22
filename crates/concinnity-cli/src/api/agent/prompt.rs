@@ -24,6 +24,10 @@ const CUT_SHORT: &str = "the server stopped before the prompt ended";
 pub(in crate::api) struct RunView {
     pub(super) id: String,
     pub(super) folder: String,
+    /// The file of the application it is about, as the project names it, when
+    /// it names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) app: Option<String>,
     pub(super) prompt: String,
     pub(super) state: State,
     pub(super) rev: u64,
@@ -157,6 +161,7 @@ pub(super) struct Heard {
 pub(super) struct Prompt {
     id: String,
     folder: String,
+    app: Option<String>,
     text: String,
     started: u64,
     ended: Option<u64>,
@@ -190,6 +195,7 @@ impl Prompt {
             coordinator: Run::new(id.clone(), "Planning".to_string(), 0),
             id,
             folder,
+            app: None,
             text,
             started: now,
             ended: None,
@@ -208,6 +214,13 @@ impl Prompt {
             heard: Vec::new(),
             failures: Vec::new(),
         }
+    }
+
+    /// This prompt, about the application in the file `app`, as the project
+    /// names it, when it names one.
+    pub(super) fn about(mut self, app: Option<String>) -> Self {
+        self.app = app;
+        self
     }
 
     pub(super) fn id(&self) -> &str {
@@ -259,6 +272,7 @@ impl Prompt {
         RunView {
             id: self.id.clone(),
             folder: self.folder.clone(),
+            app: self.app.clone(),
             prompt: self.text.clone(),
             state: self.state(),
             rev: self.rev,

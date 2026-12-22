@@ -62,13 +62,15 @@ impl Task {
 }
 
 /// Check `plan` for the project at `folder`, whose agents may write within
-/// `scope`, whole: `topic` says whether a reference page is there.
+/// `scope`, whole: `app` is the file of the application the prompt is about,
+/// if it names one, and `topic` says whether a reference page is there.
 ///
 /// # Errors
 ///
 /// What is wrong with it, naming the task.
 pub(super) fn check(
     folder: &Path,
+    app: Option<&str>,
     plan: &Plan,
     scope: &Scope,
     topic: impl Fn(&str) -> bool,
@@ -123,7 +125,7 @@ pub(super) fn check(
         }
     }
     if plan.tasks.iter().any(|task| !task.new_areas.is_empty()) {
-        area::app_file(folder)?;
+        area::app_file(folder, app)?;
     }
     Ok(())
 }
@@ -159,7 +161,9 @@ mod tests {
     }
 
     fn checked(tree: &TempTree, plan: &Plan) -> Result<(), String> {
-        check(tree.path(), plan, &Scope::default(), |page| page == "Prop")
+        check(tree.path(), None, plan, &Scope::default(), |page| {
+            page == "Prop"
+        })
     }
 
     #[test]
@@ -300,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_area_is_planned_in_a_new_project_but_not_among_several_applications() {
+    fn a_new_area_among_several_applications_needs_the_one_the_prompt_is_about() {
         let tree = TempTree::new();
         let plan = Plan {
             tasks: vec![task("Lamps", &["lamps"], &[])],
@@ -311,6 +315,12 @@ mod tests {
         tree.write("b.jsonl", APP);
         let refused = checked(&tree, &plan).unwrap_err();
         assert!(refused.contains("several applications"), "{refused}");
+        let about = |app| check(tree.path(), Some(app), &plan, &Scope::default(), |_| true);
+        assert_eq!(about("b.jsonl"), Ok(()));
+        assert_eq!(
+            about("c.jsonl"),
+            Err("no application is in c.jsonl".to_string())
+        );
     }
 
     #[test]

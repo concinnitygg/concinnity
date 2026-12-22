@@ -48,6 +48,18 @@ is found and signed in, so the page says why and holds Send (`blocked` in
 `agent.ts`). `agent/prompt` refuses the same cases. A folder with no
 application is not one of them: it is a new project.
 
+`agent/prompt` takes an optional `app`: the file of the application the prompt
+is about, as `apps/list` names it (`assets/arena.jsonl`). It must be an
+application at the top of the assets folder, spelled as the folder spells it,
+or the prompt is refused. The
+prompt's `RunView` carries it as `app`, so the page can tell each
+application's prompts apart. The server uses that application wherever a
+prompt needs one: new areas join it, a failed task's areas leave it, and a
+task of loose files is looked at in it. Every agent's system text names its
+file. A prompt with no `app` uses the project's only application; in a project
+with several it still runs, but a plan with a new area is refused, as nothing
+says which application the area joins.
+
 1. The server starts the **coordinator**. Its brief is the skill's coordinator
    part, the decisions so far, the last five requests and how they ended, and
    an outline of the project (`outline.rs`): each application, each area, and
@@ -123,8 +135,8 @@ with why, so the coordinator fixes it within the same turn:
 
 - at most 8 tasks, each with a title and a brief;
 - each task's parts pass `claim`'s own checks: names, paths, a new area's
-  folder free and an existing one there, and for a new area at most one
-  application;
+  folder free and an existing one there, and for a new area the application
+  the prompt is about, or at most one in the project;
 - no area or file belongs to two tasks of one prompt, so tasks running at once
   never write the same file;
 - each task's `after` names only tasks before it, by number from 1, so the
@@ -139,7 +151,8 @@ or are given is relative to it, as an `Include` writes it: `app.jsonl` is
 none.
 
 An area is a folder of authored content, `areas/<slug>/` in the assets folder,
-joined to the application by one `Include` of its index file
+joined to the application (the one the prompt is about, else the project's
+only one) by one `Include` of its index file
 `areas/<slug>/<slug>.jsonl`. It
 is named for what it holds (`market`, `lamps`) and outlives the task that made
 it, so a later prompt changes it in place. Every `$id` declared in an area's
@@ -198,13 +211,15 @@ the journal never see it. `session-open` takes an absolute file only when it
 is in that folder.
 
 The copies are the application's entries the areas reference, closed over what
-those reference (`stage/deps.rs`). A copy drops its references to the
+those reference (`stage/deps.rs`). When several applications include the
+areas, they come from the one the prompt is about, else the first. A copy drops its references to the
 application's cameras, lights, behaviors, stories and interface. One of those
 an area names itself is copied all the same, since the area would not load
 without it. The stage is written again at each worker `check`.
 
 A task that holds only loose files has no stage: a look at it opens the whole
-application, and the page offers no preview.
+application, the one its prompt is about or the project's only one, and the
+page offers no preview.
 
 - **Preview**, the user's: `agent/preview { folder, prompt, task }` opens the
   stage with `session-open` `play` and frames what the task placed with

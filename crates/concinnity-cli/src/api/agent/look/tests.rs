@@ -149,6 +149,7 @@ impl Fixture {
             sessions: &self.host.sessions(),
             looks: &self.looks,
             root: self.project.path(),
+            app: None,
             task,
             stopping: &self.stopping,
             wait,
