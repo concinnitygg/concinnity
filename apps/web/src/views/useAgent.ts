@@ -1,17 +1,15 @@
 // The prompt for one project folder: whether an agent can run, which agent
 // program and model it runs, the folder's runs, and what the user does to
-// them.
+// them. It works from the page's one read of the agent programs.
 
 import { useEffect, useState } from "react";
 import { rpc, setSettings } from "../api/client";
 import {
   blocked,
   isLive,
-  pathsKey,
   pickedProvider,
   runsOf,
   withSetting,
-  type AgentStatus,
   type ProgramSettings,
   type Provider,
   type RunView,
@@ -20,17 +18,11 @@ import {
 import { useFeed } from "../state/context";
 import { why } from "../utils";
 import { useAction } from "./useAction";
+import type { AgentRead } from "./useAgentStatus";
 
 // How long the page waits for the agent programs before it says it is
 // looking: a quick answer needs no word.
 const LOOKING_GRACE_MS = 400;
-
-interface Status extends AgentStatus {
-  // The folder as the server names it, which its runs carry.
-  folder: string | null;
-  live: RunView | null;
-  runs: RunView[];
-}
 
 // What the prompt runs: the agent program, and its model and effort, each
 // unset for the program's own default.
@@ -71,32 +63,15 @@ export interface Agent {
   previewing: boolean;
 }
 
-export function useAgent(folder: string | null): Agent {
-  const { state, link, addRuns, know } = useFeed();
-  const [status, setStatus] = useState<Status | null>(null);
+export function useAgent(folder: string | null, read: AgentRead): Agent {
+  const { state, know } = useFeed();
+  const { status } = read;
   const slow = useLate(status === null, LOOKING_GRACE_MS);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, act] = useAction<true>(setFailed);
   const [previewing, open] = useAction<true>(setFailed);
   const picked = typeof state.settings?.agent === "string" ? state.settings.agent : null;
   const settings = (state.settings?.agents ?? {}) as ProgramSettings;
-  const paths = pathsKey(settings);
-
-  useEffect(() => {
-    if (link !== "live") return;
-    let current = true;
-    rpc<Status>("agent/status", folder ? { folder } : {}).then(
-      (read) => {
-        if (!current) return;
-        setStatus(read);
-        addRuns(read.live ? [...read.runs, read.live] : read.runs);
-      },
-      (e: unknown) => current && setFailed(why(e)),
-    );
-    return () => {
-      current = false;
-    };
-  }, [folder, link, paths, addRuns]);
 
   const runs = runsOf(state.runs, status?.folder ?? null);
   const live = Object.values(state.runs).some((run) => isLive(run.state));
@@ -121,7 +96,7 @@ export function useAgent(folder: string | null): Agent {
     blocked: !status || folder ? blocked(status, provider, live, chosen.effort ?? null) : "No project folder is open",
     hushed: status === null && !slow,
     runs,
-    failed,
+    failed: failed ?? read.failed,
     busy: busy !== null,
     running: live,
     pick: {

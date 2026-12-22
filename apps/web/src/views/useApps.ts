@@ -23,6 +23,10 @@ export interface Apps {
   reread: () => void;
 }
 
+// The lists of a folder not read yet, the same arrays each time.
+const NO_APPS: App[] = [];
+const NO_ARCHIVED: ArchivedApp[] = [];
+
 export function useApps(folder: string | null): Apps {
   const { state, link } = useFeed();
   const [read, setRead] = useState<{ folder: string; apps: App[]; archived: ArchivedApp[]; ok: boolean } | null>(null);
@@ -54,8 +58,8 @@ export function useApps(folder: string | null): Apps {
   }, [folder, link, rev, open, asks]);
 
   return {
-    apps: read && read.folder === folder ? read.apps : [],
-    archived: read && read.folder === folder ? read.archived : [],
+    apps: read && read.folder === folder ? read.apps : NO_APPS,
+    archived: read && read.folder === folder ? read.archived : NO_ARCHIVED,
     known: read?.folder === folder && read.ok,
     layout: !read ? "finding" : read.apps.length > 0 ? "apps" : "new",
     reread,

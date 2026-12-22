@@ -3,7 +3,18 @@
 
 import { useState } from "react";
 import { callTool, type Reply } from "../api/client";
-import { missingTool, opens, type App, type Busy, type Mode } from "../state/apps";
+import {
+  caption,
+  missingNote,
+  missingTool,
+  opens,
+  phaseOf,
+  startBlocked,
+  type App,
+  type Busy,
+  type Mode,
+  type Phase,
+} from "../state/apps";
 import { useFeed } from "../state/context";
 import type { SessionStatus } from "../state/feed";
 import { useAction } from "./useAction";
@@ -101,5 +112,34 @@ export function useSession(): SessionControl {
     download,
     stop,
     restart,
+  };
+}
+
+// How one application stands with the session, for its card and its page.
+export interface AppState {
+  // Where its session is; "ready" when the session is another's.
+  phase: Phase;
+  // Whether its session is open, for it to be stopped.
+  open: boolean;
+  // The tool its last start lacked, or null.
+  lacks: string | null;
+  // What to say of it, or null for nothing.
+  says: string | null;
+  // Why it cannot start now, or null when it can.
+  blocked: string | null;
+}
+
+// `on` is the file of the application the session is on, as `onOf` finds it.
+export function appState(control: SessionControl, folder: string, app: App, on: string | null): AppState {
+  const { session, busy, missing, downloading } = control;
+  const mine = app.file === on;
+  const phase = mine ? phaseOf(session, busy) : "ready";
+  const lacks = missing?.folder === folder && missing.file === app.file ? missing.component : null;
+  return {
+    phase,
+    open: mine && session?.open === true,
+    lacks,
+    says: lacks ? missingNote(lacks, downloading) : mine ? caption(phase, session) : null,
+    blocked: downloading ? "A tool is installing" : startBlocked(session, busy),
   };
 }

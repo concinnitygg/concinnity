@@ -1,11 +1,12 @@
-// The menu at the top right of an application's card, of what can be done to
-// the application itself: archive it, out of the way until it is restored, or
-// move its file to the trash, which a dialog asks about first.
+// The menu on an application's card and on its page, of what else can be done
+// with the application: measure its performance, archive it, out of the way
+// until it is restored, or move its file to the trash, which a dialog asks
+// about first.
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { rpc } from "../api/client";
-import type { App } from "../state/apps";
+import { changeBlocked, type App, type Phase } from "../state/apps";
 import { placeMenu, why, type MenuPlace } from "../utils";
 import { useAction } from "../views/useAction";
 import { Modal } from "./Modal";
@@ -13,19 +14,29 @@ import { Modal } from "./Modal";
 // The menu's width, set on it here so it is placed before it is drawn.
 const WIDTH = 200;
 
-// `blocked` says why the application cannot be changed now, or is null when
-// it can. `onChanged` is told once it has been.
+// What measuring says when pointed at.
+const MEASURE_HINT = "Runs its benchmark. The frame report prints where cn runs.";
+
+// `phase` says where the application's session is, which decides whether it
+// can be changed now. `startBlocked` says why it cannot start, or is null when
+// it can, and `onMeasure` starts its benchmark. `onChanged` is told once the
+// application has been archived or trashed.
 export function AppMenu({
   folder,
   app,
-  blocked,
+  phase,
+  startBlocked,
+  onMeasure,
   onChanged,
 }: {
   folder: string;
   app: App;
-  blocked: string | null;
+  phase: Phase;
+  startBlocked: string | null;
+  onMeasure: () => void;
   onChanged: () => void;
 }) {
+  const blocked = changeBlocked(phase);
   const [at, setAt] = useState<MenuPlace | null>(null);
   const [asking, setAsking] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -58,9 +69,10 @@ export function AppMenu({
     };
   }, [open]);
 
-  // The first item takes the focus as the menu opens, so the keyboard can use it.
+  // The first item takes the focus as the menu opens, so the keyboard can use
+  // it, or the menu itself when no item can be used now.
   useEffect(() => {
-    if (open) menu.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    if (open) (menu.current?.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? menu.current)?.focus();
   }, [open]);
 
   const archive = async () => {
@@ -102,9 +114,24 @@ export function AppMenu({
             ref={menu}
             className="card-menu"
             role="menu"
+            tabIndex={-1}
             aria-label={app.name}
             style={{ left: at.left, width: WIDTH, ...at.side }}
           >
+            <button
+              type="button"
+              role="menuitem"
+              className="card-menu-item"
+              title={startBlocked ?? MEASURE_HINT}
+              disabled={startBlocked !== null}
+              onClick={() => {
+                setAt(null);
+                button.current?.focus();
+                onMeasure();
+              }}
+            >
+              Measure performance
+            </button>
             <button
               type="button"
               role="menuitem"

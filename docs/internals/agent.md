@@ -382,10 +382,17 @@ prompt and revision, and draws them in `RunStatus.tsx`:
   run, its setup steps (install, sign in) with what to run for each, and a
   Check again button.
 
-Over the prompt is a card for each application in the project, read again as a
-run writes files, ends or is undone, so one the agent just started gets its
-card at once. A new project has none, and its prompt is in the middle of the
-page.
+Over the home page's prompt is a card for each application in the project,
+read again as a run writes files, ends or is undone, so one the agent just
+started gets its card at once. A new project has none, and its prompt is in the
+middle of the page.
+
+An application's own page (`AppView.tsx`) has the same prompt bar at its foot,
+which names the application. `agent/prompt` takes no application, so the page
+puts a line naming it and its file, as the agents name files, before what the
+person typed (`promptAbout` in `state/agent.ts`). The line and the cards are on the page there, not over the
+bar, under the prompt's text: the folder's latest prompt, whichever page sent
+it.
 
 Steps name files and asset types only. The page never shows a brief, the
 outline, the system text, the plan's JSON or any `.jsonl` text.

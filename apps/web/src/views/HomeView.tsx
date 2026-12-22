@@ -1,101 +1,54 @@
-// The view beside the sidebar. At home: a card for each application in the
-// project, under what went wrong in the session and beside the session and the
-// system, over the prompt at the foot of the page, which asks an agent to build
-// in that project. In a new project, with no application yet, the prompt is in
-// the middle. At an application's address, the one card of that application.
+// The home page, over the prompt: a card for each application in the open
+// folder, under what went wrong in the session, then the folder's archive. A
+// session that is on none of the cards is shown over them, to be stopped. At
+// an address that names an application the folder does not have, it says so
+// in place of the cards.
 
-import { AgentPanel } from "../components/AgentPanel";
 import { AppCards } from "../components/AppCards";
 import { ArchivedApps } from "../components/ArchivedApps";
-import { HostPanel } from "../components/HostPanel";
+import { SessionNotices } from "../components/SessionNotices";
 import { SessionPanel } from "../components/SessionPanel";
-import type { App } from "../state/apps";
-import { useFeed } from "../state/context";
-import { crashOutput, type SessionStatus } from "../state/feed";
+import type { Folder } from "../state/folders";
 import { HOME } from "../state/routes";
 import type { Apps } from "./useApps";
 import type { Captures } from "./useCaptures";
-import { useSession } from "./useSession";
+import type { SessionControl } from "./useSession";
 
 export function HomeView({
   folder,
   listed,
   pictures,
-  onCaptured,
-  only,
+  on,
+  control,
+  missing,
 }: {
-  // The path of the open project folder.
-  folder: string | null;
+  folder: Folder | null;
   listed: Apps;
   pictures: Captures;
-  onCaptured: (key: string, png: string) => void;
-  // The application whose page this is, "missing" when the address names one
-  // the folder does not have, or null at home.
-  only: App | "missing" | null;
+  // The file of the application the session is on, or null.
+  on: string | null;
+  control: SessionControl;
+  // Whether the address names an application the folder does not have.
+  missing: boolean;
 }) {
-  const { state } = useFeed();
-  const { apps, archived, layout, reread } = listed;
-  const control = useSession();
-
+  const { apps, archived, reread } = listed;
   return (
-    <main className={`home is-${layout}`}>
-      <div className="stage">
-        <SessionNotices session={state.session} failed={control.failed} />
-        {only === "missing" ? (
-          <p className="notice notice-warn">
-            There is no app at this address. It may have been renamed, archived or removed.{" "}
-            <a href={HOME}>See all apps</a>
-          </p>
-        ) : (
-          folder && (
-            <AppCards
-              folder={folder}
-              apps={apps}
-              pictures={pictures}
-              onCaptured={onCaptured}
-              only={only?.file ?? null}
-              control={control}
-              onChanged={reread}
-            />
-          )
-        )}
-        {folder && !only && <ArchivedApps folder={folder} archived={archived} onChanged={reread} />}
-      </div>
-      <div className="dock">
-        <AgentPanel folder={folder} onUploaded={reread} />
-      </div>
-      <div className="side">
-        <SessionPanel control={control} />
-        <HostPanel />
-      </div>
-    </main>
-  );
-}
-
-// Why the last session call failed, the errors the session reports, and what
-// it wrote if it crashed.
-function SessionNotices({ session, failed }: { session: SessionStatus | null; failed: string | null }) {
-  const errors = session?.errors ?? [];
-  const output = crashOutput(session);
-  return (
-    <>
-      {failed && <p className="notice notice-error">{failed}</p>}
-      {errors.length > 0 && (
-        <ul className="notice notice-error">
-          {errors.map((e) => (
-            <li key={e.key}>
-              {e.message}
-              {e.count > 1 && <span className="muted"> x{e.count}</span>}
-            </li>
-          ))}
-        </ul>
+    <div className="stage">
+      <SessionNotices session={control.session} failed={control.failed} />
+      {(missing || on === null) && <SessionPanel control={control} />}
+      {missing ? (
+        <p className="notice notice-warn">
+          There is no app at this address. It may have been renamed, archived or removed.{" "}
+          <a href={HOME}>See all apps</a>
+        </p>
+      ) : (
+        folder && (
+          <>
+            <AppCards folder={folder} apps={apps} pictures={pictures} on={on} control={control} onChanged={reread} />
+            <ArchivedApps folder={folder.path} archived={archived} onChanged={reread} />
+          </>
+        )
       )}
-      {output && (
-        <details className="notice notice-error crash-output">
-          <summary>What the session wrote before it crashed</summary>
-          <pre>{output}</pre>
-        </details>
-      )}
-    </>
+    </div>
   );
 }

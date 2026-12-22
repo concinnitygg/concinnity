@@ -1,6 +1,6 @@
-// The machine the server runs on and how the server is doing: the GPU a
-// session renders on, the OS, CPU and memory, then the link and the errors
-// logged.
+// The settings' This computer tab: the machine the server runs on and how the
+// server is doing. The GPU a session renders on, the OS, CPU and memory, then
+// the link and the errors logged.
 
 import type { ReactNode } from "react";
 import { cpuSummary, gpuSummary } from "../host/info";
@@ -21,7 +21,7 @@ export function HostPanel() {
   const errors = errorCount(state.logs);
 
   return (
-    <aside className="host" aria-label="System">
+    <div className="host card">
       <section className="host-gpu">
         {!host ? (
           <div className="host-name muted">Reading the system...</div>
@@ -65,7 +65,7 @@ export function HostPanel() {
           <span className={errors > 0 ? "error" : undefined}>{errors}</span>
         </Row>
       </dl>
-    </aside>
+    </div>
   );
 }
 

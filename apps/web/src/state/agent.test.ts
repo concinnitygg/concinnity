@@ -25,6 +25,8 @@ import {
   type Provider,
   type RunView,
   type TaskView,
+  promptAbout,
+  typedOf,
 } from "./agent";
 
 const run = (id: string, rev: number, more: Partial<RunView> = {}): RunView => ({
@@ -327,5 +329,25 @@ describe("pickedProvider", () => {
     expect(pickedProvider(status, null)?.id).toBe("codex");
     expect(pickedProvider(status, "claude")?.id).toBe("claude");
     expect(pickedProvider(status, "gone")?.id).toBe("claude");
+  });
+});
+
+describe("promptAbout", () => {
+  const ARENA = { name: "Arena", file: "assets/arena.jsonl" };
+
+  it("names the application and its file as the agent names it", () => {
+    expect(promptAbout(ARENA, "add lamps")).toBe("About the app Arena (arena.jsonl): add lamps");
+  });
+
+  it("is shown as typed on the application's page, and after its name elsewhere", () => {
+    const sent = promptAbout(ARENA, "add lamps");
+    expect(typedOf(sent, ARENA)).toBe("add lamps");
+    expect(typedOf(sent)).toBe("Arena: add lamps");
+    expect(typedOf(sent, { name: "Garden", file: "assets/garden.jsonl" })).toBe("Arena: add lamps");
+    expect(typedOf(sent, { ...ARENA, name: "Colosseum" })).toBe("Arena: add lamps");
+  });
+
+  it("gives a prompt about no application whole", () => {
+    expect(typedOf("add lamps", ARENA)).toBe("add lamps");
   });
 });

@@ -82,6 +82,24 @@ export function appOf(session: SessionStatus | null, folder: string | null, apps
   return named.length === 1 ? named[0].file : null;
 }
 
+// The file of the application among `apps`, those in `folder`, that is on: the
+// one being started, else the one the session runs or last ran.
+export function onOf(
+  starting: { folder: string; file: string } | null,
+  session: SessionStatus | null,
+  folder: string | null,
+  apps: App[],
+): string | null {
+  if (starting) return starting.folder === folder ? starting.file : null;
+  return appOf(session, folder, apps);
+}
+
+// Why an application in `phase` cannot be archived or trashed now, or null
+// when it can.
+export function changeBlocked(phase: Phase): string | null {
+  return phase === "ready" || phase === "waiting" || phase === "crashed" ? null : "Stop it first";
+}
+
 // What an application is busy with: a session runs it, or a prompt still going
 // has changed it.
 export type Work = "running" | "changing";

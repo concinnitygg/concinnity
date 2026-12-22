@@ -21,11 +21,15 @@ describe("attention", () => {
   });
 
   it("puts a lost server before the agent", () => {
-    expect(attention("lost", STATUS, "absent")).toMatchObject({ level: "error", tab: null });
+    expect(attention("lost", STATUS, "absent")).toMatchObject({ level: "error", tab: "computer" });
   });
 
   it("points at the agent tab when the picked program cannot run", () => {
     expect(attention("live", STATUS, "absent")).toMatchObject({ level: "warn", tab: "agent" });
     expect(attention("live", { ...STATUS, problem: "no such model" }, null)).toMatchObject({ tab: "agent" });
+  });
+
+  it("says nothing of a folder no prompt can run in", () => {
+    expect(attention("live", { ...STATUS, refusal: "it is read-only" }, null)).toBeNull();
   });
 });
