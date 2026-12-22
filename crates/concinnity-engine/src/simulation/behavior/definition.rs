@@ -171,7 +171,7 @@ pub struct BehaviorQuery {
     /// The name expressions read the result by.
     pub name: String,
     /// Component names an entity must all carry to match. Resolved the same
-    /// way as a behavior's [`scope`](Behavior::scope).
+    /// way as a behavior's [`scope`](#behavior).
     ///
     /// `Camera3D` reaches the player: the camera answers `position`,
     /// `distance` and the spatial expressions from the pose its camera system

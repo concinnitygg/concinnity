@@ -58,8 +58,7 @@ Fix formatting with `cargo fmt --all`.
 
 A change that touches only hand-written Markdown (the pages under `docs/`
 outside the generated ones, the root `.md` files, or the skills under
-`.agents/skills/`) needs none of these. Check
-that its links and anchors resolve instead.
+`.agents/skills/`) needs only the link check: `cargo xtask ci links`.
 
 CI runs clippy, the tests and the doctests on macOS, Linux and Windows. A
 change confined to one platform or backend should also be run on that

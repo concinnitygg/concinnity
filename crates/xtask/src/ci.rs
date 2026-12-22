@@ -7,7 +7,7 @@ use std::path::Path;
 
 use clap::ValueEnum;
 
-use crate::{cmd, docs, manifest};
+use crate::{cmd, docs, links, manifest};
 
 /// One check, named as `cargo xtask ci <step>` takes it. The lane runs them in
 /// this order.
@@ -15,6 +15,8 @@ use crate::{cmd, docs, manifest};
 pub(crate) enum Step {
     /// cargo fmt --check
     Fmt,
+    /// Check the relative links and anchors in the Markdown files
+    Links,
     /// cargo deny check (lane: when a third-party crate or deny.toml changed)
     Deny,
     /// cargo clippy over every target and feature
@@ -112,6 +114,7 @@ fn run_step(root: &Path, step: Step) -> io::Result<()> {
     let cargo = |args: &[&str]| cmd::run(root, "cargo", args);
     match step {
         Step::Fmt => cargo(&["fmt", "--all", "--check"]),
+        Step::Links => links::run(root),
         Step::Deny => cargo(&["deny", "check"]),
         // A warning fails it, here as on CI, whose toolchain turns warnings
         // into errors for every step.

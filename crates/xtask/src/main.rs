@@ -4,6 +4,7 @@ mod bump;
 mod ci;
 mod cmd;
 mod docs;
+mod links;
 mod manifest;
 
 use std::path::{Path, PathBuf};
