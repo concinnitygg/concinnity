@@ -397,6 +397,6 @@ export function blocked(
   if (effort && !provider.efforts.includes(effort)) {
     return `${provider.name} has no effort called ${effort}. Pick another under Advanced in the agent menu.`;
   }
-  if (live) return "A prompt is running";
+  if (live) return "A prompt is running. This one can be sent once it ends.";
   return null;
 }

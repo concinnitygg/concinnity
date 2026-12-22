@@ -48,9 +48,16 @@ export interface Agent {
   // Whether to keep `blocked` unsaid for now: the agent programs are still
   // being looked for, and a quick answer needs no word.
   hushed: boolean;
-  // The folder's runs, newest first.
+  // The folder's runs, newest first, and whether they have been read yet.
   runs: RunView[];
+  known: boolean;
+  // Why the last prompt was not sent, or the agent programs or their settings
+  // not read or kept, or null.
   failed: string | null;
+  // Forget why the last prompt was not sent, as the bar it was in closes.
+  forget: () => void;
+  // Why what was last asked of `run` failed, or null.
+  failedOn: (run: RunView) => string | null;
   busy: boolean;
   // Whether a prompt's run is going on, in any folder.
   running: boolean;
@@ -73,7 +80,12 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
   const slow = useLate(status === null, LOOKING_GRACE_MS);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, act] = useAction<true>(setFailed);
-  const [previewing, open] = useAction<true>(setFailed);
+  // What was asked of a run fails apart from a send, and is shown with that
+  // run alone. Asking anything of a run clears it.
+  const [runFailed, setRunFailed] = useState<{ run: string; why: string } | null>(null);
+  const cleared = () => setRunFailed(null);
+  const [acting, did] = useAction<true>(cleared);
+  const [previewing, open] = useAction<true>(cleared);
   const picked = typeof state.settings?.agent === "string" ? state.settings.agent : null;
   const settings = (state.settings?.agents ?? {}) as ProgramSettings;
 
@@ -88,20 +100,28 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
     know(() => setSettings(values)).catch((e: unknown) => setFailed(why(e)));
   };
 
-  // Call `method`, showing why it failed.
-  const call = (method: string, params: Record<string, unknown>) => act(true, () => rpc(method, params));
+  // Call `method` about `run` as `action`, keeping with the run why that
+  // failed.
+  const ask = async (action: typeof did, run: RunView, method: string, params: Record<string, unknown>) => {
+    await action(true, () =>
+      rpc(method, params).catch((e: unknown) => setRunFailed({ run: run.id, why: why(e) })),
+    );
+  };
+  const call = (run: RunView, method: string, params: Record<string, unknown>) => ask(did, run, method, params);
 
   // Open a task's preview. The run's own buttons stay live meanwhile.
-  const preview = async (run: RunView, task: TaskView): Promise<void> => {
-    await open(true, () => rpc("agent/preview", { folder: run.folder, prompt: run.id, task: task.id }));
-  };
+  const preview = (run: RunView, task: TaskView) =>
+    ask(open, run, "agent/preview", { folder: run.folder, prompt: run.id, task: task.id });
 
   return {
     blocked: !status || folder ? blocked(status, provider, live, chosen.effort ?? null) : "No project folder is open",
     hushed: status === null && !slow,
     runs,
+    known: status !== null,
     failed: failed ?? read.failed,
-    busy: busy !== null,
+    forget: () => setFailed(null),
+    failedOn: (run) => (runFailed?.run === run.id ? runFailed.why : null),
+    busy: busy !== null || acting !== null,
     running: live,
     pick: {
       providers: status?.providers ?? [],
@@ -115,18 +135,20 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
       },
     },
     prompt: (text, on) =>
-      call("agent/prompt", {
-        folder,
-        ...("app" in on ? { app: on.app } : { new: true, starter: on.starter ?? undefined }),
-        text,
-        provider: provider?.id,
-        model: chosen.model,
-        effort: chosen.effort,
-      }),
-    answer: async (run, agent, text) => void (await call("agent/answer", { run: run.id, task: agent.id, text })),
-    stop: async (run) => void (await call("agent/stop", { run: run.id })),
-    undo: async (run) => void (await call("agent/undo", { folder, run: run.id })),
-    dismiss: async (run) => void (await call("agent/dismiss", { folder: run.folder, run: run.id })),
+      act(true, () =>
+        rpc("agent/prompt", {
+          folder,
+          ...("app" in on ? { app: on.app } : { new: true, starter: on.starter ?? undefined }),
+          text,
+          provider: provider?.id,
+          model: chosen.model,
+          effort: chosen.effort,
+        }),
+      ),
+    answer: (run, agent, text) => call(run, "agent/answer", { run: run.id, task: agent.id, text }),
+    stop: (run) => call(run, "agent/stop", { run: run.id }),
+    undo: (run) => call(run, "agent/undo", { folder, run: run.id }),
+    dismiss: (run) => call(run, "agent/dismiss", { folder: run.folder, run: run.id }),
     preview,
     previewing: previewing !== null,
   };

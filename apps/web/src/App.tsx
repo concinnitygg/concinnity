@@ -1,16 +1,15 @@
 // The page: the sidebar beside a header and the view, over the status bar. The
 // header is a breadcrumb: the open folder, which is the folder switcher, then
 // the application whose page is open. The view is the home page or an
-// application's own. An application's page has the prompt that changes it at
-// its foot; the home page has none. There a prompt is asked for, from New or
-// an application's menu, and opens in a dialog over the page. An application's
-// page has an address of its own, and so do the settings, a tab's under it;
-// the settings open in a dialog over whichever page was open.
+// application's own. Neither has the prompt in it: a prompt is asked for, from
+// New, an application's menu or the Change button of its page, and opens in a
+// dialog over the page. An application's page has an address of its own, and
+// so do the settings, a tab's under it; the settings open in a dialog over
+// whichever page was open.
 
 import { useState } from "react";
 import { codeRefused, pageToken } from "./api/token";
 import { RouterProvider, useRouter } from "./router";
-import { AgentPanel } from "./components/AgentPanel";
 import { AskDialog, type Ask } from "./components/AskDialog";
 import { FolderMenu } from "./components/FolderMenu";
 import { SIDEBAR_ID, Sidebar } from "./components/Sidebar";
@@ -62,16 +61,11 @@ function Shell() {
   // The page under the settings dialog: the last one open.
   const [under, setUnder] = useState(HOME);
   const settings = within(path, SETTINGS);
-  // What was asked on the home page of a folder, which holds there alone:
-  // another page or folder drops it, so coming back shows no dialog.
-  const [wanted, setWanted] = useState<{ ask: Ask; folder: string | null } | null>(null);
-  const held = wanted !== null && path === HOME && wanted.folder === at;
-  if (wanted && !held) setWanted(null);
-  const ask = held ? wanted.ask : null;
+  // What was asked on a page of a folder.
+  const [wanted, setWanted] = useState<{ ask: Ask; folder: string | null; path: string } | null>(null);
   // What was typed in a prompt bar and not sent, by what the bar was about.
   const [drafts, setDrafts] = useState<Drafts>({});
   const draft = (key: string, to: Draft | null) => setDrafts((drafts) => withDraft(drafts, key, to));
-  const drawer = useDrawer(SIDEBAR_ID, MENU_BUTTON_ID, settings || ask !== null);
   if (!settings && path !== under) setUnder(path);
   const control = useSession();
   const agents = useAgentStatus(at, settings);
@@ -83,6 +77,20 @@ function Shell() {
   const had = [...listed.apps, ...listed.archived].map((one) => one.file);
   const current = settled ? withoutGone(drafts, at, had) : drafts;
   if (current !== drafts) setDrafts(current);
+  // What was asked holds on its page and folder alone: another drops it, so
+  // coming back shows no dialog. One about an application is dropped with
+  // its draft, once the application is gone, and not while a file is only
+  // being written again.
+  const lost = wanted !== null && wanted.ask !== "new" && settled && !had.includes(wanted.ask.app.file);
+  const held = wanted !== null && wanted.path === path && wanted.folder === at && !lost;
+  // However the dialog goes, why its prompt was not sent goes with it.
+  const drop = () => {
+    setWanted(null);
+    prompt.agent.forget();
+  };
+  if (wanted && !held) drop();
+  const ask = held ? wanted.ask : null;
+  const drawer = useDrawer(SIDEBAR_ID, MENU_BUTTON_ID, settings || ask !== null);
   // The application the session is on, whose picture is taken as it plays.
   const on = onOf(control.starting, control.session, at, listed.apps);
   const playing = listed.apps.find((one) => one.file === on) ?? null;
@@ -110,7 +118,7 @@ function Shell() {
         shown={drawer.shown}
         onNew={() => {
           navigate(HOME);
-          setWanted({ ask: "new", folder: at });
+          setWanted({ ask: "new", folder: at, path: HOME });
         }}
         onClose={drawer.close}
       />
@@ -155,6 +163,7 @@ function Shell() {
                 on={on}
                 control={control}
                 prompt={prompt}
+                onPrompt={() => setWanted({ ask: { app }, folder: at, path })}
                 onChanged={() => {
                   listed.reread();
                   navigate(HOME);
@@ -168,27 +177,15 @@ function Shell() {
                 on={on}
                 control={control}
                 prompt={prompt}
-                onAsk={(ask) => setWanted({ ask, folder: at })}
+                onAsk={(ask) => setWanted({ ask, folder: at, path })}
                 missing={missing}
               />
-            )}
-            {app && (
-              <div className="dock">
-                <AgentPanel
-                  key={`${folder?.id} ${app.file}`}
-                  prompt={prompt}
-                  asking={{ app }}
-                  text={drafts[draftKey(at, app.file)]?.text ?? ""}
-                  onText={(text) => draft(draftKey(at, app.file), { text })}
-                  onSent={() => draft(draftKey(at, app.file), null)}
-                />
-              </div>
             )}
           </main>
         </div>
         <StatusBar />
       </div>
-      {ask && !missing && (
+      {ask && (
         <AskDialog
           // Each thing asked opens afresh.
           key={askKey(at, ask)}
@@ -197,7 +194,7 @@ function Shell() {
           ask={ask}
           draft={drafts[askKey(at, ask)]}
           onDraft={(to) => draft(askKey(at, ask), to)}
-          onClose={() => setWanted(null)}
+          onClose={drop}
         />
       )}
       {settings && (

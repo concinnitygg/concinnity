@@ -77,6 +77,14 @@ function added(extra: string): string {
   return `, with ${extra}`;
 }
 
+// Whether `text` ends with the words of `extra`, in any case, and not with a
+// longer word that ends as it does: "underwater" does not say "water".
+function endsSaying(text: string, extra: string): boolean {
+  const end = text.trimEnd().toLowerCase();
+  const said = extra.toLowerCase();
+  return end.endsWith(said) && !/[\p{L}\p{N}]$/u.test(end.slice(0, end.length - said.length));
+}
+
 // A prompt's text, with the extras that were added to its end as it is,
 // which alone are taken out of it again.
 export interface Told {
@@ -111,7 +119,7 @@ export function retold(told: Told, from: Picked, to: Picked): Told {
   }
   for (const extra of to.extras) {
     if (from.extras.includes(extra)) continue;
-    if (now.trimEnd().toLowerCase().endsWith(extra.toLowerCase())) continue;
+    if (endsSaying(now, extra)) continue;
     now = now.trimEnd() + added(extra);
     kept = [...kept, extra];
   }

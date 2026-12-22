@@ -3,9 +3,9 @@
 // project, picked or dropped onto it, with lines over it for the files on
 // their way and whatever else its page puts there. It names what it is about:
 // the application it changes, or a new one and the starter picked for it.
-// Its text is kept by whoever shows it. Where it is opened on request it can
-// be closed again. Two glints run apart along its border once when the page
-// first loads.
+// Its text is kept by whoever shows it. It takes the cursor as it opens. Where
+// it is shown alone it can be closed by itself. Two glints run apart along its
+// border the first time one is shown.
 
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { App } from "../state/apps";
@@ -14,7 +14,7 @@ import type { Pick } from "../views/useAgent";
 import type { Uploads } from "../views/useUpload";
 import { AgentPicker } from "./AgentPicker";
 
-// Whether the bar has shone since the page loaded, so it shines once only.
+// Whether a bar has shone since the page loaded, so it shines once only.
 let shone = false;
 
 const PROMPT_ID = "prompt";
@@ -35,7 +35,6 @@ export function PromptBar({
   uploads,
   uploadBlocked,
   onClose,
-  eager = false,
   cue,
   children,
 }: {
@@ -61,9 +60,8 @@ export function PromptBar({
   uploadBlocked: string | null;
   // Close it, where it can be closed by itself.
   onClose?: () => void;
-  // Whether it takes the cursor as it opens, and again each time `cue`
-  // changes, as something put text in it.
-  eager?: boolean;
+  // It takes the cursor again each time this changes, as something put text
+  // in it.
   cue?: number;
   // The lines shown over the bar.
   children?: ReactNode;
@@ -79,10 +77,10 @@ export function PromptBar({
   // there.
   useEffect(() => {
     const field = box.current;
-    if (!eager || !field) return;
+    if (!field) return;
     field.focus();
     field.setSelectionRange(field.value.length, field.value.length);
-  }, [eager, cue]);
+  }, [cue]);
 
   const reason = hushed ? null : blocked;
   const canSend = !busy && blocked === null && text.trim() !== "";

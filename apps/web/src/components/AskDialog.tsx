@@ -56,7 +56,6 @@ export function AskDialog({
         onText={(text) => onDraft({ text })}
         onSent={sent}
         onClose={onClose}
-        eager
       />
     </Modal>
   );
@@ -108,7 +107,6 @@ function NewApp({
           text={text}
           onText={(text) => kept({ ...told, text }, picked)}
           onSent={onSent}
-          eager
           cue={cue}
         />
       </div>

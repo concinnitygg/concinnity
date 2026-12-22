@@ -66,6 +66,22 @@ describe("retold", () => {
 });
 
 describe("what is picked", () => {
+  it("adds an extra the prompt only ends a longer word with", () => {
+    const world = starterOf("Explore a world");
+    const dry = { starter: world, extras: [] };
+    const wet = { starter: world, extras: ["water"] };
+    expect(retold({ text: "A city underwater", added: [] }, dry, wet)).toEqual({
+      text: "A city underwater, with water",
+      added: ["water"],
+    });
+    expect(retold({ text: "Un caf\u00e9water", added: [] }, dry, wet)).toEqual({
+      text: "Un caf\u00e9water, with water",
+      added: ["water"],
+    });
+    const own = { text: "A city by the water", added: [] };
+    expect(retold(own, dry, wet)).toEqual(own);
+  });
+
   it("lets go of an extra picked twice", () => {
     expect(toggled(timed, "a timer")).toEqual(race);
   });

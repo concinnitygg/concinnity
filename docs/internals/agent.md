@@ -421,7 +421,8 @@ prompt and revision, and draws them in `RunStatus.tsx`:
   run, its setup steps (install, sign in) with what to run for each, and a
   Check again button.
 
-The home page (`HomeView.tsx`) has no prompt bar of its own. It is the folder's
+No page has the prompt bar in it: it opens in a dialog when asked for. The
+home page (`HomeView.tsx`) is the folder's
 latest prompt, under its text and with a link to the application it is about,
 and then a card for each application in the project, after a first card named
 New. The cards are read again as a run writes files, ends or is undone, so an
@@ -437,24 +438,32 @@ is added at the end, unless the end says it already, and only one added so is
 taken out again. A pick made with the mouse moves the cursor into the bar; one
 made with the keyboard or by touch leaves it on what was pressed. The prompt is
 sent with `new` and the kind's label as `starter`; the extras reach the agents
-in the prompt's text alone. "Change..." in an application's menu opens the bar
-alone in the same dialog, about that application. The dialog closes when asked,
-when the prompt is sent, and when another page or folder opens. With no folder
-open, the dialog asks for one first.
+in the prompt's text alone. "Change..." in an application's menu on its card,
+and the "Change..." button on its page, open the bar alone in the same dialog,
+about that application. The dialog closes when asked, when the prompt is sent,
+when another page or folder opens, and when its application is gone by the
+rule its draft is dropped by (below). With no folder open, the dialog asks for
+one first. While a prompt runs the bar still opens and takes text, and says
+that it can be sent once the running one ends.
 
 What is typed in a prompt bar and not sent is kept (`state/drafts.ts`), by
 folder and by what the bar is about, with what was picked for a new
 application, until it is sent, the application is gone from the folder and its
 archive with no prompt running, or the page is loaded again. So the dialog
-opens with it again, and the bar on an application's page, which shares it with
-that application's "Change...", has it after a visit elsewhere.
+opens with it again, from an application's card or from its page, which share
+it.
 
-An application's own page (`AppView.tsx`) has the prompt bar at its foot,
-which names the application and sends its file as the prompt's `app`. That
-page shows a prompt's line and cards under the prompt's text too
-(`RunSection.tsx`). The prompt it shows is the one going on now, whatever it
-is about, else the latest about that application (`shownRunOf` in
-`state/agent.ts`).
+An application's own page (`AppView.tsx`) is its picture beside its name and
+the buttons that play, restart, stop and change it. Its bar names the
+application and sends its file as the prompt's `app`. Under those the page
+shows a prompt's line and cards under the prompt's text (`RunSection.tsx`),
+where the prompt is followed, answered and stopped with the dialog closed: a
+question is answered on its line, by the answers it offers or the field under
+them. Why a Stop, an answer, an Undo, a Dismiss or a preview failed is said
+under that run's line; why a prompt was not sent is said in the dialog. The
+page scrolls the line into sight when a prompt starts or asks while the page is
+open. The prompt it shows is the one going on now, whatever it is about, else
+the latest about that application (`shownRunOf` in `state/agent.ts`).
 
 Steps name files and asset types only. The page never shows a brief, the
 outline, the system text, the plan's JSON or any `.jsonl` text.
