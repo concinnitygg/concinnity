@@ -77,10 +77,12 @@ each platform builds and the everyday commands.
    cargo xtask ci
    ```
 
-   It checks formatting and lints, runs the tests and doctests, and checks the
-   reference docs, along with `cargo deny` and the web apps when those changed.
+   It checks formatting, lints and Markdown links, runs the tests and doctests,
+   and checks the reference docs, along with `cargo deny` and the web apps when
+   those changed.
    [Building](docs/development/building.md#before-a-change-is-done) lists every
-   step. A change to hand-written Markdown alone only needs its links checked.
+   step. A change to hand-written Markdown alone only needs
+   `cargo xtask ci links`.
 
 ## Commit messages
 

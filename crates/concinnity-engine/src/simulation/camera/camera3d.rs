@@ -21,7 +21,7 @@ use alloc::string::String;
 pub enum FollowDrive {
     /// The controller only writes the speed parameter and the facing; the
     /// character moves by the displacement its animation clips carry (clips
-    /// baked with [`root_motion`](animation.md)). Clips must travel along
+    /// baked with [`root_motion`](#animation)). Clips must travel along
     /// local -Z so the facing yaw and the travel direction agree.
     #[vocab("root_motion")]
     RootMotion,
@@ -37,7 +37,7 @@ pub enum FollowDrive {
 ///
 /// When `follow` is set the camera becomes a third-person orbit camera: the
 /// mouse orbits around what it follows, and WASD steers it (camera-relative).
-/// It follows either a character, a [`SkinnedMesh`](skinned_mesh.md) with a
+/// It follows either a character, a [`SkinnedMesh`](#skinnedmesh) with a
 /// `capsule` named by `target`, or a [Prop](#prop) named by `prop`, which a
 /// [`RollingDrive`](#rollingdrive) on it lets the keys roll. Up is away from
 /// the pull: a [`Planet`](#planet)'s center, or `+Y`.
@@ -52,7 +52,7 @@ pub enum FollowDrive {
 )]
 #[serde(default)]
 pub struct FollowController {
-    /// Name of the followed [`SkinnedMesh`](skinned_mesh.md). It must declare a
+    /// Name of the followed [`SkinnedMesh`](#skinnedmesh). It must declare a
     /// `capsule`.
     pub target: Option<SkinnedMeshHandle>,
     /// Name of the followed [Prop](#prop), in place of a `target`.
@@ -75,7 +75,7 @@ pub struct FollowController {
     /// Character turn rate toward the input heading, in radians per second.
     #[asset(default = 10.0)]
     pub turn_speed: f32,
-    /// Name of the character's [`AnimationGraph`](anim_graph.md) float parameter
+    /// Name of the character's [`AnimationGraph`](#animationgraph) float parameter
     /// that receives the current travel speed in world units per second
     /// (drives a locomotion blendspace). Empty disables parameter writes,
     /// leaving the graph externally driven.

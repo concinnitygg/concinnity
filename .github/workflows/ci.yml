@@ -36,6 +36,9 @@ jobs:
       - name: Run Cargo Fmt
         run: cargo fmt --all --check
 
+      - name: Check Markdown Links
+        run: cargo xtask ci links
+
       - name: Run Cargo Deny
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
