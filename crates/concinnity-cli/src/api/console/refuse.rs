@@ -1,6 +1,6 @@
 //! What a folder the page adds is refused for: one too broad to hold only
-//! games (the home folder, a drive's top folder, a system folder), one inside
-//! or around a folder already listed, which would show the same games twice,
+//! apps (the home folder, a drive's top folder, a system folder), one inside
+//! or around a folder already listed, which would show the same apps twice,
 //! and one the server cannot write to. A folder with other files in it is
 //! fine.
 
@@ -8,7 +8,7 @@ use std::fs::{self, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
-const JUST_FOR_GAMES: &str = "Pick or make a folder just for your games.";
+const JUST_FOR_APPS: &str = "Pick or make a folder just for your apps.";
 
 // The system folders, as paths from the top of the drive: each holds the
 // system's own files, and so do the folders in it.
@@ -70,7 +70,7 @@ const HOME_SYNCED: &[&str] = &[];
 /// with `home` the person's canonical home folder, or `None` when it can.
 pub(super) fn refusal(folder: &Path, home: Option<&Path>, listed: &[PathBuf]) -> Option<String> {
     if let Some(why) = too_broad(folder, home) {
-        return Some(format!("{why} {JUST_FOR_GAMES}"));
+        return Some(format!("{why} {JUST_FOR_APPS}"));
     }
     // A listed folder too broad to add, such as a drive's top folder the
     // server was started in, holds no other back.
@@ -100,6 +100,20 @@ pub(super) fn refusal(folder: &Path, home: Option<&Path>, listed: &[PathBuf]) ->
 ///
 /// What to tell the person when it cannot.
 pub(super) fn writable(folder: &Path) -> Result<(), String> {
+    unwritable(folder).map_or(Ok(()), |why| Err(format!("{why} {JUST_FOR_APPS}")))
+}
+
+/// Why the canonical `folder` is no place to keep apps, with `home` the
+/// person's canonical home folder, or `None` when it is one: it holds more
+/// than apps, or the server cannot write to it.
+pub(super) fn unfit(folder: &Path, home: Option<&Path>) -> Option<String> {
+    too_broad(folder, home)
+        .map(str::to_string)
+        .or_else(|| unwritable(folder))
+}
+
+// Why the server cannot write files into `folder`, or `None` when it can.
+fn unwritable(folder: &Path) -> Option<String> {
     let probe = folder.join(format!(".cn-write-check-{}", std::process::id()));
     match OpenOptions::new().write(true).create_new(true).open(&probe) {
         Ok(file) => {
@@ -107,16 +121,14 @@ pub(super) fn writable(folder: &Path) -> Result<(), String> {
             if let Err(e) = fs::remove_file(&probe) {
                 tracing::warn!("{} was left behind: {e}", probe.display());
             }
-            Ok(())
+            None
         }
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => Err(format!(
-            "Concinnity can't save files in this folder ({e}). {JUST_FOR_GAMES}"
-        )),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => None,
+        Err(e) => Some(format!("Concinnity can't save files in this folder ({e}).")),
     }
 }
 
-// Why `folder` holds more than games, or `None`.
+// Why `folder` holds more than apps, or `None`.
 fn too_broad(folder: &Path, home: Option<&Path>) -> Option<&'static str> {
     let parts = below_top(folder);
     if parts.is_empty() || mounted(folder) {
@@ -204,7 +216,7 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             let dir = TempTree::new();
-            for folder in ["person/games/levels", "person/other", "elsewhere/games"] {
+            for folder in ["person/apps/levels", "person/other", "elsewhere/apps"] {
                 dir.write(&format!("{folder}/app.jsonl"), b"");
             }
             let home = dir.join("person").canonicalize().unwrap();
@@ -224,9 +236,9 @@ mod tests {
     #[test]
     fn a_folder_of_its_own_is_taken() {
         let fixture = Fixture::new();
-        assert_eq!(fixture.refusal("person/games", &[]), None);
+        assert_eq!(fixture.refusal("person/apps", &[]), None);
         assert_eq!(
-            fixture.refusal("person/games", &["person/games", "person/other"]),
+            fixture.refusal("person/apps", &["person/apps", "person/other"]),
             None,
             "listed already, or beside one listed"
         );
@@ -242,21 +254,21 @@ mod tests {
             above.starts_with("This folder holds your home folder."),
             "{above}"
         );
-        assert!(above.ends_with(JUST_FOR_GAMES));
+        assert!(above.ends_with(JUST_FOR_APPS));
     }
 
     #[test]
     fn a_folder_inside_or_around_a_listed_one_is_refused() {
         let fixture = Fixture::new();
-        let inside = fixture.refusal("person/games/levels", &["person/games"]);
+        let inside = fixture.refusal("person/apps/levels", &["person/apps"]);
         assert_eq!(
             inside.unwrap(),
-            "This is inside games, which is already on the list."
+            "This is inside apps, which is already on the list."
         );
-        let around = fixture.refusal("elsewhere", &["elsewhere/games"]);
+        let around = fixture.refusal("elsewhere", &["elsewhere/apps"]);
         assert_eq!(
             around.unwrap(),
-            "This holds games, which is already on the list."
+            "This holds apps, which is already on the list."
         );
     }
 
@@ -265,7 +277,7 @@ mod tests {
     #[test]
     fn a_listed_folder_too_broad_to_add_holds_none_back() {
         let fixture = Fixture::new();
-        assert_eq!(fixture.refusal("person/games", &["person"]), None);
+        assert_eq!(fixture.refusal("person/apps", &["person"]), None);
     }
 
     #[test]
@@ -282,7 +294,7 @@ mod tests {
         assert!(refused.starts_with("This is a system folder."), "{refused}");
         let own = top.join(SYSTEM_FOLDERS[0]);
         assert!(refusal(&own, None, &[]).is_some());
-        assert_eq!(refusal(&own.join("someone/games"), None, &[]), None);
+        assert_eq!(refusal(&own.join("someone/apps"), None, &[]), None);
     }
 
     // iCloud Drive and the cloud drives are the person's own files, though they
@@ -292,9 +304,9 @@ mod tests {
     fn a_cloud_drive_in_the_library_is_taken_and_the_rest_refused() {
         let fixture = Fixture::new();
         for folder in [
-            "Library/Mobile Documents/com~apple~CloudDocs/games",
-            "Library/CloudStorage/Dropbox/games",
-            "Library/Caches/games",
+            "Library/Mobile Documents/com~apple~CloudDocs/apps",
+            "Library/CloudStorage/Dropbox/apps",
+            "Library/Caches/apps",
             "Library/Mobile Documents/com~apple~Pages",
         ] {
             fixture
@@ -304,13 +316,13 @@ mod tests {
         let at = |folder: &str| fixture.refusal(&format!("person/{folder}"), &[]);
         assert_eq!(at("Library/Mobile Documents/com~apple~CloudDocs"), None);
         assert_eq!(
-            at("Library/Mobile Documents/com~apple~CloudDocs/games"),
+            at("Library/Mobile Documents/com~apple~CloudDocs/apps"),
             None
         );
-        assert_eq!(at("Library/CloudStorage/Dropbox/games"), None);
+        assert_eq!(at("Library/CloudStorage/Dropbox/apps"), None);
         for refused in [
             "Library",
-            "Library/Caches/games",
+            "Library/Caches/apps",
             "Library/Mobile Documents/com~apple~Pages",
         ] {
             assert!(
@@ -323,10 +335,17 @@ mod tests {
     #[test]
     fn a_folder_is_writable_once_a_file_can_be_made_in_it() {
         let fixture = Fixture::new();
-        assert_eq!(writable(&fixture.at("person/games")), Ok(()));
-        let left = fs::read_dir(fixture.at("person/games")).unwrap().count();
+        assert_eq!(writable(&fixture.at("person/apps")), Ok(()));
+        let left = fs::read_dir(fixture.at("person/apps")).unwrap().count();
         assert_eq!(left, 1, "the check's file is gone");
-        let file = fixture.at("person/games/levels/app.jsonl");
-        assert!(writable(&file).unwrap_err().ends_with(JUST_FOR_GAMES));
+        let file = fixture.at("person/apps/levels/app.jsonl");
+        assert!(writable(&file).unwrap_err().ends_with(JUST_FOR_APPS));
+        let why = unfit(&file, Some(&fixture.home)).unwrap();
+        assert!(why.starts_with("Concinnity can't save files"), "{why}");
+        assert_eq!(unfit(&fixture.at("person/apps"), Some(&fixture.home)), None);
+        assert_eq!(
+            unfit(&fixture.home, Some(&fixture.home)).unwrap(),
+            "This is your home folder."
+        );
     }
 }

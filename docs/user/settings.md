@@ -39,7 +39,7 @@ sets.
 
 A project's file can set only the keys whose scope below names the project:
 how its apps run and where their files go. Every other key is yours alone. A
-project you cloned can't raise what its agents spend, pick the programs that
+project you cloned can't raise what its agents use, pick the programs that
 run, or install tools on your machine.
 
 - A user-only key in a project's file is ignored. The tool prints a warning that
@@ -91,6 +91,7 @@ the app's own settings menu.
 | `write_gitignore` | boolean | `true` |  | User | Yes | Write a `.gitignore` for the screenshots and export folders when `cn add`, an upload or an agent starts an application in a folder that has none. |
 | `assets_dir` | string, one folder name | Unset: `assets` |  | Project | Yes | The folder at the top of the project that holds its `.jsonl` files and the files they name. Changing it moves no files. |
 | `projects` | array of strings | `[]` |  | User | No | The project folders sessions may open, beside the one the server started in. The page adds and removes them. |
+| `setup_hidden` | boolean | `false` |  | User | No | Whether the setup on the server's page stays closed until it is asked for from the settings: it then neither opens by itself nor says a step is still to do. The page sets it. |
 
 ## Agent
 
@@ -98,7 +99,7 @@ the app's own settings menu.
 | --- | --- | --- | --- | --- | --- | --- |
 | `agents` | object of `{"path", "model", "effort"}` by program id | `{}` |  | User | Yes | Where each agent program is. Leave one empty to look on `PATH` and where its installer puts it. |
 | `agent` | string | Unset: The first one installed and signed in |  | User | No | The id of the agent program the prompt runs, picked in the prompt bar. |
-| `agent_budget_usd` | number | `3.0` |  | User | Yes | The most one prompt's agents may spend together, in US dollars. |
+| `agent_token_limit` | integer, 1 or more | `500000` |  | User | Yes | The most tokens one prompt's agents may use together: what they read afresh and what they write. A prompt that reaches it is stopped. |
 | `agent_workers` | integer, 1 to 4 | `2` |  | User | Yes | How many of a prompt's tasks may run at the same time, each with an agent of its own. |
 
 ## Running apps

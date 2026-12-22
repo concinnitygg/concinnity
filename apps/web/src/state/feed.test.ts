@@ -77,7 +77,7 @@ describe("agent", () => {
     ended: null,
     coordinator: null,
     tasks: [],
-    spend: { usd: 0, estimate: false },
+    spend: { tokens: 0 },
     summary: null,
     decisions: [],
     files: [],

@@ -25,6 +25,8 @@ export interface AgentRead {
   // Why the last read failed, or null.
   failed: string | null;
   recheck: () => void;
+  // Whether a read asked for with `recheck` has yet to answer.
+  checking: boolean;
 }
 
 // `folder` is the path of the open project folder, and `settings` whether the
@@ -34,6 +36,8 @@ export function useAgentStatus(folder: string | null, settings: boolean): AgentR
   const [status, setStatus] = useState<FolderStatus | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [asked, setAsked] = useState(0);
+  // The last `asked` a read has answered.
+  const [answered, setAnswered] = useState(0);
   const paths = pathsKey((state.settings?.agents ?? {}) as ProgramSettings);
 
   useEffect(() => {
@@ -44,14 +48,19 @@ export function useAgentStatus(folder: string | null, settings: boolean): AgentR
         if (!current) return;
         setStatus(read);
         setFailed(null);
+        setAnswered(asked);
         addRuns(read.live ? [...read.runs, read.live] : read.runs);
       },
-      (e: unknown) => current && setFailed(why(e)),
+      (e: unknown) => {
+        if (!current) return;
+        setFailed(why(e));
+        setAnswered(asked);
+      },
     );
     return () => {
       current = false;
     };
   }, [folder, link, paths, settings, asked, addRuns]);
 
-  return { status, failed, recheck: () => setAsked((n) => n + 1) };
+  return { status, failed, recheck: () => setAsked((n) => n + 1), checking: answered !== asked };
 }

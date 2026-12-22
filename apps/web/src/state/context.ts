@@ -9,6 +9,8 @@ export interface ServerInfo {
   folder: string;
   // When it started, in milliseconds since the epoch.
   started: number;
+  // Why that folder is no place to keep apps, or null when it is one.
+  unfit: string | null;
 }
 
 export interface Feed {

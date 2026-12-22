@@ -12,9 +12,11 @@ import { codeRefused, pageToken } from "./api/token";
 import { RouterProvider, useRouter } from "./router";
 import { AskDialog, type Ask } from "./components/AskDialog";
 import { FolderMenu } from "./components/FolderMenu";
+import { SetupDialog } from "./components/SetupDialog";
 import { SIDEBAR_ID, Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { TabIcon } from "./components/TabIcon";
+import { setSettings } from "./api/client";
 import { isLive } from "./state/agent";
 import { onOf, phaseOf } from "./state/apps";
 import { useFeed } from "./state/context";
@@ -23,6 +25,7 @@ import { FeedProvider } from "./state/FeedProvider";
 import { useFolders } from "./state/folderContext";
 import { FolderProvider } from "./state/FolderProvider";
 import { HOME, SETTINGS, appRoute, within } from "./state/routes";
+import { setupHidden, unfinished, type Step } from "./state/setup";
 import { AppView } from "./views/AppView";
 import { HomeView } from "./views/HomeView";
 import { SettingsView } from "./views/SettingsView";
@@ -53,7 +56,7 @@ export default function App() {
 
 function Shell() {
   const { path, navigate } = useRouter();
-  const { link } = useFeed();
+  const { state, link, server, know } = useFeed();
   const folder = useFolders().open;
   const at = folder?.path ?? null;
   const listed = useApps(at);
@@ -69,6 +72,29 @@ function Shell() {
   if (!settings && path !== under) setUnder(path);
   const control = useSession();
   const agents = useAgentStatus(at, settings);
+  // The setup: asked for at a step, or open by itself, on the first step
+  // still to do, while one is and the person has not asked never to see it.
+  // Once open it stays until it is closed, whatever gets done meanwhile, and
+  // a page that closed it does not open it again. Nothing is judged before
+  // the settings, the agent programs and the server are all read.
+  const [wantedSetup, setWantedSetup] = useState<Step | null>(null);
+  const [openedSetup, setOpenedSetup] = useState<Step | null>(null);
+  const [setupClosed, setSetupClosed] = useState(false);
+  const read = state.settings !== null && agents.status !== null && server !== null;
+  const undone = read ? unfinished(agents.status) : [];
+  const needed = undone.length > 0 && !setupHidden(state.settings);
+  if (needed && !setupClosed && openedSetup === null && !settings) setOpenedSetup(undone[0]);
+  const setup = settings ? null : (wantedSetup ?? (setupClosed ? null : openedSetup));
+  // Close it, and with `hide` never open it unasked or say it is unfinished
+  // again. A setting that cannot be kept leaves it closed for this page all
+  // the same.
+  const closeSetup = (hide: boolean) => {
+    setWantedSetup(null);
+    setSetupClosed(true);
+    if (hide) know(() => setSettings({ setup_hidden: true })).catch(() => {});
+  };
+  // What of it is still to do, said while it is closed.
+  const todo = needed && setup === null ? undone : [];
   const prompt = usePrompt(at, agents, listed.reread);
   // A draft about an application the folder no longer has is dropped: one
   // moved to the trash, or undone with its prompt. An archived one may come
@@ -90,7 +116,7 @@ function Shell() {
   };
   if (wanted && !held) drop();
   const ask = held ? wanted.ask : null;
-  const drawer = useDrawer(SIDEBAR_ID, MENU_BUTTON_ID, settings || ask !== null);
+  const drawer = useDrawer(SIDEBAR_ID, MENU_BUTTON_ID, settings || ask !== null || setup !== null);
   // The application the session is on, whose picture is taken as it plays.
   const on = onOf(control.starting, control.session, at, listed.apps);
   const playing = listed.apps.find((one) => one.file === on) ?? null;
@@ -178,14 +204,19 @@ function Shell() {
                 control={control}
                 prompt={prompt}
                 onAsk={(ask) => setWanted({ ask, folder: at, path })}
+                newDraft={drafts[askKey(at, "new")]}
+                onNewDraft={(to) => draft(askKey(at, "new"), to)}
                 missing={missing}
+                left={todo}
+                onSetup={() => setWantedSetup(todo[0] ?? "agent")}
+                onSetupHide={() => closeSetup(true)}
               />
             )}
           </main>
         </div>
         <StatusBar />
       </div>
-      {ask && (
+      {ask && !setup && (
         <AskDialog
           // Each thing asked opens afresh.
           key={askKey(at, ask)}
@@ -202,6 +233,20 @@ function Shell() {
           tab={path.slice(SETTINGS.length + 1) || null}
           agents={agents}
           onClose={() => navigate(route ? under : HOME)}
+          onSetup={() => {
+            navigate(route ? under : HOME);
+            setWantedSetup("agent");
+          }}
+        />
+      )}
+      {setup && (
+        <SetupDialog
+          key={setup}
+          agents={agents}
+          from={setup}
+          first={wantedSetup === null}
+          onLeave={closeSetup}
+          onClose={() => closeSetup(false)}
         />
       )}
     </div>

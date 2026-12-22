@@ -296,7 +296,9 @@ that caused it.
 
 A task fails when its check still fails after its retries, its cook fails, its
 agent exits, its worker cannot be started (the project cannot be noted, its
-claim is refused), or the prompt runs out of budget. Its changes are put back at
+claim is refused), it leaves an area it was to make with an empty index file
+(the check sends that back to the worker as a fix first), or the prompt reaches
+its token limit. Its changes are put back at
 once, that task's alone, so the next task starts from the last good state.
 After a failure no new task starts; the tasks still running finish first, and
 only then does a new coordinator start. The
@@ -332,31 +334,30 @@ first coordinator read and reasoned is not carried over. It calls `plan`
 again: the new tasks replace the ones not run, or an `answer` with no tasks
 ends the prompt failed. A prompt replans at most twice, then fails.
 
-Running out of budget is not planned around: the running task's changes are
+Reaching the token limit is not planned around: the running task's changes are
 put back, the tasks not run are skipped, and the prompt fails at once. What
 the tasks before it did stays, for the prompt's Undo.
 
-## Budget and stopping
+## Token limit and stopping
 
-`agent_budget_usd` in the person's settings (default $3) is per prompt, and a
-project's file cannot set it. Every agent's spend adds up to it. Each agent
-starts with a share of what is left as its own cap: the coordinator all of it,
-as no worker runs beside it, and a worker what is left over the workers that may
-yet run beside it (the free slots or the tasks left, whichever is fewer), in
-whole cents rounded down. A program that caps itself (`--max-budget-usd`) stops
-a turn that would pass it; one that does not, such as Codex, has its turn
-interrupted, then is killed. That is why the coordinator ends once its plan is
-in, rather than waiting idle to be woken: a replan starts a new coordinator,
-capped by what the workers left, where an idle one would still hold the cap it
-started with. No agent starts when less than $0.05 is left; the prompt fails for
-its budget instead.
+`agent_token_limit` in the person's settings (default 500,000) is per prompt,
+and a project's file cannot set it. It counts tokens, not money, as what a
+token costs differs by provider, model and plan. What is counted is the same
+for every provider: the input an agent's model read afresh plus the output it
+wrote. Input read back from a provider's cache is left out, as every turn reads
+the whole conversation again that way and it would swamp the count. Claude Code
+reports usage on each assistant message (`input_tokens`,
+`cache_creation_input_tokens` and `output_tokens`, counted once per message
+id), and its result line's `modelUsage`, summed over models, settles the total
+at the end of each turn, as a message can tell its output short while it
+streams. Codex reports a running total (`thread/tokenUsage/updated`), of which
+the input less the cached input, plus the output, is counted.
 
-The server also sums each spend an agent reports, at the end of each of its
-turns, and fails the prompt and kills its agents once the sum reaches the
-budget. Under a subscription login the spend is an estimate at list price, and
-the page marks it so. Codex reports tokens, not money: its adapter prices them
-from a table of its models' list prices (an unlisted model as the dearest),
-always as an estimate.
+Every agent's count adds up to the limit. The server sums them at each report,
+so in the middle of a turn, and once the sum reaches the limit it fails the
+prompt and kills its agents. No agent has a cap of its own: the workers running
+at once share what is left as they use it. No agent starts when fewer than
+10,000 tokens are left; the prompt fails for its limit instead.
 
 Stop kills every live process of the prompt at once and ends a cook in
 progress. The running task is marked stopped and the tasks not run skipped.
@@ -390,8 +391,14 @@ finished tasks did undoable. What the running task wrote before the server
 stopped was never added to the journal, so Undo leaves it in place; and since
 Undo puts files back only where each still matches what the finished tasks
 left, it refuses when that task changed one of them since, such as `app.jsonl`,
-which gains an `Include` for each new area. A record from before coordinators
-reads as a prompt with no tasks.
+which gains an `Include` for each new area.
+
+Listing the kept runs (in `agent/status`) marks the undoable runs a page
+shows, which are the latest of all and the latest about each application, with
+the files of each that no longer match what it left (`changed_since`), so the
+page offers no Undo that would be refused.
+
+A record from before coordinators reads as a prompt with no tasks.
 
 ## What the page shows
 
@@ -400,15 +407,24 @@ prompt and revision, and draws them in `RunStatus.tsx`:
 
 - One line under the prompt's text: "Planning", then the running task ("Lamps (2
   of 3) in areas/lamps") with its latest step, or "2 tasks at once" with each
-  one's latest step; Stop while live, then the summary, the spend, the files,
-  Undo, and the problems noted elsewhere. A result too long for the line opens
-  to all of it. Closing the line is kept with the prompt's record
-  (`agent/dismiss`), so no page shows it again.
-- With two or more tasks, a row of task cards (`TaskCards.tsx`) over the line:
-  title, a state dot (muted while pending, pulsing while working, red while
-  asking or failed), the areas it writes and its spend. A card opens to its
-  latest steps, said text and changed files. A prompt with one task shows no
-  cards.
+  one's latest step, and Stop.
+- Once the prompt has ended, one quiet line, the same however it ended: how it
+  ended, the files changed, the tokens used ("12.4k tokens") and, of one that
+  went well, its summary. A failure is said in plain words (`failureText`:
+  interrupted, stopped at its token limit, or did not finish), never in red,
+  with Try again, which sends the prompt again about the same application.
+  Undo is offered only while it would work: the server lists each kept run
+  with the files of it that `changed_since`, and the line then says which
+  changed in place of the button. An undo that is refused all the same says
+  why on the line itself, in place of the result. Details opens what the
+  server said in full, the problems noted elsewhere and the task cards.
+  Closing the line is kept with the prompt's record (`agent/dismiss`), so no
+  page shows it again.
+- With two or more tasks, while the prompt runs, a row of task cards
+  (`TaskCards.tsx`) over the line: title, a state dot (muted while pending,
+  pulsing while working, red while asking or failed), the areas it writes and
+  the tokens it used. A card opens to its latest steps, said text and changed
+  files. A prompt with one task shows no cards.
 - A Preview button on each card, or on the line when the prompt has one task,
   while the task has an area in the project.
 - A question from any agent takes the line, with an answer field, naming the
@@ -446,6 +462,42 @@ rule its draft is dropped by (below). With no folder open, the dialog asks for
 one first. While a prompt runs the bar still opens and takes text, and says
 that it can be sent once the running one ends.
 
+While no provider can run a prompt, a setup dialog opens over the page
+(`SetupDialog.tsx`, with `state/setup.ts`). It holds only what is the person's
+own, not a project's: two steps, one at a time, each of which can be skipped.
+One provider that can run is enough, and another that is missing is nothing to
+do. The dialog waits until the settings, `agent/status` and `server/info` are
+all read, so it never opens on a guess, and once open stays until it is closed.
+Neither Escape nor a click outside closes it (`Modal`'s `sticky`); a Skip setup
+button in its head leaves it for this page, so a later start with no provider
+ready opens it again. Beside Skip is a "Don't show this again" box: left with
+that ticked, the page sets the hidden setting `setup_hidden`, and from then on
+the dialog never opens by itself and the home page says nothing of it. The
+first step has a card for each provider with whether it can run; one that is
+ready is picked by pressing it, which sets `agent`, and one that is not shows
+its next setup step with the command to copy and a Check again button. The
+second, which is optional, downloads the shader compiler with the install the
+Tools settings use. Going to another step moves the focus to its heading.
+While no provider is ready, the setup is closed and not hidden, the home page
+shows a small Finish setup card (`FinishSetup.tsx`) that opens the dialog, or
+hides the setup for good as the box does, and Settings has a Run setup again
+button under its tabs, which opens it whatever the setting says.
+
+Where apps are kept is the project's matter, so the setup does not ask. When
+`server/info` says why the folder the server started in is `unfit` to keep
+apps in (the home folder, a drive's top folder, a system folder, or one the
+server cannot write to, found once when first asked), the home page says so in
+one line in place of the prompt for a new application (`FolderNeeded.tsx`),
+with the folder picker and a link to the Folders settings. A folder fit for
+apps shows nothing about folders.
+
+The home page of a folder with no application, and no run to show, has in
+place of its cards what New opens (`NewApp` in `AskDialog.tsx`), on the page
+itself with no box around it: the prompt bar, then the kinds and the extras
+under it, so the text each pick writes stays in view. Once the folder has an
+application, the New card and its dialog are back. It takes no focus by
+itself, so the setup dialog keeps it.
+
 What is typed in a prompt bar and not sent is kept (`state/drafts.ts`), by
 folder and by what the bar is about, with what was picked for a new
 application, until it is sent, the application is gone from the folder and its
@@ -472,7 +524,8 @@ outline, the system text, the plan's JSON or any `.jsonl` text.
 
 A program is a module under `provider/` and an entry in `PROVIDERS`; nothing
 outside `provider/` names one. Its `Provider` says what the page shows (name,
-its setup steps, models, efforts), the environment variables its sign-in
+its setup steps, each with the one command that does it on this machine,
+models, efforts), the environment variables its sign-in
 reads, where it is looked for, how its sign-in is read, which file tools it
 uses, and its `Adapter`, which turns a `Brief` into a `Launch` (arguments and
 first lines), a message into lines and each line it writes into a `Read`
@@ -496,8 +549,8 @@ top, as the journal does.
 
 It must offer streamed turns with later messages into the same context, MCP
 tools over HTTP with a bearer token, a way to turn off everything but those
-tools (or to confine its own file tools to the project), and a spend report or
-token counts to price. A program whose own writes cannot be asked of the
+tools (or to confine its own file tools to the project), and token counts
+that tell fresh input from cached, reported during a turn. A program whose own writes cannot be asked of the
 server uses `Files::Server`. The settings keep each provider's settings under
 its id in `agents`, so a new one adds no setting.
 

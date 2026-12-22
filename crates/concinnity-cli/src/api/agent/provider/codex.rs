@@ -11,9 +11,8 @@
 //! it asks for no approval, so a write of its own fails; any approval it asks
 //! for anyway is declined.
 //!
-//! It reports tokens, not money: the adapter prices them by its model, as an
-//! estimate. It has no budget of its own, so a prompt at its budget interrupts
-//! the turn before killing it.
+//! It reports the tokens its thread has used as a turn goes on. A prompt at
+//! its token limit interrupts the turn before killing it.
 
 use std::collections::VecDeque;
 use std::io;
@@ -25,6 +24,12 @@ use super::{
     Activity, Adapter, Brief, Done, Files, Launch, Provider, Read, SERVER_NAME, Setup, step,
 };
 use crate::api::agent::locate::{self, Login};
+
+// What installs it on this machine.
+#[cfg(target_os = "macos")]
+const INSTALL: &str = "brew install --cask codex";
+#[cfg(not(target_os = "macos"))]
+const INSTALL: &str = "npm install -g @openai/codex";
 
 /// Codex.
 pub(super) const PROVIDER: Provider = Provider {
@@ -41,7 +46,7 @@ pub(super) const PROVIDER: Provider = Provider {
     setup: &[
         Setup {
             title: "Install Codex",
-            how: "npm install -g @openai/codex  (macOS: brew install --cask codex)",
+            how: INSTALL,
             done: Done::Found,
         },
         Setup {
@@ -80,16 +85,6 @@ const OFF: &[&str] = &[
     "memories",
     "goals",
     "hooks",
-];
-
-// Dollars per million tokens, as OpenAI lists them for its API's standard
-// tier (developers.openai.com/api/docs/pricing, December 2026): input, cached
-// input, output. A model not listed is priced as the dearest.
-const PRICES: &[(&str, [f64; 3])] = &[
-    ("gpt-6.3-astra", [8.0, 0.4, 40.0]),
-    ("gpt-6.2-sol", [2.0, 0.1, 10.0]),
-    ("gpt-6.1-terra", [1.0, 0.05, 5.0]),
-    ("gpt-6-luna", [0.1, 0.01, 0.5]),
 ];
 
 // Whether the `codex` at `path` is signed in, and how. It says so on its
@@ -132,8 +127,6 @@ pub(in crate::api::agent) struct Codex {
     // Messages waiting for the thread or for the turn going on, in order.
     held: VecDeque<String>,
     next_id: u64,
-    // The model the thread runs, which prices its tokens.
-    model: Option<String>,
 }
 
 impl Codex {
@@ -147,7 +140,6 @@ impl Codex {
             starting: Vec::new(),
             held: VecDeque::new(),
             next_id: FIRST_TURN,
-            model: None,
         }
     }
 
@@ -208,7 +200,6 @@ impl Codex {
                     return turn_failed(&format!("Codex did not start: {}", message(error)));
                 };
                 let thread = thread.to_string();
-                self.model = result["model"].as_str().map(str::to_string);
                 self.thread = Some(thread);
                 Read {
                     replies: self.next_turn(),
@@ -296,8 +287,7 @@ impl Codex {
             },
             "thread/tokenUsage/updated" => {
                 vec![Activity::Spend {
-                    usd: cost(self.model.as_deref(), &params["tokenUsage"]["total"]),
-                    estimate: true,
+                    tokens: used(&params["tokenUsage"]["total"]),
                 }]
             }
             "error" if params["willRetry"] != true => {
@@ -482,19 +472,11 @@ fn turn_failed(why: &str) -> Read {
     .into()
 }
 
-// What `tokens` cost on `model`, in dollars, at its list price.
-fn cost(model: Option<&str>, tokens: &Value) -> f64 {
-    let count = |field: &str| tokens[field].as_f64().unwrap_or_default();
-    let dearest = PRICES
-        .iter()
-        .map(|(_, price)| *price)
-        .fold([0.0; 3], |a, b| if b[2] > a[2] { b } else { a });
-    let [input, cached, output] = model
-        .and_then(|model| PRICES.iter().find(|(name, _)| *name == model))
-        .map_or(dearest, |(_, price)| *price);
-    let fresh = (count("inputTokens") - count("cachedInputTokens")).max(0.0);
-    (fresh * input + count("cachedInputTokens") * cached + count("outputTokens") * output)
-        / 1_000_000.0
+// The tokens a thread's `total` says it used: its input but for what was
+// read back from the cache, and its output.
+fn used(total: &Value) -> u64 {
+    let count = |field: &str| total[field].as_u64().unwrap_or_default();
+    count("inputTokens").saturating_sub(count("cachedInputTokens")) + count("outputTokens")
 }
 
 #[cfg(test)]
@@ -510,7 +492,6 @@ mod tests {
             system: "be brief".into(),
             tools_url: "http://127.0.0.1:8777/agent".into(),
             token: "t0k".into(),
-            budget_usd: 0.5,
             model: Some("gpt-6.2-sol".into()),
             effort: Some("high".into()),
             folder: PathBuf::from("/p"),
@@ -631,11 +612,8 @@ mod tests {
             [
                 Activity::Step("Writing areas/lamps/lamps.jsonl".into()),
                 Activity::Said("Added a lamp.".into()),
-                // 0.5M fresh at $2, 0.5M cached at $0.1 and 0.1M out at $10.
-                Activity::Spend {
-                    usd: 2.05,
-                    estimate: true
-                },
+                // 0.5M read afresh and 0.1M written.
+                Activity::Spend { tokens: 600_000 },
                 Activity::TurnEnded { error: None },
             ]
         );
@@ -695,13 +673,6 @@ mod tests {
                 error: Some("Codex did not start: model not found".into())
             }]
         );
-    }
-
-    #[test]
-    fn a_model_without_a_price_is_priced_as_the_dearest() {
-        let tokens = json!({ "inputTokens": 1_000_000, "outputTokens": 0 });
-        assert!((cost(Some("gpt-9"), &tokens) - 8.0).abs() < 1e-9);
-        assert!((cost(Some("gpt-6-luna"), &tokens) - 0.1).abs() < 1e-9);
     }
 
     #[test]

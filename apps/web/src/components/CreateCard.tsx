@@ -1,7 +1,8 @@
-// What a new application can start from, over the prompt for it: a tile for
-// each kind, and once one is picked, a row of the extras it can be made with.
-// Pressing a tile or an extra picks it, and pressing one picked lets it go.
-// None has to be: the prompt under them is there from the start.
+// What a new application can start from, under the prompt for it, so what
+// each pick writes there stays in view: a tile for each kind, and once one is
+// picked, a row of the extras it can be made with. Pressing a tile or an
+// extra picks it, and pressing one picked lets it go. None has to be: the
+// prompt over them is there from the start.
 
 import { useRef, type MouseEvent } from "react";
 import { STARTERS, toggled, withStarter, type Picked } from "../state/starters";
@@ -25,13 +26,11 @@ export function CreateCard({
   return (
     <section
       className="createcard"
-      aria-labelledby="createcard-title"
+      aria-label="Places to start"
       onPointerDown={(e) => {
         mouse.current = e.pointerType === "mouse";
       }}
     >
-      <h2 id="createcard-title">What do you want to make?</h2>
-      <p className="muted">Pick a place to start, or say it in your own words.</p>
       <div className="createcard-tiles">
         {STARTERS.map((one) => {
           const on = one === starter;

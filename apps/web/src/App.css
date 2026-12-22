@@ -207,6 +207,16 @@ select:disabled {
   color: var(--text-dim);
 }
 
+/* Read out, and not shown. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .error {
   color: var(--error);
 }
@@ -760,7 +770,7 @@ select:disabled {
   white-space: nowrap;
 }
 
-.folders-games {
+.folders-apps {
   flex-shrink: 0;
   color: var(--text-dim);
   font-size: 12.5px;
@@ -841,7 +851,36 @@ select:disabled {
   box-shadow: none;
 }
 
-/* What a new application starts from, over the prompt for it. */
+/* What New opens, on the page of a folder with no application yet: on the
+   page itself, in no box of its own. */
+.home-new {
+  align-self: center;
+  width: 100%;
+  max-width: 680px;
+  margin-top: min(8dvh, 72px);
+}
+
+.home-new .ask-new {
+  padding: 0;
+}
+
+.ask-new-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ask-new-head h2 {
+  padding-right: 32px;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.home-new .ask-new-head h2 {
+  padding-right: 0;
+}
+
+/* The prompt for a new application, over what it can start from. */
 .ask-new {
   display: flex;
   flex-direction: column;
@@ -884,6 +923,10 @@ select:disabled {
   grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
   gap: 10px;
   margin-top: 14px;
+}
+
+.ask-new .createcard-tiles {
+  margin-top: 0;
 }
 
 .createcard-tile {
@@ -948,6 +991,216 @@ select:disabled {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--text);
+}
+
+/* The first-run setup: one step at a time, its buttons at the foot. */
+.modal.is-setup {
+  width: min(600px, calc(100vw - 32px));
+}
+
+.setup {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+  padding: 28px;
+}
+
+.setup-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.setup-head h1 {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.setup-hide {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.setup-hide + .setup-leave {
+  margin-left: 0;
+}
+
+.setup-leave {
+  margin-left: auto;
+  font-size: 13px;
+}
+
+.setup-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.setup-body h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 20px;
+}
+
+.setup-body h2:focus {
+  outline: none;
+}
+
+.setup-agents {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.setup-agent {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 13px;
+  text-align: left;
+}
+
+button.setup-agent:hover:not(:disabled),
+button.setup-agent.is-picked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.setup-agent-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.setup-command {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.setup-command code {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.setup-command button,
+.setup-recheck {
+  flex-shrink: 0;
+  font-size: 12.5px;
+}
+
+.setup-recheck {
+  align-self: flex-start;
+}
+
+.setup-note {
+  font-size: 13px;
+}
+
+/* A folder that is no place for apps: why, and how to pick another. */
+.folder-needed {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-self: center;
+  width: 100%;
+  max-width: 680px;
+  margin-top: min(8dvh, 72px);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.folder-needed p {
+  margin: 0;
+}
+
+.folder-needed-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  font-size: 13px;
+}
+
+.setup-tool {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.setup-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.setup-foot-space {
+  flex: 1;
+}
+
+.setup-foot button {
+  padding: 8px 16px;
+}
+
+.setup-quiet {
+  border-color: transparent;
+  background: none;
+  color: var(--text-dim);
+}
+
+@media (max-width: 520px), (max-height: 600px) {
+  .setup {
+    gap: 18px;
+    padding: 20px;
+  }
+}
+
+/* A step of the setup still to do, over the home page's cards. */
+.finish-setup {
+  display: flex;
+  align-items: center;
+  align-self: center;
+  gap: 16px;
+  width: 100%;
+  max-width: 760px;
+  padding: 12px 16px;
+}
+
+.finish-setup-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13.5px;
 }
 
 .notice-warn {
@@ -1628,6 +1881,17 @@ button.is-danger:hover:not(:disabled) {
   font-size: 16px;
 }
 
+/* Runs the first-run setup again, at the foot of the list and apart from it. */
+.settings-setup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+  padding: 8px 10px;
+  font-size: 13.5px;
+  text-align: left;
+}
+
 .settings-main {
   display: flex;
   flex: 1;
@@ -2195,17 +2459,49 @@ button.is-danger:hover:not(:disabled) {
   }
 }
 
-.strip.is-failed {
-  border-color: color-mix(in srgb, var(--error) 30%, transparent);
-}
-
-.strip.is-failed .strip-text,
+/* Why a prompt was not sent, said calmly under its bar. */
 p.strip.is-failed {
-  color: var(--error);
+  border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+  color: var(--text);
 }
 
-.strip.is-done .strip-text {
+/* A run that has ended is one quiet line, however it ended. */
+.strip.is-ended .strip-text {
   color: var(--text);
+  /* All of it is read, on a second line where the page is narrow. */
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.strip.is-ended {
+  padding: 7px 8px 7px 14px;
+}
+
+.strip-link {
+  flex-shrink: 0;
+  padding: 3px 6px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.strip-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 6px 6px 0;
+}
+
+.strip-detail p {
+  max-height: 40vh;
+  margin: 0;
+  overflow-y: auto;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .strip-ask,
@@ -2233,25 +2529,6 @@ p.strip.is-failed {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* A result cut to fit, which opens to all the run said. */
-.strip-result {
-  flex: 1;
-  min-width: 0;
-}
-
-.strip-result summary {
-  cursor: pointer;
-}
-
-.strip-result p {
-  max-height: 40vh;
-  margin: 8px 0 0;
-  overflow-y: auto;
-  color: var(--text);
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
 }
 
 .strip-state {

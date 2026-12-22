@@ -716,7 +716,7 @@ impl Agents {
             scope,
             tools_url: self.0.tools_url.clone(),
             passes: Arc::default(),
-            budget_usd: settings.agent_budget_usd,
+            token_limit: settings.agent_token_limit,
             model: picked.model,
             effort: picked.effort,
             workers: usize::from(settings.agent_workers),
@@ -1120,17 +1120,32 @@ fn no_app(app: &str) -> String {
 fn listed(store: &Path, folder: &Path, live: Option<&RunView>) -> Vec<RunView> {
     let dir = project_dir(store, folder);
     let journal = Journal::at(dir.clone());
-    History::at(dir)
+    let assets = assets_of(folder).ok();
+    let mut runs: Vec<RunView> = History::at(dir)
         .recent(LISTED)
         .into_iter()
         // The live prompt, kept as it goes, is shown as it is now instead.
         .filter(|run| live.is_none_or(|live| live.id != run.id))
-        .map(|mut run| {
-            run.undoable = run.undoable && journal.has(&run.id);
-            run.note_previews(folder);
-            run
-        })
-        .collect()
+        .collect();
+    // The applications whose latest run is passed, from the newest back.
+    let mut passed: Vec<&Option<String>> = Vec::new();
+    for run in runs.iter_mut().rev() {
+        run.undoable = run.undoable && journal.has(&run.id);
+        // Said with the run, so the page offers no undo that would be
+        // refused: of the runs a page shows alone, which are the latest of
+        // all and the latest about each application, as the rest are not
+        // worth reading their files for.
+        let latest = !passed.contains(&&run.app);
+        run.changed_since = match &assets {
+            Some(assets) if latest && run.undoable && !run.dismissed => {
+                journal.stale(&run.id, assets)
+            }
+            _ => Vec::new(),
+        };
+        run.note_previews(folder);
+        passed.push(&run.app);
+    }
+    runs
 }
 
 // The provider a prompt runs: the one `named`, else the first whose program
@@ -1555,11 +1570,11 @@ mod tests {
         run.view()
     }
 
-    // What agents spend and how many run is the person's say alone.
+    // What agents use and how many run is the person's say alone.
     #[test]
     fn a_projects_file_changes_nothing_for_agents() {
         let fixture = fixture();
-        let file = r#"{"agent_workers":3,"agent_budget_usd":500}"#;
+        let file = r#"{"agent_workers":3,"agent_token_limit":9000000}"#;
         fixture.project.write(".concinnity/settings.json", file);
         let asked = json!({ "folder": fixture.project.path().to_string_lossy() });
         let status = call(&fixture.agents, "agent/status", &asked).unwrap();
@@ -1938,7 +1953,7 @@ mv STORE/token.part STORE/$role
 read message
 if [ $role = coordinator ]; then
   while [ ! -f STORE/planned ]; do sleep 0.05; done
-  echo '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}'
+  echo '{"type":"result","subtype":"success","is_error":false,"modelUsage":{"m":{"inputTokens":100,"outputTokens":0}}}'
 fi
 while read more; do :; done
 "#;

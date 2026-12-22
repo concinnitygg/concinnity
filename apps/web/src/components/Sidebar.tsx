@@ -4,7 +4,7 @@
 // or the agent needs attention, and it opens the tab that deals with it.
 
 import { useRouter } from "../router";
-import type { AgentStatus } from "../state/agent";
+import { namedAgent, type AgentStatus } from "../state/agent";
 import { workOf, type App } from "../state/apps";
 import { attention } from "../state/attention";
 import { useFeed } from "../state/context";
@@ -49,8 +49,7 @@ export function Sidebar({
   const { state, link } = useFeed();
   const { path } = useRouter();
   const settings = within(path, SETTINGS);
-  const picked = typeof state.settings?.agent === "string" ? state.settings.agent : null;
-  const trouble = attention(link, status, picked);
+  const trouble = attention(link, status, namedAgent(state.settings));
   const work = workOf(state.session, state.runs, folder?.path ?? null, apps);
 
   return (

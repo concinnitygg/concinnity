@@ -7,6 +7,7 @@ import { rpc, setSettings } from "../api/client";
 import {
   blocked,
   isLive,
+  namedAgent,
   pickedProvider,
   runsOf,
   withSetting,
@@ -67,6 +68,8 @@ export interface Agent {
   answer: (run: RunView, agent: TaskView, text: string) => Promise<void>;
   stop: (run: RunView) => Promise<void>;
   undo: (run: RunView) => Promise<void>;
+  // Send `run`'s prompt again, about `on`.
+  retry: (run: RunView, on: PromptOn) => Promise<void>;
   // Close a finished run's line for good.
   dismiss: (run: RunView) => Promise<void>;
   preview: (run: RunView, task: TaskView) => Promise<void>;
@@ -86,7 +89,7 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
   const cleared = () => setRunFailed(null);
   const [acting, did] = useAction<true>(cleared);
   const [previewing, open] = useAction<true>(cleared);
-  const picked = typeof state.settings?.agent === "string" ? state.settings.agent : null;
+  const picked = namedAgent(state.settings);
   const settings = (state.settings?.agents ?? {}) as ProgramSettings;
 
   const runs = runsOf(state.runs, status?.folder ?? null);
@@ -108,6 +111,16 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
     );
   };
   const call = (run: RunView, method: string, params: Record<string, unknown>) => ask(did, run, method, params);
+
+  // What sends the prompt `text` about `on` with the program picked.
+  const sent = (text: string, on: PromptOn) => ({
+    folder,
+    ...("app" in on ? { app: on.app } : { new: true, starter: on.starter ?? undefined }),
+    text,
+    provider: provider?.id,
+    model: chosen.model,
+    effort: chosen.effort,
+  });
 
   // Open a task's preview. The run's own buttons stay live meanwhile.
   const preview = (run: RunView, task: TaskView) =>
@@ -134,17 +147,8 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
         if (provider) keep({ agents: withSetting(settings, provider.id, "effort", effort) });
       },
     },
-    prompt: (text, on) =>
-      act(true, () =>
-        rpc("agent/prompt", {
-          folder,
-          ...("app" in on ? { app: on.app } : { new: true, starter: on.starter ?? undefined }),
-          text,
-          provider: provider?.id,
-          model: chosen.model,
-          effort: chosen.effort,
-        }),
-      ),
+    prompt: (text, on) => act(true, () => rpc("agent/prompt", sent(text, on))),
+    retry: (run, on) => call(run, "agent/prompt", sent(run.prompt, on)),
     answer: (run, agent, text) => call(run, "agent/answer", { run: run.id, task: agent.id, text }),
     stop: (run) => call(run, "agent/stop", { run: run.id }),
     undo: (run) => call(run, "agent/undo", { folder, run: run.id }),

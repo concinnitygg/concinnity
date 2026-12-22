@@ -113,8 +113,13 @@ function FieldInput({
       );
     case "port":
       return <NumberInput key={key} {...number} min={1} max={PORTS} step={1} accepts={wholeTo(PORTS)} />;
-    case "usd":
-      return <NumberInput key={key} {...number} min={0.01} step={0.5} accepts={aboveZero} />;
+    case "tokens":
+      return (
+        <span className="field-limit">
+          <NumberInput key={key} {...number} min={1} max={MOST} step={1} accepts={wholeTo(MOST)} />
+          tokens
+        </span>
+      );
     case "limit":
       return (
         <span className="field-limit">
@@ -248,8 +253,6 @@ function Programs({
 
 // Whether a number is whole and from 1 to `most`.
 const wholeTo = (most: number) => (n: number) => Number.isInteger(n) && n >= 1 && n <= most;
-
-const aboveZero = (n: number) => Number.isFinite(n) && n > 0;
 
 // A number `accepts` takes, sent once the person leaves the field. One that may
 // be `unset` shows what that means, and clearing it unsets it.

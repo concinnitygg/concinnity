@@ -75,7 +75,7 @@ fn shape(kind: FieldKind) -> Value {
     match kind {
         FieldKind::Flag | FieldKind::Switch => json!({ "type": "boolean" }),
         FieldKind::Port => json!({ "type": "integer", "minimum": 0, "maximum": u16::MAX }),
-        FieldKind::Usd => json!({ "type": "number", "exclusiveMinimum": 0 }),
+        FieldKind::Tokens => json!({ "type": "integer", "minimum": 1 }),
         FieldKind::Count { most } => json!({ "type": "integer", "minimum": 1, "maximum": most }),
         FieldKind::Limit { .. } => {
             json!({ "type": "integer", "minimum": 1, "maximum": u32::MAX })

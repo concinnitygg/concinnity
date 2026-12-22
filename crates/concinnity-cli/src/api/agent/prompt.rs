@@ -45,7 +45,7 @@ pub(in crate::api) struct RunView {
     /// Its tasks in the order they run.
     #[serde(default)]
     pub(super) tasks: Vec<TaskView>,
-    /// What all its agents have cost.
+    /// What all its agents have used.
     pub(super) spend: Spend,
     pub(super) summary: Option<String>,
     /// What its agents noted for later prompts.
@@ -58,6 +58,10 @@ pub(in crate::api) struct RunView {
     pub(super) error: Option<String>,
     /// Whether its changes can be put back.
     pub(super) undoable: bool,
+    /// The files it changed that changed again since, so its undo would be
+    /// refused: read as the page lists it, and never kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) changed_since: Vec<String>,
     /// Whether the user closed its line once it ended, so the page does not
     /// show it again.
     #[serde(default)]
@@ -275,8 +279,7 @@ impl Prompt {
         let spend = std::iter::once(self.coordinator.view()).chain(&tasks).fold(
             Spend::default(),
             |all, agent| Spend {
-                usd: all.usd + agent.spend.usd,
-                estimate: all.estimate || agent.spend.estimate,
+                tokens: all.tokens + agent.spend.tokens,
             },
         );
         let checked = tasks
@@ -301,6 +304,7 @@ impl Prompt {
             others: self.others.clone(),
             error: self.error.clone(),
             undoable: self.undoable,
+            changed_since: Vec::new(),
             dismissed: false,
             elsewhere: checked.map_or_default(|t| t.elsewhere.clone()),
             elsewhere_count: checked.map_or(0, |t| t.elsewhere_count),
@@ -339,13 +343,13 @@ impl Prompt {
         }
     }
 
-    /// What all its agents have cost so far.
-    pub(super) fn spent(&self) -> f64 {
+    /// The tokens all its agents have used so far.
+    pub(super) fn spent(&self) -> u64 {
         let working = self.working.iter().map(Run::view);
         std::iter::once(self.coordinator.view())
             .chain(&self.past)
             .chain(working)
-            .map(|agent| agent.spend.usd)
+            .map(|agent| agent.spend.tokens)
             .sum()
     }
 
@@ -838,7 +842,7 @@ mod tests {
         let mut prompt = prompt();
         prompt.take_tasks(vec![task("Market"), task("Lamps")]);
         prompt.next_task(|_| true);
-        prompt.fail("the prompt reached its budget".into());
+        prompt.fail("the prompt reached its token limit".into());
         let view = prompt.view();
         assert_eq!(view.state, State::Failed);
         assert_eq!(view.tasks[0].state, State::Failed);
@@ -849,26 +853,22 @@ mod tests {
     #[test]
     fn its_spend_adds_up_every_agent() {
         let mut prompt = prompt();
-        prompt.coordinator.fold(Activity::Spend {
-            usd: 0.25,
-            estimate: false,
-        });
+        prompt.coordinator.fold(Activity::Spend { tokens: 250 });
         prompt.take_tasks(vec![task("Market")]);
         prompt.next_task(|_| true);
-        prompt.worker("7.1").unwrap().fold(Activity::Spend {
-            usd: 0.5,
-            estimate: true,
-        });
-        let spend = prompt.view().spend;
-        assert!((spend.usd - 0.75).abs() < f64::EPSILON);
-        assert!(spend.estimate);
+        prompt
+            .worker("7.1")
+            .unwrap()
+            .fold(Activity::Spend { tokens: 500 });
+        assert_eq!(prompt.view().spend.tokens, 750);
+        assert_eq!(prompt.spent(), 750);
     }
 
     #[test]
     fn an_older_record_without_tasks_still_reads() {
         let old = r#"{"id":"3","folder":"/p","prompt":"add","state":"done","rev":4,"started":1,
             "ended":2,"steps":["Writing a.jsonl"],"said":null,"asked":null,
-            "spend":{"usd":0.1,"estimate":true},"summary":"Added.","decisions":[],
+            "spend":{"tokens":100},"summary":"Added.","decisions":[],
             "files":[],"error":null,"undoable":true,"claim":{"areas":[],"files":[]}}"#;
         let view: RunView = serde_json::from_str(old).unwrap();
         assert!(view.coordinator.is_none() && view.tasks.is_empty());

@@ -2,7 +2,7 @@
 // all projects or for one, a category at a time from the list beside it. The
 // page adds two tabs of its own: Folders, for the list of project folders, and
 // This computer, for the machine the server runs on and how the server is
-// doing.
+// doing. Under the list, a button runs the first-run setup again.
 
 import { useState } from "react";
 import { FieldRow } from "../components/FieldRow";
@@ -33,10 +33,13 @@ export function SettingsView({
   tab: opening,
   agents,
   onClose,
+  onSetup,
 }: {
   tab: string | null;
   agents: AgentRead;
   onClose: () => void;
+  // Close the settings and open the setup.
+  onSetup: () => void;
 }) {
   const { state } = useFeed();
   const folders = state.projects ?? [];
@@ -86,6 +89,10 @@ export function SettingsView({
       <div className="settings-side">
         <h1>Settings</h1>
         <Tabs tabs={tabs} tab={tab} onTab={setPicked} />
+        <button type="button" className="settings-setup" onClick={onSetup}>
+          <TabIcon tab="setup" />
+          Run setup again
+        </button>
       </div>
       <div className="settings-main">
         <header className="settings-head">

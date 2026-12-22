@@ -91,11 +91,11 @@
       "default": null,
       "description": "The id of the agent program the prompt runs, picked in the prompt bar. Ignored in a project's file."
     },
-    "agent_budget_usd": {
-      "type": "number",
-      "exclusiveMinimum": 0,
-      "default": 3.0,
-      "description": "The most one prompt's agents may spend together, in US dollars. Ignored in a project's file."
+    "agent_token_limit": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 500000,
+      "description": "The most tokens one prompt's agents may use together: what they read afresh and what they write. A prompt that reaches it is stopped. Ignored in a project's file."
     },
     "agent_workers": {
       "type": "integer",
@@ -212,6 +212,11 @@
       },
       "default": [],
       "description": "The project folders sessions may open, beside the one the server started in. The page adds and removes them. Ignored in a project's file."
+    },
+    "setup_hidden": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether the setup on the server's page stays closed until it is asked for from the settings: it then neither opens by itself nor says a step is still to do. The page sets it. Ignored in a project's file."
     }
   }
 }

@@ -82,7 +82,8 @@ pub(super) struct Provider {
 pub(super) struct Setup {
     /// What the step is, such as `Install Codex`.
     pub(super) title: &'static str,
-    /// What the user runs for it, or where they go.
+    /// The one command the user runs for it on this machine, which the page
+    /// offers to copy.
     pub(super) how: &'static str,
     /// What shows it done.
     pub(super) done: Done,
@@ -118,8 +119,6 @@ pub(super) struct Brief {
     /// Where it reaches the server's tools, and the token it presents there.
     pub(super) tools_url: String,
     pub(super) token: String,
-    /// What it may spend, where the program caps itself.
-    pub(super) budget_usd: f64,
     pub(super) model: Option<String>,
     /// How hard it thinks, one of its provider's efforts.
     pub(super) effort: Option<String>,
@@ -161,8 +160,9 @@ pub(super) enum Activity {
     Step(String),
     /// Text the agent said.
     Said(String),
-    /// What the run has cost so far.
-    Spend { usd: f64, estimate: bool },
+    /// The tokens its program has used so far, from its start: those read
+    /// afresh and those written, without input read back from its cache.
+    Spend { tokens: u64 },
     /// A turn ended, with `error` when it failed.
     TurnEnded { error: Option<String> },
     /// It was let write the project's file at this path, as the project names
@@ -207,8 +207,8 @@ pub(super) trait Adapter: Send {
     /// The lines that answer its `request`: allowed, or refused for
     /// `refusal`.
     fn permit(&mut self, request: &str, refusal: Option<&str>) -> Vec<String>;
-    /// The lines that end the turn going on, for a program that does not stop
-    /// at its own budget.
+    /// The lines that end the turn going on, for a program that has such a
+    /// line, sent before it is killed.
     fn interrupt(&mut self) -> Vec<String>;
 }
 

@@ -20,6 +20,12 @@ use super::{
 use crate::api::agent::locate::{self, Login};
 use crate::api::agent::tools::Role;
 
+// What installs it on this machine.
+#[cfg(windows)]
+const INSTALL: &str = "irm https://claude.ai/install.ps1 | iex";
+#[cfg(not(windows))]
+const INSTALL: &str = "curl -fsSL https://claude.ai/install.sh | bash";
+
 /// Claude Code.
 pub(super) const PROVIDER: Provider = Provider {
     id: "claude",
@@ -35,7 +41,7 @@ pub(super) const PROVIDER: Provider = Provider {
     setup: &[
         Setup {
             title: "Install Claude Code",
-            how: "curl -fsSL https://claude.ai/install.sh | bash  (Windows: irm https://claude.ai/install.ps1 | iex)",
+            how: INSTALL,
             done: Done::Found,
         },
         Setup {
@@ -99,8 +105,15 @@ const SETTINGS: &str = "settings.json";
 /// Claude Code's adapter, for a run in `folder`.
 pub(in crate::api::agent) struct Claude {
     folder: PathBuf,
-    // Whether its spend is an estimate, as under a subscription login.
-    estimate: bool,
+    // The tokens it used in the turns that have ended, as each turn's result
+    // says, and in the turn going on, from each message as it comes. A
+    // message tells its output short while it is still being written, so the
+    // result's count is the one kept.
+    settled: u64,
+    turn: u64,
+    // The last message counted: one comes as several lines, each with all it
+    // used.
+    counted: Option<String>,
     // The input of each tool it asks to run, by its request, which an
     // allowed answer sends back.
     asking: Vec<(String, Value)>,
@@ -110,7 +123,9 @@ impl Claude {
     pub(in crate::api::agent) fn new(folder: &Path) -> Self {
         Self {
             folder: folder.to_path_buf(),
-            estimate: false,
+            settled: 0,
+            turn: 0,
+            counted: None,
             asking: Vec::new(),
         }
     }
@@ -136,13 +151,45 @@ impl Claude {
         read
     }
 
-    // A turn's `result` line: what it cost, and how it ended.
-    fn result(&self, line: &Value) -> Vec<Activity> {
+    // What an `assistant` line adds to the tokens used, when it is the first
+    // line of its message.
+    fn used(&mut self, message: &Value) -> Option<Activity> {
+        let id = message["id"].as_str()?;
+        if self.counted.as_deref() == Some(id) {
+            return None;
+        }
+        self.counted = Some(id.to_string());
+        let usage = &message["usage"];
+        self.turn += [
+            "input_tokens",
+            "cache_creation_input_tokens",
+            "output_tokens",
+        ]
+        .iter()
+        .filter_map(|field| usage[*field].as_u64())
+        .sum::<u64>();
+        Some(Activity::Spend {
+            tokens: self.settled + self.turn,
+        })
+    }
+
+    // A turn's `result` line: what the program has used since it started, by
+    // each model it ran, and how the turn ended.
+    fn result(&mut self, line: &Value) -> Vec<Activity> {
         let mut read = Vec::new();
-        if let Some(usd) = line["total_cost_usd"].as_f64() {
+        if let Some(models) = line["modelUsage"].as_object() {
+            let all: u64 = models
+                .values()
+                .flat_map(|model| {
+                    ["inputTokens", "cacheCreationInputTokens", "outputTokens"]
+                        .iter()
+                        .filter_map(|field| model[*field].as_u64())
+                })
+                .sum();
+            self.settled = all.max(self.settled + self.turn);
+            self.turn = 0;
             read.push(Activity::Spend {
-                usd,
-                estimate: self.estimate,
+                tokens: self.settled,
             });
         }
         let subtype = line["subtype"].as_str().unwrap_or_default();
@@ -195,9 +242,6 @@ impl Adapter for Claude {
             args.push(flag.into());
             args.push(file.into());
         }
-        args.push("--max-budget-usd".into());
-        // In whole cents, rounded down, so the cap never passes what is left.
-        args.push(format!("{:.2}", (brief.budget_usd * 100.0).floor() / 100.0).into());
         if let Some(model) = &brief.model {
             args.push("--model".into());
             args.push(model.into());
@@ -222,7 +266,7 @@ impl Adapter for Claude {
         ]
     }
 
-    // It stops at its own budget, and a stop kills it.
+    // It has no line that ends a turn: a stop kills it.
     fn interrupt(&mut self) -> Vec<String> {
         Vec::new()
     }
@@ -276,17 +320,18 @@ impl Claude {
     // What any other line it wrote says it did.
     fn activities(&mut self, line: &Value) -> Vec<Activity> {
         match (line["type"].as_str(), line["subtype"].as_str()) {
-            (Some("system"), Some("init")) => {
-                self.estimate = line["apiKeySource"] == "none";
-                Vec::new()
-            }
             (Some("system"), Some("permission_denied")) => {
                 let tool = line["tool_name"].as_str().unwrap_or("a tool");
                 vec![Activity::Step(format!("Refused {tool}"))]
             }
-            (Some("assistant"), _) => line["message"]["content"]
-                .as_array()
-                .map_or_else(Vec::new, |content| self.content(content)),
+            (Some("assistant"), _) => {
+                let message = &line["message"];
+                let mut read: Vec<Activity> = self.used(message).into_iter().collect();
+                if let Some(content) = message["content"].as_array() {
+                    read.extend(self.content(content));
+                }
+                read
+            }
             (Some("result"), _) => self.result(line),
             (Some("rate_limit_event"), _) => match line["rate_limit_info"]["status"].as_str() {
                 Some("allowed") | None => Vec::new(),
@@ -376,7 +421,6 @@ fn denied() -> Vec<String> {
 // Why a turn whose result is `subtype` failed.
 fn turn_error(subtype: &str, line: &Value) -> String {
     match subtype {
-        "error_max_budget_usd" => "the prompt reached its budget".to_string(),
         "error_max_turns" => "the agent took too many turns".to_string(),
         _ => line["result"]
             .as_str()
@@ -419,12 +463,11 @@ mod tests {
 
     // Lines as Claude Code 2.1.347 wrote them, trimmed to the fields read.
     const INIT: &str = r#"{"type":"system","subtype":"init","tools":["Edit","Glob","Grep","Read","Write"],"apiKeySource":"none","permissionMode":"default"}"#;
-    const WRITE: &str = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":""},{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"/p/hi.jsonl","content":"[]"}}]}}"#;
-    const SAID: &str = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Added a lamp.\n"}]}}"#;
-    const DOCS: &str = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t2","name":"mcp__concinnity__docs","input":{"topics":["PointLight"]}}]}}"#;
+    const WRITE: &str = r#"{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"thinking","thinking":""},{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"/p/hi.jsonl","content":"[]"}}],"usage":{"input_tokens":2,"cache_creation_input_tokens":4620,"cache_read_input_tokens":4534,"output_tokens":17}}}"#;
+    const SAID: &str = r#"{"type":"assistant","message":{"id":"m3","role":"assistant","content":[{"type":"text","text":"Added a lamp.\n"}],"usage":{"input_tokens":2,"cache_creation_input_tokens":148,"cache_read_input_tokens":9154,"output_tokens":4}}}"#;
+    const DOCS: &str = r#"{"type":"assistant","message":{"id":"m1","role":"assistant","usage":{"input_tokens":2,"cache_creation_input_tokens":4620,"cache_read_input_tokens":4534,"output_tokens":17},"content":[{"type":"tool_use","id":"t2","name":"mcp__concinnity__docs","input":{"topics":["PointLight"]}}]}}"#;
     const DENIED: &str = r#"{"type":"system","subtype":"permission_denied","tool_name":"Write","tool_use_id":"t3","decision_reason":"no approval surface"}"#;
-    const RESULT: &str = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.0008883,"num_turns":2,"result":"done"}"#;
-    const BUDGET: &str = r#"{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":0.21}"#;
+    const RESULT: &str = r#"{"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"done","modelUsage":{"claude-haiku-5-5":{"inputTokens":4,"outputTokens":83,"cacheReadInputTokens":13688,"cacheCreationInputTokens":4768}}}"#;
     const LIMITED: &str = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}"#;
     const ALLOWED: &str = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}"#;
     const ASKS: &str = r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"/p/a.jsonl","content":"[]\n"},"tool_use_id":"t4"}}"#;
@@ -439,7 +482,6 @@ mod tests {
             system: "be brief".into(),
             tools_url: "http://127.0.0.1:8777/agent".into(),
             token: "t0k".into(),
-            budget_usd: 0.5,
             model: Some("haiku".into()),
             effort: Some("high".into()),
             folder: PathBuf::from("/p"),
@@ -456,26 +498,23 @@ mod tests {
         assert_eq!(
             read,
             [
+                // Each message is counted once, at its first line, without
+                // what it read back from the cache.
+                Activity::Spend { tokens: 4639 },
                 Activity::Step("Writing hi.jsonl".into()),
                 Activity::Step("Reading the docs for PointLight".into()),
+                Activity::Spend { tokens: 4793 },
                 Activity::Said("Added a lamp.".into()),
-                Activity::Spend {
-                    usd: 0.000_888_3,
-                    estimate: true
-                },
+                // The result has the output the messages told short.
+                Activity::Spend { tokens: 4855 },
                 Activity::TurnEnded { error: None },
             ]
         );
-    }
-
-    #[test]
-    fn a_turn_over_budget_ends_with_why() {
-        let read = claude().read(BUDGET).activities;
+        // A later turn's messages add to what the result settled.
+        let next = SAID.replace("m3", "m4");
         assert_eq!(
-            read.last(),
-            Some(&Activity::TurnEnded {
-                error: Some("the prompt reached its budget".into())
-            })
+            claude.read(&next).activities[0],
+            Activity::Spend { tokens: 5009 }
         );
     }
 
@@ -566,7 +605,6 @@ mod tests {
         assert_eq!(after(&args, "--permission-prompts"), ["host"]);
         assert_eq!(after(&args, "--permission-prompt-tool"), ["stdio"]);
         assert_eq!(after(&args, "--tools"), ["Read,Write,Edit,Glob,Grep"]);
-        assert_eq!(after(&args, "--max-budget-usd"), ["0.50"]);
         assert_eq!(after(&args, "--model"), ["haiku"]);
         assert_eq!(after(&args, "--effort"), ["high"]);
         let settings = json_at(after(&args, "--settings")[0]);
