@@ -15,7 +15,6 @@ import {
   resultLine,
   runningTasks,
   showsCards,
-  typedOf,
   type RunView,
   type TaskView,
 } from "../state/agent";
@@ -99,7 +98,7 @@ function Line({
   const preview = task && <PreviewButton task={task} previews={previews} />;
   if (isLive(run.state)) {
     return (
-      <div className={`strip is-${run.state}`} role="status" aria-label={typedOf(run.prompt)}>
+      <div className={`strip is-${run.state}`} role="status" aria-label={run.prompt}>
         <span className="strip-pulse" aria-hidden="true" />
         <span className="strip-state">{liveLine(run)}</span>
         <span className="strip-text">{liveStep(run)}</span>
@@ -111,7 +110,7 @@ function Line({
     );
   }
   return (
-    <div className={`strip is-${run.state}`} role="status" aria-label={typedOf(run.prompt)}>
+    <div className={`strip is-${run.state}`} role="status" aria-label={run.prompt}>
       <Result run={run} />
       {preview}
       {run.undoable && (
@@ -170,7 +169,7 @@ function Ask({
     if (text.trim()) onAnswer(text.trim());
   };
   return (
-    <div className="strip strip-ask is-asking" aria-label={typedOf(run.prompt)}>
+    <div className="strip strip-ask is-asking" aria-label={run.prompt}>
       <div className="strip-row">
         <span className="strip-pulse" aria-hidden="true" />
         <span className="strip-question">

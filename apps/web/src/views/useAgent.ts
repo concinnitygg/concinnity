@@ -51,7 +51,7 @@ export interface Agent {
   // Whether a prompt's run is going on, in any folder.
   running: boolean;
   pick: Pick;
-  prompt: (text: string) => Promise<boolean>;
+  prompt: (text: string, app?: string) => Promise<boolean>;
   // Answer the question `agent` asked: the coordinator's or a task's.
   answer: (run: RunView, agent: TaskView, text: string) => Promise<void>;
   stop: (run: RunView) => Promise<void>;
@@ -110,9 +110,10 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
         if (provider) keep({ agents: withSetting(settings, provider.id, "effort", effort) });
       },
     },
-    prompt: (text) =>
+    prompt: (text, app) =>
       call("agent/prompt", {
         folder,
+        app,
         text,
         provider: provider?.id,
         model: chosen.model,

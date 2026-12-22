@@ -6,6 +6,7 @@
 // when the page first loads.
 
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { draftDropped } from "../state/agent";
 import type { App } from "../state/apps";
 import { PROMPT_ID } from "../state/routes";
 import { accept, tally } from "../state/upload";
@@ -21,6 +22,7 @@ const LAST_GLINT = "glint-right";
 
 export function PromptBar({
   about,
+  subject,
   pick,
   blocked,
   hushed,
@@ -32,6 +34,8 @@ export function PromptBar({
 }: {
   // The application the prompt changes, or null for the folder at large.
   about: App | null;
+  // What tells that application from every other, in any folder, or null.
+  subject: string | null;
   // What the prompt runs.
   pick: Pick;
   // Why nothing can be sent now, or null.
@@ -49,13 +53,11 @@ export function PromptBar({
   children?: ReactNode;
 }) {
   const [text, setText] = useState("");
-  // What was typed for one application is not sent about another. It is kept
-  // through the home page, and when its application goes away.
-  const subject = about?.file ?? null;
-  const [typedFor, setTypedFor] = useState(subject);
-  if (subject !== null && subject !== typedFor) {
-    setTypedFor(subject);
-    if (typedFor !== null) setText("");
+  // Where the text was last edited: an application's page, or home.
+  const [editedOn, setEditedOn] = useState(subject);
+  if (draftDropped(editedOn, subject)) {
+    setEditedOn(subject);
+    setText("");
   }
   const [dragging, setDragging] = useState(false);
   const [shine, setShine] = useState(() => !shone);
@@ -119,7 +121,10 @@ export function PromptBar({
           placeholder={about ? "Describe what to change" : "Describe what to build or change"}
           rows={1}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            setEditedOn(subject);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();

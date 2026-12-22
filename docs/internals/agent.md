@@ -403,11 +403,12 @@ started gets its card at once. A new project has none, and its prompt is in the
 middle of the page.
 
 An application's own page (`AppView.tsx`) has the same prompt bar at its foot,
-which names the application. `agent/prompt` takes no application, so the page
-puts a line naming it and its file, as the agents name files, before what the
-person typed (`promptAbout` in `state/agent.ts`). The line and the cards are on the page there, not over the
-bar, under the prompt's text: the folder's latest prompt, whichever page sent
-it.
+which names the application and sends its file as the prompt's `app`. That
+page shows a prompt's line and cards under the prompt's text, in the page
+itself, not over the bar. The prompt it shows is the one going on now,
+whatever it is about, else the latest about that application (`shownRunOf` in
+`state/agent.ts`). Text typed on one application's page is dropped when
+another's opens; text typed at home is kept.
 
 Steps name files and asset types only. The page never shows a brief, the
 outline, the system text, the plan's JSON or any `.jsonl` text.
