@@ -18,6 +18,7 @@ use crate::api::transport::tools::descriptor;
 use crate::api::verb::{Access, Args, Kind, Tool, optional};
 use crate::api::verbs::render::check_window_size;
 use crate::authoring::slashed;
+use crate::command::DATA_EXTENSION;
 use crate::demo;
 use crate::project::previews_of;
 use crate::session::{SessionSpec, Source};
@@ -277,8 +278,13 @@ pub(super) fn asked(args: Args, defaults: &Defaults, status: &Reporter) -> Resul
         _ => return Err("session-open: 'width' and 'height' go together".to_string()),
     };
     let bench = args.bench.unwrap_or(false);
+    // A full path is only ever a known project's own preview; the demo has
+    // none.
     if let Some(file) = &args.file
         && !relative(file)
+        && !known
+            .as_deref()
+            .is_some_and(|project| staged(project, file))
     {
         return Err(leaves(file));
     }
@@ -375,18 +381,25 @@ fn project(asked: Option<&Path>, defaults: &Defaults) -> Result<PathBuf, String>
     Ok(project)
 }
 
-// A file named relative to `project`, which neither its path nor a link on it
-// leaves, or one of the worlds the tools keep to preview an agent's work in
-// it, by its full path.
-fn in_project(project: &Path, file: PathBuf) -> Result<PathBuf, String> {
+// Whether `file` is, by its full path, one of the worlds the tools keep to
+// preview an agent's work in `project`: a `.jsonl` file directly in the
+// project's own preview folder, which no link leads out of it.
+fn staged(project: &Path, file: &Path) -> bool {
     let previews = previews_of(project);
-    if file.is_absolute()
+    file.is_absolute()
         && file.parent() == Some(&previews)
+        && file.extension().is_some_and(|ext| ext == DATA_EXTENSION)
         && crate::project::previews_stay(project, &previews).is_ok()
-        && let (Ok(kept), Ok(real)) = (previews.canonicalize(), file.canonicalize())
-        && real.is_file()
-        && real.starts_with(kept)
-    {
+        && matches!(
+            (previews.canonicalize(), file.canonicalize()),
+            (Ok(kept), Ok(real)) if real.is_file() && real.starts_with(&kept)
+        )
+}
+
+// A file named relative to `project`, which neither its path nor a link on it
+// leaves, or one of the worlds [`staged`] for it, by its full path.
+fn in_project(project: &Path, file: PathBuf) -> Result<PathBuf, String> {
+    if staged(project, &file) {
         return Ok(file);
     }
     if !project.join(&file).is_file() {
@@ -636,34 +649,50 @@ mod tests {
     }
 
     // A world the tools keep to preview a project's work is opened by its
-    // full path; no other absolute path is, another project's preview
-    // included.
+    // full path, asked for as a session is; no other absolute path is, another
+    // project's preview included, and the demo has none.
     #[test]
     fn only_the_projects_own_preview_is_opened_by_its_full_path() {
         let tree = TempTree::new();
-        let (project, other) = (tree.join("known"), tree.join("other"));
-        let stage = |project: &Path| {
+        let (project, other) = (tree.join("known"), tree.join("unknown"));
+        // There before its previews are, which are kept by where it really is.
+        for folder in [&project, &other] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let stage = |project: &Path, name: &str| {
             let folder = previews_of(project);
             std::fs::create_dir_all(&folder).unwrap();
-            let file = folder.join("lamps.jsonl");
+            let file = folder.join(name);
             std::fs::write(&file, b"").unwrap();
             file
         };
-        let (own, theirs) = (stage(&project), stage(&other));
-        let outside = tree.write("outside.jsonl", b"");
+        let own = stage(&project, "lamps.jsonl");
+        let open = |file: &Path, more: Value| {
+            let mut arguments = json!({ "project": "known", "file": file });
+            arguments
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            open_in(&tree, arguments)
+        };
 
-        assert_eq!(in_project(&project, own.clone()), Ok(own));
-        for file in [theirs, outside] {
-            let refused = in_project(&project, file).expect_err("not this project's preview");
-            assert!(refused.contains("leaves it"), "{refused}");
-        }
+        let spec = open(&own, json!({})).expect("the project's own preview");
+        assert_eq!(spec.source, Source::File(own.clone()));
+        let refused = |file: &Path| {
+            let why = open(file, json!({})).expect_err("not this project's preview");
+            assert!(why.contains("leaves it"), "{}: {why}", file.display());
+        };
+        refused(&stage(&other, "lamps.jsonl"));
+        refused(&stage(&project, "notes.txt"));
+        refused(&tree.write("outside.jsonl", b""));
         #[cfg(unix)]
         {
             let linked = previews_of(&project).join("linked.jsonl");
             std::os::unix::fs::symlink(tree.join("outside.jsonl"), &linked).unwrap();
-            let refused = in_project(&project, linked).expect_err("a link out");
-            assert!(refused.contains("leaves it"), "{refused}");
+            refused(&linked);
         }
+        let demo = open_in(&tree, json!({ "demo": true, "file": own }));
+        assert!(demo.expect_err("the demo's").contains("leaves it"));
     }
 
     #[test]
