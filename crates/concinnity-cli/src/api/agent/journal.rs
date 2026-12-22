@@ -606,6 +606,7 @@ impl Journal {
 
     /// Note that run `run`'s prompt last ran at `at`.
     #[cfg(test)]
+    #[cfg(unix)]
     pub(super) fn alive_at(&self, run: &str, at: u128) {
         write_json(&self.alive_path(run), &at).unwrap();
     }
