@@ -113,11 +113,11 @@ describe("states", () => {
 });
 
 describe("askingAgent", () => {
-  it("finds the question that waits, the coordinator's or a task's", () => {
+  it("finds the agent the run names, the coordinator or a task, whichever else asks", () => {
     const asked = { question: "Which?", choices: [] };
-    const fromTask = run("1", 1, { state: "asking", tasks: [task("1.1", "Lamps", { state: "asking", asked })] });
-    expect(askingAgent(fromTask)?.title).toBe("Lamps");
-    const fromCoordinator = run("2", 1, { state: "asking", coordinator: task("2", "Planning", { asked }) });
+    const tasks = ["Lamps", "Stalls"].map((title, i) => task(`1.${i + 1}`, title, { state: "asking", asked }));
+    expect(askingAgent(run("1", 1, { state: "asking", tasks, asker: "1.2" }))?.title).toBe("Stalls");
+    const fromCoordinator = run("2", 1, { state: "asking", coordinator: task("2", "Planning", { asked }), asker: "2" });
     expect(askingAgent(fromCoordinator)?.asked).toEqual(asked);
     expect(askingAgent(run("3", 1))).toBeNull();
   });

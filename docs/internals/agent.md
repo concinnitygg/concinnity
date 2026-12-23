@@ -147,7 +147,8 @@ which Settings walks them through.
 
 `ask` ends the agent's turn; the user's answer arrives as its next message, so
 no tool call waits on a person. A question from either agent takes the page's
-line.
+line. When several wait, the page shows the one asked first (`RunView`'s
+`asker`) until it is answered.
 
 ## The plan
 

@@ -475,11 +475,7 @@ impl Drive<'_> {
         };
         match (who, told) {
             (Who::Coordinator, Told::Planned(plan)) => self.prompt.planned(plan),
-            (who, Told::Asked(question)) => {
-                if let Some(run) = self.prompt.run_of(&who) {
-                    run.ask(question);
-                }
-            }
+            (who, Told::Asked(question)) => self.prompt.ask(&who, question),
             (Who::Worker(id), Told::Done { summary, decisions }) => {
                 if let Some(run) = self.prompt.worker(&id) {
                     run.done(summary, decisions);
@@ -688,7 +684,7 @@ impl Drive<'_> {
         })
     }
 
-    // The user answered a question waiting: that of `to`, or the first one.
+    // The user answered a question waiting: that of `to`, or the one shown.
     // The prompt keeps it for any coordinator that plans again.
     fn answer(&mut self, to: Option<String>, text: &str) {
         let Some(asking) = self.prompt.asking() else {
