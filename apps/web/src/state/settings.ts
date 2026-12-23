@@ -49,6 +49,8 @@ export interface Tab {
 export interface Described {
   // The file they are kept in, or null when there is nowhere to keep them.
   path: string | null;
+  // That file as a person reads it, the home folder as `~`.
+  shown: string | null;
   tabs: Tab[];
   fields: Field[];
   values: Record<string, unknown>;
