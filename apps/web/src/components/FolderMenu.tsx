@@ -2,11 +2,13 @@
 // folder with its parent folder beside it, a way to add one through the system's
 // folder dialog, and a way to the Folders settings.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useRouter } from "../router";
 import { useFolders } from "../state/folderContext";
 import type { Folder } from "../state/folders";
 import { useAddFolder } from "../views/useAddFolder";
+import { useDismiss } from "../views/useDismiss";
+import { Caret } from "./Caret";
 import { PathBox } from "./PathBox";
 
 export const MANAGE_FOLDERS = "/settings/folders";
@@ -15,26 +17,13 @@ export function FolderMenu() {
   const { folders, open, choose } = useFolders();
   const { navigate } = useRouter();
   const [shown, setShown] = useState(false);
-  const adding = useAddFolder(() => setShown(false));
+  const close = useCallback(() => setShown(false), []);
+  const adding = useAddFolder(close);
   const box = useRef<HTMLDivElement>(null);
 
-  // A click outside or Escape closes it, unless the folder picker is open, so
-  // why a folder was refused shows here once it closes.
-  useEffect(() => {
-    if (!shown || adding.busy) return;
-    const away = (e: PointerEvent) => {
-      if (!box.current?.contains(e.target as Node)) setShown(false);
-    };
-    const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setShown(false);
-    };
-    document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [shown, adding.busy]);
+  // While the folder picker is open the menu stays, so why a folder was refused
+  // shows here once it closes.
+  useDismiss(box, shown && !adding.busy, close);
 
   const toggle = () => {
     if (shown) adding.stop();
@@ -131,14 +120,6 @@ export function FolderIcon() {
         strokeWidth="1.3"
         strokeLinejoin="round"
       />
-    </svg>
-  );
-}
-
-function Caret() {
-  return (
-    <svg className="folder-menu-caret" viewBox="0 0 10 6" width="9" height="6" aria-hidden="true">
-      <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
     </svg>
   );
 }

@@ -1,6 +1,6 @@
 // The page: the sidebar beside a header and the view, over the status bar. The
-// header is a breadcrumb: the open folder, which is the folder switcher, then
-// the application whose page is open. The view is the home page, the one a new
+// header is a breadcrumb: the open folder, then the application whose page is
+// open, each a switcher to the others. The view is the home page, the one a new
 // application is asked for on, or an application's own. The last two hold the
 // prompt at their bottom, and a prompt sent for a new application leads to that
 // one's page. Each has an address of its own, and so do the settings, a tab's
@@ -9,12 +9,12 @@
 import { useEffect, useRef, useState } from "react";
 import { codeRefused, pageToken } from "./api/token";
 import { RouterProvider, useRouter } from "./router";
+import { AppPicker } from "./components/AppPicker";
 import { FolderMenu } from "./components/FolderMenu";
 import { PromptDock, type Asking } from "./components/PromptDock";
 import { SetupDialog } from "./components/SetupDialog";
-import { SIDEBAR_ID, Sidebar } from "./components/Sidebar";
+import { SIDEBAR_BUTTON_ID, SIDEBAR_ID, Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
-import { TabIcon } from "./components/TabIcon";
 import { setSettings } from "./api/client";
 import { earlierRuns, goneRunOf, isLive, ownRunOf, shownRun, shownRunOf } from "./state/agent";
 import { onOf, phaseOf, placesKey } from "./state/apps";
@@ -33,16 +33,14 @@ import { SettingsView } from "./views/SettingsView";
 import { useAgentStatus } from "./views/useAgentStatus";
 import { useApps } from "./views/useApps";
 import { pictureKey, useCaptures } from "./views/useCaptures";
-import { useDrawer } from "./views/useDrawer";
 import { usePictures } from "./views/usePictures";
 import { usePrompt } from "./views/usePrompt";
 import { useSession } from "./views/useSession";
+import { useSidebar } from "./views/useSidebar";
 import { useTheme } from "./views/useTheme";
 import "./App.css";
 import "./styles/run.css";
 import "./styles/wizard.css";
-
-const MENU_BUTTON_ID = "menu-button";
 
 export default function App() {
   if (!pageToken()) return <Locked />;
@@ -122,13 +120,11 @@ function Shell() {
     led.current = sent.run;
     if (path === sent.from && open === sent.folder) navigate(appPath(sent.folder, made));
   }, [sent, made, settings, path, open, navigate]);
-  const drawer = useDrawer(SIDEBAR_ID, MENU_BUTTON_ID, settings || setup !== null);
   // The application the session is on, whose picture is taken as it plays.
   const on = onOf(control.starting, control.session, at, listed.apps);
   const playing = listed.apps.find((one) => one.file === on) ?? null;
   useCaptures(at ?? "", playing, phaseOf(control.session, control.busy), control.session, captured);
   useTheme();
-  if (link === "unauthorized") return <Locked />;
 
   // An application's page is the open folder's. Under the settings, where
   // another folder may have been opened, another's gives way to home.
@@ -136,6 +132,12 @@ function Shell() {
   const asked = appRoute(page);
   const route = asked && asked.folder === folder?.id ? asked : null;
   const app = route ? (listed.apps.find((one) => one.file === route.file) ?? null) : null;
+  // While the folders or the applications are not read yet the page is taken to
+  // be the one its address names, so the sidebar does not come and go.
+  const inApp = app !== null || (state.projects === null ? asked !== null : route !== null && !listed.known);
+  const sidebar = useSidebar(SIDEBAR_ID, SIDEBAR_BUTTON_ID, inApp, settings || setup !== null);
+  if (link === "unauthorized") return <Locked />;
+
   // The run its page shows. One that started the application stands in for it
   // while the application is not listed, before it is and after it went.
   const runOf = app ? shownRunOf : listed.known ? goneRunOf : ownRunOf;
@@ -179,41 +181,25 @@ function Shell() {
 
   return (
     <div className="app">
-      <Sidebar
-        folder={folder}
-        status={agents.status}
-        apps={listed.apps}
-        known={listed.known}
-        pictures={pictures}
-        on={app?.file ?? null}
-        shown={drawer.shown}
-        onNew={askNew}
-        onClose={drawer.close}
-      />
-      <div className="app-rest" inert={drawer.shown}>
+      <Sidebar view={sidebar} status={agents.status} folder={at} app={app} inApp={inApp} />
+      <div className="app-rest" inert={sidebar.drawer}>
         <div className="page">
-          <header className="topbar">
-            <button
-              type="button"
-              className="menu-button"
-              aria-label="Menu"
-              aria-expanded={drawer.shown}
-              aria-controls={SIDEBAR_ID}
-              id={MENU_BUTTON_ID}
-              onClick={drawer.toggle}
-            >
-              <TabIcon tab="menu" />
-            </button>
+          <header className={`topbar${sidebar.docked ? "" : " is-alone"}`}>
             <nav className="crumbs" aria-label="Breadcrumb">
               <FolderMenu />
-              {(app || page === NEW) && (
+              {folder && (!route || app || listed.tried) && (
                 <>
                   <span className="crumbs-sep" aria-hidden="true">
                     /
                   </span>
-                  <span className="crumbs-app" aria-current="page" title={app?.name}>
-                    {app?.name ?? "New app"}
-                  </span>
+                  <AppPicker
+                    folder={folder}
+                    apps={listed.apps}
+                    pictures={pictures}
+                    open={app}
+                    making={making || (route !== null && run !== null && isLive(run.state))}
+                    onNew={askNew}
+                  />
                 </>
               )}
             </nav>

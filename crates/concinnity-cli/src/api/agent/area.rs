@@ -39,7 +39,7 @@ pub(super) fn valid_name(name: &str) -> bool {
 
 /// The area the project's file at `path` is in, by its name. On a system
 /// whose file names ignore case, so does this.
-pub(super) fn area_of(path: &str) -> Option<String> {
+pub(in crate::api) fn area_of(path: &str) -> Option<String> {
     let rest = in_areas(path)?;
     let (name, file) = rest.split_once('/')?;
     if name.is_empty() || file.is_empty() {

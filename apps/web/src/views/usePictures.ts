@@ -1,10 +1,10 @@
 // A picture for each application of a folder that has one: one the page took
 // since it loaded, else the one the server keeps, which is the preview the
 // application names or one taken on an earlier visit. Held once for the cards,
-// the sidebar and an application's page alike. The server's is read again for
-// an application whose picture comes from somewhere new, and a picture goes
-// with its application: one that leaves the folder takes its picture along, so
-// a new one at the same file starts without.
+// the header's app menu and an application's page alike. The server's is read
+// again for an application whose picture comes from somewhere new, and a picture
+// goes with its application: one that leaves the folder takes its picture along,
+// so a new one at the same file starts without.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { rpc } from "../api/client";

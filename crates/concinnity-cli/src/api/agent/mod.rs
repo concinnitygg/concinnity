@@ -85,6 +85,7 @@ use scope::Scope;
 use sessions::Sessions;
 use tools::{AgentCalls, Runs, Told};
 
+pub(in crate::api) use area::area_of;
 pub(in crate::api) use check::capped;
 pub(in crate::api) use journal::hex;
 

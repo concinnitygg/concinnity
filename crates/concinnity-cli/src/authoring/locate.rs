@@ -230,6 +230,18 @@ pub(super) fn includes(file: &Path, root: &Path) -> HashSet<PathBuf> {
 ///
 /// When the file cannot be read, or a line of it is no entry.
 pub(crate) fn sourced(path: &Path, root: Option<&Path>) -> std::io::Result<Vec<SourcedEntry>> {
+    Ok(sourced_and_broken(path, root)?.0)
+}
+
+/// [`sourced`], with each line that does not resolve beside the entries.
+///
+/// # Errors
+///
+/// Those of [`sourced`].
+pub(crate) fn sourced_and_broken(
+    path: &Path,
+    root: Option<&Path>,
+) -> std::io::Result<(Vec<SourcedEntry>, Vec<BrokenLine>)> {
     let text = std::fs::read_to_string(path)?;
     let lines = parse_world_lines(&text).map_err(|e| {
         std::io::Error::new(
@@ -237,7 +249,7 @@ pub(crate) fn sourced(path: &Path, root: Option<&Path>) -> std::io::Result<Vec<S
             format!("{}: {e}", path.display()),
         )
     })?;
-    Ok(with_includes_lenient(lines, Some(path), root).0)
+    Ok(with_includes_lenient(lines, Some(path), root))
 }
 
 #[cfg(test)]

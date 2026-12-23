@@ -17,8 +17,8 @@ const PATHS: Record<string, string> = {
   // A cog.
   settings:
     "M6.9 3.4L7.1 1.8L8.9 1.8L9.1 3.4L10.5 4L11.7 2.9L13.1 4.3L12 5.5L12.6 6.9L14.2 7.1L14.2 8.9L12.6 9.1L12 10.5L13.1 11.7L11.7 13.1L10.5 12L9.1 12.6L8.9 14.2L7.1 14.2L6.9 12.6L5.5 12L4.3 13.1L2.9 11.7L4 10.5L3.4 9.1L1.8 8.9L1.8 7.1L3.4 6.9L4 5.5L2.9 4.3L4.3 2.9L5.5 4zM8 10a2 2 0 1 0 0-4a2 2 0 0 0 0 4z",
-  // Three bars.
-  menu: "M2.5 4.5h11M2.5 8h11M2.5 11.5h11",
+  // A window with a bar at its side.
+  sidebar: "M4 3h8a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM5 5.8v4.4",
   // A screen on a stand.
   computer: "M2 3h12v8H2zM6 14h4M8 11v3",
   // A flag.

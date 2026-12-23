@@ -289,6 +289,7 @@ impl Methods for Console {
             "projects/pick" => self.pick_project(),
             "projects/remove" => self.remove_project(params),
             "apps/list" => apps::list(&self.projects, params),
+            "apps/assets" => apps::assets(&self.projects, params),
             "apps/preview" => apps::preview(&self.projects, params),
             "apps/delete" => apps::delete(&self.projects, &self.agents, params, apps::to_trash),
             "apps/archive" => apps::archive(&self.projects, &self.agents, params),
