@@ -1,3 +1,5 @@
+use std::num::NonZeroU32;
+
 use concinnity_core::platform::Platform;
 use concinnity_engine::launch::{GRAPHICS_API_VALUES, WINDOW_MODE_VALUES};
 use concinnity_testing::TempTree;
@@ -156,16 +158,24 @@ fn a_setting_that_can_be_unset_says_what_that_means() {
 }
 
 #[test]
-fn a_check_takes_blanks_as_unset_and_refuses_a_token_limit_of_nothing() {
+fn a_check_takes_blanks_as_unset() {
     let mut settings = load(
-        r#"{"agent":" ","export_dir":"","agents":{"codex":{"path":"","model":" ","effort":""}},"agent_token_limit":5000}"#,
+        r#"{"agent":" ","export_dir":"","agents":{"codex":{"path":"","model":" ","effort":""}}}"#,
     )
     .unwrap();
     settings.check().unwrap();
     assert_eq!((&settings.agent, &settings.export_dir), (&None, &None));
     assert_eq!(settings.agent_settings("codex"), AgentSettings::default());
-    settings.agent_token_limit = 0;
-    assert!(settings.check().is_err());
+}
+
+#[test]
+fn a_token_limit_is_none_until_set_and_never_nothing() {
+    let limit = |text| load(text).map(|settings| settings.agent_token_limit);
+    assert_eq!(limit("{}").unwrap(), None);
+    assert_eq!(limit(r#"{"agent_token_limit":null}"#).unwrap(), None);
+    let set = limit(r#"{"agent_token_limit":5000}"#).unwrap();
+    assert_eq!(set, NonZeroU32::new(5000));
+    assert!(limit(r#"{"agent_token_limit":0}"#).is_err());
 }
 
 #[test]

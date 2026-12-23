@@ -744,7 +744,9 @@ impl Agents {
             scope,
             tools_url: self.0.tools_url.clone(),
             passes: Arc::default(),
-            token_limit: settings.agent_token_limit,
+            token_limit: settings
+                .agent_token_limit
+                .map(|limit| u64::from(limit.get())),
             model: picked.model,
             effort: picked.effort,
             workers: usize::from(settings.agent_workers),

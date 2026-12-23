@@ -335,24 +335,25 @@ the tasks before it did stays, for the prompt's Undo.
 
 ## Token limit and stopping
 
-`agent_token_limit` in the person's settings (default 2,000,000) is per prompt,
-and a project's file cannot set it. It counts tokens, not money, as what a
-token costs differs by provider, model and plan. What is counted is the same
-for every provider: the input an agent's model read afresh plus the output it
-wrote. Input read back from a provider's cache is left out, as every turn reads
-the whole conversation again that way and it would swamp the count. Claude Code
-reports usage on each assistant message (`input_tokens`,
+`agent_token_limit` in the person's settings is per prompt, and a project's
+file cannot set it. It is unset by default, for no limit: then nothing stops a
+prompt, or keeps an agent from starting, for the tokens used. It counts tokens,
+not money, as what a token costs differs by provider, model and plan. What is
+counted is the same for every provider: the input an agent's model read afresh
+plus the output it wrote. Input read back from a provider's cache is left out,
+as every turn reads the whole conversation again that way and it would swamp
+the count. Claude Code reports usage on each assistant message (`input_tokens`,
 `cache_creation_input_tokens` and `output_tokens`, counted once per message
 id), and its result line's `modelUsage`, summed over models, settles the total
 at the end of each turn, as a message can tell its output short while it
 streams. Codex reports a running total (`thread/tokenUsage/updated`), of which
 the input less the cached input, plus the output, is counted.
 
-Every agent's count adds up to the limit. The server sums them at each report,
-so in the middle of a turn, and once the sum reaches the limit it fails the
-prompt and kills its agents. No agent has a cap of its own: the workers running
-at once share what is left as they use it. No agent starts when fewer than
-10,000 tokens are left; the prompt fails for its limit instead.
+Every agent's count adds up to a limit that is set. The server sums them at
+each report, so in the middle of a turn, and once the sum reaches the limit it
+fails the prompt and kills its agents. No agent has a cap of its own: the
+workers running at once share what is left as they use it. No agent starts when
+fewer than 10,000 tokens are left; the prompt fails for its limit instead.
 
 Stop kills every live process of the prompt at once and ends a cook in
 progress. The running task is marked stopped and the tasks not run skipped.
@@ -503,7 +504,7 @@ prompt and revision, and draws a run in `RunSection.tsx`:
   stays in view as the page scrolls, and a long one is cut to two lines until
   opened.
 - While it runs, its agents under that (`CrewView.tsx`, from
-  `state/crew.ts`). A line says how many work and how many tasks are done, with
+  `state/crew.ts`). A line counts the agents, tasks done and tokens used, with
   a mark for each task. The coordinator has a card while it plans. Then each
   running task has one: its title, its state, its latest two steps, the areas
   it writes, the files it changed and the tokens it used. A card keeps its place
