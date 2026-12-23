@@ -42,6 +42,8 @@
   --glass-blur: blur(18px) saturate(150%);
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* A dropdown's arrow, in the color of dim text. */
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23a3a8a5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
   color-scheme: dark;
 }
 
@@ -72,6 +74,7 @@
   --glass: rgba(255, 255, 255, 0.72);
   --glass-solid: #ffffff;
   --glass-border: rgba(10, 30, 18, 0.14);
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%234e5852' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
   color-scheme: light;
 }
 
@@ -138,6 +141,18 @@ button {
   transition:
     border-color 0.15s,
     background 0.15s;
+}
+
+/* The browser's own arrow ignores the padding, so a dropdown draws its own and
+   keeps its text clear of it. */
+select {
+  appearance: none;
+  padding-right: 32px;
+  background-image: var(--select-arrow);
+  background-position: right 11px center;
+  background-size: 12px;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
 }
 
 input::placeholder {
@@ -1932,7 +1947,6 @@ button.is-danger:hover:not(:disabled) {
 .scope select {
   flex-shrink: 0;
   max-width: 220px;
-  text-overflow: ellipsis;
 }
 
 .scope .scope-path {

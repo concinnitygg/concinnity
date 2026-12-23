@@ -339,6 +339,21 @@ fn is_home_at(folder: &Path, home: &Path) -> bool {
     matches!((real(folder), real(home)), (Some(folder), Some(home)) if folder == home)
 }
 
+/// `path` as a person reads it: one in their home directory starts with `~`,
+/// and any other is as it was.
+pub(crate) fn shown(path: &Path) -> PathBuf {
+    std::env::home_dir().map_or_else(|| path.to_path_buf(), |home| shown_from(path, &home))
+}
+
+// A canonical path is under the home directory's canonical one, which on
+// Windows is spelled another way.
+fn shown_from(path: &Path, home: &Path) -> PathBuf {
+    path.strip_prefix(home)
+        .ok()
+        .or_else(|| path.strip_prefix(home.canonicalize().ok()?).ok())
+        .map_or_else(|| path.to_path_buf(), |rest| Path::new("~").join(rest))
+}
+
 /// The file called `name` in the tool's folder.
 pub(crate) fn file(name: &str) -> io::Result<PathBuf> {
     folder().map(|dir| dir.join(name))
@@ -490,5 +505,21 @@ mod tests {
         assert!(refused.to_string().starts_with(&named), "{refused}");
         refuse_home_at(&home.join("games"), Some(&home)).unwrap();
         refuse_home_at(&home, None).unwrap();
+    }
+
+    #[test]
+    fn a_path_in_the_home_directory_is_shown_from_it() {
+        let dir = TempTree::new();
+        dir.write("person/arena/app.jsonl", b"");
+        dir.write("personal/app.jsonl", b"");
+        let home = dir.join("person");
+        let kept = home.join(FOLDER).join("settings.json");
+        let short = Path::new("~").join(FOLDER).join("settings.json");
+        assert_eq!(shown_from(&kept, &home), short);
+        // As a project's folder is kept, which on Windows is a verbatim path.
+        let arena = home.join("arena").canonicalize().unwrap();
+        assert_eq!(shown_from(&arena, &home), Path::new("~").join("arena"));
+        let outside = dir.join("personal/app.jsonl");
+        assert_eq!(shown_from(&outside, &home), outside);
     }
 }
