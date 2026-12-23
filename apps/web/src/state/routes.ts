@@ -9,9 +9,6 @@ export const SETTINGS = "/settings";
 export const AGENT_TAB = "agent";
 export const COMPUTER_TAB = "computer";
 
-// The tutorials, on the site.
-export const HELP = "https://concinnity.gg/docs/tutorials/";
-
 export function within(path: string, root: string): boolean {
   return path === root || path.startsWith(`${root}/`);
 }

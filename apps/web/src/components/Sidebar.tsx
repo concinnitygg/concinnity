@@ -1,6 +1,6 @@
 // The sidebar: the way home, New app, which asks what to make, the open
 // folder's applications, each with its picture and a dot while it runs or a
-// prompt changes it, then Settings and Help. A dot on Settings says the server
+// prompt changes it, then a cog for Settings. A dot on the cog says the server
 // or the agent needs attention, and it opens the tab that deals with it.
 
 import { useRouter } from "../router";
@@ -9,7 +9,7 @@ import { workOf, type App } from "../state/apps";
 import { attention } from "../state/attention";
 import { useFeed } from "../state/context";
 import type { Folder } from "../state/folders";
-import { HELP, HOME, SETTINGS, appPath, within } from "../state/routes";
+import { HOME, SETTINGS, appPath, within } from "../state/routes";
 import { pictureKey, type Captures } from "../views/useCaptures";
 import { Picture } from "./Picture";
 import { TabIcon } from "./TabIcon";
@@ -121,16 +121,9 @@ export function Sidebar({
             title={trouble?.why ?? "Settings"}
           >
             <span className="sidebar-icon">
-              <TabIcon tab="general" />
+              <TabIcon tab="settings" />
               {trouble && <span className={`sidebar-dot is-${trouble.level}`} />}
             </span>
-            <span className="sidebar-label">Settings</span>
-          </a>
-          <a className="sidebar-item" href={HELP} target="_blank" rel="noreferrer" aria-label="Help" title="Help: the tutorials">
-            <span className="sidebar-icon">
-              <TabIcon tab="help" />
-            </span>
-            <span className="sidebar-label">Help</span>
           </a>
         </div>
       </aside>
