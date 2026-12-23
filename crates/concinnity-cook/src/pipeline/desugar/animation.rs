@@ -184,6 +184,30 @@ pub(in crate::pipeline) fn desugar_animation_imports(
     Ok(())
 }
 
+// Fill in the clip of every Animation that names a `generator`, from the skeleton
+// its target has before any import.
+pub(in crate::pipeline) fn desugar_generated_clips(
+    assets: &mut [WorldJsonlAsset],
+) -> std::io::Result<()> {
+    for i in 0..assets.len() {
+        if assets[i].asset_type != RegisteredType::Animation {
+            continue;
+        }
+        let generated = crate::compile::character::clip::generate(assets, &assets[i].args)
+            .map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("Asset '{}': {e}", assets[i].id),
+                )
+            })?;
+        if let (Some(walk), Some(args)) = (generated, assets[i].args.as_object_mut()) {
+            args.insert("duration".to_string(), serde_json::json!(walk.duration));
+            args.insert("tracks".to_string(), serde_json::to_value(&walk.tracks)?);
+        }
+    }
+    Ok(())
+}
+
 // Bake root motion on every Animation that opted in, warning when the root joint
 // has no track.
 pub(in crate::pipeline) fn desugar_root_motion(

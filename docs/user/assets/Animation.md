@@ -23,6 +23,14 @@ baked at `sample_rate` keys per second. Channels that move nodes outside
 the target's skeleton are dropped. The same file should back the target
 [`SkinnedMesh`](SkinnedMesh.md) so the joint indices agree.
 
+**Generated walk.** With `generator` set to `walk` the build makes a looping
+walk for a target with a `body` or an inline `skeleton`, and fills in
+`duration` and `tracks`. The stride fits the length of the legs and
+`walk_speed`, and a foot on the ground moves back at exactly that speed. It
+needs the joints `hips`, `thigh_l`, `shin_l`, `foot_l` and their `_r`
+counterparts, and moves the humanoid's other joints where the skeleton has
+them. The mesh walks on the spot, facing +Z, unless `root_motion` is set.
+
 ## Parameters
 
 - `target`: A string. The [`SkinnedMesh`](SkinnedMesh.md) asset this clip animates. Optional.
@@ -30,7 +38,9 @@ the target's skeleton are dropped. The same file should back the target
 - `animation_index`: An integer. Index of the animation to import when `source` is set and the file contains several. Ignored when `animation_name` is non-empty. Defaults to `0`.
 - `animation_name`: A string. Name of the animation to import. When set, the matching clip in the source file is looked up by name; takes precedence over `animation_index`. Defaults to `""`.
 - `sample_rate`: A float. Keys per second baked from sources whose curves need resampling at import (FBX). glTF clips keep their own key times, except cubic-spline channels, which are always baked at 60. Default 30.
-- `duration`: A float. Clip length in seconds. Overridden by glTF import. Defaults to `1.0`.
+- `generator`: A string. Clip to generate for the target: `walk`, or empty for none. Defaults to `""`.
+- `walk_speed`: A float. Ground speed of a generated walk, in units of the target's own space per second. From 0.2 to 4. Defaults to `1.4`.
+- `duration`: A float. Clip length in seconds. Overridden by an import or a `generator`. Defaults to `1.0`.
 - `looping`: A boolean. When true, playback wraps after `duration`. Defaults to `true`.
 - `weight`: A float. Blend weight used when several clips target the same [`SkinnedMesh`](SkinnedMesh.md). Ignored when this is the only clip on its target. Defaults to `1.0`.
 - `fade_in_secs`: A float. When non-zero, the clip's contribution ramps from 0 to its declared `weight` over this many seconds after the world starts. Zero (the default) plays the clip at full `weight` from the first frame.

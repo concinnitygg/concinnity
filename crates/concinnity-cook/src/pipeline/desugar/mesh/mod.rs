@@ -59,6 +59,13 @@ pub(in crate::pipeline) fn source_arg(asset: &WorldJsonlAsset) -> &str {
         .unwrap_or("")
 }
 
+/// Whether the build makes the asset's geometry, from a source file, a
+/// character model or a body, instead of finding it inline.
+pub(in crate::pipeline) fn is_built(asset: &WorldJsonlAsset) -> bool {
+    let given = |key| asset.args.get(key).is_some_and(|v| !v.is_null());
+    !source_arg(asset).is_empty() || given("character_model") || given("body")
+}
+
 /// Whether the payload cache already holds the compiled bytes for the asset, so
 /// its source need not be read. Its args then stay pre-desugar, keeping the next
 /// build's cache key.

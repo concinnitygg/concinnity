@@ -131,6 +131,8 @@
 - [BenchmarkPhase](BenchmarkPhase.md) - One named stretch of a [`BenchmarkConfig`](BenchmarkConfig.md)'s run.
 - [BenchmarkRoute](BenchmarkRoute.md) - Which way a [`BenchmarkConfig`](BenchmarkConfig.md)'s run goes.
 - [Bloom](Bloom.md) - Bloom: light from the brightest parts of the image spilling softly into their surroundings. The `bloom` section of [`GraphicsConfig`](GraphicsConfig.md); a field left unset takes the default below.
+- [BodyPart](BodyPart.md) - One closed surface of a [`SkinnedBody`](SkinnedBody.md), in one color. Its shapes blend into each other but not into another part's, so the edge between two parts stays crisp.
+- [BodyShape](BodyShape.md) - One rounded shape of a [`BodyPart`](BodyPart.md): a ball, or a limb of changing thickness along a run of points.
 - [Buoyancy](Buoyancy.md) - Makes a [`PropBody`](PropBody.md) float in water.
 - [CameraBoom](CameraBoom.md) - One change of framing on a [`CameraTrack`](CameraTrack.md)'s boom track: how far the camera sits from the track's `subject` and where the subject sits in the frame.
 - [CameraController](CameraController.md) - First-person / fly-through controller settings carried on a `Camera3D`.
@@ -211,6 +213,7 @@
 - [ShapePreset](ShapePreset.md) - A named slider vector the panel offers as a button.
 - [ShapeSlider](ShapeSlider.md) - One named shape value in `[-1, 1]`.
 - [SkeletonJoint](SkeletonJoint.md) - One joint of a skeleton's bind pose.
+- [SkinnedBody](SkinnedBody.md) - A body for a [`SkinnedMesh`](SkinnedMesh.md), blended from rounded shapes and bound to its joints by the build.
 - [SkinnedVertexData](SkinnedVertexData.md) - One vertex of a skinned mesh. Beyond position / color / uv it carries up to four joint bindings: `joints[k]` indexes the skeleton, `weights[k]` is its blend weight. Weights are normalized at build time.
 - [SpriteFit](SpriteFit.md) - How a screen-owned overlay element (a [Sprite](Sprite.md), [`TextLabel`](TextLabel.md), or [`HitRegion`](HitRegion.md)) maps from the 1280x720 reference canvas to the live window when their aspect ratios differ.
 - [StoryChoice](StoryChoice.md) - One option in a [`StoryNode`](StoryNode.md)'s choice menu.

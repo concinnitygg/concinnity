@@ -8,8 +8,10 @@ mod mesh;
 #[cfg(test)]
 mod fixtures;
 
-pub(in crate::pipeline) use animation::{desugar_animation_imports, desugar_root_motion};
-pub(in crate::pipeline) use mesh::{desugar_meshes, desugar_skinned_meshes};
+pub(in crate::pipeline) use animation::{
+    desugar_animation_imports, desugar_generated_clips, desugar_root_motion,
+};
+pub(in crate::pipeline) use mesh::{desugar_meshes, desugar_skinned_meshes, is_built};
 
 use super::pack::MeshCacheEntry;
 use crate::authoring::registry::RegisteredType;
@@ -30,10 +32,7 @@ pub(in crate::pipeline) fn pending_imports(
             mesh::MeshFormat::of(mesh::source_arg(asset)).is_some()
                 && !mesh::cached(mesh_cache, asset)
         }
-        RegisteredType::SkinnedMesh => {
-            (asset.args.get("character_model").is_some() || !mesh::source_arg(asset).is_empty())
-                && !mesh::cached(mesh_cache, asset)
-        }
+        RegisteredType::SkinnedMesh => is_built(asset) && !mesh::cached(mesh_cache, asset),
         RegisteredType::Animation => !mesh::source_arg(asset).is_empty(),
         _ => false,
     });
