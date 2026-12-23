@@ -78,7 +78,7 @@ pub(super) struct LogLine {
 }
 
 /// The first line the server writes to a child, which does nothing before it.
-pub(super) const START: &str = r#"{"jsonrpc":"2.0","method":"start"}"#;
+pub(in crate::api) const START: &str = r#"{"jsonrpc":"2.0","method":"start"}"#;
 
 /// A call to the child's tool `name`, as one line.
 pub(super) fn request(id: u64, name: &str, arguments: Map<String, Value>) -> String {

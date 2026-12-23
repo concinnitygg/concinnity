@@ -21,6 +21,7 @@ once per frame on the main thread with the live world.
 | Run loop         | `run/`                    | `cn run` and `cn bench`, including the web run.                                          |
 | Sessions         | `session/`                | A world run in process and driven from another thread, one at a time.                    |
 | API              | `api/`                    | The tools `cn serve` and `cn mcp` serve, the server, and its transports.                 |
+| Page export      | `api/export/`             | The page's export of an app, run as `cn export` in its own process.                      |
 | Page agent       | `api/agent/`              | The page prompt: a coordinator and its workers. See [Page agent](agent.md).              |
 | Hot reload       | `hot_reload/`             | Watches sources and world files and applies saves to the running world.                  |
 | Reference docs   | `docs/`                   | Generates the reference pages under `docs/user/` from the build.                         |

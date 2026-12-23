@@ -12,6 +12,7 @@ import {
   type FeedState,
   type StatusState,
 } from "./feed";
+import type { ExportView } from "./export";
 import type { Folder } from "./folders";
 
 const ARENA: Folder = { id: "a1", path: "/work/arena", name: "arena", parent: "/work", started: true, removable: false };
@@ -63,6 +64,26 @@ describe("reduce", () => {
     expect(fresh.session?.world).toBe("app.jsonl");
     expect(fresh.settings).toEqual({ mcp: false });
     expect(fresh.projects).toEqual([ARENA]);
+  });
+});
+
+describe("export", () => {
+  it("follows the export until it is dismissed, and drops a read older than that", () => {
+    const view: ExportView = {
+      run: 3,
+      folder: ARENA.path,
+      file: "assets/app.jsonl",
+      name: "Arena",
+      state: "running",
+      path: null,
+      error: null,
+    };
+    const running = fold([{ kind: "export", export: view }]);
+    expect(running.export).toEqual(view);
+    const gone = fold([{ kind: "export", export: null }], running, 2);
+    expect(gone.export).toBeNull();
+    expect(reduce(gone, { type: "known", rev: 1, read: 1, patch: { export: view } }).export).toBeNull();
+    expect(reduce(gone, { type: "known", rev: 2, read: 1, patch: { export: view } }).export).toEqual(view);
   });
 });
 

@@ -29,6 +29,7 @@ use super::agent::Agents;
 use super::agent::sessions::Sessions;
 use super::console::Console;
 use super::console::settings::LiveSettings;
+use super::export::Exports;
 use super::feed::{Event, Feed, now};
 use super::host::projects::Projects;
 use super::host::tools::{self, Defaults};
@@ -145,7 +146,7 @@ pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, folder: &Path) -> 
     let feed = Feed::default();
     let _watching = watch_log(&feed);
     let host = host(hosting, folder, feed.clone());
-    let services = services(
+    let (services, exports) = services(
         &host,
         &feed,
         folder,
@@ -167,6 +168,7 @@ pub(crate) fn serve(hosting: &Hosting, open: bool, dev: bool, folder: &Path) -> 
     }
     run(host);
     agents.end();
+    exports.end();
     Ok(())
 }
 
@@ -221,19 +223,19 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, folder: &Path) -> io::Res
     let feed = Feed::default();
     let _watching = watch_log(&feed);
     let host = host(hosting, &folder, feed.clone());
-    let claim = match (listener, &record) {
+    let served = match (listener, &record) {
         (Some(listener), Some(record)) => {
             let port = listener.local_addr()?.port();
             let secrets = Secrets::generate()?;
             let token = Token::generate()?;
             let page = page(port, false)?;
-            let services = services(&host, &feed, &folder, page, port);
+            let (services, exports) = services(&host, &feed, &folder, page, port);
             serve_http(listener, &secrets, token, false, services)?;
             let claim = record::claim(record, port, &secrets, false)?;
             // stderr, since stdout is the protocol's. The token stays out of
             // the client's log.
             eprintln!("Serving the Concinnity API on port {port}; `cn` opens its page");
-            Some(claim)
+            Some((claim, exports))
         }
         _ => None,
     };
@@ -247,7 +249,9 @@ pub(crate) fn mcp(hosting: &Hosting, standalone: bool, folder: &Path) -> io::Res
             attend(&server, &calls, io::stdin().lock(), protocol);
         })?;
     run(host);
-    drop(claim);
+    if let Some((_claim, exports)) = served {
+        exports.end();
+    }
     Ok(())
 }
 
@@ -320,15 +324,16 @@ fn watch_log(feed: &Feed) -> Watching {
     })
 }
 
-// What the router serves for `host` on `port`. The page's methods name
-// `folder` as the one the server started in.
+// What the router serves for `host` on `port`, and the page's exports, which
+// end with the server. The page's methods name `folder` as the one the server
+// started in.
 fn services<S: FnMut(&SessionSpec) -> io::Result<Spawned>>(
     host: &Host<S>,
     feed: &Feed,
     folder: &Path,
     page: Arc<dyn Page>,
     port: u16,
-) -> Services<Calls> {
+) -> (Services<Calls>, Exports) {
     let settings = host.settings();
     let agents = Agents::new(
         feed.clone(),
@@ -338,14 +343,21 @@ fn services<S: FnMut(&SessionSpec) -> io::Result<Spawned>>(
         crate::per_user::dir().map(|dir| dir.join(AGENT_DIR)),
         Sessions::new(host.calls(Caller::Console), host.calls(Caller::Look)),
     );
+    let exports = Exports::new(
+        feed.clone(),
+        Arc::clone(&settings),
+        host.projects(),
+        agents.clone(),
+    );
     let console = Console::new(
         Arc::clone(&settings),
         host.projects(),
         feed.clone(),
         folder.to_path_buf(),
         agents.clone(),
+        exports.clone(),
     );
-    Services {
+    let services = Services {
         mcp: Server::new(tools::list(Caller::Mcp), host.calls(Caller::Mcp)),
         console: Server::new(tools::list(Caller::Console), host.calls(Caller::Console))
             .with_methods(console),
@@ -354,7 +366,8 @@ fn services<S: FnMut(&SessionSpec) -> io::Result<Spawned>>(
         projects: host.projects(),
         page,
         agents,
-    }
+    };
+    (services, exports)
 }
 
 // Answer HTTP on `listener`, for MCP clients with the recorded token and for

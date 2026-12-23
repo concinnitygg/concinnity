@@ -351,6 +351,7 @@ mod tests {
 
     use super::super::agent::sessions::Sessions;
     use super::super::console::Console;
+    use super::super::export::Exports;
     use super::super::transport::server::Reply;
     use super::super::transport::tools::text_result;
     use super::token::Secrets;
@@ -420,6 +421,12 @@ mod tests {
             feed.clone(),
             "/home".into(),
             agents.clone(),
+            Exports::new(
+                feed.clone(),
+                Arc::clone(&settings),
+                projects.clone(),
+                agents.clone(),
+            ),
         );
         let tools = || vec![json!({ "name": "ping" })];
         let shown = Shown::default();

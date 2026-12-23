@@ -23,6 +23,9 @@ const RECORD: &str = "project.json";
 // which a project's own folder never is.
 const RUN_MARK: &str = "run-state";
 
+// The folder in a project's own that an export a server runs builds into.
+const EXPORT_DIR: &str = "export";
+
 // The most of a project folder's name its own folder's name takes.
 const NAME_LIMIT: usize = 40;
 
@@ -72,6 +75,37 @@ pub(crate) fn tree_kept_in(folder: &Path, dir: &Path) -> io::Result<StateTree> {
     }
     std::fs::write(mark, "").map_err(failed)?;
     Ok(tree_writing_to(folder, assets, &dir))
+}
+
+/// [`tree_for`], building into a folder of its own among the project's outputs,
+/// so an export a server runs never mixes with a build going on beside it. It
+/// reuses the project's build cache. On a machine with no per-user folder it is
+/// the project's own tree, as there is no other place to build.
+///
+/// # Errors
+///
+/// As [`tree_for`].
+pub(crate) fn tree_building_apart(folder: &Path) -> io::Result<StateTree> {
+    let tree = tree_for(folder)?;
+    let outputs = tree.writable_root().to_path_buf();
+    if outputs == folder {
+        return Ok(tree);
+    }
+    Ok(tree
+        .with_build(outputs.join(EXPORT_DIR))
+        .with_cache(outputs))
+}
+
+/// Remove what the open project's tree, one of [`tree_building_apart`]'s, was
+/// built into. What cannot be removed is replaced by the next build there.
+pub(crate) fn clear_build_apart() {
+    let Some(tree) = super::tree() else { return };
+    let build = tree.build_root();
+    if build == tree.writable_root().join(EXPORT_DIR)
+        && let Err(e) = std::fs::remove_dir_all(build)
+    {
+        tracing::debug!("{}: {e}", build.display());
+    }
 }
 
 fn tree_at(folder: &Path, assets: PathBuf) -> StateTree {

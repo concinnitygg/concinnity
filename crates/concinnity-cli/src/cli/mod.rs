@@ -102,8 +102,9 @@ impl Invocation {
         self.cli.command.opens_project()
     }
 
-    /// The tree of the project in `folder` as the command uses it: its own, or
-    /// one that writes to the folder the command line names.
+    /// The tree of the project in `folder` as the command uses it: its own, one
+    /// that writes to the folder the command line names, or one that builds
+    /// apart from every other command, for an export a server runs.
     ///
     /// # Errors
     ///
@@ -112,6 +113,9 @@ impl Invocation {
     pub fn tree_for(&self, folder: &Path) -> std::io::Result<StateTree> {
         match self.cli.command.state_dir() {
             Some(dir) => crate::project::tree_kept_in(folder, dir),
+            None if self.cli.command.exports_for_a_server() => {
+                crate::project::tree_building_apart(folder)
+            }
             None => crate::project::tree_for(folder),
         }
     }

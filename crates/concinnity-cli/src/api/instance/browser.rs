@@ -12,11 +12,11 @@
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use crate::api::opener;
 use crate::api::router;
 use crate::api::router::peer::Peer;
 use crate::api::router::token::Token;
@@ -128,7 +128,7 @@ impl router::Page for Page {
         let issued = self.issue(Token::generate()?, CODE_LIFETIME)?;
         // The thread expires the code by itself.
         drop(issued.expiry);
-        open(issued.target)
+        opener::browse(issued.target)
     }
 
     fn claim(&self, code: &str, peer: Peer) -> bool {
@@ -165,26 +165,6 @@ fn lock(pending: &Mutex<Pending>) -> MutexGuard<'_, Pending> {
     pending.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-// Open `target`, an address or a page, in the default browser, without
-// waiting for the opener, which may stay with the browser it starts.
-fn open(target: OsString) -> io::Result<()> {
-    let mut opener = opener(target)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    std::thread::Builder::new()
-        .name("browser-opener".to_string())
-        .spawn(move || match opener.wait() {
-            Ok(status) if !status.success() => {
-                eprintln!("The browser did not open ({status})");
-            }
-            Ok(_) => {}
-            Err(e) => tracing::debug!("the browser's opener: {e}"),
-        })?;
-    Ok(())
-}
-
 // A page that moves straight on to `url`.
 fn page_to(url: &str) -> String {
     let url = url.replace('&', "&amp;").replace('"', "&quot;");
@@ -193,27 +173,6 @@ fn page_to(url: &str) -> String {
          <meta http-equiv=\"refresh\" content=\"0;url={url}\">\n\
          <title>Concinnity</title>\n<a href=\"{url}\">Open Concinnity</a>\n"
     )
-}
-
-#[cfg(target_os = "macos")]
-fn opener(target: OsString) -> Command {
-    let mut command = Command::new("open");
-    command.arg(target);
-    command
-}
-
-#[cfg(windows)]
-fn opener(target: OsString) -> Command {
-    let mut command = Command::new("rundll32");
-    command.arg("url.dll,FileProtocolHandler").arg(target);
-    command
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn opener(target: OsString) -> Command {
-    let mut command = Command::new("xdg-open");
-    command.arg(target);
-    command
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ use crate::api::Hosting;
 use crate::command;
 use crate::command::export::ExportOptions;
 use crate::settings::ToolSettings;
+use crate::status::Reporter;
 use concinnity_engine::launch::LaunchArgs;
 use concinnity_host::store::paths::StateTree;
 use std::path::Path;
@@ -103,21 +104,28 @@ pub(super) fn dispatch(
         Commands::Explain(args) => command::explain(&args.id, args.target.target()),
         Commands::Docs(args) => command::docs(args.topic.as_deref(), args.search.as_deref()),
         Commands::InstallSkill(args) => command::write_skill(Path::new("."), args.target.into()),
-        Commands::Export(args) => command::export::export(&ExportOptions {
-            target: args.target.target(),
-            name: args.name.clone(),
-            version: args.version.clone(),
-            platform: args.platform.clone(),
-            out: match &args.out {
-                Some(out) => out.clone(),
-                None => settings
-                    .export_folder(Path::new("."))
-                    .map_err(super::invalid)?,
-            },
-            format: args.format.map_or(settings.export_format, Into::into),
-            dmg: args.dmg,
-            no_shaders: args.no_shaders,
-        }),
+        Commands::Export(args) => {
+            let options = ExportOptions {
+                target: args.target.target(),
+                name: args.name.clone(),
+                version: args.version.clone(),
+                platform: args.platform.clone(),
+                out: match &args.out {
+                    Some(out) => out.clone(),
+                    None => settings
+                        .export_folder(Path::new("."))
+                        .map_err(super::invalid)?,
+                },
+                format: args.format.map_or(settings.export_format, Into::into),
+                dmg: args.dmg,
+                no_shaders: args.no_shaders,
+                status: Reporter::none(),
+            };
+            if args.control.is_some() {
+                return crate::api::control_export(options);
+            }
+            command::export::export(&options).map(drop)
+        }
         Commands::Serve(args) => crate::api::serve(
             &hosting(args.port, &args.host.launch.args),
             open && settings.open_browser,

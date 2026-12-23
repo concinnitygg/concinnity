@@ -3,26 +3,22 @@
 //! is left that is the run's to fix.
 
 use std::collections::BTreeSet;
-use std::io::Read;
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use super::area;
 use super::claim::Claim;
-use crate::api::host::{Exit, Process, Spawned, start};
+use crate::api::host::group::{Cut, end_group, read_all, start_group, wait_group};
+use crate::api::host::{Exit, Spawned};
 use crate::authoring::named;
 use crate::authoring::{locate, top_files, validate};
 use crate::command::{apps_under, data_files};
 
 // How long a cook may take before it is ended.
 const COOK_LIMIT: Duration = Duration::from_mins(15);
-
-// How often a cook is looked at while it runs.
-const COOK_TICK: Duration = Duration::from_millis(50);
 
 /// A problem the check found, with the project's file it is in when known.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -205,7 +201,7 @@ pub(super) fn route(
 const SHOWN: usize = 50;
 
 /// The first 50 of `problems`, then a line with how many more, if any.
-pub(super) fn capped(problems: &[String]) -> Vec<String> {
+pub(in crate::api) fn capped(problems: &[String]) -> Vec<String> {
     let mut kept: Vec<String> = problems.iter().take(SHOWN).cloned().collect();
     if problems.len() > SHOWN {
         kept.push(format!("and {} more", problems.len() - SHOWN));
@@ -341,55 +337,27 @@ pub(super) fn cook(
             .arg("-f")
             .arg(&app.path)
             .current_dir(project);
-        // Its own process group, so ending it ends what it started.
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let Spawned {
             pid,
             input,
-            mut output,
-            mut errors,
+            output,
+            errors,
             process,
-        } = start(command, |_| Ok(()))
+        } = start_group(command, |_| Ok(()))
             .map_err(|e| CookFailed::Broken(format!("the cook did not start: {e}")))?;
         cooking.set(Some(pid));
         let _cooked = Cooked(cooking);
         drop(input);
-        // Read on threads of their own, so a full pipe never holds the cook.
-        std::thread::spawn(move || drop(std::io::copy(&mut output, &mut std::io::sink())));
-        let stderr = std::thread::spawn(move || {
-            let mut text = String::new();
-            drop(errors.read_to_string(&mut text));
-            text
-        });
-        let process: Arc<dyn Process> = Arc::from(process);
-        let (exited, exit) = channel();
-        let waiter = Arc::clone(&process);
-        std::thread::spawn(move || exited.send(waiter.wait()).ok());
-        let limit = Instant::now() + COOK_LIMIT;
-        let ended = loop {
-            match exit.recv_timeout(COOK_TICK) {
-                Ok(exit) => break Ok(exit),
-                Err(RecvTimeoutError::Timeout) if stop.load(Ordering::Relaxed) => {
-                    break Err("it was stopped");
-                }
-                Err(RecvTimeoutError::Timeout) if Instant::now() >= limit => {
-                    break Err("it took longer than 15 minutes");
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => break Err("it could not be watched"),
-            }
-        };
-        let exit = match ended {
-            Ok(exit) => exit,
-            Err(why) => {
-                end_group(pid);
-                process.kill();
-                // Wait for it to be reaped.
-                exit.recv().ok();
-                return Err(CookFailed::Ended(format!("{}: {why}", app.name)));
-            }
-        };
+        drop(read_all(output));
+        let stderr = read_all(errors);
+        let exit = wait_group(pid, process, stop, Some(COOK_LIMIT)).map_err(|cut| {
+            let why = match cut {
+                Cut::Stopped => "it was stopped",
+                Cut::TooLong => "it took longer than 15 minutes",
+                Cut::Unwatched => "it could not be watched",
+            };
+            CookFailed::Ended(format!("{}: {why}", app.name))
+        })?;
         if exit != Exit::Code(0) {
             let stderr = stderr.join().unwrap_or_default();
             let why = stderr
@@ -403,26 +371,14 @@ pub(super) fn cook(
     Ok(())
 }
 
-// End every process in the group the cook `pid` leads. On Windows the cook's
-// job holds them, and killing the cook ends the job.
-fn end_group(pid: u32) {
-    #[cfg(unix)]
-    if let Ok(group) = i32::try_from(pid) {
-        // SAFETY: `killpg` takes two numbers and touches no memory. The group
-        // is the one the cook was started in; once all of it has ended, the
-        // call fails and changes nothing.
-        unsafe {
-            libc::killpg(group, libc::SIGKILL);
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = pid;
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
     use std::collections::BTreeSet;
+    #[cfg(unix)]
+    use std::sync::atomic::Ordering;
+    #[cfg(unix)]
+    use std::time::Instant;
 
     use concinnity_testing::TempTree;
 

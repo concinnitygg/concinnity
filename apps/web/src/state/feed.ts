@@ -1,14 +1,16 @@
 // What the page knows from the server's feed: the log, the status of long
-// tasks, the session, the settings, the project folders and the prompt's runs.
+// tasks, the session, the settings, the project folders, the page's export and
+// the prompt's runs.
 // Each event the server sends is folded in by `reduce`.
 //
 // The server numbers its events. What the page reads itself is marked with the
-// number of the last session, settings or projects event before the read, and is
+// number of the last session, settings, projects or export event before the read, and is
 // folded in only when no later event of its kind has been, so an old read never
 // hides a newer event. Reads are also numbered as they begin, so one that began
 // before another of the same kind that has been folded in is dropped.
 
 import { foldRuns, type RunView, type Runs } from "./agent";
+import type { ExportView } from "./export";
 import type { Folder } from "./folders";
 
 export interface LoggedError {
@@ -69,6 +71,7 @@ export type EventBody =
   | { kind: "settings"; values: Record<string, unknown> }
   | { kind: "projects"; folders: Folder[] }
   | ({ kind: "status" } & Omit<StatusLine, "seq">)
+  | { kind: "export"; export: ExportView | null }
   | ({ kind: "agent" } & RunView);
 
 export interface LogEntry {
@@ -94,7 +97,7 @@ export interface StatusLine {
 }
 
 // What the page reads itself, beside the feed.
-export type Known = "session" | "settings" | "projects";
+export type Known = "session" | "settings" | "projects" | "export";
 
 export interface FeedState {
   logs: LogEntry[];
@@ -105,6 +108,8 @@ export interface FeedState {
   session: SessionStatus | null;
   settings: Record<string, unknown> | null;
   projects: Folder[] | null;
+  // The export going on or the last one, until it is dismissed.
+  export: ExportView | null;
   // The prompt's runs, from the feed and from `agent/status`.
   runs: Runs;
   // The feed's number as of what each of those last came from.
@@ -125,7 +130,7 @@ export interface RunStart {
   ended: boolean;
 }
 
-const UNREAD: Record<Known, number> = { session: -1, settings: -1, projects: -1 };
+const UNREAD: Record<Known, number> = { session: -1, settings: -1, projects: -1, export: -1 };
 
 export const EMPTY: FeedState = {
   logs: [],
@@ -134,6 +139,7 @@ export const EMPTY: FeedState = {
   session: null,
   settings: null,
   projects: null,
+  export: null,
   runs: {},
   revs: UNREAD,
   reads: UNREAD,
@@ -177,6 +183,7 @@ function known(state: FeedState, rev: number, read: number, patch: Patch): FeedS
     if (key === "session") next.session = patch.session ?? null;
     if (key === "settings") next.settings = patch.settings ?? null;
     if (key === "projects") next.projects = patch.projects ?? null;
+    if (key === "export") next.export = patch.export ?? null;
   }
   return next;
 }
@@ -214,6 +221,9 @@ function apply(state: FeedState, event: FeedEvent): FeedState {
     case "projects":
       if (event.seq <= state.revs.projects) return state;
       return { ...state, projects: event.folders, revs: revised(state, "projects", event.seq) };
+    case "export":
+      if (event.seq <= state.revs.export) return state;
+      return { ...state, export: event.export, revs: revised(state, "export", event.seq) };
     case "agent": {
       const runs = foldRuns(state.runs, [event]);
       return runs === state.runs ? state : { ...state, runs };

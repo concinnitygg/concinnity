@@ -1,11 +1,12 @@
 // Holds the feed's state for the whole page: follows `/events`, and reads what
-// the feed may not have kept (the session, the settings and the projects) when
+// the feed may not have kept (the session, the settings, the projects and the export) when
 // each connection starts.
 
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { callTool, rpc } from "../api/client";
 import { follow, type Link } from "../api/events";
 import { FeedContext, type ServerInfo } from "./context";
+import type { ExportView } from "./export";
 import type { Folder } from "./folders";
 import { EMPTY, reduce, type Patch, type SessionStatus } from "./feed";
 import type { RunView } from "./agent";
@@ -33,12 +34,18 @@ export function FeedProvider({ children }: { children: ReactNode }) {
       try {
         setServer(await rpc<ServerInfo>("server/info"));
         await know(async () => {
-          const [projects, settings, status] = await Promise.all([
+          const [projects, settings, exported, status] = await Promise.all([
             rpc<Folder[]>("projects/list"),
             rpc<{ values: Record<string, unknown> }>("settings/get"),
+            rpc<ExportView | null>("export/status"),
             callTool("session-status"),
           ]);
-          return { projects, settings: settings.values, session: status as unknown as SessionStatus };
+          return {
+            projects,
+            settings: settings.values,
+            export: exported,
+            session: status as unknown as SessionStatus,
+          };
         }, true);
       } catch {
         // The link reports why; the next connection catches up again.

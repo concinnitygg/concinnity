@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { App } from "../state/apps";
 import { WAIT_FOR_RUN } from "../state/agent";
+import { WAIT_FOR_EXPORT } from "../state/export";
 import { launch } from "../state/flight";
 import { accept, tally } from "../state/upload";
 import type { Pick } from "../views/useAgent";
@@ -79,6 +80,7 @@ export function PromptBar({
   }, [cue]);
 
   const reason = hushed ? null : blocked;
+  const waits = reason === WAIT_FOR_RUN || reason === WAIT_FOR_EXPORT;
   const canSend = !busy && blocked === null && text.trim() !== "";
   const canUpload = uploadBlocked === null && !uploads.busy;
 
@@ -174,7 +176,7 @@ export function PromptBar({
             }}
           />
           <AgentPicker pick={pick} />
-          <span className={`promptbar-reason${reason === WAIT_FOR_RUN ? " is-wait" : reason || dragging ? "" : " is-hint"}`} role="status">
+          <span className={`promptbar-reason${waits ? " is-wait" : reason || dragging ? "" : " is-hint"}`} role="status">
             {reason ?? (dragging ? "Drop to add the files to the project" : "Enter sends, Shift+Enter starts a line")}
           </span>
           <button

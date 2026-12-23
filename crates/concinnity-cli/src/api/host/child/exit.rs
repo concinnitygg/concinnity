@@ -100,6 +100,25 @@ fn signal_name(signal: i32) -> Option<&'static str> {
     })
 }
 
+/// End this process at once, running nothing more of it: an exit that ran its
+/// handlers could wait forever on what the app left behind.
+pub(in crate::api) fn end_now() {
+    #[cfg(unix)]
+    // SAFETY: `_exit` ends the process without touching its memory, and is
+    // safe to call from any thread.
+    unsafe {
+        libc::_exit(ORPHANED)
+    };
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        // SAFETY: the pseudo-handle of the current process needs no closing.
+        let process = unsafe { GetCurrentProcess() };
+        // SAFETY: terminating this process touches none of its memory.
+        drop(unsafe { TerminateProcess(process, ORPHANED.unsigned_abs()) });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

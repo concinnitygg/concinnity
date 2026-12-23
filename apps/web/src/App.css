@@ -1660,6 +1660,7 @@ button.setup-agent.is-picked {
 }
 
 .confirm {
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1681,6 +1682,43 @@ button.setup-agent.is-picked {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 8px;
+}
+
+/* An export: what it makes, how far along it is, and why it failed. */
+
+.export-options {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+
+.export-options dt {
+  color: var(--text-dim);
+}
+
+.export-options dd {
+  margin: 0;
+}
+
+.export-progress {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.export-error {
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.export-blocked {
+  flex: 1;
+  align-self: center;
+  font-size: 13px;
+  color: var(--text-dim);
 }
 
 button.is-danger:not(:disabled) {
@@ -2504,18 +2542,18 @@ p.strip.is-failed {
   overflow: hidden;
 }
 
-.statusbar-fill {
+.progress-fill {
   height: 100%;
   background: var(--accent);
   transition: width 0.2s ease;
 }
 
-.statusbar-fill.is-unknown {
+.progress-fill.is-unknown {
   width: 30%;
-  animation: statusbar-sweep 1.2s ease-in-out infinite;
+  animation: progress-sweep 1.2s ease-in-out infinite;
 }
 
-@keyframes statusbar-sweep {
+@keyframes progress-sweep {
   from {
     transform: translateX(-100%);
   }

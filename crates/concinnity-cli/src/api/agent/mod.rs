@@ -85,6 +85,7 @@ use scope::Scope;
 use sessions::Sessions;
 use tools::{AgentCalls, Runs, Told};
 
+pub(in crate::api) use check::capped;
 pub(in crate::api) use journal::hex;
 
 /// The path the agent reaches its tools at.
@@ -107,6 +108,10 @@ fn settling(wait: Wait) -> String {
 
 // Why a prompt or an undo waits while files are uploaded.
 const UPLOADING: &str = "files are being added to a project; try again once they are in";
+
+// Why a change to a project waits while an app of it is exported.
+const EXPORTING: &str =
+    "an app in this project is being exported; try again once that ends, or cancel it";
 
 // The folder, in a project's, of the files the live run's agent started with.
 const RUN_FILES: &str = "run";
@@ -136,6 +141,9 @@ struct Shared {
     // Whether an upload is landing now. Changed and read with `live` held, so
     // an upload never overlaps a run, an undo or another upload.
     upload: AtomicBool,
+    // The project an export is reading now, held apart from changes to it in
+    // the same way.
+    export: Mutex<Option<PathBuf>>,
     last_id: AtomicU64,
     sessions: Sessions,
     looks: Looks,
@@ -295,6 +303,7 @@ impl Agents {
             live: Mutex::new(None),
             claims: Claims::default(),
             upload: AtomicBool::new(false),
+            export: Mutex::new(None),
             last_id: AtomicU64::new(0),
             sessions,
             looks: Looks::default(),
@@ -334,9 +343,10 @@ impl Agents {
         ))
     }
 
-    /// Let an upload land, unless a prompt's run or another upload is going
-    /// on, which it would race on the application's file; while the returned
-    /// guard lives, no run starts, no undo runs and no other upload lands.
+    /// Let an upload land, unless a prompt's run, an export or another upload is
+    /// going on, which it would race on the application's file; while the returned
+    /// guard lives, no run starts, no undo runs, no export starts and no other
+    /// upload lands.
     ///
     /// # Errors
     ///
@@ -349,14 +359,42 @@ impl Agents {
         if self.uploads_landing() {
             return Err("another file is being added; try again once it is in");
         }
+        if lock(&self.0.export).is_some() {
+            return Err("an app is being exported; upload once that ends");
+        }
         self.0.upload.store(true, Ordering::Relaxed);
         drop(live);
         Ok(Uploading(self.clone()))
     }
 
+    /// Hold the project at `folder`, a canonical project folder, as it is while
+    /// an app in it is exported: while the returned guard lives, no run starts
+    /// there, no undo runs there, nothing the page does changes it and no
+    /// upload lands. The server holds one at a time.
+    ///
+    /// # Errors
+    ///
+    /// Why the export must wait.
+    pub(in crate::api) fn exporting(&self, folder: &Path) -> Result<Exporting, String> {
+        let live = self.live();
+        if live.as_ref().is_some_and(|live| live.folder == folder) {
+            return Err("a prompt is running in this project; export once it ends".to_string());
+        }
+        self.held(folder)?;
+        // What a run that was cut short left is put back first.
+        if let Some(store) = &self.0.store
+            && let Some(wait) = settle(store, folder)
+        {
+            return Err(settling(wait));
+        }
+        *lock(&self.0.export) = Some(folder.to_path_buf());
+        drop(live);
+        Ok(Exporting(self.clone()))
+    }
+
     /// Make `change` to the project at `folder`, a canonical project folder,
-    /// while no prompt runs there, no undo runs and no upload lands, so it
-    /// races none of them on the project's files.
+    /// while no prompt runs there, no undo runs, no app in it is exported and no
+    /// upload lands, so it races none of them on the project's files.
     ///
     /// # Errors
     ///
@@ -370,12 +408,22 @@ impl Agents {
         if live.as_ref().is_some_and(|live| live.folder == folder) {
             return Err("a prompt is running in this project; stop it first".to_string());
         }
-        if self.uploads_landing() {
-            return Err(UPLOADING.to_string());
-        }
+        self.held(folder)?;
         let changed = change();
         drop(live);
         changed
+    }
+
+    // Check that no upload is landing and nothing in the project at `folder` is
+    // being exported, or say which is; read with `live` held.
+    fn held(&self, folder: &Path) -> Result<(), &'static str> {
+        if self.uploads_landing() {
+            return Err(UPLOADING);
+        }
+        if lock(&self.0.export).as_deref() == Some(folder) {
+            return Err(EXPORTING);
+        }
+        Ok(())
     }
 
     // Whether an upload is landing now; read with `live` held.
@@ -419,10 +467,10 @@ impl Agents {
         let live = running.as_ref().map(|live| lock(&live.view).clone());
         let runs = match (&folder, &self.0.store) {
             (Some(folder), Some(store)) => {
-                // Not while a file is on its way in either, as before a
-                // prompt or an undo.
+                // Not while a file is on its way in or an app is exported
+                // either, as before a prompt or an undo.
                 let idle = running.as_ref().is_none_or(|live| live.folder != *folder);
-                if idle && !self.uploads_landing() {
+                if idle && self.held(folder).is_ok() {
                     settle(store, folder);
                 }
                 listed(store, folder, live.as_ref())
@@ -506,9 +554,7 @@ impl Agents {
             }
         }
         let folder = self.0.projects.admitted(&folder)?;
-        if self.uploads_landing() {
-            return Err(UPLOADING.to_string());
-        }
+        self.held(&folder)?;
         if let Some(why) = self.refusal(&folder) {
             return Err(why);
         }
@@ -525,9 +571,7 @@ impl Agents {
         if live.is_some() {
             return Err("a prompt is already running; stop it first".to_string());
         }
-        if self.uploads_landing() {
-            return Err(UPLOADING.to_string());
-        }
+        self.held(&folder)?;
         let passes = Arc::new(Mutex::new(Passes::default()));
         let stopping = Arc::new(AtomicBool::new(false));
         let files = picked.provider.files;
@@ -839,9 +883,7 @@ impl Agents {
         if live.as_ref().is_some_and(|live| live.folder == folder) {
             return Err("a prompt is running in this project; stop it first".to_string());
         }
-        if self.uploads_landing() {
-            return Err(UPLOADING.to_string());
-        }
+        self.held(&folder)?;
         if let Some(wait) = settle(store, &folder) {
             return Err(settling(wait));
         }
@@ -895,8 +937,8 @@ impl Agents {
             return Err("a prompt is running in this project".to_string());
         }
         // What a server that stopped left waits while a file is on its way
-        // in, as elsewhere; closing the line does not.
-        if !self.uploads_landing() {
+        // in or an app is exported, as elsewhere; closing the line does not.
+        if self.held(&folder).is_ok() {
             settle(store, &folder);
         }
         let dir = project_dir(store, &folder);
@@ -989,6 +1031,18 @@ impl Drop for Uploading {
     fn drop(&mut self) {
         let live = self.0.live();
         self.0.0.upload.store(false, Ordering::Relaxed);
+        drop(live);
+    }
+}
+
+/// An app being exported: nothing the page does changes its project until this
+/// is dropped.
+pub(in crate::api) struct Exporting(Agents);
+
+impl Drop for Exporting {
+    fn drop(&mut self) {
+        let live = self.0.live();
+        *lock(&self.0.0.export) = None;
         drop(live);
     }
 }

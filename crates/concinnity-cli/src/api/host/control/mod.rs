@@ -190,8 +190,8 @@ fn opened(spec: &SessionSpec, session: &Session) -> Opened {
     }
 }
 
-// Whether the first line on `input` is the server's start line.
-fn started(input: &mut impl BufRead) -> bool {
+/// Whether the first line on `input` is the server's start line.
+pub(in crate::api) fn started(input: &mut impl BufRead) -> bool {
     let mut line = String::new();
     matches!(input.read_line(&mut line), Ok(read) if read > 0) && line.trim_end() == wire::START
 }

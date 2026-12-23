@@ -3308,6 +3308,14 @@ The player is copied, never compiled, so packaging needs no compiler toolchain.
 Neither the cook cache nor a runtime cache ships: the compiled shaders an app
 needs travel in its blobs and `data/shaders` (13.2, 13.3).
 
+The page's Export (`api/export`) runs `cn export` in a process of its own, with a
+build folder of its own, so canceling it is immediate and no other build of the app
+mixes with it. Each export makes a new numbered folder in the export folder and
+replaces nothing. The folder's name says it is unfinished until the last step renames
+it. An export that fails or is canceled takes its folder with it; one cut off with
+the server leaves it there. The project is held while the export runs: no prompt
+starts, and no app or file is changed through the page.
+
 ### 28.2 The backend stamp
 
 A player consumes shaders in exactly one format, fixed by its compiled backend. The

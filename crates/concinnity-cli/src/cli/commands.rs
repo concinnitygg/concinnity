@@ -317,6 +317,11 @@ impl Commands {
         }
     }
 
+    // Whether a server started the command to export an app.
+    pub(crate) fn exports_for_a_server(&self) -> bool {
+        matches!(self, Self::Export(a) if a.control.is_some())
+    }
+
     // Whether the command works on the project in the folder it runs in, as
     // every command does but the ones about the tool itself and the ones that
     // host sessions, which start with no project where there is none.
@@ -645,6 +650,10 @@ pub(crate) struct ExportArgs {
     /// Ship no precompiled shaders, leaving a native player to compile them
     #[arg(long, hide = true)]
     pub(crate) no_shaders: bool,
+
+    /// Take the server's word to start on stdin and tell it each step on stdout
+    #[arg(long, value_enum, hide = true)]
+    pub(crate) control: Option<ControlArg>,
 }
 
 // Argument-parsing tests. The engine-launching dispatch and the Metal re-exec
