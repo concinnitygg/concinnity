@@ -97,6 +97,13 @@ export function standingOf(field: Field, scope: string, overridden: string[]): S
   return overridden.includes(field.name) ? "overridden" : "editable";
 }
 
+// The whole number a field from 1 to `most` keeps of what was typed in it: the
+// nearest one it takes, or null when that is no number.
+export function wholeNumber(text: string, most: number): number | null {
+  const typed = text.trim() === "" ? NaN : Number(text);
+  return Number.isFinite(typed) ? Math.min(Math.max(Math.round(typed), 1), most) : null;
+}
+
 // Why a limit a project asks to raise is not what it asks, or null when it is.
 export function heldNote(described: Described, name: string): string | null {
   if (!(name in described.held)) return null;

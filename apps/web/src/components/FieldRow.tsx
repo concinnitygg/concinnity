@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import { nextStep, standing, withSetting, type AgentSettings, type Provider } from "../state/agent";
-import type { Field, Standing } from "../state/settings";
+import { wholeNumber, type Field, type Standing } from "../state/settings";
 
 // The highest port, and the most a limit can be.
 const PORTS = 65535;
@@ -99,7 +99,7 @@ function FieldInput({
   const number = { label, disabled, value: typeof value === "number" ? value : null, onChange };
   switch (kind.type) {
     case "count":
-      return <NumberInput key={key} {...number} min={1} max={kind.most} step={1} accepts={wholeTo(kind.most)} />;
+      return <NumberInput key={key} {...number} most={kind.most} />;
     case "flag":
       return (
         <input
@@ -112,11 +112,11 @@ function FieldInput({
         />
       );
     case "port":
-      return <NumberInput key={key} {...number} min={1} max={PORTS} step={1} accepts={wholeTo(PORTS)} />;
+      return <NumberInput key={key} {...number} most={PORTS} />;
     case "tokens":
       return (
         <span className="field-limit">
-          <NumberInput key={key} {...number} min={1} max={MOST} step={1} accepts={wholeTo(MOST)} />
+          <NumberInput key={key} {...number} most={MOST} />
           tokens
         </span>
       );
@@ -124,7 +124,7 @@ function FieldInput({
       return (
         <span className="field-limit">
           At most
-          <NumberInput key={key} {...number} min={1} max={MOST} step={1} unset={unset} accepts={wholeTo(MOST)} />
+          <NumberInput key={key} {...number} most={MOST} unset={unset} />
           {kind.unit}
         </span>
       );
@@ -243,51 +243,42 @@ function Programs({
   );
 }
 
-// Whether a number is whole and from 1 to `most`.
-const wholeTo = (most: number) => (n: number) => Number.isInteger(n) && n >= 1 && n <= most;
-
-// A number `accepts` takes, sent once the person leaves the field. One that may
-// be `unset` shows what that means, and clearing it unsets it.
+// A whole number from 1 to `most`, sent once the person leaves the field. One
+// typed outside that range is sent as the nearest in it. One that may be
+// `unset` shows what that means, and clearing it unsets it.
 function NumberInput({
   label,
   value,
-  min,
-  max,
-  step,
+  most,
   unset,
   disabled,
-  accepts,
   onChange,
 }: {
   label: string;
   value: number | null;
-  min: number;
-  max?: number;
-  step: number;
+  most: number;
   unset?: string;
   disabled: boolean;
-  accepts: (n: number) => boolean;
   onChange: (v: unknown) => void;
 }) {
   const kept = value === null ? "" : String(value);
   const [text, setText] = useState(kept);
   const commit = () => {
-    const next = text.trim();
-    if (next === "" && unset) {
+    if (text === "" && unset) {
       if (value !== null) onChange(null);
-    } else if (next !== "" && accepts(Number(next))) {
-      if (Number(next) !== value) onChange(Number(next));
-    } else {
-      setText(kept);
+      return;
     }
+    const next = wholeNumber(text, most) ?? value;
+    setText(next === null ? "" : String(next));
+    if (next !== value) onChange(next);
   };
   return (
     <input
       aria-label={label}
       type="number"
-      min={min}
-      max={max}
-      step={step}
+      min={1}
+      max={most}
+      step={1}
       disabled={disabled}
       placeholder={unset}
       value={text}

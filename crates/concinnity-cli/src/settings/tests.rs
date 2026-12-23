@@ -174,7 +174,7 @@ fn tasks_at_once_are_from_one_to_the_most() {
         (0, false),
         (1, true),
         (MOST_AGENT_WORKERS, true),
-        (9, false),
+        (MOST_AGENT_WORKERS + 1, false),
     ] {
         let mut settings = ToolSettings {
             agent_workers: workers,

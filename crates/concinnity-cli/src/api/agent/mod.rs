@@ -1578,7 +1578,7 @@ mod tests {
         let status = call(&fixture.agents, "agent/status", &asked).unwrap();
         assert_eq!(
             (&status["workers"], &status["problem"]),
-            (&json!(2), &Value::Null)
+            (&json!(ToolSettings::default().agent_workers), &Value::Null)
         );
     }
 

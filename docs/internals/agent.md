@@ -96,7 +96,7 @@ application asked for.
 3. The coordinator ends once its plan is in. The server runs the plan's tasks,
    each with a fresh **worker** (below): each task starts once the tasks its
    `after` names are done and a worker is free, so tasks with nothing between
-   them run at once, up to `agent_workers` (default 2, at most 4).
+   them run at once, up to `agent_workers` (default 4, at most 50).
 4. When the last task is done, the prompt is done. Its summary is the one
    task's summary, or each task's title and summary in a line. Its decisions
    are the workers', with repeats dropped. The coordinator has no closing turn.
@@ -334,7 +334,7 @@ the tasks before it did stays, for the prompt's Undo.
 
 ## Token limit and stopping
 
-`agent_token_limit` in the person's settings (default 500,000) is per prompt,
+`agent_token_limit` in the person's settings (default 2,000,000) is per prompt,
 and a project's file cannot set it. It counts tokens, not money, as what a
 token costs differs by provider, model and plan. What is counted is the same
 for every provider: the input an agent's model read afresh plus the output it
