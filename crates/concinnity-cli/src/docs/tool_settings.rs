@@ -148,7 +148,7 @@ fn kind_of(kind: FieldKind) -> String {
         FieldKind::Flag | FieldKind::Switch => "boolean".to_string(),
         FieldKind::Port => "port number".to_string(),
         FieldKind::Count { most } => format!("integer, 1 to {most}"),
-        FieldKind::Tokens | FieldKind::Limit { .. } => "integer, 1 or more".to_string(),
+        FieldKind::Limit { .. } => "integer, 1 or more".to_string(),
         FieldKind::Choice { options } => options
             .iter()
             .map(|option| format!("`\"{}\"`", option.value))

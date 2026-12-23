@@ -99,7 +99,7 @@ the app's own settings menu.
 | --- | --- | --- | --- | --- | --- | --- |
 | `agents` | object of `{"path", "model", "effort"}` by program id | `{}` |  | User | Yes | Where each agent program is. Leave one empty to look on `PATH` and where its installer puts it. |
 | `agent` | string | Unset: The first one installed and signed in |  | User | No | The id of the agent program the prompt runs, picked in the prompt bar. |
-| `agent_token_limit` | integer, 1 or more | `2000000` |  | User | Yes | The most tokens one prompt's agents may use together: what they read afresh and what they write. A prompt that reaches it is stopped. |
+| `agent_token_limit` | integer, 1 or more | Unset: No limit |  | User | Yes | The most tokens one prompt's agents may use together: what they read afresh and what they write. A prompt that reaches it is stopped. Leave it empty for no limit. |
 | `agent_workers` | integer, 1 to 50 | `4` |  | User | Yes | How many of a prompt's tasks may run at the same time, each with an agent of its own. |
 
 ## Running apps

@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import { nextStep, standing, withSetting, type AgentSettings, type Provider } from "../state/agent";
-import { wholeNumber, type Field, type Standing } from "../state/settings";
+import { numberLeft, type Field, type Standing } from "../state/settings";
 
 // The highest port, and the most a limit can be.
 const PORTS = 65535;
@@ -113,13 +113,6 @@ function FieldInput({
       );
     case "port":
       return <NumberInput key={key} {...number} most={PORTS} />;
-    case "tokens":
-      return (
-        <span className="field-limit">
-          <NumberInput key={key} {...number} most={MOST} />
-          tokens
-        </span>
-      );
     case "limit":
       return (
         <span className="field-limit">
@@ -263,12 +256,11 @@ function NumberInput({
 }) {
   const kept = value === null ? "" : String(value);
   const [text, setText] = useState(kept);
-  const commit = () => {
-    if (text === "" && unset) {
-      if (value !== null) onChange(null);
-      return;
-    }
-    const next = wholeNumber(text, most) ?? value;
+  const commit = (input: HTMLInputElement) => {
+    const bad = input.validity.badInput;
+    const next = numberLeft(text, { bad, had: value, most, clears: Boolean(unset) });
+    // What is no number is not in `text`, so only the input itself lets go of it.
+    if (bad) input.value = "";
     setText(next === null ? "" : String(next));
     if (next !== value) onChange(next);
   };
@@ -283,8 +275,8 @@ function NumberInput({
       placeholder={unset}
       value={text}
       onChange={(e) => setText(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => e.key === "Enter" && commit()}
+      onBlur={(e) => commit(e.currentTarget)}
+      onKeyDown={(e) => e.key === "Enter" && commit(e.currentTarget)}
     />
   );
 }

@@ -74,6 +74,11 @@ describe("a run's crew", () => {
     expect(read(run("asking", "done", [tasks[2]])).says).toBe("Waiting for your answer");
   });
 
+  it("says the tokens all the agents have used", () => {
+    const spent = { ...run("working", "done", [task("a", "working")]), spend: { tokens: 12_400 } };
+    expect(read(spent).rest).toBe("0 of 1 task done \u00b7 12.4k tokens");
+  });
+
   it("keeps a failed task's card until the rest is planned again, and then makes up for it", () => {
     const failed = [task("a", "done"), task("b", "failed"), task("c", "skipped")];
     expect(read(run("working", "done", [...failed, task("d", "working")]))).toMatchObject({

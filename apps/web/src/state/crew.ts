@@ -1,7 +1,7 @@
 // A run's agents as the page draws them: a card for each at work, the tasks
 // that wait, those that are over, and what is said of them all.
 
-import { isLive, stateLabel, type RunView, type TaskView } from "./agent";
+import { isLive, spendText, stateLabel, type RunView, type TaskView } from "./agent";
 
 export interface Crew {
   // The agent that plans the tasks, while it does.
@@ -39,17 +39,22 @@ export function plural(n: number, one: string): string {
   return `${n} ${one}${n === 1 ? "" : "s"}`;
 }
 
-// What a run going on says of its agents: how many work, and how far they are.
+// What a run going on says of its agents: how many work, how far they are and
+// the tokens they have all used.
 export function headline(run: RunView, crew: Crew): { says: string; rest: string } {
   const { planner, cards, counted } = crew;
+  const spent = spendText(run.spend);
+  const withSpent = (rest: string) => [rest, spent].filter(Boolean).join(" \u00b7 ");
   if (planner) {
     const again = (run.tasks?.length ?? 0) > 0;
     const asks = planner.state === "asking";
     return {
       says: asks ? "Waiting for your answer" : again ? "Planning again" : "Planning the work",
-      rest: again
-        ? "A task didn't work, so its part is being planned another way"
-        : "One agent reads the request and splits it into tasks",
+      rest: withSpent(
+        again
+          ? "A task didn't work, so its part is being planned another way"
+          : "One agent reads the request and splits it into tasks",
+      ),
     };
   }
   const working = cards.filter((task) => isLive(task.state) && task.state !== "asking").length;
@@ -58,7 +63,7 @@ export function headline(run: RunView, crew: Crew): { says: string; rest: string
   const done = `${counted.filter((task) => task.state === "done").length} of ${plural(counted.length, "task")} done`;
   return {
     says: working > 0 ? `${plural(working, "agent")} working` : asking ? "Waiting for your answer" : stateLabel(run.state),
-    rest: counted.length === 0 ? "" : failed > 0 ? `${done}, ${failed} didn't work` : done,
+    rest: withSpent(counted.length === 0 ? "" : failed > 0 ? `${done}, ${failed} didn't work` : done),
   };
 }
 

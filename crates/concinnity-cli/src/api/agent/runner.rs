@@ -116,8 +116,8 @@ pub(super) struct Context {
     /// presents.
     pub(super) tools_url: String,
     pub(super) passes: Arc<Mutex<Passes>>,
-    /// The tokens all its agents may use together.
-    pub(super) token_limit: u64,
+    /// The tokens all its agents may use together, none for no limit.
+    pub(super) token_limit: Option<u64>,
     pub(super) model: Option<String>,
     pub(super) effort: Option<String>,
     /// How many workers may run at once.
@@ -714,7 +714,8 @@ impl Drive<'_> {
 
     // End the prompt for having used its tokens.
     fn budget(&mut self) {
-        if !self.prompt.is_over() && self.prompt.spent() >= self.context.token_limit {
+        let limit = self.context.token_limit;
+        if !self.prompt.is_over() && limit.is_some_and(|limit| self.prompt.spent() >= limit) {
             self.context.stopping.store(true, Ordering::Relaxed);
             self.prompt.fail(BUDGET.to_string());
             self.kill();
@@ -744,9 +745,12 @@ impl Drive<'_> {
         }
     }
 
-    // The tokens the limit leaves for a new agent.
-    fn left(&self) -> u64 {
-        self.context.token_limit.saturating_sub(self.prompt.spent())
+    // Whether the limit, if there is one, leaves too few tokens to start an
+    // agent with.
+    fn short_of_tokens(&self) -> bool {
+        self.context
+            .token_limit
+            .is_some_and(|limit| limit.saturating_sub(self.prompt.spent()) < LEAST_TOKENS)
     }
 
     // Start agent `role`, for task `task` when it is a worker, with `system`,
@@ -759,7 +763,7 @@ impl Drive<'_> {
         system: String,
         message: &str,
     ) -> Result<Live, String> {
-        if self.left() < LEAST_TOKENS {
+        if self.short_of_tokens() {
             return Err(BUDGET.to_string());
         }
         self.started += 1;
@@ -914,7 +918,7 @@ impl Drive<'_> {
                 }
                 return;
             }
-            if self.left() < LEAST_TOKENS {
+            if self.short_of_tokens() {
                 if self.workers.is_empty() {
                     self.prompt.fail(BUDGET.to_string());
                     self.close(&Who::Coordinator);
@@ -2047,7 +2051,7 @@ done
         project: TempTree,
         store: TempTree,
         folder: PathBuf,
-        token_limit: u64,
+        token_limit: Option<u64>,
         workers: usize,
         passes: Arc<Mutex<Passes>>,
         cook: Cook,
@@ -2155,7 +2159,7 @@ done
                 project,
                 store,
                 folder,
-                token_limit: 100_000,
+                token_limit: Some(100_000),
                 workers: 1,
                 passes: Arc::default(),
                 cook: Arc::new(|_, _| Ok(())),
@@ -2568,6 +2572,18 @@ done
         ] {
             assert!(replan.contains(told), "{told} in {replan}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn without_a_token_limit_no_spend_ends_a_prompt() {
+        let fixture = Fixture {
+            token_limit: None,
+            ..Fixture::spending(r#"["PointLight",{"$id":"AREA.lamp"}]"#, 200_000)
+        };
+        let view = fixture.run(&["market", "lamps"]);
+        assert_eq!(view.state, State::Done);
+        assert_eq!(states(&view), [State::Done, State::Done]);
     }
 
     #[cfg(unix)]

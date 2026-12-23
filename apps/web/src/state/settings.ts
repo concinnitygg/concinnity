@@ -10,8 +10,6 @@ export type FieldKind =
   // On, off or unset.
   | { type: "switch" }
   | { type: "port" }
-  // A count of tokens, a whole number from 1.
-  | { type: "tokens" }
   // A whole number from 1 to `most`.
   | { type: "count"; most: number }
   // The most of something, in `unit`, or unset for no limit.
@@ -102,6 +100,19 @@ export function standingOf(field: Field, scope: string, overridden: string[]): S
 export function wholeNumber(text: string, most: number): number | null {
   const typed = text.trim() === "" ? NaN : Number(text);
   return Number.isFinite(typed) ? Math.min(Math.max(Math.round(typed), 1), most) : null;
+}
+
+// What a number field from 1 to `most` holds once it is left with `text` typed:
+// what it `had` when that is no number, and null when it was emptied and
+// `clears`. A browser gives what is no number as empty text, and says so by
+// calling it `bad`.
+export function numberLeft(
+  text: string,
+  { bad, had, most, clears }: { bad: boolean; had: number | null; most: number; clears: boolean },
+): number | null {
+  if (bad) return had;
+  if (text === "" && clears) return null;
+  return wholeNumber(text, most) ?? had;
 }
 
 // Why a limit a project asks to raise is not what it asks, or null when it is.

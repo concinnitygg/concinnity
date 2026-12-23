@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALL_PROJECTS, cappedNote, heldNote, sectionsOf, standingOf, wholeNumber, type Field } from "./settings";
+import { ALL_PROJECTS, cappedNote, heldNote, numberLeft, sectionsOf, standingOf, wholeNumber, type Field } from "./settings";
 
 function field(name: string, over: Partial<Field> = {}): Field {
   return {
@@ -52,6 +52,21 @@ describe("wholeNumber", () => {
 
   it("keeps nothing of what is no number", () => {
     expect(["", " ", "ten"].map((text) => wholeNumber(text, 50))).toEqual([null, null, null]);
+  });
+});
+
+describe("numberLeft", () => {
+  const limit = { bad: false, had: 60, most: 100, clears: true };
+
+  it("clears a limit only when it was emptied, not when what was typed is no number", () => {
+    expect(numberLeft("", limit)).toBeNull();
+    expect(numberLeft("", { ...limit, bad: true })).toBe(60);
+    expect(numberLeft("", { ...limit, bad: true, had: null })).toBeNull();
+  });
+
+  it("keeps what was typed, and what a field that never clears had", () => {
+    expect(numberLeft("30", limit)).toBe(30);
+    expect(numberLeft("", { ...limit, clears: false })).toBe(60);
   });
 });
 

@@ -114,10 +114,11 @@ settings! {
         tab: Tab::Agent,
         shown: false,
     }
-    agent_token_limit: u64 = super::DEFAULT_AGENT_TOKEN_LIMIT,
-    "The most tokens one prompt's agents may use together: what they read afresh and what they write. A prompt that reaches it is stopped." {
+    agent_token_limit: Option<NonZeroU32> = None,
+    "The most tokens one prompt's agents may use together: what they read afresh and what they write. A prompt that reaches it is stopped. Leave it empty for no limit." {
         label: "Token limit per prompt",
-        kind: FieldKind::Tokens,
+        kind: FieldKind::Limit { unit: "tokens" },
+        unset: "No limit",
         tab: Tab::Agent,
     }
     agent_workers: u8 = super::DEFAULT_AGENT_WORKERS,

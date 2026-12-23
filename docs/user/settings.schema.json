@@ -92,10 +92,14 @@
       "description": "The id of the agent program the prompt runs, picked in the prompt bar. Ignored in a project's file."
     },
     "agent_token_limit": {
-      "type": "integer",
+      "type": [
+        "integer",
+        "null"
+      ],
       "minimum": 1,
-      "default": 2000000,
-      "description": "The most tokens one prompt's agents may use together: what they read afresh and what they write. A prompt that reaches it is stopped. Ignored in a project's file."
+      "maximum": 4294967295,
+      "default": null,
+      "description": "The most tokens one prompt's agents may use together: what they read afresh and what they write. A prompt that reaches it is stopped. Leave it empty for no limit. Ignored in a project's file."
     },
     "agent_workers": {
       "type": "integer",

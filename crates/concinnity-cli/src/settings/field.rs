@@ -13,12 +13,10 @@ pub(crate) enum FieldKind {
     Switch,
     /// A port number.
     Port,
-    /// A count of tokens, a whole number from 1.
-    Tokens,
     /// A whole number from 1 to `most`.
     Count { most: u8 },
-    /// The most of something an app may have, a whole number from 1, or unset
-    /// for no limit.
+    /// The most of something an app or a prompt may have, a whole number from
+    /// 1, or unset for no limit.
     Limit { unit: &'static str },
     /// One of a few names.
     Choice { options: &'static [Choice] },
@@ -153,9 +151,6 @@ impl Field {
     pub(super) fn check(&self, value: &Value) -> Result<(), String> {
         let name = self.name;
         match self.kind {
-            FieldKind::Tokens if value.as_u64().is_none_or(|tokens| tokens == 0) => Err(format!(
-                "{name} must be a whole number above 0, not {value}"
-            )),
             FieldKind::Count { most }
                 if value
                     .as_u64()

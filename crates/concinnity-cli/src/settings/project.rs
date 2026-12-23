@@ -255,6 +255,8 @@ pub(crate) fn assets_dir_in(folder: &Path) -> io::Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU32;
+
     use concinnity_testing::TempTree;
     use serde_json::json;
 
@@ -269,7 +271,7 @@ mod tests {
     fn user() -> ToolSettings {
         ToolSettings {
             port: 9100,
-            agent_token_limit: 7_000,
+            agent_token_limit: NonZeroU32::new(7_000),
             screenshots_dir: Some("shots".to_string()),
             ..ToolSettings::default()
         }
@@ -386,7 +388,7 @@ mod tests {
     #[test]
     fn a_project_lowers_a_limit_and_never_raises_it() {
         let limited = |fps| ToolSettings {
-            limit_fps: std::num::NonZeroU32::new(fps),
+            limit_fps: NonZeroU32::new(fps),
             ..user()
         };
         for (own, asked, applies, held) in [
