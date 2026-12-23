@@ -158,7 +158,7 @@ writes (`new_areas`, `areas`, `files`) and the `docs` pages its worker needs;
 or no tasks and an `answer`. `plan::check` checks it whole and refuses it whole
 with why, so the coordinator fixes it within the same turn:
 
-- at most 8 tasks, each with a title and a brief;
+- at most 50 tasks, each with a title and a brief;
 - each task's parts pass `claim`'s own checks: names, paths, a new area's
   folder free and an existing one there, and for a new area the application
   the prompt is about, or at most one in the project;
@@ -506,13 +506,16 @@ prompt and revision, and draws a run in `RunSection.tsx`:
   `state/crew.ts`). A line says how many work and how many tasks are done, with
   a mark for each task. The coordinator has a card while it plans. Then each
   running task has one: its title, its state, its latest two steps, the areas
-  it writes, the files it changed and the tokens it used. A card keeps its place
-  while its task runs, and there are as many places as `workers` in
-  `agent/status`. A task that failed keeps its card until the rest is planned
-  again, with why in a few plain words (`taskFailureText`). The tasks that wait
-  are named under the cards, and those that are over have a line each
-  (`TaskLines.tsx`). A card and a line open to the task's steps, said text and
-  changed files, and a line to all the server said of a failure.
+  it writes, the files it changed and the tokens it used. There are as many
+  places as `workers` in `agent/status`, or as tasks running and waiting when
+  those are fewer. The cards keep their order while their tasks run. When there
+  are more free places than that, the last ones go first and the cards after
+  them move up; a row left with fewer cards is centered, which can move those
+  before the place that went too. A task that failed keeps its card until the
+  rest is planned again, with why in a few plain words (`taskFailureText`). The
+  tasks that wait are named under the cards, and those that are over have a line
+  each (`TaskLines.tsx`). A card and a line open to the task's steps, said text
+  and changed files, and a line to all the server said of a failure.
 - A question from any agent is asked over the cards (`AskPanel.tsx`), naming the
   task that asks, with the answers it offers and a field for another;
   `agent/answer` names it by `task`.

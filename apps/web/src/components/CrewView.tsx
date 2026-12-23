@@ -22,7 +22,8 @@ export function CrewView({
   const seats = seated(
     had,
     cards.map((task) => task.id),
-    places,
+    // No more places than there are tasks to fill them.
+    Math.min(places, cards.length + waiting.length),
   );
   if (seats !== had) setSeats(seats);
   // Once a task fails nothing starts until the rest is planned again.

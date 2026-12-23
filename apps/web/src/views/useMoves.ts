@@ -13,8 +13,10 @@ const EASE = "cubic-bezier(0.2, 0.8, 0.2, 1)";
 // after it waits.
 const FLIGHT_MS = 520;
 const AFTER_FLIGHT_MS = 400;
-// Between one new thing and the next.
+// Between one new thing and the next, for this many of them. The rest come in
+// with the last, so a long list is not slow to show.
 const STAGGER_MS = 70;
+const STAGGERED = 8;
 
 // Where a thing is laid out in its box, whatever moves it now.
 interface Place {
@@ -79,7 +81,7 @@ function animate(
     } else if (key === "msg") {
       if (flight) fly(thing, flight);
     } else if ("spawn" in thing.dataset && msg) {
-      const delay = (flight ? AFTER_FLIGHT_MS : 0) + spawned++ * STAGGER_MS;
+      const delay = (flight ? AFTER_FLIGHT_MS : 0) + Math.min(spawned++, STAGGERED) * STAGGER_MS;
       const from = had.get("planner") ?? { ...msg, y: msg.y + msg.height - 24 - to.height / 2, height: to.height };
       grow(thing, from, to, delay);
       if (thing.classList.contains("agent")) wire(box, msg, to, delay);

@@ -13,7 +13,7 @@ use super::claim::{Ask, wanted};
 use super::scope::Scope;
 
 /// The most tasks one plan holds.
-pub(super) const TASKS: usize = 8;
+pub(super) const TASKS: usize = 50;
 
 // The most characters of a task's title.
 const TITLE_CHARS: usize = 60;
@@ -289,7 +289,7 @@ mod tests {
                 answer: None,
             },
         );
-        assert!(refused.unwrap_err().contains("at most 8"));
+        assert!(refused.unwrap_err().contains(&format!("at most {TASKS}")));
     }
 
     #[test]

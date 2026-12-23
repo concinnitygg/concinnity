@@ -154,7 +154,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
             optional(
                 "tasks",
                 Kind::Records(TASK_FIELDS),
-                "The tasks, at most 8, each started once the tasks its `after` names are done.",
+                "The tasks, at most 50, each started once the tasks its `after` names are done.",
             ),
             optional(
                 "answer",
