@@ -3166,6 +3166,8 @@ application (`apps/archive`): its file, and that file alone, moves to its path
 in the assets folder under the project's `.concinnity/archive`, where no command
 finds it and a renamed assets folder still has it; the
 page lists those apart (`apps/archived`) and puts one back (`apps/restore`).
+Beside an open application the page lists what it is made of (`apps/assets`):
+every asset its file and the files it includes declare, by type.
 The menu also moves the file, from the project or the archive, to the system's
 trash (`apps/delete`), and removes the picture taken of it unless an application
 at that path in the project or its archive still uses it. Each change is refused

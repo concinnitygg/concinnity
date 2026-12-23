@@ -10,6 +10,8 @@ const NARROW = "(max-width: 640px)";
 export interface Drawer {
   // Whether it is out over the page.
   shown: boolean;
+  // Whether the screen is one the sidebar is a drawer on.
+  narrow: boolean;
   toggle: () => void;
   // Put it away, with the cursor on its button.
   close: () => void;
@@ -55,7 +57,7 @@ export function useDrawer(id: string, button: string, covered: boolean): Drawer 
   // A window made wide puts it away for good.
   if (asked && !narrow) setAsked(false);
 
-  return { shown, toggle: () => setAsked(!shown), close: () => setAsked(false) };
+  return { shown, narrow, toggle: () => setAsked(!shown), close: () => setAsked(false) };
 }
 
 function isNarrow(): boolean {

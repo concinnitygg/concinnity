@@ -563,7 +563,7 @@ before the folder's applications and its runs have both been asked for.
 "Change..." in an application's menu on its card opens its page with the cursor
 in the bar.
 
-The New card, and "New app" in the sidebar, open the page at `/new`
+The New card, and "New app..." in the header's app menu, open the page at `/new`
 (`NewView.tsx`), which asks what to make over the bar in two steps
 (`Wizard.tsx`). The first has a card for each kind in `state/starters.ts`. Once
 a kind is picked the second has the modifiers that kind offers, in groups such

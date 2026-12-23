@@ -19,5 +19,5 @@ pub(crate) use build::{
 pub(crate) use check::{
     check_at_path, check_located, report_validation_errors, validate, validation_failed,
 };
-pub(crate) use locate::{locate, named, slashed, sourced, top_files};
+pub(crate) use locate::{locate, named, slashed, sourced, sourced_and_broken, top_files};
 pub(crate) use rm::rm_at_path;

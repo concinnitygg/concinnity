@@ -5,6 +5,8 @@
 //! in the assets folder is `assets/app.jsonl`. The archive keeps each at the
 //! same path under it.
 
+mod assets;
+
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -26,6 +28,7 @@ use crate::api::picture;
 use crate::authoring::named;
 use crate::command::{App, app_at, apps_under, stays_under};
 use crate::project::{assets_name, within_assets};
+pub(super) use assets::assets;
 
 // The bytes every PNG starts with.
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";

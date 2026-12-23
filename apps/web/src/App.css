@@ -287,13 +287,19 @@ select:disabled {
   height: 56px;
   padding: 0 20px;
   flex-shrink: 0;
+  transition: padding 0.18s ease;
+}
+
+/* Clear of the sidebar's button. */
+.topbar.is-alone {
+  padding-left: 54px;
 }
 
 /* The breadcrumb: the open folder, then the application whose page is open. */
 .crumbs {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -301,60 +307,88 @@ select:disabled {
   color: var(--text-faint);
 }
 
-.crumbs-app {
-  overflow: hidden;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* The sidebar, and the room beside the page it takes when it is kept open. */
+
+.side {
+  grid-area: 1 / 1;
+  position: relative;
+  width: 0;
+  transition: width 0.18s ease;
 }
 
-/* Brings the sidebar out where the screen is too narrow to keep it beside. */
-.menu-button {
-  display: none;
+.side.is-docked {
+  width: 260px;
+}
+
+/* In one place whether the sidebar shows or not. */
+.sidebar-button {
+  position: absolute;
+  z-index: 62;
+  top: 11px;
+  left: 12px;
+  display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-small);
   background: transparent;
   color: var(--text-dim);
 }
 
-.menu-button:hover {
-  background: var(--surface-raised);
+.sidebar-button:hover {
   color: var(--text);
 }
 
-/* The sidebar. */
+.sidebar-button .sidebar-dot {
+  top: 4px;
+  right: 4px;
+  border-color: var(--bg);
+}
 
 .sidebar {
-  grid-area: 1 / 1;
+  position: absolute;
+  z-index: 61;
+  top: 0;
+  bottom: 0;
+  left: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  width: 232px;
-  min-height: 0;
-  padding: 0 10px 10px;
+  width: 260px;
   border-right: 1px solid var(--border);
   background: var(--surface);
+  visibility: hidden;
+  transform: translateX(-100%);
+  transition:
+    transform 0.18s ease,
+    visibility 0.18s;
+}
+
+/* Seen at once as it comes out, so the cursor can move into it. */
+.sidebar.is-docked,
+.sidebar.is-over {
+  visibility: visible;
+  transform: none;
+  transition: transform 0.18s ease;
+}
+
+.sidebar.is-over {
+  box-shadow: 0 0 40px var(--shadow);
 }
 
 .sidebar .brand {
   height: 56px;
-  padding: 0 8px;
+  padding: 0 18px 0 56px;
   flex-shrink: 0;
 }
 
 .sidebar-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 36px;
-  padding: 4px 8px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
   border-radius: var(--radius-small);
   color: var(--text-dim);
-  font-weight: 500;
 }
 
 .sidebar-item:hover {
@@ -368,86 +402,19 @@ select:disabled {
   color: var(--accent-bright);
 }
 
-.sidebar-new {
-  border: 1px solid var(--border-strong);
-  color: var(--text);
-}
-
-.sidebar-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sidebar-apps {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-height: 0;
-  margin: 12px -10px 0;
-  padding: 0 10px;
-  overflow-y: auto;
-}
-
-.sidebar-apps ul {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.sidebar-heading {
-  padding: 4px 8px;
-  color: var(--text-faint);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.sidebar-empty {
-  margin: 0;
-  padding: 4px 8px;
-  font-size: 12.5px;
-}
-
 .sidebar-foot {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-top: 8px;
+  flex-shrink: 0;
+  padding: 8px 10px 10px;
   border-top: 1px solid var(--border);
 }
 
-/* An application's picture, small, on the art its card has without one. */
-.sidebar-thumb,
 .sidebar-icon {
   position: relative;
   display: grid;
-  flex-shrink: 0;
   place-items: center;
 }
 
-.sidebar-thumb {
-  width: 40px;
-  height: 26px;
-  border-radius: 6px;
-  background: linear-gradient(180deg, #0a1410, #0f1f17);
-  box-shadow: 0 0 0 1px var(--border);
-}
-
-.sidebar-thumb img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-  object-fit: cover;
-}
-
-/* A dot on the corner: an application at work, or settings that need a look. */
+/* A dot on the corner: the settings need a look. */
 .sidebar-dot {
   position: absolute;
   top: -3px;
@@ -456,10 +423,8 @@ select:disabled {
   height: 9px;
   border: 2px solid var(--surface);
   border-radius: 50%;
-  background: var(--accent);
 }
 
-.sidebar-dot.is-changing,
 .sidebar-dot.is-warn {
   background: var(--warn);
 }
@@ -469,83 +434,142 @@ select:disabled {
 }
 
 .sidebar-backdrop {
-  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--backdrop);
 }
 
-/* Too narrow for names beside the page: the sidebar is a rail of icons. */
-@media (min-width: 641px) and (max-width: 1100px) {
-  .sidebar {
-    width: 60px;
-    padding-inline: 6px;
-  }
-
-  .sidebar-label,
-  .sidebar-heading,
-  .sidebar-empty {
-    display: none;
-  }
-
-  .sidebar .brand,
-  .sidebar-item {
-    justify-content: center;
-    padding-inline: 0;
-  }
-
-  .sidebar-apps {
-    margin-inline: -6px;
-    padding-inline: 6px;
-  }
+.sidebar-backdrop:hover:not(:disabled) {
+  background: var(--backdrop);
 }
 
-/* Too narrow for a rail: the sidebar comes out over the page from a button. */
+/* The open application's assets in it. */
+
+.assets-search {
+  flex-shrink: 0;
+  height: 34px;
+  margin: 0 10px 8px;
+  font-size: 13px;
+}
+
+.assets {
+  flex: 1;
+  min-height: 0;
+  padding: 0 10px 10px;
+  overflow-y: auto;
+}
+
+.assets ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assets-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.assets-turn {
+  flex-shrink: 0;
+  color: var(--text-faint);
+}
+
+[aria-expanded="true"] > .assets-turn {
+  transform: rotate(90deg);
+}
+
+.assets-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assets-count {
+  color: var(--text-faint);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.assets-row {
+  height: 28px;
+  padding: 0 8px 0 26px;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assets-fold.is-inner .assets-head {
+  height: 30px;
+  padding-left: 26px;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.assets-fold.is-inner .assets-row {
+  padding-left: 44px;
+}
+
+.assets-note {
+  padding: 6px 8px;
+  color: var(--text-dim);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.assets-note.assets {
+  padding-inline: 18px;
+}
+
+.assets-note.error {
+  color: var(--error);
+}
+
+/* Too narrow to keep it beside the page: it comes out over all of it. */
 @media (max-width: 640px) {
-  .menu-button {
-    display: grid;
-  }
-
   .topbar {
-    padding: 0 10px;
+    position: relative;
+    padding-right: 10px;
   }
 
-  .page {
-    grid-column: 1 / -1;
+  /* A menu as wide as the screen, wherever its button is. */
+  .topbar .folder-menu {
+    position: static;
+  }
+
+  .topbar .folder-menu-list {
+    top: 50px;
+    left: 12px;
   }
 
   .sidebar {
     position: fixed;
-    inset: 0 auto 0 0;
-    z-index: 61;
     width: min(280px, 85vw);
-    visibility: hidden;
-    transform: translateX(-100%);
-    transition:
-      transform 0.18s ease,
-      visibility 0.18s;
-  }
-
-  /* Seen at once as it comes out, so the cursor can move into it. */
-  .sidebar.is-shown {
-    visibility: visible;
-    transform: none;
-    transition: transform 0.18s ease;
-    box-shadow: 0 0 40px var(--shadow);
-  }
-
-  .sidebar-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 60;
-    display: block;
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    background: var(--backdrop);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .topbar,
+  .side,
   .sidebar,
-  .sidebar.is-shown {
+  .sidebar.is-docked,
+  .sidebar.is-over {
     transition: none;
   }
 }
@@ -564,7 +588,7 @@ select:disabled {
   text-decoration: none;
 }
 
-/* The header's folder switcher and its menu. */
+/* The header's folder and application switchers and their menus. */
 
 .folder-menu {
   position: relative;
@@ -576,7 +600,7 @@ select:disabled {
   align-items: center;
   gap: 7px;
   min-width: 0;
-  max-width: 320px;
+  max-width: min(320px, 100%);
   padding: 5px 10px;
   border-color: transparent;
   background: transparent;
@@ -584,9 +608,18 @@ select:disabled {
   font-weight: 600;
 }
 
+.folder-menu-button svg {
+  flex-shrink: 0;
+}
+
 .folder-menu-button.is-open {
   background: var(--surface-hover);
   border-color: var(--border-hover);
+}
+
+/* No application is open. */
+.folder-menu-button.is-unset {
+  color: var(--text-dim);
 }
 
 .folder-menu-name {
@@ -669,6 +702,80 @@ select:disabled {
   font-size: 11.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The applications scroll, and what is under them stays in sight. */
+.app-picker-list {
+  overflow: hidden;
+}
+
+.app-picker-list > * {
+  flex-shrink: 0;
+}
+
+.app-picker-list > .app-picker-apps {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.app-picker-apps > * {
+  flex-shrink: 0;
+}
+
+/* An application in its switcher, its picture on the art its card has without
+   one. */
+.app-picker-item {
+  align-items: center;
+}
+
+.app-picker-thumb {
+  flex-shrink: 0;
+  width: 40px;
+  height: 26px;
+  margin-right: 4px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #0a1410, #0f1f17);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.app-picker-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.app-picker-name {
+  flex: 1;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-picker-work {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.app-picker-work::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.app-picker-work.is-changing::before {
+  background: var(--warn);
 }
 
 .folder-menu-sep {
