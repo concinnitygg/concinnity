@@ -82,11 +82,14 @@ fn a_world_asking_for_headless_starts_headless() {
 #[test]
 fn baked_data_reaches_a_world_that_starts() {
     use concinnity::bake;
-    use concinnity::components::{ProceduralMesh, Prop};
+    use concinnity::components::{MeshShape, ProceduralMesh, Prop};
 
     let mesh = ProceduralMesh {
-        generator: "box".into(),
-        half_extents: Some([0.7, 0.7, 0.7]),
+        shape: MeshShape {
+            generator: "box".into(),
+            half_extents: Some([0.7, 0.7, 0.7]),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let mut world = World::new();

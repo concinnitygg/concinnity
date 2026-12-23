@@ -17,10 +17,7 @@ use crate::bake::environment_map::source::{HdrImage, bake_payload, generate_sky_
 use crate::bake::environment_map::stars::generate_stars_equirect;
 use crate::bake::mesh::{finish_mesh_payload, vertices_from_data};
 use crate::components::{EnvironmentMap, Font, Mesh, ProceduralMesh};
-use crate::geometry::{
-    Vert, build_box, build_cylinder, build_extrude, build_plane, build_room_geometry, build_sphere,
-    water_grid,
-};
+use crate::geometry::{build_shape, join_pieces};
 use concinnity_core::fanout::FanOut;
 
 /// Why a value could not be baked: usually one that needs the cook module's
@@ -28,20 +25,6 @@ use concinnity_core::fanout::FanOut;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct BakeError(String);
-
-// Fallbacks for the generator arguments a `ProceduralMesh` leaves unset. Each
-// matches what the authored path uses for the same absent argument.
-const BOX_HALF_EXTENTS: [f32; 3] = [0.5, 0.5, 0.5];
-const CYLINDER_RADIUS: f32 = 0.5;
-const CYLINDER_HEIGHT: f32 = 1.0;
-const CYLINDER_SEGMENTS: u32 = 16;
-const SPHERE_RADIUS: f32 = 1.0;
-const SPHERE_RINGS: u32 = 12;
-const SPHERE_SEGMENTS: u32 = 16;
-const EXTRUDE_HEIGHT: f32 = 1.0;
-const EXTRUDE_CORNER_RADIUS: f32 = 0.0;
-const EXTRUDE_CORNER_SEGMENTS: u32 = 8;
-const WATER_SUBDIVISIONS: u32 = 64;
 
 /// Baked mesh geometry, for [`World::add_mesh`](crate::ecs::World::add_mesh).
 ///
@@ -134,40 +117,10 @@ pub fn procedural_mesh(mesh: ProceduralMesh) -> Result<MeshPayload, BakeError> {
 }
 
 fn bake_procedural_mesh(mesh: ProceduralMesh) -> Result<MeshPayload, String> {
-    let (vertices, indices): (Vec<Vert>, Vec<u16>) = match mesh.generator.as_str() {
-        "room" => build_room_geometry(mesh.half_width, mesh.half_depth, 0.0, mesh.ceiling_height),
-        "box" => build_box(mesh.half_extents.unwrap_or(BOX_HALF_EXTENTS)),
-        "cylinder" => build_cylinder(
-            mesh.radius.unwrap_or(CYLINDER_RADIUS),
-            mesh.height.unwrap_or(CYLINDER_HEIGHT),
-            mesh.segments.unwrap_or(CYLINDER_SEGMENTS),
-        )?,
-        "plane" => build_plane(mesh.half_width, mesh.half_depth),
-        "sphere" => build_sphere(
-            mesh.radius.unwrap_or(SPHERE_RADIUS),
-            mesh.rings.unwrap_or(SPHERE_RINGS),
-            mesh.segments.unwrap_or(SPHERE_SEGMENTS),
-        )?,
-        "extrude" => {
-            let profile = mesh
-                .profile
-                .as_deref()
-                .ok_or("the `extrude` generator needs a `profile` of [x, z] points")?;
-            build_extrude(
-                profile,
-                mesh.height.unwrap_or(EXTRUDE_HEIGHT),
-                mesh.corner_radius.unwrap_or(EXTRUDE_CORNER_RADIUS),
-                mesh.corner_segments.unwrap_or(EXTRUDE_CORNER_SEGMENTS),
-            )?
-        }
-        "water_grid" => water_grid::build_water_grid(
-            mesh.half_width,
-            mesh.half_depth,
-            mesh.subdivisions.unwrap_or(WATER_SUBDIVISIONS),
-        )?,
-        "" => return Err("a ProceduralMesh needs a `generator`".to_string()),
-        other => return Err(alloc::format!("unknown mesh generator '{other}'")),
-    };
+    if !mesh.cuts.is_empty() {
+        return Err("a ProceduralMesh with `cuts` is compiled with the cook module".to_string());
+    }
+    let (vertices, indices) = join_pieces(build_shape(&mesh.shape)?)?;
     let bytes = finish_mesh_payload(vertices, &indices, mesh.lod_levels, &mesh.lod_distances)?;
     Ok(MeshPayload {
         bytes,
@@ -282,12 +235,16 @@ pub fn font(font: &Font) -> Result<FontPayload, BakeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::MeshShape;
     use crate::gfx::mesh_payload;
     use concinnity_core::fanout::Inline;
 
     fn mesh(generator: &str) -> ProceduralMesh {
         ProceduralMesh {
-            generator: generator.into(),
+            shape: MeshShape {
+                generator: generator.into(),
+                ..Default::default()
+            },
             ..Default::default()
         }
     }
@@ -297,7 +254,7 @@ mod tests {
     #[test]
     fn every_reachable_generator_bakes_a_readable_payload() {
         let mut extrude = mesh("extrude");
-        extrude.profile = Some(alloc::vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]);
+        extrude.shape.profile = Some(alloc::vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]);
         for m in [
             mesh("room"),
             mesh("box"),
@@ -307,7 +264,7 @@ mod tests {
             mesh("water_grid"),
             extrude,
         ] {
-            let generator = m.generator.clone();
+            let generator = m.shape.generator.clone();
             let payload = procedural_mesh(m).unwrap_or_else(|e| panic!("{generator}: {e}"));
             let read = mesh_payload::deserialize_with_lods(payload.as_bytes())
                 .unwrap_or_else(|e| panic!("{generator}: {e}"));
@@ -321,7 +278,7 @@ mod tests {
     #[test]
     fn an_unset_optional_argument_falls_back_to_the_authored_default() {
         let payload = procedural_mesh(mesh("box")).expect("a box bakes");
-        let (vertices, indices) = build_box(BOX_HALF_EXTENTS);
+        let (vertices, indices) = crate::geometry::build_box([0.5; 3]);
         let expected = finish_mesh_payload(vertices, &indices, 1, &[]).expect("the same box packs");
         assert_eq!(payload.as_bytes(), expected);
     }

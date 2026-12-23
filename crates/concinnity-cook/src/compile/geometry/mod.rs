@@ -1,10 +1,9 @@
-// Mesh compilation: per-generator arg parsing and payload packing. The
-// generators live in `concinnity_engine::geometry`.
+// Mesh compilation: arg parsing, cuts and payload packing. The generators live
+// in `concinnity_engine::geometry`.
 
-mod extrude;
+mod cut;
 mod json_args;
-mod primitives;
-mod room;
+mod procedural;
 
 use concinnity_core::math::{SaturatingFrom, narrow_f32};
 use concinnity_engine::bake::mesh::{bounding_sphere_radius, vertex_normals, vertices_from_data};
@@ -12,10 +11,7 @@ use concinnity_engine::components::{MorphDelta, SkeletonJoint, SkinnedVertexData
 use concinnity_engine::geometry::{PaletteSlot, Vert, build_voxel_mesh, compute_tangents};
 use concinnity_engine::gfx::{lod, mesh_payload};
 use json_args::{f32_arg, u32_arg};
-
-// What the generators build: their vertices and indices.
-type Verts = Vec<Vert>;
-type GeomResult = Result<(Verts, Vec<u16>), String>;
+pub(crate) use procedural::compile_procedural_mesh_payload;
 
 // Convert an args-form `SkeletonJoint` into the payload joint form.
 fn joint_def_to_payload(j: &SkeletonJoint) -> mesh_payload::PayloadJoint {
@@ -29,34 +25,10 @@ fn joint_def_to_payload(j: &SkeletonJoint) -> mesh_payload::PayloadJoint {
     }
 }
 
-/// Compile a Mesh component's JSON args into a packed binary payload.
+/// Compile a Mesh component's inline vertices and indices into a packed binary
+/// payload.
 pub(crate) fn compile_mesh_payload(args: &serde_json::Value) -> Result<Vec<u8>, String> {
-    let generator = args.get("generator").and_then(|v| v.as_str()).unwrap_or("");
-
-    let (vertices, indices): (Vec<Vert>, Vec<u16>) = match generator {
-        "room" => room::build_room(args),
-        "box" => primitives::build_box(args),
-        "cylinder" => primitives::build_cylinder(args)?,
-        "plane" => primitives::build_plane(args),
-        "sphere" => primitives::build_sphere(args)?,
-        // The `water_grid` generator stays in the runtime crate (the GPU
-        // backends call it directly), so reach it there for the compile branch.
-        "water_grid" => {
-            let half_width = f32_arg(args, "half_width", 10.0);
-            let half_depth = f32_arg(args, "half_depth", 10.0);
-            let subdivisions = u32_arg(args, "subdivisions", 64)?;
-            concinnity_engine::geometry::water_grid::build_water_grid(
-                half_width,
-                half_depth,
-                subdivisions,
-            )?
-        }
-        "extrude" => extrude::build_extrude(args)?,
-        // empty generator string = inline vertex data supplied directly in the blob
-        "" => build_inline(args)?,
-        other => return Err(format!("unknown mesh generator '{other}'")),
-    };
-
+    let (vertices, indices) = build_inline(args)?;
     finish_mesh_payload(vertices, &indices, args)
 }
 
@@ -482,112 +454,12 @@ mod tests {
         Vertex, deserialize_skinned_with_lods, deserialize_with_lods,
     };
 
-    // The axis-aligned bounds of `verts`' positions.
-    pub(super) fn bounds(verts: &Verts) -> ([f32; 3], [f32; 3]) {
-        let mut mn = [f32::INFINITY; 3];
-        let mut mx = [f32::NEG_INFINITY; 3];
-        for (pos, ..) in verts {
-            for k in 0..3 {
-                mn[k] = mn[k].min(pos[k]);
-                mx[k] = mx[k].max(pos[k]);
-            }
-        }
-        (mn, mx)
-    }
-
     // The engine's plain `deserialize` is `#[cfg(test)]`-scoped to that crate, so it is
     // not linkable here; recover the (vertices, indices) pair from the public
     // with-LODs reader.
     fn deserialize(bytes: &[u8]) -> Result<(Vec<Vertex>, Vec<u16>), String> {
         let (verts, indices, _) = deserialize_with_lods(bytes)?;
         Ok((verts, indices))
-    }
-
-    #[test]
-    fn compile_mesh_payload_room_generator_succeeds() {
-        let args = serde_json::json!({"generator": "room"});
-        assert!(compile_mesh_payload(&args).is_ok());
-    }
-
-    #[test]
-    fn compile_mesh_payload_sphere_generator_succeeds() {
-        let args =
-            serde_json::json!({"generator": "sphere", "radius": 1.0, "rings": 6, "segments": 8});
-        assert!(compile_mesh_payload(&args).is_ok());
-    }
-
-    #[test]
-    fn compile_mesh_payload_unknown_generator_errors() {
-        let args = serde_json::json!({"generator": "nonexistent"});
-        assert!(compile_mesh_payload(&args).is_err());
-    }
-
-    #[test]
-    fn compile_mesh_payload_known_generators_ok() {
-        for name in &["room", "box", "cylinder", "plane", "sphere"] {
-            let args = serde_json::json!({"generator": name});
-            assert!(
-                compile_mesh_payload(&args).is_ok(),
-                "expected ok for generator '{name}'"
-            );
-        }
-    }
-
-    #[test]
-    fn compile_mesh_payload_water_grid_generator_builds_a_flat_tessellated_quad() {
-        let args = serde_json::json!({
-            "generator": "water_grid",
-            "half_width": 2.0, "half_depth": 3.0, "subdivisions": 8,
-        });
-        let (verts, indices) = deserialize(&compile_mesh_payload(&args).unwrap()).unwrap();
-        assert_eq!(verts.len(), 9 * 9);
-        assert_eq!(indices.len(), 8 * 8 * 6);
-        assert!(verts.iter().all(|v| v.pos[1] == 0.0));
-        assert!(verts.iter().all(|v| v.normal == [0.0, 1.0, 0.0]));
-        let max_x = verts.iter().fold(f32::NEG_INFINITY, |m, v| m.max(v.pos[0]));
-        let max_z = verts.iter().fold(f32::NEG_INFINITY, |m, v| m.max(v.pos[2]));
-        assert_eq!((max_x, max_z), (2.0, 3.0));
-    }
-
-    #[test]
-    fn compile_mesh_payload_water_grid_defaults_to_a_sixty_four_subdivision_grid() {
-        let args = serde_json::json!({"generator": "water_grid"});
-        let (verts, _) = deserialize(&compile_mesh_payload(&args).unwrap()).unwrap();
-        assert_eq!(verts.len(), 65 * 65);
-    }
-
-    #[test]
-    fn compile_mesh_payload_surfaces_generator_errors() {
-        // The sphere generator refuses a tessellation past the u16 index limit.
-        let sphere = serde_json::json!({"generator": "sphere", "rings": 255, "segments": 255});
-        assert!(compile_mesh_payload(&sphere).unwrap_err().contains("u16"));
-        // The extrude generator refuses a missing profile.
-        let extrude = serde_json::json!({"generator": "extrude"});
-        assert!(
-            compile_mesh_payload(&extrude)
-                .unwrap_err()
-                .contains("`profile` array")
-        );
-    }
-
-    #[test]
-    fn compile_mesh_payload_extrude_generator_succeeds() {
-        let args = serde_json::json!({
-            "generator": "extrude",
-            "profile": [[-1, -1], [1, -1], [1, 1], [-1, 1]],
-            "height": 1.0
-        });
-        assert!(compile_mesh_payload(&args).is_ok());
-    }
-
-    #[test]
-    fn compile_mesh_payload_unknown_generator_name_errors() {
-        let args = serde_json::json!({"generator": "teapot"});
-        let err = compile_mesh_payload(&args).unwrap_err();
-        assert!(
-            err.contains("teapot"),
-            "expected error mentioning 'teapot', got: {err}"
-        );
     }
 
     #[test]
@@ -765,7 +637,7 @@ mod tests {
             "generator": "sphere", "radius": 1.0, "rings": 16, "segments": 24,
             "lod_levels": 3,
         });
-        let payload = compile_mesh_payload(&args).unwrap();
+        let payload = compile_procedural_mesh_payload(&args).unwrap();
         let (_, lod0, alternates) = deserialize_with_lods(&payload).unwrap();
         assert_eq!(alternates.len(), 2);
         assert!(alternates[0].1.len() < lod0.len());
@@ -777,11 +649,11 @@ mod tests {
     #[test]
     fn single_lod_payload_keeps_the_one_level_format() {
         let args = serde_json::json!({"generator": "box"});
-        let one = compile_mesh_payload(&args).unwrap();
+        let one = compile_procedural_mesh_payload(&args).unwrap();
         let (_, _, alternates) = deserialize_with_lods(&one).unwrap();
         assert!(alternates.is_empty());
         let explicit = serde_json::json!({"generator": "box", "lod_levels": 1});
-        assert_eq!(compile_mesh_payload(&explicit).unwrap(), one);
+        assert_eq!(compile_procedural_mesh_payload(&explicit).unwrap(), one);
     }
 
     #[test]
@@ -789,7 +661,7 @@ mod tests {
         let args = serde_json::json!({
             "generator": "box", "lod_levels": 3, "lod_distances": [10.0],
         });
-        let err = compile_mesh_payload(&args).unwrap_err();
+        let err = compile_procedural_mesh_payload(&args).unwrap_err();
         assert!(err.contains("lod_distances"), "error was: {err}");
     }
 
@@ -800,7 +672,7 @@ mod tests {
             "lod_levels": 2, "lod_distances": [42.0],
         });
         let (_, _, alternates) =
-            deserialize_with_lods(&compile_mesh_payload(&args).unwrap()).unwrap();
+            deserialize_with_lods(&compile_procedural_mesh_payload(&args).unwrap()).unwrap();
         assert_eq!(alternates.len(), 1);
         assert_eq!(alternates[0].0, 42.0);
     }

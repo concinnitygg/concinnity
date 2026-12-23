@@ -65,7 +65,10 @@ mod tests {
     #[test]
     fn a_procedural_payload_adds_its_mesh_under_the_minted_id() {
         let mesh = crate::components::ProceduralMesh {
-            generator: "box".into(),
+            shape: crate::components::MeshShape {
+                generator: "box".into(),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let payload = crate::bake::payload::procedural_mesh(mesh.clone()).expect("a box bakes");

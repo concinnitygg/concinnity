@@ -62,7 +62,7 @@
 - [PlanetGround](PlanetGround.md) - The ground sculpted into one square of a [`Planet`](Planet.md): how far it is raised or lowered, and how much of the generated hills it keeps, at 33 by 33 points spread evenly across the square.
 - [PointLight](PointLight.md) - A light shining equally in every direction from one point.
 - [Prefab](Prefab.md) - A reusable template of [Prop](Prop.md)s, [`PointLight`](PointLight.md)s, and nested prefabs.
-- [ProceduralMesh](ProceduralMesh.md) - Geometry built by a named generator at compile time. Use for standard shapes.
+- [ProceduralMesh](ProceduralMesh.md) - Geometry built by a named generator at compile time. Use for standard shapes and for parts that a few outlines describe.
 - [Prop](Prop.md) - A scene object: places geometry at a world-space transform.
 - [PropBody](PropBody.md) - Makes a companion [Prop](Prop.md) a dynamic physics body.
 - [PropReflectionProbe](PropReflectionProbe.md) - A reflection probe that rides on a [Prop](Prop.md) and is captured every frame, so a mirror-like prop such as a chrome ball reflects its surroundings wherever it goes.
@@ -171,8 +171,12 @@
 - [LayoutDirection](LayoutDirection.md) - How a [Layout](Layout.md) arranges its children.
 - [LayoutSize](LayoutSize.md) - How one axis of a [Layout](Layout.md) child is sized.
 - [ListToggle](ListToggle.md) - A column of icons at the head of a [List](List.md)'s rows, each cell flipping one flag of its row, such as whether an item shows or is locked.
+- [LoftSection](LoftSection.md) - One outline of a `loft` [`MeshShape`](MeshShape.md).
 - [MainMenuItem](MainMenuItem.md) - One entry in a [`MainMenu`](MainMenu.md).
 - [MenuEntry](MenuEntry.md) - One entry of a [Menu](Menu.md).
+- [MeshRepeat](MeshRepeat.md) - A row or ring of copies of a [`MeshShape`](MeshShape.md).
+- [MeshShape](MeshShape.md) - One shape built by a named generator, then placed, repeated and mirrored.
+- [MirrorAxis](MirrorAxis.md) - The axis a [`MeshShape`](MeshShape.md) is reflected along.
 - [ModalButton](ModalButton.md) - One button of a [Modal](Modal.md).
 - [MorphDelta](MorphDelta.md) - One morph-target vertex delta: offsets added to the bind-pose position and normal, scaled by the target's weight at runtime.
 - [MorphKey](MorphKey.md) - One morph-weight keyframe of an [Animation](Animation.md): per-target weights at one sample time.

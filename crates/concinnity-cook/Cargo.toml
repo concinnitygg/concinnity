@@ -24,6 +24,7 @@ concinnity-core = { workspace = true }
 concinnity-host = { workspace = true }
 concinnity-shader = { workspace = true, features = ["spirv-cross"] }
 
+boolmesh = { workspace = true }
 bytemuck = { workspace = true }
 serde = { workspace = true, features = ["derive", "std"] }
 serde_json = { workspace = true, features = ["preserve_order", "raw_value"] }

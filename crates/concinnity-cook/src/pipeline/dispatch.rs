@@ -245,10 +245,7 @@ fn gltf_sources_fold_referenced_sibling_files_into_source_files() {
 #[test]
 fn compile_entry_dispatches_deterministic_arms() {
     let mesh_bytes = RegisteredType::Mesh
-        .compile_payload(
-            &serde_json::json!({"generator": "box", "half_extents": [1, 1, 1]}),
-            None,
-        )
+        .compile_payload(&crate::test_support::triangle_mesh_args(1.0), None)
         .expect("Mesh compiles through the resource path");
     assert!(!mesh_bytes.is_empty());
 

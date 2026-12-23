@@ -858,7 +858,7 @@ mod tests {
             wja(
                 "body",
                 RegisteredType::Mesh,
-                serde_json::json!({"generator": "sphere", "radius": 1.0}),
+                crate::test_support::triangle_mesh_args(1.0),
             ),
         ];
         let mut named = vec![("shape".to_string(), procedural_mesh_def())];
@@ -979,7 +979,7 @@ mod tests {
             wja(
                 "ball",
                 RegisteredType::Mesh,
-                serde_json::json!({"generator": "sphere", "radius": 1.0}),
+                crate::test_support::triangle_mesh_args(1.0),
             ),
             wja("hero", RegisteredType::SkinnedMesh, tri),
             wja(
@@ -990,7 +990,7 @@ mod tests {
             wja(
                 "pebble",
                 RegisteredType::Mesh,
-                serde_json::json!({"generator": "sphere", "radius": 0.25}),
+                crate::test_support::triangle_mesh_args(0.25),
             ),
             wja(
                 "wood",

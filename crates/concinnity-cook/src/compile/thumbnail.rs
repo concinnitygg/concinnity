@@ -452,6 +452,13 @@ mod tests {
         }
     }
 
+    // The payload of a default shape from `generator`.
+    fn generated_mesh(generator: &str) -> Result<Vec<u8>, String> {
+        crate::compile::mesh::compile_procedural_mesh_payload(
+            &serde_json::json!({ "generator": generator }),
+        )
+    }
+
     // A tiny RGBA8 texture payload, a box mesh payload, and their records.
     fn textured_meshed_result() -> PipelineResult {
         let mut result = empty_result();
@@ -464,10 +471,7 @@ mod tests {
                     255, 0, 0, 255, 255, 0, 0, 255,
                 ],
             ));
-        let mesh = crate::compile::geometry::compile_mesh_payload(
-            &serde_json::json!({ "generator": "box" }),
-        )
-        .unwrap();
+        let mesh = generated_mesh("box").unwrap();
         let mut payload = tex.clone();
         let mesh_off = payload.len() as u64;
         payload.extend_from_slice(&mesh);
@@ -572,10 +576,7 @@ mod tests {
         // A resource-stream mesh (handle 0) and a component-compiled mesh
         // (ProceduralMesh, unified handle 1) both feed the model.
         let mut result = textured_meshed_result();
-        let ball = crate::compile::geometry::compile_mesh_payload(
-            &serde_json::json!({ "generator": "sphere" }),
-        )
-        .unwrap();
+        let ball = generated_mesh("sphere").unwrap();
         let ball_off = result.payloads[0].len() as u64;
         let ball_len = ball.len() as u64;
         result.payloads[0].extend_from_slice(&ball);

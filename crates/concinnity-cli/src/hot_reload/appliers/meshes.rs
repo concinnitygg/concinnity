@@ -116,7 +116,7 @@ pub(super) fn regenerate(
     args: &serde_json::Value,
     backend: &mut dyn GeometryRebuild,
 ) -> Result<(), String> {
-    let payload = concinnity_cook::compile::mesh::compile_mesh_payload(args)
+    let payload = concinnity_cook::compile::mesh::compile_procedural_mesh_payload(args)
         .map_err(|e| format!("its generator failed: {e}"))?;
     let (vertices, indices, lod_alternates) = mesh_payload::deserialize_with_lods(&payload)
         .map_err(|e| format!("its geometry does not decode: {e}"))?;

@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use concinnity_core::math::SaturatingFrom;
 
 use super::Vert;
+use super::outline::{check_outline, ear_clip, signed_area};
 use concinnity_core::math::{acos, atan2, cos, sin, sqrt, tan};
 
 /// Extrude `profile` (an `[x, z]` polygon of at least 3 points, either
@@ -16,8 +17,8 @@ use concinnity_core::math::{acos, atan2, cos, sin, sqrt, tan};
 ///
 /// # Errors
 ///
-/// Returns an error if `profile` has fewer than 3 points or does not
-/// triangulate, `height` is not positive, `corner_radius` is negative, or the
+/// Returns an error if `profile` has fewer than 3 points, crosses itself or
+/// encloses no area, `height` is not positive, `corner_radius` is negative, or the
 /// mesh exceeds the u16 index limit.
 pub fn build_extrude(
     profile: &[[f32; 2]],
@@ -25,40 +26,17 @@ pub fn build_extrude(
     corner_radius: f32,
     corner_segments: u32,
 ) -> Result<(Vec<Vert>, Vec<u16>), String> {
-    let mut profile: Vec<[f32; 2]> = profile.to_vec();
-    if profile.len() < 3 {
-        return Err(format!(
-            "extrude profile must have at least 3 points, got {}",
-            profile.len()
-        ));
-    }
-
+    check_outline(profile, "profile")?;
     if !height.is_finite() || height <= 0.0 {
         return Err(format!(
             "extrude height must be a positive number, got {height}"
         ));
     }
 
-    if !corner_radius.is_finite() || corner_radius < 0.0 {
-        return Err(format!(
-            "extrude corner_radius must be non-negative, got {corner_radius}"
-        ));
-    }
-    let corner_segments = corner_segments.max(1) as usize;
-
-    // Normalize to CCW-math (positive shoelace area in (x, z)). Ear clipping
-    // assumes this orientation; the top-cap triangle indices are emitted in
-    // reversed winding so the geometric normal still resolves to +Y.
-    if signed_area(&profile) < 0.0 {
-        profile.reverse();
-    }
-
-    if corner_radius > 0.0 {
-        profile = round_corners(&profile, corner_radius, corner_segments);
-        if profile.len() < 3 {
-            return Err("extrude profile collapsed below 3 points after rounding".into());
-        }
-    }
+    // Ear clipping assumes this counter-clockwise outline; the top-cap triangle
+    // indices are emitted in reversed winding so the geometric normal still
+    // resolves to +Y.
+    let profile = round_corners_of(profile, corner_radius, corner_segments)?;
 
     let n = profile.len();
     let total_verts = n * 6; // top n + bottom n + 4 per side wall * n walls
@@ -125,14 +103,32 @@ pub fn build_extrude(
     Ok((verts, idxs))
 }
 
-fn signed_area(profile: &[[f32; 2]]) -> f32 {
-    let mut a = 0.0f32;
-    for i in 0..profile.len() {
-        let p = profile[i];
-        let q = profile[(i + 1) % profile.len()];
-        a += p[0] * q[1] - q[0] * p[1];
+// `profile` counter-clockwise (positive shoelace area), its convex corners
+// rounded by `radius` in `segments` steps.
+pub(super) fn round_corners_of(
+    profile: &[[f32; 2]],
+    radius: f32,
+    segments: u32,
+) -> Result<Vec<[f32; 2]>, String> {
+    if !radius.is_finite() || radius < 0.0 {
+        return Err(format!("corner_radius must be non-negative, got {radius}"));
     }
-    0.5 * a
+    // More points than the index limit could never fit.
+    let points = profile.len().saturating_mul(segments as usize);
+    if radius > 0.0 && points > 65536 {
+        return Err(format!(
+            "corner_segments={segments} on {} corners exceeds the u16 limit",
+            profile.len()
+        ));
+    }
+    let mut profile = profile.to_vec();
+    if signed_area(&profile) < 0.0 {
+        profile.reverse();
+    }
+    if radius > 0.0 {
+        profile = round_corners(&profile, radius, segments.max(1) as usize);
+    }
+    Ok(profile)
 }
 
 // Round each convex corner of a CCW-math polygon with the given radius.
@@ -199,76 +195,6 @@ fn round_corners(profile: &[[f32; 2]], radius: f32, segments: usize) -> Vec<[f32
         }
     }
     out
-}
-
-// Ear-clipping triangulation for a CCW polygon, falling back to a fan rather
-// than failing on unusual input.
-fn ear_clip(profile: &[[f32; 2]]) -> Result<Vec<[usize; 3]>, String> {
-    let n = profile.len();
-    if n < 3 {
-        return Err("ear_clip needs at least 3 vertices".into());
-    }
-    let mut indices: Vec<usize> = (0..n).collect();
-    let mut tris: Vec<[usize; 3]> = Vec::with_capacity(n.saturating_sub(2));
-    let mut guard = 0usize;
-    while indices.len() > 3 {
-        let m = indices.len();
-        let mut clipped = false;
-        for i in 0..m {
-            let i0 = indices[(i + m - 1) % m];
-            let i1 = indices[i];
-            let i2 = indices[(i + 1) % m];
-            let a = profile[i0];
-            let b = profile[i1];
-            let c = profile[i2];
-            let cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
-            if cross <= 0.0 {
-                continue;
-            }
-            let mut contains = false;
-            for &j in &indices {
-                if j == i0 || j == i1 || j == i2 {
-                    continue;
-                }
-                if point_in_triangle(profile[j], a, b, c) {
-                    contains = true;
-                    break;
-                }
-            }
-            if contains {
-                continue;
-            }
-            tris.push([i0, i1, i2]);
-            indices.remove(i);
-            clipped = true;
-            break;
-        }
-        guard += 1;
-        if !clipped || guard > n * n {
-            tris.clear();
-            for k in 1..n - 1 {
-                tris.push([0, k, k + 1]);
-            }
-            return Ok(tris);
-        }
-    }
-    if indices.len() == 3 {
-        tris.push([indices[0], indices[1], indices[2]]);
-    }
-    Ok(tris)
-}
-
-fn point_in_triangle(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool {
-    let d1 = side_sign(p, a, b);
-    let d2 = side_sign(p, b, c);
-    let d3 = side_sign(p, c, a);
-    let has_neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
-    let has_pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
-    !(has_neg && has_pos)
-}
-
-fn side_sign(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
-    (p[0] - b[0]) * (a[1] - b[1]) - (a[0] - b[0]) * (p[1] - b[1])
 }
 
 #[cfg(test)]
@@ -367,32 +293,5 @@ mod tests {
             build_extrude(&profile, 1.0, 0.2, 4).expect("a degenerate edge is not an error");
         assert!(!verts.is_empty());
         assert_eq!(idxs.len() % 3, 0);
-    }
-
-    // A concave profile makes the clipper skip reflex vertices and reject
-    // candidate ears that contain another vertex, so it exercises both
-    // rejections rather than clipping the first corner it looks at.
-    #[test]
-    fn ear_clipping_triangulates_a_concave_profile() {
-        let l_shape = [
-            [0.0, 0.0],
-            [2.0, 0.0],
-            [2.0, 1.0],
-            [1.0, 1.0],
-            [1.0, 2.0],
-            [0.0, 2.0],
-        ];
-        let tris = ear_clip(&l_shape).expect("a concave profile triangulates");
-        // A simple polygon of n points triangulates into n - 2 triangles.
-        assert_eq!(tris.len(), l_shape.len() - 2);
-        for t in &tris {
-            assert!(t.iter().all(|&i| i < l_shape.len()));
-        }
-    }
-
-    #[test]
-    fn ear_clipping_needs_a_polygon() {
-        let err = ear_clip(&[[0.0, 0.0], [1.0, 0.0]]).expect_err("two points are not a polygon");
-        assert!(err.contains("at least 3"), "{err}");
     }
 }

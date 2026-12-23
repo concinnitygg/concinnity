@@ -403,7 +403,7 @@ pub mod bake {
     //! so a payload only fits the method for its kind:
     //!
     //! ```no_run
-    //! use concinnity::components::{DirectionalLight, ProceduralMesh, Prop};
+    //! use concinnity::components::{DirectionalLight, MeshShape, ProceduralMesh, Prop};
     //! use concinnity::{App, World, bake};
     //!
     //! fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -411,7 +411,10 @@ pub mod bake {
     //!     world.add_component(DirectionalLight::default());
     //!
     //!     let mesh = ProceduralMesh {
-    //!         generator: "box".into(),
+    //!         shape: MeshShape {
+    //!             generator: "box".into(),
+    //!             ..Default::default()
+    //!         },
     //!         ..Default::default()
     //!     };
     //!     let mesh = world.add_mesh(bake::procedural_mesh(mesh)?)?;

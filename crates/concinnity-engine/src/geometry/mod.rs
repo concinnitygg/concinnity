@@ -2,7 +2,7 @@
 //! streaming (`build_chunk_mesh` / `build_chunk_impostor_mesh` regenerate a
 //! chunk's mesh as it streams in), the glass/water quad generators the GPU
 //! backends call, the procedural mesh generators (room, box, cylinder, plane,
-//! sphere, extrude), and the shared
+//! sphere, extrude, and the lathe, loft and sweep in `shape`), and the shared
 //! low-level mesh math (per-vertex tangents, face normals, the vertex tuple
 //! type).
 //!
@@ -18,10 +18,12 @@ mod chunk_gen;
 mod extrude;
 pub mod glass_quad;
 mod grid;
+mod outline;
 mod primitives;
 pub mod procedural_mesh;
 pub mod proxy_cube;
 pub(crate) mod room;
+pub mod shape;
 mod voxel;
 pub(crate) mod voxel_chunk;
 pub(crate) mod voxel_world;
@@ -31,6 +33,7 @@ use concinnity_core::math::SaturatingFrom;
 pub use extrude::build_extrude;
 pub use primitives::{build_box, build_cylinder, build_plane, build_sphere};
 pub use room::build_room_geometry;
+pub use shape::{Piece, build_shape, join_pieces};
 
 use alloc::string::String;
 use alloc::vec::Vec;

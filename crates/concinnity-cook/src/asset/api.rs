@@ -233,11 +233,11 @@ mod tests {
         };
         let def = create_asset_def(&req).unwrap();
         let baked: ProceduralMesh = postcard::from_bytes(&def.args_bytes).unwrap();
-        assert_eq!(baked.generator, "box");
+        assert_eq!(baked.shape.generator, "box");
         // Defaults fill the fields the caller omitted.
         let defaults = ProceduralMesh::default();
-        assert_eq!(baked.half_width, defaults.half_width);
-        assert_eq!(baked.ceiling_height, defaults.ceiling_height);
+        assert_eq!(baked.shape.smooth_angle, defaults.shape.smooth_angle);
+        assert_eq!(baked.lod_levels, defaults.lod_levels);
     }
 
     #[test]

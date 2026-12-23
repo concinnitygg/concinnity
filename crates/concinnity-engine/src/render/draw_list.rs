@@ -1715,7 +1715,10 @@ mod tests {
         b.push_identified(
             AssetId(2),
             ProceduralMesh {
-                generator: "box".to_string(),
+                shape: crate::components::MeshShape {
+                    generator: "box".to_string(),
+                    ..Default::default()
+                },
                 locator: Some(compiled.clone()),
                 ..Default::default()
             },
@@ -1723,7 +1726,10 @@ mod tests {
         b.push_identified(
             AssetId(3),
             ProceduralMesh {
-                generator: "sphere".to_string(),
+                shape: crate::components::MeshShape {
+                    generator: "sphere".to_string(),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         );
@@ -1757,7 +1763,10 @@ mod tests {
         b.push_identified(
             AssetId(3),
             ProceduralMesh {
-                generator: "sphere".to_string(),
+                shape: crate::components::MeshShape {
+                    generator: "sphere".to_string(),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         );

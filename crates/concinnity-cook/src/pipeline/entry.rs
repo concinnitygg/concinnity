@@ -788,7 +788,7 @@ mod tests {
             wja(
                 "inline_mesh",
                 RegisteredType::Mesh,
-                serde_json::json!({"generator": "box", "half_extents": [1, 1, 1]}),
+                crate::test_support::triangle_mesh_args(1.0),
             ),
             wja(
                 "file_mesh",
