@@ -4,7 +4,7 @@
 
 import type { Reply } from "../api/client";
 import { baseName } from "../utils";
-import { isLive, type RunView } from "./agent";
+import { isLive, runningTasks, type RunView } from "./agent";
 import type { SessionStatus } from "./feed";
 
 // An application as `apps/list` reports it.
@@ -101,7 +101,7 @@ export function changeBlocked(phase: Phase): string | null {
 }
 
 // What an application is busy with: a session runs it, or a prompt still going
-// has changed it.
+// is about it, has changed its file or holds it.
 export type Work = "running" | "changing";
 
 // The applications among `apps`, those in `folder`, that are at work, by file.
@@ -114,8 +114,13 @@ export function workOf(
   const work = new Map<string, Work>();
   for (const run of Object.values(runs)) {
     if (run.folder !== folder || !isLive(run.state)) continue;
-    for (const { path } of run.files) {
-      if (apps.some((app) => app.file === path)) work.set(path, "changing");
+    // A task's files are listed once it is over, and what it holds before that.
+    // Both are named from the assets folder, which an application's file is
+    // directly in.
+    const held = runningTasks(run).flatMap((task) => task.claim.files);
+    const changed = new Set([...run.files.map(({ path }) => path), ...held]);
+    for (const { file } of apps) {
+      if (file === run.app || changed.has(baseName(file))) work.set(file, "changing");
     }
   }
   const on = session?.open ? appOf(session, folder, apps) : null;
