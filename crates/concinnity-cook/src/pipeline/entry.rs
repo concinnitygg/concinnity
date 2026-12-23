@@ -810,6 +810,7 @@ mod tests {
                 name_id: 0,
                 source: String::new(),
                 image_index: 0,
+                srgb: false,
             },
             "a generated texture has no file to watch"
         );
@@ -819,6 +820,7 @@ mod tests {
                 name_id: 1,
                 source: tga.clone(),
                 image_index: 3,
+                srgb: false,
             }
         );
 

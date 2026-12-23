@@ -10,8 +10,8 @@ fn texture_map_starts_empty_and_counts_pushed_entries() {
     assert!(map.is_empty());
     assert_eq!(map.len(), 0);
 
-    map.push_texture("assets/wall.png".to_string(), 0, 4);
-    map.push_texture("assets/scene.glb".to_string(), 2, 7);
+    map.push_texture("assets/wall.png".to_string(), 0, false, 4);
+    map.push_texture("assets/scene.glb".to_string(), 2, false, 7);
 
     assert!(!map.is_empty());
     assert_eq!(map.len(), 2);
@@ -30,6 +30,7 @@ fn the_texture_catalog_names_every_slot_and_keeps_file_backed_ones() {
         name_id,
         source: source.to_string(),
         image_index: 0,
+        srgb: false,
     };
     let sources = TextureSources(vec![
         source(10, "a.png"),

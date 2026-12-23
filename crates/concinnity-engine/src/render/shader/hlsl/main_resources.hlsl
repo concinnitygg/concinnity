@@ -211,8 +211,10 @@ SamplerState cube_sampler : register(s2);
 #ifdef CN_BACKEND_WEBGPU
 // WGSL has no arrays of textures, so the pool's textures sit in one texture
 // array per size class, and each pool index finds its class and layer in
-// `pool_layers`: the class in the high 16 bits, the layer in the low.
+// `pool_layers`: the layer in the low 16 bits, the class above it, and
+// `POOL_SRGB` where the texture's color is sRGB-encoded.
 #define POOL_CLASSES 6
+#define POOL_SRGB 0x80000000u
 [[vk::binding(1, 1)]] StructuredBuffer<uint> pool_layers : register(t1, space1);
 #define POOL_CLASS(n) \
     [[vk::binding(4 + n, 1)]] Texture2DArray<float4> pool_class##n
@@ -297,13 +299,12 @@ static ViewUniforms surface_view;
 #define probe_cube_sampler cube_sampler
 
 #ifdef CN_BACKEND_WEBGPU
-float4 pool_sample_grad(uint idx, float2 uv, float2 dx, float2 dy)
+float4 pool_class_sample(uint entry, float2 uv, float2 dx, float2 dy)
 {
-    uint entry = pool_layers[idx];
     float3 at = float3(uv, float(entry & 0xffffu));
     // The class can differ between neighboring pixels, so every branch takes
     // the gradients its caller computed outside the branch.
-    switch (entry >> 16)
+    switch ((entry & ~POOL_SRGB) >> 16)
     {
     case 0: return pool_class0.SampleGrad(linear_sampler, at, dx, dy);
     case 1: return pool_class1.SampleGrad(linear_sampler, at, dx, dy);
@@ -314,6 +315,17 @@ float4 pool_sample_grad(uint idx, float2 uv, float2 dx, float2 dy)
     // A class past POOL_CLASSES shows as magenta.
     default: return float4(1.0, 0.0, 1.0, 1.0);
     }
+}
+float4 pool_sample_grad(uint idx, float2 uv, float2 dx, float2 dy)
+{
+    uint entry = pool_layers[idx];
+    float4 texel = pool_class_sample(entry, uv, dx, dy);
+    if ((entry & POOL_SRGB) != 0u)
+    {
+        float3 c = texel.rgb;
+        texel.rgb = select(c <= 0.04045, c / 12.92, pow((c + 0.055) / 1.055, (float3)2.4));
+    }
+    return texel;
 }
 float4 pool_sample(uint idx, float2 uv)
 {

@@ -290,15 +290,23 @@ pub(super) struct TextureLevel<'a> {
     pub data: &'a [u8],
 }
 
-// DXGI equivalent of a compiled texture payload format.
-fn dxgi_texture_format(format: concinnity_engine::bake::texture::TextureFormat) -> DXGI_FORMAT {
+// DXGI equivalent of a compiled texture payload format, decoding sRGB color as
+// it is sampled where `srgb`. BC5 holds no color.
+fn dxgi_texture_format(
+    format: concinnity_engine::bake::texture::TextureFormat,
+    srgb: bool,
+) -> DXGI_FORMAT {
     use concinnity_engine::bake::texture::TextureFormat;
-    match format {
-        TextureFormat::Rgba8 => DXGI_FORMAT_R8G8B8A8_UNORM,
-        TextureFormat::Bc1 => DXGI_FORMAT_BC1_UNORM,
-        TextureFormat::Bc3 => DXGI_FORMAT_BC3_UNORM,
-        TextureFormat::Bc5 => DXGI_FORMAT_BC5_UNORM,
-        TextureFormat::Bc7 => DXGI_FORMAT_BC7_UNORM,
+    match (format, srgb) {
+        (TextureFormat::Rgba8, false) => DXGI_FORMAT_R8G8B8A8_UNORM,
+        (TextureFormat::Rgba8, true) => DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+        (TextureFormat::Bc1, false) => DXGI_FORMAT_BC1_UNORM,
+        (TextureFormat::Bc1, true) => DXGI_FORMAT_BC1_UNORM_SRGB,
+        (TextureFormat::Bc3, false) => DXGI_FORMAT_BC3_UNORM,
+        (TextureFormat::Bc3, true) => DXGI_FORMAT_BC3_UNORM_SRGB,
+        (TextureFormat::Bc5, _) => DXGI_FORMAT_BC5_UNORM,
+        (TextureFormat::Bc7, false) => DXGI_FORMAT_BC7_UNORM,
+        (TextureFormat::Bc7, true) => DXGI_FORMAT_BC7_UNORM_SRGB,
     }
 }
 
@@ -320,7 +328,11 @@ pub(super) fn upload_texture_image_deferred(
             data: &m.data,
         })
         .collect();
-    upload_texture_levels_deferred(alloc, dxgi_texture_format(image.format), &levels)
+    upload_texture_levels_deferred(
+        alloc,
+        dxgi_texture_format(image.format, image.srgb),
+        &levels,
+    )
 }
 
 // Synchronous `upload_texture_image_deferred`.

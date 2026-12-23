@@ -38,6 +38,7 @@ pub(super) fn lock_provenance(
                     LockedTextureSource {
                         source: t.source.clone(),
                         image_index: t.image_index,
+                        srgb: t.srgb,
                     }
                 }),
                 mesh_source: (*rt == RegisteredType::Mesh).then(|| {
@@ -110,6 +111,7 @@ mod tests {
             name_id: 0,
             source: "t.png".to_string(),
             image_index: 5,
+            srgb: true,
         }];
         let meshes = [MeshSourceInfo {
             source: "m.glb".to_string(),
@@ -131,7 +133,10 @@ mod tests {
             .texture_source
             .as_ref()
             .expect("texture carries its source");
-        assert_eq!((ts.source.as_str(), ts.image_index), ("t.png", 5));
+        assert_eq!(
+            (ts.source.as_str(), ts.image_index, ts.srgb),
+            ("t.png", 5, true)
+        );
         assert!(tex.mesh_source.is_none());
 
         let mesh = &locks[1];

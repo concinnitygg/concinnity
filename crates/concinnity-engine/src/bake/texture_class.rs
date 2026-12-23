@@ -70,6 +70,7 @@ mod tests {
     fn image(format: TextureFormat, edge: u32, mips: usize) -> TextureImage {
         TextureImage {
             format,
+            srgb: false,
             mips: (0..mips)
                 .map(|level| TextureMip {
                     width: (edge >> level).max(1),
@@ -138,6 +139,7 @@ mod tests {
         assert_eq!(
             class_of(&TextureImage {
                 format: TextureFormat::Bc7,
+                srgb: false,
                 mips: vec![]
             }),
             None

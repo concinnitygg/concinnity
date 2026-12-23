@@ -139,6 +139,7 @@ pub(crate) fn world_from_assets(assets: Vec<WorldJsonlAsset>) -> std::io::Result
                 name_id: t.name_id,
                 source: t.source.clone(),
                 image_index: t.image_index,
+                srgb: t.srgb,
             })
             .collect(),
     ));

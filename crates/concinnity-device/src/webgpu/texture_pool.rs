@@ -1,11 +1,11 @@
 //! The scene's textures as WebGPU binds them: one 2D array per size class
 //! (`bake::texture_class`), and `pool_layers`, which gives each texture slot
-//! its class and layer as `class << 16 | layer`, the form `main_resources.hlsl`
-//! reads. The two fallbacks follow the world's textures, flat normal then
-//! white, as on every backend. A slot holding no class texture (a texture only
-//! flat images draw, or a placeholder) reads a black layer, as a placeholder
-//! reads natively. A device without BC compression gets the BC7 classes
-//! decoded to RGBA8.
+//! its class and layer as `class << 16 | layer`, with `SRGB_ENTRY` set where
+//! its color is sRGB-encoded, the form `main_resources.hlsl` reads. The two
+//! fallbacks follow the world's textures, flat normal then white, as on every
+//! backend. A slot holding no class texture (a texture only flat images draw,
+//! or a placeholder) reads a black layer, as a placeholder reads natively. A
+//! device without BC compression gets the BC7 classes decoded to RGBA8.
 
 use std::borrow::Cow;
 
@@ -22,6 +22,10 @@ const FALLBACK_TEXELS: [[u8; 4]; 2] = [[128, 128, 255, 255], [255; 4]];
 // The texel of the layer a slot without a class texture reads.
 const PLACEHOLDER_TEXEL: [u8; 4] = [0, 0, 0, 255];
 
+// The bit of a `pool_layers` entry that has the shader decode sRGB color. A
+// class array holds both encodings, so its format cannot say.
+const SRGB_ENTRY: u32 = 1 << 31;
+
 // The most layers a `pool_layers` entry can name.
 const ENTRY_LAYERS: u32 = 1 << 16;
 
@@ -29,7 +33,7 @@ const ENTRY_LAYERS: u32 = 1 << 16;
 pub(super) struct TexturePool {
     /// One array per class, in class order.
     pub(super) classes: Vec<wgpu::TextureView>,
-    /// Each slot's `class << 16 | layer`, the fallbacks past the world's
+    /// Each slot's entry (see `entry`), the fallbacks past the world's
     /// textures.
     pub(super) layers: wgpu::Buffer,
 }
@@ -98,7 +102,8 @@ impl TexturePool {
         let entries: Vec<u32> = placement
             .slots
             .iter()
-            .map(|&(class, layer)| entry(class, layer))
+            .zip(&images)
+            .map(|(&(class, layer), image)| entry(class, layer, image.srgb))
             .collect();
         let layers = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("pool layers"),
@@ -170,8 +175,9 @@ fn decoded_bytes(images: &[&TextureImage], owned: &[bool]) -> usize {
 }
 
 // A slot's `pool_layers` entry.
-fn entry(class: usize, layer: u32) -> u32 {
-    u32::try_from(class).unwrap_or(u32::MAX) << 16 | layer
+fn entry(class: usize, layer: u32, srgb: bool) -> u32 {
+    let encoding = if srgb { SRGB_ENTRY } else { 0 };
+    encoding | u32::try_from(class).unwrap_or(u32::MAX) << 16 | layer
 }
 
 fn check_layers(layers: &[u32; POOL_CLASSES], most: u32) -> RenderResult<()> {

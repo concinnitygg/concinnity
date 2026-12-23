@@ -132,7 +132,10 @@ mod tests {
     #[test]
     fn bundle_with_any_single_capture_is_not_empty() {
         let populated: [fn(&mut HotReloadSources); 7] = [
-            |s| s.map.push_texture("assets/wall.png".to_string(), 0, 0),
+            |s| {
+                s.map
+                    .push_texture("assets/wall.png".to_string(), 0, false, 0);
+            },
             |s| {
                 s.color_lut = Some(ColorLutSource {
                     resolved_path: "assets/grade.cube".to_string(),

@@ -59,7 +59,9 @@ pub(crate) fn shape(
         height /= 2;
     }
     let square = resample(&pixels, (width, height), edge);
-    let chain = TextureImage::rgba8(edge, edge, square).with_mip_chain();
+    let chain = TextureImage::rgba8(edge, edge, square)
+        .with_srgb(image.srgb)
+        .with_mip_chain();
     match compression {
         TextureCompression::Lossless => Ok(chain),
         TextureCompression::Compressed => encode_bc7(&chain),
@@ -214,6 +216,7 @@ fn encode_bc7(chain: &TextureImage) -> Result<TextureImage, CompileError> {
         .collect::<Result<Vec<_>, CompileError>>()?;
     Ok(TextureImage {
         format: TextureFormat::Bc7,
+        srgb: chain.srgb,
         mips,
     })
 }

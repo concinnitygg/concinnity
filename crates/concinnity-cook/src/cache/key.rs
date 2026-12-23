@@ -76,11 +76,16 @@ pub(crate) fn payload_key(
     key_from_parts(discriminant, &args, &files, target.as_deref())
 }
 
-// Cache key for a SceneImport expansion, from the source contents and import
-// options.
+// Cache key for a SceneImport expansion, from where the source is, its contents
+// and the import options. The expansion's entries name files by path, so equal
+// contents at another path are another expansion.
 pub(crate) fn expand_key(source: &str, args: &serde_json::Value, root: Option<&Path>) -> String {
     let mut hasher = Sha256::new();
-    if let Some(h) = file_content_hash(source) {
+    let path = concinnity_host::store::source::resolve(source, root);
+    let path_bytes = path.as_os_str().as_encoded_bytes();
+    hasher.update((path_bytes.len() as u64).to_le_bytes());
+    hasher.update(path_bytes);
+    if let Some(h) = file_content_hash(&path) {
         hasher.update(h);
     }
     // A text `.gltf` pulls geometry and images from sibling files the source
@@ -448,6 +453,26 @@ mod tests {
         // Editing the source file busts the key.
         std::fs::write(&file, b"second").unwrap();
         assert_ne!(base, expand_key(src, &args, None));
+    }
+
+    // An import's source is relative to its app's root: replacing the file there
+    // re-expands it, and two apps with a source of the same name share nothing.
+    #[test]
+    fn expand_key_reads_the_source_under_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        for app in [&a, &b] {
+            std::fs::create_dir_all(app).unwrap();
+            std::fs::write(app.join("car.glb"), b"red").unwrap();
+        }
+        let args = json!({ "prefix": "car" });
+        let key = |root: &Path| expand_key("car.glb", &args, Some(root));
+
+        let before = key(&a);
+        assert_eq!(before, key(&a));
+        assert_ne!(before, key(&b), "another app's file is another import");
+        std::fs::write(a.join("car.glb"), b"blue").unwrap();
+        assert_ne!(before, key(&a), "replacing the file must bust the key");
     }
 
     // A text `.gltf` SceneImport must re-expand when a referenced sibling file

@@ -229,7 +229,11 @@ pub(super) fn decode_asset_batch(
                 )
                 .map_err(|e| e.to_string())
             };
-            let image = decoded.map(|(w, h, px)| TextureImage::rgba8(w, h, px).with_mip_chain());
+            let image = decoded.map(|(w, h, px)| {
+                TextureImage::rgba8(w, h, px)
+                    .with_srgb(entry.srgb)
+                    .with_mip_chain()
+            });
             (entry.clone(), image)
         })
         .collect();

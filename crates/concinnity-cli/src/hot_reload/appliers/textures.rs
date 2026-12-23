@@ -62,7 +62,12 @@ pub(super) fn add(add: &mut Addition<'_>) -> Result<(), String> {
     if !source.source.is_empty()
         && let Some(sources) = add.sources.as_mut()
     {
-        sources.track_texture(&source.source, source.image_index, slot.index());
+        sources.track_texture(
+            &source.source,
+            source.image_index,
+            source.srgb,
+            slot.index(),
+        );
     }
     Ok(())
 }

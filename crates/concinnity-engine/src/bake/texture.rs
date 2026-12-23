@@ -9,6 +9,7 @@
 //! One tagged format serves every 2D texture (little-endian):
 //!   u32  magic      = b"TEX2"
 //!   u32  `format_id`  (0 RGBA8, 1 BC1, 2 BC3, 3 BC5, 4 BC7)
+//!   u32  `srgb`       (1 when RGB is sRGB-encoded, 0 when it is linear)
 //!   u32  `mip_count`  (>= 1)
 //!   per mip, level 0 first (largest):
 //!     u32  width
@@ -34,7 +35,7 @@ use concinnity_core::math::{SaturatingFrom, ceil};
 pub const MAX_MIP_LEVELS: usize = 32;
 
 pub(crate) const TEXTURE_PAYLOAD_MAGIC: u32 = u32::from_le_bytes(*b"TEX2");
-const HEADER_BYTES: usize = 12;
+const HEADER_BYTES: usize = 16;
 
 /// GPU pixel format of a compiled texture payload. RGBA8 is the uncompressed
 /// path (mip chain box-filtered by the cook); the rest are block-compressed
@@ -128,6 +129,9 @@ pub struct TextureMip {
 pub struct TextureImage {
     /// GPU pixel format of every mip.
     pub format: TextureFormat,
+    /// Whether RGB is sRGB-encoded, for the GPU to decode as it samples. Alpha
+    /// is linear either way.
+    pub srgb: bool,
     /// Mip levels, level 0 first.
     pub mips: Vec<TextureMip>,
 }
@@ -137,12 +141,19 @@ impl TextureImage {
     pub fn rgba8(width: u32, height: u32, pixels: Vec<u8>) -> Self {
         Self {
             format: TextureFormat::Rgba8,
+            srgb: false,
             mips: vec![TextureMip {
                 width,
                 height,
                 data: pixels,
             }],
         }
+    }
+
+    /// The image with its RGB marked as sRGB-encoded or linear.
+    #[must_use]
+    pub fn with_srgb(self, srgb: bool) -> Self {
+        Self { srgb, ..self }
     }
 
     /// A single-level RGBA8 image with its full box-filtered mip chain
@@ -167,6 +178,7 @@ impl TextureImage {
             .collect();
         Self {
             format: TextureFormat::Rgba8,
+            srgb: self.srgb,
             mips,
         }
     }
@@ -243,6 +255,7 @@ pub fn serialize(image: &TextureImage) -> Vec<u8> {
     let mut buf = Vec::with_capacity(total);
     buf.extend_from_slice(&TEXTURE_PAYLOAD_MAGIC.to_le_bytes());
     buf.extend_from_slice(&image.format.id().to_le_bytes());
+    buf.extend_from_slice(&u32::from(image.srgb).to_le_bytes());
     buf.extend_from_slice(&u32::saturating_from(image.mips.len()).to_le_bytes());
     for mip in &image.mips {
         buf.extend_from_slice(&mip.width.to_le_bytes());
@@ -267,6 +280,16 @@ pub fn deserialize(bytes: &[u8]) -> Result<TextureImage, DecodeError> {
     let format_id = r.u32()?;
     let format = TextureFormat::from_id(format_id)
         .ok_or_else(|| DecodeError::invalid("texture", format!("unknown format_id {format_id}")))?;
+    let srgb = match r.u32()? {
+        0 => false,
+        1 => true,
+        other => {
+            return Err(DecodeError::invalid(
+                "texture",
+                format!("unknown srgb flag {other}"),
+            ));
+        }
+    };
     // Bounded before it reaches `with_capacity`: the count is payload-supplied
     // and reserving for a u32 of them would abort on the allocation alone.
     let mip_count = r.u32()? as usize;
@@ -299,7 +322,7 @@ pub fn deserialize(bytes: &[u8]) -> Result<TextureImage, DecodeError> {
         });
     }
 
-    Ok(TextureImage { format, mips })
+    Ok(TextureImage { format, srgb, mips })
 }
 
 /// Box-filter an RGBA image down so its longest edge is at most `max_size`. A
@@ -386,6 +409,7 @@ mod tests {
         // one block too (ceil(2/4) == 1).
         let image = TextureImage {
             format: TextureFormat::Bc1,
+            srgb: false,
             mips: vec![
                 TextureMip {
                     width: 4,
@@ -402,6 +426,19 @@ mod tests {
         let back = round_trip(&image);
         assert_eq!(back, image);
         assert_eq!(back.byte_len(), 16);
+    }
+
+    #[test]
+    fn the_color_encoding_round_trips_and_an_unknown_one_is_an_error() {
+        let image = TextureImage::rgba8(2, 2, vec![9; 16]).with_srgb(true);
+        assert!(round_trip(&image).srgb);
+        assert!(round_trip(&image.clone().with_mip_chain()).srgb);
+        assert!(!round_trip(&image.clone().with_srgb(false)).srgb);
+
+        let mut bytes = serialize(&image);
+        bytes[8] = 2;
+        let err = deserialize(&bytes).unwrap_err();
+        assert!(err.to_string().contains("unknown srgb flag 2"), "{err}");
     }
 
     // The cooked chain is the one the backends used to generate at upload, byte
@@ -426,6 +463,7 @@ mod tests {
         assert_eq!(chained.clone().with_mip_chain(), chained);
         let bc = TextureImage {
             format: TextureFormat::Bc1,
+            srgb: false,
             mips: vec![TextureMip {
                 width: 8,
                 height: 8,
@@ -459,6 +497,7 @@ mod tests {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&TEXTURE_PAYLOAD_MAGIC.to_le_bytes());
         bytes.extend_from_slice(&TextureFormat::Bc7.id().to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
         bytes.extend_from_slice(&1u32.to_le_bytes());
         bytes.extend_from_slice(&4u32.to_le_bytes());
         bytes.extend_from_slice(&4u32.to_le_bytes());
@@ -472,6 +511,7 @@ mod tests {
     fn header(format: TextureFormat, mip_count: u32, width: u32, height: u32, len: u32) -> Vec<u8> {
         let mut bytes = TEXTURE_PAYLOAD_MAGIC.to_le_bytes().to_vec();
         bytes.extend_from_slice(&format.id().to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
         bytes.extend_from_slice(&mip_count.to_le_bytes());
         bytes.extend_from_slice(&width.to_le_bytes());
         bytes.extend_from_slice(&height.to_le_bytes());
@@ -544,6 +584,7 @@ mod tests {
     fn into_rgba8_rejects_compressed() {
         let image = TextureImage {
             format: TextureFormat::Bc3,
+            srgb: false,
             mips: vec![TextureMip {
                 width: 4,
                 height: 4,

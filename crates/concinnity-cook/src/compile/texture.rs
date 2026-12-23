@@ -58,7 +58,7 @@ pub(crate) fn compile_texture_payload(
     } else {
         texture_image(&tex, root, tex.max_size)?.with_mip_chain()
     };
-    Ok(serialize(&image))
+    Ok(serialize(&image.with_srgb(tex.srgb)))
 }
 
 // A Texture's args decoded to RGBA8 pixels: (width, height, pixels). For the
@@ -74,8 +74,9 @@ pub(crate) fn texture_rgba8(
         .map_err(CompileError::from)
 }
 
-/// The mean of `image`'s RGB channels in [0, 1], read from its smallest level,
-/// which is decoded first where it is block compressed.
+/// The mean of `image`'s RGB channels in [0, 1] as the GPU samples them, read
+/// from its smallest level, which is decoded first where it is block
+/// compressed.
 pub(crate) fn mean_rgb(image: &TextureImage) -> Option<[f32; 3]> {
     let texels = block_decode::texels(image.format, image.mips.last()?).ok()?;
     let (texels, _) = texels.as_chunks::<4>();
@@ -83,13 +84,19 @@ pub(crate) fn mean_rgb(image: &TextureImage) -> Option<[f32; 3]> {
         return None;
     }
     let sum = texels.iter().fold([0.0_f32; 3], |acc, t| {
-        [
-            acc[0] + f32::from(t[0]),
-            acc[1] + f32::from(t[1]),
-            acc[2] + f32::from(t[2]),
-        ]
+        core::array::from_fn(|c| acc[c] + channel(t[c], image.srgb))
     });
-    Some(sum.map(|c| c / (texels.len() as f32 * 255.0)))
+    Some(sum.map(|c| c / texels.len() as f32))
+}
+
+/// An 8-bit color channel in [0, 1], decoded to linear where it is `srgb`.
+pub(crate) fn channel(value: u8, srgb: bool) -> f32 {
+    let value = f32::from(value) / 255.0;
+    if srgb {
+        crate::codec::srgb::srgb_to_linear(value)
+    } else {
+        value
+    }
 }
 
 // A Texture's args.
@@ -192,6 +199,7 @@ fn compile_dds_source(source: &str, max_size: u32) -> Result<TextureImage, Compi
     if mips.len() >= 2 {
         return Ok(TextureImage {
             format: blocks.format,
+            srgb: false,
             mips,
         });
     }
@@ -209,6 +217,7 @@ fn cap_image(image: TextureImage, max_size: u32) -> TextureImage {
     if image.format != TextureFormat::Rgba8 {
         return TextureImage {
             format: image.format,
+            srgb: image.srgb,
             mips: cap_block_mips(image.mips, max_size),
         };
     }
@@ -1029,10 +1038,42 @@ mod tests {
         assert!(class_of(&lossless).is_some());
     }
 
+    // The payload carries the asset's color encoding, resized, reshaped to a
+    // class or neither, and leaves the texels encoded.
+    #[test]
+    fn the_payload_carries_the_color_encoding() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("paint.png");
+        std::fs::write(
+            &path,
+            encode_png(4, 4, png::ColorType::Rgba, &[200, 30, 30, 255].repeat(16)),
+        )
+        .unwrap();
+        for srgb in [false, true] {
+            for (max_size, classes) in [(0, false), (2, false), (0, true)] {
+                let args = serde_json::json!({
+                    "source": path.to_str().unwrap(),
+                    "srgb": srgb,
+                    "max_size": max_size,
+                    "compression": "lossless",
+                });
+                let payload = compile_texture_payload(&args, None, classes).expect("compile");
+                let image =
+                    concinnity_engine::bake::texture::deserialize(&payload).expect("payload");
+                assert_eq!(image.srgb, srgb, "max_size {max_size}, classes {classes}");
+                assert_eq!(image.mips[0].data[..4], [200, 30, 30, 255]);
+            }
+        }
+    }
+
     #[test]
     fn the_mean_color_reads_the_smallest_level() {
         let flat = TextureImage::rgba8(2, 2, [255u8, 51, 0, 9].repeat(4)).with_mip_chain();
         assert_eq!(mean_rgb(&flat), Some([1.0, 0.2, 0.0]));
+        // sRGB color averages in linear light, as the GPU samples it.
+        let encoded = mean_rgb(&flat.with_srgb(true)).expect("srgb mean");
+        assert_eq!((encoded[0], encoded[2]), (1.0, 0.0));
+        assert!((encoded[1] - 0.0331).abs() < 1e-4, "{encoded:?}");
         let empty = TextureImage::rgba8(0, 0, Vec::new());
         assert_eq!(mean_rgb(&empty), None);
     }

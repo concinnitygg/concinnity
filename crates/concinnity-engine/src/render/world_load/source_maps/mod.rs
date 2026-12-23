@@ -81,6 +81,8 @@ pub struct TextureSourceEntry {
     pub source: String,
     /// `image_index` for `.glb`-image sources; 0 (ignored) for plain PNGs.
     pub image_index: u32,
+    /// Whether the image's RGB is sRGB-encoded.
+    pub srgb: bool,
     /// Slot in the shared texture pool (`textures[slot]`), regardless of whether
     /// the texture is sampled as an albedo, a normal map, or an optional map.
     pub slot: usize,
@@ -223,10 +225,11 @@ impl FileSourced for SkinnedMeshSourceEntry {
 impl TextureSourceMap {
     /// Add a texture-pool entry. Source-less textures are the caller's to
     /// filter; every entry has a non-empty `source`.
-    pub fn push_texture(&mut self, source: String, image_index: u32, slot: usize) {
+    pub fn push_texture(&mut self, source: String, image_index: u32, srgb: bool, slot: usize) {
         self.entries.push(TextureSourceEntry {
             source,
             image_index,
+            srgb,
             slot,
         });
     }
@@ -248,7 +251,7 @@ pub fn texture_catalog(
     {
         name_to_slot.insert(AssetId(info.name_id), slot);
         if !info.source.is_empty() {
-            map.push_texture(info.source.clone(), info.image_index, slot);
+            map.push_texture(info.source.clone(), info.image_index, info.srgb, slot);
         }
     }
     (map, name_to_slot)

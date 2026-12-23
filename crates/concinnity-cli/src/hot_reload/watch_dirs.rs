@@ -115,9 +115,9 @@ mod tests {
     #[test]
     fn texture_watch_dirs_dedups_shared_parents() {
         let mut map = TextureSourceMap::new();
-        map.push_texture("assets/textures/wall.png".to_string(), 0, 0);
-        map.push_texture("assets/textures/floor.png".to_string(), 0, 1);
-        map.push_texture("assets/models/scene.glb".to_string(), 0, 2);
+        map.push_texture("assets/textures/wall.png".to_string(), 0, false, 0);
+        map.push_texture("assets/textures/floor.png".to_string(), 0, false, 1);
+        map.push_texture("assets/models/scene.glb".to_string(), 0, false, 2);
         assert_eq!(
             dirs(&map.watch_dirs(Path::new(""))),
             ["assets/models", "assets/textures"]
@@ -128,10 +128,10 @@ mod tests {
     #[test]
     fn a_file_at_the_root_watches_the_root() {
         let mut map = TextureSourceMap::new();
-        map.push_texture("wall.png".to_string(), 0, 0);
+        map.push_texture("wall.png".to_string(), 0, false, 0);
         assert_eq!(dirs(&map.watch_dirs(Path::new("/p"))), ["/p"]);
         assert_eq!(dirs(&map.watch_dirs(Path::new(""))), ["."]);
-        map.push_texture("assets/floor.png".to_string(), 0, 1);
+        map.push_texture("assets/floor.png".to_string(), 0, false, 1);
         assert_eq!(dirs(&map.watch_dirs(Path::new("/p"))), ["/p", "/p/assets"]);
     }
 
