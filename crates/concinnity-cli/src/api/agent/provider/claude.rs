@@ -321,8 +321,7 @@ impl Claude {
     fn activities(&mut self, line: &Value) -> Vec<Activity> {
         match (line["type"].as_str(), line["subtype"].as_str()) {
             (Some("system"), Some("permission_denied")) => {
-                let tool = line["tool_name"].as_str().unwrap_or("a tool");
-                vec![Activity::Step(format!("Refused {tool}"))]
+                vec![Activity::Step(refused(line["tool_name"].as_str()))]
             }
             (Some("assistant"), _) => {
                 let message = &line["message"];
@@ -362,6 +361,16 @@ impl Claude {
             "Glob" | "Grep" => SEARCHING.to_string(),
             name => step(server_tool(name).unwrap_or(name), input, &self.folder),
         }
+    }
+}
+
+// The step a refused call of its `tool` is. It may read anything in the folder it
+// works in, so a read is only ever refused outside it, which does no harm.
+fn refused(tool: Option<&str>) -> String {
+    match tool {
+        Some("Glob" | "Grep") => "Skipped a search outside the app".to_string(),
+        Some("Read") => "Skipped a file outside the app".to_string(),
+        tool => format!("Refused {}", tool.unwrap_or("a tool")),
     }
 }
 
@@ -525,6 +534,15 @@ mod tests {
             claude.read(DENIED).activities,
             [Activity::Step("Refused Write".into())]
         );
+        for (tool, step) in [
+            ("Grep", "Skipped a search outside the app"),
+            ("Read", "Skipped a file outside the app"),
+        ] {
+            assert_eq!(
+                claude.read(&DENIED.replace("Write", tool)).activities,
+                [Activity::Step(step.into())]
+            );
+        }
         assert_eq!(
             claude.read(LIMITED).activities,
             [Activity::Step("Usage limit reached".into())]

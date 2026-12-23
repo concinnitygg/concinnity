@@ -222,7 +222,8 @@ pub struct BenchmarkPhase {
 pub struct CameraPose {
     /// World-space position.
     pub position: [f32; 3],
-    /// Heading in degrees. `0` looks toward -Z.
+    /// Heading in degrees. `0` looks toward -Z, and `90` looks left from there,
+    /// toward -X.
     pub yaw_deg: f32,
     /// Elevation in degrees. Positive looks up.
     pub pitch_deg: f32,

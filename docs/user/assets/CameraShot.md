@@ -21,5 +21,5 @@ From library preset (standalone, replaces Camera3D):
 - `near`: A float. Near clip plane distance in world units. Defaults to `0.05`.
 - `view_distance`: A float. How far the camera sees in world units; `null` for no limit. Optional.
 - `position`: An array of 3 floats. World-space camera position. Defaults to `[0.0, 0.0, 0.0]`.
-- `yaw`: A float. Yaw rotation in radians (Y-axis, applied first). Defaults to `0.0`.
+- `yaw`: A float. Yaw rotation in radians (Y-axis, applied first). `0` looks toward -Z, and a positive yaw turns left from there, toward -X. Defaults to `0.0`.
 - `pitch`: A float. Pitch rotation in radians (X-axis, applied second). Defaults to `0.0`.

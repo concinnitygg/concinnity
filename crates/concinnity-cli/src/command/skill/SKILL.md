@@ -28,7 +28,8 @@ sets `assets_dir` keeps all of this in the folder it names instead.
 {web}
 The folder you work in is the project's assets folder, which holds everything
 it authors: the `.jsonl` files and the files they name. A `.jsonl` file at its
-top that declares an `AppConfig` is an application.
+top that declares an `AppConfig` is an application. Your file tools reach this
+folder alone; a read or a search outside it is refused.
 {end}
 
 ## Look things up first
@@ -60,11 +61,20 @@ cn docs BehaviorExpr
 cn docs InputKey
 ```
 {web}
-The `docs` tool returns the reference for this engine's version. Read the page
-for a type before writing its entry, and never guess a field name. Name every
-page you need in one call: `topics` takes several. With `search` it lists the
-pages that mention a word, and with neither it lists every topic. A page links
-to another as `Foo.md`; read it as the topic `Foo`.
+The `docs` tool returns the reference for this engine's version, and is the only
+place it is: no file holds it. Name every page you need in one call: `topics`
+takes several. With `search` it lists the pages that mention a word, and with
+neither it lists every topic with what it is for. A page links to another as
+`Foo.md`; read it as the topic `Foo`.
+{coordinator}
+
+Choose each task's pages from the list of topics; its worker is given them and
+reads them, so you need not. Open a page yourself only when the plan depends on
+what it says, such as whether the engine can do what was asked. What you leave
+unread, leave to the worker: name no field you have not read of.
+{worker}
+
+Read the page for a type before writing its entry, and never guess a field name.
 
 Game logic is `Behavior` assets: an event, then nodes that read expressions.
 Read the pages `BehaviorSource`, `BehaviorNode` and `BehaviorExpr` before
