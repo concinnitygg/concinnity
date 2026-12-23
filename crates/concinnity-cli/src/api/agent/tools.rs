@@ -376,8 +376,6 @@ pub(in crate::api) trait Runs: Send + Sync {
     fn claim(&self, pass: &Pass, ask: &Ask) -> Result<Claim, String>;
     /// What the agent's task's problems are told apart by.
     fn routing(&self, pass: &Pass) -> Option<Routing>;
-    /// The agent's task checked its work: bring its stage up to it.
-    fn checked(&self, pass: &Pass);
     /// Draw what the agent's task has made from `views`.
     fn look(&self, pass: &Pass, views: &[View]) -> Result<Look, String>;
     /// May the agent write the file at `full`: the path the project names it
@@ -513,7 +511,6 @@ impl<R: Runs> AgentCalls<R> {
     // The check of the project at `folder`, by whose each problem is.
     fn check(&self, folder: &Path) -> Value {
         let checked = check(folder);
-        self.runs.checked(&self.pass);
         if checked.problems.is_empty() {
             return json!({ "passed": true, "files": checked.files });
         }
@@ -718,8 +715,6 @@ mod tests {
                 files: ask.files.iter().cloned().collect(),
             })
         }
-
-        fn checked(&self, _: &Pass) {}
 
         fn look(&self, _: &Pass, views: &[View]) -> Result<Look, String> {
             Ok(Look {

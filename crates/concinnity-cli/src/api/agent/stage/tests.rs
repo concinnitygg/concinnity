@@ -139,15 +139,12 @@ fn the_stage_holds_a_floor_and_a_sky_unless_the_area_does() {
 }
 
 #[test]
-fn a_refresh_follows_the_area_once_it_has_a_stage() {
+fn a_stage_prepared_again_follows_the_area() {
     let tree = project(&[r#"["Material",{"$id":"brick"}]"#], &[BOX]);
-    let claim = holding(&["market"], &[]);
-    refresh(tree.path(), None, &claim).unwrap();
-    assert!(!stage_of(&tree).exists(), "nobody asked for one");
     market(&tree);
     assert!(copied(&tree).is_empty());
     tree.write(AREA, format!("{BOX}\n{STALL}\n"));
-    refresh(tree.path(), None, &claim).unwrap();
+    market(&tree);
     assert_eq!(copied(&tree), ["brick"]);
 }
 
@@ -169,7 +166,7 @@ fn an_area_two_applications_include_is_staged_in_the_one_the_prompt_is_about() {
     assert_eq!(copied(&tree), ["brick"]);
     prepare(tree.path(), Some("bench.jsonl"), &claim).unwrap();
     assert_eq!(copied(&tree), ["brick", "brick_map"]);
-    refresh(tree.path(), Some("app.jsonl"), &claim).unwrap();
+    prepare(tree.path(), Some("app.jsonl"), &claim).unwrap();
     assert_eq!(copied(&tree), ["brick"]);
 }
 
@@ -193,8 +190,6 @@ fn a_task_with_only_loose_files_is_shown_in_the_application() {
             alone: false,
         }
     );
-    assert!(!previews(tree.path(), &claim));
-    assert!(previews(tree.path(), &holding(&["market"], &[])));
     // Among several applications, it is the one the prompt is about.
     tree.write(
         "assets/bench.jsonl",

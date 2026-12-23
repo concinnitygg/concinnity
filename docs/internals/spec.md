@@ -821,8 +821,8 @@ there shows. Before each build or run of such a project, `saves/` and
 `settings` move over when the folder has none; one that cannot be moved is said
 each time. Whatever else was left (`data/`, `cache/`, `cook-lock.json`, the
 crash files) is named once, when the record is written, as no longer used, and
-is not touched. The folder also holds the worlds the tools write to
-[preview an agent's work](agent.md#preview-and-look), in `preview/`. Only what reads as the tools' own is moved or named: `settings` as one
+is not touched. The folder also holds the worlds the tools write for
+[an agent's looks](agent.md#look), in `preview/`. Only what reads as the tools' own is moved or named: `settings` as one
 file, `saves/` as files with no extension and the temporary files of writes
 that did not finish, `data/` as numbered files and `shaders`, `cache/` as `0`
 and `1`; a link never is. A `saves/` or `settings` that stays in such a project

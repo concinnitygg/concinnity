@@ -46,7 +46,6 @@ const NAMED: usize = 12;
 const PLAYING: &str = "the user is playing; carry on without looking";
 const STOPPED: &str = "the prompt is stopping";
 const OVER: &str = "the task has ended";
-const CUT: &str = "the user opened a preview, which ended this look; it does not count toward your looks, so carry on and look again later";
 
 /// A side to look at the work from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,8 +103,6 @@ struct Looking {
     taken: u32,
     // The world of the session a look opened, while it is open.
     opened: Option<PathBuf>,
-    // Whether the user's preview took the place of the look under way.
-    cut: bool,
 }
 
 impl Looks {
@@ -127,42 +124,23 @@ impl Looks {
         }
     }
 
-    /// Close the session a look opened, if one is open, so the user can open
-    /// one.
-    pub(super) fn give_way(&self, sessions: &Sessions) -> Result<(), String> {
-        let status = sessions.ask("session-status", json!({}))?;
-        if status["open"] != true || status["look"] != true {
-            return Ok(());
-        }
-        for looking in self.lock().iter_mut().filter(|l| l.opened.is_some()) {
-            looking.opened = None;
-            looking.cut = true;
-        }
-        sessions.ask("session-close", json!({})).map(drop)
-    }
-
     // Start a look of `task`, unless it has had them all.
     fn begin(&self, task: &str) -> Result<(), String> {
         let mut tasks = self.lock();
-        let at = if let Some(at) = tasks.iter().position(|l| l.task == task) {
-            at
-        } else {
-            tasks.push(Looking {
-                task: task.to_string(),
-                taken: 0,
-                opened: None,
-                cut: false,
-            });
-            tasks.len() - 1
-        };
-        let looking = &mut tasks[at];
-        if looking.taken >= LOOKS {
-            return Err(format!(
+        match tasks.iter().find(|l| l.task == task) {
+            Some(looking) if looking.taken >= LOOKS => Err(format!(
                 "a task gets {LOOKS} looks, and this one has had them; finish from what you saw"
-            ));
+            )),
+            Some(_) => Ok(()),
+            None => {
+                tasks.push(Looking {
+                    task: task.to_string(),
+                    taken: 0,
+                    opened: None,
+                });
+                Ok(())
+            }
         }
-        looking.cut = false;
-        Ok(())
     }
 
     // Run `change` on `task`'s looks, unless it has ended.
@@ -236,29 +214,15 @@ impl Looker<'_> {
         self.looks.begin(self.task)?;
         let _turn = self.looks.turn();
         let stage = stage::prepare(self.root, self.app, claim)?;
-        let held = self.hold(&stage).map_err(|e| self.unless_cut(e))?;
+        let held = self.hold(&stage)?;
         let look = match held {
             Held::Own => self.draw(&stage, views),
             Held::Shared => self.draw_shared(&stage, views),
         };
-        // One the user's preview cut short is not the task's to pay for.
-        if look.is_err() && self.cut() {
-            return Err(CUT.to_string());
-        }
         self.looks
             .of(self.task, |looking| looking.taken += 1)
             .ok_or(OVER)?;
         look
-    }
-
-    // Why a look failed: the user's preview if it took the session, else `why`.
-    fn unless_cut(&self, why: String) -> String {
-        if self.cut() { CUT.to_string() } else { why }
-    }
-
-    // Whether the user's preview took the session this look drew in.
-    fn cut(&self) -> bool {
-        self.looks.of(self.task, |looking| looking.cut) == Some(true)
     }
 
     // Draw `stage` in the session someone else has open on it.
@@ -272,7 +236,9 @@ impl Looker<'_> {
                 "position": pose["position"], "yaw": pose["yaw"], "pitch": pose["pitch"],
             });
             if let Err(e) = self.sessions.ask("camera-set", back) {
-                tracing::warn!("the preview's camera could not be put back: {e}");
+                tracing::warn!(
+                    "the camera of the session a look shared could not be put back: {e}"
+                );
             }
         }
         look
@@ -333,7 +299,7 @@ impl Looker<'_> {
         });
         self.sessions
             .open_look(asked)
-            .map_err(|e| format!("the preview did not open: {e}"))?;
+            .map_err(|e| format!("the stage did not open: {e}"))?;
         let noted = self.looks.of(self.task, |looking| {
             looking.opened = Some(world.to_path_buf());
         });
@@ -369,7 +335,6 @@ impl Looker<'_> {
         let mut pictures = Vec::new();
         let mut framed = Vec::new();
         for view in views {
-            self.uncut()?;
             let (yaw, pitch) = view.angles();
             let asked = json!({ "names": stage.names, "yaw": yaw, "pitch": pitch });
             match self.sessions.ask("camera-frame", asked) {
@@ -401,17 +366,8 @@ impl Looker<'_> {
         })
     }
 
-    // Nothing more is asked of the session once it is the user's.
-    fn uncut(&self) -> Result<(), String> {
-        if self.cut() {
-            return Err(CUT.to_string());
-        }
-        Ok(())
-    }
-
     // The next frame, as a PNG no larger than a look's.
     fn picture(&self) -> Result<Vec<u8>, String> {
-        self.uncut()?;
         self.step(SETTLE)?;
         let file = Scratch::file("look.png");
         self.sessions

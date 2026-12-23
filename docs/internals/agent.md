@@ -32,7 +32,7 @@ checks, check and cook, undo, budget and the summary, is server code.
 | `area`     | Area names and folders, and making a new area.                                                 |
 | `scope`    | What any agent may write at all.                                                               |
 | `check`    | The server's check and cook after a task, and who each problem goes to.                        |
-| `stage`    | The small world a task is previewed on, and copies of what its areas reference elsewhere.      |
+| `stage`    | The small world a task is looked at on, and copies of what its areas reference elsewhere.      |
 | `look`     | A worker's pictures of its own work, and the session they are drawn in.                        |
 | `sessions` | The host's sessions, called as the page calls them.                                            |
 | `journal`  | Undo, by the files' contents.                                                                  |
@@ -217,16 +217,15 @@ A task's files are the writes the server let through, plus the files it made
 for its new areas. A write the agent only tried is not the task's, so a user's
 save of a refused file is neither blamed nor undone.
 
-## Preview and look
+## Look
 
-A preview opens a generated **stage**, never the application. `stage::prepare`
+A look opens a generated **stage**, not the application. `stage::prepare`
 writes it to `preview/<area>.jsonl` in the project's
 [outputs folder](spec.md#81-root-resolution), named after all of the
 task's areas (`lamps+market.jsonl`), so tasks share one only when they hold the
 same areas. It holds a camera, a sun, a sky, a floor just under height 0, the
 copies below and an `Include` of each area's index file, whose path resolves
-against the assets folder as any file's does. The areas are the real files, so
-what the worker saves reaches an open preview by hot reload. A part a world has
+against the assets folder as any file's does. A part a world has
 only one of, and the floor, are left out when the area has its own. The stage
 is outside the project, so no agent may write it and the check, the outline and
 the journal never see it. `session-open` takes an absolute file only when it
@@ -237,27 +236,19 @@ those reference (`stage/deps.rs`). When several applications include the
 areas, they come from the one the prompt is about, else the first. A copy drops its references to the
 application's cameras, lights, behaviors, stories and interface. One of those
 an area names itself is copied all the same, since the area would not load
-without it. The stage is written again at each worker `check`.
+without it. The stage is written again at each look.
 
 A task that holds only loose files has no stage: a look at it opens the whole
-application, the one its prompt is about or the project's only one, and the
-page offers no preview.
+application, the one its prompt is about or the project's only one.
 
-- **Preview**, the user's: `agent/preview { folder, prompt, task }` opens the
-  stage with `session-open` `play` and frames what the task placed with
-  `camera-frame`. `TaskView.preview` says whether the task has an area in the
-  project now, so the button goes once Undo removes it. It never closes a
-  session the user has open; it does close one a look opened, which
-  `session-status` reports as `look`, and that look is not counted.
-- **`look`**, the worker's: draws the same stage in a gated session at 768x432
-  and answers with one line of text and a picture for each view as MCP image
-  content. Each look opens the stage afresh, so a file that no longer loads
-  says why. A session the user has open on the stage is used in place and gets
-  its camera back. While any other session is open the look waits up to a
-  minute, then is refused. A task gets three; the session its looks opened
-  closes when the task ends. Tasks running at once take turns: one look draws
-  at a time, and closes the session another task's looks opened, which only a
-  look uses.
+The worker's `look` tool draws the stage in a gated session at 768x432 and
+answers with one line of text and a picture for each view as MCP image content.
+Each look opens the stage afresh, so a file that no longer loads says why. A
+session the user has open on the same world is used in place and gets its
+camera back. While any other session is open the look waits up to a minute, then
+is refused. A task gets three; the session its looks opened closes when the task
+ends. Tasks running at once take turns: one look draws at a time, and closes the
+session another task's looks opened, which only a look uses.
 
 ## Check and cook, per task
 
@@ -524,8 +515,6 @@ prompt and revision, and draws them in `RunStatus.tsx`:
   pulsing while working, red while asking or failed), the areas it writes and
   the tokens it used. A card opens to its latest steps, said text and changed
   files. A prompt with one task shows no cards.
-- A Preview button on each card, or on the line when the prompt has one task,
-  while the task has an area in the project.
 - A question from any agent takes the line, with an answer field, naming the
   task that asks while several run; `agent/answer` names it by `task`.
 - In the prompt bar, a button that names the provider and opens a menu of them.
@@ -610,7 +599,7 @@ application and sends its file as the prompt's `app`. Under those the page
 shows a prompt's line and cards under the prompt's text (`RunSection.tsx`),
 where the prompt is followed, answered and stopped with the dialog closed: a
 question is answered on its line, by the answers it offers or the field under
-them. Why a Stop, an answer, an Undo, a Dismiss or a preview failed is said
+them. Why a Stop, an answer, an Undo or a Dismiss failed is said
 under that run's line; why a prompt was not sent is said in the dialog. The
 page scrolls the line into sight when a prompt starts or asks while the page is
 open. The prompt it shows is the one going on now, whatever it is about, else
@@ -661,7 +650,7 @@ its id in `agents`, so a new one adds no setting.
 - What an agent is told: `brief.rs` for the messages, and the skill's
   `{coordinator}` and `{worker}` blocks for the system text.
 - A new field the page shows: `prompt.rs` or `run.rs`, then `state/agent.ts`.
-- What a preview shows around an area: `text` in `stage/mod.rs`; what is copied
+- What a look shows around an area: `text` in `stage/mod.rs`; what is copied
   for it, and what is left out: `stage/deps.rs`.
 - Tests: `runner.rs` drives a shell stand-in for both roles on Unix, so a flow
   change is tested end to end without a model; each adapter is tested on the

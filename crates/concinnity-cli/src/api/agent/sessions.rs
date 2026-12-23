@@ -1,5 +1,5 @@
-//! The host's sessions as the prompt's agents, the page's previews and its
-//! application cards reach them: the calls the page itself makes, with each
+//! The host's sessions as the prompt's agents and the page's application cards
+//! reach them: the calls the page itself makes, with each
 //! answer read back.
 
 use std::sync::Arc;

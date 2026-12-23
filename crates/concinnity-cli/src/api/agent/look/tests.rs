@@ -25,8 +25,6 @@ struct Host {
     calls: Vec<String>,
     // Whether nothing that is framed draws.
     blank: bool,
-    // What the user does once a look frames its work.
-    framing: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl FakeHost {
@@ -92,12 +90,6 @@ impl FakeHost {
 
 impl Executor for FakeHost {
     fn call(&self, name: &str, arguments: Map<String, Value>, reply: Reply) {
-        let user = (name == "camera-frame")
-            .then(|| self.host().framing.take())
-            .flatten();
-        if let Some(user) = user {
-            user();
-        }
         let answer = self.answer(name, &arguments);
         reply.send(call_result(answer));
     }
@@ -237,7 +229,7 @@ fn a_task_gets_three_looks_each_at_the_files_as_they_are() {
 }
 
 #[test]
-fn the_users_own_preview_is_looked_through_and_left_open() {
+fn a_session_open_on_the_stage_is_looked_through_and_left_open() {
     let fixture = Fixture::new();
     std::fs::create_dir_all(fixture.stage().parent().unwrap()).unwrap();
     std::fs::write(fixture.stage(), "").unwrap();
@@ -284,31 +276,4 @@ fn a_task_with_nothing_to_frame_sees_the_view_as_it_stands() {
     let look = fixture.look().unwrap();
     assert!(look.text.contains("no shape of its own"), "{}", look.text);
     assert_eq!(look.pictures.len(), 1);
-}
-
-// The user's preview takes the session while a look draws in it.
-#[test]
-fn a_look_the_users_preview_cuts_short_is_not_counted() {
-    let fixture = Fixture::new();
-    for _ in 0..=LOOKS {
-        let (looks, host) = (fixture.looks.clone(), fixture.host.clone());
-        let stage = fixture.stage();
-        fixture.host.host().framing = Some(Box::new(move || {
-            looks.give_way(&host.sessions()).unwrap();
-            host.playing(&stage);
-        }));
-        assert_eq!(fixture.look().unwrap_err(), CUT);
-        assert!(fixture.host.is_open(), "the preview is the user's");
-        assert!(
-            !fixture
-                .host
-                .take_calls()
-                .contains(&"screenshot".to_string())
-        );
-        fixture.host.host().open = None;
-    }
-    for _ in 0..LOOKS {
-        fixture.look().unwrap();
-    }
-    assert!(fixture.look().unwrap_err().contains("3 looks"));
 }

@@ -210,7 +210,6 @@ impl Halted<'_> {
         let befores: Vec<Snapshot> = tasks.iter().map(|(open, _)| open.before.clone()).collect();
         for (n, (open, decision)) in tasks.into_iter().enumerate() {
             let kept = Kept {
-                project: self.project,
                 app: self.app,
                 journal,
                 prompt: self.id,
@@ -1599,7 +1598,6 @@ mod tests {
         assert!(matches!(decision, Decision::PutBack(_)));
         fs::write(stopped.folder.join("areas/map/map.jsonl"), MINE).unwrap();
         let kept = Kept {
-            project: stopped.project.path(),
             app: Some("app.jsonl"),
             journal: &journal,
             prompt: "1",
