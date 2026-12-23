@@ -151,7 +151,7 @@ pub struct Texture {
     /// color is. The renderer then decodes it to linear light as a material
     /// samples it. Leave it off for data (a normal, roughness or metalness
     /// map), for a texture already in linear light, and for one a Sprite draws.
-    /// A [`SceneImport`](#sceneimport) sets it on a glTF file's color textures.
+    /// A [`SceneImport`](#sceneimport) sets it on a file's color textures.
     pub srgb: bool,
     /// A sand surface the cook draws `ground_map` of, in place of `generator`
     /// and `source`. A [Sand](#sand) asset writes these for its material.

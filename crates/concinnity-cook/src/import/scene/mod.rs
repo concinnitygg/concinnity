@@ -21,6 +21,7 @@
 //!   `NormalMap`     -> `normal_map`
 //!   `SpecularColor` -> `orm_map`      (packed occlusion / roughness / metalness)
 //!   `EmissiveColor` -> `emissive_map`
+//!   (the diffuse and emissive textures are sRGB, the others linear data)
 //!
 //! PBR mapping, glTF -> Concinnity Material:
 //!   baseColorTexture         -> albedo
@@ -149,8 +150,9 @@ fn expand_fbx(path: &str, opts: &ImportOptions) -> std::io::Result<SceneExpansio
     let prefix = &opts.name_prefix;
     let mut entries: Vec<serde_json::Value> = Vec::new();
 
-    // Materials -> entries, interning each referenced texture path once.
-    let mut tex_names: HashMap<String, String> = HashMap::new();
+    // Materials -> entries, interning each referenced texture path once as color
+    // and once as data.
+    let mut tex_names = TextureNames::new();
     let default_mat = push_default_material(prefix, &mut entries);
 
     let mut material_names: Vec<String> = Vec::with_capacity(scene.materials.len());
@@ -169,15 +171,16 @@ fn expand_fbx(path: &str, opts: &ImportOptions) -> std::io::Result<SceneExpansio
         // Glass drops the packed ORM map: its per-texel roughness would override
         // the low scalar roughness below and leave the surface non-reflective.
         let maps = [
-            ("albedo", m.albedo.as_ref()),
-            ("normal_map", m.normal.as_ref()),
-            ("orm_map", m.orm.as_ref().filter(|_| !is_glass)),
-            ("emissive_map", m.emissive.as_ref()),
+            ("albedo", m.albedo.as_ref(), true),
+            ("normal_map", m.normal.as_ref(), false),
+            ("orm_map", m.orm.as_ref().filter(|_| !is_glass), false),
+            ("emissive_map", m.emissive.as_ref(), true),
         ];
-        for (field, map) in maps {
+        for (field, map, srgb) in maps {
             let Some(map) = map else { continue };
             let texture = intern_texture(
                 map,
+                srgb,
                 prefix,
                 opts.texture_max_size,
                 &mut tex_names,
@@ -508,17 +511,22 @@ fn model_parts(meshes: &[String], material: &str) -> Vec<ModelPart> {
         .collect()
 }
 
+// The Texture asset holding each on-disk path, as sRGB color or as linear data.
+type TextureNames = HashMap<(String, bool), String>;
+
 // Intern a texture path: emit one Texture asset per unique on-disk path and
-// return its asset name. A non-zero `max_size` caps the longest edge so very
-// large source maps don't bloat the compiled (uncompressed) blob.
+// encoding, and return its asset name. A non-zero `max_size` caps the longest
+// edge so very large source maps don't bloat the compiled (uncompressed) blob.
 fn intern_texture(
     path: &str,
+    srgb: bool,
     prefix: &str,
     max_size: u32,
-    tex_names: &mut HashMap<String, String>,
+    tex_names: &mut TextureNames,
     entries: &mut Vec<serde_json::Value>,
 ) -> String {
-    if let Some(name) = tex_names.get(path) {
+    let key = (path.to_string(), srgb);
+    if let Some(name) = tex_names.get(&key) {
         return name.clone();
     }
     let name = format!("{prefix}_tex_{}", tex_names.len());
@@ -527,11 +535,14 @@ fn intern_texture(
     if max_size > 0 {
         args.insert("max_size".into(), serde_json::json!(max_size));
     }
+    if srgb {
+        args.insert("srgb".into(), serde_json::json!(true));
+    }
     entries.push(serde_json::json!({
         "type": "Texture",
         "args": args_with_id(serde_json::Value::Object(args), &name),
     }));
-    tex_names.insert(path.to_string(), name.clone());
+    tex_names.insert(key, name.clone());
     name
 }
 
@@ -566,11 +577,11 @@ mod tests {
 
     #[test]
     fn intern_texture_reuses_name_and_honors_max_size() {
-        let mut names: HashMap<String, String> = HashMap::new();
+        let mut names = TextureNames::new();
         let mut entries: Vec<serde_json::Value> = Vec::new();
 
-        let a = intern_texture("wall.dds", "scn", 512, &mut names, &mut entries);
-        let b = intern_texture("wall.dds", "scn", 512, &mut names, &mut entries);
+        let a = intern_texture("wall.dds", false, "scn", 512, &mut names, &mut entries);
+        let b = intern_texture("wall.dds", false, "scn", 512, &mut names, &mut entries);
         // Same path interns to the same name and emits only one Texture entry.
         assert_eq!(a, b);
         assert_eq!(a, "scn_tex_0");
@@ -578,10 +589,16 @@ mod tests {
         assert_eq!(entries[0]["args"]["max_size"], serde_json::json!(512));
 
         // A distinct path gets the next index; max_size 0 omits the cap.
-        let c = intern_texture("floor.dds", "scn", 0, &mut names, &mut entries);
+        let c = intern_texture("floor.dds", false, "scn", 0, &mut names, &mut entries);
         assert_eq!(c, "scn_tex_1");
         assert_eq!(entries.len(), 2);
         assert!(entries[1]["args"].get("max_size").is_none());
+
+        // A path read as color too takes a second entry, which is sRGB.
+        let color = intern_texture("wall.dds", true, "scn", 512, &mut names, &mut entries);
+        assert_eq!(color, "scn_tex_2");
+        assert!(entries[0]["args"].get("srgb").is_none());
+        assert_eq!(entries[2]["args"]["srgb"], serde_json::json!(true));
     }
 
     // Assemble a valid binary glTF container: 12-byte header, a JSON chunk
@@ -1479,6 +1496,11 @@ mod tests {
         assert_eq!(stone["args"]["normal_map"], "scn_tex_1");
         assert_eq!(stone["args"]["orm_map"], "scn_tex_2");
         assert_eq!(stone["args"]["emissive_map"], "scn_tex_3");
+        // The diffuse and emissive maps are color; the others are data.
+        let srgb: Vec<bool> = (0..4)
+            .map(|i| find(&entries, &format!("scn_tex_{i}"), "Texture")["args"]["srgb"] == true)
+            .collect();
+        assert_eq!(srgb, [true, false, false, true]);
         assert_eq!(stone["args"]["tint"], serde_json::json!([0.5, 0.25, 0.125]));
         // A textured emissive drives the glow from the import option, not the
         // FBX factor.
