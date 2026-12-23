@@ -19,8 +19,6 @@ use super::scenarios;
 /// when something is wrong.
 const LIMIT: Duration = Duration::from_mins(2);
 const PAUSE: Duration = Duration::from_millis(50);
-// The most tasks at once that the server's settings allow.
-const MOST_WORKERS: usize = 4;
 
 const PROJECT: &str = "project";
 const ASSETS: &str = "assets";
@@ -53,7 +51,7 @@ impl Stage {
         // Any other agent program of this machine's is not looked for.
         let settings = json!({
             "agent": "claude",
-            "agent_workers": scenario.tasks.len().min(MOST_WORKERS),
+            "agent_workers": scenario.tasks.len(),
             "agents": {
                 "claude": { "path": agent },
                 "codex": { "path": root.join("no-such-program") },

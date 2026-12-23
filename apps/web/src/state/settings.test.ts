@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALL_PROJECTS, cappedNote, heldNote, sectionsOf, standingOf, type Field } from "./settings";
+import { ALL_PROJECTS, cappedNote, heldNote, sectionsOf, standingOf, wholeNumber, type Field } from "./settings";
 
 function field(name: string, over: Partial<Field> = {}): Field {
   return {
@@ -41,6 +41,17 @@ describe("standingOf", () => {
     expect(standingOf(port, "/arena", [])).toBe("user-only");
     expect(standingOf(hud, "/arena", [])).toBe("editable");
     expect(standingOf(hud, "/arena", ["hud"])).toBe("overridden");
+  });
+});
+
+describe("wholeNumber", () => {
+  it("keeps the nearest number the field takes", () => {
+    const typed = ["3", "50", "51", "0", "-4", "2.6"];
+    expect(typed.map((text) => wholeNumber(text, 50))).toEqual([3, 50, 50, 1, 1, 3]);
+  });
+
+  it("keeps nothing of what is no number", () => {
+    expect(["", " ", "ten"].map((text) => wholeNumber(text, 50))).toEqual([null, null, null]);
   });
 });
 

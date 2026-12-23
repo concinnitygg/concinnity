@@ -39,13 +39,13 @@ pub(crate) const DEFAULT_PORT: u16 = 8777;
 
 /// The tokens one prompt's agents may use together unless a setting says
 /// otherwise.
-const DEFAULT_AGENT_TOKEN_LIMIT: u64 = 500_000;
+const DEFAULT_AGENT_TOKEN_LIMIT: u64 = 2_000_000;
 
 /// How many of a prompt's tasks run at once unless a setting says otherwise.
-const DEFAULT_AGENT_WORKERS: u8 = 2;
+const DEFAULT_AGENT_WORKERS: u8 = 4;
 
 /// The most of a prompt's tasks that may run at once.
-const MOST_AGENT_WORKERS: u8 = 4;
+const MOST_AGENT_WORKERS: u8 = 50;
 
 /// How the server's page looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]

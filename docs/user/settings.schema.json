@@ -94,14 +94,14 @@
     "agent_token_limit": {
       "type": "integer",
       "minimum": 1,
-      "default": 500000,
+      "default": 2000000,
       "description": "The most tokens one prompt's agents may use together: what they read afresh and what they write. A prompt that reaches it is stopped. Ignored in a project's file."
     },
     "agent_workers": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 4,
-      "default": 2,
+      "maximum": 50,
+      "default": 4,
       "description": "How many of a prompt's tasks may run at the same time, each with an agent of its own. Ignored in a project's file."
     },
     "window_mode": {
