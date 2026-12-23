@@ -2,80 +2,71 @@
 //! `cn_impl_components!`).
 
 use crate::ecs::PayloadLocator;
-use alloc::string::String;
+use crate::geometry::shape::MeshShape;
 use alloc::vec::Vec;
 
-/// Geometry built by a named generator at compile time. Use for standard shapes.
+/// Geometry built by a named generator at compile time. Use for standard shapes
+/// and for parts that a few outlines describe.
 ///
 /// For custom / hand-authored geometry use [Mesh](#mesh) instead.
 ///
-/// **Built-in generators:**
+/// The mesh is one [`MeshShape`](#meshshape), whose fields sit at the top level,
+/// less the shapes in `cuts`.
 ///
 /// ```rust
-/// # use concinnity_engine::components::ProceduralMesh;
+/// # use concinnity_engine::components::{MeshShape, ProceduralMesh};
 /// ProceduralMesh {
-///     generator: "room".into(),
-///     half_width: 16.0,
-///     half_depth: 20.0,
-///     ceiling_height: 3.5,
+///     shape: MeshShape {
+///         generator: "room".into(),
+///         half_width: Some(16.0),
+///         half_depth: Some(20.0),
+///         ceiling_height: Some(3.5),
+///         ..Default::default()
+///     },
 ///     ..Default::default()
 /// };
+/// ```
+///
+/// A tire, turned from half its cross-section and lying along Y:
+///
+/// ```json
+/// ["ProceduralMesh", {
+///   "$id": "tire", "generator": "lathe", "segments": 48,
+///   "profile": [[0.2, 0], [0.33, 0], [0.33, 0.08], [0.3, 0.11], [0.2, 0.1]],
+///   "mirror": ["y"]
+/// }]
+/// ```
+///
+/// A block with a row of three holes through it:
+///
+/// ```json
+/// ["ProceduralMesh", {
+///   "$id": "bracket", "generator": "box", "half_extents": [0.4, 0.05, 0.1],
+///   "cuts": [{
+///     "generator": "cylinder", "radius": 0.05, "height": 0.2,
+///     "position": [-0.25, 0, 0], "repeat": [{"count": 3, "step": [0.25, 0, 0]}]
+///   }]
+/// }]
 /// ```
 #[derive(
     Debug,
     Clone,
     PartialEq,
-    serde::Serialize,
-    serde::Deserialize,
+    crate::ecs::ReadableSerde,
     crate::ecs::AssetFields,
     crate::ecs::AssetDefault,
     crate::blob::BlobForm,
 )]
 #[serde(default)]
 pub struct ProceduralMesh {
-    /// Built-in generator name (required), e.g. `room`, `box`, `cylinder`,
-    /// `sphere`, `plane`, `water_grid`, or `extrude`.
-    pub generator: String,
+    /// The shape the mesh is built from.
+    #[serde(flatten)]
+    pub shape: MeshShape,
 
-    // Room / box / plane dimensions
-    /// Half-width along X (room / plane / water grid), in world units.
-    #[asset(default = 8.0)]
-    pub half_width: f32,
-    /// Half-depth along Z (room / plane / water grid), in world units.
-    #[asset(default = 10.0)]
-    pub half_depth: f32,
-    /// Ceiling height for the `room` generator, in world units.
-    #[asset(default = 3.5)]
-    pub ceiling_height: f32,
-
-    // Box
-    /// Half-extents `[x, y, z]` for the `box` generator.
-    pub half_extents: Option<[f32; 3]>,
-
-    // Cylinder / sphere
-    /// Radius for the `cylinder` and `sphere` generators.
-    pub radius: Option<f32>,
-    /// Height for the `cylinder` and `extrude` generators.
-    pub height: Option<f32>,
-    /// Number of radial segments around the `cylinder` and `sphere` generators.
-    pub segments: Option<u32>,
-
-    // Sphere
-    /// Number of horizontal rings on the `sphere` generator.
-    pub rings: Option<u32>,
-
-    // Water grid
-    /// Grid subdivisions for the `water_grid` generator. Higher is more
-    /// detailed.
-    pub subdivisions: Option<u32>,
-
-    // Extrude
-    /// 2D outline `[[x, z], ...]` extruded by the `extrude` generator.
-    pub profile: Option<Vec<[f32; 2]>>,
-    /// Corner-rounding radius for the `extrude` generator. 0 keeps sharp corners.
-    pub corner_radius: Option<f32>,
-    /// Number of segments used to round each corner in the `extrude` generator.
-    pub corner_segments: Option<u32>,
+    /// Shapes removed from the mesh, in order. Each is placed, repeated and
+    /// mirrored on its own, and must reach the mesh. The mesh and every cut
+    /// must be closed solids, which `plane`, `room` and `water_grid` are not.
+    pub cuts: Vec<MeshShape>,
 
     /// Number of level-of-detail versions to generate, including the original.
     /// `1` (the default) generates none; values are clamped to `[1, 8]`.

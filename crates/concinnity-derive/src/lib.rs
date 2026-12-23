@@ -113,8 +113,9 @@ pub fn derive_tagged_union(input: TokenStream) -> TokenStream {
 ///
 /// Only serde keys that shape the readable form are accepted (`flatten`,
 /// `tag`, `content`, `untagged`, `rename`, `rename_all`, `alias`, `default`,
-/// `skip_serializing_if`, `deny_unknown_fields`, `expecting`); any other key
-/// is refused, since dropping it could change the binary form.
+/// `skip_serializing_if`, `deny_unknown_fields`, `expecting`), and `skip` on a
+/// field, which leaves it out of both forms. Any other key is refused, since
+/// dropping it could change the binary form.
 #[proc_macro_derive(ReadableSerde, attributes(serde))]
 pub fn derive_readable_serde(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);

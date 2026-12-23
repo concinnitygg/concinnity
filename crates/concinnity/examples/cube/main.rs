@@ -34,8 +34,8 @@ use concinnity::launch::{LaunchArgsError, LaunchCommand};
 use concinnity::components::{
     Atmosphere, BackgroundOverrides, Behavior, BehaviorExpr, BehaviorNode, BehaviorSource,
     BloomOverrides, Camera3D, DirectionalLight, ExposureOverrides, FramePacingOverrides,
-    GraphicsConfig, IndirectLightingOverrides, NightSky, ProceduralMesh, Prop, SkyRotation,
-    VignetteOverrides, WaterSurface, Wind, Window,
+    GraphicsConfig, IndirectLightingOverrides, MeshShape, NightSky, ProceduralMesh, Prop,
+    SkyRotation, VignetteOverrides, WaterSurface, Wind, Window,
 };
 use concinnity::{App, AssetId, MaterialHandle, MeshHandle, Ref, World, bake};
 
@@ -235,8 +235,11 @@ fn cube_world() -> Result<World, Box<dyn std::error::Error>> {
     // generator, and over it the mark and the edge frame as raw geometry, each
     // with the material that sets it apart from the body.
     let body = ProceduralMesh {
-        generator: "box".to_string(),
-        half_extents: Some([CUBE_HALF_EXTENT; 3]),
+        shape: MeshShape {
+            generator: "box".to_string(),
+            half_extents: Some([CUBE_HALF_EXTENT; 3]),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let body_mesh = world.add_mesh(bake::procedural_mesh(body)?)?;

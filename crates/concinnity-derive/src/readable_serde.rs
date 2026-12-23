@@ -22,6 +22,9 @@ const READABLE_ONLY: &[&str] = &[
     "expecting",
 ];
 
+// The keys a field may add: a skipped one is left out of both forms.
+const FIELD_ONLY: &[&str] = &["skip"];
+
 // The derived type's body.
 enum Shape<'a> {
     Struct(&'a Fields),
@@ -45,15 +48,15 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
             ));
         }
     };
-    check_attrs(&input.attrs)?;
+    check_attrs(&input.attrs, &[])?;
     let default = container_default(&input.attrs)?;
     for field in fields(&shape) {
-        check_attrs(&field.attrs)?;
+        check_attrs(&field.attrs, FIELD_ONLY)?;
         refuse_self(field)?;
     }
     if let Shape::Enum(e) = &shape {
         for variant in &e.variants {
-            check_attrs(&variant.attrs)?;
+            check_attrs(&variant.attrs, &[])?;
         }
     }
 
@@ -120,10 +123,13 @@ fn fields<'a>(shape: &Shape<'a>) -> Vec<&'a Field> {
 }
 
 // Refuse a serde key the binary mirror cannot drop.
-fn check_attrs(attrs: &[Attribute]) -> syn::Result<()> {
+fn check_attrs(attrs: &[Attribute], also: &[&str]) -> syn::Result<()> {
     for attr in attrs.iter().filter(|a| a.path().is_ident("serde")) {
         attr.parse_nested_meta(|meta| {
-            let known = READABLE_ONLY.iter().any(|key| meta.path.is_ident(key));
+            let known = READABLE_ONLY
+                .iter()
+                .chain(also)
+                .any(|key| meta.path.is_ident(key));
             if !known {
                 let key = meta.path.get_ident().map_or_else(String::new, Ident::to_string);
                 return Err(meta.error(format!(
@@ -187,6 +193,20 @@ fn skip_meta_value(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
     Ok(())
 }
 
+// Whether the field is left out of both forms. `check_attrs` has already
+// reported any key that does not parse.
+fn is_skipped(field: &Field) -> bool {
+    let mut serde = field.attrs.iter().filter(|a| a.path().is_ident("serde"));
+    serde.any(|attr| {
+        let mut skipped = false;
+        let parsed = attr.parse_nested_meta(|meta| {
+            skipped |= meta.path.is_ident("skip");
+            skip_meta_value(&meta)
+        });
+        parsed.is_ok() && skipped
+    })
+}
+
 // The serde attributes a mirror keeps: all of them for the readable one, none
 // for the binary one.
 fn kept(attrs: &[Attribute], readable: bool) -> Vec<&Attribute> {
@@ -199,11 +219,13 @@ fn kept(attrs: &[Attribute], readable: bool) -> Vec<&Attribute> {
 fn field_decls(fields: &Fields, readable: bool) -> TokenStream {
     let decl = |f: &Field| {
         let attrs = kept(&f.attrs, readable);
+        let skip = (!readable && is_skipped(f)).then(|| quote!(#[serde(skip)]));
+        let attrs = quote!(#(#attrs)* #skip);
         let ty = &f.ty;
         if let Some(ident) = &f.ident {
-            quote!(#(#attrs)* #ident: #ty)
+            quote!(#attrs #ident: #ty)
         } else {
-            quote!(#(#attrs)* #ty)
+            quote!(#attrs #ty)
         }
     };
     match fields {
@@ -375,10 +397,18 @@ mod tests {
     }
 
     #[test]
+    fn a_skipped_field_is_left_out_of_both_mirrors() {
+        let out = expanded(&syn::parse_quote! {
+            pub struct A { pub x: u32, #[serde(skip)] pub y: u32 }
+        });
+        assert_eq!(out.matches("# [serde (skip)] y : u32").count(), 2, "{out}");
+    }
+
+    #[test]
     fn a_key_that_shapes_the_binary_form_is_refused_by_name() {
         for (input, key) in [
             (
-                syn::parse_quote! { pub struct A { #[serde(skip)] pub x: u32 } },
+                syn::parse_quote! { #[serde(skip)] pub struct A { pub x: u32 } },
                 "skip",
             ),
             (

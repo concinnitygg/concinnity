@@ -212,7 +212,7 @@ fn new_mesh(
             .component::<ProceduralMesh>(built, declared)
             .map(|args| NewMesh::Procedural {
                 name: asset.id.clone(),
-                args,
+                args: Box::new(args),
             }),
         _ => built
             .resource::<MeshSources>()

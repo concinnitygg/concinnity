@@ -1,4 +1,6 @@
+use crate::authoring::registry::RegisteredType;
 use crate::world_builder::Diagnostic;
+
 pub(crate) fn check(ty: &str, name: &str, args: &serde_json::Value) -> Result<(), Diagnostic> {
     // A `.glb`-sourced Mesh has no inline vertices yet: the build's desugar
     // pass fills them in later. Skip the compile-time check; full validation
@@ -9,7 +11,12 @@ pub(crate) fn check(ty: &str, name: &str, args: &serde_json::Value) -> Result<()
     }
     // Full compile catches unknown generators and structural errors. Pure
     // geometry math, no I/O, so the check needs no asset search root.
-    crate::compile::mesh::compile_mesh_payload(args)
+    let compile = if ty == RegisteredType::ProceduralMesh.as_str() {
+        crate::compile::mesh::compile_procedural_mesh_payload
+    } else {
+        crate::compile::mesh::compile_mesh_payload
+    };
+    compile(args)
         .map(|_| ())
         .map_err(|e| Diagnostic::asset(ty, name, format!("mesh compile error: {e}")))
 }
@@ -28,13 +35,13 @@ mod tests {
     #[test]
     fn valid_generator_compiles_clean() {
         let args = serde_json::json!({ "generator": "sphere", "radius": 1.0 });
-        assert!(check("Mesh", "m", &args).is_ok());
+        assert!(check("ProceduralMesh", "m", &args).is_ok());
     }
 
     #[test]
     fn unknown_generator_maps_to_a_compile_error() {
         let args = serde_json::json!({ "generator": "definitely_not_real" });
-        let err = check("Mesh", "m", &args).unwrap_err().to_string();
+        let err = check("ProceduralMesh", "m", &args).unwrap_err().to_string();
         assert!(err.contains("mesh compile error"), "got: {err}");
     }
 }

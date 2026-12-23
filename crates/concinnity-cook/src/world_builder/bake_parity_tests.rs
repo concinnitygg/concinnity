@@ -6,7 +6,7 @@ use concinnity_core::platform::Platform;
 use concinnity_engine::Driver;
 use concinnity_engine::bake::payload;
 use concinnity_engine::components::cook as authored;
-use concinnity_engine::components::{Camera3D, ProceduralMesh, Prop};
+use concinnity_engine::components::{Camera3D, MeshShape, ProceduralMesh, Prop};
 use concinnity_engine::ecs::World;
 
 const PREFILTER_FACE: u32 = 32;
@@ -15,8 +15,11 @@ const PREFILTER_SAMPLES: u32 = 16;
 
 fn cube_mesh() -> ProceduralMesh {
     ProceduralMesh {
-        generator: "box".to_string(),
-        half_extents: Some([0.7, 0.7, 0.7]),
+        shape: MeshShape {
+            generator: "box".to_string(),
+            half_extents: Some([0.7, 0.7, 0.7]),
+            ..Default::default()
+        },
         ..Default::default()
     }
 }

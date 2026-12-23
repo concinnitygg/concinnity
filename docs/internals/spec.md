@@ -543,7 +543,7 @@ runtime never performs it.
 | Asset kind                | Compilation                                                                                                              |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | Mesh / model              | Import (glTF, GLB, FBX, OBJ), tangent generation, QEM-decimated LOD chain, index narrowing.                              |
-| Procedural mesh           | Generator evaluation (room, box, plane, cylinder, sphere, water grid, profile extrusion), LODs.                           |
+| Procedural mesh           | Generator evaluation (room, box, plane, cylinder, sphere, water grid, extrusion, loft, lathe, sweep), repeat, mirror, cuts, LODs. |
 | Terrain                   | Height grid from generated noise or a decoded heightmap texture, plus each grass layer's decoded density mask.           |
 | Skinned mesh              | Skin weights, bind pose, sparse morph targets, root-motion track extraction, LOD alternates, character capsule.          |
 | Character model           | Validation against its schema, synthesized shape targets, optional shape bake into the mesh.                             |

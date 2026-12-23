@@ -1,0 +1,367 @@
+use alloc::collections::BTreeMap;
+
+use concinnity_core::math::vec3::{cross, dot, length, sub};
+
+use super::*;
+
+fn shape(generator: &str) -> MeshShape {
+    MeshShape {
+        generator: generator.into(),
+        ..Default::default()
+    }
+}
+
+fn square(half: f32) -> Vec<[f32; 2]> {
+    alloc::vec![[-half, -half], [half, -half], [half, half], [-half, half]]
+}
+
+fn built(shape: &MeshShape) -> Piece {
+    let pieces = build_shape(shape).unwrap_or_else(|e| panic!("{}: {e}", shape.generator));
+    join_pieces(pieces).expect("the pieces join")
+}
+
+fn refused(shape: &MeshShape) -> String {
+    build_shape(shape).expect_err("the shape is refused")
+}
+
+fn triangles(piece: &Piece) -> impl Iterator<Item = [Vert; 3]> {
+    piece
+        .1
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|t| t.map(|i| piece.0[usize::from(i)]))
+}
+
+fn volume(piece: &Piece) -> f32 {
+    triangles(piece)
+        .map(|[a, b, c]| dot(a.0, cross(b.0, c.0)) / 6.0)
+        .sum()
+}
+
+fn bounds(piece: &Piece) -> ([f32; 3], [f32; 3]) {
+    let axis = |k: usize| piece.0.iter().map(move |v| v.0[k]);
+    (
+        core::array::from_fn(|k| axis(k).fold(f32::INFINITY, f32::min)),
+        core::array::from_fn(|k| axis(k).fold(f32::NEG_INFINITY, f32::max)),
+    )
+}
+
+// Every edge is shared by exactly two faces running it opposite ways, and
+// every corner's normal leans the way its face looks.
+fn assert_closed(piece: &Piece) {
+    let mut edges: BTreeMap<[[u32; 3]; 2], i32> = BTreeMap::new();
+    for [a, b, c] in triangles(piece) {
+        let face = cross(sub(b.0, a.0), sub(c.0, a.0));
+        for (from, to) in [(a, b), (b, c), (c, a)] {
+            let [from_at, to_at] = [from.0, to.0].map(|p| p.map(f32::to_bits));
+            *edges.entry([from_at, to_at]).or_default() += 1;
+            *edges.entry([to_at, from_at]).or_default() -= 1;
+            assert!(
+                dot(face, from.1) > 0.0,
+                "{:?} faces away from {face:?}",
+                from.1
+            );
+            assert!((length(from.1) - 1.0).abs() < 1e-4);
+        }
+    }
+    assert!(!edges.is_empty());
+    assert!(edges.values().all(|&n| n == 0), "an edge has one face");
+}
+
+#[test]
+fn a_lathe_turns_its_outline_into_a_closed_solid() {
+    let mut can = shape("lathe");
+    can.segments = Some(64);
+    // The outline runs clockwise and touches the axis at both ends.
+    can.profile = Some(alloc::vec![[0.0, 2.0], [1.0, 2.0], [1.0, 0.0], [0.0, 0.0]]);
+    let piece = built(&can);
+    assert_closed(&piece);
+    let full = core::f32::consts::TAU;
+    assert!((volume(&piece) - full).abs() < 0.02 * full);
+}
+
+#[test]
+fn a_lathe_off_the_axis_leaves_a_hole() {
+    let mut ring = shape("lathe");
+    ring.segments = Some(64);
+    ring.profile = Some(alloc::vec![[1.0, 0.0], [2.0, 0.0], [2.0, 1.0], [1.0, 1.0]]);
+    let piece = built(&ring);
+    assert_closed(&piece);
+    let full = 3.0 * core::f32::consts::PI;
+    assert!((volume(&piece) - full).abs() < 0.02 * full);
+
+    ring.profile = Some(alloc::vec![[-1.0, 0.0], [2.0, 0.0], [2.0, 1.0]]);
+    assert!(refused(&ring).contains("negative radius"));
+}
+
+#[test]
+fn the_smooth_angle_decides_which_edges_are_shared() {
+    let mut can = shape("lathe");
+    can.segments = Some(16);
+    can.profile = Some(alloc::vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    // Round the side, hard at the rims: a side normal stays level.
+    for (pos, normal, ..) in built(&can).0 {
+        assert!(
+            normal[1].abs() < 1e-3 || normal[1].abs() > 0.999,
+            "{normal:?}"
+        );
+        if normal[1].abs() < 1e-3 {
+            assert!(dot(pos, normal) > 0.999, "the side is round");
+        }
+    }
+    can.smooth_angle = 0.0;
+    let flat = built(&can);
+    for [a, b, c] in triangles(&flat) {
+        assert!(dot(a.1, b.1) > 0.999 && dot(b.1, c.1) > 0.999);
+    }
+}
+
+#[test]
+fn a_loft_skins_its_sections_and_caps_the_ends() {
+    let mut hull = shape("loft");
+    hull.profile = Some(square(1.0));
+    let section = |z: f32, size: f32| LoftSection {
+        z,
+        scale: [size, size],
+        ..Default::default()
+    };
+    hull.sections = alloc::vec![section(0.0, 1.0), section(3.0, 0.0)];
+    let pyramid = built(&hull);
+    assert_closed(&pyramid);
+    assert!((volume(&pyramid) - 4.0).abs() < 1e-3);
+
+    // A concave outline whose last point repeats its first.
+    let l_shape = [
+        [0.0, 0.0],
+        [2.0, 0.0],
+        [2.0, 1.0],
+        [1.0, 1.0],
+        [1.0, 2.0],
+        [0.0, 2.0],
+        [0.0, 0.0],
+    ];
+    hull.profile = Some(l_shape.to_vec());
+    let spire = built(&hull);
+    assert_closed(&spire);
+    assert!((volume(&spire) - 3.0).abs() < 1e-3);
+    hull.profile = Some(square(1.0));
+
+    // A curved run passes through every section and never beyond them.
+    hull.sections = alloc::vec![section(0.0, 1.0), section(1.0, 2.0), section(4.0, 2.0)];
+    hull.subdivisions = Some(8);
+    let bell = built(&hull);
+    assert_closed(&bell);
+    assert_eq!(bounds(&bell), ([-2.0, -2.0, 0.0], [2.0, 2.0, 4.0]));
+}
+
+#[test]
+fn a_loft_names_the_section_it_cannot_use() {
+    let mut hull = shape("loft");
+    assert!(refused(&hull).contains("at least 2 `sections`"));
+    let section = |z: f32, points: Vec<[f32; 2]>| LoftSection {
+        z,
+        points,
+        ..Default::default()
+    };
+    hull.sections = alloc::vec![section(0.0, square(1.0)), section(1.0, Vec::new())];
+    assert!(refused(&hull).contains("`sections[1]` has no `points`"));
+    hull.sections[1].points = square(1.0)[..3].to_vec();
+    assert!(refused(&hull).contains("`sections[1]` has 3 points"));
+    hull.sections[1] = section(0.0, square(1.0));
+    assert!(refused(&hull).contains("`sections[1].z`"));
+}
+
+#[test]
+fn a_sweep_keeps_its_width_around_a_corner() {
+    let mut pipe = shape("sweep");
+    pipe.profile = Some(square(0.5));
+    pipe.path = alloc::vec![[0.0; 3], [0.0, 0.0, 4.0], [4.0, 0.0, 4.0]];
+    let elbow = built(&pipe);
+    assert_closed(&elbow);
+    // Two runs four long, sharing the mitered corner.
+    assert!((volume(&elbow) - 8.0).abs() < 1e-3);
+    assert_eq!(bounds(&elbow), ([-0.5, -0.5, 0.0], [4.0, 0.5, 4.5]));
+}
+
+#[test]
+fn a_sweep_that_returns_to_its_start_closes() {
+    let mut frame = shape("sweep");
+    frame.profile = Some(square(0.5));
+    frame.path = alloc::vec![
+        [0.0; 3],
+        [4.0, 0.0, 0.0],
+        [4.0, 0.0, 4.0],
+        [0.0, 0.0, 4.0],
+        [0.0; 3]
+    ];
+    let loop_ = built(&frame);
+    assert_closed(&loop_);
+    assert!((volume(&loop_) - 16.0).abs() < 1e-3);
+
+    // A loop that leaves its plane turns the outline on the way round, and
+    // still meets itself.
+    frame.path[1][1] = 2.0;
+    frame.path[3][1] = -1.0;
+    frame.subdivisions = Some(6);
+    assert_closed(&built(&frame));
+}
+
+#[test]
+fn a_sweep_refuses_a_path_it_cannot_follow() {
+    let mut pipe = shape("sweep");
+    pipe.profile = Some(square(0.5));
+    pipe.path = alloc::vec![[0.0; 3]];
+    assert!(refused(&pipe).contains("at least 2 points"));
+    pipe.path = alloc::vec![[0.0; 3], [0.0; 3], [1.0, 0.0, 0.0]];
+    assert!(refused(&pipe).contains("at the same place"));
+    pipe.path = alloc::vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0; 3]];
+    assert!(refused(&pipe).contains("doubles back"));
+}
+
+#[test]
+fn placing_a_shape_scales_then_turns_then_moves_it() {
+    let mut slab = shape("box");
+    slab.half_extents = Some([1.0; 3]);
+    slab.scale = [2.0, 1.0, -1.0];
+    slab.rotation_deg = [0.0, 90.0, 0.0];
+    slab.position = [10.0, 0.0, 0.0];
+    let piece = built(&slab);
+    let (min, max) = bounds(&piece);
+    for (got, want) in min
+        .iter()
+        .chain(&max)
+        .zip([9.0, -1.0, -2.0, 11.0, 1.0, 2.0])
+    {
+        assert!((got - want).abs() < 1e-4, "{min:?} {max:?}");
+    }
+    // The negative scale turned the faces, so they still look outward.
+    assert!((volume(&piece) - 16.0).abs() < 1e-2);
+    slab.scale = [1.0, 0.0, 1.0];
+    assert!(refused(&slab).contains("`scale`"));
+}
+
+#[test]
+fn repeats_make_rings_and_grids() {
+    let mut post = shape("box");
+    post.position = [3.0, 0.0, 0.0];
+    post.repeat = alloc::vec![MeshRepeat {
+        count: 4,
+        turn_deg: [0.0, 90.0, 0.0],
+        ..Default::default()
+    }];
+    let ring = build_shape(&post).unwrap();
+    assert_eq!(ring.len(), 4);
+    let (min, max) = bounds(&join_pieces(ring).unwrap());
+    assert!((min[2] + 3.5).abs() < 1e-4 && (max[2] - 3.5).abs() < 1e-4);
+
+    let row = |step: [f32; 3]| MeshRepeat {
+        count: 3,
+        step,
+        ..Default::default()
+    };
+    post.repeat = alloc::vec![row([2.0, 0.0, 0.0]), row([0.0, 0.0, 5.0])];
+    let grid = build_shape(&post).unwrap();
+    assert_eq!(grid.len(), 9);
+    assert_eq!(bounds(&grid[8]), ([6.5, -0.5, 9.5], [7.5, 0.5, 10.5]));
+
+    post.repeat[0].count = 0;
+    assert!(refused(&post).contains("`count`"));
+    post.repeat[0].count = u32::MAX;
+    assert!(refused(&post).contains("u16 limit"));
+}
+
+#[test]
+fn a_half_shape_joins_its_mirror_image_without_a_seam() {
+    // Half a sixteen-sided drum, flat where it meets the mirror plane.
+    let mut half = shape("loft");
+    half.profile = Some(
+        (0..=8)
+            .map(|i| {
+                let angle = core::f32::consts::PI * i as f32 / 8.0;
+                [
+                    concinnity_core::math::sin(angle),
+                    concinnity_core::math::cos(angle),
+                ]
+            })
+            .collect(),
+    );
+    half.sections = alloc::vec![
+        LoftSection::default(),
+        LoftSection {
+            z: 1.0,
+            ..Default::default()
+        }
+    ];
+    half.mirror = alloc::vec![MirrorAxis::X];
+    let pieces = build_shape(&half).unwrap();
+    assert_eq!(pieces.len(), 1, "the halves are one solid");
+    let drum = &pieces[0];
+    assert_closed(drum);
+    for (pos, normal, ..) in &drum.0 {
+        if pos[0] == 0.0 && normal[2].abs() < 0.5 {
+            assert!(normal[0].abs() < 1e-6, "the seam is smooth: {normal:?}");
+        }
+    }
+}
+
+#[test]
+fn a_shape_clear_of_the_mirror_plane_gains_a_separate_image() {
+    let mut lamp = shape("box");
+    lamp.position = [2.0, 0.0, 3.0];
+    lamp.mirror = alloc::vec![MirrorAxis::X, MirrorAxis::Z];
+    let pieces = build_shape(&lamp).unwrap();
+    assert_eq!(pieces.len(), 4);
+    assert!(pieces.iter().all(|p| (volume(p) - 1.0).abs() < 1e-4));
+    let (min, max) = bounds(&join_pieces(pieces).unwrap());
+    assert_eq!((min, max), ([-2.5, -0.5, -3.5], [2.5, 0.5, 3.5]));
+}
+
+#[test]
+fn an_outline_the_generators_cannot_skin_is_refused() {
+    for generator in ["extrude", "lathe", "sweep"] {
+        let mut bad = shape(generator);
+        assert!(refused(&bad).contains("needs a `profile`"), "{generator}");
+        bad.profile = Some(square(1.0)[..2].to_vec());
+        assert!(refused(&bad).contains("at least 3 points"), "{generator}");
+    }
+    let mut flat = shape("lathe");
+    flat.profile = Some(alloc::vec![[0.0, 0.0], [0.0, 1.0], [0.0, 2.0]]);
+    assert!(refused(&flat).contains("encloses nothing"));
+    flat.profile = Some(square(1.0));
+    flat.segments = Some(u32::MAX);
+    flat.profile = Some(alloc::vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]);
+    assert!(refused(&flat).contains("u16 limit"));
+}
+
+#[test]
+fn a_crossed_outline_is_refused_wherever_it_is_given() {
+    let crossed = alloc::vec![[1.0, -1.0], [3.0, 1.0], [3.0, -1.0], [1.0, 1.0]];
+    for generator in ["extrude", "lathe", "sweep", "loft"] {
+        let mut bad = shape(generator);
+        bad.path = alloc::vec![[0.0; 3], [0.0, 0.0, 1.0]];
+        bad.sections = alloc::vec![LoftSection::default(); 2];
+        bad.sections[1].z = 1.0;
+        bad.profile = Some(crossed.clone());
+        assert!(refused(&bad).contains("crosses itself"), "{generator}");
+    }
+}
+
+#[test]
+fn a_swept_outline_faces_left_of_travel_and_up() {
+    // Off center, so its bounds tell which way X and Y point.
+    let mut beam = shape("sweep");
+    beam.profile = Some(alloc::vec![[1.0, 2.0], [3.0, 2.0], [3.0, 5.0], [1.0, 5.0]]);
+    for (to, min, max) in [
+        ([0.0, 0.0, 1.0], [1.0, 2.0, 0.0], [3.0, 5.0, 1.0]),
+        ([1.0, 0.0, 0.0], [0.0, 2.0, -3.0], [1.0, 5.0, -1.0]),
+        ([0.0, 1.0, 0.0], [-3.0, 0.0, 2.0], [-1.0, 1.0, 5.0]),
+    ] {
+        beam.path = alloc::vec![[0.0; 3], to];
+        let (low, high) = bounds(&build_shape(&beam).unwrap()[0]);
+        for k in 0..3 {
+            assert!((low[k] - min[k]).abs() < 1e-5, "{to:?}: {low:?}");
+            assert!((high[k] - max[k]).abs() < 1e-5, "{to:?}: {high:?}");
+        }
+    }
+}

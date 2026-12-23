@@ -15,7 +15,10 @@ use concinnity_engine::resource::MeshSource;
 /// A mesh no draw showed before, by where its geometry comes from.
 pub(super) enum NewMesh {
     /// A `ProceduralMesh`, by its name and its args as compiled.
-    Procedural { name: String, args: ProceduralMesh },
+    Procedural {
+        name: String,
+        args: Box<ProceduralMesh>,
+    },
     /// A file-backed mesh.
     File(MeshSource),
 }
@@ -80,7 +83,7 @@ impl Sources<'_> {
             NewMesh::Procedural { name, args } => {
                 self.procedural.entries.push(ProceduralMeshSourceEntry {
                     name,
-                    args,
+                    args: *args,
                     draw_indices: draws,
                 });
             }

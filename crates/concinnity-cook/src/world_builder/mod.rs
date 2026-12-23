@@ -451,7 +451,7 @@ mod tests {
     // it exactly as it resolves an authored reference.
     #[test]
     fn a_named_reference_resolves_to_its_handle() {
-        use concinnity_engine::components::{Material, ProceduralMesh, Prop};
+        use concinnity_engine::components::{Material, MeshShape, ProceduralMesh, Prop};
 
         let world = builder()
             .add(
@@ -464,9 +464,12 @@ mod tests {
             .add(
                 "floor_mesh",
                 &ProceduralMesh {
-                    generator: "plane".into(),
-                    half_width: 4.0,
-                    half_depth: 4.0,
+                    shape: MeshShape {
+                        generator: "plane".into(),
+                        half_width: Some(4.0),
+                        half_depth: Some(4.0),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
             )

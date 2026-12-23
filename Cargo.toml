@@ -27,6 +27,7 @@ ash = "0.38"
 aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 base64 = "0.23.1"
 basisu = "0.1"
+boolmesh = { version = "0.2.3", default-features = false }
 bcdec_rs = "0.2.1"
 block2 = "0.6.2"
 bytemuck = { version = "1", default-features = false }

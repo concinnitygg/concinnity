@@ -968,7 +968,7 @@ mod tests {
             .reserialize_args(&serde_json::json!({ "generator": "box" }))
             .unwrap();
         let back: ProceduralMesh = postcard::from_bytes(&bytes).unwrap();
-        assert_eq!(back.generator, "box");
+        assert_eq!(back.shape.generator, "box");
         let error = ty
             .reserialize_args(&serde_json::json!({ "generator": 42 }))
             .unwrap_err();

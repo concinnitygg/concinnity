@@ -47,6 +47,7 @@ pub use crate::environment::wind::Wind;
 pub use crate::geometry::block_type::BlockType;
 pub use crate::geometry::procedural_mesh::ProceduralMesh;
 pub use crate::geometry::room::Room;
+pub use crate::geometry::shape::{LoftSection, MeshRepeat, MeshShape, MirrorAxis};
 pub use crate::geometry::voxel_chunk::VoxelChunk;
 pub use crate::geometry::voxel_world::VoxelWorld;
 pub use crate::input::controls_command::ControlsCommand;

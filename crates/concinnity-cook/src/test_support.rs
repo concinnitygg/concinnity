@@ -15,3 +15,15 @@ pub(crate) fn asset(
         args,
     }
 }
+
+// Args for a Mesh with one inline triangle, `size` across.
+pub(crate) fn triangle_mesh_args(size: f32) -> serde_json::Value {
+    serde_json::json!({
+        "vertices": [
+            {"pos": [0, 0, 0], "color": [1, 1, 1], "uv": [0, 0]},
+            {"pos": [size, 0, 0], "color": [1, 1, 1], "uv": [1, 0]},
+            {"pos": [0, size, 0], "color": [1, 1, 1], "uv": [0, 1]},
+        ],
+        "indices": [0, 1, 2],
+    })
+}

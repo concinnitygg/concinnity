@@ -5,7 +5,7 @@ impl crate::asset::BuildAsset for ProceduralMesh {
         args: &serde_json::Value,
         _ctx: &crate::asset::BuildCtx<'_>,
     ) -> std::io::Result<Vec<u8>> {
-        crate::compile::mesh::compile_mesh_payload(args)
+        crate::compile::mesh::compile_procedural_mesh_payload(args)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
 }
@@ -32,7 +32,7 @@ mod tests {
         let payload = ProceduralMesh::compile_payload(&args, &ctx()).expect("box compiles");
         assert_eq!(
             payload,
-            crate::compile::mesh::compile_mesh_payload(&args).unwrap()
+            crate::compile::mesh::compile_procedural_mesh_payload(&args).unwrap()
         );
     }
 
