@@ -85,6 +85,9 @@ export interface RunView {
   coordinator?: TaskView | null;
   // Its tasks in the order they run.
   tasks?: TaskView[];
+  // The id of the agent whose question is shown, while one waits: the one that
+  // asked first.
+  asker?: string;
   // What all its agents have used.
   spend: Spend;
   summary: string | null;
@@ -264,10 +267,12 @@ export function runningTasks(run: RunView): TaskView[] {
   return (run.tasks ?? []).filter((task) => isLive(task.state));
 }
 
-// The agent whose question waits, the coordinator's or a task's.
+// The agent whose question is shown, the coordinator's or a task's: the server
+// names the one that has waited longest, so a later question never takes the
+// place of one being answered.
 export function askingAgent(run: RunView): TaskView | null {
   const agents = [run.coordinator, ...(run.tasks ?? [])];
-  return agents.find((agent) => agent?.asked) ?? null;
+  return agents.find((agent) => agent?.asked && agent.id === run.asker) ?? null;
 }
 
 // A count of tokens as a person reads it: whole under a thousand, then in

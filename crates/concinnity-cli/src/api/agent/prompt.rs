@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::claim::Claim;
 use super::plan::{Plan, Task};
-use super::run::{FileChange, Run, Spend, State, TaskView};
+use super::run::{FileChange, Question, Run, Spend, State, TaskView};
 
 /// How many times one prompt is planned again after a task fails.
 pub(super) const REPLANS: u32 = 2;
@@ -44,6 +44,10 @@ pub(in crate::api) struct RunView {
     /// Its tasks in the order they run.
     #[serde(default)]
     pub(super) tasks: Vec<TaskView>,
+    /// The agent whose question the user is shown, by its number: of those
+    /// waiting for an answer, the one that asked first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) asker: Option<String>,
     /// What all its agents have used.
     pub(super) spend: Spend,
     pub(super) summary: Option<String>,
@@ -184,6 +188,9 @@ pub(super) struct Prompt {
     plans: u32,
     tasks: usize,
     others: Vec<FileChange>,
+    // The agents that asked the user something, by number, in the order they
+    // last asked.
+    asked: Vec<String>,
     // The questions its agents asked and the user's answers, in order.
     heard: Vec<Heard>,
     // Its tasks that failed, in order.
@@ -213,6 +220,7 @@ impl Prompt {
             plans: 0,
             tasks: 0,
             others: Vec::new(),
+            asked: Vec::new(),
             heard: Vec::new(),
             failures: Vec::new(),
         }
@@ -288,6 +296,7 @@ impl Prompt {
             started: self.started,
             ended: self.ended,
             coordinator: Some(self.coordinator.view().clone()),
+            asker: self.asking(),
             spend,
             summary: self.summary.clone(),
             decisions,
@@ -458,16 +467,31 @@ impl Prompt {
             .map(|run| &run.view().claim)
     }
 
-    /// The first agent asking the user something: the coordinator, by the
-    /// prompt's own number, then the tasks in the order they started.
-    pub(super) fn asking(&self) -> Option<String> {
-        if self.coordinator.state() == State::Asking {
-            return Some(self.id.clone());
+    /// Agent `who` asked the user `question`.
+    pub(super) fn ask(&mut self, who: &Who, question: Question) {
+        let Some(run) = self.run_of(who) else {
+            return;
+        };
+        let waiting = run.state() == State::Asking;
+        run.ask(question);
+        // One that asks again before its answer keeps its place.
+        if !waiting {
+            let id = run.view().id.clone();
+            self.asked.retain(|asked| *asked != id);
+            self.asked.push(id);
         }
-        self.working
-            .iter()
-            .find(|run| run.state() == State::Asking)
-            .map(|run| run.view().id.clone())
+    }
+
+    /// The agent whose question has waited longest, by its number; the
+    /// coordinator's is the prompt's own. A later question never takes the
+    /// place of one the user may be answering.
+    pub(super) fn asking(&self) -> Option<String> {
+        let waits = |id: &String| {
+            std::iter::once(&self.coordinator)
+                .chain(&self.working)
+                .any(|run| run.view().id == *id && run.state() == State::Asking)
+        };
+        self.asked.iter().find(|id| waits(id)).cloned()
     }
 
     /// The tasks not run yet.
@@ -632,7 +656,7 @@ fn number(id: &str) -> usize {
 mod tests {
     use super::*;
     use crate::api::agent::provider::Activity;
-    use crate::api::agent::run::{Change, Question};
+    use crate::api::agent::run::Change;
 
     fn task(title: &str) -> Task {
         Task {
@@ -798,7 +822,7 @@ mod tests {
             question: "Which?".into(),
             choices: Vec::new(),
         };
-        prompt.coordinator.ask(question());
+        prompt.ask(&Who::Coordinator, question());
         assert_eq!(prompt.view().state, State::Asking);
         assert!(prompt.coordinator.answered());
         prompt.coordinator.idle();
@@ -806,9 +830,38 @@ mod tests {
         prompt.next_task(|_| true);
         prompt.worker("7.1").unwrap().sent();
         assert_eq!(prompt.view().state, State::Working);
-        prompt.worker("7.1").unwrap().ask(question());
+        prompt.ask(&Who::Worker("7.1".into()), question());
         assert_eq!(prompt.view().state, State::Asking);
         assert_eq!(prompt.asking().as_deref(), Some("7.1"));
+    }
+
+    #[test]
+    fn the_question_that_waited_longest_is_shown_until_it_is_answered() {
+        let mut prompt = prompt();
+        let question = || Question {
+            question: "Which?".into(),
+            choices: Vec::new(),
+        };
+        let worker = |id: &str| Who::Worker(id.into());
+        prompt.take_tasks(vec![task("Lamps"), task("Stalls")]);
+        for id in ["7.1", "7.2"] {
+            prompt.next_task(|_| true);
+            prompt.worker(id).unwrap().sent();
+        }
+        prompt.ask(&worker("7.2"), question());
+        // Neither a task listed before it nor the coordinator takes its place.
+        prompt.ask(&worker("7.1"), question());
+        prompt.ask(&Who::Coordinator, question());
+        prompt.ask(&worker("7.2"), question());
+        assert_eq!(prompt.view().asker.as_deref(), Some("7.2"));
+        assert!(prompt.worker("7.2").unwrap().answered());
+        assert_eq!(prompt.view().asker.as_deref(), Some("7.1"));
+        // One that asks again waits behind the others.
+        prompt.ask(&worker("7.2"), question());
+        prompt.worker("7.1").unwrap().stopped();
+        assert_eq!(prompt.view().asker.as_deref(), Some("7"));
+        assert!(prompt.coordinator.answered());
+        assert_eq!(prompt.view().asker.as_deref(), Some("7.2"));
     }
 
     #[test]
