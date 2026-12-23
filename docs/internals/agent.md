@@ -524,9 +524,8 @@ prompt and revision, and draws them in `RunStatus.tsx`:
   Its model (its own default, one it offers, or one named) and its effort are
   under Advanced in that menu, closed until asked for (`AgentPicker.tsx`). Each
   is kept in the settings per provider. Settings shows
-  each provider's path, whether it is found and signed in, and until it can
-  run, its setup steps (install, sign in) with what to run for each, and a
-  Check again button.
+  each provider's path, whether it is found and signed in, and a Check again
+  button.
 
 No page has the prompt bar in it: it opens in a dialog when asked for. The
 home page (`HomeView.tsx`) is the folder's

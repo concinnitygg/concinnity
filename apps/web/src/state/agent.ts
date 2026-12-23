@@ -143,7 +143,7 @@ export interface SetupStep {
 
 // Whether `step` is done for `provider`. A sign-in that cannot be read is
 // taken as done, as the program says when it is not.
-export function stepDone(provider: Provider, step: SetupStep): boolean {
+function stepDone(provider: Provider, step: SetupStep): boolean {
   if (step.done === "found") return provider.found !== null;
   return provider.found !== null && provider.login?.state !== "out";
 }

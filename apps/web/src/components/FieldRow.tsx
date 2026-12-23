@@ -2,7 +2,7 @@
 // edits it.
 
 import { useState } from "react";
-import { nextStep, standing, stepDone, withSetting, type AgentSettings, type Provider } from "../state/agent";
+import { nextStep, standing, withSetting, type AgentSettings, type Provider } from "../state/agent";
 import type { Field, Standing } from "../state/settings";
 
 // The highest port, and the most a limit can be.
@@ -60,7 +60,7 @@ export function FieldRow({
     return (
       <div className={`${className} field-programs`}>
         {text}
-        <Programs label={field.label} value={value} providers={providers} disabled={disabled} onChange={onChange} />
+        <Programs value={value} providers={providers} disabled={disabled} onChange={onChange} />
         {providers.length > 0 && onRecheck && (
           <button type="button" className="programs-recheck" onClick={onRecheck}>
             Check again
@@ -205,16 +205,13 @@ function TextInput({
 }
 
 // Each agent program's path, a line each with whether it was found and signed
-// in, and the steps to set it up until it can run; an empty path looks for it
-// on its own.
+// in; an empty path looks for it on its own.
 function Programs({
-  label,
   value,
   providers,
   disabled,
   onChange,
 }: {
-  label: string;
   value: unknown;
   providers: Provider[];
   disabled: boolean;
@@ -226,25 +223,20 @@ function Programs({
       {providers.map((provider) => (
         <div key={provider.id} className="program">
           <span className="program-name">{provider.name}</span>
-          <span className="muted program-standing">{standing(provider)}</span>
-          <TextInput
-            key={settings[provider.id]?.path ?? ""}
-            label={`${label}: ${provider.name}`}
-            value={settings[provider.id]?.path ?? ""}
-            placeholder="Found on its own"
-            disabled={disabled}
-            onChange={(path) => onChange(withSetting(settings, provider.id, "path", path))}
-          />
-          {nextStep(provider) !== null && (
-            <ol className="program-setup">
-              {provider.setup.map((step) => (
-                <li key={step.title} className={stepDone(provider, step) ? "done" : undefined}>
-                  <span>{step.title}</span>
-                  <code>{step.how}</code>
-                </li>
-              ))}
-            </ol>
-          )}
+          <span className={`program-standing ${nextStep(provider) === null ? "is-ready" : "muted"}`}>
+            {standing(provider)}
+          </span>
+          <label className="program-path">
+            <span>Executable path</span>
+            <TextInput
+              key={settings[provider.id]?.path ?? ""}
+              label={`Executable path: ${provider.name}`}
+              value={settings[provider.id]?.path ?? ""}
+              placeholder={provider.id}
+              disabled={disabled}
+              onChange={(path) => onChange(withSetting(settings, provider.id, "path", path))}
+            />
+          </label>
         </div>
       ))}
     </div>

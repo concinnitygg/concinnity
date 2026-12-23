@@ -2085,7 +2085,7 @@ button.is-danger:hover:not(:disabled) {
 
 .programs {
   display: grid;
-  grid-template-columns: auto 1fr 260px;
+  grid-template-columns: auto 1fr minmax(0, auto);
   align-items: center;
   gap: 8px 12px;
   width: 100%;
@@ -2101,30 +2101,26 @@ button.is-danger:hover:not(:disabled) {
 
 .program-standing {
   font-size: 13px;
+  white-space: nowrap;
 }
 
-/* The steps left to set a program up, under its line. */
-.program-setup {
-  grid-column: 1 / -1;
-  margin: 0 0 4px;
-  padding-left: 20px;
+.program-standing.is-ready {
+  color: var(--accent-bright);
+}
+
+/* The label goes over the path where both do not fit in a line. */
+.program-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
   font-size: 13px;
 }
 
-.program-setup li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  margin: 2px 0;
-}
-
-.program-setup li.done {
-  color: var(--text-faint);
-  text-decoration: line-through;
-}
-
-.program-setup code {
-  user-select: all;
+.program-path .field-line {
+  flex-grow: 1;
+  width: 260px;
+  max-width: 100%;
 }
 
 .programs-recheck {
@@ -3173,7 +3169,7 @@ p.strip.is-failed {
   }
 
   .field > .field-line,
-  .programs .field-line {
+  .program-path .field-line {
     width: 100%;
   }
 
@@ -3181,7 +3177,7 @@ p.strip.is-failed {
     grid-template-columns: auto 1fr;
   }
 
-  .program > .field-line {
+  .program-path {
     grid-column: 1 / -1;
   }
 }
