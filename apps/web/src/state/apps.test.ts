@@ -11,6 +11,7 @@ import {
   onOf,
   opens,
   phaseOf,
+  placesKey,
   sessionName,
   startBlocked,
   workOf,
@@ -150,6 +151,13 @@ describe("appsRev", () => {
     expect(rev({ rev: 2 })).toBe(rev({}));
     expect(rev({ state: "done" })).not.toBe(rev({}));
     expect(rev({ files: [{ path: "app.jsonl" }] })).not.toBe(rev({}));
+  });
+});
+
+describe("placesKey", () => {
+  it("changes as an application goes to the archive, and not with its name", () => {
+    expect(placesKey([], [ARENA])).not.toBe(placesKey([ARENA], []));
+    expect(placesKey([{ ...ARENA, name: "Other" }], [])).toBe(placesKey([ARENA], []));
   });
 });
 

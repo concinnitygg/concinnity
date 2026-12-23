@@ -90,7 +90,9 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
   const picked = namedAgent(state.settings);
   const settings = (state.settings?.agents ?? {}) as ProgramSettings;
 
-  const runs = runsOf(state.runs, status?.folder ?? null);
+  // The server names the folder in its own way, so another's runs are told
+  // from this one's only once it has answered for this one.
+  const runs = status && !read.own ? [] : runsOf(state.runs, status?.folder ?? null);
   const live = Object.values(state.runs).some((run) => isLive(run.state));
   const provider = pickedProvider(status, picked);
   const chosen = provider ? (settings[provider.id] ?? {}) : {};
@@ -131,7 +133,7 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
     blocked: !status || folder ? blocked(status, provider, live, chosen.effort ?? null) : "No project folder is open",
     hushed: status === null && !slow,
     runs,
-    known: status !== null,
+    known: read.own,
     failed: failed ?? read.failed,
     forget: () => setFailed(null),
     failedOn: (run) => (runFailed?.run === run.id ? runFailed.why : null),

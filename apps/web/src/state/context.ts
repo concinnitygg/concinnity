@@ -21,7 +21,7 @@ export interface Feed {
   // it in unless the feed has reported newer since. A `rereadable` read changes
   // nothing, so it is made again when an event comes during it.
   know: (read: () => Promise<Patch>, rereadable?: boolean) => Promise<void>;
-  // Fold in runs read from `agent/status`, where newer than the feed's.
+  // Fold in runs read from `agent/status`, where not older than the feed's.
   addRuns: (runs: RunView[]) => void;
 }
 

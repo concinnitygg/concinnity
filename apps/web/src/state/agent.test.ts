@@ -12,6 +12,7 @@ import {
   resultDetail,
   resultLine,
   runsOf,
+  shownRun,
   shownRunOf,
   spendText,
   tallyText,
@@ -92,6 +93,15 @@ describe("foldRuns", () => {
     expect(foldRuns(runs, [run("1", 1, { state: "done" })])).toBe(runs);
     expect(foldRuns(runs, [run("1", 2, { state: "done" })])).toBe(runs);
     expect(foldRuns(runs, [run("1", 3, { state: "done" })])["1"].state).toBe("done");
+  });
+
+  it("takes from a read what changed since a run, and that it no longer has", () => {
+    const since = { changed_since: ["app.jsonl"] };
+    const read = foldRuns(foldRuns({}, [run("1", 2)]), [run("1", 2, since)], true);
+    expect(read["1"].changed_since).toEqual(["app.jsonl"]);
+    expect(foldRuns(read, [run("1", 2)])).toBe(read);
+    expect(foldRuns(read, [run("1", 1)], true)).toBe(read);
+    expect(foldRuns(read, [run("1", 2)], true)["1"].changed_since).toBeUndefined();
   });
 });
 
@@ -362,6 +372,46 @@ describe("pickedProvider", () => {
     expect(pickedProvider(status, null)?.id).toBe("codex");
     expect(pickedProvider(status, "claude")?.id).toBe("claude");
     expect(pickedProvider(status, "gone")?.id).toBe("claude");
+  });
+});
+
+describe("shownRun", () => {
+  const file = "assets/app-2.jsonl";
+  const files = [{ path: "app-2.jsonl", change: "changed" as const }];
+  const made = run("2", 1, { app: file, new_app: "", state: "done", files, undoable: true });
+  const since = { changed_since: ["app-2.jsonl"] };
+  const shows = (more: Partial<RunView>, had: string[] | null = []) =>
+    shownRun([{ ...made, ...more }, run("1", 1, { app: "assets/app.jsonl", state: "done" })], had)?.id ?? null;
+
+  it("is none once its application was deleted, even where another is left", () => {
+    expect(shows(since, [file])).toBe("2");
+    expect(shows(since)).toBe(null);
+    expect(shows(since, ["assets/app.jsonl"])).toBe(null);
+    expect(shows({ undoable: false })).toBe(null);
+    expect(shows({ ...since, state: "stopped" })).toBe(null);
+  });
+
+  it("stays while its undo would work, though its application is not listed", () => {
+    // The assets folder was renamed, so its files are as they were elsewhere.
+    expect(shows({}, ["content/app-2.jsonl"])).toBe("2");
+    // The run moved the application to another file.
+    const moved = [...files, { path: "main.jsonl", change: "added" as const }];
+    expect(shows({ files: moved }, ["assets/main.jsonl"])).toBe("2");
+  });
+
+  it("stays until the applications are known, while it goes on, and when it failed", () => {
+    expect(shows(since, null)).toBe("2");
+    expect(shows({ state: "working" })).toBe("2");
+    expect(shows({ ...since, state: "failed" })).toBe("2");
+  });
+
+  it("stays when it only answered, its unused application taken away with it", () => {
+    expect(shows({ files: [], undoable: false })).toBe("2");
+    expect(shows({ files: [], undoable: false, new_app: undefined })).toBe(null);
+  });
+
+  it("stays when it names no application", () => {
+    expect(shows({ ...since, app: undefined })).toBe("2");
   });
 });
 

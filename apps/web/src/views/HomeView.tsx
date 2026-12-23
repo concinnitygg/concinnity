@@ -15,7 +15,7 @@ import { FolderNeeded } from "../components/FolderNeeded";
 import { RunSection } from "../components/RunSection";
 import { SessionNotices } from "../components/SessionNotices";
 import { SessionPanel } from "../components/SessionPanel";
-import { shownRun } from "../state/agent";
+import type { RunView } from "../state/agent";
 import { useFeed } from "../state/context";
 import type { Folder } from "../state/folders";
 import type { App } from "../state/apps";
@@ -34,6 +34,7 @@ export function HomeView({
   on,
   control,
   prompt,
+  run,
   onNew,
   onPrompt,
   homeless,
@@ -49,6 +50,8 @@ export function HomeView({
   on: string | null;
   control: SessionControl;
   prompt: Prompt;
+  // The folder's latest prompt, or null when there is none to show.
+  run: RunView | null;
   // Ask for a new application, or for the prompt that changes one.
   onNew: () => void;
   onPrompt: (app: App) => void;
@@ -64,7 +67,6 @@ export function HomeView({
 }) {
   const unfit = useFeed().server?.unfit ?? null;
   const { apps, archived, known, reread } = listed;
-  const run = shownRun(prompt.agent.runs);
   // The application the run is about has a page once it is there, which a
   // new one's is as its prompt starts.
   const about = run?.app && (apps.find((app) => app.file === run.app) ?? null);

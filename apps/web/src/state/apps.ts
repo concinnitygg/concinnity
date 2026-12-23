@@ -185,6 +185,11 @@ export function missingNote(component: string, downloading: boolean): string {
 // now, as when its settings name another assets folder.
 export const APPS_MOVED = "concinnity:apps-moved";
 
+// Changes whenever an application comes to a folder or its archive, or leaves.
+export function placesKey(apps: App[], archived: ArchivedApp[]): string {
+  return JSON.stringify([apps, archived].map((list) => list.map((one) => one.file)));
+}
+
 // Changes whenever a prompt's run may have added or removed an application.
 export function appsRev(runs: Record<string, RunView>): string {
   return Object.values(runs)

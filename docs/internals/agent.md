@@ -552,8 +552,16 @@ The home page (`HomeView.tsx`) is the folder's latest prompt, with a link to the
 application it is about, and then a card for each application in the project,
 after a first card named New. The cards are read again as a run writes files,
 ends or is undone, so an application started for a prompt gets its card at
-once. "Change..." in an application's menu on its card opens its page with the
-cursor in the bar.
+once. A prompt that was done or stopped is not shown once its application is
+listed in neither the folder nor its archive and the server says its Undo would
+be refused (`shownRun` in `state/agent.ts`), as when the application's file was
+deleted or no longer reads. `agent/status` is read again when those lists
+change, to learn that. The record is kept, so the prompt shows again if the file
+comes back. One that failed stays until it is closed, as does one that only
+answered, whose unused application the server took away. No prompt is shown
+before the folder's applications and its runs have both been asked for.
+"Change..." in an application's menu on its card opens its page with the cursor
+in the bar.
 
 The New card, and "New app" in the sidebar, open the page at `/new`
 (`NewView.tsx`), which asks what to make over the bar in two steps
