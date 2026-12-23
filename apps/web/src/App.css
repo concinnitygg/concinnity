@@ -826,191 +826,36 @@ select:disabled {
   padding: 32px 24px;
 }
 
-/* The home page: its cards start at the top. */
+/* What starts at the top of the page. */
 
-.view .stage:has(.appcards) {
+.view .stage:has(.appcards),
+.stage.is-new,
+.stage.is-app {
   justify-content: flex-start;
 }
 
-.stage:has(.appcards) .runsection {
-  max-width: 760px;
-}
-
-/* What New and Change open over the page. */
-.modal.is-ask {
-  width: min(680px, calc(100vw - 32px));
+/* The first-run setup: one step at a time, its buttons at the foot. */
+/* Held from the top, so it keeps its place as its steps differ in height. */
+.modal.is-setup {
+  --setup-top: min(16dvh, 140px);
+  width: min(600px, calc(100vw - 32px));
   /* A modal dialog is held to every edge of the page, so `auto` would fill it. */
   height: fit-content;
   /* In a window too short for it, it scrolls. */
-  max-height: calc(100dvh - 32px);
+  max-height: calc(100dvh - var(--setup-top) - 16px);
+  margin-top: var(--setup-top);
   overflow-y: auto;
 }
 
-.modal.is-ask .modal-content {
+.modal.is-setup .modal-content {
   height: auto;
-}
-
-/* Held from the top, so the choices stay under the cursor as the extras
-   come in under them. */
-.modal.is-ask:not(.is-bare) {
-  --ask-top: min(16dvh, 140px);
-  margin-top: var(--ask-top);
-  max-height: calc(100dvh - var(--ask-top) - 16px);
-}
-
-/* The prompt bar alone over the dimmed page, as it looks anywhere. */
-.modal.is-bare {
-  overflow: visible;
-  border: 0;
-  background: none;
-  box-shadow: none;
-}
-
-/* What New opens, on the page of a folder with no application yet: on the
-   page itself, in no box of its own. */
-.home-new {
-  align-self: center;
-  width: 100%;
-  max-width: 680px;
-  margin-top: min(8dvh, 72px);
-}
-
-.home-new .ask-new {
-  padding: 0;
-}
-
-.ask-new-head {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ask-new-head h2 {
-  padding-right: 32px;
-  font-size: 20px;
-  font-weight: 600;
-}
-
-.home-new .ask-new-head h2 {
-  padding-right: 0;
-}
-
-/* The prompt for a new application, over what it can start from. */
-.ask-new {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  width: 100%;
-  padding: 28px;
-}
-
-.createcard {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 100%;
-  padding: 28px;
-}
-
-.ask-new .createcard {
-  padding: 0;
 }
 
 /* A small window gives it all the room there is. */
 @media (max-width: 520px), (max-height: 600px) {
-  .modal.is-ask:not(.is-bare) {
-    --ask-top: 16px;
+  .modal.is-setup {
+    --setup-top: 16px;
   }
-
-  .ask-new {
-    padding: 20px;
-  }
-}
-
-.createcard h2 {
-  padding-right: 32px;
-  font-size: 20px;
-  font-weight: 600;
-}
-
-.createcard-tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 10px;
-  margin-top: 14px;
-}
-
-.ask-new .createcard-tiles {
-  margin-top: 0;
-}
-
-.createcard-tile {
-  min-height: 52px;
-  padding: 12px 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-small);
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 500;
-  text-align: left;
-  transition:
-    border-color 0.15s,
-    background 0.15s;
-}
-
-.createcard-tile:hover:not(:disabled),
-.createcard-tile:focus-visible {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.createcard-tile.is-picked {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-/* What the kind picked can be made with. */
-.createcard-extras {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.createcard-with {
-  font-size: 13px;
-  color: var(--text-dim);
-}
-
-.createcard-extra {
-  padding: 4px 12px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: none;
-  color: var(--text-dim);
-  font-size: 13px;
-  transition:
-    border-color 0.15s,
-    background 0.15s;
-}
-
-.createcard-extra:hover:not(:disabled),
-.createcard-extra:focus-visible {
-  border-color: var(--accent);
-  color: var(--text);
-}
-
-.createcard-extra.is-picked {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--text);
-}
-
-/* The first-run setup: one step at a time, its buttons at the foot. */
-.modal.is-setup {
-  width: min(600px, calc(100vw - 32px));
 }
 
 .setup {
@@ -1547,18 +1392,10 @@ button.setup-agent.is-picked {
 /* An application's own page: its picture, large, beside its name and the
    buttons that drive its session, over the latest prompt. */
 
-.view .stage:has(.appview) {
-  justify-content: flex-start;
-}
-
-.appview,
-.runsection {
+.appview {
   align-self: center;
   width: 100%;
   max-width: 960px;
-}
-
-.appview {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 280px;
   align-items: start;
@@ -1613,23 +1450,6 @@ button.setup-agent.is-picked {
 .appview-controls .appcard-failed {
   flex-basis: 100%;
   margin: 0;
-}
-
-.runsection {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.runsection h2 {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-dim);
-  overflow-wrap: anywhere;
-}
-
-.runsection q {
-  color: var(--text);
 }
 
 @container view (max-width: 760px) {
@@ -1781,10 +1601,6 @@ button.setup-agent.is-picked {
 
   .promptbar-reason.is-hint {
     visibility: hidden;
-  }
-
-  .strip .strip-choices {
-    grid-template-columns: 1fr;
   }
 }
 
@@ -2274,16 +2090,7 @@ button.is-danger:hover:not(:disabled) {
   }
 }
 
-/* What the prompt is about, and the button that closes a prompt opened on
-   request. */
-.promptbar-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
+/* What the prompt is about. */
 .promptbar-about {
   overflow: hidden;
   font-size: 12.5px;
@@ -2362,6 +2169,19 @@ button.is-danger:hover:not(:disabled) {
   overflow-wrap: anywhere;
   text-align: left;
   color: var(--warn);
+}
+
+/* That another runs is said for as long as it does, so it is said quietly. */
+.promptbar-reason.is-wait {
+  color: var(--text-faint);
+}
+
+@container view (min-width: 601px) {
+  .promptbar-reason.is-wait {
+    flex-basis: 0;
+    order: 0;
+    text-align: right;
+  }
 }
 
 .icon-button {
@@ -2444,8 +2264,8 @@ button.is-danger:hover:not(:disabled) {
   }
 }
 
-/* Lines over the prompt bar: the latest run, a question, the files on their
-   way into the project. Each is a strip of the bar's glass. */
+/* Lines over the prompt bar, such as the files on their way into the project,
+   and the one of a run that ended. Each is a strip of the bar's glass. */
 
 .strip {
   display: flex;
@@ -2514,16 +2334,11 @@ p.strip.is-failed {
   white-space: pre-wrap;
 }
 
-.strip-ask,
 .strip-list {
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
   padding: 10px 10px 10px 14px;
-}
-
-.strip-ask {
-  border-color: color-mix(in srgb, var(--warn) 35%, transparent);
 }
 
 .strip-row {
@@ -2539,69 +2354,6 @@ p.strip.is-failed {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.strip-state {
-  flex-shrink: 0;
-  color: var(--text);
-  font-weight: 500;
-}
-
-/* A dot that breathes while the run goes on, amber while it waits on you. */
-.strip-pulse {
-  flex-shrink: 0;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 0 var(--accent-glow);
-  animation: strip-pulse 1.6s ease-out infinite;
-}
-
-.strip-ask .strip-pulse {
-  background: var(--warn);
-}
-
-@keyframes strip-pulse {
-  70% {
-    box-shadow: 0 0 0 6px transparent;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .strip-pulse {
-    animation: none;
-  }
-}
-
-.strip-question {
-  flex: 1;
-  min-width: 0;
-  color: var(--text);
-  font-size: 14px;
-}
-
-.strip-choices {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 8px;
-}
-
-.strip-choices button {
-  padding: 10px 14px;
-  border-radius: var(--radius-small);
-  text-align: left;
-  font-size: 14px;
-}
-
-.strip-reply {
-  display: flex;
-  gap: 8px;
-}
-
-.strip-reply input {
-  flex: 1;
-  min-width: 0;
 }
 
 .strip-button {
@@ -2840,119 +2592,6 @@ p.strip.is-failed {
 
 .vendor-installed {
   color: var(--accent-bright);
-}
-
-/* A run's tasks, when it has several: a row of small cards over its line, the
-   task at work pulsing, red where the user must act or a task failed. */
-
-.tasks {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.task-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.task-row > li {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.task-card {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 300px;
-  padding: 5px 12px 5px 10px;
-  border: 1px solid var(--glass-border);
-  border-radius: 12px;
-  background: var(--glass);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  font-size: 12.5px;
-  color: var(--text-dim);
-  white-space: nowrap;
-}
-
-.task-card.is-open {
-  border-color: var(--accent);
-}
-
-.task-card.is-pending,
-.task-card.is-skipped {
-  opacity: 0.6;
-}
-
-.task-card.is-asking,
-.task-card.is-failed {
-  border-color: color-mix(in srgb, var(--error) 45%, transparent);
-}
-
-/* The meta gives way long before the title does. */
-.task-title {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--text);
-}
-
-.task-meta {
-  flex: 0 100 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--text-faint);
-}
-
-.task-dot {
-  flex-shrink: 0;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--text-faint);
-}
-
-.task-card.is-done .task-dot {
-  background: var(--accent-bright);
-}
-
-.task-card.is-asking .task-dot,
-.task-card.is-failed .task-dot {
-  background: var(--error);
-}
-
-.task-dot.is-live {
-  background: var(--accent);
-  box-shadow: 0 0 0 0 var(--accent-glow);
-  animation: strip-pulse 1.6s ease-out infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .task-dot.is-live {
-    animation: none;
-  }
-}
-
-.task-said {
-  margin: 0;
-  color: var(--text);
-}
-
-.task-steps,
-.task-files {
-  font-size: 12.5px;
-}
-
-.task-files code {
-  color: var(--text);
 }
 
 /* The agent picker: one button by the prompt bar, and the menu it opens of

@@ -127,6 +127,8 @@ export interface Provider {
 export interface AgentStatus {
   providers: Provider[];
   provider: string | null;
+  // How many of a prompt's tasks may run at once.
+  workers?: number;
   // What is wrong with the agent settings, which keeps any prompt from
   // starting until it is fixed in Settings.
   problem?: string | null;
@@ -239,7 +241,7 @@ const LABELS: Record<RunState, string> = {
   asking: "Needs your answer",
   checking: "Checking",
   done: "Done",
-  failed: "Failed",
+  failed: "Didn't work",
   stopped: "Stopped",
   undone: "Undone",
   skipped: "Skipped",
@@ -266,38 +268,6 @@ export function runningTasks(run: RunView): TaskView[] {
 export function askingAgent(run: RunView): TaskView | null {
   const agents = [run.coordinator, ...(run.tasks ?? [])];
   return agents.find((agent) => agent?.asked) ?? null;
-}
-
-// What the run's line says while it goes on: planning, how many tasks run
-// when several do, or the task running with where it works, and with its
-// place among its plan's tasks when that plan has several. A plan made after a
-// task failed counts afresh.
-export function liveLine(run: RunView): string {
-  const running = runningTasks(run);
-  const task = running[0];
-  if (run.state === "planning" || !task) return stateLabel(run.state);
-  if (running.length > 1) return `${running.length} tasks at once`;
-  const tasks = (run.tasks ?? []).filter((t) => (t.plan ?? 0) === (task.plan ?? 0));
-  const where = claimText(task.claim);
-  const label = tasks.length > 1 ? `${task.title} (${tasks.indexOf(task) + 1} of ${tasks.length})` : stateLabel(task.state);
-  return where ? `${label} in ${where}` : label;
-}
-
-// The latest step of the agent at work, or what it said; with several tasks
-// running, each one's, after its title.
-export function liveStep(run: RunView): string {
-  const running = runningTasks(run);
-  const latest = (agent: TaskView | null | undefined) => agent?.steps.at(-1) ?? agent?.said;
-  if (running.length > 1 && run.state !== "planning") {
-    return running.map((task) => `${task.title}: ${latest(task) ?? stateLabel(task.state)}`).join(" \u00b7 ");
-  }
-  const agent = running[0] ?? run.coordinator;
-  return latest(agent) ?? run.prompt;
-}
-
-// Whether a run shows a card for each task: only when there are several.
-export function showsCards(run: RunView): boolean {
-  return (run.tasks?.length ?? 0) > 1;
 }
 
 // A count of tokens as a person reads it: whole under a thousand, then in
@@ -331,13 +301,53 @@ export function shownRun(runs: RunView[]): RunView | null {
 
 // The run the page of the application in `file` shows of `runs`, a folder's
 // with the newest first: the one going on now, whatever it is about, as it is
-// answered and stopped there too; else the latest about that application, when
-// it is worth showing.
+// answered and stopped there too; else its own.
 export function shownRunOf(runs: RunView[], file: string): RunView | null {
   const latest = runs[0];
-  if (latest && isLive(latest.state)) return latest;
+  return latest && isLive(latest.state) ? latest : ownRunOf(runs, file);
+}
+
+// The latest of `runs` about the application in `file`, when it is worth
+// showing. One that started the application is until the user closes it, as an
+// application gone with it leaves nothing else to say what became of it.
+export function ownRunOf(runs: RunView[], file: string): RunView | null {
   const own = runs.find((run) => run.app === file);
-  return own && worthShowing(own) ? own : null;
+  if (!own) return null;
+  return worthShowing(own) || (own.new_app !== undefined && !own.dismissed) ? own : null;
+}
+
+// The run that stands in for the application in `file` where the folder does not
+// have it, or null: its latest, while that goes on, or when it started the
+// application and took it away again, having kept nothing. Any other left an
+// application that was renamed, archived or removed since.
+export function goneRunOf(runs: RunView[], file: string): RunView | null {
+  const own = ownRunOf(runs, file);
+  if (!own || isLive(own.state)) return own;
+  const kept = own.state !== "undone" && (own.undoable || own.files.length > 0);
+  return own.new_app !== undefined && !kept ? own : null;
+}
+
+// How many of an application's earlier prompts its page lists.
+const EARLIER = 5;
+
+// The prompts about the application in `file` that ended, before `shown` if
+// there is one, a folder's with the newest first, but for those the user closed.
+// None is older than the one that started the application: the file may have
+// been another's before, which was undone.
+export function earlierRuns(runs: RunView[], shown: RunView | null, file: string): RunView[] {
+  const about = runs.filter((run) => run.app === file);
+  const first = about.findIndex((run) => run.new_app !== undefined);
+  const own = first < 0 ? about : about.slice(0, first + 1);
+  const from = shown ? runs.indexOf(shown) + 1 : 0;
+  return own
+    .filter((run) => runs.indexOf(run) >= from && !isLive(run.state) && !run.dismissed)
+    .slice(0, EARLIER);
+}
+
+// What a run or a task changed and used, in a few words.
+export function tallyText({ files, spend }: Pick<TaskView, "files" | "spend">): string {
+  const n = files.length;
+  return [n > 0 && (n === 1 ? "1 file" : `${n} files`), spendText(spend)].filter(Boolean).join(" \u00b7 ");
 }
 
 // The longest summary a finished run's line shows.
@@ -353,14 +363,22 @@ export function failureText(error: string | null): string {
   return "This change didn't finish";
 }
 
+// Why a task that failed did, in a few plain words: what the server says of it,
+// which may list every problem found, is kept for the detail.
+export function taskFailureText(error: string | null): string {
+  if (error?.startsWith("the check still fails")) return "It couldn't get past the project check";
+  if (error?.includes("token limit")) return "It stopped at the token limit";
+  return "It didn't finish";
+}
+
 // A finished run in one line: how it ended, what it changed and used, and,
 // of one that went well, what it said, cut to fit. A run that failed says so
 // in plain words, with what its server said left to the detail. A run the
-// user stopped needs no word on how it ended.
+// user stopped needs no word on how it ended, but where it left nothing.
 export function resultLine(run: RunView): string {
   const failed = run.state === "failed";
-  const parts = run.state === "stopped" ? [] : [failed ? failureText(run.error) : stateLabel(run.state)];
   const n = run.files.length;
+  const parts = run.state === "stopped" && n > 0 ? [] : [failed ? failureText(run.error) : stateLabel(run.state)];
   if (n > 0) parts.push(n === 1 ? "1 file changed" : `${n} files changed`);
   const spend = spendText(run.spend);
   if (spend) parts.push(spend);
@@ -409,6 +427,9 @@ export function resultDetail(run: RunView): string | undefined {
   return parts.length > 0 ? parts.join("\n\n") : undefined;
 }
 
+// Why no prompt can be sent while another runs, which is nothing gone wrong.
+export const WAIT_FOR_RUN = "A prompt is running. This one can be sent once it ends.";
+
 // Why no prompt can be sent with `provider` at `effort`, or null when one can:
 // all the server would refuse it for, said before it is sent.
 export function blocked(
@@ -429,6 +450,6 @@ export function blocked(
   if (effort && !provider.efforts.includes(effort)) {
     return `${provider.name} has no effort called ${effort}. Pick another under Advanced in the agent menu.`;
   }
-  if (live) return "A prompt is running. This one can be sent once it ends.";
+  if (live) return WAIT_FOR_RUN;
   return null;
 }

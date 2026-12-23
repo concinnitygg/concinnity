@@ -45,7 +45,7 @@ export function SetupDialog({
   const back = at > 0 ? () => setAt(at - 1) : null;
   const next = () => (at + 1 < STEPS.length ? setAt(at + 1) : onClose());
   return (
-    <Modal title="Set up Concinnity" className="is-ask is-setup" bare sticky onClose={() => onLeave(false)}>
+    <Modal title="Set up Concinnity" className="is-setup" bare sticky onClose={() => onLeave(false)}>
       <div className="setup" ref={steps}>
         <header className="setup-head">
           <img src="/favicon.svg" alt="" width={20} height={20} />

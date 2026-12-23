@@ -496,30 +496,42 @@ A record from before coordinators reads as a prompt with no tasks.
 ## What the page shows
 
 The page folds `agent` feed events in `apps/web/src/state/agent.ts`, keyed by
-prompt and revision, and draws them in `RunStatus.tsx`:
+prompt and revision, and draws a run in `RunSection.tsx`:
 
-- One line under the prompt's text: "Planning", then the running task ("Lamps (2
-  of 3) in areas/lamps") with its latest step, or "2 tasks at once" with each
-  one's latest step, and Stop.
-- Once the prompt has ended, one quiet line, the same however it ended: how it
-  ended, the files changed, the tokens used ("12.4k tokens") and, of one that
-  went well, its summary. A failure is said in plain words (`failureText`:
-  interrupted, stopped at its token limit, or did not finish), never in red,
-  with Try again, which sends the prompt again about the same application.
-  Undo is offered only while it would work: the server lists each kept run
-  with the files of it that `changed_since`, and the line then says which
-  changed in place of the button. An undo that is refused all the same says
-  why on the line itself, in place of the result. Details opens what the
-  server said in full, the problems noted elsewhere and the task cards.
-  Closing the line is kept with the prompt's record (`agent/dismiss`), so no
-  page shows it again.
-- With two or more tasks, while the prompt runs, a row of task cards
-  (`TaskCards.tsx`) over the line: title, a state dot (muted while pending,
-  pulsing while working, red while asking or failed), the areas it writes and
-  the tokens it used. A card opens to its latest steps, said text and changed
-  files. A prompt with one task shows no cards.
-- A question from any agent takes the line, with an answer field, naming the
-  task that asks while several run; `agent/answer` names it by `task`.
+- The prompt's text at the head (`RunMessage.tsx`), with Stop while it runs. It
+  stays in view as the page scrolls, and a long one is cut to two lines until
+  opened.
+- While it runs, its agents under that (`CrewView.tsx`, from
+  `state/crew.ts`). A line says how many work and how many tasks are done, with
+  a mark for each task. The coordinator has a card while it plans. Then each
+  running task has one: its title, its state, its latest two steps, the areas
+  it writes, the files it changed and the tokens it used. A card keeps its place
+  while its task runs, and there are as many places as `workers` in
+  `agent/status`. A task that failed keeps its card until the rest is planned
+  again, with why in a few plain words (`taskFailureText`). The tasks that wait
+  are named under the cards, and those that are over have a line each
+  (`TaskLines.tsx`). A card and a line open to the task's steps, said text and
+  changed files, and a line to all the server said of a failure.
+- A question from any agent is asked over the cards (`AskPanel.tsx`), naming the
+  task that asks, with the answers it offers and a field for another;
+  `agent/answer` names it by `task`.
+- Once the prompt has ended, one quiet line (`RunEnded.tsx`), the same however
+  it ended: how it ended, the files changed, the tokens used ("12.4k tokens")
+  and, of one that went well, its summary. A failure is said in plain words
+  (`failureText`: interrupted, stopped at its token limit, or did not finish),
+  never in red, with Try again, which sends the prompt again about the same
+  application. Undo is offered only while it would work: the server lists each
+  kept run with the files of it that `changed_since`, and the line then says
+  which changed in place of the button. An undo that is refused all the same
+  says why on the line itself, in place of the result. The line opens to what
+  the server said in full, the problems noted elsewhere and the tasks. Closing
+  the line is kept with the prompt's record (`agent/dismiss`), so no page shows
+  it again.
+- The moves between these (`views/useMoves.ts`): a prompt sent from a bar goes
+  from there to the head of its run (`state/flight.ts`), each agent comes out
+  of the prompt with a line drawn to it, and what stays slides to its new place.
+  Where the person asks for less motion, what is new fades in and nothing
+  travels.
 - In the prompt bar, a button that names the provider and opens a menu of them.
   Its model (its own default, one it offers, or one named) and its effort are
   under Advanced in that menu, closed until asked for (`AgentPicker.tsx`). Each
@@ -527,30 +539,33 @@ prompt and revision, and draws them in `RunStatus.tsx`:
   each provider's path, whether it is found and signed in, and a Check again
   button.
 
-No page has the prompt bar in it: it opens in a dialog when asked for. The
-home page (`HomeView.tsx`) is the folder's
-latest prompt, under its text and with a link to the application it is about,
-and then a card for each application in the project, after a first card named
-New. The cards are read again as a run writes files, ends or is undone, so an
-application started for a prompt gets its card at once. The New card, and "New
-app" in the sidebar, open a dialog (`AskDialog.tsx`) that asks what to make
-(`CreateCard.tsx`) over the prompt bar for a new application. It has a tile for
-each kind in `state/starters.ts` and, once a kind is picked, a row of the
-extras that kind lists. Picking a kind puts its sentence in the bar and an
-extra joins it ("A racing app with a timer and obstacles"); letting one go
-takes it out. `retold` there rewrites only the sentence the picks made: what
-the person typed after it stays, and in a prompt they made their own an extra
-is added at the end, unless the end says it already, and only one added so is
-taken out again. A pick made with the mouse moves the cursor into the bar; one
-made with the keyboard or by touch leaves it on what was pressed. The prompt is
-sent with `new` and the kind's label as `starter`; the extras reach the agents
-in the prompt's text alone. "Change..." in an application's menu on its card,
-and the "Change..." button on its page, open the bar alone in the same dialog,
-about that application. The dialog closes when asked, when the prompt is sent,
-when another page or folder opens, and when its application is gone by the
-rule its draft is dropped by (below). With no folder open, the dialog asks for
-one first. While a prompt runs the bar still opens and takes text, and says
-that it can be sent once the running one ends.
+The prompt bar is at the bottom of the page it is about (`PromptDock.tsx`): the
+page for a new application, and an application's own. While a prompt runs the
+bar still takes text, and says that it can be sent once the running one ends.
+
+The home page (`HomeView.tsx`) is the folder's latest prompt, with a link to the
+application it is about, and then a card for each application in the project,
+after a first card named New. The cards are read again as a run writes files,
+ends or is undone, so an application started for a prompt gets its card at
+once. "Change..." in an application's menu on its card opens its page with the
+cursor in the bar.
+
+The New card, and "New app" in the sidebar, open the page at `/new`
+(`NewView.tsx`), which asks what to make over the bar in two steps
+(`Wizard.tsx`). The first has a card for each kind in `state/starters.ts`. Once
+a kind is picked the second has the modifiers that kind offers, in groups such
+as where, when and mood; a group takes one or any number of them. A modifier is
+listed once there and each kind names those it offers, so one picked stays
+picked when the kind changes to another that offers it. Picking a kind puts its
+sentence in the bar and a modifier joins it ("A racing app in a desert at sunset
+with a timer and obstacles"); letting one go takes it out. `retold` there
+rewrites only the sentence the picks made: what the person typed after it
+stays, and in a prompt they made their own a modifier is added at the end,
+unless the end says it already, and only one added so is taken out again. The
+prompt is sent with `new` and the kind's label as `starter`; the modifiers reach
+the agents in the prompt's text alone. Once its run names the application, the
+page goes to that one's, if the person has not left it meanwhile. With no folder
+open, the page asks for one first.
 
 While no provider can run a prompt, a setup dialog opens over the page
 (`SetupDialog.tsx`, with `state/setup.ts`). It holds only what is the person's
@@ -581,31 +596,28 @@ one line in place of the prompt for a new application (`FolderNeeded.tsx`),
 with the folder picker and a link to the Folders settings. A folder fit for
 apps shows nothing about folders.
 
-The home page of a folder with no application, and no run to show, has in
-place of its cards what New opens (`NewApp` in `AskDialog.tsx`), on the page
-itself with no box around it: the prompt bar, then the kinds and the extras
-under it, so the text each pick writes stays in view. Once the folder has an
-application, the New card and its dialog are back. It takes no focus by
-itself, so the setup dialog keeps it.
+The home page of a folder with no application, and no run to show, is the page
+for a new application. It takes no focus by itself, so the setup dialog keeps
+it.
 
 What is typed in a prompt bar and not sent is kept (`state/drafts.ts`), by
 folder and by what the bar is about, with what was picked for a new
 application, until it is sent, the application is gone from the folder and its
-archive with no prompt running, or the page is loaded again. So the dialog
-opens with it again, from an application's card or from its page, which share
-it.
+archive with no prompt running, or the page is loaded again.
 
 An application's own page (`AppView.tsx`) is its picture beside its name and
-the buttons that play, restart, stop and change it. Its bar names the
-application and sends its file as the prompt's `app`. Under those the page
-shows a prompt's line and cards under the prompt's text (`RunSection.tsx`),
-where the prompt is followed, answered and stopped with the dialog closed: a
-question is answered on its line, by the answers it offers or the field under
-them. Why a Stop, an answer, an Undo or a Dismiss failed is said
-under that run's line; why a prompt was not sent is said in the dialog. The
-page scrolls the line into sight when a prompt starts or asks while the page is
-open. The prompt it shows is the one going on now, whatever it is about, else
-the latest about that application (`shownRunOf` in `state/agent.ts`).
+the buttons that play, restart and stop it, under the prompt it shows and that
+one's agents. One still being made has no picture or buttons until its prompt
+ends. Its bar names the application and sends its file as the prompt's `app`.
+Why a Stop or an answer failed is said under the prompt's text, why an Undo or
+a Dismiss did on the ended line, and why a prompt was not sent over the bar. The
+page scrolls a question into sight when one is asked while the page is open. The
+prompt it shows is the one going on now, whatever it is about, else the latest
+about that application (`shownRunOf` in `state/agent.ts`); the few before that
+are listed at the end. A prompt that started an application and was stopped with
+nothing kept, or undone, takes the application away with it; its page then keeps
+the prompt and how it ended until that is closed, which leads home (`goneRunOf`).
+The page of any other application the folder no longer has says so.
 
 Steps name files and asset types only. The page never shows a brief, the
 outline, the system text, the plan's JSON or any `.jsonl` text.

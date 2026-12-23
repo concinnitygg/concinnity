@@ -1,0 +1,562 @@
+/* The prompt, held at the bottom of the page while what is over it scrolls
+   under it. */
+
+.dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  width: 100%;
+  margin-top: auto;
+  padding: 26px 24px 18px;
+  background: linear-gradient(transparent, var(--bg) 26px);
+  pointer-events: none;
+}
+
+.dock .promptbar-wrap {
+  max-width: 760px;
+  margin: 0 auto;
+  pointer-events: auto;
+}
+
+/* What the page scrolls to stops short of it. The room is each control's and not
+   the page's, as the bar would be inside that and scroll the page itself. */
+.view > :not(.dock) :is(a, button, input, textarea) {
+  scroll-margin-bottom: var(--dock-height, 0px);
+}
+
+/* Leaves the page room to be read over it. */
+.dock .promptbar textarea {
+  max-height: 25vh;
+}
+
+/* A prompt's run: the prompt, then what is going on, then the agents. */
+
+/* What the page scrolls to stops short of the prompt held at its top too. */
+.run-message ~ * :is(a, button, input, textarea) {
+  scroll-margin-top: 84px;
+}
+
+.run {
+  align-self: center;
+  width: 100%;
+  max-width: 760px;
+}
+
+.run-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.wires path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 1;
+}
+
+/* Over the prompt bar, as it leaves that. */
+.run-message {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px 12px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: var(--surface-raised);
+  box-shadow: 0 14px 30px -22px var(--shadow);
+}
+
+.run-message h2 {
+  display: -webkit-box;
+  flex: 1;
+  min-width: 0;
+  /* As tall as Stop beside it, in line with that. */
+  margin-block: 2.5px;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.run-message.is-all h2 {
+  display: block;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.run-about {
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+/* The application itself. */
+.run-app {
+  margin-top: 6px;
+}
+
+.crew-sum {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.crew-sum > strong {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.crew-sum > span {
+  color: var(--text-dim);
+}
+
+/* No line to an agent runs through the words. */
+.crew-sum > * {
+  background: var(--bg);
+}
+
+.crew-marks {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* How a task stands: a ring that waits, a dot that breathes while an agent
+   works, amber while it waits on the person, and a check or a dash once it is
+   over. */
+.mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--text-faint);
+  border-radius: 50%;
+}
+
+.mark.is-starting,
+.mark.is-planning,
+.mark.is-working,
+.mark.is-checking,
+.mark.is-asking {
+  border: 4px solid var(--accent);
+  animation: mark-pulse 1.6s ease-out infinite;
+}
+
+.mark.is-asking {
+  border-color: var(--warn);
+}
+
+.mark.is-done {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.mark.is-done::after {
+  content: "";
+  width: 6px;
+  height: 3px;
+  border: solid var(--accent-ink);
+  border-width: 0 0 1.6px 1.6px;
+  transform: translateY(-1px) rotate(-45deg);
+}
+
+.mark.is-failed {
+  border-color: var(--error);
+  background: var(--error);
+}
+
+.mark.is-failed::after {
+  content: "";
+  width: 6px;
+  height: 1.8px;
+  background: var(--bg);
+}
+
+@keyframes mark-pulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--accent-glow);
+  }
+
+  70%,
+  100% {
+    box-shadow: 0 0 0 7px transparent;
+  }
+}
+
+/* A card for each agent at work, two in a row. */
+
+.agents {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 12px;
+}
+
+.agent,
+.agent-free {
+  flex: 1 1 300px;
+  max-width: 374px;
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+}
+
+.agent {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 14px 16px 12px;
+  background: var(--surface-raised);
+}
+
+.agent:hover {
+  border-color: var(--border-hover);
+}
+
+.agent.is-asking {
+  border-color: var(--warn);
+}
+
+.agent.is-failed {
+  border-color: var(--error);
+}
+
+.agent header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.agent h3 {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+}
+
+.agent h3 button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  font-weight: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent h3 button:hover:not(:disabled) {
+  background: none;
+}
+
+/* All of the card opens it. */
+.agent h3 button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+}
+
+.agent h3 button:focus-visible {
+  outline: none;
+}
+
+.agent h3 button:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.agent-state {
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.agent.is-asking .agent-state {
+  color: var(--warn);
+}
+
+.agent.is-failed .agent-state {
+  color: var(--error);
+}
+
+/* The lines keep their height, so a new step moves nothing. */
+.agent-now,
+.agent-prev,
+.agent-where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-now {
+  min-height: 22px;
+  animation: agent-now 0.22s;
+}
+
+.agent.is-failed .agent-now {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.agent-prev {
+  min-height: 20px;
+  color: var(--text-faint);
+  font-size: 13px;
+}
+
+@keyframes agent-now {
+  from {
+    opacity: 0.2;
+  }
+}
+
+.agent-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 29px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+/* A place an agent may take, while no task can start. */
+.agent-free {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  min-height: 112px;
+  border-style: dashed;
+  color: var(--text-faint);
+  font-size: 13px;
+}
+
+.crew-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.crew-next ul {
+  display: contents;
+  list-style: none;
+}
+
+.crew-next li {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+}
+
+.crew-next .mark {
+  width: 10px;
+  height: 10px;
+}
+
+/* The tasks, or the prompts, that are over, in a line each. */
+
+.task-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-lines li {
+  border-top: 1px solid var(--border);
+}
+
+.task-lines li > button,
+.run-earlier li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 2px;
+  text-align: left;
+}
+
+.task-lines li > button {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-weight: 400;
+}
+
+.task-line-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-lines small {
+  color: var(--text-dim);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.run-earlier {
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.run-earlier h3 {
+  margin-bottom: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.task-more {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-dim);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.task-more p {
+  white-space: pre-wrap;
+}
+
+.task-more ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-lines .task-more {
+  padding: 0 2px 10px 26px;
+}
+
+.task-more li {
+  border: 0;
+}
+
+/* A question, amber so it is told from a failure. */
+
+.ask {
+  position: relative;
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--warn);
+  border-radius: 14px;
+  background: var(--surface-raised);
+}
+
+.ask-who {
+  margin-bottom: -8px;
+  color: var(--warn);
+  font-size: 13px;
+}
+
+.ask-question {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.ask-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.ask-choices button {
+  min-height: 44px;
+  padding: 8px 14px;
+  background: none;
+  text-align: left;
+}
+
+.ask-choices button:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.ask-reply {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ask-reply input {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+}
+
+@container view (max-width: 600px) {
+  .dock {
+    padding: 26px 10px 10px;
+  }
+
+  .agent,
+  .agent-free {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .agent {
+    padding: 10px 12px;
+  }
+
+  .agent-free,
+  .agent-prev,
+  .agent-where {
+    display: none;
+  }
+
+  .agent-meta {
+    min-height: 20px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mark,
+  .agent-now {
+    animation: none !important;
+  }
+}

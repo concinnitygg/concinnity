@@ -3,17 +3,19 @@ import {
   askingAgent,
   blocked,
   claimText,
+  earlierRuns,
   foldRuns,
+  goneRunOf,
   isLive,
-  liveLine,
-  liveStep,
+  ownRunOf,
   pickedProvider,
   resultDetail,
   resultLine,
   runsOf,
   shownRunOf,
-  showsCards,
   spendText,
+  tallyText,
+  taskFailureText,
   failureText,
   undoBarred,
   undoRefused,
@@ -110,53 +112,7 @@ describe("states", () => {
   });
 });
 
-describe("the live line", () => {
-  it("says the run plans, then which task runs and where", () => {
-    const planning = run("1", 1, {
-      state: "planning",
-      coordinator: task("1", "Planning", { state: "working", steps: ["Reading app.jsonl"] }),
-    });
-    expect(liveLine(planning)).toBe("Planning");
-    expect(liveStep(planning)).toBe("Reading app.jsonl");
-    const tasks = [
-      task("1.1", "Market", { state: "done" }),
-      task("1.2", "Lamps", { state: "working", claim: { areas: ["lamps"], files: [] }, steps: ["Writing lamps.jsonl"] }),
-      task("1.3", "Road"),
-    ];
-    const working = run("1", 2, { state: "working", tasks });
-    expect(liveLine(working)).toBe("Lamps (2 of 3) in areas/lamps");
-    expect(liveStep(working)).toBe("Writing lamps.jsonl");
-    expect(showsCards(working)).toBe(true);
-    const one = run("2", 2, { state: "working", tasks: [tasks[1]] });
-    expect(liveLine(one)).toBe("Working in areas/lamps");
-    expect(showsCards(one)).toBe(false);
-    expect(showsCards(run("3", 1, { tasks: undefined }))).toBe(false);
-  });
-
-  it("counts the tasks running at once and gives each one's step", () => {
-    const tasks = [
-      task("1.1", "Market", { state: "working", steps: ["Writing market.jsonl"] }),
-      task("1.2", "Lamps", { state: "checking" }),
-      task("1.3", "Road"),
-    ];
-    const both = run("1", 2, { state: "working", tasks });
-    expect(liveLine(both)).toBe("2 tasks at once");
-    expect(liveStep(both)).toBe("Market: Writing market.jsonl \u00b7 Lamps: Checking");
-  });
-
-  it("counts the running task among its own plan's tasks", () => {
-    const tasks = [
-      task("1.1", "Market", { plan: 1, state: "done" }),
-      task("1.2", "Lamps", { plan: 1, state: "failed" }),
-      task("1.3", "Road", { plan: 1, state: "skipped" }),
-      task("1.4", "Lamps again", { plan: 2, state: "working", claim: { areas: ["lamps"], files: [] } }),
-      task("1.5", "Road again", { plan: 2 }),
-    ];
-    expect(liveLine(run("1", 3, { state: "working", tasks }))).toBe("Lamps again (1 of 2) in areas/lamps");
-    const alone = [...tasks.slice(0, 3), task("1.4", "Fix lamps", { plan: 2, state: "working" })];
-    expect(liveLine(run("1", 3, { state: "working", tasks: alone }))).toBe("Working");
-  });
-
+describe("askingAgent", () => {
   it("finds the question that waits, the coordinator's or a task's", () => {
     const asked = { question: "Which?", choices: [] };
     const fromTask = run("1", 1, { state: "asking", tasks: [task("1.1", "Lamps", { state: "asking", asked })] });
@@ -198,6 +154,7 @@ describe("resultLine", () => {
     expect(long).toBe(`Done \u00b7 ${"y".repeat(SUMMARY_CHARS - 3)}...`);
     const stopped = run("3", 5, { state: "stopped", files: files.slice(1), undoable: true });
     expect(resultLine(stopped)).toBe("1 file changed");
+    expect(resultLine(run("4", 5, { state: "stopped", spend: { tokens: 900 } }))).toBe("Stopped \u00b7 900 tokens");
   });
 
   it("says a run left problems elsewhere uncooked, and lists them in full", () => {
@@ -227,6 +184,71 @@ describe("claimText", () => {
     expect(claimText({ areas: ["market"], files: [] })).toBe("areas/market");
     expect(claimText({ areas: [], files: ["app.jsonl"] })).toBe("app.jsonl");
     expect(claimText({ areas: ["market", "lamps"], files: ["app.jsonl"] })).toBe("areas/market +2");
+  });
+});
+
+describe("ownRunOf", () => {
+  it("keeps a run that started the application, however it ended, until it is closed", () => {
+    const started = run("1", 1, { app: "app.jsonl", new_app: "", state: "stopped" });
+    expect(ownRunOf([started], "app.jsonl")).toBe(started);
+    expect(ownRunOf([{ ...started, state: "undone" }], "app.jsonl")).not.toBeNull();
+    expect(ownRunOf([{ ...started, dismissed: true }], "app.jsonl")).toBeNull();
+    expect(ownRunOf([{ ...started, new_app: undefined }], "app.jsonl")).toBeNull();
+  });
+});
+
+describe("earlierRuns of a file used again", () => {
+  it("lists nothing older than the run that started the application", () => {
+    const about = (id: string, more: Partial<RunView> = {}) => run(id, 1, { app: "app-2.jsonl", state: "done", ...more });
+    const made = about("3", { new_app: "", dismissed: true });
+    const runs = [about("5"), about("4"), made, about("2", { state: "undone", new_app: "" }), about("1")];
+    expect(earlierRuns(runs, runs[0], "app-2.jsonl").map((one) => one.id)).toEqual(["4"]);
+    expect(earlierRuns([{ ...made, dismissed: false }, runs[3]], null, "app-2.jsonl").map((one) => one.id)).toEqual(["3"]);
+    expect(earlierRuns(runs.slice(2), made, "app-2.jsonl")).toEqual([]);
+  });
+});
+
+describe("goneRunOf", () => {
+  const file = { path: "app.jsonl", change: "added" as const };
+  const started = run("1", 1, { app: "app.jsonl", new_app: "", state: "done", files: [file], undoable: true });
+  it("stands in for an application only while its run goes on or once that took it away", () => {
+    const of = (more: Partial<RunView>) => goneRunOf([{ ...started, ...more }], "app.jsonl") !== null;
+    expect(of({ state: "working" })).toBe(true);
+    expect(of({ state: "undone", undoable: false })).toBe(true);
+    expect(of({ state: "failed", files: [], undoable: false })).toBe(true);
+    expect(of({})).toBe(false);
+    expect(of({ undoable: false })).toBe(false);
+    expect(of({ state: "failed", files: [], undoable: false, new_app: undefined })).toBe(false);
+  });
+});
+
+describe("taskFailureText", () => {
+  it("says in a few words what the server says at length", () => {
+    const problems = Array.from({ length: 30 }, (_, i) => `app.jsonl:${i}: bad field`).join("\n");
+    expect(taskFailureText(`the check still fails: ${problems}`)).toBe("It couldn't get past the project check");
+    expect(taskFailureText("the prompt reached its token limit; its changes were put back")).toBe(
+      "It stopped at the token limit",
+    );
+    expect(taskFailureText("the agent ended without finishing")).toBe("It didn't finish");
+  });
+});
+
+describe("tallyText", () => {
+  it("counts files and tokens, and leaves out what there is none of", () => {
+    const file = { path: "app.jsonl", change: "changed" as const };
+    expect(tallyText({ files: [], spend: { tokens: 0 } })).toBe("");
+    expect(tallyText({ files: [file], spend: { tokens: 0 } })).toBe("1 file");
+    expect(tallyText({ files: [file, file], spend: { tokens: 1500 } })).toBe("2 files \u00b7 1.5k tokens");
+  });
+});
+
+describe("earlierRuns", () => {
+  it("lists what the application was asked before the run shown, but for what was closed", () => {
+    const about = (id: string, more: Partial<RunView> = {}) => run(id, 1, { app: "app.jsonl", state: "done", ...more });
+    const shown = about("5");
+    const runs = [about("6"), shown, about("4", { app: "other.jsonl" }), about("3", { dismissed: true }), about("2")];
+    expect(earlierRuns(runs, shown, "app.jsonl").map((one) => one.id)).toEqual(["2"]);
+    expect(earlierRuns(runs, null, "app.jsonl").map((one) => one.id)).toEqual(["6", "5", "2"]);
   });
 });
 

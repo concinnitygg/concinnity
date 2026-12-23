@@ -40,7 +40,7 @@ export interface Pick {
 }
 
 // What a prompt is sent about: an application, by its file, or a new one,
-// with the label of the starter picked for it, if any.
+// with the label of the kind picked for it, if any.
 export type PromptOn = { app: string } | { starter: string | null };
 
 export interface Agent {
@@ -63,13 +63,16 @@ export interface Agent {
   // Whether a prompt's run is going on, in any folder.
   running: boolean;
   pick: Pick;
-  prompt: (text: string, on: PromptOn) => Promise<boolean>;
+  // How many of a prompt's tasks may run at once.
+  workers: number;
+  // Send a prompt: the id of its run, or null when it was not sent.
+  prompt: (text: string, on: PromptOn) => Promise<string | null>;
   // Answer the question `agent` asked: the coordinator's or a task's.
   answer: (run: RunView, agent: TaskView, text: string) => Promise<void>;
   stop: (run: RunView) => Promise<void>;
   undo: (run: RunView) => Promise<void>;
-  // Send `run`'s prompt again, about `on`.
-  retry: (run: RunView, on: PromptOn) => Promise<void>;
+  // Send `run`'s prompt again, about `on`: the id of the new run, or null.
+  retry: (run: RunView, on: PromptOn) => Promise<string | null>;
   // Close a finished run's line for good.
   dismiss: (run: RunView) => Promise<void>;
 }
@@ -100,9 +103,18 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
 
   // Call `method` about `run`, keeping with the run why that failed.
   const call = async (run: RunView, method: string, params: Record<string, unknown>) => {
-    await did(true, () =>
-      rpc(method, params).catch((e: unknown) => setRunFailed({ run: run.id, why: why(e) })),
-    );
+    let id: string | null = null;
+    await did(true, async () => {
+      try {
+        id = (await rpc<{ run: string }>(method, params)).run;
+      } catch (e) {
+        setRunFailed({ run: run.id, why: why(e) });
+      }
+    });
+    return id;
+  };
+  const tell = async (run: RunView, method: string, params: Record<string, unknown>) => {
+    await call(run, method, params);
   };
 
   // What sends the prompt `text` about `on` with the program picked.
@@ -136,12 +148,19 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
         if (provider) keep({ agents: withSetting(settings, provider.id, "effort", effort) });
       },
     },
-    prompt: (text, on) => act(true, () => rpc("agent/prompt", sent(text, on))),
+    workers: status?.workers ?? 1,
+    prompt: async (text, on) => {
+      let id: string | null = null;
+      await act(true, async () => {
+        id = (await rpc<{ run: string }>("agent/prompt", sent(text, on))).run;
+      });
+      return id;
+    },
     retry: (run, on) => call(run, "agent/prompt", sent(run.prompt, on)),
-    answer: (run, agent, text) => call(run, "agent/answer", { run: run.id, task: agent.id, text }),
-    stop: (run) => call(run, "agent/stop", { run: run.id }),
-    undo: (run) => call(run, "agent/undo", { folder, run: run.id }),
-    dismiss: (run) => call(run, "agent/dismiss", { folder: run.folder, run: run.id }),
+    answer: (run, agent, text) => tell(run, "agent/answer", { run: run.id, task: agent.id, text }),
+    stop: (run) => tell(run, "agent/stop", { run: run.id }),
+    undo: (run) => tell(run, "agent/undo", { folder, run: run.id }),
+    dismiss: (run) => tell(run, "agent/dismiss", { folder: run.folder, run: run.id }),
   };
 }
 

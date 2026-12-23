@@ -34,19 +34,14 @@ export function AgentPicker({ pick }: { pick: Pick }) {
   const { provider } = pick;
   // Where the menu opens: over or under the button, wherever there is more
   // room. The prompt bar clips what leaves it, so the menu is drawn outside
-  // it: in the dialog the bar is in, which is over the rest of the page, or
-  // else in the page.
-  const [at, setAt] = useState<(Place & { into: Element }) | null>(null);
+  // it, in the page.
+  const [at, setAt] = useState<Place | null>(null);
   const open = at !== null;
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const setOpen = (on: boolean) => {
     const from = button.current;
-    setAt(
-      on && from
-        ? { ...placeBy(from.getBoundingClientRect(), window.innerHeight), into: from.closest("dialog") ?? document.body }
-        : null,
-    );
+    setAt(on && from ? placeBy(from.getBoundingClientRect(), window.innerHeight) : null);
   };
 
   // A click outside, Escape or a resize closes the menu.
@@ -57,10 +52,7 @@ export function AgentPicker({ pick }: { pick: Pick }) {
       if (!button.current?.contains(target) && !menu.current?.contains(target)) setAt(null);
     };
     const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      // The menu alone closes, not a dialog it is in.
-      e.preventDefault();
-      setAt(null);
+      if (e.key === "Escape") setAt(null);
     };
     const resize = () => setAt(null);
     document.addEventListener("pointerdown", away);
@@ -154,7 +146,7 @@ export function AgentPicker({ pick }: { pick: Pick }) {
               )}
             </details>
           </div>,
-          at.into,
+          document.body,
         )}
     </>
   );

@@ -2,13 +2,14 @@
 // why nothing can be sent when that is so, and the files to add to the open
 // project, picked or dropped onto it, with lines over it for the files on
 // their way and whatever else its page puts there. It names what it is about:
-// the application it changes, or a new one and the starter picked for it.
-// Its text is kept by whoever shows it. It takes the cursor as it opens. Where
-// it is shown alone it can be closed by itself. Two glints run apart along its
-// border the first time one is shown.
+// the application it changes, or a new one and the kind picked for it. Its text
+// is kept by whoever shows it. As it is sent, its words set off for the head of
+// their run. Two glints run apart along its border the first time one is shown.
 
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { App } from "../state/apps";
+import { WAIT_FOR_RUN } from "../state/agent";
+import { launch } from "../state/flight";
 import { accept, tally } from "../state/upload";
 import type { Pick } from "../views/useAgent";
 import type { Uploads } from "../views/useUpload";
@@ -34,13 +35,12 @@ export function PromptBar({
   onSend,
   uploads,
   uploadBlocked,
-  onClose,
   cue,
   children,
 }: {
   // The application the prompt changes, or null for a new one.
   about: App | null;
-  // The label of the starter picked for a new one, or null.
+  // The label of the kind picked for a new one, or null.
   starter: string | null;
   // What is typed in it.
   text: string;
@@ -58,11 +58,8 @@ export function PromptBar({
   uploads: Uploads;
   // Why no file can be added now, or null.
   uploadBlocked: string | null;
-  // Close it, where it can be closed by itself.
-  onClose?: () => void;
-  // It takes the cursor again each time this changes, as something put text
-  // in it.
-  cue?: number;
+  // It takes the cursor each time this changes to more than 0.
+  cue: number;
   // The lines shown over the bar.
   children?: ReactNode;
 }) {
@@ -73,11 +70,10 @@ export function PromptBar({
   useEffect(() => {
     shone = true;
   }, []);
-  // The cursor goes after the text it opens with, and after what a pick put
-  // there.
+  // The cursor goes after the text it has.
   useEffect(() => {
     const field = box.current;
-    if (!field) return;
+    if (!field || cue === 0) return;
     field.focus();
     field.setSelectionRange(field.value.length, field.value.length);
   }, [cue]);
@@ -87,8 +83,11 @@ export function PromptBar({
   const canUpload = uploadBlocked === null && !uploads.busy;
 
   const send = async () => {
-    if (!canSend) return;
-    await onSend(text.trim());
+    const from = box.current?.getBoundingClientRect();
+    if (!canSend || !from) return;
+    // Its run may show before the server's answer is read.
+    launch({ text: text.trim(), left: from.left, top: from.top });
+    if (!(await onSend(text.trim()))) launch(null);
   };
 
   const take = (files: FileList | null) => {
@@ -126,25 +125,18 @@ export function PromptBar({
             <span className="glint-right" />
           </span>
         )}
-        <div className="promptbar-head">
-          <label className="promptbar-about" htmlFor={PROMPT_ID} title={about?.name}>
-            {about ? (
-              <>
-                Change <strong>{about.name}</strong>
-              </>
-            ) : (
-              <>
-                <strong>New app</strong>
-                {starter && `: ${starter}`}
-              </>
-            )}
-          </label>
-          {onClose && (
-            <button type="button" className="strip-close" aria-label="Close" onClick={onClose}>
-              &times;
-            </button>
+        <label className="promptbar-about" htmlFor={PROMPT_ID} title={about?.name}>
+          {about ? (
+            <>
+              Change <strong>{about.name}</strong>
+            </>
+          ) : (
+            <>
+              <strong>New app</strong>
+              {starter && `: ${starter}`}
+            </>
           )}
-        </div>
+        </label>
         <textarea
           ref={box}
           id={PROMPT_ID}
@@ -182,7 +174,7 @@ export function PromptBar({
             }}
           />
           <AgentPicker pick={pick} />
-          <span className={`promptbar-reason${reason || dragging ? "" : " is-hint"}`} role="status">
+          <span className={`promptbar-reason${reason === WAIT_FOR_RUN ? " is-wait" : reason || dragging ? "" : " is-hint"}`} role="status">
             {reason ?? (dragging ? "Drop to add the files to the project" : "Enter sends, Shift+Enter starts a line")}
           </span>
           <button

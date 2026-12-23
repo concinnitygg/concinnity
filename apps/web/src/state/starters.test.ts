@@ -1,18 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { STARTERS, retold, sentenceOf, starterOf, toggled, withStarter, type Picked } from "./starters";
+import { GROUPS, MODIFIERS, STARTERS, offered, retold, sentenceOf, starterOf, toggled, withStarter, type Picked } from "./starters";
 
 const [racing, platformer] = STARTERS;
-const none: Picked = { starter: null, extras: [] };
-const race: Picked = { starter: racing, extras: [] };
-const timed = toggled(race, "a timer");
+const none: Picked = { starter: null, modifiers: [] };
+const race: Picked = { starter: racing, modifiers: [] };
+const modifier = (label: string) => {
+  const found = MODIFIERS.find((one) => one.label === label);
+  if (!found) throw new Error(`no modifier is called ${label}`);
+  return found;
+};
+const withAll = (picked: Picked, ...labels: string[]) =>
+  labels.reduce((now, label) => toggled(now, modifier(label)), picked);
+const timed = withAll(race, "Timer");
 
 describe("sentenceOf", () => {
-  it("joins the extras to the kind's sentence as a list", () => {
+  it("lists after the kind's sentence what it is with", () => {
     expect(sentenceOf(none)).toBe("");
     expect(sentenceOf(race)).toBe("A racing app");
     expect(sentenceOf(timed)).toBe("A racing app with a timer");
-    const three = toggled(toggled(timed, "obstacles"), "neon lights");
-    expect(sentenceOf(three)).toBe("A racing app with a timer, obstacles and neon lights");
+    expect(sentenceOf(withAll(timed, "Obstacles", "Music"))).toBe("A racing app with a timer, obstacles and music");
+  });
+
+  it("puts where, when and how it is seen first, whatever the order they were picked in", () => {
+    const all = withAll(timed, "Behind", "Neon", "Sunset", "Desert");
+    expect(sentenceOf(all)).toBe("A racing app in a desert at sunset seen from behind with neon lights and a timer");
   });
 });
 
@@ -28,13 +39,12 @@ describe("retold", () => {
     expect(text("A racing app", race, timed)).toBe("A racing app with a timer");
     expect(text("A racing app with a timer", timed, race)).toBe("A racing app");
     expect(text("A racing app", race, withStarter(race, platformer))).toBe("A platformer");
-    expect(text("A racing app", race, none)).toBe("");
   });
 
   it("keeps what was typed after the sentence", () => {
     const typed = "A racing app where cars fly";
     expect(text(typed, race, timed)).toBe("A racing app with a timer where cars fly");
-    expect(text(typed, race, none)).toBe("where cars fly");
+    expect(text(typed, race, withStarter(race, platformer))).toBe("A platformer where cars fly");
     expect(text("A racing apple", race, timed)).toBe("A racing apple, with a timer");
   });
 
@@ -42,11 +52,11 @@ describe("retold", () => {
     const own = { text: "Fast cars on ice", added: [] };
     expect(retold(own, none, race)).toEqual(own);
     const more = retold(own, race, timed);
-    expect(more).toEqual({ text: "Fast cars on ice, with a timer", added: ["a timer"] });
+    expect(more).toEqual({ text: "Fast cars on ice, with a timer", added: ["Timer"] });
     expect(retold(more, timed, race)).toEqual(own);
   });
 
-  it("never takes out the person's own words for an extra", () => {
+  it("never takes out the person's own words for a modifier", () => {
     const own = { text: "Cars, with a timer that counts up", added: [] };
     const on = retold(own, race, timed);
     expect(on.text).toBe("Cars, with a timer that counts up, with a timer");
@@ -57,7 +67,16 @@ describe("retold", () => {
     expect(retold(typed, timed, race)).toEqual(typed);
   });
 
-  it("adds no extra the end of the prompt already says", () => {
+  it("adds words that join a sentence as they are", () => {
+    const own = { text: "Fast cars", added: [] };
+    const night = withAll(race, "Night");
+    const on = retold(own, race, night);
+    expect(on).toEqual({ text: "Fast cars, at night", added: ["Night"] });
+    // Another of the same group takes its place.
+    expect(retold(on, night, withAll(night, "Sunset"))).toEqual({ text: "Fast cars, at sunset", added: ["Sunset"] });
+  });
+
+  it("adds no modifier the end of the prompt already says", () => {
     const own = { text: "Cars on ice with a Timer ", added: [] };
     const on = retold(own, race, timed);
     expect(on).toEqual(own);
@@ -66,30 +85,40 @@ describe("retold", () => {
 });
 
 describe("what is picked", () => {
-  it("adds an extra the prompt only ends a longer word with", () => {
+  it("adds a modifier the prompt only ends a longer word with", () => {
     const world = starterOf("Explore a world");
-    const dry = { starter: world, extras: [] };
-    const wet = { starter: world, extras: ["water"] };
+    const dry = { starter: world, modifiers: [] };
+    const wet = { starter: world, modifiers: ["Water"] };
     expect(retold({ text: "A city underwater", added: [] }, dry, wet)).toEqual({
       text: "A city underwater, with water",
-      added: ["water"],
+      added: ["Water"],
     });
     expect(retold({ text: "Un caf\u00e9water", added: [] }, dry, wet)).toEqual({
       text: "Un caf\u00e9water, with water",
-      added: ["water"],
+      added: ["Water"],
     });
     const own = { text: "A city by the water", added: [] };
     expect(retold(own, dry, wet)).toEqual(own);
   });
 
-  it("lets go of an extra picked twice", () => {
-    expect(toggled(timed, "a timer")).toEqual(race);
+  it("lets go of a modifier picked twice, and of another of a group that takes one", () => {
+    expect(withAll(timed, "Timer")).toEqual(race);
+    expect(withAll(race, "Desert", "Timer", "Islands", "Obstacles").modifiers).toEqual(["Timer", "Islands", "Obstacles"]);
   });
 
-  it("keeps only the extras the new kind offers too", () => {
-    const both = toggled(timed, "obstacles");
-    expect(withStarter(both, platformer).extras).toEqual(["a timer"]);
-    expect(withStarter(both, null).extras).toEqual([]);
+  it("keeps only the modifiers the new kind offers too", () => {
+    const both = withAll(timed, "Small planet");
+    expect(withStarter(both, platformer).modifiers).toEqual(["Timer"]);
+    const evening = withAll(timed, "Sunset");
+    const moved = withStarter(evening, platformer);
+    expect(retold({ text: sentenceOf(evening), added: [] }, evening, moved).text).toBe("A platformer at sunset with a timer");
+  });
+
+  it("offers each modifier for a kind there is, in a group there is", () => {
+    const reached = STARTERS.flatMap((starter) => GROUPS.flatMap((group) => offered(starter, group)));
+    expect(MODIFIERS.filter((one) => !reached.includes(one))).toEqual([]);
+    const ids = STARTERS.map((one) => one.id);
+    expect(MODIFIERS.flatMap((one) => one.kinds ?? []).filter((id) => !ids.includes(id))).toEqual([]);
   });
 
   it("finds a starter by its label alone", () => {

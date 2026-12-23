@@ -1,17 +1,13 @@
 // The home page: the folder's latest prompt, then a card that starts a new
 // application and one for each application in the open folder, and the
-// folder's archive, under what went wrong in the session. A folder with no
-// application and no run to show has, in place of the cards, what New opens:
-// the prompt for a new one over what it can start from, in no box. A session that is
-// on none of the cards is shown over them, to be stopped. At an address that
-// names an application the folder does not have, it says so in place of all
-// that. While a step of the setup is still to do, a small card over the rest
-// says so. A folder that is no place for apps, such as the home folder, says
-// why in one line, with a way to pick another, and has no prompt for a new
-// application. Elsewhere the prompt is no part of the page: it is asked for with
-// New or from an application's menu.
+// folder's archive, under what went wrong in the session. A session that is on
+// none of the cards is shown over them, to be stopped. At an address that names
+// an application the folder does not have, it says so in place of all that.
+// While a step of the setup is still to do, a small card over the rest says so.
+// A folder that is no place for apps, such as the home folder, says why in one
+// line, with a way to pick another. The prompt is on the pages the cards lead
+// to.
 
-import { NewApp, type Ask } from "../components/AskDialog";
 import { AppCards } from "../components/AppCards";
 import { ArchivedApps } from "../components/ArchivedApps";
 import { FinishSetup } from "../components/FinishSetup";
@@ -21,10 +17,10 @@ import { SessionNotices } from "../components/SessionNotices";
 import { SessionPanel } from "../components/SessionPanel";
 import { shownRun } from "../state/agent";
 import { useFeed } from "../state/context";
-import type { Draft } from "../state/drafts";
 import type { Folder } from "../state/folders";
+import type { App } from "../state/apps";
 import { HOME, appPath } from "../state/routes";
-import { appsFolder, type Step } from "../state/setup";
+import type { Step } from "../state/setup";
 import { baseName } from "../utils";
 import type { Apps } from "./useApps";
 import type { Captures } from "./useCaptures";
@@ -38,9 +34,9 @@ export function HomeView({
   on,
   control,
   prompt,
-  onAsk,
-  newDraft,
-  onNewDraft,
+  onNew,
+  onPrompt,
+  homeless,
   missing,
   left,
   onSetup,
@@ -54,10 +50,10 @@ export function HomeView({
   control: SessionControl;
   prompt: Prompt;
   // Ask for a new application, or for the prompt that changes one.
-  onAsk: (ask: Ask) => void;
-  // What was typed about a new application and not sent, and how to keep it.
-  newDraft: Draft | undefined;
-  onNewDraft: (draft: Draft | null) => void;
+  onNew: () => void;
+  onPrompt: (app: App) => void;
+  // Whether apps have nowhere to be kept.
+  homeless: boolean;
   // Whether the address names an application the folder does not have.
   missing: boolean;
   // The steps of the setup still to do, how to open it on the first, and how
@@ -66,11 +62,8 @@ export function HomeView({
   onSetup: () => void;
   onSetupHide: () => void;
 }) {
-  const { server } = useFeed();
+  const unfit = useFeed().server?.unfit ?? null;
   const { apps, archived, known, reread } = listed;
-  // Whether apps have nowhere to be kept: no folder is open, or the open one
-  // is no place for them, for the reason the server gives.
-  const homeless = server !== null && !appsFolder(folder, server.unfit);
   const run = shownRun(prompt.agent.runs);
   // The application the run is about has a page once it is there, which a
   // new one's is as its prompt starts.
@@ -86,13 +79,14 @@ export function HomeView({
           <a href={HOME}>See all apps</a>
         </p>
       ) : homeless && !folder ? (
-        <FolderNeeded why={server.unfit} />
+        <FolderNeeded why={unfit} />
       ) : (
         folder && (
           <>
-            {homeless && <FolderNeeded why={server.unfit} />}
+            {homeless && <FolderNeeded why={unfit} />}
             {run && (
               <RunSection
+                key={run.id}
                 prompt={prompt}
                 run={run}
                 about={
@@ -106,23 +100,17 @@ export function HomeView({
               />
             )}
             {/* Not before the folder's applications are known, so New does not stand alone a moment. */}
-            {known && apps.length === 0 && !run && !homeless ? (
-              <section className="home-new" aria-label="New app">
-                <NewApp prompt={prompt} draft={newDraft} onDraft={onNewDraft} onSent={() => onNewDraft(null)} />
-              </section>
-            ) : (
-              known && (
-                <AppCards
-                  folder={folder}
-                  apps={apps}
-                  pictures={pictures}
-                  on={on}
-                  control={control}
-                  onNew={() => onAsk("new")}
-                  onPrompt={(app) => onAsk({ app })}
-                  onChanged={reread}
-                />
-              )
+            {known && (
+              <AppCards
+                folder={folder}
+                apps={apps}
+                pictures={pictures}
+                on={on}
+                control={control}
+                onNew={onNew}
+                onPrompt={onPrompt}
+                onChanged={reread}
+              />
             )}
             <ArchivedApps folder={folder.path} archived={archived} onChanged={reread} />
           </>
