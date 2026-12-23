@@ -40,7 +40,7 @@ pub mod defaults;
 pub mod ecs;
 pub mod environment;
 pub mod error;
-pub(crate) mod frame_report;
+pub mod frame_report;
 pub mod geometry;
 pub mod gfx;
 pub mod input;

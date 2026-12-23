@@ -2961,7 +2961,15 @@ and the sea, how far the view moved in pixels, the direct light on the ground,
 the nearest surface, the shares of sky and of surfaces no subject holds, and
 each subject's distance, size on screen, share of the screen and nearest visible
 part. The camera and the phases run on the fixed simulation clock, so the run is
-reproducible across hosts.
+reproducible across hosts. The run prints its report as text, and `--report FILE`
+also writes every number in it to `FILE` as JSON, with times in microseconds.
+
+`cn bench --state-dir DIR` keeps the run's settings, saves, caches and cooked
+blobs in `DIR` and uses neither the person's settings nor the ones the app's own
+menus saved, so a run depends only on the build, the app and its flags. `DIR` is
+a new or empty folder, or one an earlier run was given; any other is refused, as
+a run replaces files there by name. The GPU lock and the vendored tools stay the
+machine's.
 
 ---
 

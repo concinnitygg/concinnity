@@ -40,6 +40,7 @@ impl LaunchArgs {
             start_at_millis,
             stop_at_millis,
             screenshot_at,
+            report,
         } = self;
         let mut args = Vec::new();
         let mut switch = |name: &str, state: Option<bool>| match state {
@@ -79,6 +80,7 @@ impl LaunchArgs {
             ("limit-fps", limit_fps.map(|n| n.to_string())),
             ("start-at", start_at_millis.map(seconds)),
             ("stop-at", stop_at_millis.map(seconds)),
+            ("report", report.clone()),
         ];
         for (name, value) in valued {
             if let Some(value) = value {
@@ -168,6 +170,7 @@ mod tests {
                 ScreenshotAt::new(12.5, "beach.png"),
                 ScreenshotAt::new(30.001, "late/at.png"),
             ],
+            report: Some("out/report.json".into()),
         };
         assert_eq!(round_trip(&all), all);
 

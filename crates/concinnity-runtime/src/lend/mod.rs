@@ -20,10 +20,13 @@
 //! Event-carried couplings (`RootMotionEvent`, `GroundProbes`, `SettingCommand`) are
 //! order-robust thanks to the event store's two-frame retention.
 
+use std::sync::OnceLock;
+
 use concinnity_core::fanout::Lent;
 use concinnity_engine::audio::out::AudioOut;
 use concinnity_engine::ecs::{Phase, PipelineContext, SystemEntry, SystemTable, World, boxed};
 use concinnity_engine::environment::planet::StartBuilder;
+use concinnity_engine::frame_report::RunReport;
 use concinnity_engine::input::system::PadSource;
 use concinnity_engine::protocol::TransientSaves;
 use concinnity_engine::schedule::{CoreSystems, SystemHost};
@@ -44,7 +47,7 @@ mod resources;
 // What this host lends the engine's systems: the job pool, the planet's ground
 // workers, the kira audio output, gilrs gamepads, the file stores behind
 // behavior state, settings and story saves, and stdout for a benchmark's
-// report.
+// report, with the file its launch asked for.
 struct Host;
 
 impl SystemHost for Host {
@@ -78,9 +81,36 @@ impl SystemHost for Host {
         Some(crate::persist::story::for_session(&place, transient))
     }
 
-    fn report(text: &str) {
-        print!("{text}");
+    fn report(report: &RunReport, file: Option<&str>) {
+        print!("{report}");
+        if let Some(file) = file
+            && let Err(e) = write_report(file, report)
+        {
+            let failed = format!("could not write the report to {file}: {e}");
+            tracing::error!("{failed}");
+            REPORT_ERROR.get_or_init(|| failed);
+        }
     }
+}
+
+// Why a benchmark's report could not be written.
+static REPORT_ERROR: OnceLock<String> = OnceLock::new();
+
+/// Why the report of this process's benchmark could not be written to the file
+/// its launch asked for, if it could not, for the process to exit with.
+pub fn report_error() -> Option<&'static str> {
+    REPORT_ERROR.get().map(String::as_str)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn write_report(file: &str, report: &RunReport) -> std::io::Result<()> {
+    std::fs::write(file, serde_json::to_vec_pretty(report)?)
+}
+
+// A browser has no file to write one to.
+#[cfg(target_family = "wasm")]
+fn write_report(_file: &str, _report: &RunReport) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 type Core = CoreSystems<Host>;

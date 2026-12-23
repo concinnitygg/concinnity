@@ -24,7 +24,7 @@ that states its charter, so read that before adding to a crate.
 | `concinnity-web`       | The player for `wasm32-unknown-unknown`.                                                                               | yes   |
 | `concinnity-toolchain` | Build-script support: backend cfg resolution, source hashing, the version stamp.                                       | yes   |
 | `concinnity-testing`   | Test scaffolding, a dev-dependency only. See [Testing](../development/testing.md).                                                    | yes   |
-| `xtask`                | `cargo xtask` tasks: the CI checks, version bumps and regenerating the checked-in reference docs.                     | yes   |
+| `xtask`                | `cargo xtask` tasks: the CI checks, version bumps, the checked-in reference docs, and capturing and comparing frames. | yes   |
 
 Outside `crates/`, `apps/web` is the React UI that `cn serve` embeds and
 `apps/marketing` is the public site, which also renders the user docs in

@@ -16,6 +16,7 @@ use clap::{Command, CommandFactory, FromArgMatches, Parser};
 pub(crate) use commands::{Commands, DEFAULT_EXPORT_DIR};
 
 use concinnity_engine::launch::LaunchArgs;
+use concinnity_host::store::paths::StateTree;
 
 use crate::session::{SessionSpec, Source};
 use crate::settings::ToolSettings;
@@ -67,7 +68,11 @@ impl Invocation {
             .unwrap_or_else(|e| e.exit());
         let mut cli = Cli::from_arg_matches_mut(&mut matches)
             .unwrap_or_else(|e| e.format(&mut command).exit());
-        let unmoved = crate::per_user::adopt_earlier();
+        let unmoved = match cli.command.state_dir() {
+            // The run leaves the person's settings where they are.
+            Some(_) => None,
+            None => crate::per_user::adopt_earlier(),
+        };
         let settled = refuse_home(&cli).and_then(|()| settle_settings(&mut cli));
         let (settings, ignored) = settled.unwrap_or_else(|e| {
             if let Some(unmoved) = &unmoved {
@@ -97,13 +102,27 @@ impl Invocation {
         self.cli.command.opens_project()
     }
 
+    /// The tree of the project in `folder` as the command uses it: its own, or
+    /// one that writes to the folder the command line names.
+    ///
+    /// # Errors
+    ///
+    /// When the project's settings file, which names its assets folder, cannot
+    /// be read or used, or the folder named cannot be written to.
+    pub fn tree_for(&self, folder: &Path) -> std::io::Result<StateTree> {
+        match self.cli.command.state_dir() {
+            Some(dir) => crate::project::tree_kept_in(folder, dir),
+            None => crate::project::tree_for(folder),
+        }
+    }
+
     /// Run the command the arguments named, against the `tree` of the project
     /// it was run in.
     ///
     /// # Errors
     ///
     /// Returns the error the command failed with.
-    pub fn dispatch(&self, tree: &concinnity_host::store::paths::StateTree) -> std::io::Result<()> {
+    pub fn dispatch(&self, tree: &StateTree) -> std::io::Result<()> {
         dispatch::dispatch(&self.cli, &self.settings, self.bare, tree)
     }
 }
@@ -132,14 +151,19 @@ fn refuse_home(cli: &Cli) -> std::io::Result<()> {
 // hosts sessions takes the person's alone, since each session reads its own
 // project's as it opens. One that runs, exports or adds to an app takes the
 // project's too, with a run's launch filled in from them. Any other command
-// reads none, and neither does a run a server started, which was handed what it
-// needs. With them is what to tell the person of a project's that are ignored.
+// reads none, and neither does a run kept apart from them, nor one a server
+// started, which was handed what it needs. With them is what to tell the person
+// of a project's that are ignored.
 fn settle_settings(cli: &mut Cli) -> std::io::Result<(ToolSettings, Option<String>)> {
     if let Some(host) = cli.command.host() {
         return Ok((ToolSettings::load(host.settings.as_deref())?, None));
     }
     let folder = Path::new(".");
+    let apart = cli.command.state_dir().is_some();
     let here = || {
+        if apart {
+            return Ok((ToolSettings::default(), None));
+        }
         ToolSettings::load(None)?
             .in_project(folder)
             .map_err(invalid)

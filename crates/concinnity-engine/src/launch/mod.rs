@@ -123,6 +123,8 @@ pub struct LaunchArgs {
     /// Screenshots to take at moments of the run, alongside the world's own. A
     /// file another shot writes is taken only once.
     pub screenshot_at: Vec<ScreenshotAt>,
+    /// The file a benchmark also writes its frame report to, as JSON.
+    pub report: Option<String>,
 }
 
 impl Default for LaunchArgs {
@@ -229,6 +231,7 @@ impl LaunchArgs {
         start_at_millis: None,
         stop_at_millis: None,
         screenshot_at: Vec::new(),
+        report: None,
     };
 
     /// Whether the launch benchmarks its world.

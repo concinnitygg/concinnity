@@ -1,11 +1,23 @@
 //! Workspace tasks for a Concinnity checkout, run through `cargo xtask`.
+//!
+//! This binary links no engine crate, so it builds in seconds: a task that
+//! needs the engine runs `cn` and reads the files it writes. Only the `docs`
+//! binary, behind its feature, links one.
 
+mod ab;
+mod app;
 mod bump;
+mod capture;
 mod ci;
 mod cmd;
+mod diff;
 mod docs;
+mod image;
+mod launch;
 mod links;
+mod log;
 mod manifest;
+mod report;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -59,6 +71,34 @@ enum Task {
         #[arg(long)]
         check: bool,
     },
+    /// Run an app, save a frame of it and check its log
+    ///
+    /// Builds `cn` and runs FILE under `cn bench` to the moment the frame is
+    /// saved at, with the graphics API's validation layer on. Fails when the
+    /// run does, or when its log shows an error, a panic or a validation
+    /// message. The run neither uses nor changes your settings and saves.
+    Capture {
+        #[command(flatten)]
+        run: app::RunArgs,
+        /// The folder to save frame.png and run.log in, over any there
+        /// [default: target/xtask/capture]
+        #[arg(long, value_name = "DIR")]
+        out: Option<PathBuf>,
+    },
+    /// Score how far apart two images are, or two folders of images
+    ///
+    /// Prints the root mean square difference (0 to 1), the share of pixels
+    /// that differ by more than 2 levels of 255, and the largest difference in
+    /// levels. Transparency is ignored. Folders pair their .png files by name.
+    Diff { before: PathBuf, after: PathBuf },
+    /// Compare this checkout with a git ref: the frame each draws, and the
+    /// time each takes
+    ///
+    /// Builds `cn` from both and runs FILE under each in turn. The ref is
+    /// checked out under target/xtask/ab/base, apart from your branch, index
+    /// and files, and its build is kept for the next comparison. A ref whose
+    /// `cn bench` has no `--state-dir` and `--report` is too old and refused.
+    Ab(ab::Args),
 }
 
 fn main() -> ExitCode {
@@ -81,6 +121,9 @@ fn main() -> ExitCode {
         ),
         Task::Bump { version } => bump::run(&root, &version),
         Task::Docs { check } => docs::run(&root, check),
+        Task::Capture { run, out } => capture::run(&root, &run, out.as_deref()),
+        Task::Diff { before, after } => diff::run(&before, &after),
+        Task::Ab(args) => ab::run(&root, &args),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

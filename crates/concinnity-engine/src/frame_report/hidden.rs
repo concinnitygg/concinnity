@@ -44,6 +44,7 @@ impl HiddenFrames {
     }
 
     /// Frames left out past the warm-up.
+    #[cfg(test)]
     pub(crate) fn total(&self) -> u32 {
         self.counts.iter().map(|(_, count)| count).sum()
     }

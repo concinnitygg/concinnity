@@ -21,7 +21,7 @@ fn main() -> std::process::ExitCode {
     // A project whose settings cannot be used is not guessed at: they name
     // the folder its content is in. A command that opens no project runs
     // without one, as in the home directory.
-    let (tree, usable) = match concinnity_cli::project::tree_for(&folder) {
+    let (tree, usable) = match invocation.tree_for(&folder) {
         Ok(tree) => (tree, true),
         Err(e) if invocation.opens_project() => {
             eprintln!("Error: {e}");

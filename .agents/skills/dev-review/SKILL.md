@@ -79,6 +79,9 @@ or that must stay correct across crashes or parallel work
   [Contributing](../../../CONTRIBUTING.md#commit-messages) and matches the
   branch's type.
 
+For a rendering or performance change, `cargo xtask ab` compares the frames and
+times with the base on a machine with a GPU and a display.
+
 Run the tests or checks that bear on a doubt when that settles it faster than
 reading; `cargo xtask ci <step>` runs one CI step alone. Do not run the whole
 lane as a matter of routine.

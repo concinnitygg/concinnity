@@ -20,6 +20,7 @@ mod histogram;
 mod reduce;
 mod relevance;
 mod report;
+mod run_report;
 mod sample;
 mod shown;
 mod stats;
@@ -27,4 +28,5 @@ mod system;
 mod tally;
 mod view;
 
+pub use run_report::RunReport;
 pub(crate) use system::FrameReportSystem;

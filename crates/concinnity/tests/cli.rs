@@ -11,7 +11,8 @@
 //! merged, so this coverage counts.
 //!
 //! Only the non-engine paths are driven here; `cn run` and `cn bench` stand up
-//! a renderer + window and are verified by screenshot probes instead.
+//! a renderer + window and are verified by screenshot probes instead, but for a
+//! headless benchmark, which needs neither.
 
 mod server_support;
 
@@ -219,6 +220,79 @@ fn quiet_keeps_a_commands_own_output() {
     let out = project.cn(&["-q", "check"]);
     expect_ok(&out, "cn -q check");
     assert!(stdout(&out).contains("passed"), "{}", stdout(&out));
+}
+
+// Every file under `dir` with its bytes, by path.
+fn files_under(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    for entry in std::fs::read_dir(dir).expect("read dir") {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            files.extend(files_under(&path));
+        } else {
+            let bytes = std::fs::read(&path).expect("read file");
+            files.insert(path, bytes);
+        }
+    }
+    files
+}
+
+// A benchmark given a folder of its own keeps everything there and writes its
+// report as JSON. It leaves the person's settings, saves and caches as they
+// were, and does not read their settings, which here are no settings at all.
+#[test]
+fn a_benchmark_kept_apart_leaves_the_persons_state_alone() {
+    let project = Project::with_app(
+        "[\"AppConfig\",{\"name\":\"Hello\",\"headless\":true}]\n\
+         [\"BenchmarkConfig\",{\"warmup_seconds\":0.02,\"phases\":[{\"name\":\"only\",\"seconds\":0.1}]}]\n",
+    );
+    expect_ok(&project.cn(&["cook"]), "cn cook");
+    std::fs::create_dir(project.outputs().join("saves")).expect("create saves");
+    std::fs::write(project.outputs().join("saves/save1"), "mine").expect("write a save");
+    std::fs::write(project.outputs().join("settings"), "mine").expect("write settings");
+    project.write(&format!("{HOME}/.concinnity/settings.json"), "not settings");
+    let mut before = files_under(project.path());
+
+    let args = [
+        "bench",
+        "--state-dir",
+        "out/state",
+        "--report",
+        "out/r.json",
+    ];
+    for _run in 0..2 {
+        expect_ok(&project.cn(&args), "cn bench --state-dir");
+    }
+
+    let mut after = files_under(project.path());
+    let mut kept = after.split_off(&project.path().join("out"));
+    after.append(&mut kept.split_off(&project.path().join("out0")));
+    // The machine's one lock on its GPU is shared.
+    let lock = project.path().join(HOME).join(".concinnity/gpu.lock");
+    before.insert(lock, Vec::new());
+    assert!(
+        before == after,
+        "{:?} became {:?}",
+        before.keys(),
+        after.keys()
+    );
+    assert!(kept.contains_key(&project.path().join("out/state/cook-lock.json")));
+    let report = &kept[&project.path().join("out/r.json")];
+    let report: Value = serde_json::from_slice(report).expect("the report is JSON");
+    assert_eq!(report["measured"]["completed"], true, "{report}");
+    assert_eq!(report["measured"]["phases"][0]["name"], "only");
+
+    // A project's own folder is not taken for a run's, and a report that
+    // cannot be written fails the command.
+    let own = project.outputs();
+    let own = own.to_str().expect("a path in UTF-8");
+    for args in [
+        ["bench", "--state-dir", own],
+        ["bench", "--report", "assets"],
+    ] {
+        assert!(!project.cn(&args).status.success(), "{args:?}");
+        assert!(project.outputs().join("saves/save1").is_file());
+    }
 }
 
 // The home directory holds the tool's own `.concinnity`, so it is no project:

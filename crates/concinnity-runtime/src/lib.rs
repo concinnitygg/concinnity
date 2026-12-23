@@ -54,6 +54,6 @@ pub use concinnity_device::{
     WorldField, WorldPrograms, precompile_shipped_shaders, use_shipped_shader_bytes,
     use_shipped_shaders,
 };
-pub use lend::SYSTEMS;
+pub use lend::{SYSTEMS, report_error};
 pub use render::loading_window::LoadingWindow;
 pub use render::system::{ActiveRenderBackend, OwnedBackend};
