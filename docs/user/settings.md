@@ -122,8 +122,8 @@ These apply to apps run from here with `cn run`, `cn bench`, `cn serve` or
 
 | Key | Type | Default | Kind | Scope | In the page | Description |
 | --- | --- | --- | --- | --- | --- | --- |
-| `export_format` | `"zip"`, `"dir"` | `"zip"` | Default | User, project | Yes | How `cn export` writes the app, unless `--format` says. |
-| `export_dir` | string | Unset: `dist` | Default | User, project | Yes | The folder `cn export` writes to, relative to the project, unless `--out` says. |
+| `export_format` | `"zip"`, `"dir"` | `"zip"` | Default | User, project | Yes | How an export writes the app, unless `cn export --format` says. |
+| `export_dir` | string | Unset: `dist` | Default | User, project | Yes | The folder exports go in, relative to the project, unless `cn export --out` says. |
 
 ## Tools
 

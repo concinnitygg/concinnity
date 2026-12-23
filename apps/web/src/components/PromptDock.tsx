@@ -35,7 +35,7 @@ export function PromptDock({
   // The bar takes the cursor each time this changes to more than 0.
   cue: number;
 }) {
-  const { agent, uploads, uploadBlocked } = prompt;
+  const { agent, uploads, uploadBlocked, exporting } = prompt;
   const about = "app" in asking ? asking.app : null;
   const starter = "app" in asking ? null : (asking.starter?.label ?? null);
 
@@ -64,7 +64,7 @@ export function PromptDock({
         text={text}
         onText={onText}
         pick={agent.pick}
-        blocked={waitFor(agent.blocked, uploads.busy)}
+        blocked={waitFor(agent.blocked ?? exporting, uploads.busy)}
         hushed={agent.hushed}
         busy={agent.busy}
         onSend={async (text) => {

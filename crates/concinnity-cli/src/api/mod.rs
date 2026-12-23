@@ -40,19 +40,23 @@
 //   console    the page's own methods: the settings, projects and docs
 //   feed       what the page is told as it happens
 //   agent      the page's prompt: one agent's run, its tools and its undo
+//   export     the page's exports, each in a child process
 //   upload     files the page uploads into a project and adds to it
 //   picture    pictures a session draws, made small to send on
+//   opener     the system's own program for an address or a folder
 //   instance   `cn serve` and `cn mcp`: the host with its transports
 pub(crate) mod agent;
 mod call;
 pub(crate) mod catalog;
 mod console;
+mod export;
 mod feed;
 pub(crate) mod handoff;
 mod hook;
 pub(crate) mod host;
 mod instance;
 mod memory;
+mod opener;
 mod picture;
 mod queue;
 mod router;
@@ -63,6 +67,7 @@ mod upload;
 pub(crate) mod verb;
 mod verbs;
 
+pub(crate) use export::control as control_export;
 pub(crate) use hook::ApiHook;
 pub(crate) use host::control::control;
 pub(crate) use instance::{Hosting, mcp, serve};

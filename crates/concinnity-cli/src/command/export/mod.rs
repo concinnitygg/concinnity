@@ -31,8 +31,10 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use crate::command::Target;
+use crate::status::Reporter;
 
-use meta::world_app_meta;
+pub(crate) use meta::slug;
+use meta::{artifact_stem, platform_tag, world_app_meta};
 use runtime::{
     Destination, REBUILD_NATIVE_PLAYER, export_destination, read_runtime_platforms,
     runtime_binary_path, verify_runtime_backend, verify_runtime_shader_stamp,
@@ -68,6 +70,16 @@ pub(crate) enum BundleFormat {
     Dir,
 }
 
+impl BundleFormat {
+    /// The format as `--format` takes it.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Zip => "zip",
+            Self::Dir => "dir",
+        }
+    }
+}
+
 /// What [`export`] packages and where it writes the result.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ExportOptions<'a> {
@@ -88,11 +100,14 @@ pub(crate) struct ExportOptions<'a> {
     /// Ship no precompiled shaders, leaving a native player to compile them.
     /// The browser player has no compiler, so a web export refuses this.
     pub no_shaders: bool,
+    /// Told what the export is doing as it goes.
+    pub status: Reporter,
 }
 
 /// Package a built application into a distributable bundle: the player and the
-/// application's data, written to `options.out` as a zip or a directory.
-pub(crate) fn export(options: &ExportOptions<'_>) -> io::Result<()> {
+/// application's data, written to `options.out` as a zip or a directory. Returns
+/// the name its archives carry: the app's name, its version and the platform.
+pub(crate) fn export(options: &ExportOptions<'_>) -> io::Result<String> {
     let ExportOptions {
         target,
         name,
@@ -102,12 +117,14 @@ pub(crate) fn export(options: &ExportOptions<'_>) -> io::Result<()> {
         format,
         dmg,
         no_shaders,
+        status,
     } = options;
     let app = AppChoice {
         target,
         name: name.as_deref(),
         version: version.as_deref(),
         shaders: !*no_shaders,
+        status,
     };
     let out_dir = Path::new(out);
     let make_zip = *format == BundleFormat::Zip;
@@ -123,7 +140,7 @@ pub(crate) fn export(options: &ExportOptions<'_>) -> io::Result<()> {
         ));
     }
     match destination {
-        Destination::Web => web::export(&app, out_dir, make_zip).map(drop),
+        Destination::Web => web::export(&app, out_dir, make_zip).map(|web| web.stem),
         Destination::Host => export_native(&app, out_dir, make_zip, dmg),
     }
 }
@@ -136,17 +153,19 @@ pub(crate) fn export_web_folder(target: &Target<'_>, out_dir: &Path) -> io::Resu
         name: None,
         version: None,
         shaders: true,
+        status: &Reporter::none(),
     };
-    web::export(&app, out_dir, false)
+    web::export(&app, out_dir, false).map(|web| web.folder)
 }
 
 // The application an export builds, the name and version overrides, and
-// whether its shaders are precompiled.
+// whether its shaders are precompiled, and where its progress is reported.
 struct AppChoice<'a> {
     target: &'a Target<'a>,
     name: Option<&'a str>,
     version: Option<&'a str>,
     shaders: bool,
+    status: &'a Reporter,
 }
 
 // What building an application for an export produced.
@@ -163,7 +182,7 @@ struct Built {
 // player needs for them, and read the application's metadata.
 fn build_app(app: &AppChoice<'_>, targets: PlatformSet) -> io::Result<Built> {
     let world_path = app.target.resolve()?;
-    crate::authoring::build_world_file_for(&world_path, targets)?;
+    crate::authoring::build_world_file_for(&world_path, targets, app.status)?;
     let data_dir = crate::project::data_dir().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
@@ -171,6 +190,7 @@ fn build_app(app: &AppChoice<'_>, targets: PlatformSet) -> io::Result<Built> {
         )
     })?;
     let shaders = if app.shaders {
+        app.status.running("Compiling shaders", None);
         Some(compile_shipped_shaders(
             targets,
             &read_world_programs(&data_dir)?,
@@ -194,7 +214,12 @@ fn build_app(app: &AppChoice<'_>, targets: PlatformSet) -> io::Result<Built> {
 }
 
 // Export for this machine: the native player beside the application's data.
-fn export_native(app: &AppChoice<'_>, out_dir: &Path, make_zip: bool, dmg: bool) -> io::Result<()> {
+fn export_native(
+    app: &AppChoice<'_>,
+    out_dir: &Path,
+    make_zip: bool,
+    dmg: bool,
+) -> io::Result<String> {
     #[cfg(not(target_os = "macos"))]
     if dmg {
         return Err(dmg_unsupported());
@@ -216,12 +241,16 @@ fn export_native(app: &AppChoice<'_>, out_dir: &Path, make_zip: bool, dmg: bool)
     let targets = verify_runtime_backend(runtime_platforms, crate::cook_targets())?;
 
     let built = build_app(app, targets)?;
+    app.status.running("Packaging", None);
     fs::create_dir_all(out_dir)?;
     #[cfg(target_os = "macos")]
-    let exported = macos::export_app(&built, &runtime, out_dir, make_zip, dmg);
+    macos::export_app(&built, &runtime, out_dir, make_zip, dmg)?;
     #[cfg(not(target_os = "macos"))]
-    let exported = portable::export_folder(&built, &runtime, runtime_platforms, out_dir, make_zip);
-    exported
+    portable::export_folder(&built, &runtime, runtime_platforms, out_dir, make_zip)?;
+    Ok(artifact_stem(
+        &built.meta,
+        platform_tag(std::env::consts::OS),
+    ))
 }
 
 fn dmg_unsupported() -> io::Error {

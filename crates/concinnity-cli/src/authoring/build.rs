@@ -231,15 +231,9 @@ pub(crate) fn build_world_file_as(
 pub(crate) fn build_world_file_for(
     json_path: &Path,
     targets: concinnity_core::platform::PlatformSet,
+    status: &Reporter,
 ) -> std::io::Result<()> {
-    build_world(
-        json_path,
-        json_path,
-        Verbosity::Normal,
-        targets,
-        &Reporter::none(),
-    )
-    .map(drop)
+    build_world(json_path, json_path, Verbosity::Normal, targets, status).map(drop)
 }
 
 fn build_world(

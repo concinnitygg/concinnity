@@ -92,8 +92,8 @@ impl Feed {
         }
     }
 
-    /// The number of the last event that reported the session, the settings or
-    /// the projects. Those read after this are at least as new as every event
+    /// The number of the last event that reported the session, the settings,
+    /// the projects or the export. Those read after this are at least as new as every event
     /// numbered up to it.
     pub(in crate::api) fn state_seq(&self) -> u64 {
         self.lock().state
@@ -101,13 +101,18 @@ impl Feed {
 
     /// A reporter whose lines this feed carries as the status of a new run.
     pub(in crate::api) fn reporter(&self) -> Reporter {
+        self.numbered_reporter().1
+    }
+
+    /// [`reporter`](Self::reporter), with the number of the run its lines carry.
+    pub(in crate::api) fn numbered_reporter(&self) -> (u64, Reporter) {
         let run = {
             let mut hub = self.lock();
             hub.runs += 1;
             hub.runs
         };
         let feed = self.clone();
-        Reporter::new(move |status| {
+        let reporter = Reporter::new(move |status| {
             feed.publish(&Event::Status {
                 run,
                 line: status.line,
@@ -115,7 +120,8 @@ impl Feed {
                 state: status.state,
                 at: now(),
             });
-        })
+        });
+        (run, reporter)
     }
 
     fn lock(&self) -> MutexGuard<'_, Hub> {

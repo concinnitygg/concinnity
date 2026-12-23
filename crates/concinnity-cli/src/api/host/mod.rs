@@ -49,8 +49,9 @@ use session::{Live, Outcome, Over, Settled};
 use tools::{Asked, Defaults, SessionCall};
 use vendor::Vendor;
 
-pub(in crate::api) use child::exit::Exit;
-pub(in crate::api) use child::{Process, Spawned, spawn, start};
+pub(in crate::api) use child::exit::{Exit, end_now};
+pub(in crate::api) use child::{Process, Spawned, group, spawn, start};
+pub(in crate::api) use wire::START;
 
 const NO_SESSION: &str = "no session is open; call session-open first";
 

@@ -1,14 +1,17 @@
 // The menu on an application's card and on its page, of what else can be done
 // with the application: change it with a prompt, where the page offers that
-// here, measure its performance, archive it, out of the way until it is
+// here, export it, measure its performance, archive it, out of the way until it is
 // restored, or move its file to the trash, which a dialog asks about first.
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { rpc } from "../api/client";
 import { changeBlocked, type App, type Phase } from "../state/apps";
+import { useFeed } from "../state/context";
+import { exportWait } from "../state/export";
 import { placeMenu, why, type MenuPlace } from "../utils";
 import { useAction } from "../views/useAction";
+import { ExportDialog } from "./ExportDialog";
 import { Modal } from "./Modal";
 
 // The menu's width, set on it here so it is placed before it is drawn.
@@ -39,9 +42,11 @@ export function AppMenu({
   onMeasure: () => void;
   onChanged: () => void;
 }) {
-  const blocked = changeBlocked(phase);
+  const { state } = useFeed();
+  const blocked = changeBlocked(phase) ?? exportWait(state.export, folder);
   const [at, setAt] = useState<MenuPlace | null>(null);
   const [asking, setAsking] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -138,6 +143,17 @@ export function AppMenu({
               type="button"
               role="menuitem"
               className="card-menu-item"
+              onClick={() => {
+                setAt(null);
+                setExporting(true);
+              }}
+            >
+              Export
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="card-menu-item"
               title={startBlocked ?? MEASURE_HINT}
               disabled={startBlocked !== null}
               onClick={() => {
@@ -179,6 +195,7 @@ export function AppMenu({
           {failed}
         </p>
       )}
+      {exporting && <ExportDialog folder={folder} app={app} onClose={() => setExporting(false)} />}
       {asking && (
         <TrashDialog
           folder={folder}

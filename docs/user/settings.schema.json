@@ -194,7 +194,7 @@
         "dir"
       ],
       "default": "zip",
-      "description": "How `cn export` writes the app, unless `--format` says. A default."
+      "description": "How an export writes the app, unless `cn export --format` says. A default."
     },
     "export_dir": {
       "type": [
@@ -202,7 +202,7 @@
         "null"
       ],
       "default": null,
-      "description": "The folder `cn export` writes to, relative to the project, unless `--out` says. A default."
+      "description": "The folder exports go in, relative to the project, unless `cn export --out` says. A default."
     },
     "install_tools": {
       "type": "boolean",

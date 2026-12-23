@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use concinnity_engine::shutdown::ShutdownToken;
 
-use super::super::child::exit::ORPHANED;
+use super::super::child::exit::end_now;
 
 // How long the app has to shut down once the server is gone.
 const GRACE: Duration = Duration::from_secs(5);
@@ -55,25 +55,6 @@ impl Watchdog {
         }
         std::thread::sleep(self.grace);
         (self.end)();
-    }
-}
-
-// End this process at once, running nothing more of it: an exit that ran its
-// handlers could wait forever on what the app left behind.
-fn end_now() {
-    #[cfg(unix)]
-    // SAFETY: `_exit` ends the process without touching its memory, and is
-    // safe to call from any thread.
-    unsafe {
-        libc::_exit(ORPHANED)
-    };
-    #[cfg(windows)]
-    {
-        use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
-        // SAFETY: the pseudo-handle of the current process needs no closing.
-        let process = unsafe { GetCurrentProcess() };
-        // SAFETY: terminating this process touches none of its memory.
-        drop(unsafe { TerminateProcess(process, ORPHANED.unsigned_abs()) });
     }
 }
 

@@ -32,9 +32,16 @@ const REBUILD_WEB_PLAYER: &str = "Build the web player from the same source as `
 // its JavaScript bindings.
 const PLAYER_FILES: [&str; 4] = ["index.html", "player.js", "concinnity_web.js", MODULE];
 
-/// Export `app` for the web into `out_dir`, zipped too when `make_zip`, and
-/// return the folder it is in.
-pub(super) fn export(app: &AppChoice<'_>, out_dir: &Path, make_zip: bool) -> io::Result<PathBuf> {
+/// A finished web export.
+pub(super) struct WebExport {
+    /// The folder the page is in.
+    pub(super) folder: PathBuf,
+    /// The name its archive carries.
+    pub(super) stem: String,
+}
+
+/// Export `app` for the web into `out_dir`, zipped too when `make_zip`.
+pub(super) fn export(app: &AppChoice<'_>, out_dir: &Path, make_zip: bool) -> io::Result<WebExport> {
     let player = player_dir()?;
     let module = player.join(MODULE);
     verify_runtime_shader_stamp(
@@ -45,7 +52,10 @@ pub(super) fn export(app: &AppChoice<'_>, out_dir: &Path, make_zip: bool) -> io:
     )?;
 
     let built = build_app(app, PlatformSet::single(Platform::WebGpu))?;
-    write_bundle(&built, &player, out_dir, make_zip)
+    app.status.running("Packaging", None);
+    let folder = write_bundle(&built, &player, out_dir, make_zip)?;
+    let stem = artifact_stem(&built.meta, "web");
+    Ok(WebExport { folder, stem })
 }
 
 // The page for `built` in a folder under `out_dir`: the player's files in

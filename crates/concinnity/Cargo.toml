@@ -47,6 +47,10 @@ name = "server_crash"
 harness = false
 required-features = ["cli"]
 
+[[test]]
+name = "server_export"
+required-features = ["cli"]
+
 [[example]]
 name = "cube"
 path = "examples/cube/main.rs"

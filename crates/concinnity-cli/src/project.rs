@@ -26,7 +26,7 @@ use std::sync::{Mutex, OnceLock};
 
 mod outputs;
 
-pub(crate) use outputs::tree_kept_in;
+pub(crate) use outputs::{clear_build_apart, tree_building_apart, tree_kept_in};
 pub use outputs::{tree_apart, tree_for};
 
 /// The name of the folder of a project that holds what a person authors,

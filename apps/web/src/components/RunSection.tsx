@@ -42,7 +42,7 @@ export function RunSection({
   // The application itself, under the agents or in their place.
   children?: ReactNode;
 }) {
-  const { agent, uploads } = prompt;
+  const { agent, uploads, exporting } = prompt;
   const live = isLive(run.state);
   const asker = askingAgent(run);
   const [details, setDetails] = useState(false);
@@ -84,8 +84,8 @@ export function RunSection({
             open={details}
             onOpen={setDetails}
             busy={agent.busy}
-            undoBlocked={waitFor(null, uploads.busy)}
-            retryBlocked={agent.blocked}
+            undoBlocked={waitFor(exporting, uploads.busy)}
+            retryBlocked={agent.blocked ?? exporting}
             failed={failed}
             onUndo={() => void agent.undo(run)}
             onRetry={() => void retry()}

@@ -210,7 +210,7 @@ settings! {
         scope: Scope::Project,
     }
     export_format: BundleFormat = BundleFormat::Zip,
-    "How `cn export` writes the app, unless `--format` says." {
+    "How an export writes the app, unless `cn export --format` says." {
         label: "Format",
         kind: FieldKind::Choice {
             options: &[choice("zip", "Zip archive"), choice("dir", "Folder")],
@@ -220,7 +220,7 @@ settings! {
         scope: Scope::Project,
     }
     export_dir: Option<String> = None,
-    "The folder `cn export` writes to, relative to the project, unless `--out` says." {
+    "The folder exports go in, relative to the project, unless `cn export --out` says." {
         label: "Export folder",
         kind: FieldKind::Folder,
         unset: DEFAULT_EXPORT_DIR,

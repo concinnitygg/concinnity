@@ -126,7 +126,7 @@ pub(super) fn string_arg(
 // (including spaces) to a single `-`. Leaves no `.` or `-` at either end, so it
 // never names the folder it is in or the one above, nor a name Windows opens as
 // another. Falls back to "app" when empty.
-pub(super) fn slug(name: &str) -> String {
+pub(crate) fn slug(name: &str) -> String {
     let mut out = String::new();
     let mut pending_dash = false;
     for c in name.chars() {

@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { useFeed } from "../state/context";
 import { latestRun, progressWidth, runErrors } from "../state/status";
+import { ProgressBar } from "./ProgressBar";
 
 export function StatusBar() {
   const { state } = useFeed();
@@ -48,12 +49,7 @@ export function StatusBar() {
         )}
       </button>
       {latest.state === "running" && (
-        <div className="statusbar-progress" aria-hidden="true">
-          <div
-            className={width ? "statusbar-fill" : "statusbar-fill is-unknown"}
-            style={width ? { width } : undefined}
-          />
-        </div>
+        <ProgressBar width={width} className="statusbar-progress" />
       )}
     </footer>
   );

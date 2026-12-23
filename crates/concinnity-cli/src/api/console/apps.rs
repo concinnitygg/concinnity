@@ -104,8 +104,8 @@ pub(super) fn preview(projects: &Projects, params: &Value) -> Result<Value, Stri
 /// # Errors
 ///
 /// When there is no such application, a link leads it out of the project, a
-/// prompt in the project or an upload is changing its files, or `discard`
-/// fails.
+/// prompt in the project or an upload is changing its files, an application in
+/// the project is being exported, or `discard` fails.
 pub(super) fn delete(
     projects: &Projects,
     agents: &Agents,
@@ -156,8 +156,8 @@ pub(super) fn delete(
 ///
 /// When no application in the folder is in that file, one archived from the
 /// same path is still there, a link leads either out of the project, a prompt
-/// in the project or an upload is changing its files, or the file cannot be
-/// moved.
+/// in the project or an upload is changing its files, an application in the
+/// project is being exported, or the file cannot be moved.
 pub(super) fn archive(
     projects: &Projects,
     agents: &Agents,
@@ -206,7 +206,8 @@ pub(super) fn archived(projects: &Projects, params: &Value) -> Result<Value, Str
 ///
 /// When no archived application is in that file, another file is at its place
 /// now, a link leads either out of the project, a prompt in the project or an
-/// upload is changing its files, or the file cannot be moved.
+/// upload is changing its files, an application in the project is being
+/// exported, or the file cannot be moved.
 pub(super) fn restore(
     projects: &Projects,
     agents: &Agents,
@@ -367,6 +368,20 @@ pub(super) fn capture(
         .map_err(|e| format!("the picture of {} could not be kept: {e}", app.name))?;
     prune(&root);
     Ok(json!({ "png": BASE64.encode(png) }))
+}
+
+/// The application in the `file` `params` names and the folder of its project.
+///
+/// # Errors
+///
+/// When the folder is not a project in `projects`, or no application in it is
+/// in that file.
+pub(in crate::api) fn asked(projects: &Projects, params: &Value) -> Result<(PathBuf, App), String> {
+    let root = projects.admitted(folder(params)?)?;
+    let file = file(params)?;
+    let app = app_in(&root, &assets_in(&root)?, file)
+        .ok_or_else(|| format!("no application is in {file}"))?;
+    Ok((root, app))
 }
 
 fn folder(params: &Value) -> Result<&str, &'static str> {

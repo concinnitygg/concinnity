@@ -1,6 +1,6 @@
 //! What the page asks the server beside the tools: the server itself, the
 //! machine it runs on, the tool's settings, the project folders sessions may
-//! open, the applications in each and the prompt's runs. MCP clients never
+//! open, the applications in each, their exports and the prompt's runs. MCP clients never
 //! reach these, so an agent cannot change what it is allowed.
 //!
 //!   settings  the tool's settings, kept in their files and applied as they change
@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use serde_json::{Value, json};
 
 use super::agent::Agents;
+use super::export::Exports;
 use super::feed::{Event, Feed, now};
 use super::host::projects::{self, Grant, Projects};
 use super::transport::server::Methods;
@@ -46,6 +47,7 @@ pub(in crate::api) struct Console {
     // When the server started, in milliseconds since the epoch.
     started: u64,
     agents: Agents,
+    exports: Exports,
     // The person's home folder, canonical, which is not added as a project.
     home: Option<PathBuf>,
     pick: Picker,
@@ -64,6 +66,7 @@ impl Console {
         feed: Feed,
         folder: PathBuf,
         agents: Agents,
+        exports: Exports,
     ) -> Self {
         let dialog = Dialog::default();
         Self {
@@ -73,6 +76,7 @@ impl Console {
             folder,
             started: now(),
             agents,
+            exports,
             home: std::env::home_dir().and_then(|home| home.canonicalize().ok()),
             pick: Box::new(move || dialog.pick()),
             unfit: OnceLock::new(),
@@ -293,7 +297,12 @@ impl Methods for Console {
             "apps/capture" => apps::capture(&self.projects, self.agents.sessions(), params),
             "upload/clashes" => super::upload::clashes(&self.projects, params),
             "upload/extensions" => Ok(json!(crate::authoring::EXTENSIONS)),
-            _ => return self.agents.answer(method, params),
+            _ => {
+                return self
+                    .exports
+                    .answer(method, params)
+                    .or_else(|| self.agents.answer(method, params));
+            }
         })
     }
 }
@@ -377,7 +386,14 @@ mod tests {
             None,
             sessions,
         );
-        let mut console = Console::new(settings, projects, feed.clone(), dir.join("home"), agents);
+        let exports = Exports::new(
+            feed.clone(),
+            Arc::clone(&settings),
+            projects.clone(),
+            agents.clone(),
+        );
+        let folder = dir.join("home");
+        let mut console = Console::new(settings, projects, feed.clone(), folder, agents, exports);
         console.home = Some(dir.join("person").canonicalize().unwrap());
         Fixture { console, feed, dir }
     }

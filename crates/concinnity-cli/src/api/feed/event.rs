@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::api::agent::prompt::RunView;
+use crate::api::export;
 use crate::api::host::projects::Listed;
 use crate::status::State;
 
@@ -38,15 +39,20 @@ pub(in crate::api) enum Event<'a> {
     },
     /// A prompt's run changed, or was undone.
     Agent(&'a RunView),
+    /// The page's export started, ended or was dismissed.
+    Export { export: Option<&'a export::View> },
 }
 
 impl Event<'_> {
-    /// Whether this reports the session, the settings or the projects, which
-    /// the page also reads itself.
+    /// Whether this reports the session, the settings, the projects or the export,
+    /// which the page also reads itself.
     pub(in crate::api) fn reports_state(&self) -> bool {
         matches!(
             self,
-            Self::Session { .. } | Self::Settings { .. } | Self::Projects { .. }
+            Self::Session { .. }
+                | Self::Settings { .. }
+                | Self::Projects { .. }
+                | Self::Export { .. }
         )
     }
 }
