@@ -171,16 +171,56 @@ a build without it serves a placeholder page.
 reload, run `pnpm --filter ./apps/web run dev` and `cn serve --dev`, then open
 the address the server prints.
 
-## Tools repository
+## Capturing and comparing
 
-The capture, diff and snapshot tools live in the
-[tools](https://github.com/concinnitygg/tools) repository. Clone it into
-`tools/`, which git ignores:
+These commands help check a change to rendering or performance. They need a
+GPU, a display and the [vendored tools](#setup), and no check runs them.
 
 ```sh
-git clone https://github.com/concinnitygg/tools.git tools
-python3 tools/cn.py --help
+cargo xtask capture                          # save a frame, check the log
+cargo xtask diff before.png after.png        # score two images, or two folders
+cargo xtask ab                               # compare with origin/main
+cargo xtask ab --base HEAD app.jsonl         # compare with the last commit
 ```
+
+`capture` and `ab` build `cn` and run a `.jsonl` file under `cn bench`, the
+planet example when none is named. `--at` picks the moment of the run the frame
+is saved at, and flags after `--` go to `cn bench`, such as
+`-- --graphics-api vulkan`. Runs go through `cn bench --state-dir`, so your own
+settings and saves neither affect them nor change.
+
+A run that saves a frame steps its clock at a fixed 60 a second, so each run
+draws the same moment. A few pixels can still differ from one run to the next.
+
+- `capture` turns the graphics API's validation layer on, and fails when the
+  log shows an error, a panic or a validation message. It writes to
+  `target/xtask/capture/`, or to `--out`.
+- `diff` prints the root mean square difference (0 to 1), the share of pixels
+  that differ by more than 2 levels of 255, and the largest difference. It
+  ignores transparency.
+- `ab` runs this checkout, uncommitted changes included, and the ref in turn,
+  each once for a frame and once for the times, `--repeats` times over (3). It
+  prints how far apart the frames are beside how far apart runs of one side
+  are, and the median times with the change and the spread of one side's runs,
+  both as a share of the ref's time. A difference no larger than the one
+  between runs of the same side means nothing; give more repeats to see a
+  small one. A ref whose `cn bench` has no `--state-dir` and `--report` is too
+  old to compare with, and is refused. So is one that pins other third-party
+  tools and does not have the app, since `cn` takes its tools from where the
+  app is.
+
+`ab` checks the ref out under `target/xtask/ab/base/` and never touches your
+branch, index or files. The build there is kept, so the next comparison with
+the same commit starts at once and one with another commit builds only what
+differs. It is as large as any debug build; delete the folder, or run
+`cargo clean`, to clear it.
+
+## The xtask crate
+
+`cargo xtask` builds in seconds because its binary links no engine crate. Keep
+it so: a task that needs the engine runs `cn` as a program and reads the files
+it writes. The one exception is the `docs` binary, which `cargo xtask docs`
+builds behind a feature.
 
 ## Dependencies
 

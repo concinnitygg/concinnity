@@ -4,14 +4,12 @@
 use crate::ecs::{Clock, PipelineContext, StepResult, System, World};
 
 use crate::protocol::{FrameTime, WindowMinimized};
-use alloc::format;
-use alloc::string::{String, ToString};
-use alloc::vec::Vec;
+use alloc::string::String;
 use concinnity_core::math::{SaturatingFrom, narrow_f32, round, round_f64};
-use core::fmt::{self, Write};
 
 use crate::benchmark::BenchmarkRun;
 use crate::environment::planet::FrameRebases;
+use crate::launch::LaunchRequest;
 use crate::profile::RenderStats;
 use crate::render::frame::submit::StopCause;
 use crate::simulation::camera::track::CameraTrackStatus;
@@ -19,12 +17,15 @@ use crate::simulation::camera::track::status::TrackPickup;
 use crate::window::display_mode::DisplayRefresh;
 
 use crate::frame_report::hidden::HiddenFrames;
-use crate::frame_report::reduce::{ReduceOptions, Report};
-use crate::frame_report::report::write_report;
+use crate::frame_report::reduce::ReduceOptions;
+use crate::frame_report::run_report::RunReport;
 use crate::frame_report::sample::{FrameRun, FrameSample, FrameTiming};
 use crate::frame_report::shown::ShownFrames;
 
 const MICROS_PER_MILLI: f32 = 1_000.0;
+
+/// Writes a run's report, and to the file named when there is one.
+pub(crate) type ReportSink = fn(&RunReport, Option<&str>);
 
 /// Records one `FrameSample` per frame and writes what the run cost to its
 /// output when it ends.
@@ -53,8 +54,10 @@ pub(crate) struct FrameReportSystem {
     // The frame the previous step measured, waiting for its system timings.
     pending: Option<PendingFrame>,
     benchmark: BenchmarkRun,
-    // Where the report text goes.
-    out: fn(&str),
+    // Where the report goes.
+    out: ReportSink,
+    // The file the launch also asked for it in.
+    file: Option<String>,
     // Set once the report has gone out, so the teardown path does not repeat
     // it.
     reported: bool,
@@ -87,14 +90,17 @@ struct PendingFrame {
 
 impl FrameReportSystem {
     /// The system for a benchmarked run, writing its report through `out`.
-    pub(crate) fn for_world(world: &World, out: fn(&str)) -> Option<Self> {
-        world
-            .resource::<BenchmarkRun>()
-            .map(|run| Self::new(run, out))
+    pub(crate) fn for_world(world: &World, out: ReportSink) -> Option<Self> {
+        let run = world.resource::<BenchmarkRun>()?;
+        let file = world
+            .resource::<LaunchRequest>()
+            .and_then(|launch| launch.args.report.clone());
+        Some(Self::new(run, file, out))
     }
 
-    /// The system that measures `benchmark` and writes its report to `out`.
-    pub(crate) fn new(benchmark: &BenchmarkRun, out: fn(&str)) -> Self {
+    /// The system that measures `benchmark` and writes its report through
+    /// `out`, and to `file` when there is one.
+    pub(crate) fn new(benchmark: &BenchmarkRun, file: Option<String>, out: ReportSink) -> Self {
         let config = &benchmark.config;
         let options = ReduceOptions {
             warmup_seconds: config.warmup_seconds,
@@ -105,6 +111,7 @@ impl FrameReportSystem {
             pending: None,
             benchmark: benchmark.clone(),
             out,
+            file,
             reported: false,
             previous: None,
             started: None,
@@ -131,44 +138,11 @@ impl FrameReportSystem {
             return;
         }
         self.reported = true;
-        (self.out)(&self.text());
+        (self.out)(&self.report(), self.file.as_deref());
     }
 
-    // The whole report: the reduction, then a line for each thing it left out.
-    fn text(&self) -> String {
-        fmt::from_fn(|out| self.write_text(out)).to_string()
-    }
-
-    fn write_text(&self, text: &mut impl Write) -> fmt::Result {
-        match Report::of(&self.run) {
-            Some(report) => write_report(text, &report, self.display)?,
-            None => writeln!(
-                text,
-                "frame report: no frames past the {:.1}s warm-up, so there is nothing to measure",
-                self.run.options.warmup_seconds,
-            )?,
-        }
-        if let Some(pickup) = self.pickup {
-            writeln!(
-                text,
-                "\nhandover: the track picked its subject up at {:.2} s, {:.2} m from its path, going {:.2} m/s",
-                pickup.seconds, pickup.gap, pickup.speed,
-            )?;
-        }
-        if self.hidden.total() > 0 {
-            let phases: Vec<String> = self
-                .hidden
-                .by_phase()
-                .map(|(phase, count)| format!("{} {count}", self.run.phase_name(phase)))
-                .collect();
-            writeln!(
-                text,
-                "frame report: the window was hidden, so {} frame(s) past the warm-up ({}) were left out of the measurement",
-                self.hidden.total(),
-                phases.join(", "),
-            )?;
-        }
-        Ok(())
+    fn report(&self) -> RunReport {
+        RunReport::of(&self.run, self.display, self.pickup, &self.hidden)
     }
 }
 
@@ -317,6 +291,7 @@ mod tests {
     use crate::simulation::camera::track::CameraTrackSystem;
     use alloc::string::ToString;
     use alloc::vec;
+    use alloc::vec::Vec;
     use core::cell::Cell;
 
     std::thread_local! {
@@ -325,12 +300,12 @@ mod tests {
 
     // The report sink every test hands the system: it counts the writes and
     // keeps the text off the test runner's output.
-    fn counted(_: &str) {
+    fn counted(_: &RunReport, _: Option<&str>) {
         WRITES.with(|w| w.set(w.get() + 1));
     }
 
     fn report(run: &BenchmarkRun) -> FrameReportSystem {
-        FrameReportSystem::new(run, counted)
+        FrameReportSystem::new(run, None, counted)
     }
 
     fn track(travel: Vec<CameraTravel>) -> CameraTrack {
@@ -716,6 +691,13 @@ mod tests {
         system.step(&mut world.context());
         assert_eq!(system.run().recorded.len(), 2);
         assert_eq!(system.hidden.total(), 3 + RESTORE_DROPPED_FRAMES);
+
+        let report = system.report();
+        let text = report.to_string();
+        assert!(text.contains("7 frame(s) past the warm-up (a 7)"), "{text}");
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["hidden"][0]["frames"], 7);
+        assert_eq!(json["measured"]["overall"]["frame"]["count"], 2);
     }
 
     #[test]
@@ -734,7 +716,10 @@ mod tests {
     #[test]
     fn an_empty_run_reports_that_there_is_nothing_to_measure() {
         let system = report(&configured(BenchmarkConfig::default()));
-        assert!(system.text().contains("there is nothing to measure"));
+        let report = system.report();
+        assert!(report.to_string().contains("there is nothing to measure"));
+        let json = serde_json::to_value(&report).unwrap();
+        assert!(json["measured"].is_null(), "{json}");
     }
 
     // Without a track or a step clock, the run position and the frame time

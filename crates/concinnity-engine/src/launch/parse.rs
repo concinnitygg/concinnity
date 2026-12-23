@@ -231,6 +231,12 @@ impl LaunchArgs {
             ("screenshot-at", Some(value)) => self
                 .screenshot_at
                 .push(ScreenshotAt::parse(value).ok_or_else(|| bad(value))?),
+            ("report", Some(value)) => {
+                if value.is_empty() {
+                    return Err(bad(value));
+                }
+                self.report = Some(value.to_string());
+            }
             (_, None) => return Err(LaunchArgsError::MissingValue(flag.name)),
             (_, Some(_)) => return Err(LaunchArgsError::UnexpectedValue(flag.name)),
         }
@@ -324,6 +330,7 @@ mod tests {
             "--screenshot-at",
             "12.5:beach",
             "--screenshot-at=30",
+            "--report=out/report.json",
         ])
         .unwrap();
         assert_eq!(
@@ -361,6 +368,7 @@ mod tests {
                     ScreenshotAt::new(12.5, "beach.png"),
                     ScreenshotAt::new(30.0, "at-30.000s.png"),
                 ],
+                report: Some("out/report.json".into()),
             }
         );
     }

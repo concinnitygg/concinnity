@@ -19,6 +19,10 @@ const PROJECTS: &str = "projects";
 // whose project is gone can be told from one in use.
 const RECORD: &str = "project.json";
 
+// The file that marks a folder as one a run was given to keep its state in,
+// which a project's own folder never is.
+const RUN_MARK: &str = "run-state";
+
 // The most of a project folder's name its own folder's name takes.
 const NAME_LIMIT: usize = 40;
 
@@ -41,11 +45,43 @@ pub fn tree_apart(folder: &Path) -> StateTree {
     tree_at(folder, folder.join(super::ASSETS_DIR))
 }
 
+/// [`tree_for`], with what a build or a run writes going to `dir` and not to
+/// the project's own folder in the tool's, whose settings, saves and caches are
+/// then neither read nor written. `dir` is made ready here.
+///
+/// # Errors
+///
+/// As [`tree_for`], and when `dir` cannot be written or holds what no run given
+/// it kept there, as a project's own folder does: a run replaces files under it
+/// by name.
+pub(crate) fn tree_kept_in(folder: &Path, dir: &Path) -> io::Result<StateTree> {
+    let assets = super::assets_of(folder)?;
+    let dir = std::path::absolute(dir)?;
+    let failed = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", dir.display()));
+    std::fs::create_dir_all(&dir).map_err(failed)?;
+    let mark = dir.join(RUN_MARK);
+    let empty = std::fs::read_dir(&dir).map_err(failed)?.next().is_none();
+    if !empty && !mark.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "{} holds files no run given it kept there; name a new or empty folder",
+                dir.display()
+            ),
+        ));
+    }
+    std::fs::write(mark, "").map_err(failed)?;
+    Ok(tree_writing_to(folder, assets, &dir))
+}
+
 fn tree_at(folder: &Path, assets: PathBuf) -> StateTree {
-    let outputs = outputs_of(folder);
+    tree_writing_to(folder, assets, &outputs_of(folder))
+}
+
+fn tree_writing_to(folder: &Path, assets: PathBuf, outputs: &Path) -> StateTree {
     StateTree::at(assets)
         .with_project(folder)
-        .with_build(&outputs)
+        .with_build(outputs)
         .with_writable(outputs)
 }
 
@@ -85,7 +121,8 @@ fn outputs_in(tools: &Path, folder: &Path) -> PathBuf {
 
 /// Make ready the folder `tree` writes a project's outputs to, before a build
 /// or a run: the folder itself and the record of whose it is. A tree that
-/// writes into the project itself needs none of it.
+/// writes into the project itself needs none of it, and one kept elsewhere
+/// ([`tree_kept_in`]) is ready already.
 ///
 /// A project an earlier version built, which its cook lock shows, kept its
 /// outputs in the project. The saves and settings its runs wrote move over
@@ -100,10 +137,14 @@ fn outputs_in(tools: &Path, folder: &Path) -> PathBuf {
 /// When the folder or its record cannot be written.
 pub(super) fn settle(tree: &StateTree) -> io::Result<()> {
     let project = tree.project_dir();
-    let outputs = tree.writable_root();
-    if outputs == project {
+    let outputs = outputs_of(project);
+    if outputs == project || outputs != tree.writable_root() {
         return Ok(());
     }
+    settle_in(project, &outputs)
+}
+
+fn settle_in(project: &Path, outputs: &Path) -> io::Result<()> {
     std::fs::create_dir_all(outputs)?;
     let first = record(outputs, project)?;
     if !is_file(&project.join(COOK_LOCK)) {
@@ -332,12 +373,6 @@ mod tests {
         assert_eq!(long.file_name().unwrap().len(), NAME_LIMIT + 13);
     }
 
-    fn split(project: &Path, outputs: &Path) -> StateTree {
-        StateTree::at(project)
-            .with_build(outputs)
-            .with_writable(outputs)
-    }
-
     fn read(path: PathBuf) -> String {
         std::fs::read_to_string(path).unwrap()
     }
@@ -358,10 +393,9 @@ mod tests {
         dir.write("arena/data/0", "blob");
         dir.write("kept/settings", "new");
         let (project, outputs) = (dir.join("arena"), dir.join("kept"));
-        let tree = split(&project, &outputs);
 
-        settle(&tree).unwrap();
-        settle(&tree).unwrap();
+        settle_in(&project, &outputs).unwrap();
+        settle_in(&project, &outputs).unwrap();
 
         assert_eq!(read(outputs.join("saves/save1")), "mine");
         assert!(!project.join("saves").exists());
@@ -397,7 +431,7 @@ mod tests {
         dir.write("arena/settings", "mine");
         let (project, outputs) = (dir.join("arena"), dir.join("kept"));
 
-        settle(&split(&project, &outputs)).unwrap();
+        settle_in(&project, &outputs).unwrap();
 
         assert_eq!(read(project.join("saves/save1")), "mine");
         assert_eq!(read(project.join("settings")), "mine");
@@ -418,7 +452,7 @@ mod tests {
         dir.write("arena/cache/1", "segment");
         let (project, outputs) = (dir.join("arena"), dir.join("kept"));
 
-        settle(&split(&project, &outputs)).unwrap();
+        settle_in(&project, &outputs).unwrap();
 
         assert!(project.join("saves/defaults.jsonl").exists());
         assert!(project.join("settings/menu.jsonl").exists());
@@ -439,6 +473,52 @@ mod tests {
             std::os::unix::fs::symlink("cache", project.join("crash.log")).unwrap();
             assert!(!unused("crash.log"), "a link is nothing to delete");
         }
+    }
+
+    // A tree kept in a folder of its own is ready as it is made, takes nothing
+    // from a project an earlier version built, and is refused a folder that
+    // holds anyone else's files, which it leaves as they were.
+    #[test]
+    fn a_tree_kept_elsewhere_takes_nothing_and_replaces_nobody_elses_files() {
+        let dir = concinnity_testing::TempTree::new();
+        dir.write("arena/assets/app.jsonl", "");
+        dir.write("arena/cook-lock.json", "{}");
+        dir.write("arena/saves/save1", "mine");
+        dir.write("theirs/settings", "mine");
+        let (project, kept) = (dir.join("arena"), dir.join("new/kept"));
+
+        for _run in 0..2 {
+            let tree = tree_kept_in(&project, &kept).unwrap();
+            settle(&tree).unwrap();
+            assert_eq!(tree.settings_path(), kept.join("settings"));
+            assert_eq!(tree.build_root(), kept);
+            assert_eq!(tree.project_dir(), project);
+            std::fs::write(tree.settings_path(), "the run's").unwrap();
+        }
+        assert_eq!(read(project.join("saves/save1")), "mine");
+        assert!(!kept.join("saves").exists());
+
+        let refused = tree_kept_in(&project, &dir.join("theirs")).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        let left = std::fs::read_dir(dir.join("theirs")).unwrap().count();
+        assert_eq!(
+            (left, read(dir.join("theirs/settings"))),
+            (1, "mine".into())
+        );
+    }
+
+    // A project's own folder holds the person's saves, so no run is given it.
+    #[test]
+    fn a_projects_own_folder_is_no_place_for_a_runs_state() {
+        let dir = concinnity_testing::TempTree::new();
+        dir.write("arena/assets/app.jsonl", "");
+        dir.write("own/saves/save1", "mine");
+        let (project, own) = (dir.join("arena"), dir.join("own"));
+        settle_in(&project, &own).unwrap();
+
+        let refused = tree_kept_in(&project, &own).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(read(own.join("saves/save1")), "mine");
     }
 
     // A write of a save that did not finish leaves a file beside it, which is

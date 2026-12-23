@@ -106,9 +106,14 @@ Finds its application the way `run` does, and prints the frame costs
 when the run ends. It is refused while a session is open or another
 benchmark holds the GPU.
 
+The run follows your settings and the choices made in the app's own
+menus, as `run` does. With `--state-dir` it uses neither and changes
+neither, so two runs differ only by what you changed between them.
+
 ```sh
 cn bench
 cn bench --start-at 10 --stop-at 40 --screenshot-at 20:mid.png
+cn bench --state-dir target/bench --report target/bench.json
 ```
 
 Usage: `cn bench [OPTIONS]`
@@ -140,6 +145,8 @@ Usage: `cn bench [OPTIONS]`
 - `--start-at <SECONDS>`: Run the simulation ahead at the most ticks a frame allows until SECONDS into the run.
 - `--stop-at <SECONDS>`: Stop the run SECONDS into it.
 - `--screenshot-at <SECONDS[:FILE]>`: Save the frame SECONDS into the run as FILE under the screenshot directory (repeatable).
+- `--report <FILE>`: Also write what the run's frames cost to FILE as JSON.
+- `--state-dir <DIR>`: Keep the settings, saves and caches of this run in DIR, a new folder or one an earlier run was given, and use none of your own or the project's.
 
 ## `cn add`
 

@@ -1,6 +1,8 @@
 // The command tree itself: every subcommand `cn` accepts and the
 // arguments it takes. Parsing only -- what each command does lives behind
 // `dispatch`.
+use std::path::Path;
+
 use concinnity_engine::launch::{LaunchArgs, Preferences};
 
 use super::launch_args::{BenchScope, HostScope, LaunchArgsArg, RunScope};
@@ -72,9 +74,14 @@ pub(crate) enum Commands {
     /// when the run ends. It is refused while a session is open or another
     /// benchmark holds the GPU.
     ///
+    /// The run follows your settings and the choices made in the app's own
+    /// menus, as `run` does. With `--state-dir` it uses neither and changes
+    /// neither, so two runs differ only by what you changed between them.
+    ///
     /// ```sh
     /// cn bench
     /// cn bench --start-at 10 --stop-at 40 --screenshot-at 20:mid.png
+    /// cn bench --state-dir target/bench --report target/bench.json
     /// ```
     #[command(name = "bench", verbatim_doc_comment)]
     Bench(BenchArgs),
@@ -301,6 +308,15 @@ impl Commands {
         }
     }
 
+    // The folder a run keeps its settings, saves and caches in instead of the
+    // person's.
+    pub(crate) fn state_dir(&self) -> Option<&Path> {
+        match self {
+            Self::Bench(a) => a.state_dir.as_deref(),
+            _ => None,
+        }
+    }
+
     // Whether the command works on the project in the folder it runs in, as
     // every command does but the ones about the tool itself and the ones that
     // host sessions, which start with no project where there is none.
@@ -380,6 +396,11 @@ pub(crate) struct BenchArgs {
 
     #[command(flatten)]
     pub(crate) launch: LaunchArgsArg<BenchScope>,
+
+    /// Keep the settings, saves and caches of this run in DIR, a new folder or
+    /// one an earlier run was given, and use none of your own or the project's
+    #[arg(long, value_name = "DIR", conflicts_with = "control")]
+    pub(crate) state_dir: Option<std::path::PathBuf>,
 
     #[command(flatten)]
     pub(crate) control: ControlArgs,
@@ -804,7 +825,7 @@ mod tests {
             panic!("expected run");
         };
         assert_eq!(a.platform, Some(RunPlatformArg::Web));
-        assert_eq!(a.from.as_deref(), Some(std::path::Path::new("dist/a")));
+        assert_eq!(a.from.as_deref(), Some(Path::new("dist/a")));
         assert!(run(&["--platform", "web", "--app", "Arena"]).is_ok());
         assert!(run(&["--from", "dist/a"]).is_err());
         assert!(run(&["--platform", "web", "--from", "d", "--app", "Arena"]).is_err());

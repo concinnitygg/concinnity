@@ -31,7 +31,7 @@ pub(crate) struct CameraTrackStatus {
 }
 
 /// Where a track picked up a subject it had only filmed until then.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize)]
 pub(crate) struct TrackPickup {
     /// Track time of the pick-up, in seconds.
     pub seconds: f32,

@@ -137,8 +137,19 @@ pub(crate) fn select_graphics_api(
 
 /// `cn run` and `cn bench`: run the file `-f` names, compiled in memory and
 /// reloaded as its files change, else cook the project's application and play
-/// its blobs, else play the blobs already in place.
+/// its blobs, else play the blobs already in place. Fails too when a benchmark
+/// could not write its report.
 pub(crate) fn run_app(
+    target: Target<'_>,
+    args: LaunchArgs,
+    preferences: Preferences,
+    tree: &StateTree,
+) -> std::io::Result<()> {
+    play(target, args, preferences, tree)?;
+    concinnity_runtime::report_error().map_or(Ok(()), |e| Err(std::io::Error::other(e)))
+}
+
+fn play(
     target: Target<'_>,
     args: LaunchArgs,
     preferences: Preferences,

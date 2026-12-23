@@ -115,7 +115,7 @@ pub fn best_native_index(modes: &[DisplayMode], want: DisplayMode) -> Option<usi
 ///
 /// This is what the display offers, not what it is running at: a panel the
 /// system holds below its top rate still reports that rate here.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct DisplayRefresh {
     /// The highest refresh rate in Hz.
     pub max_hz: f32,

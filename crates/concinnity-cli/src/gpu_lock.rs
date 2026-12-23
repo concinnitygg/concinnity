@@ -3,7 +3,7 @@
 //!
 //! It is the operating system's lock on a file in the per-user directory, which
 //! goes with the process however that ends. The file stays, and means nothing
-//! by itself. The benchmark scripts look for the same lock before a launch.
+//! by itself.
 
 use std::fs::{File, TryLockError};
 use std::io;

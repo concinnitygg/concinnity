@@ -298,6 +298,15 @@ pub const LAUNCH_FLAGS: &[LaunchFlag] = &[
             "Save the frame SECONDS into the run as FILE under the screenshot directory (repeatable)",
         )
     },
+    LaunchFlag {
+        commands: BENCH,
+        ..valued(
+            "report",
+            "FILE",
+            &[],
+            "Also write what the run's frames cost to FILE as JSON",
+        )
+    },
 ];
 
 /// The flag named `name`, given without its leading `--`.

@@ -15,7 +15,7 @@ use crate::ecs::{Phase, System, SystemEntry, SystemTable, World, boxed};
 use crate::environment::planet::{PlanetSystem, StartBuilder, inline_ground};
 use crate::environment::sky::SkyRotationSystem;
 use crate::environment::water::spray::WaterSpraySystem;
-use crate::frame_report::FrameReportSystem;
+use crate::frame_report::{FrameReportSystem, RunReport};
 use crate::input::system::{InputSystem, PadSource};
 use crate::input::text_field::TextFieldSystem;
 use crate::launch::LaunchRequest;
@@ -77,8 +77,9 @@ pub trait SystemHost: 'static {
         None
     }
 
-    /// Writes a benchmark's frame report.
-    fn report(_text: &str) {}
+    /// Writes a benchmark's frame report, and to the `file` the launch named
+    /// when it named one.
+    fn report(_report: &RunReport, _file: Option<&str>) {}
 }
 
 /// The table entry of each of this crate's systems, over the seams `H` lends.
