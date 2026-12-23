@@ -14,8 +14,9 @@ const PATHS: Record<string, string> = {
   tools: "M8 2l6 3v6l-6 3-6-3V5zM2 5l6 3 6-3M8 8v6",
   // A plus.
   new: "M8 3v10M3 8h10",
-  // A question mark in a ring.
-  help: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM6.3 6.3a1.8 1.8 0 1 1 2.6 1.6c-.6.3-.9.7-.9 1.3M8 11.3v.1",
+  // A cog.
+  settings:
+    "M6.9 3.4L7.1 1.8L8.9 1.8L9.1 3.4L10.5 4L11.7 2.9L13.1 4.3L12 5.5L12.6 6.9L14.2 7.1L14.2 8.9L12.6 9.1L12 10.5L13.1 11.7L11.7 13.1L10.5 12L9.1 12.6L8.9 14.2L7.1 14.2L6.9 12.6L5.5 12L4.3 13.1L2.9 11.7L4 10.5L3.4 9.1L1.8 8.9L1.8 7.1L3.4 6.9L4 5.5L2.9 4.3L4.3 2.9L5.5 4zM8 10a2 2 0 1 0 0-4a2 2 0 0 0 0 4z",
   // Three bars.
   menu: "M2.5 4.5h11M2.5 8h11M2.5 11.5h11",
   // A screen on a stand.
