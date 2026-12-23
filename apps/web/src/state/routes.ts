@@ -1,7 +1,9 @@
-// The page's addresses: the home page, an application's own, and the settings
+// The page's addresses: the home page, the one a new application is asked for
+// on, an application's own, and the settings
 // dialog, with a tab's under it.
 
 export const HOME = "/";
+export const NEW = "/new";
 export const SETTINGS = "/settings";
 
 // The settings tabs the page links to: the agent's, which the server declares,

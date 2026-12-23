@@ -1,21 +1,22 @@
-// An application's own page: its picture, large, beside its name, how its
-// session goes and the buttons that play, restart, stop and change it, then
-// its own latest prompt, or the one going on now: its tasks while it runs, its
-// question to answer, and once it ends what it changed, with its Undo. Change
-// opens the prompt in a dialog over the page. A session on another
-// application is shown over these, to be stopped.
+// An application's own page: the prompt going on now, with its agents, or its
+// own latest and how that ended, with the application itself: its picture,
+// large, beside its name, how its session goes and the buttons that play,
+// restart and stop it. The prompt that changes it is at the bottom of the page.
+// A session on another application is shown over these, to be stopped.
 
 import { useEffect, useRef } from "react";
 import { AppMenu } from "../components/AppMenu";
 import { CappedChip } from "../components/CappedChip";
+import { EarlierRuns } from "../components/EarlierRuns";
 import { Picture } from "../components/Picture";
 import { RunSection } from "../components/RunSection";
 import { RestartButton, StartButton, StopButton } from "../components/SessionButtons";
 import { SessionNotices } from "../components/SessionNotices";
 import { SessionPanel } from "../components/SessionPanel";
-import { askingAgent, isLive, shownRunOf } from "../state/agent";
+import { askingAgent, isLive, type RunView } from "../state/agent";
 import type { App } from "../state/apps";
 import type { Folder } from "../state/folders";
+import { appPath } from "../state/routes";
 import { baseName } from "../utils";
 import type { Prompt } from "./usePrompt";
 import { appState, type SessionControl } from "./useSession";
@@ -23,16 +24,25 @@ import { appState, type SessionControl } from "./useSession";
 export function AppView({
   folder,
   app,
+  run,
+  earlier,
   apps,
   picture,
   on,
   control,
   prompt,
-  onPrompt,
+  onRetried,
+  onLeft,
   onChanged,
 }: {
   folder: Folder;
-  app: App;
+  // Null while the folder does not list it, as when its prompt only started or
+  // left nothing.
+  app: App | null;
+  // The prompt the page shows, if any, and those about the application before
+  // it.
+  run: RunView | null;
+  earlier: RunView[];
   // The folder's applications, this one among them.
   apps: App[];
   // Its picture, a PNG in base64, if it has one.
@@ -41,69 +51,130 @@ export function AppView({
   on: string | null;
   control: SessionControl;
   prompt: Prompt;
-  // Open the prompt that changes the application.
-  onPrompt: () => void;
+  // Told the prompt was sent again, and the id of its new run.
+  onRetried: (run: string) => void;
+  // Told the prompt is being closed where it is all there is.
+  onLeft: () => void;
   // Told once the application has been archived or trashed.
   onChanged: () => void;
 }) {
-  const state = appState(control, folder.path, app, on);
-  const mine = app.file === on;
-  const run = shownRunOf(prompt.agent.runs, app.file);
   // The prompt going on now may be about another application, which is named.
-  const other = run?.app && run.app !== app.file ? run.app : null;
-  const otherName = other && (apps.find((a) => a.file === other)?.name ?? baseName(other));
-  // A prompt that starts while the page is open, and each question it then
-  // asks, is brought into sight, as a small window may hold it under the
-  // picture. What the page opened with, once the runs are read, is left
-  // where it is.
+  const other = app && run?.app && run.app !== app.file ? run.app : null;
+  // A question asked while the page is open is brought into sight. What the
+  // page opened with, once the runs are read, is left where it is.
   const shown = useRef<HTMLElement>(null);
-  const started = run && isLive(run.state) ? run.id : null;
   const asker = run && askingAgent(run);
   const asking = run && asker?.asked ? `${run.id}\n${asker.id}\n${asker.asked.question}` : null;
   const { known } = prompt.agent;
-  const seen = useRef<{ started: string | null; asking: string | null } | null>(null);
+  const seen = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     if (!known) return;
     const had = seen.current;
-    seen.current = { started, asking };
-    if (!had) return;
-    const fresh = (started !== null && started !== had.started) || (asking !== null && asking !== had.asking);
-    if (fresh) shown.current?.scrollIntoView({ block: "nearest" });
-  }, [known, started, asking]);
+    seen.current = asking;
+    if (had !== undefined && asking !== null && asking !== had) shown.current?.scrollIntoView({ block: "start" });
+  }, [known, asking]);
 
+  // One still being made has nothing to show or play yet.
+  const making = run !== null && isLive(run.state) && run.new_app !== undefined && !other;
+  const head = app && !making && (
+    <AppHead
+      folder={folder}
+      app={app}
+      run={other ? null : run}
+      apps={apps}
+      picture={picture}
+      on={on}
+      control={control}
+      onChanged={onChanged}
+    />
+  );
   return (
-    <div className="stage">
+    <div className="stage is-app">
       <SessionNotices session={control.session} failed={control.failed} />
-      {!mine && <SessionPanel control={control} />}
-      <article className={`appview is-${state.phase}`} aria-label={app.name}>
-        <div className="appview-art" aria-hidden="true">
-          <Picture shot={picture} />
-        </div>
-        <div className="appview-side">
-          <h1 title={app.name}>{app.name}</h1>
-          <p className="appview-caption" role="status">
-            {state.says}
-          </p>
-          {state.open && <CappedChip control={control} />}
-          <div className="appview-controls">
-            <StartButton control={control} folder={folder.path} app={app} apps={apps} state={state} />
-            <RestartButton control={control} mine={state.open} />
-            <StopButton control={control} mine={state.open} />
-            <button type="button" aria-haspopup="dialog" onClick={onPrompt}>
-              Change...
-            </button>
-            <AppMenu
-              folder={folder.path}
-              app={app}
-              phase={state.phase}
-              startBlocked={state.blocked}
-              onMeasure={() => void control.start(folder.path, app, apps, "bench")}
-              onChanged={onChanged}
-            />
+      {(!head || app.file !== on) && <SessionPanel control={control} />}
+      {run ? (
+        <RunSection
+          key={run.id}
+          ref={shown}
+          prompt={prompt}
+          run={run}
+          about={
+            other && <a href={appPath(folder.id, other)}>{apps.find((a) => a.file === other)?.name ?? baseName(other)}</a>
+          }
+          earlier={earlier}
+          onRetried={onRetried}
+          onDismissed={app ? undefined : onLeft}
+        >
+          {head}
+        </RunSection>
+      ) : (
+        <div className="run">
+          <div className="run-box">
+            {head}
+            <EarlierRuns runs={earlier} />
           </div>
         </div>
-      </article>
-      {run && <RunSection ref={shown} prompt={prompt} run={run} about={otherName} />}
+      )}
     </div>
   );
+}
+
+// The application itself: its picture, its name and what drives its session.
+function AppHead({
+  folder,
+  app,
+  run,
+  apps,
+  picture,
+  on,
+  control,
+  onChanged,
+}: {
+  folder: Folder;
+  app: App;
+  // The prompt about it that the page shows, or null.
+  run: RunView | null;
+  apps: App[];
+  picture: string | undefined;
+  on: string | null;
+  control: SessionControl;
+  onChanged: () => void;
+}) {
+  const state = appState(control, folder.path, app, on);
+  return (
+    <article className={`appview is-${state.phase}`} aria-label={app.name}>
+      <div className="appview-art" aria-hidden="true">
+        <Picture shot={picture} />
+      </div>
+      <div className="appview-side">
+        <h1 title={app.name}>{app.name}</h1>
+        <p className="appview-caption" role="status">
+          {state.says ?? (run && outcome(run))}
+        </p>
+        {state.open && <CappedChip control={control} />}
+        <div className="appview-controls">
+          <StartButton control={control} folder={folder.path} app={app} apps={apps} state={state} />
+          <RestartButton control={control} mine={state.open} />
+          <StopButton control={control} mine={state.open} />
+          <AppMenu
+            folder={folder.path}
+            app={app}
+            phase={state.phase}
+            startBlocked={state.blocked}
+            onMeasure={() => void control.start(folder.path, app, apps, "bench")}
+            onChanged={onChanged}
+          />
+        </div>
+      </div>
+    </article>
+  );
+}
+
+// What a prompt that ended left of the application, or null when it left it as
+// it was.
+function outcome(run: RunView): string | null {
+  if (run.files.length === 0) return null;
+  if (run.state === "stopped") return "Stopped before it was finished. What was done so far is kept.";
+  if (run.state !== "done") return null;
+  return run.new_app === undefined ? "Your change is in." : "Your app is ready to play.";
 }

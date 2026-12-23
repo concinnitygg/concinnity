@@ -1,0 +1,80 @@
+// A run's agents as the page draws them: a card for each at work, the tasks
+// that wait, those that are over, and what is said of them all.
+
+import { isLive, stateLabel, type RunView, type TaskView } from "./agent";
+
+export interface Crew {
+  // The agent that plans the tasks, while it does.
+  planner: TaskView | null;
+  // The tasks with a card: each one running, and one that just failed until
+  // the rest is planned again.
+  cards: TaskView[];
+  waiting: TaskView[];
+  // The tasks that ended, in a line each.
+  over: TaskView[];
+  // The tasks that count toward the whole: not those skipped, nor a failed one
+  // a later plan makes up for.
+  counted: TaskView[];
+}
+
+export function crewOf(run: RunView): Crew {
+  const tasks = run.tasks ?? [];
+  const planner = run.coordinator && isLive(run.coordinator.state) ? run.coordinator : null;
+  const newest = Math.max(0, ...tasks.map((task) => task.plan ?? 0));
+  const fresh = (task: TaskView) =>
+    task.state === "failed" && !planner && isLive(run.state) && (task.plan ?? 0) === newest;
+  const madeUp = (task: TaskView) => task.state === "failed" && isLive(run.state) && !fresh(task);
+  const cards = tasks.filter((task) => isLive(task.state) || fresh(task));
+  return {
+    planner,
+    cards,
+    waiting: tasks.filter((task) => task.state === "pending"),
+    over: tasks.filter((task) => !cards.includes(task) && task.state !== "pending" && task.state !== "skipped"),
+    counted: tasks.filter((task) => task.state !== "skipped" && !madeUp(task)),
+  };
+}
+
+// `n` of `one`: "1 agent", "2 agents".
+export function plural(n: number, one: string): string {
+  return `${n} ${one}${n === 1 ? "" : "s"}`;
+}
+
+// What a run going on says of its agents: how many work, and how far they are.
+export function headline(run: RunView, crew: Crew): { says: string; rest: string } {
+  const { planner, cards, counted } = crew;
+  if (planner) {
+    const again = (run.tasks?.length ?? 0) > 0;
+    const asks = planner.state === "asking";
+    return {
+      says: asks ? "Waiting for your answer" : again ? "Planning again" : "Planning the work",
+      rest: again
+        ? "A task didn't work, so its part is being planned another way"
+        : "One agent reads the request and splits it into tasks",
+    };
+  }
+  const working = cards.filter((task) => isLive(task.state) && task.state !== "asking").length;
+  const asking = cards.some((task) => task.state === "asking");
+  const failed = counted.filter((task) => task.state === "failed").length;
+  const done = `${counted.filter((task) => task.state === "done").length} of ${plural(counted.length, "task")} done`;
+  return {
+    says: working > 0 ? `${plural(working, "agent")} working` : asking ? "Waiting for your answer" : stateLabel(run.state),
+    rest: counted.length === 0 ? "" : failed > 0 ? `${done}, ${failed} didn't work` : done,
+  };
+}
+
+// The places the cards are in, by task id or null for a free one, now that
+// `ids` have a card and `places` agents may run at once. A card stays in its
+// place while it lasts, and a new one takes the first that is free. The same
+// array when nothing changed.
+export function seated(had: (string | null)[], ids: string[], places: number): (string | null)[] {
+  const next = had.map((id) => (id !== null && ids.includes(id) ? id : null));
+  for (const id of ids) {
+    if (next.includes(id)) continue;
+    const free = next.indexOf(null);
+    if (free < 0) next.push(id);
+    else next[free] = id;
+  }
+  while (next.length < places) next.push(null);
+  while (next.length > places && next[next.length - 1] === null) next.pop();
+  return next.length === had.length && next.every((id, i) => id === had[i]) ? had : next;
+}

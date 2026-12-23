@@ -1,0 +1,176 @@
+/* What a new application can start from, over the prompt for it. */
+
+.wizard {
+  position: relative;
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: 100%;
+  max-width: 760px;
+}
+
+.wizard h2 {
+  font-size: 22px;
+}
+
+.wizard-kinds {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.wizard-kind {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 104px;
+  padding: 14px;
+  border-color: var(--border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  line-height: 1.3;
+  text-align: left;
+}
+
+.wizard-kind[aria-pressed="true"],
+.wizard-kind:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.wizard-kind svg,
+.wizard-kind-picked svg {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  color: var(--accent-bright);
+}
+
+.wizard-chosen {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.wizard-chosen + p {
+  margin-top: -12px;
+}
+
+/* The kind picked, which goes back to them all. */
+.wizard-kind-picked {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 6px 14px 6px 11px;
+  border-color: var(--accent);
+  border-radius: 12px;
+  background: var(--accent-soft);
+}
+
+.wizard-kind-picked svg {
+  width: 20px;
+  height: 20px;
+}
+
+.wizard-kind-picked small {
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.wizard-group {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: 6px 14px;
+  align-items: start;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.wizard-group + .wizard-group {
+  margin-top: -6px;
+}
+
+.wizard-group h3 {
+  padding-top: 7px;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.wizard-group h3 small {
+  display: block;
+  color: var(--text-faint);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.wizard-modifiers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wizard-modifier {
+  min-height: 36px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: none;
+  color: var(--text-dim);
+  font-weight: 400;
+}
+
+.wizard-modifier:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: none;
+  color: var(--text);
+}
+
+.wizard-modifier[aria-pressed="true"],
+.wizard-modifier[aria-pressed="true"]:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+@container view (max-width: 700px) {
+  .wizard-kinds {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  }
+
+  .wizard-kind {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    min-height: 60px;
+    padding: 10px 12px;
+  }
+
+  .wizard-chosen {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .wizard-chosen + p {
+    margin-top: -8px;
+  }
+
+  .wizard-group {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wizard-group h3 {
+    padding: 0;
+  }
+
+  .wizard-group h3 small {
+    display: inline;
+    margin-left: 6px;
+  }
+}

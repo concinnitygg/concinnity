@@ -1,13 +1,13 @@
 // What was typed into a prompt bar and not sent, kept by what the bar was
-// about, so closing a dialog by a slip or leaving a page loses nothing. A
-// prompt for a new application keeps what was picked for it too.
+// about, so leaving a page loses nothing. A prompt for a new application keeps
+// what was picked for it too.
 
 export interface Draft {
   text: string;
   // The label of the starter picked, for a new application.
   starter?: string;
-  // The extras picked with it.
-  extras?: string[];
+  // The labels of the modifiers picked with it.
+  modifiers?: string[];
   // Those of them added to the end of the text as they are, when the text
   // was the person's own by then.
   added?: string[];
@@ -30,7 +30,7 @@ export function draftKey(folder: string | null, file?: string): string {
 // the one there away.
 export function withDraft(drafts: Drafts, key: string, draft: Draft | null): Drafts {
   const { [key]: had, ...rest } = drafts;
-  const empty = draft?.text === "" && draft.starter === undefined && draft.extras === undefined;
+  const empty = draft?.text === "" && draft.starter === undefined && draft.modifiers === undefined;
   if (draft === null || empty) {
     return had === undefined ? drafts : rest;
   }
