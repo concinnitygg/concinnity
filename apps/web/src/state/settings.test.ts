@@ -47,7 +47,7 @@ describe("standingOf", () => {
 describe("heldNote", () => {
   it("says what a limit the project would raise stays at", () => {
     const values = { limit_fps: 120, job_threads: 2 };
-    const described = { path: null, tabs: [], fields: [], values, overridden: [], held: { limit_fps: 240 }, ignored: null };
+    const described = { path: null, shown: null, tabs: [], fields: [], values, overridden: [], held: { limit_fps: 240 }, ignored: null };
     expect(heldNote(described, "limit_fps")).toContain("so 120 is used");
     expect(heldNote(described, "job_threads")).toBeNull();
   });

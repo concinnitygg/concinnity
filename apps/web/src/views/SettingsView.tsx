@@ -97,7 +97,7 @@ export function SettingsView({
       <div className="settings-main">
         <header className="settings-head">
           <h2>{tabs.find(({ id }) => id === tab)?.title}</h2>
-          {form && <ScopePicker scope={scope} folders={folders} path={described?.path ?? null} onScope={setAsked} />}
+          {form && <ScopePicker scope={scope} folders={folders} path={described?.path ?? null} shown={described?.shown ?? null} onScope={setAsked} />}
         </header>
         {form && failed && <p className="notice notice-error">{failed}</p>}
         {form && described?.ignored && <p className="notice notice-warn">{described.ignored}</p>}
@@ -135,11 +135,13 @@ function ScopePicker({
   scope,
   folders,
   path,
+  shown,
   onScope,
 }: {
   scope: string;
   folders: Folder[];
   path: string | null;
+  shown: string | null;
   onScope: (scope: string) => void;
 }) {
   // A folder is named whole when another has the same name.
@@ -158,7 +160,7 @@ function ScopePicker({
       </select>
       {path && (
         <code className="scope-path" title={path}>
-          {path}
+          {shown ?? path}
         </code>
       )}
     </div>

@@ -235,6 +235,7 @@ fn described(path: Option<&Path>, settings: &ToolSettings, project: bool) -> Val
     });
     json!({
         "path": path.map(Path::to_string_lossy),
+        "shown": path.map(|path| crate::per_user::shown(path).to_string_lossy().into_owned()),
         "tabs": tabs,
         "fields": FIELDS
             .iter()
