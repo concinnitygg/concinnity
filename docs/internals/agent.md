@@ -87,10 +87,12 @@ application asked for.
    an outline of the project (`outline.rs`): each application, each area, and
    per file its entries by type and its `$id`s, capped at 200 files and 400
    ids. The outline saves the reads it would otherwise make.
-2. The coordinator reads what it needs and calls `plan` once, or `ask`s the
-   user first. A plan with no tasks carries an `answer`, which ends the prompt
-   done with that answer as its summary. A turn that ends with neither a plan
-   nor a question fails the prompt, with what the coordinator said as why.
+2. The coordinator picks each task's reference pages from the list of topics,
+   opening one only when the plan depends on it, and calls `plan` once, or
+   `ask`s the user first. A plan with no tasks carries an `answer`, which ends
+   the prompt done with that answer as its summary. A turn that ends with
+   neither a plan nor a question fails the prompt, with what the coordinator
+   said as why.
 3. The coordinator ends once its plan is in. The server runs the plan's tasks,
    each with a fresh **worker** (below): each task starts once the tasks its
    `after` names are done and a worker is free, so tasks with nothing between
@@ -211,7 +213,8 @@ write. A write is allowed only when `scope` allows the file (a `.jsonl` file,
 or a story `.md` an application names, in the assets folder and never a hidden
 entry) and the task's claim covers it. A refusal says why
 and names `claim`, and shows as a step. The coordinator is refused every write.
-Reads never ask.
+Reads in the assets folder never ask. Claude Code itself refuses one outside it,
+which shows as skipped, as nothing is lost by it.
 
 A task's files are the writes the server let through, plus the files it made
 for its new areas. A write the agent only tried is not the task's, so a user's

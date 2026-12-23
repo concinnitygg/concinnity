@@ -37,7 +37,8 @@ pub struct CameraShot {
     pub view_distance: Option<f32>,
     /// World-space camera position.
     pub position: [f32; 3],
-    /// Yaw rotation in radians (Y-axis, applied first).
+    /// Yaw rotation in radians (Y-axis, applied first). `0` looks toward -Z,
+    /// and a positive yaw turns left from there, toward -X.
     pub yaw: f32,
     /// Pitch rotation in radians (X-axis, applied second).
     pub pitch: f32,

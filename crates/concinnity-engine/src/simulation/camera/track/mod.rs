@@ -136,7 +136,7 @@ pub struct CameraTravel {
 #[serde(default)]
 pub struct CameraTurn {
     /// Heading the turn ends at, in degrees, or unset to hold the current one.
-    /// `0` looks toward -Z.
+    /// `0` looks toward -Z, and `90` looks left from there, toward -X.
     pub yaw_deg: Option<f32>,
     /// Elevation the turn ends at, in degrees, or unset to hold the current
     /// one. Positive looks up.

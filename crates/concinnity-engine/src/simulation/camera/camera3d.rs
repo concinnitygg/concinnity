@@ -180,7 +180,8 @@ pub struct Camera3DArgs {
     /// Initial eye position in world space [x, y, z].
     #[asset(default = [0.0, 1.7, 0.0])]
     pub position: [f32; 3],
-    /// Initial yaw in radians (0 = looking toward -Z).
+    /// Initial yaw in radians. `0` looks toward -Z, and a positive yaw turns
+    /// left from there, toward -X, as a [`Prop`](#prop)'s yaw does.
     pub yaw: f32,
     /// Initial pitch in radians.
     pub pitch: f32,
