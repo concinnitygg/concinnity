@@ -13,6 +13,8 @@ export interface Apps {
   archived: ArchivedApp[];
   // Whether the folder's own applications are known: a read of them answered.
   known: boolean;
+  // Whether a read of them has answered or failed.
+  tried: boolean;
   reread: () => void;
 }
 
@@ -43,7 +45,7 @@ export function useApps(folder: string | null): Apps {
     Promise.all([rpc<App[]>("apps/list", { folder }), rpc<ArchivedApp[]>("apps/archived", { folder })]).then(
       ([apps, archived]) => current && setRead({ folder, apps, archived, ok: true }),
       // The cards stay as they were; the next read asks again.
-      () => current && setRead((kept) => kept ?? { folder, apps: [], archived: [], ok: false }),
+      () => current && setRead((kept) => (kept?.folder === folder ? kept : { folder, apps: [], archived: [], ok: false })),
     );
     return () => {
       current = false;
@@ -54,6 +56,7 @@ export function useApps(folder: string | null): Apps {
     apps: read && read.folder === folder ? read.apps : NO_APPS,
     archived: read && read.folder === folder ? read.archived : NO_ARCHIVED,
     known: read?.folder === folder && read.ok,
+    tried: read?.folder === folder,
     reread,
   };
 }

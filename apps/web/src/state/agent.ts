@@ -210,12 +210,14 @@ export function pickedProvider(status: AgentStatus | null, picked: string | null
 // Runs by their id.
 export type Runs = Record<string, RunView>;
 
-// `runs` with each of `views` folded in where it is newer.
-export function foldRuns(runs: Runs, views: RunView[]): Runs {
+// `runs` with each of `views` folded in where it is newer. One `read` from
+// `agent/status` also replaces a copy of its own revision, as what changed since
+// a run is told there alone and raises no revision.
+export function foldRuns(runs: Runs, views: RunView[], read = false): Runs {
   let next = runs;
   for (const view of views) {
     const kept = next[view.id];
-    if (kept && kept.rev >= view.rev) continue;
+    if (kept && (read ? kept.rev > view.rev : kept.rev >= view.rev)) continue;
     if (next === runs) next = { ...runs };
     next[view.id] = view;
   }
@@ -297,11 +299,31 @@ export function worthShowing(run: RunView): boolean {
   return !(run.state === "stopped" || run.state === "undone") || run.undoable;
 }
 
-// The run the page shows of `runs`, a folder's with the newest first: the
-// latest, when it is worth showing.
-export function shownRun(runs: RunView[]): RunView | null {
+// Whether `run` started an application and took it away again, having kept
+// nothing: all it leaves is what it said.
+function tookBack(run: RunView): boolean {
+  const kept = run.state !== "undone" && (run.undoable || run.files.length > 0);
+  return run.new_app !== undefined && !kept;
+}
+
+// Whether `run` left nothing to show or do: it ended, the application it was
+// about is not among the files `had`, and the server says its undo would be
+// refused. One that failed still says why and can be tried again, and one that
+// took its application back may have answered a question.
+function outlived(run: RunView, had: string[]): boolean {
+  if (isLive(run.state) || run.state === "failed" || !run.app || had.includes(run.app)) return false;
+  if (tookBack(run)) return false;
+  return !run.undoable || (run.changed_since ?? []).length > 0;
+}
+
+// The run the home page shows of `runs`, a folder's with the newest first: the
+// latest, when it is worth showing and has not outlived its application. `had`
+// is the files of the folder's applications and its archive's, or null until
+// they are known.
+export function shownRun(runs: RunView[], had: string[] | null): RunView | null {
   const latest = runs[0];
-  return latest && worthShowing(latest) ? latest : null;
+  if (!latest || !worthShowing(latest)) return null;
+  return had && outlived(latest, had) ? null : latest;
 }
 
 // The run the page of the application in `file` shows of `runs`, a folder's
@@ -328,8 +350,7 @@ export function ownRunOf(runs: RunView[], file: string): RunView | null {
 export function goneRunOf(runs: RunView[], file: string): RunView | null {
   const own = ownRunOf(runs, file);
   if (!own || isLive(own.state)) return own;
-  const kept = own.state !== "undone" && (own.undoable || own.files.length > 0);
-  return own.new_app !== undefined && !kept ? own : null;
+  return tookBack(own) ? own : null;
 }
 
 // How many of an application's earlier prompts its page lists.

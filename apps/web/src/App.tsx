@@ -17,7 +17,7 @@ import { StatusBar } from "./components/StatusBar";
 import { TabIcon } from "./components/TabIcon";
 import { setSettings } from "./api/client";
 import { earlierRuns, goneRunOf, isLive, ownRunOf, shownRun, shownRunOf } from "./state/agent";
-import { onOf, phaseOf } from "./state/apps";
+import { onOf, phaseOf, placesKey } from "./state/apps";
 import { useFeed } from "./state/context";
 import { draftKey, withDraft, withoutGone, type Draft, type Drafts } from "./state/drafts";
 import { FeedProvider } from "./state/FeedProvider";
@@ -78,7 +78,7 @@ function Shell() {
   const draft = (key: string, to: Draft | null) => setDrafts((drafts) => withDraft(drafts, key, to));
   if (!settings && path !== under) setUnder(path);
   const control = useSession();
-  const agents = useAgentStatus(at, settings);
+  const agents = useAgentStatus(at, settings, listed.known ? placesKey(listed.apps, listed.archived) : null);
   // The setup: asked for at a step, or open by itself, on the first step
   // still to do, while one is and the person has not asked never to see it.
   // Once open it stays until it is closed, whatever gets done meanwhile, and
@@ -147,9 +147,12 @@ function Shell() {
   // Whether apps have nowhere to be kept: no folder is open, or the open one
   // is no place for them, for the reason the server gives.
   const homeless = server !== null && !appsFolder(folder, server.unfit);
+  // The run the home page shows, once the folder's applications and runs were
+  // both asked for, so one that is not to be shown does not show a moment.
+  const latest = listed.tried && agents.tried ? shownRun(prompt.agent.runs, listed.known ? had : null) : null;
   // A folder with no application and no run to show has, for its home page,
   // the one a new application is asked for on.
-  const empty = listed.known && listed.apps.length === 0 && !shownRun(prompt.agent.runs) && !homeless;
+  const empty = listed.known && listed.apps.length === 0 && !latest && !homeless;
   const making = page === NEW || (!route && !missing && folder !== null && empty);
   const starting = drafts[draftKey(at)];
   // What the prompt at the bottom is about, if the page has one.
@@ -254,6 +257,7 @@ function Shell() {
                 on={on}
                 control={control}
                 prompt={prompt}
+                run={latest}
                 onNew={askNew}
                 onPrompt={(app) => folder && askFor(appPath(folder.id, app.file), draftKey(at, app.file))}
                 homeless={homeless}

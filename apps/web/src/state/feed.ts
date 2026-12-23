@@ -150,7 +150,7 @@ export type Action =
   // What the page's read numbered `read` gave, begun after the feed reached
   // `rev`.
   | { type: "known"; rev: number; read: number; patch: Patch }
-  // Runs `agent/status` read, folded in where newer.
+  // Runs `agent/status` read, folded in where not older.
   | { type: "runs"; runs: RunView[] };
 
 export function reduce(state: FeedState, action: Action): FeedState {
@@ -162,7 +162,7 @@ export function reduce(state: FeedState, action: Action): FeedState {
     case "event":
       return apply(state, action.event);
     case "runs": {
-      const runs = foldRuns(state.runs, action.runs);
+      const runs = foldRuns(state.runs, action.runs, true);
       return runs === state.runs ? state : { ...state, runs };
     }
   }
