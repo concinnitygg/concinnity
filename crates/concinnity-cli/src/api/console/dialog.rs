@@ -174,10 +174,11 @@ fn answer(exit: Exit, stdout: &str, stderr: &str, cancelled: Option<i32>) -> Pic
 
 #[cfg(target_os = "macos")]
 fn tools() -> Vec<Tool> {
-    // Cancel is error -128, answered here with nothing.
+    // Cancel is error -128, answered here with nothing. The dialog floats over
+    // other windows without `activate`, which `osascript` only times out on
+    // after two seconds.
     let script = [
         "try".to_string(),
-        "tell me to activate".to_string(),
         format!("return POSIX path of (choose folder with prompt \"{PROMPT}\")"),
         "on error number -128".to_string(),
         "return \"\"".to_string(),
