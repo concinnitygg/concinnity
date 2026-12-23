@@ -163,15 +163,32 @@ describe("placesKey", () => {
 
 describe("workOf", () => {
   const run = (change: object) =>
-    ({ id: "1", folder: "/work", state: "working", files: [{ path: ARENA.file }], ...change }) as unknown as RunView;
+    ({ id: "1", folder: "/work", state: "working", files: [{ path: "arena.jsonl" }], ...change }) as unknown as RunView;
 
   it("marks what an open session runs and what a live prompt has changed", () => {
     const session = { open: true, project: "/work", app: "Garden" };
-    const work = workOf(session, { a: run({ files: [{ path: ARENA.file }, { path: "notes.md" }] }) }, "/work", APPS);
+    const work = workOf(session, { a: run({ files: [{ path: "arena.jsonl" }, { path: "notes.md" }] }) }, "/work", APPS);
     expect([...work]).toEqual([
       [ARENA.file, "changing"],
       [GARDEN.file, "running"],
     ]);
+  });
+
+  it("marks what a live prompt is about before it has changed a file", () => {
+    const work = workOf(null, { a: run({ app: ARENA.file, files: [] }) }, "/work", APPS);
+    expect([...work]).toEqual([[ARENA.file, "changing"]]);
+  });
+
+  it("marks what a task holds while it works, and not once it is over", () => {
+    const task = (state: string) => ({ id: "1.1", state, claim: { areas: [], files: ["arena.jsonl"] } });
+    const work = (state: string) => workOf(null, { a: run({ app: GARDEN.file, files: [], tasks: [task(state)] }) }, "/work", APPS);
+    expect([...work("working").keys()].sort()).toEqual([ARENA.file, GARDEN.file]);
+    expect([...work("failed").keys()]).toEqual([GARDEN.file]);
+  });
+
+  it("leaves out an area's file of an application's name", () => {
+    const runs = { a: run({ files: [{ path: "areas/arena/arena.jsonl" }] }) };
+    expect(workOf(null, runs, "/work", APPS).size).toBe(0);
   });
 
   it("leaves out an ended session, a finished prompt and another folder's", () => {
