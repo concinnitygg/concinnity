@@ -160,6 +160,8 @@ pub(crate) struct LockedTextureSource {
     pub source: String,
     /// Index of the image within the source document.
     pub image_index: u32,
+    /// Whether the image's RGB is sRGB-encoded.
+    pub srgb: bool,
 }
 
 /// A mesh resource's re-import inputs as recorded in the lock file.
@@ -915,6 +917,7 @@ mod tests {
                     texture_source: Some(LockedTextureSource {
                         source: "wall.png".to_string(),
                         image_index: 2,
+                        srgb: true,
                     }),
                     ..Default::default()
                 },
@@ -957,6 +960,7 @@ mod tests {
         let tex = back.resources[1].texture_source.as_ref().unwrap();
         assert_eq!(tex.source, "wall.png");
         assert_eq!(tex.image_index, 2);
+        assert!(tex.srgb);
         assert_eq!(back.shadowed[0].name, "bistro_mat_wood");
     }
 

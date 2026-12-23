@@ -71,14 +71,35 @@ fn an_unknown_transition_waits_on_everything() {
 #[test]
 fn each_cooked_format_has_its_vulkan_format() {
     let cases = [
-        (TextureFormat::Rgba8, vk::Format::R8G8B8A8_UNORM),
-        (TextureFormat::Bc1, vk::Format::BC1_RGBA_UNORM_BLOCK),
-        (TextureFormat::Bc3, vk::Format::BC3_UNORM_BLOCK),
-        (TextureFormat::Bc5, vk::Format::BC5_UNORM_BLOCK),
-        (TextureFormat::Bc7, vk::Format::BC7_UNORM_BLOCK),
+        (
+            TextureFormat::Rgba8,
+            vk::Format::R8G8B8A8_UNORM,
+            vk::Format::R8G8B8A8_SRGB,
+        ),
+        (
+            TextureFormat::Bc1,
+            vk::Format::BC1_RGBA_UNORM_BLOCK,
+            vk::Format::BC1_RGBA_SRGB_BLOCK,
+        ),
+        (
+            TextureFormat::Bc3,
+            vk::Format::BC3_UNORM_BLOCK,
+            vk::Format::BC3_SRGB_BLOCK,
+        ),
+        (
+            TextureFormat::Bc5,
+            vk::Format::BC5_UNORM_BLOCK,
+            vk::Format::BC5_UNORM_BLOCK,
+        ),
+        (
+            TextureFormat::Bc7,
+            vk::Format::BC7_UNORM_BLOCK,
+            vk::Format::BC7_SRGB_BLOCK,
+        ),
     ];
-    for (cooked, format) in cases {
-        assert_eq!(vk_texture_format(cooked), format, "{cooked:?}");
+    for (cooked, linear, srgb) in cases {
+        assert_eq!(vk_texture_format(cooked, false), linear, "{cooked:?}");
+        assert_eq!(vk_texture_format(cooked, true), srgb, "{cooked:?}");
     }
 }
 

@@ -36,24 +36,33 @@ pub(super) fn upload_texture(
     upload_texture_image(alloc, &image)
 }
 
+// The Metal format of a compiled texture payload, decoding sRGB color as it is
+// sampled where `srgb`. BC5 holds no color.
+fn pixel_format(format: TextureFormat, srgb: bool) -> MTLPixelFormat {
+    match (format, srgb) {
+        (TextureFormat::Rgba8, false) => MTLPixelFormat::RGBA8Unorm,
+        (TextureFormat::Rgba8, true) => MTLPixelFormat::RGBA8Unorm_sRGB,
+        (TextureFormat::Bc1, false) => MTLPixelFormat::BC1_RGBA,
+        (TextureFormat::Bc1, true) => MTLPixelFormat::BC1_RGBA_sRGB,
+        (TextureFormat::Bc3, false) => MTLPixelFormat::BC3_RGBA,
+        (TextureFormat::Bc3, true) => MTLPixelFormat::BC3_RGBA_sRGB,
+        (TextureFormat::Bc5, _) => MTLPixelFormat::BC5_RGUnorm,
+        (TextureFormat::Bc7, false) => MTLPixelFormat::BC7_RGBAUnorm,
+        (TextureFormat::Bc7, true) => MTLPixelFormat::BC7_RGBAUnorm_sRGB,
+    }
+}
+
 // Upload a decoded texture, one `replaceRegion` per level: RGBA8 or a BC
 // container chain with a block-row stride. Shared storage, so no blit.
 pub(super) fn upload_texture_image(
     alloc: &DeviceAllocator,
     image: &TextureImage,
 ) -> RenderResult<PooledTexture> {
-    let pixel_format = match image.format {
-        TextureFormat::Rgba8 => MTLPixelFormat::RGBA8Unorm,
-        TextureFormat::Bc1 => MTLPixelFormat::BC1_RGBA,
-        TextureFormat::Bc3 => MTLPixelFormat::BC3_RGBA,
-        TextureFormat::Bc5 => MTLPixelFormat::BC5_RGUnorm,
-        TextureFormat::Bc7 => MTLPixelFormat::BC7_RGBAUnorm,
-    };
     image.validate().map_err(RenderError::Other)?;
     let base = &image.mips[0];
 
     let desc = TextureDesc {
-        format: pixel_format,
+        format: pixel_format(image.format, image.srgb),
         width: base.width as usize,
         height: base.height as usize,
         mip_count: image.mips.len(),

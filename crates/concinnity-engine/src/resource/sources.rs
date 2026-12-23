@@ -17,6 +17,8 @@ pub struct TextureSource {
     pub source: String,
     /// Index of the image within the source document.
     pub image_index: u32,
+    /// Whether the image's RGB is sRGB-encoded.
+    pub srgb: bool,
 }
 
 /// Catalog of texture source files, indexed by `TextureHandle`. Graphics init

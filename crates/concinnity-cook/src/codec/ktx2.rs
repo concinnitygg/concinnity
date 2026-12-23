@@ -10,8 +10,8 @@ use concinnity_engine::bake::texture::{TextureFormat, TextureImage, TextureMip};
 use ktx2::{Format, Reader, SupercompressionScheme};
 
 // VkFormat values for the BCn block formats this compiler accepts, matched
-// against `ktx2::Format::value()`. SRGB variants are treated as linear data
-// (the engine has no sRGB sampling distinction).
+// against `ktx2::Format::value()`. SRGB variants read the same as the
+// others: a Texture's `srgb` says how its color is encoded.
 const VK_BC1_RGB_UNORM: u32 = 131;
 const VK_BC1_RGB_SRGB: u32 = 132;
 const VK_BC1_RGBA_UNORM: u32 = 133;
@@ -133,6 +133,7 @@ fn compile_block_format(
     }
     Ok(TextureImage {
         format: tex_format,
+        srgb: false,
         mips,
     })
 }
@@ -206,6 +207,7 @@ fn compile_basis(bytes: &[u8]) -> Result<TextureImage, String> {
     }
     Ok(TextureImage {
         format: tex_format,
+        srgb: false,
         mips,
     })
 }

@@ -40,10 +40,16 @@ impl Sources<'_> {
     }
 
     /// List the texture read from image `image_index` of `source` as filling
-    /// pool slot `slot`.
-    pub(super) fn track_texture(&mut self, source: &str, image_index: u32, slot: usize) {
+    /// pool slot `slot`, its color sRGB-encoded where `srgb`.
+    pub(super) fn track_texture(
+        &mut self,
+        source: &str,
+        image_index: u32,
+        srgb: bool,
+        slot: usize,
+    ) {
         self.textures
-            .push_texture(source.to_string(), image_index, slot);
+            .push_texture(source.to_string(), image_index, srgb, slot);
     }
 
     /// List the file-backed skinned meshes in `added`.

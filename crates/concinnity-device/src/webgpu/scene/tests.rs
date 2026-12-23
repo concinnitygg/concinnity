@@ -2,6 +2,7 @@ use super::buffers::{RecordFrame, SceneBuffers};
 use super::cull::{COMMAND_BYTES, CullFrame, CullPass, CullPrograms, CullShape, CullViews};
 use super::indirect::draw_slots;
 use concinnity_core::math::SaturatingFrom;
+use concinnity_engine::bake::texture::TextureImage;
 use concinnity_engine::components::ShadowUpdate;
 use concinnity_engine::gfx::frustum::Frustum;
 use concinnity_engine::gfx::mesh_payload::Vertex;
@@ -675,6 +676,7 @@ fn square_at(z: f32, emissive: [f32; 3]) -> DrawObject {
 // What a test scene draws: the square's draws, lit by `lights`.
 struct Shot {
     draws: Vec<DrawObject>,
+    textures: Vec<TextureImage>,
     lights: Vec<GpuLight>,
     spot_shadows: Vec<concinnity_engine::gfx::render_types::SpotShadowData>,
     moved: Option<LightData>,
@@ -696,6 +698,7 @@ impl Shot {
     fn of(draws: Vec<DrawObject>) -> Self {
         Self {
             draws,
+            textures: Vec::new(),
             lights: Vec::new(),
             spot_shadows: Vec::new(),
             moved: None,
@@ -754,7 +757,7 @@ fn rendered(shot: Shot) -> Option<(Vec<u8>, Vec<[u32; 5]>)> {
         &gpu.queue,
         SceneInit {
             scene: &mut scene,
-            textures: &[],
+            textures: &shot.textures,
             light_uniforms: {
                 let mut uniforms = LightUniforms {
                     num_local_lights: i32::saturating_from(shot.lights.len()),
@@ -1012,6 +1015,38 @@ fn a_hidden_world_leaves_the_background_on_gpu() {
     };
     let background = texel(&texels, 0, 0);
     assert_eq!(texel(&texels, SIDE / 2, SIDE / 2), background);
+}
+
+// An sRGB texture shows its color in linear light: mid-gray 128 as the linear
+// 55, which a linear 128 stays clear of.
+#[test]
+fn an_srgb_texture_is_decoded_as_it_is_sampled_on_gpu() {
+    let unlit = |gray: u8, srgb| {
+        let texels = [gray, gray, gray, 255].repeat(512 * 512);
+        let mut draw = square().2;
+        draw.texture_slot = 0;
+        render(Shot {
+            textures: vec![
+                TextureImage::rgba8(512, 512, texels)
+                    .with_srgb(srgb)
+                    .with_mip_chain(),
+            ],
+            mode: ViewMode::Unlit,
+            ..Shot::of(vec![draw])
+        })
+        .map(|t| {
+            let red = texel(&t, SIDE / 2, SIDE / 2);
+            i32::from(u16::from_le_bytes([red[0], red[1]]))
+        })
+    };
+    let (Some(decoded), Some(linear), Some(encoded)) =
+        (unlit(128, true), unlit(55, false), unlit(128, false))
+    else {
+        return;
+    };
+    // Half-float bits, whose steps here are about 0.0001.
+    assert!((decoded - linear).abs() < 8, "{decoded} is not {linear}");
+    assert!((encoded - linear).abs() > 1000, "{encoded} is {linear}");
 }
 
 // A local light in front of the square brightens its middle, and lights it

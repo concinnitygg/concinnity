@@ -7,13 +7,74 @@ use serde_json::{Map, Value};
 // glTF's default `alphaCutoff` when `alphaMode` is MASK and the field is absent.
 const DEFAULT_ALPHA_CUTOFF: f32 = 0.5;
 
-// Bind one texture reference to a Material field, naming the Texture entry the
-// expansion emits per glTF image.
-fn bind(args: &mut Map<String, Value>, field: &str, prefix: &str, texture: &gltf::Texture<'_>) {
-    args.insert(
-        field.to_string(),
-        Value::String(format!("{prefix}_tex_{}", texture.source().index())),
-    );
+// How a file's materials read each of its images, by image index. glTF encodes
+// the base color and emissive textures as sRGB and every other one as linear
+// data.
+pub(super) struct ImageUses(Vec<ImageUse>);
+
+#[derive(Clone, Copy, Default)]
+struct ImageUse {
+    color: bool,
+    data: bool,
+}
+
+impl ImageUses {
+    pub(super) fn of(doc: &gltf::Document) -> Self {
+        let mut uses = vec![ImageUse::default(); doc.images().len()];
+        for mat in doc.materials() {
+            for texture in color_textures(&mat).into_iter().flatten() {
+                uses[texture.texture().source().index()].color = true;
+            }
+            for texture in data_textures(&mat).into_iter().flatten() {
+                uses[texture.source().index()].data = true;
+            }
+        }
+        Self(uses)
+    }
+
+    // The Texture entries image `index` takes: each one's name, and whether it
+    // is sRGB.
+    pub(super) fn textures(
+        &self,
+        prefix: &str,
+        index: usize,
+    ) -> impl Iterator<Item = (String, bool)> {
+        let ImageUse { color, data } = self.0[index];
+        let second = (color && data).then(|| (self.color_name(prefix, index), true));
+        std::iter::once((data_name(prefix, index), color && !data)).chain(second)
+    }
+
+    // The name of the Texture entry that holds image `index` as color.
+    fn color_name(&self, prefix: &str, index: usize) -> String {
+        let name = data_name(prefix, index);
+        if self.0[index].data {
+            format!("{name}_color")
+        } else {
+            name
+        }
+    }
+}
+
+// The name of the Texture entry that holds image `index` as data, or as color
+// where nothing reads it as data.
+fn data_name(prefix: &str, index: usize) -> String {
+    format!("{prefix}_tex_{index}")
+}
+
+fn color_textures<'a>(mat: &gltf::Material<'a>) -> [Option<gltf::texture::Info<'a>>; 2] {
+    [
+        mat.pbr_metallic_roughness().base_color_texture(),
+        mat.emissive_texture(),
+    ]
+}
+
+fn data_textures<'a>(mat: &gltf::Material<'a>) -> [Option<gltf::Texture<'a>>; 2] {
+    [
+        mat.normal_texture().map(|t| t.texture()),
+        mat.pbr_metallic_roughness()
+            .metallic_roughness_texture()
+            .map(|t| t.texture()),
+    ]
 }
 
 // Each texture of the material that is imported, with the UV set it samples.
@@ -45,23 +106,35 @@ pub(super) fn extra_uv_sets(mat: &gltf::Material<'_>) -> Vec<u32> {
     sets
 }
 
-pub(super) fn map_material(prefix: &str, mat: &gltf::Material<'_>) -> Map<String, Value> {
+// The Material args of `mat`, naming the Texture entries `images` gives the
+// file's images.
+pub(super) fn map_material(
+    prefix: &str,
+    mat: &gltf::Material<'_>,
+    images: &ImageUses,
+) -> Map<String, Value> {
     let pbr = mat.pbr_metallic_roughness();
     let mut args = Map::new();
 
-    if let Some(info) = pbr.base_color_texture() {
-        bind(&mut args, "albedo", prefix, &info.texture());
-    }
-    if let Some(info) = mat.normal_texture() {
-        bind(&mut args, "normal_map", prefix, &info.texture());
+    for (field, texture) in ["albedo", "emissive_map"]
+        .into_iter()
+        .zip(color_textures(mat))
+    {
+        if let Some(info) = texture {
+            let index = info.texture().source().index();
+            args.insert(field.into(), images.color_name(prefix, index).into());
+        }
     }
     // glTF packs metallic-roughness as G = roughness, B = metalness, exactly the
     // channels `Material::orm_map` reads.
-    if let Some(info) = pbr.metallic_roughness_texture() {
-        bind(&mut args, "orm_map", prefix, &info.texture());
-    }
-    if let Some(info) = mat.emissive_texture() {
-        bind(&mut args, "emissive_map", prefix, &info.texture());
+    for (field, texture) in ["normal_map", "orm_map"]
+        .into_iter()
+        .zip(data_textures(mat))
+    {
+        if let Some(texture) = texture {
+            let index = texture.source().index();
+            args.insert(field.into(), data_name(prefix, index).into());
+        }
     }
 
     let base_color = pbr.base_color_factor();
@@ -117,7 +190,7 @@ mod tests {
     fn map_first(materials: &str) -> Map<String, Value> {
         let doc = material_doc(materials);
         let mat = doc.document.materials().next().expect("one material");
-        map_material("scn", &mat)
+        map_material("scn", &mat, &ImageUses::of(&doc.document))
     }
 
     #[test]

@@ -9,4 +9,5 @@ pub(crate) mod hdr;
 /// KTX2 container decode: `BCn` block passthrough + Basis Universal (ETC1S / UASTC)
 /// transcode into the tagged compressed texture payload. Build-only.
 pub(crate) mod ktx2;
+pub(crate) mod srgb;
 pub(crate) mod tga;

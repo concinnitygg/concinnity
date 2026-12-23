@@ -469,15 +469,23 @@ pub(super) struct TextureLevel<'a> {
 }
 
 // Vulkan equivalent of a compiled texture payload format. The BC formats need
-// the `textureCompressionBC` device feature, enabled in `vulkan::device`.
-fn vk_texture_format(format: concinnity_engine::bake::texture::TextureFormat) -> vk::Format {
+// the `textureCompressionBC` device feature, enabled in `vulkan::device`. sRGB
+// color is decoded as it is sampled where `srgb`; BC5 holds no color.
+fn vk_texture_format(
+    format: concinnity_engine::bake::texture::TextureFormat,
+    srgb: bool,
+) -> vk::Format {
     use concinnity_engine::bake::texture::TextureFormat;
-    match format {
-        TextureFormat::Rgba8 => vk::Format::R8G8B8A8_UNORM,
-        TextureFormat::Bc1 => vk::Format::BC1_RGBA_UNORM_BLOCK,
-        TextureFormat::Bc3 => vk::Format::BC3_UNORM_BLOCK,
-        TextureFormat::Bc5 => vk::Format::BC5_UNORM_BLOCK,
-        TextureFormat::Bc7 => vk::Format::BC7_UNORM_BLOCK,
+    match (format, srgb) {
+        (TextureFormat::Rgba8, false) => vk::Format::R8G8B8A8_UNORM,
+        (TextureFormat::Rgba8, true) => vk::Format::R8G8B8A8_SRGB,
+        (TextureFormat::Bc1, false) => vk::Format::BC1_RGBA_UNORM_BLOCK,
+        (TextureFormat::Bc1, true) => vk::Format::BC1_RGBA_SRGB_BLOCK,
+        (TextureFormat::Bc3, false) => vk::Format::BC3_UNORM_BLOCK,
+        (TextureFormat::Bc3, true) => vk::Format::BC3_SRGB_BLOCK,
+        (TextureFormat::Bc5, _) => vk::Format::BC5_UNORM_BLOCK,
+        (TextureFormat::Bc7, false) => vk::Format::BC7_UNORM_BLOCK,
+        (TextureFormat::Bc7, true) => vk::Format::BC7_SRGB_BLOCK,
     }
 }
 
@@ -498,7 +506,7 @@ pub(super) fn upload_texture_image_deferred(
             data: &m.data,
         })
         .collect();
-    upload_texture_levels_deferred(ctx, vk_texture_format(image.format), &levels)
+    upload_texture_levels_deferred(ctx, vk_texture_format(image.format, image.srgb), &levels)
 }
 
 // Synchronous `upload_texture_image_deferred`.

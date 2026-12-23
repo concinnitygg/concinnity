@@ -37,9 +37,9 @@ fn empty_map_round_trips() {
 #[test]
 fn pushes_and_collects_unique_parent_dirs() {
     let mut m = TextureSourceMap::new();
-    m.push_texture("assets/a.png".to_string(), 0, 0);
-    m.push_texture("assets/b.png".to_string(), 0, 1);
-    m.push_texture("textures/nm.png".to_string(), 0, 1);
+    m.push_texture("assets/a.png".to_string(), 0, false, 0);
+    m.push_texture("assets/b.png".to_string(), 0, false, 1);
+    m.push_texture("textures/nm.png".to_string(), 0, false, 1);
     assert_eq!(m.entries.len(), 3);
     let dirs = m.watch_dirs(Path::new(""));
     assert_eq!(dirs.len(), 2);
@@ -52,7 +52,7 @@ fn a_file_at_the_root_watches_the_root() {
     // A source named with no folder is a file at the root, so the root is
     // watched; spelled as nothing, it is ".", which notify accepts.
     let mut m = TextureSourceMap::new();
-    m.push_texture("standalone.png".to_string(), 0, 0);
+    m.push_texture("standalone.png".to_string(), 0, false, 0);
     assert_eq!(m.watch_dirs(Path::new("")), [PathBuf::from(".")]);
 }
 
@@ -985,6 +985,7 @@ fn decode_asset_batch_decodes_a_png_texture() {
     let entry = TextureSourceEntry {
         source: png.to_string_lossy().into_owned(),
         image_index: 0,
+        srgb: true,
         slot: 3,
     };
     let batch = decode_asset_batch(&[entry], None, &[], &[]);
@@ -994,6 +995,7 @@ fn decode_asset_batch_decodes_a_png_texture() {
     assert_eq!(tex.slot, 3);
     assert_eq!((tex.image.width(), tex.image.height()), (1, 1));
     assert_eq!(tex.image.mips[0].data, vec![10, 20, 30, 255]);
+    assert!(tex.image.srgb, "a reload keeps the encoding");
 }
 
 #[test]
@@ -1006,6 +1008,7 @@ fn decode_asset_batch_counts_a_missing_texture_as_a_failure() {
             .to_string_lossy()
             .into_owned(),
         image_index: 0,
+        srgb: false,
         slot: 0,
     };
     let batch = decode_asset_batch(&[entry], None, &[], &[]);
@@ -1021,11 +1024,13 @@ fn decode_asset_batch_mixes_successes_and_failures() {
     let good = TextureSourceEntry {
         source: png.to_string_lossy().into_owned(),
         image_index: 0,
+        srgb: false,
         slot: 1,
     };
     let bad = TextureSourceEntry {
         source: dir.path().join("gone.png").to_string_lossy().into_owned(),
         image_index: 0,
+        srgb: false,
         slot: 2,
     };
     let batch = decode_asset_batch(&[good, bad], None, &[], &[]);
@@ -1043,6 +1048,7 @@ fn decode_asset_batch_counts_an_unparseable_glb_texture_as_a_failure() {
     let entry = TextureSourceEntry {
         source: glb.to_string_lossy().into_owned(),
         image_index: 0,
+        srgb: false,
         slot: 0,
     };
     let batch = decode_asset_batch(&[entry], None, &[], &[]);
@@ -1123,7 +1129,7 @@ fn reload_assets_with_no_sources_spawns_nothing() {
 #[test]
 fn reload_assets_skips_the_spawn_while_a_batch_is_in_flight() {
     let mut map = TextureSourceMap::new();
-    map.push_texture("standalone.png".to_string(), 0, 0);
+    map.push_texture("standalone.png".to_string(), 0, false, 0);
     let state = AssetHotReloadState::from_sources(
         HotReloadSources {
             map,
@@ -1705,7 +1711,7 @@ fn poll_pending_assets_survives_a_skinned_in_place_rejection() {
 #[test]
 fn state_debug_format_summarizes_the_catalog() {
     let mut map = TextureSourceMap::new();
-    map.push_texture("standalone.png".to_string(), 0, 0);
+    map.push_texture("standalone.png".to_string(), 0, false, 0);
     let state = AssetHotReloadState::from_sources(
         HotReloadSources {
             map,
@@ -1866,6 +1872,7 @@ fn spawn_watcher_subscribes_to_an_existing_source_directory() {
     map.push_texture(
         dir.path().join("albedo.png").to_string_lossy().into_owned(),
         0,
+        false,
         0,
     );
     let sources = HotReloadSources {

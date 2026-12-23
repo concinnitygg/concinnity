@@ -28,6 +28,7 @@
 //!   normalTexture            -> `normal_map`
 //!   metallicRoughnessTexture -> `orm_map`  (glTF packs G = roughness, B = metalness)
 //!   emissiveTexture          -> `emissive_map`
+//!   (the base color and emissive textures are sRGB, the others linear data)
 //!   metallicFactor           -> metallic
 //!   roughnessFactor          -> roughness
 //!   emissiveFactor           -> `emissive_factor`
@@ -297,19 +298,25 @@ fn expand_glb(
     let prefix = &opts.name_prefix;
     let mut entries: Vec<serde_json::Value> = Vec::new();
 
-    // Textures: one entry per glTF image, referencing the GLB binary chunk.
-    for (i, _img) in doc.doc.document.images().enumerate() {
-        let name = format!("{prefix}_tex_{i}");
-        let mut args = serde_json::Map::new();
-        args.insert("source".into(), serde_json::Value::String(path.to_string()));
-        args.insert("image_index".into(), serde_json::json!(i));
-        if opts.texture_max_size > 0 {
-            args.insert("max_size".into(), serde_json::json!(opts.texture_max_size));
+    // Textures: one entry per glTF image, referencing the GLB binary chunk, and
+    // a second where materials read the image both as color and as data.
+    let images = gltf_material::ImageUses::of(&doc.doc.document);
+    for i in 0..doc.doc.document.images().len() {
+        for (name, srgb) in images.textures(prefix, i) {
+            let mut args = serde_json::Map::new();
+            args.insert("source".into(), serde_json::Value::String(path.to_string()));
+            args.insert("image_index".into(), serde_json::json!(i));
+            if opts.texture_max_size > 0 {
+                args.insert("max_size".into(), serde_json::json!(opts.texture_max_size));
+            }
+            if srgb {
+                args.insert("srgb".into(), serde_json::json!(true));
+            }
+            entries.push(serde_json::json!({
+                "type": "Texture",
+                "args": args_with_id(serde_json::Value::Object(args), &name),
+            }));
         }
-        entries.push(serde_json::json!({
-            "type": "Texture",
-            "args": args_with_id(serde_json::Value::Object(args), &name),
-        }));
     }
 
     // Materials: one entry per glTF material, mapped onto Concinnity's PBR
@@ -324,7 +331,7 @@ fn expand_glb(
         .enumerate()
         .map(|(i, mat)| {
             let name = format!("{prefix}_mat_{i}");
-            let args = gltf_material::map_material(prefix, &mat);
+            let args = gltf_material::map_material(prefix, &mat, &images);
             entries.push(serde_json::json!({
                 "type": "Material",
                 "args": args_with_id(serde_json::Value::Object(args), &name),
@@ -1708,10 +1715,11 @@ mod tests {
         assert_eq!(tex["args"]["source"], serde_json::json!(path));
         assert_eq!(tex["args"]["image_index"], serde_json::json!(0));
 
-        // The material binds that texture as both albedo and normal map, and
-        // carries the packed metallic-roughness + emissive images from the file.
+        // The material reads that image as both albedo and normal map, so its
+        // color is a texture of its own. It carries the packed
+        // metallic-roughness + emissive images from the file.
         let mat = find(&entries, "scn_mat_0", "Material");
-        assert_eq!(mat["args"]["albedo"], "scn_tex_0");
+        assert_eq!(mat["args"]["albedo"], "scn_tex_0_color");
         assert_eq!(mat["args"]["normal_map"], "scn_tex_0");
         assert_eq!(mat["args"]["orm_map"], "scn_tex_1");
         assert_eq!(mat["args"]["emissive_map"], "scn_tex_2");
@@ -1719,6 +1727,18 @@ mod tests {
             mat["args"]["emissive_factor"],
             serde_json::json!([1.0, 1.0, 1.0])
         );
+        // Only the color images are sRGB; the data and the unused one are not.
+        for (name, image, srgb) in [
+            ("scn_tex_0", 0, false),
+            ("scn_tex_0_color", 0, true),
+            ("scn_tex_1", 1, false),
+            ("scn_tex_2", 2, true),
+            ("scn_tex_3", 3, false),
+        ] {
+            let tex = find(&entries, name, "Texture");
+            assert_eq!(tex["args"]["image_index"], image, "{name}");
+            assert_eq!(tex["args"]["srgb"] == true, srgb, "{name}");
+        }
         // The source's occlusion texture (image 3) is deliberately unwired:
         // ambient occlusion comes from the screen-space pass, and `orm_map`
         // reserves its red channel for exactly that reason.

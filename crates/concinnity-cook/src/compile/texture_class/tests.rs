@@ -95,6 +95,7 @@ fn a_short_image_is_refused() {
     ] {
         let short = TextureImage {
             format,
+            srgb: false,
             mips: vec![TextureMip {
                 width: 8,
                 height: 8,
@@ -144,6 +145,7 @@ fn the_source_level_is_the_smallest_that_holds_the_class() {
     };
     let chain = |sizes: &[(u32, u32)]| TextureImage {
         format: TextureFormat::Bc7,
+        srgb: false,
         mips: sizes.iter().map(|&(w, h)| level(w, h)).collect(),
     };
     let square = chain(&[(4096, 4096), (2048, 2048), (1024, 1024), (512, 512)]);
@@ -205,6 +207,7 @@ fn a_chain_shapes_from_a_smaller_level() {
     };
     let chain = TextureImage {
         format: TextureFormat::Bc1,
+        srgb: false,
         mips: vec![level(2048, 0xF800), level(1024, 0x07E0)],
     };
     let shaped = shape(&chain, TextureCompression::Lossless, 1024).expect("shape");

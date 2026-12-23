@@ -739,7 +739,7 @@ tagged and length-prefixed:
 
 | Payload              | Tag    | Shape                                                            |
 | -------------------- | ------ | ---------------------------------------------------------------- |
-| Texture              | `TEX2` | Format, dimensions, mip chain.                                   |
+| Texture              | `TEX2` | Format, color encoding, mip chain with each level's dimensions.  |
 | Skinned mesh         | `SKMV` | Vertex count, skinned vertices, then optional tagged trailers.   |
 | Morph targets        | `MRPH` | Target count, sparse per-target deltas. Skinned-mesh trailer.    |
 | LOD alternates       | `LODS` | Level count, per-level index ranges. Mesh trailer.               |

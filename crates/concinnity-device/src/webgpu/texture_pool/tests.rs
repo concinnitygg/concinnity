@@ -7,6 +7,7 @@ fn class_image(format: TextureFormat, edge: u32, unit: &[u8]) -> TextureImage {
     let texels_per_unit = if format == TextureFormat::Bc7 { 4 } else { 1 };
     TextureImage {
         format,
+        srgb: false,
         mips: (0..=edge.ilog2())
             .map(|level| {
                 let side = (edge >> level).max(1);
@@ -62,9 +63,10 @@ fn decoding_counts_only_bc7_textures_that_fill_their_layers() {
 }
 
 #[test]
-fn an_entry_holds_the_class_above_the_layer() {
-    assert_eq!(entry(4, 7), 0x0004_0007);
-    assert_eq!(entry(0, 0), 0);
+fn an_entry_holds_the_encoding_and_class_above_the_layer() {
+    assert_eq!(entry(4, 7, false), 0x0004_0007);
+    assert_eq!(entry(4, 7, true), 0x8004_0007);
+    assert_eq!(entry(0, 0, false), 0);
 }
 
 #[test]
@@ -170,7 +172,7 @@ fn pool_reads_back(compressed: bool) {
     let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     let textures = [
         class_image(TextureFormat::Bc7, 512, &BC7_RED_BLOCK),
-        class_image(TextureFormat::Rgba8, 1024, &[10, 20, 30, 255]),
+        class_image(TextureFormat::Rgba8, 1024, &[10, 20, 30, 255]).with_srgb(true),
         placeholder(),
     ];
     // A device with BC compression builds the compressed pool on its own.
@@ -194,11 +196,11 @@ fn pool_reads_back(compressed: bool) {
     assert_eq!(
         entries,
         [
-            entry(0, 0),
-            entry(4, 0),
-            entry(3, 2),
-            entry(3, 0),
-            entry(3, 1)
+            entry(0, 0, false),
+            entry(4, 0, true),
+            entry(3, 2, false),
+            entry(3, 0, false),
+            entry(3, 1, false)
         ]
     );
 

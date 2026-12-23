@@ -76,6 +76,7 @@ fn texture_source(asset: &WorldJsonlAsset) -> TextureSourceInfo {
         name_id: asset_id::intern(&asset.id).0,
         source,
         image_index,
+        srgb: asset.args.get("srgb").and_then(serde_json::Value::as_bool) == Some(true),
     }
 }
 
@@ -117,6 +118,7 @@ mod tests {
                 name_id: asset_id::intern("noise").0,
                 source: String::new(),
                 image_index: 0,
+                srgb: false,
             }]
         );
         assert!(meshes.is_empty());
@@ -134,7 +136,7 @@ mod tests {
             wja(
                 "atlas",
                 RegisteredType::Texture,
-                serde_json::json!({"source": "atlas.ktx2", "image_index": 2}),
+                serde_json::json!({"source": "atlas.ktx2", "image_index": 2, "srgb": true}),
             ),
         ];
         let jobs = [
@@ -148,6 +150,7 @@ mod tests {
         assert_eq!(textures[2].name_id, asset_id::intern("atlas").0);
         assert_eq!(textures[2].source, "atlas.ktx2");
         assert_eq!(textures[2].image_index, 2);
+        assert!(textures[2].srgb);
     }
 
     #[test]

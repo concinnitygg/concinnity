@@ -20,6 +20,8 @@ pub struct TextureSourceInfo {
     pub source: String,
     /// Index of the image within the source document.
     pub image_index: u32,
+    /// Whether the image's RGB is sRGB-encoded.
+    pub srgb: bool,
 }
 
 /// A file-backed Mesh's re-import inputs, in `MeshHandle` order (the Mesh block
