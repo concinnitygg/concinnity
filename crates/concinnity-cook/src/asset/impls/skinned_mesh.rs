@@ -28,8 +28,8 @@ impl BuildAsset for SkinnedMesh {
 // mesh, with the LOD trailer. The placement / material fields ride separately
 // in the record's `data_bytes` (see `compile_skinned_mesh_data`).
 fn compile_skinned_mesh_payload(args: &serde_json::Value) -> std::io::Result<Vec<u8>> {
-    let cook::SkinnedMesh { mesh, skeleton } = crate::compile::geometry::skinned_mesh_args(args)
-        .map_err(|e| {
+    let cook::SkinnedMesh { mesh, skeleton, .. } =
+        crate::compile::geometry::skinned_mesh_args(args).map_err(|e| {
             std::io::Error::new(std::io::ErrorKind::InvalidData, format!("SkinnedMesh: {e}"))
         })?;
     crate::compile::geometry::compile_skinned_mesh_payload_with_lods(

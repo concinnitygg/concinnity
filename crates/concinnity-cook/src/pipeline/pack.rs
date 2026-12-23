@@ -11,6 +11,7 @@ use rayon::prelude::*;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use super::desugar::is_built;
 use super::partition::ResourceJob;
 use super::progress::{BuildStage, Progress, StageProgress};
 use crate::authoring::registry::RegisteredType;
@@ -39,10 +40,10 @@ pub(in crate::pipeline) struct MeshCacheEntry {
     pub(in crate::pipeline) capsule_scale: Option<crate::compile::character::bake::CapsuleScale>,
 }
 
-// Hash every source-backed Mesh / SkinnedMesh asset's pre-desugar args and
-// referenced source file (`.glb` or `.fbx`), then probe the content-addressed
-// payload cache. Returns one entry per source-backed asset name. Assets
-// without a `source` are not probed: their args don't depend on a file, so the
+// Hash the pre-desugar args and any referenced source file (`.glb` or `.fbx`) of
+// every Mesh / SkinnedMesh asset the build makes the geometry of, then probe
+// the content-addressed payload cache. Returns one entry per such asset name.
+// Assets with inline geometry are not probed: their args don't depend on a file, so the
 // regular per-asset cache path inside compile_and_pack_payloads is sufficient.
 pub(in crate::pipeline) fn probe_mesh_payload_cache(
     assets: &[WorldJsonlAsset],
@@ -52,12 +53,7 @@ pub(in crate::pipeline) fn probe_mesh_payload_cache(
     let mut out = std::collections::HashMap::new();
     let empty: [WorldJsonlAsset; 0] = [];
     for asset in assets {
-        let has_source = asset
-            .args
-            .get("source")
-            .and_then(|v| v.as_str())
-            .is_some_and(|s| !s.is_empty());
-        if !has_source && asset.args.get("character_model").is_none() {
+        if !is_built(asset) {
             continue;
         }
 

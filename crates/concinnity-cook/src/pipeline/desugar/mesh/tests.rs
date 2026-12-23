@@ -524,3 +524,24 @@ fn a_skinned_source_of_unknown_format_reads_as_gltf() {
     assert!(msg.contains("Asset 'hero'"), "got: {msg}");
     assert!(msg.contains("glTF import failed"), "got: {msg}");
 }
+
+// A body becomes inline geometry, unless the cache already holds the mesh.
+#[test]
+fn a_body_is_built_into_the_assets_args() {
+    let args = serde_json::json!({
+        "skeleton": [{"name": "root"}],
+        "body": {"parts": [{"shapes": [
+            {"joints": ["root"], "points": [[0, 0, 0]], "radii": [0.1]}
+        ]}]},
+    });
+    let mut assets = vec![
+        wja("hero", RegisteredType::SkinnedMesh, args.clone()),
+        wja("cached", RegisteredType::SkinnedMesh, args.clone()),
+    ];
+    desugar_skinned_meshes(&mut assets, &hit_cache("cached"), None, &quiet()).expect("desugar");
+    let built = &assets[0].args;
+    assert!(built.get("body").is_none());
+    assert!(!built["vertices"].as_array().unwrap().is_empty());
+    assert_eq!(built["skeleton"].as_array().unwrap().len(), 1);
+    assert_eq!(assets[1].args, args);
+}

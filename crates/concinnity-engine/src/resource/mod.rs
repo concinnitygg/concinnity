@@ -20,6 +20,7 @@ mod install;
 pub(crate) mod material;
 pub(crate) mod mesh;
 mod runtime;
+pub(crate) mod skinned_body;
 pub(crate) mod skinned_mesh;
 mod sources;
 pub(crate) mod texture;

@@ -55,6 +55,14 @@ pub struct AnimationTrack {
 /// the target's skeleton are dropped. The same file should back the target
 /// [`SkinnedMesh`](#skinnedmesh) so the joint indices agree.
 ///
+/// **Generated walk.** With `generator` set to `walk` the build makes a looping
+/// walk for a target with a `body` or an inline `skeleton`, and fills in
+/// `duration` and `tracks`. The stride fits the length of the legs and
+/// `walk_speed`, and a foot on the ground moves back at exactly that speed. It
+/// needs the joints `hips`, `thigh_l`, `shin_l`, `foot_l` and their `_r`
+/// counterparts, and moves the humanoid's other joints where the skeleton has
+/// them. The mesh walks on the spot, facing +Z, unless `root_motion` is set.
+///
 /// ```rust
 /// # use concinnity_engine::components::Animation;
 /// Animation {
@@ -92,7 +100,13 @@ pub struct Animation {
     /// channels, which are always baked at 60. Default 30.
     #[asset(default = 30.0)]
     pub sample_rate: f32,
-    /// Clip length in seconds. Overridden by glTF import.
+    /// Clip to generate for the target: `walk`, or empty for none.
+    pub generator: String,
+    /// Ground speed of a generated walk, in units of the target's own space per
+    /// second. From 0.2 to 4.
+    #[asset(default = 1.4)]
+    pub walk_speed: f32,
+    /// Clip length in seconds. Overridden by an import or a `generator`.
     #[asset(default = 1.0)]
     pub duration: f32,
     /// When true, playback wraps after `duration`.

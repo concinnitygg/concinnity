@@ -36,9 +36,23 @@ fn joint_origins(skeleton: &[SkeletonJoint]) -> Vec<[f32; 3]> {
     (0..sk.len()).map(|j| sk.bind_position(j)).collect()
 }
 
-// Bind-pose frames for every joint. A leaf's axis continues its parent's
-// bone and its length is the reach of its own vertices along that axis (or
-// the parent's length when it has none).
+// Check that each joint's parent is an earlier joint, or negative for a root.
+pub(crate) fn check_parents(skeleton: &[SkeletonJoint]) -> Result<(), String> {
+    let bad = |(j, joint): &(usize, &SkeletonJoint)| {
+        joint.parent >= 0 && usize::saturating_from(joint.parent) >= *j
+    };
+    match skeleton.iter().enumerate().find(bad) {
+        None => Ok(()),
+        Some((j, joint)) => Err(format!(
+            "`skeleton[{j}]` ('{}') has parent {}, which is not a joint before it; use -1 for a root",
+            joint.name, joint.parent
+        )),
+    }
+}
+
+// Bind-pose frames for every joint. The parents have to be sound. A leaf's axis
+// continues its parent's bone and its length is the reach of its own vertices
+// along that axis (or the parent's length when it has none).
 pub(crate) fn bone_frames(
     skeleton: &[SkeletonJoint],
     vertices: &[SkinnedVertexData],

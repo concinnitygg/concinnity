@@ -228,6 +228,7 @@ pub(crate) fn bake_shapes(
         let cook::SkinnedMesh {
             mut mesh,
             skeleton: mut joints,
+            ..
         } = crate::compile::geometry::skinned_mesh_args(&serde_json::Value::Object(args.clone()))
             .map_err(|e| invalid(format!("Asset '{target}': {e}")))?;
         let encode = |v: serde_json::Result<serde_json::Value>| {

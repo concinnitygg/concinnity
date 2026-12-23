@@ -8,6 +8,7 @@
 //! cubemap/environment-map sources); those live in the four modules below and
 //! run in the same collection pass as the pure ones.
 
+pub(crate) mod animation;
 pub(crate) mod animation_graph;
 pub(crate) mod asset_refs;
 pub(crate) mod audio;
@@ -37,6 +38,7 @@ use crate::world_builder::Diagnostic;
 pub use shader::is_shader_extension;
 use std::collections::HashSet;
 pub(crate) mod shape;
+pub(crate) mod skinned_mesh;
 /// `Spawner` argument checks.
 pub(crate) mod spawner;
 /// `Terrain` argument checks.
@@ -60,6 +62,7 @@ fn check_authored_asset(
 ) -> Result<(), Diagnostic> {
     match asset_type {
         RegisteredType::AnimationGraph => animation_graph::check(name, args),
+        RegisteredType::SkinnedMesh => skinned_mesh::check(name, args),
         RegisteredType::Behavior => behavior::check(name, args),
         RegisteredType::Variables => behavior::check_variables(name, args),
         RegisteredType::Shader => shader::check(name, args),
@@ -163,6 +166,7 @@ pub(crate) fn check_world(assets: &[WorldJsonlAsset]) -> Result<(), Vec<Diagnost
     }
 
     bindings::check_bindings(assets, &declared_vars, &mut errors);
+    animation::check_generated(assets, &mut errors);
     shape::check_shape(assets, &mut errors);
     screenshot::check_unique_files(assets, &mut errors);
     water_surface::check_sea_swell(assets, &mut errors);

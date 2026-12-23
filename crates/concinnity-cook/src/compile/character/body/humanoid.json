@@ -1,0 +1,103 @@
+{
+  "joints": [
+    {"name": "root", "at": [0, 0, 0]},
+    {"name": "hips", "parent": "root", "at": [0, 0.95, 0]},
+    {"name": "spine", "parent": "hips", "at": [0, 1.06, -0.005]},
+    {"name": "chest", "parent": "spine", "at": [0, 1.19, -0.01]},
+    {"name": "upper_chest", "parent": "chest", "at": [0, 1.32, -0.015]},
+    {"name": "neck", "parent": "upper_chest", "at": [0, 1.49, -0.015]},
+    {"name": "head", "parent": "neck", "at": [0, 1.6, -0.005]},
+    {"name": "clavicle_l", "parent": "upper_chest", "at": [0.03, 1.45, -0.01]},
+    {"name": "upper_arm_l", "parent": "clavicle_l", "at": [0.18, 1.44, -0.01]},
+    {"name": "forearm_l", "parent": "upper_arm_l", "at": [0.36, 1.225, -0.015]},
+    {"name": "hand_l", "parent": "forearm_l", "at": [0.52, 1.034, 0.01]},
+    {"name": "clavicle_r", "parent": "upper_chest", "at": [-0.03, 1.45, -0.01]},
+    {"name": "upper_arm_r", "parent": "clavicle_r", "at": [-0.18, 1.44, -0.01]},
+    {"name": "forearm_r", "parent": "upper_arm_r", "at": [-0.36, 1.225, -0.015]},
+    {"name": "hand_r", "parent": "forearm_r", "at": [-0.52, 1.034, 0.01]},
+    {"name": "thigh_l", "parent": "hips", "at": [0.095, 0.91, 0]},
+    {"name": "shin_l", "parent": "thigh_l", "at": [0.1, 0.5, 0.012]},
+    {"name": "foot_l", "parent": "shin_l", "at": [0.1, 0.09, -0.015]},
+    {"name": "toe_l", "parent": "foot_l", "at": [0.108, 0.03, 0.115]},
+    {"name": "thigh_r", "parent": "hips", "at": [-0.095, 0.91, 0]},
+    {"name": "shin_r", "parent": "thigh_r", "at": [-0.1, 0.5, 0.012]},
+    {"name": "foot_r", "parent": "shin_r", "at": [-0.1, 0.09, -0.015]},
+    {"name": "toe_r", "parent": "foot_r", "at": [-0.108, 0.03, 0.115]}
+  ],
+  "fixed_girth": ["head", "hands", "shoes", "soles"],
+  "parts": [
+    {
+      "name": "head",
+      "color": [0.4, 0.2, 0.13],
+      "blend": 0.02,
+      "detail": 0.007,
+      "shapes": [
+        {"joints": ["upper_chest", "neck", "head"], "points": [[0, 1.44, -0.03], [0, 1.62, -0.014]], "radii": [0.062, 0.056]},
+        {"joints": ["head"], "points": [[0, 1.722, -0.016]], "radii": [0.094], "stretch": [0.82, 0.98, 1]},
+        {"joints": ["head"], "points": [[0, 1.668, 0.026]], "radii": [0.071], "stretch": [0.93, 1, 0.98]},
+        {"joints": ["head"], "points": [[0.042, 1.636, 0], [0, 1.606, 0.05]], "radii": [0.027, 0.024], "mirror": true},
+        {"joints": ["head"], "points": [[0, 1.704, 0.082], [0, 1.668, 0.1]], "radii": [0.0095, 0.0135]},
+        {"joints": ["head"], "points": [[0.078, 1.685, -0.014]], "radii": [0.03], "stretch": [0.33, 1, 0.7], "mirror": true}
+      ]
+    },
+    {
+      "name": "hands",
+      "color": [0.4, 0.2, 0.13],
+      "blend": 0.006,
+      "detail": 0.0048,
+      "shapes": [
+        {"joints": ["forearm_l", "hand_l"], "points": [[0.4883, 1.0726, 0.0066], [0.5327, 1.0186, 0.0114]], "radii": [0.027, 0.025], "mirror": true},
+        {"joints": ["hand_l"], "points": [[0.5327, 1.0186, 0.0288], [0.5758, 0.9662, 0.045]], "radii": [0.0135, 0.0115], "mirror": true},
+        {"joints": ["hand_l"], "points": [[0.5758, 0.9662, 0.045], [0.5943, 0.9374, 0.0473], [0.6033, 0.9044, 0.0494]], "radii": [0.0112, 0.0095, 0.008], "mirror": true},
+        {"joints": ["hand_l"], "points": [[0.5327, 1.0186, 0.0171], [0.5758, 0.9662, 0.0255]], "radii": [0.0135, 0.0115], "mirror": true},
+        {"joints": ["hand_l"], "points": [[0.5758, 0.9662, 0.0255], [0.5971, 0.9339, 0.0281], [0.6088, 0.8977, 0.0305]], "radii": [0.0112, 0.0095, 0.008], "mirror": true},
+        {"joints": ["hand_l"], "points": [[0.5327, 1.0186, 0.0054], [0.5758, 0.9662, 0.006]], "radii": [0.0135, 0.0115], "mirror": true},
+        {"joints": ["hand_l"], "points": [[0.5758, 0.9662, 0.006], [0.5955, 0.9359, 0.0084], [0.6057, 0.9014, 0.0107]], "radii": [0.0112, 0.0095, 0.008], "mirror": true},
+        {"joints": ["hand_l"], "points": [[0.5327, 1.0186, -0.0063], [0.5758, 0.9662, -0.0135]], "radii": [0.0135, 0.0115], "mirror": true},
+        {"joints": ["hand_l"], "points": [[0.5758, 0.9662, -0.0135], [0.5905, 0.942, -0.0116], [0.596, 0.9133, -0.0099]], "radii": [0.0112, 0.0095, 0.008], "mirror": true},
+        {"joints": ["hand_l"], "points": [[0.5327, 1.0186, 0.0294], [0.5568, 0.9893, 0.0639], [0.5834, 0.9569, 0.0848]], "radii": [0.015, 0.0125, 0.0095], "mirror": true}
+      ]
+    },
+    {
+      "name": "top",
+      "color": [0.03, 0.1, 0.19],
+      "blend": 0.05,
+      "detail": 0.012,
+      "shapes": [
+        {"joints": ["hips", "spine", "chest", "upper_chest"], "points": [[0, 0.945, -0.006], [0, 1.0, -0.004], [0, 1.08, 0], [0, 1.17, 0.002], [0, 1.26, 0.004], [0, 1.34, 0.002], [0, 1.41, -0.006], [0, 1.465, -0.013], [0, 1.505, -0.016]], "radii": [0.162, 0.16, 0.153, 0.158, 0.17, 0.166, 0.142, 0.104, 0.07], "stretch": [1, 0.2, 0.72]},
+        {"joints": ["upper_chest", "clavicle_l", "upper_arm_l", "forearm_l"], "points": [[0.05, 1.462, -0.012], [0.18, 1.435, -0.01], [0.36, 1.225, -0.015], [0.52, 1.034, 0.01]], "radii": [0.05, 0.066, 0.049, 0.036], "mirror": true},
+        {"joints": ["upper_chest", "neck"], "points": [[0, 1.46, -0.018], [0, 1.525, -0.014]], "radii": [0.076, 0.068], "stretch": [1, 0.25, 1]}
+      ]
+    },
+    {
+      "name": "trousers",
+      "color": [0.022, 0.026, 0.045],
+      "blend": 0.05,
+      "detail": 0.012,
+      "shapes": [
+        {"joints": ["hips"], "points": [[0, 0.925, -0.01]], "radii": [0.15], "stretch": [1, 0.55, 0.74]},
+        {"joints": ["hips", "thigh_l"], "points": [[0.072, 0.895, -0.045]], "radii": [0.086], "mirror": true},
+        {"joints": ["hips", "thigh_l", "shin_l"], "points": [[0.088, 0.9, -0.002], [0.099, 0.68, 0.004], [0.1, 0.5, 0.012], [0.1, 0.3, -0.012], [0.1, 0.1, -0.015]], "radii": [0.092, 0.082, 0.064, 0.061, 0.056], "stretch": [1, 0.45, 1.05], "mirror": true}
+      ]
+    },
+    {
+      "name": "shoes",
+      "color": [0.07, 0.032, 0.017],
+      "blend": 0.02,
+      "detail": 0.008,
+      "shapes": [
+        {"joints": ["foot_l"], "points": [[0.1, 0.07, -0.035], [0.1, 0.115, -0.012]], "radii": [0.044, 0.045], "stretch": [1, 0.8, 1.1], "mirror": true},
+        {"joints": ["foot_l", "toe_l"], "points": [[0.1, 0.05, -0.05], [0.104, 0.045, 0.05], [0.108, 0.038, 0.135], [0.107, 0.035, 0.165]], "radii": [0.043, 0.047, 0.05, 0.041], "stretch": [1, 0.78, 1], "mirror": true}
+      ]
+    },
+    {
+      "name": "soles",
+      "color": [0.42, 0.4, 0.35],
+      "blend": 0.01,
+      "detail": 0.007,
+      "shapes": [
+        {"joints": ["foot_l", "toe_l"], "points": [[0.1, 0.0145, -0.05], [0.104, 0.0145, 0.05], [0.108, 0.0145, 0.135], [0.107, 0.0145, 0.168]], "radii": [0.047, 0.05, 0.054, 0.044], "stretch": [1, 0.27, 1], "mirror": true}
+      ]
+    }
+  ]
+}

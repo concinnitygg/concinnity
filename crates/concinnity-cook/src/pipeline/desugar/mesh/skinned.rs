@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 
 use super::super::skin_selector;
-use super::{MeshFormat, cached, invalid, source_arg, write_args};
+use super::{MeshFormat, cached, invalid, is_built, source_arg, write_args};
 use crate::authoring::registry::RegisteredType;
 use crate::authoring::world::WorldJsonlAsset;
 use crate::import::glb::ImportedSkinnedMesh;
@@ -13,11 +13,12 @@ use crate::pipeline::pack::MeshCacheEntry;
 use crate::pipeline::progress::StageProgress;
 use concinnity_engine::components::SkinSelector;
 
-// Expand source-backed SkinnedMesh assets in place: the imported geometry and
-// skeleton land in the asset's inline `vertices` / `indices` / `skeleton` args,
-// with any morph targets beside them. A source that names no other format is
-// read as glTF. A SkinnedMesh with neither a `source` nor a `character_model`
-// is left untouched, so an inline-authored mesh is byte-for-byte unchanged.
+// Expand SkinnedMesh assets that have a `source`, a `character_model` or a
+// `body` in place: the imported or generated geometry and skeleton land in the
+// asset's inline `vertices` / `indices` / `skeleton` args, with any morph
+// targets beside them. A source that names no other format is read as glTF. Any
+// other SkinnedMesh is left untouched, so an inline-authored mesh is
+// byte-for-byte unchanged.
 pub(in crate::pipeline) fn desugar_skinned_meshes(
     assets: &mut [WorldJsonlAsset],
     mesh_cache: &HashMap<String, MeshCacheEntry>,
@@ -29,10 +30,10 @@ pub(in crate::pipeline) fn desugar_skinned_meshes(
             continue;
         }
         let source = source_arg(asset).to_owned();
-        let character_model = asset.args.get("character_model").cloned();
-        if (character_model.is_none() && source.is_empty()) || cached(mesh_cache, asset) {
+        if !is_built(asset) || cached(mesh_cache, asset) {
             continue;
         }
+        let character_model = asset.args.get("character_model").cloned();
 
         let item = if source.is_empty() {
             asset.id.clone()
@@ -42,6 +43,8 @@ pub(in crate::pipeline) fn desugar_skinned_meshes(
         progress.begin(&item);
         let (label, imported) = if let Some(arg) = character_model {
             ("character model", import_character(&asset.id, arg, root)?)
+        } else if source.is_empty() {
+            ("body", build_body(asset)?)
         } else {
             let format = MeshFormat::of(&source).unwrap_or(MeshFormat::Gltf);
             let selector = skin_selector(asset).map_err(invalid)?;
@@ -70,9 +73,10 @@ pub(in crate::pipeline) fn desugar_skinned_meshes(
         write_args(asset, fields)?;
         if let Some(obj) = asset.args.as_object_mut() {
             obj.remove("character_model");
+            obj.remove("body");
         }
         tracing::info!(
-            "Asset '{}': imported {label} '{item}': {} vertices, {} indices, {} joints, {} morph target(s)",
+            "Asset '{}': built {label} '{item}': {} vertices, {} indices, {} joints, {} morph target(s)",
             asset.id,
             imported.vertices.len(),
             imported.indices.len(),
@@ -82,6 +86,14 @@ pub(in crate::pipeline) fn desugar_skinned_meshes(
         progress.end(&item, false);
     }
     Ok(())
+}
+
+// Generate the mesh the asset's `body` arg describes.
+fn build_body(asset: &WorldJsonlAsset) -> io::Result<ImportedSkinnedMesh> {
+    let named = |e: String| invalid(format!("Asset '{}': {e}", asset.id));
+    let args = crate::compile::geometry::skinned_mesh_args(&asset.args).map_err(named)?;
+    let body = args.body.unwrap_or_default();
+    crate::compile::character::body::build(&body, &args.skeleton).map_err(named)
 }
 
 // Build the skinned mesh a `character_model` arg describes.

@@ -9,9 +9,10 @@ each vertex is bound to up to four joints. An [Animation](Animation.md)
 targeting it deforms it; without one it renders in its bind pose.
 
 Geometry and skeleton are authored inline (`vertices`, `indices`,
-`skeleton`) or imported with `source` from a `.glb`, `.gltf` or binary
-`.fbx` file, along with glTF morph targets. A
-[`CharacterModel`](CharacterModel.md) is the usual way to declare a character.
+`skeleton`), generated from a `body`, or imported with `source` from a
+`.glb`, `.gltf` or binary `.fbx` file, along with glTF morph targets. A
+[`CharacterModel`](CharacterModel.md) is the usual way to declare a character
+that has a source file.
 
 A vertex with no `normal` takes the average of its triangles'. Tangents are
 computed at build time.
@@ -35,3 +36,4 @@ computed at build time.
 - `max_instances`: An integer. How many runtime copies of this mesh may exist at once beyond the authored one. `0` (the default) means the mesh is not runtime-spawnable. A non-zero value pre-reserves that many extra instance slots at load: the engine appends that many hidden bind-pose copies to the skinned geometry so a runtime spawn can claim one without growing any GPU buffer, and a despawn returns it to the pool. Spawns past the reserve are dropped (a warning is logged). Capped at 4096.
 - `capsule`: A [CharacterCapsule](CharacterCapsule.md) object. Optional character capsule. When set, the mesh collides with the scene as a kinematic character and is moved by the root motion of its [Animation](Animation.md) clips (those with `root_motion` set): the capsule slides along obstacles and settles under gravity, and the rendered mesh follows it. The capsule stands on the mesh origin (its feet), centered `half_height + radius` above it.
 - `skeleton`: An array of [SkeletonJoint](SkeletonJoint.md) objects. The joints the vertices' `joints` index, parents before their children. Filled from `source` when importing; empty for a mesh with no skeleton.
+- `body`: A [SkinnedBody](SkinnedBody.md) object. A body for the build to generate `vertices` and `indices` from, bound to `skeleton` or to the ready-made one the body names. Optional.

@@ -5,6 +5,7 @@
 //! skeleton builder and the model matrix, both built through `animation::skeleton`.
 
 use crate::ecs::{MaterialHandle, PayloadLocator};
+use crate::resource::skinned_body::SkinnedBody;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -200,9 +201,10 @@ pub struct SkinnedMesh {
 /// targeting it deforms it; without one it renders in its bind pose.
 ///
 /// Geometry and skeleton are authored inline (`vertices`, `indices`,
-/// `skeleton`) or imported with `source` from a `.glb`, `.gltf` or binary
-/// `.fbx` file, along with glTF morph targets. A
-/// [`CharacterModel`](#charactermodel) is the usual way to declare a character.
+/// `skeleton`), generated from a `body`, or imported with `source` from a
+/// `.glb`, `.gltf` or binary `.fbx` file, along with glTF morph targets. A
+/// [`CharacterModel`](#charactermodel) is the usual way to declare a character
+/// that has a source file.
 ///
 /// A vertex with no `normal` takes the average of its triangles'. Tangents are
 /// computed at build time.
@@ -227,6 +229,10 @@ pub struct SkinnedMeshArgs {
     /// Filled from `source` when importing; empty for a mesh with no skeleton.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub skeleton: Vec<SkeletonJoint>,
+    /// A body for the build to generate `vertices` and `indices` from, bound to
+    /// `skeleton` or to the ready-made one the body names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<SkinnedBody>,
 }
 
 /// The slice of a source file one `SkinnedMesh` imports.

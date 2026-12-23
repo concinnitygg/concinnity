@@ -10,8 +10,8 @@ use concinnity_host::thread::asset_id;
 use std::path::Path;
 
 use super::desugar::{
-    desugar_animation_imports, desugar_meshes, desugar_root_motion, desugar_skinned_meshes,
-    pending_imports,
+    desugar_animation_imports, desugar_generated_clips, desugar_meshes, desugar_root_motion,
+    desugar_skinned_meshes, pending_imports,
 };
 use super::hot_reload_sources::hot_reload_sources;
 use super::lock_provenance::lock_provenance;
@@ -258,6 +258,9 @@ fn compile_world(
         pending => progress.stage(BuildStage::Import, pending),
     };
 
+    // Generated clips read their target's authored `body` or `skeleton`, which
+    // the skinned-mesh pass replaces.
+    desugar_generated_clips(&mut assets)?;
     // Expand source-backed SkinnedMesh and Mesh assets into inline geometry
     // before anything else looks at their args. Animations expand after the
     // skinned-mesh pass so an importer that wanted to share state could read
@@ -1097,5 +1100,30 @@ mod tests {
         let standalone = crate::paths::StateTree::at(&library);
         build_from_path(&standalone, &gallery, Platform::Metal.into())
             .expect("the library's world, on its own");
+    }
+
+    // A body and its walk go from their recipes to the payload and the clip the
+    // runtime loads.
+    #[test]
+    fn a_generated_character_and_its_walk_build() {
+        let world = concat!(
+            r#"["SkinnedMesh",{"$id":"hero","body":{"rig":"humanoid"}}]"#,
+            "\n",
+            r#"["Animation",{"$id":"walk","target":"hero","generator":"walk","root_motion":true}]"#,
+            "\n",
+        );
+        let result =
+            build_pipeline_from_str(world, None, Platform::Metal.into()).expect("build pipeline");
+        let clip = result
+            .defs
+            .iter()
+            .find(|d| d.name == Some(AssetId(1)))
+            .expect("the clip is present");
+        let clip: concinnity_engine::components::Animation =
+            postcard::from_bytes(&clip.args_bytes).unwrap();
+        // The walk's travel became root motion.
+        let covered = clip.root_track.last().unwrap().translation[2];
+        assert!((covered - clip.walk_speed * clip.duration).abs() < 1e-3);
+        assert!(clip.tracks.len() > 15);
     }
 }
