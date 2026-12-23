@@ -50,7 +50,7 @@ pub(crate) struct FbxMaterial {
     pub emissive: Option<String>,
     /// Diffuse color, linear RGB.
     pub diffuse: [f32; 3],
-    /// Emissive color, linear RGB.
+    /// Emissive color times its strength, linear RGB.
     pub emissive_factor: [f32; 3],
     /// Surface opacity in [0, 1]; 1 = fully opaque. Read from the FBX Opacity /
     /// `TransparencyFactor` property (glass/windows export < 1). 1.0 when absent.
@@ -476,9 +476,14 @@ fn read_material(node: &NodeHandle<'_>) -> FbxMaterial {
     let diffuse = p70
         .and_then(|p| prop_vec3(&p, "DiffuseColor"))
         .map_or([1.0; 3], |v| v.map(narrow_f32));
+    // A material that does not glow can still name a color, with a factor of 0.
+    // An absent factor is 1, the FBX default.
+    let emissive_strength = p70
+        .and_then(|p| prop_scalar(&p, "EmissiveFactor"))
+        .unwrap_or(1.0);
     let emissive_factor = p70
         .and_then(|p| prop_vec3(&p, "EmissiveColor").or_else(|| prop_vec3(&p, "Emissive")))
-        .map_or([0.0; 3], |v| v.map(narrow_f32));
+        .map_or([0.0; 3], |v| v.map(|c| narrow_f32(c * emissive_strength)));
     // Opacity: `Opacity` (1 = opaque) preferred; else `TransparencyFactor`
     // (0 = opaque, so invert). Absent -> fully opaque.
     let opacity = p70
@@ -1291,6 +1296,26 @@ mod tests {
         assert!((scene.materials[1].opacity - 1.0).abs() < 1e-6);
         assert!((scene.materials[2].opacity - 0.0).abs() < 1e-6);
         assert_vec3_eq(scene.materials[3].emissive_factor, [0.0, 0.0, 4.0]);
+    }
+
+    #[test]
+    fn parse_fbx_scales_the_emissive_color_by_its_factor() {
+        let mut doc = fx::doc();
+        let glowing = |id, color, factor| {
+            fx::material(id, "Mat").child(fx::properties70(vec![
+                fx::p_vec3("EmissiveColor", color),
+                fx::p_scalar("EmissiveFactor", factor),
+            ]))
+        };
+        doc.objects = vec![
+            // What Blender writes for a material that does not glow.
+            glowing(300, [1.0, 1.0, 1.0], 0.0),
+            glowing(301, [0.0, 1.0, 0.5], 4.0),
+        ];
+        let file = doc.write();
+        let scene = parse_fbx(file.path()).expect("parse");
+        assert_vec3_eq(scene.materials[0].emissive_factor, [0.0, 0.0, 0.0]);
+        assert_vec3_eq(scene.materials[1].emissive_factor, [0.0, 4.0, 2.0]);
     }
 
     #[test]
