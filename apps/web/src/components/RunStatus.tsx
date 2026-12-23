@@ -9,7 +9,6 @@ import { useState } from "react";
 import {
   askingAgent,
   isLive,
-  lineTask,
   liveLine,
   liveStep,
   resultDetail,
@@ -21,7 +20,6 @@ import {
   type RunView,
   type TaskView,
 } from "../state/agent";
-import { PreviewButton, type Previews } from "./PreviewButton";
 import { TaskCards } from "./TaskCards";
 
 export function RunStatus({
@@ -30,7 +28,6 @@ export function RunStatus({
   undoBlocked,
   retryBlocked,
   failed,
-  previews,
   onAnswer,
   onStop,
   onUndo,
@@ -46,7 +43,6 @@ export function RunStatus({
   retryBlocked: string | null;
   // Why what was last asked of it failed, or null.
   failed: string | null;
-  previews: Previews;
   // Answer the question `asker` asked.
   onAnswer: (asker: TaskView, text: string) => void;
   onStop: () => void;
@@ -58,9 +54,9 @@ export function RunStatus({
   const live = isLive(run.state);
   return (
     <>
-      {live && showsCards(run) && <TaskCards run={run} previews={previews} />}
+      {live && showsCards(run) && <TaskCards run={run} />}
       {live || askingAgent(run)?.asked ? (
-        <Line run={run} busy={busy} previews={previews} onAnswer={onAnswer} onStop={onStop} />
+        <Line run={run} busy={busy} onAnswer={onAnswer} onStop={onStop} />
       ) : (
         <Ended
           run={run}
@@ -68,7 +64,6 @@ export function RunStatus({
           undoBlocked={undoBlocked}
           retryBlocked={retryBlocked}
           failed={failed}
-          previews={previews}
           onUndo={onUndo}
           onRetry={onRetry}
           onDismiss={onDismiss}
@@ -82,13 +77,11 @@ export function RunStatus({
 function Line({
   run,
   busy,
-  previews,
   onAnswer,
   onStop,
 }: {
   run: RunView;
   busy: boolean;
-  previews: Previews;
   // Answer the question `asker` asked.
   onAnswer: (asker: TaskView, text: string) => void;
   onStop: () => void;
@@ -106,13 +99,11 @@ function Line({
       />
     );
   }
-  const task = lineTask(run);
   return (
     <div className={`strip is-${run.state}`} role="status" aria-label={run.prompt}>
       <span className="strip-pulse" aria-hidden="true" />
       <span className="strip-state">{liveLine(run)}</span>
       <span className="strip-text">{liveStep(run)}</span>
-      {task && <PreviewButton task={task} previews={previews} />}
       <button type="button" className="strip-button" disabled={busy} onClick={onStop}>
         Stop
       </button>
@@ -130,7 +121,6 @@ function Ended({
   undoBlocked,
   retryBlocked,
   failed,
-  previews,
   onUndo,
   onRetry,
   onDismiss,
@@ -140,13 +130,11 @@ function Ended({
   undoBlocked: string | null;
   retryBlocked: string | null;
   failed: string | null;
-  previews: Previews;
   onUndo: () => void;
   onRetry: () => void;
   onDismiss: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const task = lineTask(run);
   const refused = failed === null ? null : (undoRefused(failed) ?? "That didn't work");
   const barred = undoBarred(run);
   const result = resultLine(run);
@@ -161,7 +149,6 @@ function Ended({
         <span className="strip-text" title={line}>
           {line}
         </span>
-        {task && <PreviewButton task={task} previews={previews} />}
         {(detail || cards) && (
           <button type="button" className="strip-link" aria-expanded={open} onClick={() => setOpen(!open)}>
             Details
@@ -196,7 +183,7 @@ function Ended({
       {open && (
         <div className="strip-detail">
           {detail && <p>{detail}</p>}
-          {cards && <TaskCards run={run} previews={previews} />}
+          {cards && <TaskCards run={run} />}
         </div>
       )}
     </div>

@@ -3,14 +3,12 @@
 //! its end.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use super::check::capped;
 use super::claim::Claim;
 use super::provider::Activity;
-use super::stage;
 
 // How many of the latest steps a run keeps for its card.
 const STEPS: usize = 6;
@@ -119,9 +117,6 @@ pub(in crate::api) struct TaskView {
     pub(super) elsewhere: Vec<String>,
     /// How many problems that is in all.
     pub(super) elsewhere_count: usize,
-    /// Whether it has an area the user can preview.
-    #[serde(default)]
-    pub(super) preview: bool,
 }
 
 impl TaskView {
@@ -144,13 +139,7 @@ impl TaskView {
             claim: Claim::default(),
             elsewhere: Vec::new(),
             elsewhere_count: 0,
-            preview: false,
         }
-    }
-
-    /// Note whether its areas are in the project in `folder` now, to preview.
-    pub(super) fn note_preview(&mut self, folder: &Path) {
-        self.preview = stage::previews(folder, &self.claim);
     }
 
     /// This task, never run.
@@ -401,11 +390,6 @@ impl Run {
         self.wrote.extend(wrote);
         self.made.extend_from_slice(made);
         self.view.rev += 1;
-    }
-
-    /// Note whether its areas are in the project in `folder` now, to preview.
-    pub(super) fn note_preview(&mut self, folder: &Path) {
-        self.view.note_preview(folder);
     }
 
     /// The areas the server made for it, which joined the application's file.

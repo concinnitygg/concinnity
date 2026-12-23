@@ -17,7 +17,7 @@
 //!   check    the server's check and cook, and who each problem goes to
 //!   files    the server's file tools, for a program whose own are off
 //!   look     a worker's pictures of its own work
-//!   sessions the host's sessions, as a look and a preview reach them
+//!   sessions the host's sessions, as a look and the page reach them
 //!   locate   finding the program and whether it is signed in
 //!   process  the running program
 //!   prompt   a prompt's state, as the page sees it
@@ -26,7 +26,7 @@
 //!   brief    what each agent is told
 //!   outline  the project as the coordinator is first shown it
 //!   scope    what an agent may write
-//!   stage    the small world a task is previewed on
+//!   stage    the small world a task's work is looked at on
 //!   journal  undo, by the files' contents
 //!   history  a project's past prompts and decisions
 //!   tools    the tools each role is offered
@@ -396,7 +396,6 @@ impl Agents {
             "agent/stop" => self.stop(params),
             "agent/undo" => self.undo(params),
             "agent/dismiss" => self.dismiss(params),
-            "agent/preview" => self.preview(params),
             _ => return None,
         })
     }
@@ -865,8 +864,7 @@ impl Agents {
             // What the prompt changed is back all the same.
             tracing::warn!("{app} could not be taken away: {e}");
         }
-        let mut undone = kept.undone();
-        undone.note_previews(&folder);
+        let undone = kept.undone();
         history.save(&undone, &folder).map_err(|e| e.to_string())?;
         self.0.feed.publish(&Event::Agent(&undone));
         drop(live);
@@ -906,66 +904,9 @@ impl Agents {
             .save(&dismissed, &folder)
             .map_err(|e| e.to_string())?;
         dismissed.undoable = dismissed.undoable && Journal::at(dir).has(&run);
-        dismissed.note_previews(&folder);
         self.0.feed.publish(&Event::Agent(&dismissed));
         drop(live);
         Ok(json!({ "run": run }))
-    }
-
-    // Open the stage of one of a prompt's tasks for the user to fly around,
-    // framed on what the task placed.
-    fn preview(&self, params: &Value) -> Result<Value, String> {
-        #[derive(Deserialize)]
-        struct Asked {
-            folder: String,
-            prompt: String,
-            task: String,
-        }
-        let Asked {
-            folder,
-            prompt,
-            task,
-        } = parse(params)?;
-        let folder = self.0.projects.admitted(&folder)?;
-        let run = self.run(&folder, &prompt).ok_or("no such task")?;
-        let app = match &run.app {
-            Some(app) => {
-                let assets = assets_name(&folder).map_err(|e| e.to_string())?;
-                let file = within_assets(&assets, app).ok_or_else(|| no_app(app))?;
-                Some(file.to_string())
-            }
-            None => None,
-        };
-        let claim = run
-            .tasks
-            .into_iter()
-            .find(|t| t.id == task)
-            .ok_or("no such task")?
-            .claim;
-        let stage = stage::prepare(&folder, app.as_deref(), &claim)?;
-        // What a worker looks through is the server's own to close.
-        self.0.looks.give_way(&self.0.sessions)?;
-        self.0.sessions.ask(
-            "session-open",
-            json!({ "project": folder, "file": stage.file, "play": true }),
-        )?;
-        if stage.alone {
-            let framing = json!({ "names": stage.names, "yaw": 0.75, "pitch": -0.35 });
-            if let Err(e) = self.0.sessions.ask("camera-frame", framing) {
-                tracing::debug!("the preview keeps its own camera: {e}");
-            }
-        }
-        Ok(json!({ "file": stage.file }))
-    }
-
-    // Prompt `id` of the project at `folder`, live or kept.
-    fn run(&self, folder: &Path, id: &str) -> Option<RunView> {
-        let live = self
-            .live()
-            .as_ref()
-            .filter(|live| live.id == id && live.folder == folder)
-            .map(|live| lock(&live.view).clone());
-        live.or_else(|| History::at(project_dir(self.0.store.as_ref()?, folder)).find(id))
     }
 
     // The task of the worker `pass` names, while it runs: its project, its
@@ -1072,14 +1013,6 @@ impl Runs for Agents {
             .send(RunEvent::Routing { agent, reply })
             .ok()?;
         answer.recv_timeout(CLAIM_WAIT).ok()
-    }
-
-    fn checked(&self, pass: &Pass) {
-        if let Some((folder, task, _)) = self.task_of(pass)
-            && let Err(e) = stage::refresh(&folder, self.app().as_deref(), &task.claim)
-        {
-            tracing::warn!("the preview could not be brought up to date: {e}");
-        }
     }
 
     fn look(&self, pass: &Pass, views: &[View]) -> Result<Look, String> {
@@ -1206,7 +1139,6 @@ fn listed(store: &Path, folder: &Path, live: Option<&RunView>) -> Vec<RunView> {
             }
             _ => Vec::new(),
         };
-        run.note_previews(folder);
         passed.push(&run.app);
     }
     runs
@@ -1268,6 +1200,7 @@ mod tests {
         project: TempTree,
         store: TempTree,
         feed: Feed,
+        #[cfg(unix)]
         host: FakeHost,
     }
 
@@ -1321,6 +1254,7 @@ mod tests {
             project,
             store,
             feed,
+            #[cfg(unix)]
             host,
         }
     }
@@ -1957,91 +1891,6 @@ mod tests {
         let first = fixture.agents.next_id();
         let second = fixture.agents.next_id();
         assert!(second > first);
-    }
-
-    // Opens `task` of prompt `7` as the page does.
-    fn open(fixture: &Fixture, task: &str) -> Result<Value, String> {
-        let asked = json!({ "folder": fixture.project.path(), "prompt": "7", "task": task });
-        call(&fixture.agents, "agent/preview", &asked)
-    }
-
-    #[test]
-    fn a_kept_task_previews_its_area_until_the_area_is_gone() {
-        let fixture = fixture();
-        let folder = canonical(fixture.project.path());
-        fixture.project.write(
-            "assets/areas/lamps/lamps.jsonl",
-            "[\"Prop\",{\"$id\":\"lamps.post\"}]\n",
-        );
-        let mut run = ran(&fixture);
-        let mut task = TaskView::pending("7.1".into(), "Lamps".into(), 1);
-        task.claim.areas = BTreeSet::from(["lamps".to_string()]);
-        task.claim.files = BTreeSet::from(["app.jsonl".to_string()]);
-        run.tasks = vec![task, TaskView::pending("7.2".into(), "Sky".into(), 1)];
-        let history = History::at(project_dir(fixture.store.path(), &folder));
-        history.save(&run, &folder).unwrap();
-        let shown = || -> Vec<bool> {
-            let runs = listed(fixture.store.path(), &folder, None);
-            runs[0].tasks.iter().map(|task| task.preview).collect()
-        };
-        assert_eq!(shown(), [true, false]);
-
-        // The stage is kept out of the project.
-        let stage = crate::project::previews_of(&folder).join("lamps.jsonl");
-        assert_eq!(open(&fixture, "7.1").unwrap()["file"], json!(stage));
-        assert!(stage.is_file() && !fixture.project.join(".concinnity").exists());
-        assert_eq!(fixture.host.take_calls(), ["session-open", "camera-frame"]);
-        let taken = open(&fixture, "7.1").unwrap_err();
-        assert!(taken.contains("already open"), "{taken}");
-        assert!(fixture.host.is_open(), "the user's session is never closed");
-        assert!(open(&fixture, "7.2").unwrap_err().contains("nothing"));
-        assert_eq!(open(&fixture, "7.3").unwrap_err(), "no such task");
-
-        std::fs::remove_dir_all(fixture.project.join("assets/areas/lamps")).unwrap();
-        assert_eq!(shown(), [false, false]);
-        fixture
-            .project
-            .write("assets/app.jsonl", "[\"AppConfig\",{\"name\":\"arena\"}]\n");
-        assert!(open(&fixture, "7.1").unwrap_err().contains("nothing"));
-    }
-
-    #[test]
-    fn a_kept_task_of_loose_files_previews_the_application_its_prompt_was_about() {
-        let fixture = fixture();
-        let folder = canonical(fixture.project.path());
-        let app = |name: &str| format!("[\"AppConfig\",{{\"name\":\"{name}\"}}]\n");
-        fixture.project.write("assets/app.jsonl", app("arena"));
-        fixture.project.write("assets/bench.jsonl", app("bench"));
-        let history = History::at(project_dir(fixture.store.path(), &folder));
-        let keep = |about: &str| {
-            let mut run = ran(&fixture);
-            run.app = Some(about.to_string());
-            let mut task = TaskView::pending("7.1".into(), "Notes".into(), 1);
-            task.claim.files = BTreeSet::from(["notes.jsonl".to_string()]);
-            run.tasks = vec![task];
-            history.save(&run, &folder).unwrap();
-        };
-        keep("elsewhere/bench.jsonl");
-        assert_eq!(
-            open(&fixture, "7.1").unwrap_err(),
-            "no application is in elsewhere/bench.jsonl"
-        );
-        // In a project that names its assets folder, the file is read from
-        // that folder.
-        let settings = r#"{"assets_dir":"content"}"#;
-        fixture.project.write(".concinnity/settings.json", settings);
-        fixture.project.write("content/app.jsonl", app("arena"));
-        fixture.project.write("content/bench.jsonl", app("bench"));
-        keep("assets/bench.jsonl");
-        assert_eq!(
-            open(&fixture, "7.1").unwrap_err(),
-            "no application is in assets/bench.jsonl"
-        );
-        keep("content/bench.jsonl");
-        assert_eq!(
-            open(&fixture, "7.1").unwrap()["file"],
-            json!("content/bench.jsonl")
-        );
     }
 
     // A stand-in for the agent program: it notes the token its tools take, and

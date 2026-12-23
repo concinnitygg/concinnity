@@ -1,11 +1,11 @@
-//! The stage a task is previewed on: a small world of its own with a camera,
-//! a sun, a sky and a floor, which includes the task's areas as they are, so
-//! what the agent saves there reaches a running preview by hot reload. It
-//! holds copies of what the areas reference elsewhere in the application. It
+//! The stage a task's work is looked at on: a small world of its own with a
+//! camera, a sun, a sky and a floor, which includes the task's areas as they
+//! are. It holds copies of what the areas reference elsewhere in the
+//! application, and is written again for each look. It
 //! is kept out of the project, in the folder the tools write the project's
 //! outputs to, so no agent writes it, no check reads it and no undo notes it;
 //! its paths are read from the project's assets folder as any file's are. A
-//! task that holds no area is previewed in the whole application instead.
+//! task that holds no area is looked at in the whole application instead.
 //!
 //!   deps  what the areas reference elsewhere
 
@@ -40,7 +40,7 @@ const FLOOR_TOP: f32 = -0.02;
 const FLOOR_HALF: f32 = 500.0;
 const FLOOR_THICK: f32 = 0.5;
 
-/// What a preview of a task opens.
+/// What a look at a task opens.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Stage {
     /// The file, as a session is asked to open it: the stage's full path, or
@@ -66,13 +66,13 @@ pub(super) fn prepare(folder: &Path, app: Option<&str>, claim: &Claim) -> Result
     if areas.is_empty() {
         // Areas since taken back leave nothing of the task's to show.
         if claim.files.is_empty() || !claim.areas.is_empty() {
-            return Err("the task has nothing to preview".to_string());
+            return Err("the task has nothing to look at".to_string());
         }
         return application(folder, root, app, claim);
     }
     let file = path(folder, &areas);
     write(folder, root, app, &file, &areas)
-        .map_err(|e| format!("the preview could not be written: {e}"))?;
+        .map_err(|e| format!("the stage could not be written: {e}"))?;
     let indexes: Vec<PathBuf> = areas.iter().map(|a| root.join(area::index_of(a))).collect();
     let own = sources(root, &indexes);
     let names = names(root, &file, |path| own.contains(path));
@@ -81,30 +81,6 @@ pub(super) fn prepare(folder: &Path, app: Option<&str>, claim: &Claim) -> Result
         names,
         alone: true,
     })
-}
-
-/// Write the stage of a task holding `claim` again, when it has one, so what
-/// its areas reference now is there. Its prompt is about the application in
-/// the file `app`, when it names one.
-///
-/// # Errors
-///
-/// When a file cannot be read or written.
-pub(super) fn refresh(folder: &Path, app: Option<&str>, claim: &Claim) -> io::Result<()> {
-    let root = &crate::project::assets_of(folder)?;
-    let areas = areas(root, claim);
-    let file = path(folder, &areas);
-    if areas.is_empty() || !file.exists() {
-        return Ok(());
-    }
-    write(folder, root, app, &file, &areas)
-}
-
-/// Whether a task holding `claim` has an area to preview in the project in
-/// `folder`.
-pub(super) fn previews(folder: &Path, claim: &Claim) -> bool {
-    crate::project::assets_of(folder)
-        .is_ok_and(|root| claim.areas.iter().any(|area| area::exists(&root, area)))
 }
 
 // The areas `claim` holds that are there now.
@@ -156,16 +132,9 @@ fn write(
         .chain(&needed)
         .filter_map(entry_type)
         .collect();
-    write_changed(stage, &text(&there, needed, areas)?)
-}
-
-// Write `text` to `path` unless it holds that already, so a running preview
-// is told only of a change. A link there is replaced, not written through.
-fn write_changed(path: &Path, text: &str) -> io::Result<()> {
-    if std::fs::read(path).is_ok_and(|now| now == text.as_bytes()) {
-        return Ok(());
-    }
-    atomic::replace(path, |out| out.write_all(text.as_bytes()))
+    let text = text(&there, needed, areas)?;
+    // A link there is replaced, not written through.
+    atomic::replace(stage, |out| out.write_all(text.as_bytes()))
 }
 
 // The stage's file: its own assets, then what the areas reference, which is

@@ -72,9 +72,6 @@ export interface Agent {
   retry: (run: RunView, on: PromptOn) => Promise<void>;
   // Close a finished run's line for good.
   dismiss: (run: RunView) => Promise<void>;
-  preview: (run: RunView, task: TaskView) => Promise<void>;
-  // Whether a preview is opening.
-  previewing: boolean;
 }
 
 export function useAgent(folder: string | null, read: AgentRead): Agent {
@@ -86,9 +83,7 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
   // What was asked of a run fails apart from a send, and is shown with that
   // run alone. Asking anything of a run clears it.
   const [runFailed, setRunFailed] = useState<{ run: string; why: string } | null>(null);
-  const cleared = () => setRunFailed(null);
-  const [acting, did] = useAction<true>(cleared);
-  const [previewing, open] = useAction<true>(cleared);
+  const [acting, did] = useAction<true>(() => setRunFailed(null));
   const picked = namedAgent(state.settings);
   const settings = (state.settings?.agents ?? {}) as ProgramSettings;
 
@@ -103,14 +98,12 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
     know(() => setSettings(values)).catch((e: unknown) => setFailed(why(e)));
   };
 
-  // Call `method` about `run` as `action`, keeping with the run why that
-  // failed.
-  const ask = async (action: typeof did, run: RunView, method: string, params: Record<string, unknown>) => {
-    await action(true, () =>
+  // Call `method` about `run`, keeping with the run why that failed.
+  const call = async (run: RunView, method: string, params: Record<string, unknown>) => {
+    await did(true, () =>
       rpc(method, params).catch((e: unknown) => setRunFailed({ run: run.id, why: why(e) })),
     );
   };
-  const call = (run: RunView, method: string, params: Record<string, unknown>) => ask(did, run, method, params);
 
   // What sends the prompt `text` about `on` with the program picked.
   const sent = (text: string, on: PromptOn) => ({
@@ -121,10 +114,6 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
     model: chosen.model,
     effort: chosen.effort,
   });
-
-  // Open a task's preview. The run's own buttons stay live meanwhile.
-  const preview = (run: RunView, task: TaskView) =>
-    ask(open, run, "agent/preview", { folder: run.folder, prompt: run.id, task: task.id });
 
   return {
     blocked: !status || folder ? blocked(status, provider, live, chosen.effort ?? null) : "No project folder is open",
@@ -153,8 +142,6 @@ export function useAgent(folder: string | null, read: AgentRead): Agent {
     stop: (run) => call(run, "agent/stop", { run: run.id }),
     undo: (run) => call(run, "agent/undo", { folder, run: run.id }),
     dismiss: (run) => call(run, "agent/dismiss", { folder: run.folder, run: run.id }),
-    preview,
-    previewing: previewing !== null,
   };
 }
 

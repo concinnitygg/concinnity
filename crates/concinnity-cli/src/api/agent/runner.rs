@@ -653,7 +653,6 @@ impl Drive<'_> {
         let Granted { claim, wrote, .. } = granted?;
         let run = self.prompt.worker(id).ok_or("no task is running")?;
         run.claimed(claim.clone(), wrote, &ask.new_areas);
-        run.note_preview(&self.context.project);
         if let Err(e) = self.reopen(id, &[]) {
             tracing::warn!("what the task holds could not be kept: {e}");
         }
@@ -1040,7 +1039,6 @@ impl Drive<'_> {
         }
         if let Some(run) = self.prompt.worker(id) {
             run.claimed(claim.clone(), wrote, &task.new_areas);
-            run.note_preview(&self.context.project);
         }
         // Kept with the task begun, so a server that stops shows it so.
         self.keep_so_far();
@@ -1611,7 +1609,6 @@ pub(super) enum Ended {
 // Where a prompt's tasks' changes are kept: the journal, the prompt, and
 // what the tasks still running began with, which they may yet put back.
 pub(super) struct Kept<'a> {
-    pub(super) project: &'a Path,
     // The file of the application the prompt is about, when it names one.
     pub(super) app: Option<&'a str>,
     pub(super) journal: &'a Journal,
@@ -1624,7 +1621,6 @@ impl<'a> Kept<'a> {
     // are kept.
     fn of(context: &'a Context, prompt: &'a str, workers: &'a [Worker]) -> Self {
         Self {
-            project: &context.project,
             app: context.app.as_deref(),
             journal: &context.journal,
             prompt,
@@ -1725,7 +1721,6 @@ impl<'a> Kept<'a> {
                     }
                 }
                 run.put_back(None);
-                run.note_preview(self.project);
                 back
             }
             // In doubt, a task a server stopped under stays as it is, and

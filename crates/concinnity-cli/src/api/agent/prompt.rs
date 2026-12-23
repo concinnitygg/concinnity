@@ -4,7 +4,6 @@
 //! fails.
 
 use std::collections::VecDeque;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -98,14 +97,6 @@ impl RunView {
         self.error = Some(CUT_SHORT.to_string());
         self.undoable = true;
         self
-    }
-
-    /// Note which of its tasks have an area in the project in `folder` now, to
-    /// preview.
-    pub(super) fn note_previews(&mut self, folder: &Path) {
-        for task in &mut self.tasks {
-            task.note_preview(folder);
-        }
     }
 
     /// This prompt, with its changes put back.

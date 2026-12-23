@@ -1,13 +1,11 @@
 // A card for each task of a run with several: its title, how it stands, where
 // it works and what it cost, opening to its latest steps, what it said and the
-// files it changed, with a button to preview it. What the agents are told stays
-// hidden.
+// files it changed. What the agents are told stays hidden.
 
 import { useState } from "react";
 import { claimText, isLive, spendText, stateLabel, type RunView, type TaskView } from "../state/agent";
-import { PreviewButton, type Previews } from "./PreviewButton";
 
-export function TaskCards({ run, previews }: { run: RunView; previews: Previews }) {
+export function TaskCards({ run }: { run: RunView }) {
   const [open, setOpen] = useState<string | null>(null);
   const tasks = run.tasks ?? [];
   const opened = tasks.find((task) => task.id === open) ?? null;
@@ -27,7 +25,6 @@ export function TaskCards({ run, previews }: { run: RunView; previews: Previews 
               <span className="task-title">{task.title}</span>
               <TaskMeta task={task} />
             </button>
-            {task.preview && <PreviewButton task={task} previews={previews} />}
           </li>
         ))}
       </ol>
