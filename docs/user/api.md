@@ -126,7 +126,7 @@ Read the reference for this engine's version: the pages `topics` names, the page
 
 Coordinator only. Plan the request in one call: the tasks workers carry out, each writing only what it names, and no area or file given to two tasks. Tasks run at once unless `after` says one waits for another. The plan is checked whole, and refused whole with why. With no tasks, `answer` is the reply to a request that needs no change. After a task fails, a new plan replaces the tasks not run yet.
 
-- `tasks`: An array of objects with `title`, `brief`, `new_areas`, `areas`, `files`, `docs`, `after`. The tasks, at most 8, each started once the tasks its `after` names are done.
+- `tasks`: An array of objects with `title`, `brief`, `new_areas`, `areas`, `files`, `docs`, `after`. The tasks, at most 50, each started once the tasks its `after` names are done.
 - `answer`: A string. With no tasks: the reply for the user, or why the request ends.
 
 ### `claim`

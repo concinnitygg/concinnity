@@ -103,4 +103,9 @@ describe("seated", () => {
     expect(seated(["a"], ["a", "b"], 1)).toEqual(["a", "b"]);
     expect(seated(["a", "b"], ["a"], 1)).toEqual(["a"]);
   });
+
+  it("drops the free places past those there are, the last ones first", () => {
+    expect(seated(["a", "b", "c", "d", "e", "f"], ["b", "d", "f"], 4)).toEqual([null, "b", "d", "f"]);
+    expect(seated(["a", "b", "c", "d"], ["b", "d"], 2)).toEqual(["b", "d"]);
+  });
 });

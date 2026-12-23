@@ -11,8 +11,10 @@
 //!
 //!   record   server.json, how a command finds the running server
 //!   browser  opening the page
+//!   files    how many files the server may have open
 
 mod browser;
+mod files;
 mod record;
 
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -370,6 +372,7 @@ fn serve_http(
         &secrets.proof,
         services,
     );
+    files::allow();
     listen::spawn(listener, Arc::new(router))
 }
 
