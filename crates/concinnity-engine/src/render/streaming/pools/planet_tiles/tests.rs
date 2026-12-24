@@ -1,4 +1,5 @@
 use super::*;
+use crate::environment::planet::test_shapes::ROLLING_PLANET;
 
 fn pending(tile: TileId) -> Tile {
     Tile::Pending {
@@ -13,14 +14,10 @@ use concinnity_core::math::SaturatingFrom;
 fn lod() -> TileLod {
     TileLod::new(
         PlanetShape {
-            center: [0.0, -50_000.0, 0.0],
-            radius: 50_000.0,
             amplitude: 30.0,
-            feature_size: 2_000.0,
             octaves: 6,
             seed: 5,
-            continents: crate::environment::planet::Continents::NONE,
-            edits: None,
+            ..ROLLING_PLANET
         },
         crate::environment::planet::FINEST_CELL_SIZE,
     )

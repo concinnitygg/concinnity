@@ -12,6 +12,8 @@ mod history_reset;
 mod particle_bursts;
 
 pub use history_reset::{HistoryResetCauses, PendingHistoryReset, raise_camera_cut};
+#[cfg(test)]
+pub(crate) use particle_bursts::test_bursts;
 pub use particle_bursts::{BURST_MERGE_REACH, MAX_FRAME_BURSTS, ParticleBurst, ParticleBursts};
 
 use crate::blob::PhysicsBudgetRecord;

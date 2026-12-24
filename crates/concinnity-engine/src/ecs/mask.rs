@@ -97,6 +97,19 @@ macro_rules! component_mask {
 }
 
 #[cfg(test)]
+pub(super) mod test_masks {
+    use super::{ComponentId, ComponentMask};
+
+    pub(in crate::ecs) fn mask(ids: &[u8]) -> ComponentMask {
+        let mut mask = ComponentMask::EMPTY;
+        for &id in ids {
+            mask.insert(ComponentId::new(id));
+        }
+        mask
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -184,6 +184,7 @@ fn entangled(radii: f32) -> Separation {
 mod tests {
     use super::*;
     use crate::simulation::physics::sim::math::{Quat, vec3};
+    use crate::simulation::physics::sim::test_poses::support_at;
 
     const BALL: ColliderShape = ColliderShape::Ball { radius: 0.5 };
     const CUBE: ColliderShape = ColliderShape::Cuboid {
@@ -193,16 +194,6 @@ mod tests {
         half_height: 0.5,
         radius: 0.25,
     };
-
-    fn at(shape: &ColliderShape, position: Vec3) -> Support {
-        Support::new(
-            shape,
-            Pose {
-                position,
-                rotation: Quat::IDENTITY,
-            },
-        )
-    }
 
     fn turned(shape: &ColliderShape, position: Vec3, euler_deg: [f32; 3]) -> Support {
         Support::new(
@@ -216,8 +207,8 @@ mod tests {
 
     #[test]
     fn two_balls_are_apart_by_the_gap_between_their_surfaces() {
-        let a = at(&BALL, vec3(0.0, 3.0, 0.0));
-        let b = at(&BALL, Vec3::ZERO);
+        let a = support_at(&BALL, vec3(0.0, 3.0, 0.0));
+        let b = support_at(&BALL, Vec3::ZERO);
         let s = separation(&a, &b);
         assert!((s.gap - 2.0).abs() < 1.0e-4, "{s:?}");
         assert!((s.direction - Vec3::Y).length() < 1.0e-4, "{s:?}");
@@ -226,7 +217,10 @@ mod tests {
 
     #[test]
     fn overlapping_balls_report_a_negative_gap_and_still_give_a_direction() {
-        let s = separation(&at(&BALL, vec3(0.0, 0.6, 0.0)), &at(&BALL, Vec3::ZERO));
+        let s = separation(
+            &support_at(&BALL, vec3(0.0, 0.6, 0.0)),
+            &support_at(&BALL, Vec3::ZERO),
+        );
         assert!((s.gap - (-0.4)).abs() < 1.0e-4, "{s:?}");
         assert!(!s.is_entangled(), "the cores are two distinct points");
         assert!((s.direction - Vec3::Y).length() < 1.0e-4, "{s:?}");
@@ -236,7 +230,10 @@ mod tests {
     // themselves and there is no direction left to report.
     #[test]
     fn overlapping_boxes_report_themselves_entangled() {
-        let s = separation(&at(&CUBE, vec3(0.0, 0.2, 0.0)), &at(&CUBE, Vec3::ZERO));
+        let s = separation(
+            &support_at(&CUBE, vec3(0.0, 0.2, 0.0)),
+            &support_at(&CUBE, Vec3::ZERO),
+        );
         assert!(s.is_entangled(), "{s:?}");
         assert!(s.gap <= 0.0, "{s:?}");
     }
@@ -250,11 +247,17 @@ mod tests {
             half_extents: [3.0, 3.0, 0.5],
         };
         for offset in [0.0, 0.1, -0.2, 0.35] {
-            let s = separation(&at(&CUBE, vec3(0.0, 0.0, offset)), &at(&slab, Vec3::ZERO));
+            let s = separation(
+                &support_at(&CUBE, vec3(0.0, 0.0, offset)),
+                &support_at(&slab, Vec3::ZERO),
+            );
             assert!(s.is_entangled(), "offset {offset}: {s:?}");
         }
         // Clear of it again, and the direction comes back.
-        let clear = separation(&at(&CUBE, vec3(0.0, 0.0, -2.0)), &at(&slab, Vec3::ZERO));
+        let clear = separation(
+            &support_at(&CUBE, vec3(0.0, 0.0, -2.0)),
+            &support_at(&slab, Vec3::ZERO),
+        );
         assert!(!clear.is_entangled(), "{clear:?}");
         assert!((clear.gap - 1.0).abs() < 1.0e-4, "{clear:?}");
     }
@@ -266,7 +269,10 @@ mod tests {
         let slab = ColliderShape::Cuboid {
             half_extents: [3.0, 3.0, 0.5],
         };
-        let s = separation(&at(&BALL, vec3(0.0, 0.0, -0.8)), &at(&slab, Vec3::ZERO));
+        let s = separation(
+            &support_at(&BALL, vec3(0.0, 0.0, -0.8)),
+            &support_at(&slab, Vec3::ZERO),
+        );
         assert!(!s.is_entangled(), "{s:?}");
         assert!((s.gap - (-0.2)).abs() < 1.0e-4, "{s:?}");
         assert!((s.direction + Vec3::Z).length() < 1.0e-4, "{s:?}");
@@ -275,19 +281,28 @@ mod tests {
     #[test]
     fn a_box_and_a_ball_agree_with_the_distance_worked_out_by_hand() {
         // Ball center 3 up, box top face at 0.5, ball radius 0.5.
-        let s = separation(&at(&BALL, vec3(0.0, 3.0, 0.0)), &at(&CUBE, Vec3::ZERO));
+        let s = separation(
+            &support_at(&BALL, vec3(0.0, 3.0, 0.0)),
+            &support_at(&CUBE, Vec3::ZERO),
+        );
         assert!((s.gap - 2.0).abs() < 1.0e-4, "{s:?}");
         assert!((s.on_b - vec3(0.0, 0.5, 0.0)).length() < 1.0e-4, "{s:?}");
 
         // Off the corner: the diagonal from the box corner to the ball center.
-        let corner = separation(&at(&BALL, vec3(3.0, 3.0, 3.0)), &at(&CUBE, Vec3::ZERO));
+        let corner = separation(
+            &support_at(&BALL, vec3(3.0, 3.0, 3.0)),
+            &support_at(&CUBE, Vec3::ZERO),
+        );
         let expected = (vec3(3.0, 3.0, 3.0) - vec3(0.5, 0.5, 0.5)).length() - 0.5;
         assert!((corner.gap - expected).abs() < 1.0e-3, "{corner:?}");
     }
 
     #[test]
     fn two_boxes_face_to_face_are_apart_by_the_gap_between_their_faces() {
-        let s = separation(&at(&CUBE, vec3(0.0, 4.0, 0.0)), &at(&CUBE, Vec3::ZERO));
+        let s = separation(
+            &support_at(&CUBE, vec3(0.0, 4.0, 0.0)),
+            &support_at(&CUBE, Vec3::ZERO),
+        );
         assert!((s.gap - 3.0).abs() < 1.0e-4, "{s:?}");
         assert!((s.direction - Vec3::Y).length() < 1.0e-3, "{s:?}");
     }
@@ -295,13 +310,16 @@ mod tests {
     #[test]
     fn a_capsule_is_measured_from_its_segment_not_its_center() {
         // Upright capsule: the cap reaches 0.75 above center.
-        let s = separation(&at(&CAPSULE, vec3(0.0, 4.0, 0.0)), &at(&CUBE, Vec3::ZERO));
+        let s = separation(
+            &support_at(&CAPSULE, vec3(0.0, 4.0, 0.0)),
+            &support_at(&CUBE, Vec3::ZERO),
+        );
         assert!((s.gap - (4.0 - 0.75 - 0.5)).abs() < 1.0e-4, "{s:?}");
 
         // Laid on its side, the same capsule reaches only 0.25 down.
         let sideways = separation(
             &turned(&CAPSULE, vec3(0.0, 4.0, 0.0), [0.0, 0.0, 90.0]),
-            &at(&CUBE, Vec3::ZERO),
+            &support_at(&CUBE, Vec3::ZERO),
         );
         assert!(
             (sideways.gap - (4.0 - 0.25 - 0.5)).abs() < 1.0e-4,
@@ -342,7 +360,7 @@ mod tests {
     #[test]
     fn the_witness_point_lands_on_the_far_shapes_surface() {
         for shape in [BALL, CUBE, CAPSULE] {
-            let a = at(&BALL, vec3(0.0, 5.0, 0.0));
+            let a = support_at(&BALL, vec3(0.0, 5.0, 0.0));
             let b = turned(&shape, Vec3::ZERO, [0.0, 30.0, 0.0]);
             let s = separation(&a, &b);
             assert!(b.contains(s.on_b + s.direction * -1.0e-3), "{shape:?}");
@@ -352,14 +370,14 @@ mod tests {
 
     #[test]
     fn containment_answers_for_every_shape() {
-        assert!(at(&BALL, Vec3::ZERO).contains(vec3(0.0, 0.4, 0.0)));
-        assert!(!at(&BALL, Vec3::ZERO).contains(vec3(0.0, 0.6, 0.0)));
-        assert!(at(&CUBE, Vec3::ZERO).contains(vec3(0.4, -0.4, 0.4)));
-        assert!(!at(&CUBE, Vec3::ZERO).contains(vec3(0.6, 0.0, 0.0)));
+        assert!(support_at(&BALL, Vec3::ZERO).contains(vec3(0.0, 0.4, 0.0)));
+        assert!(!support_at(&BALL, Vec3::ZERO).contains(vec3(0.0, 0.6, 0.0)));
+        assert!(support_at(&CUBE, Vec3::ZERO).contains(vec3(0.4, -0.4, 0.4)));
+        assert!(!support_at(&CUBE, Vec3::ZERO).contains(vec3(0.6, 0.0, 0.0)));
         // The capsule reaches 0.75 up the y axis but only 0.25 out on x.
-        assert!(at(&CAPSULE, Vec3::ZERO).contains(vec3(0.0, 0.7, 0.0)));
-        assert!(!at(&CAPSULE, Vec3::ZERO).contains(vec3(0.0, 0.8, 0.0)));
-        assert!(!at(&CAPSULE, Vec3::ZERO).contains(vec3(0.3, 0.0, 0.0)));
+        assert!(support_at(&CAPSULE, Vec3::ZERO).contains(vec3(0.0, 0.7, 0.0)));
+        assert!(!support_at(&CAPSULE, Vec3::ZERO).contains(vec3(0.0, 0.8, 0.0)));
+        assert!(!support_at(&CAPSULE, Vec3::ZERO).contains(vec3(0.3, 0.0, 0.0)));
     }
 
     /// The gap between a ball and a box worked out in the box's own frame,
@@ -380,7 +398,7 @@ mod tests {
             half_extents: [1.5, 0.5, 0.8],
         };
         let grid = |n: f32| (n - 5.5) * 0.37;
-        let a = at(&ball, vec3(grid(6.0), grid(4.0), grid(9.0)));
+        let a = support_at(&ball, vec3(grid(6.0), grid(4.0), grid(9.0)));
         let b = turned(&cuboid, vec3(0.3, -0.2, 0.1), [20.0, 50.0, 70.0]);
         let exact = exact_ball_box_gap(a.pose.position, 0.4, vec3(1.5, 0.5, 0.8), b.pose);
         assert!(exact < 0.0, "{exact}");
@@ -417,7 +435,7 @@ mod tests {
             for i in 0..12 {
                 for j in 0..12 {
                     for k in 0..12 {
-                        let a = at(&ball, vec3(grid(i), grid(j), grid(k)));
+                        let a = support_at(&ball, vec3(grid(i), grid(j), grid(k)));
                         let exact = exact_ball_box_gap(a.pose.position, radius, half, b.pose);
                         for s in [separation(&a, &b), separation(&b, &a)] {
                             if s.is_entangled() {

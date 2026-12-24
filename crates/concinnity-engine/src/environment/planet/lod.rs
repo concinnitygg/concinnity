@@ -353,19 +353,15 @@ pub struct TileSelection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::environment::planet::test_shapes::ROLLING_PLANET;
     use crate::environment::planet::tile::TileSide;
 
     fn lod() -> TileLod {
         TileLod::new(
             PlanetShape {
-                center: [0.0, -50_000.0, 0.0],
-                radius: 50_000.0,
                 amplitude: 60.0,
-                feature_size: 2_000.0,
-                octaves: 8,
                 seed: 1,
-                continents: crate::environment::planet::Continents::NONE,
-                edits: None,
+                ..ROLLING_PLANET
             },
             1.0,
         )

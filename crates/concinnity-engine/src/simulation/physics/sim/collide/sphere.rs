@@ -118,6 +118,7 @@ mod tests {
     use super::*;
     use crate::simulation::physics::sim::collide::support::Pose;
     use crate::simulation::physics::sim::math::{Quat, vec3};
+    use crate::simulation::physics::sim::test_poses::pose_at;
 
     fn ball(center: Vec3, radius: f32) -> Sphere {
         Sphere { center, radius }
@@ -132,13 +133,6 @@ mod tests {
 
     fn manifold() -> Manifold {
         Manifold::new(0, 1)
-    }
-
-    fn identity(position: Vec3) -> Pose {
-        Pose {
-            position,
-            rotation: Quat::IDENTITY,
-        }
     }
 
     #[test]
@@ -187,7 +181,7 @@ mod tests {
         let mut m = manifold();
         assert!(sphere_box(
             ball(vec3(0.0, 1.4, 0.0), 0.5),
-            cube(1.0, identity(Vec3::ZERO)),
+            cube(1.0, pose_at(Vec3::ZERO)),
             0.0,
             &mut m
         ));
@@ -204,7 +198,7 @@ mod tests {
         let mut m = manifold();
         assert!(sphere_box(
             ball(vec3(1.2, 1.2, 1.2), 0.6),
-            cube(1.0, identity(Vec3::ZERO)),
+            cube(1.0, pose_at(Vec3::ZERO)),
             0.0,
             &mut m
         ));
@@ -219,7 +213,7 @@ mod tests {
         let mut m = manifold();
         assert!(sphere_box(
             ball(vec3(0.0, 0.9, 0.0), 0.5),
-            cube(1.0, identity(Vec3::ZERO)),
+            cube(1.0, pose_at(Vec3::ZERO)),
             0.0,
             &mut m
         ));

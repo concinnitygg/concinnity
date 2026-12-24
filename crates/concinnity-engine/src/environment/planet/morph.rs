@@ -179,6 +179,7 @@ pub fn morph_point(grid: &[[f32; 3]], i: usize, j: usize, k: f32) -> [f32; 3] {
 mod tests {
     use super::*;
     use crate::environment::planet::shape::{CubeFace, PlanetShape};
+    use crate::environment::planet::test_shapes::ROLLING_PLANET;
     use crate::environment::planet::tile::{TileId, tile_mesh};
     use alloc::vec::Vec;
     use concinnity_core::math::SaturatingFrom;
@@ -187,14 +188,10 @@ mod tests {
 
     fn shape() -> PlanetShape {
         PlanetShape {
-            center: [0.0, -50_000.0, 0.0],
-            radius: 50_000.0,
             amplitude: 60.0,
             feature_size: 400.0,
-            octaves: 8,
             seed: 9,
-            continents: crate::environment::planet::Continents::NONE,
-            edits: None,
+            ..ROLLING_PLANET
         }
     }
 

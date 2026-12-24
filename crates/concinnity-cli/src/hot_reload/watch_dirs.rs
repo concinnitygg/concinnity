@@ -52,13 +52,14 @@ impl WatchDirs for SdfFieldMap {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use concinnity_engine::components::{SdfVolume, Shader, SkinSelector};
+    use concinnity_engine::components::{SdfVolume, Shader};
     use concinnity_engine::ecs::asset_id::AssetId;
-    use concinnity_engine::gfx::render_types::{DrawIndex, SkinnedIndex};
     use concinnity_engine::render::backend::init::SdfVolumeSource;
+    use concinnity_engine::render::world_load::source_maps::test_entries::{
+        mesh_entry, skinned_entry,
+    };
     use concinnity_engine::render::world_load::source_maps::{
-        MeshSourceEntry, MeshSourceMap, SkinnedMeshSourceEntry, SkinnedMeshSourceMap,
-        TextureSourceMap,
+        MeshSourceMap, SkinnedMeshSourceMap, TextureSourceMap,
     };
 
     // Each directory with `/` separators, so one expectation holds on every host.
@@ -67,29 +68,6 @@ mod tests {
             .iter()
             .map(|p| p.display().to_string().replace('\\', "/"))
             .collect()
-    }
-
-    fn mesh_entry(source: &str) -> MeshSourceEntry {
-        MeshSourceEntry {
-            source: source.to_string(),
-            primitive_index: 0,
-            lod_levels: 1,
-            lod_distances: Vec::new(),
-            draw_indices: vec![DrawIndex(0)],
-        }
-    }
-
-    fn skinned_entry(source: &str) -> SkinnedMeshSourceEntry {
-        SkinnedMeshSourceEntry {
-            source: source.to_string(),
-            selector: SkinSelector::default(),
-            skinned_index: SkinnedIndex(0),
-            vertex_base: 0,
-            vertex_count: 3,
-            index_count: 3,
-            joint_count: 1,
-            joints: Vec::new(),
-        }
     }
 
     fn shader(fragment: &str, vertex: Option<&str>) -> Shader {

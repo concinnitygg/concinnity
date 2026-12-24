@@ -14,6 +14,8 @@ use crate::render::world_load::skinned::{SkinnedAssembly, SkinnedGeometry};
 
 mod sdf_fields;
 mod shaders;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_entries;
 
 pub use sdf_fields::{SdfFieldEntry, SdfFieldMap};
 pub use shaders::{ShaderFile, ShaderSourceEntry, ShaderSourceMap};

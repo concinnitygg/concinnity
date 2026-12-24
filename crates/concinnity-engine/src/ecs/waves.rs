@@ -122,16 +122,8 @@ fn build_from(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::{ComponentId, ComponentMask};
+    use crate::ecs::mask::test_masks::mask;
     use alloc::vec;
-
-    fn mask(ids: &[u8]) -> ComponentMask {
-        let mut m = ComponentMask::EMPTY;
-        for &id in ids {
-            m.insert(ComponentId::new(id));
-        }
-        m
-    }
 
     fn no_edges(_: &str) -> (&'static [&'static str], &'static [&'static str]) {
         (&[], &[])

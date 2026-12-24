@@ -2044,30 +2044,19 @@ mod tests {
 
     mod on_a_planet {
         use super::*;
-        use crate::environment::planet::{LocalFrame, PlanetShape, TileLod, tile_mesh};
-
-        fn shape() -> PlanetShape {
-            PlanetShape {
-                center: [0.0, -50_000.0, 0.0],
-                radius: 50_000.0,
-                amplitude: 40.0,
-                feature_size: 2_000.0,
-                octaves: 8,
-                seed: 4,
-                continents: crate::environment::planet::Continents::NONE,
-                edits: None,
-            }
-        }
+        use crate::environment::planet::test_shapes::ROLLING_PLANET;
+        use crate::environment::planet::{LocalFrame, TileLod, tile_mesh};
 
         fn field() -> GrassField {
-            let grass = PlanetGrass::everywhere(shape(), &[Grass::default(), grass(30.0)]).unwrap();
+            let grass =
+                PlanetGrass::everywhere(ROLLING_PLANET, &[Grass::default(), grass(30.0)]).unwrap();
             GrassField::resolve_planet(grass, None)
         }
 
         // Every tile a standing camera draws, and the camera, in the
         // authored frame.
         fn standing() -> (Vec<DrawnPlanetTile>, [f32; 3]) {
-            let s = shape();
+            let s = ROLLING_PLANET;
             let lod = TileLod::new(s.clone(), crate::environment::planet::FINEST_CELL_SIZE);
             let cam = [0.0, narrow_f32(s.height([0.0, 1.0, 0.0])) + 1.7, 0.0];
             let cam_world = LocalFrame::AUTHORED.to_world(cam);
@@ -2153,7 +2142,7 @@ mod tests {
                 ..GroundRule::default()
             };
             let grass = PlanetGrass::resolve(
-                shape(),
+                ROLLING_PLANET,
                 &[
                     (Grass::default(), GroundRule::default()),
                     (grass(30.0), above),
@@ -2193,7 +2182,7 @@ mod tests {
         fn benders_press_from_the_planets_own_ground() {
             let f = field();
             let (tiles, cam) = standing();
-            let s = shape();
+            let s = ROLLING_PLANET;
             let under = concinnity_core::math::dvec3::normalize_or([0.5, 50_000.0, 0.5], [0.0; 3]);
             let ground = narrow_f32(s.height(under));
             let benders = [

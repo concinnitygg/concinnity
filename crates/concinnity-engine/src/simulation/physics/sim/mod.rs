@@ -24,6 +24,8 @@ mod query;
 mod scene;
 mod sensor;
 mod solver;
+#[cfg(test)]
+mod test_poses;
 mod world;
 
 pub use character::CharacterCapsule;

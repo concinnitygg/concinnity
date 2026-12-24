@@ -121,10 +121,11 @@ impl ParticleBurst {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+pub(crate) mod test_bursts {
+    use super::{AssetId, ParticleBurst};
 
-    fn burst(count: u32) -> ParticleBurst {
+    // A burst with every field set.
+    pub(crate) fn burst(count: u32) -> ParticleBurst {
         ParticleBurst {
             emitter: AssetId(7),
             position: [1.0, 2.0, 3.0],
@@ -137,6 +138,12 @@ mod tests {
             count,
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_bursts::burst;
+    use super::*;
 
     // Bursts nothing takes stop at the frame's cap.
     #[test]

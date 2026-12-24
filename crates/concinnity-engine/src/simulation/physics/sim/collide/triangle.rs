@@ -331,6 +331,7 @@ fn clip_polygon(
 mod tests {
     use super::*;
     use crate::simulation::physics::sim::math::Quat;
+    use crate::simulation::physics::sim::test_poses::pose_at;
 
     /// A unit triangle lying flat, covering the corner of the xz square.
     fn flat() -> Triangle {
@@ -340,13 +341,6 @@ mod tests {
             vec3(1.0, 0.0, 0.0),
         ])
         .expect("a real triangle")
-    }
-
-    fn at(position: Vec3) -> Pose {
-        Pose {
-            position,
-            rotation: Quat::IDENTITY,
-        }
     }
 
     fn empty() -> [TriangleContact; MAX_TRIANGLE_POINTS] {
@@ -369,20 +363,21 @@ mod tests {
     fn a_support_point_is_on_the_surface_it_names() {
         let ball = ColliderShape::Ball { radius: 0.5 };
         assert!(
-            (support_point(&ball, at(Vec3::ZERO), Vec3::Y) - vec3(0.0, 0.5, 0.0)).length() < 1.0e-6
+            (support_point(&ball, pose_at(Vec3::ZERO), Vec3::Y) - vec3(0.0, 0.5, 0.0)).length()
+                < 1.0e-6
         );
 
         let cube = ColliderShape::Cuboid {
             half_extents: [0.5; 3],
         };
-        let corner = support_point(&cube, at(Vec3::ZERO), vec3(1.0, 1.0, 1.0));
+        let corner = support_point(&cube, pose_at(Vec3::ZERO), vec3(1.0, 1.0, 1.0));
         assert!((corner - Vec3::splat(0.5)).length() < 1.0e-6);
 
         let capsule = ColliderShape::Capsule {
             half_height: 0.6,
             radius: 0.3,
         };
-        let foot = support_point(&capsule, at(Vec3::ZERO), -Vec3::Y);
+        let foot = support_point(&capsule, pose_at(Vec3::ZERO), -Vec3::Y);
         assert!((foot - vec3(0.0, -0.9, 0.0)).length() < 1.0e-6, "{foot:?}");
     }
 
@@ -397,7 +392,7 @@ mod tests {
         let count = contacts(
             &flat(),
             &cube,
-            at(vec3(0.2, 0.05, 0.2)),
+            pose_at(vec3(0.2, 0.05, 0.2)),
             Vec3::ZERO,
             0.02,
             &mut out,
@@ -424,7 +419,7 @@ mod tests {
             contacts(
                 &flat(),
                 &ball,
-                at(vec3(0.2, 4.0, 0.2)),
+                pose_at(vec3(0.2, 4.0, 0.2)),
                 Vec3::ZERO,
                 0.02,
                 &mut out
@@ -444,7 +439,7 @@ mod tests {
             contacts(
                 &flat(),
                 &ball,
-                at(vec3(0.9, 0.0, 0.9)),
+                pose_at(vec3(0.9, 0.0, 0.9)),
                 Vec3::ZERO,
                 0.02,
                 &mut out
@@ -456,7 +451,7 @@ mod tests {
             contacts(
                 &flat(),
                 &ball,
-                at(vec3(0.2, 0.0, 0.2)),
+                pose_at(vec3(0.2, 0.0, 0.2)),
                 Vec3::ZERO,
                 0.02,
                 &mut out
@@ -513,7 +508,7 @@ mod tests {
         let count = contacts(
             &big,
             &capsule,
-            at(vec3(-1.0, 0.55, -1.0)),
+            pose_at(vec3(-1.0, 0.55, -1.0)),
             Vec3::ZERO,
             0.02,
             &mut out,
@@ -531,7 +526,7 @@ mod tests {
             contacts(
                 &flat(),
                 &ball,
-                at(vec3(0.2, 2.0, 0.2)),
+                pose_at(vec3(0.2, 2.0, 0.2)),
                 Vec3::ZERO,
                 0.02,
                 &mut out
@@ -542,7 +537,7 @@ mod tests {
             contacts(
                 &flat(),
                 &ball,
-                at(vec3(0.2, 2.0, 0.2)),
+                pose_at(vec3(0.2, 2.0, 0.2)),
                 vec3(0.0, -2.0, 0.0),
                 0.02,
                 &mut out
