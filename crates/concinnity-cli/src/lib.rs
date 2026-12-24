@@ -34,6 +34,7 @@ mod download;
 mod frame_hook;
 mod hot_reload;
 mod http;
+mod installed;
 mod log;
 mod per_user;
 mod release_files;

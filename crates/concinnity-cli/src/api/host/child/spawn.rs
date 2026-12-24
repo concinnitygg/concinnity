@@ -19,7 +19,7 @@ use crate::session::SessionSpec;
 
 /// Start the child for `spec`.
 pub(in crate::api) fn spawn(spec: &SessionSpec) -> io::Result<Spawned> {
-    let mut command = Command::new(std::env::current_exe()?);
+    let mut command = Command::new(crate::installed::program()?);
     command.args(argv(spec)).current_dir(&spec.project);
     // The child waits for the start line before it does anything, so all it
     // starts is held by the guard.

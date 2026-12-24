@@ -3,16 +3,18 @@
 
 mod install;
 mod release;
+mod versions;
 
 use std::cmp::Ordering;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::download;
+use crate::installed::{self, Places};
 use crate::release_files::program_file;
 use crate::vendor::Host;
-use install::{Aside, Layout};
+use install::Aside;
 use release::Version;
 
 /// `cn update`.
@@ -33,51 +35,113 @@ pub(crate) fn update() -> io::Result<()> {
 
     let host = Host::current()
         .ok_or_else(|| io::Error::other("no Concinnity release is built for this machine"))?;
-    let beside = crate::release_files::exe_dir()?;
-    let installed = Installed {
-        bin: crate::release_files::installed_bin_dir(),
-        release: crate::release_files::installed_dir(),
+    let next = Next {
+        version: latest,
+        tag,
+        host,
     };
-    let rest = release_dir(&beside, &installed)?;
-    if let Some(root) = install::cargo_root(rest) {
+    let places = installed::release().and_then(|_release| Places::here());
+    let in_use = if let Some(places) = places {
+        update_installed(&places, &next)?
+    } else {
+        update_folder(&crate::release_files::exe_dir()?, &next)?;
+        false
+    };
+    println!("Updated cn from {current} to {}", next.version);
+    if in_use {
+        println!("Restart any cn that is still running, such as cn serve, to use it.");
+    }
+    Ok(())
+}
+
+// The release to update to, on this machine.
+struct Next<'a> {
+    version: Version,
+    tag: &'a str,
+    host: Host,
+}
+
+impl Next<'_> {
+    // Download the release, check it and unpack it into `into`.
+    fn fetch(&self, into: &Path) -> io::Result<()> {
+        let Self { version, tag, host } = self;
+        println!("Downloading Concinnity {version} for {}...", host.slug());
+        let zip = format!("{}.zip", release::asset_name(version, *host));
+        let base = release::download_base(tag);
+        let sums = download::get(&format!("{base}/{}", release::CHECKSUMS))?;
+        let url = format!("{base}/{zip}");
+        let archive = download::get(&url)?;
+        verify(&sums, &zip, &archive)?;
+        stage(&archive, &url, into)
+    }
+}
+
+// Install the release beside the ones the install script and earlier updates
+// put in `places`, and switch the command to it. Returns whether a `cn` of an
+// earlier release is still running.
+fn update_installed(places: &Places, next: &Next<'_>) -> io::Result<bool> {
+    let aside = Aside::of(&places.versions.join(".update"));
+    let _lock = install::lock(&aside.lock)?;
+    // Under the lock, since an install script switches the command under it too.
+    versions::check_command(places)?;
+    versions::clear_leftovers(places);
+    install::clear(&aside.new)?;
+    install::clear_scratch(&aside.incoming)?;
+
+    let version = next.version.to_string();
+    let rename = &mut crate::vendor::rename;
+    let done = next
+        .fetch(&aside.new)
+        .and_then(|()| versions::install(places, &aside.new, &version, rename));
+    let _removed = fs::remove_dir_all(&aside.new);
+    done?;
+    versions::prune(places, &[&version, installed::VERSION], rename);
+    Ok(versions::others_in_use(places, &version))
+}
+
+// Replace the release in `dir`, where a zip was unpacked.
+fn update_folder(dir: &Path, next: &Next<'_>) -> io::Result<()> {
+    if !dir.join(program_file("concinnity")).is_file() {
+        return Err(if installed::is_command_dir(dir) {
+            installed::incomplete()
+        } else {
+            io::Error::other(format!(
+                "{} holds no {}; update cn the way it was installed",
+                dir.display(),
+                program_file("concinnity")
+            ))
+        });
+    }
+    if let Some(root) = install::cargo_root(dir) {
         return Err(io::Error::other(format!(
             "{} was installed by cargo; update cn with \
              `cargo install --locked --root {} concinnity`",
-            rest.display(),
+            dir.display(),
             root.display()
         )));
     }
-    if let Some(entry) = install::foreign_entry(rest)? {
+    if let Some(entry) = install::foreign_entry(dir)? {
         return Err(io::Error::other(format!(
             "{} is not a release install (it holds {}); update cn the way it was installed, \
              such as with `cargo install --locked concinnity`",
-            rest.display(),
+            dir.display(),
             entry.to_string_lossy()
         )));
     }
-    let layout = Layout { cn: &beside, rest };
-    let aside = Aside::of(rest);
+    let aside = Aside::of(dir);
     let _lock = install::lock(&aside.lock)?;
     install::clear(&aside.old)?;
     install::clear(&aside.new)?;
     install::clear_scratch(&aside.incoming)?;
 
-    println!("Downloading Concinnity {latest} for {}...", host.slug());
-    let zip = format!("{}.zip", release::asset_name(&latest, host));
-    let base = release::download_base(tag);
-    let sums = download::get(&format!("{base}/{}", release::CHECKSUMS))?;
-    let url = format!("{base}/{zip}");
-    let archive = download::get(&url)?;
-    verify(&sums, &zip, &archive)?;
-
-    let staged = stage(&archive, &url, &aside.new)
-        .and_then(|()| install::replace(layout, &aside.new, &aside.old, crate::vendor::rename));
+    let done = next
+        .fetch(&aside.new)
+        .and_then(|()| install::replace(dir, &aside.new, &aside.old, &mut crate::vendor::rename));
     let _removed = fs::remove_dir_all(&aside.new);
-    staged?;
+    done?;
     // On Windows the running `cn` cannot be deleted, so it stays until the
     // next update clears it.
     let _removed = fs::remove_dir_all(&aside.old);
-    println!("Updated cn from {current} to {latest}");
     Ok(())
 }
 
@@ -116,46 +180,6 @@ fn stage(archive: &[u8], url: &str, into: &Path) -> io::Result<()> {
         Ok(())
     } else {
         Err(io::Error::other(format!("{url}: contains no {player}")))
-    }
-}
-
-// Where the install script puts `cn` and the rest of the release.
-struct Installed {
-    bin: Option<PathBuf>,
-    release: Option<PathBuf>,
-}
-
-// The directory holding the release's files other than `cn`: the one `cn`
-// runs from when the player sits beside it, as in a release zip, else the
-// release the install script put in the tool's folder, but only for the `cn`
-// it put in its bin directory.
-fn release_dir<'a>(beside: &'a Path, installed: &'a Installed) -> io::Result<&'a Path> {
-    let player = program_file("concinnity");
-    if beside.join(&player).is_file() {
-        return Ok(beside);
-    }
-    let from_script = installed
-        .bin
-        .as_deref()
-        .is_some_and(|bin| same_dir(bin, beside));
-    installed
-        .release
-        .as_deref()
-        .filter(|dir| from_script && dir.join(&player).is_file())
-        .ok_or_else(|| {
-            io::Error::other(format!(
-                "{} holds no {player} and is not where the install script puts cn; \
-                 update cn the way it was installed",
-                beside.display()
-            ))
-        })
-}
-
-// Whether `a` and `b` name one directory, through any link.
-fn same_dir(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
     }
 }
 
@@ -213,47 +237,6 @@ mod tests {
             writer.write_all(body).unwrap();
         }
         writer.finish().unwrap().into_inner()
-    }
-
-    #[test]
-    fn the_player_beside_cn_wins_over_the_installed_release() {
-        let dir = tempfile::tempdir().unwrap();
-        let bin = dir.path().join("bin");
-        let release = dir.path().join("release");
-        fs::create_dir_all(&bin).unwrap();
-        fs::create_dir_all(&release).unwrap();
-        let installed = Installed {
-            bin: Some(bin.clone()),
-            release: Some(release.clone()),
-        };
-        assert!(release_dir(&bin, &installed).is_err());
-        fs::write(release.join(program_file("concinnity")), "").unwrap();
-        assert_eq!(release_dir(&bin, &installed).unwrap(), release);
-        fs::write(bin.join(program_file("concinnity")), "").unwrap();
-        assert_eq!(release_dir(&bin, &installed).unwrap(), bin);
-    }
-
-    #[test]
-    fn a_cn_the_install_script_did_not_place_keeps_the_installed_release() {
-        let dir = tempfile::tempdir().unwrap();
-        let bin = dir.path().join("bin");
-        let checkout = dir.path().join("target").join("debug");
-        let release = dir.path().join("release");
-        fs::create_dir_all(&bin).unwrap();
-        fs::create_dir_all(&checkout).unwrap();
-        fs::create_dir_all(&release).unwrap();
-        fs::write(release.join(program_file("concinnity")), "").unwrap();
-        let installed = Installed {
-            bin: Some(bin),
-            release: Some(release),
-        };
-        let refused = release_dir(&checkout, &installed).unwrap_err();
-        assert!(
-            refused
-                .to_string()
-                .contains("not where the install script puts cn"),
-            "{refused}"
-        );
     }
 
     #[test]

@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn what_sits_beside_the_binaries_leads_then_vendor_then_path_then_the_vulkan_sdk() {
         let exe = PathBuf::from("/apps/game");
-        let release = PathBuf::from("/home/me/.concinnity/release");
+        let release = PathBuf::from("/home/me/.concinnity/versions/1.0.0");
         let vendored = PathBuf::from("/checkout/vendor/dxc-1.9.2607-linux-x86_64/bin").join(EXE);
         let found = dxc_ordered(
             DXC.ordered(&[exe.clone(), release.clone()], vec![vendored.clone()]),

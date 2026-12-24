@@ -736,7 +736,8 @@ impl Agents {
             .and_then(|()| std::fs::create_dir_all(&root))
             .and_then(|()| root.canonicalize())
             .map_err(|e| format!("the project's {name} folder could not be made: {e}"))?;
-        let cn = std::env::current_exe().map_err(|e| format!("cn could not find itself: {e}"))?;
+        let cn =
+            crate::installed::program().map_err(|e| format!("cn could not find itself: {e}"))?;
         // Nothing after this fails, so an application started here is the
         // prompt's to run or to take away.
         let (app, started) = if subject.new {

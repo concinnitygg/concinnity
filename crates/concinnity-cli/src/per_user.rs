@@ -1,5 +1,5 @@
 //! The tool's own folder in the user's home directory, `~/.concinnity`: the
-//! installed release, the GPU lock, the tool's settings and the record of the
+//! installed releases, the GPU lock, the tool's settings and the record of the
 //! running server live there.
 
 use std::fs::File;
@@ -13,10 +13,8 @@ use concinnity_host::store::atomic::replace_durable_with;
 // a folder of the same name, which is why the home directory is no project.
 const FOLDER: &str = ".concinnity";
 
-// Where the tool's folder is for this process when it is not the home
-// directory's: the one a host named, or the folder an earlier version kept
-// while `adopt_earlier` could not move it, so this run reads and writes what
-// the person already has.
+// Where the tool's folder is for this process when a host named another than
+// the home directory's.
 static ELSEWHERE: OnceLock<PathBuf> = OnceLock::new();
 
 /// The tool's folder, `None` when this machine has no home directory.
@@ -43,113 +41,6 @@ fn in_home() -> Option<PathBuf> {
 /// call wins.
 pub(crate) fn keep_in(folder: PathBuf) {
     let _first = ELSEWHERE.set(folder);
-}
-
-/// Move the folder an earlier version kept to where the tool's folder is now,
-/// so its settings, installed release, demo and vendored tools carry over.
-/// Where the tool's folder is there already, each entry it lacks moves into
-/// it, and what it has already stays behind and is named. A folder that cannot
-/// be moved at all, such as one a running program is in, stays this run's and
-/// is tried again on the next. Called as the process starts, before anything
-/// reads the folder.
-///
-/// A move is told to the person here, since it happens once. What is left
-/// behind is returned as a warning for the caller to print, since every start
-/// finds it again, one that starts the process over included.
-pub(crate) fn adopt_earlier() -> Option<String> {
-    let home = std::env::home_dir()?;
-    let earlier = earlier_data_home(&home).join("concinnity");
-    let now = home.join(FOLDER);
-    match adopt(&earlier, &now) {
-        Ok(adopted) => {
-            if adopted.moved {
-                eprintln!(
-                    "Moved cn's files from {} to {}.\nRestart any cn that is still running: \
-                     an older one keeps writing to the folder they were in.",
-                    earlier.display(),
-                    now.display()
-                );
-            }
-            (!adopted.left.is_empty()).then(|| {
-                format!(
-                    "{} still holds {}, which cn no longer reads: {} has its own, or they \
-                     could not be moved. Delete the folder once you need nothing from it.",
-                    earlier.display(),
-                    adopted.left.join(", "),
-                    now.display()
-                )
-            })
-        }
-        Err(e) => {
-            let warning = format!(
-                "could not move {} to {} ({e}); cn keeps using it until it can",
-                earlier.display(),
-                now.display()
-            );
-            keep_in(earlier);
-            Some(warning)
-        }
-    }
-}
-
-// What adopting an earlier folder did.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Adopted {
-    // Whether anything moved.
-    moved: bool,
-    // The entries left in the earlier folder, by name.
-    left: Vec<String>,
-}
-
-// Move `earlier` to `now` whole when `now` is not there, else each entry of
-// `earlier` that `now` lacks, removing `earlier` once it is empty. Nothing in
-// `now` is replaced.
-fn adopt(earlier: &Path, now: &Path) -> io::Result<Adopted> {
-    if !earlier.is_dir() {
-        return Ok(Adopted::default());
-    }
-    if !present(now) {
-        match carry(earlier, now) {
-            Ok(()) => {
-                return Ok(Adopted {
-                    moved: true,
-                    left: Vec::new(),
-                });
-            }
-            // Another `cn` starting beside this one may have moved it first.
-            Err(_) if !earlier.is_dir() => return Ok(Adopted::default()),
-            Err(e) if !present(now) => return Err(e),
-            Err(_) => {}
-        }
-    }
-    merge(earlier, now)
-}
-
-// Move each entry of `earlier` that `now` lacks into it, and remove `earlier`
-// once it is empty.
-fn merge(earlier: &Path, now: &Path) -> io::Result<Adopted> {
-    let entries = match std::fs::read_dir(earlier) {
-        Ok(entries) => entries,
-        // Another `cn` starting beside this one moved the folder whole.
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Adopted::default()),
-        Err(e) => return Err(e),
-    };
-    let mut adopted = Adopted::default();
-    for entry in entries {
-        let entry = entry?;
-        let name = entry.file_name();
-        let to = now.join(&name);
-        if !present(&to) && carry(&entry.path(), &to).is_ok() {
-            adopted.moved = true;
-        } else {
-            adopted.left.push(name.to_string_lossy().into_owned());
-        }
-    }
-    adopted.left.sort_unstable();
-    if adopted.left.is_empty() {
-        let _left_when_refilled = std::fs::remove_dir(earlier);
-    }
-    Ok(adopted)
 }
 
 // Whether anything is at `path`, a link that leads nowhere included.
@@ -283,25 +174,6 @@ fn same(original: &Path, copy: &Path) -> io::Result<()> {
     Ok(())
 }
 
-// Where an earlier version kept the tool's folder: `$XDG_DATA_HOME`, else
-// `~/.local/share`, on Linux and the other Unixes.
-#[cfg(all(unix, not(target_os = "macos")))]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the XDG base directories are published as environment variables"
-)]
-fn earlier_data_home(home: &Path) -> PathBuf {
-    std::env::var_os("XDG_DATA_HOME")
-        .filter(|dir| !dir.is_empty())
-        .map_or_else(|| home.join(".local").join("share"), PathBuf::from)
-}
-
-// `~/.local/share` on macOS, and `%USERPROFILE%\.local\share` on Windows.
-#[cfg(any(target_os = "macos", not(unix)))]
-fn earlier_data_home(home: &Path) -> PathBuf {
-    home.join(".local").join("share")
-}
-
 /// Refuse `folder` as a project when it is the person's home directory, whose
 /// `.concinnity` folder is the tool's own and not a project's.
 ///
@@ -406,48 +278,6 @@ mod tests {
         write_private(&path, b"{}").unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
-    }
-
-    // An earlier version's folder is carried over whole while the new one is
-    // not there. Where it is, as after a fresh install or a second start, what
-    // it lacks moves in and what it has is neither replaced nor lost.
-    #[test]
-    fn an_earlier_folder_moves_over_and_replaces_nothing() {
-        let dir = TempTree::new();
-        dir.write("old/settings.json", b"kept");
-        dir.write("old/release/concinnity", b"");
-        let (earlier, now) = (dir.join("old"), dir.join("new"));
-        let whole = adopt(&earlier, &now).unwrap();
-        assert!(whole.moved && whole.left.is_empty(), "{whole:?}");
-        assert!(!earlier.exists());
-        assert_eq!(std::fs::read(now.join("settings.json")).unwrap(), b"kept");
-        assert!(now.join("release/concinnity").exists());
-
-        dir.write("old/settings.json", b"stale");
-        dir.write("old/demo/app.jsonl", b"demo");
-        let merged = adopt(&earlier, &now).unwrap();
-        assert!(merged.moved);
-        assert_eq!(merged.left, ["settings.json"]);
-        assert_eq!(std::fs::read(now.join("settings.json")).unwrap(), b"kept");
-        assert_eq!(std::fs::read(now.join("demo/app.jsonl")).unwrap(), b"demo");
-        assert_eq!(
-            std::fs::read(earlier.join("settings.json")).unwrap(),
-            b"stale"
-        );
-        let settled = adopt(&earlier, &now).unwrap();
-        assert!(!settled.moved, "nothing more moves on a later start");
-        assert_eq!(settled.left, ["settings.json"]);
-
-        std::fs::remove_file(earlier.join("settings.json")).unwrap();
-        dir.write("old/gpu.lock", b"");
-        assert!(adopt(&earlier, &now).unwrap().left.is_empty());
-        assert!(!earlier.exists(), "emptied, it goes");
-        let none = adopt(&dir.join("missing"), &dir.join("fresh")).unwrap();
-        assert_eq!(none, Adopted::default());
-        assert!(!dir.join("fresh").exists());
-        // As when another `cn` moves the folder whole just before the merge.
-        let gone = merge(&dir.join("missing"), &now).unwrap();
-        assert_eq!(gone, Adopted::default());
     }
 
     // Across file systems a folder is copied, and goes only once the copy
