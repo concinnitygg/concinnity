@@ -123,7 +123,7 @@ pub fn decode_materials(
                 error: e.to_string(),
             })?;
         let handle = MaterialHandle::new(u32::saturating_from(index));
-        params.push(mat.params);
+        params.push(mat.params.slots());
         let drawn = material_entry::of(handle, &mat, texture_count).map_err(|field| {
             TableError::MaterialTextureOutOfRange {
                 handle: index,

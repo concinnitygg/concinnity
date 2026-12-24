@@ -36,6 +36,7 @@ pub mod diagnostics;
 // What a browser refuses in WGSL.
 mod browser;
 mod dxc;
+pub mod globals;
 #[cfg(feature = "spirv-cross")]
 pub mod layout;
 mod locate;
@@ -144,6 +145,19 @@ impl HlslTarget {
             Self::SpirvWithVulkanLayout => "spirv-vulkan-layout",
             Self::SpirvWithDxLayout => "spirv-dx-layout",
             Self::SpirvWithWgslLayout => "spirv-wgsl-layout",
+        }
+    }
+
+    // What dxc itself emits on the way to this target.
+    fn emit(self) -> dxc::Emit {
+        match self {
+            Self::Dxil { .. } => dxc::Emit::Dxil,
+            Self::Spirv => dxc::Emit::SpirvForVulkan,
+            Self::SpirvWithVulkanLayout => dxc::Emit::SpirvWithVulkanLayout,
+            Self::SpirvWithDxLayout => dxc::Emit::SpirvWithDxLayout,
+            Self::SpirvWithWgslLayout => dxc::Emit::SpirvWithWgslLayout,
+            Self::Metallib | Self::Msl => dxc::Emit::SpirvForMsl,
+            Self::Wgsl => dxc::Emit::SpirvForWgsl,
         }
     }
 
@@ -425,22 +439,13 @@ fn produce(
     let stage = stage_of(job.source, job.entry)?;
     let profile = job.target.profile(stage);
 
-    let emit = match job.target {
-        HlslTarget::Dxil { .. } => dxc::Emit::Dxil,
-        HlslTarget::Spirv => dxc::Emit::SpirvForVulkan,
-        HlslTarget::SpirvWithVulkanLayout => dxc::Emit::SpirvWithVulkanLayout,
-        HlslTarget::SpirvWithDxLayout => dxc::Emit::SpirvWithDxLayout,
-        HlslTarget::SpirvWithWgslLayout => dxc::Emit::SpirvWithWgslLayout,
-        HlslTarget::Metallib | HlslTarget::Msl => dxc::Emit::SpirvForMsl,
-        HlslTarget::Wgsl => dxc::Emit::SpirvForWgsl,
-    };
     let out_name = "artifact";
     let mut printed = dxc::compile(
         dxc,
         scratch,
         src_name,
         out_name,
-        &dxc::command_args(stage, &profile, job.entry, emit, warnings),
+        &dxc::command_args(stage, &profile, job.entry, job.target.emit(), warnings),
     )?;
     let artifact = std::fs::read(scratch.join(out_name))
         .map_err(|e| format!("hlsl: read {} artifact: {e}", job.file_name))?;

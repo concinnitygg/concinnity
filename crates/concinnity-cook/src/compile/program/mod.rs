@@ -16,6 +16,12 @@
 //! matches, so the same text compiled under different flags would be a
 //! different shader under the same name.
 //!
+//! The template binds everything a program reads, so an authored file holds
+//! functions, types and `static` values. A declaration that would need a
+//! binding is refused, as each graphics API treats one it was not given
+//! differently: one refuses the program, another draws with whatever the slot
+//! holds.
+//!
 //! [`HlslTarget::cooked`]: concinnity_shader::HlslTarget::cooked
 
 use std::path::Path;
@@ -25,8 +31,13 @@ use concinnity_engine::render::shader::compiled::CompiledProgram;
 use concinnity_engine::render::shader::source;
 use concinnity_shader::diagnostics;
 
+mod authored;
+mod bindings;
 mod failure;
+mod includes;
 
+pub(crate) use authored::check_authored;
+pub(crate) use bindings::{Advice, FIELD_ADVICE, SHADER_ADVICE, marked};
 pub use concinnity_shader::diagnostics::{Diagnostic, Severity};
 pub use failure::{CompileFailure, EntryFailure, ProgramError};
 
@@ -39,6 +50,9 @@ pub(crate) struct Job<'a> {
     pub entry: &'a str,
     /// The assembled source text.
     pub source: &'a str,
+    /// The same assembly with each authored file [`marked`], for finding what
+    /// the files declare.
+    pub marked: &'a str,
 }
 
 /// Fails naming `owner` (the asset, as a message names it) when this host has
@@ -113,11 +127,15 @@ pub(crate) struct Compiled {
 /// diagnostics (each once, however many entries reported it) and its raw
 /// output, and ends with whatever `hint` adds for that output. Warnings are
 /// logged against `owner` and returned beside the programs.
+///
+/// A file that declares what would need a binding is refused instead, with what
+/// `advice` says to use in its place.
 pub(crate) fn compile_all(
     owner: &str,
     scratch: &str,
     jobs: &[Job<'_>],
     platform: Platform,
+    advice: &Advice,
     hint: impl Fn(&str) -> &'static str,
 ) -> Result<Compiled, ProgramError> {
     use rayon::prelude::*;
@@ -130,7 +148,7 @@ pub(crate) fn compile_all(
     })?;
     let results: Vec<_> = jobs
         .par_iter()
-        .map(|job| compile(job, platform, work.path()))
+        .map(|job| compile(job, platform, advice, work.path()))
         .collect();
     gather(owner, jobs, results, hint)
 }
@@ -140,12 +158,13 @@ pub(crate) fn compile_all(
 fn gather(
     owner: &str,
     jobs: &[Job<'_>],
-    results: Vec<Result<concinnity_shader::Compiled, String>>,
+    results: Vec<Result<concinnity_shader::Compiled, Failed>>,
     hint: impl Fn(&str) -> &'static str,
 ) -> Result<Compiled, ProgramError> {
     let mut programs = Vec::with_capacity(jobs.len());
     let mut warnings = Vec::new();
     let mut failures = Vec::new();
+    let mut refused = Vec::new();
     for (job, result) in jobs.iter().zip(results) {
         match result {
             Ok(compiled) => {
@@ -162,11 +181,15 @@ fn gather(
                     artifact: compiled.artifact,
                 });
             }
-            Err(output) => failures.push(EntryFailure {
+            Err(Failed::Refused(found)) => refused.extend(found),
+            Err(Failed::Compiler(output)) => failures.push(EntryFailure {
                 entry: job.entry.to_string(),
                 output,
             }),
         }
+    }
+    if !refused.is_empty() {
+        return Err(CompileFailure::refused(owner, diagnostics::dedup(refused)).into());
     }
     if !failures.is_empty() {
         return Err(CompileFailure::new(owner, failures, hint).into());
@@ -178,23 +201,41 @@ fn gather(
     Ok(Compiled { programs, warnings })
 }
 
+// Why one job gave no program.
+enum Failed {
+    // Its files declare what would need a binding.
+    Refused(Vec<Diagnostic>),
+    // The compiler rejected it, printing this.
+    Compiler(String),
+}
+
 // One entry point of a job's source, emitted for `platform`. The text is
 // authored, so a dxc warning comes back beside the artifact rather than
 // failing the build.
 fn compile(
     job: &Job<'_>,
     platform: Platform,
+    advice: &Advice,
     work_dir: &Path,
-) -> Result<concinnity_shader::Compiled, String> {
-    concinnity_shader::compile_with_warnings(
-        &concinnity_shader::HlslJob {
-            source: job.source,
-            file_name: job.file,
-            entry: job.entry,
-            target: concinnity_shader::HlslTarget::cooked(platform),
-        },
-        work_dir,
-    )
+) -> Result<concinnity_shader::Compiled, Failed> {
+    let hlsl = |source| concinnity_shader::HlslJob {
+        source,
+        file_name: job.file,
+        entry: job.entry,
+        target: concinnity_shader::HlslTarget::cooked(platform),
+    };
+    let refused = concinnity_shader::globals::globals(&hlsl(job.marked), work_dir)
+        .and_then(|globals| bindings::refused(&globals, job.marked, advice));
+    if let Ok(found) = &refused
+        && !found.is_empty()
+    {
+        return Err(Failed::Refused(found.clone()));
+    }
+    // A source that does not parse is left to the compile, whose errors are
+    // placed in the text as it was written.
+    let compiled = concinnity_shader::compile_with_warnings(&hlsl(job.source), work_dir)
+        .map_err(Failed::Compiler)?;
+    refused.map(|_| compiled).map_err(Failed::Compiler)
 }
 
 #[cfg(test)]
@@ -208,6 +249,7 @@ mod tests {
             file: "x.hlsl",
             entry: "main_ps",
             source,
+            marked: source,
         }
     }
 
@@ -258,7 +300,8 @@ mod tests {
     fn an_msl_artifact_compiles_on_every_host() {
         concinnity_shader::require_dxc!();
         let dir = tempfile::tempdir().unwrap();
-        let msl = compile(&job(PIXEL), Platform::Metal, dir.path()).expect("MSL off any host");
+        let msl = compile(&job(PIXEL), Platform::Metal, &SHADER_ADVICE, dir.path())
+            .unwrap_or_else(|_| panic!("MSL off any host"));
         let text = String::from_utf8(msl.artifact).expect("MSL is text");
         assert!(text.contains("fragment "), "got: {text}");
         assert!(text.contains("main_ps"), "got: {text}");
@@ -291,6 +334,7 @@ mod tests {
             "program-order",
             &jobs,
             Platform::Vulkan,
+            &SHADER_ADVICE,
             |_| "",
         )
         .unwrap();
@@ -317,6 +361,7 @@ mod tests {
             "program-fail",
             &broken,
             Platform::Vulkan,
+            &SHADER_ADVICE,
             |_| "\nhint",
         )
         .unwrap_err();

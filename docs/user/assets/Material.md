@@ -8,16 +8,21 @@ Reference it from a [Prop](Prop.md)'s `material` field.
 
 # Shader parameters
 
-`params` holds eight numbers for a [Shader](Shader.md) to read with
-`material_param(0)` through `material_param(7)`, so one Shader can be set up
-differently by each material. The engine's own lighting ignores them.
+`params` gives the material's [Shader](Shader.md) its numbers, each under a
+name the Shader's own `params` lists, so one Shader can be set up
+differently by each material:
+
+```jsonl
+["Shader",{"$id":"belt","fragment":"shaders/belt.hlsl","params":["stripes","speed"]}]
+["Material",{"$id":"conveyor","shader":"belt","params":{"stripes":12.0,"speed":0.5}}]
+```
+
+The Shader reads each as `params.stripes`:
 
 ```hlsl
 float4 shade(VertexOut v, GpuObjectData od)
 {
-    float stripes = material_param(0);
-    float speed = material_param(1);
-    float band = step(0.5, frac(v.uv.x * stripes + VIEW.elapsed * speed));
+    float band = step(0.5, frac(v.uv.x * params.stripes + VIEW.elapsed * params.speed));
     return shade_surface(v, od) * lerp(0.4, 1.0, band);
 }
 ```
@@ -37,4 +42,4 @@ float4 shade(VertexOut v, GpuObjectData od)
 - `transparent`: A boolean. When true, the surface is a translucent dielectric (glass): it renders in the engine's transparent pass instead of the opaque pass, refracting and reflecting the scene rather than writing solid color + depth. The importer sets this for materials it detects as glass; authored materials can opt in directly. Defaults to false (opaque).
 - `see_through`: A boolean. When true, the glass is rendered as genuinely see-through: the scene behind it shows through with a sharp per-pixel reflection (requires a ray-tracing-capable GPU). When false (the default), a `transparent` surface still renders as low-roughness reflective glass that hides whatever is behind it. See-through only looks right when the space behind the glass is actually modeled, so it is opt-in per material. Setting it implies `transparent`.
 - `shader`: A string. The [Shader](Shader.md) asset that shades surfaces using this material. When omitted, the world's default shader is used. Referencing a shader from a material ties that shader's lifetime to the material's: a shader referenced only by scene-exclusive materials loads and unloads with the scene.
-- `params`: An array of 8 floats. Eight numbers for the material's [Shader](Shader.md) to read, as `material_param(0)` through `material_param(7)`. What each one means is up to the Shader; the engine's own shading ignores them. All 0 by default.
+- `params`: An object. The numbers the material's [Shader](Shader.md) reads, each under a name from the Shader's `params`: `{"glow": 2.0}`. A name the Shader does not list fails the build, and one left out is 0 by default.

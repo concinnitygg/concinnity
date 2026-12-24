@@ -1,5 +1,8 @@
 /// Check a `Shader`'s authored args.
 use crate::world_builder::Diagnostic;
+use concinnity_engine::gfx::render_types::MATERIAL_PARAM_COUNT;
+use concinnity_engine::render::shader::params;
+
 pub(crate) fn check(name: &str, args: &serde_json::Value) -> Result<(), Diagnostic> {
     check_args(args).map_err(|e| Diagnostic::asset("Shader", name, e))
 }
@@ -8,7 +11,34 @@ pub(crate) fn check(name: &str, args: &serde_json::Value) -> Result<(), Diagnost
 // both declared files must name a shader source.
 fn check_args(args: &serde_json::Value) -> Result<(), String> {
     check_file(args, "fragment", true)?;
-    check_file(args, "vertex", false)
+    check_file(args, "vertex", false)?;
+    check_params(args)
+}
+
+// `params` lists the names the files read as `params.name`.
+fn check_params(args: &serde_json::Value) -> Result<(), String> {
+    let Some(params) = args.get("params").filter(|v| !v.is_null()) else {
+        return Ok(());
+    };
+    let names: Vec<&str> = params
+        .as_array()
+        .and_then(|names| names.iter().map(serde_json::Value::as_str).collect())
+        .ok_or("Shader `params` must be a list of names, such as `[\"glow\", \"speed\"]`")?;
+    if names.len() > MATERIAL_PARAM_COUNT {
+        return Err(format!(
+            "Shader `params` lists {} names; a Shader takes at most {MATERIAL_PARAM_COUNT}",
+            names.len()
+        ));
+    }
+    for (at, name) in names.iter().enumerate() {
+        if let Some(why) = params::refusal(name) {
+            return Err(format!("Shader `params` cannot list `{name}`: {why}"));
+        }
+        if names[..at].contains(name) {
+            return Err(format!("Shader `params` lists `{name}` twice"));
+        }
+    }
+    Ok(())
 }
 
 fn check_file(args: &serde_json::Value, field: &str, required: bool) -> Result<(), String> {
@@ -88,6 +118,26 @@ mod tests {
     #[test]
     fn the_extension_is_matched_in_any_case() {
         assert!(check_args(&json!({"fragment": "a.HLSL", "vertex": "v.Hlsl"})).is_ok());
+    }
+
+    #[test]
+    fn params_are_up_to_eight_different_names() {
+        let check = |params| check_args(&json!({"fragment": "a.hlsl", "params": params}));
+        assert!(check(json!(["a", "b", "c", "d", "e", "f", "g", "h"])).is_ok());
+        assert!(check(json!([])).is_ok());
+        for (params, message) in [
+            (json!({"glow": 1.0}), "must be a list of names"),
+            (json!([1.0]), "must be a list of names"),
+            (
+                json!(["a", "b", "c", "d", "e", "f", "g", "h", "i"]),
+                "lists 9 names",
+            ),
+            (json!(["float"]), "cannot list `float`: HLSL keeps"),
+            (json!(["glow", "glow"]), "lists `glow` twice"),
+        ] {
+            let err = check(params).unwrap_err();
+            assert!(err.contains(message), "got: {err}");
+        }
     }
 
     // The named form prefixes the asset name so a world-wide report says which

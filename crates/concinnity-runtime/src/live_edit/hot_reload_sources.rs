@@ -168,6 +168,7 @@ mod tests {
                     id: AssetId(1),
                     name: "scene".to_string(),
                     bucket: 0,
+                    params: Vec::new(),
                     files: Vec::new(),
                 });
             },

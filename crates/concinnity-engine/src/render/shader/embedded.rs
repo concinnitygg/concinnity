@@ -110,6 +110,7 @@ embed_shaders! {
     SSR => "ssr.hlsl",
     SURFACE_FRAGMENT_DEFAULT => "surface_fragment_default.hlsl",
     SURFACE_INPUTS => "surface_inputs.hlsl",
+    SURFACE_PARAMS_DEFAULT => "surface_params_default.hlsl",
     SURFACE_VERTEX_DEFAULT => "surface_vertex_default.hlsl",
     TAA => "taa.hlsl",
     TEXT => "text.hlsl",

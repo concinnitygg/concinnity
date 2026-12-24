@@ -277,3 +277,37 @@ fn a_volumetric_field_compiles_the_medium_pair() {
         ["raymarch_volumetric_vertex", "raymarch_volumetric_fragment"]
     );
 }
+
+#[test]
+fn a_field_declaring_a_binding_is_refused() {
+    concinnity_shader::require_dxc!();
+    let err = compile_sdf_field(
+        "blob",
+        field(&format!("float wobble;\n{MAP}{SHADE}")),
+        Platform::Metal,
+        false,
+        false,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains(":1:7: error: `wobble` is a global"), "{err}");
+    assert!(err.contains("`sdf_param`"), "{err}");
+}
+
+// Refused before a compiler is needed.
+#[test]
+fn a_field_with_an_include_is_refused() {
+    let err = compile_sdf_field(
+        "blob",
+        field("#include \"/etc/hosts\"\n"),
+        Platform::Metal,
+        false,
+        false,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        err.starts_with(&format!("SdfVolume 'blob':\n{PATH}:1:1: error: ")),
+        "{err}"
+    );
+}

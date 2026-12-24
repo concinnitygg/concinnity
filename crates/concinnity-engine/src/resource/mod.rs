@@ -18,6 +18,7 @@ pub(crate) mod ground_look;
 mod handles;
 mod install;
 pub(crate) mod material;
+pub(crate) mod material_params;
 pub(crate) mod mesh;
 mod runtime;
 pub(crate) mod skinned_body;

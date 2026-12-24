@@ -284,6 +284,7 @@ mod tests {
                 path: "shaders/lit.hlsl".to_string(),
                 text: SHADE.to_string(),
             },
+            params: Vec::new(),
             programs: Vec::new(),
         }
     }

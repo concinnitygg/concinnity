@@ -168,6 +168,7 @@ pub(crate) fn check_world(assets: &[WorldJsonlAsset]) -> Result<(), Vec<Diagnost
     bindings::check_bindings(assets, &declared_vars, &mut errors);
     animation::check_generated(assets, &mut errors);
     shape::check_shape(assets, &mut errors);
+    check_material_params(assets, &mut errors);
     screenshot::check_unique_files(assets, &mut errors);
     water_surface::check_sea_swell(assets, &mut errors);
     cloud::check_layers(assets, &mut errors);
@@ -177,6 +178,22 @@ pub(crate) fn check_world(assets: &[WorldJsonlAsset]) -> Result<(), Vec<Diagnost
         Ok(())
     } else {
         Err(errors)
+    }
+}
+
+// Every name in a Material's `params` must be one its Shader lists.
+fn check_material_params(assets: &[WorldJsonlAsset], errors: &mut Vec<Diagnostic>) {
+    for asset in assets
+        .iter()
+        .filter(|a| a.asset_type == RegisteredType::Material)
+    {
+        if let Err(messages) = crate::authoring::material_params::slots(&asset.args, assets) {
+            errors.extend(
+                messages
+                    .into_iter()
+                    .map(|m| Diagnostic::asset(asset.asset_type.as_str(), &asset.id, m)),
+            );
+        }
     }
 }
 

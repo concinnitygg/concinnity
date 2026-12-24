@@ -618,6 +618,7 @@ fn state_with_only_shaders_still_spawns_a_watcher() {
             id: AssetId(1),
             name: "lit".to_string(),
             bucket: 0,
+            params: Vec::new(),
             files: vec![ShaderFile {
                 stage: concinnity_engine::components::ShaderStage::Fragment,
                 resolved_path: path,

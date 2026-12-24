@@ -103,6 +103,7 @@ fn fake_compiler() -> Compiler {
                 name: name.to_string(),
                 vertex: texts.vertex.clone(),
                 fragment: texts.fragment.clone(),
+                params: texts.params.clone(),
                 programs: Vec::new(),
             },
             warnings: Vec::new(),
@@ -128,6 +129,7 @@ fn entry(id: u32, bucket: u32, files: &[(ShaderStage, &Path)]) -> ShaderSourceEn
         id: AssetId(id),
         name: format!("shader{id}"),
         bucket,
+        params: Vec::new(),
         files: files
             .iter()
             .map(|&(stage, path)| ShaderFile {

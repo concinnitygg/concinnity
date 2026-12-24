@@ -13,9 +13,12 @@ use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::render::shader::params;
 use crate::render::shader::source::{self, SourceFile, Splice};
 use concinnity_core::platform::Platform;
 
+/// The marker the parameters the world's Shader names are spliced at.
+const PARAMS_MARKER: &str = "{SURFACE_PARAMS}";
 /// The marker the world's `vertex` file is spliced at.
 const VERTEX_MARKER: &str = "{SURFACE_VERTEX}";
 /// The marker the world's `fragment` file is spliced at.
@@ -174,21 +177,28 @@ impl Program {
     }
 }
 
-/// The world's two files.
+/// The world's two files, and the parameters they read.
 #[derive(Debug, Clone, Copy)]
 pub struct Sources<'a> {
     /// The `vertex` file, when declared.
     pub vertex: Option<SourceFile<'a>>,
     /// The `fragment` file.
     pub fragment: SourceFile<'a>,
+    /// The names the Shader's `params` lists, in slot order.
+    pub params: &'a [String],
 }
 
 impl<'a> Sources<'a> {
     /// The splices that put the declared files in place of the engine's
-    /// default hooks, each fenced under its own path. An undeclared vertex file
-    /// leaves the default.
-    pub fn splices(&self) -> Vec<Splice<'a>> {
-        let mut out = Vec::with_capacity(2);
+    /// default hooks, each fenced under its own path, and `params` (from
+    /// [`params::declaration`]) in place of its empty parameters. An undeclared
+    /// vertex file, or no parameters, leaves the default.
+    fn splices<'s>(&self, params: Option<&'s str>) -> Vec<Splice<'s>>
+    where
+        'a: 's,
+    {
+        let mut out = Vec::with_capacity(3);
+        out.extend(params.map(|text| Splice::inline(PARAMS_MARKER, text)));
         if let Some(v) = self.vertex {
             out.push(Splice::of(VERTEX_MARKER, v));
         }
@@ -207,12 +217,13 @@ pub fn source_with(
     sources: &Sources<'_>,
     resolve: impl Fn(&str) -> Option<Cow<'static, str>>,
 ) -> String {
+    let params = params::declaration(sources.params);
     source::assemble_with_splices(
         program.file,
         platform,
         &program.defines(),
         resolve,
-        &sources.splices(),
+        &sources.splices(params.as_deref()),
     )
 }
 
@@ -239,6 +250,7 @@ mod tests {
         Sources {
             vertex: None,
             fragment: file("shaders/magenta.hlsl", SHADE),
+            params: &[],
         }
     }
 
@@ -246,6 +258,7 @@ mod tests {
         Sources {
             vertex: Some(file("shaders/sway.hlsl", TRANSFORM)),
             fragment: file("shaders/magenta.hlsl", SHADE),
+            params: &[],
         }
     }
 
@@ -394,10 +407,16 @@ mod tests {
     fn assert_numbering(sources: &Sources<'_>) {
         for program in ALL {
             let fenced = source(program, Platform::Vulkan, sources);
+            let params = params::declaration(sources.params);
             let markers_kept: Vec<Splice<'_>> = sources
-                .splices()
+                .splices(None)
                 .iter()
                 .map(|s| Splice::inline(s.marker, s.marker))
+                .chain(
+                    params
+                        .as_deref()
+                        .map(|text| Splice::inline(PARAMS_MARKER, text)),
+                )
                 .collect();
             let unspliced = source::assemble_with_splices(
                 program.file,
@@ -432,6 +451,28 @@ mod tests {
             }
             assert_eq!(spliced, want, "{}", program.entry);
         }
+    }
+
+    // Named parameters replace the empty default and move no line of the
+    // template or of either file.
+    #[test]
+    fn named_parameters_are_declared_ahead_of_the_hooks_and_move_no_line() {
+        let names = [String::from("glow"), String::from("speed")];
+        let sources = Sources {
+            params: &names,
+            ..vertex_and_fragment()
+        };
+        let src = source(&MAIN_FRAGMENT, Platform::Metal, &sources);
+        let declared = src
+            .find("static ShaderParams params;")
+            .expect("the parameters are declared");
+        assert!(declared < src.find(TRANSFORM.lines().next().unwrap()).unwrap());
+        assert_eq!(src.matches("void load_shader_params(").count(), 1);
+        assert_numbering(&sources);
+
+        let plain = source(&MAIN_FRAGMENT, Platform::Metal, &fragment_only());
+        assert!(!plain.contains("ShaderParams params"));
+        assert_eq!(plain.matches("void load_shader_params(").count(), 1);
     }
 
     #[test]

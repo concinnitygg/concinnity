@@ -10,10 +10,10 @@ use serde_json::json;
 
 /// The world entries that name the files [`write`] puts beside it.
 pub(crate) const ENTRIES: &str = r#"["Shader",{"$id":"standard","fragment":"shaders/standard.hlsl"}]
-["Shader",{"$id":"banded","fragment":"shaders/banded.hlsl","vertex":"shaders/sway.hlsl"}]
+["Shader",{"$id":"banded","fragment":"shaders/banded.hlsl","vertex":"shaders/sway.hlsl","params":["bands","reach"]}]
 ["Texture",{"$id":"checker","source":"textures/checker.png"}]
 ["Material",{"$id":"checkered","albedo":"checker","roughness":0.6}]
-["Material",{"$id":"swaying","shader":"banded","tint":[0.7,0.3,0.2],"params":[3.0,0.15,0.0,0.0,0.0,0.0,0.0,0.0]}]
+["Material",{"$id":"swaying","shader":"banded","tint":[0.7,0.3,0.2],"params":{"bands":3.0,"reach":0.15}}]
 ["Mesh",{"$id":"cone","source":"meshes/cone.glb"}]
 ["Prop",{"mesh":"cone","material":"checkered","position":[1.4,0.0,-1.2]}]
 ["SkinnedMesh",{"source":"meshes/spire.glb","material":"checkered","position":[3.6,0.0,-1.5]}]
@@ -29,14 +29,14 @@ const STANDARD: &str = "float4 shade(VertexOut v, GpuObjectData od)
 }
 ";
 
-// The sun in a few hard bands. material_param(0): bands.
+// The sun in a few hard bands.
 const BANDED: &str = "float4 shade(VertexOut v, GpuObjectData od)
 {
     float3 albedo = pool_sample(od.albedo_index, v.uv).rgb * od.tint_roughness.rgb;
     float3 lit = (float3)(0.0);
     if (LIGHTS.num_dir > 0)
     {
-        float bands = max(material_param(0), 1.0);
+        float bands = max(params.bands, 1.0);
         float facing = saturate(dot(normalize(v.normal), normalize(LIGHTS.dir[0].dir_i.xyz)));
         lit = LIGHTS.dir[0].col.rgb * (ceil(facing * bands) / bands);
     }
@@ -44,10 +44,10 @@ const BANDED: &str = "float4 shade(VertexOut v, GpuObjectData od)
 }
 ";
 
-// A sway along the mesh's x axis that grows with height. material_param(1): reach.
+// A sway along the mesh's x axis that grows with height.
 const SWAY: &str = "VertexOut transform(float4x4 model, float3 pos, float3 normal, float3 tangent, float3 color, float2 uv)
 {
-    float lean = material_param(1) * pos.y * sin(2.0 * VIEW.elapsed);
+    float lean = params.reach * pos.y * sin(2.0 * VIEW.elapsed);
     return project_vertex(model, pos + float3(lean, 0.0, 0.0), normal, tangent, color, uv);
 }
 ";

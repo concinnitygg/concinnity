@@ -66,19 +66,19 @@ pub enum ShaderStage {
 /// Motion vectors rerun `transform` with the previous frame's inputs, so a
 /// displacement should depend only on those inputs and `VIEW.elapsed`.
 ///
-/// Both files compile inside the engine's main-pass source, so they declare no
-/// bindings, registers, attributes or varyings of their own. A `shade` must not
-/// read `v.object_id`; the record is `od`. The screen-space effects see the
-/// material record's cutout, normal map and roughness, so a `discard` or a
-/// custom normal or roughness changes only the lit color.
+/// Both files compile inside the engine's main-pass source, which binds
+/// everything they read. A file holds functions, structs and `static const`
+/// values: one that declares a constant buffer, a texture, a buffer or a plain
+/// global, or that has an `#include`, fails the build. A `shade` must not read
+/// `v.object_id`; the record is `od`. The screen-space effects see the material
+/// record's cutout, normal map and roughness, so a `discard` or a custom normal
+/// or roughness changes only the lit color.
 ///
 /// Both hooks can call:
 ///
 /// - `shade_surface(v, od)`: the engine's PBR lighting.
 /// - `project_vertex(model, pos, normal, tangent, color, uv)`: the engine's
 ///   projection.
-/// - `material_param(index)`: parameter `index`, 0 to 7, of the
-///   [Material](#material)'s `params`.
 /// - `pool_sample(index, uv)`: a texture from the world's pool.
 /// - `decode_normal_map(rg)`: a tangent-space normal from a normal-map texel.
 /// - `shadow_factor_cascaded(world_pos, view_depth, screen_xy)`: the sun's
@@ -98,16 +98,23 @@ pub enum ShaderStage {
 ///
 /// # Parameters from the Material
 ///
-/// Each [Material](#material) carries eight `params`, read with
-/// `material_param(0)` through `material_param(7)`, so one Shader can be set up
+/// A Shader names the numbers it takes in `params`, up to eight, and each
+/// [Material](#material) that uses it sets them, so one Shader can be set up
 /// differently by each material:
 ///
+/// ```jsonl
+/// ["Shader",{"$id":"neon","fragment":"shaders/neon.hlsl","params":["glow","speed"]}]
+/// ["Material",{"$id":"sign","shader":"neon","params":{"glow":2.0,"speed":3.0}}]
+/// ```
+///
+/// Both hooks read each as a `float`, `params.glow`. One a material leaves out
+/// is 0, as every one is for a surface drawn without a material:
+///
 /// ```hlsl
-/// // material_param(0): glow strength, material_param(1): pulses per second
 /// float4 shade(VertexOut v, GpuObjectData od)
 /// {
-///     float pulse = 0.5 + 0.5 * sin(VIEW.elapsed * 6.2831 * material_param(1));
-///     return shade_surface(v, od) + float4(od.tint_roughness.rgb * material_param(0) * pulse, 0.0);
+///     float pulse = 0.5 + 0.5 * sin(VIEW.elapsed * 6.2831 * params.speed);
+///     return shade_surface(v, od) + float4(od.tint_roughness.rgb * params.glow * pulse, 0.0);
 /// }
 /// ```
 ///
@@ -142,6 +149,11 @@ pub struct Shader {
     #[serde(default)]
     #[asset(owned_file)]
     pub vertex: Option<String>,
+    /// The numbers the files read as `params.name`, each set by the
+    /// [Material](#material)'s own `params`. Up to 8 names, each starting with
+    /// a lowercase letter.
+    #[serde(default)]
+    pub params: Vec<String>,
     /// Injected at load time from `BlobAssetDef::payload`.
     #[serde(skip)]
     pub locator: Option<PayloadLocator>,
@@ -182,6 +194,8 @@ pub struct ShaderPrograms {
     pub vertex: Option<ShaderSource>,
     /// The `fragment` file.
     pub fragment: ShaderSource,
+    /// The Shader's `params`, which the files' text is assembled with.
+    pub params: Vec<String>,
     /// Compiled entries, in the order the cook emitted them.
     pub programs: Vec<CompiledProgram>,
 }
@@ -222,6 +236,7 @@ impl ShaderPrograms {
         Sources {
             vertex: self.vertex.as_ref().map(ShaderSource::as_file),
             fragment: self.fragment.as_file(),
+            params: &self.params,
         }
     }
 
@@ -296,6 +311,7 @@ mod tests {
             name: "wall".to_string(),
             vertex: None,
             fragment: ShaderSource::default(),
+            params: Vec::new(),
             programs: vec![CompiledProgram {
                 entry: "fragment_main".to_string(),
                 source_digest: 3,

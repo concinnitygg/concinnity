@@ -240,7 +240,7 @@ fn a_world_fragment_declares_the_whole_argument_buffers() {
     }
 }
 
-// A world hook that calls `material_param` reads the table at the slot the
+// A world hook that reads `params` reads the table at the slot the
 // Metal encoder binds it, from either stage.
 #[test]
 fn a_world_hook_reads_material_params_where_metal_binds_them() {

@@ -2,6 +2,7 @@
 //! material, environment map or glyph atlas, each appended to its table.
 
 use crate::bake::payload::{EnvironmentMapPayload, FontPayload, MeshPayload};
+use crate::components::{Material, MaterialParams};
 use crate::ecs::{EnvironmentMapHandle, FontHandle, MaterialHandle, MeshHandle, World};
 use crate::error::WorldError;
 
@@ -34,8 +35,17 @@ impl World {
     /// [`Prop`](crate::components::Prop) references it by. The value's fields
     /// are clamped into their valid ranges on the way in, the same way the
     /// cook clamps an authored material.
-    pub fn add_material(&mut self, material: crate::components::Material) -> MaterialHandle {
-        super::append_material(&mut self.context(), material)
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the material's `params` are
+    /// [`Named`](crate::components::MaterialParams::Named), since only the cook
+    /// knows which of the Shader's slots a name fills.
+    pub fn add_material(&mut self, material: Material) -> Result<MaterialHandle, WorldError> {
+        if matches!(&material.params, MaterialParams::Named(named) if !named.is_empty()) {
+            return Err(WorldError::NamedMaterialParams);
+        }
+        Ok(super::append_material(&mut self.context(), material))
     }
 
     /// Add a baked image-based-lighting payload, from
@@ -88,6 +98,24 @@ mod tests {
             world.get_by_id::<crate::components::ProceduralMesh>(id),
             Some(&mesh)
         );
+    }
+
+    #[test]
+    fn a_material_naming_its_params_is_an_error_and_adds_nothing() {
+        use crate::components::{Material, MaterialParams};
+        let with = |params| Material {
+            params,
+            ..Default::default()
+        };
+        let mut world = World::new();
+        let named = MaterialParams::Named([("glow".into(), 2.0)].into());
+        assert!(matches!(
+            world.add_material(with(named)),
+            Err(crate::error::WorldError::NamedMaterialParams)
+        ));
+        let slots = MaterialParams::Slots([2.0; 8]);
+        let handle = world.add_material(with(slots)).expect("slots are placed");
+        assert_eq!(handle.index(), 0);
     }
 
     #[test]

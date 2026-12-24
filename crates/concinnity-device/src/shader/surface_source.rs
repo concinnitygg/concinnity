@@ -85,6 +85,7 @@ mod tests {
                 path: "shaders/wall.hlsl".to_string(),
                 text: SHADE.to_string(),
             },
+            params: Vec::new(),
             programs: Vec::new(),
         };
         let src = surface::source(program, platform, &programs.sources());

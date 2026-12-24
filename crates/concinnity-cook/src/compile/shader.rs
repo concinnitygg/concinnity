@@ -38,28 +38,49 @@ pub struct CompiledShader {
 ///
 /// # Errors
 ///
-/// Returns an error if an entry fails to compile. The error names the Shader
-/// and the entries and carries the compiler's own diagnostics: a file with a
-/// syntax error, or one missing its hook, has to fail the build here, where the
-/// message can point at it, rather than at a renderer's init on someone else's
-/// machine.
+/// Returns an error if a file names another file or declares what would need a
+/// binding, or an entry fails to compile. The error names the Shader and the
+/// entries and carries the compiler's own diagnostics: a
+/// file with a syntax error, or one missing its hook, has to fail the build
+/// here, where the message can point at it, rather than at a renderer's init on
+/// someone else's machine.
 pub fn compile_world_shader(
     name: &str,
     sources: &Sources<'_>,
     platform: Platform,
 ) -> Result<CompiledShader, ProgramError> {
     let owner = format!("Shader '{name}'");
-    let assembled: Vec<String> = surface::ALL
+    program::check_authored(&owner, sources.vertex.into_iter().chain([sources.fragment]))?;
+    let vertex = sources.vertex.map(|file| program::marked(file, 0));
+    let fragment = program::marked(sources.fragment, usize::from(vertex.is_some()));
+    let marked = Sources {
+        vertex: sources
+            .vertex
+            .zip(vertex.as_deref())
+            .map(|(file, text)| SourceFile { text, ..file }),
+        fragment: SourceFile {
+            text: &fragment,
+            ..sources.fragment
+        },
+        ..*sources
+    };
+    let assembled: Vec<(String, String)> = surface::ALL
         .iter()
-        .map(|program| surface::source(program, platform, sources))
+        .map(|program| {
+            (
+                surface::source(program, platform, sources),
+                surface::source(program, platform, &marked),
+            )
+        })
         .collect();
     let jobs: Vec<program::Job<'_>> = surface::ALL
         .iter()
         .zip(&assembled)
-        .map(|(program, source)| program::Job {
+        .map(|(program, (source, marked))| program::Job {
             file: program.file,
             entry: program.entry,
             source,
+            marked,
         })
         .collect();
     let compiled = program::compile_all(
@@ -67,6 +88,7 @@ pub fn compile_world_shader(
         &format!("shader-{name}"),
         &jobs,
         platform,
+        &program::SHADER_ADVICE,
         hook_hint,
     )?;
     let owned = |file: SourceFile<'_>| ShaderSource {
@@ -78,13 +100,15 @@ pub fn compile_world_shader(
             name: name.to_string(),
             vertex: sources.vertex.map(owned),
             fragment: owned(sources.fragment),
+            params: sources.params.to_vec(),
             programs: compiled.programs,
         },
         warnings: compiled.warnings,
     })
 }
 
-// A call to a hook no file defined gets the hooks' signatures; every other
+// A call to a hook no file defined gets the hooks' signatures, and a read of
+// `params` by a Shader listing none says where they are listed; every other
 // failure (a syntax error, no compiler) carries its own remedy.
 fn hook_hint(diagnostic: &str) -> &'static str {
     if program::calls_undefined(diagnostic, &["shade", "transform"]) {
@@ -92,6 +116,8 @@ fn hook_hint(diagnostic: &str) -> &'static str {
              GpuObjectData od)` and its `vertex` file, when declared, `VertexOut \
              transform(float4x4 model, float3 pos, float3 normal, float3 tangent, \
              float3 color, float2 uv)`."
+    } else if diagnostic.contains("undeclared identifier 'params'") {
+        "\nA Shader lists the numbers its files read as `params.name` in its own `params`."
     } else {
         ""
     }
@@ -150,6 +176,7 @@ mod tests {
         Sources {
             vertex: None,
             fragment: fragment(text),
+            params: &[],
         }
     }
 
@@ -160,6 +187,7 @@ mod tests {
                 text: vertex,
             }),
             fragment: fragment(frag),
+            params: &[],
         }
     }
 
@@ -193,6 +221,159 @@ mod tests {
                     .unwrap_or_else(|| panic!("{platform:?}: no artifact for {}", program.entry));
                 assert!(!bytes.is_empty());
             }
+        }
+    }
+
+    // Either file is refused for an `#include`, before a compiler is needed.
+    #[test]
+    fn an_include_in_either_file_is_refused() {
+        const INCLUDES: &str = "#include \"/etc/hosts\"\n";
+        for (sources, path) in [
+            (fragment_only(INCLUDES), FRAGMENT_PATH),
+            (with_vertex(INCLUDES, SHADE), VERTEX_PATH),
+        ] {
+            let failed = compile_failure(
+                compile_world_shader("reads", &sources, Platform::Metal).unwrap_err(),
+            );
+            let located: Vec<(&str, u32)> =
+                failed.errors().map(|d| (d.path.as_str(), d.line)).collect();
+            assert_eq!(located, [(path, 1)], "{failed}");
+        }
+    }
+
+    // However a file spells a declaration that needs a binding, it is refused
+    // at its line, in the same words for every API.
+    #[test]
+    fn a_binding_is_refused_for_every_api() {
+        concinnity_shader::require_dxc!();
+        for (text, line) in [
+            ("Texture2D noise;", 1),
+            ("static Texture2D noise;", 1),
+            ("typedef Texture2D Tex;\nstatic Tex noise;", 2),
+            ("typedef Texture2D Tex;\nstatic Tex noise[2];", 2),
+            ("#if __LINE__ == 1\nfloat glow;\n#endif", 2),
+            ("cbuffer Tint { float glow; };", 1),
+            ("#define DECL(t, n) t n\nDECL(float, glow);", 2),
+            ("#define ID(x) x\nID(Texture2D) noise;", 2),
+            (
+                "#ifdef CN_BACKEND_METAL\nfloat f() {\n#else\nfloat f(int q = 0) {\n#endif\n\
+                 return 1.0; }\nfloat glow;",
+                7,
+            ),
+            ("float (glow);", 1),
+            ("float f(), glow;", 1),
+            ("uint f() { return '{'; }\nfloat glow;", 2),
+        ] {
+            let text = format!("{text}\n{SHADE}");
+            let refused = |platform| {
+                compile_failure(
+                    compile_world_shader("binds", &fragment_only(&text), platform).unwrap_err(),
+                )
+            };
+            let failed = refused(Platform::Metal);
+            let located: Vec<(&str, u32)> =
+                failed.errors().map(|d| (d.path.as_str(), d.line)).collect();
+            assert_eq!(located, [(FRAGMENT_PATH, line)], "{text}: {failed}");
+            for platform in concinnity_shader::compilable_platforms() {
+                assert_eq!(refused(platform), failed, "{platform:?}: {text}");
+            }
+        }
+    }
+
+    // A file the check cannot read is an error, not one that declares nothing.
+    #[test]
+    fn a_global_cannot_hide_from_the_check() {
+        concinnity_shader::require_dxc!();
+        let frag = format!("float glow;\n{SHADE}");
+        let split = format!("#line 1 \"x\\ny\"\n{frag}");
+        let vertex = format!("#define cn_authored_begin_1 zz\n{TRANSFORM}");
+        for sources in [fragment_only(&split), with_vertex(&vertex, &frag)] {
+            let failed = compile_world_shader("hides", &sources, Platform::Vulkan)
+                .unwrap_err()
+                .to_string();
+            assert!(failed.contains("hlsl: "), "{failed}");
+            assert!(failed.contains("cannot tell"), "{failed}");
+        }
+    }
+
+    // A vertex file is held to the same rule, and both files' errors are told
+    // together.
+    #[test]
+    fn both_files_bindings_are_refused_at_once() {
+        concinnity_shader::require_dxc!();
+        let vertex = format!("float sway;\n{TRANSFORM}");
+        let frag = format!("float glow;\n{SHADE}");
+        let sources = with_vertex(&vertex, &frag);
+        let failed =
+            compile_failure(compile_world_shader("b", &sources, Platform::Vulkan).unwrap_err());
+        let paths: Vec<&str> = failed.errors().map(|d| d.path.as_str()).collect();
+        assert_eq!(paths, [VERTEX_PATH, FRAGMENT_PATH], "{failed}");
+    }
+
+    #[test]
+    fn what_needs_no_binding_compiles() {
+        concinnity_shader::require_dxc!();
+        let text = format!(
+            "namespace noise {{ struct Hit {{ float d; }}; static const float K = 0.5; }}\n\
+             noise::Hit hit() {{ noise::Hit h; h.d = noise::K; return h; }}\n\
+             struct S {{ float a; float f(); }};\n\
+             float S::f() {{ return a; }}\n\
+             #define STEP(x) x += 1.0;\n\
+             static const float RAMP[2] = {{ 0.0, 1.0 }};\n\
+             struct RingBuffer {{ float a; }}; static const RingBuffer RB = {{ 1.0 }};\n\
+             struct TextureInfo {{ float a; }}; static const TextureInfo TI = {{ 1.0 }};\n\
+             float g(Texture2D t, SamplerState s) {{ float b = 0.0; STEP(b) \
+             return b * t.Sample(s, 0.0).r; }}\n{SHADE}"
+        );
+        for platform in concinnity_shader::compilable_platforms() {
+            compile_world_shader("free", &fragment_only(&text), platform)
+                .unwrap_or_else(|e| panic!("{platform:?}: {e}"));
+        }
+    }
+
+    // Both hooks read a named parameter on every host, whatever word it is.
+    #[test]
+    fn named_parameters_reach_both_hooks() {
+        concinnity_shader::require_dxc!();
+        let vertex = TRANSFORM.replace("0.1", "params.half");
+        let frag = SHADE.replace("(1.0, 0.0", "(params.sampler, params.fn");
+        let params = [
+            "half", "sampler", "fn", "texture", "device", "let", "var", "kernel",
+        ]
+        .map(str::to_string);
+        let sources = Sources {
+            params: &params,
+            ..with_vertex(&vertex, &frag)
+        };
+        for platform in concinnity_shader::compilable_platforms() {
+            let programs = compile_world_shader("named", &sources, platform)
+                .unwrap_or_else(|e| panic!("{platform:?}: {e}"))
+                .programs;
+            assert_eq!(programs.params, params);
+        }
+    }
+
+    // A misspelled name is an error at the author's line, and a file reading
+    // parameters its Shader never listed is told where to list them.
+    #[test]
+    fn a_name_the_shader_does_not_list_fails_at_its_line() {
+        concinnity_shader::require_dxc!();
+        let frag = SHADE.replace("(1.0, 0.0", "(params.glwo, 0.0");
+        let params = ["glow".to_string()];
+        let listed = Sources {
+            params: &params,
+            ..fragment_only(&frag)
+        };
+        for (sources, message) in [
+            (listed, "no member named 'glwo' in 'ShaderParams'"),
+            (fragment_only(&frag), "in its own `params`"),
+        ] {
+            let failed =
+                compile_failure(compile_world_shader("n", &sources, Platform::Vulkan).unwrap_err());
+            let located: Vec<(&str, u32)> =
+                failed.errors().map(|d| (d.path.as_str(), d.line)).collect();
+            assert_eq!(located, [(FRAGMENT_PATH, 1)], "{failed}");
+            assert!(failed.to_string().contains(message), "{failed}");
         }
     }
 
@@ -244,6 +425,7 @@ mod tests {
                 path: r"C:\worlds\lake\shaders\magenta.hlsl",
                 text: SHADE,
             },
+            params: &[],
         };
         for platform in concinnity_shader::compilable_platforms() {
             let artifacts = |sources: &Sources<'_>| -> Vec<Vec<u8>> {

@@ -250,7 +250,7 @@ fn cube_world() -> Result<World, Box<dyn std::error::Error>> {
         metallic: 0.40,
         tint: [0.03, 0.03, 0.035],
         ..Default::default()
-    });
+    })?;
     place_on_cube(&mut world, CUBE_LAYERS[0], body_mesh, body_material);
 
     let mark = logo::mark_on_box(CUBE_HALF_EXTENT, MARK_SPAN, SURFACE_LIFT);
@@ -261,7 +261,7 @@ fn cube_world() -> Result<World, Box<dyn std::error::Error>> {
         tint: [0.93, 0.96, 0.94],
         emissive_factor: [0.30, 0.34, 0.31],
         ..Default::default()
-    });
+    })?;
     place_on_cube(&mut world, CUBE_LAYERS[1], mark_mesh, mark_material);
 
     let frame = logo::edge_frame(CUBE_HALF_EXTENT, EDGE_WIDTH, SURFACE_LIFT);
@@ -272,7 +272,7 @@ fn cube_world() -> Result<World, Box<dyn std::error::Error>> {
         tint: [0.45, 0.85, 0.62],
         emissive_factor: [0.55, 1.35, 0.85],
         ..Default::default()
-    });
+    })?;
     place_on_cube(&mut world, CUBE_LAYERS[2], frame_mesh, frame_material);
 
     world.add_component(spin_behavior());

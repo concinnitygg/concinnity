@@ -1,5 +1,5 @@
-//! What an agent may write in a project: its `.jsonl` asset files and the
-//! Markdown story sources its applications name. The project is the user's, so
+//! What an agent may write in a project: its `.jsonl` asset files, its `.hlsl`
+//! shaders and the Markdown story sources its applications name. The project is the user's, so
 //! every other file is left alone, and so are hidden entries.
 //!
 //! Symlinks: the journal does not follow them, and Claude Code 2.1.347 under
@@ -14,8 +14,9 @@ use crate::authoring::slashed;
 use crate::command::apps_under;
 use crate::hot_reload::world_files;
 
-// The extension of an asset file.
-const ASSETS: &str = ".jsonl";
+// What the name of a file an agent may write anywhere in the project ends
+// with: an asset file or a shader.
+const OPEN: [&str; 2] = [".jsonl", ".hlsl"];
 
 // The extension of a story source an agent may write.
 const STORY: &str = "md";
@@ -31,8 +32,8 @@ pub(super) struct Scope {
 }
 
 impl Scope {
-    /// The scope of the project whose assets folder is `root`: asset files, and
-    /// the story sources its applications name as it stands now.
+    /// The scope of the project whose assets folder is `root`: asset files,
+    /// shaders, and the story sources its applications name as it stands now.
     pub(super) fn of(root: &Path) -> Self {
         let root = canonical(root);
         let stories = apps_under(&root)
@@ -56,7 +57,8 @@ impl Scope {
 
     /// Whether an agent may write the file at `path` in the project.
     pub(super) fn allows(&self, path: &str) -> bool {
-        self.stories.contains(path) || (path.ends_with(ASSETS) && writable(path))
+        self.stories.contains(path)
+            || (OPEN.iter().any(|end| path.ends_with(end)) && writable(path))
     }
 
     /// The paths in `paths` it does not allow.
@@ -82,17 +84,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn asset_files_are_allowed_anywhere_but_in_hidden_folders() {
+    fn asset_files_and_shaders_are_allowed_anywhere_but_in_hidden_folders() {
         let scope = Scope::default();
         // The tools write nothing in the assets folder, so `dist` is a folder
         // as any.
-        for path in ["app.jsonl", "scenes/hall.jsonl", "dist/levels.jsonl"] {
+        for path in [
+            "app.jsonl",
+            "scenes/hall.jsonl",
+            "dist/levels.jsonl",
+            "areas/market/neon.hlsl",
+        ] {
             assert!(scope.allows(path), "{path}");
         }
         for path in [
             "notes.txt",
             "cook-lock.json",
             ".claude/app.jsonl",
+            ".claude/neon.hlsl",
+            "areas/market/neon.obj",
             "scenes/.backup/hall.jsonl",
             "story/intro.md",
         ] {
