@@ -408,12 +408,6 @@ impl<P> WorldPipelines<P> {
         Ok(slot)
     }
 
-    /// Whether `bucket`'s draws can render: the default always can, every
-    /// other bucket needs its pipeline installed.
-    pub fn resident(&self, bucket: usize) -> bool {
-        bucket == 0 || self.get(bucket).is_some()
-    }
-
     /// `bucket`'s installed pipeline.
     pub fn get(&self, bucket: usize) -> Option<&P> {
         self.slots.get(bucket.checked_sub(1)?)?.as_ref()
@@ -575,12 +569,8 @@ mod tests {
     }
 
     #[test]
-    fn the_default_is_always_resident_and_a_deferred_bucket_is_not() {
+    fn a_deferred_bucket_is_not_resident() {
         let t = table();
-        assert!(t.resident(0));
-        assert!(t.resident(1));
-        assert!(!t.resident(2));
-        assert!(!t.resident(4));
         assert_eq!(t.resident_buckets().collect::<Vec<_>>(), [1, 3]);
     }
 

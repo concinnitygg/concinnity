@@ -4,13 +4,15 @@
 // list as one `ExecuteIndirect`.
 
 use concinnity_core::math::SaturatingFrom;
+use concinnity_engine::components::ShaderPrograms;
 use concinnity_engine::render::backend::WorldShaders;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::backend::{PipelineBuilder, PipelineSwap, PreparedPipelines};
-use concinnity_engine::render::shader::programs::surface::SurfaceVariant;
-use concinnity_engine::render::shader::world_pipelines::{
-    BucketSource, check_rebuild, replace_bucket,
+use concinnity_engine::render::shader::bucket_host::{
+    BucketHost, BucketPair, evict_shader, install_shader, rebuild_installed, update_shader,
 };
+use concinnity_engine::render::shader::programs::surface::SurfaceVariant;
+use concinnity_engine::render::shader::world_pipelines::{BucketSource, WorldPipelines};
 use std::sync::Arc;
 use windows::Win32::Graphics::Direct3D12::*;
 
@@ -24,61 +26,6 @@ use super::pipeline_builder::{
 };
 
 impl DxContext {
-    // One shader bucket's PSOs to replace a bucket that has a pre-pass when
-    // `live_prepass`: `prepared` when it keeps what the live bucket draws with,
-    // else ones built here. Refused when the build would drop a live pre-pass,
-    // so the caller keeps the live pair.
-    fn bucket_psos(
-        &self,
-        bucket: u32,
-        programs: &concinnity_engine::components::ShaderPrograms,
-        variant: SurfaceVariant,
-        prepared: Option<PreparedPipelines>,
-        live_prepass: bool,
-    ) -> RenderResult<BucketPsos> {
-        self.cull.world_pipelines.slot(bucket)?;
-        let targets = self.world_pso_targets().ok_or_else(|| {
-            RenderError::Other("shader buckets need the bindless main pass".into())
-        })?;
-        replace_bucket(
-            bucket as usize,
-            live_prepass,
-            world_shader_for(prepared, &targets).filter(|p| p.variant == variant),
-            |p: &BucketPsos| p.prepass.is_some(),
-            || {
-                build_world_shader_pso(
-                    &self.hw.device,
-                    self.hw.info_queue.as_ref(),
-                    WorldPsoTargets {
-                        root_sigs: &targets.root_sigs,
-                        msaa_samples: targets.msaa_samples,
-                        hot_reload: targets.hot_reload,
-                    },
-                    bucket as usize,
-                    programs,
-                    variant,
-                )
-            },
-        )
-    }
-
-    fn install_bucket(&mut self, bucket: u32, psos: BucketPsos) -> RenderResult<()> {
-        if let Some(displaced) = self.cull.world_pipelines.install(bucket, psos)? {
-            self.retire_bucket(displaced);
-        }
-        Ok(())
-    }
-
-    // Retire both of a displaced bucket's PSOs through the allocator's frame
-    // tick, which holds each until every frame in flight that recorded against
-    // it has finished.
-    fn retire_bucket(&self, psos: BucketPsos) {
-        self.hw.alloc.retire(psos.main);
-        if let Some(prepass) = psos.prepass {
-            self.hw.alloc.retire(prepass);
-        }
-    }
-
     // Build the pre-pass PSO each bucket is missing while a G-buffer exists. A
     // PSO that fails to build leaves its bucket without G-buffer draws, never
     // without shading. The G-buffer is never torn down once built, so there
@@ -133,12 +80,8 @@ impl DxContext {
         let Some(targets) = self.world_pso_targets() else {
             return Ok(Vec::new());
         };
-        let mut rebuilt = Vec::new();
-        for bucket in self.cull.world_pipelines.resident_buckets() {
-            let Some(live) = self.cull.world_pipelines.get(bucket) else {
-                continue;
-            };
-            let psos = build_bucket_pipeline(
+        rebuild_installed(&self.cull.world_pipelines, |bucket, live| {
+            build_bucket_pipeline(
                 &self.hw.device,
                 self.hw.info_queue.as_ref(),
                 BucketPipelineTargets {
@@ -153,56 +96,8 @@ impl DxContext {
                     deferred: false,
                     variant: live.variant,
                 },
-            )?;
-            check_rebuild(bucket, live.prepass.is_some(), psos.prepass.is_some())?;
-            rebuilt.push((bucket, psos));
-        }
-        Ok(rebuilt)
-    }
-
-    // Swap in `rebuild_world_buckets`' PSOs, retiring the ones they replace.
-    pub(in crate::directx) fn swap_world_buckets(&mut self, rebuilt: Vec<(usize, BucketPsos)>) {
-        let mut displaced = Vec::new();
-        for (bucket, psos) in rebuilt {
-            if let Some(live) = self.cull.world_pipelines.get_mut(bucket) {
-                displaced.push(std::mem::replace(live, psos));
-            }
-        }
-        for psos in displaced {
-            self.retire_bucket(psos);
-        }
-    }
-
-    // The grass variants of `shader` built from its fresh programs, all before any
-    // is installed so a failure keeps the live family whole.
-    fn build_family(
-        &self,
-        shader: u32,
-        programs: &concinnity_engine::components::ShaderPrograms,
-        install: bool,
-    ) -> RenderResult<Vec<(u32, BucketPsos)>> {
-        let mut built = Vec::new();
-        for bucket in self.cull.world_pipelines.family(shader) {
-            let variant = self.cull.world_pipelines.variant(bucket as usize);
-            let live = self.cull.world_pipelines.get(bucket as usize);
-            if !install && live.is_none() {
-                continue;
-            }
-            let live_prepass = live.is_some_and(|live| live.prepass.is_some());
-            built.push((
-                bucket,
-                self.bucket_psos(bucket, programs, variant, None, live_prepass)?,
-            ));
-        }
-        Ok(built)
-    }
-
-    // Install a family `build_family` built.
-    fn install_family(&mut self, built: Vec<(u32, BucketPsos)>) -> RenderResult<()> {
-        for (bucket, pipelines) in built {
-            self.install_bucket(bucket, pipelines)?;
-        }
-        Ok(())
+            )
+        })
     }
 
     // What a world Shader's PSOs are built against here, or `None` when the
@@ -324,66 +219,94 @@ impl DxContext {
     }
 }
 
+impl BucketPair for BucketPsos {
+    fn has_prepass(&self) -> bool {
+        self.prepass.is_some()
+    }
+
+    fn variant(&self) -> SurfaceVariant {
+        self.variant
+    }
+}
+
+impl BucketHost for DxContext {
+    type Pair = BucketPsos;
+
+    fn buckets(&self) -> &WorldPipelines<BucketPsos> {
+        &self.cull.world_pipelines
+    }
+
+    fn buckets_mut(&mut self) -> &mut WorldPipelines<BucketPsos> {
+        &mut self.cull.world_pipelines
+    }
+
+    fn prepared_pair(&self, prepared: PreparedPipelines) -> Option<BucketPsos> {
+        world_shader_for(prepared, &self.world_pso_targets()?)
+    }
+
+    fn build_pair(
+        &self,
+        bucket: usize,
+        programs: &ShaderPrograms,
+        variant: SurfaceVariant,
+    ) -> RenderResult<BucketPsos> {
+        let targets = self.world_pso_targets().ok_or_else(|| {
+            RenderError::Other("shader buckets need the bindless main pass".into())
+        })?;
+        build_world_shader_pso(
+            &self.hw.device,
+            self.hw.info_queue.as_ref(),
+            WorldPsoTargets {
+                root_sigs: &targets.root_sigs,
+                msaa_samples: targets.msaa_samples,
+                hot_reload: targets.hot_reload,
+            },
+            bucket,
+            programs,
+            variant,
+        )
+    }
+
+    fn replace_default(
+        &mut self,
+        programs: &ShaderPrograms,
+        prepared: Option<BucketPsos>,
+    ) -> RenderResult<()> {
+        self.update_default_world_shader(programs, prepared)
+    }
+
+    // D3D12 command lists do not keep a pipeline state alive, so each PSO is
+    // retired through the allocator's frame tick, which holds it until every
+    // frame in flight that recorded against it has finished.
+    fn retire_pair(&self, displaced: BucketPsos) {
+        self.hw.alloc.retire(displaced.main);
+        if let Some(prepass) = displaced.prepass {
+            self.hw.alloc.retire(prepass);
+        }
+    }
+}
+
 impl WorldShaders for DxContext {
-    // Install one shader bucket's main-pass and pre-pass PSOs: `prepared` when
-    // they were built for this context's targets, else ones built here.
-    // Replaces whatever the bucket currently holds, so a re-pin after an
-    // eviction installs cleanly.
     fn install_world_shader(
         &mut self,
         bucket: u32,
-        programs: &concinnity_engine::components::ShaderPrograms,
+        programs: &ShaderPrograms,
         prepared: Option<PreparedPipelines>,
     ) -> RenderResult<()> {
-        let variant = self.cull.world_pipelines.variant(bucket as usize);
-        let psos = self.bucket_psos(bucket, programs, variant, prepared, false)?;
-        let family = self.build_family(bucket, programs, true)?;
-        self.install_bucket(bucket, psos)?;
-        self.install_family(family)
+        install_shader(self, bucket, programs, prepared)
     }
 
-    // Release one bucket's pipelines. D3D12 command lists do not keep a
-    // pipeline state alive, so each PSO is retired through the allocator's frame
-    // tick, which holds it until every frame in flight that recorded against it
-    // has finished.
     fn evict_world_shader(&mut self, bucket: u32) {
-        let family = self.cull.world_pipelines.family(bucket);
-        for b in family.chain([bucket]) {
-            if let Some(psos) = self.cull.world_pipelines.evict(b) {
-                self.retire_bucket(psos);
-            }
-        }
+        evict_shader(self, bucket);
     }
 
-    // Rebuild one world Shader's PSOs from hot-reloaded programs, or install
-    // `prepared`. Both halves build before the old ones retire.
     fn update_world_shader(
         &mut self,
         bucket: u32,
-        programs: &concinnity_engine::components::ShaderPrograms,
+        programs: &ShaderPrograms,
         prepared: Option<PreparedPipelines>,
     ) -> RenderResult<PipelineSwap> {
-        if bucket == 0 {
-            let prepared = self
-                .world_pso_targets()
-                .and_then(|targets| world_shader_for(prepared, &targets));
-            let family = self.build_family(0, programs, false)?;
-            self.update_default_world_shader(programs, prepared)?;
-            self.install_family(family)?;
-            return Ok(PipelineSwap::Swapped);
-        }
-        self.cull.world_pipelines.slot(bucket)?;
-        if !self.cull.world_pipelines.resident(bucket as usize) {
-            return Ok(PipelineSwap::NotResident);
-        }
-        let live_prepass = (self.cull.world_pipelines.get(bucket as usize))
-            .is_some_and(|live| live.prepass.is_some());
-        let variant = self.cull.world_pipelines.variant(bucket as usize);
-        let psos = self.bucket_psos(bucket, programs, variant, prepared, live_prepass)?;
-        let family = self.build_family(bucket, programs, false)?;
-        self.install_bucket(bucket, psos)?;
-        self.install_family(family)?;
-        Ok(PipelineSwap::Swapped)
+        update_shader(self, bucket, programs, prepared)
     }
 
     // A builder for this context's world Shader and volume PSOs, for a

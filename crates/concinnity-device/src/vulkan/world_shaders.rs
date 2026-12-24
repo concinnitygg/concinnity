@@ -5,13 +5,15 @@
 
 use ash::vk;
 use concinnity_core::math::SaturatingFrom;
+use concinnity_engine::components::ShaderPrograms;
 use concinnity_engine::render::backend::WorldShaders;
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::backend::{PipelineBuilder, PipelineSwap, PreparedPipelines};
-use concinnity_engine::render::shader::programs::surface::SurfaceVariant;
-use concinnity_engine::render::shader::world_pipelines::{
-    BucketSource, check_rebuild, replace_bucket,
+use concinnity_engine::render::shader::bucket_host::{
+    BucketHost, BucketPair, evict_shader, install_shader, rebuild_installed, update_shader,
 };
+use concinnity_engine::render::shader::programs::surface::SurfaceVariant;
+use concinnity_engine::render::shader::world_pipelines::{BucketSource, WorldPipelines};
 
 use super::context::VkContext;
 use super::pipeline::{
@@ -23,72 +25,6 @@ use crate::vulkan::record::Recorder;
 use std::sync::Arc;
 
 impl VkContext {
-    // One shader bucket's pipelines to replace a bucket that has a pre-pass
-    // when `live_prepass`: `prepared` when it keeps what the live bucket draws
-    // with, else ones built here. Refused when the build would drop a live
-    // pre-pass, so the caller keeps the live pair.
-    fn bucket_pipelines(
-        &self,
-        bucket: u32,
-        programs: &concinnity_engine::components::ShaderPrograms,
-        variant: SurfaceVariant,
-        prepared: Option<PreparedPipelines>,
-        live_prepass: bool,
-    ) -> RenderResult<BucketPipelines> {
-        self.cull.world_pipelines.slot(bucket)?;
-        let targets = self.bucket_pipeline_targets().ok_or_else(|| {
-            RenderError::Other("shader buckets need the bindless main pass".to_string())
-        })?;
-        replace_bucket(
-            bucket as usize,
-            live_prepass,
-            world_shader_for(prepared, &self.pipeline_gate, targets)
-                .filter(|p| p.variant == variant),
-            |p: &BucketPipelines| p.prepass.is_some(),
-            || {
-                build_world_shader_pipeline(
-                    &self.hw.device,
-                    targets,
-                    bucket as usize,
-                    programs,
-                    variant,
-                )
-            },
-        )
-    }
-
-    // The grass variants of `shader` built from its fresh programs, all before any
-    // is installed so a failure keeps the live family whole.
-    fn build_family(
-        &self,
-        shader: u32,
-        programs: &concinnity_engine::components::ShaderPrograms,
-        install: bool,
-    ) -> RenderResult<Vec<(u32, BucketPipelines)>> {
-        let mut built = Vec::new();
-        for bucket in self.cull.world_pipelines.family(shader) {
-            let variant = self.cull.world_pipelines.variant(bucket as usize);
-            let live = self.cull.world_pipelines.get(bucket as usize);
-            if !install && live.is_none() {
-                continue;
-            }
-            let live_prepass = live.is_some_and(|live| live.prepass.is_some());
-            built.push((
-                bucket,
-                self.bucket_pipelines(bucket, programs, variant, None, live_prepass)?,
-            ));
-        }
-        Ok(built)
-    }
-
-    // Install a family `build_family` built.
-    fn install_family(&mut self, built: Vec<(u32, BucketPipelines)>) -> RenderResult<()> {
-        for (bucket, pipelines) in built {
-            self.cull.world_pipelines.install(bucket, pipelines)?;
-        }
-        Ok(())
-    }
-
     // What every bucket's pipelines are built against here, or `None` when the
     // GPU-driven main pass is not live. The pre-pass's half is there only once
     // the world has a G-buffer.
@@ -122,21 +58,18 @@ impl VkContext {
         };
         let device = self.hw.device.clone();
         let engine = &self.cull.bindless_main_spv;
-        let build =
-            |bucket: usize, programs: Option<&concinnity_engine::components::ShaderPrograms>| {
-                match programs {
-                    Some(programs) => {
-                        build_world_prepass(&device, prepass, bucket, programs, targets.hot_reload)
-                    }
-                    None => build_bucket_prepass(
-                        &device,
-                        prepass,
-                        bucket,
-                        &engine.prepass_vert,
-                        &engine.prepass_frag,
-                    ),
-                }
-            };
+        let build = |bucket: usize, programs: Option<&ShaderPrograms>| match programs {
+            Some(programs) => {
+                build_world_prepass(&device, prepass, bucket, programs, targets.hot_reload)
+            }
+            None => build_bucket_prepass(
+                &device,
+                prepass,
+                bucket,
+                &engine.prepass_vert,
+                &engine.prepass_frag,
+            ),
+        };
         if self.cull.prepass_pipeline.is_none() {
             let fresh = build(0, self.world_shader.as_ref());
             self.cull.prepass_pipeline = fresh;
@@ -172,22 +105,14 @@ impl VkContext {
             hot_reload,
             ..targets
         };
-        let mut rebuilt = Vec::new();
-        for bucket in self.cull.world_pipelines.resident_buckets() {
-            let Some(live) = self.cull.world_pipelines.get(bucket) else {
-                continue;
-            };
+        rebuild_installed(&self.cull.world_pipelines, |bucket, live| {
             let source = BucketSource {
                 programs: live.programs.as_ref(),
                 deferred: false,
                 variant: live.variant,
             };
-            let pipelines =
-                build_bucket_pipeline(&self.hw.device, targets, bucket, &source, engine)?;
-            check_rebuild(bucket, live.prepass.is_some(), pipelines.prepass.is_some())?;
-            rebuilt.push((bucket, pipelines));
-        }
-        Ok(rebuilt)
+            build_bucket_pipeline(&self.hw.device, targets, bucket, &source, engine)
+        })
     }
 
     // Issue the bucket 1.. regions of `indirect`, each under its own pipeline;
@@ -269,68 +194,83 @@ impl VkContext {
     }
 }
 
+impl BucketPair for BucketPipelines {
+    fn has_prepass(&self) -> bool {
+        self.prepass.is_some()
+    }
+
+    fn variant(&self) -> SurfaceVariant {
+        self.variant
+    }
+}
+
+impl BucketHost for VkContext {
+    type Pair = BucketPipelines;
+
+    fn buckets(&self) -> &WorldPipelines<BucketPipelines> {
+        &self.cull.world_pipelines
+    }
+
+    fn buckets_mut(&mut self) -> &mut WorldPipelines<BucketPipelines> {
+        &mut self.cull.world_pipelines
+    }
+
+    fn prepared_pair(&self, prepared: PreparedPipelines) -> Option<BucketPipelines> {
+        world_shader_for(
+            prepared,
+            &self.pipeline_gate,
+            self.bucket_pipeline_targets()?,
+        )
+    }
+
+    fn build_pair(
+        &self,
+        bucket: usize,
+        programs: &ShaderPrograms,
+        variant: SurfaceVariant,
+    ) -> RenderResult<BucketPipelines> {
+        let targets = self.bucket_pipeline_targets().ok_or_else(|| {
+            RenderError::Other("shader buckets need the bindless main pass".to_string())
+        })?;
+        build_world_shader_pipeline(&self.hw.device, targets, bucket, programs, variant)
+    }
+
+    fn replace_default(
+        &mut self,
+        programs: &ShaderPrograms,
+        prepared: Option<BucketPipelines>,
+    ) -> RenderResult<()> {
+        self.update_default_world_shader(programs, prepared)
+    }
+
+    // Dropped pipelines go into the device's retire queue, which destroys them
+    // only once every frame in flight that recorded against them has retired.
+    fn retire_pair(&self, displaced: BucketPipelines) {
+        drop(displaced);
+    }
+}
+
 impl WorldShaders for VkContext {
-    // Install one shader bucket's main-pass and pre-pass pipelines: `prepared`
-    // when they were built for this context's targets, else ones built here.
-    // Replaces whatever the bucket currently holds, so a re-pin after an
-    // eviction installs cleanly.
     fn install_world_shader(
         &mut self,
         bucket: u32,
-        programs: &concinnity_engine::components::ShaderPrograms,
+        programs: &ShaderPrograms,
         prepared: Option<PreparedPipelines>,
     ) -> RenderResult<()> {
-        let variant = self.cull.world_pipelines.variant(bucket as usize);
-        let pipelines = self.bucket_pipelines(bucket, programs, variant, prepared, false)?;
-        let family = self.build_family(bucket, programs, true)?;
-        // The displaced pipelines drop into the device's retire queue, which
-        // holds them until every frame in flight that recorded against them
-        // retires.
-        self.cull.world_pipelines.install(bucket, pipelines)?;
-        self.install_family(family)
+        install_shader(self, bucket, programs, prepared)
     }
 
-    // Release one bucket's pipelines. They drop into the device's retire queue,
-    // which destroys them only once every frame in flight that recorded against
-    // them has retired.
     fn evict_world_shader(&mut self, bucket: u32) {
-        let family = self.cull.world_pipelines.family(bucket);
-        for b in family {
-            self.cull.world_pipelines.evict(b);
-        }
-        self.cull.world_pipelines.evict(bucket);
+        evict_shader(self, bucket);
     }
 
-    // Rebuild one world Shader's pipelines from hot-reloaded programs, or install
-    // `prepared`. Both halves build before the old ones retire, so a failure keeps
-    // the live pipelines.
     fn update_world_shader(
         &mut self,
         bucket: u32,
-        programs: &concinnity_engine::components::ShaderPrograms,
+        programs: &ShaderPrograms,
         prepared: Option<PreparedPipelines>,
     ) -> RenderResult<PipelineSwap> {
-        if bucket == 0 {
-            let prepared = self
-                .bucket_pipeline_targets()
-                .and_then(|targets| world_shader_for(prepared, &self.pipeline_gate, targets));
-            let family = self.build_family(0, programs, false)?;
-            self.update_default_world_shader(programs, prepared)?;
-            self.install_family(family)?;
-            return Ok(PipelineSwap::Swapped);
-        }
-        self.cull.world_pipelines.slot(bucket)?;
-        if !self.cull.world_pipelines.resident(bucket as usize) {
-            return Ok(PipelineSwap::NotResident);
-        }
-        let live_prepass = (self.cull.world_pipelines.get(bucket as usize))
-            .is_some_and(|live| live.prepass.is_some());
-        let variant = self.cull.world_pipelines.variant(bucket as usize);
-        let pipelines = self.bucket_pipelines(bucket, programs, variant, prepared, live_prepass)?;
-        let family = self.build_family(bucket, programs, false)?;
-        self.cull.world_pipelines.install(bucket, pipelines)?;
-        self.install_family(family)?;
-        Ok(PipelineSwap::Swapped)
+        update_shader(self, bucket, programs, prepared)
     }
 
     // A builder for this context's world Shader and volume pipelines, for a
