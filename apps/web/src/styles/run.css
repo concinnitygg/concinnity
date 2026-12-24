@@ -143,9 +143,9 @@
   margin-left: auto;
 }
 
-/* How a task stands: a ring that waits, a dot that breathes while an agent
-   works, amber while it waits on the person, and a check or a dash once it is
-   over. */
+/* How a task stands: a ring that waits, a yellow one with a gap that spins
+   while an agent works, an amber dot that breathes while it waits on the
+   person, and a check or a dash once it is over. */
 .mark {
   display: inline-grid;
   flex: none;
@@ -159,14 +159,15 @@
 .mark.is-starting,
 .mark.is-planning,
 .mark.is-working,
-.mark.is-checking,
-.mark.is-asking {
-  border: 4px solid var(--accent);
-  animation: mark-pulse 1.6s ease-out infinite;
+.mark.is-checking {
+  border: 2.5px solid var(--busy);
+  border-right-color: transparent;
+  animation: spin 0.9s linear infinite;
 }
 
 .mark.is-asking {
-  border-color: var(--warn);
+  border: 4px solid var(--warn);
+  animation: mark-pulse 1.6s ease-out infinite;
 }
 
 .mark.is-done {
