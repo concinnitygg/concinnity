@@ -1,14 +1,18 @@
 // The pieces of GraphicsSystem init that assemble one input each: a planet's
-// ground summary, the hot-reload source catalogs, and the ready report.
+// ground summary, the room live edits fill, the hot-reload source catalogs, and
+// the ready report.
 
 use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::components::Planet;
 use concinnity_engine::ecs::{MaterialHandle, PipelineContext};
 use concinnity_engine::environment::planet::MAX_GROUND_COVERS;
 use concinnity_engine::gfx::render_types::DrawIndex;
+use concinnity_engine::render::backend::init::WorldFx;
 use concinnity_engine::render::environment::ground::GroundCovers;
 use concinnity_engine::render::environment::terrain::grass_by_id;
+use concinnity_engine::render::live_preview;
 use concinnity_engine::render::material_entry::MaterialEntry;
+use concinnity_engine::render::material_params::MaterialParamRows;
 use concinnity_engine::render::world_load::source_maps::{
     SdfFieldMap, TextureNameSlots, mesh_source_map, procedural_mesh_source_map,
 };
@@ -17,6 +21,7 @@ use concinnity_engine::render::world_load::world_scan::planet_grass;
 use concinnity_engine::resource::TextureTable;
 use concinnity_engine::settings::system::SettingsState;
 
+use super::SceneDraws;
 use super::decode::WorldPayloads;
 use crate::live_edit::hot_reload_sources::HotReloadSources;
 
@@ -89,6 +94,20 @@ pub(super) fn take_hot_reload_sources(
     (sources, slots)
 }
 
+// Leave rows for the materials live edits add to a running world.
+pub(super) fn reserve_materials(ctx: &mut PipelineContext<'_>, world: &mut WorldPayloads) {
+    let rows = &mut world.materials.params;
+    live_preview::reserve_material_rows(rows);
+    ctx.insert_resource(MaterialParamRows(rows.len()));
+}
+
+// Leave pool slots for the textures live edits add to a running world.
+pub(super) fn reserve_textures(ctx: &mut PipelineContext<'_>, world: &mut WorldPayloads) {
+    let images = &mut world.texture_payloads.images;
+    live_preview::texture::reserve_texture_slots(images);
+    ctx.insert_resource(live_preview::texture::TexturePoolSlots(images.len()));
+}
+
 // What init built, for the ready report.
 pub(super) struct ReadyCounts {
     pub(super) draw_objects: usize,
@@ -97,6 +116,20 @@ pub(super) struct ReadyCounts {
     pub(super) decals: usize,
     pub(super) particles: usize,
     pub(super) fog: bool,
+}
+
+impl ReadyCounts {
+    pub(super) fn of(draws: &SceneDraws, fx: &WorldFx) -> Self {
+        let clusters = &draws.instanced_clusters;
+        Self {
+            draw_objects: draws.draw_objects.len(),
+            clusters: clusters.len(),
+            instances: clusters.iter().map(|c| c.instances.len()).sum(),
+            decals: fx.decals.len(),
+            particles: fx.particles.len(),
+            fog: fx.fog.is_some(),
+        }
+    }
 }
 
 pub(super) fn log_ready(settings: &SettingsState, counts: &ReadyCounts) {
