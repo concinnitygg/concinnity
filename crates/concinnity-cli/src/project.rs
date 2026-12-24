@@ -75,6 +75,12 @@ pub(crate) fn previews_of(folder: &Path) -> PathBuf {
     outputs::outputs_of(folder).join(PREVIEW_DIR)
 }
 
+/// The file `name` that the tools keep about the project in `folder`, apart
+/// from it: beside its outputs.
+pub(crate) fn kept_apart(folder: &Path, name: &str) -> PathBuf {
+    outputs::outputs_of(folder).join(name)
+}
+
 /// Check that no link leads the preview folder `previews` of the project in
 /// `folder` out of it, for a machine with no per-user folder, where the tools
 /// keep it in the project. One kept elsewhere is the tools' own and passes.

@@ -28,6 +28,7 @@
 //!   scope    what an agent may write
 //!   stage    the small world a task's work is looked at on
 //!   journal  undo, by the files' contents
+//!   generated the files agents made, and for which application
 //!   history  a project's past prompts and decisions
 //!   tools    the tools each role is offered
 
@@ -36,6 +37,7 @@ mod brief;
 mod check;
 mod claim;
 mod files;
+mod generated;
 mod history;
 mod journal;
 mod locate;
@@ -87,7 +89,8 @@ use tools::{AgentCalls, Runs, Told};
 
 pub(in crate::api) use area::area_of;
 pub(in crate::api) use check::capped;
-pub(in crate::api) use journal::hex;
+pub(in crate::api) use generated::{Files as MadeFiles, Generated, Made, leave_behind};
+pub(in crate::api) use journal::{hash_file, hex};
 
 /// The path the agent reaches its tools at.
 pub(in crate::api) const AGENT_PATH: &str = "/agent";
@@ -415,6 +418,27 @@ impl Agents {
         changed
     }
 
+    /// [`Self::between_runs`], once what a prompt that was cut short left is
+    /// put back, so `change` neither takes that nor has it come back after.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::between_runs`], and while some of it is still to be put back.
+    pub(in crate::api) fn between_settled_runs<T>(
+        &self,
+        folder: &Path,
+        change: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.between_runs(folder, || {
+            let left = self
+                .0
+                .store
+                .as_ref()
+                .and_then(|store| settle(store, folder));
+            left.map_or_else(change, |wait| Err(settling(wait)))
+        })
+    }
+
     // Check that no upload is landing and nothing in the project at `folder` is
     // being exported, or say which is; read with `live` held.
     fn held(&self, folder: &Path) -> Result<(), &'static str> {
@@ -592,6 +616,13 @@ impl Agents {
             ..self.context(&settings, picked, &folder, &name, subject, dir)?
         };
         let assets = context.folder.clone();
+        context.generated.drop_gone(&assets);
+        if let Some(started) = context.new_app() {
+            // What was made for one that was in that file before is not its.
+            context
+                .generated
+                .change(|files| leave_behind(files, &started.file));
+        }
         // The application started for it goes if the prompt never runs.
         let unstart = |context: &Context| {
             if let Some(started) = context.new_app() {
@@ -820,6 +851,7 @@ impl Agents {
             },
             files: dir.join(RUN_FILES),
             journal: Journal::at(dir),
+            generated: Generated::of(folder),
             history,
             cook: {
                 let cooking = Arc::clone(&self.0.cooking);
@@ -895,6 +927,7 @@ impl Agents {
         let restored = Journal::at(dir)
             .undo(&run, &assets)
             .map_err(|e| e.to_string())?;
+        Generated::of(&folder).drop_gone(&assets);
         // The application started for the prompt, back as it was started,
         // goes with what the prompt made of it.
         if let (Some(app), Some(text)) = (kept.app.as_deref(), kept.new_app.clone())

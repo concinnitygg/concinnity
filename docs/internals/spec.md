@@ -805,7 +805,7 @@ scatters state beside whatever directory it was launched from.
 
 | Host        | Root                                                                                                                                                                                                       |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Development | The CLI takes the directory it was run from as the project folder, and the server takes each project folder it opens the same way. The content root is the assets folder in it, `assets` unless the project's own `assets_dir` setting names another folder at its top (changing it moves no files), which holds the `.jsonl` files and every file they name; the tools read nothing a project authors from anywhere else, so a `.jsonl` file beside that folder is no part of the project. The build, writable, and cache roots are one folder of the project's own in the tool's per-user folder (below), so the project holds only what a person authors. `.concinnity/` in the project folder holds the project's [`settings.json`](../user/settings.md), the pictures the server's page takes for its application cards (`thumbnails/`, 26.2) and the applications archived out of it (`archive/`), and holds no build or runtime output; it is above the content root, so it marks no root for a file's paths (5.3). With no `-f`, a command uses the application in the assets folder (5.1), and one run where there is no such folder says so. |
+| Development | The CLI takes the directory it was run from as the project folder, and the server takes each project folder it opens the same way. The content root is the assets folder in it, `assets` unless the project's own `assets_dir` setting names another folder at its top (changing it moves no files), which holds the `.jsonl` files and every file they name; the tools read nothing a project authors from anywhere else, so a `.jsonl` file beside that folder is no part of the project. The build, writable, and cache roots are one folder of the project's own in the tool's per-user folder (below), so the project holds only what a person authors. `.concinnity/` in the project folder holds the project's [`settings.json`](../user/settings.md), the pictures the server's page takes for its application cards (`thumbnails/`, 26.2), the applications archived out of it (`archive/`) and the files on their way to the system's trash (`trashing/`), and holds no build or runtime output; it is above the content root, so it marks no root for a file's paths (5.3). With no `-f`, a command uses the application in the assets folder (5.1), and one run where there is no such folder says so. |
 | Shipped     | The player installs the directory beside its own executable (or `Contents/Resources` inside a macOS bundle).                                                                                               |
 | Embedded    | A world loaded from a blob path anchors the tree beside that blob, stepping out of a directory named `data`. A host that names its own directory overrides that.                                          |
 
@@ -822,7 +822,8 @@ there shows. Before each build or run of such a project, `saves/` and
 each time. Whatever else was left (`data/`, `cache/`, `cook-lock.json`, the
 crash files) is named once, when the record is written, as no longer used, and
 is not touched. The folder also holds the worlds the tools write for
-[an agent's looks](agent.md#look), in `preview/`. Only what reads as the tools' own is moved or named: `settings` as one
+[an agent's looks](agent.md#look), in `preview/`, and the list of
+[the files agents made](agent.md#the-files-agents-made), `generated.json`. Only what reads as the tools' own is moved or named: `settings` as one
 file, `saves/` as files with no extension and the temporary files of writes
 that did not finish, `data/` as numbered files and `shaders`, `cache/` as `0`
 and `1`; a link never is. A `saves/` or `settings` that stays in such a project
@@ -3180,8 +3181,10 @@ Beside an open application the page lists what it is made of (`apps/assets`):
 every asset its file and the files it includes declare, by type.
 The menu also moves the file, from the project or the archive, to the system's
 trash (`apps/delete`), and removes the picture taken of it unless an application
-at that path in the project or its archive still uses it. Each change is refused
-while a prompt runs in the project or an upload lands. A session's status
+at that path in the project or its archive still uses it. The page can have the
+files agents made for the application go with it
+([Deleting an app's assets](agent.md#deleting-an-apps-assets)). Each change is
+refused while a prompt runs in the project or an upload lands. A session's status
 carries the `project` and the `app` or `file` it was asked to open, from its
 start until its end is read, so the page knows which card it is on.
 

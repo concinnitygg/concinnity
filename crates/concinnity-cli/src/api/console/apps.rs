@@ -6,6 +6,9 @@
 //! same path under it.
 
 mod assets;
+mod going;
+mod trashing;
+mod with_assets;
 
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
@@ -20,15 +23,15 @@ use concinnity_host::store::source::{LIBRARY_MARKER, TOOL_ARCHIVE_DIR, TOOL_THUM
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::api::agent::Agents;
-use crate::api::agent::hex;
 use crate::api::agent::sessions::Sessions;
+use crate::api::agent::{Agents, Generated, hex, leave_behind};
 use crate::api::host::projects::Projects;
 use crate::api::picture;
 use crate::authoring::named;
 use crate::command::{App, app_at, apps_under, stays_under};
 use crate::project::{assets_name, within_assets};
 pub(super) use assets::assets;
+pub(super) use with_assets::{deletable, put_back};
 
 // The bytes every PNG starts with.
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -98,11 +101,71 @@ pub(super) fn preview(projects: &Projects, params: &Value) -> Result<Value, Stri
     Ok(json!({ "png": png.map(|png| BASE64.encode(png)) }))
 }
 
+// The application a request is to delete, and where it is.
+struct Deleting<'a> {
+    root: &'a Path,
+    // The name of the project's assets folder.
+    assets: &'a str,
+    // Its file as the project names it, or the one it was archived from.
+    file: &'a str,
+    app: App,
+    archived: bool,
+}
+
+impl<'a> Deleting<'a> {
+    // The application in `file` of the project at `root`, whose assets folder
+    // is called `assets`, or in its archive when `params` say `archived`.
+    fn asked(
+        root: &'a Path,
+        assets: &'a str,
+        file: &'a str,
+        params: &Value,
+    ) -> Result<Self, String> {
+        let archived = params["archived"].as_bool().unwrap_or(false);
+        let app = if archived {
+            archived_in(root, assets, file)
+                .ok_or_else(|| format!("no archived application is in {file}"))?
+        } else {
+            app_in(root, assets, file).ok_or_else(|| format!("no application is in {file}"))?
+        };
+        Ok(Self {
+            root,
+            assets,
+            file,
+            app,
+            archived,
+        })
+    }
+
+    // Its file's path in the assets folder, which the archive keeps.
+    fn inside(&self) -> &str {
+        within_assets(self.assets, self.file).unwrap_or(self.file)
+    }
+
+    // It is gone: forget what is kept about it. An application archived from
+    // the same path, or one now at the path an archived one came from, shares
+    // that, and it stays for that one.
+    fn forget(&self) {
+        let other = if self.archived {
+            app_in(self.root, self.assets, self.file)
+        } else {
+            archived_in(self.root, self.assets, self.file)
+        };
+        if other.is_none() {
+            forget_picture(self.root, self.inside());
+            Generated::of(self.root).change(|files| leave_behind(files, self.inside()));
+        }
+    }
+}
+
 /// Take the application in the `file` `params` names out of its project, or
 /// out of its archive when `params` say `archived`, by handing its file, and
 /// that file alone, to `discard`, which the server has move it to the
 /// system's trash. The files it includes stay, as another application may
-/// include them too.
+/// include them too, unless `params` give as `seen` what [`deletable`] said of
+/// those agents made for it: they then go with it, in one folder. When they are
+/// not the same any more nothing goes, and what would now is answered as
+/// `changed`.
 ///
 /// # Errors
 ///
@@ -118,37 +181,35 @@ pub(super) fn delete(
     let root = projects.admitted(folder(params)?)?;
     let assets = &assets_in(&root)?;
     let file = file(params)?;
-    let archived = params["archived"].as_bool().unwrap_or(false);
-    agents.between_runs(&root, || {
-        // Found with the runs held off, so it is the file there now.
-        let app = if archived {
-            archived_in(&root, assets, file)
-                .ok_or_else(|| format!("no archived application is in {file}"))?
-        } else {
-            app_in(&root, assets, file).ok_or_else(|| format!("no application is in {file}"))?
-        };
-        stays_under(&root, &app.path).map_err(|e| format!("{file} is not deleted: {e}"))?;
-        discard(&app.path).map_err(|e| format!("{file} could not be moved to the trash: {e}"))?;
-        // An application archived from the same path, or one now at the path an
-        // archived one came from, shares the picture: it stays for that one.
-        let name = if archived {
-            archived_name(&root, assets, &app.path)
-        } else {
-            named(&root, &app.path)
-        };
-        let other = if archived {
-            app_in(&root, assets, &name)
-        } else {
-            archived_in(&root, assets, &name)
-        };
-        if other.is_none()
-            && let Some(inside) = within_assets(assets, &name)
-        {
-            forget_picture(&root, inside);
-        }
-        Ok(())
-    })?;
-    Ok(json!({ "file": file }))
+    // Found with the runs held off, so it is the file there now.
+    let found = || {
+        let deleting = Deleting::asked(&root, assets, file, params)?;
+        stays_under(&root, &deleting.app.path)
+            .map_err(|e| format!("{file} is not deleted: {e}"))?;
+        Ok::<_, String>(deleting)
+    };
+    let failed = |e: String| format!("{file} could not be moved to the trash: {e}");
+    let changed = if let Some(seen) = params["seen"].as_str() {
+        agents.between_settled_runs(&root, || {
+            let deleting = found()?;
+            let changed = with_assets::delete(&deleting, seen, discard).map_err(failed)?;
+            if changed.is_none() {
+                deleting.forget();
+            }
+            Ok(changed)
+        })?
+    } else {
+        agents.between_runs(&root, || {
+            let deleting = found()?;
+            discard(&deleting.app.path).map_err(failed)?;
+            deleting.forget();
+            Ok(None)
+        })?
+    };
+    Ok(match changed {
+        Some(changed) => json!({ "changed": changed }),
+        None => json!({ "file": file }),
+    })
 }
 
 /// Move the application in the `file` `params` names into the project's

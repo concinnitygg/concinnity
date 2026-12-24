@@ -23,6 +23,7 @@ use super::area;
 use super::brief;
 use super::check::{CookFailed, Other, Problem, Routed, Verdict, check, verify};
 use super::claim::{Ask, Claim, Granted, permitted};
+use super::generated::Generated;
 use super::history::History;
 use super::journal::{Journal, Open, Recorded, Snapshot, TaskRecord, UndoError};
 use super::plan::{self, Plan, Task};
@@ -127,6 +128,8 @@ pub(super) struct Context {
     pub(super) coordinator_system: Box<dyn Fn() -> String + Send>,
     pub(super) worker_system: String,
     pub(super) journal: Journal,
+    /// Where the files its agents make are listed.
+    pub(super) generated: Generated,
     pub(super) history: History,
     /// The folder of files its agents are started with, gone when it ends.
     pub(super) files: PathBuf,
@@ -1612,6 +1615,7 @@ pub(super) struct Kept<'a> {
     // The file of the application the prompt is about, when it names one.
     pub(super) app: Option<&'a str>,
     pub(super) journal: &'a Journal,
+    pub(super) generated: &'a Generated,
     pub(super) prompt: &'a str,
     pub(super) live: Vec<&'a Snapshot>,
 }
@@ -1623,6 +1627,7 @@ impl<'a> Kept<'a> {
         Self {
             app: context.app.as_deref(),
             journal: &context.journal,
+            generated: &context.generated,
             prompt,
             live: workers.iter().map(|w| &w.before.files).collect(),
         }
@@ -1755,8 +1760,10 @@ impl<'a> Kept<'a> {
         }
     }
 
-    // Add `record` to the prompt's, so its undo puts it back.
+    // Add `record` to the prompt's, so its undo puts it back, and what it
+    // made to the files agents made.
     fn keep(&self, record: TaskRecord) {
+        self.generated.note(self.app, &record);
         if let Err(e) = self.journal.keep(self.prompt, record, &self.live) {
             tracing::warn!("what a task changed could not be kept: {e}");
         }
@@ -2241,6 +2248,7 @@ done
                 coordinator_system: Box::new(String::new),
                 worker_system: "WORKER".to_string(),
                 journal: Journal::at(self.store.join("journal")),
+                generated: Generated::of(self.folder.parent().unwrap()),
                 history: History::at(self.store.join("history")),
                 files: self.store.join("work/run"),
                 cook: Arc::clone(&self.cook),
@@ -2378,6 +2386,14 @@ done
             paths(&view.files),
             ["areas/market/market.jsonl", "bench.jsonl"]
         );
+        // The application's own file is not one an agent made.
+        let made = |fixture: &Fixture| Generated::of(fixture.project.path()).files().unwrap();
+        let listed: Vec<_> = made(&fixture)
+            .into_iter()
+            .map(|(path, made)| (path, made.app))
+            .collect();
+        let market = "areas/market/market.jsonl".to_string();
+        assert_eq!(listed, [(market, Some("bench.jsonl".to_string()))]);
         let bench = fs::read_to_string(fixture.folder.join("bench.jsonl")).unwrap();
         assert_eq!(
             bench,
@@ -2391,6 +2407,7 @@ done
         let view = fixture.run(&["market"]);
         assert_eq!(states(&view), [State::Failed]);
         assert!(fixture.untouched());
+        assert!(made(&fixture).is_empty());
         assert_eq!(
             fs::read_to_string(fixture.folder.join("bench.jsonl")).unwrap(),
             BENCH

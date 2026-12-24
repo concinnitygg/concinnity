@@ -1791,6 +1791,55 @@ button.setup-agent.is-picked {
   margin-top: 8px;
 }
 
+/* The choice to delete an app's assets with it, and what would go. */
+
+.trash-assets {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.trash-assets input {
+  margin-top: 3px;
+}
+
+.trash-assets.is-off {
+  color: var(--text-dim);
+}
+
+.trash-line {
+  display: block;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.trash-files {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  font-size: 12.5px;
+}
+
+.trash-files ul {
+  margin: 0;
+  padding: 0;
+  max-height: 200px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.trash-files li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+
 /* An export: what it makes, how far along it is, and why it failed. */
 
 .export-options {
