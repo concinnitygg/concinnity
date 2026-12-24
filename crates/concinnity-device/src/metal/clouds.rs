@@ -40,7 +40,8 @@ use super::descriptors::TextureDesc;
 use super::dispatch::dispatch_threads;
 use super::encode::{ComputeEncode, RenderEncode};
 use super::error::allocation_failed;
-use super::post::fullscreen::{FullscreenBlend, build_fullscreen_pipeline};
+use super::post::fullscreen::build_fullscreen_pipeline;
+use super::pso::Blend;
 use super::scoped_encoder::ScopedEncoder;
 
 type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
@@ -106,7 +107,7 @@ pub(super) fn build_cloud_pipelines(
             device,
             &CLOUD_COMPOSITE_FRAG,
             MTLPixelFormat::RGBA16Float,
-            FullscreenBlend::PremultipliedOver,
+            Blend::PremultipliedOver,
             hot_reload,
         )?,
     })

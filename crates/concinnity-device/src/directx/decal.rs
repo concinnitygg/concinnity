@@ -29,6 +29,7 @@ use crate::directx::error::map_hresult;
 use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::pso::{Blend, Cull, GraphicsPso, Raster};
 use crate::directx::root_sig::{RootSig, SamplerState, Visibility};
+use crate::directx::srv::{Srv, SrvShape};
 use crate::directx::texture::{HDR_FORMAT, upload_buffer, write_texture_srv};
 
 // Projected decals, always built so a runtime `add_decal` works on a world that
@@ -270,33 +271,16 @@ pub(in crate::directx) fn write_main_depth_srv(
     srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
     sample_count: u32,
 ) {
-    let srv_desc = if sample_count > 1 {
-        D3D12_SHADER_RESOURCE_VIEW_DESC {
-            Format: DXGI_FORMAT_R32_FLOAT,
-            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2DMS,
-            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                Texture2DMS: D3D12_TEX2DMS_SRV {
-                    UnusedField_NothingToDefine: 0,
-                },
-            },
-        }
+    let shape = if sample_count > 1 {
+        SrvShape::Multisampled
     } else {
-        D3D12_SHADER_RESOURCE_VIEW_DESC {
-            Format: DXGI_FORMAT_R32_FLOAT,
-            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                Texture2D: D3D12_TEX2D_SRV {
-                    MipLevels: 1,
-                    ..Default::default()
-                },
-            },
-        }
+        SrvShape::FLAT
     };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateShaderResourceView(depth, Some(&raw const srv_desc), srv_cpu) };
+    Srv {
+        format: DXGI_FORMAT_R32_FLOAT,
+        shape,
+    }
+    .write(device, Some(depth), srv_cpu);
 }
 
 // Encoder

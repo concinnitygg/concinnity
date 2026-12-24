@@ -343,21 +343,7 @@ pub(super) fn transition_image_layout(
     new_layout: vk::ImageLayout,
     aspect: vk::ImageAspectFlags,
 ) {
-    transition_image_layout_range(
-        rec,
-        image,
-        LayoutTransition {
-            old_layout,
-            new_layout,
-            aspect,
-        },
-        SubresourceRange {
-            base_layer: 0,
-            layer_count: 1,
-            base_mip: 0,
-            mip_count: 1,
-        },
-    );
+    transition_image_layout_array(rec, image, old_layout, new_layout, aspect, 1);
 }
 
 // Variant of `transition_image_layout` that covers every layer of an array

@@ -63,7 +63,7 @@ use super::probe_prefilter::PrefilterGpu;
 use super::texture::{
     HDR_FORMAT, create_hdr_color_target, create_hdr_resolve_target, transition_barrier,
 };
-use crate::directx::depth::optimized_clear;
+use crate::directx::depth::DepthTarget;
 use crate::directx::descriptor_slot::{DescriptorTables, SrvSlot};
 
 // What a runtime capture bakes: face size, mip count, GGX sample count and firefly
@@ -1019,53 +1019,13 @@ pub(in crate::directx) fn create_bake_depth(
     sample_count: u32,
     dsv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) -> RenderResult<ID3D12Resource> {
-    let heap_props = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_DEFAULT,
-        ..Default::default()
-    };
-    let clear_value = optimized_clear();
-    let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: u64::from(size),
-        Height: size,
-        DepthOrArraySize: 1,
-        MipLevels: 1,
-        Format: DXGI_FORMAT_D32_FLOAT,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: sample_count,
-            Quality: 0,
-        },
-        Flags: D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
-        ..Default::default()
-    };
-    let mut tex_opt: Option<ID3D12Resource> = None;
-    // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the new
-    // COM object lands in a binding that owns it.
-    unsafe {
-        device.CreateCommittedResource(
-            &raw const heap_props,
-            D3D12_HEAP_FLAG_NONE,
-            &raw const desc,
-            D3D12_RESOURCE_STATE_DEPTH_WRITE,
-            Some(&raw const clear_value),
-            &raw mut tex_opt,
-        )
+    DepthTarget {
+        width: size,
+        height: size,
+        samples: sample_count,
+        format: DXGI_FORMAT_D32_FLOAT,
+        flags: D3D12_RESOURCE_FLAG_NONE,
+        label: "probe face depth",
     }
-    .map_err(|e| map_hresult(e.code(), "probe: create face depth"))?;
-    let texture = tex_opt
-        .ok_or_else(|| RenderError::Other("probe: create face depth returned None".to_string()))?;
-    let dsv_desc = D3D12_DEPTH_STENCIL_VIEW_DESC {
-        Format: DXGI_FORMAT_D32_FLOAT,
-        ViewDimension: if sample_count > 1 {
-            D3D12_DSV_DIMENSION_TEXTURE2DMS
-        } else {
-            D3D12_DSV_DIMENSION_TEXTURE2D
-        },
-        Flags: D3D12_DSV_FLAG_NONE,
-        ..Default::default()
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateDepthStencilView(&texture, Some(&raw const dsv_desc), dsv_cpu) };
-    Ok(texture)
+    .create(device, dsv_cpu)
 }

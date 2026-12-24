@@ -15,7 +15,7 @@ use crate::directx::post::upscale::UpscaleState;
 use crate::directx::reactive_mask::{ReactiveMask, ReactiveMaskSlots};
 use crate::directx::texture::{
     HDR_FORMAT, create_hdr_color_target, create_hdr_resolve_target, create_main_depth_texture,
-    write_hdr_srv,
+    write_format_srv,
 };
 use crate::directx::transient_pool::TransientResourcePool;
 
@@ -112,10 +112,11 @@ pub(super) fn build_targets(gpu: &InitGpu<'_>, inputs: TargetInputs<'_>) -> Rend
     };
     // The composite pass samples the resolved target (MSAA on) or the
     // directly-rendered HDR target (MSAA off).
-    write_hdr_srv(
+    write_format_srv(
         &hw.device,
         hdr_resolve.as_ref().unwrap_or(&hdr_color),
         descriptors.slot_cpu(layout.hdr_srv_slot),
+        HDR_FORMAT,
     );
 
     // Main-depth SRV, shared by every depth-sampling decoration pass (decal,

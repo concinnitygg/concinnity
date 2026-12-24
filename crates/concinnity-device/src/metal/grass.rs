@@ -36,8 +36,7 @@ use objc2_foundation::ns_string;
 use objc2_metal::{
     MTLBuffer, MTLCommandBuffer as _, MTLCommandEncoder as _, MTLComputePassDescriptor,
     MTLComputePipelineState, MTLCullMode, MTLDevice, MTLPixelFormat, MTLPrimitiveType,
-    MTLRenderCommandEncoder, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
-    MTLResourceOptions,
+    MTLRenderCommandEncoder, MTLRenderPipelineState, MTLResourceOptions,
 };
 
 use super::builtin_shaders::{
@@ -51,6 +50,8 @@ use super::encode::{ComputeEncode, RenderEncode};
 use super::error::allocation_failed;
 use super::pass_timing::PassId;
 use super::pipeline_env::MtlPipelineEnv;
+use super::post::gbuffer::GBUFFER_TARGETS;
+use super::pso::{Blend, RenderPso};
 use super::scoped_encoder::ScopedEncoder;
 use concinnity_engine::render::shader::programs::ShaderProgram;
 
@@ -284,22 +285,12 @@ fn build_prepass_pipeline(
 ) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
     let vert = builtin_shaders::entry_function(device, &GRASS_PREPASS_VERT, hot_reload)?;
     let frag = builtin_shaders::entry_function(device, fragment, hot_reload)?;
-    let desc = MTLRenderPipelineDescriptor::new();
-    desc.setVertexFunction(Some(&vert));
-    desc.setFragmentFunction(Some(&frag));
-    desc.setRasterSampleCount(1);
-    // SAFETY: plain descriptor property setters; the subscripted slots are ones this descriptor
-    // declares.
-    unsafe {
-        let targets = desc.colorAttachments();
-        for (i, format) in super::post::gbuffer::GBUFFER_FORMATS.iter().enumerate() {
-            targets.objectAtIndexedSubscript(i).setPixelFormat(*format);
-        }
+    RenderPso {
+        targets: &GBUFFER_TARGETS,
+        depth: Some(MTLPixelFormat::Depth32Float),
+        ..RenderPso::new(&vert, Some(&frag), "grass pre-pass")
     }
-    desc.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
-    device
-        .newRenderPipelineStateWithDescriptor_error(&desc)
-        .map_err(|e| RenderError::ShaderCompile(format!("grass pre-pass pipeline state: {e:?}")))
+    .build(device)
 }
 
 fn build_main_pipeline(
@@ -310,21 +301,13 @@ fn build_main_pipeline(
 ) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
     let vert = builtin_shaders::entry_function(device, &GRASS_VERT, hot_reload)?;
     let frag = builtin_shaders::entry_function(device, fragment, hot_reload)?;
-    let desc = MTLRenderPipelineDescriptor::new();
-    desc.setVertexFunction(Some(&vert));
-    desc.setFragmentFunction(Some(&frag));
-    desc.setRasterSampleCount(sample_count as usize);
-    // SAFETY: plain descriptor property setters; the subscripted slot is one this descriptor
-    // declares.
-    unsafe {
-        desc.colorAttachments()
-            .objectAtIndexedSubscript(0)
-            .setPixelFormat(MTLPixelFormat::RGBA16Float);
+    RenderPso {
+        samples: sample_count,
+        targets: &[(MTLPixelFormat::RGBA16Float, Blend::Opaque)],
+        depth: Some(MTLPixelFormat::Depth32Float),
+        ..RenderPso::new(&vert, Some(&frag), "grass")
     }
-    desc.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
-    device
-        .newRenderPipelineStateWithDescriptor_error(&desc)
-        .map_err(|e| RenderError::ShaderCompile(format!("grass pipeline state: {e:?}")))
+    .build(device)
 }
 
 // The cascade's depth-only draw: no fragment stage, like every shadow caster.
@@ -333,13 +316,11 @@ fn build_shadow_pipeline(
     hot_reload: bool,
 ) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
     let vert = builtin_shaders::entry_function(device, &GRASS_SHADOW_VERT, hot_reload)?;
-    let desc = MTLRenderPipelineDescriptor::new();
-    desc.setVertexFunction(Some(&vert));
-    desc.setRasterSampleCount(1);
-    desc.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
-    device
-        .newRenderPipelineStateWithDescriptor_error(&desc)
-        .map_err(|e| RenderError::ShaderCompile(format!("grass shadow pipeline state: {e:?}")))
+    RenderPso {
+        depth: Some(MTLPixelFormat::Depth32Float),
+        ..RenderPso::new(&vert, None, "grass shadow")
+    }
+    .build(device)
 }
 
 impl MtlContext {

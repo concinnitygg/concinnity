@@ -628,30 +628,9 @@ impl SharedAddresses {
     }
 }
 
+// One opaque triangle geometry over static or deformed skinned vertices, whose
+// indices start at `index_address`.
 fn blas_geometry(p: &BlasParams, index_address: u64) -> vk::AccelerationStructureGeometryKHR<'_> {
-    let triangles = vk::AccelerationStructureGeometryTrianglesDataKHR::default()
-        .vertex_format(vk::Format::R32G32B32_SFLOAT)
-        .vertex_data(vk::DeviceOrHostAddressConstKHR {
-            device_address: p.vertex_address,
-        })
-        .vertex_stride(VERTEX_STRIDE)
-        .max_vertex(p.max_vertex)
-        .index_type(vk::IndexType::UINT32)
-        .index_data(vk::DeviceOrHostAddressConstKHR {
-            device_address: index_address,
-        });
-    vk::AccelerationStructureGeometryKHR::default()
-        .geometry_type(vk::GeometryTypeKHR::TRIANGLES)
-        .geometry(vk::AccelerationStructureGeometryDataKHR { triangles })
-        .flags(vk::GeometryFlagsKHR::OPAQUE)
-}
-
-// `blas_geometry` over the skinned index buffer and the deformed vertices, with
-// the base vertex folded into the absolute indices.
-fn skinned_blas_geometry(
-    p: &BlasParams,
-    index_address: u64,
-) -> vk::AccelerationStructureGeometryKHR<'_> {
     let triangles = vk::AccelerationStructureGeometryTrianglesDataKHR::default()
         .vertex_format(vk::Format::R32G32B32_SFLOAT)
         .vertex_data(vk::DeviceOrHostAddressConstKHR {
@@ -2016,7 +1995,7 @@ impl RtAccelData {
         // structure holds no tree, so it forces a full build.
         let mut max_scratch: u64 = 0;
         for (si, p) in skinned_params.iter().enumerate() {
-            let geo = skinned_blas_geometry(p, skinned_idx_addr);
+            let geo = blas_geometry(p, skinned_idx_addr);
             let info = skinned_blas_build_info(&geo, AccelUpdate::Build);
             let sizes = build_sizes(&self.as_loader, &info, p.primitive_count);
             let needed = sizes.acceleration_structure_size;
@@ -2128,7 +2107,7 @@ impl RtAccelData {
             device_address: scratch_addr,
         };
         for (p, dst) in self.skinned_scratch.params.iter().zip(&slot.blas) {
-            let geo = skinned_blas_geometry(p, skinned_idx_addr);
+            let geo = blas_geometry(p, skinned_idx_addr);
             let mut bi = skinned_blas_build_info(&geo, update)
                 .dst_acceleration_structure(dst.accel)
                 .scratch_data(scratch);

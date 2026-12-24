@@ -35,8 +35,9 @@ use crate::directx::post::descriptors::{PostDescriptors, PostTargetDescriptors};
 use crate::directx::pso::GraphicsPso;
 use crate::directx::root_constants::RootConstants;
 use crate::directx::root_sig::{RootSig, SamplerState, Visibility};
+use crate::directx::srv::{Srv, SrvShape};
 use crate::directx::texture::{
-    create_rt_chain, subresource_transition_barrier, write_level_rtv, write_levels_srv,
+    create_rt_chain, subresource_transition_barrier, write_format_srv, write_level_rtv,
 };
 use crate::directx::transient_pool::dxgi_format;
 
@@ -304,19 +305,17 @@ impl PostPassDevice for DxPostDevice<'_> {
         let level_count = spec.mip_levels.max(1);
         let resource = create_rt_chain(self.device, spec.width, spec.height, format, level_count)?;
         let descriptors = self.descriptors.allocate()?;
-        write_levels_srv(
-            self.device,
-            &resource,
-            descriptors.srv_cpu,
+        let levels_srv = |first_mip, mips| Srv {
             format,
-            (0, level_count),
-        );
+            shape: SrvShape::Flat { first_mip, mips },
+        };
+        levels_srv(0, level_count).write(self.device, Some(&resource), descriptors.srv_cpu);
         write_level_rtv(self.device, &resource, descriptors.rtv, format, 0);
         let mut levels = Vec::new();
         if level_count > 1 {
             for level in 0..level_count {
                 let d = self.descriptors.allocate()?;
-                write_levels_srv(self.device, &resource, d.srv_cpu, format, (level, 1));
+                levels_srv(level, 1).write(self.device, Some(&resource), d.srv_cpu);
                 write_level_rtv(self.device, &resource, d.rtv, format, level);
                 levels.push(d);
             }
@@ -487,7 +486,7 @@ impl DxPostDevice<'_> {
     ) -> RenderResult<PooledTarget> {
         let format = dxgi_format(format);
         let descriptors = self.descriptors.allocate()?;
-        write_levels_srv(self.device, resource, descriptors.srv_cpu, format, (0, 1));
+        write_format_srv(self.device, resource, descriptors.srv_cpu, format);
         write_level_rtv(self.device, resource, descriptors.rtv, format, 0);
         Ok(PooledTarget {
             resource: resource.clone(),

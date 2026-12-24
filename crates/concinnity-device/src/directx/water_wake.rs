@@ -31,6 +31,7 @@ use super::mapped_blocks::MappedBlocks;
 use super::probe_prefilter::uav_barrier;
 use super::pso::compute_pso;
 use super::root_sig::{Range, RootSig, Visibility};
+use super::srv::{Srv, SrvShape};
 use super::storage_texture::{RESTING, StorageTexture};
 use super::texture::{create_uav_buffer, subresource_transition_barrier, transition_barrier};
 
@@ -237,23 +238,14 @@ fn write_field_srv(
     mips: u32,
     srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) {
-    let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: FIELD_FORMAT,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_SRV {
-                MostDetailedMip: first,
-                MipLevels: mips,
-                PlaneSlice: 0,
-                ResourceMinLODClamp: 0.0,
-            },
+    Srv {
+        format: FIELD_FORMAT,
+        shape: SrvShape::Flat {
+            first_mip: first,
+            mips,
         },
-    };
-    // SAFETY: the view descriptor and the resource it names, if any, are live for the call, and
-    // the destination handle addresses a slot this context reserved for the view in a heap it
-    // owns.
-    unsafe { device.CreateShaderResourceView(resource, Some(&raw const desc), srv_cpu) };
+    }
+    .write(device, resource, srv_cpu);
 }
 
 fn write_mip_uav(

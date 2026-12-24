@@ -14,12 +14,11 @@ use dispatch2::DispatchData;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
-use objc2_metal::{
-    MTLDevice as _, MTLPixelFormat, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
-};
+use objc2_metal::{MTLDevice as _, MTLPixelFormat, MTLRenderPipelineState};
 
 use crate::metal::descriptors::{VertexAttr, VertexLayout, vertex_descriptor};
-use crate::metal::post::fullscreen::{FullscreenBlend, build_fullscreen_pipeline};
+use crate::metal::post::fullscreen::build_fullscreen_pipeline;
+use crate::metal::pso::{Blend, RenderPso};
 
 pub(super) fn ns_str(s: &str) -> Retained<NSString> {
     NSString::from_str(s)
@@ -127,7 +126,7 @@ pub(super) fn build_text_pipeline(
     swap_pixel_format: MTLPixelFormat,
     hot_reload: bool,
 ) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-    use objc2_metal::{MTLBlendFactor, MTLVertexFormat, MTLVertexStepFunction};
+    use objc2_metal::{MTLVertexFormat, MTLVertexStepFunction};
 
     // Each entry compiles to its own metallib, so the two stages come from
     // separate libraries and pair by semantic.
@@ -178,30 +177,15 @@ pub(super) fn build_text_pipeline(
         }],
     );
 
-    let pipeline_desc = MTLRenderPipelineDescriptor::new();
-    pipeline_desc.setVertexDescriptor(Some(&vert_desc));
-    pipeline_desc.setVertexFunction(Some(&vert_fn));
-    pipeline_desc.setFragmentFunction(Some(&frag_fn));
-    pipeline_desc.setRasterSampleCount(1);
-    // SAFETY: plain descriptor property setters; the subscripted slots are ones this descriptor
-    // declares.
-    unsafe {
-        let ca = pipeline_desc.colorAttachments().objectAtIndexedSubscript(0);
-        // The composite pass already chose the swapchain format (BGRA8Unorm
-        // for SDR; RGBA16Float for HDR EDR output): match it so text quads
-        // can be drawn straight into the drawable in either mode.
-        ca.setPixelFormat(swap_pixel_format);
-        // Standard premultiplied-alpha blend so text sits on the tonemapped image.
-        ca.setBlendingEnabled(true);
-        ca.setSourceRGBBlendFactor(MTLBlendFactor::SourceAlpha);
-        ca.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-        ca.setSourceAlphaBlendFactor(MTLBlendFactor::One);
-        ca.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+    // The composite pass already chose the swapchain format (BGRA8Unorm for SDR;
+    // RGBA16Float for HDR EDR output): match it so text quads can be drawn
+    // straight into the drawable in either mode.
+    RenderPso {
+        vertex_layout: Some(&vert_desc),
+        targets: &[(swap_pixel_format, Blend::CoverageOver)],
+        ..RenderPso::new(&vert_fn, Some(&frag_fn), "text")
     }
-
-    device
-        .newRenderPipelineStateWithDescriptor_error(&pipeline_desc)
-        .map_err(|e| RenderError::ShaderCompile(format!("text pipeline state: {e:?}")))
+    .build(device)
 }
 
 // The composite pipeline: tonemap and gamma, FXAA and LUT for SDR, or linear
@@ -217,7 +201,7 @@ pub(super) fn build_post_pipeline(
         device,
         &super::builtin_shaders::COMPOSITE_FRAG,
         swap_pixel_format,
-        FullscreenBlend::Replace,
+        Blend::Opaque,
         hot_reload,
     )
 }

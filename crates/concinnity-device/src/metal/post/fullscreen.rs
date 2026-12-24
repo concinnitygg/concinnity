@@ -11,74 +11,14 @@ use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
-    MTLBlendFactor, MTLCommandBuffer as _, MTLCommandEncoder as _, MTLDevice as _, MTLFunction,
-    MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder as _,
-    MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLStoreAction,
+    MTLCommandBuffer as _, MTLCommandEncoder as _, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType,
+    MTLRenderCommandEncoder as _, MTLRenderPassDescriptor, MTLRenderPipelineState, MTLStoreAction,
     MTLTexture,
 };
 
 use crate::metal::builtin_shaders::{FULLSCREEN_VERT, ShaderProgram, entry_function};
 use crate::metal::encode::RenderEncode;
-
-// Blend configuration for a fullscreen pass's single color attachment.
-#[derive(Clone, Copy)]
-pub(crate) enum FullscreenBlend {
-    // No blending; the fragment output replaces the destination. Used by every
-    // pass that writes a fresh target.
-    Replace,
-    // Additive accumulation (`src·1 + dst·1`). Used where a pass layers an
-    // extra term onto content it loaded, such as the bloom upsample chain.
-    Additive,
-    // Premultiplied "over" (`src·1 + dst·(1 − srcA)`): the fragment already
-    // folded coverage into its color, so the source factor is `One`. Used by
-    // the volumetric-fog composite.
-    PremultipliedOver,
-}
-
-// Build a render pipeline state for a fullscreen-triangle post pass: the two
-// stage functions, a single color attachment at `format` with the requested
-// `blend`, single-sample, no vertex descriptor, no depth. `label` names the
-// fragment in a pipeline-create error.
-fn build_fullscreen_pipeline_from(
-    device: &ProtocolObject<dyn objc2_metal::MTLDevice>,
-    vert_fn: &ProtocolObject<dyn MTLFunction>,
-    frag_fn: &ProtocolObject<dyn MTLFunction>,
-    label: &str,
-    format: MTLPixelFormat,
-    blend: FullscreenBlend,
-) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-    let desc = MTLRenderPipelineDescriptor::new();
-    desc.setVertexFunction(Some(vert_fn));
-    desc.setFragmentFunction(Some(frag_fn));
-    desc.setRasterSampleCount(1);
-    // SAFETY: plain descriptor property setters; the subscripted slots are ones this descriptor
-    // declares.
-    unsafe {
-        let ca = desc.colorAttachments().objectAtIndexedSubscript(0);
-        ca.setPixelFormat(format);
-        match blend {
-            FullscreenBlend::Replace => ca.setBlendingEnabled(false),
-            FullscreenBlend::Additive => {
-                ca.setBlendingEnabled(true);
-                ca.setSourceRGBBlendFactor(MTLBlendFactor::One);
-                ca.setDestinationRGBBlendFactor(MTLBlendFactor::One);
-                ca.setSourceAlphaBlendFactor(MTLBlendFactor::One);
-                ca.setDestinationAlphaBlendFactor(MTLBlendFactor::One);
-            }
-            FullscreenBlend::PremultipliedOver => {
-                ca.setBlendingEnabled(true);
-                ca.setSourceRGBBlendFactor(MTLBlendFactor::One);
-                ca.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-                ca.setSourceAlphaBlendFactor(MTLBlendFactor::One);
-                ca.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-            }
-        }
-    }
-
-    device
-        .newRenderPipelineStateWithDescriptor_error(&desc)
-        .map_err(|e| RenderError::ShaderCompile(format!("{label} pipeline: {e:?}")))
-}
+use crate::metal::pso::{Blend, RenderPso};
 
 // A fullscreen-triangle pipeline: a single-source fragment variant paired with
 // the shared `fullscreen_vertex`.
@@ -86,12 +26,16 @@ pub(in crate::metal) fn build_fullscreen_pipeline(
     device: &ProtocolObject<dyn objc2_metal::MTLDevice>,
     fragment: &ShaderProgram,
     format: MTLPixelFormat,
-    blend: FullscreenBlend,
+    blend: Blend,
     hot_reload: bool,
 ) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
     let vert_fn = entry_function(device, &FULLSCREEN_VERT, hot_reload)?;
     let frag_fn = entry_function(device, fragment, hot_reload)?;
-    build_fullscreen_pipeline_from(device, &vert_fn, &frag_fn, fragment.label, format, blend)
+    RenderPso {
+        targets: &[(format, blend)],
+        ..RenderPso::new(&vert_fn, Some(&frag_fn), fragment.label)
+    }
+    .build(device)
 }
 
 // Bind `sampler` to fragment sampler slots `first..first + count`, since each

@@ -48,9 +48,9 @@ use super::graph_exec::GraphFrameParams;
 use super::light_cull::{ClusterGrid, build_cluster_light_buffer};
 use super::texture::{
     HDR_FORMAT, create_hdr_color_target, create_hdr_sampled_target, create_uav_buffer,
-    transition_barrier, write_format_rtv, write_hdr_srv,
+    transition_barrier, write_format_rtv, write_format_srv,
 };
-use crate::directx::depth::optimized_clear;
+use crate::directx::depth::DepthTarget;
 use crate::directx::descriptor_slot::SrvSlot;
 
 // The engine's ceiling on distinct reflection planes, shared by every backend.
@@ -217,7 +217,7 @@ impl PlanarReflectionSet {
         for (i, _) in planes.iter().enumerate() {
             let resolve =
                 create_hdr_sampled_target(device, width.max(1), height.max(1), clear_color)?;
-            write_hdr_srv(device, &resolve, resolve_srv_cpu[i]);
+            write_format_srv(device, &resolve, resolve_srv_cpu[i], HDR_FORMAT);
             resolves.push(resolve);
         }
 
@@ -323,7 +323,7 @@ impl PlanarReflectionSet {
         self._depth = create_planar_depth(device, w, h, self.sample_count, self.depth_dsv)?;
         for i in 0..self.resolves.len() {
             let resolve = create_hdr_sampled_target(device, w, h, self.clear_color)?;
-            write_hdr_srv(device, &resolve, self.resolve_srv_cpu[i]);
+            write_format_srv(device, &resolve, self.resolve_srv_cpu[i], HDR_FORMAT);
             self.resolves[i] = resolve;
         }
         self.color = create_planar_color(
@@ -774,8 +774,7 @@ fn create_dsv_heap(device: &ID3D12Device) -> RenderResult<ID3D12DescriptorHeap> 
 
 // Create the shared planar depth target (D32_FLOAT, matching the main pass's DSV
 // format + the color's sample count) and write its DSV. Created in DEPTH_WRITE
-// and left there (the face render clears it every plane). Mirrors
-// `probe::create_bake_depth` at a rectangular render resolution.
+// and left there (the face render clears it every plane).
 fn create_planar_depth(
     device: &ID3D12Device,
     width: u32,
@@ -783,55 +782,15 @@ fn create_planar_depth(
     sample_count: u32,
     dsv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) -> RenderResult<ID3D12Resource> {
-    let heap_props = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_DEFAULT,
-        ..Default::default()
-    };
-    let clear_value = optimized_clear();
-    let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: u64::from(width),
-        Height: height,
-        DepthOrArraySize: 1,
-        MipLevels: 1,
-        Format: DXGI_FORMAT_D32_FLOAT,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: sample_count,
-            Quality: 0,
-        },
-        Flags: D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
-        ..Default::default()
-    };
-    let mut tex_opt: Option<ID3D12Resource> = None;
-    // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the new
-    // COM object lands in a binding that owns it.
-    unsafe {
-        device.CreateCommittedResource(
-            &raw const heap_props,
-            D3D12_HEAP_FLAG_NONE,
-            &raw const desc,
-            D3D12_RESOURCE_STATE_DEPTH_WRITE,
-            Some(&raw const clear_value),
-            &raw mut tex_opt,
-        )
+    DepthTarget {
+        width,
+        height,
+        samples: sample_count,
+        format: DXGI_FORMAT_D32_FLOAT,
+        flags: D3D12_RESOURCE_FLAG_NONE,
+        label: "planar depth",
     }
-    .map_err(|e| map_hresult(e.code(), "planar: create depth"))?;
-    let texture = tex_opt
-        .ok_or_else(|| RenderError::Other("planar: create depth returned None".to_string()))?;
-    let dsv_desc = D3D12_DEPTH_STENCIL_VIEW_DESC {
-        Format: DXGI_FORMAT_D32_FLOAT,
-        ViewDimension: if sample_count > 1 {
-            D3D12_DSV_DIMENSION_TEXTURE2DMS
-        } else {
-            D3D12_DSV_DIMENSION_TEXTURE2D
-        },
-        Flags: D3D12_DSV_FLAG_NONE,
-        ..Default::default()
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateDepthStencilView(&texture, Some(&raw const dsv_desc), dsv_cpu) };
-    Ok(texture)
+    .create(device, dsv_cpu)
 }
 
 #[cfg(test)]

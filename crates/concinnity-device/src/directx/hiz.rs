@@ -39,6 +39,7 @@ use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::pso::compute_pso;
 use crate::directx::root_constants::RootConstants;
 use crate::directx::root_sig::{RootSig, Visibility};
+use crate::directx::srv::{Srv, SrvShape};
 use crate::directx::texture::uav_barrier;
 
 // UAV descriptors one SPD dispatch binds, one per level it can write.
@@ -208,22 +209,14 @@ pub(in crate::directx) fn write_hiz_srv(
     mip_count: u32,
     srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) {
-    let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: DXGI_FORMAT_R32_FLOAT,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_SRV {
-                MostDetailedMip: 0,
-                MipLevels: mip_count,
-                PlaneSlice: 0,
-                ResourceMinLODClamp: 0.0,
-            },
+    Srv {
+        format: DXGI_FORMAT_R32_FLOAT,
+        shape: SrvShape::Flat {
+            first_mip: 0,
+            mips: mip_count,
         },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateShaderResourceView(tex, Some(&raw const desc), srv_cpu) };
+    }
+    .write(device, Some(tex), srv_cpu);
 }
 
 // Write a UAV pointing at a single mip slice.
