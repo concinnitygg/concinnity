@@ -66,13 +66,14 @@ export function HomeView({
   onSetupHide: () => void;
 }) {
   const unfit = useFeed().server?.unfit ?? null;
-  const { apps, archived, known, reread } = listed;
+  const { apps, archived, known, stuck, reread } = listed;
   // The application the run is about has a page once it is there, which a
   // new one's is as its prompt starts.
   const about = run?.app && (apps.find((app) => app.file === run.app) ?? null);
   return (
     <div className="stage">
       <SessionNotices session={control.session} failed={control.failed} />
+      {stuck && <p className="notice notice-warn">{stuck}</p>}
       {left.length > 0 && <FinishSetup onFinish={onSetup} onHide={onSetupHide} />}
       {(missing || on === null) && <SessionPanel control={control} />}
       {missing ? (

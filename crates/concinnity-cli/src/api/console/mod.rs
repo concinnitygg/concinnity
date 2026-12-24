@@ -291,6 +291,8 @@ impl Methods for Console {
             "apps/list" => apps::list(&self.projects, params),
             "apps/assets" => apps::assets(&self.projects, params),
             "apps/preview" => apps::preview(&self.projects, params),
+            "apps/deletable" => apps::deletable(&self.projects, params),
+            "apps/put-back" => apps::put_back(&self.projects, &self.agents, params),
             "apps/delete" => apps::delete(&self.projects, &self.agents, params, apps::to_trash),
             "apps/archive" => apps::archive(&self.projects, &self.agents, params),
             "apps/archived" => apps::archived(&self.projects, params),

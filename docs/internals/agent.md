@@ -38,6 +38,7 @@ checks, check and cook, undo, budget and the summary, is server code.
 | `sessions` | The host's sessions, called as the page calls them.                                            |
 | `journal`  | Undo, by the files' contents.                                                                  |
 | `history`  | Each project's past prompts and the decisions kept from them.                                  |
+| `generated` | The files agents made, and the application each was made for.                                 |
 
 ## A prompt, start to end
 
@@ -503,6 +504,56 @@ the files of each that no longer match what it left (`changed_since`), so the
 page offers no Undo that would be refused.
 
 A record from before coordinators reads as a prompt with no tasks.
+
+## The files agents made
+
+`generated.rs` lists the files agents made in a project, in `generated.json` in
+the project's own folder among the tools' (spec 8.1), apart from the runs, of
+which only the last are kept. Each is listed with the application the prompt
+that made it was about, and the hashes of what agents left in it, which tell a
+file a person changed since. A file is listed when a task that made it ends and
+its work is kept. A task that changes a listed file adds a hash, and one that
+changes a person's file lists nothing. A file leaves the list when an upload
+replaces it, or when it is gone as a prompt starts or after an Undo. Once an
+application is deleted, or a new one starts in its file, what was made for it
+is no application's. The list stays behind when a project is moved, so its files
+are then taken for the person's.
+
+## Deleting an app's assets
+
+The page asks `apps/deletable` which files would go with an application, and
+gives `apps/delete` back the `seen` it answered, which stands for those files
+and their contents. The server works them out again, and moves nothing when
+they differ. `going.rs` decides. A file goes when all of this holds:
+
+- It is on the list, and is a file of the project's own: not a link, and not in
+  a library.
+- It was made for this application, or this one uses it and the one it was made
+  for is no longer in the project or its archive.
+- No file that stays names it. Every other `.jsonl` file of the project counts,
+  whether an application includes it or not, but for hidden ones and those in a
+  folder tagged with a `CACHEDIR.TAG`. So do the archived ones, and every file
+  any of them includes, whatever its name and wherever it is. What a file that
+  stays uses stays with it.
+
+When a file that stays cannot be read, or includes one that is not there, what
+it uses is not known: none goes, and the dialog names that file. The
+application can still be deleted alone.
+
+`trashing.rs` first moves the files, each at its path in the project, into one
+folder in `.concinnity/trashing`, after writing there what is to be in it
+(`restore.json`). Then the files leave the list, and that folder goes to the
+system's trash. When a file cannot be moved or the trash refuses the folder, all
+of them go back. Each time the page reads a project's applications it first asks
+`apps/put-back`, which puts back whatever is in `.concinnity/trashing`, as after
+a server that stopped partway or once the folder was restored from the trash,
+and lists it as it was. It never replaces a file, but for an empty one: when one
+is in the way nothing of that folder moves, and the page names it. Such a folder
+can come with a project from anyone, so only an asset file, a shader or a
+Markdown file goes back, only into the assets folder or the archive, and never
+into a hidden folder or through a link. An application that is a link, or is
+reached through one, can only be deleted alone. Both wait for what a prompt that
+was cut short left to be put back.
 
 ## What the page shows
 

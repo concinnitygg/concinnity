@@ -18,6 +18,7 @@ use concinnity_host::store::links::stay_in;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::agent::Generated;
 use super::console::settings::LiveSettings;
 use super::host::projects::Projects;
 use crate::authoring::validate;
@@ -341,7 +342,12 @@ pub(in crate::api) fn serve<R: BufRead, W: Write>(
             } else {
                 None
             };
-            upload.receive(input, ignore.as_deref())
+            let report = upload.receive(input, ignore.as_deref())?;
+            // What an agent made there is the person's file now.
+            Generated::of(&upload.folder).change(|files| {
+                files.remove(&upload.name);
+            });
+            Ok(report)
         }),
     };
     match received {

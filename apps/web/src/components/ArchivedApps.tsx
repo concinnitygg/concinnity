@@ -5,7 +5,7 @@ import { useState } from "react";
 import { rpc } from "../api/client";
 import type { ArchivedApp } from "../state/apps";
 import { why } from "../utils";
-import { TrashDialog } from "./AppMenu";
+import { TrashDialog } from "./TrashDialog";
 
 export function ArchivedApps({
   folder,

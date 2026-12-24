@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::area;
+use super::generated::Generated;
 use super::history::History;
 use super::journal::{
     AHEAD_NS, Journal, MAYBE_ALIVE_NS, Open, PUT_OFF_TRIES, Snapshot, TaskRecord,
@@ -207,11 +208,13 @@ impl Halted<'_> {
         let mut written = BTreeSet::new();
         // Whether a task stays as it is.
         let mut stays = false;
+        let generated = Generated::of(self.project);
         let befores: Vec<Snapshot> = tasks.iter().map(|(open, _)| open.before.clone()).collect();
         for (n, (open, decision)) in tasks.into_iter().enumerate() {
             let kept = Kept {
                 app: self.app,
                 journal,
+                generated: &generated,
                 prompt: self.id,
                 live: befores[n + 1..].iter().collect(),
             };
@@ -1600,6 +1603,7 @@ mod tests {
         let kept = Kept {
             app: Some("app.jsonl"),
             journal: &journal,
+            generated: &Generated::of(stopped.project.path()),
             prompt: "1",
             live: Vec::new(),
         };

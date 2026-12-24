@@ -10,9 +10,8 @@ import { changeBlocked, type App, type Phase } from "../state/apps";
 import { useFeed } from "../state/context";
 import { exportWait } from "../state/export";
 import { placeMenu, why, type MenuPlace } from "../utils";
-import { useAction } from "../views/useAction";
 import { ExportDialog } from "./ExportDialog";
-import { Modal } from "./Modal";
+import { TrashDialog } from "./TrashDialog";
 
 // The menu's width, set on it here so it is placed before it is drawn.
 const WIDTH = 200;
@@ -209,54 +208,5 @@ export function AppMenu({
         />
       )}
     </>
-  );
-}
-
-// Asks before the file of the application, in the project or, when
-// `archived`, in its archive, goes to the trash, and says why it did not.
-export function TrashDialog({
-  folder,
-  app,
-  archived,
-  onClose,
-  onTrashed,
-}: {
-  folder: string;
-  app: { name: string; file: string };
-  archived: boolean;
-  onClose: () => void;
-  onTrashed: () => void;
-}) {
-  const [failed, setFailed] = useState<string | null>(null);
-  const [busy, act] = useAction<"trash">(setFailed);
-  const trash = async () => {
-    if (await act("trash", () => rpc("apps/delete", { folder, file: app.file, archived }))) onTrashed();
-  };
-
-  return (
-    <Modal title={`Move ${app.name} to the Trash`} className="is-confirm" onClose={onClose}>
-      <div className="confirm">
-        <h2>Move {app.name} to the Trash?</h2>
-        <p>
-          {archived ? "Its archived file" : "Its file"}, <code>{app.file}</code>, goes to the Trash, where you can
-          restore it. Anything it uses that other apps may share, such as its areas and art, stays in the project.
-        </p>
-        {failed && <p className="notice notice-error">{failed}</p>}
-        <div className="confirm-actions">
-          <button type="button" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="is-danger"
-            aria-busy={busy !== null}
-            disabled={busy !== null}
-            onClick={() => void trash()}
-          >
-            {busy ? "Moving" : "Move to Trash"}
-          </button>
-        </div>
-      </div>
-    </Modal>
   );
 }

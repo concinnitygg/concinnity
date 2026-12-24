@@ -166,6 +166,15 @@ impl TaskRecord {
         self.0.iter().map(|t| t.path.as_str())
     }
 
+    /// What became of each file: its path, whether the task made it, and the
+    /// hash of what it left there, `None` when it left no file.
+    pub(super) fn outcomes(&self) -> impl Iterator<Item = (&str, bool, Option<&str>)> {
+        self.0.iter().map(|t| {
+            let left = t.after.as_ref().map(|entry| entry.hash.as_str());
+            (t.path.as_str(), t.before.is_none(), left)
+        })
+    }
+
     /// This record, its befores noted at `since`, counted within its run.
     pub(super) fn since(mut self, since: u64) -> Self {
         for t in &mut self.0 {
@@ -860,7 +869,8 @@ fn current(file: &Path) -> io::Result<Option<String>> {
     }
 }
 
-fn hash_file(file: &Path) -> io::Result<String> {
+/// The hash the journal notes the contents of the file at `file` by.
+pub(in crate::api) fn hash_file(file: &Path) -> io::Result<String> {
     let mut input = fs::File::open(file)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 64 * 1024];

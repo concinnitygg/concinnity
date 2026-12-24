@@ -32,6 +32,10 @@ pub const TOOL_THUMBNAILS_DIR: &str = "thumbnails";
 /// keeps the applications archived out of the project in.
 pub const TOOL_ARCHIVE_DIR: &str = "archive";
 
+/// The folder in a project's [`LIBRARY_MARKER`] directory the server gathers
+/// an application's files in, to go to the system's trash together.
+pub const TOOL_TRASHING_DIR: &str = "trashing";
+
 /// The nearest library root at or above `file`, looking no higher than `within` (the build's root), so a marker
 /// outside the tree being built never takes a file over.
 pub fn marked_root(file: &Path, within: &Path) -> Option<PathBuf> {
