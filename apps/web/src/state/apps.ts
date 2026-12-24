@@ -195,10 +195,12 @@ export function placesKey(apps: App[], archived: ArchivedApp[]): string {
   return JSON.stringify([apps, archived].map((list) => list.map((one) => one.file)));
 }
 
-// Changes whenever a prompt's run may have added or removed an application.
+// Changes whenever a prompt's run may have added or removed an application. A
+// run has its last state while its agent still closes. The server takes an unused
+// application away after that, and only then says when the run ended.
 export function appsRev(runs: Record<string, RunView>): string {
   return Object.values(runs)
-    .map((run) => `${run.folder} ${run.id} ${run.state} ${run.files.length}`)
+    .map((run) => `${run.folder} ${run.id} ${run.state} ${run.ended} ${run.files.length}`)
     .sort()
     .join("\n");
 }

@@ -619,18 +619,20 @@ The prompt bar is at the bottom of the page it is about (`PromptDock.tsx`): the
 page for a new application, and an application's own. While a prompt runs the
 bar still takes text, and says that it can be sent once the running one ends.
 
-The home page (`HomeView.tsx`) is the folder's latest prompt, with a link to the
-application it is about, and then a card for each application in the project,
+The home page (`HomeView.tsx`) is a card for each application in the project,
 after a first card named New. The cards are read again as a run writes files,
 ends or is undone, so an application started for a prompt gets its card at
-once. A prompt that was done or stopped is not shown once its application is
-listed in neither the folder nor its archive and the server says its Undo would
-be refused (`shownRun` in `state/agent.ts`), as when the application's file was
-deleted or no longer reads. `agent/status` is read again when those lists
-change, to learn that. The record is kept, so the prompt shows again if the file
-comes back. One that failed stays until it is closed, as does one that only
-answered, whose unused application the server took away. No prompt is shown
-before the folder's applications and its runs have both been asked for.
+once. A prompt and how it went are on the page of the application it is about.
+The home page shows the folder's latest over the cards only when its application
+is listed in neither the folder nor its archive, so no page has it (`shownRun`
+in `state/agent.ts`). One that was done or stopped is not shown there either
+once the server says its Undo would be refused, as when the application's file
+was deleted or no longer reads. `agent/status` is read again when those lists
+change, to learn that, and such a prompt is not shown until that read answers or
+fails. The record is kept, so the prompt shows again if the file comes back. One
+that failed stays until it is closed, as does one that only answered, whose
+unused application the server took away. No prompt is shown before the folder's
+applications and its runs have both been asked for.
 "Change..." in an application's menu on its card opens its page with the cursor
 in the bar.
 
@@ -680,9 +682,9 @@ one line in place of the prompt for a new application (`FolderNeeded.tsx`),
 with the folder picker and a link to the Folders settings. A folder fit for
 apps shows nothing about folders.
 
-The home page of a folder with no application, and no run to show, is the page
-for a new application. It takes no focus by itself, so the setup dialog keeps
-it.
+The home page of a folder with no application, there or archived, and no run to
+show, is the page for a new application. It takes no focus by itself, so the
+setup dialog keeps it.
 
 What is typed in a prompt bar and not sent is kept (`state/drafts.ts`), by
 folder and by what the bar is about, with what was picked for a new

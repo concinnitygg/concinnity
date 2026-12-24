@@ -151,10 +151,11 @@ function Shell() {
   const homeless = server !== null && !appsFolder(folder, server.unfit);
   // The run the home page shows, once the folder's applications and runs were
   // both asked for, so one that is not to be shown does not show a moment.
-  const latest = listed.tried && agents.tried ? shownRun(prompt.agent.runs, listed.known ? had : null) : null;
-  // A folder with no application and no run to show has, for its home page,
-  // the one a new application is asked for on.
-  const empty = listed.known && listed.apps.length === 0 && !latest && !homeless;
+  const latest =
+    listed.tried && agents.tried ? shownRun(prompt.agent.runs, listed.known ? had : null, agents.current) : null;
+  // A folder with no application, there or archived, and no run to show has,
+  // for its home page, the one a new application is asked for on.
+  const empty = listed.known && had.length === 0 && !latest && !homeless;
   const making = page === NEW || (!route && !missing && folder !== null && empty);
   const starting = drafts[draftKey(at)];
   // What the prompt at the bottom is about, if the page has one.
@@ -177,6 +178,7 @@ function Shell() {
     navigate(to);
     setCue((cue) => ({ key, n: cue.n + 1 }));
   };
+  const retried = (id: string) => folder && setSent({ run: id, folder: folder.id, from: path });
   const askNew = () => askFor(NEW, draftKey(at));
 
   return (
@@ -228,7 +230,7 @@ function Shell() {
                 on={on}
                 control={control}
                 prompt={prompt}
-                onRetried={(id) => setSent({ run: id, folder: folder.id, from: path })}
+                onRetried={retried}
                 onLeft={() => navigate(HOME)}
                 onChanged={() => {
                   listed.reread();
@@ -244,6 +246,7 @@ function Shell() {
                 control={control}
                 prompt={prompt}
                 run={latest}
+                onRetried={retried}
                 onNew={askNew}
                 onPrompt={(app) => folder && askFor(appPath(folder.id, app.file), draftKey(at, app.file))}
                 homeless={homeless}

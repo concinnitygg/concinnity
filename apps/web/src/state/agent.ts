@@ -315,24 +315,28 @@ function tookBack(run: RunView): boolean {
   return run.new_app !== undefined && !kept;
 }
 
-// Whether `run` left nothing to show or do: it ended, the application it was
-// about is not among the files `had`, and the server says its undo would be
-// refused. One that failed still says why and can be tried again, and one that
-// took its application back may have answered a question.
-function outlived(run: RunView, had: string[]): boolean {
-  if (isLive(run.state) || run.state === "failed" || !run.app || had.includes(run.app)) return false;
+// Whether `run`, about an application the folder no longer has, left nothing to
+// show or do: it ended, and the server says its undo would be refused. One that
+// failed still says why and can be tried again, and one that took its
+// application back may have answered a question. An undo is taken to be refused
+// until it is `current`, read since the application went.
+function outlived(run: RunView, current: boolean): boolean {
+  if (isLive(run.state) || run.state === "failed" || !run.app) return false;
   if (tookBack(run)) return false;
-  return !run.undoable || (run.changed_since ?? []).length > 0;
+  return !current || !run.undoable || (run.changed_since ?? []).length > 0;
 }
 
 // The run the home page shows of `runs`, a folder's with the newest first: the
-// latest, when it is worth showing and has not outlived its application. `had`
-// is the files of the folder's applications and its archive's, or null until
-// they are known.
-export function shownRun(runs: RunView[], had: string[] | null): RunView | null {
+// latest, when it is worth showing and no application's page is there to show
+// it. `had` is the files of the folder's applications and its archive's, or null
+// until they are known. One about any of those is left to that one's page, which
+// an archived one has again once it is restored. `current` is whether the runs
+// were read since those files last changed.
+export function shownRun(runs: RunView[], had: string[] | null, current: boolean): RunView | null {
   const latest = runs[0];
   if (!latest || !worthShowing(latest)) return null;
-  return had && outlived(latest, had) ? null : latest;
+  if (!had) return latest;
+  return (latest.app && had.includes(latest.app)) || outlived(latest, current) ? null : latest;
 }
 
 // The run the page of the application in `file` shows of `runs`, a folder's
