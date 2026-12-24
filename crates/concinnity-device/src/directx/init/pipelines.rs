@@ -271,7 +271,7 @@ impl BindlessMainShaders {
 // One shader bucket's PSOs: the main pass that shades its draws, and the
 // G-buffer pre-pass that lays down their depth, normal, roughness and motion
 // from the same vertex hook.
-pub(in crate::directx) struct BucketPsos {
+pub(crate) struct BucketPsos {
     pub main: ID3D12PipelineState,
     // `None` until the world has a G-buffer, or after this bucket's pre-pass
     // failed to build; the pre-pass then skips the bucket's draws.

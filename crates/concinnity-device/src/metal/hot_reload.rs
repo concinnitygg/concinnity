@@ -12,6 +12,7 @@
 use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::post::reload::{self, PostPipelines};
 use concinnity_engine::render::probe::book::ProbeBook;
+use concinnity_engine::render::shader::bucket_host::swap_rebuilt;
 use concinnity_engine::render::shader::pipeline_set::{
     Feature, PipelineHost as _, PipelineSet, Pipelines,
 };
@@ -182,13 +183,7 @@ const MAIN: Pipelines<MtlContext, MainPipelines> = Pipelines {
 // Every resident world Shader bucket's pipelines, main and pre-pass together.
 const WORLD_BUCKETS: Pipelines<MtlContext, Vec<(usize, BucketPipelines)>> = Pipelines {
     build: |c, hr| Some(c.rebuild_world_buckets(bucket_build(c, hr))),
-    install: |c, buckets| {
-        for (bucket, pipelines) in buckets {
-            if let Some(live) = c.cull.world_pipelines.get_mut(bucket) {
-                *live = pipelines;
-            }
-        }
-    },
+    install: swap_rebuilt,
 };
 
 // The Hi-Z build kernels; the pyramid and its views are kept.

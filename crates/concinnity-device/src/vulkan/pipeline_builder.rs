@@ -117,11 +117,11 @@ impl PipelineBuilder for VkPipelineBuilder {
 // The world Shader pipelines in `prepared` when this context's `gate` built
 // them for `targets`.
 pub(super) fn world_shader_for(
-    prepared: Option<PreparedPipelines>,
+    prepared: PreparedPipelines,
     gate: &PipelineGate,
     targets: BucketPipelineTargets,
 ) -> Option<BucketPipelines> {
-    prepared?
+    prepared
         .downcast::<PreparedWorldShader>()
         .filter(|p| p.gate.is(gate) && p.targets == targets)
         .map(|p| p.pipelines)
