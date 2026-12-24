@@ -475,6 +475,11 @@ impl Drive<'_> {
                     run.done(summary, decisions);
                 }
             }
+            (Who::Worker(id), Told::CheckFailed(problems)) => {
+                if let Some(run) = self.prompt.worker(&id) {
+                    run.check_failed(&problems);
+                }
+            }
             _ => {}
         }
     }
@@ -1229,6 +1234,7 @@ impl Drive<'_> {
         if run.state().is_over() || run.state() == State::Asking {
             return;
         }
+        run.check_failed(&format!("The cook failed: {why}"));
         run.sent();
         if let Some(worker) = self.worker(other) {
             worker.waiting = false;
@@ -2671,6 +2677,10 @@ done
             "the other task's edit stays: {app}"
         );
         assert!(!fixture.folder.join("areas/market").exists());
+        // Its record keeps each cook that failed: the first and its retries.
+        let kept = &view.tasks[0].failed_checks;
+        assert_eq!(kept.len(), 3, "{kept:?}");
+        assert!(kept[0].starts_with("The cook failed: "), "{kept:?}");
         // What the market's task changed as it ended was noted beside the
         // one still running, for a server that stops before that one ends.
         let beside = fixture.noted(BESIDE);

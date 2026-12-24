@@ -9,8 +9,11 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use concinnity_cook::Diagnostic;
+
 use super::area;
 use super::claim::Claim;
+use super::problem::{Problem, cut, listed};
 use super::used::Used;
 use crate::api::host::group::{Cut, end_group, read_all, start_group, wait_group};
 use crate::api::host::{Exit, Spawned};
@@ -20,23 +23,6 @@ use crate::command::{apps_under, data_files};
 
 // How long a cook may take before it is ended.
 const COOK_LIMIT: Duration = Duration::from_mins(15);
-
-/// A problem the check found, with the project's file it is in when known.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Problem {
-    pub(super) file: Option<String>,
-    /// What is wrong, without its line, which moves as the file changes.
-    pub(super) what: String,
-    /// As the agent is shown it: where it is, then what is wrong.
-    pub(super) text: String,
-}
-
-impl Problem {
-    // Whether `other` is the same problem, wherever its line now is.
-    fn same(&self, other: &Self) -> bool {
-        self.file == other.file && self.what == other.what
-    }
-}
 
 /// What the check of a project found.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -151,14 +137,7 @@ pub(super) fn check(root: &Path) -> Checked {
     let mut problems: Vec<Problem> = found
         .unreadable
         .iter()
-        .map(|(dir, e)| {
-            let text = format!("{}: {e}", name(dir));
-            Problem {
-                file: None,
-                what: text.clone(),
-                text,
-            }
-        })
+        .map(|(dir, e)| Problem::unplaced(format!("{}: {e}", name(dir))))
         .collect();
     let used = Used::of(&found.files, root);
     for top in &used.tops {
@@ -176,15 +155,15 @@ pub(super) fn check(root: &Path) -> Checked {
         });
     }
     let paths: Vec<String> = found.files.iter().map(|file| name(file)).collect();
-    for (file, line, what) in area::unprefixed_ids(root, paths.iter().map(String::as_str)) {
+    for (file, line, diagnostic) in area::unprefixed_ids(root, paths.iter().map(String::as_str)) {
         let list = unused
             .iter_mut()
             .find(|unused| unused.files.contains(&file))
             .map_or(&mut problems, |unused| &mut unused.problems);
         let problem = Problem {
-            text: format!("{file}:{line}: {what}"),
             file: Some(file),
-            what,
+            line: Some(line),
+            diagnostic,
         };
         add(list, [problem]);
     }
@@ -214,30 +193,21 @@ fn whole(top: &Path, root: &Path) -> Vec<Problem> {
         Ok(Err(errors)) => errors,
         Err(e) => {
             return vec![Problem {
-                what: e.to_string(),
-                text: format!("{label}: {e}"),
                 file: Some(label),
+                line: None,
+                diagnostic: Diagnostic::world(e.to_string()),
             }];
         }
     };
     locate(top, Some(root), errors)
         .into_iter()
-        .map(|error| {
-            let shown = error.shown(Some(root)).to_string();
-            if let Some(at) = &error.file {
-                Problem {
-                    file: Some(named(root, at)),
-                    what: error.diagnostic.to_string(),
-                    text: shown,
-                }
-            } else {
-                let text = format!("{label}: {shown}");
-                Problem {
-                    file: None,
-                    what: text.clone(),
-                    text,
-                }
-            }
+        .map(|error| match &error.file {
+            Some(at) => Problem {
+                file: Some(named(root, at)),
+                line: error.line,
+                diagnostic: error.diagnostic,
+            },
+            None => Problem::unplaced(format!("{label}: {}", error.diagnostic)),
         })
         .collect()
 }
@@ -246,14 +216,14 @@ fn whole(top: &Path, root: &Path) -> Vec<Problem> {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Routed {
     /// New since the run began, in a file it wrote: the run's to fix.
-    pub(super) mine: Vec<String>,
+    pub(super) mine: Vec<Problem>,
     /// New since the run began, in a file it did not write: maybe its doing.
-    pub(super) appeared: Vec<String>,
+    pub(super) appeared: Vec<Problem>,
     /// There before the run began.
-    pub(super) old: Vec<String>,
+    pub(super) old: Vec<Problem>,
     /// In files another live task of the prompt holds: that task's, so
     /// neither sent nor noted here.
-    pub(super) theirs: Vec<String>,
+    pub(super) theirs: Vec<Problem>,
     /// The number of the first task `theirs` waits on.
     pub(super) waits_for: Option<String>,
     /// What no application uses, whose problems are left out.
@@ -279,7 +249,7 @@ fn holder<'a>(others: &'a [Other], file: &str) -> Option<&'a Other> {
 
 impl Routed {
     /// Every problem that is not the run's to fix.
-    pub(super) fn elsewhere(&self) -> Vec<String> {
+    pub(super) fn elsewhere(&self) -> Vec<Problem> {
         self.appeared.iter().chain(&self.old).cloned().collect()
     }
 }
@@ -302,7 +272,7 @@ pub(super) fn route(
     let mut left: Vec<&Problem> = before.iter().collect();
     let mut routed = Routed::default();
     for problem in found {
-        let text = problem.text.clone();
+        let own = problem.clone();
         let theirs = problem
             .file
             .as_deref()
@@ -312,10 +282,10 @@ pub(super) fn route(
         // is, so it never makes the task wait.
         if let Some(at) = old {
             left.swap_remove(at);
-            routed.old.push(text);
+            routed.old.push(own);
         } else if let Some(other) = theirs {
             routed.waits_for.get_or_insert_with(|| other.id.clone());
-            routed.theirs.push(text);
+            routed.theirs.push(own);
         } else if problem
             .file
             .as_deref()
@@ -323,24 +293,12 @@ pub(super) fn route(
                 wrote.contains(file)
             })
         {
-            routed.mine.push(text);
+            routed.mine.push(own);
         } else {
-            routed.appeared.push(text);
+            routed.appeared.push(own);
         }
     }
     routed
-}
-
-// How many problems a list the agent or the page is shown holds.
-const SHOWN: usize = 50;
-
-/// The first 50 of `problems`, then a line with how many more, if any.
-pub(in crate::api) fn capped(problems: &[String]) -> Vec<String> {
-    let mut kept: Vec<String> = problems.iter().take(SHOWN).cloned().collect();
-    if problems.len() > SHOWN {
-        kept.push(format!("and {} more", problems.len() - SHOWN));
-    }
-    kept
 }
 
 /// What follows a run's check.
@@ -396,7 +354,7 @@ pub(super) fn verify(
         ..route(&problems, wrote, &before.problems, others)
     };
     if !routed.mine.is_empty() {
-        return (Verdict::Fix(capped(&routed.mine).join("\n")), routed);
+        return (Verdict::Fix(listed(&routed.mine).join("\n")), routed);
     }
     if let Some(other) = &routed.waits_for {
         return (Verdict::Wait(other.clone()), routed);
@@ -527,23 +485,7 @@ fn reason(stderr: &str) -> Option<String> {
         .map(|(at, _)| at)
         .find(|&at| at == 0 || stderr[..at].ends_with('\n'))?;
     let why = stderr[start + LABEL.len()..].trim();
-    if why.len() <= REASON {
-        return Some(why.to_string());
-    }
-    let mut kept = String::new();
-    for line in why.lines() {
-        if kept.len() + line.len() > REASON {
-            break;
-        }
-        kept.push_str(line);
-        kept.push('\n');
-    }
-    if kept.is_empty() {
-        kept.extend(why.chars().take(REASON / 4));
-        kept.push('\n');
-    }
-    kept.push_str("(the rest is left out)");
-    Some(kept)
+    Some(cut(why, REASON))
 }
 
 #[cfg(test)]
@@ -601,8 +543,8 @@ mod tests {
     fn problem(file: Option<&str>, line: usize, what: &str) -> Problem {
         Problem {
             file: file.map(str::to_string),
-            what: what.to_string(),
-            text: format!("{}:{line}: {what}", file.unwrap_or("app")),
+            line: Some(line),
+            diagnostic: Diagnostic::world(what),
         }
     }
 
@@ -619,13 +561,13 @@ mod tests {
             problem(Some(INDEX), 2, "old and moved"),
             problem(None, 0, "unplaced and old"),
         ];
-        let text = |problems: &[usize]| -> Vec<String> {
-            problems.iter().map(|&i| found[i].text.clone()).collect()
+        let of = |problems: &[usize]| -> Vec<Problem> {
+            problems.iter().map(|&i| found[i].clone()).collect()
         };
         let routed = route(&found, &market(), &before, &[]);
-        assert_eq!(routed.mine, text(&[0, 4]));
-        assert_eq!(routed.appeared, text(&[2]));
-        assert_eq!(routed.old, text(&[1, 3]));
+        assert_eq!(routed.mine, of(&[0, 4]));
+        assert_eq!(routed.appeared, of(&[2]));
+        assert_eq!(routed.old, of(&[1, 3]));
         let routed = route(&found, &BTreeSet::new(), &before, &[]);
         assert!(
             routed.mine.is_empty(),
@@ -655,12 +597,12 @@ mod tests {
         ];
         let before = [problem(None, 0, "unplaced and old")];
         let routed = route(&found, &market(), &before, &[lamps()]);
-        assert_eq!(routed.mine, [found[0].text.clone()]);
-        assert_eq!(routed.theirs, [found[1].text.clone()]);
+        assert_eq!(routed.mine, found[0..=0]);
+        assert_eq!(routed.theirs, found[1..=1]);
         // An unplaced new one may be either task's while both run, so it is
         // noted, never waited on: two tasks would wait on each other.
-        assert_eq!(routed.appeared, [found[2].text.clone()]);
-        assert_eq!(routed.old, [found[3].text.clone()]);
+        assert_eq!(routed.appeared, found[2..=2]);
+        assert_eq!(routed.old, found[3..=3]);
         assert_eq!(routed.waits_for.as_deref(), Some("7.2"));
         assert_eq!(routed.elsewhere().len(), 2, "theirs are not noted here");
         let alone = route(&found[2..3], &market(), &[], &[]);
@@ -709,16 +651,6 @@ mod tests {
         assert_eq!(named(quoted), None, "a shader's own line names no id");
     }
 
-    #[test]
-    fn a_long_list_is_cut_to_fifty_and_a_count() {
-        let problems: Vec<String> = (0..52).map(|i| i.to_string()).collect();
-        let kept = capped(&problems);
-        assert_eq!(kept.len(), 51);
-        assert_eq!(kept[49], "49");
-        assert_eq!(kept[50], "and 2 more");
-        assert_eq!(capped(&problems[..3]), problems[..3]);
-    }
-
     // Two of the same problem where one was before: one is new.
     #[test]
     fn old_problems_are_counted_off_one_by_one() {
@@ -758,13 +690,13 @@ mod tests {
                 Some("areas/market/market.jsonl"),
                 "{p:?}"
             );
-            assert!(p.text.starts_with("areas/market/market.jsonl:1: "), "{p:?}");
+            assert_eq!(p.line, Some(1), "{p:?}");
         }
         assert!(
             checked
                 .problems
                 .iter()
-                .any(|p| p.text.contains("must start with 'market.'"))
+                .any(|p| p.diagnostic.message().contains("must start with 'market.'"))
         );
     }
 
@@ -791,7 +723,7 @@ mod tests {
         assert!(kept.ends_with("\na line\n(the rest is left out)"));
         assert!(kept.len() < REASON + 50);
         let one = reason(&format!("Error: {}", "x".repeat(2 * REASON))).unwrap();
-        assert!(one.starts_with("xxx") && one.len() < REASON);
+        assert!(one.starts_with("xxx") && one.len() < REASON + 50);
     }
 
     #[test]
@@ -851,10 +783,8 @@ mod tests {
         let (verdict, routed) = judge(&tree, &market(), &[], &[], &cook);
         assert_eq!(verdict, Verdict::Clean);
         assert_eq!(routed.appeared.len(), 1, "{routed:?}");
-        assert!(
-            routed.appeared[0].starts_with("scenes/mine.jsonl:1: "),
-            "{routed:?}"
-        );
+        let shown = listed(&routed.appeared);
+        assert!(shown[0].starts_with("scenes/mine.jsonl:1: "), "{shown:?}");
     }
 
     // The areas of an application that is gone, one of which declared what the

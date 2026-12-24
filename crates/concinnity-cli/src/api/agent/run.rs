@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::check::capped;
 use super::claim::Claim;
+use super::problem::{Problem, capped, cut, listed};
 use super::provider::Activity;
 
 // How many of the latest steps a run keeps for its card.
@@ -15,6 +15,11 @@ const STEPS: usize = 6;
 
 // How many times the agent is sent the check's problems before the run fails.
 const RETRIES: u32 = 2;
+
+// How many of the latest failed checks a run keeps, and the most of each, in
+// bytes.
+const CHECKS: usize = 20;
+const CHECK: usize = 2000;
 
 /// Where a prompt, or one of its agents, stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +126,10 @@ pub(in crate::api) struct TaskView {
     /// problems are not looked for: the first 50, then how many more.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) unused: Vec<String>,
+    /// What each of its latest failed checks found, oldest first: those the
+    /// agent ran and the server's, a cook's failure among them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) failed_checks: Vec<String>,
 }
 
 impl TaskView {
@@ -144,6 +153,7 @@ impl TaskView {
             elsewhere: Vec::new(),
             elsewhere_count: 0,
             unused: Vec::new(),
+            failed_checks: Vec::new(),
         }
     }
 
@@ -326,8 +336,21 @@ impl Run {
         }
     }
 
+    /// Keep what a failed check found in the run's record.
+    pub(super) fn check_failed(&mut self, problems: &str) {
+        let kept = &mut self.view.failed_checks;
+        if kept.len() == CHECKS {
+            kept.remove(0);
+        }
+        kept.push(cut(problems, CHECK));
+        self.view.rev += 1;
+    }
+
     /// What the check found: nothing, or the problems.
     pub(super) fn checked(&mut self, result: Result<(), String>) -> AfterCheck {
+        if let Err(problems) = &result {
+            self.check_failed(problems);
+        }
         match result {
             Ok(()) => {
                 if self.view.summary.is_none() {
@@ -357,7 +380,7 @@ impl Run {
     /// of each kind once, while a retry is left; otherwise the run is done.
     pub(super) fn checked_elsewhere(
         &mut self,
-        problems: &[String],
+        problems: &[Problem],
         dropped: &[String],
     ) -> AfterCheck {
         let mut parts = Vec::new();
@@ -365,7 +388,7 @@ impl Run {
             parts.push(format!(
                 "These problems appeared in files you do not hold. If your change caused \
                  them, claim those files and fix them; otherwise call done.\n\n{}",
-                capped(problems).join("\n")
+                listed(problems).join("\n")
             ));
         }
         if !dropped.is_empty() && !self.told_dropped {
@@ -384,7 +407,9 @@ impl Run {
         self.retries += 1;
         self.owed += 1;
         self.set(State::Working);
-        AfterCheck::Retry(parts.join("\n\n"))
+        let message = parts.join("\n\n");
+        self.check_failed(&message);
+        AfterCheck::Retry(message)
     }
 
     /// The run cannot go on, for `why`.
@@ -431,8 +456,8 @@ impl Run {
     /// What the check found that is not the run's to fix: the first 50, then
     /// how many more, and the count of them all; and `unused`, what it found
     /// no application uses.
-    pub(super) fn found_elsewhere(&mut self, problems: &[String], unused: &[String]) {
-        let kept = capped(problems);
+    pub(super) fn found_elsewhere(&mut self, problems: &[Problem], unused: &[String]) {
+        let kept = listed(problems);
         let unused = capped(unused);
         if self.view.elsewhere != kept || self.view.unused != unused {
             self.view.elsewhere = kept;
@@ -564,10 +589,33 @@ mod tests {
     }
 
     #[test]
+    fn the_latest_failed_checks_are_kept_once_the_run_is_done() {
+        let mut run = run();
+        for n in 0..CHECKS {
+            run.check_failed(&format!("its own {n}"));
+        }
+        end(&mut run);
+        run.checked(Err("bad field\n".repeat(CHECK)));
+        end(&mut run);
+        run.checked(Ok(()));
+        assert_eq!(run.state(), State::Done);
+        let kept = &run.view().failed_checks;
+        assert_eq!(kept.len(), CHECKS);
+        assert_eq!(kept[0], "its own 1");
+        let last = kept.last().unwrap();
+        assert!(last.starts_with("bad field\n"), "{last}");
+        assert!(last.ends_with("(the rest is left out)"), "{last}");
+    }
+
+    #[test]
     fn problems_that_appeared_elsewhere_are_told_once_as_a_retry() {
         let mut told = run();
         end(&mut told);
-        let appeared = ["scenes/hall.jsonl:2: mesh 'stall' not found".to_string()];
+        let appeared = [Problem {
+            file: Some("scenes/hall.jsonl".into()),
+            line: Some(2),
+            diagnostic: "mesh 'stall' not found".into(),
+        }];
         let AfterCheck::Retry(message) = told.checked_elsewhere(&appeared, &[]) else {
             panic!("told");
         };
@@ -602,7 +650,9 @@ mod tests {
     #[test]
     fn the_problems_left_elsewhere_are_kept_to_fifty_and_a_count() {
         let mut run = run();
-        let problems: Vec<String> = (0..53).map(|i| format!("problem {i}")).collect();
+        let problems: Vec<Problem> = (0..53)
+            .map(|i| Problem::unplaced(format!("problem {i}")))
+            .collect();
         run.found_elsewhere(&problems, &[]);
         assert_eq!(run.view().elsewhere.len(), 51);
         assert_eq!(run.view().elsewhere.last().unwrap(), "and 3 more");

@@ -67,6 +67,9 @@ export interface TaskView {
   // The areas and files its last check found no application uses; absent when
   // there are none.
   unused?: string[];
+  // What each of its latest failed checks found, oldest first; absent when
+  // none failed.
+  failed_checks?: string[];
 }
 
 // One run, as the server reports it.

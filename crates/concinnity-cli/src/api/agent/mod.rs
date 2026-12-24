@@ -44,6 +44,7 @@ mod locate;
 mod look;
 mod outline;
 mod plan;
+mod problem;
 mod process;
 pub(in crate::api) mod prompt;
 mod provider;
@@ -90,9 +91,9 @@ use sessions::Sessions;
 use tools::{AgentCalls, Runs, Told};
 
 pub(in crate::api) use area::area_of;
-pub(in crate::api) use check::capped;
 pub(in crate::api) use generated::{Files as MadeFiles, Generated, Made, leave_behind};
 pub(in crate::api) use journal::{hash_file, hex};
+pub(in crate::api) use problem::capped;
 
 /// The path the agent reaches its tools at.
 pub(in crate::api) const AGENT_PATH: &str = "/agent";
