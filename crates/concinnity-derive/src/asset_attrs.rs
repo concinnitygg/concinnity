@@ -11,6 +11,8 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Attribute, Expr, Ident};
 
+use crate::field_items::fields_path;
+
 /// What a field's `#[asset(...)]` attributes declare.
 #[derive(Default)]
 pub(crate) struct AssetAttrs {
@@ -51,7 +53,7 @@ impl AssetAttrs {
 
     /// The field's `ParamMeta` as a const expression.
     pub(crate) fn meta_expr(&self) -> TokenStream {
-        let fields = quote!(::concinnity_engine::ecs::asset_fields);
+        let fields = fields_path();
         let bound = |expr: &Option<Expr>| {
             if let Some(expr) = expr {
                 quote!(::core::option::Option::Some((#expr) as f64))
