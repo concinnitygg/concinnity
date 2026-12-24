@@ -4,10 +4,11 @@
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::DeriveInput;
+use syn::{DeriveInput, Ident};
 
 use crate::asset_attrs::asset_attrs;
 use crate::docs::doc_text;
+use crate::field_items::{clamp, clamp_params, fields_path};
 use crate::schema::{AuthoredField, schema_path, type_expr};
 
 /// The twin of `input`, its `AssetFields` impl and its schema.
@@ -21,75 +22,225 @@ pub(crate) fn section_twin(
             "a section cannot be generic",
         ));
     }
-    let section = &input.ident;
-    let twin = format_ident!("{}Overrides", section);
-    let vis = &input.vis;
-    let fields_path = quote!(::concinnity_engine::ecs::asset_fields);
-    let schema = schema_path();
-    let twin_doc = format!(
-        "Sparse overrides of [`{section}`]: each field set replaces the section's value, \
-         each field left unset keeps it."
-    );
-
-    let mut decls = Vec::new();
-    let mut sparse = Vec::new();
-    let mut dense = Vec::new();
-    let mut applies = Vec::new();
-    let mut froms = Vec::new();
-    let mut unset = Vec::new();
-    let mut clamps = Vec::new();
-    let mut entries = Vec::new();
-    for AuthoredField { field, attrs, key } in authored {
+    for AuthoredField { field, attrs, .. } in authored {
         if attrs.flatten || attrs.rename.is_some() {
             return Err(syn::Error::new_spanned(
                 field,
                 "a section field cannot be renamed or flattened",
             ));
         }
-        let ident = &field.ident;
-        let ty = &field.ty;
-        let docs = field.attrs.iter().filter(|a| a.path().is_ident("doc"));
-        decls.push(quote! {
-            #(#docs)*
-            #[serde(default)]
-            pub #ident: ::core::option::Option<#ty>,
-        });
-        sparse.push(quote! {
-            match &self.#ident {
-                ::core::option::Option::Some(value) => state.serialize_field(#key, value)?,
-                ::core::option::Option::None => state.skip_field(#key)?,
-            }
-        });
-        dense.push(quote!(state.serialize_field(#key, &self.#ident)?;));
-        applies.push(quote! {
-            if let ::core::option::Option::Some(value) = &self.#ident {
-                base.#ident = ::core::clone::Clone::clone(value);
-            }
-        });
-        froms.push(quote!(#ident: ::core::option::Option::Some(section.#ident)));
-        unset.push(quote!(self.#ident.is_none()));
+    }
+    let twin = Twin {
+        input,
+        section: &input.ident,
+        ident: format_ident!("{}Overrides", input.ident),
+        authored,
+    };
+    let items = [
+        twin.definition(),
+        twin.methods(),
+        twin.serialize(),
+        twin.conversion(),
+        twin.asset_fields()?,
+        twin.schema()?,
+    ];
+    Ok(quote!(#(#items)*))
+}
 
-        let asset = asset_attrs(&field.attrs)?;
-        let meta = asset.meta_expr();
-        if asset.is_ranged() {
-            clamps.push(quote! {
-                if let ::core::option::Option::Some(value) = &mut self.#ident {
-                    if let ::core::option::Option::Some((from, to)) =
-                        #fields_path::clamp_param(value, (#meta).range)
-                    {
-                        out.push(#fields_path::ClampedParam {
-                            section: ::core::option::Option::None,
-                            key: #key,
-                            from,
-                            to,
-                        });
+struct Twin<'a> {
+    input: &'a DeriveInput,
+    section: &'a Ident,
+    ident: Ident,
+    authored: &'a [AuthoredField<'a>],
+}
+
+impl Twin<'_> {
+    fn definition(&self) -> TokenStream {
+        let Self { section, ident, .. } = self;
+        let vis = &self.input.vis;
+        let doc = format!(
+            "Sparse overrides of [`{section}`]: each field set replaces the section's value, \
+             each field left unset keeps it."
+        );
+        let decls = self.authored.iter().map(|AuthoredField { field, .. }| {
+            let (name, ty) = (&field.ident, &field.ty);
+            let docs = field.attrs.iter().filter(|a| a.path().is_ident("doc"));
+            quote! {
+                #(#docs)*
+                #[serde(default)]
+                pub #name: ::core::option::Option<#ty>,
+            }
+        });
+        quote! {
+            #[doc = #doc]
+            #[derive(
+                Debug,
+                Clone,
+                Default,
+                PartialEq,
+                ::serde::Deserialize,
+                ::concinnity_engine::blob::BlobForm,
+            )]
+            #[serde(deny_unknown_fields)]
+            #vis struct #ident {
+                #(#decls)*
+            }
+        }
+    }
+
+    fn methods(&self) -> TokenStream {
+        let Self { section, ident, .. } = self;
+        let names: Vec<_> = self.authored.iter().map(|a| &a.field.ident).collect();
+        let unset = if names.is_empty() {
+            quote!(true)
+        } else {
+            quote!(#(self.#names.is_none())&&*)
+        };
+        quote! {
+            impl #ident {
+                /// Replace each field of `base` this sets.
+                pub fn apply_to(&self, base: &mut #section) {
+                    #(
+                        if let ::core::option::Option::Some(value) = &self.#names {
+                            base.#names = ::core::clone::Clone::clone(value);
+                        }
+                    )*
+                }
+
+                /// Whether no field is set.
+                pub fn is_unset(&self) -> bool {
+                    #unset
+                }
+            }
+        }
+    }
+
+    // A readable format (the authored JSON) leaves unset fields out; a binary
+    // one (the cooked blob) writes every field in order.
+    fn serialize(&self) -> TokenStream {
+        let ident = &self.ident;
+        let name = ident.to_string();
+        let count = self.authored.len();
+        let names: Vec<_> = self.authored.iter().map(|a| &a.field.ident).collect();
+        let keys: Vec<_> = self.authored.iter().map(|a| &a.key).collect();
+        quote! {
+            impl ::serde::Serialize for #ident {
+                fn serialize<S: ::serde::Serializer>(
+                    &self,
+                    serializer: S,
+                ) -> ::core::result::Result<S::Ok, S::Error> {
+                    use ::serde::ser::SerializeStruct as _;
+                    let readable = serializer.is_human_readable();
+                    let mut state = serializer.serialize_struct(#name, #count)?;
+                    if readable {
+                        #(
+                            match &self.#names {
+                                ::core::option::Option::Some(value) =>
+                                    state.serialize_field(#keys, value)?,
+                                ::core::option::Option::None => state.skip_field(#keys)?,
+                            }
+                        )*
+                    } else {
+                        #(state.serialize_field(#keys, &self.#names)?;)*
+                    }
+                    state.end()
+                }
+            }
+        }
+    }
+
+    fn conversion(&self) -> TokenStream {
+        let Self { section, ident, .. } = self;
+        let names: Vec<_> = self.authored.iter().map(|a| &a.field.ident).collect();
+        quote! {
+            impl ::core::convert::From<#section> for #ident {
+                fn from(section: #section) -> Self {
+                    Self {
+                        #(#names: ::core::option::Option::Some(section.#names)),*
                     }
                 }
-            });
+            }
         }
+    }
+
+    fn asset_fields(&self) -> syn::Result<TokenStream> {
+        let Self { section, ident, .. } = self;
+        let fields = fields_path();
+        let mut clamps = Vec::new();
+        for AuthoredField { field, key, .. } in self.authored {
+            let asset = asset_attrs(&field.attrs)?;
+            if asset.is_ranged() {
+                let name = &field.ident;
+                let clamp = clamp(&quote!(value), key, &asset.meta_expr());
+                clamps.push(quote! {
+                    if let ::core::option::Option::Some(value) = &mut self.#name {
+                        #clamp
+                    }
+                });
+            }
+        }
+        let clamp_params = clamp_params(&clamps);
+        Ok(quote! {
+            impl #fields::AssetFields for #ident {
+                const PARAMS: &'static [(&'static str, #fields::ParamMeta)] =
+                    <#section as #fields::AssetFields>::PARAMS;
+
+                fn collect_fields(prefix: &str, out: &mut #fields::FieldTable) {
+                    <#section as #fields::AssetFields>::collect_fields(prefix, out);
+                }
+
+                #clamp_params
+            }
+        })
+    }
+
+    // The twin documents itself under the section's name, and shows the section's
+    // values as its defaults.
+    fn schema(&self) -> syn::Result<TokenStream> {
+        let Self { section, ident, .. } = self;
+        let schema = schema_path();
+        let name = section.to_string();
+        let doc = doc_text(&self.input.attrs);
+        let entries = self
+            .authored
+            .iter()
+            .map(|field| self.schema_entry(field))
+            .collect::<syn::Result<Vec<_>>>()?;
+        Ok(quote! {
+            #[cfg(feature = "schema")]
+            const _: () = {
+                impl #schema::Schema for #ident {
+                    const SCHEMA: &'static #schema::TypeSchema = &#schema::TypeSchema {
+                        name: #name,
+                        doc: #doc,
+                        body: #schema::Body::Fields(&[#(#entries),*]),
+                        default: ::core::option::Option::Some(|| {
+                            #[allow(unused_imports)]
+                            use #schema::probe::{DefaultByNothing as _, DefaultBySerialize as _};
+                            let value: #ident = ::core::default::Default::default();
+                            (&&#schema::probe::Probe::<#ident>::NEW).boxed(value)
+                        }),
+                    };
+                }
+                impl #schema::Described for #ident {
+                    const TYPE: #schema::FieldType =
+                        #schema::FieldType::Nested(<Self as #schema::Schema>::SCHEMA);
+                }
+            };
+        })
+    }
+
+    fn schema_entry(
+        &self,
+        AuthoredField { field, key, .. }: &AuthoredField<'_>,
+    ) -> syn::Result<TokenStream> {
+        let section = self.section;
+        let schema = schema_path();
+        let (name, ty) = (&field.ident, &field.ty);
         let doc = doc_text(&field.attrs);
         let inner = type_expr(ty);
-        entries.push(quote! {
+        let meta = asset_attrs(&field.attrs)?.meta_expr();
+        Ok(quote! {
             #schema::FieldSchema {
                 key: #key,
                 doc: #doc,
@@ -97,118 +248,13 @@ pub(crate) fn section_twin(
                 default: #schema::FieldDefault::Value(|| {
                     #[allow(unused_imports)]
                     use #schema::probe::{DefaultByNothing as _, DefaultBySerialize as _};
-                    let value: #ty = <#section as ::core::default::Default>::default().#ident;
+                    let value: #ty = <#section as ::core::default::Default>::default().#name;
                     (&&#schema::probe::Probe::<#ty>::NEW).boxed(value)
                 }),
                 param: #meta,
             }
-        });
+        })
     }
-
-    let clamp_item = if clamps.is_empty() {
-        quote!()
-    } else {
-        quote! {
-            fn clamp_params(&mut self, out: &mut #fields_path::ClampedParams) {
-                #(#clamps)*
-            }
-        }
-    };
-    let name = section.to_string();
-    let twin_name = twin.to_string();
-    let count = authored.len();
-    let doc = doc_text(&input.attrs);
-    let unset = if unset.is_empty() {
-        quote!(true)
-    } else {
-        quote!(#(#unset)&&*)
-    };
-    Ok(quote! {
-        #[doc = #twin_doc]
-        #[derive(
-            Debug,
-            Clone,
-            Default,
-            PartialEq,
-            ::serde::Deserialize,
-            ::concinnity_engine::blob::BlobForm,
-        )]
-        #[serde(deny_unknown_fields)]
-        #vis struct #twin {
-            #(#decls)*
-        }
-
-        impl #twin {
-            /// Replace each field of `base` this sets.
-            pub fn apply_to(&self, base: &mut #section) {
-                #(#applies)*
-            }
-
-            /// Whether no field is set.
-            pub fn is_unset(&self) -> bool {
-                #unset
-            }
-        }
-
-        // A readable format (the authored JSON) leaves unset fields out; a
-        // binary one (the cooked blob) writes every field in order.
-        impl ::serde::Serialize for #twin {
-            fn serialize<S: ::serde::Serializer>(
-                &self,
-                serializer: S,
-            ) -> ::core::result::Result<S::Ok, S::Error> {
-                use ::serde::ser::SerializeStruct as _;
-                let readable = serializer.is_human_readable();
-                let mut state = serializer.serialize_struct(#twin_name, #count)?;
-                if readable {
-                    #(#sparse)*
-                } else {
-                    #(#dense)*
-                }
-                state.end()
-            }
-        }
-
-        impl ::core::convert::From<#section> for #twin {
-            fn from(section: #section) -> Self {
-                Self {
-                    #(#froms),*
-                }
-            }
-        }
-
-        impl #fields_path::AssetFields for #twin {
-            const PARAMS: &'static [(&'static str, #fields_path::ParamMeta)] =
-                <#section as #fields_path::AssetFields>::PARAMS;
-
-            fn collect_fields(prefix: &str, out: &mut #fields_path::FieldTable) {
-                <#section as #fields_path::AssetFields>::collect_fields(prefix, out);
-            }
-
-            #clamp_item
-        }
-
-        #[cfg(feature = "schema")]
-        const _: () = {
-            impl #schema::Schema for #twin {
-                const SCHEMA: &'static #schema::TypeSchema = &#schema::TypeSchema {
-                    name: #name,
-                    doc: #doc,
-                    body: #schema::Body::Fields(&[#(#entries),*]),
-                    default: ::core::option::Option::Some(|| {
-                        #[allow(unused_imports)]
-                        use #schema::probe::{DefaultByNothing as _, DefaultBySerialize as _};
-                        let value: #twin = ::core::default::Default::default();
-                        (&&#schema::probe::Probe::<#twin>::NEW).boxed(value)
-                    }),
-                };
-            }
-            impl #schema::Described for #twin {
-                const TYPE: #schema::FieldType =
-                    #schema::FieldType::Nested(<Self as #schema::Schema>::SCHEMA);
-            }
-        };
-    })
 }
 
 #[cfg(test)]
