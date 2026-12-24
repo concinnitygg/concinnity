@@ -22,9 +22,9 @@ use concinnity_engine::render::uniforms::{GlassParams, TransparentView};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
-    MTLBlendFactor, MTLBuffer, MTLDepthStencilState, MTLDevice, MTLPixelFormat,
-    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions, MTLTexture,
-    MTLTextureUsage, MTLVertexFormat, MTLVertexStepFunction, MTLViewport,
+    MTLBuffer, MTLDepthStencilState, MTLDevice, MTLPixelFormat, MTLRenderPipelineState,
+    MTLResourceOptions, MTLTexture, MTLTextureUsage, MTLVertexFormat, MTLVertexStepFunction,
+    MTLViewport,
 };
 
 use super::allocator::{DeviceAllocator, PooledTexture};
@@ -34,6 +34,8 @@ use super::depth::Depth;
 use super::descriptors::{TextureDesc, VertexAttr, VertexLayout, vertex_descriptor};
 use super::error::allocation_failed;
 use super::post::post_device::PostTarget;
+use super::pso::{Blend, RenderPso};
+use super::reactive_mask::REACTIVE_MASK_COLOR;
 use super::texture::upload_texture;
 use super::transparent::{DrawParams, TransparentDraw};
 
@@ -413,37 +415,26 @@ fn transparent_pipeline(
         }],
     );
 
-    let desc = MTLRenderPipelineDescriptor::new();
-    desc.setVertexDescriptor(Some(&vert_desc));
-    desc.setVertexFunction(Some(vert_fn));
-    desc.setFragmentFunction(Some(frag_fn));
-    desc.setRasterSampleCount(1);
-    let blend = output == TransparentOutput::Scene;
-    if !blend {
-        desc.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
+    let (targets, depth) = match output {
+        TransparentOutput::Scene => (
+            [
+                (MTLPixelFormat::RGBA16Float, Blend::AlphaOver),
+                REACTIVE_MASK_COLOR,
+            ],
+            None,
+        ),
+        TransparentOutput::ReflectionLayer => (
+            [(REFLECTION_FORMAT, Blend::Opaque); 2],
+            Some(MTLPixelFormat::Depth32Float),
+        ),
+    };
+    RenderPso {
+        vertex_layout: Some(&vert_desc),
+        targets: &targets,
+        depth,
+        ..RenderPso::new(vert_fn, Some(frag_fn), "transparent")
     }
-    // SAFETY: plain descriptor property setters; the subscripted slots are ones this descriptor
-    // declares.
-    unsafe {
-        let ca = desc.colorAttachments().objectAtIndexedSubscript(0);
-        ca.setPixelFormat(MTLPixelFormat::RGBA16Float);
-        ca.setBlendingEnabled(blend);
-        ca.setSourceRGBBlendFactor(MTLBlendFactor::SourceAlpha);
-        ca.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-        ca.setSourceAlphaBlendFactor(MTLBlendFactor::SourceAlpha);
-        ca.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-    }
-    if blend {
-        super::reactive_mask::declare_target(&desc);
-    } else {
-        // SAFETY: a plain descriptor property setter on a slot this descriptor declares.
-        unsafe { desc.colorAttachments().objectAtIndexedSubscript(1) }
-            .setPixelFormat(REFLECTION_FORMAT);
-    }
-
-    device
-        .newRenderPipelineStateWithDescriptor_error(&desc)
-        .map_err(|e| RenderError::ShaderCompile(format!("transparent pipeline state: {e:?}")))
+    .build(device)
 }
 
 impl MtlContext {

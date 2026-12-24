@@ -70,8 +70,10 @@ use crate::directx::pipeline::main_input_layout;
 use crate::directx::pso::{Blend, Cull, Depth, GraphicsPso, Raster};
 use crate::directx::root_constants::RootConstants;
 use crate::directx::root_sig::{RootSig, Visibility};
+use crate::directx::srv::{Srv, SrvShape};
 use crate::directx::texture::{
-    HDR_FORMAT, create_fallback_white_resource, create_hdr_resolve_target, transition_barrier,
+    HDR_FORMAT, create_fallback_white_resource, create_hdr_resolve_target, shadow_array_srv,
+    transition_barrier, write_format_srv,
 };
 use crate::shader::raymarch_source::{face_artifacts, family_artifacts};
 
@@ -661,77 +663,25 @@ fn write_raymarch_srvs(
     // shadow_map at +0. Texture2DArray<float> matching the main pass's
     // shadow SRV view dimension.
     if let Some(shadow) = shadow_resource {
-        let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-            Format: DXGI_FORMAT_R32_FLOAT,
-            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
-            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                Texture2DArray: D3D12_TEX2D_ARRAY_SRV {
-                    MostDetailedMip: 0,
-                    MipLevels: 1,
-                    FirstArraySlice: 0,
-                    ArraySize: shadow_layers,
-                    PlaneSlice: 0,
-                    ResourceMinLODClamp: 0.0,
-                },
-            },
-        };
-        // SAFETY: the view descriptor and the resource it names are live for the call, and the
-        // destination handle addresses a slot this context reserved for the view in a heap it owns.
-        unsafe { device.CreateShaderResourceView(shadow, Some(&raw const desc), slot_cpu(0)) };
+        shadow_array_srv(shadow_layers).write(device, Some(shadow), slot_cpu(0));
     }
 
     // irradiance + prefilter cubes at +1 / +2, each viewed in its own format:
     // an environment map's are RGBA32F, an atmosphere's prefiltered sky RGBA16F.
-    for (i, res) in [irradiance_resource, prefilter_resource].iter().enumerate() {
+    for (i, res) in [irradiance_resource, prefilter_resource]
+        .into_iter()
+        .enumerate()
+    {
         // SAFETY: a property query on a live resource; it only reads.
         let format = unsafe { res.GetDesc() }.Format;
-        let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-            Format: format,
-
-            ViewDimension: D3D12_SRV_DIMENSION_TEXTURECUBE,
-            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                TextureCube: D3D12_TEXCUBE_SRV {
-                    MostDetailedMip: 0,
-                    MipLevels: u32::MAX,
-                    ResourceMinLODClamp: 0.0,
-                },
-            },
-        };
-        // SAFETY: the view descriptor and the resource it names are live for the call, and the
-        // destination handle addresses a slot this context reserved for the view in a heap it owns.
-        unsafe { device.CreateShaderResourceView(*res, Some(&raw const desc), slot_cpu(1 + i)) };
+        Srv {
+            format,
+            shape: SrvShape::Cube { mips: u32::MAX },
+        }
+        .write(device, Some(res), slot_cpu(1 + i));
     }
-    // scene_color at +3, written by `write_scene_color_srv` from the
-    // caller so resize can re-point just this slot.
-}
-
-// Write the `scene_color` SRV (slot +4 of the raymarch SRV block) at
-// the supplied CPU descriptor. Split out so `resize_to` can re-point
-// the slot after recreating `hdr_resolve_copy` without rewriting any
-// of the other four descriptors.
-fn write_scene_color_srv(
-    device: &ID3D12Device,
-    scene_resource: &ID3D12Resource,
-    srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
-) {
-    let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: HDR_FORMAT,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_SRV {
-                MostDetailedMip: 0,
-                MipLevels: 1,
-                PlaneSlice: 0,
-                ResourceMinLODClamp: 0.0,
-            },
-        },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateShaderResourceView(scene_resource, Some(&raw const desc), srv_cpu) };
+    // scene_color at +3, written by the caller so resize can re-point just
+    // this slot.
 }
 
 // Write the raymarch sampler table at `base_slot`: shadow compare, cube
@@ -996,7 +946,7 @@ impl RaymarchResources {
         let scene_color_srv_cpu = D3D12_CPU_DESCRIPTOR_HANDLE {
             ptr: srv_base_cpu.ptr + 3 * srv_descriptor_size,
         };
-        write_scene_color_srv(device, &hdr_resolve_copy, scene_color_srv_cpu);
+        write_format_srv(device, &hdr_resolve_copy, scene_color_srv_cpu, HDR_FORMAT);
         write_raymarch_samplers(device, sampler_base_cpu, sampler_descriptor_size);
 
         Ok(Some(Self {
@@ -1027,7 +977,12 @@ impl RaymarchResources {
         height: u32,
     ) -> RenderResult<()> {
         self.hdr_resolve_copy = create_hdr_resolve_target(device, width.max(1), height.max(1))?;
-        write_scene_color_srv(device, &self.hdr_resolve_copy, self.scene_color_srv_cpu);
+        write_format_srv(
+            device,
+            &self.hdr_resolve_copy,
+            self.scene_color_srv_cpu,
+            HDR_FORMAT,
+        );
         Ok(())
     }
 

@@ -92,19 +92,7 @@ impl PlanetGrass {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn shape() -> PlanetShape {
-        PlanetShape {
-            center: [0.0, -50_000.0, 0.0],
-            radius: 50_000.0,
-            amplitude: 40.0,
-            feature_size: 2_000.0,
-            octaves: 8,
-            seed: 4,
-            continents: crate::environment::planet::Continents::NONE,
-            edits: None,
-        }
-    }
+    use crate::environment::planet::test_shapes::ROLLING_PLANET;
 
     #[test]
     fn visible_layers_with_density_resolve() {
@@ -117,11 +105,11 @@ mod tests {
             ..Grass::default()
         };
         assert_eq!(
-            PlanetGrass::everywhere(shape(), &[hidden.clone(), sparse.clone()]),
+            PlanetGrass::everywhere(ROLLING_PLANET, &[hidden.clone(), sparse.clone()]),
             None
         );
         let g = PlanetGrass::everywhere(
-            shape(),
+            ROLLING_PLANET,
             &[hidden, Grass::default(), sparse, Grass::default()],
         )
         .unwrap();

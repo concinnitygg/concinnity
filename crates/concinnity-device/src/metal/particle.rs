@@ -31,11 +31,10 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::ns_string;
 use objc2_metal::{
-    MTLBlendFactor, MTLBuffer, MTLCommandBuffer as _, MTLComputePassDescriptor,
-    MTLComputePipelineState, MTLDevice as _, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType,
-    MTLRenderCommandEncoder as _, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
-    MTLRenderPipelineState, MTLResourceOptions, MTLSamplerAddressMode, MTLSamplerDescriptor,
-    MTLSamplerMinMagFilter, MTLSamplerState, MTLStoreAction,
+    MTLBuffer, MTLCommandBuffer as _, MTLComputePassDescriptor, MTLComputePipelineState,
+    MTLDevice as _, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder as _,
+    MTLRenderPassDescriptor, MTLRenderPipelineState, MTLResourceOptions, MTLSamplerAddressMode,
+    MTLSamplerDescriptor, MTLSamplerMinMagFilter, MTLSamplerState, MTLStoreAction,
 };
 // GPU-free repr(C) structs; live in `core::render` so their layout tests
 // count toward coverage. Re-exported so this file's existing paths are unchanged.
@@ -46,6 +45,8 @@ use super::context::MtlContext;
 use super::dispatch::dispatch_threads;
 use super::encode::{ComputeEncode, RenderEncode};
 use super::error::allocation_failed;
+use super::pso::{Blend, RenderPso};
+use super::reactive_mask::REACTIVE_MASK_COLOR;
 use super::scoped_encoder::ScopedEncoder;
 
 // Per-emitter persistent GPU state: the particle pool, `record.max_particles`
@@ -352,25 +353,14 @@ fn render_pipeline(
 ) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
     let vert_fn = super::builtin_shaders::entry_function(device, vert, hot_reload)?;
     let frag_fn = super::builtin_shaders::entry_function(device, frag, hot_reload)?;
-    let desc = MTLRenderPipelineDescriptor::new();
-    desc.setVertexFunction(Some(&vert_fn));
-    desc.setFragmentFunction(Some(&frag_fn));
-    desc.setRasterSampleCount(1);
-    // SAFETY: plain descriptor property setters; the subscripted slots are ones this descriptor
-    // declares.
-    unsafe {
-        let ca = desc.colorAttachments().objectAtIndexedSubscript(0);
-        ca.setPixelFormat(MTLPixelFormat::RGBA16Float);
-        ca.setBlendingEnabled(true);
-        ca.setSourceRGBBlendFactor(MTLBlendFactor::SourceAlpha);
-        ca.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-        ca.setSourceAlphaBlendFactor(MTLBlendFactor::SourceAlpha);
-        ca.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+    RenderPso {
+        targets: &[
+            (MTLPixelFormat::RGBA16Float, Blend::AlphaOver),
+            REACTIVE_MASK_COLOR,
+        ],
+        ..RenderPso::new(&vert_fn, Some(&frag_fn), "particle render")
     }
-    super::reactive_mask::declare_target(&desc);
-    device
-        .newRenderPipelineStateWithDescriptor_error(&desc)
-        .map_err(|e| RenderError::ShaderCompile(format!("particle render pipeline: {e:?}")))
+    .build(device)
 }
 
 // Allocate the per-emitter GPU state for one record: a zero-initialized

@@ -32,9 +32,8 @@ use super::descriptors::TextureDesc;
 use super::dispatch::dispatch_threads;
 use super::encode::{ComputeEncode, RenderEncode};
 use super::error::allocation_failed;
-use super::post::fullscreen::{
-    FullscreenBlend, build_fullscreen_pipeline, set_fragment_sampler_range,
-};
+use super::post::fullscreen::{build_fullscreen_pipeline, set_fragment_sampler_range};
+use super::pso::Blend;
 use super::scoped_encoder::ScopedEncoder;
 
 // The volumetric-fog passes of a world that declares a `VolumetricFog`: the
@@ -166,7 +165,7 @@ pub(super) fn build_fog_pipelines(
             device,
             &FOG_FRAG,
             MTLPixelFormat::RGBA16Float,
-            FullscreenBlend::PremultipliedOver,
+            Blend::PremultipliedOver,
             hot_reload,
         )?,
         froxel: compute_pipeline(device, &FOG_FROXEL, hot_reload)?,

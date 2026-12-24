@@ -19,15 +19,15 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::ns_string;
 use objc2_metal::{
-    MTLBlendFactor, MTLCommandBuffer as _, MTLDevice as _, MTLIndexType, MTLLoadAction,
-    MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder as _, MTLRenderPassDescriptor,
-    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLStoreAction, MTLVertexFormat,
-    MTLVertexStepFunction,
+    MTLCommandBuffer as _, MTLIndexType, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType,
+    MTLRenderCommandEncoder as _, MTLRenderPassDescriptor, MTLRenderPipelineState, MTLStoreAction,
+    MTLVertexFormat, MTLVertexStepFunction,
 };
 
 use super::context::MtlContext;
 use super::descriptors::{VertexAttr, VertexLayout, vertex_descriptor};
 use super::encode::RenderEncode;
+use super::pso::{Blend, RenderPso};
 use super::scoped_encoder::ScopedEncoder;
 
 // The projected-decal pass, built at init with authored decals or on the first
@@ -187,30 +187,16 @@ pub(super) fn build_decal_pipeline(
         }],
     );
 
-    let desc = MTLRenderPipelineDescriptor::new();
-    desc.setVertexDescriptor(Some(&vert_desc));
-    desc.setVertexFunction(Some(&vert_fn));
-    desc.setFragmentFunction(Some(&frag_fn));
-    desc.setRasterSampleCount(1);
-    // SAFETY: plain descriptor property setters; the subscripted slots are ones this descriptor
-    // declares.
-    unsafe {
-        let ca = desc.colorAttachments().objectAtIndexedSubscript(0);
-        ca.setPixelFormat(MTLPixelFormat::RGBA16Float);
-        // Standard premultiplied-style over blend; the fragment writes the
-        // sampled texture x tint with its own alpha as the blend weight.
-        ca.setBlendingEnabled(true);
-        ca.setSourceRGBBlendFactor(MTLBlendFactor::SourceAlpha);
-        ca.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-        ca.setSourceAlphaBlendFactor(MTLBlendFactor::SourceAlpha);
-        ca.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+    // The fragment writes the sampled texture x tint with its own alpha as the
+    // blend weight. No depth attachment on this pass; depth testing happens
+    // analytically in the fragment via the unit-box bounds check against
+    // reconstructed world.
+    RenderPso {
+        vertex_layout: Some(&vert_desc),
+        targets: &[(MTLPixelFormat::RGBA16Float, Blend::AlphaOver)],
+        ..RenderPso::new(&vert_fn, Some(&frag_fn), "decal")
     }
-    // No depth attachment on this pass; depth testing happens analytically in
-    // the fragment via the unit-box bounds check against reconstructed world.
-
-    device
-        .newRenderPipelineStateWithDescriptor_error(&desc)
-        .map_err(|e| RenderError::ShaderCompile(format!("decal pipeline state: {e:?}")))
+    .build(device)
 }
 
 impl DecalPass for MtlContext {

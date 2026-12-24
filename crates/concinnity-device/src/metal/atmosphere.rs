@@ -44,13 +44,12 @@ use super::dispatch::{dispatch_groups, dispatch_threads};
 use super::encode::{ComputeEncode, RenderEncode};
 use super::error::allocation_failed;
 use super::pipeline_env::MtlPipelineEnv;
-use super::post::fullscreen::{
-    FullscreenBlend, build_fullscreen_pipeline, set_fragment_sampler_range,
-};
+use super::post::fullscreen::{build_fullscreen_pipeline, set_fragment_sampler_range};
 use super::probe_prefilter::{
     PROBE_CUBE_FORMAT, PrefilterGpu, ProbePrefilterPipelines, create_capture_cube, encode_ggx_mip,
     encode_pyramid,
 };
+use super::pso::Blend;
 use super::scoped_encoder::ScopedEncoder;
 
 // The format every table and the irradiance cube are stored in.
@@ -146,7 +145,7 @@ fn build_atmosphere_pipelines(
             device,
             &AERIAL_PERSPECTIVE_FRAG,
             MTLPixelFormat::RGBA16Float,
-            FullscreenBlend::PremultipliedOver,
+            Blend::PremultipliedOver,
             hot_reload,
         )?,
         prefilter: ProbePrefilterPipelines::new(device, hot_reload)?,

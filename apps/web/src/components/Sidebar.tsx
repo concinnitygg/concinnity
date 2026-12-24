@@ -4,6 +4,7 @@
 // where it is while the sidebar comes and goes, and has the dot while the cog is
 // out of sight.
 
+import logo from "../../../../assets/logo-small.svg";
 import { useRouter } from "../router";
 import { namedAgent, type AgentStatus } from "../state/agent";
 import type { App } from "../state/apps";
@@ -72,7 +73,7 @@ export function Sidebar({
         }}
       >
         <a className="brand" href={HOME} aria-label="Concinnity, home">
-          <img src="/favicon.svg" alt="" width={22} height={22} />
+          <img src={logo} alt="" width={22} height={22} />
           <span>Concinnity</span>
         </a>
         {app ? (

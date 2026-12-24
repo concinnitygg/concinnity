@@ -30,6 +30,7 @@ use windows::core::PCSTR;
 use crate::directx::descriptor_slot::SrvSlot;
 use crate::directx::error::map_hresult;
 use crate::directx::graph_exec::GraphFrameParams;
+use crate::directx::srv::Srv;
 use crate::directx::texture::transition_barrier;
 use crate::upscale_sdk::{
     ResolvedBackend, SdkLibrary, UpscaleCamera, UpscaleExtent, UpscaleRequest,
@@ -183,19 +184,6 @@ impl UpscaleOutput {
                 },
             },
         };
-        let srv = D3D12_SHADER_RESOURCE_VIEW_DESC {
-            Format: UPSCALE_OUTPUT_FORMAT,
-            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                Texture2D: D3D12_TEX2D_SRV {
-                    MostDetailedMip: 0,
-                    MipLevels: 1,
-                    PlaneSlice: 0,
-                    ResourceMinLODClamp: 0.0,
-                },
-            },
-        };
         // SAFETY: `uav` and the resource it names are live for the call, and `uav_cpu` addresses a
         // slot init reserved for this view in a heap it owns.
         unsafe {
@@ -206,11 +194,7 @@ impl UpscaleOutput {
                 descriptors.uav_cpu,
             );
         }
-        // SAFETY: `srv` and the resource it names are live for the call, and `srv_cpu` addresses a
-        // slot init reserved for this view in a heap it owns.
-        unsafe {
-            device.CreateShaderResourceView(&resource, Some(&raw const srv), descriptors.srv_cpu);
-        }
+        Srv::flat(UPSCALE_OUTPUT_FORMAT).write(device, Some(&resource), descriptors.srv_cpu);
         Ok(Self {
             resource,
             descriptors,

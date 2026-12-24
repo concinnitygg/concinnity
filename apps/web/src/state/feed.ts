@@ -12,6 +12,7 @@
 import { foldRuns, type RunView, type Runs } from "./agent";
 import type { ExportView } from "./export";
 import type { Folder } from "./folders";
+import type { LogEntry, StatusLine } from "./status";
 
 export interface LoggedError {
   key: string;
@@ -73,28 +74,6 @@ export type EventBody =
   | ({ kind: "status" } & Omit<StatusLine, "seq">)
   | { kind: "export"; export: ExportView | null }
   | ({ kind: "agent" } & RunView);
-
-export interface LogEntry {
-  seq: number;
-  level: string;
-  target: string;
-  message: string;
-  at: number;
-}
-
-// Where a long task stands.
-export type StatusState = "running" | "done" | "failed";
-
-// One status line of a long task. Every line of one task shares its `run`.
-export interface StatusLine {
-  seq: number;
-  run: number;
-  line: string;
-  // How much of the task is done, from 0 to 1, when it can say.
-  progress: number | null;
-  state: StatusState;
-  at: number;
-}
 
 // What the page reads itself, beside the feed.
 export type Known = "session" | "settings" | "projects" | "export";

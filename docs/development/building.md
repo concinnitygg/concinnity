@@ -267,9 +267,9 @@ and ends with a summary:
 | `web`     | `pnpm install --frozen-lockfile` then `pnpm run check`, when needed (below) |
 
 `deny` runs when a third-party crate in `Cargo.lock` or `deny.toml` changed,
-and `web` when anything under `apps/`, `package.json`, `pnpm-lock.yaml` or
-`pnpm-workspace.yaml` changed, both compared with the merge base of
-`origin/main` (`--base` picks another).
+and `web` when anything under `apps/` or `assets/`, `package.json`,
+`pnpm-lock.yaml` or `pnpm-workspace.yaml` changed, both compared with the merge
+base of `origin/main` (`--base` picks another).
 `--all` runs every step whatever changed, `--skip <step>` leaves one out, and
 naming steps (`cargo xtask ci clippy test`) runs just those.
 

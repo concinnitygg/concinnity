@@ -241,6 +241,7 @@ fn capsule(ray: Ray, half_height: f32, radius: f32) -> Option<RayImpact> {
 mod tests {
     use super::*;
     use crate::simulation::physics::sim::math::Quat;
+    use crate::simulation::physics::sim::test_poses::pose_at;
     use concinnity_core::math::{cos, sin};
 
     const BALL: ColliderShape = ColliderShape::Ball { radius: 0.5 };
@@ -256,13 +257,6 @@ mod tests {
         Ray {
             origin,
             direction: direction.normalize_or(Vec3::X),
-        }
-    }
-
-    fn at(position: Vec3) -> Pose {
-        Pose {
-            position,
-            rotation: Quat::IDENTITY,
         }
     }
 
@@ -282,7 +276,7 @@ mod tests {
         let hit = cast(
             ray(vec3(0.0, 5.0, 0.0), -Vec3::Y),
             &BALL,
-            at(Vec3::ZERO),
+            pose_at(Vec3::ZERO),
             100.0,
         )
         .expect("a hit");
@@ -301,7 +295,7 @@ mod tests {
             let hit = cast(
                 ray(direction * -5.0, direction),
                 &CUBE,
-                at(Vec3::ZERO),
+                pose_at(Vec3::ZERO),
                 100.0,
             )
             .expect("a hit");
@@ -318,7 +312,7 @@ mod tests {
         let barrel = cast(
             ray(vec3(5.0, 0.0, 0.0), -Vec3::X),
             &CAPSULE,
-            at(Vec3::ZERO),
+            pose_at(Vec3::ZERO),
             100.0,
         )
         .expect("a hit");
@@ -328,7 +322,7 @@ mod tests {
         let cap = cast(
             ray(vec3(0.0, 5.0, 0.0), -Vec3::Y),
             &CAPSULE,
-            at(Vec3::ZERO),
+            pose_at(Vec3::ZERO),
             100.0,
         )
         .expect("a hit");
@@ -342,7 +336,8 @@ mod tests {
     fn a_ray_crossing_a_capsules_barrel_line_above_it_meets_the_cap() {
         let origin = vec3(5.0, 1.15, 0.0);
         let direction = vec3(-1.0, -0.02, 0.0);
-        let hit = cast(ray(origin, direction), &CAPSULE, at(Vec3::ZERO), 100.0).expect("a hit");
+        let hit =
+            cast(ray(origin, direction), &CAPSULE, pose_at(Vec3::ZERO), 100.0).expect("a hit");
         let point = origin + direction.normalize_or(Vec3::X) * hit.distance;
         assert!(point.y > 1.0, "the cap, not the barrel: {point:?}");
         let from_cap = (point - vec3(0.0, 1.0, 0.0)).length();
@@ -356,7 +351,7 @@ mod tests {
                 cast(
                     ray(vec3(0.0, 5.0, 0.0), Vec3::Y),
                     &shape,
-                    at(Vec3::ZERO),
+                    pose_at(Vec3::ZERO),
                     100.0
                 )
                 .is_none(),
@@ -372,7 +367,7 @@ mod tests {
                 cast(
                     ray(vec3(9.0, 5.0, 0.0), -Vec3::Y),
                     &shape,
-                    at(Vec3::ZERO),
+                    pose_at(Vec3::ZERO),
                     100.0
                 )
                 .is_none(),
@@ -389,7 +384,7 @@ mod tests {
             let hit = cast(
                 ray(vec3(0.0, 0.05, 0.0), -Vec3::Y),
                 &shape,
-                at(Vec3::ZERO),
+                pose_at(Vec3::ZERO),
                 100.0,
             )
             .expect("a hit");
@@ -406,7 +401,7 @@ mod tests {
             let tangent = cast(
                 ray(vec3(0.5, 5.0, 0.0), -Vec3::Y),
                 &shape,
-                at(Vec3::ZERO),
+                pose_at(Vec3::ZERO),
                 100.0,
             );
             if let Some(hit) = tangent {
@@ -424,8 +419,8 @@ mod tests {
     fn the_distance_limit_is_inclusive_at_its_boundary() {
         let origin = vec3(0.0, 5.0, 0.0);
         // The sphere's near surface is exactly 4.5 away.
-        assert!(cast(ray(origin, -Vec3::Y), &BALL, at(Vec3::ZERO), 4.5).is_some());
-        assert!(cast(ray(origin, -Vec3::Y), &BALL, at(Vec3::ZERO), 4.4).is_none());
+        assert!(cast(ray(origin, -Vec3::Y), &BALL, pose_at(Vec3::ZERO), 4.5).is_some());
+        assert!(cast(ray(origin, -Vec3::Y), &BALL, pose_at(Vec3::ZERO), 4.4).is_none());
     }
 
     // An oriented box is the same slab test in its own frame, and the normal
@@ -465,7 +460,7 @@ mod tests {
         let hit = cast(
             ray(vec3(10.0, 3.0, -2.0), -Vec3::Y),
             &BALL,
-            at(vec3(10.0, 0.0, -2.0)),
+            pose_at(vec3(10.0, 0.0, -2.0)),
             100.0,
         )
         .expect("a hit");
@@ -500,7 +495,7 @@ mod tests {
             let origin = vec3(cos(angle) * 6.0, sin(angle) * 6.0, -4.0);
             let direction = vec3(2.0, -1.0, 0.5) - origin;
             let r = ray(origin, direction);
-            let hit = cast(r, &shape, at(vec3(2.0, -1.0, 0.5)), 100.0);
+            let hit = cast(r, &shape, pose_at(vec3(2.0, -1.0, 0.5)), 100.0);
             if hit.is_some() {
                 assert!(
                     BoundsProbe::new(r).reaches(bounds, 100.0),

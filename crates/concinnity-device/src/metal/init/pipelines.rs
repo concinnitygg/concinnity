@@ -12,8 +12,7 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
     MTLArgumentBuffersTier, MTLArgumentEncoder, MTLDevice, MTLFunction, MTLPixelFormat,
-    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLVertexDescriptor, MTLVertexFormat,
-    MTLVertexStepFunction,
+    MTLRenderPipelineState, MTLVertexDescriptor, MTLVertexFormat, MTLVertexStepFunction,
 };
 
 pub(crate) use crate::metal::bucket_pipelines::{
@@ -22,6 +21,7 @@ pub(crate) use crate::metal::bucket_pipelines::{
 use crate::metal::context::{BINDLESS_SAMPLER_ARG_BUFFER_INDEX, BINDLESS_TEXTURE_ARG_BUFFER_INDEX};
 use crate::metal::descriptors::{VertexAttr, VertexLayout, vertex_descriptor};
 use crate::metal::error::allocation_failed;
+use crate::metal::pso::{Blend, RenderPso};
 
 // Describes the per-vertex buffer layout so Metal can map [[stage_in]]:
 //   buffer(1): interleaved [float3 pos, float3 normal, float3 tangent, float3 color, float2 uv]
@@ -78,25 +78,15 @@ pub(crate) fn build_main_pipeline(
     frag_fn: &ProtocolObject<dyn MTLFunction>,
     sample_count: u32,
 ) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-    let pipeline_desc = MTLRenderPipelineDescriptor::new();
-    pipeline_desc.setVertexDescriptor(Some(vert_desc));
-    pipeline_desc.setVertexFunction(Some(vert_fn));
-    pipeline_desc.setFragmentFunction(Some(frag_fn));
-    pipeline_desc.setRasterSampleCount(sample_count as usize);
-    // SAFETY: plain descriptor property setters; the subscripted slots are ones this descriptor
-    // declares.
-    unsafe {
-        pipeline_desc
-            .colorAttachments()
-            .objectAtIndexedSubscript(0)
-            .setPixelFormat(MTLPixelFormat::RGBA16Float);
+    RenderPso {
+        vertex_layout: Some(vert_desc),
+        samples: sample_count,
+        targets: &[(MTLPixelFormat::RGBA16Float, Blend::Opaque)],
+        depth: Some(MTLPixelFormat::Depth32Float),
+        indirect: true,
+        ..RenderPso::new(vert_fn, Some(frag_fn), "main")
     }
-    pipeline_desc.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
-    pipeline_desc.setSupportIndirectCommandBuffers(true);
-
-    device
-        .newRenderPipelineStateWithDescriptor_error(&pipeline_desc)
-        .map_err(|e| RenderError::ShaderCompile(format!("main pipeline state: {e:?}")))
+    .build(device)
 }
 
 // Fail unless the device and fragment support the bindless main pass:
@@ -176,13 +166,11 @@ pub(crate) fn build_shadow_bindless_pipeline(
         &super::super::builtin_shaders::SHADOW_VERT_BINDLESS,
         hot_reload,
     )?;
-    let shadow_pipeline_desc = MTLRenderPipelineDescriptor::new();
-    shadow_pipeline_desc.setVertexDescriptor(Some(vert_desc));
-    shadow_pipeline_desc.setVertexFunction(Some(&shadow_fn));
-    shadow_pipeline_desc.setRasterSampleCount(1);
-    shadow_pipeline_desc.setDepthAttachmentPixelFormat(depth_format);
-    shadow_pipeline_desc.setSupportIndirectCommandBuffers(true);
-    device
-        .newRenderPipelineStateWithDescriptor_error(&shadow_pipeline_desc)
-        .map_err(|e| RenderError::ShaderCompile(format!("shadow bindless pipeline state: {e:?}")))
+    RenderPso {
+        vertex_layout: Some(vert_desc),
+        depth: Some(depth_format),
+        indirect: true,
+        ..RenderPso::new(&shadow_fn, None, "shadow bindless")
+    }
+    .build(device)
 }

@@ -142,6 +142,7 @@ impl HorizonOccluder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::environment::planet::test_shapes::ROLLING_PLANET;
     use crate::environment::planet::{Continents, LocalFrame};
 
     const R: f64 = 50_000.0;
@@ -228,14 +229,8 @@ mod tests {
     #[test]
     fn a_planet_s_horizon_is_its_lowest_ground() {
         let shape = PlanetShape {
-            center: CENTER,
-            radius: R,
-            amplitude: 40.0,
-            feature_size: 2_000.0,
-            octaves: 8,
-            seed: 4,
             continents: Continents::new(R, 4, 20_000.0, 0.4, 60.0, 60.0),
-            edits: None,
+            ..ROLLING_PLANET
         };
         let eye = [0.0, 2.0, 0.0];
         let past = round(1_000.0 / R, 0.0);

@@ -46,8 +46,8 @@ cargo xtask ci --base origin/<base>
 It runs the checks CI runs, in order, stops at the first failure and ends
 with a summary of what ran and what it skipped. It runs `cargo deny` only when
 a third-party crate in `Cargo.lock` or `deny.toml` changed, and the web app
-checks only when `apps/` or a root pnpm file changed, both compared with the
-base. `--all` runs every step whatever changed.
+checks only when `apps/`, `assets/` or a root pnpm file changed, both compared
+with the base. `--all` runs every step whatever changed.
 [Building](../../../docs/development/building.md#before-a-change-is-done)
 lists the steps and where CI runs each.
 

@@ -37,10 +37,9 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::{NSString, ns_string};
 use objc2_metal::{
-    MTLBlendFactor, MTLBlendOperation, MTLBlitCommandEncoder as _, MTLBuffer,
-    MTLCommandBuffer as _, MTLCommandEncoder as _, MTLCullMode, MTLDevice, MTLIndexType,
-    MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder as _,
-    MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
+    MTLBlitCommandEncoder as _, MTLBuffer, MTLCommandBuffer as _, MTLCommandEncoder as _,
+    MTLCullMode, MTLDevice, MTLIndexType, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType,
+    MTLRenderCommandEncoder as _, MTLRenderPassDescriptor, MTLRenderPipelineState,
     MTLResourceOptions, MTLStoreAction, MTLVertexFormat, MTLVertexStepFunction,
 };
 // One declaration for all three backends, in `core::render::uniforms`.
@@ -54,6 +53,8 @@ use super::context::MtlContext;
 use super::descriptors::{VertexAttr, VertexLayout, vertex_descriptor};
 use super::encode::RenderEncode;
 use super::error::allocation_failed;
+use super::post::gbuffer::GBUFFER_TARGETS;
+use super::pso::{Blend, RenderPso};
 use super::scoped_encoder::ScopedEncoder;
 
 mod swap;
@@ -201,259 +202,112 @@ fn entry_function(
     super::msl_cache::cooked_function(device, &msl, entry, &format!("SdfVolume '{asset_label}'"))
 }
 
-// Build a per-volume raymarch pipeline for `faces`. `asset_label` names the
+// What builds one volume's pipelines: its compiled field, and the name of its
 // SdfVolume in errors.
-pub(in crate::metal) fn build_raymarch_pipeline(
-    device: &ProtocolObject<dyn MTLDevice>,
-    programs: &SdfPrograms,
-    faces: ProxyFaces,
+#[derive(Clone, Copy)]
+struct VolumeBuild<'a> {
+    device: &'a ProtocolObject<dyn MTLDevice>,
+    programs: &'a SdfPrograms,
     hot_reload: bool,
-    asset_label: &str,
-) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-    let entry = |name| {
-        entry_function(
-            device,
-            programs,
-            Family::Surface,
-            name,
-            hot_reload,
-            asset_label,
-        )
-    };
-    let vert_fn = entry("raymarch_vertex")?;
-    let frag_fn = entry(face_fragment(faces, Family::Surface)?)?;
-
-    // The proxy cube is stored as the engine's 56-byte `Vertex`, but the
-    // shared vertex entry reads position alone, so the descriptor declares that
-    // one attribute and strides over the rest.
-    let vert_desc = vertex_descriptor(
-        &[VertexAttr {
-            index: 0,
-            format: MTLVertexFormat::Float3,
-            offset: 0,
-            buffer_index: RAYMARCH_VERTEX_BUFFER,
-        }],
-        &[VertexLayout {
-            buffer_index: RAYMARCH_VERTEX_BUFFER,
-            stride: size_of::<Vertex>(),
-            step: MTLVertexStepFunction::PerVertex,
-        }],
-    );
-
-    let desc = MTLRenderPipelineDescriptor::new();
-    desc.setVertexDescriptor(Some(&vert_desc));
-    desc.setVertexFunction(Some(&vert_fn));
-    desc.setFragmentFunction(Some(&frag_fn));
-    desc.setRasterSampleCount(1);
-    // SAFETY: plain descriptor property setters; attachment 0 is the only color attachment this
-    // pipeline declares.
-    unsafe {
-        let ca = desc.colorAttachments().objectAtIndexedSubscript(0);
-        ca.setPixelFormat(MTLPixelFormat::RGBA16Float);
-        // This variant writes opaque color (the surface is opaque);
-        // blending off keeps the per-pixel cost low. Volumetric
-        // raymarching is the case that needs blend.
-        ca.setBlendingEnabled(false);
-    }
-    // The fragment writes conservative depth into the bound
-    // `depth_resolve` attachment so downstream passes that sample it
-    // see raymarched-surface depth. Pipeline must declare the same
-    // depth format the attachment uses.
-    desc.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
-
-    device
-        .newRenderPipelineStateWithDescriptor_error(&desc)
-        .map_err(|e| {
-            RenderError::ShaderCompile(format!(
-                "raymarch pipeline state for SdfVolume '{asset_label}': {e:?}"
-            ))
-        })
+    asset_label: &'a str,
 }
 
-// Build a per-volume depth-only shadow pipeline matching the CSM's
-// `Depth32Float` map.
-pub(in crate::metal) fn build_raymarch_shadow_pipeline(
-    device: &ProtocolObject<dyn MTLDevice>,
-    programs: &SdfPrograms,
-    hot_reload: bool,
-    asset_label: &str,
-) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-    let entry = |name| {
-        entry_function(
-            device,
-            programs,
-            Family::Shadow,
-            name,
-            hot_reload,
-            asset_label,
-        )
-    };
-    let vert_fn = entry("raymarch_shadow_vertex")?;
-    let frag_fn = entry("raymarch_shadow_fragment")?;
+impl VolumeBuild<'_> {
+    // The pipeline of `family`'s two entries over the proxy cube, into `targets`
+    // and the scene's depth format.
+    fn pipeline(
+        &self,
+        family: Family,
+        (vertex, fragment): (&str, &str),
+        targets: &[(MTLPixelFormat, Blend)],
+    ) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
+        let entry = |name| {
+            entry_function(
+                self.device,
+                self.programs,
+                family,
+                name,
+                self.hot_reload,
+                self.asset_label,
+            )
+        };
+        let vert_fn = entry(vertex)?;
+        let frag_fn = entry(fragment)?;
 
-    // Same proxy-cube vertex layout as the main pass.
-    let vert_desc = vertex_descriptor(
-        &[VertexAttr {
-            index: 0,
-            format: MTLVertexFormat::Float3,
-            offset: 0,
-            buffer_index: RAYMARCH_VERTEX_BUFFER,
-        }],
-        &[VertexLayout {
-            buffer_index: RAYMARCH_VERTEX_BUFFER,
-            stride: size_of::<Vertex>(),
-            step: MTLVertexStepFunction::PerVertex,
-        }],
-    );
-
-    let desc = MTLRenderPipelineDescriptor::new();
-    desc.setVertexDescriptor(Some(&vert_desc));
-    desc.setVertexFunction(Some(&vert_fn));
-    desc.setFragmentFunction(Some(&frag_fn));
-    // Shadow map is single-sample; no color attachment is bound in the
-    // shadow pass (depth-only). Only the depth format is declared.
-    desc.setRasterSampleCount(1);
-    desc.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
-
-    device
-        .newRenderPipelineStateWithDescriptor_error(&desc)
-        .map_err(|e| {
-            RenderError::ShaderCompile(format!(
-                "raymarch shadow pipeline state for SdfVolume '{asset_label}': {e:?}"
-            ))
-        })
-}
-
-// Compile a per-volume volumetric raymarching pipeline: alpha blended, no depth
-// write. The field provides `sampleVolume(p, params, time)` returning density,
-// scattering and emission rather than `map` and `shade`.
-pub(in crate::metal) fn build_raymarch_volumetric_pipeline(
-    device: &ProtocolObject<dyn MTLDevice>,
-    programs: &SdfPrograms,
-    hot_reload: bool,
-    asset_label: &str,
-) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-    let entry = |name| {
-        entry_function(
-            device,
-            programs,
-            Family::Volumetric,
-            name,
-            hot_reload,
-            asset_label,
-        )
-    };
-    let vert_fn = entry("raymarch_volumetric_vertex")?;
-    let frag_fn = entry("raymarch_volumetric_fragment")?;
-
-    // Same proxy-cube vertex layout as the main pass.
-    let vert_desc = vertex_descriptor(
-        &[VertexAttr {
-            index: 0,
-            format: MTLVertexFormat::Float3,
-            offset: 0,
-            buffer_index: RAYMARCH_VERTEX_BUFFER,
-        }],
-        &[VertexLayout {
-            buffer_index: RAYMARCH_VERTEX_BUFFER,
-            stride: size_of::<Vertex>(),
-            step: MTLVertexStepFunction::PerVertex,
-        }],
-    );
-
-    let desc = MTLRenderPipelineDescriptor::new();
-    desc.setVertexDescriptor(Some(&vert_desc));
-    desc.setVertexFunction(Some(&vert_fn));
-    desc.setFragmentFunction(Some(&frag_fn));
-    desc.setRasterSampleCount(1);
-    // SAFETY: plain descriptor property setters; attachment 0 is the only color attachment this
-    // pipeline declares.
-    unsafe {
-        let ca = desc.colorAttachments().objectAtIndexedSubscript(0);
-        ca.setPixelFormat(MTLPixelFormat::RGBA16Float);
-        // Volumetrics alpha-blend over the scene: output is translucent
-        // so we use SRC_ALPHA / ONE_MINUS_SRC_ALPHA at the blend level.
-        ca.setBlendingEnabled(true);
-        ca.setSourceRGBBlendFactor(MTLBlendFactor::SourceAlpha);
-        ca.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-        ca.setRgbBlendOperation(MTLBlendOperation::Add);
-        ca.setSourceAlphaBlendFactor(MTLBlendFactor::One);
-        ca.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-        ca.setAlphaBlendOperation(MTLBlendOperation::Add);
-    }
-    // No depth write for volumetrics: they're translucent and don't update depth.
-    // Depth test is still enabled to early-out against rasterized geometry.
-    desc.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
-
-    device
-        .newRenderPipelineStateWithDescriptor_error(&desc)
-        .map_err(|e| {
-            RenderError::ShaderCompile(format!(
-                "raymarch volumetric pipeline state for SdfVolume '{asset_label}': {e:?}"
-            ))
-        })
-}
-
-// Compile a surface volume's G-buffer pre-pass pipeline for `faces`: the
-// pre-pass's three color targets and its single-sample depth, no blending.
-pub(in crate::metal) fn build_raymarch_prepass_pipeline(
-    device: &ProtocolObject<dyn MTLDevice>,
-    programs: &SdfPrograms,
-    faces: ProxyFaces,
-    hot_reload: bool,
-    asset_label: &str,
-) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
-    let entry = |name| {
-        entry_function(
-            device,
-            programs,
-            Family::Prepass,
-            name,
-            hot_reload,
-            asset_label,
-        )
-    };
-    let vert_fn = entry("raymarch_prepass_vertex")?;
-    let frag_fn = entry(face_fragment(faces, Family::Prepass)?)?;
-
-    let vert_desc = vertex_descriptor(
-        &[VertexAttr {
-            index: 0,
-            format: MTLVertexFormat::Float3,
-            offset: 0,
-            buffer_index: RAYMARCH_VERTEX_BUFFER,
-        }],
-        &[VertexLayout {
-            buffer_index: RAYMARCH_VERTEX_BUFFER,
-            stride: size_of::<Vertex>(),
-            step: MTLVertexStepFunction::PerVertex,
-        }],
-    );
-
-    let desc = MTLRenderPipelineDescriptor::new();
-    desc.setVertexDescriptor(Some(&vert_desc));
-    desc.setVertexFunction(Some(&vert_fn));
-    desc.setFragmentFunction(Some(&frag_fn));
-    desc.setRasterSampleCount(1);
-    // SAFETY: plain descriptor property setters; the subscripted slots are the
-    // pre-pass's three color targets.
-    unsafe {
-        let targets = desc.colorAttachments();
-        for (i, format) in super::post::gbuffer::GBUFFER_FORMATS.iter().enumerate() {
-            let target = targets.objectAtIndexedSubscript(i);
-            target.setPixelFormat(*format);
-            target.setBlendingEnabled(false);
+        // The proxy cube is stored as the engine's 56-byte `Vertex`, but the
+        // shared vertex entry reads position alone, so the descriptor declares that
+        // one attribute and strides over the rest.
+        let vert_desc = vertex_descriptor(
+            &[VertexAttr {
+                index: 0,
+                format: MTLVertexFormat::Float3,
+                offset: 0,
+                buffer_index: RAYMARCH_VERTEX_BUFFER,
+            }],
+            &[VertexLayout {
+                buffer_index: RAYMARCH_VERTEX_BUFFER,
+                stride: size_of::<Vertex>(),
+                step: MTLVertexStepFunction::PerVertex,
+            }],
+        );
+        let label = format!("{fragment} of SdfVolume '{}'", self.asset_label);
+        RenderPso {
+            vertex_layout: Some(&vert_desc),
+            targets,
+            depth: Some(MTLPixelFormat::Depth32Float),
+            ..RenderPso::new(&vert_fn, Some(&frag_fn), &label)
         }
+        .build(self.device)
     }
-    desc.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
 
-    device
-        .newRenderPipelineStateWithDescriptor_error(&desc)
-        .map_err(|e| {
-            RenderError::ShaderCompile(format!(
-                "raymarch pre-pass pipeline state for SdfVolume '{asset_label}': {e:?}"
-            ))
-        })
+    // An opaque surface drawn by `faces`. The fragment writes conservative depth
+    // into the bound `depth_resolve` attachment so downstream passes that sample
+    // it see raymarched-surface depth.
+    fn surface(
+        &self,
+        faces: ProxyFaces,
+    ) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
+        self.pipeline(
+            Family::Surface,
+            ("raymarch_vertex", face_fragment(faces, Family::Surface)?),
+            &[(MTLPixelFormat::RGBA16Float, Blend::Opaque)],
+        )
+    }
+
+    // A medium blended over the scene. The field provides
+    // `sampleVolume(p, params, time)` returning density, scattering and emission
+    // rather than `map` and `shade`.
+    fn medium(&self) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
+        self.pipeline(
+            Family::Volumetric,
+            ("raymarch_volumetric_vertex", "raymarch_volumetric_fragment"),
+            &[(MTLPixelFormat::RGBA16Float, Blend::CoverageOver)],
+        )
+    }
+
+    // A surface's depth-only draw into the cascades' `Depth32Float` map.
+    fn shadow(&self) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
+        self.pipeline(
+            Family::Shadow,
+            ("raymarch_shadow_vertex", "raymarch_shadow_fragment"),
+            &[],
+        )
+    }
+
+    // A surface's G-buffer pre-pass draw by `faces`.
+    fn prepass(
+        &self,
+        faces: ProxyFaces,
+    ) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
+        self.pipeline(
+            Family::Prepass,
+            (
+                "raymarch_prepass_vertex",
+                face_fragment(faces, Family::Prepass)?,
+            ),
+            &GBUFFER_TARGETS,
+        )
+    }
 }
 
 // The fragment entry `family` draws `faces` with.
@@ -483,37 +337,30 @@ pub(in crate::metal) fn build_volume_pipelines(
     hot_reload: bool,
     asset_label: &str,
 ) -> RenderResult<VolumePipelines> {
+    let build = VolumeBuild {
+        device,
+        programs,
+        hot_reload,
+        asset_label,
+    };
     // A medium is integrated rather than surfaced, so it builds the blended
     // pipeline and nothing else: its field defines `sampleVolume` and no
     // `map`, which the surface entries would fail to link against.
-    let surface = |faces| build_raymarch_pipeline(device, programs, faces, hot_reload, asset_label);
-    let prepass =
-        |faces| build_raymarch_prepass_pipeline(device, programs, faces, hot_reload, asset_label);
     let (pipeline, front_pipeline) = if flags.volumetric {
-        let medium = build_raymarch_volumetric_pipeline(device, programs, hot_reload, asset_label)?;
-        (medium, None)
+        (build.medium()?, None)
     } else {
         (
-            surface(ProxyFaces::Back)?,
-            Some(surface(ProxyFaces::Front)?),
+            build.surface(ProxyFaces::Back)?,
+            Some(build.surface(ProxyFaces::Front)?),
         )
     };
-    let shadow_pipeline = if flags.casts() {
-        Some(build_raymarch_shadow_pipeline(
-            device,
-            programs,
-            hot_reload,
-            asset_label,
-        )?)
-    } else {
-        None
-    };
+    let shadow_pipeline = flags.casts().then(|| build.shadow()).transpose()?;
     let prepass_pipelines = if flags.volumetric {
         None
     } else {
         Some(FacePipelines {
-            front: prepass(ProxyFaces::Front)?,
-            back: prepass(ProxyFaces::Back)?,
+            front: build.prepass(ProxyFaces::Front)?,
+            back: build.prepass(ProxyFaces::Back)?,
         })
     };
     Ok(VolumePipelines {

@@ -15,8 +15,9 @@ use windows::core::Interface;
 use super::allocator::{DeviceAllocator, PooledBuffer, PooledTexture};
 use super::com;
 use super::error::map_hresult;
-use crate::directx::depth::{optimized_clear, optimized_clear_of};
+use crate::directx::depth::{DepthTarget, optimized_clear, optimized_clear_of};
 use crate::directx::descriptor_slot::SrvSlot;
+use crate::directx::srv::{Srv, SrvShape};
 
 // GPU resource handle
 
@@ -542,21 +543,14 @@ pub(super) fn write_texture_srv(
 ) {
     // SAFETY: a property query on a live COM object; it only reads.
     let desc = unsafe { resource.GetDesc() };
-    let mip_levels = u32::from(desc.MipLevels);
-    let srv_desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: desc.Format,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_SRV {
-                MipLevels: mip_levels,
-                ..Default::default()
-            },
+    Srv {
+        format: desc.Format,
+        shape: SrvShape::Flat {
+            first_mip: 0,
+            mips: u32::from(desc.MipLevels),
         },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateShaderResourceView(resource, Some(&raw const srv_desc), srv_cpu) };
+    }
+    .write(device, Some(resource), srv_cpu);
 }
 
 // Upload RGBA pixel data to a GPU-local RGBA8_UNORM texture and write its SRV
@@ -696,24 +690,7 @@ pub(super) fn create_fallback_shadow_array(
         unsafe { cmd.ResourceBarrier(&[barrier]) };
     })?;
 
-    let srv_desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: DXGI_FORMAT_R32_FLOAT,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2DArray: D3D12_TEX2D_ARRAY_SRV {
-                MostDetailedMip: 0,
-                MipLevels: 1,
-                FirstArraySlice: 0,
-                ArraySize: 1,
-                PlaneSlice: 0,
-                ResourceMinLODClamp: 0.0,
-            },
-        },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateShaderResourceView(&texture, Some(&raw const srv_desc), srv_cpu) };
+    shadow_array_srv(1).write(device, Some(&texture), srv_cpu);
 
     Ok(GpuResource {
         resource: texture,
@@ -732,63 +709,19 @@ pub(super) fn create_main_depth_texture(
     sample_count: u32,
     shader_readable: bool,
 ) -> RenderResult<ID3D12Resource> {
-    let heap_props = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_DEFAULT,
-        ..Default::default()
-    };
-    let clear_value = optimized_clear();
-    let mut flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
-    if !shader_readable {
-        flags |= D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
-    }
-    let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-        Width: u64::from(width),
-        Height: height,
-        DepthOrArraySize: 1,
-        MipLevels: 1,
-        Format: DXGI_FORMAT_R32_TYPELESS,
-        SampleDesc: DXGI_SAMPLE_DESC {
-            Count: sample_count,
-            Quality: 0,
-        },
-        Flags: flags,
-        ..Default::default()
-    };
-    let mut tex_opt: Option<ID3D12Resource> = None;
-    // SAFETY: the create descriptor and every pointer it borrows are live for the call, and the new
-    // COM object lands in a binding that owns it.
-    unsafe {
-        device.CreateCommittedResource(
-            &raw const heap_props,
-            D3D12_HEAP_FLAG_NONE,
-            &raw const desc,
-            D3D12_RESOURCE_STATE_DEPTH_WRITE,
-            Some(&raw const clear_value),
-            &raw mut tex_opt,
-        )
-    }
-    .map_err(|e| map_hresult(e.code(), "create main depth texture"))?;
-    let texture = tex_opt
-        .ok_or_else(|| RenderError::Other("create main depth texture returned None".into()))?;
-
-    let dsv_desc = D3D12_DEPTH_STENCIL_VIEW_DESC {
-        Format: DXGI_FORMAT_D32_FLOAT,
-        ViewDimension: if sample_count > 1 {
-            D3D12_DSV_DIMENSION_TEXTURE2DMS
+    DepthTarget {
+        width,
+        height,
+        samples: sample_count,
+        format: DXGI_FORMAT_R32_TYPELESS,
+        flags: if shader_readable {
+            D3D12_RESOURCE_FLAG_NONE
         } else {
-            D3D12_DSV_DIMENSION_TEXTURE2D
+            D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE
         },
-        Flags: D3D12_DSV_FLAG_NONE,
-        Anonymous: D3D12_DEPTH_STENCIL_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_DSV { MipSlice: 0 },
-        },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateDepthStencilView(&texture, Some(&raw const dsv_desc), dsv_cpu) };
-
-    Ok(texture)
+        label: "main depth texture",
+    }
+    .create(device, dsv_cpu)
 }
 
 // Create the far shadow's `size`-square D16 map with its DSV written at
@@ -856,22 +789,19 @@ pub(super) fn write_far_shadow_srv(
     map: Option<&ID3D12Resource>,
     cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) {
-    let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: DXGI_FORMAT_R16_UNORM,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_SRV {
-                MostDetailedMip: 0,
-                MipLevels: 1,
-                PlaneSlice: 0,
-                ResourceMinLODClamp: 0.0,
-            },
+    Srv::flat(DXGI_FORMAT_R16_UNORM).write(device, map, cpu);
+}
+
+// The view of every layer of a shadow map array.
+pub(super) const fn shadow_array_srv(layers: u32) -> Srv {
+    Srv {
+        format: DXGI_FORMAT_R32_FLOAT,
+        shape: SrvShape::Layers {
+            first_mip: 0,
+            mips: 1,
+            layers,
         },
-    };
-    // SAFETY: the view descriptor and the resource it names, if any, are live for the call, and
-    // the destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateShaderResourceView(map, Some(&raw const desc), cpu) };
+    }
 }
 
 // Create a `layers`-slice Texture2DArray shadow map. Returns the resource
@@ -950,24 +880,7 @@ pub(super) fn create_shadow_map_array(
         dsvs.push(dsv_cpu);
     }
 
-    let srv_desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: DXGI_FORMAT_R32_FLOAT,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2DArray: D3D12_TEX2D_ARRAY_SRV {
-                MostDetailedMip: 0,
-                MipLevels: 1,
-                FirstArraySlice: 0,
-                ArraySize: layers,
-                PlaneSlice: 0,
-                ResourceMinLODClamp: 0.0,
-            },
-        },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateShaderResourceView(&texture, Some(&raw const srv_desc), srv_cpu) };
+    shadow_array_srv(layers).write(device, Some(&texture), srv_cpu);
 
     Ok((
         GpuResource {
@@ -1112,29 +1025,6 @@ pub(super) fn create_hdr_sampled_target(
     }
     .map_err(|e| map_hresult(e.code(), "create hdr sampled target"))?;
     res_opt.ok_or_else(|| RenderError::Other("create hdr sampled target returned None".into()))
-}
-
-// Write an `HDR_FORMAT` Texture2D SRV at the given heap slot so the composite
-// pass can sample the HDR scene target.
-pub(super) fn write_hdr_srv(
-    device: &ID3D12Device,
-    resource: &ID3D12Resource,
-    srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
-) {
-    let srv_desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: HDR_FORMAT,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_SRV {
-                MipLevels: 1,
-                ..Default::default()
-            },
-        },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateShaderResourceView(resource, Some(&raw const srv_desc), srv_cpu) };
 }
 
 // Single-sample color render targets
@@ -1338,7 +1228,7 @@ pub(super) fn write_format_srv(
     srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
     format: DXGI_FORMAT,
 ) {
-    write_levels_srv(device, resource, srv_cpu, format, (0, 1));
+    Srv::flat(format).write(device, Some(resource), srv_cpu);
 }
 
 // Write a single-level Texture2D unordered-access view of the given format.
@@ -1361,31 +1251,6 @@ pub(super) fn write_format_uav(
     // SAFETY: the view descriptor and the resource it names are live for the call, and the
     // destination handle addresses a slot this context reserved for the view in a heap it owns.
     unsafe { device.CreateUnorderedAccessView(resource, None, Some(&raw const uav_desc), uav_cpu) };
-}
-
-// Write a Texture2D shader-resource view of `count` mip levels from `first`.
-pub(super) fn write_levels_srv(
-    device: &ID3D12Device,
-    resource: &ID3D12Resource,
-    srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
-    format: DXGI_FORMAT,
-    (first, count): (u32, u32),
-) {
-    let srv_desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: format,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_SRV {
-                MostDetailedMip: first,
-                MipLevels: count,
-                ..Default::default()
-            },
-        },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateShaderResourceView(resource, Some(&raw const srv_desc), srv_cpu) };
 }
 
 // Resource barriers
@@ -1467,51 +1332,12 @@ pub(super) struct EnvironmentMapTextures {
     pub prefilter_mip_count: u32,
 }
 
-// Write a TextureCube SRV (1 mip) at the given heap slot.
-fn write_cube_srv_single_mip(
-    device: &ID3D12Device,
-    resource: &ID3D12Resource,
-    srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
-) {
-    let srv_desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURECUBE,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            TextureCube: D3D12_TEXCUBE_SRV {
-                MostDetailedMip: 0,
-                MipLevels: 1,
-                ResourceMinLODClamp: 0.0,
-            },
-        },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateShaderResourceView(resource, Some(&raw const srv_desc), srv_cpu) };
-}
-
-// Write a multi-mip RGBA32F TextureCube SRV at the given heap slot.
-fn write_cube_srv_mips(
-    device: &ID3D12Device,
-    resource: &ID3D12Resource,
-    mip_count: u32,
-    srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
-) {
-    let srv_desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURECUBE,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            TextureCube: D3D12_TEXCUBE_SRV {
-                MostDetailedMip: 0,
-                MipLevels: mip_count,
-                ResourceMinLODClamp: 0.0,
-            },
-        },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateShaderResourceView(resource, Some(&raw const srv_desc), srv_cpu) };
+// The view of the first `mips` levels of an environment map's cube.
+const fn environment_cube_srv(mips: u32) -> Srv {
+    Srv {
+        format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+        shape: SrvShape::Cube { mips },
+    }
 }
 
 // Create a 1×1 RGBA32F cube of `value` for every face. Used as the IBL
@@ -1535,7 +1361,7 @@ pub(super) fn create_fallback_cubemap(
         }
     }
     let resource = upload_cube_resource(alloc, 1, 1, &all_faces)?;
-    write_cube_srv_single_mip(alloc.device(), &resource, srv_cpu);
+    environment_cube_srv(1).write(alloc.device(), Some(&resource), srv_cpu);
     Ok(GpuResource {
         resource,
         srv_cpu,
@@ -1593,14 +1419,13 @@ pub(super) fn upload_environment_map(
     }
     let irradiance_res = upload_cube_resource(alloc, irradiance_face, 1, irradiance_bytes)
         .map_err(|e| e.context("envmap irradiance"))?;
-    write_cube_srv_single_mip(device, &irradiance_res, irr_srv_cpu);
+    environment_cube_srv(1).write(device, Some(&irradiance_res), irr_srv_cpu);
 
     let prefilter_res = upload_prefilter_cube_resource(alloc, prefilter_face, mip_bytes)
         .map_err(|e| e.context("envmap prefilter"))?;
-    write_cube_srv_mips(
+    environment_cube_srv(u32::saturating_from(mip_bytes.len())).write(
         device,
-        &prefilter_res,
-        u32::saturating_from(mip_bytes.len()),
+        Some(&prefilter_res),
         pre_srv_cpu,
     );
 
@@ -1814,29 +1639,6 @@ fn upload_face_major_into_cube(
 
 // Color-grading LUT (3D texture)
 
-// Write a Texture3D R8G8B8A8_UNORM SRV at the given heap slot.
-fn write_lut_srv(
-    device: &ID3D12Device,
-    resource: &ID3D12Resource,
-    srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
-) {
-    let srv_desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE3D,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture3D: D3D12_TEX3D_SRV {
-                MostDetailedMip: 0,
-                MipLevels: 1,
-                ResourceMinLODClamp: 0.0,
-            },
-        },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateShaderResourceView(resource, Some(&raw const srv_desc), srv_cpu) };
-}
-
 // Upload a 3D color LUT and write its SRV: `size³ * 4` bytes in red-fastest
 // order.
 pub(super) fn upload_color_lut(
@@ -1962,7 +1764,11 @@ pub(super) fn upload_color_lut(
         unsafe { cmd.ResourceBarrier(&[barrier]) };
     })?;
 
-    write_lut_srv(device, &texture, srv_cpu);
+    Srv {
+        format: DXGI_FORMAT_R8G8B8A8_UNORM,
+        shape: SrvShape::Volume,
+    }
+    .write(device, Some(&texture), srv_cpu);
     Ok(GpuResource {
         resource: texture,
         srv_cpu,
@@ -2098,20 +1904,7 @@ pub(super) fn upload_float_lut(
         unsafe { cmd.ResourceBarrier(&[barrier]) };
     })?;
 
-    let srv_desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: format,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_SRV {
-                MipLevels: 1,
-                ..Default::default()
-            },
-        },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateShaderResourceView(&*texture, Some(&raw const srv_desc), srv_cpu) };
+    Srv::flat(format).write(device, Some(&texture), srv_cpu);
     Ok(GpuResource {
         resource: texture,
         srv_cpu,

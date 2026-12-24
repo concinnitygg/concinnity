@@ -25,8 +25,8 @@ pub(crate) fn passed_through(moving: &Support, motion: Vec3, region: &Support) -
 mod tests {
     use super::*;
     use crate::simulation::physics::ColliderShape;
-    use crate::simulation::physics::sim::collide::Pose;
-    use crate::simulation::physics::sim::math::{Quat, vec3};
+    use crate::simulation::physics::sim::math::vec3;
+    use crate::simulation::physics::sim::test_poses::support_at;
 
     const BULLET: ColliderShape = ColliderShape::Ball { radius: 0.1 };
     // A doorway-sized region, two units across the x axis it is crossed on.
@@ -34,23 +34,13 @@ mod tests {
         half_extents: [1.0, 2.0, 1.0],
     };
 
-    fn at(shape: &ColliderShape, position: Vec3) -> Support {
-        Support::new(
-            shape,
-            Pose {
-                position,
-                rotation: Quat::IDENTITY,
-            },
-        )
-    }
-
     #[test]
     fn a_body_that_crosses_the_whole_region_in_one_step_is_reported() {
-        let start = at(&BULLET, vec3(-4.0, 0.0, 0.0));
+        let start = support_at(&BULLET, vec3(-4.0, 0.0, 0.0));
         assert!(passed_through(
             &start,
             vec3(8.0, 0.0, 0.0),
-            &at(&REGION, Vec3::ZERO)
+            &support_at(&REGION, Vec3::ZERO)
         ));
     }
 
@@ -58,52 +48,52 @@ mod tests {
     // entry itself on the next step.
     #[test]
     fn a_body_that_ends_up_inside_is_left_to_the_boundary_test() {
-        let start = at(&BULLET, vec3(-4.0, 0.0, 0.0));
+        let start = support_at(&BULLET, vec3(-4.0, 0.0, 0.0));
         assert!(!passed_through(
             &start,
             vec3(4.0, 0.0, 0.0),
-            &at(&REGION, Vec3::ZERO)
+            &support_at(&REGION, Vec3::ZERO)
         ));
     }
 
     #[test]
     fn a_body_that_began_inside_is_left_to_the_boundary_test() {
-        let start = at(&BULLET, vec3(-0.5, 0.0, 0.0));
+        let start = support_at(&BULLET, vec3(-0.5, 0.0, 0.0));
         assert!(!passed_through(
             &start,
             vec3(8.0, 0.0, 0.0),
-            &at(&REGION, Vec3::ZERO)
+            &support_at(&REGION, Vec3::ZERO)
         ));
     }
 
     #[test]
     fn a_body_that_stops_short_and_one_that_goes_past_report_nothing() {
-        let start = at(&BULLET, vec3(-4.0, 0.0, 0.0));
-        let region = at(&REGION, Vec3::ZERO);
+        let start = support_at(&BULLET, vec3(-4.0, 0.0, 0.0));
+        let region = support_at(&REGION, Vec3::ZERO);
         assert!(!passed_through(&start, vec3(1.0, 0.0, 0.0), &region));
         assert!(!passed_through(&start, vec3(-8.0, 0.0, 0.0), &region));
     }
 
     #[test]
     fn a_body_passing_beside_the_region_reports_nothing() {
-        let start = at(&BULLET, vec3(-4.0, 0.0, 6.0));
+        let start = support_at(&BULLET, vec3(-4.0, 0.0, 6.0));
         assert!(!passed_through(
             &start,
             vec3(8.0, 0.0, 0.0),
-            &at(&REGION, Vec3::ZERO)
+            &support_at(&REGION, Vec3::ZERO)
         ));
     }
 
     #[test]
     fn a_standing_body_reports_nothing_however_it_is_placed() {
-        let region = at(&REGION, Vec3::ZERO);
+        let region = support_at(&REGION, Vec3::ZERO);
         assert!(!passed_through(
-            &at(&BULLET, vec3(-4.0, 0.0, 0.0)),
+            &support_at(&BULLET, vec3(-4.0, 0.0, 0.0)),
             Vec3::ZERO,
             &region
         ));
         assert!(!passed_through(
-            &at(&BULLET, Vec3::ZERO),
+            &support_at(&BULLET, Vec3::ZERO),
             Vec3::ZERO,
             &region
         ));

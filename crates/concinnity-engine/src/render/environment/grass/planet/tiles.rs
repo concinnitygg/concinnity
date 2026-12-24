@@ -373,6 +373,7 @@ fn block(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::environment::planet::test_shapes::ROLLING_PLANET;
     use crate::environment::planet::{CubeFace, LocalFrame, TileLod, tile_mesh};
 
     fn tiles_in_reach(
@@ -400,19 +401,6 @@ mod tests {
         run
     }
 
-    fn shape() -> PlanetShape {
-        PlanetShape {
-            center: [0.0, -50_000.0, 0.0],
-            radius: 50_000.0,
-            amplitude: 40.0,
-            feature_size: 2_000.0,
-            octaves: 8,
-            seed: 4,
-            continents: crate::environment::planet::Continents::NONE,
-            edits: None,
-        }
-    }
-
     fn drawn(shape: &PlanetShape, frame: &LocalFrame, id: TileId) -> DrawnPlanetTile {
         let mesh = tile_mesh(shape, id);
         DrawnPlanetTile {
@@ -430,7 +418,7 @@ mod tests {
     fn moved() -> LocalFrame {
         let up = |p: [f32; 3]| {
             let w = LocalFrame::AUTHORED.to_world(p);
-            dvec3::normalize_or(dvec3::sub(w, shape().center), [0.0, 1.0, 0.0])
+            dvec3::normalize_or(dvec3::sub(w, ROLLING_PLANET.center), [0.0, 1.0, 0.0])
         };
         let at = [700.0, 30.0, -714.0];
         LocalFrame::AUTHORED.recentered(at, up(at)).0
@@ -438,7 +426,7 @@ mod tests {
 
     #[test]
     fn the_center_is_where_the_frame_puts_it() {
-        let s = shape();
+        let s = ROLLING_PLANET;
         for frame in [LocalFrame::AUTHORED, moved()] {
             let id = TileId {
                 face: CubeFace(2),
@@ -459,7 +447,7 @@ mod tests {
     // the group rows count the blocks' grass tiles.
     #[test]
     fn the_run_covers_the_tiles_within_reach() {
-        let s = shape();
+        let s = ROLLING_PLANET;
         let grid = PlanetGrassGrid::new(&s);
         let frame = LocalFrame::AUTHORED;
         let lod = TileLod::new(s.clone(), crate::environment::planet::FINEST_CELL_SIZE);
@@ -575,7 +563,7 @@ mod tests {
     // grass tiles they span.
     #[test]
     fn far_grass_tiles_nest_coarser() {
-        let s = shape();
+        let s = ROLLING_PLANET;
         let grid = PlanetGrassGrid::new(&s);
         let frame = LocalFrame::AUTHORED;
         let lod = TileLod::new(s.clone(), crate::environment::planet::FINEST_CELL_SIZE);
@@ -632,7 +620,7 @@ mod tests {
     // run covers is the planet's, not the frame's.
     #[test]
     fn a_moved_frame_covers_the_same_grass_tiles() {
-        let s = shape();
+        let s = ROLLING_PLANET;
         let grid = PlanetGrassGrid::new(&s);
         let a = LocalFrame::AUTHORED;
         let b = moved();
@@ -793,7 +781,7 @@ mod tests {
     // so; a run within the cap says nothing.
     #[test]
     fn a_run_past_the_cap_keeps_the_nearest_and_says_so() {
-        let s = shape();
+        let s = ROLLING_PLANET;
         let grid = PlanetGrassGrid::new(&s);
         let frame = LocalFrame::AUTHORED;
         let lod = TileLod::new(s.clone(), crate::environment::planet::FINEST_CELL_SIZE);
@@ -852,7 +840,7 @@ mod tests {
     // morph row.
     #[test]
     fn a_tile_whose_morph_cannot_show_drops_it() {
-        let s = shape();
+        let s = ROLLING_PLANET;
         let grid = PlanetGrassGrid::new(&s);
         let frame = LocalFrame::AUTHORED;
         let lod = TileLod::new(s.clone(), crate::environment::planet::FINEST_CELL_SIZE);

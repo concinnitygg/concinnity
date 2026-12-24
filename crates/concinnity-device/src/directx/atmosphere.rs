@@ -48,11 +48,12 @@ use super::error::map_hresult;
 use super::pipeline_env::DxPipelineEnv;
 use super::probe_prefilter::{
     PrefilterKernels, PrefilterSlots, ProbePrefilterPipelines, typed_uav_load_supported,
-    uav_barrier, write_cube_srv as write_mips_cube_srv, write_prefilter_views,
+    uav_barrier, write_cube_srv, write_prefilter_views,
 };
 use super::probe_set::{CubeResource, create_cube_resource, write_cube_mip_uav};
 use super::pso::{Blend, GraphicsPso, Raster, compute_pso};
 use super::root_sig::{RootSig, SamplerState, Visibility};
+use super::srv::{Srv, SrvShape};
 use super::storage_texture::{RESTING, Slices, StorageTexture};
 use super::texture::{HDR_FORMAT, transition_barrier};
 
@@ -195,7 +196,7 @@ impl SkyCube {
         write_prefilter_views(device, slots, cpu, &capture, mips, |mip, handle| {
             write_cube_mip_uav(device, &cube, 0, mip, handle);
         });
-        write_mips_cube_srv(device, &cube, mips, prefilter_srv_cpu);
+        write_cube_srv(device, &cube, mips, prefilter_srv_cpu);
         let kernel_root_sig = kernel_root_sig(device)?;
         Ok(Some(Self {
             kernel: kernel(device, &kernel_root_sig, &ATMOSPHERE_SKY_CUBE, hot_reload)?,
@@ -210,27 +211,12 @@ impl SkyCube {
     }
 }
 
-// The irradiance cube's SRV, at `srv_cpu`.
-fn write_cube_srv(
-    device: &ID3D12Device,
-    resource: &ID3D12Resource,
-    srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
-) {
-    let srv = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: CUBE_FORMAT,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURECUBE,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            TextureCube: D3D12_TEXCUBE_SRV {
-                MostDetailedMip: 0,
-                MipLevels: 1,
-                ResourceMinLODClamp: 0.0,
-            },
-        },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved in a heap it owns.
-    unsafe { device.CreateShaderResourceView(resource, Some(&raw const srv), srv_cpu) };
+// The view the irradiance cube is sampled through.
+const fn irradiance_srv() -> Srv {
+    Srv {
+        format: CUBE_FORMAT,
+        shape: SrvShape::Cube { mips: 1 },
+    }
 }
 
 // The irradiance cube: its cube SRV in the environment's slot and a UAV over
@@ -241,7 +227,7 @@ fn write_cube_views(
     srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
     uav_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) {
-    write_cube_srv(device, resource, srv_cpu);
+    irradiance_srv().write(device, Some(resource), srv_cpu);
     let uav = D3D12_UNORDERED_ACCESS_VIEW_DESC {
         Format: CUBE_FORMAT,
         ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2DARRAY,
@@ -254,7 +240,8 @@ fn write_cube_views(
             },
         },
     };
-    // SAFETY: as `write_cube_srv`.
+    // SAFETY: the view descriptor and the resource it names are live for the call, and the
+    // destination handle addresses a slot this context reserved in a heap it owns.
     unsafe { device.CreateUnorderedAccessView(resource, None, Some(&raw const uav), uav_cpu) };
 }
 
@@ -487,9 +474,9 @@ impl AtmosphereState {
     // Write the cubes' SRVs back into the environment's slots, after an
     // environment reload wrote the map's there.
     pub(in crate::directx) fn reclaim_environment_slots(&self, device: &ID3D12Device) {
-        write_cube_srv(device, &self.irradiance, self.irradiance_srv_cpu);
+        irradiance_srv().write(device, Some(&self.irradiance), self.irradiance_srv_cpu);
         if let Some(c) = &self.sky_cube {
-            write_mips_cube_srv(device, &c.cube, SKY_CUBE_PLAN.mips(), c.prefilter_srv_cpu);
+            write_cube_srv(device, &c.cube, SKY_CUBE_PLAN.mips(), c.prefilter_srv_cpu);
         }
     }
 

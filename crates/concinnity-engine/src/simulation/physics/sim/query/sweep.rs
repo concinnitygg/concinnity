@@ -140,8 +140,8 @@ fn entangled_contact(moving: &Support, target: &Support, motion: Vec3) -> Overla
 mod tests {
     use super::*;
     use crate::simulation::physics::ColliderShape;
-    use crate::simulation::physics::sim::collide::Pose;
-    use crate::simulation::physics::sim::math::{Quat, vec3};
+    use crate::simulation::physics::sim::math::vec3;
+    use crate::simulation::physics::sim::test_poses::support_at;
 
     const BALL: ColliderShape = ColliderShape::Ball { radius: 0.5 };
     const CUBE: ColliderShape = ColliderShape::Cuboid {
@@ -160,16 +160,6 @@ mod tests {
         half_extents: [5.0, 0.5, 5.0],
     };
 
-    fn at(shape: &ColliderShape, position: Vec3) -> Support {
-        Support::new(
-            shape,
-            Pose {
-                position,
-                rotation: Quat::IDENTITY,
-            },
-        )
-    }
-
     fn run(
         shape: &ColliderShape,
         from: Vec3,
@@ -177,7 +167,11 @@ mod tests {
         target_shape: &ColliderShape,
         target: Vec3,
     ) -> Option<SweepImpact> {
-        sweep(&at(shape, from), motion, &at(target_shape, target))
+        sweep(
+            &support_at(shape, from),
+            motion,
+            &support_at(target_shape, target),
+        )
     }
 
     #[test]

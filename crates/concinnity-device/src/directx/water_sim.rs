@@ -34,6 +34,7 @@ use super::probe_prefilter::uav_barrier;
 use super::pso::compute_pso;
 use super::root_constants::RootConstants;
 use super::root_sig::{Range, RootSig, Visibility};
+use super::srv::{Srv, SrvShape};
 use super::storage_texture::{RESTING, Slices, StorageTexture};
 use super::texture::{
     create_uav_buffer, subresource_transition_barrier, transition_barrier, upload_buffer,
@@ -111,14 +112,14 @@ impl OceanSim {
         let displacement = cascade_array(device, size, layers, mips, "ocean displacement")?;
         let slopes = cascade_array(device, size, layers, mips, "ocean slopes")?;
         for (i, array) in [&displacement, &slopes].into_iter().enumerate() {
-            write_array_srv(device, array, layers, mips, (slots.cpu)(i));
+            cascade_srv(0, mips, layers).write(device, Some(array), (slots.cpu)(i));
         }
         let mip_tables: Vec<SrvSlot> = (0..mips as usize)
             .map(|level| {
                 let base = DRAW_SLOTS + 4 * level;
                 let src = u32::saturating_from(level.saturating_sub(1));
                 for (j, array) in [&displacement, &slopes].into_iter().enumerate() {
-                    write_mip_srv(device, array, layers, src, (slots.cpu)(base + j));
+                    cascade_srv(src, 1, layers).write(device, Some(array), (slots.cpu)(base + j));
                     let uav = (slots.cpu)(base + 2 + j);
                     write_mip_uav(device, array, layers, u32::saturating_from(level), uav);
                 }
@@ -261,31 +262,16 @@ fn cascade_array(
     .create(device)
 }
 
-fn write_array_srv(
-    device: &ID3D12Device,
-    resource: &ID3D12Resource,
-    layers: u32,
-    mips: u32,
-    srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
-) {
-    let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: CASCADE_FORMAT,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2DArray: D3D12_TEX2D_ARRAY_SRV {
-                MostDetailedMip: 0,
-                MipLevels: mips,
-                FirstArraySlice: 0,
-                ArraySize: layers,
-                PlaneSlice: 0,
-                ResourceMinLODClamp: 0.0,
-            },
+// The view of `mips` levels from `first_mip` of every layer of an array.
+const fn cascade_srv(first_mip: u32, mips: u32, layers: u32) -> Srv {
+    Srv {
+        format: CASCADE_FORMAT,
+        shape: SrvShape::Layers {
+            first_mip,
+            mips,
+            layers,
         },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateShaderResourceView(resource, Some(&raw const desc), srv_cpu) };
+    }
 }
 
 // A null array view at `srv_cpu`, in the arrays' shape, for a binding that
@@ -294,52 +280,7 @@ pub(in crate::directx) fn write_null_array_srv(
     device: &ID3D12Device,
     srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) {
-    let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: CASCADE_FORMAT,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2DArray: D3D12_TEX2D_ARRAY_SRV {
-                MostDetailedMip: 0,
-                MipLevels: 1,
-                FirstArraySlice: 0,
-                ArraySize: 1,
-                PlaneSlice: 0,
-                ResourceMinLODClamp: 0.0,
-            },
-        },
-    };
-    // SAFETY: the view descriptor is live for the call, a null resource makes a null view, and
-    // the destination handle addresses a slot the caller reserved in a heap it owns.
-    unsafe { device.CreateShaderResourceView(None, Some(&raw const desc), srv_cpu) };
-}
-
-// A read-only view of mip `mip` of every layer.
-fn write_mip_srv(
-    device: &ID3D12Device,
-    resource: &ID3D12Resource,
-    layers: u32,
-    mip: u32,
-    srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
-) {
-    let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: CASCADE_FORMAT,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2DArray: D3D12_TEX2D_ARRAY_SRV {
-                MostDetailedMip: mip,
-                MipLevels: 1,
-                FirstArraySlice: 0,
-                ArraySize: layers,
-                PlaneSlice: 0,
-                ResourceMinLODClamp: 0.0,
-            },
-        },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateShaderResourceView(resource, Some(&raw const desc), srv_cpu) };
+    cascade_srv(0, 1, 1).write(device, None, srv_cpu);
 }
 
 fn write_mip_uav(

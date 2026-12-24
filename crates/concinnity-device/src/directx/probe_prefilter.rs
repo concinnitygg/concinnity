@@ -39,6 +39,7 @@ use super::pso::compute_pso;
 use crate::directx::descriptor_slot::{DescriptorTables, SrvSlot};
 use crate::directx::root_constants::RootConstants;
 use crate::directx::root_sig::{RootSig, SamplerState, Visibility};
+use crate::directx::srv::{Srv, SrvShape};
 
 /// Color format of the capture and the probe cube array.
 pub(in crate::directx) const PROBE_CUBE_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -510,21 +511,11 @@ pub(in crate::directx) fn write_cube_srv(
     mips: u32,
     srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) {
-    let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: PROBE_CUBE_FORMAT,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURECUBE,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            TextureCube: D3D12_TEXCUBE_SRV {
-                MostDetailedMip: 0,
-                MipLevels: mips,
-                ResourceMinLODClamp: 0.0,
-            },
-        },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateShaderResourceView(resource, Some(&raw const desc), srv_cpu) };
+    Srv {
+        format: PROBE_CUBE_FORMAT,
+        shape: SrvShape::Cube { mips },
+    }
+    .write(device, Some(resource), srv_cpu);
 }
 
 /// Order one dispatch's writes to `resource` before the next dispatch's reads.

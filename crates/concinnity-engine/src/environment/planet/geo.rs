@@ -237,19 +237,15 @@ fn untilt(up: [f32; 3], v: [f32; 3]) -> [f32; 3] {
 mod tests {
     use super::*;
     use crate::environment::planet::LocalFrame;
+    use crate::environment::planet::test_shapes::ROLLING_PLANET;
     use concinnity_core::approx::close;
     use concinnity_core::math::quat_rotate;
 
     fn shape() -> PlanetShape {
         PlanetShape {
-            center: [0.0, -50_000.0, 0.0],
-            radius: 50_000.0,
-            amplitude: 40.0,
-            feature_size: 2_000.0,
             octaves: 6,
             seed: 9,
-            continents: crate::environment::planet::Continents::NONE,
-            edits: None,
+            ..ROLLING_PLANET
         }
     }
 

@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::environment::planet::coast::fibonacci_direction;
+use crate::environment::planet::test_shapes::ROLLING_PLANET;
 use crate::environment::planet::{
     EditPage, PAGE_SAMPLES, PAGE_SIDE, TILE_CELLS, tile_bounds, tile_mesh,
 };
@@ -11,14 +12,8 @@ use alloc::vec::Vec;
 
 fn generated() -> PlanetShape {
     PlanetShape {
-        center: [0.0, -50_000.0, 0.0],
-        radius: 50_000.0,
-        amplitude: 40.0,
-        feature_size: 2_000.0,
-        octaves: 8,
         seed: 7,
-        continents: Continents::NONE,
-        edits: None,
+        ..ROLLING_PLANET
     }
 }
 

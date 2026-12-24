@@ -6,7 +6,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use concinnity_engine::gfx::view_modes::ViewMode;
-use concinnity_engine::render::backend::error::{RenderError, RenderResult};
+use concinnity_engine::render::backend::error::RenderResult;
 use concinnity_engine::render::environment::sky;
 use concinnity_engine::render::shader::programs::abi::atmosphere::metal::sky as atmo_sky;
 use concinnity_engine::render::shader::programs::abi::gbuffer_sky::metal as gbuffer_sky;
@@ -16,7 +16,7 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
     MTLCommandEncoder as _, MTLDevice, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder,
-    MTLRenderPipelineDescriptor, MTLRenderPipelineState,
+    MTLRenderPipelineState,
 };
 
 use super::builtin_shaders::{
@@ -25,6 +25,8 @@ use super::builtin_shaders::{
 use super::context::MtlContext;
 use super::encode::RenderEncode;
 use super::pipeline_env::MtlPipelineEnv;
+use super::post::gbuffer::GBUFFER_TARGETS;
+use super::pso::{Blend, RenderPso};
 
 pub(super) struct SkyState {
     pub(super) pipelines: SkyPipelines,
@@ -77,21 +79,13 @@ pub(super) fn build_sky_pipeline(
 ) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
     let vert = builtin_shaders::entry_function(device, &SKY_VERT, hot_reload)?;
     let frag = builtin_shaders::entry_function(device, fragment, hot_reload)?;
-    let desc = MTLRenderPipelineDescriptor::new();
-    desc.setVertexFunction(Some(&vert));
-    desc.setFragmentFunction(Some(&frag));
-    desc.setRasterSampleCount(sample_count as usize);
-    // SAFETY: plain descriptor property setters; the subscripted slot is one this descriptor
-    // declares.
-    unsafe {
-        desc.colorAttachments()
-            .objectAtIndexedSubscript(0)
-            .setPixelFormat(MTLPixelFormat::RGBA16Float);
+    RenderPso {
+        samples: sample_count,
+        targets: &[(MTLPixelFormat::RGBA16Float, Blend::Opaque)],
+        depth: Some(MTLPixelFormat::Depth32Float),
+        ..RenderPso::new(&vert, Some(&frag), "sky")
     }
-    desc.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
-    device
-        .newRenderPipelineStateWithDescriptor_error(&desc)
-        .map_err(|e| RenderError::ShaderCompile(format!("sky pipeline state: {e:?}")))
+    .build(device)
 }
 
 // The sky's motion into the pre-pass's normal + depth, roughness and velocity
@@ -102,22 +96,12 @@ fn build_sky_velocity_pipeline(
 ) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
     let vert = builtin_shaders::entry_function(device, &GBUFFER_SKY_VERT, hot_reload)?;
     let frag = builtin_shaders::entry_function(device, &GBUFFER_SKY_FRAG, hot_reload)?;
-    let desc = MTLRenderPipelineDescriptor::new();
-    desc.setVertexFunction(Some(&vert));
-    desc.setFragmentFunction(Some(&frag));
-    desc.setRasterSampleCount(1);
-    // SAFETY: plain descriptor property setters; the subscripted slots are ones this descriptor
-    // declares.
-    unsafe {
-        let targets = desc.colorAttachments();
-        for (i, format) in super::post::gbuffer::GBUFFER_FORMATS.iter().enumerate() {
-            targets.objectAtIndexedSubscript(i).setPixelFormat(*format);
-        }
+    RenderPso {
+        targets: &GBUFFER_TARGETS,
+        depth: Some(MTLPixelFormat::Depth32Float),
+        ..RenderPso::new(&vert, Some(&frag), "sky velocity")
     }
-    desc.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
-    device
-        .newRenderPipelineStateWithDescriptor_error(&desc)
-        .map_err(|e| RenderError::ShaderCompile(format!("sky velocity pipeline state: {e:?}")))
+    .build(device)
 }
 
 impl MtlContext {

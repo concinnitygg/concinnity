@@ -1,7 +1,27 @@
-// The status bar's view of the feed: the latest run of status lines, and the
-// errors logged while it ran.
+// The log and the status lines the feed carries, and the status bar's view of
+// them: the latest run of status lines, and the errors logged while it ran.
 
-import type { LogEntry, StatusLine } from "./feed";
+export interface LogEntry {
+  seq: number;
+  level: string;
+  target: string;
+  message: string;
+  at: number;
+}
+
+// Where a long task stands.
+export type StatusState = "running" | "done" | "failed";
+
+// One status line of a long task. Every line of one task shares its `run`.
+export interface StatusLine {
+  seq: number;
+  run: number;
+  line: string;
+  // How much of the task is done, from 0 to 1, when it can say.
+  progress: number | null;
+  state: StatusState;
+  at: number;
+}
 
 // Every line of the latest run, oldest first.
 export function latestRun(statuses: StatusLine[]): StatusLine[] {

@@ -424,6 +424,7 @@ mod tests {
     use super::*;
     use crate::components::{FollowController, PhysicsConfig};
     use crate::ecs::World;
+    use crate::environment::planet::test_shapes::SMOOTH_PLANET;
     use crate::gfx::render_types::SkinnedIndex;
     use crate::test_support::from_json;
     use crate::transform;
@@ -654,26 +655,16 @@ mod tests {
         use crate::components::{RollingDrive, Transform};
         use crate::ecs::asset_id::AssetId;
         use crate::ecs::{Entity, Ref};
-        use crate::environment::planet::{Continents, LocalFrame, PlanetShape};
+        use crate::environment::planet::LocalFrame;
         use concinnity_core::approx::close;
         use concinnity_core::math::vec3::{dot, normalize_or};
 
-        const SHAPE: PlanetShape = PlanetShape {
-            center: [0.0, -5_000.0, 0.0],
-            radius: 5_000.0,
-            amplitude: 0.0,
-            feature_size: 100.0,
-            octaves: 1,
-            seed: 0,
-            continents: Continents::NONE,
-            edits: None,
-        };
         const BALL: AssetId = AssetId(3);
 
         fn rig(lag_seconds: f32) -> (World, ThirdPersonSystem, Entity, [f32; 3]) {
             let mut world = World::new();
             world.insert_resource(PlanetFrame {
-                shape: SHAPE,
+                shape: SMOOTH_PLANET,
                 frame: LocalFrame::AUTHORED,
             });
             world.insert_resource(FrameRebases::default());
@@ -706,7 +697,7 @@ mod tests {
             let mut system = ThirdPersonSystem::new(&controller);
             system.init(&mut world.context());
             let up = PlanetFrame {
-                shape: SHAPE,
+                shape: SMOOTH_PLANET,
                 frame: LocalFrame::AUTHORED,
             }
             .up_at(at);
@@ -854,9 +845,10 @@ mod tests {
             let before = offset(&world);
             let at = world.get::<Transform>(ball).unwrap().position;
             let authored = LocalFrame::AUTHORED;
-            let (moved, rebase) = authored.recentered(at, SHAPE.up_at(authored.to_world(at)));
+            let (moved, rebase) =
+                authored.recentered(at, SMOOTH_PLANET.up_at(authored.to_world(at)));
             world.insert_resource(PlanetFrame {
-                shape: SHAPE,
+                shape: SMOOTH_PLANET,
                 frame: moved,
             });
             let mut ctx = world.context();

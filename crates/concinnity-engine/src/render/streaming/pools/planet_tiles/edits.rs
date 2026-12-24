@@ -86,6 +86,7 @@ impl PlanetTiles {
 mod tests {
     use super::super::{TileCamera, TileMaterial, TileSettings};
     use super::*;
+    use crate::environment::planet::test_shapes::ROLLING_PLANET;
     use crate::environment::planet::{
         CubeFace, EditPage, EditPages, LocalFrame, PAGE_SAMPLES, PlanetEdited, PlanetFrame,
     };
@@ -97,14 +98,10 @@ mod tests {
 
     fn shape() -> PlanetShape {
         PlanetShape {
-            center: [0.0, -50_000.0, 0.0],
-            radius: 50_000.0,
             amplitude: 30.0,
-            feature_size: 2_000.0,
             octaves: 6,
             seed: 5,
-            continents: crate::environment::planet::Continents::NONE,
-            edits: None,
+            ..ROLLING_PLANET
         }
     }
 

@@ -582,6 +582,7 @@ fn meadow_mean(scale: f32, seeds: &[u32]) -> f32 {
 mod tests {
     use super::*;
     use crate::components::Grass;
+    use crate::environment::planet::test_shapes::ROLLING_PLANET;
     use crate::environment::planet::{CubeFace, TileId};
     use crate::environment::terrain::TerrainGrid;
     use crate::render::environment::grass::litter::litter_color;
@@ -1074,14 +1075,9 @@ mod tests {
     fn a_planet_past_the_block_keeps_the_tables_in_bounds() {
         use super::super::canopy_table::MAX_CANOPY_TABLE_ROWS;
         let shape = PlanetShape {
-            center: [0.0, -50_000.0, 0.0],
-            radius: 50_000.0,
-            amplitude: 40.0,
-            feature_size: 2_000.0,
             octaves: 6,
             seed: 1,
-            continents: crate::environment::planet::Continents::NONE,
-            edits: None,
+            ..ROLLING_PLANET
         };
         let grass = PlanetGrass::everywhere(
             shape.clone(),
@@ -1100,14 +1096,9 @@ mod tests {
     #[test]
     fn the_planet_rows_undo_the_frame() {
         let shape = PlanetShape {
-            center: [0.0, -50_000.0, 0.0],
-            radius: 50_000.0,
-            amplitude: 40.0,
-            feature_size: 2_000.0,
             octaves: 6,
             seed: 1,
-            continents: crate::environment::planet::Continents::NONE,
-            edits: None,
+            ..ROLLING_PLANET
         };
         let grass = PlanetGrass::everywhere(shape.clone(), &[Grass::default()]).unwrap();
         let (field, range) =
@@ -1229,14 +1220,9 @@ mod tests {
     fn the_block_carries_layer_rules_and_covers() {
         use crate::components::{GroundCover, GroundRule, Planet};
         let shape = PlanetShape {
-            center: [0.0, -50_000.0, 0.0],
-            radius: 50_000.0,
-            amplitude: 40.0,
-            feature_size: 2_000.0,
             octaves: 6,
             seed: 1,
-            continents: crate::environment::planet::Continents::NONE,
-            edits: None,
+            ..ROLLING_PLANET
         };
         let above = GroundRule {
             altitude: [Some(2.0), None],
@@ -1594,25 +1580,12 @@ mod tests {
         ]
     }
 
-    fn ground_shape() -> PlanetShape {
-        PlanetShape {
-            center: [0.0, -50_000.0, 0.0],
-            radius: 50_000.0,
-            amplitude: 40.0,
-            feature_size: 2_000.0,
-            octaves: 8,
-            seed: 4,
-            continents: crate::environment::planet::Continents::NONE,
-            edits: None,
-        }
-    }
-
     fn ground_params() -> CanopyParams {
         let mut p = CanopyParams {
             planet_radius: 50_000.0,
             ..CanopyParams::default()
         };
-        set_ground_noise(&mut p, &ground_shape());
+        set_ground_noise(&mut p, &ROLLING_PLANET);
         p
     }
 
@@ -1620,7 +1593,7 @@ mod tests {
     // normal, the one its tiles' corners carry.
     #[test]
     fn a_fine_pixel_shades_with_the_exact_ground_normal() {
-        let shape = ground_shape();
+        let shape = ROLLING_PLANET;
         let p = ground_params();
         assert_eq!(p.ground_octaves, 8);
         for i in 0..32 {
@@ -1640,7 +1613,7 @@ mod tests {
             continents: crate::environment::planet::Continents::new(
                 50_000.0, 4, 20_000.0, 0.4, 60.0, 60.0,
             ),
-            ..ground_shape()
+            ..ROLLING_PLANET
         };
         let mut p = CanopyParams {
             planet_radius: 50_000.0,
@@ -1664,7 +1637,7 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 100, "{checked}");
-        set_ground_noise(&mut p, &ground_shape());
+        set_ground_noise(&mut p, &ROLLING_PLANET);
         assert_eq!(p.continent_octaves, 0);
     }
 
@@ -1681,7 +1654,7 @@ mod tests {
         for continents in [crate::environment::planet::Continents::NONE, coast] {
             let generated = PlanetShape {
                 continents,
-                ..ground_shape()
+                ..ROLLING_PLANET
             };
             let mut p = CanopyParams {
                 planet_radius: 50_000.0,

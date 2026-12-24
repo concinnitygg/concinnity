@@ -22,7 +22,7 @@ use crate::directx::error::map_hresult;
 use crate::directx::post::post_device::DxPostDevice;
 use crate::directx::texture::{
     HDR_FORMAT, create_hdr_color_target, create_hdr_resolve_target, create_main_depth_texture,
-    write_hdr_srv,
+    write_format_srv,
 };
 use concinnity_engine::render::post::device::PostExtent;
 
@@ -222,7 +222,7 @@ impl DxContext {
         // Refresh the SRVs that point at the recreated resources. The GPU
         // handles stored on the various Resources structs already match these
         // heap slots; only the descriptors are rewritten.
-        write_hdr_srv(
+        write_format_srv(
             &self.hw.device,
             self.targets
                 .hdr
@@ -230,6 +230,7 @@ impl DxContext {
                 .as_ref()
                 .unwrap_or(&self.targets.hdr.color),
             srv_cpu_of(self.targets.hdr.srv_gpu),
+            HDR_FORMAT,
         );
 
         // The main-depth SRV is shared by the decal pass and the fog pass.

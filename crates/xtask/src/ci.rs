@@ -33,8 +33,8 @@ pub(crate) enum Step {
     Doctest,
     /// cargo xtask docs --check
     Docs,
-    /// pnpm install --frozen-lockfile, then pnpm run check (lane: when apps/ or
-    /// a root pnpm file changed)
+    /// pnpm install --frozen-lockfile, then pnpm run check (lane: when apps/,
+    /// assets/ or a root pnpm file changed)
     Web,
 }
 
@@ -221,7 +221,7 @@ impl Changes {
                 "no third-party crate in Cargo.lock or deny.toml changed since {base}"
             )),
             Step::Web if !web => Some(format!(
-                "nothing under apps/ and no root pnpm file changed since {base}"
+                "nothing under apps/ or assets/ and no root pnpm file changed since {base}"
             )),
             _ => None,
         }
@@ -246,6 +246,7 @@ fn third_party_changed(before: &str, after: &str) -> bool {
 
 fn touches_web(path: &str) -> bool {
     path.starts_with("apps/")
+        || path.starts_with("assets/")
         || matches!(
             path,
             "package.json" | "pnpm-lock.yaml" | "pnpm-workspace.yaml"
@@ -291,6 +292,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
     #[test]
     fn the_web_step_follows_apps_and_the_pnpm_files() {
         assert!(touches_web("apps/web/src/main.ts"));
+        assert!(touches_web("assets/logo-small.svg"));
         assert!(touches_web("package.json"));
         assert!(touches_web("pnpm-lock.yaml"));
         assert!(touches_web("pnpm-workspace.yaml"));

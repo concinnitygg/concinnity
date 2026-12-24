@@ -168,7 +168,8 @@ pub(crate) fn collide(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::simulation::physics::sim::math::{Quat, vec3};
+    use crate::simulation::physics::sim::math::vec3;
+    use crate::simulation::physics::sim::test_poses::pose_at;
 
     const BALL: ColliderShape = ColliderShape::Ball { radius: 0.5 };
     const BOX: ColliderShape = ColliderShape::Cuboid {
@@ -178,13 +179,6 @@ mod tests {
         half_height: 0.5,
         radius: 0.25,
     };
-
-    fn pose(position: Vec3) -> Pose {
-        Pose {
-            position,
-            rotation: Quat::IDENTITY,
-        }
-    }
 
     fn shapes() -> [ColliderShape; 3] {
         [BALL, BOX, CAPSULE]
@@ -201,8 +195,8 @@ mod tests {
                 // Offset on every axis: two capsules stacked exactly on one
                 // line have no contact direction of their own, and the test
                 // would be asking about a tie rather than about symmetry.
-                let low = pose(Vec3::ZERO);
-                let high = pose(vec3(0.3, 0.8, 0.1));
+                let low = pose_at(Vec3::ZERO);
+                let high = pose_at(vec3(0.3, 0.8, 0.1));
                 let hit_forward = collide(&a, low, &b, high, 0.0, &mut forward);
                 let hit_backward = collide(&b, high, &a, low, 0.0, &mut backward);
                 assert_eq!(hit_forward, hit_backward, "{a:?} vs {b:?}");
@@ -230,9 +224,9 @@ mod tests {
                 assert!(
                     collide(
                         &a,
-                        pose(Vec3::ZERO),
+                        pose_at(Vec3::ZERO),
                         &b,
-                        pose(vec3(0.0, 0.6, 0.0)),
+                        pose_at(vec3(0.0, 0.6, 0.0)),
                         0.0,
                         &mut m
                     ),
@@ -256,9 +250,9 @@ mod tests {
                 assert!(
                     !collide(
                         &a,
-                        pose(Vec3::ZERO),
+                        pose_at(Vec3::ZERO),
                         &b,
-                        pose(vec3(0.0, 20.0, 0.0)),
+                        pose_at(vec3(0.0, 20.0, 0.0)),
                         0.0,
                         &mut m
                     ),
@@ -276,18 +270,18 @@ mod tests {
         let mut m = Manifold::new(0, 1);
         assert!(collide(
             &BOX,
-            pose(Vec3::ZERO),
+            pose_at(Vec3::ZERO),
             &BOX,
-            pose(vec3(0.0, 0.9, 0.0)),
+            pose_at(vec3(0.0, 0.9, 0.0)),
             0.0,
             &mut m
         ));
         assert!(m.count > 0);
         assert!(!collide(
             &BOX,
-            pose(Vec3::ZERO),
+            pose_at(Vec3::ZERO),
             &BOX,
-            pose(vec3(0.0, 9.0, 0.0)),
+            pose_at(vec3(0.0, 9.0, 0.0)),
             0.0,
             &mut m
         ));

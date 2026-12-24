@@ -3,7 +3,7 @@
 // left as it is until that ends.
 
 import { isLive, type RunView } from "./agent";
-import type { StatusLine, StatusState } from "./feed";
+import type { StatusLine, StatusState } from "./status";
 
 // An export as `export/status` reports it.
 export interface ExportView {

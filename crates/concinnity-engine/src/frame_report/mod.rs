@@ -26,6 +26,8 @@ mod shown;
 mod stats;
 mod system;
 mod tally;
+#[cfg(test)]
+mod test_samples;
 mod view;
 
 pub use run_report::RunReport;

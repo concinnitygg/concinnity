@@ -64,9 +64,10 @@ use crate::directx::post::descriptors::{PostDescriptors, PostSrvRun};
 use crate::directx::post::post_device::{DxPostDevice, PostPipeline, PostTarget};
 use crate::directx::pso::{Blend, Depth, GraphicsPso, Raster};
 use crate::directx::root_sig::{Range, RootSig, SamplerState, Visibility};
+use crate::directx::srv::{Srv, SrvShape};
 use crate::directx::texture::{
     HDR_FORMAT, create_hdr_resolve_target, create_main_depth_texture, create_rt_target,
-    transition_barrier, upload_buffer, write_format_rtv,
+    transition_barrier, upload_buffer, write_format_rtv, write_format_srv,
 };
 
 // RtParams push size, shared with the RT-reflection resolve.
@@ -409,37 +410,17 @@ impl AirStandIn {
         let table = run
             .gpu(0)
             .ok_or_else(|| RenderError::Other("air stand-in past its descriptor run".into()))?;
-        let view = |dimension, anonymous| D3D12_SHADER_RESOURCE_VIEW_DESC {
-            Format: DXGI_FORMAT_R16G16B16A16_FLOAT,
-            ViewDimension: dimension,
-            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-            Anonymous: anonymous,
+        let format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        let flat = Srv::flat(format);
+        let volume = Srv {
+            format,
+            shape: SrvShape::Volume,
         };
-        let flat = view(
-            D3D12_SRV_DIMENSION_TEXTURE2D,
-            D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                Texture2D: D3D12_TEX2D_SRV {
-                    MipLevels: 1,
-                    ..Default::default()
-                },
-            },
-        );
-        let volume = view(
-            D3D12_SRV_DIMENSION_TEXTURE3D,
-            D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                Texture3D: D3D12_TEX3D_SRV {
-                    MipLevels: 1,
-                    ..Default::default()
-                },
-            },
-        );
-        for (i, desc) in [flat, flat, flat, volume].iter().enumerate() {
+        for (i, view) in [flat, flat, flat, volume].into_iter().enumerate() {
             let Some(cpu) = run.cpu(i) else {
                 continue;
             };
-            // SAFETY: the view descriptor is live for the call, a null resource makes a null
-            // view, and the destination handle addresses a slot of the run this context reserved.
-            unsafe { device.CreateShaderResourceView(None, Some(std::ptr::from_ref(desc)), cpu) };
+            view.write(device, None, cpu);
         }
         Ok(Self {
             block,
@@ -730,31 +711,6 @@ fn build_rt_params_ring(alloc: &DeviceAllocator) -> RenderResult<RtParamsRing> {
     Ok((resources, ptrs))
 }
 
-// Write the scene-copy SRV (single-sample HDR Texture2D). Mirrors the raymarch
-// scene-snapshot SRV; kept local so `resize_to` can re-point the descriptor.
-fn write_scene_copy_srv(
-    device: &ID3D12Device,
-    scene_copy: &ID3D12Resource,
-    srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
-) {
-    let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: HDR_FORMAT,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_SRV {
-                MostDetailedMip: 0,
-                MipLevels: 1,
-                PlaneSlice: 0,
-                ResourceMinLODClamp: 0.0,
-            },
-        },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateShaderResourceView(scene_copy, Some(&raw const desc), srv_cpu) };
-}
-
 // The glass reflection pre-pass's fixed render-target slots: the RTVs of the
 // layer and its hits, and the DSV. A command list copies them when it records
 // them, so a rebuild rewriting them never races a frame in flight.
@@ -814,24 +770,11 @@ impl GlassReflectionWindows {
             contents[6] = Some(&l.layer);
             contents[7] = Some(&l.hits);
         }
-        let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-            Format: HDR_FORMAT,
-            ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                Texture2D: D3D12_TEX2D_SRV {
-                    MipLevels: 1,
-                    ..Default::default()
-                },
-            },
-        };
         for (i, resource) in contents.into_iter().enumerate() {
             let Some(cpu) = self.run.cpu(i) else {
                 continue;
             };
-            // SAFETY: the view descriptor and the resource it names (or none, for a null view) are
-            // live for the call, and the destination handle addresses a slot of this run.
-            unsafe { device.CreateShaderResourceView(resource, Some(&raw const desc), cpu) };
+            Srv::flat(HDR_FORMAT).write(device, resource, cpu);
         }
     }
 
@@ -1073,7 +1016,7 @@ impl TransparentResources {
         // `encode_transparent` flips it to COPY_DEST for the snapshot copy and
         // back each frame.
         let scene_copy = create_hdr_resolve_target(device, width.max(1), height.max(1))?;
-        write_scene_copy_srv(device, &scene_copy, scene_copy_srv_cpu);
+        write_format_srv(device, &scene_copy, scene_copy_srv_cpu, HDR_FORMAT);
 
         let mut me = Self {
             root_sig,
@@ -1244,7 +1187,12 @@ impl TransparentResources {
         height: u32,
     ) -> RenderResult<()> {
         self.scene_copy = create_hdr_resolve_target(post.device, width.max(1), height.max(1))?;
-        write_scene_copy_srv(post.device, &self.scene_copy, self.scene_copy_srv_cpu);
+        write_format_srv(
+            post.device,
+            &self.scene_copy,
+            self.scene_copy_srv_cpu,
+            HDR_FORMAT,
+        );
         self.rebuild_reflection_layers(post, (width, height), self.reflection_divisor)
             .map(drop)
     }

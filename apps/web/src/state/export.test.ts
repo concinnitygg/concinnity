@@ -10,7 +10,7 @@ import {
   WAIT_FOR_EXPORT,
   type ExportView,
 } from "./export";
-import type { StatusLine } from "./feed";
+import type { StatusLine } from "./status";
 
 const RUNNING: ExportView = {
   run: 3,

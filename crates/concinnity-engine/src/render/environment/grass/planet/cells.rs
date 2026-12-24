@@ -187,23 +187,11 @@ fn face_coords(dir: [f32; 3]) -> (CubeFace, [f32; 2]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn shape() -> PlanetShape {
-        PlanetShape {
-            center: [0.0, -50_000.0, 0.0],
-            radius: 50_000.0,
-            amplitude: 40.0,
-            feature_size: 2_000.0,
-            octaves: 8,
-            seed: 4,
-            continents: crate::environment::planet::Continents::NONE,
-            edits: None,
-        }
-    }
+    use crate::environment::planet::test_shapes::ROLLING_PLANET;
 
     #[test]
     fn grass_tiles_are_about_four_meters_and_nest_in_every_level() {
-        let g = PlanetGrassGrid::new(&shape());
+        let g = PlanetGrassGrid::new(&ROLLING_PLANET);
         assert_eq!(g.max_level, 13);
         assert_eq!(g.finest_tiles, 2);
         let size = g.tile_size();
@@ -232,7 +220,7 @@ mod tests {
     // each cell by its own area gives exactly the asked density.
     #[test]
     fn no_cell_covers_more_than_one_blades_share() {
-        let shape = shape();
+        let shape = ROLLING_PLANET;
         let g = PlanetGrassGrid::new(&shape);
         for density in [1.0, 40.0, 100.0, 400.0] {
             let cells = g.cells_per_tile(density).unwrap();
@@ -251,7 +239,7 @@ mod tests {
     // A cell is the same cell whichever level's tile is drawn over it.
     #[test]
     fn a_cell_keeps_its_place_across_levels() {
-        let g = PlanetGrassGrid::new(&shape());
+        let g = PlanetGrassGrid::new(&ROLLING_PLANET);
         let cells = 30;
         let fine = TileId {
             face: CubeFace(2),

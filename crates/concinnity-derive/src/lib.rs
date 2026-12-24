@@ -13,6 +13,7 @@ mod asset_fields;
 mod blob_form;
 mod docs;
 mod documented;
+mod field_items;
 mod readable_serde;
 mod schema;
 mod section;
