@@ -32,6 +32,7 @@ checks, check and cook, undo, budget and the summary, is server code.
 | `area`     | Area names and folders, and making a new area.                                                 |
 | `scope`    | What any agent may write at all.                                                               |
 | `check`    | The server's check and cook after a task, and who each problem goes to.                        |
+| `problem`  | A problem a check found, and how a list of them is shown.                                      |
 | `used`     | Which asset files the applications use, and which none does.                                    |
 | `stage`    | The small world a task is looked at on, and copies of what its areas reference elsewhere.      |
 | `look`     | A worker's pictures of its own work, and the session they are drawn in.                        |
@@ -281,6 +282,13 @@ while the other workers carry on. It sorts the problems:
   change took the `Include` out. While an application's `Include` does not
   resolve, or a file at the top does not parse, every file counts as used.
 
+The same problem in several assets of one type in a file is one line
+(`problem.rs`), for the agent and the page alike, with the first asset's name
+and the lines of all: `coins.jsonl:21-40: Behavior 'coin' and 19 more: ...`.
+Assets written on one line, such as a prefab's, are named instead. Only the
+same message groups, but for a duplicate `$id`, which names the asset itself.
+Counts of problems, such as `elsewhere_count`, still count each.
+
 A task whose check is clean while another running task has problems waits,
 uncooked, and is checked again once a check of another task ends with a
 verdict or another task ends. When the task it waits on has already ended by
@@ -388,12 +396,15 @@ journal keeps the last 20 prompts.
 
 History (`history.rs`) keeps one record per prompt, the `RunView` with its
 tasks, in the per-user folder keyed by the project's path, so it never lands in
-the user's tree. It is saved after each task as well as at the end, and keeps
-the last 100 prompts; the page lists the last 20. While the prompt runs, the
-page shows it live instead of its record. A record saved mid-prompt that is
-read back once that prompt is gone, because the server stopped, reads as
-failed, with its running task failed, the tasks not run skipped, and what its
-finished tasks did undoable.
+the user's tree. A task's `failed_checks` hold what each of its last 20 failed
+checks found, cut to about 2000 bytes: the ones its worker ran and the
+server's, a failed cook and what was sent back to it included. They show what
+agents get wrong, also in a task that ended well. The record is saved after
+each task as well as at the end, and keeps the last 100 prompts; the page lists
+the last 20. While the prompt runs, the page shows it live instead of its
+record. A record saved mid-prompt that is read back once that prompt is gone,
+because the server stopped, reads as failed, with its running task failed, the
+tasks not run skipped, and what its finished tasks did undoable.
 
 A task the server stopped under is put back like one that failed. Before a
 task's grant writes anything, the journal keeps an open record of it

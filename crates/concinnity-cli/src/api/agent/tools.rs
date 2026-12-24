@@ -11,11 +11,12 @@ use std::sync::{Arc, OnceLock};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::check::{Judged, Routing, capped, check, route};
+use super::check::{Judged, Routing, check, route};
 use super::claim::{Ask, Claim};
 use super::files;
 use super::look::{Look, View};
 use super::plan::{self, Plan};
+use super::problem::{capped, listed};
 use super::provider::Files;
 use super::run::Question;
 use super::runner::Pass;
@@ -191,7 +192,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "check",
         topic: Topic::Agent,
-        description: "Worker only. Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line: `problems` are yours to fix, `appeared_elsewhere` are new in files you have not written, `not_yours` were there before your task began, and `unused` names the areas and files no application includes, whose problems are left out unless this request wrote there. `no_longer_included` lists files an application included until your task began.",
+        description: "Worker only. Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line, one found in many assets of a file as one line with all their lines: `problems` are yours to fix, `appeared_elsewhere` are new in files you have not written, `not_yours` were there before your task began, and `unused` names the areas and files no application includes, whose problems are left out unless this request wrote there. `no_longer_included` lists files an application included until your task began.",
         access: Access::ReadOnly,
         params: &[],
         run: AgentCall::Check,
@@ -361,6 +362,8 @@ pub(in crate::api) enum Told {
         summary: String,
         decisions: Vec<String>,
     },
+    /// A worker's own check found these problems of its task's.
+    CheckFailed(String),
 }
 
 /// Where the agent tools reach the live prompt: the assets folder its agents
@@ -514,11 +517,10 @@ impl<R: Runs> AgentCalls<R> {
         let files = checked.files;
         let Some(routing) = self.runs.routing(&self.pass) else {
             let found = checked.known().problems;
-            let problems: Vec<String> = found.into_iter().map(|p| p.text).collect();
-            if problems.is_empty() {
+            if found.is_empty() {
                 return json!({ "passed": true, "files": files });
             }
-            return json!({ "passed": false, "problems": capped(&problems) });
+            return json!({ "passed": false, "problems": listed(&found) });
         };
         let Judged {
             problems,
@@ -527,10 +529,16 @@ impl<R: Runs> AgentCalls<R> {
         } = checked.judged(&routing);
         let before = &routing.before.problems;
         let routed = route(&problems, &routing.wrote, before, &routing.others);
+        let mine = listed(&routed.mine);
+        if !mine.is_empty() {
+            // Only kept for the record, so an ended run loses nothing by it.
+            self.runs
+                .tell(&self.pass, Told::CheckFailed(mine.join("\n")));
+        }
         let mut answer = if problems.is_empty() {
             json!({ "passed": true, "files": files })
         } else {
-            json!({ "passed": routed.mine.is_empty(), "problems": capped(&routed.mine) })
+            json!({ "passed": mine.is_empty(), "problems": mine })
         };
         if !unused.is_empty() {
             answer["unused"] = json!(capped(&unused));
@@ -547,20 +555,20 @@ impl<R: Runs> AgentCalls<R> {
             );
         }
         if !routed.appeared.is_empty() {
-            answer["appeared_elsewhere"] = json!(capped(&routed.appeared));
+            answer["appeared_elsewhere"] = json!(listed(&routed.appeared));
             answer["about_appeared_elsewhere"] = json!(
                 "New since this run began, in files you have not written. If your \
                  change caused them, claim those files and fix them."
             );
         }
         if !routed.theirs.is_empty() {
-            answer["other_tasks"] = json!(capped(&routed.theirs));
+            answer["other_tasks"] = json!(listed(&routed.theirs));
             answer["about_other_tasks"] = json!(
                 "In what another task of this request holds while it runs. Leave them to it."
             );
         }
         if !routed.old.is_empty() {
-            answer["not_yours"] = json!(capped(&routed.old));
+            answer["not_yours"] = json!(listed(&routed.old));
             answer["about_not_yours"] =
                 json!("There before your task began. Leave them unless the user asked.");
         }
@@ -717,6 +725,7 @@ mod tests {
                 ),
                 Told::Asked(q) => format!("asked {} {:?}", q.question, q.choices),
                 Told::Done { summary, decisions } => format!("done {summary} {decisions:?}"),
+                Told::CheckFailed(problems) => format!("check failed {problems}"),
             };
             self.told.lock().unwrap().push(line);
             true
@@ -927,6 +936,8 @@ mod tests {
         };
         assert_eq!(answer["passed"], false);
         assert_eq!(list("problems"), ["scenes/mine.jsonl"]);
+        let told = format!("check failed {}", answer["problems"][0].as_str().unwrap());
+        assert_eq!(*fake.told.lock().unwrap(), [told], "only its own");
         assert_eq!(list("appeared_elsewhere"), ["scenes/theirs.jsonl"]);
         assert_eq!(list("not_yours"), ["scenes/old.jsonl"]);
         // What the agent wrote is told to it though nothing includes it yet.

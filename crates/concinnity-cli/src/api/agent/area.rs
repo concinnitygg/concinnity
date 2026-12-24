@@ -9,7 +9,8 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use concinnity_cook::authoring::world::{APP_JSONL, entry_id, parse_world_lines};
+use concinnity_cook::Diagnostic;
+use concinnity_cook::authoring::world::{APP_JSONL, entry_id, entry_type_name, parse_world_lines};
 use concinnity_cook::build_only::include::file_root;
 use concinnity_host::store::atomic::create_afresh;
 use serde_json::json;
@@ -503,11 +504,12 @@ fn rewrite(root: &Path, path: &Path, change: impl FnOnce(String) -> String) -> s
 }
 
 /// Each `$id` declared in the project at `root`'s area files that does not
-/// start with its area's prefix: its file, its line and what is wrong.
+/// start with its area's prefix: its file, its line and what is wrong, in the
+/// same words for each, so a list can show many as one.
 pub(super) fn unprefixed_ids<'a>(
     root: &Path,
     files: impl IntoIterator<Item = &'a str>,
-) -> Vec<(String, usize, String)> {
+) -> Vec<(String, usize, Diagnostic)> {
     let mut problems = Vec::new();
     for path in files {
         let Some(name) = area_of(path) else {
@@ -525,7 +527,11 @@ pub(super) fn unprefixed_ids<'a>(
                 problems.push((
                     path.to_string(),
                     line,
-                    format!("`$id` '{id}' is in area {name}, so it must start with '{prefix}'"),
+                    Diagnostic::asset(
+                        entry_type_name(&entry).unwrap_or("asset"),
+                        id,
+                        format!("its `$id` is in area {name}, so it must start with '{prefix}'"),
+                    ),
                 ));
             }
         }
@@ -864,7 +870,11 @@ mod tests {
             [(
                 "areas/market/market.jsonl".to_string(),
                 3,
-                "`$id` 'lamp' is in area market, so it must start with 'market.'".to_string()
+                Diagnostic::asset(
+                    "PointLight",
+                    "lamp",
+                    "its `$id` is in area market, so it must start with 'market.'"
+                )
             )]
         );
     }
