@@ -102,13 +102,31 @@ impl DeclaredVars {
     }
 }
 
+// A name bound in a behavior body.
+struct Binding<'a> {
+    name: &'a str,
+    ty: Ty,
+    // The undeclared variable its value takes its int type from, if any.
+    undeclared: Option<&'a str>,
+}
+
+impl<'a> Binding<'a> {
+    fn entity(name: &'a str) -> Self {
+        Self {
+            name,
+            ty: Ty::Entity,
+            undeclared: None,
+        }
+    }
+}
+
 // Names visible while checking one behavior body.
 struct Scope<'a> {
     entity_scoped: bool,
     locals: Vec<(&'a str, Ty)>,
     queries: Vec<&'a str>,
     // `let`, `for_each`, and `spawn` bindings, innermost last.
-    bindings: Vec<(&'a str, Ty)>,
+    bindings: Vec<Binding<'a>>,
     vars: &'a DeclaredVars,
     // Nodes and expressions open around the one being checked.
     depth: usize,
@@ -116,7 +134,7 @@ struct Scope<'a> {
     too_deep: bool,
 }
 
-impl Scope<'_> {
+impl<'a> Scope<'a> {
     // Open one more node or expression, or fail at the nesting limit. `body`
     // words the complaint, so the labels added on the way out do not pile up.
     fn enter(&mut self) -> Result<(), Fault> {
@@ -139,12 +157,8 @@ impl Scope<'_> {
             .map(|(_, t)| *t)
     }
 
-    fn binding(&self, name: &str) -> Option<Ty> {
-        self.bindings
-            .iter()
-            .rev()
-            .find(|(n, _)| *n == name)
-            .map(|(_, t)| *t)
+    fn binding(&self, name: &str) -> Option<&Binding<'a>> {
+        self.bindings.iter().rev().find(|b| b.name == name)
     }
 
     fn has_query(&self, name: &str) -> bool {
@@ -272,7 +286,9 @@ fn body(args: &Value, vars: &DeclaredVars) -> Result<(), Fault> {
     }
     if !entity_scoped && !locals.is_empty() {
         return Err(Fault::new(
-            "`locals` need a `scope`: a world-scoped behavior has no entity to hold them",
+            "`locals` need a `scope`: a world-scoped behavior has no entity to hold them; name \
+             a component of the entity that keeps them in `scope`, or keep the values in the \
+             world's Variables",
         )
         .within(field("locals")));
     }
@@ -391,7 +407,7 @@ fn check_verb<'a>(verb: &str, body: &'a Value, scope: &mut Scope<'a>) -> Result<
                 return Err(Fault::new("`for_each` requires a `bind` name").within(field("bind")));
             }
             let depth = scope.bindings.len();
-            scope.bindings.push((bind, Ty::Entity));
+            scope.bindings.push(Binding::entity(bind));
             check_nodes(body.get("do"), scope).at_field("do")?;
             scope.bindings.truncate(depth);
         }
@@ -410,7 +426,15 @@ fn check_verb<'a>(verb: &str, body: &'a Value, scope: &mut Scope<'a>) -> Result<
             let ty = expr_ty(body.get("value"), scope)
                 .map_err(|f| f.about("`let`"))
                 .at_field("value")?;
-            scope.bindings.push((bind, ty));
+            let undeclared = body
+                .get("value")
+                .filter(|_| ty == Ty::Int)
+                .and_then(|value| undeclared_in(value, scope));
+            scope.bindings.push(Binding {
+                name: bind,
+                ty,
+                undeclared,
+            });
         }
         "set" => {
             let var = body.get("var").and_then(|v| v.as_str()).unwrap_or("");
@@ -423,7 +447,12 @@ fn check_verb<'a>(verb: &str, body: &'a Value, scope: &mut Scope<'a>) -> Result<
                 ))
                 .within(field("var")));
             };
-            expect(body.get("value"), ty, "`set` value", scope).at_field("value")?;
+            let hint = if scope.vars.is_declared() {
+                String::new()
+            } else {
+                undeclared_hint(var)
+            };
+            expect_or(body.get("value"), ty, "`set` value", &hint, scope).at_field("value")?;
         }
         "set_local" => {
             let local = body.get("local").and_then(|v| v.as_str()).unwrap_or("");
@@ -460,7 +489,7 @@ fn check_verb<'a>(verb: &str, body: &'a Value, scope: &mut Scope<'a>) -> Result<
                 if bind.is_empty() {
                     return Err(Fault::new("`spawn` `bind` cannot be empty").within(field("bind")));
                 }
-                scope.bindings.push((bind, Ty::Entity));
+                scope.bindings.push(Binding::entity(bind));
             }
         }
         "despawn" | "show" | "hide" | "wake" => {
@@ -501,15 +530,60 @@ fn check_verb<'a>(verb: &str, body: &'a Value, scope: &mut Scope<'a>) -> Result<
 
 // Check an expression against an expected type.
 fn expect(expr: Option<&Value>, want: Ty, what: &str, scope: &mut Scope<'_>) -> Result<(), Fault> {
+    expect_or(expr, want, what, "", scope)
+}
+
+// `expect`, with `hint` ending the complaint about a type that does not match.
+fn expect_or(
+    expr: Option<&Value>,
+    want: Ty,
+    what: &str,
+    hint: &str,
+    scope: &mut Scope<'_>,
+) -> Result<(), Fault> {
     let got = expr_ty(expr, scope).map_err(|f| f.about(what))?;
     if got != want {
         return Err(Fault::new(format!(
-            "{what} must be {}, found {}",
+            "{what} must be {}, found {}{hint}{}",
             want.name(),
-            got.name()
+            got.name(),
+            int_hint(&[(expr, got)], scope)
         )));
     }
     Ok(())
+}
+
+// The undeclared variable the int `expr` gets its type from, if any. `expr`
+// has passed its own check, so it nests no deeper than one may.
+fn undeclared_in<'v>(expr: &'v Value, scope: &Scope<'v>) -> Option<&'v str> {
+    let (verb, body) = single_key(expr)?;
+    match verb {
+        "var" if !scope.vars.is_declared() => body.as_str(),
+        "bind" => scope.binding(body.as_str()?)?.undeclared,
+        "abs" => undeclared_in(body, scope),
+        "add" | "sub" | "mul" | "div" | "min" | "max" => body
+            .as_array()?
+            .iter()
+            .find_map(|part| undeclared_in(part, scope)),
+        _ => None,
+    }
+}
+
+// What a complaint about the types of `operands` ends with when one of them is
+// an int only because a variable is not declared; empty otherwise.
+fn int_hint(operands: &[(Option<&Value>, Ty)], scope: &Scope<'_>) -> String {
+    operands
+        .iter()
+        .filter(|(_, ty)| *ty == Ty::Int)
+        .find_map(|(expr, _)| undeclared_in((*expr)?, scope))
+        .map_or_default(undeclared_hint)
+}
+
+fn undeclared_hint(var: &str) -> String {
+    format!(
+        "; variable '{var}' is not declared here, so it counts as an int: declare it in a \
+         Variables asset with a value of the type it holds"
+    )
 }
 
 // A point operand: a vector, or an entity whose position stands in for one.
@@ -519,8 +593,9 @@ fn expect_point(expr: Option<&Value>, what: &str, scope: &mut Scope<'_>) -> Resu
     let got = expr_ty(expr, scope).map_err(|f| f.about(what))?;
     if got != Ty::Vec3 && got != Ty::Entity {
         return Err(Fault::new(format!(
-            "{what} must be vec3 or entity, found {}",
-            got.name()
+            "{what} must be vec3 or entity, found {}{}",
+            got.name(),
+            int_hint(&[(expr, got)], scope)
         )));
     }
     Ok(())
@@ -576,6 +651,7 @@ fn present_expr_ty(expr: &Value, scope: &mut Scope<'_>) -> Result<Ty, Fault> {
             let bind = body.as_str().unwrap_or("");
             scope
                 .binding(bind)
+                .map(|b| b.ty)
                 .ok_or_else(|| Fault::new(format!("reads unbound name '{bind}'")))
         }
         // Resolution of the asset name itself is a cross-reference check.
@@ -690,9 +766,10 @@ fn present_expr_ty(expr: &Value, scope: &mut Scope<'_>) -> Result<Ty, Fault> {
             let rhs = expr_ty(Some(b), scope)?;
             if !lhs.is_numeric() || !rhs.is_numeric() {
                 return Err(Fault::new(format!(
-                    "`{verb}` needs numbers, found {} and {}",
+                    "`{verb}` needs numbers, found {} and {}{}",
                     lhs.name(),
-                    rhs.name()
+                    rhs.name(),
+                    int_hint(&[(Some(a), lhs), (Some(b), rhs)], scope)
                 )));
             }
             // Scaling a vector by a scalar is the one mixed form allowed, and
@@ -702,9 +779,10 @@ fn present_expr_ty(expr: &Value, scope: &mut Scope<'_>) -> Result<Ty, Fault> {
                 (Ty::Vec3, Ty::Float) if verb == "mul" || verb == "div" => Ok(Ty::Vec3),
                 (Ty::Float, Ty::Vec3) if verb == "mul" => Ok(Ty::Vec3),
                 _ => Err(Fault::new(format!(
-                    "`{verb}` cannot mix {} and {}",
+                    "`{verb}` cannot mix {} and {}{}",
                     lhs.name(),
-                    rhs.name()
+                    rhs.name(),
+                    int_hint(&[(Some(a), lhs), (Some(b), rhs)], scope)
                 ))),
             }
         }
@@ -714,9 +792,10 @@ fn present_expr_ty(expr: &Value, scope: &mut Scope<'_>) -> Result<Ty, Fault> {
             let rhs = expr_ty(Some(b), scope)?;
             if lhs != rhs {
                 return Err(Fault::new(format!(
-                    "`{verb}` cannot compare {} with {}",
+                    "`{verb}` cannot compare {} with {}{}",
                     lhs.name(),
-                    rhs.name()
+                    rhs.name(),
+                    int_hint(&[(Some(a), lhs), (Some(b), rhs)], scope)
                 )));
             }
             Ok(Ty::Bool)
@@ -727,9 +806,10 @@ fn present_expr_ty(expr: &Value, scope: &mut Scope<'_>) -> Result<Ty, Fault> {
             let rhs = expr_ty(Some(b), scope)?;
             if lhs != rhs || !lhs.is_ordered() {
                 return Err(Fault::new(format!(
-                    "`{verb}` needs two ints or two floats, found {} and {}",
+                    "`{verb}` needs two ints or two floats, found {} and {}{}",
                     lhs.name(),
-                    rhs.name()
+                    rhs.name(),
+                    int_hint(&[(Some(a), lhs), (Some(b), rhs)], scope)
                 )));
             }
             Ok(Ty::Bool)
@@ -924,7 +1004,7 @@ mod tests {
     fn locals_need_a_scope() {
         expect_err(
             r#"{"locals":[{"name":"speed","value":{"float":1.0}}]}"#,
-            "`locals` need a `scope`",
+            "name a component of the entity that keeps them in `scope`",
         );
     }
 
@@ -1028,6 +1108,39 @@ mod tests {
             r#"{"do":[{"set":{"var":"v","value":{"float":1.0}}}]}"#,
             "must be int, found float",
         );
+    }
+
+    // Whichever way an undeclared variable reaches the type that does not
+    // match, the complaint names it; an int written as one is not blamed on it.
+    #[test]
+    fn a_mismatch_from_an_undeclared_variable_names_it() {
+        let cond = |expr: &str| format!(r#"{{"do":[{{"if":{{"cond":{expr}}}}}]}}"#);
+        let hint = "variable 'phase' is not declared here, so it counts as an int";
+        for json in [
+            cond(r#"{"eq":[{"var":"phase"},{"float":0.0}]}"#),
+            cond(r#"{"lt":[{"float":0.0},{"add":[{"int":1},{"var":"phase"}]}]}"#),
+            cond(r#"{"eq":[{"mul":[{"var":"phase"},{"float":2.0}]},{"float":0.0}]}"#),
+            cond(r#"{"var":"phase"}"#),
+            r#"{"do":[{"set":{"var":"phase","value":{"float":1.0}}}]}"#.to_string(),
+            r#"{"do":[{"let":{"name":"p","value":{"var":"phase"}}},
+                      {"if":{"cond":{"eq":[{"bind":"p"},{"float":1.0}]}}}]}"#
+                .to_string(),
+        ] {
+            expect_err(&json, hint);
+        }
+        let written = check_json(&cond(
+            r#"{"all":[{"eq":[{"var":"phase"},{"int":0}]},{"eq":[{"int":1},{"float":1.0}]}]}"#,
+        ))
+        .unwrap_err();
+        assert!(!written.contains("not declared"), "{written}");
+        let typed = check_with_vars(
+            "b",
+            &serde_json::from_str(&cond(r#"{"eq":[{"var":"phase"},{"float":0.0}]}"#)).unwrap(),
+            &declared(r#"{"vars":[{"name":"phase","value":{"int":0}}]}"#),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(!typed.contains("not declared"), "{typed}");
     }
 
     fn declared(json: &str) -> DeclaredVars {

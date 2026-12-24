@@ -32,6 +32,7 @@ checks, check and cook, undo, budget and the summary, is server code.
 | `area`     | Area names and folders, and making a new area.                                                 |
 | `scope`    | What any agent may write at all.                                                               |
 | `check`    | The server's check and cook after a task, and who each problem goes to.                        |
+| `used`     | Which asset files the applications use, and which none does.                                    |
 | `stage`    | The small world a task is looked at on, and copies of what its areas reference elsewhere.      |
 | `look`     | A worker's pictures of its own work, and the session they are drawn in.                        |
 | `sessions` | The host's sessions, called as the page calls them.                                            |
@@ -258,8 +259,8 @@ session another task's looks opened, which only a look uses.
 ## Check and cook, per task
 
 When a worker calls `done`, the server checks each application with its
-includes (as `cn check` does) on a thread of its own, one task at a time so
-cooks never overlap, while the other workers carry on. It sorts the problems:
+includes on a thread of its own, one task at a time so cooks never overlap,
+while the other workers carry on. It sorts the problems:
 
 - A problem is the task's when it is new since the task began and in a file
   the task wrote (an unlocated new one when the task wrote anything). These go
@@ -272,6 +273,13 @@ cooks never overlap, while the other workers carry on. It sorts the problems:
   the task's only when it wrote and no other task runs; otherwise it is noted
   as `elsewhere`, so two tasks never wait on each other for it.
 - Older problems are noted as `elsewhere` on the result and never sent.
+- Files no application includes (`used.rs`), such as the areas of one that was
+  deleted, may lack what they need and are never cooked. Their problems are
+  left out and their areas named as `unused`, unless a task of the prompt wrote
+  there, when they are sorted as above. One an application included when the
+  task began goes back to it once, with new problems elsewhere, in case its
+  change took the `Include` out. While an application's `Include` does not
+  resolve, or a file at the top does not parse, every file counts as used.
 
 A task whose check is clean while another running task has problems waits,
 uncooked, and is checked again once a check of another task ends with a

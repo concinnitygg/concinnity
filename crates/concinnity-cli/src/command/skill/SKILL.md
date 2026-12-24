@@ -158,7 +158,10 @@ the tasks that remain, which replace those not run yet, or with none and an
 3. Call `check` and fix what is yours: its `problems`, each named by file, line
    and asset. If `appeared_elsewhere` lists problems your change caused, claim
    those files and fix them too. Leave `not_yours` alone, and `other_tasks`,
-   which other tasks of the request running beside yours will fix.
+   which other tasks of the request running beside yours will fix. No
+   application includes what `unused` names: include what you made, and leave
+   the rest. When your change took out what `no_longer_included` lists, put its
+   `Include` back unless the request was to remove it.
 4. Once something you can see is in and the check passes, call `look` and judge
    the pictures: sizes, places, colors, parts that float or sink, anything
    missing. Fix what is wrong rather than describe it. You get three looks; if

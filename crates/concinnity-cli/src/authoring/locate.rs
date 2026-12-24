@@ -204,7 +204,7 @@ pub(crate) fn top_files(files: &[PathBuf], root: &Path) -> Vec<PathBuf> {
 
 /// Every file `file` includes, however deep, resolved against `root`, as
 /// canonical paths.
-pub(super) fn includes(file: &Path, root: &Path) -> HashSet<PathBuf> {
+pub(crate) fn includes(file: &Path, root: &Path) -> HashSet<PathBuf> {
     let Some(lines) = std::fs::read_to_string(file)
         .ok()
         .and_then(|text| parse_world_lines(&text).ok())

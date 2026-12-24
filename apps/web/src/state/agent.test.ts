@@ -179,6 +179,9 @@ describe("resultLine", () => {
       "Added a market.\n\nNot cooked, as these are left elsewhere:\nscenes/mine.jsonl:1: Prop 'Prop#0': mesh 'cone' not found",
     );
     expect(resultDetail(run("5", 5, { state: "done" }))).toBeUndefined();
+    const unused = run("7", 5, { state: "done", unused: ["areas/car", "areas/coins"] });
+    expect(resultLine(unused)).toBe("Done");
+    expect(resultDetail(unused)).toBe("Not used by any current app: areas/car, areas/coins");
     const many = run("6", 5, {
       state: "done",
       elsewhere: [...Array.from({ length: 50 }, (_, i) => `problem ${i}`), "and 70 more"],

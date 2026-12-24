@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use super::area;
 use super::brief;
-use super::check::{CookFailed, Other, Problem, Routed, Verdict, check, verify};
+use super::check::{CookFailed, Known, Other, Routed, Routing, Verdict, check, verify};
 use super::claim::{Ask, Claim, Granted, permitted};
 use super::generated::Generated;
 use super::history::History;
@@ -202,20 +202,11 @@ pub(super) type Cook = Arc<dyn Fn(&Path, &AtomicBool) -> Result<(), CookFailed> 
 /// holds and the files written for it, or why nothing was granted.
 pub(super) type Grant = Box<dyn Fn(&str, &Ask) -> Result<Granted, String> + Send>;
 
-/// What a task's problems are told apart by: the files it wrote, the problems
-/// there before it began, and the prompt's other running tasks.
-pub(in crate::api) struct Routing {
-    pub(super) wrote: BTreeSet<String>,
-    pub(super) before: Vec<Problem>,
-    pub(super) others: Vec<Other>,
-}
-
-// The project before a task: its files and folders, and the problems its
-// check found.
+// The project before a task: its files and folders, and what its check found.
 struct Before {
     files: Snapshot,
     folders: BTreeSet<String>,
-    problems: Vec<Problem>,
+    known: Known,
 }
 
 /// Drive `prompt` to its end, telling `publish` each change. `events` is the
@@ -491,10 +482,11 @@ impl Drive<'_> {
     // What task `id`'s problems are told apart by.
     fn routing(&mut self, id: &str) -> Option<Routing> {
         let others = self.others(id);
-        let before = self.worker(id)?.before.problems.clone();
+        let before = self.worker(id)?.before.known.clone();
         let wrote = self.prompt.worker(id)?.wrote().clone();
         Some(Routing {
             wrote,
+            earlier: self.prompt.wrote_before(),
             before,
             others,
         })
@@ -1029,7 +1021,7 @@ impl Drive<'_> {
             before: Before {
                 files,
                 folders,
-                problems: check(&folder).problems,
+                known: check(&folder).known(),
             },
             waiting: false,
         });
@@ -1129,12 +1121,7 @@ impl Drive<'_> {
                 .name("agent-check".to_string())
                 .spawn(move || {
                     let cook = |root: &Path| cook(root, &stopping);
-                    let Routing {
-                        wrote,
-                        before,
-                        others,
-                    } = routing;
-                    let (verdict, routed) = verify(&folder, &wrote, &before, &others, &cook);
+                    let (verdict, routed) = verify(&folder, &routing, &cook);
                     drop(sender.send(RunEvent::Verified {
                         task,
                         verdict,
@@ -1187,17 +1174,16 @@ impl Drive<'_> {
         });
         let after = match self.prompt.worker(id) {
             Some(run) if run.state() == State::Checking => {
-                run.found_elsewhere(&routed.elsewhere());
+                run.found_elsewhere(&routed.elsewhere(), &routed.unused);
                 match verdict {
                     Verdict::Fail(why) => {
                         run.failed(why);
                         Some(AfterCheck::Over)
                     }
                     Verdict::Fix(problems) => Some(run.checked(Err(problems))),
-                    Verdict::Clean if !routed.appeared.is_empty() => {
-                        Some(run.checked_elsewhere(&routed.appeared))
+                    Verdict::Clean => {
+                        Some(run.checked_elsewhere(&routed.appeared, &routed.dropped))
                     }
-                    Verdict::Clean => Some(run.checked(Ok(()))),
                     Verdict::Wait(_) => None,
                     Verdict::Theirs { id: other, why } => {
                         self.tell_cook_failed(&other, &why);
@@ -2937,12 +2923,15 @@ done
     #[test]
     fn problems_already_in_two_running_tasks_areas_make_neither_wait() {
         let fixture = Fixture::meeting(r#"["PointLight",{"$id":"AREA.lamp"}]"#);
+        let mut app = fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap();
         for area in ["market", "lamps"] {
             let dir = fixture.folder.join(format!("areas/{area}"));
             fs::create_dir_all(&dir).unwrap();
             fs::write(dir.join(format!("{area}.jsonl")), "").unwrap();
+            app = format!("{app}[\"Include\",{{\"path\":\"areas/{area}/old.jsonl\"}}]\n");
             fs::write(dir.join("old.jsonl"), "[\"NoSuchType\",{}]\n").unwrap();
         }
+        fs::write(fixture.folder.join("app.jsonl"), app).unwrap();
         let view = fixture.run(&["market", "lamps"]);
         // Each check finds the other's old problem; neither waits on it, and
         // neither is cooked while it is there.
