@@ -1,7 +1,6 @@
 // GraphicsSystem one-time setup: backend creation, draw-list build, and the
 // shader / texture / streaming wiring performed on the first tick.
 
-use concinnity_core::math::SaturatingFrom;
 use concinnity_engine::bake::texture;
 use concinnity_engine::components::{
     BlockType, GraphicsConfig, Model, Planet, Shader, ShaderPrograms, StreamingConfig, SubMeshRef,
@@ -10,16 +9,20 @@ use concinnity_engine::components::{
 use concinnity_engine::ecs::asset_id::AssetId;
 use concinnity_engine::ecs::{PayloadLocator, PipelineContext};
 use concinnity_engine::gfx::mesh_payload::Vertex;
-use concinnity_engine::gfx::render_types::{DrawIndex, DrawObject, FarFieldTint, InstancedCluster};
+use concinnity_engine::gfx::render_types::{
+    CanopyRange, DrawIndex, DrawObject, FarFieldTint, InstancedCluster,
+};
 use concinnity_engine::protocol::OverlayImages;
-use concinnity_engine::render::backend::init::EmbeddedSurface;
 use concinnity_engine::render::config::apply::{ApplyPlan, LiveChanges, apply_plan};
+use concinnity_engine::render::environment::grass::CanopyField;
 use concinnity_engine::render::frame::queues::ActiveDeviceCaps;
-use concinnity_engine::render::light::capacity::LightCapacity;
+use concinnity_engine::render::probe::capture::ProbePlacement;
 use concinnity_engine::render::world_load::stream_seed::{
     StreamGeometry, StreamSeed, plan_stream_seed,
 };
-use concinnity_engine::render::{backend, backend::init, draw_list};
+use concinnity_engine::render::{
+    backend, backend::init, backend::init::WorldFx, draw_list, live_preview,
+};
 use concinnity_engine::resource::{FontTable, MaterialTable, TextureTable};
 use concinnity_host::store::blob::BlobLayout;
 
@@ -27,18 +30,19 @@ use super::backend_handoff::RuntimeHandoff;
 use super::skinned_templates::SkinnedUpload;
 use super::streaming::StreamingSetup;
 use super::{FrameCounter, GraphicsSystem, RenderInitFailure, flow, maps};
-use crate::live_edit::hot_reload_sources::{procedural_mesh_snapshot, resolve_sdf_fields};
+use crate::live_edit::hot_reload_sources::{
+    HotReloadSources, procedural_mesh_snapshot, resolve_sdf_fields,
+};
 use concinnity_engine::launch::LaunchRequest;
 use concinnity_engine::presentation::text_edit::HostClipboard;
-use concinnity_engine::render::frame::extract::gather_lights;
 use concinnity_engine::render::world_load::blob_release::{blobs_to_release, retained_blobs};
 use concinnity_engine::render::world_load::draw_geometry::probe_placements;
 use concinnity_engine::render::world_load::media;
 use concinnity_engine::render::world_load::prop_draws::{PropDrawInputs, assemble_prop_draws};
 use concinnity_engine::render::world_load::skinned::{self, SkinnedAssembly};
 use concinnity_engine::render::world_load::source_maps::{
-    ColorLutSource, EnvironmentMapSource, ShaderSourceMap, SkinnedMeshSourceMap, TextureSourceMap,
-    skinned_mesh_source_map, texture_catalog,
+    ColorLutSource, EnvironmentMapSource, ShaderSourceMap, SkinnedMeshSourceMap, TextureNameSlots,
+    TextureSourceMap, skinned_mesh_source_map, texture_catalog,
 };
 use concinnity_engine::render::world_load::tables::{self, DecodedMaterials, TexturePool};
 use concinnity_engine::render::world_load::texture_payloads::{
@@ -46,7 +50,7 @@ use concinnity_engine::render::world_load::texture_payloads::{
 };
 use concinnity_engine::render::world_load::world_fx::drain_world_fx;
 use concinnity_engine::render::world_load::world_scan::{
-    color_lut_strength, cursor_policy, declares_frame_captures, font_less_text,
+    color_lut_strength, cursor_policy, font_less_text,
 };
 use concinnity_engine::settings::quality::{ceiling_preset, resolve_ceiling};
 use concinnity_engine::settings::system::{
@@ -56,9 +60,11 @@ use concinnity_engine::settings::{
     QualityCeiling, QualityPreset, WorldAssets, WorldSettings, content_defaults,
 };
 
+mod backend_inputs;
 mod compose;
 mod decode;
 
+use backend_inputs::BackendInputs;
 use decode::{WorldLoad, WorldPayloads};
 
 // The resolved render config `init_render_settings` returns beside the live
@@ -67,7 +73,7 @@ use decode::{WorldLoad, WorldPayloads};
 struct ResolvedRenderConfig {
     launch: init::RenderLaunch,
     quality_ceiling: QualityCeiling,
-    streaming_config: Option<StreamingConfig>,
+    streaming: Option<StreamingConfig>,
     // Raw world ambient (`IndirectLighting.ambient_intensity`, no user override),
     // folded into the static LightUniforms built later in init.
     world_ambient_intensity: f32,
@@ -82,6 +88,34 @@ struct SceneDraws {
     mesh_handle_to_draws: hashbrown::HashMap<usize, Vec<DrawIndex>>,
     far_bands: Vec<(u32, FarFieldTint)>,
     stream_seed: StreamSeed,
+}
+
+// The content that streams in as chunks: the first declared VoxelWorld with the
+// BlockTypes its palette names, or a planet's terrain, which streams through the
+// same pool, so a world declares one or the other.
+struct ChunkWorld {
+    voxels: Option<VoxelWorld>,
+    planet: Option<Planet>,
+    block_types: hashbrown::HashMap<AssetId, BlockType>,
+}
+
+impl ChunkWorld {
+    fn take(ctx: &mut PipelineContext<'_>) -> Self {
+        Self {
+            voxels: ctx.drain::<VoxelWorld>().into_iter().next(),
+            planet: ctx.query::<Planet>().next().cloned(),
+            block_types: ctx
+                .drain_with_ids::<BlockType>()
+                .into_iter()
+                .filter_map(|(id, bt)| Some((id?, bt)))
+                .collect(),
+        }
+    }
+}
+
+// The color a planet's ground blends toward past its grass.
+fn planet_far_field(fx: &WorldFx) -> Option<CanopyRange> {
+    fx.canopy.as_ref().and_then(CanopyField::planet_range)
 }
 
 // The GPU the backend is built for and the quality preset resolved against it.
@@ -190,7 +224,7 @@ impl GraphicsSystem {
                     rt_skinned_geometry: launch.resolve_rt_skinned_geometry(),
                 },
                 quality_ceiling: quality.ceiling,
-                streaming_config,
+                streaming: streaming_config,
                 world_ambient_intensity: settings.authored().world_ambient(),
             },
             settings,
@@ -352,6 +386,125 @@ impl GraphicsSystem {
         })
     }
 
+    // Drain the world's effects, and tell the extractor what they mean for the
+    // frames it extracts.
+    fn take_effects(
+        &mut self,
+        ctx: &mut PipelineContext<'_>,
+        world: &WorldPayloads,
+        planet: Option<&Planet>,
+        ceiling: &QualityCeiling,
+    ) -> WorldFx {
+        let surface = planet.map(|p| (p, compose::planet_surface(ctx, p, world)));
+        let mut fx = drain_world_fx(
+            ctx,
+            concinnity_host::thread::asset_id::name_of,
+            world.texture_count,
+            &world.terrains,
+            surface,
+            ceiling.effects(),
+        );
+        self.extractor.set_grows_grass(fx.grass.is_some());
+        self.extractor
+            .set_atmosphere(fx.atmosphere, concinnity_host::thread::jobs::pool());
+        self.extractor
+            .set_reflection_layers(core::mem::take(&mut fx.reflection_layers));
+        fx
+    }
+
+    // Build the backend and keep it, or leave the cause where `Runtime::start`
+    // reads it: the run already resolved to a windowed one, so this machine has a
+    // GPU that refused rather than no GPU at all, and the failure must reach the
+    // caller instead of a loop that draws nothing.
+    fn install_backend(
+        &mut self,
+        ctx: &mut PipelineContext<'_>,
+        inputs: BackendInputs<'_>,
+    ) -> Option<()> {
+        let init = backend_inputs::assemble(ctx, inputs);
+        match self.build_backend(ctx, init) {
+            Ok(backend) => {
+                self.backend = Some(concinnity_host::thread::ThreadBound::new(backend));
+                Some(())
+            }
+            Err(e) => {
+                tracing::error!("GraphicsSystem: backend build failed: {e}");
+                ctx.insert_resource(RenderInitFailure(e));
+                None
+            }
+        }
+    }
+
+    // Take from the built backend what the rest of the world reads off it, and
+    // hand it the probes to bake.
+    fn adopt_backend(
+        &mut self,
+        ctx: &mut PipelineContext<'_>,
+        settings: &mut SettingsState,
+        probes: &[ProbePlacement],
+        dev_loop: bool,
+    ) {
+        let Some(backend) = crate::render::system::reach(&mut self.backend) else {
+            return;
+        };
+        // Text editors reach the window's clipboard, whichever thread steps them.
+        if ctx.resource::<HostClipboard>().is_none()
+            && let Some(clipboard) = backend.window().shared_clipboard()
+        {
+            ctx.insert_resource(HostClipboard(clipboard));
+        }
+        // The room a light added live has is what the backend built, not what it
+        // was asked for.
+        if dev_loop && let Some(room) = live_preview::lights::LightTableRoom::built(backend) {
+            ctx.insert_resource(room);
+        }
+        // What the settings take as built, for restarts and the planet's horizon
+        // reach.
+        settings.set_built_shadow_maps(backend.built_shadow_maps());
+        // The backend bakes a cube per placement.
+        backend.set_reflection_probes(probes, self.extractor.prop_probe().is_some());
+    }
+
+    // Take the sources a development loop watches out of `world`, and leave room
+    // for the textures live edits add, past the pool streaming planned for.
+    fn open_to_edits(
+        &self,
+        ctx: &mut PipelineContext<'_>,
+        world: &mut WorldPayloads,
+        draws: &SceneDraws,
+        fx: &WorldFx,
+    ) -> (HotReloadSources, TextureNameSlots) {
+        let sdf_fields = resolve_sdf_fields(&fx.sdf_volumes, self.content_root().as_deref());
+        let sources =
+            compose::take_hot_reload_sources(world, &draws.mesh_handle_to_draws, sdf_fields);
+        compose::reserve_textures(ctx, world);
+        sources
+    }
+
+    // Upload the skinned meshes and keep their templates.
+    fn install_skinned(
+        &mut self,
+        ctx: &mut PipelineContext<'_>,
+        skinned: &mut SkinnedAssembly,
+        dev_loop: bool,
+    ) -> Option<()> {
+        if dev_loop {
+            ctx.insert_resource(live_preview::skinned::SkinnedRoom::reserving(
+                skinned.morphs.clone(),
+            ));
+        }
+        let upload = SkinnedUpload {
+            vertices: core::mem::take(&mut skinned.vertices),
+            indices: core::mem::take(&mut skinned.indices),
+            draw_objects: core::mem::take(&mut skinned.draw_objects),
+            morphs: core::mem::take(&mut skinned.morphs),
+        };
+        let templates = core::mem::take(&mut skinned.templates);
+        self.install_skinned_templates(ctx, upload, templates)
+            .map_err(|e| tracing::error!("GraphicsSystem: skinned upload failed: {e}"))
+            .ok()
+    }
+
     // Run init, marking the system failed when any step of it fails.
     pub(super) fn try_init(&mut self, ctx: &mut PipelineContext<'_>) -> Option<()> {
         let launch = ctx.resource::<LaunchRequest>().cloned().unwrap_or_default();
@@ -360,27 +513,8 @@ impl GraphicsSystem {
             .cloned()
             .unwrap_or_default();
         let quality = self.detect_quality(ctx, &launch, &persisted);
-        let (
-            ResolvedRenderConfig {
-                launch: render_launch,
-                quality_ceiling,
-                streaming_config,
-                world_ambient_intensity,
-            },
-            mut settings,
-        ) = self.init_render_settings(ctx, &launch, &persisted, &quality);
-        // Infinite-world chunk streaming. The first declared VoxelWorld wins;
-        // with none declared, no chunks stream. BlockTypes are drained here so
-        // the runtime can resolve the VoxelWorld palette to chunk-mesh data.
-        let voxel_world = ctx.drain::<VoxelWorld>().into_iter().next();
-        // A planet's terrain streams through the same chunk pool, so a world
-        // declares one or the other.
-        let planet = ctx.query::<Planet>().next().cloned();
-        let block_types: hashbrown::HashMap<AssetId, BlockType> = ctx
-            .drain_with_ids::<BlockType>()
-            .into_iter()
-            .filter_map(|(id, bt)| Some((id?, bt)))
-            .collect();
+        let (config, mut settings) = self.init_render_settings(ctx, &launch, &persisted, &quality);
+        let chunks = ChunkWorld::take(ctx);
 
         // The files the blob payloads came from, or `None` for an in-memory
         // build. Streaming reads payloads back from them, so streamed bytes
@@ -388,283 +522,75 @@ impl GraphicsSystem {
         let blob_layout = ctx.resource::<BlobLayout>().cloned();
 
         // A development loop gathers the file-backed source maps the hot-reload
-        // watcher consumes.
-        let capture_sources = launch.dev_loop;
+        // watcher consumes, and leaves room for what live edits may add.
+        let dev_loop = launch.dev_loop;
         let mut world = self.decode_world(
             ctx,
             WorldLoad {
-                streaming: streaming_config.is_some(),
-                capture_sources,
+                streaming: config.streaming.is_some(),
+                capture_sources: dev_loop,
                 blob_layout: blob_layout.as_ref(),
             },
         )?;
-        // A development loop takes live edits, which may add materials.
-        if capture_sources {
-            concinnity_engine::render::live_preview::reserve_material_rows(
-                &mut world.materials.params,
-            );
-            ctx.insert_resource(
-                concinnity_engine::render::material_params::MaterialParamRows(
-                    world.materials.params.len(),
-                ),
-            );
-        }
-        let (light_data, light_uniforms) = gather_lights(ctx, world_ambient_intensity);
-        let mut light_capacity = LightCapacity::of(&light_data);
-        // Nor lights.
-        if capture_sources {
-            light_capacity = light_capacity
-                .grown_by(concinnity_engine::render::live_preview::lights::LIGHT_HEADROOM);
+        if dev_loop {
+            compose::reserve_materials(ctx, &mut world);
         }
 
-        let SceneDraws {
-            vertices: all_vertices,
-            indices: all_indices,
-            draw_objects,
-            instanced_clusters,
-            mesh_handle_to_draws,
-            far_bands,
-            stream_seed,
-        } = self.assemble_draws(ctx, &world, streaming_config.as_ref())?;
-
-        let draw_object_count = draw_objects.len();
-        let cluster_count = instanced_clusters.len();
-        let total_instances: usize = instanced_clusters.iter().map(|c| c.instances.len()).sum();
-
-        let planet_surface = planet
-            .as_ref()
-            .map(|p| (p, compose::planet_surface(ctx, p, &world)));
-        let mut fx = drain_world_fx(
+        let mut draws = self.assemble_draws(ctx, &world, config.streaming.as_ref())?;
+        let fx = self.take_effects(ctx, &world, chunks.planet.as_ref(), &config.quality_ceiling);
+        let planet_far_field = planet_far_field(&fx);
+        let fog = fx.fog;
+        settings.set_fog_built(fog.is_some());
+        let probes = probe_placements(
             ctx,
-            concinnity_host::thread::asset_id::name_of,
-            world.texture_count,
-            &world.terrains,
-            planet_surface,
-            quality_ceiling.effects(),
-        );
-        let planet_far_field = fx
-            .canopy
-            .as_ref()
-            .and_then(concinnity_engine::render::environment::grass::CanopyField::planet_range);
-        self.extractor.set_grows_grass(fx.grass.is_some());
-        self.extractor
-            .set_atmosphere(fx.atmosphere, concinnity_host::thread::jobs::pool());
-        self.extractor
-            .set_reflection_layers(core::mem::take(&mut fx.reflection_layers));
-        let sdf_fields = if capture_sources {
-            resolve_sdf_fields(&fx.sdf_volumes, self.content_root().as_deref())
-        } else {
-            concinnity_engine::render::world_load::source_maps::SdfFieldMap::default()
-        };
-        let decal_count = fx.decals.len();
-        let particle_count = fx.particles.len();
-        let fog_settings = fx.fog;
-        settings.set_fog_built(fog_settings.is_some());
-
-        // Metal is unaffected by `validation`: its layer is enabled by the CLI
-        // re-execing with `MTL_DEBUG_LAYER`.
-        let validation = launch.resolve_validation();
-        let capture = launch.frame_capture()
-            || concinnity_engine::launch::takes_screenshots(ctx)
-            || declares_frame_captures(ctx);
-        let embedded_surface = ctx.resource::<EmbeddedSurface>().copied();
-
-        let probe_placements = probe_placements(
-            ctx,
-            &draw_objects,
-            &all_vertices,
-            &all_indices,
+            &draws.draw_objects,
+            &draws.vertices,
+            &draws.indices,
             fx.water_surfaces.iter().map(|w| &w.surface),
             &fx.glass_panels,
         );
+        let counts = compose::ReadyCounts::of(&draws, &fx);
 
-        let (hot_reload_sources, texture_name_slots) = if capture_sources {
-            let (sources, slots) =
-                compose::take_hot_reload_sources(&mut world, &mesh_handle_to_draws, sdf_fields);
-            (Some(sources), Some(slots))
-        } else {
-            (None, None)
-        };
+        let (hot_reload_sources, texture_name_slots) = dev_loop
+            .then(|| self.open_to_edits(ctx, &mut world, &draws, &fx))
+            .unzip();
 
-        // A development loop takes live edits, which may add textures. Their
-        // slots are reserved past the pool streaming planned for.
-        if capture_sources {
-            use concinnity_engine::render::live_preview::texture;
-            texture::reserve_texture_slots(&mut world.texture_payloads.images);
-            ctx.insert_resource(texture::TexturePoolSlots(
-                world.texture_payloads.images.len(),
-            ));
-        }
-
-        // Assemble the backend construction inputs, derive the world's render
-        // requirements from them (a world with no 3D content drops every
-        // scene-scoped feature before any backend resource is sized), and
-        // hand the result to the backend this process renders with.
-        use concinnity_engine::render::backend::init::{
-            BackendInit, CaptureDirs, MediaPayloads, PlanarBudget, SceneData, WorldShader,
-        };
         let project = self
             .state
             .as_ref()
             .map(|tree| tree.project_dir().to_path_buf());
-        let mut backend_init = BackendInit {
-            platform: crate::platform::current(),
-            window: settings.window(),
-            validation,
-            graphics: settings.resolved().graphics.clone(),
-            // Restart-class: the main-pass pipelines, render targets and planar /
-            // probe faces all bake the count, so a live AA toggle keeps it.
-            hdr_samples: settings.resolved().graphics.hdr_samples(),
-            launch: render_launch,
-            // A shipped run leaves shader hot-reload off, so the backend never
-            // spawns the filesystem watcher.
-            hot_reload: capture_sources,
-            capture,
-            capture_dirs: CaptureDirs {
-                project: project
-                    .as_deref()
-                    .and_then(std::path::Path::to_str)
-                    .unwrap_or_default(),
-                screenshots: launch.screenshots_dir(),
+        self.install_backend(
+            ctx,
+            BackendInputs {
+                launch: &launch,
+                config: &config,
+                settings: &settings,
+                project_dir: project.as_deref(),
+                world: &mut world,
+                draws: &mut draws,
+                chunks: &chunks,
+                fx,
             },
-            embedded_surface,
-            scene: SceneData {
-                vertices: &all_vertices,
-                indices: &all_indices,
-                draw_objects,
-                instanced_clusters,
-                // Sizes the GPU-cull buffers for the merged total; the skinned
-                // geometry itself is uploaded after the build.
-                n_skinned: world.skinned.draw_objects.len(),
-                skinned_reserve: if capture_sources {
-                    concinnity_engine::render::live_preview::skinned::SKINNED_HEADROOM
-                } else {
-                    0
-                },
-                // Worst-case resident chunk count, so the GPU-cull buffers
-                // reserve a chunk record region (0 for a non-voxel world).
-                n_chunk_max:
-                    concinnity_engine::render::streaming::pools::budget::chunk_record_reserve(
-                        voxel_world
-                            .as_ref()
-                            .map(|vw| u32::saturating_from(vw.impostor_radius())),
-                        planet.is_some(),
-                    ),
-                material_params: world.materials.params,
-            },
-            // One entry per world Shader, indexed by ShaderHandle value;
-            // entry 0 is the world default program.
-            shaders: world
-                .shaders
-                .shaders
-                .iter()
-                .zip(
-                    concinnity_engine::render::world_load::far_band_shaders::far_band_shaders(
-                        world.shaders.shaders.len(),
-                        far_bands,
-                        planet_far_field.is_some(),
-                        planet.is_some(),
-                    ),
-                )
-                .map(|(s, grass)| WorldShader {
-                    programs: s.programs.as_ref(),
-                    deferred: s.deferred,
-                    grass,
-                })
-                .collect(),
-            media: MediaPayloads {
-                textures: &world.texture_payloads.images,
-                text_atlases: world.text_atlas_data,
-                env_map_bytes: world.env_map_bytes.as_deref(),
-                env_map_background: world.env_map_background,
-                color_lut_bytes: world.color_lut_bytes.as_deref(),
-            },
-            light_uniforms,
-            local_lights: light_data.lights,
-            spot_shadows: light_data.spot_shadows,
-            area_lights: light_data.area_lights,
-            light_capacity,
-            // Restart-required: the mirror targets are allocated once at backend
-            // init, so the quality ceiling scales the engine capacity here.
-            planar: PlanarBudget {
-                planes: quality_ceiling.planar_reflection_planes as usize,
-                resolution: quality_ceiling.planar_reflection_resolution,
-            },
-            fx,
-            requirements: init::RenderRequirements::default(),
-        };
-        backend_init.resolve_requirements();
-        match self.build_backend(ctx, backend_init) {
-            Ok(backend) => self.backend = Some(concinnity_host::thread::ThreadBound::new(backend)),
-            Err(e) => {
-                tracing::error!("GraphicsSystem: backend build failed: {e}");
-                // The run already resolved to a windowed one, so this machine
-                // has a GPU that refused rather than no GPU at all. Leave the
-                // cause where `Runtime::start` reads it, so the failure reaches
-                // the caller instead of a loop that draws nothing.
-                ctx.insert_resource(RenderInitFailure(e));
-                return None;
-            }
-        }
-
+        )?;
         self.finalize_display_modes(ctx, &mut settings);
+        self.adopt_backend(ctx, &mut settings, &probes, dev_loop);
 
-        if let Some(backend) = crate::render::system::reach(&mut self.backend) {
-            // Text editors reach the window's clipboard, whichever thread
-            // steps them.
-            if ctx.resource::<HostClipboard>().is_none()
-                && let Some(clipboard) = backend.window().shared_clipboard()
-            {
-                ctx.insert_resource(HostClipboard(clipboard));
-            }
-            // The room a light added live has is what the backend built, not
-            // what it was asked for.
-            if capture_sources
-                && let Some(room) =
-                    concinnity_engine::render::live_preview::lights::LightTableRoom::built(backend)
-            {
-                ctx.insert_resource(room);
-            }
-            // What the settings take as built, for restarts and the planet's
-            // horizon reach.
-            settings.set_built_shadow_maps(backend.built_shadow_maps());
-            // The backend bakes a cube per placement.
-            backend.set_reflection_probes(&probe_placements, self.extractor.prop_probe().is_some());
-        }
-
-        if capture_sources {
-            ctx.insert_resource(
-                concinnity_engine::render::live_preview::skinned::SkinnedRoom::reserving(
-                    world.skinned.morphs.clone(),
-                ),
-            );
-        }
-        let skinned_upload = SkinnedUpload {
-            vertices: world.skinned.vertices,
-            indices: world.skinned.indices,
-            draw_objects: world.skinned.draw_objects,
-            morphs: world.skinned.morphs,
-        };
-        if let Err(e) = self.install_skinned_templates(ctx, skinned_upload, world.skinned.templates)
-        {
-            tracing::error!("GraphicsSystem: skinned upload failed: {e}");
-            return None;
-        }
+        self.install_skinned(ctx, &mut world.skinned, dev_loop)?;
 
         self.setup_streaming(StreamingSetup {
-            config: streaming_config,
-            seed: stream_seed,
+            config: config.streaming,
+            seed: draws.stream_seed,
             texture_payloads: world.texture_payloads.payloads,
             texture_locators: &world.textures.locators,
             cook_only_textures: &world.textures.cook_only,
             blob_layout: blob_layout.as_ref(),
             deferred_mesh_seeds: &world.mesh.deferred_seeds,
-            voxel_world,
-            planet,
+            voxel_world: chunks.voxels,
+            planet: chunks.planet,
             planet_far_field,
-            block_types: &block_types,
+            block_types: &chunks.block_types,
             material_map: &world.materials.map,
-            live_edits: capture_sources,
+            live_edits: dev_loop,
         });
 
         self.finalize_backend_config(ctx, &mut settings);
@@ -678,25 +604,15 @@ impl GraphicsSystem {
         self.park_runtime_state(
             ctx,
             RuntimeHandoff {
-                draw_object_count,
+                draw_object_count: counts.draw_objects,
                 frames_in_flight: settings.resolved().graphics.frames_in_flight(),
                 skinned_pool_reservations: &world.skinned.pool_reservations,
-                fog: fog_settings,
+                fog,
                 texture_name_slots,
                 hot_reload_sources,
             },
         );
-        compose::log_ready(
-            &settings,
-            &compose::ReadyCounts {
-                draw_objects: draw_object_count,
-                clusters: cluster_count,
-                instances: total_instances,
-                decals: decal_count,
-                particles: particle_count,
-                fog: fog_settings.is_some(),
-            },
-        );
+        compose::log_ready(&settings, &counts);
         ctx.insert_resource(SettingsSlot::new(settings));
         Some(())
     }

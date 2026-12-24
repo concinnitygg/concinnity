@@ -3,9 +3,10 @@
 
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{Data, DeriveInput, Fields};
+use syn::{Data, DeriveInput, Fields, FieldsNamed};
 
 use crate::asset_attrs::asset_attrs;
+use crate::field_items::{FieldItems, fields_path};
 use crate::schema::{AuthoredField, struct_schema};
 use crate::section::section_twin;
 use crate::serde_attrs::{container_attrs, field_attrs};
@@ -40,6 +41,32 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         ));
     }
 
+    let authored = authored_fields(fields)?;
+    let mut items = FieldItems::default();
+    let asset_name = input.ident.to_string();
+    for field in &authored {
+        items.add(&asset_name, field)?;
+    }
+
+    let ident = &input.ident;
+    let fields_path = fields_path();
+    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+    let schema = struct_schema(input, &container, &authored)?;
+    let twin = section
+        .section
+        .then(|| section_twin(input, &authored))
+        .transpose()?;
+    Ok(quote! {
+        impl #impl_generics #fields_path::AssetFields for #ident #ty_generics #where_clause {
+            #items
+        }
+        #schema
+        #twin
+    })
+}
+
+// The fields an author writes, each with its key.
+fn authored_fields(fields: &FieldsNamed) -> syn::Result<Vec<AuthoredField<'_>>> {
     let mut authored = Vec::new();
     for field in &fields.named {
         let attrs = field_attrs(&field.attrs)?;
@@ -61,221 +88,7 @@ pub(crate) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         };
         authored.push(AuthoredField { field, attrs, key });
     }
-
-    let fields_path = quote!(::concinnity_engine::ecs::asset_fields);
-    let asset_name = input.ident.to_string();
-    let mut probes = Vec::new();
-    let mut params = Vec::new();
-    let mut clamps = Vec::new();
-    let mut changes = Vec::new();
-    let mut live_keys = Vec::new();
-    let mut live_copies = Vec::new();
-    let mut remaps = Vec::new();
-    for AuthoredField { field, key, .. } in &authored {
-        let ty = &field.ty;
-        let ident = &field.ident;
-        remaps.push(quote! {
-            (&&&&::concinnity_engine::ecs::asset_fields::probe::Field::<#ty>::new(&mut self.#ident))
-                .remap(map);
-        });
-        let asset = asset_attrs(&field.attrs)?;
-        let owned = asset.owned_file;
-        let file = asset.file || owned;
-        if asset.section {
-            if asset.is_param() || key.is_empty() {
-                return Err(syn::Error::new_spanned(
-                    field,
-                    "a section field is neither a parameter nor flattened",
-                ));
-            }
-            clamps.push(quote! {
-                let mut nested = #fields_path::ClampedParams::new();
-                #fields_path::AssetFields::clamp_params(&mut self.#ident, &mut nested);
-                for clamped in &mut nested {
-                    clamped.section = ::core::option::Option::Some(#key);
-                }
-                out.extend(nested);
-            });
-        }
-        if file && key.is_empty() {
-            return Err(syn::Error::new_spanned(
-                field,
-                "a flattened field cannot be a file",
-            ));
-        }
-        if asset.is_param() {
-            if key.is_empty() {
-                return Err(syn::Error::new_spanned(
-                    field,
-                    "a flattened field cannot be a parameter",
-                ));
-            }
-            let meta = asset.meta_expr();
-            params.push(quote!((#key, #meta)));
-            if asset.is_ranged() {
-                clamps.push(quote! {
-                    if let ::core::option::Option::Some((from, to)) =
-                        #fields_path::clamp_param(&mut self.#ident, (#meta).range)
-                    {
-                        out.push(#fields_path::ClampedParam {
-                            section: ::core::option::Option::None,
-                            key: #key,
-                            from,
-                            to,
-                        });
-                    }
-                });
-            }
-            if asset.apply.is_some() {
-                changes.push(quote! {
-                    if ::core::cmp::PartialEq::ne(&self.#ident, &other.#ident) {
-                        if let ::core::option::Option::Some(apply) = (#meta).apply {
-                            out.push(#fields_path::ParamChange {
-                                asset: #asset_name,
-                                key: #key,
-                                apply,
-                            });
-                        }
-                    }
-                });
-            }
-            if asset.apply.as_ref().is_some_and(|class| class == "live") {
-                live_keys.push(quote!(#key));
-                live_copies.push(quote! {
-                    if ::core::cmp::PartialEq::ne(&self.#ident, &src.#ident) {
-                        self.#ident = ::core::clone::Clone::clone(&src.#ident);
-                        moved = true;
-                    }
-                });
-            }
-        }
-        let key = if key.is_empty() {
-            quote!(::core::option::Option::None)
-        } else {
-            quote!(::core::option::Option::Some(#key))
-        };
-        probes.push(quote! {
-            (&&&&::concinnity_engine::ecs::asset_fields::probe::Probe::<#ty>::NEW)
-                .collect(prefix, #key, out);
-        });
-        if file {
-            probes.push(quote! {
-                ::concinnity_engine::ecs::asset_fields::probe::file(prefix, #key, out);
-            });
-        }
-        if owned {
-            probes.push(quote! {
-                ::concinnity_engine::ecs::asset_fields::probe::owned_file(prefix, #key, out);
-            });
-        }
-    }
-
-    if !params.is_empty() {
-        probes.push(quote! {
-            for (key, meta) in <Self as #fields_path::AssetFields>::PARAMS {
-                ::concinnity_engine::ecs::asset_fields::probe::param(prefix, key, *meta, out);
-            }
-        });
-    }
-
-    // A schema with no authored fields names neither the probe traits nor its
-    // arguments.
-    let body = if probes.is_empty() {
-        quote! { let _ = (prefix, out); }
-    } else {
-        quote! {
-            #[allow(unused_imports)]
-            use ::concinnity_engine::ecs::asset_fields::probe::{
-                ByNested as _, ByNothing as _, ByReference as _, ByVocabulary as _,
-            };
-            #(#probes)*
-        }
-    };
-
-    // A schema declaring no parameter keeps the trait's empty defaults.
-    let params_items = if params.is_empty() {
-        quote!()
-    } else {
-        quote! {
-            const PARAMS: &'static [(&'static str, #fields_path::ParamMeta)] = &[#(#params),*];
-        }
-    };
-    let live_items = if live_keys.is_empty() {
-        quote!()
-    } else {
-        quote! {
-            const LIVE_PARAMS: &'static [&'static str] = &[#(#live_keys),*];
-            fn copy_live(&mut self, src: &Self) -> bool {
-                let mut moved = false;
-                #(#live_copies)*
-                moved
-            }
-        }
-    };
-    let clamp_item = if clamps.is_empty() {
-        quote!()
-    } else {
-        quote! {
-            fn clamp_params(&mut self, out: &mut #fields_path::ClampedParams) {
-                #(#clamps)*
-            }
-        }
-    };
-    // A schema with no authored fields holds no ids.
-    let remap_item = if remaps.is_empty() {
-        quote!()
-    } else {
-        quote! {
-            fn remap_ids(
-                &mut self,
-                map: &mut dyn ::core::ops::FnMut(::concinnity_engine::ecs::asset_id::AssetId)
-                    -> ::concinnity_engine::ecs::asset_id::AssetId,
-            ) {
-                #[allow(unused_imports)]
-                use ::concinnity_engine::ecs::asset_fields::probe::{
-                    RemapNested as _, RemapNothing as _, RemapReference as _, RemapUnion as _,
-                };
-                #(#remaps)*
-            }
-        }
-    };
-    let change_item = if changes.is_empty() {
-        quote!()
-    } else {
-        quote! {
-            fn changed_params(&self, other: &Self, out: &mut #fields_path::ParamChanges) {
-                #(#changes)*
-            }
-        }
-    };
-
-    let ident = &input.ident;
-    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
-    let schema = struct_schema(input, &container, &authored)?;
-    let twin = if section.section {
-        section_twin(input, &authored)?
-    } else {
-        quote!()
-    };
-    Ok(quote! {
-        impl #impl_generics ::concinnity_engine::ecs::asset_fields::AssetFields
-            for #ident #ty_generics #where_clause
-        {
-            #params_items
-            #live_items
-            fn collect_fields(
-                prefix: &str,
-                out: &mut ::concinnity_engine::ecs::asset_fields::FieldTable,
-            ) {
-                #body
-            }
-            #clamp_item
-            #change_item
-            #remap_item
-        }
-        #schema
-        #twin
-    })
+    Ok(authored)
 }
 
 #[cfg(test)]

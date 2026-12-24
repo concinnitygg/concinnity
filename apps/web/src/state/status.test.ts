@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { LogEntry, StatusLine } from "./feed";
+import type { LogEntry, StatusLine } from "./status";
 import { latestRun, progressWidth, runErrors } from "./status";
 
 const line = (seq: number, run: number, at: number, extra: Partial<StatusLine> = {}): StatusLine => ({
