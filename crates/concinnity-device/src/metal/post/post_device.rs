@@ -27,7 +27,7 @@ use crate::metal::encode::RenderEncode;
 use crate::metal::error::allocation_failed;
 use crate::metal::pass_timing::PassTimingResources;
 use crate::metal::post::fullscreen::{
-    FullscreenBlend, FullscreenPass, PassTimer, build_fullscreen_pipeline, encode_fullscreen_pass,
+    FullscreenPass, PassTimer, build_fullscreen_pipeline, encode_fullscreen_pass,
 };
 use crate::metal::probe_set::{ProbeBindings, ProbeSlots};
 use crate::metal::transient_pool::{pixel_format, texture_descriptor_for};
@@ -122,14 +122,6 @@ pub(in crate::metal) struct MtlPostDevice<'a> {
     pub hot_reload: bool,
 }
 
-fn blend(blend: PostBlend) -> FullscreenBlend {
-    match blend {
-        PostBlend::Replace => FullscreenBlend::Replace,
-        PostBlend::Additive => FullscreenBlend::Additive,
-        PostBlend::PremultipliedOver => FullscreenBlend::PremultipliedOver,
-    }
-}
-
 fn load_action(load: PostLoadOp) -> MTLLoadAction {
     match load {
         PostLoadOp::DontCare => MTLLoadAction::DontCare,
@@ -172,7 +164,7 @@ impl PostPassDevice for MtlPostDevice<'_> {
             self.device,
             program.program(),
             pixel_format(format),
-            blend(blend_mode),
+            blend_mode.into(),
             self.hot_reload,
         )?;
         Ok(PostPipeline {

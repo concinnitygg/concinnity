@@ -7,36 +7,21 @@ use concinnity_engine::render::temporal::reactive_mask::ReactiveWrite;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::ns_string;
 use objc2_metal::{
-    MTLBlendFactor, MTLBlendOperation, MTLClearColor, MTLCommandBuffer, MTLLoadAction,
-    MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLStoreAction,
+    MTLClearColor, MTLCommandBuffer, MTLLoadAction, MTLPixelFormat, MTLRenderPassDescriptor,
+    MTLStoreAction,
 };
 
 use super::context::MtlContext;
+use super::pso::Blend;
 use super::scoped_encoder::ScopedEncoder;
 use super::texture::REACTIVE_MASK_FORMAT;
 
 // The color slot a writer's pipeline and pass put the mask at.
 pub(super) const REACTIVE_MASK_TARGET: usize = 1;
 
-// Declare the mask's target on a writer pipeline: max-blended, so the most
-// reactive layer over a pixel wins whatever order the layers draw in.
-pub(super) fn declare_target(desc: &MTLRenderPipelineDescriptor) {
-    // SAFETY: plain descriptor property setters on a color slot the pipeline
-    // declares.
-    unsafe {
-        let ca = desc
-            .colorAttachments()
-            .objectAtIndexedSubscript(REACTIVE_MASK_TARGET);
-        ca.setPixelFormat(REACTIVE_MASK_FORMAT);
-        ca.setBlendingEnabled(true);
-        ca.setRgbBlendOperation(MTLBlendOperation::Max);
-        ca.setSourceRGBBlendFactor(MTLBlendFactor::One);
-        ca.setDestinationRGBBlendFactor(MTLBlendFactor::One);
-        ca.setAlphaBlendOperation(MTLBlendOperation::Max);
-        ca.setSourceAlphaBlendFactor(MTLBlendFactor::One);
-        ca.setDestinationAlphaBlendFactor(MTLBlendFactor::One);
-    }
-}
+// The mask on a writer pipeline: max-blended, so the most reactive layer over a
+// pixel wins whatever order the layers draw in.
+pub(super) const REACTIVE_MASK_COLOR: (MTLPixelFormat, Blend) = (REACTIVE_MASK_FORMAT, Blend::Max);
 
 impl MtlContext {
     // Attach the mask to a writer's pass as `write` says. An unstored mask is

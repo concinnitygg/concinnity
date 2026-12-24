@@ -19,14 +19,14 @@ use objc2::runtime::ProtocolObject;
 use objc2_foundation::ns_string;
 use objc2_metal::{
     MTLClearColor, MTLCommandBuffer as _, MTLDevice as _, MTLLoadAction, MTLPixelFormat,
-    MTLRenderCommandEncoder as _, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
-    MTLRenderPipelineState, MTLStoreAction, MTLTexture, MTLTextureUsage, MTLVertexDescriptor,
-    MTLVertexFormat, MTLVertexStepFunction,
+    MTLRenderCommandEncoder as _, MTLRenderPassDescriptor, MTLRenderPipelineState, MTLStoreAction,
+    MTLTexture, MTLTextureUsage, MTLVertexDescriptor, MTLVertexFormat, MTLVertexStepFunction,
 };
 
 use crate::metal::context::MtlContext;
 use crate::metal::descriptors::{TextureDesc, VertexAttr, VertexLayout, vertex_descriptor};
 use crate::metal::encode::RenderEncode;
+use crate::metal::pso::{Blend, RenderPso};
 use crate::metal::scoped_encoder::ScopedEncoder;
 
 // The G-buffer pre-pass's targets and model-history kernel, `Some` when any
@@ -78,12 +78,12 @@ pub(crate) fn create_gbuffer_targets(
 
 // Pipeline
 
-// The color target formats, in attachment order: view normal + linear depth,
+// The color targets, in attachment order: view normal + linear depth,
 // perceptual roughness + specular F0, screen-space motion.
-pub(in crate::metal) const GBUFFER_FORMATS: [MTLPixelFormat; 3] = [
-    MTLPixelFormat::RGBA16Float,
-    MTLPixelFormat::RGBA8Unorm,
-    MTLPixelFormat::RG16Float,
+pub(in crate::metal) const GBUFFER_TARGETS: [(MTLPixelFormat, Blend); 3] = [
+    (MTLPixelFormat::RGBA16Float, Blend::Opaque),
+    (MTLPixelFormat::RGBA8Unorm, Blend::Opaque),
+    (MTLPixelFormat::RG16Float, Blend::Opaque),
 ];
 
 // Two-stream vertex descriptor: stream 0 (buffer 1) is the full `Vertex`;
@@ -122,31 +122,14 @@ pub(crate) fn build_gbuffer_prepass_pipeline(
     frag_fn: &ProtocolObject<dyn objc2_metal::MTLFunction>,
 ) -> RenderResult<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
     let vert_desc = gbuffer_prepass_vertex_descriptor();
-    let desc = MTLRenderPipelineDescriptor::new();
-    desc.setVertexDescriptor(Some(&vert_desc));
-    desc.setVertexFunction(Some(vert_fn));
-    desc.setFragmentFunction(Some(frag_fn));
-    desc.setRasterSampleCount(1);
-    // SAFETY: plain descriptor property setters; the subscripted slots are ones this descriptor
-    // declares.
-    unsafe {
-        let targets = desc.colorAttachments();
-        for (i, format) in GBUFFER_FORMATS.iter().enumerate() {
-            let target = targets.objectAtIndexedSubscript(i);
-            target.setPixelFormat(*format);
-            target.setBlendingEnabled(false);
-        }
+    RenderPso {
+        vertex_layout: Some(&vert_desc),
+        targets: &GBUFFER_TARGETS,
+        depth: Some(MTLPixelFormat::Depth32Float),
+        indirect: true,
+        ..RenderPso::new(vert_fn, Some(frag_fn), "G-buffer pre-pass")
     }
-    desc.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
-    desc.setSupportIndirectCommandBuffers(true);
-
-    device
-        .newRenderPipelineStateWithDescriptor_error(&desc)
-        .map_err(|e| {
-            RenderError::ShaderCompile(format!(
-                "failed to create G-buffer pre-pass pipeline: {e:?}"
-            ))
-        })
+    .build(device)
 }
 
 // Encoder

@@ -14,10 +14,11 @@ use concinnity_engine::components::GlassPanel;
 use concinnity_engine::geometry::glass_quad::build_glass_quad;
 use concinnity_engine::gfx::mesh_payload::Vertex;
 use concinnity_engine::render::backend::error::RenderResult;
+use concinnity_engine::render::shader::programs::ShaderProgram;
 use concinnity_engine::render::transparent::producer::TraceBuild;
 use concinnity_engine::render::uniforms::GlassParams;
 
-use crate::vulkan::builtin_shaders::CompileProgram;
+use crate::vulkan::builtin_shaders::{self, CompileProgram};
 use crate::vulkan::pipeline_env::VkPipelineEnv;
 use crate::vulkan::transparent::{
     GlassMeshProducer, ProducerCtx, ProducerPipelines, RecordUpload, ShapePipelines,
@@ -29,10 +30,8 @@ use crate::vulkan::transparent::{
 // Compile the glass vertex + fragment shaders, the fragment at the main
 // depth's sample count so its depth read matches the resource.
 fn compile_glass_shaders(hot_reload: bool, msaa: bool) -> RenderResult<(Vec<u8>, Vec<u8>)> {
-    let vert = super::builtin_shaders::GLASS_VERT.compile(hot_reload)?;
-    let frag = super::builtin_shaders::GLASS_FRAG
-        .at(msaa)
-        .compile(hot_reload)?;
+    let vert = builtin_shaders::GLASS_VERT.compile(hot_reload)?;
+    let frag = builtin_shaders::GLASS_FRAG.at(msaa).compile(hot_reload)?;
     Ok((vert, frag))
 }
 
@@ -49,45 +48,57 @@ struct GlassRtShaders {
     reflection_textured_fs: Option<Vec<u8>>,
 }
 
-// Compile the glass vertex shader + the ray-traced glass fragment (flat, plus
-// the textured variant when `textured`). dxc emits `SPV_KHR_ray_query` for the
-// traversal, which the device already advertises wherever these pipelines are
-// built.
-fn compile_glass_rt_shaders(
-    hot_reload: bool,
-    msaa: bool,
-    textured: bool,
-) -> RenderResult<GlassRtShaders> {
-    let vs = super::builtin_shaders::GLASS_VERT.compile(hot_reload)?;
-    let flat_fs = super::builtin_shaders::GLASS_FRAG_RT
-        .at(msaa)
-        .compile(hot_reload)?;
-    let reflection_flat_fs = super::builtin_shaders::GLASS_REFLECTION_FRAG
-        .at(msaa)
-        .compile(hot_reload)?;
-    let (textured_fs, reflection_textured_fs) = if textured {
-        (
-            Some(
-                super::builtin_shaders::GLASS_FRAG_RT_TEXTURED
-                    .at(msaa)
-                    .compile(hot_reload)?,
-            ),
-            Some(
-                super::builtin_shaders::GLASS_REFLECTION_FRAG_TEXTURED
-                    .at(msaa)
-                    .compile(hot_reload)?,
-            ),
-        )
-    } else {
-        (None, None)
-    };
-    Ok(GlassRtShaders {
-        vs,
-        flat_fs,
-        textured_fs,
-        reflection_flat_fs,
-        reflection_textured_fs,
-    })
+// The programs of one see-through shape's ray-traced pipelines, paired as
+// `GlassRtShaders` holds them.
+struct GlassRtPrograms {
+    vert: &'static ShaderProgram,
+    flat: &'static ShaderProgram,
+    textured: &'static ShaderProgram,
+    reflection_flat: &'static ShaderProgram,
+    reflection_textured: &'static ShaderProgram,
+}
+
+// A glass panel.
+const PANEL_RT: GlassRtPrograms = GlassRtPrograms {
+    vert: &builtin_shaders::GLASS_VERT,
+    flat: &builtin_shaders::GLASS_FRAG_RT,
+    textured: &builtin_shaders::GLASS_FRAG_RT_TEXTURED,
+    reflection_flat: &builtin_shaders::GLASS_REFLECTION_FRAG,
+    reflection_textured: &builtin_shaders::GLASS_REFLECTION_FRAG_TEXTURED,
+};
+
+// A see-through mesh. It has no non-RT pair: the trace is what makes the mesh
+// see-through.
+const MESH_RT: GlassRtPrograms = GlassRtPrograms {
+    vert: &builtin_shaders::GLASS_MESH_VERT,
+    flat: &builtin_shaders::GLASS_MESH_FRAG_RT,
+    textured: &builtin_shaders::GLASS_MESH_FRAG_RT_TEXTURED,
+    reflection_flat: &builtin_shaders::GLASS_MESH_REFLECTION_FRAG,
+    reflection_textured: &builtin_shaders::GLASS_MESH_REFLECTION_FRAG_TEXTURED,
+};
+
+impl GlassRtPrograms {
+    // Compile the vertex stage and the ray-traced fragments: flat, plus the
+    // textured variants when `textured`. dxc emits `SPV_KHR_ray_query` for the
+    // traversal, which the device already advertises wherever these pipelines are
+    // built.
+    fn compile(
+        &self,
+        hot_reload: bool,
+        msaa: bool,
+        textured: bool,
+    ) -> RenderResult<GlassRtShaders> {
+        let fragment = |program: &ShaderProgram| program.at(msaa).compile(hot_reload);
+        let when_textured =
+            |program| -> RenderResult<_> { textured.then(|| fragment(program)).transpose() };
+        Ok(GlassRtShaders {
+            vs: self.vert.compile(hot_reload)?,
+            flat_fs: fragment(self.flat)?,
+            textured_fs: when_textured(self.textured)?,
+            reflection_flat_fs: fragment(self.reflection_flat)?,
+            reflection_textured_fs: when_textured(self.reflection_textured)?,
+        })
+    }
 }
 
 // Upload one panel's static quad VB + IB and its per-panel `GlassParams` UBO,
@@ -175,7 +186,7 @@ pub(in crate::vulkan) fn build_glass_pipelines(
     let traced = match layouts.rt_flat {
         Some(flat) => trace.run("glass RT pipelines", || {
             let shaders =
-                compile_glass_rt_shaders(hot_reload, env.msaa(), layouts.rt_textured.is_some())?;
+                PANEL_RT.compile(hot_reload, env.msaa(), layouts.rt_textured.is_some())?;
             build_traced_pipelines(
                 env,
                 flat,
@@ -243,46 +254,6 @@ fn build_traced_pipelines(
     })
 }
 
-// Compile the see-through mesh vertex stage + its ray-traced fragments (flat,
-// plus the textured variant when `textured`). No non-RT pair: the trace is what
-// makes the mesh see-through.
-fn compile_glass_mesh_shaders(
-    hot_reload: bool,
-    msaa: bool,
-    textured: bool,
-) -> RenderResult<GlassRtShaders> {
-    let vs = super::builtin_shaders::GLASS_MESH_VERT.compile(hot_reload)?;
-    let flat_fs = super::builtin_shaders::GLASS_MESH_FRAG_RT
-        .at(msaa)
-        .compile(hot_reload)?;
-    let reflection_flat_fs = super::builtin_shaders::GLASS_MESH_REFLECTION_FRAG
-        .at(msaa)
-        .compile(hot_reload)?;
-    let (textured_fs, reflection_textured_fs) = if textured {
-        (
-            Some(
-                super::builtin_shaders::GLASS_MESH_FRAG_RT_TEXTURED
-                    .at(msaa)
-                    .compile(hot_reload)?,
-            ),
-            Some(
-                super::builtin_shaders::GLASS_MESH_REFLECTION_FRAG_TEXTURED
-                    .at(msaa)
-                    .compile(hot_reload)?,
-            ),
-        )
-    } else {
-        (None, None)
-    };
-    Ok(GlassRtShaders {
-        vs,
-        flat_fs,
-        textured_fs,
-        reflection_flat_fs,
-        reflection_textured_fs,
-    })
-}
-
 // Build the see-through mesh pipelines and the params ring; the encoder
 // rebuilds the draw list each frame.
 pub(in crate::vulkan) fn build_glass_mesh_producer(
@@ -307,7 +278,7 @@ pub(in crate::vulkan) fn build_glass_mesh_pipelines(
     textured_layout: Option<vk::PipelineLayout>,
     hot_reload: bool,
 ) -> RenderResult<TracedGlassPipelines> {
-    let shaders = compile_glass_mesh_shaders(hot_reload, env.msaa(), textured_layout.is_some())?;
+    let shaders = MESH_RT.compile(hot_reload, env.msaa(), textured_layout.is_some())?;
     build_traced_pipelines(
         env,
         flat_layout,
@@ -330,7 +301,8 @@ mod tests {
     fn glass_mesh_shaders_compile() {
         concinnity_shader::require_dxc!();
         for msaa in [false, true] {
-            super::compile_glass_mesh_shaders(false, msaa, true)
+            super::MESH_RT
+                .compile(false, msaa, true)
                 .unwrap_or_else(|e| panic!("glass_mesh shaders (msaa={msaa}) must compile: {e}"));
         }
     }
@@ -350,7 +322,8 @@ mod tests {
     fn glass_rt_shaders_compile() {
         concinnity_shader::require_dxc!();
         for &msaa in &[true, false] {
-            let shaders = super::compile_glass_rt_shaders(false, msaa, true)
+            let shaders = super::PANEL_RT
+                .compile(false, msaa, true)
                 .expect("glass rt shaders compile");
             assert!(crate::vulkan::pipeline::is_spirv(&shaders.vs));
             assert!(crate::vulkan::pipeline::is_spirv(&shaders.flat_fs));
@@ -360,8 +333,9 @@ mod tests {
             );
         }
         // Without one, only the flat variant builds.
-        let flat_only =
-            super::compile_glass_rt_shaders(false, false, false).expect("glass rt flat compiles");
+        let flat_only = super::PANEL_RT
+            .compile(false, false, false)
+            .expect("glass rt flat compiles");
         assert!(flat_only.textured_fs.is_none());
     }
 }

@@ -56,6 +56,7 @@ mod probe;
 mod probe_prefilter;
 mod probe_set;
 mod prop_probe;
+mod pso;
 mod quality;
 mod raymarch;
 mod raytrace;

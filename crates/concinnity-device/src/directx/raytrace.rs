@@ -101,9 +101,9 @@ fn instance_blas_gva(
     }
 }
 
-// A triangle geometry descriptor over a slice of the shared buffers, declared
-// opaque. `vertex_start`/`index_start` are absolute GPU virtual addresses into
-// the shared buffers (already offset for the object's base vertex / index).
+// A triangle geometry descriptor over a slice of the shared or the deformed
+// skinned buffers, declared opaque. `vertex_start`/`index_start` are absolute
+// GPU virtual addresses, already offset for the object's base vertex and index.
 fn triangle_geometry(
     vertex_start: u64,
     vertex_count: u32,
@@ -171,34 +171,6 @@ impl SharedGeometry {
             self.index_gva + cluster.index_offset as u64 * 4,
             u32::saturating_from(cluster.index_count),
         )
-    }
-}
-
-// Triangle geometry over the deformed skinned vertices with `R32_UINT` indices,
-// the base vertex folded into the absolute indices.
-fn skinned_triangle_geometry(
-    vertex_start: u64,
-    vertex_count: u32,
-    index_start: u64,
-    index_count: u32,
-) -> D3D12_RAYTRACING_GEOMETRY_DESC {
-    D3D12_RAYTRACING_GEOMETRY_DESC {
-        Type: D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES,
-        Flags: D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE,
-        Anonymous: D3D12_RAYTRACING_GEOMETRY_DESC_0 {
-            Triangles: D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC {
-                Transform3x4: 0,
-                IndexFormat: DXGI_FORMAT_R32_UINT,
-                VertexFormat: DXGI_FORMAT_R32G32B32_FLOAT,
-                IndexCount: index_count,
-                VertexCount: vertex_count,
-                IndexBuffer: index_start,
-                VertexBuffer: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE {
-                    StartAddress: vertex_start,
-                    StrideInBytes: VERTEX_STRIDE,
-                },
-            },
-        },
     }
 }
 
@@ -1458,7 +1430,7 @@ impl RtAccelData {
         skinned_geo.clear();
         skinned_geo.extend(visible.iter().map(|&i| {
             let obj = &skinned.objects[i];
-            skinned_triangle_geometry(
+            triangle_geometry(
                 deformed_gva,
                 u32::saturating_from(deformed_extent),
                 skinned.index_gva + obj.index_offset as u64 * 4,

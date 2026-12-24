@@ -38,6 +38,7 @@ use crate::directx::error::map_hresult;
 use crate::directx::pipeline_env::DxPipelineEnv;
 use crate::directx::pso::{Blend, GraphicsPso, Raster, compute_pso};
 use crate::directx::root_sig::{RootSig, SamplerState, Visibility};
+use crate::directx::srv::{Srv, SrvShape};
 use crate::directx::texture::HDR_FORMAT;
 
 // Volumetric fog. `resources` is `None` until the world declares a
@@ -198,21 +199,11 @@ fn create_fog_froxel_volume(
         device.CreateUnorderedAccessView(&resource, None, Some(&raw const uav_desc), uav_cpu);
     }
 
-    let srv_desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: DXGI_FORMAT_R16G16B16A16_FLOAT,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE3D,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture3D: D3D12_TEX3D_SRV {
-                MostDetailedMip: 0,
-                MipLevels: 1,
-                ResourceMinLODClamp: 0.0,
-            },
-        },
-    };
-    // SAFETY: the view descriptor and the resource it names are live for the call, and the
-    // destination handle addresses a slot this context reserved for the view in a heap it owns.
-    unsafe { device.CreateShaderResourceView(&resource, Some(&raw const srv_desc), srv_cpu) };
+    Srv {
+        format: DXGI_FORMAT_R16G16B16A16_FLOAT,
+        shape: SrvShape::Volume,
+    }
+    .write(device, Some(&resource), srv_cpu);
 
     Ok(resource)
 }

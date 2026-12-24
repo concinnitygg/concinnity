@@ -9,6 +9,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
 use super::error::map_hresult;
+use super::srv::{Srv, SrvShape};
 use super::texture::{write_format_srv, write_format_uav};
 
 pub(super) const RESTING: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
@@ -127,18 +128,11 @@ fn write_volume_views(
     srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
     uav_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) {
-    let srv = D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: format,
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE3D,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture3D: D3D12_TEX3D_SRV {
-                MostDetailedMip: 0,
-                MipLevels: 1,
-                ResourceMinLODClamp: 0.0,
-            },
-        },
-    };
+    Srv {
+        format,
+        shape: SrvShape::Volume,
+    }
+    .write(device, Some(resource), srv_cpu);
     let uav = D3D12_UNORDERED_ACCESS_VIEW_DESC {
         Format: format,
         ViewDimension: D3D12_UAV_DIMENSION_TEXTURE3D,
@@ -150,11 +144,8 @@ fn write_volume_views(
             },
         },
     };
-    // SAFETY: `srv` and `resource` are live for the call, and `srv_cpu` addresses a slot this
+    // SAFETY: `uav` and `resource` are live for the call, and `uav_cpu` addresses a slot this
     // context reserved in a heap it owns.
-    unsafe { device.CreateShaderResourceView(resource, Some(&raw const srv), srv_cpu) };
-    // SAFETY: `uav` and `resource` are live for the call, and `uav_cpu` is another reserved slot
-    // in that same owned heap.
     unsafe { device.CreateUnorderedAccessView(resource, None, Some(&raw const uav), uav_cpu) };
 }
 

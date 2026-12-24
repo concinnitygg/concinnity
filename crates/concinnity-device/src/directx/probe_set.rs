@@ -17,6 +17,7 @@ use super::com;
 use super::context::DxContext;
 use super::error::map_hresult;
 use super::probe_prefilter::PROBE_CUBE_FORMAT;
+use super::srv::{Srv, SrvShape};
 
 // The state every subresource of the array rests in between bakes.
 pub(in crate::directx) const PROBE_CUBES_STATE: D3D12_RESOURCE_STATES =
@@ -187,24 +188,14 @@ impl ProbeCubeArray {
         device: &ID3D12Device,
         srv_cpu: D3D12_CPU_DESCRIPTOR_HANDLE,
     ) {
-        let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
-            Format: PROBE_CUBE_FORMAT,
-            ViewDimension: D3D12_SRV_DIMENSION_TEXTURECUBEARRAY,
-            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-            Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                TextureCubeArray: D3D12_TEXCUBE_ARRAY_SRV {
-                    MostDetailedMip: 0,
-                    MipLevels: self.mips,
-                    First2DArrayFace: 0,
-                    NumCubes: u32::saturating_from(self.capacity.max(1)),
-                    ResourceMinLODClamp: 0.0,
-                },
+        Srv {
+            format: PROBE_CUBE_FORMAT,
+            shape: SrvShape::CubeArray {
+                mips: self.mips,
+                cubes: u32::saturating_from(self.capacity.max(1)),
             },
-        };
-        // SAFETY: the view descriptor and the resource it names are live for the call,
-        // and the destination handle addresses a slot this context reserved for the
-        // view in a heap it owns.
-        unsafe { device.CreateShaderResourceView(&self.resource, Some(&raw const desc), srv_cpu) };
+        }
+        .write(device, Some(&self.resource), srv_cpu);
     }
 
     // A single-mip TEXTURE2DARRAY UAV over cube `cube`'s six faces, the
