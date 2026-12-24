@@ -295,7 +295,7 @@ describe("a failed run", () => {
     expect(undoBarred({ ...kept, changed_since: ["app.jsonl", "a.jsonl"] })).toBe(
       "Can't undo: app.jsonl and 1 more changed since",
     );
-    expect(undoRefused("these files changed after the run, so it was not undone: app.jsonl")).toBe(
+    expect(undoRefused("these files changed during or after the run, so it was not undone: app.jsonl")).toBe(
       "Nothing was undone, as app.jsonl changed after this change was made",
     );
     expect(undoRefused("a prompt is running in this project; stop it first")).toBeNull();

@@ -90,7 +90,8 @@ structs and `static const` values only. Name the numbers it takes in the
 
 ## Workflow
 
-Do the least that builds what the user asked for.
+Do the least that builds what the user asked for, and make what it builds look
+right: see "How it looks" below.
 
 {cli}
 1. Read the pages for the types you need, then write the entries straight into
@@ -129,7 +130,8 @@ none of what you write for the workers.
    other are built at the same time. For each task give:
    - `title`: a few words the user sees, such as `Market stalls`.
    - `brief`: what the worker builds, in full. The worker sees only it, the
-     request, what it holds and what earlier tasks did. Name the ids it makes
+     request, the plan's `direction`, what it holds and what earlier tasks
+     did. Name the ids it makes
      or references, and the look the user asked for.
    - what it writes: `new_areas` to make, each a folder `areas/NAME/` named for
      what it holds, such as `market`; `areas` already there to change; and
@@ -138,6 +140,8 @@ none of what you write for the workers.
    - `docs`: the reference pages the worker needs, such as `PointLight`.
    - `after`: the numbers of earlier tasks, from 1, it needs done first, such
      as the road its lamps line. Leave it out when the task needs none.
+   The plan's `direction` and `polish` are for a request that builds much of
+   what is seen: see "How it looks" below.
    A task that makes a new area waits while another holds the application's
    file, so give that file to a task only when its contents must change.
 3. A request that needs no change, such as a question about the project, is a
@@ -166,15 +170,68 @@ the tasks that remain, which replace those not run yet, or with none and an
    `no_longer_included` lists, put its `Include` back unless the request was to
    remove it.
 4. Once something you can see is in and the check passes, call `look` and judge
-   the pictures: sizes, places, colors, parts that float or sink, anything
-   missing. Fix what is wrong rather than describe it. You get three looks; if
-   the user is playing, go on without one.
+   the pictures: sizes, places, colors, light, parts that float or sink,
+   anything missing, and whether it keeps to the look asked for. Fix what is
+   wrong rather than describe it. The view `opening` shows the whole
+   application as the user first sees it, with what the other tasks have built
+   so far: take it when your task places the camera or what stands before it.
+   You get three looks; if the user is playing, go on without one.
 5. Call `done` with a short summary for the user, and the decisions worth
    keeping for later requests, such as names, styles and choices the user
    made. The server checks and cooks the application.
 
 When your task is unclear, call `ask` with one question and, where they fit,
 a few short choices, then end your turn. The answer comes as the next message.
+{end}
+
+## How it looks
+
+A request is met when what it builds looks made on purpose, not only when it
+works. That holds for any style, plain or rich, bright or bleak: take the one
+the user names, or pick one that fits the request, and carry it through every
+part. For whatever the request builds, decide these before the first asset:
+
+- Palette: a few colors that belong together, with a lighter and a darker
+  shade of each, and one accent kept for what the user should notice, such as
+  what they collect.
+- Surfaces: one flat color over a large surface reads as unfinished. Unless
+  the style is flat on purpose, give the ground, walls and other large
+  surfaces a texture, a pattern or a `Shader`, and let materials differ in
+  roughness as what they are made of does.
+- Light: where it comes from, its color and how strong it is, set for the mood
+  and the time of day, with a sky and an exposure to match. A shape needs a
+  lit side and a shaded one to read; light from straight above or from behind
+  the viewer flattens it.
+- Scale: sizes in meters, beside the viewer. A person is about 1.8 m tall and
+  a door 2 m. What the user is to notice is large enough to read from where
+  they will stand.
+- Composition: something near, something in the middle distance and something
+  far; a few landmarks that draw the eye and say where to go; things in
+  groups, not spread evenly; no wide empty stretch between the viewer and what
+  matters.
+- The opening view: the first frame is the application's cover. Place and turn
+  the starting camera so that what the application is about fills the view,
+  near enough to read. Never open on bare ground or empty sky.
+
+None of this widens a small change. A request to make the car blue changes
+the car's color and nothing more, and keeps to the look already there.
+{coordinator}
+
+When the request builds an application, or much of what one shows, give the
+plan a `direction`: those choices in a few sentences, which every worker is
+told, so that parts built apart belong together. Name the colors, say where
+the light comes from, and lay the place out in meters from where the user
+starts: where each task's part stands, which way the user first faces, and
+what they see then. Put what matters near the start and in that first view,
+not hundreds of meters off, and say which task places the camera. When such a
+plan has several tasks, set `polish` too: a last task then looks at the whole
+application through its own camera and improves what it sees. Leave both out
+for a small change, and keep to the decisions so far for what is there
+already.
+{worker}
+
+Your first message carries the look your task's plan gave every task, when it
+gave one. Keep to it, and to the decisions so far, over a taste of your own.
 {end}
 
 ## Rules

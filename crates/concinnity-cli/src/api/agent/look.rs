@@ -1,9 +1,12 @@
 //! A worker's look at its own work: the task's stage drawn in a session of
 //! its own, or in one the user has open on it, framed from a few sides and
-//! sent back as pictures. A session a look opened stays for the task's next
-//! look and closes with the task, or when another task's look needs the
-//! session; one anybody else opened is never closed. Tasks running at once
-//! look one at a time.
+//! sent back as pictures. A look that asks for the opening view, and every
+//! look of a prompt's polish task, draws the whole application instead, first
+//! as it starts, through its own camera, and then framed without its HUD and
+//! screens, so a menu it opens on does not cover its world. A session a look
+//! opened stays for the task's next look and closes with the task, or when
+//! another task's look needs the session; one anybody else opened is never
+//! closed. Tasks running at once look one at a time.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -47,9 +50,23 @@ const PLAYING: &str = "the user is playing; carry on without looking";
 const STOPPED: &str = "the prompt is stopping";
 const OVER: &str = "the task has ended";
 
+// What the opening view shows, in a session opened for the look and in one
+// the user has open.
+const OPENING: &str = "The whole application as it starts, through its own camera.";
+const OPENING_SHARED: &str =
+    "The whole application through its own camera, where the user has it now.";
+
+// What the opening view says of an application that declares no camera.
+const NO_CAMERA: &str = "The whole application, which declares no Camera3D: its world is drawn from a view nobody chose, not through a camera of its own.";
+
+// What the framed views of the whole application leave out.
+const BARE: &str = "in the whole application, drawn without its HUD and screens, which only the opening view shows";
+
 /// A side to look at the work from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::api) enum View {
+    /// The whole application as it starts, through its own camera.
+    Opening,
     Front,
     ThreeQuarter,
     Top,
@@ -57,25 +74,31 @@ pub(in crate::api) enum View {
 
 impl View {
     /// Every view, in the order a look takes them.
-    pub(super) const ALL: [Self; 3] = [Self::Front, Self::ThreeQuarter, Self::Top];
+    pub(super) const ALL: [Self; 4] = [Self::Opening, Self::Front, Self::ThreeQuarter, Self::Top];
 
-    /// The views a look takes when it names none.
+    /// The views a look at a stage takes when it names none.
     pub(super) const USUAL: [Self; 2] = [Self::Front, Self::ThreeQuarter];
+
+    /// The view a look at the whole application takes when it names none.
+    pub(super) const WHOLE: [Self; 1] = [Self::Opening];
 
     pub(super) fn name(self) -> &'static str {
         match self {
+            Self::Opening => "opening",
             Self::Front => "front",
             Self::ThreeQuarter => "three-quarter",
             Self::Top => "top",
         }
     }
 
-    // The yaw and pitch it looks along.
-    fn angles(self) -> (f32, f32) {
+    // The yaw and pitch it frames the work along, none for the view that
+    // leaves the camera where the application put it.
+    fn angles(self) -> Option<(f32, f32)> {
         match self {
-            Self::Front => (0.0, -0.15),
-            Self::ThreeQuarter => (0.75, -0.45),
-            Self::Top => (0.0, -1.5),
+            Self::Opening => None,
+            Self::Front => Some((0.0, -0.15)),
+            Self::ThreeQuarter => Some((0.75, -0.45)),
+            Self::Top => Some((0.0, -1.5)),
         }
     }
 }
@@ -197,6 +220,9 @@ pub(super) struct Looker<'a> {
     /// The file of the application its prompt is about, when it names one.
     pub(super) app: Option<&'a str>,
     pub(super) task: &'a str,
+    /// Whether its looks are at the whole application, as the polish task's
+    /// are, whatever views they name.
+    pub(super) whole: bool,
     /// Set once the prompt is stopping.
     pub(super) stopping: &'a AtomicBool,
     /// How long it waits for another session to close.
@@ -204,7 +230,8 @@ pub(super) struct Looker<'a> {
 }
 
 impl Looker<'_> {
-    /// Look at what the task holding `claim` has made, from `views`.
+    /// Look at what the task holding `claim` has made, from `views`, or
+    /// from the usual ones when it names none.
     ///
     /// # Errors
     ///
@@ -213,10 +240,13 @@ impl Looker<'_> {
     pub(super) fn look(&self, claim: &Claim, views: &[View]) -> Result<Look, String> {
         self.looks.begin(self.task)?;
         let _turn = self.looks.turn();
-        let stage = stage::prepare(self.root, self.app, claim)?;
+        let whole = self.whole || views.contains(&View::Opening);
+        let usual: &[View] = if whole { &View::WHOLE } else { &View::USUAL };
+        let views = if views.is_empty() { usual } else { views };
+        let stage = stage::prepare(self.root, self.app, claim, whole)?;
         let held = self.hold(&stage)?;
         let look = match held {
-            Held::Own => self.draw(&stage, views),
+            Held::Own => self.draw(&stage, held, views),
             Held::Shared => self.draw_shared(&stage, views),
         };
         self.looks
@@ -230,7 +260,7 @@ impl Looker<'_> {
         self.settle_saves()?;
         // Whoever opened it gets the view they had back.
         let before = self.sessions.ask("camera-get", json!({}));
-        let look = self.draw(stage, views);
+        let look = self.draw(stage, Held::Shared, views);
         if let Ok(pose) = before {
             let back = json!({
                 "position": pose["position"], "yaw": pose["yaw"], "pitch": pose["pitch"],
@@ -329,49 +359,69 @@ impl Looker<'_> {
             .map(drop)
     }
 
-    // A picture from each of `views`, or the stage as it stands when nothing
-    // of the task's draws.
-    fn draw(&self, stage: &Stage, views: &[View]) -> Result<Look, String> {
+    // A picture from each of `views`, the opening one first, or the stage as
+    // it stands when nothing of the task's draws.
+    fn draw(&self, stage: &Stage, held: Held, views: &[View]) -> Result<Look, String> {
         let mut pictures = Vec::new();
+        let mut text = Vec::new();
         let mut framed = Vec::new();
+        let mut from = Vec::new();
         for view in views {
-            let (yaw, pitch) = view.angles();
+            let Some((yaw, pitch)) = view.angles() else {
+                // Only a session opened for this look is where it starts.
+                text.push(match held {
+                    _ if !stage.camera => NO_CAMERA.to_string(),
+                    Held::Own => OPENING.to_string(),
+                    Held::Shared => OPENING_SHARED.to_string(),
+                });
+                pictures.push(self.picture(true)?);
+                continue;
+            };
             let asked = json!({ "names": stage.names, "yaw": yaw, "pitch": pitch });
             match self.sessions.ask("camera-frame", asked) {
                 Ok(reply) => framed = strings(&reply["framed"]),
                 Err(why) => {
-                    return Ok(Look {
-                        text: format!(
-                            "What your task holds has no shape of its own to frame ({why}), as a light or a setting has none; this is the view as it stands."
-                        ),
-                        pictures: vec![self.picture()?],
-                    });
+                    let shown = if pictures.is_empty() {
+                        pictures.push(self.picture(true)?);
+                        "; this is the view as it stands"
+                    } else {
+                        ""
+                    };
+                    text.push(format!(
+                        "What your task holds has no shape of its own to frame ({why}), as a light or a setting has none{shown}."
+                    ));
+                    break;
                 }
             }
-            pictures.push(self.picture()?);
+            from.push(view.name());
+            // A screen the application opens on would cover its world.
+            pictures.push(self.picture(stage.alone)?);
         }
-        let from: Vec<&str> = views.iter().map(|view| view.name()).collect();
-        let place = if stage.alone {
-            "on a stage with a floor and a sky of its own"
-        } else {
-            "in the whole application"
-        };
-        Ok(Look {
-            text: format!(
+        if !from.is_empty() {
+            let place = if stage.alone {
+                "on a stage with a floor and a sky of its own"
+            } else {
+                BARE
+            };
+            text.push(format!(
                 "Framed {} {place}, from: {}.",
                 listed(&framed),
                 from.join(", ")
-            ),
+            ));
+        }
+        Ok(Look {
+            text: text.join(" "),
             pictures,
         })
     }
 
-    // The next frame, as a PNG no larger than a look's.
-    fn picture(&self) -> Result<Vec<u8>, String> {
+    // The next frame, as a PNG no larger than a look's, with the HUD and the
+    // screens in it when `ui`.
+    fn picture(&self, ui: bool) -> Result<Vec<u8>, String> {
         self.step(SETTLE)?;
         let file = Scratch::file("look.png");
         self.sessions
-            .ask("screenshot", json!({ "path": file.path() }))?;
+            .ask("screenshot", json!({ "path": file.path(), "ui": ui }))?;
         let shot = std::fs::read(file.path())
             .map_err(|e| format!("the picture could not be read: {e}"))?;
         picture::shrink(&shot, WIDTH)

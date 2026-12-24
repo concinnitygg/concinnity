@@ -43,6 +43,7 @@ crate::define_access_ids! {
         crate::protocol::InputSampledAt,
         crate::protocol::ScreenshotRequest,
         crate::protocol::FrameCaptureRequest,
+        crate::protocol::UiHidden,
         crate::render::scene::flow::ActiveSceneFlow,
         crate::render::streaming::scene_residency::SceneResidencyStatus,
         crate::budget::MemoryBudget,

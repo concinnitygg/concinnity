@@ -256,10 +256,12 @@ impl System for StreamingSystem {
             }
         });
         // Peek (not take) the overlay's world-hidden flag: the frame submit
-        // takes the overlay frame later this tick.
+        // takes the overlay frame later this tick. A frame drawn without the
+        // UI has no backdrop to hide the world.
         let world_hidden = ctx
             .resource::<OverlayFrame>()
-            .is_some_and(|o| o.world_hidden);
+            .is_some_and(|o| o.world_hidden)
+            && ctx.resource::<crate::protocol::UiHidden>().is_none();
         let pins = ctx
             .resource::<ActiveSceneFlow>()
             .and_then(|slot| slot.flow.as_ref())

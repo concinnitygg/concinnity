@@ -20,7 +20,7 @@ use crate::gfx::render_types::{DrawIndex, SkinnedIndex};
 use crate::protocol::ParticleBursts;
 use crate::protocol::{
     FlyCam, FrameCaptureRequest, FrameTime, HiddenAssets, InputSampledAt, MenuOverride, PickEntry,
-    PickIndex, SimBlend, ViewOverrides,
+    PickIndex, SimBlend, UiHidden, ViewOverrides,
 };
 use crate::protocol::{HistoryResetCauses, PendingHistoryReset};
 use crate::render::environment::atmosphere::AtmosphereSettings;
@@ -266,7 +266,8 @@ impl FrameExtractor {
             queues.ops.drain_into(&mut snap.ops);
         }
         let capture = ctx.resources.remove::<FrameCaptureRequest>();
-        snap.hide_ui = capture.as_ref().is_some_and(|c| !c.hud);
+        snap.hide_ui =
+            capture.as_ref().is_some_and(|c| !c.hud) || ctx.resource::<UiHidden>().is_some();
         snap.capture = capture.map(|request| request.path);
         screenshot::schedule(&mut self.screenshot, ctx, snap, frame);
 
@@ -558,7 +559,8 @@ impl FrameExtractor {
             }),
             view_mode: view.mode,
             show: view.show,
-            world_hidden: overlay.world_hidden,
+            // A frame drawn without the UI has no backdrop to hide the world.
+            world_hidden: overlay.world_hidden && !snap.hide_ui,
             menu_active: overlay.menu_active,
             sky_rot,
             directional,

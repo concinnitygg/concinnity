@@ -117,6 +117,9 @@ pub(in crate::api::agent) struct Claude {
     // The input of each tool it asks to run, by its request, which an
     // allowed answer sends back.
     asking: Vec<(String, Value)>,
+    // Each write it asked leave for whose result has not come: the tool
+    // use, and the request.
+    writing: Vec<(String, String)>,
 }
 
 impl Claude {
@@ -127,6 +130,7 @@ impl Claude {
             turn: 0,
             counted: None,
             asking: Vec::new(),
+            writing: Vec::new(),
         }
     }
 
@@ -297,7 +301,10 @@ impl Adapter for Claude {
                 ..Read::default()
             };
         }
-        self.activities(&line).into()
+        Read {
+            done: self.done(&line),
+            ..self.activities(&line).into()
+        }
     }
 }
 
@@ -311,10 +318,33 @@ impl Claude {
         }
         let input = request["input"].take();
         let wants = wants(request["tool_name"].as_str().unwrap_or_default(), &input);
+        if let (Wants::Write(_), Some(tool_use)) = (&wants, request["tool_use_id"].as_str()) {
+            self.writing.push((tool_use.to_string(), id.clone()));
+        }
         // It waits on each answer, so only the last ask can be open.
         self.asking.clear();
         self.asking.push((id.clone(), input));
         Some(Permit { request: id, wants })
+    }
+
+    // The requests of the writes whose results `line` brings: each has run,
+    // whether or not it wrote.
+    fn done(&mut self, line: &Value) -> Vec<String> {
+        if line["type"] != "user" {
+            return Vec::new();
+        }
+        let results = line["message"]["content"].as_array();
+        let mut done = Vec::new();
+        for block in results.into_iter().flatten() {
+            let tool_use = block["tool_use_id"].as_str();
+            let at = self.writing.iter().position(|(id, _)| {
+                block["type"] == "tool_result" && Some(id.as_str()) == tool_use
+            });
+            if let Some(at) = at {
+                done.push(self.writing.swap_remove(at).1);
+            }
+        }
+        done
     }
 
     // What any other line it wrote says it did.
@@ -576,6 +606,21 @@ mod tests {
         let other =
             r#"{"type":"control_request","request_id":"r2","request":{"subtype":"interrupt"}}"#;
         assert_eq!(claude().read(other), Read::default());
+    }
+
+    #[test]
+    fn the_result_of_a_write_it_asked_leave_for_says_the_write_is_done() {
+        let mut claude = claude();
+        claude.read(ASKS);
+        let result = |tool_use: &str| {
+            let block = json!({ "type": "tool_result", "tool_use_id": tool_use });
+            json!({ "type": "user", "message": { "content": [block] } }).to_string()
+        };
+        // Another tool's result says nothing of it.
+        assert_eq!(claude.read(&result("t9")), Read::default());
+        assert_eq!(claude.read(&result("t4")).done, ["r1"]);
+        // Said once.
+        assert_eq!(claude.read(&result("t4")), Read::default());
     }
 
     #[test]

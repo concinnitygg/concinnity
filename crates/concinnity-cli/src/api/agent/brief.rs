@@ -1,8 +1,9 @@
 //! What a prompt's agents are told. The coordinator: the web skill's
 //! coordinator part, the decisions noted so far, the latest requests and how
 //! they went, and the project's outline. A task's worker: the skill's worker
-//! part and the decisions, then a first message with the request, its task,
-//! what it holds, what earlier tasks did and the reference pages it needs.
+//! part and the decisions, then a first message with the request, the look
+//! its plan gave every task, its task, what it holds, what earlier tasks did
+//! and the reference pages it needs. The polish task's brief is written here.
 
 use std::fmt::Write;
 
@@ -61,10 +62,12 @@ pub(super) fn coordinator(
     text
 }
 
-/// A worker's first message: the user's `request`, its `task`, what it
-/// holds, what `earlier` tasks did, and `pages`, the reference pages it needs.
+/// A worker's first message: the user's `request`, the `direction` its plan
+/// gave every task, its `task`, what it holds, what `earlier` tasks did, and
+/// `pages`, the reference pages it needs.
 pub(super) fn task(
     request: &str,
+    direction: Option<&str>,
     task: &Task,
     claim: &Claim,
     earlier: &[Earlier],
@@ -76,6 +79,14 @@ pub(super) fn task(
     );
     for line in request.trim().lines() {
         let _infallible = writeln!(text, "> {line}");
+    }
+    if let Some(direction) = direction {
+        let _infallible = write!(
+            text,
+            "\n## The look\n\nEvery task of the request keeps to this, so that its parts belong \
+             together:\n\n{}\n",
+            direction.trim()
+        );
     }
     let _infallible = write!(
         text,
@@ -123,10 +134,55 @@ pub(super) fn task(
     text
 }
 
+/// The brief of a prompt's polish task, whose worker is told the `decisions`
+/// the tasks before it noted.
+pub(super) fn polish(decisions: &[String]) -> String {
+    let mut text = String::from(POLISH);
+    if !decisions.is_empty() {
+        text.push_str("\nWhat the other tasks noted, which says what depends on what:\n\n");
+        let skip = decisions.len().saturating_sub(DECISIONS);
+        for decision in &decisions[skip..] {
+            let _infallible = writeln!(text, "- {}", line(decision));
+        }
+    }
+    text
+}
+
+// What the polish task's worker is to do.
+const POLISH: &str = "\
+Every other task of the request is done. Yours is the last: see the whole application as the \
+user will, and make it look better. You hold what the other tasks wrote.
+
+1. Call `look`. It shows the application as it starts, through its own camera: the first \
+thing the user sees. When that is a menu or a title screen, it is a fine way to open and \
+stays: look again with `front` or `three-quarter`, which draw the world without its HUD and \
+screens, and judge that.
+2. Judge the picture as someone new to it would, against the request and the look every task \
+was given. Does the first view show what the application is about, near and large enough to \
+read, or mostly empty ground or sky? Do the colors belong together? Does the light give the \
+shapes depth, or is it flat, dim or washed out? Are the sizes right beside each other and \
+beside the viewer? Is a large surface one flat color? Does anything float, sink, overlap or \
+go missing?
+3. Read the files behind what looks wrong, and fix the few things that would most improve \
+what the user sees: where the camera starts and what it faces, where things stand and how \
+large they are, the light, the sky, the colors and the materials. Change how it looks, not \
+what it does: add no feature, keep every `$id`, and keep what the notes below say another \
+part depends on. Remove no menu or screen.
+4. Look again to see that it is better. The views `front`, `three-quarter` and `top` frame \
+all of it at once, from outside.
+5. Call `check`, then `done` with what you changed. When it looks right already, or a look \
+is refused, change nothing and call `done`. Never call `ask`: the request is built, and what \
+you are unsure of stays as it is.
+";
+
 /// What a coordinator started to plan again after a task failed is told.
 pub(super) struct Replan<'a> {
     /// The user's request.
     pub(super) request: &'a str,
+    /// The look the plans so far gave every task, when one did.
+    pub(super) direction: Option<&'a str>,
+    /// Whether a polish task is still to follow the tasks.
+    pub(super) polish: bool,
     /// The questions asked so far and the user's answers.
     pub(super) heard: &'a [Heard],
     /// What the tasks that finished did.
@@ -141,6 +197,19 @@ pub(super) struct Replan<'a> {
 /// the answers given, what is done, what failed and what was still to run.
 pub(super) fn failed(replan: &Replan<'_>) -> String {
     let mut text = format!("The user's request:\n\n{}\n", replan.request.trim());
+    if let Some(direction) = replan.direction {
+        let _infallible = write!(
+            text,
+            "\nThe look every task was given, and will be; set `direction` only to change \
+             it:\n\n{}\n",
+            direction.trim()
+        );
+    }
+    if replan.polish {
+        text.push_str(
+            "\nA polish task still follows the tasks, as the plan asked; plan none of your own.\n",
+        );
+    }
     if !replan.heard.is_empty() {
         text.push_str("\nThe user's answers so far, the latest last:\n\n");
         let skip = replan.heard.len().saturating_sub(ANSWERS);
@@ -447,6 +516,7 @@ mod tests {
         }];
         let text = super::task(
             "a road\nwith lamps",
+            None,
             &task,
             &claim,
             &earlier,
@@ -471,8 +541,28 @@ mod tests {
             "{text}"
         );
         let long = "x".repeat(PAGES + 10);
-        let cut = super::task("r", &task, &claim, &[], &long);
+        let cut = super::task("r", None, &task, &claim, &[], &long);
         assert!(cut.ends_with("(cut here; read the rest with `docs`)\n"));
+        assert!(!text.contains("## The look"), "{text}");
+        let directed = super::task("r", Some("Warm dusk.\n"), &task, &claim, &[], "");
+        let (_, look) = directed.split_once("\n## The look\n\n").unwrap();
+        assert!(
+            look.contains("belong together:\n\nWarm dusk.\n\n## Your task: Lamps\n"),
+            "{directed}"
+        );
+    }
+
+    #[test]
+    fn the_polish_tasks_brief_carries_the_latest_decisions() {
+        assert_eq!(polish(&[]), POLISH);
+        let decisions: Vec<String> = (0..DECISIONS + 2).map(|n| format!("d{n}")).collect();
+        let text = polish(&decisions);
+        assert!(text.starts_with(POLISH), "{text}");
+        assert!(
+            !text.contains("- d1\n") && text.contains("- d2\n"),
+            "{text}"
+        );
+        assert!(text.ends_with(&format!("- d{}\n", DECISIONS + 1)), "{text}");
     }
 
     #[test]
@@ -507,6 +597,8 @@ mod tests {
         }];
         let text = failed(&Replan {
             request: "a plaza\n",
+            direction: None,
+            polish: false,
             heard: &heard,
             earlier: &earlier,
             failures: &failures,
@@ -524,8 +616,27 @@ mod tests {
              \nCall `plan` with the tasks that remain, which replace those not run yet, or \
              with no tasks and an `answer` that says why the request ends. Then end your turn.\n"
         );
+        let directed = failed(&Replan {
+            request: "a plaza",
+            direction: Some("Warm dusk."),
+            polish: true,
+            heard: &[],
+            earlier: &[],
+            failures: &failures[..1],
+            pending: &[],
+        });
+        assert!(
+            directed.starts_with(
+                "The user's request:\n\na plaza\n\nThe look every task was given, and will \
+                 be; set `direction` only to change it:\n\nWarm dusk.\n\nA polish task still \
+                 follows"
+            ),
+            "{directed}"
+        );
         let first = failed(&Replan {
             request: "a plaza",
+            direction: None,
+            polish: false,
             heard: &[],
             earlier: &[],
             failures: &failures[..1],
@@ -562,6 +673,8 @@ mod tests {
         }];
         let text = failed(&Replan {
             request: "a plaza",
+            direction: None,
+            polish: false,
             heard: &heard,
             earlier: &earlier,
             failures: &failures,

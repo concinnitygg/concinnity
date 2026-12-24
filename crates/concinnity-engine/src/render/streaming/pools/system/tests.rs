@@ -185,6 +185,10 @@ fn an_opaque_overlay_suspends_streaming_without_consuming_the_frame() {
     step(&mut w);
     assert_eq!(runtime(&w).state.streaming_stats().texture, Some((0, 0, 2)));
     assert!(w.resource::<OverlayFrame>().is_some());
+    // Drawn without the UI, the world shows, so it streams.
+    w.insert_resource(crate::protocol::UiHidden);
+    step(&mut w);
+    assert_ne!(runtime(&w).state.streaming_stats().texture, Some((0, 0, 2)));
 }
 
 // Reading RSS costs a call into the OS, so the valve samples only on its

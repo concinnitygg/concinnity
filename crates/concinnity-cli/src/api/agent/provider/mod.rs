@@ -142,6 +142,9 @@ pub(super) struct Read {
     pub(super) activities: Vec<Activity>,
     pub(super) replies: Vec<String>,
     pub(super) permits: Vec<Permit>,
+    /// The requests under which it was let write a file, whose writes are
+    /// now done.
+    pub(super) done: Vec<String>,
 }
 
 impl From<Vec<Activity>> for Read {
