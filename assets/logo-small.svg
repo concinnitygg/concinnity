@@ -1,0 +1,48 @@
+<svg width="1024" height="1024" xmlns="http://www.w3.org/2000/svg" viewBox="100 100 824 824">
+  <defs>
+    <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="610" y1="880" x2="414" y2="120">
+      <stop offset="0" stop-color="#010302"/>
+      <stop offset="0.25" stop-color="#04160d"/>
+      <stop offset="0.46" stop-color="#0c3b22"/>
+      <stop offset="0.57" stop-color="#145840"/>
+      <stop offset="0.67" stop-color="#2f8aa4"/>
+      <stop offset="0.78" stop-color="#2f7fc0"/>
+      <stop offset="1" stop-color="#1c4f9c"/>
+    </linearGradient>
+    <radialGradient id="sun" gradientUnits="userSpaceOnUse" cx="900" cy="215" r="400">
+      <stop offset="0" stop-color="#bff0f5" stop-opacity="0.6"/>
+      <stop offset="0.4" stop-color="#62c4d8" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#3b96c0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="night" gradientUnits="userSpaceOnUse" cx="120" cy="910" r="640">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="0.45" stop-color="#000000" stop-opacity="0.88"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="860" y1="130" x2="164" y2="894">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.18" stop-color="#ffffff" stop-opacity="0.5"/>
+      <stop offset="0.38" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="0.72" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.45"/>
+    </linearGradient>
+    <clipPath id="tile">
+      <rect x="100" y="100" width="824" height="824" rx="185"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#sky)"/>
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#sun)"/>
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#night)"/>
+    <rect x="113" y="113" width="798" height="798" rx="172" fill="none" stroke="url(#rim)" stroke-width="26" opacity=".6"/>
+    <path d="M249.9 420.7L361.6 469.2L293.6 503.2L182.0 454.6Z
+      M410.1 347.9L521.7 396.4L453.8 430.4L342.1 381.8Z
+      M570.2 275.1L681.9 323.6L613.9 357.6L502.3 309.1Z
+      M730.4 202.3L842.0 250.8L774.1 284.8L662.4 236.3Z
+      M249.9 595.4L361.6 546.8L293.6 512.9L182.0 561.4Z
+      M410.1 668.2L521.7 619.6L453.8 585.7L342.1 634.2Z
+      M570.2 741.0L681.9 692.4L613.9 658.5L502.3 707.0Z
+      M730.4 813.8L842.0 765.2L774.1 731.3L662.4 779.8Z
+      M182.0 579.1L182.0 821.7L715.8 821.7Z" fill="#ffffff"/>
+  </g>
+</svg>

@@ -6,6 +6,7 @@
 // one's page. Each has an address of its own, and so do the settings, a tab's
 // under it; the settings open in a dialog over whichever page was open.
 
+import logo from "../../../assets/logo-small.svg";
 import { useEffect, useRef, useState } from "react";
 import { codeRefused, pageToken } from "./api/token";
 import { RouterProvider, useRouter } from "./router";
@@ -305,7 +306,7 @@ function Shell() {
 function Locked() {
   return (
     <div className="locked">
-      <img src="/favicon.svg" alt="" width={40} height={40} />
+      <img src={logo} alt="" width={40} height={40} />
       <h1>Concinnity</h1>
       {codeRefused() && (
         <p>The code this page was opened with was already used or has expired.</p>

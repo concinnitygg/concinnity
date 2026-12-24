@@ -9,6 +9,7 @@
 // A step's heading takes the focus as the step comes, as the button pressed
 // goes with the step it was on.
 
+import logo from "../../../../assets/logo-small.svg";
 import { useEffect, useRef, useState } from "react";
 import { STEPS, type Step } from "../state/setup";
 import type { AgentRead } from "../views/useAgentStatus";
@@ -48,7 +49,7 @@ export function SetupDialog({
     <Modal title="Set up Concinnity" className="is-setup" bare sticky onClose={() => onLeave(false)}>
       <div className="setup" ref={steps}>
         <header className="setup-head">
-          <img src="/favicon.svg" alt="" width={20} height={20} />
+          <img src={logo} alt="" width={20} height={20} />
           <h1>Welcome to Concinnity</h1>
           {first && (
             <label className="setup-hide">

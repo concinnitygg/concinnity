@@ -10,8 +10,9 @@ pnpm --filter ./apps/marketing run check
 pnpm --filter ./apps/marketing run build
 ```
 
-The build writes `dist/`, with `scripts/install.sh` and `scripts/install.ps1`
-copied to its root so the install commands on the page resolve.
+The build writes `dist/`. At its root go `scripts/install.sh` and
+`scripts/install.ps1`, so the install commands on the page resolve, and
+`assets/logo-small.svg` as `favicon.svg`.
 
 The docs under `/docs` are built from the repository's `docs/user/` folder,
 which `site/docs/pages.ts` names. Every markdown file in it is published: each
