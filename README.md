@@ -1,11 +1,16 @@
-# Concinnity
+<p align="center">
+  <img src="assets/logo.svg" alt="" width="128" />
+</p>
+
+<h1 align="center">Concinnity</h1>
+
+<div align="center">
 
 [![crates.io][crates-img]][crates-link]
 [![docs.rs][docs-img]][docs-link]
-[![License][license-img]][license-link]
-[![deps.rs][deps-img]][deps-link]
 [![Build Status][gh-img]][gh-checks]
-[![codecov.io][codecov-img]][codecov-link]
+
+</div>
 
 Build real-time 3D apps and games by describing them as assets, with no code.
 An asset-driven app engine made for AI agents.
@@ -40,18 +45,12 @@ Where to go next:
 - [CLI reference][cli-reference]
 - [Contributing][contributing]
 
-[crates-img]: https://img.shields.io/crates/v/concinnity.svg?logo=rust
+[crates-img]: https://img.shields.io/crates/v/concinnity.svg?logo=rust&labelColor=30363d&color=145840
 [crates-link]: https://crates.io/crates/concinnity
-[docs-img]: https://img.shields.io/docsrs/concinnity?logo=docsdotrs
+[docs-img]: https://img.shields.io/docsrs/concinnity?logo=docsdotrs&labelColor=30363d&color=145840
 [docs-link]: https://docs.rs/concinnity
-[gh-img]: https://img.shields.io/github/actions/workflow/status/concinnitygg/concinnity/ci.yml?branch=main
+[gh-img]: https://img.shields.io/github/actions/workflow/status/concinnitygg/concinnity/ci.yml?branch=main&logo=github&labelColor=30363d
 [gh-checks]: https://github.com/concinnitygg/concinnity/actions/workflows/ci.yml?query=branch%3Amain
-[deps-img]: https://img.shields.io/deps-rs/concinnity/latest
-[deps-link]: https://deps.rs/crate/concinnity
-[codecov-img]: https://img.shields.io/codecov/c/github/concinnitygg/concinnity?logo=codecov
-[codecov-link]: https://codecov.io/gh/concinnitygg/concinnity
-[license-img]: https://img.shields.io/crates/l/concinnity.svg
-[license-link]: https://github.com/concinnitygg/concinnity/blob/main/LICENSE
 [cli-reference]: docs/user/cli.md
 [tutorials]: docs/user/tutorials/index.md
 [contributing]: CONTRIBUTING.md

@@ -166,9 +166,10 @@ fn build_icns(src: &Path, resources: &Path, slug: &str) -> io::Result<String> {
     Ok(icns_name)
 }
 
-// The engine's built-in fallback icon (the Concinnity mark on a dark gradient),
-// used when the AppConfig asset sets no icon. Baked into the `cn` binary so a
-// shipped toolchain, which has no engine source tree, still carries it.
+// The engine's built-in fallback icon, used when the AppConfig asset sets no
+// icon: `assets/logo.svg` at the repository's root, drawn at 1024x1024. Baked
+// into the `cn` binary so a shipped toolchain, which has no engine source tree,
+// still carries it.
 const DEFAULT_ICON_PNG: &[u8] = include_bytes!("default-icon.png");
 
 // Build `<resources>/<slug>.icns` from the bundled default icon. Writes the

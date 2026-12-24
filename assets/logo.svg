@@ -1,0 +1,52 @@
+<svg width="1024" height="1024" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="610" y1="880" x2="414" y2="120">
+      <stop offset="0" stop-color="#010302"/>
+      <stop offset="0.25" stop-color="#04160d"/>
+      <stop offset="0.46" stop-color="#0c3b22"/>
+      <stop offset="0.57" stop-color="#145840"/>
+      <stop offset="0.67" stop-color="#2f8aa4"/>
+      <stop offset="0.78" stop-color="#2f7fc0"/>
+      <stop offset="1" stop-color="#1c4f9c"/>
+    </linearGradient>
+    <radialGradient id="sun" gradientUnits="userSpaceOnUse" cx="900" cy="215" r="400">
+      <stop offset="0" stop-color="#bff0f5" stop-opacity="0.6"/>
+      <stop offset="0.4" stop-color="#62c4d8" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#3b96c0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="night" gradientUnits="userSpaceOnUse" cx="120" cy="910" r="640">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="0.45" stop-color="#000000" stop-opacity="0.88"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="860" y1="130" x2="164" y2="894">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.18" stop-color="#ffffff" stop-opacity="0.5"/>
+      <stop offset="0.38" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="0.72" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.45"/>
+    </linearGradient>
+    <clipPath id="tile">
+      <rect x="100" y="100" width="824" height="824" rx="185"/>
+    </clipPath>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#sky)"/>
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#sun)"/>
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#night)"/>
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="none" stroke="url(#rim)" stroke-width="44" opacity=".4" filter="url(#soft)"/>
+    <rect x="111.5" y="111.5" width="801" height="801" rx="173.5" fill="none" stroke="url(#rim)" stroke-width="9"/>
+    <path d="M257.9 423.4L366.1 470.5L300.2 503.4L192.0 456.4Z
+      M413.2 352.8L521.4 399.9L455.5 432.8L347.3 385.8Z
+      M568.5 282.3L676.7 329.3L610.8 362.3L502.6 315.2Z
+      M723.8 211.7L832.0 258.7L766.1 291.7L657.9 244.6Z
+      M257.9 592.8L366.1 545.8L300.2 512.8L192.0 559.9Z
+      M413.2 663.4L521.4 616.4L455.5 583.4L347.3 630.5Z
+      M568.5 734.0L676.7 687.0L610.8 654.0L502.6 701.1Z
+      M723.8 804.6L832.0 757.6L766.1 724.6L657.9 771.7Z
+      M192.0 577.0L192.0 812.3L709.6 812.3Z" fill="#ffffff"/>
+  </g>
+</svg>
