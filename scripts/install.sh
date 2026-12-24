@@ -7,10 +7,9 @@
 #
 #   curl -fsSL https://concinnity.gg/install.sh | bash -s 0.20.0
 #
-# It installs cn to ~/.local/bin and the rest of the release to
-# ~/.concinnity/release, replacing any earlier install. When
-# ~/.local/bin is not on PATH, it adds it in the shell's startup file, unless
-# given --no-modify-path.
+# It installs the release to ~/.concinnity/versions/<version> and links
+# ~/.local/bin/cn to the cn in it. When ~/.local/bin is not on PATH, it adds it
+# in the shell's startup file, unless given --no-modify-path.
 #
 # Everything runs inside main(), called on the last line, so a partial
 # download never runs half a script.
@@ -189,30 +188,49 @@ remove_old_install() {
   fi
 }
 
-# Temporary, with the move of cn's folder in main: move each entry of the
-# folder `from` that the folder `to` lacks into it, replacing nothing, and
-# remove `from` once it is empty. A release an install set aside there is
-# removed, as the install removes its own. Sets MOVED to 1 when anything moved and LEFT
-# to the names of what stayed.
-MOVED=0
-LEFT=''
-merge_earlier() {
-  local from=$1 to=$2 entry name
-  for entry in "$from"/* "$from"/.*; do
-    # An unmatched glob stays as written and names nothing.
-    [ -e "$entry" ] || [ -L "$entry" ] || continue
-    name=${entry##*/}
-    case "$name" in . | ..) continue ;; esac
-    if [ "$name" = release.old ] && [ -d "$entry" ] && [ ! -L "$entry" ] && is_release_dir "$entry"; then
-      rm -rf "$entry"
-    elif [ "$name" = release.old ] || [ -e "$to/$name" ] || [ -L "$to/$name" ] ||
-      ! mv "$entry" "$to/$name" 2> /dev/null; then
-      LEFT="$LEFT${LEFT:+, }$name"
-    else
-      MOVED=1
+# Take the lock `cn update` takes, waiting for an install or update that holds
+# it, so only one at a time changes what is installed. The system lets go of it
+# however this script ends. macOS has no flock command but has perl.
+take_lock() {
+  local tries=0 held
+  exec 9>> "$1"
+  while :; do
+    held=0
+    if command -v flock > /dev/null 2>&1; then
+      flock -n 9 2> /dev/null || held=$?
+    elif command -v perl > /dev/null 2>&1; then
+      perl -e 'use Fcntl ":flock"; use Errno; open(my $f, ">&=", 9) or exit 2;
+        exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : $!{EWOULDBLOCK} ? 1 : 2)' || held=$?
     fi
+    # Anything else says this file system has no locks to take.
+    if [ "$held" != 1 ]; then return; fi
+    tries=$((tries + 1))
+    if [ "$tries" -gt 60 ]; then err "another install or cn update is running; try again once it is done"; fi
+    sleep 1
   done
-  if [ -z "$LEFT" ]; then rmdir "$from" 2> /dev/null || true; fi
+}
+
+# Remove the folder `tmp`, once a release set aside in it is back in its place
+# when nothing took that.
+cleanup() {
+  if [ -d "$tmp/old" ] && [ ! -e "$release" ]; then mv "$tmp/old" "$release" || return; fi
+  rm -rf "$tmp"
+}
+
+# Put the release in the folder `staged` in place as the folder `release`. One
+# installed there already that is the same stays as it is, since a running cn
+# may use it, and one that differs is replaced. The EXIT trap puts that one
+# back when the new one does not get there.
+place() {
+  local staged=$1 release=$2
+  if [ -e "$release" ] || [ -L "$release" ]; then
+    if [ -d "$release" ] && diff -rq -x .DS_Store "$staged" "$release" > /dev/null 2>&1; then return; fi
+    if [ ! -d "$release" ] || ! is_release_dir "$release"; then
+      err "$release holds files that are not part of a Concinnity release; move it aside and try again"
+    fi
+    mv "$release" "$tmp/old" || err "could not replace $release"
+  fi
+  mv "$staged" "$release" || err "could not move the new release into $release"
 }
 
 main() {
@@ -230,7 +248,7 @@ main() {
   need unzip "install it with your package manager (for example: sudo apt install unzip)"
   command -v sha256sum > /dev/null 2>&1 || need shasum
 
-  local slug tag version asset base data earlier kept merge release bin expected actual
+  local slug tag version asset base versions bin expected actual
   slug=$(host_slug)
   if [ -n "$requested" ]; then
     tag="v${requested#v}"
@@ -241,35 +259,10 @@ main() {
   asset="concinnity-$version-$slug"
   base="https://github.com/$REPO/releases/download/$tag"
   bin="$HOME/.local/bin"
-  data="$HOME/.concinnity"
-  # Temporary: earlier releases kept cn's folder in ~/.local/share, or in
-  # $XDG_DATA_HOME on Linux. It moves to $data below, once the new release is
-  # ready to go in, so a failed download leaves that install working. Where
-  # $data is there already, what it lacks moves into it. Remove this once those
-  # releases are no longer in use.
-  if [ "$(uname -s)" = Linux ] && [ -n "${XDG_DATA_HOME:-}" ]; then
-    earlier="$XDG_DATA_HOME/concinnity"
-  else
-    earlier="$HOME/.local/share/concinnity"
-  fi
-  # The folder that holds what cn keeps until then.
-  kept="$data" merge=0
-  if [ -d "$earlier" ]; then
-    if [ -e "$data" ]; then merge=1; else kept="$earlier"; fi
-  fi
-  release="$kept/release"
+  versions="$HOME/.concinnity/versions"
+  # Global, as `tmp` is, for the EXIT trap.
+  release="$versions/$version"
 
-  if [ -e "$release" ] && ! { [ -d "$release" ] && is_release_dir "$release"; }; then
-    err "$release holds files that are not part of a Concinnity release; move it aside and try again"
-  fi
-  if [ -e "$release.old" ] && ! { [ -d "$release.old" ] && is_release_dir "$release.old"; }; then
-    err "$release.old is in the way and holds files that are not part of a Concinnity release; move it aside and try again"
-  fi
-  # An earlier release that moves into $data is replaced there too.
-  if [ "$merge" = 1 ] && [ ! -e "$release" ] && [ -e "$earlier/release" ] &&
-    ! { [ -d "$earlier/release" ] && is_release_dir "$earlier/release"; }; then
-    err "$earlier/release holds files that are not part of a Concinnity release; move it aside and try again"
-  fi
   if [ -d "$bin/cn" ]; then
     err "$bin/cn is a directory; move it aside and try again"
   fi
@@ -279,9 +272,10 @@ main() {
 
   # Global, so the EXIT trap still sees it after main returns. Beside the
   # install, so the release moves into place by a rename, never a copy.
-  mkdir -p "$kept" "$bin"
-  tmp=$(mktemp -d "$kept/.install.XXXXXX")
-  trap 'rm -rf "$tmp"' EXIT
+  # cn update removes one left by an install that was killed.
+  mkdir -p "$versions" "$bin"
+  tmp=$(mktemp -d "$versions/.staging-XXXXXX")
+  trap cleanup EXIT
 
   if [ -t 2 ] && [ "${TERM:-}" != dumb ]; then
     curl -fSL --progress-bar -o "$tmp/$asset.zip" "$base/$asset.zip" ||
@@ -300,34 +294,19 @@ main() {
   actual=$(sha256 "$tmp/$asset.zip")
   [ "$expected" = "$actual" ] || err "checksum mismatch for $asset.zip (expected $expected, got $actual)"
 
-  unzip -q "$tmp/$asset.zip" -d "$tmp"
+  unzip -q "$tmp/$asset.zip" -d "$tmp" ||
+    err "could not unpack $asset.zip; check that the disk has room for it"
   for program in cn concinnity; do
     [ -f "$tmp/$asset/$program" ] || err "$asset.zip does not hold the expected $asset/$program"
   done
 
-  if [ "$kept" != "$data" ]; then
-    mv "$kept" "$data" || err "could not move $kept to $data"
-    MOVED=1
-    tmp="$data/${tmp##*/}"
-    release="$data/release"
-  elif [ "$merge" = 1 ]; then
-    merge_earlier "$earlier" "$data"
-  fi
-
-  # cn finds the rest of the release in $release, so that goes in first,
-  # replacing any earlier one whole, and cn last.
-  mv "$tmp/$asset/cn" "$tmp/cn"
-  rm -rf "$release.old"
-  if [ -d "$release" ]; then mv "$release" "$release.old"; fi
-  if ! mv "$tmp/$asset" "$release"; then
-    if [ -d "$release.old" ] && [ ! -e "$release" ]; then mv "$release.old" "$release"; fi
-    err "could not move the new release into $release"
-  fi
-  rm -rf "$release.old"
-  # Copied beside the target first, so the rename that replaces cn is atomic
-  # even when $bin is on another volume.
-  cp "$tmp/cn" "$bin/.cn.new" || err "could not copy cn into $bin"
+  take_lock "$versions/.update.lock"
+  place "$tmp/$asset" "$release"
+  # The link is made beside cn first, so one rename switches cn from the old
+  # release to the new one.
+  ln -sf "$release/cn" "$bin/.cn.new" || err "could not write to $bin"
   mv -f "$bin/.cn.new" "$bin/cn" || err "could not move the new cn into $bin"
+  exec 9>&-
 
   say "${GREEN}✔${RESET} Concinnity successfully installed!"
   say ""
@@ -335,13 +314,6 @@ main() {
   say "  Location: $(tilde "$bin/cn")"
   say ""
 
-  if [ "$MOVED" = 1 ]; then
-    note "Moved cn's files from $(tilde "$earlier") to $(tilde "$data")."
-    note "Restart any cn that is still running: an older one keeps writing to the folder they were in."
-  fi
-  if [ -n "$LEFT" ]; then
-    note "Left $LEFT in $(tilde "$earlier"), which cn no longer reads."
-  fi
   remove_old_install
   case ":$PATH:" in
     *":$bin:"*) ;;

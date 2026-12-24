@@ -5,7 +5,7 @@
 The install script downloads the latest stable release for your platform,
 checks it against the release's `SHA256SUMS.txt`, and installs it under your
 home directory. It needs no administrator rights, and running it again
-replaces the installed release with the latest one.
+installs the latest release and switches to it.
 
 On macOS or Linux:
 
@@ -19,9 +19,10 @@ On Windows, in PowerShell:
 irm https://concinnity.gg/install.ps1 | iex
 ```
 
-It puts `cn` in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows) and the
-rest of the release in `~/.concinnity/release`
-(`%USERPROFILE%\.concinnity\release` on Windows). When
+Each release goes in a folder of its own, `~/.concinnity/versions/<version>`
+(`%USERPROFILE%\.concinnity\versions\<version>` on Windows). The command,
+`~/.local/bin/cn`, is a link to the `cn` in that folder; on Windows,
+`%USERPROFILE%\.local\bin\cn.exe` is a copy of it. When
 `~/.local/bin` is not on your `PATH`, it adds it: on Windows to the user `PATH`,
 and on macOS and Linux with one line in `~/.zshrc`, `~/.bashrc`
 (`~/.bash_profile` on macOS) or fish's `config.fish`. To leave `PATH` alone,
@@ -38,11 +39,11 @@ curl -fsSL https://concinnity.gg/install.sh | bash -s -- --no-modify-path
 To install a specific release, such as a pre-release, pass its version:
 
 ```sh
-curl -fsSL https://concinnity.gg/install.sh | bash -s 0.20.1
+curl -fsSL https://concinnity.gg/install.sh | bash -s <version>
 ```
 
 ```powershell
-& ([scriptblock]::Create((irm https://concinnity.gg/install.ps1))) 0.20.1
+& ([scriptblock]::Create((irm https://concinnity.gg/install.ps1))) <version>
 ```
 
 To uninstall, delete `cn` from `~/.local/bin` and the
@@ -52,14 +53,10 @@ shell startup file on macOS and Linux, or remove `%USERPROFILE%\.local\bin` from
 the user `PATH` in Environment Variables on Windows.
 
 `cn` keeps its own files, such as its settings and the SDKs `cn vendor`
-downloads, in `~/.concinnity` too. Earlier releases kept them in
-`~/.local/share/concinnity` (under `$XDG_DATA_HOME` on Linux when it is set);
-the install script, or `cn` the first time it runs, moves that folder to
-`~/.concinnity`, or into it when it is there already, replacing nothing and
-saying what it left behind. Restart any `cn` that was running. Since a
-project keeps its own settings in a `.concinnity` folder as well, `cn` does not
-take your home directory as a project: run there, `cn` opens its page with no
-project, for you to add a folder from.
+downloads, in `~/.concinnity` too. Since a project keeps its own settings in a
+`.concinnity` folder as well, `cn` does not take your home directory as a
+project: run there, `cn` opens its page with no project, for you to add a
+folder from.
 
 What `cn` builds and writes for a project (its compiled data, caches, saves,
 settings and crash reports) goes to a folder of that project's own in
@@ -114,12 +111,18 @@ cargo install --locked --path crates/concinnity
 
 ## Updating
 
-`cn update` replaces an install from the install script or a release zip with
-the latest stable release, and says so when it is already the latest:
+`cn update` moves an install from the install script or a release zip to the
+latest stable release, and says so when it is already the latest:
 
 ```sh
 cn update
 ```
+
+An install from the script gets the new release in a folder beside the current
+one, and `cn` switches to it once it is complete. A `cn` that is running, such
+as `cn serve`, keeps its own release until you restart it. The update keeps the
+release it replaced and any still running, and removes older ones. A release
+unpacked from a zip is replaced in place.
 
 To update an install from crates.io or from source, install it again.
 

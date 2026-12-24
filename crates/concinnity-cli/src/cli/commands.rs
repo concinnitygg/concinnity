@@ -259,8 +259,10 @@ pub(crate) enum Commands {
 
     /// Update cn and the player to the latest release
     ///
-    /// Replaces both where they are installed, by the install script or from
-    /// a release zip, when a newer stable release is out.
+    /// When a newer stable release is out, installs it beside the current one
+    /// and switches `cn` to it. A `cn` that is running keeps the release it
+    /// started from until it is restarted. In a folder unpacked from a release
+    /// zip, replaces the release in place.
     ///
     /// ```sh
     /// cn update

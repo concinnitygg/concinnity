@@ -70,8 +70,8 @@ fn use_staged_runtime_from(start: &Path) {
 /// Have the shader compiler look for the tools vendored here first, and in
 /// the installed release. Called before anything compiles a shader.
 pub(crate) fn use_vendored_tools() {
-    if let Some(release) = crate::release_files::installed_dir() {
-        concinnity_shader::use_release_dir(&release);
+    if let Some(release) = crate::installed::release() {
+        concinnity_shader::use_release_dir(release);
     }
     if let Ok(cwd) = std::env::current_dir() {
         use_vendored_tools_from(&cwd);

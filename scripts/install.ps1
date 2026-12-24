@@ -4,12 +4,11 @@
 #
 # or a specific release, such as a pre-release:
 #
-#   & ([scriptblock]::Create((irm https://concinnity.gg/install.ps1))) 0.20.0
+#   & ([scriptblock]::Create((irm https://concinnity.gg/install.ps1))) <version>
 #
-# It installs cn.exe to %USERPROFILE%\.local\bin and the rest of the release to
-# %USERPROFILE%\.concinnity\release, replacing any earlier install,
-# and adds %USERPROFILE%\.local\bin to the user PATH unless given
-# -NoModifyPath.
+# It installs the release to %USERPROFILE%\.concinnity\versions\<version>, copies
+# its cn.exe to %USERPROFILE%\.local\bin, and adds that folder to the user PATH
+# unless given -NoModifyPath.
 #
 # Everything runs inside Install-Concinnity, called on the last lines, so a
 # partial download never runs half a script. Errors are thrown rather than
@@ -72,23 +71,8 @@ function Install-Concinnity([string]$Version, [bool]$ModifyPath) {
     $asset = "concinnity-$version-$slug"
     $base = "https://github.com/$repo/releases/download/$tag"
     $bin = Join-Path $HOME '.local\bin'
-    $data = Join-Path $HOME '.concinnity'
-    $release = Join-Path $data 'release'
-    $old = "$release.old"
-    # Temporary: earlier releases kept cn's folder in
-    # %USERPROFILE%\.local\share. It moves to $data below, once the new release
-    # is ready to go in, so a failed download leaves that install working.
-    # Where $data is there already, what it lacks moves into it. Both folders
-    # are in the home folder, so on one volume. Remove this once those releases
-    # are no longer in use.
-    $earlier = Join-Path $HOME '.local\share\concinnity'
-    $found = Test-Path -LiteralPath $earlier -PathType Container
-    $moves = $found -and -not (Test-Path -LiteralPath $data)
-    $merges = $found -and -not $moves
-    $moved = $false
-    $left = @()
-    # The folder that holds what cn keeps until then.
-    $kept = if ($moves) { $earlier } else { $data }
+    $versions = Join-Path $HOME '.concinnity\versions'
+    $release = Join-Path $versions $version
 
     # Whether `path` holds nothing but what a release zip installs, so replacing
     # or deleting it can never take a user's own files with it.
@@ -100,28 +84,79 @@ function Install-Concinnity([string]$Version, [bool]$ModifyPath) {
         }
         return $true
     }
-    $checked = @((Join-Path $kept 'release'), (Join-Path $kept 'release.old'))
-    # An earlier release that moves into $data is replaced there too.
-    if ($merges -and -not (Test-Path -LiteralPath $release)) { $checked += Join-Path $earlier 'release' }
-    foreach ($path in $checked) {
-        if ((Test-Path -LiteralPath $path) -and -not (Test-ReleaseDir $path)) {
-            throw "$path is in the way and holds files that are not part of a Concinnity release; move it aside and try again."
+    # Whether the folders `a` and `b` hold the same files.
+    function Test-SameTree($a, $b) {
+        if (-not (Test-Path -LiteralPath $b -PathType Container)) { return $false }
+        $lists = foreach ($root in $a, $b) {
+            $full = (Get-Item -LiteralPath $root -Force).FullName
+            $files = Get-ChildItem -LiteralPath $full -Recurse -Force -File | ForEach-Object {
+                $_.FullName.Substring($full.Length) + ' ' + (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash
+            }
+            ($files | Sort-Object) -join "`n"
+        }
+        return $lists[0] -eq $lists[1]
+    }
+    # A one-line status that the next one, or an empty one, replaces. Only for a
+    # console: a log would keep every line.
+    $live = -not [Console]::IsOutputRedirected
+    function Write-Status([string]$text) {
+        if ($live) { [Console]::Write("`r" + $text.PadRight(40) + "`r" + $text) }
+    }
+    # Download `url` to `path`, showing how far along it is.
+    function Save-Url([string]$url, [string]$path) {
+        if (-not $live) {
+            Invoke-WebRequest -UseBasicParsing -OutFile $path $url
+            return
+        }
+        $response = [Net.WebRequest]::Create($url).GetResponse()
+        try {
+            $from = $response.GetResponseStream()
+            $to = [IO.File]::Create($path)
+            try {
+                $buffer = New-Object byte[] 1048576
+                $total = $response.ContentLength
+                $done = 0
+                $shown = -1
+                while (($read = $from.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                    $to.Write($buffer, 0, $read)
+                    $done += $read
+                    if ($total -gt 0) {
+                        $percent = [int][Math]::Floor(100 * $done / $total)
+                        if ($percent -ne $shown) {
+                            Write-Status "  Downloading... $percent%"
+                            $shown = $percent
+                        }
+                    }
+                }
+                if ($total -gt 0 -and $done -ne $total) { throw 'the download was cut short' }
+            } finally {
+                $to.Dispose()
+            }
+        } finally {
+            $response.Dispose()
         }
     }
 
     Write-Host 'Setting up Concinnity...'
     Write-Host ''
 
-    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("concinnity-" + [Guid]::NewGuid())
+    # Beside the install, so the release moves into place by a rename: Windows
+    # PowerShell 5.1 cannot move a folder across volumes. cn update removes one
+    # left by an install that was killed.
+    New-Item -ItemType Directory -Force -Path $versions, $bin | Out-Null
+    $tmp = Join-Path $versions ('.staging-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Path $tmp | Out-Null
-    $new = $null
+    $old = Join-Path $tmp 'old'
+    $lock = $null
     try {
         $zip = Join-Path $tmp "$asset.zip"
         try {
-            Invoke-WebRequest -UseBasicParsing -OutFile $zip "$base/$asset.zip"
+            Write-Status '  Downloading...'
+            Save-Url "$base/$asset.zip" $zip
         } catch {
             throw "Could not download $base/$asset.zip; check that release $tag exists and has a $slug build."
         }
+        Write-Status '  Installing...'
         $sums = Join-Path $tmp 'SHA256SUMS.txt'
         Invoke-WebRequest -UseBasicParsing -OutFile $sums "$base/SHA256SUMS.txt"
 
@@ -136,87 +171,86 @@ function Install-Concinnity([string]$Version, [bool]$ModifyPath) {
             throw "Checksum mismatch for $asset.zip (expected $expected, got $actual)."
         }
 
-        if ($moves) {
-            try {
-                Move-Item -LiteralPath $earlier -Destination $data
-            } catch {
-                throw "Could not move $earlier to $data; close any running cn or concinnity processes and try again."
-            }
-            $moved = $true
-        } elseif ($merges) {
-            # Nothing in $data is replaced. A release an install set aside
-            # there is removed, as the install removes its own.
-            foreach ($entry in Get-ChildItem -LiteralPath $earlier -Force) {
-                $to = Join-Path $data $entry.Name
-                if ($entry.Name -eq 'release.old' -and (Test-ReleaseDir $entry.FullName)) {
-                    Remove-Item -LiteralPath $entry.FullName -Recurse -Force -ErrorAction SilentlyContinue
-                    if (-not (Test-Path -LiteralPath $entry.FullName)) { continue }
-                }
-                if ($entry.Name -eq 'release.old' -or (Test-Path -LiteralPath $to)) { $left += $entry.Name; continue }
-                try {
-                    Move-Item -LiteralPath $entry.FullName -Destination $to
-                    $moved = $true
-                } catch {
-                    $left += $entry.Name
-                }
-            }
-            if ($left.Count -eq 0) { Remove-Item -LiteralPath $earlier -Force -ErrorAction SilentlyContinue }
-        }
-        # Extract beside $release: Windows PowerShell 5.1 cannot move a
-        # directory across volumes, and %TEMP% may be on another one.
-        New-Item -ItemType Directory -Force -Path $data, $bin | Out-Null
-        $new = "$release.new-" + [Guid]::NewGuid()
-        Expand-Archive -LiteralPath $zip -DestinationPath $new -Force
-        $staged = Join-Path $new $asset
+        Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force
+        $staged = Join-Path $tmp $asset
         foreach ($program in 'cn.exe', 'concinnity.exe') {
             if (-not (Test-Path -LiteralPath (Join-Path $staged $program))) {
                 throw "$asset.zip does not hold the expected $asset\$program."
             }
         }
-        $stagedCn = Join-Path $new 'cn.exe'
-        Move-Item -LiteralPath (Join-Path $staged 'cn.exe') -Destination $stagedCn
 
-        # cn finds the rest of the release in $release, so that goes in first,
-        # replacing any earlier one whole, and cn last.
-        if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
-        if (Test-Path -LiteralPath $release) {
+        # The lock cn update takes, so only one install or update at a time
+        # changes what is installed. Windows lets go of it however this ends.
+        $lock = [IO.File]::Open((Join-Path $versions '.update.lock'), 'OpenOrCreate', 'ReadWrite', 'ReadWrite')
+        for ($tries = 0; ; $tries++) {
             try {
-                Move-Item -LiteralPath $release -Destination $old
+                $lock.Lock(0, 1)
+                break
             } catch {
-                throw "Could not replace $release; close any running cn or concinnity processes and try again."
+                if ($tries -ge 60) { throw 'Another install or cn update is running; try again once it is done.' }
+                Start-Sleep -Seconds 1
             }
         }
-        try {
-            Move-Item -LiteralPath $staged -Destination $release
-        } catch {
-            if ((Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $release)) {
-                Move-Item -LiteralPath $old -Destination $release
+
+        # The same release installed again stays as it is, since a running cn
+        # may use it, and one that differs is replaced.
+        if (-not (Test-SameTree $staged $release)) {
+            if (Test-Path -LiteralPath $release) {
+                if (-not (Test-ReleaseDir $release)) {
+                    throw "$release is in the way and holds files that are not part of a Concinnity release; move it aside and try again."
+                }
+                try {
+                    Move-Item -LiteralPath $release -Destination $old
+                } catch {
+                    throw "Could not replace $release; close any running cn or concinnity processes and try again."
+                }
             }
-            throw "Could not move the new release into $release`: $($_.Exception.Message)"
+            try {
+                Move-Item -LiteralPath $staged -Destination $release
+            } catch {
+                throw "Could not move the new release into $release`: $($_.Exception.Message)"
+            }
         }
-        if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
 
         # A running cn.exe cannot be overwritten but can be renamed, so the
-        # old one moves aside first and is removed once nothing runs it.
+        # new one is copied beside it first, then the old one moves aside and
+        # the new one takes its place. Ones moved aside earlier go once nothing
+        # runs them.
         $cn = Join-Path $bin 'cn.exe'
-        $cnOld = Join-Path $bin '.cn.old.exe'
-        if (Test-Path -LiteralPath $cnOld) { Remove-Item -LiteralPath $cnOld -Force -ErrorAction SilentlyContinue }
-        if (Test-Path -LiteralPath $cn) { Move-Item -LiteralPath $cn -Destination $cnOld -Force }
+        $cnNew = Join-Path $bin '.cn.new.exe'
+        Copy-Item -LiteralPath (Join-Path $release 'cn.exe') -Destination $cnNew -Force
+        Get-ChildItem -LiteralPath $bin -Filter '.cn.old-*.exe' -Force | Remove-Item -Force -ErrorAction SilentlyContinue
+        $cnOld = $null
+        if (Test-Path -LiteralPath $cn) {
+            $n = 0
+            do { $cnOld = Join-Path $bin ".cn.old-$n.exe"; $n++ } while (Test-Path -LiteralPath $cnOld)
+            Move-Item -LiteralPath $cn -Destination $cnOld
+        }
         try {
-            Copy-Item -LiteralPath $stagedCn -Destination $cn
+            Move-Item -LiteralPath $cnNew -Destination $cn
         } catch {
-            if ((Test-Path -LiteralPath $cnOld) -and -not (Test-Path -LiteralPath $cn)) {
+            if ($cnOld -and -not (Test-Path -LiteralPath $cn)) {
                 Move-Item -LiteralPath $cnOld -Destination $cn
             }
-            throw "Could not copy cn.exe into $bin`: $($_.Exception.Message)"
+            throw "Could not move the new cn.exe into $bin`: $($_.Exception.Message)"
         }
-        if (Test-Path -LiteralPath $cnOld) { Remove-Item -LiteralPath $cnOld -Force -ErrorAction SilentlyContinue }
+        if ($cnOld) { Remove-Item -LiteralPath $cnOld -Force -ErrorAction SilentlyContinue }
     } finally {
-        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
-        if ($new) { Remove-Item -LiteralPath $new -Recurse -Force -ErrorAction SilentlyContinue }
+        Write-Status ''
+        # A release set aside goes back when nothing took its place.
+        if ((Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $release)) {
+            Move-Item -LiteralPath $old -Destination $release -ErrorAction SilentlyContinue
+        }
+        if ((Test-Path -LiteralPath $release) -or -not (Test-Path -LiteralPath $old)) {
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if ($lock) { $lock.Dispose() }
     }
 
-    Write-Parts @([char]0x2714, 'Green', ' Concinnity successfully installed!', $null)
+    # The square root sign as a check mark: Windows Terminal draws U+2714, which
+    # install.sh prints, as a wide emoji, and the older console's fonts lack it.
+    $check = [char]0x221A
+    Write-Parts @($check, 'Green', ' Concinnity successfully installed!', $null)
     Write-Host ''
     Write-Parts @('  Version:  ', $null, $version, 'Cyan')
     Write-Host "  Location: $(Get-Shown $cn)"
@@ -224,14 +258,6 @@ function Install-Concinnity([string]$Version, [bool]$ModifyPath) {
 
     $notes = @()
     $pathChanged = $false
-    if ($moved) {
-        $notes += "  Moved cn's files from $(Get-Shown $earlier) to $(Get-Shown $data)."
-        $notes += '  Restart any cn that is still running: an older one keeps writing to the folder they were in.'
-    }
-    if ($left.Count -gt 0) {
-        $notes += "  Left $($left -join ', ') in $(Get-Shown $earlier), which cn no longer reads."
-    }
-
     # The user PATH, read and written as the registry holds it: [Environment]'s
     # accessors expand %VARIABLES% in the stored PATH and save it as a plain string.
     $key = Get-Item -Path 'HKCU:\Environment'

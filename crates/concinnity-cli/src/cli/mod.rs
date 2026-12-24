@@ -45,8 +45,7 @@ impl Invocation {
     /// page in a browser. A command that hosts sessions, or runs or exports
     /// an app, reads the tool's settings here and exits the process when they
     /// cannot be read, as does one that works on a project when it is run in
-    /// the home directory. The folder an earlier version kept for the tool
-    /// moves to where it is now.
+    /// the home directory.
     ///
     /// On macOS a command that asks for graphics validation replaces this
     /// process image here: Metal reads its validation switch out of the
@@ -68,16 +67,12 @@ impl Invocation {
             .unwrap_or_else(|e| e.exit());
         let mut cli = Cli::from_arg_matches_mut(&mut matches)
             .unwrap_or_else(|e| e.format(&mut command).exit());
-        let unmoved = match cli.command.state_dir() {
-            // The run leaves the person's settings where they are.
-            Some(_) => None,
-            None => crate::per_user::adopt_earlier(),
-        };
+        // An update replaces the release it runs, so it holds none.
+        if !matches!(cli.command, Commands::Update) {
+            crate::installed::hold();
+        }
         let settled = refuse_home(&cli).and_then(|()| settle_settings(&mut cli));
         let (settings, ignored) = settled.unwrap_or_else(|e| {
-            if let Some(unmoved) = &unmoved {
-                eprintln!("Warning: {unmoved}");
-            }
             eprintln!("Error: {e}");
             std::process::exit(1)
         });
@@ -87,7 +82,7 @@ impl Invocation {
             unsafe { crate::vendor::use_vendored_layers() };
         }
         // After the launch, which may start this process over.
-        for warning in [unmoved, ignored].into_iter().flatten() {
+        if let Some(warning) = ignored {
             eprintln!("Warning: {warning}");
         }
         Self {

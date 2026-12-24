@@ -1,4 +1,4 @@
-//! Replacing the release installed in a directory, entry by entry.
+//! Replacing the release a zip was unpacked to, entry by entry.
 //!
 //! A running program can be moved on every host, but on Windows the directory
 //! it runs from cannot, so `cn` replaces its own install one entry at a time
@@ -15,7 +15,7 @@ const FILES: [&str; 4] = ["dxc", "LICENSE", "README.md", "THIRD-PARTY-NOTICES.md
 const PROGRAMS: [&str; 3] = ["cn", "concinnity", "concinnity-player"];
 
 // Folder metadata macOS may add, which is neither a release's nor moved.
-const FOLDER_METADATA: &str = ".DS_Store";
+pub(super) const FOLDER_METADATA: &str = ".DS_Store";
 
 fn is_release_entry(name: &OsStr) -> bool {
     let Some(name) = name.to_str() else {
@@ -58,7 +58,7 @@ impl Aside {
 ///
 /// # Errors
 ///
-/// When another update holds the lock, or the file cannot be opened.
+/// When another update or install script holds the lock, or the file cannot be opened.
 pub(super) fn lock(path: &Path) -> io::Result<fs::File> {
     let file = fs::OpenOptions::new()
         .create(true)
@@ -69,7 +69,7 @@ pub(super) fn lock(path: &Path) -> io::Result<fs::File> {
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(fs::TryLockError::WouldBlock) => Err(io::Error::other(format!(
-            "another cn update is replacing this install ({} is locked)",
+            "another install or cn update is running ({} is locked)",
             path.display()
         ))),
         Err(fs::TryLockError::Error(e)) => Err(with_path(&e, path)),
@@ -151,22 +151,12 @@ fn clear_if(path: &Path, owned: impl Fn(&Path) -> io::Result<bool>) -> io::Resul
     })
 }
 
-/// Where an install keeps a release: `cn` in one directory and the rest in
-/// another, which is the same one for a release zip.
-#[derive(Clone, Copy)]
-pub(super) struct Layout<'a> {
-    pub(super) cn: &'a Path,
-    pub(super) rest: &'a Path,
-}
+/// How a file or folder is moved, a parameter so a test can stop an update at
+/// any move.
+pub(super) type Rename<'a> = &'a mut dyn FnMut(&Path, &Path) -> io::Result<()>;
 
-impl Layout<'_> {
-    fn dir_for(&self, name: &OsStr) -> &Path {
-        if is_cn(name) { self.cn } else { self.rest }
-    }
-}
-
-/// Move the release entries of `layout` into a new `old` directory, then every
-/// entry of `staged` into `layout`, with `rename`. When a move fails, the moves
+/// Move the release entries of `install` into a new `old` directory, then every
+/// entry of `staged` into `install`, with `rename`. When a move fails, the moves
 /// made so far are undone, in reverse. `cn` is the last entry moved out and the
 /// last moved in, so an interrupted update never leaves a new `cn` without the
 /// rest of the release.
@@ -175,32 +165,32 @@ impl Layout<'_> {
 ///
 /// When `old` cannot be created or a move fails.
 pub(super) fn replace(
-    layout: Layout<'_>,
+    install: &Path,
     staged: &Path,
     old: &Path,
-    mut rename: impl FnMut(&Path, &Path) -> io::Result<()>,
+    rename: Rename<'_>,
 ) -> io::Result<()> {
-    let mut outgoing: Vec<OsString> = names(layout.rest)?
+    let mut outgoing: Vec<OsString> = names(install)?
         .into_iter()
-        .filter(|name| is_release_entry(name) && !is_cn(name))
+        .filter(|name| is_release_entry(name))
         .collect();
-    outgoing.extend(names(layout.cn)?.into_iter().filter(|name| is_cn(name)));
+    outgoing.sort_by_key(|name| is_cn(name));
     let mut incoming = names(staged)?;
     incoming.sort_by_key(|name| is_cn(name));
     fs::create_dir(old).map_err(|e| with_path(&e, old))?;
 
     let outgoing: Vec<Move> = outgoing
         .iter()
-        .map(|name| (layout.dir_for(name).join(name), old.join(name)))
+        .map(|name| (install.join(name), old.join(name)))
         .collect();
     let incoming: Vec<Move> = incoming
         .iter()
-        .map(|name| (staged.join(name), layout.dir_for(name).join(name)))
+        .map(|name| (staged.join(name), install.join(name)))
         .collect();
     let mut moved_out = 0;
     let mut moved_in = 0;
-    let moved = move_all(&outgoing, &mut rename, &mut moved_out)
-        .and_then(|()| move_all(&incoming, &mut rename, &mut moved_in));
+    let moved = move_all(&outgoing, rename, &mut moved_out)
+        .and_then(|()| move_all(&incoming, rename, &mut moved_in));
     let Err(failure) = moved else {
         return Ok(());
     };
@@ -235,11 +225,7 @@ fn is_cn(name: &OsStr) -> bool {
 // A move's source and target.
 type Move = (PathBuf, PathBuf);
 
-fn move_all(
-    moves: &[Move],
-    rename: &mut impl FnMut(&Path, &Path) -> io::Result<()>,
-    moved: &mut usize,
-) -> io::Result<()> {
+fn move_all(moves: &[Move], rename: Rename<'_>, moved: &mut usize) -> io::Result<()> {
     for (source, target) in moves {
         rename(source, target).map_err(|e| {
             io::Error::new(
@@ -257,7 +243,7 @@ fn move_all(
 }
 
 // The names in `dir`, sorted so every move happens in a fixed order.
-fn names(dir: &Path) -> io::Result<Vec<OsString>> {
+pub(super) fn names(dir: &Path) -> io::Result<Vec<OsString>> {
     let mut names = fs::read_dir(dir)
         .map_err(|e| with_path(&e, dir))?
         .map(|entry| entry.map(|entry| entry.file_name()))
@@ -267,7 +253,7 @@ fn names(dir: &Path) -> io::Result<Vec<OsString>> {
     Ok(names)
 }
 
-fn with_path(e: &io::Error, path: &Path) -> io::Error {
+pub(super) fn with_path(e: &io::Error, path: &Path) -> io::Error {
     io::Error::new(e.kind(), format!("{}: {e}", path.display()))
 }
 
@@ -291,10 +277,6 @@ mod tests {
                 (name.to_string_lossy().into_owned(), body)
             })
             .collect()
-    }
-
-    fn beside(dir: &Path) -> Layout<'_> {
-        Layout { cn: dir, rest: dir }
     }
 
     fn pairs(files: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -323,7 +305,7 @@ mod tests {
         let held = lock(&path).unwrap();
         let refused = lock(&path).unwrap_err();
         assert!(
-            refused.to_string().contains("another cn update"),
+            refused.to_string().contains("another install or cn update"),
             "{refused}"
         );
         drop(held);
@@ -418,7 +400,7 @@ mod tests {
         tree(&staged, &[("cn", ""), ("concinnity", ""), ("dxc", "")]);
 
         let mut moves = Vec::new();
-        replace(beside(&install), &staged, &old, |from, to| {
+        replace(&install, &staged, &old, &mut |from, to| {
             moves.push(from.file_name().unwrap().to_string_lossy().into_owned());
             fs::rename(from, to)
         })
@@ -454,7 +436,7 @@ mod tests {
             ],
         );
 
-        replace(beside(&install), &staged, &old, |from, to| {
+        replace(&install, &staged, &old, &mut |from, to| {
             fs::rename(from, to)
         })
         .unwrap();
@@ -491,7 +473,7 @@ mod tests {
         // Both old entries move out and the first new one moves in; the
         // second new one is refused.
         let mut moves = 0;
-        let failed = replace(beside(&install), &staged, &old, |from, to| {
+        let failed = replace(&install, &staged, &old, &mut |from, to| {
             moves += 1;
             if moves == 4 {
                 return Err(io::Error::from(io::ErrorKind::PermissionDenied));
@@ -523,7 +505,7 @@ mod tests {
 
         // The old `cn` moves out, then every later move is refused.
         let mut moves = 0;
-        let failed = replace(beside(&install), &staged, &old, |from, to| {
+        let failed = replace(&install, &staged, &old, &mut |from, to| {
             moves += 1;
             if moves > 1 {
                 return Err(io::Error::from(io::ErrorKind::PermissionDenied));
@@ -538,62 +520,5 @@ mod tests {
             "{message}"
         );
         assert_eq!(contents(&old), pairs(&[("cn", "cn 1")]));
-    }
-
-    #[test]
-    fn a_split_install_replaces_cn_in_its_own_directory_only() {
-        let dir = tempfile::tempdir().unwrap();
-        let bin = dir.path().join("bin");
-        let release = dir.path().join("release");
-        let staged = dir.path().join("release.new");
-        let old = dir.path().join("release.old");
-        tree(
-            &bin,
-            &[("cn", "cn 1"), ("uv", "theirs"), ("LICENSE", "theirs")],
-        );
-        tree(
-            &release,
-            &[("concinnity", "player 1"), ("LICENSE", "license 1")],
-        );
-        tree(
-            &staged,
-            &[
-                ("cn", "cn 2"),
-                ("concinnity", "player 2"),
-                ("LICENSE", "license 2"),
-            ],
-        );
-
-        let layout = Layout {
-            cn: &bin,
-            rest: &release,
-        };
-        let mut moves = Vec::new();
-        replace(layout, &staged, &old, |from, to| {
-            moves.push(from.file_name().unwrap().to_string_lossy().into_owned());
-            fs::rename(from, to)
-        })
-        .unwrap();
-
-        assert_eq!(
-            moves,
-            ["LICENSE", "concinnity", "cn", "LICENSE", "concinnity", "cn"]
-        );
-        assert_eq!(
-            contents(&bin),
-            pairs(&[("LICENSE", "theirs"), ("cn", "cn 2"), ("uv", "theirs")])
-        );
-        assert_eq!(
-            contents(&release),
-            pairs(&[("LICENSE", "license 2"), ("concinnity", "player 2")])
-        );
-        assert_eq!(
-            contents(&old),
-            pairs(&[
-                ("LICENSE", "license 1"),
-                ("cn", "cn 1"),
-                ("concinnity", "player 1")
-            ])
-        );
     }
 }

@@ -92,7 +92,7 @@ struct System {
 impl System {
     fn real() -> Self {
         Self {
-            program: std::env::current_exe().ok(),
+            program: crate::installed::program().ok(),
             tools: || {
                 let webgpu = crate::cook_targets().contains(Platform::WebGpu);
                 Vendoring::here().ensure_shader_tools(webgpu, false, &Reporter::none())
