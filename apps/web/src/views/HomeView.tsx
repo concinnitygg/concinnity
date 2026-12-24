@@ -1,12 +1,13 @@
-// The home page: the folder's latest prompt, then a card that starts a new
-// application and one for each application in the open folder, and the
-// folder's archive, under what went wrong in the session. A session that is on
-// none of the cards is shown over them, to be stopped. At an address that names
-// an application the folder does not have, it says so in place of all that.
-// While a step of the setup is still to do, a small card over the rest says so.
-// A folder that is no place for apps, such as the home folder, says why in one
-// line, with a way to pick another. The prompt is on the pages the cards lead
-// to.
+// The home page: a card that starts a new application and one for each
+// application in the open folder, and the folder's archive, under what went
+// wrong in the session. A prompt is shown on the page of the application it is
+// about, and over the cards only when the folder has no such application. A
+// session that is on none of the cards is shown over them too, to be stopped. At
+// an address that names an application the folder does not have, it says so in
+// place of all that. While a step of the setup is still to do, a small card over
+// the rest says so. A folder that is no place for apps, such as the home folder,
+// says why in one line, with a way to pick another. The bar that takes a prompt
+// is on the pages the cards lead to.
 
 import { AppCards } from "../components/AppCards";
 import { ArchivedApps } from "../components/ArchivedApps";
@@ -19,7 +20,7 @@ import type { RunView } from "../state/agent";
 import { useFeed } from "../state/context";
 import type { Folder } from "../state/folders";
 import type { App } from "../state/apps";
-import { HOME, appPath } from "../state/routes";
+import { HOME } from "../state/routes";
 import type { Step } from "../state/setup";
 import { baseName } from "../utils";
 import type { Apps } from "./useApps";
@@ -35,6 +36,7 @@ export function HomeView({
   control,
   prompt,
   run,
+  onRetried,
   onNew,
   onPrompt,
   homeless,
@@ -50,8 +52,10 @@ export function HomeView({
   on: string | null;
   control: SessionControl;
   prompt: Prompt;
-  // The folder's latest prompt, or null when there is none to show.
+  // The folder's latest prompt, when no application's page shows it, or null.
   run: RunView | null;
+  // Told the prompt was sent again, and the id of its new run.
+  onRetried: (run: string) => void;
   // Ask for a new application, or for the prompt that changes one.
   onNew: () => void;
   onPrompt: (app: App) => void;
@@ -67,9 +71,6 @@ export function HomeView({
 }) {
   const unfit = useFeed().server?.unfit ?? null;
   const { apps, archived, known, stuck, reread } = listed;
-  // The application the run is about has a page once it is there, which a
-  // new one's is as its prompt starts.
-  const about = run?.app && (apps.find((app) => app.file === run.app) ?? null);
   return (
     <div className="stage">
       <SessionNotices session={control.session} failed={control.failed} />
@@ -92,14 +93,9 @@ export function HomeView({
                 key={run.id}
                 prompt={prompt}
                 run={run}
-                about={
-                  about ? (
-                    <a href={appPath(folder.id, about.file)}>{about.name}</a>
-                  ) : (
-                    // One started for the prompt and gone with it had no name of its own.
-                    run.app && !run.new_app && baseName(run.app)
-                  )
-                }
+                // One started for the prompt and gone with it had no name of its own.
+                about={run.app && !run.new_app && baseName(run.app)}
+                onRetried={onRetried}
               />
             )}
             {/* Not before the folder's applications are known, so New does not stand alone a moment. */}

@@ -383,11 +383,16 @@ describe("shownRun", () => {
   const files = [{ path: "app-2.jsonl", change: "changed" as const }];
   const made = run("2", 1, { app: file, new_app: "", state: "done", files, undoable: true });
   const since = { changed_since: ["app-2.jsonl"] };
-  const shows = (more: Partial<RunView>, had: string[] | null = []) =>
-    shownRun([{ ...made, ...more }, run("1", 1, { app: "assets/app.jsonl", state: "done" })], had)?.id ?? null;
+  const shows = (more: Partial<RunView>, had: string[] | null = [], current = true) =>
+    shownRun([{ ...made, ...more }, run("1", 1, { app: "assets/app.jsonl", state: "done" })], had, current)?.id ?? null;
+
+  it("is none while the folder has its application, whose page shows it", () => {
+    expect(shows({}, [file])).toBe(null);
+    expect(shows({ state: "working" }, [file])).toBe(null);
+    expect(shows({ state: "failed" }, [file])).toBe(null);
+  });
 
   it("is none once its application was deleted, even where another is left", () => {
-    expect(shows(since, [file])).toBe("2");
     expect(shows(since)).toBe(null);
     expect(shows(since, ["assets/app.jsonl"])).toBe(null);
     expect(shows({ undoable: false })).toBe(null);
@@ -400,6 +405,12 @@ describe("shownRun", () => {
     // The run moved the application to another file.
     const moved = [...files, { path: "main.jsonl", change: "added" as const }];
     expect(shows({ files: moved }, ["assets/main.jsonl"])).toBe("2");
+  });
+
+  it("waits for a read of its undo once its application is gone, but not to say it goes on or failed", () => {
+    expect(shows({}, [], false)).toBe(null);
+    expect(shows({ state: "working" }, [], false)).toBe("2");
+    expect(shows({ state: "failed" }, [], false)).toBe("2");
   });
 
   it("stays until the applications are known, while it goes on, and when it failed", () => {

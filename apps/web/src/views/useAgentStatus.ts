@@ -28,6 +28,9 @@ export interface AgentRead {
   own: boolean;
   // Whether a read for the open folder has answered or failed.
   tried: boolean;
+  // Whether one has since the folder's applications last changed. Until then an
+  // undo may be offered that would now be refused.
+  current: boolean;
   // Why the last read failed, or null.
   failed: string | null;
   recheck: () => void;
@@ -42,7 +45,7 @@ export function useAgentStatus(folder: string | null, settings: boolean, places:
   const { state, link, addRuns } = useFeed();
   // The last read, and the folder it was asked about, as the page names it.
   const [last, setLast] = useState<{ of: string | null; status: FolderStatus } | null>(null);
-  const [tried, setTried] = useState<{ of: string | null } | null>(null);
+  const [tried, setTried] = useState<{ of: string | null; moves: number } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [asked, setAsked] = useState(0);
   // The last `asked` a read has answered.
@@ -62,7 +65,7 @@ export function useAgentStatus(folder: string | null, settings: boolean, places:
       (read) => {
         if (!current) return;
         setLast({ of: folder, status: read });
-        setTried({ of: folder });
+        setTried({ of: folder, moves: seen.moves });
         setFailed(null);
         setAnswered(asked);
         addRuns(read.live ? [...read.runs, read.live] : read.runs);
@@ -70,7 +73,7 @@ export function useAgentStatus(folder: string | null, settings: boolean, places:
       (e: unknown) => {
         if (!current) return;
         setFailed(why(e));
-        setTried({ of: folder });
+        setTried({ of: folder, moves: seen.moves });
         setAnswered(asked);
       },
     );
@@ -83,6 +86,7 @@ export function useAgentStatus(folder: string | null, settings: boolean, places:
     status: last?.status ?? null,
     own: last?.of === folder,
     tried: tried?.of === folder,
+    current: tried?.of === folder && tried.moves === seen.moves,
     failed,
     recheck: () => setAsked((n) => n + 1),
     checking: answered !== asked,
