@@ -64,6 +64,9 @@ export interface TaskView {
   claim: Claim;
   elsewhere: string[];
   elsewhere_count: number;
+  // The areas and files its last check found no application uses; absent when
+  // there are none.
+  unused?: string[];
 }
 
 // One run, as the server reports it.
@@ -108,6 +111,9 @@ export interface RunView {
   // How many problems were left elsewhere in all; `elsewhere` keeps the first
   // 50 and a line counting the rest.
   elsewhere_count: number;
+  // The areas and files its last check found no application uses, whose
+  // problems are left out; absent when there are none.
+  unused?: string[];
 }
 
 // An agent program the prompt can run: what the page calls it, what it offers
@@ -441,15 +447,16 @@ export function undoRefused(why: string): string | null {
   return `Nothing was undone, as ${namedFiles(since[1].split(", "))} changed after this change was made`;
 }
 
-// The run's result in full, behind its line: its error or summary, and each
+// The run's result in full, behind its line: its error or summary, each
 // problem the check found that is not the run's, which keep the application
-// from cooking.
+// from cooking, and what no app uses.
 export function resultDetail(run: RunView): string | undefined {
   const said = run.error ?? run.summary;
   const parts = said ? [said] : [];
   if (run.elsewhere.length > 0) {
     parts.push(["Not cooked, as these are left elsewhere:", ...run.elsewhere].join("\n"));
   }
+  if (run.unused?.length) parts.push(`Not used by any current app: ${run.unused.join(", ")}`);
   return parts.length > 0 ? parts.join("\n\n") : undefined;
 }
 

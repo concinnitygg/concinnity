@@ -11,14 +11,14 @@ use std::sync::{Arc, OnceLock};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::check::{capped, check, route};
+use super::check::{Judged, Routing, capped, check, route};
 use super::claim::{Ask, Claim};
 use super::files;
 use super::look::{Look, View};
 use super::plan::{self, Plan};
 use super::provider::Files;
 use super::run::Question;
-use super::runner::{Pass, Routing};
+use super::runner::Pass;
 use super::scope::Scope;
 use crate::api::topic::Topic;
 use crate::api::transport::server::{Executor, Reply};
@@ -191,7 +191,7 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "check",
         topic: Topic::Agent,
-        description: "Worker only. Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line: `problems` are yours to fix, `appeared_elsewhere` are new in files you have not written, and `not_yours` were there before your task began.",
+        description: "Worker only. Validate every `.jsonl` file in the project without cooking, each included file within the files that include it, and list each problem by its file and line: `problems` are yours to fix, `appeared_elsewhere` are new in files you have not written, `not_yours` were there before your task began, and `unused` names the areas and files no application includes, whose problems are left out unless this request wrote there. `no_longer_included` lists files an application included until your task began.",
         access: Access::ReadOnly,
         params: &[],
         run: AgentCall::Check,
@@ -511,23 +511,41 @@ impl<R: Runs> AgentCalls<R> {
     // The check of the project at `folder`, by whose each problem is.
     fn check(&self, folder: &Path) -> Value {
         let checked = check(folder);
-        if checked.problems.is_empty() {
-            return json!({ "passed": true, "files": checked.files });
-        }
-        let Some(Routing {
-            wrote,
-            before,
-            others,
-        }) = self.runs.routing(&self.pass)
-        else {
-            let problems: Vec<String> = checked.problems.into_iter().map(|p| p.text).collect();
+        let files = checked.files;
+        let Some(routing) = self.runs.routing(&self.pass) else {
+            let found = checked.known().problems;
+            let problems: Vec<String> = found.into_iter().map(|p| p.text).collect();
+            if problems.is_empty() {
+                return json!({ "passed": true, "files": files });
+            }
             return json!({ "passed": false, "problems": capped(&problems) });
         };
-        let routed = route(&checked.problems, &wrote, &before, &others);
-        let mut answer = json!({
-            "passed": routed.mine.is_empty(),
-            "problems": capped(&routed.mine),
-        });
+        let Judged {
+            problems,
+            unused,
+            dropped,
+        } = checked.judged(&routing);
+        let before = &routing.before.problems;
+        let routed = route(&problems, &routing.wrote, before, &routing.others);
+        let mut answer = if problems.is_empty() {
+            json!({ "passed": true, "files": files })
+        } else {
+            json!({ "passed": routed.mine.is_empty(), "problems": capped(&routed.mine) })
+        };
+        if !unused.is_empty() {
+            answer["unused"] = json!(capped(&unused));
+            answer["about_unused"] = json!(
+                "No application includes these, so they are not cooked. Include what you \
+                 made for this task; leave the rest, but for any in `no_longer_included`."
+            );
+        }
+        if !dropped.is_empty() {
+            answer["no_longer_included"] = json!(capped(&dropped));
+            answer["about_no_longer_included"] = json!(
+                "An application included these when your task began. If your change took \
+                 them out, put the `Include` back unless the request was to remove them."
+            );
+        }
         if !routed.appeared.is_empty() {
             answer["appeared_elsewhere"] = json!(capped(&routed.appeared));
             answer["about_appeared_elsewhere"] = json!(
@@ -665,7 +683,6 @@ mod tests {
     use concinnity_testing::TempTree;
 
     use super::*;
-    use crate::api::agent::check::{Other, Problem};
 
     #[derive(Default)]
     struct Fake {
@@ -673,7 +690,7 @@ mod tests {
         // The file of the application the live prompt is about.
         app: Option<String>,
         told: Mutex<Vec<String>>,
-        routing: Option<(BTreeSet<String>, Vec<Problem>, Vec<Other>)>,
+        routing: Option<Routing>,
         // Why a write is refused, when it is.
         refuse: Option<String>,
     }
@@ -724,12 +741,7 @@ mod tests {
         }
 
         fn routing(&self, _: &Pass) -> Option<Routing> {
-            let (wrote, before, others) = self.routing.clone()?;
-            Some(Routing {
-                wrote,
-                before,
-                others,
-            })
+            self.routing.clone()
         }
 
         fn write(&self, pass: &Pass, full: &Path) -> Result<String, String> {
@@ -885,17 +897,23 @@ mod tests {
     #[test]
     fn the_check_tells_the_agents_problems_from_the_others() {
         let tree = TempTree::new();
-        tree.write("app.jsonl", "[\"PhysicsConfig\",{\"$id\":\"phys\"}]\n");
+        tree.write(
+            "app.jsonl",
+            "[\"AppConfig\",{\"name\":\"arena\"}]\n[\"Include\",{\"path\":\"scenes/old.jsonl\"}]\n\
+             [\"Include\",{\"path\":\"scenes/theirs.jsonl\"}]\n",
+        );
+        tree.write("scenes/theirs.jsonl", "");
         tree.write("scenes/old.jsonl", "[\"NotARealAssetType\",{}]\n");
-        let before = check(tree.path()).problems;
+        tree.write("scenes/left.jsonl", "[\"NotARealAssetType\",{}]\n");
+        let before = check(tree.path()).known();
         tree.write("scenes/mine.jsonl", "[\"Lampp\",{}]\n");
         tree.write("scenes/theirs.jsonl", "[\"Lamppp\",{}]\n");
         let fake = Fake {
-            routing: Some((
-                BTreeSet::from(["scenes/mine.jsonl".to_string()]),
+            routing: Some(Routing {
+                wrote: BTreeSet::from(["scenes/mine.jsonl".to_string()]),
                 before,
-                Vec::new(),
-            )),
+                ..Routing::default()
+            }),
             ..live(&tree)
         };
         let answer = call(&fake, "check", json!({})).unwrap();
@@ -911,6 +929,8 @@ mod tests {
         assert_eq!(list("problems"), ["scenes/mine.jsonl"]);
         assert_eq!(list("appeared_elsewhere"), ["scenes/theirs.jsonl"]);
         assert_eq!(list("not_yours"), ["scenes/old.jsonl"]);
+        // What the agent wrote is told to it though nothing includes it yet.
+        assert_eq!(list("unused"), ["scenes/left.jsonl", "scenes/mine.jsonl"]);
     }
 
     #[test]
