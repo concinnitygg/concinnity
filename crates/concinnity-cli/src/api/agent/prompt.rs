@@ -3,7 +3,7 @@
 //! several at once, and starts a coordinator to plan again only when one
 //! fails.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
@@ -76,6 +76,10 @@ pub(in crate::api) struct RunView {
     /// How many problems that is in all.
     #[serde(default)]
     pub(super) elsewhere_count: usize,
+    /// The areas and files the last check found no application uses: the
+    /// first 50, then how many more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) unused: Vec<String>,
 }
 
 impl RunView {
@@ -308,6 +312,7 @@ impl Prompt {
             dismissed: false,
             elsewhere: checked.map_or_default(|t| t.elsewhere.clone()),
             elsewhere_count: checked.map_or(0, |t| t.elsewhere_count),
+            unused: checked.map_or_default(|t| t.unused.clone()),
             tasks,
         }
     }
@@ -363,6 +368,14 @@ impl Prompt {
                 .working
                 .iter()
                 .any(|run| run.view().id != id && run.wrote().contains(path))
+    }
+
+    /// The project's files its tasks that ended changed.
+    pub(super) fn wrote_before(&self) -> BTreeSet<String> {
+        self.past
+            .iter()
+            .flat_map(|task| task.files.iter().map(|file| file.path.clone()))
+            .collect()
     }
 
     /// The coordinator sent `plan`, which is read once its turn ends.

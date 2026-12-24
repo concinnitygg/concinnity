@@ -1,0 +1,166 @@
+//! Which of a project's asset files its applications use: each application's
+//! own and all it includes. The rest, such as the areas an application left
+//! behind when it was deleted, are in none that is cooked.
+
+use std::collections::{BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+
+use concinnity_cook::authoring::world::parse_world_lines;
+
+use super::area;
+use crate::authoring::{includes, named, sourced_and_broken, top_files};
+use crate::command::apps_under;
+
+/// The asset files of a project, by whether an application uses them.
+pub(super) struct Used {
+    /// The files to check as a whole for what the applications use.
+    pub(super) tops: Vec<PathBuf>,
+    /// The files an application uses, as the project names them.
+    pub(super) included: BTreeSet<String>,
+    /// The files no application uses.
+    pub(super) unused: Vec<Unused>,
+}
+
+/// A file no application uses, with those of the files it includes that none
+/// uses either.
+pub(super) struct Unused {
+    pub(super) top: PathBuf,
+    /// All of them, as the project names them.
+    pub(super) files: Vec<String>,
+    /// What the user is told is not used: the area `top` is in when no
+    /// application uses any of it, else the file.
+    pub(super) name: String,
+}
+
+impl Used {
+    /// Tell the `files` of the assets folder `root` apart. While a file at
+    /// its top does not parse, or an application's `Include` does not resolve,
+    /// what is used is unknown, so every file counts as used.
+    pub(super) fn of(files: &[PathBuf], root: &Path) -> Self {
+        let canonical = |file: &Path| std::fs::canonicalize(file).ok();
+        let apps: Vec<PathBuf> = apps_under(root).into_iter().map(|app| app.path).collect();
+        let mut reach: HashSet<PathBuf> = apps.iter().filter_map(|app| canonical(app)).collect();
+        for app in &apps {
+            reach.extend(includes(app, root));
+        }
+        let (used, rest): (Vec<&PathBuf>, Vec<&PathBuf>) = files
+            .iter()
+            .partition(|file| canonical(file).is_none_or(|file| reach.contains(&file)));
+        let names = used.iter().map(|file| named(root, file)).collect();
+        // A top file that does not parse may be an application.
+        let known = apps.iter().all(|app| {
+            sourced_and_broken(app, Some(root)).is_ok_and(|(_, broken)| broken.is_empty())
+        }) && rest
+            .iter()
+            .filter(|file| file.parent() == Some(root))
+            .all(|file| parses(file));
+        if !known {
+            return Self {
+                tops: top_files(files, root),
+                included: names,
+                unused: Vec::new(),
+            };
+        }
+        let used_areas: HashSet<String> = used
+            .iter()
+            .filter_map(|file| area::area_of(&named(root, file)))
+            .collect();
+        let rest: Vec<PathBuf> = rest.into_iter().cloned().collect();
+        let unused = top_files(&rest, root)
+            .into_iter()
+            .map(|top| {
+                let under = includes(&top, root);
+                let files = rest
+                    .iter()
+                    .filter(|file| {
+                        **file == top || canonical(file).is_some_and(|f| under.contains(&f))
+                    })
+                    .map(|file| named(root, file))
+                    .collect();
+                let file = named(root, &top);
+                let name = area::area_of(&file)
+                    .filter(|area| !used_areas.contains(area))
+                    .map_or(file, |area| format!("{}/{area}", area::AREAS));
+                Unused { top, files, name }
+            })
+            .collect();
+        Self {
+            tops: apps,
+            included: names,
+            unused,
+        }
+    }
+}
+
+// Whether every line of `file` can be read.
+fn parses(file: &Path) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|text| parse_world_lines(&text).is_ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use concinnity_testing::TempTree;
+
+    use super::*;
+    use crate::command::data_files;
+
+    fn include(path: &str) -> String {
+        format!("[\"Include\",{{\"path\":\"{path}\"}}]\n")
+    }
+
+    fn unused(tree: &TempTree) -> Vec<(String, Vec<String>)> {
+        Used::of(&data_files(tree.path()).files, tree.path())
+            .unused
+            .into_iter()
+            .map(|unused| (unused.name, unused.files))
+            .collect()
+    }
+
+    #[test]
+    fn a_file_is_unused_when_no_application_includes_it_however_deep() {
+        let tree = TempTree::new();
+        let app = "[\"AppConfig\",{\"name\":\"arena\"}]\n";
+        tree.write(
+            "app.jsonl",
+            format!("{app}{}", include("areas/hall/hall.jsonl")),
+        );
+        tree.write("areas/hall/hall.jsonl", include("areas/hall/lamps.jsonl"));
+        tree.write("areas/hall/lamps.jsonl", "");
+        assert_eq!(unused(&tree), []);
+        tree.write("areas/hall/spare.jsonl", "");
+        tree.write("areas/old/old.jsonl", include("areas/old/coins.jsonl"));
+        tree.write("areas/old/coins.jsonl", "");
+        // An application stays one though an unused file includes it.
+        tree.write("scenes/demo.jsonl", include("app.jsonl"));
+        let expected = [
+            ("areas/hall/spare.jsonl", vec!["areas/hall/spare.jsonl"]),
+            (
+                "areas/old",
+                vec!["areas/old/coins.jsonl", "areas/old/old.jsonl"],
+            ),
+            ("scenes/demo.jsonl", vec!["scenes/demo.jsonl"]),
+        ];
+        let found = unused(&tree);
+        assert_eq!(found.len(), expected.len(), "{found:?}");
+        for ((name, files), (want, held)) in found.iter().zip(&expected) {
+            assert_eq!(
+                (name.as_str(), files.len()),
+                (*want, held.len()),
+                "{found:?}"
+            );
+            assert!(
+                held.iter().all(|file| files.iter().any(|f| f == file)),
+                "{found:?}"
+            );
+        }
+        // What a file that does not parse includes is unknown, whether it is
+        // an application or one it includes.
+        for broken in ["app.jsonl", "areas/hall/hall.jsonl"] {
+            let whole = std::fs::read_to_string(tree.join(broken)).unwrap();
+            tree.write(broken, format!("{whole}[\"Prop\",\n"));
+            assert_eq!(unused(&tree), [], "{broken}");
+            tree.write(broken, whole);
+        }
+        assert_eq!(unused(&tree).len(), 3);
+    }
+}
