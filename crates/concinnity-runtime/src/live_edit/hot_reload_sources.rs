@@ -84,34 +84,13 @@ pub(crate) fn resolve_sdf_fields(volumes: &[SdfVolumeSource], root: Option<&Path
 #[cfg(test)]
 mod tests {
     use super::*;
-    use concinnity_engine::components::SkinSelector;
-    use concinnity_engine::gfx::render_types::{DrawIndex, SkinnedIndex};
-    use concinnity_engine::render::world_load::source_maps::{
-        MeshSourceEntry, ProceduralMeshSourceEntry, ShaderSourceEntry, SkinnedMeshSourceEntry,
+    use concinnity_engine::gfx::render_types::DrawIndex;
+    use concinnity_engine::render::world_load::source_maps::test_entries::{
+        mesh_entry, skinned_entry,
     };
-
-    fn mesh_entry(source: &str) -> MeshSourceEntry {
-        MeshSourceEntry {
-            source: source.to_string(),
-            primitive_index: 0,
-            lod_levels: 1,
-            lod_distances: Vec::new(),
-            draw_indices: vec![DrawIndex(0)],
-        }
-    }
-
-    fn skinned_entry(source: &str) -> SkinnedMeshSourceEntry {
-        SkinnedMeshSourceEntry {
-            source: source.to_string(),
-            selector: SkinSelector::default(),
-            skinned_index: SkinnedIndex(0),
-            vertex_base: 0,
-            vertex_count: 3,
-            index_count: 3,
-            joint_count: 1,
-            joints: Vec::new(),
-        }
-    }
+    use concinnity_engine::render::world_load::source_maps::{
+        ProceduralMeshSourceEntry, ShaderSourceEntry,
+    };
 
     // The handoff bundle defaults to nothing captured, the shape of a launch
     // without the dev loop: no watcher, no reloadable sources.

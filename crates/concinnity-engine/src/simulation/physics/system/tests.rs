@@ -1,4 +1,5 @@
 use super::*;
+use crate::environment::planet::test_shapes::SMOOTH_PLANET;
 use alloc::string::{String, ToString};
 use alloc::vec;
 
@@ -92,18 +93,9 @@ fn third_person_camera_gets_no_player_capsule() {
 #[test]
 fn a_walker_on_a_planet_stands_through_a_frame_move() {
     use crate::environment::planet::{
-        FrameRebases, LocalFrame, PlanetGravity, PlanetGroundPatch, PlanetShape, ground_patch,
+        FrameRebases, LocalFrame, PlanetGravity, PlanetGroundPatch, ground_patch,
     };
-    let shape = PlanetShape {
-        center: [0.0, -5_000.0, 0.0],
-        radius: 5_000.0,
-        amplitude: 0.0,
-        feature_size: 100.0,
-        octaves: 1,
-        seed: 0,
-        continents: crate::environment::planet::Continents::NONE,
-        edits: None,
-    };
+    let shape = SMOOTH_PLANET;
     let mut world = World::new();
     world.push(RigidBody::default());
     world.push(Camera3D {

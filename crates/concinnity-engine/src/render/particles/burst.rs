@@ -129,21 +129,7 @@ impl FrameRows {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::asset_id::AssetId;
-
-    fn burst(count: u32) -> ParticleBurst {
-        ParticleBurst {
-            emitter: AssetId(7),
-            position: [1.0, 2.0, 3.0],
-            direction: [0.0, 1.0, 0.0],
-            speed: 1.5,
-            carry: [0.5, 0.0, -0.5],
-            ring: 0.25,
-            flare: 0.5,
-            floor: Some([0.0, 1.0, 0.0]),
-            count,
-        }
-    }
+    use crate::protocol::test_bursts::burst;
 
     #[test]
     fn the_constants_match_the_shader() {

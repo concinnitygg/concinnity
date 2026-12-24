@@ -168,15 +168,7 @@ fn overlaps(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::mask::{ComponentId, ComponentMask};
-
-    fn mask(ids: &[u8]) -> ComponentMask {
-        let mut m = ComponentMask::EMPTY;
-        for &id in ids {
-            m.insert(ComponentId::new(id));
-        }
-        m
-    }
+    use crate::ecs::mask::test_masks::mask;
 
     #[test]
     fn two_readers_do_not_conflict() {

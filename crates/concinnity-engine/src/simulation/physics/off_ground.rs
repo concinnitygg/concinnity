@@ -131,6 +131,7 @@ impl OffGroundBodies {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::environment::planet::test_shapes::SMOOTH_PLANET;
     use crate::environment::terrain::TerrainGrid;
     use crate::simulation::physics::{ColliderShape, DynamicParams, LayerMask, SimConfig};
     use alloc::vec;
@@ -330,18 +331,9 @@ mod tests {
     // patch's: high over a low patch but low over a hill is near the ground.
     #[test]
     fn over_a_planet_the_ground_under_the_body_decides() {
-        use crate::environment::planet::{Continents, LocalFrame, PlanetShape};
+        use crate::environment::planet::LocalFrame;
         let planet = PlanetFrame {
-            shape: PlanetShape {
-                center: [0.0, -5_000.0, 0.0],
-                radius: 5_000.0,
-                amplitude: 0.0,
-                feature_size: 100.0,
-                octaves: 1,
-                seed: 0,
-                continents: Continents::NONE,
-                edits: None,
-            },
+            shape: SMOOTH_PLANET,
             frame: LocalFrame::AUTHORED,
         };
         let low_patch = Footprint::of(&patch([0.0, -100.0, 0.0]));

@@ -424,18 +424,14 @@ fn morph_extent(points: &[DVec3], n: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::environment::planet::test_shapes::ROLLING_PLANET;
     use concinnity_core::math::vec3::{cross, dot, sub};
 
     fn shape() -> PlanetShape {
         PlanetShape {
-            center: [0.0, -50_000.0, 0.0],
-            radius: 50_000.0,
-            amplitude: 40.0,
-            feature_size: 2_000.0,
             octaves: 6,
             seed: 3,
-            continents: crate::environment::planet::Continents::NONE,
-            edits: None,
+            ..ROLLING_PLANET
         }
     }
 

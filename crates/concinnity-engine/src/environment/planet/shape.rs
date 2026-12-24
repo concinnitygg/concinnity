@@ -721,17 +721,13 @@ mod edit_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::environment::planet::test_shapes::ROLLING_PLANET;
 
     fn shape() -> PlanetShape {
         PlanetShape {
-            center: [0.0, -50_000.0, 0.0],
-            radius: 50_000.0,
             amplitude: 60.0,
-            feature_size: 2_000.0,
-            octaves: 8,
             seed: 7,
-            continents: Continents::NONE,
-            edits: None,
+            ..ROLLING_PLANET
         }
     }
 

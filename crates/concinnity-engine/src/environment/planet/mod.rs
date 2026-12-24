@@ -42,6 +42,8 @@ mod sea;
 mod seams;
 mod shape;
 mod system;
+#[cfg(test)]
+pub(crate) mod test_shapes;
 mod tile;
 
 use crate::components::{GraphicsConfig, ShadowsOverrides, TerrainLayer};
@@ -386,20 +388,12 @@ mod load_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::environment::planet::test_shapes::SMOOTH_PLANET;
 
     // A smooth 5 km planet whose top is the frame's origin.
     fn smooth() -> PlanetFrame {
         PlanetFrame {
-            shape: PlanetShape {
-                center: [0.0, -5_000.0, 0.0],
-                radius: 5_000.0,
-                amplitude: 0.0,
-                feature_size: 100.0,
-                octaves: 1,
-                seed: 0,
-                continents: Continents::NONE,
-                edits: None,
-            },
+            shape: SMOOTH_PLANET,
             frame: LocalFrame::AUTHORED,
         }
     }

@@ -326,7 +326,8 @@ impl<'a> GridWalk<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::simulation::physics::sim::math::{Quat, vec3};
+    use crate::simulation::physics::sim::math::vec3;
+    use crate::simulation::physics::sim::test_poses::pose_at;
     use alloc::vec;
 
     /// Flat terrain at `y = 0`, ten units square, four cells on a side.
@@ -416,13 +417,6 @@ mod tests {
         assert!(hit.normal.y < -0.999, "{hit:?}");
     }
 
-    fn at(position: Vec3) -> Pose {
-        Pose {
-            position,
-            rotation: Quat::IDENTITY,
-        }
-    }
-
     #[test]
     fn a_shape_dropped_onto_flat_terrain_stops_on_it() {
         let (fields, index) = flat_table();
@@ -434,7 +428,7 @@ mod tests {
             &fields,
             index,
             &capsule,
-            at(vec3(-1.0, 4.0, 1.0)),
+            pose_at(vec3(-1.0, 4.0, 1.0)),
             vec3(0.0, -8.0, 0.0),
             Aabb {
                 min: vec3(-2.0, -5.0, 0.0),
@@ -456,7 +450,7 @@ mod tests {
             &fields,
             index,
             &ball,
-            at(vec3(0.0, 0.5, 0.0)),
+            pose_at(vec3(0.0, 0.5, 0.0)),
             vec3(1.0, 0.0, 0.0),
             Aabb {
                 min: vec3(-1.0, -1.0, -1.0),
@@ -487,7 +481,7 @@ mod tests {
                 min: from - Vec3::splat(1.0),
                 max: from + motion + Vec3::splat(1.0),
             };
-            let blocked = sweep(&fields, index, &capsule, at(from), motion, bounds)
+            let blocked = sweep(&fields, index, &capsule, pose_at(from), motion, bounds)
                 .filter(|hit| hit.toi < 0.999 && hit.normal.y < 0.9);
             assert!(
                 blocked.is_none(),
@@ -506,7 +500,7 @@ mod tests {
                 &fields,
                 index,
                 &ball,
-                at(vec3(0.0, 5.0, 0.0)),
+                pose_at(vec3(0.0, 5.0, 0.0)),
                 vec3(2.0, 0.0, 0.0),
                 Aabb {
                     min: vec3(-1.0, 4.0, -1.0),
@@ -529,7 +523,7 @@ mod tests {
             &fields,
             index,
             &ball,
-            at(from),
+            pose_at(from),
             motion,
             Aabb {
                 min: from - Vec3::splat(1.0),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::environment::planet::test_shapes::SMOOTH_PLANET;
 use alloc::string::String;
 
 use crate::components::{
@@ -7,8 +8,8 @@ use crate::components::{
 };
 use crate::ecs::World;
 use crate::environment::planet::{
-    FrameRebases, LocalFrame, PlanetGravity, PlanetGroundPatch, PlanetShape, PlanetSystem, Rebase,
-    ground_patch, inline_ground,
+    FrameRebases, LocalFrame, PlanetGravity, PlanetGroundPatch, PlanetSystem, Rebase, ground_patch,
+    inline_ground,
 };
 use crate::protocol::FrameTime;
 use crate::simulation::controller::third_person::ThirdPersonSystem;
@@ -356,29 +357,17 @@ fn a_jump_is_taken_once_however_frames_group_their_ticks() {
     assert!(rising > 2.0 && rising < 5.0, "jumped once: {rising}");
 }
 
-// A planet small enough that its ground curves within a few hundred meters.
-const SHAPE: PlanetShape = PlanetShape {
-    center: [0.0, -5_000.0, 0.0],
-    radius: 5_000.0,
-    amplitude: 0.0,
-    feature_size: 100.0,
-    octaves: 1,
-    seed: 0,
-    continents: crate::environment::planet::Continents::NONE,
-    edits: None,
-};
-
 fn publish_planet(world: &mut World, frame: &LocalFrame, around: [f32; 3], revision: u64) {
-    let patch = ground_patch(&SHAPE, frame, around, 64, 32.0).unwrap();
+    let patch = ground_patch(&SMOOTH_PLANET, frame, around, 64, 32.0).unwrap();
     world.insert_resource(PlanetGroundPatch { revision, patch });
     world.insert_resource(PlanetGravity {
-        center: frame.to_local(SHAPE.center),
+        center: frame.to_local(SMOOTH_PLANET.center),
         strength: 20.0,
     });
 }
 
 fn up_of(p: [f32; 3]) -> [f32; 3] {
-    let d: [f32; 3] = core::array::from_fn(|i| p[i] - narrow_f32(SHAPE.center[i]));
+    let d: [f32; 3] = core::array::from_fn(|i| p[i] - narrow_f32(SMOOTH_PLANET.center[i]));
     let n = length(d);
     d.map(|c| c / n)
 }
@@ -393,7 +382,7 @@ fn on_a_sphere_the_drive_rolls_along_the_ground() {
     let start = [600.0, 0.0, 0.0];
     let up = up_of([600.0, 0.0, 0.0]);
     let surface: [f32; 3] =
-        core::array::from_fn(|i| narrow_f32(SHAPE.center[i]) + up[i] * (5_000.0 + RADIUS));
+        core::array::from_fn(|i| narrow_f32(SMOOTH_PLANET.center[i]) + up[i] * (5_000.0 + RADIUS));
     let ball = driven_ball(&mut world, surface);
     publish_planet(&mut world, &LocalFrame::AUTHORED, start, 0);
     let mut physics = started(&mut world);
@@ -410,7 +399,7 @@ fn on_a_sphere_the_drive_rolls_along_the_ground() {
     );
     assert!(moved[2].abs() < 0.05, "and not off it: {moved:?}");
     let height = length(core::array::from_fn(|i| {
-        at[i] - narrow_f32(SHAPE.center[i])
+        at[i] - narrow_f32(SMOOTH_PLANET.center[i])
     })) - 5_000.0;
     assert!((height - RADIUS).abs() < 0.05, "on the ground: {height}");
     assert!(control(&world, ball).grounded);
@@ -421,7 +410,7 @@ fn planet_world() -> (World, Entity) {
     let ball = driven_ball(&mut world, [0.0, RADIUS, 0.0]);
     publish_planet(&mut world, &LocalFrame::AUTHORED, [0.0; 3], 0);
     world.insert_resource(PlanetFrame {
-        shape: SHAPE,
+        shape: SMOOTH_PLANET,
         frame: LocalFrame::AUTHORED,
     });
     world.add_component(crate::components::Planet::default());
@@ -459,7 +448,7 @@ fn over_a_planet_a_held_jump_climbs_out_and_falls_back_when_let_go() {
     let up = up_of(at);
     let v = velocity(&physics, ball);
     let along = length(sub(v, scale(up, dot(v, up))));
-    let distance = length(sub(at, SHAPE.center.map(narrow_f32)));
+    let distance = length(sub(at, SMOOTH_PLANET.center.map(narrow_f32)));
     let ceiling = 0.5 * (20.0 * distance).sqrt();
     assert!(
         along > 0.8 * ceiling && along < ceiling * 1.01,

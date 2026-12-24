@@ -523,7 +523,7 @@ fn manifold_for(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::simulation::physics::sim::math::Quat;
+    use crate::simulation::physics::sim::test_poses::pose_at;
     use alloc::vec;
 
     /// A flat grid two cells square, centered on the origin, four units wide.
@@ -535,13 +535,6 @@ mod tests {
     fn ramp() -> Heightfield {
         let heights = vec![0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0];
         Heightfield::new(3, 3, heights, vec3(4.0, 1.0, 4.0), Vec3::ZERO).expect("a real grid")
-    }
-
-    fn at(position: Vec3) -> Pose {
-        Pose {
-            position,
-            rotation: Quat::IDENTITY,
-        }
     }
 
     #[test]
@@ -708,7 +701,7 @@ mod tests {
         let cube = ColliderShape::Cuboid {
             half_extents: [0.5, 0.5, 0.5],
         };
-        let pose = at(vec3(-1.0, 0.5, -1.0));
+        let pose = pose_at(vec3(-1.0, 0.5, -1.0));
         let bounds = Aabb::from_center_half_extents(pose.position, Vec3::splat(0.5));
         let mut out = Vec::new();
         let manifolds = collide_into(
@@ -750,7 +743,7 @@ mod tests {
         let mut table = Heightfields::new();
         let index = table.push(flat());
         let ball = ColliderShape::Ball { radius: 0.5 };
-        let pose = at(vec3(-1.0, 0.4, -1.0));
+        let pose = pose_at(vec3(-1.0, 0.4, -1.0));
         let bounds = Aabb::from_center_half_extents(pose.position, Vec3::splat(0.5));
         let mut out = Vec::new();
         collide_into(
@@ -784,7 +777,7 @@ mod tests {
         let mut table = Heightfields::new();
         let index = table.push(flat());
         let ball = ColliderShape::Ball { radius: 0.5 };
-        let pose = at(vec3(0.0, 5.0, 0.0));
+        let pose = pose_at(vec3(0.0, 5.0, 0.0));
         let bounds = Aabb::from_center_half_extents(pose.position, Vec3::splat(0.5));
         let mut out = Vec::new();
         assert_eq!(
@@ -820,7 +813,7 @@ mod tests {
         let ball = ColliderShape::Ball { radius: 0.3 };
         // The ramp rises one unit per two along x, so the surface under
         // (-1, .., -1) sits at y = 0.5.
-        let pose = at(vec3(-1.0, 0.75, -1.0));
+        let pose = pose_at(vec3(-1.0, 0.75, -1.0));
         let bounds = Aabb::from_center_half_extents(pose.position, Vec3::splat(0.3));
         let mut out = Vec::new();
         assert!(

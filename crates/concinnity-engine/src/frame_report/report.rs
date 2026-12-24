@@ -331,8 +331,8 @@ fn write_row(out: &mut impl Write, phase: &PhaseReport) -> fmt::Result {
 mod tests {
     use super::*;
     use crate::frame_report::reduce::ReduceOptions;
-    use crate::frame_report::sample::{FrameSample, MAX_SYSTEM_TIMINGS, Recorded};
-    use crate::profile::MAX_PASS_TIMINGS;
+    use crate::frame_report::sample::{FrameSample, Recorded};
+    use crate::frame_report::test_samples;
     use crate::render::render_graph::PassId;
     use alloc::string::ToString;
     use alloc::vec;
@@ -345,35 +345,11 @@ mod tests {
 
     fn sample(run_seconds: f32, phase: Option<u32>, frame_us: u32) -> FrameSample {
         FrameSample {
-            run_seconds,
-            phase,
-            frame_us,
-            run_step_us: frame_us,
-            rebased: false,
-            shown_step_us: frame_us,
-            shown_us: frame_us,
-            gpu_frame_us: frame_us / 2,
-            gpu_overlap_us: 0,
-            gpu_gap_beside_async_us: 0,
-            input_latency_us: 0,
             gpu_wait_us: 250,
-            render_cpu_us: 0,
-            extract_us: 0,
-            replay_us: 0,
-            submit_present_us: 0,
-            spans: crate::profile::FrameSpans::default(),
-            recording_fan_out: FanOutTiming::default(),
-            packing_fan_out: FanOutTiming::default(),
-            pass_record_us: [0; MAX_PASS_TIMINGS],
             draw_calls: 64,
             objects: 512,
             vram_bytes: 512 << 20,
-            pass_us: [0; MAX_PASS_TIMINGS],
-            async_pass_mask: 0,
-            system_us: [0; MAX_SYSTEM_TIMINGS],
-            system_fan_out: [FanOutTiming::default(); MAX_SYSTEM_TIMINGS],
-            view: crate::render::view::ViewFacts::default(),
-            relevance_off: 0,
+            ..test_samples::sample(run_seconds, phase, frame_us)
         }
     }
 
