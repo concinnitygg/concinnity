@@ -11,6 +11,7 @@ use std::path::Path;
 
 use concinnity_engine::components::{ParticleEmitter, Vocabulary, WindowMode};
 use concinnity_engine::launch::{DEFAULT_SCREENSHOTS_DIR, LaunchRequest};
+use concinnity_engine::protocol::{FrameCaptureRequest, UiHidden};
 use concinnity_engine::render::decal::{self, DecalRecord};
 use concinnity_engine::render::particles::ParticleEmitterRecord;
 use concinnity_engine::render::render_graph::{Layer, PassDecisions};
@@ -148,11 +149,18 @@ pub(in crate::api) const VERBS: &[Verb] = &[
         topic: Topic::Rendering,
         description: "Capture the next frame drawn to a PNG file, the same frame on every graphics API.",
         access: Access::Mutating,
-        params: &[required(
-            "path",
-            Kind::Name,
-            "Destination PNG path (.png); a missing directory is created.",
-        )],
+        params: &[
+            required(
+                "path",
+                Kind::Name,
+                "Destination PNG path (.png); a missing directory is created.",
+            ),
+            optional(
+                "ui",
+                Kind::Flag,
+                "Whether the HUD and the screens are drawn in the picture. Defaults to true.",
+            ),
+        ],
         run: screenshot,
     },
     Verb {
@@ -264,6 +272,12 @@ struct Slot {
 #[derive(serde::Deserialize)]
 struct Screenshot {
     path: String,
+    #[serde(default = "default_ui")]
+    ui: bool,
+}
+
+const fn default_ui() -> bool {
+    true
 }
 
 #[derive(serde::Deserialize)]
@@ -289,6 +303,10 @@ struct ScreenshotBurst {
 }
 
 const MAX_BURST: usize = 64;
+
+// How many frames a capture without the UI draws first, so the world a screen
+// covered until then has settled in it.
+const BARE_SETTLE_FRAMES: usize = 32;
 
 fn default_burst_count() -> usize {
     16
@@ -338,16 +356,64 @@ fn emitter_remove(call: &Call<'_>, args: Args) -> Reply {
 
 // The path is checked and written as the same trimmed value.
 fn screenshot(call: &Call<'_>, args: Args) -> Reply {
-    let path = args.parse::<Screenshot>()?.path.trim().to_string();
+    let Screenshot { path, ui } = args.parse()?;
+    let path = path.trim().to_string();
     let is_png = Path::new(&path)
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("png"));
     if !is_png {
         return Err("screenshot: 'path' must end in .png".to_string());
     }
+    if !ui {
+        return capture_without_ui(call, path).map(|saved| json!({ "path": saved }));
+    }
     let shot = capture_frames(call, vec![path])?;
     let saved = shot.into_iter().next().map(|(_, path)| path);
     Ok(json!({ "path": saved }))
+}
+
+// Capture a frame to `path` with no UI in it. A screen may have covered the
+// world until now, which is then not drawn at all, so a few frames are drawn
+// without the UI first for the passes that build over frames to settle. The
+// captured frame takes the request from the world, as it takes a scheduled
+// screenshot's, and the frame after it waits for the file.
+fn capture_without_ui(call: &Call<'_>, path: String) -> Result<String, String> {
+    clear_for_capture(call, std::slice::from_ref(&path))?;
+    call.on_world(|world, _| {
+        world.insert_resource(UiHidden);
+        Ok(())
+    })?;
+    let captured = capture_bare(call, path.clone());
+    call.on_world(|world, _| {
+        world.remove_resource::<UiHidden>();
+        Ok(())
+    })?;
+    captured?;
+    written(path)
+}
+
+// The frames of a capture without the UI, drawn while the UI is hidden.
+fn capture_bare(call: &Call<'_>, path: String) -> Result<(), String> {
+    call.on_backend_frames(BARE_SETTLE_FRAMES, READBACK_TIMEOUT, |_, _| Ok(()))?;
+    call.on_world(move |world, _| {
+        world.insert_resource(FrameCaptureRequest { path, hud: false });
+        Ok(())
+    })?;
+    call.on_backend_frames(2, READBACK_TIMEOUT, |backend, index| {
+        if index == 1 {
+            backend.finish_captures();
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+fn written(path: String) -> Result<String, String> {
+    if Path::new(&path).is_file() {
+        Ok(path)
+    } else {
+        Err(format!("screenshot: {path} was not written (see the log)"))
+    }
 }
 
 // One capture per frame, so the files cover every jitter phase in order. The
@@ -367,29 +433,7 @@ fn screenshot_burst(call: &Call<'_>, args: Args) -> Reply {
 // after the last for every file. Each entry is the frame a capture was asked
 // on and its path.
 fn capture_frames(call: &Call<'_>, paths: Vec<String>) -> Result<Vec<(u64, String)>, String> {
-    // Checked before anything is removed, as each is again before it is saved.
-    let folders = call.on_world(|world, _| {
-        let project = world
-            .resource::<StateTree>()
-            .map_or_else(Default::default, |tree| tree.project_dir().to_path_buf());
-        let dir = world
-            .resource::<LaunchRequest>()
-            .map_or(DEFAULT_SCREENSHOTS_DIR, LaunchRequest::screenshots_dir);
-        Ok(ShotFolders::new(project, dir))
-    })?;
-    for path in &paths {
-        folders
-            .check(Path::new(path))
-            .map_err(|e| format!("screenshot: {e}"))?;
-    }
-    // A file left by an earlier capture would pass for this one.
-    for path in &paths {
-        if let Err(e) = std::fs::remove_file(path)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(format!("screenshot: cannot replace {path}: {e}"));
-        }
-    }
+    clear_for_capture(call, &paths)?;
     let count = paths.len();
     let mut asked =
         call.on_backend_frames(count + 1, READBACK_TIMEOUT, move |backend, index| {
@@ -406,14 +450,36 @@ fn capture_frames(call: &Call<'_>, paths: Vec<String>) -> Result<Vec<(u64, Strin
     asked
         .into_iter()
         .filter_map(|(frame, path)| path.map(|path| (frame, path)))
-        .map(|(frame, path)| {
-            if Path::new(&path).is_file() {
-                Ok((frame, path))
-            } else {
-                Err(format!("screenshot: {path} was not written (see the log)"))
-            }
-        })
+        .map(|(frame, path)| written(path).map(|path| (frame, path)))
         .collect()
+}
+
+// Check that each of `paths` may be written, then remove what is there.
+fn clear_for_capture(call: &Call<'_>, paths: &[String]) -> Result<(), String> {
+    // Checked before anything is removed, as each is again before it is saved.
+    let folders = call.on_world(|world, _| {
+        let project = world
+            .resource::<StateTree>()
+            .map_or_else(Default::default, |tree| tree.project_dir().to_path_buf());
+        let dir = world
+            .resource::<LaunchRequest>()
+            .map_or(DEFAULT_SCREENSHOTS_DIR, LaunchRequest::screenshots_dir);
+        Ok(ShotFolders::new(project, dir))
+    })?;
+    for path in paths {
+        folders
+            .check(Path::new(path))
+            .map_err(|e| format!("screenshot: {e}"))?;
+    }
+    // A file left by an earlier capture would pass for this one.
+    for path in paths {
+        if let Err(e) = std::fs::remove_file(path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("screenshot: cannot replace {path}: {e}"));
+        }
+    }
+    Ok(())
 }
 
 fn burst_paths(burst: &ScreenshotBurst) -> Result<Vec<String>, String> {
@@ -717,6 +783,26 @@ mod tests {
         assert_eq!(emitter.direction, defaults.direction);
         assert_eq!(emitter.max_particles, defaults.max_particles);
         assert!(emitter.visible && emitter.texture.is_none());
+    }
+
+    // No backend draws here, so the file never comes; the frame's request is
+    // what the world is left holding.
+    #[test]
+    fn a_screenshot_without_the_ui_asks_the_next_frame_to_hide_it() {
+        let mut engine = Engine::new(World::new());
+        let reply = engine.call("screenshot", &json!({ "path": "bare.png", "ui": false }));
+        assert_eq!(
+            reply,
+            Err("screenshot: bare.png was not written (see the log)".to_string())
+        );
+        assert_eq!(
+            engine.world.resource::<FrameCaptureRequest>(),
+            Some(&FrameCaptureRequest {
+                path: "bare.png".to_string(),
+                hud: false,
+            })
+        );
+        assert!(engine.world.resource::<UiHidden>().is_none());
     }
 
     #[test]

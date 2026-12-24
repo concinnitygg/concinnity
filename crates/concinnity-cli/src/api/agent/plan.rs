@@ -18,11 +18,21 @@ pub(super) const TASKS: usize = 50;
 // The most characters of a task's title.
 const TITLE_CHARS: usize = 60;
 
+// The most characters of a plan's direction.
+const DIRECTION_CHARS: usize = 2000;
+
 /// What the coordinator plans, in one call.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub(in crate::api) struct Plan {
     #[serde(default)]
     pub(super) tasks: Vec<Task>,
+    /// The look every task keeps to, which each worker is told.
+    #[serde(default)]
+    pub(super) direction: Option<String>,
+    /// Whether a last task looks at the whole application once the others
+    /// are done, and improves what it sees.
+    #[serde(default)]
+    pub(super) polish: bool,
     /// The reply to a request that needs no change, or why the request ends.
     #[serde(default)]
     pub(super) answer: Option<String>,
@@ -85,6 +95,15 @@ pub(super) fn check(
     if plan.tasks.len() > TASKS {
         return Err(format!(
             "a plan holds at most {TASKS} tasks; join the smaller ones"
+        ));
+    }
+    if plan
+        .direction
+        .as_deref()
+        .is_some_and(|direction| direction.chars().count() > DIRECTION_CHARS)
+    {
+        return Err(format!(
+            "the direction is a few sentences, at most {DIRECTION_CHARS} characters"
         ));
     }
     let mut taken: BTreeSet<String> = BTreeSet::new();
@@ -175,6 +194,7 @@ mod tests {
         let plan = Plan {
             tasks: vec![task("Market", &["market"], &["app.jsonl"]), lamps],
             answer: None,
+            ..Plan::default()
         };
         assert_eq!(checked(&tree, &plan), Ok(()));
     }
@@ -188,6 +208,7 @@ mod tests {
         let plan = |lamps: Task| Plan {
             tasks: vec![task("Market", &["market"], &[]), lamps],
             answer: None,
+            ..Plan::default()
         };
         assert_eq!(checked(&tree, &plan(lamps.clone())), Ok(()));
         for wrong in [0, 2, 3] {
@@ -211,11 +232,13 @@ mod tests {
         let plan = Plan {
             tasks: vec![task("Market", &[], &["app.jsonl"]), stalls.clone()],
             answer: None,
+            ..Plan::default()
         };
         assert_eq!(checked(&tree, &plan), Ok(()));
         let plan = Plan {
             tasks: vec![stalls.clone(), stalls],
             answer: None,
+            ..Plan::default()
         };
         let refused = checked(&tree, &plan).unwrap_err();
         assert!(
@@ -228,6 +251,7 @@ mod tests {
                 task("B", &[], &["./app.jsonl"]),
             ],
             answer: None,
+            ..Plan::default()
         };
         assert!(checked(&tree, &plan).unwrap_err().contains("app.jsonl"));
     }
@@ -254,6 +278,7 @@ mod tests {
                 &Plan {
                     tasks,
                     answer: None,
+                    ..Plan::default()
                 },
             )
             .unwrap_err();
@@ -266,6 +291,7 @@ mod tests {
             &Plan {
                 tasks: vec![brief],
                 answer: None,
+                ..Plan::default()
             },
         );
         assert!(refused.unwrap_err().contains("brief is empty"));
@@ -276,6 +302,7 @@ mod tests {
             &Plan {
                 tasks: vec![docs],
                 answer: None,
+                ..Plan::default()
             },
         );
         assert!(refused.unwrap_err().contains("no reference page Lampp"));
@@ -287,9 +314,16 @@ mod tests {
             &Plan {
                 tasks: many,
                 answer: None,
+                ..Plan::default()
             },
         );
         assert!(refused.unwrap_err().contains(&format!("at most {TASKS}")));
+        let wordy = Plan {
+            tasks: vec![task("Lamps", &["lamps"], &[])],
+            direction: Some("warm ".repeat(DIRECTION_CHARS / 5 + 1)),
+            ..Plan::default()
+        };
+        assert!(checked(&tree, &wordy).unwrap_err().contains("direction"));
     }
 
     #[test]
@@ -299,6 +333,7 @@ mod tests {
         let answered = Plan {
             tasks: Vec::new(),
             answer: Some("There are two lamps.".into()),
+            ..Plan::default()
         };
         assert_eq!(checked(&tree, &answered), Ok(()));
     }
@@ -309,6 +344,7 @@ mod tests {
         let plan = Plan {
             tasks: vec![task("Lamps", &["lamps"], &[])],
             answer: None,
+            ..Plan::default()
         };
         assert_eq!(checked(&tree, &plan), Ok(()));
         tree.write("a.jsonl", APP);

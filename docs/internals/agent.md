@@ -38,6 +38,7 @@ checks, check and cook, undo, budget and the summary, is server code.
 | `look`     | A worker's pictures of its own work, and the session they are drawn in.                        |
 | `sessions` | The host's sessions, called as the page calls them.                                            |
 | `journal`  | Undo, by the files' contents.                                                                  |
+| `left`     | Each file a running prompt wrote as it last left it, to see a change something else made.      |
 | `history`  | Each project's past prompts and the decisions kept from them.                                  |
 | `generated` | The files agents made, and the application each was made for.                                 |
 
@@ -100,9 +101,11 @@ application asked for.
    each with a fresh **worker** (below): each task starts once the tasks its
    `after` names are done and a worker is free, so tasks with nothing between
    them run at once, up to `agent_workers` (default 4, at most 50).
-4. When the last task is done, the prompt is done. Its summary is the one
-   task's summary, or each task's title and summary in a line. Its decisions
-   are the workers', with repeats dropped. The coordinator has no closing turn.
+4. When the last task is done, a plan that asked for it is followed by the
+   [polish task](#the-polish-task), and then the prompt is done. Its summary
+   is the one task's summary, or each task's title and summary in a line. Its
+   decisions are the workers', with repeats dropped. The coordinator has no
+   closing turn.
 
 A task that fails starts a new coordinator, which may plan again (see
 [When a task fails](#when-a-task-fails)).
@@ -158,10 +161,13 @@ line. When several wait, the page shows the one asked first (`RunView`'s
 `plan` takes the whole plan in one call: `tasks`, each with `title` (what the
 user sees, 60 characters at most), `brief` (for its worker only), the parts it
 writes (`new_areas`, `areas`, `files`) and the `docs` pages its worker needs;
-or no tasks and an `answer`. `plan::check` checks it whole and refuses it whole
-with why, so the coordinator fixes it within the same turn:
+or no tasks and an `answer`. Beside the tasks it may carry a `direction`, the
+look every task keeps to, and `polish`, which asks for the polish task.
+`plan::check` checks it whole and refuses it whole with why, so the
+coordinator fixes it within the same turn:
 
 - at most 50 tasks, each with a title and a brief;
+- a direction of at most 2000 characters;
 - each task's parts pass `claim`'s own checks: names, paths, a new area's
   folder free and an existing one there, and for a new area the application
   the prompt is about, or at most one in the project;
@@ -170,6 +176,38 @@ with why, so the coordinator fixes it within the same turn:
 - each task's `after` names only tasks before it, by number from 1, so the
   order the plan lists is one the tasks can run in;
 - each docs page exists.
+
+The skill's "How it looks" part says what a direction holds: the style, the
+palette, the light, the scale, where each task's part stands and what the user
+first sees. Tasks built at once see nothing of each other, so the direction is
+what makes their parts belong together. Every worker's first message carries
+it ahead of its task (`brief::task`). The coordinator leaves it and `polish`
+out for a small change. Both hold for the prompt's later plans too: a
+coordinator planning again is told the direction and gives one only to change
+it, and a polish task asked for once still follows.
+
+## The polish task
+
+No worker sees the application whole: each looks at its own part. So a plan
+may ask for one more task, which the server adds itself once every planned
+task is done (`Prompt::add_polish`, from `fill` in `runner.rs`). It is a task
+like any other, with a worker, a claim, a check, a cook and a record of its
+own, and the page lists it last as `Polish`. It holds the areas the finished
+tasks held that are still there, and their loose files, so it may change what
+they wrote. Its brief (`brief::polish`) tells it to look at the application as
+it starts, fix the few things that would most improve what the user sees, add
+no feature, and keep what the decisions the other tasks noted say depends on
+what; those decisions follow the brief. A menu the application opens on stays,
+and it never calls `ask`, which would hold a finished prompt open. Its
+`TaskView` carries `polish`.
+
+It is extra, so it never costs the prompt what its tasks did:
+
+- None is added when no task changed a file, or when too few tokens are left
+  to start an agent.
+- One that fails is put back as any failed task is, and the prompt is done
+  without it: no coordinator plans again, and its summary leaves it out.
+- When the token limit is reached while only it runs, it alone ends.
 
 ## Areas and claims
 
@@ -246,10 +284,21 @@ an area names itself is copied all the same, since the area would not load
 without it. The stage is written again at each look.
 
 A task that holds only loose files has no stage: a look at it opens the whole
-application, the one its prompt is about or the project's only one.
+application, the one its prompt is about or the project's only one. So does a
+look that names the view `opening`, and every look of the polish task. The
+names framed in it are what the task's areas and loose files declare.
 
 The worker's `look` tool draws the stage in a gated session at 768x432 and
 answers with one line of text and a picture for each view as MCP image content.
+The views `front`, `three-quarter` and `top` frame what the task holds with
+`camera-frame`. `opening` moves nothing: it is the application as it starts,
+through its own camera, and is taken before any view that frames. In a session
+the user has open it is where they have the camera now, and the text says so,
+as it does when the application declares no `Camera3D`. The views that frame
+the whole application are captured without its HUD and screens (`screenshot`
+with `ui` false), so a menu it opens on covers the opening view alone.
+A look that names no view takes `front` and `three-quarter`, or `opening` when
+it is the polish task's.
 Each look opens the stage afresh, so a file that no longer loads says why. A
 session the user has open on the same world is used in place and gets its
 camera back. While any other session is open the look waits up to a minute, then
@@ -393,6 +442,23 @@ names what changed since. Folders a prompt made are removed deepest first,
 also those of a file made and taken away again, such as a failed task's area
 whose folder another task's area kept. The
 journal keeps the last 20 prompts.
+
+A file the prompt wrote may be changed by something else while the prompt
+runs, such as the user saving it, and a later write of the prompt's may go over
+that change, so the file as it is at the end shows nothing of it. A running
+prompt therefore keeps the hash of each file as it last left it (`left.rs`):
+after each agent write is done (Claude Code's tool result, or the server's own
+`write` and `edit` tools returning), after the server writes for a claim, and
+after each task. It compares a file with that hash just before an agent writes
+it again and whenever a task begins or ends. A file that differs is noted
+beside the journal's records, and Undo refuses and names it as it does a file
+changed since. A file is not compared between an agent being let write it and
+its write being done, so a change made in that moment is taken for the
+agent's. Where the prompt has not written a file yet, the first write compares
+it with what its task began with. A failed task is not put back over a file
+that was changed while it ran: its changes stay, as for a file changed since.
+The application's file is the exception for a task that only joined areas to
+it: the areas' lines come out of it and what else changed in it stays.
 
 History (`history.rs`) keeps one record per prompt, the `RunView` with its
 tasks, in the per-user folder keyed by the project's path, so it never lands in

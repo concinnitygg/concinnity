@@ -1,18 +1,23 @@
 //! One prompt: its coordinator, its tasks, and how it ended. The coordinator
 //! plans the tasks; the server runs each once the tasks it waits for are done,
 //! several at once, and starts a coordinator to plan again only when one
-//! fails.
+//! fails. A plan that asks for it is followed by a polish task of the
+//! server's own, which holds what the others wrote.
 
 use std::collections::{BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
+use super::brief;
 use super::claim::Claim;
 use super::plan::{Plan, Task};
 use super::run::{FileChange, Question, Run, Spend, State, TaskView};
 
 /// How many times one prompt is planned again after a task fails.
 pub(super) const REPLANS: u32 = 2;
+
+// What the user sees of the polish task.
+const POLISH: &str = "Polish";
 
 // Why a prompt kept while it ran never ended.
 pub(super) const CUT_SHORT: &str = "the server stopped before the prompt ended";
@@ -199,6 +204,12 @@ pub(super) struct Prompt {
     heard: Vec<Heard>,
     // Its tasks that failed, in order.
     failures: Vec<Failure>,
+    // The look its plans gave every task, the latest that gave one.
+    direction: Option<String>,
+    // Whether a plan asked for a polish task, and that task's number once it
+    // is added.
+    polish: bool,
+    polished: Option<String>,
 }
 
 impl Prompt {
@@ -227,6 +238,9 @@ impl Prompt {
             asked: Vec::new(),
             heard: Vec::new(),
             failures: Vec::new(),
+            direction: None,
+            polish: false,
+            polished: None,
         }
     }
 
@@ -263,16 +277,11 @@ impl Prompt {
         tasks.extend(self.working.iter().map(|run| run.view().clone()));
         tasks.extend(self.pending.iter().map(|waiting| {
             TaskView::pending(waiting.id.clone(), waiting.task.title.clone(), self.plans)
+                .polishing(self.is_polish(&waiting.id))
         }));
         // A task skipped while another ran joined the past before it did.
         tasks.sort_by_key(|task| number(&task.id));
-        let ran = || tasks.iter().filter(|t| t.state == State::Done);
-        let mut decisions: Vec<String> = Vec::new();
-        for decision in ran().flat_map(|t| &t.decisions) {
-            if !decisions.contains(decision) {
-                decisions.push(decision.clone());
-            }
-        }
+        let decisions = decided(&tasks);
         let mut files: Vec<FileChange> = Vec::new();
         for file in tasks.iter().flat_map(|t| &t.files) {
             if !files.iter().any(|f| f.path == file.path) {
@@ -285,10 +294,9 @@ impl Prompt {
                 tokens: all.tokens + agent.spend.tokens,
             },
         );
-        let checked = tasks
-            .iter()
-            .rev()
-            .find(|t| !matches!(t.state, State::Pending | State::Skipped));
+        // A task that ended before its check, as one out of tokens does, says
+        // nothing of the project.
+        let checked = tasks.iter().rev().find(|t| t.checked);
         RunView {
             id: self.id.clone(),
             folder: self.folder.clone(),
@@ -398,6 +406,76 @@ impl Prompt {
         self.plans <= REPLANS && !self.is_over()
     }
 
+    /// The latest plan gave every task `direction` to keep to, when it gave
+    /// one, and asked for a polish task, when `polish` says so. Either holds
+    /// for the plans after it too.
+    pub(super) fn directed(&mut self, direction: Option<String>, polish: bool) {
+        let direction = direction.filter(|direction| !direction.trim().is_empty());
+        if direction.is_some() {
+            self.direction = direction;
+        }
+        self.polish |= polish;
+    }
+
+    /// The look every task keeps to, when a plan gave one.
+    pub(super) fn direction(&self) -> Option<&str> {
+        self.direction.as_deref()
+    }
+
+    /// Whether a plan asked for a polish task that has not been added yet.
+    pub(super) fn polish_wanted(&self) -> bool {
+        self.polish && self.polished.is_none()
+    }
+
+    /// Whether task `id` is the polish task.
+    pub(super) fn is_polish(&self, id: &str) -> bool {
+        self.polished.as_deref() == Some(id)
+    }
+
+    /// The polish task while it runs.
+    pub(super) fn polishing(&mut self) -> Option<&mut Run> {
+        let id = self.polished.clone()?;
+        self.worker(&id)
+    }
+
+    /// With every planned task done, add the polish task a plan asked for,
+    /// once: it holds the areas the finished tasks held that `there` says are
+    /// still there, and their loose files. False when none is added, as when
+    /// no task changed anything.
+    pub(super) fn add_polish(&mut self, there: impl Fn(&str) -> bool) -> bool {
+        if !self.polish_wanted() || self.is_over() {
+            return false;
+        }
+        let done = || self.past.iter().filter(|task| task.state == State::Done);
+        if done().all(|task| task.files.is_empty()) {
+            return false;
+        }
+        let areas: BTreeSet<&String> = done()
+            .flat_map(|task| &task.claim.areas)
+            .filter(|area| there(area))
+            .collect();
+        let files: BTreeSet<&String> = done().flat_map(|task| &task.claim.files).collect();
+        if areas.is_empty() && files.is_empty() {
+            return false;
+        }
+        let task = Task {
+            title: POLISH.to_string(),
+            brief: brief::polish(&decided(&self.past)),
+            areas: areas.into_iter().cloned().collect(),
+            files: files.into_iter().cloned().collect(),
+            ..Task::default()
+        };
+        self.tasks += 1;
+        let id = format!("{}.{}", self.id, self.tasks);
+        self.polished = Some(id.clone());
+        self.pending.push_back(Waiting {
+            id,
+            task,
+            after: Vec::new(),
+        });
+        true
+    }
+
     /// Run `tasks` next, in place of those not run yet, which are skipped.
     /// Each is numbered on from the prompt's last, and the plan's `after`
     /// numbers become those.
@@ -434,7 +512,10 @@ impl Prompt {
             .iter()
             .position(|waiting| waiting.after.iter().all(done) && may(&waiting.task))?;
         let Waiting { id, task, .. } = self.pending.remove(ready)?;
-        let run = Run::new(id.clone(), task.title.clone(), self.plans);
+        let mut run = Run::new(id.clone(), task.title.clone(), self.plans);
+        if self.is_polish(&id) {
+            run.polishes();
+        }
         self.working.push(run);
         Some((id, task))
     }
@@ -513,12 +594,13 @@ impl Prompt {
     }
 
     /// Task `id` is over: it joins the past, and `others` are the files
-    /// something else changed while it ran.
+    /// something else changed while it ran. A polish task that failed is not
+    /// planned around, so it is no failure of the prompt's.
     pub(super) fn task_over(&mut self, id: &str, others: Vec<FileChange>) {
         let at = self.working.iter().position(|run| run.view().id == id);
         if let Some(run) = at.map(|at| self.working.remove(at)) {
             let view = run.view();
-            if view.state == State::Failed {
+            if view.state == State::Failed && !view.polish {
                 self.failures.push(Failure {
                     title: view.title.clone(),
                     why: run.cause().unwrap_or_default().to_string(),
@@ -652,10 +734,23 @@ impl Prompt {
 
     fn skip_pending(&mut self) {
         for Waiting { id, task, .. } in self.pending.drain(..) {
-            let view = TaskView::pending(id, task.title, self.plans);
+            let polish = self.polished.as_deref() == Some(id.as_str());
+            let view = TaskView::pending(id, task.title, self.plans).polishing(polish);
             self.past.push(view.skipped());
         }
     }
+}
+
+// What the tasks of `tasks` that are done noted for later, each once.
+fn decided(tasks: &[TaskView]) -> Vec<String> {
+    let mut decisions: Vec<String> = Vec::new();
+    let done = tasks.iter().filter(|task| task.state == State::Done);
+    for decision in done.flat_map(|task| &task.decisions) {
+        if !decisions.contains(decision) {
+            decisions.push(decision.clone());
+        }
+    }
+    decisions
 }
 
 // The number of task `id` within its prompt, `PROMPT.N`.
@@ -781,6 +876,103 @@ mod tests {
         assert!(prompt.next_task(|_| true).is_none());
         let later: Vec<&str> = prompt.later().map(|task| task.title.as_str()).collect();
         assert_eq!(later, ["Road"]);
+    }
+
+    #[test]
+    fn a_polish_task_follows_the_plans_tasks_holding_what_they_held() {
+        let mut prompt = prompt();
+        prompt.directed(Some("Warm dusk.".into()), true);
+        prompt.take_tasks(vec![task("Market"), task("Lamps")]);
+        assert!(!prompt.view().tasks.iter().any(|task| task.polish));
+        for area in ["market", "lamps"] {
+            let (id, task) = prompt.next_task(|_| true).unwrap();
+            let run = prompt.worker(&id).unwrap();
+            let claim = Claim {
+                areas: task.new_areas.iter().cloned().collect(),
+                files: ["app.jsonl".to_string()].into(),
+            };
+            run.claimed(claim, Vec::new(), &[]);
+            run.sent();
+            run.done(format!("made the {area}"), vec![format!("{area} is warm")]);
+            run.fold(Activity::TurnEnded { error: None });
+            run.checked(Ok(()));
+            let file = FileChange {
+                path: format!("areas/{area}/{area}.jsonl"),
+                change: Change::Added,
+            };
+            run.finish(vec![file], &[]);
+            prompt.task_over(&id, Vec::new());
+        }
+        // The lamps' area has gone since.
+        assert!(prompt.add_polish(|area| area == "market"));
+        assert!(!prompt.add_polish(|_| true), "added once");
+        assert_eq!(prompt.direction(), Some("Warm dusk."));
+        let view = prompt.view();
+        assert_eq!(
+            (view.tasks[2].id.as_str(), view.tasks[2].polish),
+            ("7.3", true)
+        );
+        let (id, task) = prompt.next_task(|_| true).unwrap();
+        assert_eq!(task.title, "Polish");
+        assert_eq!(
+            (task.areas, task.files),
+            (vec!["market".to_string()], vec!["app.jsonl".to_string()])
+        );
+        assert!(task.new_areas.is_empty());
+        assert!(
+            task.brief.ends_with("- market is warm\n- lamps is warm\n"),
+            "{}",
+            task.brief
+        );
+        // One that fails is no failure of the prompt's.
+        assert!(prompt.polishing().is_some());
+        prompt
+            .worker(&id)
+            .unwrap()
+            .failed("the check still fails".into());
+        prompt.task_over(&id, Vec::new());
+        assert!(prompt.failures().is_empty());
+        prompt.finished();
+        let view = prompt.view();
+        assert_eq!(view.state, State::Done);
+        assert_eq!(view.tasks[2].state, State::Failed);
+        assert_eq!(
+            view.summary.as_deref(),
+            Some("Market: made the market Lamps: made the lamps")
+        );
+    }
+
+    #[test]
+    fn no_polish_task_is_added_unasked_or_when_nothing_changed() {
+        let mut prompt = prompt();
+        prompt.take_tasks(vec![task("Market")]);
+        run_next(&mut prompt, State::Done, "a.jsonl");
+        assert!(!prompt.add_polish(|_| true), "the plan asked for none");
+        // A later plan's silence leaves what an earlier one asked for.
+        prompt.directed(Some("Warm dusk.".into()), true);
+        prompt.directed(Some(" ".into()), false);
+        assert_eq!(prompt.direction(), Some("Warm dusk."));
+        assert!(prompt.polish_wanted());
+        assert!(!prompt.add_polish(|_| true), "the task held nothing");
+        let mut idle = self::prompt();
+        idle.directed(None, true);
+        idle.take_tasks(vec![task("Market")]);
+        let (id, _) = idle.next_task(|_| true).unwrap();
+        let run = idle.worker(&id).unwrap();
+        run.claimed(
+            Claim {
+                areas: ["market".to_string()].into(),
+                ..Claim::default()
+            },
+            Vec::new(),
+            &[],
+        );
+        run.sent();
+        run.fold(Activity::TurnEnded { error: None });
+        run.checked(Ok(()));
+        run.finish(Vec::new(), &[]);
+        idle.task_over(&id, Vec::new());
+        assert!(!idle.add_polish(|_| true), "no task changed a file");
     }
 
     #[test]

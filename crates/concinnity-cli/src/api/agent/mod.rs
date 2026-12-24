@@ -40,6 +40,7 @@ mod files;
 mod generated;
 mod history;
 mod journal;
+mod left;
 mod locate;
 mod look;
 mod outline;
@@ -1118,6 +1119,7 @@ impl Runs for Agents {
             root: &folder,
             app: app.as_deref(),
             task: &task.id,
+            whole: task.polish,
             stopping: &stopping,
             wait: look::WAIT,
         }
@@ -1155,6 +1157,14 @@ impl Runs for Agents {
         answer
             .recv_timeout(CLAIM_WAIT)
             .map_err(|_| "the run did not answer the write".to_string())?
+    }
+
+    fn written(&self, named: &str) {
+        if let Ok(events) = self.events() {
+            drop(events.send(RunEvent::Written {
+                path: named.to_string(),
+            }));
+        }
     }
 }
 

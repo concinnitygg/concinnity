@@ -124,9 +124,11 @@ Read the reference for this engine's version: the pages `topics` names, the page
 
 ### `plan`
 
-Coordinator only. Plan the request in one call: the tasks workers carry out, each writing only what it names, and no area or file given to two tasks. Tasks run at once unless `after` says one waits for another. The plan is checked whole, and refused whole with why. With no tasks, `answer` is the reply to a request that needs no change. After a task fails, a new plan replaces the tasks not run yet.
+Coordinator only. Plan the request in one call: the tasks workers carry out, each writing only what it names, and no area or file given to two tasks. Tasks run at once unless `after` says one waits for another. `direction` is the look every task keeps to, and `polish` adds a last task that looks at the whole application and improves what it sees. The plan is checked whole, and refused whole with why. With no tasks, `answer` is the reply to a request that needs no change. After a task fails, a new plan replaces the tasks not run yet.
 
 - `tasks`: An array of objects with `title`, `brief`, `new_areas`, `areas`, `files`, `docs`, `after`. The tasks, at most 50, each started once the tasks its `after` names are done.
+- `direction`: A string. The look every task of the request keeps to, told to each worker: the style, the palette, the light, the scale, where things are and what the user first sees. A few sentences, at most 2000 characters. Leave it out for a small change.
+- `polish`: True or false. Whether, once every task is done, a last task looks at the whole application through its own camera and improves how it looks, changing what the other tasks wrote. For a request whose tasks build much of what is seen; leave it out for a small change.
 - `answer`: A string. With no tasks: the reply for the user, or why the request ends.
 
 ### `claim`
@@ -143,9 +145,9 @@ Worker only. Validate every `.jsonl` file in the project without cooking, each i
 
 ### `look`
 
-Worker only. Draw what your task has made and see it: its areas alone on a stage with a floor and a sky, or the whole application when you hold only files outside `areas/`, framed from each view in `views`. Answers with a picture for each. A task gets three looks, and one waits up to a minute while the user plays. Read-only.
+Worker only. Draw what your task has made and see it: its areas alone on a stage with a floor and a sky, framed from each view in `views`. With the view `opening`, or when you hold only files outside `areas/`, it is the whole application instead, as far as every task has built it: `opening` is what the user first sees, through the application's own camera, and the other views frame what you hold within it, drawn without its HUD and screens. Answers with a picture for each. A task gets three looks, and one waits up to a minute while the user plays. Read-only.
 
-- `views`: An array of strings. The sides to look from, at most three: `front`, `three-quarter` and `top`. Defaults to the first two.
+- `views`: An array of strings. The views to take: `opening`, `front`, `three-quarter` and `top`. Defaults to `front` and `three-quarter`, or to `opening` for a task that looks at the whole application.
 
 ### `ask`
 
@@ -312,6 +314,7 @@ The window, the image drawn in it, and screenshots of it.
 Capture the next frame drawn to a PNG file, the same frame on every graphics API.
 
 - `path`: A string. Destination PNG path (.png); a missing directory is created. Required.
+- `ui`: True or false. Whether the HUD and the screens are drawn in the picture. Defaults to true.
 
 ### `screenshot-burst`
 

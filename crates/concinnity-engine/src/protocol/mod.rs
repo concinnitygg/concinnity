@@ -556,6 +556,12 @@ pub struct FrameCaptureRequest {
     pub hud: bool,
 }
 
+/// An external driver draws its frames without the UI while this is present,
+/// so what a screen covers settles before a capture of it. A shipped runtime
+/// never publishes it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UiHidden;
+
 /// A `screenshot` action fired: save this many consecutive frames, starting
 /// with the next drawn. Written by the UI input system; the graphics system
 /// schedules the burst.

@@ -49,6 +49,7 @@ fn a_capture_without_the_hud_hides_the_overlay_on_its_frame() {
     let overlay = |world: &mut World| {
         world.insert_resource(OverlayFrame {
             calls: vec![call()],
+            world_hidden: true,
             ..Default::default()
         });
     };
@@ -62,9 +63,18 @@ fn a_capture_without_the_hud_hides_the_overlay_on_its_frame() {
     let shot = extract_once(&mut fx, &mut world);
     assert_eq!(shot.capture.as_deref(), Some("clean.png"));
     assert!(shot.hide_ui);
+    assert!(!shot.frame.world_hidden, "nothing covers the world");
     assert_eq!(shot.text_calls.len(), 1, "kept to recycle, only not drawn");
     overlay(&mut world);
-    assert!(!extract_once(&mut fx, &mut world).hide_ui);
+    let next = extract_once(&mut fx, &mut world);
+    assert!(!next.hide_ui && next.frame.world_hidden);
+    // A driver hides it on every frame until it stops.
+    world.insert_resource(UiHidden);
+    for _ in 0..2 {
+        overlay(&mut world);
+        let bare = extract_once(&mut fx, &mut world);
+        assert!(bare.hide_ui && !bare.frame.world_hidden);
+    }
 }
 
 // A started burst captures the frames after it, named for each frame.

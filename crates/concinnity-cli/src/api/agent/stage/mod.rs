@@ -5,7 +5,8 @@
 //! is kept out of the project, in the folder the tools write the project's
 //! outputs to, so no agent writes it, no check reads it and no undo notes it;
 //! its paths are read from the project's assets folder as any file's are. A
-//! task that holds no area is looked at in the whole application instead.
+//! task that holds no area is looked at in the whole application instead, and
+//! so is any task that asks to be.
 //!
 //!   deps  what the areas reference elsewhere
 
@@ -50,18 +51,28 @@ pub(super) struct Stage {
     pub(super) names: Vec<String>,
     /// Whether it holds the task's areas alone, not the whole application.
     pub(super) alone: bool,
+    /// Whether it declares a camera, as every stage of a task's areas does.
+    pub(super) camera: bool,
 }
 
 /// The stage of a task holding `claim` in the project in `folder`, written as
-/// the project stands now. Its prompt is about the application in the file
-/// `app`, when it names one.
+/// the project stands now, or with `whole` the application itself. Its prompt
+/// is about the application in the file `app`, when it names one.
 ///
 /// # Errors
 ///
 /// When the task holds nothing that can be opened, or a file cannot be read or
 /// written.
-pub(super) fn prepare(folder: &Path, app: Option<&str>, claim: &Claim) -> Result<Stage, String> {
+pub(super) fn prepare(
+    folder: &Path,
+    app: Option<&str>,
+    claim: &Claim,
+    whole: bool,
+) -> Result<Stage, String> {
     let root = &crate::project::assets_of(folder).map_err(|e| e.to_string())?;
+    if whole {
+        return application(folder, root, app, claim);
+    }
     let areas = areas(root, claim);
     if areas.is_empty() {
         // Areas since taken back leave nothing of the task's to show.
@@ -80,6 +91,7 @@ pub(super) fn prepare(folder: &Path, app: Option<&str>, claim: &Claim) -> Result
         file: file.to_string_lossy().into_owned(),
         names,
         alone: true,
+        camera: true,
     })
 }
 
@@ -195,7 +207,7 @@ fn text(there: &HashSet<RegisteredType>, deps: Vec<Value>, areas: &[&str]) -> io
 }
 
 // The whole application, the one in the file `chosen` or the project's only
-// one, with what `claim`'s files declare in it.
+// one, with what `claim`'s files and areas declare in it.
 fn application(
     folder: &Path,
     root: &Path,
@@ -203,12 +215,22 @@ fn application(
     claim: &Claim,
 ) -> Result<Stage, String> {
     let app = area::application(root, chosen)?.path;
-    let held: HashSet<PathBuf> = claim.files.iter().map(|f| real(&root.join(f))).collect();
+    let indexes: Vec<PathBuf> = areas(root, claim)
+        .iter()
+        .map(|a| root.join(area::index_of(a)))
+        .collect();
+    let mut held = sources(root, &indexes);
+    held.extend(claim.files.iter().map(|f| real(&root.join(f))));
     let names = names(root, &app, |path| held.contains(path));
+    let camera = entries(root, &app)
+        .unwrap_or_default()
+        .iter()
+        .any(|s| entry_type(&s.entry) == Some(RegisteredType::Camera3D));
     Ok(Stage {
         file: named(folder, &app),
         names,
         alone: false,
+        camera,
     })
 }
 

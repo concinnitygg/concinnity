@@ -149,13 +149,23 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "plan",
         topic: Topic::Agent,
-        description: "Coordinator only. Plan the request in one call: the tasks workers carry out, each writing only what it names, and no area or file given to two tasks. Tasks run at once unless `after` says one waits for another. The plan is checked whole, and refused whole with why. With no tasks, `answer` is the reply to a request that needs no change. After a task fails, a new plan replaces the tasks not run yet.",
+        description: "Coordinator only. Plan the request in one call: the tasks workers carry out, each writing only what it names, and no area or file given to two tasks. Tasks run at once unless `after` says one waits for another. `direction` is the look every task keeps to, and `polish` adds a last task that looks at the whole application and improves what it sees. The plan is checked whole, and refused whole with why. With no tasks, `answer` is the reply to a request that needs no change. After a task fails, a new plan replaces the tasks not run yet.",
         access: Access::Mutating,
         params: &[
             optional(
                 "tasks",
                 Kind::Records(TASK_FIELDS),
                 "The tasks, at most 50, each started once the tasks its `after` names are done.",
+            ),
+            optional(
+                "direction",
+                Kind::Text,
+                "The look every task of the request keeps to, told to each worker: the style, the palette, the light, the scale, where things are and what the user first sees. A few sentences, at most 2000 characters. Leave it out for a small change.",
+            ),
+            optional(
+                "polish",
+                Kind::Flag,
+                "Whether, once every task is done, a last task looks at the whole application through its own camera and improves how it looks, changing what the other tasks wrote. For a request whose tasks build much of what is seen; leave it out for a small change.",
             ),
             optional(
                 "answer",
@@ -200,12 +210,12 @@ pub(crate) const AGENT_TOOLS: &[AgentTool] = &[
     Tool {
         name: "look",
         topic: Topic::Agent,
-        description: "Worker only. Draw what your task has made and see it: its areas alone on a stage with a floor and a sky, or the whole application when you hold only files outside `areas/`, framed from each view in `views`. Answers with a picture for each. A task gets three looks, and one waits up to a minute while the user plays.",
+        description: "Worker only. Draw what your task has made and see it: its areas alone on a stage with a floor and a sky, framed from each view in `views`. With the view `opening`, or when you hold only files outside `areas/`, it is the whole application instead, as far as every task has built it: `opening` is what the user first sees, through the application's own camera, and the other views frame what you hold within it, drawn without its HUD and screens. Answers with a picture for each. A task gets three looks, and one waits up to a minute while the user plays.",
         access: Access::ReadOnly,
         params: &[optional(
             "views",
             Kind::TextList,
-            "The sides to look from, at most three: `front`, `three-quarter` and `top`. Defaults to the first two.",
+            "The views to take: `opening`, `front`, `three-quarter` and `top`. Defaults to `front` and `three-quarter`, or to `opening` for a task that looks at the whole application.",
         )],
         run: AgentCall::Look,
     },
@@ -379,11 +389,15 @@ pub(in crate::api) trait Runs: Send + Sync {
     fn claim(&self, pass: &Pass, ask: &Ask) -> Result<Claim, String>;
     /// What the agent's task's problems are told apart by.
     fn routing(&self, pass: &Pass) -> Option<Routing>;
-    /// Draw what the agent's task has made from `views`.
+    /// Draw what the agent's task has made from `views`, the usual ones when
+    /// it names none.
     fn look(&self, pass: &Pass, views: &[View]) -> Result<Look, String>;
     /// May the agent write the file at `full`: the path the project names it
     /// by, now its task's, or why not.
     fn write(&self, pass: &Pass, full: &Path) -> Result<String, String>;
+    /// The write the agent was let make to the file the project names
+    /// `named` is done, whether or not it wrote.
+    fn written(&self, named: &str);
 }
 
 /// Answers the agent tools the agent `pass` names is offered, for the live
@@ -486,15 +500,18 @@ impl<R: Runs> AgentCalls<R> {
                 let asked: WriteArgs = args.parse()?;
                 let (full, _) = files::resolve(&folder, &asked.path)?;
                 let named = self.runs.write(&self.pass, &full)?;
-                files::write(&full, &asked.content).map_err(|e| format!("{named}: {e}"))?;
+                let wrote = files::write(&full, &asked.content);
+                self.runs.written(&named);
+                wrote.map_err(|e| format!("{named}: {e}"))?;
                 Ok(json!({ "written": named }))
             }
             AgentCall::Edit => {
                 let asked: EditArgs = args.parse()?;
                 let (full, _) = files::resolve(&folder, &asked.path)?;
                 let named = self.runs.write(&self.pass, &full)?;
-                let replaced = files::edit(&full, &asked.old, &asked.new, asked.all)
-                    .map_err(|e| format!("{named}: {e}"))?;
+                let replaced = files::edit(&full, &asked.old, &asked.new, asked.all);
+                self.runs.written(&named);
+                let replaced = replaced.map_err(|e| format!("{named}: {e}"))?;
                 Ok(json!({ "edited": named, "replaced": replaced }))
             }
             AgentCall::Done => {
@@ -597,11 +614,9 @@ struct LookArgs {
     views: Vec<String>,
 }
 
-// The views `names` asks for, each once, or the usual ones.
+// The views `names` asks for, each once and the opening one first, or none
+// for the usual ones.
 fn views(names: &[String]) -> Result<Vec<View>, String> {
-    if names.is_empty() {
-        return Ok(View::USUAL.to_vec());
-    }
     if let Some(unknown) = names
         .iter()
         .find(|name| !View::ALL.iter().any(|view| view.name() == *name))
@@ -753,6 +768,8 @@ mod tests {
             self.routing.clone()
         }
 
+        fn written(&self, _: &str) {}
+
         fn write(&self, pass: &Pass, full: &Path) -> Result<String, String> {
             if let Some(why) = &self.refuse {
                 return Err(why.clone());
@@ -875,10 +892,10 @@ mod tests {
         let tree = TempTree::new();
         let fake = live(&tree);
         let look = |views: Value| call(&fake, "look", json!({ "views": views }));
-        assert_eq!(look(json!([])).unwrap(), "[Front, ThreeQuarter]");
+        assert_eq!(look(json!([])).unwrap(), "[]");
         assert_eq!(
-            look(json!(["top", "front", "top"])).unwrap(),
-            "[Front, Top]"
+            look(json!(["top", "opening", "front", "top"])).unwrap(),
+            "[Opening, Front, Top]"
         );
         assert!(look(json!(["back"])).unwrap_err().contains("three-quarter"));
     }

@@ -100,6 +100,14 @@ pub(in crate::api) struct TaskView {
     /// coordinator, and in a record from before plans.
     #[serde(default)]
     pub(super) plan: u32,
+    /// Whether it is the prompt's polish task, which looks at the whole
+    /// application once the plan's tasks are done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) polish: bool,
+    /// Whether a check of its work has run, so what it found elsewhere is
+    /// what a check said, not what none did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) checked: bool,
     pub(super) state: State,
     pub(super) rev: u64,
     /// The latest steps, oldest first.
@@ -139,6 +147,8 @@ impl TaskView {
             id,
             title,
             plan,
+            polish: false,
+            checked: false,
             state: State::Pending,
             rev: 1,
             steps: Vec::new(),
@@ -155,6 +165,12 @@ impl TaskView {
             unused: Vec::new(),
             failed_checks: Vec::new(),
         }
+    }
+
+    /// This task, as the prompt's polish task when `polish` says so.
+    pub(super) fn polishing(mut self, polish: bool) -> Self {
+        self.polish = polish;
+        self
     }
 
     /// This task, never run.
@@ -225,6 +241,11 @@ impl Run {
             spent_before: 0,
             cause: None,
         }
+    }
+
+    /// It is the prompt's polish task.
+    pub(super) fn polishes(&mut self) {
+        self.view.polish = true;
     }
 
     /// A new program carries it on, such as a coordinator started to plan
@@ -459,7 +480,8 @@ impl Run {
     pub(super) fn found_elsewhere(&mut self, problems: &[Problem], unused: &[String]) {
         let kept = listed(problems);
         let unused = capped(unused);
-        if self.view.elsewhere != kept || self.view.unused != unused {
+        if !self.view.checked || self.view.elsewhere != kept || self.view.unused != unused {
+            self.view.checked = true;
             self.view.elsewhere = kept;
             self.view.elsewhere_count = problems.len();
             self.view.unused = unused;

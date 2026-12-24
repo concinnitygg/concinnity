@@ -25,6 +25,8 @@ struct Host {
     calls: Vec<String>,
     // Whether nothing that is framed draws.
     blank: bool,
+    // Whether each picture was asked for with the UI in it.
+    shots: Vec<bool>,
 }
 
 impl FakeHost {
@@ -81,6 +83,7 @@ impl FakeHost {
             "screenshot" => {
                 let png = fixtures::png::solid(WIDTH * 2, HEIGHT * 2, [40, 80, 120, 255]);
                 std::fs::write(arguments["path"].as_str().unwrap(), png).unwrap();
+                host.shots.push(arguments["ui"] == true);
                 Ok(json!({}))
             }
             _ => Ok(json!({})),
@@ -99,6 +102,8 @@ struct Fixture {
     project: TempTree,
     host: FakeHost,
     looks: Looks,
+    // Whether its looks are a polish task's.
+    whole: bool,
     stopping: AtomicBool,
 }
 
@@ -107,7 +112,7 @@ impl Fixture {
         let project = TempTree::new();
         project.write(
             "assets/app.jsonl",
-            "[\"AppConfig\",{\"name\":\"arena\"}]\n[\"Include\",{\"path\":\"areas/market/market.jsonl\"}]\n",
+            "[\"AppConfig\",{\"name\":\"arena\"}]\n[\"Camera3D\",{\"$id\":\"eye\"}]\n[\"Include\",{\"path\":\"areas/market/market.jsonl\"}]\n",
         );
         project.write(
             "assets/areas/market/market.jsonl",
@@ -117,6 +122,7 @@ impl Fixture {
             project,
             host: FakeHost::default(),
             looks: Looks::default(),
+            whole: false,
             stopping: AtomicBool::new(false),
         }
     }
@@ -143,6 +149,7 @@ impl Fixture {
             root: self.project.path(),
             app: None,
             task,
+            whole: self.whole,
             stopping: &self.stopping,
             wait,
         }
@@ -150,7 +157,7 @@ impl Fixture {
     }
 
     fn look(&self) -> Result<Look, String> {
-        self.look_for(Duration::ZERO, &View::USUAL)
+        self.look_for(Duration::ZERO, &[])
     }
 
     fn stage(&self) -> PathBuf {
@@ -276,4 +283,72 @@ fn a_task_with_nothing_to_frame_sees_the_view_as_it_stands() {
     let look = fixture.look().unwrap();
     assert!(look.text.contains("no shape of its own"), "{}", look.text);
     assert_eq!(look.pictures.len(), 1);
+}
+
+#[test]
+fn the_opening_view_is_the_whole_application_before_anything_is_framed() {
+    let fixture = Fixture::new();
+    let look = fixture
+        .look_for(Duration::ZERO, &[View::Opening, View::Top])
+        .unwrap();
+    assert_eq!(
+        look.text,
+        format!("{OPENING} Framed market.stall {BARE}, from: top.")
+    );
+    assert_eq!(look.pictures.len(), 2);
+    // A menu the application opens on is in the opening picture alone.
+    assert_eq!(fixture.host.host().shots, [true, false]);
+    let calls = fixture.host.take_calls();
+    let shot = calls.iter().position(|call| call == "screenshot").unwrap();
+    let framed = calls
+        .iter()
+        .position(|call| call == "camera-frame")
+        .unwrap();
+    assert!(shot < framed, "{calls:?}");
+    assert!(
+        !fixture.stage().exists(),
+        "the application is opened as it is"
+    );
+    // In a session the user has open on it, it is where they are.
+    fixture.looks.release(TASK, &fixture.host.sessions());
+    fixture
+        .host
+        .playing(&fixture.project.join("assets/app.jsonl"));
+    let look = fixture.look_for(Duration::ZERO, &[View::Opening]).unwrap();
+    assert_eq!(look.text, OPENING_SHARED);
+    // One that declares no camera is not said to be seen through its own.
+    fixture.project.write(
+        "assets/app.jsonl",
+        "[\"AppConfig\",{\"name\":\"arena\"}]\n[\"Include\",{\"path\":\"areas/market/market.jsonl\"}]\n",
+    );
+    let look = fixture.look_for(Duration::ZERO, &[View::Opening]).unwrap();
+    assert_eq!(look.text, NO_CAMERA);
+}
+
+#[test]
+fn a_polish_tasks_look_is_the_opening_view_unless_it_names_others() {
+    let fixture = Fixture {
+        whole: true,
+        ..Fixture::new()
+    };
+    let look = fixture.look_for(Duration::ZERO, &[]).unwrap();
+    assert_eq!(look.text, OPENING);
+    assert_eq!(look.pictures.len(), 1);
+    let look = fixture.look_for(Duration::ZERO, &[View::Front]).unwrap();
+    assert!(
+        look.text.contains("in the whole application"),
+        "{}",
+        look.text
+    );
+    // Nothing to frame leaves the opening picture as the one shown.
+    fixture.host.host().blank = true;
+    let look = fixture
+        .look_for(Duration::ZERO, &[View::Opening, View::Front])
+        .unwrap();
+    assert_eq!(look.pictures.len(), 1);
+    assert!(
+        look.text.starts_with(OPENING) && look.text.ends_with("has none."),
+        "{}",
+        look.text
+    );
 }

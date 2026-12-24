@@ -34,7 +34,7 @@ fn holding(areas: &[&str], files: &[&str]) -> Claim {
 }
 
 fn market(tree: &TempTree) -> Stage {
-    prepare(tree.path(), None, &holding(&["market"], &[])).unwrap()
+    prepare(tree.path(), None, &holding(&["market"], &[]), false).unwrap()
 }
 
 // The ids of the copies the stage holds, in order.
@@ -164,9 +164,9 @@ fn an_area_two_applications_include_is_staged_in_the_one_the_prompt_is_about() {
     let claim = holding(&["market"], &[]);
     market(&tree);
     assert_eq!(copied(&tree), ["brick"]);
-    prepare(tree.path(), Some("bench.jsonl"), &claim).unwrap();
+    prepare(tree.path(), Some("bench.jsonl"), &claim, false).unwrap();
     assert_eq!(copied(&tree), ["brick", "brick_map"]);
-    prepare(tree.path(), Some("app.jsonl"), &claim).unwrap();
+    prepare(tree.path(), Some("app.jsonl"), &claim, false).unwrap();
     assert_eq!(copied(&tree), ["brick"]);
 }
 
@@ -181,13 +181,14 @@ fn a_task_with_only_loose_files_is_shown_in_the_application() {
     );
     tree.write("assets/lamps.jsonl", r#"["PointLight",{}]"#);
     let claim = holding(&[], &["lamps.jsonl"]);
-    let stage = prepare(tree.path(), None, &claim).unwrap();
+    let stage = prepare(tree.path(), None, &claim, false).unwrap();
     assert_eq!(
         stage,
         Stage {
             file: "assets/app.jsonl".into(),
             names: vec!["PointLight#0".into()],
             alone: false,
+            camera: false,
         }
     );
     // Among several applications, it is the one the prompt is about.
@@ -195,10 +196,44 @@ fn a_task_with_only_loose_files_is_shown_in_the_application() {
         "assets/bench.jsonl",
         "[\"AppConfig\",{\"name\":\"bench\"}]\n[\"Include\",{\"path\":\"lamps.jsonl\"}]\n",
     );
-    let refused = prepare(tree.path(), None, &claim).unwrap_err();
+    let refused = prepare(tree.path(), None, &claim, false).unwrap_err();
     assert!(refused.contains("several applications"), "{refused}");
-    let stage = prepare(tree.path(), Some("bench.jsonl"), &claim).unwrap();
+    let stage = prepare(tree.path(), Some("bench.jsonl"), &claim, false).unwrap();
     assert_eq!(stage.file, "assets/bench.jsonl");
+}
+
+#[test]
+fn a_look_at_the_whole_application_names_what_the_tasks_areas_and_files_declare() {
+    let tree = project(
+        &[
+            r#"["Include",{"path":"lamps.jsonl"}]"#,
+            r#"["Prop",{"$id":"tower"}]"#,
+            r#"["Camera3D",{"$id":"eye"}]"#,
+        ],
+        &[
+            r#"["Include",{"path":"areas/market/stalls.jsonl"}]"#,
+            r#"["Prop",{"$id":"market.well"}]"#,
+        ],
+    );
+    tree.write(
+        "assets/areas/market/stalls.jsonl",
+        r#"["Prop",{"$id":"market.stall"}]"#,
+    );
+    tree.write("assets/lamps.jsonl", r#"["Prop",{"$id":"lamp"}]"#);
+    let stage = prepare(tree.path(), None, &holding(&["market"], &[]), true).unwrap();
+    assert_eq!(
+        stage,
+        Stage {
+            file: "assets/app.jsonl".into(),
+            names: vec!["market.stall".into(), "market.well".into()],
+            alone: false,
+            camera: true,
+        }
+    );
+    assert!(!stage_of(&tree).exists(), "no stage is written for it");
+    let both = holding(&["market"], &["lamps.jsonl"]);
+    let stage = prepare(tree.path(), None, &both, true).unwrap();
+    assert_eq!(stage.names, ["lamp", "market.stall", "market.well"]);
 }
 
 #[test]
@@ -211,7 +246,7 @@ fn tasks_holding_different_areas_have_stages_of_their_own() {
         tree.write(&format!("assets/areas/{area}/{area}.jsonl"), "");
     }
     let file = |areas: &[&str]| {
-        let stage = prepare(tree.path(), None, &holding(areas, &[]))
+        let stage = prepare(tree.path(), None, &holding(areas, &[]), false)
             .unwrap()
             .file;
         let name = Path::new(&stage).file_name().unwrap();

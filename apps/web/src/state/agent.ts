@@ -449,7 +449,7 @@ export function undoBarred(run: RunView): string | null {
 // Why an undo that was asked for was refused, in plain words, or null when
 // `why` is something else.
 export function undoRefused(why: string): string | null {
-  const since = /^these files changed after the run, so it was not undone: (.+)$/.exec(why);
+  const since = /^these files changed during or after the run, so it was not undone: (.+)$/.exec(why);
   if (!since) return null;
   return `Nothing was undone, as ${namedFiles(since[1].split(", "))} changed after this change was made`;
 }

@@ -43,6 +43,8 @@ const LET: &str = "let";
 // The file, beside an open task's, of what the prompt's other tasks changed
 // as they ended while it ran.
 const BESIDE: &str = "beside";
+// The folder of files, one a run, of what something else changed during it.
+const STRAYED: &str = "strayed";
 
 // A file changed this long after its prompt last said it ran was changed by
 // someone else: the prompt says so every second.
@@ -140,6 +142,13 @@ pub(super) struct Recorded {
 #[derive(Clone, Debug, Default)]
 pub(super) struct TaskRecord(Vec<Touched>);
 
+impl Entry {
+    /// The hash of its contents.
+    pub(super) fn hash(&self) -> &str {
+        &self.hash
+    }
+}
+
 impl TaskRecord {
     /// Whether the task changed nothing.
     pub(super) fn is_empty(&self) -> bool {
@@ -210,7 +219,7 @@ pub(super) struct Open {
 pub(super) enum UndoError {
     /// Nothing of it is kept.
     Unknown,
-    /// These files changed since it, or were too large to keep.
+    /// These files changed during or since it, or were too large to keep.
     Changed(Vec<String>),
     Io(String),
 }
@@ -221,7 +230,7 @@ impl std::fmt::Display for UndoError {
             Self::Unknown => f.write_str("this run can no longer be undone"),
             Self::Changed(paths) => write!(
                 f,
-                "these files changed after the run, so it was not undone: {}",
+                "these files changed during or after the run, so it was not undone: {}",
                 paths.join(", ")
             ),
             Self::Io(e) => f.write_str(e),
@@ -387,6 +396,9 @@ impl Journal {
         });
         if kept.is_empty() {
             drop(fs::remove_file(&path));
+            if settled {
+                drop(fs::remove_file(self.strayed_path(run)));
+            }
             return Ok(());
         }
         write_json(&path, &kept)?;
@@ -423,7 +435,7 @@ impl Journal {
         task: &TaskRecord,
         root: &Path,
     ) -> Result<Vec<String>, UndoError> {
-        self.restore(&task.0, root)
+        self.restore(&task.0, &BTreeSet::new(), root)
     }
 
     /// Put back the files run `run` changed under `root`, unless any of them
@@ -431,15 +443,36 @@ impl Journal {
     pub(super) fn undo(&self, run: &str, root: &Path) -> Result<Vec<String>, UndoError> {
         let record = self.record_path(run);
         let touched: Vec<Touched> = read_json(&record).ok_or(UndoError::Unknown)?;
-        let restored = self.restore(&touched, root)?;
+        let strayed = self.strayed(run);
+        let restored = self.restore(&touched, &strayed, root)?;
         fs::remove_file(record).map_err(|e| UndoError::Io(e.to_string()))?;
+        drop(fs::remove_file(self.strayed_path(run)));
         Ok(restored)
     }
 
+    /// Note that something other than run `run` changed the project's file at
+    /// `path` while it ran, where the run wrote it too: its undo would lose
+    /// that change, so it is refused as for a file changed since.
+    pub(super) fn stray(&self, run: &str, path: &str) {
+        if let Err(e) = add_lines(&self.strayed_path(run), [path]) {
+            tracing::warn!("a file changed during a prompt could not be noted: {e}");
+        }
+    }
+
+    // The files something else changed while run `run` ran.
+    fn strayed(&self, run: &str) -> BTreeSet<String> {
+        lines_of(&self.strayed_path(run))
+    }
+
     // Put back each of `touched` under `root`, all or none: none when any
-    // changed since or was too large to keep.
-    fn restore(&self, touched: &[Touched], root: &Path) -> Result<Vec<String>, UndoError> {
-        let changed = changed(touched, root).map_err(|e| UndoError::Io(e.to_string()))?;
+    // changed since, is one of `strayed`, or was too large to keep.
+    fn restore(
+        &self,
+        touched: &[Touched],
+        strayed: &BTreeSet<String>,
+        root: &Path,
+    ) -> Result<Vec<String>, UndoError> {
+        let changed = changed(touched, strayed, root).map_err(|e| UndoError::Io(e.to_string()))?;
         if !changed.is_empty() {
             return Err(UndoError::Changed(changed));
         }
@@ -533,7 +566,8 @@ impl Journal {
     ///
     /// With the files that changed since, or when one cannot be read.
     pub(super) fn unchanged(task: &TaskRecord, root: &Path) -> Result<(), UndoError> {
-        let changed = changed(&task.0, root).map_err(|e| UndoError::Io(e.to_string()))?;
+        let changed =
+            changed(&task.0, &BTreeSet::new(), root).map_err(|e| UndoError::Io(e.to_string()))?;
         if changed.is_empty() {
             Ok(())
         } else {
@@ -642,7 +676,7 @@ impl Journal {
     /// be undone, or when nothing of it is kept.
     pub(super) fn stale(&self, run: &str, root: &Path) -> Vec<String> {
         read_json::<Vec<Touched>>(&self.record_path(run))
-            .and_then(|touched| changed(&touched, root).ok())
+            .and_then(|touched| changed(&touched, &self.strayed(run), root).ok())
             .unwrap_or_default()
     }
 
@@ -676,6 +710,8 @@ impl Journal {
         runs.sort_by_key(|path| run_number(path));
         let excess = runs.len().saturating_sub(KEEP_RUNS);
         for old in runs.drain(..excess) {
+            let strayed = self.strayed_path(&run_number(&old).to_string());
+            drop(fs::remove_file(strayed));
             fs::remove_file(old)?;
         }
         let mut needed: BTreeSet<String> = BTreeSet::new();
@@ -729,6 +765,10 @@ impl Journal {
 
     fn beside_path(&self, task: &str) -> PathBuf {
         self.dir.join(OPEN).join(format!("{task}.{BESIDE}"))
+    }
+
+    fn strayed_path(&self, run: &str) -> PathBuf {
+        self.dir.join(STRAYED).join(run)
     }
 
     fn later_path(&self, run: &str) -> PathBuf {
@@ -785,15 +825,19 @@ fn lines_of(path: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-// Those of `touched` that are not under `root` as their run left them, or
-// whose contents before it were too large to keep.
-fn changed(touched: &[Touched], root: &Path) -> io::Result<Vec<String>> {
+// Those of `touched` that are not under `root` as their run left them, that
+// are among `strayed`, or whose contents before it were too large to keep.
+fn changed(
+    touched: &[Touched],
+    strayed: &BTreeSet<String>,
+    root: &Path,
+) -> io::Result<Vec<String>> {
     let mut changed = Vec::new();
     for t in touched {
         let now = current(&root.join(&t.path))?;
         let after = t.after.as_ref().map(|entry| entry.hash.as_str());
         let unkept = t.before.as_ref().is_some_and(|entry| !entry.kept);
-        if now.as_deref() != after || unkept {
+        if now.as_deref() != after || unkept || strayed.contains(&t.path) {
             changed.push(t.path.clone());
         }
     }
@@ -867,6 +911,12 @@ fn current(file: &Path) -> io::Result<Option<String>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
+}
+
+/// The hash of the file at `file` now, `None` when it is not there or cannot
+/// be read.
+pub(super) fn hash_now(file: &Path) -> Option<String> {
+    current(file).ok().flatten()
 }
 
 /// The hash the journal notes the contents of the file at `file` by.
@@ -1083,6 +1133,27 @@ mod tests {
         journal.undo("1", fixture.root()).unwrap();
         assert!(!fixture.project.join("areas/empty/new").exists());
         assert!(fixture.project.join("areas/empty").is_dir());
+    }
+
+    // A change the run then wrote over shows in no file as it is now.
+    #[test]
+    fn undo_refuses_a_file_something_else_changed_during_the_run() {
+        let fixture = Fixture::new();
+        fixture.run("1");
+        let journal = fixture.journal();
+        journal.stray("1", "models/crate.glb");
+        // A file the run did not change is not its undo's to refuse for.
+        assert!(journal.stale("1", fixture.root()).is_empty());
+        journal.stray("1", "app.jsonl");
+        assert_eq!(journal.stale("1", fixture.root()), ["app.jsonl"]);
+        assert_eq!(
+            journal.undo("1", fixture.root()),
+            Err(UndoError::Changed(vec!["app.jsonl".into()]))
+        );
+        assert_eq!(
+            fixture.read("app.jsonl").unwrap(),
+            "[\"AppConfig\",{\"name\":\"x\"}]\n"
+        );
     }
 
     #[test]

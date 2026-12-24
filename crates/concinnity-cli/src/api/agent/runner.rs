@@ -26,6 +26,7 @@ use super::claim::{Ask, Claim, Granted, permitted};
 use super::generated::Generated;
 use super::history::History;
 use super::journal::{Journal, Open, Recorded, Snapshot, TaskRecord, UndoError};
+use super::left::Left;
 use super::plan::{self, Plan, Task};
 use super::process::{Agent, Output};
 use super::prompt::{Prompt, RunView, Who};
@@ -78,6 +79,9 @@ pub(super) enum RunEvent {
         full: PathBuf,
         reply: Sender<Result<String, String>>,
     },
+    /// The write a worker was let make with the server's own file tools, to
+    /// the file the project names `path`, is done.
+    Written { path: String },
     /// A worker's own check asks whose each problem is: the answer goes back
     /// on `reply`.
     Routing { agent: u32, reply: Sender<Routing> },
@@ -221,7 +225,6 @@ pub(super) fn drive(
     let mut drive = Drive {
         last: prompt.view(),
         prompt,
-        context,
         sender: sender.clone(),
         publish,
         coordinator: None,
@@ -229,6 +232,8 @@ pub(super) fn drive(
         checks: Checks::default(),
         replan: false,
         started: 0,
+        left: Left::of(&context.folder),
+        context,
         noted: 0,
         unmade: Vec::new(),
         alive: Instant::now(),
@@ -298,6 +303,8 @@ struct Worker {
     before: Before,
     // When `before` was noted, counted within the prompt.
     since: u64,
+    // The files something else changed while it ran.
+    strayed: BTreeSet<String>,
     waiting: bool,
 }
 
@@ -326,6 +333,8 @@ struct Drive<'a> {
     started: u32,
     // How many tasks' projects it has noted before they began.
     noted: u64,
+    // The files it wrote, each as it last left it.
+    left: Left,
     // Areas of failed tasks still joined to the application's file, which
     // another running task holds: they are taken away once none does.
     unmade: Vec<Unmade>,
@@ -432,12 +441,13 @@ impl Drive<'_> {
                 let allowed = match self.who(agent) {
                     Some(who) => {
                         let full = full.to_string_lossy().into_owned();
-                        self.allow(&who, &Wants::Write(Some(full)))
+                        self.allow(&who, "", &Wants::Write(Some(full)))
                     }
                     None => Err("no task is running".to_string()),
                 };
                 drop(reply.send(allowed));
             }
+            RunEvent::Written { path } => self.left.written(&path),
             RunEvent::Routing { agent, reply } => {
                 if let Some(Who::Worker(id)) = self.who(agent)
                     && let Some(routing) = self.routing(&id)
@@ -525,7 +535,13 @@ impl Drive<'_> {
             activities,
             replies,
             permits,
+            done,
         } = live.adapter.read(line);
+        if let Who::Worker(id) = who {
+            for request in done {
+                self.left.done(id, &request);
+            }
+        }
         if !replies.is_empty() && !self.say(who, "a reply", |_| replies) {
             return;
         }
@@ -580,7 +596,7 @@ impl Drive<'_> {
     // claim holds is allowed, and is the task's from then on; anything else
     // is refused with why. The coordinator writes nothing.
     fn permit(&mut self, who: &Who, request: &str, wants: &Wants) {
-        let answer = self.allow(who, wants).err();
+        let answer = self.allow(who, request, wants).err();
         self.say(who, "an answer", |adapter| {
             adapter.permit(request, answer.as_deref())
         });
@@ -588,8 +604,10 @@ impl Drive<'_> {
 
     // Whether agent `who` may do what it `wants`: the project's file it
     // writes, now the task's, or why not, which shows as its step. The
-    // coordinator holds nothing, so it may write nothing.
-    fn allow(&mut self, who: &Who, wants: &Wants) -> Result<String, String> {
+    // coordinator holds nothing, so it may write nothing. A file something
+    // else changed since the prompt left it is noted, as the write is over
+    // that change. A write of the agent's own is let under `request`.
+    fn allow(&mut self, who: &Who, request: &str, wants: &Wants) -> Result<String, String> {
         let (folder, scope) = (&self.context.folder, &self.context.scope);
         let run = self.prompt.run_of(who).ok_or("no task is running")?;
         let allowed = permitted(wants, folder, run.claim(), scope);
@@ -597,7 +615,17 @@ impl Drive<'_> {
         // was the agent's to put back.
         if let (Ok(path), Who::Worker(id)) = (&allowed, who) {
             self.context.journal.let_write(id, path);
+            let began = self
+                .workers
+                .iter()
+                .find(|w| w.id == *id)
+                .and_then(|w| w.before.files.get(path))
+                .map(|entry| entry.hash().to_string());
+            if self.left.let_write(path, id, request, began.as_deref()) {
+                self.strayed(path);
+            }
         }
+        let run = self.prompt.run_of(who).ok_or("no task is running")?;
         run.fold(match &allowed {
             Ok(path) => Activity::Wrote(path.clone()),
             Err(why) => Activity::Step(format!("Refused: {why}")),
@@ -640,7 +668,13 @@ impl Drive<'_> {
             self.reopen(id, &ask.new_areas)
                 .map_err(|e| format!("the project could not be noted: {e}"))?;
         }
+        self.note_strayed();
         let granted = (self.context.grant)(id, ask);
+        self.left.settle(
+            granted
+                .iter()
+                .flat_map(|g| g.wrote.iter().map(String::as_str)),
+        );
         if granted.is_err()
             && let Err(e) = self.reopen(id, &[])
         {
@@ -712,14 +746,21 @@ impl Drive<'_> {
         }
     }
 
-    // End the prompt for having used its tokens.
+    // End the prompt for having used its tokens, or only the polish task
+    // when that is all that runs: what the plan's tasks did is done.
     fn budget(&mut self) {
         let limit = self.context.token_limit;
-        if !self.prompt.is_over() && limit.is_some_and(|limit| self.prompt.spent() >= limit) {
-            self.context.stopping.store(true, Ordering::Relaxed);
-            self.prompt.fail(BUDGET.to_string());
-            self.kill();
+        if self.prompt.is_over() || limit.is_none_or(|limit| self.prompt.spent() < limit) {
+            return;
         }
+        if let Some(run) = self.prompt.polishing() {
+            run.failed(BUDGET.to_string());
+            self.kill();
+            return;
+        }
+        self.context.stopping.store(true, Ordering::Relaxed);
+        self.prompt.fail(BUDGET.to_string());
+        self.kill();
     }
 
     // End every agent at once, after the line that ends a turn in progress
@@ -891,6 +932,7 @@ impl Drive<'_> {
             self.close(&Who::Coordinator);
             return;
         }
+        self.prompt.directed(plan.direction, plan.polish);
         self.prompt.take_tasks(plan.tasks);
         // Its work is done until a task fails, when a new one, capped by what
         // the workers left, plans again.
@@ -913,6 +955,14 @@ impl Drive<'_> {
             }
             if self.prompt.later().next().is_none() {
                 if self.workers.is_empty() {
+                    // The polish is extra, so it is left out sooner than it
+                    // ends the prompt for its tokens.
+                    let folder = &self.context.folder;
+                    if !self.short_of_tokens()
+                        && self.prompt.add_polish(|name| area::exists(folder, name))
+                    {
+                        continue;
+                    }
                     self.prompt.finished();
                     self.close(&Who::Coordinator);
                 }
@@ -1028,10 +1078,18 @@ impl Drive<'_> {
                 folders,
                 known: check(&folder).known(),
             },
+            strayed: BTreeSet::new(),
             waiting: false,
         });
-        let Granted { claim, wrote, .. } = (self.context.grant)(id, &task.ask())
-            .map_err(|why| format!("its claim was refused: {why}"))?;
+        self.note_strayed();
+        let granted = (self.context.grant)(id, &task.ask());
+        self.left.settle(
+            granted
+                .iter()
+                .flat_map(|g| g.wrote.iter().map(String::as_str)),
+        );
+        let Granted { claim, wrote, .. } =
+            granted.map_err(|why| format!("its claim was refused: {why}"))?;
         open.claim = claim.clone();
         open.wrote.clone_from(&wrote);
         if let Err(e) = self.context.journal.open(&open) {
@@ -1044,6 +1102,7 @@ impl Drive<'_> {
         self.keep_so_far();
         let message = brief::task(
             self.prompt.text(),
+            self.prompt.direction(),
             task,
             &claim,
             &self.prompt.earlier(),
@@ -1398,14 +1457,22 @@ impl Drive<'_> {
     // record, or put it back if the task failed, keep the prompt as it stands,
     // then go on.
     fn task_over(&mut self, id: &str) {
+        // What its agent last wrote is as it left it, unless something else
+        // changed that since.
+        self.left.over(id);
+        self.note_strayed();
         let at = self.workers.iter().position(|w| w.id == id);
         let worker = at.map(|at| self.workers.remove(at));
         self.checks.queue.retain(|queued| queued != id);
+        let strayed = worker
+            .as_ref()
+            .map_or_else(BTreeSet::new, |w| w.strayed.clone());
         // Whether the folder of areas was made while the task ran.
         let areas_made = worker
             .as_ref()
             .is_some_and(|w| !w.before.folders.contains(area::AREAS));
         let prompt_id = self.prompt.id().to_string();
+        let app = self.app_name();
         let Some(run) = self.prompt.worker(id) else {
             return;
         };
@@ -1418,6 +1485,18 @@ impl Drive<'_> {
         (self.context.release)(id);
         let state = run.state();
         let puts_back = state == State::Failed && !record.is_empty();
+        // Putting a file back would lose what something else changed in it
+        // while the task ran, so the task's changes stay. The application's
+        // file is put back whole only for a task that held it: otherwise
+        // only the lines of the task's areas come out of it, and what else
+        // changed in it stays.
+        let whole_app = app.as_ref().is_some_and(|app| run.claim().covers(app));
+        let edited: Vec<String> = record
+            .paths()
+            .filter(|path| strayed.contains(*path))
+            .filter(|path| whole_app || Some(*path) != app.as_deref())
+            .map(str::to_string)
+            .collect();
         let app_held = puts_back && self.app_held_beside(id);
         // What the prompt's other tasks wrote is theirs, not something else's.
         recorded
@@ -1431,6 +1510,10 @@ impl Drive<'_> {
         }
         let kept = Kept::of(&self.context, &prompt_id, &self.workers);
         let back = match self.prompt.worker(id) {
+            Some(run) if puts_back && !edited.is_empty() => {
+                kept.kept_back(record, run, UndoError::Changed(edited));
+                PutBack::default()
+            }
             Some(run) if puts_back => kept.put_back(
                 record,
                 run,
@@ -1458,6 +1541,7 @@ impl Drive<'_> {
             self.left_behind(id, &why, &names);
         }
         self.unmake();
+        self.left.settle([]);
         // With no task running, a file back as it was leaves the record.
         if self.workers.is_empty()
             && let Err(e) = self
@@ -1472,7 +1556,8 @@ impl Drive<'_> {
             self.close(&Who::Coordinator);
             return;
         }
-        if state != State::Done {
+        // A polish task that failed is put back and left at that.
+        if state != State::Done && !self.prompt.is_polish(id) {
             self.replan = true;
         }
         // Another task's check may have waited on this one.
@@ -1503,12 +1588,32 @@ impl Drive<'_> {
         let pending: Vec<Task> = self.prompt.later().cloned().collect();
         let message = brief::failed(&brief::Replan {
             request: self.prompt.text(),
+            direction: self.prompt.direction(),
+            polish: self.prompt.polish_wanted(),
             heard: self.prompt.answers(),
             earlier: &self.prompt.earlier(),
             failures: self.prompt.failures(),
             pending: &pending,
         });
         self.start_coordinator(&message);
+    }
+
+    // Note each file something else changed since the prompt left it, before
+    // the server writes for the prompt again.
+    fn note_strayed(&mut self) {
+        for path in self.left.strayed() {
+            self.strayed(&path);
+        }
+    }
+
+    // Something else changed the file at `path` since the prompt left it:
+    // noted for the prompt's undo, and for each task running, which is not
+    // put back over it should it fail.
+    fn strayed(&mut self, path: &str) {
+        self.context.journal.stray(self.prompt.id(), path);
+        for worker in &mut self.workers {
+            worker.strayed.insert(path.to_string());
+        }
     }
 
     // Keep the prompt as it stands, so a server that ends before it does
@@ -2064,6 +2169,8 @@ done
         app: Option<String>,
         // What that application was started with, when for the prompt.
         started: Option<String>,
+        // Whether the plan asks for a polish task.
+        polish: bool,
     }
 
     #[cfg(unix)]
@@ -2167,6 +2274,7 @@ done
                 provider: "claude",
                 app: None,
                 started: None,
+                polish: false,
             }
         }
 
@@ -2277,6 +2385,8 @@ done
                     })
                     .collect(),
                 answer: None,
+                polish: self.polish,
+                ..Plan::default()
             };
             let (sender, events) = channel();
             sender
@@ -2481,6 +2591,118 @@ done
             .undo("1", &fixture.folder)
             .unwrap();
         assert!(fixture.untouched());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_plan_that_asks_for_it_ends_with_a_polish_task_holding_the_others_areas() {
+        let fixture = Fixture {
+            polish: true,
+            ..Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#)
+        };
+        let view = fixture.run(&["market", "lamps"]);
+        assert_eq!(view.state, State::Done, "{:?}", view.error);
+        assert_eq!(states(&view), [State::Done; 3]);
+        let polish = &view.tasks[2];
+        assert_eq!(
+            (polish.id.as_str(), polish.title.as_str()),
+            ("1.3", "Polish")
+        );
+        assert!(polish.polish);
+        let held: Vec<&str> = polish.claim.areas.iter().map(String::as_str).collect();
+        assert_eq!(held, ["lamps", "market"]);
+        // It ran once the others had ended, and wrote where they had.
+        assert_eq!(
+            fixture.noted(ORDER).lines().collect::<Vec<_>>()[4..],
+            ["start market", "end market"]
+        );
+        assert_eq!(fixture.noted(COORDINATORS).lines().count(), 1);
+        Journal::at(fixture.store.join("journal"))
+            .undo("1", &fixture.folder)
+            .unwrap();
+        assert!(fixture.untouched());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_changed_between_two_tasks_that_wrote_it_is_not_undone() {
+        let fixture = Fixture {
+            polish: true,
+            ..Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#)
+        };
+        // Each worker that starts once the market is written adds a line to
+        // it, as the user saving it would, which the polish task writes over.
+        let program = fixture.store.join("work/agent.sh");
+        let mine = r#"["PointLight",{"$id":"market.mine"}]"#;
+        let script = fs::read_to_string(&program).unwrap().replacen(
+            "read brief\n",
+            &format!(
+                "read brief\n[ -s areas/market/market.jsonl ] && echo '{mine}' >> areas/market/market.jsonl\n"
+            ),
+            1,
+        );
+        fs::write(&program, script).unwrap();
+        let view = fixture.run(&["market", "lamps"]);
+        assert_eq!(view.state, State::Done, "{:?}", view.error);
+        assert_eq!(states(&view), [State::Done; 3]);
+        let journal = Journal::at(fixture.store.join("journal"));
+        let market = "areas/market/market.jsonl".to_string();
+        assert_eq!(
+            journal.undo("1", &fixture.folder),
+            Err(UndoError::Changed(vec![market]))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_polish_task_that_fails_or_runs_out_of_tokens_leaves_the_prompt_done() {
+        // Its cook fails, and each cook after it.
+        let cooks = std::sync::atomic::AtomicU32::new(0);
+        let fixture = Fixture {
+            polish: true,
+            cook: Arc::new(move |_, _| {
+                if cooks.fetch_add(1, Ordering::Relaxed) < 2 {
+                    Ok(())
+                } else {
+                    Err(CookFailed::Broken("the polish broke it".into()))
+                }
+            }),
+            ..Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#)
+        };
+        let view = fixture.run(&["market", "lamps"]);
+        assert_eq!(view.state, State::Done, "{:?}", view.error);
+        assert_eq!(states(&view), [State::Done, State::Done, State::Failed]);
+        let why = view.tasks[2].error.as_deref().unwrap_or_default();
+        assert!(why.contains("the polish broke it"), "{why}");
+        assert!(
+            view.summary
+                .is_some_and(|summary| !summary.contains("Polish"))
+        );
+        // No coordinator planned around it.
+        assert_eq!(fixture.noted(COORDINATORS).lines().count(), 1);
+
+        // Too few tokens are left to start one: the prompt is done without it.
+        let fixture = Fixture {
+            polish: true,
+            token_limit: Some(11_000),
+            ..Fixture::new(r#"["PointLight",{"$id":"AREA.lamp"}]"#)
+        };
+        let view = fixture.run(&["market"]);
+        assert_eq!(view.state, State::Done, "{:?}", view.error);
+        assert_eq!(states(&view), [State::Done]);
+
+        // The limit is reached while it runs: it alone ends.
+        let fixture = Fixture {
+            polish: true,
+            token_limit: Some(22_500),
+            ..Fixture::spending(r#"["PointLight",{"$id":"AREA.lamp"}]"#, 11_000)
+        };
+        let view = fixture.run(&["market"]);
+        assert_eq!(view.state, State::Done, "{:?}", view.error);
+        assert_eq!(states(&view), [State::Done, State::Failed]);
+        assert_eq!(view.tasks[1].error.as_deref(), Some(BUDGET));
+        // What the prompt says of the project is from the task a check ran on.
+        assert!(view.tasks[0].checked && !view.tasks[1].checked);
     }
 
     #[cfg(unix)]
@@ -2692,6 +2914,31 @@ done
             .undo("1", &fixture.folder)
             .unwrap();
         assert!(fixture.untouched());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_tasks_area_leaves_an_applications_file_changed_while_it_ran() {
+        let fixture = Fixture::new(r#"["NotARealAssetType",{}]"#);
+        // The worker adds a line to the application's file as it starts, as
+        // the user saving it would.
+        let program = fixture.store.join("work/agent.sh");
+        let mine = r#"["PointLight",{"$id":"mine"}]"#;
+        let script = fs::read_to_string(&program).unwrap().replacen(
+            "read brief\n",
+            &format!("read brief\necho '{mine}' >> app.jsonl\n"),
+            1,
+        );
+        fs::write(&program, script).unwrap();
+        let view = fixture.run(&["market"]);
+        assert_eq!(states(&view), [State::Failed]);
+        let error = view.tasks[0].error.as_deref().unwrap();
+        assert!(error.ends_with("; its changes were put back"), "{error}");
+        assert_eq!(
+            fs::read_to_string(fixture.folder.join("app.jsonl")).unwrap(),
+            format!("{APP}{mine}\n")
+        );
+        assert!(!fixture.folder.join("areas/market").exists());
     }
 
     #[cfg(unix)]
