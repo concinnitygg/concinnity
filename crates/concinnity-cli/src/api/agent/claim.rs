@@ -300,8 +300,8 @@ pub(super) fn permitted(
     }
     if !scope.allows(&path) {
         return Err(format!(
-            "{path} is not a file an agent may write: only `.jsonl` files and the story \
-             files the application names"
+            "{path} is not a file an agent may write: only `.jsonl` files, `.hlsl` \
+             shaders and the story files the application names"
         ));
     }
     if claim.covers(&path) {
@@ -383,8 +383,8 @@ pub(super) fn wanted(folder: &Path, ask: &Ask, scope: &Scope) -> Result<Claim, S
         }
         if !scope.allows(&file) {
             return Err(format!(
-                "{file} is not a file an agent may write: only `.jsonl` files and the \
-                 story files the application names"
+                "{file} is not a file an agent may write: only `.jsonl` files, `.hlsl` \
+                 shaders and the story files the application names"
             ));
         }
         claim.files.insert(file);

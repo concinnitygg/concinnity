@@ -96,6 +96,7 @@ mod tests {
         Shader {
             fragment: fragment.to_string(),
             vertex: vertex.map(str::to_string),
+            params: Vec::new(),
             locator: None,
         }
     }

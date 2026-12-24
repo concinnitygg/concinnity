@@ -137,6 +137,7 @@ impl WorldBuilder {
                 path: "shaders/wall.hlsl".into(),
                 text: "float4 shade(VertexOut v, GpuObjectData od) { return 1.0; }".into(),
             },
+            params: Vec::new(),
             programs: entries
                 .iter()
                 .map(|e| CompiledProgram {

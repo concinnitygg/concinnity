@@ -170,11 +170,7 @@ mod walk {
 
 // The candidate closest to `key` by edit distance, when it is within a third
 // of the key's length (at least one edit). The first wins a tie.
-#[cfg_attr(
-    all(not(feature = "schema"), not(test)),
-    expect(dead_code, reason = "only the schema walk suggests a name")
-)]
-fn closest<'a>(key: &str, candidates: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+pub(crate) fn closest<'a>(key: &str, candidates: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     let limit = (key.chars().count() / 3).max(1);
     candidates
         .map(|c| (levenshtein(key, c), c))
@@ -184,10 +180,6 @@ fn closest<'a>(key: &str, candidates: impl Iterator<Item = &'a str>) -> Option<&
 }
 
 // The edits (insert, delete, substitute) that turn `a` into `b`.
-#[cfg_attr(
-    all(not(feature = "schema"), not(test)),
-    expect(dead_code, reason = "only the schema walk suggests a name")
-)]
 fn levenshtein(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();

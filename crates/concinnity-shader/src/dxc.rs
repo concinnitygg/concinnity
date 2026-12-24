@@ -175,6 +175,30 @@ pub(crate) fn compile(
     )
 }
 
+/// The syntax tree of `src_name` compiled with `args`, one node a line, less
+/// any warnings.
+pub(crate) fn ast_dump(
+    dxc: &Path,
+    scratch: &Path,
+    src_name: &str,
+    args: &[String],
+) -> Result<String, String> {
+    let output = Command::new(dxc)
+        .current_dir(scratch)
+        .arg(src_name)
+        .args(args)
+        .arg("-ast-dump")
+        .output()
+        .map_err(|e| format!("hlsl: dxc failed to launch for {src_name}: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "hlsl: dxc failed for {src_name}:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 /// Preprocess `src_name` into `out_name`, which is the text every later step
 /// reads: a declaration behind an inactive `#if` is not a declaration.
 pub(crate) fn preprocess(

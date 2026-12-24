@@ -418,7 +418,7 @@ pub mod bake {
     //!         ..Default::default()
     //!     };
     //!     let mesh = world.add_mesh(bake::procedural_mesh(mesh)?)?;
-    //!     let stone = world.add_material(bake::Material::default());
+    //!     let stone = world.add_material(bake::Material::default())?;
     //!
     //!     world.add_component(Prop {
     //!         mesh: Some(mesh),
@@ -452,7 +452,7 @@ pub mod bake {
     /// The `cook` module carries these same types under its own namespace,
     /// along with the ones that need an importer.
     pub use concinnity_engine::components::cook::{
-        Camera3D, CameraTrack, EnvironmentMap, Font, Material, Mesh, VertexData,
+        Camera3D, CameraTrack, EnvironmentMap, Font, Material, MaterialParams, Mesh, VertexData,
     };
 
     pub use concinnity_engine::bake::payload::{

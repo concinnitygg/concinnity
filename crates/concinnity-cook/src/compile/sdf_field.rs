@@ -40,11 +40,12 @@ pub struct CompiledField {
 ///
 /// # Errors
 ///
-/// Returns an error if an entry fails to compile. The error names the volume
-/// and the entries and carries the compiler's own diagnostics: a field with a
-/// syntax error, or one missing a function the template calls, has to fail the
-/// build here, where the message can point at it, rather than at a renderer's
-/// init on someone else's machine.
+/// Returns an error if the field names another file or declares what would need
+/// a binding, or an entry fails to compile. The error names the volume and the
+/// entries and carries the compiler's own diagnostics: a
+/// field with a syntax error, or one missing a function the template calls, has
+/// to fail the build here, where the message can point at it, rather than at a
+/// renderer's init on someone else's machine.
 pub fn compile_sdf_field(
     name: &str,
     field: SourceFile<'_>,
@@ -53,12 +54,24 @@ pub fn compile_sdf_field(
     cast_shadows: bool,
 ) -> Result<CompiledField, ProgramError> {
     let owner = format!("SdfVolume '{name}'");
-    let sources: Vec<(Family, String)> = raymarch::families(volumetric, cast_shadows)
-        .map(|family| (family, raymarch::source(family, platform, field)))
+    program::check_authored(&owner, [field])?;
+    let marked = program::marked(field, 0);
+    let marked = SourceFile {
+        text: &marked,
+        ..field
+    };
+    let sources: Vec<(Family, String, String)> = raymarch::families(volumetric, cast_shadows)
+        .map(|family| {
+            (
+                family,
+                raymarch::source(family, platform, field),
+                raymarch::source(family, platform, marked),
+            )
+        })
         .collect();
     let jobs: Vec<program::Job<'_>> = sources
         .iter()
-        .flat_map(|(family, source)| {
+        .flat_map(|(family, source, marked)| {
             raymarch::ALL
                 .iter()
                 .filter(move |p| p.family == *family)
@@ -66,11 +79,18 @@ pub fn compile_sdf_field(
                     file: raymarch::FILE,
                     entry: p.entry,
                     source,
+                    marked,
                 })
         })
         .collect();
-    let compiled =
-        program::compile_all(&owner, &format!("sdf-{name}"), &jobs, platform, field_hint)?;
+    let compiled = program::compile_all(
+        &owner,
+        &format!("sdf-{name}"),
+        &jobs,
+        platform,
+        &program::FIELD_ADVICE,
+        field_hint,
+    )?;
     Ok(CompiledField {
         programs: SdfPrograms {
             field: ShaderSource {

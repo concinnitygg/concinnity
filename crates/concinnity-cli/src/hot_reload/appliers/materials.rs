@@ -5,7 +5,7 @@
 
 use concinnity_cook::authoring::registry::RegisteredType;
 use concinnity_cook::authoring::world::WorldJsonlAsset;
-use concinnity_engine::components::{Material, MeshRenderer};
+use concinnity_engine::components::{Material, MaterialParams, MeshRenderer};
 use concinnity_engine::ecs::{Entity, MaterialHandle, World};
 use concinnity_engine::render::live_preview::{draw, material};
 use concinnity_engine::resource::MaterialTable;
@@ -17,9 +17,9 @@ pub(super) fn apply(edit: &mut Edit<'_>) -> Result<(), String> {
         .ok_or("the saved world did not load it")?;
     let new = decoded(edit.built, handle).ok_or("the saved world did not load it")?;
     let old = decoded(edit.world, handle).ok_or("the running world did not load it")?;
-    let params = new.params.map(f32::to_bits) != old.params.map(f32::to_bits);
+    let params = new.params.slots().map(f32::to_bits) != old.params.slots().map(f32::to_bits);
     if !drawn_fields_differ(&old, &new) {
-        return if !params || material::apply_params(edit.world, edit.live_id, new.params) {
+        return if !params || material::apply_params(edit.world, edit.live_id, new.params.slots()) {
             Ok(())
         } else {
             Err("the renderer cannot rewrite its parameters".to_string())
@@ -64,7 +64,7 @@ pub(super) fn apply(edit: &mut Edit<'_>) -> Result<(), String> {
             return Err("the renderer did not rewrite a draw of it".to_string());
         }
     }
-    if params && !material::apply_params(edit.world, edit.live_id, new.params) {
+    if params && !material::apply_params(edit.world, edit.live_id, new.params.slots()) {
         return Err("the renderer cannot rewrite its parameters".to_string());
     }
     Ok(())
@@ -99,7 +99,7 @@ fn decoded(world: &World, handle: MaterialHandle) -> Option<Material> {
 fn drawn_fields_differ(old: &Material, new: &Material) -> bool {
     let without_params = |m: &Material| {
         let mut m = m.clone();
-        m.params = Default::default();
+        m.params = MaterialParams::default();
         serde_json::to_value(m).ok()
     };
     without_params(old) != without_params(new)
@@ -167,7 +167,7 @@ mod tests {
     fn the_shader_parameters_are_not_baked_into_draws() {
         let old = Material::default();
         let mut new = old.clone();
-        new.params[0] = 2.0;
+        new.params = MaterialParams::Slots([2.0; 8]);
         assert!(!drawn_fields_differ(&old, &new));
         new.roughness = 0.9;
         assert!(drawn_fields_differ(&old, &new));

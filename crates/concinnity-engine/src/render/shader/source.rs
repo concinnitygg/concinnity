@@ -163,6 +163,7 @@ pub const FRAGMENTS: &[(&str, &str)] = &[
     // The two hooks a world Shader defines, with the engine's own shading as
     // the default. A world compile passes its files as caller splices for the
     // same markers, which take precedence over these rows.
+    ("{SURFACE_PARAMS}", "surface_params_default.hlsl"),
     ("{SURFACE_VERTEX}", "surface_vertex_default.hlsl"),
     ("{SURFACE_FRAGMENT}", "surface_fragment_default.hlsl"),
 ];

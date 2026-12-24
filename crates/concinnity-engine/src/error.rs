@@ -148,6 +148,14 @@ pub enum WorldError {
     #[error(transparent)]
     AssetIds(#[from] AssetIdsExhausted),
 
+    /// A material built in code gives its Shader numbers by name, which only
+    /// the cook can place.
+    #[error(
+        "a Material added in code cannot name its `params`; give them as `MaterialParams::Slots`, \
+         in the order the Shader lists them"
+    )]
+    NamedMaterialParams,
+
     /// A baked record did not reconstruct.
     #[error(transparent)]
     Asset(#[from] AssetError),

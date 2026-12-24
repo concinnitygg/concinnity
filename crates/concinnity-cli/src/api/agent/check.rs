@@ -276,8 +276,10 @@ pub(super) fn verify(
 }
 
 // The task of `others` with an area whose ids `error` names: an id in an
-// area starts with the area's name and a dot.
+// area starts with the area's name and a dot. Only the first line names an
+// asset; those under it may quote a shader, where `lamps.x` is no id.
 fn named_in<'a>(others: &'a [Other], error: &str) -> Option<&'a Other> {
+    let error = error.lines().next().unwrap_or_default();
     others.iter().find(|other| {
         other.claim.areas.iter().any(|area| {
             error.match_indices(&format!("{area}.")).any(|(at, _)| {
@@ -360,15 +362,43 @@ pub(super) fn cook(
         })?;
         if exit != Exit::Code(0) {
             let stderr = stderr.join().unwrap_or_default();
-            let why = stderr
-                .lines()
-                .rev()
-                .find_map(|line| line.strip_prefix("Error: "))
-                .unwrap_or("it failed with no reason given");
-            return Err(CookFailed::Broken(format!("{}: {}", app.name, why.trim())));
+            let why =
+                reason(&stderr).unwrap_or_else(|| "it failed with no reason given".to_string());
+            return Err(CookFailed::Broken(format!("{}: {why}", app.name)));
         }
     }
     Ok(())
+}
+
+// The most of a cook's error an agent is sent, in bytes.
+const REASON: usize = 4000;
+
+// Why a cook that printed `stderr` failed: its error, which comes last, with
+// the lines under it, such as where in a shader the compiler stopped.
+fn reason(stderr: &str) -> Option<String> {
+    const LABEL: &str = "Error: ";
+    let start = stderr
+        .rmatch_indices(LABEL)
+        .map(|(at, _)| at)
+        .find(|&at| at == 0 || stderr[..at].ends_with('\n'))?;
+    let why = stderr[start + LABEL.len()..].trim();
+    if why.len() <= REASON {
+        return Some(why.to_string());
+    }
+    let mut kept = String::new();
+    for line in why.lines() {
+        if kept.len() + line.len() > REASON {
+            break;
+        }
+        kept.push_str(line);
+        kept.push('\n');
+    }
+    if kept.is_empty() {
+        kept.extend(why.chars().take(REASON / 4));
+        kept.push('\n');
+    }
+    kept.push_str("(the rest is left out)");
+    Some(kept)
 }
 
 #[cfg(test)]
@@ -509,6 +539,8 @@ mod tests {
         assert_eq!(named("mesh for 'lamps.post' not found"), Some("7.2".into()));
         assert_eq!(named("streetlamps.post is missing"), None, "a longer name");
         assert_eq!(named("market.stall is missing"), None);
+        let quoted = "Shader 'market.neon': compiling 'f':\nneon.hlsl:3:1: error: lamps.x";
+        assert_eq!(named(quoted), None, "a shader's own line names no id");
     }
 
     #[test]
@@ -569,6 +601,32 @@ mod tests {
                 .iter()
                 .any(|p| p.text.contains("must start with 'market.'"))
         );
+    }
+
+    // A shader's error says where it is under its first line, and what the
+    // cook printed before its error is left out.
+    #[test]
+    fn a_cooks_error_is_kept_whole() {
+        let stderr = "Building app.jsonl\nError: not this\nFailed after 1ms\n\
+                      Error: Shader 'market.neon': compiling 'f':\n\
+                      areas/market/neon.hlsl:3:12: error: undeclared 'glow'\n    glow;\n";
+        assert_eq!(
+            reason(stderr).unwrap(),
+            "Shader 'market.neon': compiling 'f':\n\
+             areas/market/neon.hlsl:3:12: error: undeclared 'glow'\n    glow;"
+        );
+        assert_eq!(reason("Failed after 1ms\nan Error: inside a line\n"), None);
+    }
+
+    #[test]
+    fn a_long_error_ends_at_a_line_and_says_so() {
+        let long = format!("Error: first\n{}", "a line\n".repeat(REASON));
+        let kept = reason(&long).unwrap();
+        assert!(kept.starts_with("first\na line\n"));
+        assert!(kept.ends_with("\na line\n(the rest is left out)"));
+        assert!(kept.len() < REASON + 50);
+        let one = reason(&format!("Error: {}", "x".repeat(2 * REASON))).unwrap();
+        assert!(one.starts_with("xxx") && one.len() < REASON);
     }
 
     #[test]

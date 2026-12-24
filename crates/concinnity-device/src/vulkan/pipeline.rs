@@ -635,6 +635,7 @@ mod tests {
                 text: "float4 shade(VertexOut v, GpuObjectData od) { return (float4)(1.0); }"
                     .to_string(),
             },
+            params: Vec::new(),
             programs: Vec::new(),
         };
         let compiled: Vec<Vec<u8>> = concinnity_engine::render::shader::programs::surface::ALL

@@ -634,8 +634,7 @@ fn an_added_material_is_loaded_past_the_running_ones() {
     let tree = concinnity_testing::TempTree::new();
     let path = tree.path().join("world.jsonl");
     let steel = json!(["Material", {"$id": "steel", "roughness": 0.4}]);
-    let glass =
-        json!(["Material", {"$id": "glass", "roughness": 0.1, "params": [1, 2, 0, 0, 0, 0, 0, 0]}]);
+    let glass = json!(["Material", {"$id": "glass", "roughness": 0.1}]);
     let glassy = json!(["Prop", {"mesh": "box", "material": "glass", "position": [2.0, 0.0, 0.0]}]);
     write(&path, &[steel.clone(), box_mesh(), prop_at(1.0)]);
     let (mut world, mut reload, _) = running_with_renderer(&path);
@@ -655,7 +654,7 @@ fn an_added_material_is_loaded_past_the_running_ones() {
     let calls = replayed(&mut world);
     assert!(calls.iter().any(|c| matches!(
         c,
-        Call::SetMaterialParams { row, params } if *row as usize == loaded + 1 && params[1].to_bits() == 2.0_f32.to_bits()
+        Call::SetMaterialParams { row, .. } if *row as usize == loaded + 1
     )));
     assert!(
         calls

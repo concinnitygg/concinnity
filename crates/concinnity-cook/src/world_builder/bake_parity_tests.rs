@@ -78,7 +78,7 @@ fn raw_world() -> World {
     let mesh = cube_mesh();
     let payload = payload::procedural_mesh(mesh).expect("the box bakes");
     let mesh = world.add_mesh(payload).expect("the first mint");
-    let material = world.add_material(cube_material());
+    let material = world.add_material(cube_material()).expect("slots");
     world.add_component(Prop {
         mesh: Some(mesh),
         material: Some(material),

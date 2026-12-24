@@ -2187,8 +2187,18 @@ main-pass entries call:
 
 The cook splices the hooks into the engine templates under line directives and
 compiles every entry the target backend consumes into the world, so diagnostics
-name the author's file and line. Each world shader gets its own cull bucket and
-pipeline; shadow and depth-only passes do not run the shade hook.
+name the author's file and line. Before compiling, it refuses a file that has an
+`#include` or that declares anything a renderer would have to bind (a constant
+buffer, a texture, a buffer or a plain global), so a shader reads nothing
+outside the files the asset names and fails the same way for every backend.
+Each world shader gets its own cull bucket and pipeline; shadow and depth-only
+passes do not run the shade hook.
+
+A `Shader` lists up to eight names in `params`, and a `Material` gives each a
+number by name. The cook turns the names into slots of the material's row in the
+parameter table, and splices in a `params` struct that each entry point fills
+from that row, so both hooks read `params.<name>`. A name the shader does not
+list fails the build.
 
 `SdfVolume` fields are compiled the same way, defining a distance function and
 shading (surface mode) or a density sample (volumetric mode), with up to 32

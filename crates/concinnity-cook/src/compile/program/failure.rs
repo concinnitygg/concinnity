@@ -49,7 +49,8 @@ pub struct EntryFailure {
 pub struct CompileFailure {
     /// The asset, as a message names it (`Shader 'water'`).
     pub owner: String,
-    /// Each rejected entry, in job order.
+    /// Each rejected entry, in job order. Empty when a file was refused before
+    /// the compiler ran.
     pub failures: Vec<EntryFailure>,
     /// Every located error and warning across the failures, each once, in the
     /// order first reported. Several entries compile one authored file, so the
@@ -83,6 +84,17 @@ impl CompileFailure {
         }
     }
 
+    /// The failure for files refused before the compiler ran, for the errors
+    /// `diagnostics`.
+    pub(super) fn refused(owner: &str, diagnostics: Vec<Diagnostic>) -> Self {
+        Self {
+            owner: owner.to_string(),
+            failures: Vec::new(),
+            diagnostics,
+            hint: "",
+        }
+    }
+
     /// The errors among [`diagnostics`](Self::diagnostics).
     pub fn errors(&self) -> impl Iterator<Item = &Diagnostic> {
         self.diagnostics
@@ -93,9 +105,9 @@ impl CompileFailure {
 
 impl fmt::Display for CompileFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: compiling ", self.owner)?;
+        f.write_str(&self.owner)?;
         for (i, failure) in self.failures.iter().enumerate() {
-            let sep = if i == 0 { "" } else { ", " };
+            let sep = if i == 0 { ": compiling " } else { ", " };
             write!(f, "{sep}'{}'", failure.entry)?;
         }
         f.write_str(":")?;

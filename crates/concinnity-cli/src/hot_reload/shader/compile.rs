@@ -17,6 +17,8 @@ pub(in crate::hot_reload) type CompileResult = Result<CompiledShader, ReloadFail
 pub(in crate::hot_reload) struct ShaderTexts {
     pub vertex: Option<ShaderSource>,
     pub fragment: ShaderSource,
+    // The Shader's `params`, as the world the app loaded lists them.
+    pub params: Vec<String>,
 }
 
 impl ShaderTexts {
@@ -39,6 +41,7 @@ impl ShaderTexts {
             vertex: read(ShaderStage::Vertex)?,
             fragment: read(ShaderStage::Fragment)?
                 .ok_or_else(|| "the Shader declares no fragment file".to_string())?,
+            params: entry.params.clone(),
         })
     }
 
@@ -46,6 +49,7 @@ impl ShaderTexts {
         Sources {
             vertex: self.vertex.as_ref().map(ShaderSource::as_file),
             fragment: self.fragment.as_file(),
+            params: &self.params,
         }
     }
 }

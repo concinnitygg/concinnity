@@ -30,6 +30,8 @@ pub struct ShaderSourceEntry {
     pub name: String,
     /// The shader bucket its pipeline occupies; 0 is the world default.
     pub bucket: u32,
+    /// The Shader's `params`.
+    pub params: Vec<String>,
     /// The Shader's files, the fragment always among them.
     pub files: Vec<ShaderFile>,
 }
@@ -79,6 +81,7 @@ impl ShaderSourceMap {
                     id,
                     name: name_of(id).unwrap_or_else(|| format!("shader bucket {bucket}")),
                     bucket: u32::saturating_from(bucket),
+                    params: shader.params.clone(),
                     files,
                 })
             })
@@ -121,6 +124,7 @@ mod tests {
         Shader {
             fragment: fragment.to_string(),
             vertex: vertex.map(str::to_string),
+            params: Vec::new(),
             locator: None,
         }
     }

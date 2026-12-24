@@ -20,6 +20,7 @@ fn programs(name: &str) -> ShaderPrograms {
             path: "shaders/wall.hlsl".into(),
             text: "float4 shade(VertexOut v, GpuObjectData od) { return 1.0; }".into(),
         },
+        params: Vec::new(),
         programs: vec![CompiledProgram {
             entry: "fragment_main_bindless".into(),
             source_digest: 1,

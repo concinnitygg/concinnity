@@ -79,6 +79,13 @@ Read the page for a type before writing its entry, and never guess a field name.
 Game logic is `Behavior` assets: an event, then nodes that read expressions.
 Read the pages `BehaviorSource`, `BehaviorNode` and `BehaviorExpr` before
 writing one, and `InputKey` for key names.
+
+A look no `Material` gives, such as glowing, rippling or patterned surfaces,
+is a `Shader` asset and an `.hlsl` file. Read the page `Shader` before writing
+one, and keep the file beside the area's `.jsonl`. The file holds functions,
+structs and `static const` values only. Name the numbers it takes in the
+`Shader`'s `params`, set each by name in a `Material`'s `params`, and read it as
+`params.name`.
 {end}
 
 ## Workflow
@@ -174,7 +181,8 @@ a few short choices, then end your turn. The answer comes as the next message.
   with the MCP tools, unless the user asks you to look at the running
   application. A run keeps its window open until the user closes it.
 {web}
-- Write only `.jsonl` files and the story `.md` files the application names.
+- Write only `.jsonl` files, `.hlsl` shaders and the story `.md` files the
+  application names.
   Never write any other file in the folder; read anything in it.
 {end}
 - Write the entries yourself. Do not generate them with scripts or make test

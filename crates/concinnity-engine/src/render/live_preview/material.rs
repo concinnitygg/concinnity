@@ -11,7 +11,7 @@ use core::fmt;
 
 use concinnity_core::math::SaturatingFrom;
 
-use crate::components::Material;
+use crate::components::{Material, MaterialParams};
 use crate::ecs::asset_id::AssetId;
 use crate::ecs::{MaterialHandle, World};
 use crate::gfx::render_types::MATERIAL_PARAM_COUNT;
@@ -42,7 +42,7 @@ pub fn apply_params(world: &mut World, name: AssetId, params: [f32; MATERIAL_PAR
         .and_then(|table| table.0.get_mut(handle.index()))
         && let Ok(mut mat) = postcard::from_bytes::<Material>(&entry.data_bytes)
     {
-        mat.params = params;
+        mat.params = MaterialParams::Slots(params);
         if let Ok(bytes) = postcard::to_allocvec(&mat) {
             entry.data_bytes = bytes;
         }
@@ -128,7 +128,7 @@ pub fn add(
     if let Some(names) = world.resource_mut::<MaterialNames>() {
         names.0.push(name.0);
     }
-    let params = material.params;
+    let params = material.params.slots();
     with_ops(world, |ops| {
         ops.record(move |backend| backend.set_material_params(row, params));
     });
@@ -180,13 +180,13 @@ mod tests {
         let mut f = Fixture::new(world());
         f.world.insert_resource(MaterialParamRows(4));
         let glass = Material {
-            params: PARAMS,
+            params: MaterialParams::Slots(PARAMS),
             ..Default::default()
         };
         let handle = add(&mut f.world, AssetId(30), baked(&glass)).expect("a row is left");
         assert_eq!(handle, MaterialHandle::new(2));
         assert_eq!(material_handle(&f.world, AssetId(30)), Some(handle));
-        assert_eq!(decoded(&f.world, 2).params, PARAMS);
+        assert_eq!(decoded(&f.world, 2).params.slots(), PARAMS);
         assert_eq!(
             f.replay(),
             vec![Call::SetMaterialParams {
@@ -247,9 +247,12 @@ mod tests {
         let mut f = Fixture::new(world());
         assert!(apply_params(&mut f.world, AssetId(10), PARAMS));
         let mat = decoded(&f.world, 0);
-        assert_eq!(mat.params, PARAMS);
+        assert_eq!(mat.params.slots(), PARAMS);
         assert_eq!(mat.roughness, 0.25);
-        assert_eq!(decoded(&f.world, 1).params, [0.0; MATERIAL_PARAM_COUNT]);
+        assert_eq!(
+            decoded(&f.world, 1).params.slots(),
+            [0.0; MATERIAL_PARAM_COUNT]
+        );
     }
 
     #[test]
@@ -257,7 +260,10 @@ mod tests {
         let mut world = world();
         assert!(!is_available(&world));
         assert!(!apply_params(&mut world, AssetId(10), PARAMS));
-        assert_eq!(decoded(&world, 0).params, [0.0; MATERIAL_PARAM_COUNT]);
+        assert_eq!(
+            decoded(&world, 0).params.slots(),
+            [0.0; MATERIAL_PARAM_COUNT]
+        );
     }
 
     #[test]

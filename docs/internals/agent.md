@@ -211,8 +211,8 @@ Every write a worker makes is asked of the server first. Claude runs with
 `Edit` comes out as a permission request with its path, and the runner answers
 it. The server's own `write` and `edit` ask the runner the same way before they
 write. A write is allowed only when `scope` allows the file (a `.jsonl` file,
-or a story `.md` an application names, in the assets folder and never a hidden
-entry) and the task's claim covers it. A refusal says why
+an `.hlsl` shader, or a story `.md` an application names, in the assets folder
+and never a hidden entry) and the task's claim covers it. A refusal says why
 and names `claim`, and shows as a step. The coordinator is refused every write.
 Reads in the assets folder never ask. Claude Code itself refuses one outside it,
 which shows as skipped, as nothing is lost by it.
@@ -281,11 +281,12 @@ can cook, so each ends as clean without a cook.
 
 After a clean check, and only while nothing is left `elsewhere`, the server
 cooks each application with a child `cn cook`, using the cook's payload cache.
-A cook error carries no file, so it goes back to the worker that just wrote,
-within the same retries, unless it names an id of an area another running task
-holds (`<area>.`), when it goes to that task. A cook ends with Stop or after 15 minutes, which fails
-the task. Cooking after each task is what lets a cook error reach the worker
-that caused it.
+A cook error carries no file of its own, though a shader's names the shader's
+file and line, so it goes back whole to the worker that just wrote, within the
+same retries, unless it names an id of an area another running task holds
+(`<area>.`), when it goes to that task. A cook ends with Stop or after 15
+minutes, which fails the task. Cooking after each task is what lets a cook error
+reach the worker that caused it.
 
 ## When a task fails
 

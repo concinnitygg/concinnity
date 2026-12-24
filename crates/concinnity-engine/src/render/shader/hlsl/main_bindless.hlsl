@@ -5,8 +5,8 @@
 // instance-id builtin.
 //
 // A world Shader compiles from this same file with its hooks spliced at
-// SURFACE_VERTEX / SURFACE_FRAGMENT, so it lands on these slots by
-// construction and never names one.
+// SURFACE_VERTEX / SURFACE_FRAGMENT and its parameters at SURFACE_PARAMS, so it
+// lands on these slots by construction and never names one.
 //
 // Under SURFACE_PREPASS the same text compiles the G-buffer pre-pass instead:
 // the world's vertex hook positions the surface, and the fragment writes the
@@ -18,18 +18,11 @@
 
 {MAIN_RESOURCES}
 
-// The parameter table row of the draw being shaded. Each entry point sets it
-// before calling a hook, so `material_param` reads the right material from
-// either hook without a parameter of its own.
-static uint surface_params_row;
-
-// Parameter `index` (0-7) of the material the surface being drawn uses; 0
-// for a surface drawn without a material.
-float material_param(uint index)
-{
-    uint i = min(index, 7u);
-    return MATERIAL_PARAMS[surface_params_row].values[i >> 2][i & 3u];
-}
+// The numbers the world's Shader reads as `params.name`, and
+// `load_shader_params(row)`, which fills them from a material's row of
+// MATERIAL_PARAMS. Each entry point calls it before a hook, so either hook
+// reads the right material without a parameter of its own.
+{SURFACE_PARAMS}
 
 // ---- The world's hooks ----
 
@@ -65,7 +58,7 @@ VertexOut vertex_main_bindless(
 {
     uint oid = object_instance_index(instance_id);
 #endif
-    surface_params_row = OBJECTS[oid].params_index;
+    load_shader_params(OBJECTS[oid].params_index);
     float4x4 model = OBJECTS[oid].model;
     GpuTileMorph m = OBJECTS[oid].tile_morph;
     TileMorphView mv = view_cb.tile_morph;
@@ -82,7 +75,7 @@ VertexOut vertex_main_bindless(
 float4 fragment_main_bindless(VertexOut v) : SV_Target
 {
     GpuObjectData od = OBJECTS[v.object_id];
-    surface_params_row = od.params_index;
+    load_shader_params(od.params_index);
     float4 color = shade(v, od);
     // Opaque: a probe face reads the alpha as the geometry's coverage.
     return float4(hdr_store_cap(color.rgb * VIEW.pre_exposure), 1.0);
@@ -151,7 +144,7 @@ PrepassVertexOut vertex_prepass_bindless(
     uint oid = object_instance_index(instance_id);
 #endif
     float4x4 model = OBJECTS[oid].model;
-    surface_params_row = OBJECTS[oid].params_index;
+    load_shader_params(OBJECTS[oid].params_index);
     surface_view = view_cb;
     // A planet tile morphs for this frame's camera, and last frame for last
     // frame's, so the morph moves with the motion vectors. Both are measured through this frame's model: a tile

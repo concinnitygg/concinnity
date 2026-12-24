@@ -61,6 +61,7 @@ impl crate::asset::BuildAsset for Shader {
             .as_deref()
             .map(|raw| read_shader_source(&resolve_source_path_for(raw, ctx)))
             .transpose()?;
+        let params = crate::authoring::material_params::names(args);
         // Diagnostics name each file as the world declared it.
         let sources = Sources {
             vertex: vertex_raw
@@ -71,6 +72,7 @@ impl crate::asset::BuildAsset for Shader {
                 path: &fragment_raw,
                 text: &fragment,
             },
+            params: &params,
         };
         let programs = world_shader_programs(
             ctx.name,
@@ -138,6 +140,7 @@ mod tests {
                 path: "f.hlsl",
                 text: "float4 shade() { return float4(1.0); }",
             },
+            params: &[],
         };
         let err = world_shader_programs("wall", &sources, Platform::Metal.into(), false)
             .expect_err("no compiler is an error");
@@ -167,6 +170,7 @@ mod tests {
                 path: "f.hlsl",
                 text: "float4 shade(VertexOut v, GpuObjectData od) { return 1.0; }\n",
             },
+            params: &[],
         };
         let targets: PlatformSet = [Platform::Metal, Platform::Vulkan].into_iter().collect();
         let programs = world_shader_programs("both", &sources, targets, true).unwrap();

@@ -35,8 +35,10 @@ pub const SDF_PARAMS_LEN: usize = 32;
 ///
 /// # The distance field
 ///
-/// A field file defines functions, not an entry point. A surface volume defines
-/// the shape and its material:
+/// A field file defines functions, not an entry point. It holds functions,
+/// structs and `static const` values: one that declares a constant buffer, a
+/// texture, a buffer or a plain global, or that has an `#include`, fails the
+/// build. A surface volume defines the shape and its material:
 ///
 /// ```hlsl
 /// float map(float3 p, SdfParams params, float time);

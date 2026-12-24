@@ -96,10 +96,12 @@ fn baked_data_reaches_a_world_that_starts() {
     let mesh = world
         .add_mesh(bake::procedural_mesh(mesh).expect("the box bakes"))
         .expect("the first mint");
-    let stone = world.add_material(bake::Material {
-        roughness: 0.2,
-        ..Default::default()
-    });
+    let stone = world
+        .add_material(bake::Material {
+            roughness: 0.2,
+            ..Default::default()
+        })
+        .expect("no named params");
     world.add_component(Prop {
         mesh: Some(mesh),
         material: Some(stone),
