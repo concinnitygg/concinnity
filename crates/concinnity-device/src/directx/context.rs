@@ -5,6 +5,7 @@
 use crate::gpu_wait::GpuWait;
 use crate::held_window::{HeldWindow, WindowLoan};
 use concinnity_core::math::{SaturatingFrom, narrow_f32};
+use concinnity_engine::environment::planet::Rebase;
 use concinnity_engine::gfx::render_types::{PostProcessParams, ReceiverBounds, ShadowUniforms};
 use concinnity_engine::render::backend::error::{RenderError, RenderResult};
 use concinnity_engine::render::backend::{BackendProbe, FrameParams, RenderBackend, WindowControl};
@@ -974,16 +975,12 @@ impl FrameDevice for DxContext {
         if let Some(atmo) = self.atmosphere.as_mut() {
             atmo.frame = params.atmosphere;
         }
-        self.apply_pending_rebuilds()?;
-        // A moved world's decals and grass move with it whatever happens to
-        // history.
-        if let Some(rebase) = &params.rebase {
-            self.state.decals.rebase(rebase);
-            self.rebase_grass(rebase);
-            self.rebase_water(rebase);
-            self.state.particles.rebase(rebase);
-        }
-        Ok(())
+        self.apply_pending_rebuilds()
+    }
+
+    fn rebase_content(&mut self, rebase: &Rebase) {
+        self.rebase_grass(rebase);
+        self.rebase_water(rebase);
     }
 
     // The TAA and SSGI rings, and the upscaler's history on its next dispatch.
