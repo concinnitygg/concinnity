@@ -11,11 +11,15 @@ export interface Deletable {
   // What tells the server which files were shown.
   seen: string;
   blocked: null;
+  // Whether saves go to the trash with it: those its runs kept, unless its
+  // other copy, in the project or the archive, shares them.
+  saves: boolean;
 }
 
 // Why none can go when what the project's other files use is not known.
 export interface Blocked {
   blocked: string;
+  saves?: boolean;
 }
 
 const count = (files: number) => `${files} ${files === 1 ? "file" : "files"}`;
@@ -51,4 +55,13 @@ export function putBackNote({ in_the_way, failed }: PutBack): string | null {
   if (failed) return `A deleted app's files could not be put back: ${failed}`;
   if (in_the_way.length === 0) return null;
   return `A deleted app's files are waiting in .concinnity/trashing to go back, but these are in their place: ${in_the_way.join(", ")}. Move or rename them, or delete that folder.`;
+}
+
+// Sent on the window once an application is in the trash, with where its saves
+// still are when they did not go with it, or null.
+export const SAVES_KEPT = "concinnity:saves-kept";
+
+// What to tell the person of saves that did not go to the trash.
+export function savesKeptNote(app: string, kept: string): string {
+  return `${app} is in the Trash, but its saves are not. They are still in ${kept}`;
 }

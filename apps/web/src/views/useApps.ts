@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { rpc } from "../api/client";
 import { APPS_MOVED, appsRev, type App, type ArchivedApp } from "../state/apps";
 import { useFeed } from "../state/context";
-import { putBackNote, type PutBack } from "../state/deletable";
+import { putBackNote, SAVES_KEPT, type PutBack } from "../state/deletable";
 
 export interface Apps {
   apps: App[];
@@ -19,6 +19,9 @@ export interface Apps {
   tried: boolean;
   // Why the files of a deleted application did not go back, or null.
   stuck: string | null;
+  // Where the saves of the application last moved to the trash still are, when
+  // they did not go with it, or null.
+  savesKept: string | null;
   reread: () => void;
 }
 
@@ -30,6 +33,7 @@ export function useApps(folder: string | null): Apps {
   const { state, link } = useFeed();
   const [read, setRead] = useState<{ folder: string; apps: App[]; archived: ArchivedApp[]; ok: boolean } | null>(null);
   const [stuck, setStuck] = useState<{ folder: string; note: string | null } | null>(null);
+  const [savesKept, setSavesKept] = useState<{ folder: string; note: string | null } | null>(null);
   const [asks, setAsks] = useState(0);
   const reread = useCallback(() => setAsks((n) => n + 1), []);
   const rev = appsRev(state.runs);
@@ -43,6 +47,12 @@ export function useApps(folder: string | null): Apps {
       window.removeEventListener(APPS_MOVED, reread);
     };
   }, [reread]);
+
+  useEffect(() => {
+    const told = (event: Event) => setSavesKept((event as CustomEvent<{ folder: string; note: string | null }>).detail);
+    window.addEventListener(SAVES_KEPT, told);
+    return () => window.removeEventListener(SAVES_KEPT, told);
+  }, []);
 
   useEffect(() => {
     if (link !== "live" || !folder) return;
@@ -72,6 +82,7 @@ export function useApps(folder: string | null): Apps {
     known: read?.folder === folder && read.ok,
     tried: read?.folder === folder,
     stuck: stuck?.folder === folder ? stuck.note : null,
+    savesKept: savesKept?.folder === folder ? savesKept.note : null,
     reread,
   };
 }

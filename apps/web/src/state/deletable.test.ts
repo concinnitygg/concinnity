@@ -8,6 +8,7 @@ const found = (change: Partial<Deletable>): Deletable => ({
   shared: [],
   seen: "",
   blocked: null,
+  saves: true,
   ...change,
 });
 

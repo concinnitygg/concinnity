@@ -39,6 +39,22 @@ impl Sessions {
         Self::new(Gone, Gone)
     }
 
+    /// A host with no session open, and none it opens.
+    #[cfg(test)]
+    pub(in crate::api) fn idle() -> Self {
+        struct Idle;
+        impl Executor for Idle {
+            fn call(&self, name: &str, _: Map<String, Value>, reply: Reply) {
+                let answer = match name {
+                    "session-status" => Ok(serde_json::json!({ "open": false })),
+                    _ => Err("no session is open".to_string()),
+                };
+                reply.send(crate::api::transport::tools::call_result(answer));
+            }
+        }
+        Self::new(Idle, Idle)
+    }
+
     /// Call `name` with `arguments` and hand what it answers to `then`, on the
     /// thread that answers.
     pub(super) fn send(

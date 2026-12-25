@@ -63,6 +63,12 @@ impl RunSource {
         }
     }
 
+    /// `tree` for a run of this source, which keeps its saves apart from those
+    /// of the project's other files.
+    pub(crate) fn tree(&self, tree: &StateTree) -> StateTree {
+        crate::project::tree_running(tree, self.file())
+    }
+
     /// A runtime holding this source's world, cooked first when it is an
     /// application, and ready to start. The cook reports its stages to
     /// `status`.
@@ -73,7 +79,7 @@ impl RunSource {
         status: &Reporter,
     ) -> std::io::Result<Runtime> {
         if let Self::Named(path) = self {
-            return interpreted(launch, path);
+            return interpreted(launch, tree, path);
         }
         let built_from = self.cook(status)?;
         cooked(launch, tree, built_from)
@@ -158,11 +164,12 @@ fn play(
     crate::project::prepare(tree)?;
     select_graphics_api(&args, preferences.graphics_api, tree);
     let source = RunSource::find(target, tree)?;
+    let tree = &source.tree(tree);
     if let RunSource::Named(path) = &source {
         let launch = dev_launch(args, preferences);
         concinnity_runtime::install_logging(launch.args.quiet);
         let reload = HotReloadDriver::new().with_world_path(path);
-        let runtime = interpreted(launch, path)?;
+        let runtime = interpreted(launch, tree, path)?;
         return start_app(runtime, Some(Box::new(reload))).map(drop);
     }
     // Blobs with no source say nothing of what their app chose.
@@ -190,8 +197,8 @@ pub(crate) fn dev_launch(args: LaunchArgs, preferences: Preferences) -> LaunchRe
 
 // A runtime over the file at `path`, compiled fully in memory -- shaders,
 // meshes, textures, and all -- with no blob files read or written.
-fn interpreted(launch: LaunchRequest, path: &Path) -> std::io::Result<Runtime> {
-    let mut runtime = crate::project::runtime().with_launch(launch);
+fn interpreted(launch: LaunchRequest, tree: &StateTree, path: &Path) -> std::io::Result<Runtime> {
+    let mut runtime = Runtime::new().in_project(tree.clone()).with_launch(launch);
     let (mut world, assets) = crate::authoring::build_world_and_assets(path).map_err(|e| {
         tracing::error!("Could not build {}: {e}", path.display());
         e

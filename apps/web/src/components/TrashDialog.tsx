@@ -3,7 +3,14 @@
 
 import { useEffect, useState } from "react";
 import { rpc } from "../api/client";
-import { deletableLine, deletableNotes, type Blocked, type Deletable } from "../state/deletable";
+import {
+  deletableLine,
+  deletableNotes,
+  SAVES_KEPT,
+  savesKeptNote,
+  type Blocked,
+  type Deletable,
+} from "../state/deletable";
 import { why } from "../utils";
 import { useAction } from "../views/useAction";
 import { Modal } from "./Modal";
@@ -43,30 +50,55 @@ export function TrashDialog({
   const together = wanted ? going : null;
 
   const trash = async () => {
-    let changed: Deletable | undefined;
+    let changed: Deletable | Blocked | undefined;
+    let savesKept: string | undefined;
     const done = await act("trash", async () => {
       const seen = together ? { seen: together.seen } : {};
-      const reply = await rpc<{ changed?: Deletable }>("apps/delete", { folder, file: app.file, archived, ...seen });
+      // What was said of its saves, so nothing goes if that is no longer so.
+      const saves = found?.saves === undefined ? {} : { saves: found.saves };
+      const reply = await rpc<{ changed?: Deletable | Blocked; saves_kept?: string }>("apps/delete", {
+        folder,
+        file: app.file,
+        archived,
+        ...seen,
+        ...saves,
+      });
       changed = reply.changed;
+      savesKept = reply.saves_kept;
     });
     if (changed) {
       setFound(changed);
-      setFailed("The files changed since they were counted, so nothing was moved. Check the new count and try again.");
+      setFailed("What goes with it changed since it was shown, so nothing was moved. Check it and try again.");
     } else if (done) {
+      // Told to the page, as this dialog goes with the application's card.
+      const note = savesKept ? savesKeptNote(app.name, savesKept) : null;
+      window.dispatchEvent(new CustomEvent(SAVES_KEPT, { detail: { folder, note } }));
       onTrashed();
     }
   };
+
+  // With no answer of them, any there are go.
+  const saves =
+    found === null
+      ? ""
+      : found.saves === undefined
+        ? " Any saves it has go to the Trash too."
+        : found.saves
+          ? " Its saves go to the Trash too."
+          : "";
 
   return (
     <Modal title={`Move ${app.name} to the Trash`} className="is-confirm" onClose={onClose}>
       <div className="confirm">
         <h2>Move {app.name} to the Trash?</h2>
         {together ? (
-          <p>The app and the files counted below go to the Trash together, in one folder.</p>
+          <p>
+            The app and the files counted below go to the Trash together, in one folder.{saves}
+          </p>
         ) : (
           <p>
             Only its {archived ? "archived file" : "file"}, <code>{app.file}</code>, goes to the Trash. Its assets stay
-            in the project, so you can use them again.
+            in the project, so you can use them again.{saves}
           </p>
         )}
         <label className={`trash-assets${going ? "" : " is-off"}`}>
@@ -109,7 +141,7 @@ export function TrashDialog({
             type="button"
             className="is-danger"
             aria-busy={busy !== null}
-            disabled={busy !== null}
+            disabled={busy !== null || found === null}
             onClick={() => void trash()}
           >
             {busy ? "Moving" : "Move to Trash"}
