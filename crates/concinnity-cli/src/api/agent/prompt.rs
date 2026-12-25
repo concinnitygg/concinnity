@@ -62,6 +62,10 @@ pub(in crate::api) struct RunView {
     pub(super) summary: Option<String>,
     /// What its agents noted for later prompts.
     pub(super) decisions: Vec<String>,
+    /// The questions its agents asked and the user's answers, which its later
+    /// agents and later prompts' are told.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) answers: Vec<Heard>,
     /// The files its agents changed, which an undo puts back.
     pub(super) files: Vec<FileChange>,
     /// The files something else changed while it ran, which no undo touches.
@@ -179,8 +183,11 @@ pub(super) enum Who {
 }
 
 /// A question one of the prompt's agents asked, and the user's answer.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Heard {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::api) struct Heard {
+    /// The title of the task whose worker asked it; none for a coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) task: Option<String>,
     pub(super) question: String,
     pub(super) answer: String,
 }
@@ -340,6 +347,7 @@ impl Prompt {
             spend,
             summary: self.summary.clone(),
             decisions,
+            answers: self.heard.clone(),
             files,
             others: self.others.clone(),
             error: self.error.clone(),
@@ -674,9 +682,17 @@ impl Prompt {
         self.raise();
     }
 
-    /// The user answered `question` with `answer`.
-    pub(super) fn heard(&mut self, question: String, answer: String) {
-        self.heard.push(Heard { question, answer });
+    /// The user answered the `question` of agent `who` with `answer`.
+    pub(super) fn heard(&mut self, who: &Who, question: String, answer: String) {
+        let task = match who {
+            Who::Coordinator => None,
+            Who::Worker(id) => self.title(id),
+        };
+        self.heard.push(Heard {
+            task,
+            question,
+            answer,
+        });
     }
 
     /// The questions asked so far and the user's answers.
