@@ -5,7 +5,7 @@
 // branch it is on as it comes. Where a person asks for less motion, nothing
 // travels and what is new only fades in.
 
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { land, type Flight } from "../state/flight";
 
 const EASE = "cubic-bezier(0.2, 0.8, 0.2, 1)";
@@ -26,10 +26,21 @@ interface Place {
   height: number;
 }
 
+// The things that are held in view as the page scrolls, or are in one that is.
+const HELD = ["msg", "app", "art"];
+
+// A box as it was last laid out: how wide, how far its page was scrolled, and
+// where its things were.
+interface Layout {
+  width: number;
+  scrolled: number;
+  places: Map<string, Place>;
+}
+
 // `signature` changes when things come, go or change places, and nothing moves
 // for any other drawing, nor for the first, unless `prompt` just left its bar.
 export function useMoves(box: RefObject<HTMLElement | null>, signature: string, prompt?: string) {
-  const last = useRef<{ signature: string; width: number; places: Map<string, Place> } | null>(null);
+  const last = useRef<(Layout & { signature: string }) | null>(null);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -37,14 +48,39 @@ export function useMoves(box: RefObject<HTMLElement | null>, signature: string, 
     const flight = had || prompt === undefined ? null : land(prompt);
     // A prompt lands at the top of the page.
     if (flight) el.closest(".view")?.scrollTo(0, 0);
-    const things = [...el.querySelectorAll<HTMLElement>("[data-k]")];
-    const places = new Map(things.map((thing) => [thing.dataset.k ?? "", placeIn(thing, el)]));
-    const width = el.clientWidth;
-    last.current = { signature, width, places };
+    const things = thingsIn(el);
+    const now = layoutOf(el, things);
+    last.current = { signature, ...now };
     // Places from before the window changed are nowhere to come from.
-    const moved = had !== null && had.signature !== signature && had.width === width;
-    if (moved || flight) animate(things, had?.places ?? new Map<string, Place>(), places, flight);
+    const moved = had !== null && had.signature !== signature && had.width === now.width;
+    // What is held in view as the page scrolls has a place that says nothing of a
+    // move once it did.
+    const still = had !== null && had.scrolled === now.scrolled;
+    if (moved || flight) animate(things, had?.places ?? new Map<string, Place>(), now.places, still, flight);
   });
+  // What opens or closes in the box, such as a list or a card, moves the rest
+  // without a drawing here. The next move is from where that left them.
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const seen = new ResizeObserver(() => {
+      if (last.current) last.current = { ...last.current, ...layoutOf(el, thingsIn(el)) };
+    });
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [box]);
+}
+
+function thingsIn(box: HTMLElement): HTMLElement[] {
+  return [...box.querySelectorAll<HTMLElement>("[data-k]")];
+}
+
+function layoutOf(box: HTMLElement, things: HTMLElement[]): Layout {
+  return {
+    width: box.clientWidth,
+    scrolled: box.closest(".view")?.scrollTop ?? 0,
+    places: new Map(things.map((thing) => [thing.dataset.k ?? "", placeIn(thing, box)])),
+  };
 }
 
 function placeIn(thing: HTMLElement, box: HTMLElement): Place {
@@ -61,6 +97,7 @@ function animate(
   things: HTMLElement[],
   had: Map<string, Place>,
   places: Map<string, Place>,
+  still: boolean,
   flight: Flight | null,
 ) {
   const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -74,9 +111,7 @@ function animate(
     if (calm) {
       if (!was) thing.animate([{ opacity: 0 }, { opacity: 1 }], 160);
     } else if (was) {
-      // The prompt is always first, and is held in view as the page scrolls,
-      // so where it was says nothing of a move.
-      if (key !== "msg") slide(thing, was, to);
+      if (still || !HELD.includes(key)) slide(thing, was, to);
     } else if (key === "msg") {
       if (flight) fly(thing, flight);
     } else if ("spawn" in thing.dataset && msg) {
@@ -106,7 +141,9 @@ function slide(thing: HTMLElement, from: Place, to: Place) {
   if (Math.abs(from.width - to.width) > 40) {
     grow(thing, from, to, 0);
   } else if (Math.abs(from.x - to.x) + Math.abs(from.y - to.y) >= 2) {
-    thing.animate([{ transform: middles(from, to) }, { transform: "none" }], { duration: 420, easing: EASE });
+    // From where its top was, as one that also grew does so downward.
+    const transform = `translate(${from.x - to.x}px, ${from.y - to.y}px)`;
+    thing.animate([{ transform }, { transform: "none" }], { duration: 420, easing: EASE });
   }
 }
 
@@ -121,12 +158,12 @@ function grow(thing: HTMLElement, from: Place, to: Place, delay: number) {
   );
 }
 
-// The words leave the bar and land at the top, where their box forms round
-// them.
+// The words leave the bar, over it, and land at the head of their run, where
+// their box forms round them.
 function fly(thing: HTMLElement, flight: Flight) {
   const words = (thing.querySelector("[data-words]") ?? thing).getBoundingClientRect();
   const transform = `translate(${flight.left - words.left}px, ${flight.top - words.top}px)`;
-  thing.animate([{ transform, borderColor: "transparent", boxShadow: "none" }, { transform: "none" }], {
+  thing.animate([{ transform, borderColor: "transparent", boxShadow: "none", zIndex: 4 }, { transform: "none", zIndex: 4 }], {
     duration: FLIGHT_MS,
     easing: EASE,
   });

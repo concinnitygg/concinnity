@@ -247,6 +247,12 @@ export function runsOf(runs: Runs, folder: string | null): RunView[] {
     .sort((a, b) => b.started - a.started || Number(b.id) - Number(a.id));
 }
 
+// Why no application in `folder` can be archived or trashed while a prompt runs
+// in it, or null when none does.
+export function runWait(runs: Runs, folder: string): string | null {
+  return runsOf(runs, folder).some((run) => isLive(run.state)) ? "Wait for the prompt to end, or stop it first" : null;
+}
+
 // Whether the run is still going.
 export function isLive(state: RunState): boolean {
   return (
@@ -373,11 +379,9 @@ export function goneRunOf(runs: RunView[], file: string): RunView | null {
   return tookBack(own) ? own : null;
 }
 
-// How many of an application's earlier prompts its page lists.
-const EARLIER = 5;
-
 // The prompts about the application in `file` that ended, before `shown` if
-// there is one, a folder's with the newest first, but for those the user closed.
+// there is one, a folder's with the newest first. One the user closed is among
+// them, so it can still be read.
 // None is older than the one that started the application: the file may have
 // been another's before, which was undone.
 export function earlierRuns(runs: RunView[], shown: RunView | null, file: string): RunView[] {
@@ -385,9 +389,7 @@ export function earlierRuns(runs: RunView[], shown: RunView | null, file: string
   const first = about.findIndex((run) => run.new_app !== undefined);
   const own = first < 0 ? about : about.slice(0, first + 1);
   const from = shown ? runs.indexOf(shown) + 1 : 0;
-  return own
-    .filter((run) => runs.indexOf(run) >= from && !isLive(run.state) && !run.dismissed)
-    .slice(0, EARLIER);
+  return own.filter((run) => runs.indexOf(run) >= from && !isLive(run.state));
 }
 
 // What a run or a task changed and used, in a few words.

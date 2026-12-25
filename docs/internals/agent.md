@@ -690,8 +690,9 @@ prompt and revision, and draws a run in `RunSection.tsx`:
 
 - The prompt's text at the head (`RunMessage.tsx`), with the time since it was
   sent (`RunTime.tsx`), counted from the run's `started`, and Stop while it
-  runs. Once it has ended the time is how long it took. The head stays in view
-  as the page scrolls, and a long prompt is cut to two lines until opened.
+  runs. Once it has ended the time is how long it took. While it runs the head
+  stays in view as the page scrolls, under the application's row, and a long
+  prompt is cut to two lines until opened.
 - While it runs, its agents under that (`CrewView.tsx`, from `state/crew.ts`). A
   line counts the agents, tasks done and tokens used, with a mark for each task.
   The coordinator has a card under that for as long as the prompt runs: what it
@@ -713,8 +714,8 @@ prompt and revision, and draws a run in `RunSection.tsx`:
 - A question from any agent is asked over the cards (`AskPanel.tsx`), naming the
   task that asks, with the answers it offers and a field for another;
   `agent/answer` names it by `task`.
-- Once the prompt has ended, one quiet line (`RunEnded.tsx`), the same however
-  it ended: how it ended, the files changed, the tokens used ("12.4k tokens")
+- Once the prompt has ended, one quiet line under its text, in the same box
+  (`RunEnded.tsx`), the same however it ended: how it ended, the files changed, the tokens used ("12.4k tokens")
   and, of one that went well, its summary. A failure is said in plain words
   (`failureText`: interrupted, stopped at its token limit, or did not finish),
   never in red, with Try again, which sends the prompt again about the same
@@ -723,8 +724,8 @@ prompt and revision, and draws a run in `RunSection.tsx`:
   which changed in place of the button. An undo that is refused all the same
   says why on the line itself, in place of the result. The line opens to what
   the server said in full, the problems noted elsewhere and the tasks. Closing
-  the line is kept with the prompt's record (`agent/dismiss`), so no page shows
-  it again.
+  the line is kept with the prompt's record (`agent/dismiss`): the prompt is
+  then only among the earlier ones on its application's page.
 - The moves between these (`views/useMoves.ts`): a prompt sent from a bar goes
   from there to the head of its run (`state/flight.ts`), each agent comes out
   of the coordinator as its branch is drawn, and what stays slides to its new
@@ -823,15 +824,19 @@ application, until it is sent, the application is gone from the folder and its
 archive with no prompt running, or the page is loaded again.
 
 An application's own page (`AppView.tsx`) is its picture beside its name and
-the buttons that play, restart and stop it, under the prompt it shows and that
-one's agents. One still being made has no picture or buttons until its prompt
-ends. Its bar names the application and sends its file as the prompt's `app`.
+the buttons that play, restart and stop it, over the prompt it shows. While a
+prompt runs that is one slim row, held at the top as the page scrolls, to leave
+the page to the agents: a small picture, the name, how its session goes, the
+same buttons (but for Restart where the page is narrow) and the menu. One still
+being made has no picture or buttons until its prompt ends. Its bar names the application and sends its file as the prompt's `app`.
 Why a Stop or an answer failed is said under the prompt's text, why an Undo or
 a Dismiss did on the ended line, and why a prompt was not sent over the bar. The
 page scrolls a question into sight when one is asked while the page is open. The
 prompt it shows is the one going on now, whatever it is about, else the latest
-about that application (`shownRunOf` in `state/agent.ts`); the few before that
-are listed at the end. A prompt that started an application and was stopped with
+about that application (`shownRunOf` in `state/agent.ts`). Those before that,
+closed ones too, are folded in one line over it (`EarlierRuns.tsx`), which opens
+to a line each, the newest last, and each of those to all of the prompt and what
+came of it. A prompt that started an application and was stopped with
 nothing kept, or undone, takes the application away with it; its page then keeps
 the prompt and how it ended until that is closed, which leads home (`goneRunOf`).
 The page of any other application the folder no longer has says so.

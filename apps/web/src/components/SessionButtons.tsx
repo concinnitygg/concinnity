@@ -48,7 +48,7 @@ export function StartButton({
 export function RestartButton({ control }: { control: SessionControl }) {
   const running = phaseOf(control.session, control.busy) === "running";
   return (
-    <button type="button" disabled={!running} onClick={() => void control.restart()}>
+    <button type="button" className="session-restart" disabled={!running} onClick={() => void control.restart()}>
       Restart
     </button>
   );

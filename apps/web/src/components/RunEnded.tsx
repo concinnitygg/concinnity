@@ -1,8 +1,8 @@
-// A run that has ended, in one quiet line: how it ended, or why what was last
-// asked of it did not happen, in plain words; then what can be done. Undo is
-// offered only while it would work, and a run that failed can be tried again.
-// What the server said, and the run's tasks, open under it. The line stays until
-// the user dismisses it.
+// What came of a run that has ended, in one quiet line under its prompt: how it
+// ended, or why what was last asked of it did not happen, in plain words; then
+// what can be done. Undo is offered only while it would work, and a run that
+// failed can be tried again. What the server said, and the run's tasks, open
+// under it. The line stays until the user dismisses it.
 
 import { resultDetail, resultLine, undoBarred, undoRefused, type RunView } from "../state/agent";
 import { plural } from "../state/crew";
@@ -47,7 +47,7 @@ export function RunEnded({
   const detail = [failed, said && !result.endsWith(said) ? said : null].filter(Boolean).join("\n\n");
   const tasks = run.tasks ?? [];
   return (
-    <div className="strip strip-list is-ended" role="status" data-k="ended">
+    <div className="run-ended" role="status" data-k="ended">
       <div className="strip-row">
         <span className="strip-text" title={line}>
           {line}
