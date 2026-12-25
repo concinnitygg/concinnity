@@ -24,8 +24,9 @@
   scroll-margin-bottom: var(--dock-height, 0px);
 }
 
-/* Leaves the page room to be read over it. */
-.dock .promptbar textarea {
+/* Leaves the page room to be read over it, or under it where it is held at the
+   top (`wizard.css`). */
+:is(.dock, .new-bar) .promptbar textarea {
   max-height: 25vh;
 }
 

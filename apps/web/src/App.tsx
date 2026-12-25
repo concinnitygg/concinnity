@@ -12,7 +12,7 @@ import { codeRefused, pageToken } from "./api/token";
 import { RouterProvider, useRouter } from "./router";
 import { AppPicker } from "./components/AppPicker";
 import { FolderMenu } from "./components/FolderMenu";
-import { PromptDock, type Asking } from "./components/PromptDock";
+import { PromptAsk, PromptDock, type Asking } from "./components/PromptDock";
 import { SearchModal } from "./components/SearchModal";
 import { SetupDialog } from "./components/SetupDialog";
 import { SIDEBAR_BUTTON_ID, SIDEBAR_ID, Sidebar } from "./components/Sidebar";
@@ -135,7 +135,7 @@ function Shell() {
   // Where closing the settings leads.
   const back = route || page === NEW ? under : HOME;
   const starting = drafts[draftKey(at)];
-  // What the prompt at the bottom is about, if the page has one.
+  // What the prompt is about, if the page has one.
   const asking: Asking | null = making
     ? homeless || !folder
       ? null
@@ -159,6 +159,25 @@ function Shell() {
   const askNew = () => askFor(NEW, draftKey(at));
   // Whether the page shown is the one a new application is asked for on.
   const asksNew = making && (folder !== null || homeless);
+  // The page a new application is asked for on puts the bar in its own place.
+  const Bar = making ? PromptAsk : PromptDock;
+  const bar = asking && about !== null && (
+    <Bar
+      prompt={prompt}
+      asking={asking}
+      bare={making}
+      text={drafts[about]?.text ?? ""}
+      onText={(text) => draft(about, "app" in asking ? { text } : { ...starting, text })}
+      // The empty folder's home page has its cards back once a run starts, so
+      // the prompt sets off from the page it stands for.
+      onSending={() => making && navigate(NEW)}
+      onSent={(id) => {
+        draft(about, null);
+        if (making && folder) setSent({ run: id, folder: folder.id, from: NEW });
+      }}
+      cue={cue.key === about ? cue.n : 0}
+    />
+  );
 
   return (
     <div className="app">
@@ -201,6 +220,7 @@ function Shell() {
                 homeless={homeless}
                 why={server?.unfit ?? null}
                 control={control}
+                bar={bar}
                 draft={starting}
                 onDraft={(to) => draft(draftKey(at), to)}
                 onCue={() => setCue((cue) => ({ key: draftKey(at), n: cue.n + 1 }))}
@@ -245,22 +265,7 @@ function Shell() {
                 onSetupHide={() => setup.close(true)}
               />
             )}
-            {asking && about !== null && (
-              <PromptDock
-                prompt={prompt}
-                asking={asking}
-                text={drafts[about]?.text ?? ""}
-                onText={(text) => draft(about, "app" in asking ? { text } : { ...starting, text })}
-                // The empty folder's home page has its cards back once a run
-                // starts, so the prompt sets off from the page it stands for.
-                onSending={() => making && navigate(NEW)}
-                onSent={(id) => {
-                  draft(about, null);
-                  if (making && folder) setSent({ run: id, folder: folder.id, from: NEW });
-                }}
-                cue={cue.key === about ? cue.n : 0}
-              />
-            )}
+            {!making && bar}
           </main>
         </div>
         <StatusBar />
