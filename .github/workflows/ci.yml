@@ -22,10 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        variant: [opt2, opt1]
-        include:
-          - os: windows-latest
-            variant: opt0
+        variant: [opt0, opt0b]
     steps:
       - name: Keep LF Line Endings
         if: runner.os == 'Windows'
@@ -42,6 +39,9 @@ jobs:
           case "${{ matrix.variant }}" in
             opt1) echo "CARGO_PROFILE_DEV_OPT_LEVEL=1" >> "$GITHUB_ENV" ;;
             opt0) echo "CARGO_PROFILE_DEV_OPT_LEVEL=0" >> "$GITHUB_ENV" ;;
+            opt0b)
+              echo "CARGO_PROFILE_DEV_OPT_LEVEL=0" >> "$GITHUB_ENV"
+              echo "CARGO_PROFILE_DEV_BUILD_OVERRIDE_OPT_LEVEL=0" >> "$GITHUB_ENV" ;;
           esac
 
       - name: Install Rust Toolchain
