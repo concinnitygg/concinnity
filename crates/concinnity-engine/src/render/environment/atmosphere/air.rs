@@ -13,6 +13,9 @@ pub struct AirProfile {
     pub height: f32,
     /// Rayleigh scattering at the ground.
     pub rayleigh_scattering: [f32; 3],
+    /// Absorption at the ground, thinning with height as the Rayleigh
+    /// scattering does.
+    pub rayleigh_absorption: [f32; 3],
     /// Rayleigh scale height.
     pub rayleigh_scale_height: f32,
     /// Mie scattering at the ground.
@@ -54,6 +57,7 @@ impl AirProfile {
         Self {
             height: self.height * k,
             rayleigh_scattering: thin(self.rayleigh_scattering),
+            rayleigh_absorption: thin(self.rayleigh_absorption),
             rayleigh_scale_height: self.rayleigh_scale_height * k,
             mie_scattering: thin(self.mie_scattering),
             mie_extinction: thin(self.mie_extinction),
@@ -72,7 +76,7 @@ impl AirProfile {
         let mie = exp(-height.max(0.0) / self.mie_scale_height);
         let ozone = self.ozone_density(height);
         core::array::from_fn(|i| {
-            self.rayleigh_scattering[i] * rayleigh
+            (self.rayleigh_scattering[i] + self.rayleigh_absorption[i]) * rayleigh
                 + self.mie_extinction[i] * mie
                 + self.ozone_absorption[i] * ozone
         })
@@ -88,7 +92,7 @@ impl AirProfile {
             rayleigh: self.rayleigh_scattering.map(|c| c * rayleigh),
             mie: self.mie_scattering.map(|c| c * mie),
             extinction: core::array::from_fn(|i| {
-                self.rayleigh_scattering[i] * rayleigh
+                (self.rayleigh_scattering[i] + self.rayleigh_absorption[i]) * rayleigh
                     + self.mie_extinction[i] * mie
                     + self.ozone_absorption[i] * ozone
             }),
@@ -107,7 +111,7 @@ impl AirProfile {
         let rayleigh = layer(self.rayleigh_scale_height);
         let mie = layer(self.mie_scale_height);
         core::array::from_fn(|i| {
-            self.rayleigh_scattering[i] * rayleigh
+            (self.rayleigh_scattering[i] + self.rayleigh_absorption[i]) * rayleigh
                 + self.mie_extinction[i] * mie
                 + self.ozone_absorption[i] * self.ozone_half_width
         })

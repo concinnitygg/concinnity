@@ -2,6 +2,7 @@
 
 use super::air::AirProfile;
 use super::apparent::ApparentGround;
+use super::look;
 use super::surface::SurfacePalette;
 use crate::components::Atmosphere;
 use crate::render::environment::clouds::{CloudHeights, CloudHorizon, CloudSettings};
@@ -59,12 +60,22 @@ impl AtmosphereSettings {
             None => a.planet_radius_km,
         };
         let half_angle = (a.sun_angular_diameter_deg * 0.5).to_radians();
+        let rayleigh_scattering = a
+            .sky_color
+            .map_or(a.rayleigh_scattering, look::rayleigh_scattering);
+        let sunset = a
+            .sunset_color
+            .or_else(|| a.sky_color.map(|_| look::earth_sunset()));
+        let mie_scattering = a.haze_color.map_or(a.mie_scattering, look::mie_scattering);
         let authored = AirProfile {
             height: a.height_km,
-            rayleigh_scattering: a.rayleigh_scattering,
+            rayleigh_scattering,
+            rayleigh_absorption: sunset.map_or([0.0; 3], |sunset| {
+                look::rayleigh_absorption(rayleigh_scattering, sunset)
+            }),
             rayleigh_scale_height: a.rayleigh_scale_height_km,
-            mie_scattering: a.mie_scattering,
-            mie_extinction: core::array::from_fn(|i| a.mie_scattering[i] + a.mie_absorption[i]),
+            mie_scattering,
+            mie_extinction: core::array::from_fn(|i| mie_scattering[i] + a.mie_absorption[i]),
             mie_scale_height: a.mie_scale_height_km,
             ozone_absorption: a.ozone_absorption,
             ozone_center: a.ozone_center_km,

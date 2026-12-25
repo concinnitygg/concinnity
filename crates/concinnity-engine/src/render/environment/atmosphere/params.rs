@@ -88,6 +88,9 @@ pub struct AtmosphereParams {
     /// x = how many times brighter than the exposure shows it the eye sees
     /// the night sky behind the air (`AtmosphereView::eye_gain`).
     pub eye: [f32; 4],
+    /// xyz = absorption per km spread with height as the Rayleigh scattering,
+    /// w = unused.
+    pub rayleigh_absorption: [f32; 4],
 }
 
 /// The view the atmosphere is drawn for.
@@ -186,6 +189,7 @@ impl AtmosphereParams {
                 0.0,
             ],
             eye: [view.eye_gain.max(1.0), 0.0, 0.0, 0.0],
+            rayleigh_absorption: v3(air.rayleigh_absorption, 0.0),
         }
     }
 }
@@ -200,7 +204,7 @@ mod tests {
     // member a float4 lane, so MSL, SPIR-V and DXIL agree.
     #[test]
     fn atmosphere_params_layout_matches_the_shader() {
-        assert_eq!(size_of::<AtmosphereParams>(), 1200);
+        assert_eq!(size_of::<AtmosphereParams>(), 1216);
         assert_eq!(offset_of!(AtmosphereParams, inv_vp), 0);
         assert_eq!(offset_of!(AtmosphereParams, rayleigh), 64);
         assert_eq!(offset_of!(AtmosphereParams, mie_scattering), 80);
@@ -230,6 +234,7 @@ mod tests {
         assert_eq!(offset_of!(AtmosphereParams, surface_share), 1040);
         assert_eq!(offset_of!(AtmosphereParams, clouds), 1168);
         assert_eq!(offset_of!(AtmosphereParams, eye), 1184);
+        assert_eq!(offset_of!(AtmosphereParams, rayleigh_absorption), 1200);
     }
 
     #[test]

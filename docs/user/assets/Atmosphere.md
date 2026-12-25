@@ -19,12 +19,24 @@ The sky is drawn behind everything and lights the scene in place of an
 [`EnvironmentMap`](EnvironmentMap.md). Distant surfaces fade into it, behind
 any [`VolumetricFog`](VolumetricFog.md). Its `clouds` are drawn in the air.
 
+`sky_color`, `sunset_color` and `haze_color` give the sky a look of its
+own in plain colors, such as a violet sky over a warm low sun. Everything
+the sky lights follows them: the sunlight, the shade, reflections, the
+haze over distant surfaces and the clouds.
+
+```json
+["Atmosphere",{"sky_color":[0.17,0.09,0.6],"sunset_color":[1.0,0.6,0.2]}]
+```
+
 One per world.
 
 ## Parameters
 
 - `height_km`: A float. Thickness of the air above the lowest ground, in kilometers. At least 1. Defaults to `100.0`.
 - `planet_radius_km`: A float. Radius of the ground the air wraps, in kilometers, when the world has no `Planet`; a planet's own radius is used when it has one. At least 1. Defaults to `6360.0`.
+- `sky_color`: An array of 3 floats. Linear-space color of the clear sky overhead by day, in place of `rayleigh_scattering`. A darker color is a darker sky. Earth's is `[0.175, 0.41, 1.0]`. `null` (the default) keeps `rayleigh_scattering`.
+- `sunset_color`: An array of 3 floats. Linear-space color of the low sun's light, and so of the glow along the horizon at sunset and of what the sun lights then. Only its hue counts, not its brightness. A strongly colored one also deepens the midday sky and tints its horizon and the sunlight at noon. Earth's is `[1.0, 0.63, 0.19]`. `null` (the default) is Earth's under a `sky_color`, and otherwise whatever `rayleigh_scattering` leaves.
+- `haze_color`: An array of 3 floats. Linear-space color of the haze: the pale band along the horizon and the glow around the sun, in place of `mie_scattering`. White is Earth's, and a brighter color is a thicker haze. `null` (the default) keeps `mie_scattering`.
 - `rayleigh_scattering`: An array of 3 floats. Rayleigh (air molecule) scattering per kilometer at the ground, for red, green and blue. Defaults to `[0.005802, 0.013558, 0.0331]`.
 - `rayleigh_scale_height_km`: A float. Height over which the air thins by a factor of e, in kilometers. Defaults to `8.0`.
 - `mie_scattering`: An array of 3 floats. Mie (haze) scattering per kilometer at the ground. Defaults to `[0.003996, 0.003996, 0.003996]`.
