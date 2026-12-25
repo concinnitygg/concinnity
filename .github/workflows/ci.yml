@@ -100,6 +100,24 @@ jobs:
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
+      # Windows builds the workspace crates unoptimized, which cuts its build
+      # time, and leaves the dependencies at the dev profile's level. Only a
+      # config file can set a level for the dependencies; the variable repeats
+      # the workspace's level so this build gets a dependency cache of its own.
+      - name: Build the Workspace Unoptimized
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
+          cat >> "${CARGO_HOME:-$HOME/.cargo}/config.toml" <<'EOF'
+          [profile.dev]
+          opt-level = 0
+
+          [profile.dev.package."*"]
+          opt-level = 2
+          EOF
+          echo "CARGO_PROFILE_DEV_OPT_LEVEL=0" >> "$GITHUB_ENV"
+
       - name: Install Rust Toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
