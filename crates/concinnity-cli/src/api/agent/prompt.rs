@@ -4,7 +4,7 @@
 //! fails. A plan that asks for it is followed by a polish task of the
 //! server's own, which holds what the others wrote.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +46,10 @@ pub(in crate::api) struct RunView {
     /// none.
     #[serde(default)]
     pub(super) coordinator: Option<TaskView>,
+    /// The look its plans gave every task, which later prompts about the
+    /// application start from; none when they kept the one it had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) direction: Option<String>,
     /// Its tasks in the order they run.
     #[serde(default)]
     pub(super) tasks: Vec<TaskView>,
@@ -137,6 +141,17 @@ pub(super) struct Earlier {
     pub(super) title: String,
     pub(super) summary: String,
     pub(super) files: Vec<String>,
+    /// What it decided, for an agent whose work rests on it.
+    pub(super) decisions: Vec<String>,
+    /// The problems it saw and left.
+    pub(super) unsolved: Vec<String>,
+}
+
+/// Another task of the prompt that has not finished, which a worker is told.
+pub(super) struct Beside {
+    pub(super) title: String,
+    pub(super) writes: Vec<String>,
+    pub(super) running: bool,
 }
 
 /// A task of the prompt that failed: why, and the files whose changes stayed
@@ -192,6 +207,8 @@ pub(super) struct Prompt {
     working: Vec<Run>,
     // The tasks not run yet, in plan order.
     pending: VecDeque<Waiting>,
+    // What each task's worker is told to build, by the task's number.
+    briefs: BTreeMap<String, String>,
     // The plan its coordinator sent, read once its turn ends.
     plan: Option<Plan>,
     plans: u32,
@@ -204,6 +221,8 @@ pub(super) struct Prompt {
     heard: Vec<Heard>,
     // Its tasks that failed, in order.
     failures: Vec<Failure>,
+    // The look its application had before it.
+    look: Option<String>,
     // The look its plans gave every task, the latest that gave one.
     direction: Option<String>,
     // Whether a plan asked for a polish task, and that task's number once it
@@ -231,6 +250,7 @@ impl Prompt {
             past: Vec::new(),
             working: Vec::new(),
             pending: VecDeque::new(),
+            briefs: BTreeMap::new(),
             plan: None,
             plans: 0,
             tasks: 0,
@@ -238,6 +258,7 @@ impl Prompt {
             asked: Vec::new(),
             heard: Vec::new(),
             failures: Vec::new(),
+            look: None,
             direction: None,
             polish: false,
             polished: None,
@@ -255,6 +276,12 @@ impl Prompt {
     /// `new_app`, when it has one.
     pub(super) fn starting(mut self, new_app: Option<String>) -> Self {
         self.new_app = new_app;
+        self
+    }
+
+    /// This prompt, whose application was given `look` before it, if any.
+    pub(super) fn looking(mut self, look: Option<String>) -> Self {
+        self.look = look;
         self
     }
 
@@ -308,6 +335,7 @@ impl Prompt {
             started: self.started,
             ended: self.ended,
             coordinator: Some(self.coordinator.view().clone()),
+            direction: self.direction.clone(),
             asker: self.asking(),
             spend,
             summary: self.summary.clone(),
@@ -323,6 +351,12 @@ impl Prompt {
             unused: checked.map_or_default(|t| t.unused.clone()),
             tasks,
         }
+    }
+
+    /// The brief of each of its tasks, by the task's number: for its record,
+    /// and never shown to the user.
+    pub(super) fn briefs(&self) -> &BTreeMap<String, String> {
+        &self.briefs
     }
 
     /// Raise the revision, as the page has a newer copy to see.
@@ -417,9 +451,15 @@ impl Prompt {
         self.polish |= polish;
     }
 
-    /// The look every task keeps to, when a plan gave one.
+    /// The look every task keeps to: the one a plan gave, else the one the
+    /// application had.
     pub(super) fn direction(&self) -> Option<&str> {
-        self.direction.as_deref()
+        self.direction.as_deref().or(self.look.as_deref())
+    }
+
+    /// Whether a plan of its own gave the look.
+    pub(super) fn redirected(&self) -> bool {
+        self.direction.is_some()
     }
 
     /// Whether a plan asked for a polish task that has not been added yet.
@@ -460,19 +500,17 @@ impl Prompt {
         }
         let task = Task {
             title: POLISH.to_string(),
-            brief: brief::polish(&decided(&self.past)),
+            brief: brief::POLISH.to_string(),
             areas: areas.into_iter().cloned().collect(),
             files: files.into_iter().cloned().collect(),
             ..Task::default()
         };
+        let after = done().map(|task| task.id.clone()).collect();
         self.tasks += 1;
         let id = format!("{}.{}", self.id, self.tasks);
         self.polished = Some(id.clone());
-        self.pending.push_back(Waiting {
-            id,
-            task,
-            after: Vec::new(),
-        });
+        self.briefs.insert(id.clone(), task.brief.clone());
+        self.pending.push_back(Waiting { id, task, after });
         true
     }
 
@@ -485,16 +523,14 @@ impl Prompt {
         let first = self.tasks;
         for task in tasks {
             self.tasks += 1;
+            let id = format!("{}.{}", self.id, self.tasks);
+            self.briefs.insert(id.clone(), task.brief.clone());
             let after = task
                 .after
                 .iter()
                 .map(|n| format!("{}.{}", self.id, first + n))
                 .collect();
-            self.pending.push_back(Waiting {
-                id: format!("{}.{}", self.id, self.tasks),
-                task,
-                after,
-            });
+            self.pending.push_back(Waiting { id, task, after });
         }
     }
 
@@ -511,8 +547,8 @@ impl Prompt {
             .pending
             .iter()
             .position(|waiting| waiting.after.iter().all(done) && may(&waiting.task))?;
-        let Waiting { id, task, .. } = self.pending.remove(ready)?;
-        let mut run = Run::new(id.clone(), task.title.clone(), self.plans);
+        let Waiting { id, task, after } = self.pending.remove(ready)?;
+        let mut run = Run::new(id.clone(), task.title.clone(), self.plans).after(after);
         if self.is_polish(&id) {
             run.polishes();
         }
@@ -653,8 +689,26 @@ impl Prompt {
         &self.failures
     }
 
-    /// What each task that finished so far did.
+    /// What each task that finished so far did and decided.
     pub(super) fn earlier(&self) -> Vec<Earlier> {
+        self.told_of(|_| true)
+    }
+
+    /// What each task that finished so far did, and what those decided that
+    /// running task `id` waited for or that an earlier plan ran, which its own
+    /// plan was built on and cannot name.
+    pub(super) fn earlier_for(&self, id: &str) -> Vec<Earlier> {
+        let run = self.working.iter().find(|run| run.view().id == id);
+        self.told_of(|task| {
+            run.is_some_and(|run| {
+                task.plan < run.view().plan || run.waited_for().contains(&task.id)
+            })
+        })
+    }
+
+    // What each task that finished did, with the decisions of those that
+    // `count` says matter.
+    fn told_of(&self, count: impl Fn(&TaskView) -> bool) -> Vec<Earlier> {
         self.past
             .iter()
             .filter(|t| t.state == State::Done)
@@ -662,7 +716,31 @@ impl Prompt {
                 title: t.title.clone(),
                 summary: t.summary.clone().unwrap_or_default(),
                 files: t.files.iter().map(|f| f.path.clone()).collect(),
+                decisions: if count(t) {
+                    t.decisions.clone()
+                } else {
+                    Vec::new()
+                },
+                unsolved: t.unsolved.clone(),
             })
+            .collect()
+    }
+
+    /// The tasks other than `id` that are running or still to run.
+    pub(super) fn beside(&self, id: &str) -> Vec<Beside> {
+        let running = self.working.iter().map(Run::view);
+        running
+            .filter(|task| task.id != id)
+            .map(|task| Beside {
+                title: task.title.clone(),
+                writes: task.claim.parts(),
+                running: true,
+            })
+            .chain(self.later().map(|task| Beside {
+                title: task.title.clone(),
+                writes: task.writes(),
+                running: false,
+            }))
             .collect()
     }
 
@@ -764,7 +842,7 @@ fn number(id: &str) -> usize {
 mod tests {
     use super::*;
     use crate::api::agent::provider::Activity;
-    use crate::api::agent::run::Change;
+    use crate::api::agent::run::{Change, Report};
 
     fn task(title: &str) -> Task {
         Task {
@@ -791,7 +869,11 @@ mod tests {
         let (id, _) = prompt.next_task(|_| true).unwrap();
         let run = prompt.worker(&id).unwrap();
         run.sent();
-        run.done(format!("made {file}"), vec!["warm light".into()]);
+        run.done(Report {
+            summary: format!("made {file}"),
+            decisions: vec!["warm light".into()],
+            unsolved: vec![format!("{file} is dim")],
+        });
         match state {
             State::Done => {
                 run.fold(Activity::TurnEnded { error: None });
@@ -856,7 +938,7 @@ mod tests {
         prompt.worker("7.2").unwrap().checking();
         assert_eq!(prompt.view().state, State::Working, "one still works");
         let run = prompt.worker("7.1").unwrap();
-        run.done("made it".into(), Vec::new());
+        run.done(Report::default());
         run.fold(Activity::TurnEnded { error: None });
         run.checked(Ok(()));
         run.finish(Vec::new(), &[]);
@@ -864,6 +946,64 @@ mod tests {
         assert_eq!(prompt.view().state, State::Checking);
         assert_eq!(prompt.next_task(|_| true).unwrap().0, "7.3");
         assert_eq!(running(&mut prompt), ["7.2", "7.3"]);
+    }
+
+    #[test]
+    fn a_task_is_told_what_those_it_waited_for_decided_and_who_works_beside_it() {
+        let mut prompt = prompt();
+        let mut road = task("Road");
+        road.after = vec![2];
+        let mut gate = task("Gate");
+        gate.after = vec![3];
+        gate.files = vec!["app.jsonl".into()];
+        prompt.take_tasks(vec![task("Market"), task("Lamps"), road, gate]);
+        run_next(&mut prompt, State::Done, "a.jsonl");
+        run_next(&mut prompt, State::Done, "b.jsonl");
+        let (id, _) = prompt.next_task(|_| true).unwrap();
+        let earlier = prompt.earlier_for(&id);
+        assert!(earlier[0].decisions.is_empty(), "it waited for the lamps");
+        assert_eq!(earlier[1].decisions, ["warm light"]);
+        assert_eq!(earlier[0].unsolved, ["a.jsonl is dim"]);
+        let beside = |id: &str| -> Vec<(String, Vec<String>, bool)> {
+            let tasks = prompt.beside(id).into_iter();
+            tasks.map(|b| (b.title, b.writes, b.running)).collect()
+        };
+        let gate = (
+            "Gate".to_string(),
+            vec!["areas/gate (new)".to_string(), "app.jsonl".to_string()],
+            false,
+        );
+        assert_eq!(beside(&id), [gate]);
+        assert_eq!(beside("7.4")[0], ("Road".to_string(), Vec::new(), true));
+    }
+
+    #[test]
+    fn a_task_planned_again_is_told_what_the_earlier_plans_tasks_decided() {
+        let mut prompt = prompt();
+        prompt.take_tasks(vec![task("Market"), task("Lamps")]);
+        run_next(&mut prompt, State::Done, "a.jsonl");
+        run_next(&mut prompt, State::Failed, "b.jsonl");
+        prompt.take_tasks(vec![task("Lamps"), task("Road")]);
+        run_next(&mut prompt, State::Done, "c.jsonl");
+        let (id, _) = prompt.next_task(|_| true).unwrap();
+        let earlier = prompt.earlier_for(&id);
+        assert_eq!(earlier.len(), 2, "the failed task is left out");
+        assert_eq!(earlier[0].decisions, ["warm light"]);
+        assert!(earlier[1].decisions.is_empty(), "its own plan's, unnamed");
+        assert_eq!(prompt.briefs().len(), 4, "a replaced task's is kept too");
+    }
+
+    #[test]
+    fn only_a_look_its_own_plan_gave_is_kept_with_it() {
+        let mut prompt = prompt().looking(Some("Noon.".into()));
+        prompt.directed(None, false);
+        assert_eq!(prompt.direction(), Some("Noon."));
+        assert!(!prompt.redirected());
+        assert_eq!(prompt.view().direction, None, "it is another prompt's");
+        prompt.directed(Some("Night.".into()), false);
+        assert_eq!(prompt.direction(), Some("Night."));
+        assert!(prompt.redirected());
+        assert_eq!(prompt.view().direction.as_deref(), Some("Night."));
     }
 
     #[test]
@@ -893,7 +1033,11 @@ mod tests {
             };
             run.claimed(claim, Vec::new(), &[]);
             run.sent();
-            run.done(format!("made the {area}"), vec![format!("{area} is warm")]);
+            run.done(Report {
+                summary: format!("made the {area}"),
+                decisions: vec![format!("{area} is warm")],
+                ..Report::default()
+            });
             run.fold(Activity::TurnEnded { error: None });
             run.checked(Ok(()));
             let file = FileChange {
@@ -919,11 +1063,12 @@ mod tests {
             (vec!["market".to_string()], vec!["app.jsonl".to_string()])
         );
         assert!(task.new_areas.is_empty());
-        assert!(
-            task.brief.ends_with("- market is warm\n- lamps is warm\n"),
-            "{}",
-            task.brief
-        );
+        let decided: Vec<String> = prompt
+            .earlier_for(&id)
+            .into_iter()
+            .flat_map(|task| task.decisions)
+            .collect();
+        assert_eq!(decided, ["market is warm", "lamps is warm"]);
         // One that fails is no failure of the prompt's.
         assert!(prompt.polishing().is_some());
         prompt

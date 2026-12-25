@@ -39,6 +39,15 @@ impl Claim {
         self.files.iter().any(file) || area::area_of(path).is_some_and(|a| self.areas.contains(&a))
     }
 
+    /// What it holds, as other agents are told of it.
+    pub(super) fn parts(&self) -> Vec<String> {
+        self.areas
+            .iter()
+            .map(|area| format!("{AREAS}/{area}"))
+            .chain(self.files.iter().cloned())
+            .collect()
+    }
+
     /// The first area or file it shares with `other`, files matched as the
     /// system matches file names.
     fn shared(&self, other: &Self) -> Option<String> {

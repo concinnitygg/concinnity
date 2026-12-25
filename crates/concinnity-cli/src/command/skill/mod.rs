@@ -432,6 +432,23 @@ mod tests {
         }
     }
 
+    // What an agent is told to build with has a page to read.
+    #[test]
+    fn every_type_named_for_how_it_looks_has_a_page() {
+        let (_, looks) = TEMPLATE.split_once("\n## How it looks\n").unwrap();
+        let (looks, _) = looks.split_once("\n## Rules\n").unwrap();
+        let types: Vec<&str> = looks
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|name| name.starts_with(char::is_uppercase))
+            .collect();
+        assert!(types.contains(&"Surface"), "{types:?}");
+        for name in types {
+            crate::docs::topic_page(name).unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+    }
+
     // Each page the skill names exists, and each word it searches for finds one.
     #[test]
     fn every_page_and_search_the_skill_shows_finds_something() {

@@ -127,7 +127,7 @@ Read the reference for this engine's version: the pages `topics` names, the page
 Coordinator only. Plan the request in one call: the tasks workers carry out, each writing only what it names, and no area or file given to two tasks. Tasks run at once unless `after` says one waits for another. `direction` is the look every task keeps to, and `polish` adds a last task that looks at the whole application and improves what it sees. The plan is checked whole, and refused whole with why. With no tasks, `answer` is the reply to a request that needs no change. After a task fails, a new plan replaces the tasks not run yet.
 
 - `tasks`: An array of objects with `title`, `brief`, `new_areas`, `areas`, `files`, `docs`, `after`. The tasks, at most 50, each started once the tasks its `after` names are done.
-- `direction`: A string. The look every task of the request keeps to, told to each worker: the style, the palette, the light, the scale, where things are and what the user first sees. A few sentences, at most 2000 characters. Leave it out for a small change.
+- `direction`: A string. The look every task of the request keeps to, told to each worker: the style, the palette, the light, the scale, where things are and what the user first sees. A few sentences, at most 2000 characters. Give it when several tasks build what is seen or the request changes the look, and always whole, with where any new parts stand, as it replaces the look the application has. Leave it out otherwise.
 - `polish`: True or false. Whether, once every task is done, a last task looks at the whole application through its own camera and improves how it looks, changing what the other tasks wrote. For a request whose tasks build much of what is seen; leave it out for a small change.
 - `answer`: A string. With no tasks: the reply for the user, or why the request ends.
 
@@ -158,10 +158,11 @@ Ask the user one question, offering up to four short choices where they fit, the
 
 ### `done`
 
-Worker only. Finish your task: a short summary for the user, and the decisions worth keeping for later requests, such as names, styles and choices the user made. The server then checks the project.
+Worker only. Finish your task: a short summary for the user, the decisions later tasks and requests must keep to, such as names, places, styles and choices the user made, and the problems you saw and leave. The server then checks the project.
 
 - `summary`: A string. What was done, in a sentence or two. Required.
 - `decisions`: An array of strings. Decisions to keep, each a short sentence.
+- `unsolved`: An array of strings. Problems you saw and did not fix, such as one in another task's area, each a short sentence that names the file or the id. Later tasks are told of them; say in the summary what the user should know.
 
 ### `read`
 

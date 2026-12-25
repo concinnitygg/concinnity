@@ -637,6 +637,10 @@ impl Agents {
         let about = context.app.clone();
         let app = about.as_ref().map(|file| format!("{name}/{file}"));
         let id = self.next_id().to_string();
+        let look = match &context.started {
+            Some(_) => None,
+            None => context.history.direction(app.as_deref()),
+        };
         let run = Prompt::new(
             id.clone(),
             folder.to_string_lossy().into_owned(),
@@ -644,7 +648,8 @@ impl Agents {
             now(),
         )
         .about(app)
-        .starting(context.started.clone());
+        .starting(context.started.clone())
+        .looking(look);
         let view = Arc::new(Mutex::new(run.view()));
         let (events, received) = channel();
         let sender = events.clone();
@@ -761,7 +766,6 @@ impl Agents {
         dir: PathBuf,
     ) -> Result<Context, String> {
         let history = History::at(dir.clone());
-        let decisions = history.decisions();
         // Where its agents work: a new project is given the folder now.
         // Its real path, as the paths an agent's program gives are real ones.
         let root = folder.join(name);
@@ -790,6 +794,13 @@ impl Agents {
             (app, None)
         };
         let fresh = started.is_some();
+        // A new application starts with nothing decided.
+        let decisions = if fresh {
+            Vec::new()
+        } else {
+            let app = app.as_ref().map(|file| format!("{name}/{file}"));
+            history.decisions(app.as_deref())
+        };
         let starter = subject.starter.map(str::to_string);
         let scope = Scope::of(&root);
         let grant = {

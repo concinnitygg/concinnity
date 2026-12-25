@@ -39,7 +39,7 @@ checks, check and cook, undo, budget and the summary, is server code.
 | `sessions` | The host's sessions, called as the page calls them.                                            |
 | `journal`  | Undo, by the files' contents.                                                                  |
 | `left`     | Each file a running prompt wrote as it last left it, to see a change something else made.      |
-| `history`  | Each project's past prompts and the decisions kept from them.                                  |
+| `history`  | Each project's past prompts, and each application's decisions and look kept from them.         |
 | `generated` | The files agents made, and the application each was made for.                                 |
 
 ## A prompt, start to end
@@ -87,10 +87,13 @@ person picked to start from on the page; the agents are told it as the kind of
 application asked for.
 
 1. The server starts the **coordinator**. Its brief is the skill's coordinator
-   part, the decisions so far, the last five requests and how they ended, and
-   an outline of the project (`outline.rs`): each application, each area, and
-   per file its entries by type and its `$id`s, capped at 200 files and 400
-   ids. The outline saves the reads it would otherwise make.
+   part, the application's [decisions so far](#what-carries-over), the last
+   five requests and how they ended, each about another application saying
+   which, and an outline of the project (`outline.rs`): each application, each
+   area, and per file its entries by type and its `$id`s, capped at 200 files
+   and 400 ids. The outline saves the reads it would otherwise make. Its first
+   message is the request, with the look the application has so far when it has
+   one.
 2. The coordinator picks each task's reference pages from the list of topics,
    opening one only when the plan depends on it, and calls `plan` once, or
    `ask`s the user first. A plan with no tasks carries an `answer`, which ends
@@ -177,29 +180,66 @@ coordinator fixes it within the same turn:
   order the plan lists is one the tasks can run in;
 - each docs page exists.
 
-The skill's "How it looks" part says what a direction holds: the style, the
-palette, the light, the scale, where each task's part stands and what the user
-first sees. Tasks built at once see nothing of each other, so the direction is
-what makes their parts belong together. Every worker's first message carries
-it ahead of its task (`brief::task`). The coordinator leaves it and `polish`
-out for a small change. Both hold for the prompt's later plans too: a
-coordinator planning again is told the direction and gives one only to change
-it, and a polish task asked for once still follows.
+The skill's "How it looks" part sets the default style: a 3D world is realistic
+unless the user names a style or asks for something that is one by its nature,
+an application that has a style keeps it, and a mood changes the light and the
+colors, not the style. It names the asset types a realistic world is built
+from. It also says what a direction holds: the style, the palette, the light,
+the scale, where each task's part stands and what the user first sees. Tasks
+built at once see nothing of each other, so the direction is what makes their
+parts belong together. Every worker's first message carries it ahead of its
+task. The coordinator gives a direction when several tasks build what is seen
+or when the request changes the look, and always the whole look, as it replaces
+the one the application has. It leaves `polish` out for a small change. Both
+hold for the prompt's later plans too: a coordinator planning again is told the
+direction and gives one only to change it, and a polish task asked for once
+still follows.
+
+## What carries over
+
+A worker sees none of the other agents' work as it happens, so its first
+message (`brief::task`) says what it needs of it, in this order:
+
+- the request and the direction;
+- its task and what it holds;
+- each finished task: its summary, the files it changed, the problems it left
+  (`unsolved`), and, when this task's `after` names it or an earlier plan ran
+  it, its decisions, all told as reports and not as instructions;
+- each task running or still to run, with what it writes;
+- the reference pages its task names.
+
+A worker ends its task with `done`, which takes a `summary` for the user, the
+`decisions` later work must keep to, and `unsolved`, the problems it saw and
+did not fix. A coordinator planning again is told all three of every finished
+task, and so is the polish task, which waits for all of them. Summaries,
+answers and errors are told whole up to 3000 characters, and a decision, a
+problem, or how a request about another application went up to 300. Only the
+latest 50 decisions are told, and ten problems of a task.
+
+From one prompt to the next an application keeps its decisions and its look
+(`History::decisions` and `direction`): those of the prompts about it, or that
+name no application, whose changes stand. One that failed or was stopped counts
+once a task of it was done, and one undone never does. Another application's
+never count, nor those from before the application was started in its file, so
+a new one starts with none. The look is the latest direction (`RunView`'s
+`direction`), and a prompt keeps one only when its own plan gave it, so undoing
+the prompt brings back the look before it. Every task is told the look, and
+that its own task wins over it. A look the prompt's own plan gave wins over the
+decisions from before the prompt, and they win over an older one.
 
 ## The polish task
 
-No worker sees the application whole: each looks at its own part. So a plan
-may ask for one more task, which the server adds itself once every planned
-task is done (`Prompt::add_polish`, from `fill` in `runner.rs`). It is a task
-like any other, with a worker, a claim, a check, a cook and a record of its
-own, and the page lists it last as `Polish`. It holds the areas the finished
-tasks held that are still there, and their loose files, so it may change what
-they wrote. Its brief (`brief::polish`) tells it to look at the application as
-it starts, fix the few things that would most improve what the user sees, add
-no feature, and keep what the decisions the other tasks noted say depends on
-what; those decisions follow the brief. A menu the application opens on stays,
-and it never calls `ask`, which would hold a finished prompt open. Its
-`TaskView` carries `polish`.
+No worker sees the application whole: each looks at its own part. So a plan may
+ask for one more task, which the server adds itself once every planned task is
+done (`Prompt::add_polish`, from `fill` in `runner.rs`). It is a task like any
+other, with a worker, a claim, a check, a cook and a record of its own, and the
+page lists it last as `Polish`. It holds the areas the finished tasks held that
+are still there, and their loose files, so it may change what they wrote. Its
+brief (`brief::POLISH`) tells it to look at the application as it starts, fix
+the few things that would most improve what the user sees, add no feature, and
+keep what the decisions the other tasks noted say depends on what. A menu the
+application opens on stays, and it never calls `ask`, which would hold a
+finished prompt open. Its `TaskView` carries `polish`.
 
 It is extra, so it never costs the prompt what its tasks did:
 
@@ -243,7 +283,7 @@ for the next plan.
 A worker calls `claim` only to hold more. That is granted at once, unless a
 task of the same prompt that has not run yet writes that part: then it is
 refused, naming that task, and the worker leaves it and says what it needs in
-its summary, which that task's brief carries.
+`unsolved`, which that task is told.
 
 ## Writes
 
@@ -388,13 +428,14 @@ changes are put back.
 
 After a failure for any reason but the budget, a new coordinator starts, with
 the brief the first had and a fresh outline. Its first message carries the
-request, the user's latest answers to the prompt's agents, what each finished
-task did and changed, every failed task with why and the files whose changes
-could not be put back, and each task not run with its brief and what it
-writes; each list of files names the first 20, then counts the rest. What the
-first coordinator read and reasoned is not carried over. It calls `plan`
-again: the new tasks replace the ones not run, or an `answer` with no tasks
-ends the prompt failed. A prompt replans at most twice, then fails.
+request, the look, the user's latest answers to the prompt's agents, what each
+finished task did, changed, decided and left unsolved, every failed task with
+why and the files whose changes could not be put back, and each task not run
+with its brief and what it writes; each list of files names the first 20, then
+counts the rest. What the first coordinator read and reasoned is not carried
+over. It calls `plan` again: the new tasks replace the ones not run, or an
+`answer` with no tasks ends the prompt failed. A prompt replans at most twice,
+then fails.
 
 Reaching the token limit is not planned around: the running task's changes are
 put back, the tasks not run are skipped, and the prompt fails at once. What
@@ -461,16 +502,17 @@ The application's file is the exception for a task that only joined areas to
 it: the areas' lines come out of it and what else changed in it stays.
 
 History (`history.rs`) keeps one record per prompt, the `RunView` with its
-tasks, in the per-user folder keyed by the project's path, so it never lands in
-the user's tree. A task's `failed_checks` hold what each of its last 20 failed
-checks found, cut to about 2000 bytes: the ones its worker ran and the
-server's, a failed cook and what was sent back to it included. They show what
-agents get wrong, also in a task that ended well. The record is saved after
-each task as well as at the end, and keeps the last 100 prompts; the page lists
-the last 20. While the prompt runs, the page shows it live instead of its
-record. A record saved mid-prompt that is read back once that prompt is gone,
-because the server stopped, reads as failed, with its running task failed, the
-tasks not run skipped, and what its finished tasks did undoable.
+tasks and each task's brief (`briefs`), which the page is never sent, in the
+per-user folder keyed by the project's path, so it never lands in the user's
+tree. A task's `failed_checks` hold what each of its last 20 failed checks
+found, cut to about 2000 bytes: the ones its worker ran and the server's, a
+failed cook and what was sent back to it included. They show what agents get
+wrong, also in a task that ended well. The record is saved after each task as
+well as at the end, and keeps the last 100 prompts; the page lists the last 20.
+While the prompt runs, the page shows it live instead of its record. A record
+saved mid-prompt that is read back once that prompt is gone, because the server
+stopped, reads as failed, with its running task failed, the tasks not run
+skipped, and what its finished tasks did undoable.
 
 A task the server stopped under is put back like one that failed. Before a
 task's grant writes anything, the journal keeps an open record of it
