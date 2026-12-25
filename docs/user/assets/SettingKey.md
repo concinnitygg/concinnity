@@ -39,8 +39,8 @@ Picks the tier from the GPU, each launch.
 | --- | --- | --- | --- | --- |
 | `render_scale` | Performance | Balanced | Quality | Native |
 | `aa_mode` | FXAA | TAA | TAA | TAA |
-| `ssgi_resolution` | Quarter | Quarter | Quarter | Full |
-| `ssgi_rays` | 1 | 1 | 1 | 2 |
+| `ssgi_resolution` | Quarter | Quarter | Half | Full |
+| `ssgi_rays` | 1 | 1 | 2 | 2 |
 | `rt_reflection_resolution` | Quarter | Half | Half | Full |
 | `reflection_blur_resolution` | Quarter | Half | Half | Full |
 | `shadow_map_size` | 1024 | 2048 | 4096 | No cap |
@@ -169,7 +169,7 @@ The SSGI trace resolution.
 
 - **Options:** Full, Half, Quarter
 - **Overrides:** [`IndirectLighting.ssgi_resolution`](IndirectLighting.md). A string (see [PassResolution](PassResolution.md)). Internal resolution of the SSGI trace. `full` (default) is native; `half` trades a little sharpness for a large performance saving; `quarter` is the cheapest. Only matters when `technique` is `ssgi`. Applies live, rebuilding the passes it gates.
-- **Preset caps:** Low Quarter, Medium Quarter, High Quarter, Ultra Full
+- **Preset caps:** Low Quarter, Medium Quarter, High Half, Ultra Full
 
 ### `ssgi_rays`
 
@@ -177,7 +177,7 @@ The SSGI rays per pixel per frame.
 
 - **Options:** 1, 2, 4
 - **Overrides:** [`IndirectLighting.ssgi_rays`](IndirectLighting.md). An integer. Hemisphere rays traced per pixel each frame. The indirect light is accumulated over frames, so more rays settle it faster after the camera reveals new surfaces or the lighting changes, at a higher cost. Only matters when `technique` is `ssgi`. Defaults to `2`. Clamped to `[1, 4]`. Applies live, rebuilding the passes it gates.
-- **Preset caps:** Low 1, Medium 1, High 1, Ultra 2
+- **Preset caps:** Low 1, Medium 1, High 2, Ultra 2
 
 ### `rt_reflection_resolution`
 
