@@ -141,11 +141,10 @@ jobs:
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
-      # Nightly, for `coverage(off)`.
       - name: Install Rust Toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
-          toolchain: nightly-2026-12-01
+          toolchain: 1.100.0
           components: llvm-tools
 
       - name: Install System Dependencies

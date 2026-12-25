@@ -324,7 +324,6 @@ fn open_library(name: &str) -> Option<libloading::Library> {
     unsafe { libloading::Library::new(name) }.ok()
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
 impl SdkLibrary for libloading::Library {
     fn symbol(&self, name: &CStr) -> Option<*const c_void> {
         // SAFETY: the export is read as an address only; `entry_point` gives it a prototype.
@@ -400,7 +399,6 @@ pub(in crate::vulkan) fn build_upscaler(
     Ok((built, resolved))
 }
 
-#[cfg_attr(coverage_nightly, coverage(off))]
 fn boxed(backend: impl UpscaleBackend + 'static) -> Box<dyn UpscaleBackend> {
     Box::new(backend)
 }
@@ -450,7 +448,6 @@ impl UpscaleSdk {
 
     // Take XeSS's instance extensions and API version from its SDK, or fall
     // back to FSR when the query is unavailable.
-    #[cfg_attr(coverage_nightly, coverage(off))]
     fn query_xess(&mut self) {
         if let Some(q) = xess::XessExtQuery::load() {
             let (exts, min_api) = q.instance_extensions();

@@ -7,3 +7,8 @@ coverage:
     patch:
       default:
         informational: true
+
+# Every path in these runs against a vendor runtime, which CI cannot load.
+ignore:
+  - "crates/concinnity-device/src/vulkan/post/upscale/fsr.rs"
+  - "crates/concinnity-device/src/vulkan/post/upscale/xess.rs"
