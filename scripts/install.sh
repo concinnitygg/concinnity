@@ -188,6 +188,37 @@ remove_old_install() {
   fi
 }
 
+# Whether `command` is one an install may replace: a link into the folder of
+# releases `versions`, even when the release it names is gone, or a copy of any
+# cn, which holds this repository's name. A script that holds it, such as one
+# that runs a build of the person's own, is theirs.
+is_our_command() {
+  local command=$1 versions=$2 dir
+  if [ -d "$command" ]; then return 1; fi
+  if [ -L "$command" ]; then
+    dir=$(dirname "$(readlink "$command")")
+    case "${dir##*/}" in . | ..) return 1 ;; esac
+    dir=$(dirname "$dir")
+    # The same folder can be named another way, through a link to it.
+    [ "$dir" = "$versions" ] ||
+      { [ -d "$versions" ] && [ "$(cd -P "$dir" 2> /dev/null && pwd)" = "$(cd -P "$versions" && pwd)" ]; }
+  else
+    # The name is searched for, and the file never run.
+    [ -f "$command" ] && LC_ALL=C grep -qF "$REPO" "$command" 2> /dev/null &&
+      [ "$(head -c 2 "$command")" != '#!' ]
+  fi
+}
+
+# Stop unless `command` is ours to replace or not there at all.
+check_command() {
+  if [ -f "$1" ] && [ ! -r "$1" ]; then
+    err "could not read $1 to see whose it is; move it aside and try again"
+  fi
+  if { [ -e "$1" ] || [ -L "$1" ]; } && ! is_our_command "$1" "$2"; then
+    err "$1 was not put there by the install script; move it aside and try again"
+  fi
+}
+
 # Take the lock `cn update` takes, waiting for an install or update that holds
 # it, so only one at a time changes what is installed. The system lets go of it
 # however this script ends. macOS has no flock command but has perl.
@@ -198,12 +229,12 @@ take_lock() {
     held=0
     if command -v flock > /dev/null 2>&1; then
       flock -n 9 2> /dev/null || held=$?
-    elif command -v perl > /dev/null 2>&1; then
+    else
       perl -e 'use Fcntl ":flock"; use Errno; open(my $f, ">&=", 9) or exit 2;
         exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : $!{EWOULDBLOCK} ? 1 : 2)' || held=$?
     fi
-    # Anything else says this file system has no locks to take.
-    if [ "$held" != 1 ]; then return; fi
+    if [ "$held" = 0 ]; then return; fi
+    if [ "$held" != 1 ]; then err "could not lock $1; check that its file system supports file locks"; fi
     tries=$((tries + 1))
     if [ "$tries" -gt 60 ]; then err "another install or cn update is running; try again once it is done"; fi
     sleep 1
@@ -247,6 +278,8 @@ main() {
   need curl
   need unzip "install it with your package manager (for example: sudo apt install unzip)"
   command -v sha256sum > /dev/null 2>&1 || need shasum
+  command -v flock > /dev/null 2>&1 || command -v perl > /dev/null 2>&1 ||
+    err "flock or perl is required but neither was found; install one with your package manager (for example: sudo apt install util-linux)"
 
   local slug tag version asset base versions bin expected actual
   slug=$(host_slug)
@@ -263,9 +296,7 @@ main() {
   # Global, as `tmp` is, for the EXIT trap.
   release="$versions/$version"
 
-  if [ -d "$bin/cn" ]; then
-    err "$bin/cn is a directory; move it aside and try again"
-  fi
+  check_command "$bin/cn" "$versions"
 
   say "Setting up Concinnity..."
   say ""
@@ -302,6 +333,8 @@ main() {
 
   take_lock "$versions/.update.lock"
   place "$tmp/$asset" "$release"
+  # Again, since another program can have put its cn there during the download.
+  check_command "$bin/cn" "$versions"
   # The link is made beside cn first, so one rename switches cn from the old
   # release to the new one.
   ln -sf "$release/cn" "$bin/.cn.new" || err "could not write to $bin"

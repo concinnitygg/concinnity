@@ -36,6 +36,9 @@ curl -fsSL https://concinnity.gg/install.sh | bash -s -- --no-modify-path
 & ([scriptblock]::Create((irm https://concinnity.gg/install.ps1))) -NoModifyPath
 ```
 
+If the `cn` in `~/.local/bin` belongs to another program, the script stops and
+leaves it as it is. Move it aside and run the script again.
+
 To install a specific release, such as a pre-release, pass its version:
 
 ```sh
