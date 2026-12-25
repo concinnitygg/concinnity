@@ -33,6 +33,7 @@ A block with a row of three holes through it:
 - `height`: A float. Height for the `cylinder` and `extrude` generators. Optional.
 - `segments`: An integer. Number of segments around the `cylinder`, `sphere` and `lathe` generators. Defaults to 32 for `lathe` and 16 for the others.
 - `rings`: An integer. Number of horizontal rings on the `sphere` generator. Optional.
+- `wrap_once`: A boolean. Whether a texture wraps a `sphere` once, the way a globe's map does, instead of repeating. Defaults to `false`.
 - `subdivisions`: An integer. Grid subdivisions for the `water_grid` generator. For `loft` and `sweep`, the steps between one section or path point and the next: more than 1 bends the shape through them in a smooth curve instead of straight runs. Optional.
 - `profile`: An array of arrays of 2 floats. 2D outline `[[a, b], ...]` for the `extrude`, `lathe` and `sweep` generators, and for each `loft` section without `points` of its own. Optional.
 - `corner_radius`: A float. Corner-rounding radius for the outline of the `extrude` and `sweep` generators. 0 keeps sharp corners. Optional.

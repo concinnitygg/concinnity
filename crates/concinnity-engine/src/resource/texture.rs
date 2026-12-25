@@ -5,7 +5,8 @@ use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use super::TextureTable;
-use super::ground_look::{DirtLook, GroundMap, SandLook};
+use super::ground_look::{DirtLook, SandLook};
+use super::surface_look::{SurfaceLook, SurfaceMap};
 use crate::codec::{FrameError, decode_exact};
 use crate::components::Vocabulary;
 use crate::ecs::PayloadLocator;
@@ -104,6 +105,23 @@ impl TextureTable {
 ///
 /// **Built-in generators:**
 ///
+/// - `checker`: a two-tone check.
+/// - `brick`: red-orange bricks in mortar.
+/// - `concrete`: mottled light gray.
+/// - `plaster`: cream-white wall plaster.
+/// - `stone`: dark blue-gray rock with faint layers.
+/// - `tile`: square tiles with grout lines.
+/// - `wood`: brown grain running along u.
+/// - `metal`: brushed gray metal.
+/// - `grass`: green blades over soil.
+/// - `terrain`: patches of sand, soil and rock.
+/// - `sky`: a gradient from blue overhead to pale at the horizon.
+/// - `puff`: a soft white disc fading to clear at its rim, for particle
+///   sprites.
+///
+/// They hold color only. A [Surface](#surface) asset also brings bumps and
+/// shine.
+///
 /// **Choosing a room texture**: for neutral indoor spaces prefer `plaster` (cream-white) or `concrete` (gray). `brick` is reddish-orange, only use it when you explicitly want that look. `stone` (dark gray-blue) suits dungeons or medieval rooms.
 ///
 /// ```rust
@@ -125,8 +143,6 @@ impl TextureTable {
 #[serde(default)]
 pub struct Texture {
     /// Procedural generator name. Empty or omitted means use `source` instead.
-    /// `puff` is a soft white disc fading to clear at its rim, for particle
-    /// sprites.
     pub generator: String,
     /// Path to the source image, relative to the root of the file holding the
     /// line. Used only when `generator` is empty. A `.glb` path is allowed,
@@ -153,14 +169,19 @@ pub struct Texture {
     /// map), for a texture already in linear light, and for one a Sprite draws.
     /// A [`SceneImport`](#sceneimport) sets it on a file's color textures.
     pub srgb: bool,
-    /// A sand surface the cook draws `ground_map` of, in place of `generator`
+    /// A sand surface the cook draws `surface_map` of, in place of `generator`
     /// and `source`. A [Sand](#sand) asset writes these for its material.
     pub sand: Option<SandLook>,
-    /// A dirt surface the cook draws `ground_map` of, in place of `generator`
+    /// A dirt surface the cook draws `surface_map` of, in place of `generator`
     /// and `source`. A [Dirt](#dirt) asset writes these for its material.
     pub dirt: Option<DirtLook>,
-    /// Which map of `sand` or `dirt` the texture holds. Ignored otherwise.
-    pub ground_map: GroundMap,
+    /// A ready-made surface the cook draws `surface_map` of, in place of
+    /// `generator` and `source`. A [Surface](#surface) asset writes these for
+    /// its material.
+    pub surface: Option<SurfaceLook>,
+    /// Which map of `sand`, `dirt` or `surface` the texture holds. Ignored
+    /// otherwise.
+    pub surface_map: SurfaceMap,
     /// How the texture is stored for a platform that keeps the scene's
     /// textures in a few arrays of one size and format each (WebGPU), which
     /// takes every scene texture at one of those sizes. A texture only Sprites

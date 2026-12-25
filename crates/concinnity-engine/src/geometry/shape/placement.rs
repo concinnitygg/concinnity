@@ -43,7 +43,7 @@ pub(super) fn place(piece: &mut Piece, shape: &MeshShape) -> Result<(), String> 
             *normal = normalize(*normal);
         }
         if scale.iter().filter(|s| **s < 0.0).count() % 2 == 1 {
-            turn_faces(&mut piece.1);
+            reflect(piece);
         }
     }
     if (position, rotation_deg) != ([0.0; 3], [0.0; 3]) {
@@ -101,7 +101,7 @@ pub(super) fn mirror(
             pos[k] = 0.0 - pos[k];
             normal[k] = 0.0 - normal[k];
         }
-        turn_faces(&mut image.1);
+        reflect(&mut image);
         if joined {
             check_vertex_count(piece.0.len() * 2)?;
             let base = u16::saturating_from(piece.0.len());
@@ -174,7 +174,12 @@ fn move_by((vertices, _): &mut Piece, rotation: Quat, position: [f32; 3]) {
     }
 }
 
-fn turn_faces(indices: &mut [u16]) {
+// Finish reflecting a piece whose positions and normals are: its faces wind the
+// other way, and its texture's v runs back so bumps still stand out.
+fn reflect((vertices, indices): &mut Piece) {
+    for (_, _, _, uv) in vertices {
+        uv[1] = 0.0 - uv[1];
+    }
     for t in indices.as_chunks_mut::<3>().0 {
         t.swap(1, 2);
     }

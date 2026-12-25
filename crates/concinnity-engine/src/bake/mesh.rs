@@ -184,7 +184,7 @@ mod tests {
 
     #[test]
     fn lod_levels_emit_decimated_alternates_with_rising_distances() {
-        let (verts, indices) = build_sphere(1.0, 16, 24).unwrap();
+        let (verts, indices) = build_sphere(1.0, 16, 24, false).unwrap();
         let payload = finish_mesh_payload(verts, &indices, 3, &[]).unwrap();
         let (_, lod0, alternates) = deserialize_with_lods(&payload).unwrap();
         assert_eq!(alternates.len(), 2);

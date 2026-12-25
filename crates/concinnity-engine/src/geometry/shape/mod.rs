@@ -35,6 +35,10 @@ pub type Piece = (Vec<Vert>, Vec<u16>);
 ///   path starts, X points to the left of travel and Y points up, or along Z if
 ///   the path starts straight up or down. The outline then turns with the path.
 ///
+/// Textures repeat once per world unit across a shape, in whole repeats around
+/// a `cylinder`, `sphere` or `lathe` so they meet themselves. `scale` stretches
+/// them with the shape. `wrap_once` fits one picture around a sphere.
+///
 /// Every outline closes from its last point back to its first, and may run in
 /// either direction.
 #[derive(
@@ -74,6 +78,9 @@ pub struct MeshShape {
     pub segments: Option<u32>,
     /// Number of horizontal rings on the `sphere` generator.
     pub rings: Option<u32>,
+    /// Whether a texture wraps a `sphere` once, the way a globe's map does,
+    /// instead of repeating.
+    pub wrap_once: bool,
 
     /// Grid subdivisions for the `water_grid` generator. For `loft` and
     /// `sweep`, the steps between one section or path point and the next: more

@@ -89,6 +89,7 @@
 - [Story](Story.md) - A compiled branching story graph, played at runtime by the story system.
 - [StoryImport](StoryImport.md) - Imports a Markdown story file as a branching, click-through story (a visual-novel flow).
 - [StreamingConfig](StreamingConfig.md) - Enables and tunes asset streaming.
+- [Surface](Surface.md) - A ready-made surface with bumps, stains and varied shine, drawn by the cook into seamless one-meter textures.
 - [Tabs](Tabs.md) - A strip of tabs sharing its width, one of them selected.
 - [Terrain](Terrain.md) - A rectangle of ground shaped by a height grid: rendered as a mesh with `material`, collided by physics, and covered by grass `layers`.
 - [TextArea](TextArea.md) - A multi-line text editor: line numbers in a gutter, a scrolling window of the text, a caret and selection, and scrollbars.
@@ -155,7 +156,6 @@
 - [FramePacing](FramePacing.md) - How the render loop paces its frames: how many may be in flight, whether presentation waits for the display refresh, and the frame-rate cap. The `frame_pacing` section of [`GraphicsConfig`](GraphicsConfig.md); a field left unset takes the default below.
 - [FramePriority](FramePriority.md) - Whether the threads every frame waits on run above normal priority, ahead of the other applications on the machine.
 - [GroundCover](GroundCover.md) - A look a [Planet](Planet.md)'s ground takes where its `rule` holds: sand on a beach, a duller seabed under deeper water, rock on steep slopes.
-- [GroundMap](GroundMap.md) - Which of a ground surface's maps a [Texture](Texture.md) holds.
 - [GroundRule](GroundRule.md) - Where on the ground something belongs: between two altitudes and between two slopes, fading in and out over soft edges.
 - [Icon](Icon.md) - A small vector icon drawn in one color: rounded rectangles, filled or outlined, laid out on a unit square and scaled to whatever cell shows it, so it stays sharp at any size. Parts draw back to front.
 - [IconPart](IconPart.md) - One rounded rectangle of an [Icon](Icon.md), in units of the icon's side.
@@ -230,6 +230,9 @@
 - [StorySpeaker](StorySpeaker.md) - A resolved speaker attribution on a [`StoryPage`](StoryPage.md).
 - [StoryStage](StoryStage.md) - The stage dressing current at a page or choice menu: the backdrop and the character portraits standing on stage.
 - [SubMeshRef](SubMeshRef.md) - One geometric part of a Model, referencing a mesh and its surface material.
+- [SurfaceKind](SurfaceKind.md) - What a [Surface](Surface.md) is made of.
+- [SurfaceLook](SurfaceLook.md) - The look of a patch of one material, one meter across and repeating seamlessly.
+- [SurfaceMap](SurfaceMap.md) - Which of a drawn surface's maps a [Texture](Texture.md) holds.
 - [SynthParams](SynthParams.md) - Generator parameters for a synthesized target. Each generator reads the fields it needs and ignores the rest.
 - [SynthesizedTarget](SynthesizedTarget.md) - A morph target the build generates from the mesh instead of reading from the source.
 - [TerrainLayer](TerrainLayer.md) - One ground cover a [Terrain](Terrain.md) grows: a [Grass](Grass.md) look, and where on the terrain it grows.

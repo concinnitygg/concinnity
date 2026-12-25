@@ -1,4 +1,5 @@
 use alloc::collections::BTreeMap;
+use alloc::vec;
 
 use concinnity_core::math::vec3::{cross, dot, length, sub};
 
@@ -115,6 +116,88 @@ fn the_smooth_angle_decides_which_edges_are_shared() {
     for [a, b, c] in triangles(&flat) {
         assert!(dot(a.1, b.1) > 0.999 && dot(b.1, c.1) > 0.999);
     }
+}
+
+#[test]
+fn a_lathe_lays_a_texture_flat_on_its_ends() {
+    let (verts, _) = built(&MeshShape {
+        profile: Some(vec![[0.0, 0.0], [0.35, 0.0], [0.35, 1.0], [0.0, 1.0]]),
+        ..shape("lathe")
+    });
+    let mut repeats = 0.0_f32;
+    for (pos, normal, _, uv) in verts {
+        if normal[1].abs() > 0.9 {
+            assert_eq!(uv, [pos[0], pos[2] * normal[1].signum()]);
+        } else {
+            repeats = repeats.max(uv[0]);
+        }
+    }
+    // 2.2 m around, drawn as two whole repeats.
+    assert!((repeats - 2.0).abs() < 1e-4, "{repeats}");
+}
+
+// A normal map's green points against v, along the bitangent the shaders derive
+// as the normal crossed with the tangent.
+#[test]
+fn every_generator_reads_a_normal_map_the_same_way_up() {
+    let sections = [0.0, 1.0].map(|z| LoftSection {
+        z,
+        ..Default::default()
+    });
+    let profile = Some(vec![[0.0, 0.0], [0.5, 0.0], [0.4, 1.0], [0.0, 1.2]]);
+    for generator in [
+        "box",
+        "cylinder",
+        "sphere",
+        "plane",
+        "room",
+        "water_grid",
+        "extrude",
+        "lathe",
+        "loft",
+        "sweep",
+    ] {
+        let plain = MeshShape {
+            profile: profile.clone(),
+            sections: sections.to_vec(),
+            path: vec![[0.0, 0.0, 0.0], [0.0, 0.0, 2.0], [2.0, 1.0, 4.0]],
+            ..shape(generator)
+        };
+        let backward = MeshShape {
+            profile: profile.clone().map(|p| p.into_iter().rev().collect()),
+            ..plain.clone()
+        };
+        let reflected = MeshShape {
+            scale: [-1.0, 1.0, 1.0],
+            position: [3.0, 0.0, 0.0],
+            mirror: vec![MirrorAxis::X],
+            ..plain.clone()
+        };
+        for shape in [plain, backward, reflected] {
+            assert_upright(generator, &built(&shape));
+        }
+    }
+}
+
+fn assert_upright(name: &str, piece: &Piece) {
+    let mut seen = 0;
+    for [a, b, c] in triangles(piece) {
+        let (e, f) = (sub(b.0, a.0), sub(c.0, a.0));
+        let [du, dv] = [b, c].map(|p| [p.3[0] - a.3[0], p.3[1] - a.3[1]]);
+        let area = du[0] * dv[1] - dv[0] * du[1];
+        if area.abs() < 1e-7 {
+            continue;
+        }
+        let along =
+            |s: f32, t: f32| -> [f32; 3] { core::array::from_fn(|k| (e[k] * s + f[k] * t) / area) };
+        let (tangent, down) = (along(dv[1], -du[1]), along(-dv[0], du[0]));
+        assert!(
+            dot(cross(a.1, tangent), down) < 0.0,
+            "{name}: {a:?} {b:?} {c:?}"
+        );
+        seen += 1;
+    }
+    assert!(seen > 0, "{name} has no textured face");
 }
 
 #[test]

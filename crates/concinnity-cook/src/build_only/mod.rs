@@ -13,7 +13,6 @@ pub(crate) mod camera_shot;
 pub(crate) mod character_model;
 pub(crate) mod companion;
 pub(crate) mod companion_specs;
-pub(crate) mod ground_look;
 pub mod include;
 
 pub(crate) mod light_rig;
@@ -29,6 +28,7 @@ pub(crate) mod expand;
 mod provenance;
 pub use provenance::Provenance;
 pub(crate) mod shadow;
+pub(crate) mod surface;
 pub use shadow::merge_args;
 
 pub(crate) use expand::expand_world;

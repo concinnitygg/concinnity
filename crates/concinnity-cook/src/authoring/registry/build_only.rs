@@ -19,13 +19,13 @@ pub use crate::build_only::character_model::character_schema::{
     SchemaRegion, ShapePreset, SynthParams, SynthesizedTarget,
 };
 pub use crate::build_only::character_model::schema::CharacterModel;
-pub use crate::build_only::ground_look::schema::{Dirt, Sand};
 pub use crate::build_only::include::schema::Include;
 pub use crate::build_only::light_rig::schema::{LightRig, RigLight};
 pub use crate::build_only::material_palette::schema::{MaterialPalette, PaletteEntry};
 pub use crate::build_only::prefab::schema::{Prefab, PrefabEntry, PrefabKind};
 pub use crate::build_only::scene_import::schema::SceneImport;
 pub use crate::build_only::story::schema::StoryImport;
+pub use crate::build_only::surface::schema::{Dirt, Sand, Surface};
 pub use crate::ui::{
     MainMenu, MainMenuItem, MenuItemAction, OptionSelect, Panel, SettingsProfile, Slider,
 };
@@ -56,6 +56,7 @@ macro_rules! for_each_build_only_type {
             build_only: {
                 LightRig          => $crate::authoring::registry::build_only::LightRig { },
                 MaterialPalette   => $crate::authoring::registry::build_only::MaterialPalette { },
+                Surface           => $crate::authoring::registry::build_only::Surface { },
                 Sand              => $crate::authoring::registry::build_only::Sand { },
                 Dirt              => $crate::authoring::registry::build_only::Dirt { },
                 CameraShot        => $crate::authoring::registry::build_only::CameraShot { },

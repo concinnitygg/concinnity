@@ -1,24 +1,6 @@
 //! The looks a [`Texture`](super::texture::Texture) can draw ground from: what
 //! the cook synthesizes a sand or dirt surface's maps out of.
 
-use crate::components::Vocabulary;
-
-/// Which of a ground surface's maps a [Texture](#texture) holds.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, Vocabulary,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum GroundMap {
-    /// Base color, with the surface's relief height in alpha (0 lowest, 1
-    /// highest), which height-blended ground covers read.
-    #[default]
-    #[vocab("albedo")]
-    Albedo,
-    /// Tangent-space normal.
-    #[vocab("normal")]
-    Normal,
-}
-
 /// The look of a patch of sand, one meter across and repeating seamlessly:
 /// wind ripples over loose grains, dark mineral grains, and scattered shell
 /// fragments.
@@ -133,12 +115,5 @@ mod tests {
         assert_eq!(dirt, DirtLook::default());
         assert_eq!(dirt.cracks, 0.0);
         assert_eq!(dirt.clod_size, 0.04);
-    }
-
-    #[test]
-    fn a_ground_map_reads_its_authored_name() {
-        let map: GroundMap = serde_json::from_str("\"normal\"").unwrap();
-        assert_eq!(map, GroundMap::Normal);
-        assert_eq!(GroundMap::default(), GroundMap::Albedo);
     }
 }

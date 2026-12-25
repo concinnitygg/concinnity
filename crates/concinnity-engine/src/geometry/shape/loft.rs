@@ -72,7 +72,7 @@ pub(super) fn build(shape: &MeshShape) -> Result<Piece, String> {
         .max_by(|a, b| a[points].total_cmp(&b[points]))
         .unwrap_or_default();
     let mut surface = Surface::default();
-    surface.skin(&rings, false, |r, p| [around[p], rings[r][0][2]]);
+    surface.skin(&rings, false, |r, p, _| [around[p], rings[r][0][2]]);
     surface.cap(&rings, &outlines[0], &outlines[spans])?;
     surface.finish(shape.smooth_angle)
 }
