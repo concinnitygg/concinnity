@@ -117,8 +117,8 @@ A task that fails starts a new coordinator, which may plan again (see
 
 Each agent reaches its tools over MCP at `/agent` with a bearer token the
 server makes for that agent as it starts and drops once it ends or its input
-is closed (`Passes` in `runner.rs`), so a worker that has finished can reach
-nothing, let alone the next task's run. `admits` maps a live token to its
+is closed (`Passes` in `runner/agents.rs`), so a worker that has finished can
+reach nothing, let alone the next task's run. `admits` maps a live token to its
 role, its number among the prompt's agents and a worker's task (`Pass`), and
 the router serves that pass the tools of its role, each list built once.
 `tools/list` and each call are filtered by role, so neither sees the other's
@@ -231,15 +231,15 @@ decisions from before the prompt, and they win over an older one.
 
 No worker sees the application whole: each looks at its own part. So a plan may
 ask for one more task, which the server adds itself once every planned task is
-done (`Prompt::add_polish`, from `fill` in `runner.rs`). It is a task like any
-other, with a worker, a claim, a check, a cook and a record of its own, and the
-page lists it last as `Polish`. It holds the areas the finished tasks held that
-are still there, and their loose files, so it may change what they wrote. Its
-brief (`brief::POLISH`) tells it to look at the application as it starts, fix
-the few things that would most improve what the user sees, add no feature, and
-keep what the decisions the other tasks noted say depends on what. A menu the
-application opens on stays, and it never calls `ask`, which would hold a
-finished prompt open. Its `TaskView` carries `polish`.
+done (`Prompt::add_polish`, from `fill` in `runner/schedule.rs`). It is a task
+like any other, with a worker, a claim, a check, a cook and a record of its
+own, and the page lists it last as `Polish`. It holds the areas the finished
+tasks held that are still there, and their loose files, so it may change what
+they wrote. Its brief (`brief::POLISH`) tells it to look at the application as
+it starts, fix the few things that would most improve what the user sees, add
+no feature, and keep what the decisions the other tasks noted say depends on
+what. A menu the application opens on stays, and it never calls `ask`, which
+would hold a finished prompt open. Its `TaskView` carries `polish`.
 
 It is extra, so it never costs the prompt what its tasks did:
 
@@ -887,9 +887,9 @@ its id in `agents`, so a new one adds no setting.
 - A new field the page shows: `prompt.rs` or `run.rs`, then `state/agent.ts`.
 - What a look shows around an area: `text` in `stage/mod.rs`; what is copied
   for it, and what is left out: `stage/deps.rs`.
-- Tests: `runner.rs` drives a shell stand-in for both roles on Unix, so a flow
-  change is tested end to end without a model; each adapter is tested on the
-  lines its program writes.
+- Tests: `runner/tests.rs` drives a shell stand-in for both roles on Unix, so
+  a flow change is tested end to end without a model; each adapter is tested on
+  the lines its program writes.
 - What a killed server leaves: the `server_crash` suite
   (`crates/concinnity/tests/server_crash/`) kills a real `cn serve` partway
   through a prompt, starts it again, and checks the project and the Undo. A
