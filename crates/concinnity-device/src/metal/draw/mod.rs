@@ -22,6 +22,7 @@ mod spot_shadow;
 mod stages;
 
 use concinnity_core::math::{SaturatingFrom, narrow_f32};
+use concinnity_engine::environment::planet::Rebase;
 use concinnity_engine::gfx::projection::focal_px;
 use concinnity_engine::gfx::render_types::ReceiverBounds;
 use concinnity_engine::profile::FrameSpans;
@@ -109,16 +110,12 @@ impl FrameDevice for MtlContext {
 
     fn prepare(&mut self, params: &FrameParams<'_>) -> error::RenderResult<()> {
         self.frame_capture.arm(params.capture);
-        self.apply_shader_reload()?;
-        // A moved world's decals and grass move with it whatever happens to
-        // history.
-        if let Some(rebase) = &params.rebase {
-            self.state.decals.rebase(rebase);
-            self.rebase_grass(rebase);
-            self.rebase_water(rebase);
-            self.state.particles.rebase(rebase);
-        }
-        Ok(())
+        self.apply_shader_reload()
+    }
+
+    fn rebase_content(&mut self, rebase: &Rebase) {
+        self.rebase_grass(rebase);
+        self.rebase_water(rebase);
     }
 
     // The TAA and SSGI rings, and MetalFX's history on its next encode.

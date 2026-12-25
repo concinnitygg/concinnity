@@ -3,6 +3,7 @@
 
 use concinnity_core::math::SaturatingFrom;
 
+use crate::environment::planet::Rebase;
 use crate::gfx::render_types::{CloudShadowLanes, ReceiverBounds};
 use crate::profile::FrameSpans;
 use crate::render::backend::FrameParams;
@@ -24,13 +25,20 @@ pub trait FrameDevice {
     /// Whether the world draws an atmosphere, whose sky cube is stored scaled.
     fn draws_atmosphere(&self) -> bool;
 
-    /// Work owed ahead of the frame: rebuilds requested since the last one,
-    /// and the world's content carried into a rebased frame.
+    /// Work owed ahead of the frame: the rebuilds requested since the last
+    /// one.
     ///
     /// # Errors
     ///
-    /// Returns an error if a rebuild or the rebased content fails to apply.
+    /// Returns an error if a rebuild fails to apply.
     fn prepare(&mut self, params: &FrameParams<'_>) -> RenderResult<()>;
+
+    /// Carry the world content this backend holds outside the scene into the
+    /// frame the world moved to. [`drive_frame`] carries the scene's own. A
+    /// backend that holds none keeps the default.
+    fn rebase_content(&mut self, rebase: &Rebase) {
+        let _ = rebase;
+    }
 
     /// Drop the temporal history this backend keeps itself: its
     /// accumulation rings and its upscaler's.
@@ -127,6 +135,13 @@ pub fn drive_frame<D: FrameDevice>(
 
     let prepared = now_us();
     device.prepare(&params)?;
+    // A moved world's content moves with it whatever happens to history.
+    if let Some(rebase) = &params.rebase {
+        let scene = device.frame_scene();
+        scene.decals.rebase(rebase);
+        scene.particles.rebase(rebase);
+        device.rebase_content(rebase);
+    }
     let clouds = params
         .atmosphere
         .as_ref()
@@ -185,6 +200,7 @@ mod tests {
     #[derive(Debug, PartialEq)]
     enum Step {
         Prepare,
+        Rebase,
         Reset,
         Begin,
         Plan,
@@ -222,6 +238,10 @@ mod tests {
         fn prepare(&mut self, _: &FrameParams<'_>) -> RenderResult<()> {
             self.steps.push(Step::Prepare);
             Ok(())
+        }
+
+        fn rebase_content(&mut self, _: &Rebase) {
+            self.steps.push(Step::Rebase);
         }
 
         fn reset_history(&mut self) {
@@ -328,6 +348,51 @@ mod tests {
             device.scene.planner.shadow.uniforms.clouds,
             CloudShadowLanes::OFF
         );
+    }
+
+    // A moved world's content moves with it even on a frame that drops its
+    // history: the scene's decals here, and what the device holds itself.
+    #[test]
+    fn a_rebased_frame_carries_the_content_across_a_history_reset() {
+        use crate::gfx::frustum::{Frustum, Plane};
+        use crate::render::decal::{DecalRecord, DecalSet, decal_model_matrix, invert_decal_model};
+
+        let mut device = Recorder::new(false);
+        let model = decal_model_matrix([10.0, 0.0, 0.0], [0.0; 3], [1.0; 3]);
+        let record = DecalRecord {
+            model,
+            inv_model: invert_decal_model(model).unwrap(),
+            texture_slot: 0,
+            tint: [1.0; 4],
+        };
+        device.scene.decals = DecalSet::new(1, 1);
+        device.scene.decals.insert(record).unwrap();
+        let rebased = FrameParams {
+            rebase: Some(Rebase {
+                translation: [5.0, 0.0, 0.0],
+                ..Rebase::IDENTITY
+            }),
+            ..params(true)
+        };
+        drive_frame(&mut device, rebased, || 0).unwrap();
+
+        assert_eq!(
+            device.steps,
+            [Step::Prepare, Step::Rebase, Step::Reset, Step::Begin]
+        );
+        let plane = |normal| Plane { normal, d: 1.0e6 };
+        let everywhere = Frustum {
+            planes: [
+                plane([1.0, 0.0, 0.0]),
+                plane([-1.0, 0.0, 0.0]),
+                plane([0.0, 1.0, 0.0]),
+                plane([0.0, -1.0, 0.0]),
+                plane([0.0, 0.0, 1.0]),
+                plane([0.0, 0.0, -1.0]),
+            ],
+        };
+        let moved = device.scene.decals.visible(&everywhere).next().unwrap();
+        assert_eq!(moved.record.model[3][0], 15.0);
     }
 
     #[test]
