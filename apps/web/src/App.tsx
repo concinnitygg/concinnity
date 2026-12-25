@@ -110,7 +110,7 @@ function Shell() {
     runsTried: agents.tried,
     runsCurrent: agents.current,
   });
-  const sidebar = useSidebar(SIDEBAR_ID, SIDEBAR_BUTTON_ID, inApp, settings || setup.step !== null);
+  const sidebar = useSidebar(SIDEBAR_ID, SIDEBAR_BUTTON_ID, settings || setup.step !== null);
   if (link === "unauthorized") return <Locked />;
 
   // Where closing the settings leads.
@@ -138,10 +138,20 @@ function Shell() {
   };
   const retried = (id: string) => folder && setSent({ run: id, folder: folder.id, from: path });
   const askNew = () => askFor(NEW, draftKey(at));
+  // Whether the page shown is the one a new application is asked for on.
+  const asksNew = making && (folder !== null || homeless);
 
   return (
     <div className="app">
-      <Sidebar view={sidebar} status={agents.status} folder={at} app={app} inApp={inApp} />
+      <Sidebar
+        view={sidebar}
+        status={agents.status}
+        folder={at}
+        app={app}
+        inApp={inApp}
+        on={asksNew ? "new" : page === HOME ? "home" : null}
+        onNew={askNew}
+      />
       <div className="app-rest" inert={sidebar.drawer}>
         <div className="page">
           <header className={`topbar${sidebar.docked ? "" : " is-alone"}`}>
@@ -165,7 +175,7 @@ function Shell() {
             </nav>
           </header>
           <main className="view">
-            {making && (folder || homeless) ? (
+            {asksNew ? (
               <NewView
                 homeless={homeless}
                 why={server?.unfit ?? null}
