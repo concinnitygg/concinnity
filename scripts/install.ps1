@@ -96,6 +96,30 @@ function Install-Concinnity([string]$Version, [bool]$ModifyPath) {
         }
         return $lists[0] -eq $lists[1]
     }
+    # Stop unless `path` is a cn an install may replace, or not there at all: a
+    # copy of any cn, which holds this repository's name, or a link into the
+    # folder of releases. The file is read and never run.
+    function Assert-OurCommand($path) {
+        $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        if (-not $item) { return }
+        $ours = $false
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            $target = [string]@($item.Target)[0]
+            $ours = $target.StartsWith("$versions\", [StringComparison]::OrdinalIgnoreCase) -and
+                $target.Substring($versions.Length + 1) -match '^[^\\.][^\\]*\\cn\.exe$'
+        } elseif (-not $item.PSIsContainer) {
+            try {
+                # Latin-1 maps each byte to one character.
+                $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($path))
+                $ours = $text.Contains($repo)
+            } catch {
+                throw "Could not read $path to see whose it is; move it aside and try again: $($_.Exception.Message)"
+            }
+        }
+        if (-not $ours) {
+            throw "$path was not put there by the install script; move it aside and try again."
+        }
+    }
     # A one-line status that the next one, or an empty one, replaces. Only for a
     # console: a log would keep every line.
     $live = -not [Console]::IsOutputRedirected
@@ -136,6 +160,9 @@ function Install-Concinnity([string]$Version, [bool]$ModifyPath) {
             $response.Dispose()
         }
     }
+
+    $cn = Join-Path $bin 'cn.exe'
+    Assert-OurCommand $cn
 
     Write-Host 'Setting up Concinnity...'
     Write-Host ''
@@ -216,10 +243,17 @@ function Install-Concinnity([string]$Version, [bool]$ModifyPath) {
         # new one is copied beside it first, then the old one moves aside and
         # the new one takes its place. Ones moved aside earlier go once nothing
         # runs them.
-        $cn = Join-Path $bin 'cn.exe'
         $cnNew = Join-Path $bin '.cn.new.exe'
         Copy-Item -LiteralPath (Join-Path $release 'cn.exe') -Destination $cnNew -Force
         Get-ChildItem -LiteralPath $bin -Filter '.cn.old-*.exe' -Force | Remove-Item -Force -ErrorAction SilentlyContinue
+        # Again, right before the switch, since another program can have put its
+        # cn there since.
+        try {
+            Assert-OurCommand $cn
+        } catch {
+            Remove-Item -LiteralPath $cnNew -Force -ErrorAction SilentlyContinue
+            throw
+        }
         $cnOld = $null
         if (Test-Path -LiteralPath $cn) {
             $n = 0
