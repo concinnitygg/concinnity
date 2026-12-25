@@ -3213,6 +3213,38 @@ refused while a prompt runs in the project or an upload lands. A session's statu
 carries the `project` and the `app` or `file` it was asked to open, from its
 start until its end is read, so the page knows which card it is on.
 
+The settings' Storage tab shows what the tools keep in the per-user folder.
+`storage/usage` measures it when asked and at no other time: the disk's size
+and free room, the folder's size, a row for each project with what the next
+build makes again (`build`), each application's saves, and what its past
+prompts keep (`undo`), then the installed releases, the downloaded tools, and
+`other`, which is what no row counts. A project's row joins its folder under
+`projects/` and its prompts under `agent/` by the project folder each records.
+A record counts only when it is not empty and names the project the tools
+would keep under that folder's own name; one that does not says nothing of
+whose the folder is. A row's `state` is `there`, `missing` when the system
+finds nothing at the project's path, which a disk that is not attached reads
+as too, `unknown` when no record counts, and `unchecked` when the folder could
+not be looked at, so it may be there. Measuring also lets go of the undo
+copies no prompt needs, which a clear that was cut short leaves.
+
+`storage/clear` removes one part of one row, for good: the build (`build`),
+one application's saves (`saves`), what the past prompts would put back
+(`undo`), or, for a `missing` project alone, all of it (`project`), a prompt
+that was cut short there included. The record of whose a folder is goes
+last, so a removal that stops partway leaves a row that can be removed
+again. Nothing of an `unknown` row is cleared; the
+page says where it is. Nothing is removed on its own but undo past
+`undo_keep_days`. `storage/clear` takes the names `storage/usage` gave for a
+row and checks each against what is listed, so no path from the page is ever
+removed, and links are neither measured nor followed, a folder of the tools'
+own that is a link included. Nothing of a project goes while a prompt runs
+there, an app in it is exported, a session is open in it or one waits to
+open. A `cn` run outside the server is not seen, and neither is a session that
+opens after the check, whose build can then fail the clear partway; it is
+cleared again once the session ends. The settings, the installed releases, the
+downloaded tools and the record of the server are never cleared from here.
+
 The [tool's settings](../user/settings.md) are in that file, or the one
 `--settings` names, and a project's own are in its `.concinnity/settings.json`,
 which the server reads each time it needs them. One table (`settings/table.rs`

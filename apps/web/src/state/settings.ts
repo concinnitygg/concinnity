@@ -14,6 +14,8 @@ export type FieldKind =
   | { type: "port" }
   // A whole number from 1 to `most`.
   | { type: "count"; most: number }
+  // A whole number of days, from none.
+  | { type: "days" }
   // The most of something, in `unit`, or unset for no limit.
   | { type: "limit"; unit: string }
   | { type: "choice"; options: { value: string; label: string }[] }
@@ -102,24 +104,24 @@ export function standingOf(field: Field, scope: string, overridden: string[]): S
   return overridden.includes(field.name) ? "overridden" : "editable";
 }
 
-// The whole number a field from 1 to `most` keeps of what was typed in it: the
-// nearest one it takes, or null when that is no number.
-export function wholeNumber(text: string, most: number): number | null {
+// The whole number a field from `least` to `most` keeps of what was typed in
+// it: the nearest one it takes, or null when that is no number.
+export function wholeNumber(text: string, most: number, least = 1): number | null {
   const typed = text.trim() === "" ? NaN : Number(text);
-  return Number.isFinite(typed) ? Math.min(Math.max(Math.round(typed), 1), most) : null;
+  return Number.isFinite(typed) ? Math.min(Math.max(Math.round(typed), least), most) : null;
 }
 
-// What a number field from 1 to `most` holds once it is left with `text` typed:
-// what it `had` when that is no number, and null when it was emptied and
+// What a number field from `least` to `most` holds once it is left with `text`
+// typed: what it `had` when that is no number, and null when it was emptied and
 // `clears`. A browser gives what is no number as empty text, and says so by
 // calling it `bad`.
 export function numberLeft(
   text: string,
-  { bad, had, most, clears }: { bad: boolean; had: number | null; most: number; clears: boolean },
+  { bad, had, most, clears, least = 1 }: { bad: boolean; had: number | null; most: number; clears: boolean; least?: number },
 ): number | null {
   if (bad) return had;
   if (text === "" && clears) return null;
-  return wholeNumber(text, most) ?? had;
+  return wholeNumber(text, most, least) ?? had;
 }
 
 // Why a limit a project asks to raise is not what it asks, or null when it is.

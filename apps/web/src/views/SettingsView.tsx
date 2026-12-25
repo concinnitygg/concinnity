@@ -9,6 +9,7 @@ import { FieldRow } from "../components/FieldRow";
 import { FoldersTab } from "../components/FoldersTab";
 import { HostPanel } from "../components/HostPanel";
 import { Modal } from "../components/Modal";
+import { StorageSection } from "../components/StorageSection";
 import { TabIcon } from "../components/TabIcon";
 import { VendorSection } from "../components/VendorSection";
 import type { Provider } from "../state/agent";
@@ -115,6 +116,8 @@ export function SettingsView({
             <HostPanel />
           ) : tab === "tools" ? (
             <VendorSection>{sections.map((section) => rows(section.fields))}</VendorSection>
+          ) : tab === "storage" ? (
+            <StorageSection>{sections.map((section) => rows(section.fields))}</StorageSection>
           ) : (
             sections.map((section) => (
               <section key={section.heading ?? ""} className="card form" aria-label={section.heading ?? undefined}>

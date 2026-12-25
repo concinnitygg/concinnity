@@ -42,17 +42,24 @@ impl Sessions {
     /// A host with no session open, and none it opens.
     #[cfg(test)]
     pub(in crate::api) fn idle() -> Self {
-        struct Idle;
-        impl Executor for Idle {
+        Self::saying(serde_json::json!({ "open": false }))
+    }
+
+    /// A host whose `session-status` is `status`, and which opens no session.
+    #[cfg(test)]
+    pub(in crate::api) fn saying(status: Value) -> Self {
+        #[derive(Clone)]
+        struct Saying(Value);
+        impl Executor for Saying {
             fn call(&self, name: &str, _: Map<String, Value>, reply: Reply) {
                 let answer = match name {
-                    "session-status" => Ok(serde_json::json!({ "open": false })),
-                    _ => Err("no session is open".to_string()),
+                    "session-status" => Ok(self.0.clone()),
+                    _ => Err("no session opens here".to_string()),
                 };
                 reply.send(crate::api::transport::tools::call_result(answer));
             }
         }
-        Self::new(Idle, Idle)
+        Self::new(Saying(status.clone()), Saying(status))
     }
 
     /// Call `name` with `arguments` and hand what it answers to `then`, on the

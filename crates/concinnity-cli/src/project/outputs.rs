@@ -17,7 +17,7 @@ const PROJECTS: &str = "projects";
 
 // The file in a project's folder that names the project it is for, so a folder
 // whose project is gone can be told from one in use.
-const RECORD: &str = "project.json";
+pub(crate) const RECORD: &str = "project.json";
 
 // The file that marks a folder as one a run was given to keep its state in,
 // which a project's own folder never is.
@@ -25,6 +25,18 @@ const RUN_MARK: &str = "run-state";
 
 // The folder in a project's own that an export a server runs builds into.
 const EXPORT_DIR: &str = "export";
+
+/// What a build or a run writes to a project's folder that the next one makes
+/// again: the blobs, the build cache and its record, an export's build and
+/// what a crash wrote.
+pub(crate) const REBUILT: [&str; 6] = [
+    "data",
+    "cache",
+    COOK_LOCK,
+    EXPORT_DIR,
+    "crash.log",
+    "crash.dmp",
+];
 
 // The most of a project folder's name its own folder's name takes.
 const NAME_LIMIT: usize = 40;
@@ -333,6 +345,25 @@ fn record(outputs: &Path, project: &Path) -> io::Result<bool> {
 
 // The key of the project's folder in the record.
 const PROJECT: &str = "project";
+
+/// The folder in the tool's folder `tools` that holds one folder for each
+/// project.
+pub(crate) fn projects_in(tools: &Path) -> PathBuf {
+    tools.join(PROJECTS)
+}
+
+/// The project the folder `outputs` is for, as its record names it.
+pub(crate) fn recorded(outputs: &Path) -> Option<String> {
+    let bytes = std::fs::read(outputs.join(RECORD)).ok()?;
+    let record: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    Some(record[PROJECT].as_str()?.to_string())
+}
+
+/// The name of the folder the tools keep for the project in `folder`.
+pub(crate) fn kept_as(folder: &Path) -> Option<String> {
+    let outputs = outputs_in(Path::new(""), folder);
+    Some(outputs.file_name()?.to_str()?.to_string())
+}
 
 // Whether the record at `path` names a project.
 fn reads(path: &Path) -> bool {

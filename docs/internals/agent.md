@@ -482,7 +482,16 @@ only where each file still matches its after contents; otherwise it refuses and
 names what changed since. Folders a prompt made are removed deepest first,
 also those of a file made and taken away again, such as a failed task's area
 whose folder another task's area kept. The
-journal keeps the last 20 prompts.
+journal keeps the last 20 prompts, and of those only the ones that ended
+within `undo_keep_days` (default 30; 0 keeps all 20). Older records are let go
+when a prompt ends in the project and, for every project no prompt runs in,
+when the page asks for `storage/usage` (`kept.rs`); never as the server starts,
+and never in a project with a prompt still to be put back, or with a record
+in `undo/` or `open/` that does not read, or either folder one that cannot be
+listed, where nothing is pruned at all. A
+prompt that was cut short ages from when it began. Only the record and
+the copies it alone needed go: the prompt stays in the history, no longer
+undoable, so later prompts still read what it asked and decided.
 
 A file the prompt wrote may be changed by something else while the prompt
 runs, such as the user saving it, and a later write of the prompt's may go over

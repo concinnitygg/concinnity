@@ -108,6 +108,13 @@
       "default": 4,
       "description": "How many of a prompt's tasks may run at the same time, each with an agent of its own. Ignored in a project's file."
     },
+    "undo_keep_days": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535,
+      "default": 30,
+      "description": "How many days after a prompt ends its changes can still be undone. Older ones are cleared when a prompt ends and when the storage is shown; the prompts themselves are kept. 0 keeps them for as long as the last 20 prompts are. Ignored in a project's file."
+    },
     "window_mode": {
       "type": [
         "string",

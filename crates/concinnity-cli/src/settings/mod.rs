@@ -40,6 +40,9 @@ pub(crate) const DEFAULT_PORT: u16 = 8777;
 /// How many of a prompt's tasks run at once unless a setting says otherwise.
 const DEFAULT_AGENT_WORKERS: u8 = 4;
 
+// How many days a prompt can be undone for, unless the settings say.
+const DEFAULT_UNDO_KEEP_DAYS: u16 = 30;
+
 /// The most of a prompt's tasks that may run at once.
 const MOST_AGENT_WORKERS: u8 = 50;
 

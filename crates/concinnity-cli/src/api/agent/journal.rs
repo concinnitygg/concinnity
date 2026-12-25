@@ -627,6 +627,37 @@ impl Journal {
         runs
     }
 
+    /// Whether every record of a prompt's changes and of an open task reads.
+    pub(super) fn reads(&self) -> bool {
+        self.unread().is_none()
+    }
+
+    /// The first record of a prompt's changes or of an open task that does
+    /// not read, or the folder of them that cannot be listed. It may name
+    /// contents a prompt still needs, so nothing is let go while it is there.
+    pub(super) fn unread(&self) -> Option<PathBuf> {
+        let json = |path: &PathBuf| path.extension().is_some_and(|ext| ext == "json");
+        let records = self.dir.join(RECORDS);
+        let Ok(found) = list(&records) else {
+            return Some(records);
+        };
+        let record = found
+            .into_iter()
+            .filter(json)
+            .find(|path| read_json::<Vec<Touched>>(path).is_none());
+        if record.is_some() {
+            return record;
+        }
+        let open = self.dir.join(OPEN);
+        let Ok(found) = list(&open) else {
+            return Some(open);
+        };
+        found
+            .into_iter()
+            .filter(json)
+            .find(|path| read_json::<Open>(path).is_none())
+    }
+
     /// The open tasks of run `run`, the last begun first: each is put back
     /// onto what the one before it left.
     pub(super) fn opened(&self, run: &str) -> Vec<Open> {
@@ -685,6 +716,51 @@ impl Journal {
         self.record_path(run).exists()
     }
 
+    /// The runs that can still be undone.
+    pub(super) fn undoable(&self) -> Vec<String> {
+        list(&self.dir.join(RECORDS))
+            .unwrap_or_default()
+            .iter()
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .filter_map(|path| Some(path.file_stem()?.to_str()?.to_string()))
+            .collect()
+    }
+
+    /// Let go of what an undo of each of `runs` would put back, and of the
+    /// contents only they needed. No prompt may be running in the project.
+    ///
+    /// # Errors
+    ///
+    /// When a record or contents cannot be removed.
+    pub(super) fn forget<'a>(&self, runs: impl IntoIterator<Item = &'a str>) -> io::Result<()> {
+        self.whole()?;
+        for run in runs {
+            // The record first, as an undo does: while it is there, so is the
+            // note of what else changed its files, which refuses that undo.
+            match fs::remove_file(self.record_path(run)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+            drop(fs::remove_file(self.strayed_path(run)));
+        }
+        self.prune(&[])
+    }
+
+    // Fail when a folder of the journal's is a link, which nothing here made:
+    // what it leads to is someone else's, and is neither listed nor removed.
+    fn whole(&self) -> io::Result<()> {
+        for name in [RECORDS, BLOBS, OPEN, STRAYED] {
+            let path = self.dir.join(name);
+            if path.symlink_metadata().is_ok_and(|found| !found.is_dir()) {
+                return Err(io::Error::other(format!(
+                    "{} is not a folder",
+                    path.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+
     // Hash the file at `file`, keeping its contents when `kept`.
     fn note(&self, file: &Path, size: u64, modified: u128, kept: bool) -> io::Result<Entry> {
         let hash = hash_file(file)?;
@@ -706,13 +782,23 @@ impl Journal {
     // Keep the newest runs, and the contents only they, the last snapshot and
     // the `live` ones still need.
     fn prune(&self, live: &[&Snapshot]) -> io::Result<()> {
+        self.prune_past(KEEP_RUNS, live)
+    }
+
+    // `prune`, keeping the newest `keep` runs. Nothing goes while a record
+    // does not read.
+    fn prune_past(&self, keep: usize, live: &[&Snapshot]) -> io::Result<()> {
+        if !self.reads() {
+            return Ok(());
+        }
         let mut runs: Vec<PathBuf> = list(&self.dir.join(RECORDS))?;
         runs.sort_by_key(|path| run_number(path));
-        let excess = runs.len().saturating_sub(KEEP_RUNS);
+        let excess = runs.len().saturating_sub(keep);
         for old in runs.drain(..excess) {
             let strayed = self.strayed_path(&run_number(&old).to_string());
-            drop(fs::remove_file(strayed));
+            // The record first, as in `forget`.
             fs::remove_file(old)?;
+            drop(fs::remove_file(strayed));
         }
         let mut needed: BTreeSet<String> = BTreeSet::new();
         for run in &runs {
@@ -1373,6 +1459,97 @@ mod tests {
         fixture.project.write("scenes/hall.jsonl", "[]\n");
         journal.snapshot(fixture.root(), &Scope::default()).unwrap();
         assert_ne!(fs::read(&manifest).unwrap(), first);
+    }
+
+    // While a run's record is there its undo must still be refused over
+    // what else changed its files, so the note outlives a record that could
+    // not be removed.
+    #[test]
+    fn a_record_that_cannot_be_removed_keeps_its_note_of_other_changes() {
+        let fixture = Fixture::new();
+        let journal = fixture.journal();
+        fixture.run("1");
+        journal.stray("1", "app.jsonl");
+        // A folder where the record was is not removed as a file.
+        let record = journal.record_path("1");
+        let kept = fs::read(&record).unwrap();
+        fs::remove_file(&record).unwrap();
+        fs::create_dir(&record).unwrap();
+        assert!(journal.forget(["1"]).is_err());
+        // Pruning lets nothing go while a record does not read.
+        journal.prune_past(0, &[]).unwrap();
+        assert_eq!(journal.strayed("1").len(), 1);
+
+        fs::remove_dir(&record).unwrap();
+        fs::write(&record, kept).unwrap();
+        journal.forget(["1"]).unwrap();
+        assert!(!journal.has("1"));
+        assert!(journal.strayed("1").is_empty());
+    }
+
+    // Forgetting nothing still lets go of the copies no record needs, which
+    // a clear that was cut short leaves.
+    #[test]
+    fn forgetting_lets_go_of_copies_nothing_needs() {
+        let fixture = Fixture::new();
+        let journal = fixture.journal();
+        fixture.run("1");
+        let blobs = || list(&fixture.store.join(BLOBS)).unwrap().len();
+        let with_record = blobs();
+        fs::remove_file(journal.record_path("1")).unwrap();
+        assert_eq!(blobs(), with_record);
+        journal.forget([]).unwrap();
+        assert!(blobs() < with_record);
+    }
+
+    // A record cut off as it was written may name contents a prompt needs.
+    #[test]
+    fn nothing_is_let_go_while_a_record_does_not_read() {
+        let fixture = Fixture::new();
+        let journal = fixture.journal();
+        fixture.run("1");
+        let blobs = || list(&fixture.store.join(BLOBS)).unwrap().len();
+        let kept = blobs();
+        for cut in [
+            journal.record_path("2"),
+            fixture.store.join(OPEN).join("9.1.json"),
+        ] {
+            fs::create_dir_all(cut.parent().unwrap()).unwrap();
+            fs::write(&cut, "[{").unwrap();
+            assert_eq!(journal.unread().as_ref(), Some(&cut));
+            journal.prune_past(0, &[]).unwrap();
+            assert!(journal.has("1"), "{}", cut.display());
+            assert_eq!(blobs(), kept);
+            fs::remove_file(&cut).unwrap();
+        }
+        assert!(journal.reads());
+        // A folder of records that is no folder cannot be listed.
+        let open = fixture.store.join(OPEN);
+        fs::remove_dir_all(&open).unwrap();
+        fs::write(&open, "").unwrap();
+        assert_eq!(journal.unread(), Some(open));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nothing_is_forgotten_through_a_linked_folder() {
+        let fixture = Fixture::new();
+        let journal = fixture.journal();
+        fixture.run("1");
+        let elsewhere = TempTree::new();
+        elsewhere.write("theirs", "kept");
+        for name in [BLOBS, RECORDS, OPEN, STRAYED] {
+            let folder = fixture.store.join(name);
+            fs::create_dir_all(&folder).unwrap();
+            let aside = fixture.store.join("aside");
+            fs::rename(&folder, &aside).unwrap();
+            std::os::unix::fs::symlink(elsewhere.path(), &folder).unwrap();
+            assert!(journal.forget(["1"]).is_err(), "{name}");
+            fs::remove_file(&folder).unwrap();
+            fs::rename(&aside, &folder).unwrap();
+        }
+        assert!(elsewhere.join("theirs").is_file());
+        assert!(journal.has("1"));
     }
 
     #[test]

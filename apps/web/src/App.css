@@ -2830,6 +2830,195 @@ p.strip.is-failed {
   color: var(--accent-bright);
 }
 
+/* The settings' Storage tab: the disk and Concinnity's share of it as bars,
+   then what is kept for each project. The kinds are told apart by the legend's
+   names as well as by color. */
+:root {
+  --storage-build: #338ced;
+  --storage-saves: #e76624;
+  --storage-undo: #00a888;
+  --storage-versions: #d28e05;
+  --storage-downloads: #e24d8b;
+}
+
+:root[data-theme="light"] {
+  --storage-build: #257de0;
+  --storage-saves: #f47230;
+  --storage-undo: #00b894;
+  --storage-versions: #f2a600;
+  --storage-downloads: #ee7fac;
+}
+
+.storage-bars {
+  padding: 16px 0;
+}
+
+.storage-line {
+  margin: 0 0 8px;
+}
+
+.storage-line code {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.storage-project > .notice {
+  margin: 0;
+}
+
+.storage-legend + .storage-line {
+  margin-top: 20px;
+}
+
+.storage-bar {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--surface-hover);
+}
+
+.storage-part {
+  min-width: 2px;
+  height: 100%;
+}
+
+.storage-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.storage-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.storage-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.storage .is-ours {
+  background: var(--accent);
+}
+
+.storage .is-others {
+  background: var(--text-faint);
+}
+
+.storage .is-free {
+  background: var(--surface-hover);
+  border: 1px solid var(--border-strong);
+}
+
+.storage .is-build {
+  background: var(--storage-build);
+}
+
+.storage .is-saves {
+  background: var(--storage-saves);
+}
+
+.storage .is-undo {
+  background: var(--storage-undo);
+}
+
+.storage .is-versions {
+  background: var(--storage-versions);
+}
+
+.storage .is-downloads {
+  background: var(--storage-downloads);
+}
+
+.storage .is-other {
+  background: var(--text-faint);
+}
+
+.storage-versions {
+  margin: 14px 0 0;
+  font-size: 13px;
+}
+
+.storage-project {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.storage-head,
+.storage-what {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.storage-path {
+  overflow-wrap: anywhere;
+}
+
+.storage-size {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-row {
+  padding-left: 14px;
+  font-size: 13.5px;
+}
+
+.storage-what {
+  min-height: 32px;
+}
+
+.storage-what > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.storage-what .storage-size {
+  color: var(--text-dim);
+}
+
+.storage-what button,
+.storage-no-button {
+  flex-shrink: 0;
+  width: 132px;
+}
+
+@media (max-width: 640px) {
+  .storage-what button,
+  .storage-no-button {
+    width: 104px;
+  }
+}
+
+.storage-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 4px 0 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+}
+
+.storage-ask p {
+  flex: 1 1 260px;
+  margin: 0;
+}
+
 /* The agent picker: one button by the prompt bar, and the menu it opens of
    every program's models, grouped by program, with the picked one's efforts. */
 .agent-picker-button {

@@ -130,3 +130,9 @@ These apply to apps run from here with `cn run`, `cn bench`, `cn serve` or
 | Key | Type | Default | Kind | Scope | In the page | Description |
 | --- | --- | --- | --- | --- | --- | --- |
 | `install_tools` | boolean | `true` |  | User | Yes | Download the pinned shader compiler when a session opened from the server's page needs it and this machine has none. |
+
+## Storage
+
+| Key | Type | Default | Kind | Scope | In the page | Description |
+| --- | --- | --- | --- | --- | --- | --- |
+| `undo_keep_days` | integer, 0 or more | `30` |  | User | Yes | How many days after a prompt ends its changes can still be undone. Older ones are cleared when a prompt ends and when the storage is shown; the prompts themselves are kept. 0 keeps them for as long as the last 20 prompts are. |

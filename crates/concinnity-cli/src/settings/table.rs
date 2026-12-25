@@ -127,6 +127,12 @@ settings! {
         kind: FieldKind::Count { most: MOST_AGENT_WORKERS },
         tab: Tab::Agent,
     }
+    undo_keep_days: u16 = super::DEFAULT_UNDO_KEEP_DAYS,
+    "How many days after a prompt ends its changes can still be undone. Older ones are cleared when a prompt ends and when the storage is shown; the prompts themselves are kept. 0 keeps them for as long as the last 20 prompts are." {
+        label: "Keep Undo for",
+        kind: FieldKind::Days,
+        tab: Tab::Storage,
+    }
     window_mode: Option<WindowMode> = None,
     "How an app's window opens when its `Window` names no `mode`. A choice saved in the app's own settings menu still wins." {
         label: "Window",

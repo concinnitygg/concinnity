@@ -5,7 +5,7 @@ import { useState } from "react";
 import { nextStep, standing, withSetting, type AgentSettings, type Provider } from "../state/agent";
 import { numberLeft, type Field, type Standing } from "../state/settings";
 
-// The highest port, and the most a limit can be.
+// The highest port, which is the most days too, and the most a limit can be.
 const PORTS = 65535;
 const MOST = 2 ** 32 - 1;
 
@@ -113,6 +113,13 @@ function FieldInput({
       );
     case "port":
       return <NumberInput key={key} {...number} most={PORTS} />;
+    case "days":
+      return (
+        <span className="field-limit">
+          <NumberInput key={key} {...number} least={0} most={PORTS} />
+          days
+        </span>
+      );
     case "limit":
       return (
         <span className="field-limit">
@@ -242,6 +249,7 @@ function Programs({
 function NumberInput({
   label,
   value,
+  least = 1,
   most,
   unset,
   disabled,
@@ -249,6 +257,7 @@ function NumberInput({
 }: {
   label: string;
   value: number | null;
+  least?: number;
   most: number;
   unset?: string;
   disabled: boolean;
@@ -258,7 +267,7 @@ function NumberInput({
   const [text, setText] = useState(kept);
   const commit = (input: HTMLInputElement) => {
     const bad = input.validity.badInput;
-    const next = numberLeft(text, { bad, had: value, most, clears: Boolean(unset) });
+    const next = numberLeft(text, { bad, had: value, least, most, clears: Boolean(unset) });
     // What is no number is not in `text`, so only the input itself lets go of it.
     if (bad) input.value = "";
     setText(next === null ? "" : String(next));
@@ -268,7 +277,7 @@ function NumberInput({
     <input
       aria-label={label}
       type="number"
-      min={1}
+      min={least}
       max={most}
       step={1}
       disabled={disabled}
