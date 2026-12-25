@@ -19,7 +19,10 @@ const LISTED: usize = 20;
 
 // The steps the clock takes in a run that saves a frame. Measured steps would
 // draw a frame of every run at another moment, and no two alike.
-const FIXED_RATE: &str = "60";
+const FIXED_RATE: f32 = 60.0;
+
+// The most frames in a row a run saves.
+pub(crate) const MOST_FRAMES: u16 = 240;
 
 // Seconds such a run goes on past the frame, for the frame to be written.
 const MARGIN: f32 = 0.5;
@@ -30,16 +33,28 @@ pub(crate) enum Purpose {
     /// The frame it draws this many seconds in. Its clock takes fixed steps,
     /// so its frame times mean nothing.
     Frame(f32),
+    /// This many frames in a row, the first this many seconds in, on the same
+    /// clock.
+    Frames(f32, u16),
     /// What its frames cost up to this many seconds in.
     Times(f32),
 }
 
 impl Purpose {
-    // The file the run leaves.
-    fn file(self) -> &'static str {
+    // The files the run leaves.
+    fn files(self) -> Vec<String> {
         match self {
-            Self::Frame(_) => FRAME,
-            Self::Times(_) => REPORT,
+            Self::Frame(_) => vec![FRAME.to_string()],
+            Self::Frames(_, count) => (0..count).map(|i| format!("frame-{i:03}.png")).collect(),
+            Self::Times(_) => vec![REPORT.to_string()],
+        }
+    }
+
+    // The files a run like it may have left: a longer row of frames leaves more.
+    fn earlier(self) -> Vec<String> {
+        match self {
+            Self::Frames(at, _) => Self::Frames(at, MOST_FRAMES).files(),
+            other => other.files(),
         }
     }
 }
@@ -65,10 +80,17 @@ pub(crate) struct Launch<'a> {
 
 /// A run that ended well.
 pub(crate) struct Ran {
-    /// The frame or the report it was for.
-    pub(crate) file: PathBuf,
+    /// The frames or the report it was for.
+    pub(crate) files: Vec<PathBuf>,
     pub(crate) log: PathBuf,
     pub(crate) validated: bool,
+}
+
+impl Ran {
+    /// The first of its files, for a run that is for one.
+    pub(crate) fn file(&self) -> &Path {
+        &self.files[0]
+    }
 }
 
 impl Launch<'_> {
@@ -77,11 +99,18 @@ impl Launch<'_> {
     /// Fails when it exits with an error or does not end in time, when its log
     /// shows a problem, and when it does not leave the file it is for.
     pub(crate) fn run(&self) -> io::Result<Ran> {
-        let (made, log) = (self.out.join(self.purpose.file()), self.out.join(LOG));
+        let made: Vec<PathBuf> = self
+            .purpose
+            .files()
+            .iter()
+            .map(|file| self.out.join(file))
+            .collect();
+        let log = self.out.join(LOG);
         fs::create_dir_all(self.out)?;
-        for earlier in [&made, &log] {
-            removed(fs::remove_file(earlier))?;
+        for earlier in self.purpose.earlier() {
+            removed(fs::remove_file(self.out.join(earlier)))?;
         }
+        removed(fs::remove_file(&log))?;
         removed(fs::remove_file(self.state.join("settings")))?;
         removed(fs::remove_dir_all(self.state.join("saves")))?;
 
@@ -115,14 +144,16 @@ impl Launch<'_> {
             None => format!("did not end within {} s", self.timeout.as_secs()),
             Some(status) if !status.success() => format!("failed ({status})"),
             Some(_) if !found.problems.is_empty() => "logged problems".to_string(),
-            Some(_) if !made.is_file() => format!("left no {}", self.purpose.file()),
-            Some(_) => {
-                return Ok(Ran {
-                    file: made,
-                    log,
-                    validated: found.validated,
-                });
-            }
+            Some(_) => match made.iter().find(|file| !file.is_file()) {
+                Some(missing) => format!("left no {}", missing.display()),
+                None => {
+                    return Ok(Ran {
+                        files: made,
+                        log,
+                        validated: found.validated,
+                    });
+                }
+            },
         };
         Err(io::Error::other(format!(
             "the run {why}:\n{}\nits log is {}",
@@ -149,16 +180,18 @@ impl Launch<'_> {
             }
         }
         let stop_at = match self.purpose {
-            Purpose::Frame(at) => {
-                if !self
-                    .flags
-                    .iter()
-                    .any(|f| f.starts_with("--fixed-frame-rate"))
-                {
-                    flags.extend(["--fixed-frame-rate", FIXED_RATE].map(String::from));
+            Purpose::Frame(at) | Purpose::Frames(at, _) => {
+                let rate = given_rate(self.flags).unwrap_or_else(|| {
+                    flags.extend(["--fixed-frame-rate".to_string(), FIXED_RATE.to_string()]);
+                    FIXED_RATE
+                });
+                // Frames due at one moment are saved from that frame on, one each.
+                let files = self.purpose.files();
+                let last = (files.len() - 1) as f32 / rate;
+                for file in files {
+                    flags.extend(["--screenshot-at".to_string(), format!("{at}:{file}")]);
                 }
-                flags.extend(["--screenshot-at".to_string(), format!("{at}:{FRAME}")]);
-                at + MARGIN
+                at + last + MARGIN
             }
             Purpose::Times(until) => {
                 let report = self.out.join(REPORT);
@@ -169,6 +202,19 @@ impl Launch<'_> {
         flags.extend(["--stop-at".to_string(), stop_at.to_string()]);
         flags
     }
+}
+
+// The steps a second the person's flags set the clock to, when they do. One
+// that does not read as a rate counts as the default; `cn bench` refuses it.
+fn given_rate(flags: &[String]) -> Option<f32> {
+    const FLAG: &str = "--fixed-frame-rate";
+    let at = flags.iter().position(|flag| flag.starts_with(FLAG))?;
+    let value = match flags[at].strip_prefix(FLAG)?.strip_prefix('=') {
+        Some(value) => Some(value),
+        None => flags.get(at + 1).map(String::as_str),
+    };
+    let rate = value.and_then(|v| v.parse().ok()).filter(|r| *r > 0.0);
+    Some(rate.unwrap_or(FIXED_RATE))
 }
 
 /// The checkout's folder for what these commands write, held while this lives:
@@ -186,7 +232,7 @@ pub(crate) fn hold(root: &Path) -> io::Result<(Held, PathBuf)> {
         Ok(()) => Ok((Held(file), folder)),
         Err(TryLockError::WouldBlock) => Err(io::Error::new(
             io::ErrorKind::ResourceBusy,
-            "another `cargo xtask capture` or `ab` is running in this checkout",
+            "another `cargo xtask capture`, `noise` or `ab` is running in this checkout",
         )),
         Err(TryLockError::Error(e)) => Err(e),
     }
@@ -288,6 +334,23 @@ mod tests {
             flags(&["--fixed-frame-rate=30"], Purpose::Frame(2.0), true),
             "--fixed-frame-rate=30 --no-hud --graphics-validation \
              --screenshot-at 2:frame.png --stop-at 2.5"
+        );
+        assert_eq!(
+            flags(&[], Purpose::Frames(1.0, 4), false),
+            "--no-hud --no-graphics-validation --fixed-frame-rate 60 \
+             --screenshot-at 1:frame-000.png --screenshot-at 1:frame-001.png \
+             --screenshot-at 1:frame-002.png --screenshot-at 1:frame-003.png --stop-at 1.55"
+        );
+        // A slower clock takes longer to reach the last frame.
+        assert_eq!(
+            flags(
+                &["--fixed-frame-rate", "30"],
+                Purpose::Frames(1.0, 4),
+                false
+            ),
+            "--fixed-frame-rate 30 --no-hud --no-graphics-validation \
+             --screenshot-at 1:frame-000.png --screenshot-at 1:frame-001.png \
+             --screenshot-at 1:frame-002.png --screenshot-at 1:frame-003.png --stop-at 1.6"
         );
     }
 

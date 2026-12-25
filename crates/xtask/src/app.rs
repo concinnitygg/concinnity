@@ -15,7 +15,8 @@ const DEFAULT_FILE: &str = "crates/concinnity/examples/planet/planet.jsonl";
 /// What the commands that run an app take.
 #[derive(clap::Args)]
 pub(crate) struct RunArgs {
-    /// The .jsonl file to run [default: the planet example]
+    /// The .jsonl file to run [default: the planet example, or for `noise` a
+    /// still room]
     file: Option<PathBuf>,
     /// Seconds into the run, on the simulation clock, to save the frame at
     #[arg(long, value_name = "SECONDS", default_value = "4", value_parser = seconds)]
@@ -46,7 +47,12 @@ pub(crate) fn seconds(value: &str) -> Result<f32, String> {
 
 impl RunArgs {
     pub(crate) fn app(&self, root: &Path) -> io::Result<App> {
-        App::at(root, self.file.as_deref())
+        self.app_or(root, DEFAULT_FILE)
+    }
+
+    /// The app to run, `default` in the checkout when none is named.
+    pub(crate) fn app_or(&self, root: &Path, default: &str) -> io::Result<App> {
+        App::at(self.file.as_deref().unwrap_or(&root.join(default)), root)
     }
 
     /// The flags each run takes: the person's, and the one that keeps its
@@ -72,9 +78,8 @@ pub(crate) struct App {
 }
 
 impl App {
-    fn at(root: &Path, file: Option<&Path>) -> io::Result<Self> {
-        let default = root.join(DEFAULT_FILE);
-        let file = std::path::absolute(file.unwrap_or(&default))?;
+    fn at(file: &Path, root: &Path) -> io::Result<Self> {
+        let file = std::path::absolute(file)?;
         if !file.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -183,7 +188,7 @@ mod tests {
             dir.write(file, "");
         }
         let (root, copy) = (dir.join("repo"), dir.join("copy"));
-        let app = |file: &str| App::at(&root, Some(&dir.join(file))).unwrap();
+        let app = |file: &str| App::at(&dir.join(file), &root).unwrap();
         assert_eq!(
             app("repo/worlds/a.jsonl").in_tree(&root, &copy),
             App {
@@ -194,7 +199,7 @@ mod tests {
         for file in ["repo/worlds/new.jsonl", "else/a.jsonl"] {
             assert_eq!(app(file).in_tree(&root, &copy), app(file));
         }
-        assert!(App::at(&root, Some(&dir.join("gone.jsonl"))).is_err());
+        assert!(App::at(&dir.join("gone.jsonl"), &root).is_err());
     }
 
     #[test]

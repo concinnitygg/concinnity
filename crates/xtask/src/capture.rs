@@ -26,8 +26,8 @@ pub(crate) fn run(root: &Path, args: &RunArgs, out: Option<&Path>) -> io::Result
         timeout: args.timeout(),
     }
     .run()?;
-    let Image { width, height, .. } = Image::read(&ran.file)?;
-    println!("frame   {} ({width}x{height})", ran.file.display());
+    let Image { width, height, .. } = Image::read(ran.file())?;
+    println!("frame   {} ({width}x{height})", ran.file().display());
     println!("log     {}, no problems", ran.log.display());
     println!(
         "checked by the graphics API's validation layer: {}",
