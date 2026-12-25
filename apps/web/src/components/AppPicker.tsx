@@ -7,7 +7,7 @@ import { useRouter } from "../router";
 import { workOf, type App } from "../state/apps";
 import { useFeed } from "../state/context";
 import type { Folder } from "../state/folders";
-import { HOME, appPath } from "../state/routes";
+import { appPath, homePath } from "../state/routes";
 import { pictureKey, type Captures } from "../views/useCaptures";
 import { useDismiss } from "../views/useDismiss";
 import { Caret } from "./Caret";
@@ -92,7 +92,7 @@ export function AppPicker({
             <span className="folder-menu-check" aria-hidden="true" />
             New app...
           </button>
-          <button type="button" role="menuitem" className="folder-menu-item" onClick={leave(() => navigate(HOME))}>
+          <button type="button" role="menuitem" className="folder-menu-item" onClick={leave(() => navigate(homePath(folder.id)))}>
             <span className="folder-menu-check" aria-hidden="true" />
             See all apps
           </button>

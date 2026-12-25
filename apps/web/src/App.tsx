@@ -4,10 +4,11 @@
 // application is asked for on, or an application's own. The last two hold the
 // prompt at their bottom, and a prompt sent for a new application leads to that
 // one's page. Each has an address of its own, and so do the settings, a tab's
-// under it; the settings open in a dialog over whichever page was open.
+// under it; the settings open in a dialog over whichever page was open, which
+// Back returns to.
 
 import logo from "../../../assets/logo-small.svg";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { codeRefused, pageToken } from "./api/token";
 import { RouterProvider, useRouter } from "./router";
 import { AppPicker } from "./components/AppPicker";
@@ -22,11 +23,12 @@ import { onOf, phaseOf, placesKey } from "./state/apps";
 import type { Asset } from "./state/assets";
 import { useFeed } from "./state/context";
 import { draftKey } from "./state/drafts";
+import { pageAt } from "./state/entry";
 import { FeedProvider } from "./state/FeedProvider";
 import { useFolders } from "./state/folderContext";
 import { FolderProvider } from "./state/FolderProvider";
 import { pageOf } from "./state/page";
-import { HOME, NEW, SETTINGS, appPath, within } from "./state/routes";
+import { SETTINGS, appPath, folderOf, folderRoute, homePath, newPath, settingsPath, settingsTab, within } from "./state/routes";
 import { appsFolder } from "./state/setup";
 import { starterOf } from "./state/starters";
 import { AppView } from "./views/AppView";
@@ -36,10 +38,12 @@ import { SettingsView } from "./views/SettingsView";
 import { useAgentStatus } from "./views/useAgentStatus";
 import { useApps } from "./views/useApps";
 import { useAssets } from "./views/useAssets";
+import { useBack } from "./views/useBack";
 import { pictureKey, useCaptures } from "./views/useCaptures";
 import { useDrafts } from "./views/useDrafts";
 import { usePictures } from "./views/usePictures";
 import { usePrompt } from "./views/usePrompt";
+import { useScroll } from "./views/useScroll";
 import { useSearchKey } from "./views/useSearchKey";
 import { useSentPrompt } from "./views/useSentPrompt";
 import { useSession } from "./views/useSession";
@@ -66,15 +70,13 @@ export default function App() {
 }
 
 function Shell() {
-  const { path, navigate } = useRouter();
+  const { path, entry, navigate, replace, back } = useRouter();
   const { state, link, server } = useFeed();
   const folder = useFolders().open;
   const at = folder?.path ?? null;
   const open = folder?.id ?? null;
   const listed = useApps(at);
   const [pictures, captured] = usePictures(at, listed.apps);
-  // The page under the settings dialog: the last one open.
-  const [under, setUnder] = useState(HOME);
   const settings = within(path, SETTINGS);
   // Which prompt was last asked for, by its draft's key, and how many times one
   // was: the bar takes the cursor for each.
@@ -84,7 +86,6 @@ function Shell() {
   const [sought, setSought] = useState({ text: "", n: 0 });
   // What the prompt bar was last about, by its draft's key.
   const [lastAbout, setLastAbout] = useState<string | null>(null);
-  if (!settings && path !== under) setUnder(path);
   const control = useSession();
   const agents = useAgentStatus(at, settings, listed.known ? placesKey(listed.apps, listed.archived) : null);
   const setup = useSetup(agents.status, settings);
@@ -103,7 +104,7 @@ function Shell() {
   // Whether apps have nowhere to be kept: no folder is open, or the open one
   // is no place for them, for the reason the server gives.
   const homeless = server !== null && !appsFolder(folder, server.unfit);
-  const page = settings ? under : path;
+  const page = pageAt({ path, entry });
   const { route, app, run, inApp, missing, making, latest } = pageOf({
     at: page,
     covering: settings,
@@ -129,11 +130,20 @@ function Shell() {
     sidebar.leave();
     setSearching(true);
   };
-  useSearchKey(() => (searching ? setSearching(false) : openSearch()), searching);
+  const closeSearch = useCallback(() => setSearching(false), []);
+  useBack(searching, closeSearch);
+  useSearchKey(() => (searching ? closeSearch() : openSearch()), searching);
+  const view = useRef<HTMLElement>(null);
+  useScroll(view, settings, listed.tried && agents.tried);
   if (link === "unauthorized") return <Locked />;
 
-  // Where closing the settings leads.
-  const back = route || page === NEW ? under : HOME;
+  // Closing the settings goes back to the page they were opened over, or home
+  // when they were opened by their address or another folder since.
+  const named = folderOf(page);
+  const closeSettings = () => {
+    if (entry.under === null || (named !== null && named !== open)) replace(homePath(open));
+    else back();
+  };
   const starting = drafts[draftKey(at)];
   // What the prompt is about, if the page has one.
   const asking: Asking | null = making
@@ -156,7 +166,7 @@ function Shell() {
     setCue((cue) => ({ key, n: cue.n + 1 }));
   };
   const retried = (id: string) => folder && setSent({ run: id, folder: folder.id, from: path });
-  const askNew = () => askFor(NEW, draftKey(at));
+  const askNew = () => askFor(newPath(open), draftKey(at));
   // Whether the page shown is the one a new application is asked for on.
   const asksNew = making && (folder !== null || homeless);
   // The page a new application is asked for on puts the bar in its own place.
@@ -170,10 +180,10 @@ function Shell() {
       onText={(text) => draft(about, "app" in asking ? { text } : { ...starting, text })}
       // The empty folder's home page has its cards back once a run starts, so
       // the prompt sets off from the page it stands for.
-      onSending={() => making && navigate(NEW)}
+      onSending={() => making && navigate(newPath(open))}
       onSent={(id) => {
         draft(about, null);
-        if (making && folder) setSent({ run: id, folder: folder.id, from: NEW });
+        if (making && folder) setSent({ run: id, folder: folder.id, from: newPath(open) });
       }}
       cue={cue.key === about ? cue.n : 0}
     />
@@ -188,7 +198,7 @@ function Shell() {
         assets={assets}
         sought={sought}
         inApp={inApp}
-        on={asksNew ? "new" : page === HOME ? "home" : null}
+        on={asksNew ? "new" : folderRoute(page) && !missing ? "home" : null}
         onNew={askNew}
         onSearch={openSearch}
       />
@@ -214,7 +224,7 @@ function Shell() {
               )}
             </nav>
           </header>
-          <main className="view">
+          <main className="view" ref={view}>
             {/* Above every view, as the page shows another once its last app is gone. */}
             {listed.savesKept && (
               <p className="notice notice-warn" role="alert">
@@ -235,7 +245,7 @@ function Shell() {
               <AppView
                 // What one application's page holds, such as why its menu
                 // failed, is not shown on another's.
-                key={route.file}
+                key={appPath(folder.id, route.file)}
                 folder={folder}
                 app={app}
                 run={run}
@@ -246,14 +256,17 @@ function Shell() {
                 control={control}
                 prompt={prompt}
                 onRetried={retried}
-                onLeft={() => navigate(HOME)}
+                onLeft={() => navigate(homePath(open))}
                 onChanged={() => {
                   listed.reread();
-                  navigate(HOME);
+                  navigate(homePath(open));
                 }}
               />
             ) : (
               <HomeView
+                // Nor is a dialog about one folder's application shown over
+                // another folder.
+                key={open}
                 folder={folder}
                 listed={listed}
                 pictures={pictures}
@@ -278,11 +291,12 @@ function Shell() {
       </div>
       {settings && (
         <SettingsView
-          tab={path.slice(SETTINGS.length + 1) || null}
+          tab={settingsTab(path)}
           agents={agents}
-          onClose={() => navigate(back)}
+          onTab={(id) => navigate(settingsPath(id))}
+          onClose={closeSettings}
           onSetup={() => {
-            navigate(back);
+            closeSettings();
             setup.ask("agent");
           }}
         />
@@ -301,7 +315,7 @@ function Shell() {
               sidebar.show();
             }
           }}
-          onClose={() => setSearching(false)}
+          onClose={closeSearch}
         />
       )}
       {setup.step && (

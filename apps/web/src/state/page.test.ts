@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { RunView } from "./agent";
 import type { App } from "./apps";
 import { pageOf, type PageRead } from "./page";
-import { HOME, NEW, appPath } from "./routes";
+import { HOME, NEW, appPath, homePath, newPath } from "./routes";
 
 const ARENA: App = { name: "Arena", file: "arena.jsonl", preview: null };
 const AT_ARENA = appPath("a1", ARENA.file);
@@ -32,24 +32,24 @@ const live = { id: "1", state: "working", app: ARENA.file } as RunView;
 
 describe("an application's address", () => {
   it("shows the application", () => {
-    expect(page({ at: AT_ARENA })).toMatchObject({ app: ARENA, inApp: true, missing: false, making: false });
+    expect(page({ at: AT_ARENA })).toMatchObject({ app: ARENA, inApp: true, missing: null, making: false });
   });
 
   it("shows the run making it until it is listed", () => {
-    expect(page({ at: AT_ARENA, ...NONE, runs: [live] })).toMatchObject({ app: null, run: live, missing: false });
+    expect(page({ at: AT_ARENA, ...NONE, runs: [live] })).toMatchObject({ app: null, run: live, missing: null });
   });
 
   it("shows the run that made it and took it back, but is missing once it was removed later", () => {
     const ended = { ...live, state: "failed", new_app: "", files: [], undoable: false } as RunView;
-    expect(page({ at: AT_ARENA, ...NONE, runs: [ended] })).toMatchObject({ run: ended, missing: false });
+    expect(page({ at: AT_ARENA, ...NONE, runs: [ended] })).toMatchObject({ run: ended, missing: null });
     const kept = { ...ended, state: "done", files: [{ path: ARENA.file, change: "added" }] } as RunView;
-    expect(page({ at: AT_ARENA, ...NONE, runs: [kept] })).toMatchObject({ run: null, missing: true });
+    expect(page({ at: AT_ARENA, ...NONE, runs: [kept] })).toMatchObject({ run: null, missing: "app" });
   });
 
   it("is missing only once the applications and the runs are known", () => {
-    expect(page({ at: AT_ARENA, ...NONE }).missing).toBe(true);
-    expect(page({ at: AT_ARENA, ...NONE, known: false }).missing).toBe(false);
-    expect(page({ at: AT_ARENA, ...NONE, runsKnown: false }).missing).toBe(false);
+    expect(page({ at: AT_ARENA, ...NONE }).missing).toBe("app");
+    expect(page({ at: AT_ARENA, ...NONE, known: false }).missing).toBeNull();
+    expect(page({ at: AT_ARENA, ...NONE, runsKnown: false }).missing).toBeNull();
   });
 
   it("is taken for its page until the folders and applications are read", () => {
@@ -60,14 +60,25 @@ describe("an application's address", () => {
 
   it("of another folder is missing, but gives way to home under the settings", () => {
     const at = appPath("b2", ARENA.file);
-    expect(page({ at })).toMatchObject({ route: null, missing: true });
-    expect(page({ at, covering: true })).toMatchObject({ route: null, missing: false });
+    expect(page({ at })).toMatchObject({ route: null, missing: "app" });
+    expect(page({ at, covering: true })).toMatchObject({ route: null, missing: null });
+  });
+});
+
+describe("a folder's address", () => {
+  it("is missing when the folder is not listed, but gives way to home under the settings", () => {
+    for (const at of [homePath("b2"), newPath("b2")]) {
+      expect(page({ at })).toMatchObject({ missing: "project", making: false });
+      expect(page({ at, covering: true })).toMatchObject({ missing: null, making: false });
+    }
+    expect(page({ at: homePath("a1") }).missing).toBeNull();
   });
 });
 
 describe("the page a new application is asked for on", () => {
   it("has an address of its own", () => {
     expect(page({ at: NEW }).making).toBe(true);
+    expect(page({ at: newPath("a1") }).making).toBe(true);
     expect(page().making).toBe(false);
   });
 

@@ -3,8 +3,8 @@
 // wrong in the session. A prompt is shown on the page of the application it is
 // about, and over the cards only when the folder has no such application. A
 // session that is on none of the cards is shown over them too, to be stopped. At
-// an address that names an application the folder does not have, it says so in
-// place of all that. While a step of the setup is still to do, a small card over
+// an address that names an application or a project that is not there, it says so
+// in place of all that. While a step of the setup is still to do, a small card over
 // the rest says so. A folder that is no place for apps, such as the home folder,
 // says why in one line, with a way to pick another. The bar that takes a prompt
 // is on the pages the cards lead to.
@@ -20,7 +20,8 @@ import type { RunView } from "../state/agent";
 import { useFeed } from "../state/context";
 import type { Folder } from "../state/folders";
 import type { App } from "../state/apps";
-import { HOME } from "../state/routes";
+import type { Page } from "../state/page";
+import { homePath } from "../state/routes";
 import type { Step } from "../state/setup";
 import { baseName } from "../utils";
 import type { Apps } from "./useApps";
@@ -61,8 +62,8 @@ export function HomeView({
   onPrompt: (app: App) => void;
   // Whether apps have nowhere to be kept.
   homeless: boolean;
-  // Whether the address names an application the folder does not have.
-  missing: boolean;
+  // What the address names that is not there.
+  missing: Page["missing"];
   // The steps of the setup still to do, how to open it on the first, and how
   // to stop being told of them.
   left: Step[];
@@ -79,8 +80,10 @@ export function HomeView({
       {(missing || on === null) && <SessionPanel control={control} />}
       {missing ? (
         <p className="notice notice-warn">
-          There is no app at this address. It may have been renamed, archived or removed.{" "}
-          <a href={HOME}>See all apps</a>
+          {missing === "app"
+            ? "There is no app at this address. It may have been renamed, archived or removed."
+            : "There is no project at this address. It may have been moved or taken off the list."}{" "}
+          <a href={homePath(folder?.id ?? null)}>See all apps</a>
         </p>
       ) : homeless && !folder ? (
         <FolderNeeded why={unfit} />

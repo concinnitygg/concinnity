@@ -56,7 +56,8 @@ export function AgentPicker({ pick }: { pick: Pick }) {
     first?.focus({ preventScroll: true });
   }, [open]);
 
-  // A click or the keyboard going outside, Escape or a resize closes the menu.
+  // A click or the keyboard going outside, Escape, a resize or
+  // the browser's Back or Forward closes the menu.
   useEffect(() => {
     if (!open) return;
     const away = (e: Event) => {
@@ -68,16 +69,18 @@ export function AgentPicker({ pick }: { pick: Pick }) {
       setAt(null);
       button.current?.focus();
     };
-    const resize = () => setAt(null);
+    const close = () => setAt(null);
     document.addEventListener("pointerdown", away);
     document.addEventListener("focusin", away);
     document.addEventListener("keydown", escape);
-    window.addEventListener("resize", resize);
+    window.addEventListener("resize", close);
+    window.addEventListener("popstate", close);
     return () => {
       document.removeEventListener("pointerdown", away);
       document.removeEventListener("focusin", away);
       document.removeEventListener("keydown", escape);
-      window.removeEventListener("resize", resize);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("popstate", close);
     };
   }, [open]);
 

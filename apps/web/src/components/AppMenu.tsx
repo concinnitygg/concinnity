@@ -52,7 +52,8 @@ export function AppMenu({
   const menu = useRef<HTMLDivElement>(null);
   const open = at !== null;
 
-  // A click outside, Escape, a scroll or a resize closes the menu.
+  // A click outside, Escape, a scroll, a resize or the browser's Back or
+  // Forward closes the menu.
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => {
@@ -68,11 +69,13 @@ export function AppMenu({
     document.addEventListener("pointerdown", away);
     document.addEventListener("keydown", escape);
     window.addEventListener("resize", close);
+    window.addEventListener("popstate", close);
     window.addEventListener("scroll", close, true);
     return () => {
       document.removeEventListener("pointerdown", away);
       document.removeEventListener("keydown", escape);
       window.removeEventListener("resize", close);
+      window.removeEventListener("popstate", close);
       window.removeEventListener("scroll", close, true);
     };
   }, [open]);
