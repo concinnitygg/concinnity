@@ -133,8 +133,11 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo xtask ci docs
 
+  # Coverage comes from two jobs that run side by side. Each saves its report,
+  # and a third job sends both to Codecov as one upload, so a commit never
+  # shows the coverage of one job alone.
   coverage:
-    name: Coverage
+    name: Coverage (Tests)
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -168,6 +171,47 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x720x24"
           cargo llvm-cov nextest --profile coverage --no-report --locked --all-features --workspace
 
+      - name: Generate Coverage Report
+        run: >
+          cargo llvm-cov report --locked --lcov --output-path lcov-tests.info
+
+      - name: Save Coverage Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-tests
+          path: lcov-tests.info
+          if-no-files-found: error
+          retention-days: 7
+
+  coverage-render:
+    name: Coverage (Renders)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Install Rust Toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: 1.100.0
+          components: llvm-tools
+          # This job is never the slowest, so it leaves the cache's space to
+          # the jobs that are.
+          cache: false
+
+      - name: Install System Dependencies
+        uses: ./.github/actions/deps
+
+      - name: Vendor Third-Party Binaries
+        uses: ./.github/actions/vendor
+        with:
+          components: dxc tint
+          layers: vulkan-validation
+
+      - name: Install Cargo Llvm-Cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+
       - name: Render Under Coverage
         timeout-minutes: 60
         run: |
@@ -177,11 +221,39 @@ jobs:
 
       - name: Generate Coverage Report
         run: >
-          cargo llvm-cov report --locked --lcov --output-path lcov.info
+          cargo llvm-cov report --locked --lcov --output-path lcov-renders.info
+
+      - name: Save Coverage Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-renders
+          path: lcov-renders.info
+          if-no-files-found: error
+          retention-days: 7
+
+  coverage-upload:
+    name: Coverage (Upload)
+    needs: [coverage, coverage-render]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Fetch the Tests' Report
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage-tests
+
+      - name: Fetch the Renders' Report
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage-renders
 
       - name: Upload Coverage to Codecov
         uses: codecov/codecov-action@v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: lcov.info
+          files: lcov-tests.info,lcov-renders.info
+          disable_search: true
           fail_ci_if_error: true

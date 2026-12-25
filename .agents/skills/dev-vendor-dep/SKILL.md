@@ -62,7 +62,7 @@ Read its `README.md` first; it is the source of truth for this half.
    versions or the hosts a tool ships for.
 5. CI vendors only the components named in the `components` input of
    `.github/actions/vendor`: `dxc` by default on every host, and `tint` too in
-   the Linux coverage job. For a new component, add it to that input in the
+   the Linux coverage jobs. For a new component, add it to that input in the
    `ci.yml` jobs where CI should exercise it; a digest for a host CI does not
    vendor on is checked only by the step above.
 6. Ship it with dev-ship.
