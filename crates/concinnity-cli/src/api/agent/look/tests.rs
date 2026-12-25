@@ -27,6 +27,8 @@ struct Host {
     blank: bool,
     // Whether each picture was asked for with the UI in it.
     shots: Vec<bool>,
+    // The looks of the task that ends once a picture is drawn.
+    ends: Option<Looks>,
 }
 
 impl FakeHost {
@@ -94,6 +96,10 @@ impl FakeHost {
 impl Executor for FakeHost {
     fn call(&self, name: &str, arguments: Map<String, Value>, reply: Reply) {
         let answer = self.answer(name, &arguments);
+        let ends = (name == "screenshot").then(|| self.host().ends.take());
+        if let Some(looks) = ends.flatten() {
+            looks.release(TASK, &self.sessions());
+        }
         reply.send(call_result(answer));
     }
 }
@@ -351,4 +357,62 @@ fn a_polish_tasks_look_is_the_opening_view_unless_it_names_others() {
         "{}",
         look.text
     );
+}
+
+#[test]
+fn a_look_that_opens_the_whole_application_keeps_how_it_starts_as_its_picture() {
+    let fixture = Fixture::new();
+    // Whether a picture was kept, taken away so the next look's is told from it.
+    let kept = |fixture: &Fixture| {
+        let list = std::fs::read_dir(fixture.project.join(".concinnity/thumbnails"));
+        let picture = list
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|file| file.path())
+            .find(|file| file.extension().is_some_and(|kind| kind == "png"));
+        picture.is_some_and(|picture| std::fs::remove_file(picture).is_ok())
+    };
+    fixture.look().unwrap();
+    assert!(!kept(&fixture), "a stage is not the application");
+    fixture.look_for(Duration::ZERO, &[View::Opening]).unwrap();
+    assert!(kept(&fixture));
+    // One that frames its work alone passes the opening view on the way.
+    fixture.host.take_calls();
+    let whole = Fixture {
+        whole: true,
+        ..fixture
+    };
+    let look = whole.look_for(Duration::ZERO, &[View::Front]).unwrap();
+    assert_eq!(look.pictures.len(), 1);
+    assert!(kept(&whole));
+    let calls = whole.host.take_calls();
+    let shot = calls.iter().position(|call| call == "screenshot").unwrap();
+    let framed = calls
+        .iter()
+        .position(|call| call == "camera-frame")
+        .unwrap();
+    assert!(shot < framed, "{calls:?}");
+}
+
+#[test]
+fn a_look_in_someone_elses_session_keeps_no_picture() {
+    let fixture = Fixture::new();
+    fixture
+        .host
+        .playing(&fixture.project.join("assets/app.jsonl"));
+    fixture.look_for(Duration::ZERO, &[View::Opening]).unwrap();
+    assert!(!fixture.project.join(".concinnity/thumbnails").exists());
+}
+
+// What the task changed is put back once it has ended, so a picture of it kept
+// after that would stay on the card.
+#[test]
+fn a_look_whose_task_ends_as_it_draws_keeps_no_picture() {
+    let fixture = Fixture::new();
+    fixture.host.host().ends = Some(fixture.looks.clone());
+    let ended = fixture.look_for(Duration::ZERO, &[View::Opening]);
+    assert_eq!(ended.unwrap_err(), OVER);
+    assert!(!fixture.project.join(".concinnity/thumbnails").exists());
+    assert!(!fixture.host.is_open());
 }

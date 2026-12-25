@@ -360,6 +360,11 @@ the whole application are captured without its HUD and screens (`screenshot`
 with `ui` false), so a menu it opens on covers the opening view alone.
 A look that names no view takes `front` and `three-quarter`, or `opening` when
 it is the polish task's.
+A look that opens the whole application itself keeps its opening view as the
+picture on the application's card (`apps::keep_look`), whatever views it names,
+so an application has one before anybody plays it.
+Putting a task back or undoing the prompt forgets the pictures taken since it
+began, so the card goes back to the one before.
 Each look opens the stage afresh, so a file that no longer loads says why. A
 session the user has open on the same world is used in place and gets its
 camera back. While any other session is open the look waits up to a minute, then

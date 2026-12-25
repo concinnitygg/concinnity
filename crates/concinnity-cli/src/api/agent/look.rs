@@ -6,7 +6,8 @@
 //! screens, so a menu it opens on does not cover its world. A session a look
 //! opened stays for the task's next look and closes with the task, or when
 //! another task's look needs the session; one anybody else opened is never
-//! closed. Tasks running at once look one at a time.
+//! closed. Tasks running at once look one at a time. Whenever a look opens the
+//! whole application, how it starts is kept as the picture on its card.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ use serde_json::{Value, json};
 use super::claim::Claim;
 use super::sessions::Sessions;
 use super::stage::{self, Stage};
+use crate::api::console::apps;
 use crate::api::picture;
 
 /// How many looks one task gets.
@@ -362,19 +364,27 @@ impl Looker<'_> {
     // A picture from each of `views`, the opening one first, or the stage as
     // it stands when nothing of the task's draws.
     fn draw(&self, stage: &Stage, held: Held, views: &[View]) -> Result<Look, String> {
+        // Only a session opened for this look is where the application starts.
+        let opening = if held == Held::Own && !stage.alone {
+            Some(self.card(stage)?)
+        } else {
+            None
+        };
         let mut pictures = Vec::new();
         let mut text = Vec::new();
         let mut framed = Vec::new();
         let mut from = Vec::new();
         for view in views {
             let Some((yaw, pitch)) = view.angles() else {
-                // Only a session opened for this look is where it starts.
                 text.push(match held {
                     _ if !stage.camera => NO_CAMERA.to_string(),
                     Held::Own => OPENING.to_string(),
                     Held::Shared => OPENING_SHARED.to_string(),
                 });
-                pictures.push(self.picture(true)?);
+                pictures.push(match &opening {
+                    Some(opening) => opening.clone(),
+                    None => self.picture(true)?,
+                });
                 continue;
             };
             let asked = json!({ "names": stage.names, "yaw": yaw, "pitch": pitch });
@@ -415,16 +425,32 @@ impl Looker<'_> {
         })
     }
 
+    // The application `stage` opens, as it starts, kept as its card's picture.
+    // One that cannot be kept is still the look's. It is kept while the task's
+    // end waits, or not at all once it has ended, so none is left behind by a
+    // task whose changes are put back after.
+    fn card(&self, stage: &Stage) -> Result<Vec<u8>, String> {
+        let shot = self.shot(true)?;
+        let keep = |_: &mut Looking| apps::keep_look(self.root, &stage.file, &shot);
+        if let Err(e) = self.looks.of(self.task, keep).ok_or(OVER)? {
+            tracing::warn!("a look was not kept as a picture: {e}");
+        }
+        picture::shrink(&shot, WIDTH)
+    }
+
     // The next frame, as a PNG no larger than a look's, with the HUD and the
     // screens in it when `ui`.
     fn picture(&self, ui: bool) -> Result<Vec<u8>, String> {
+        picture::shrink(&self.shot(ui)?, WIDTH)
+    }
+
+    // As [`Self::picture`], as large as the session's window drew it.
+    fn shot(&self, ui: bool) -> Result<Vec<u8>, String> {
         self.step(SETTLE)?;
         let file = Scratch::file("look.png");
         self.sessions
             .ask("screenshot", json!({ "path": file.path(), "ui": ui }))?;
-        let shot = std::fs::read(file.path())
-            .map_err(|e| format!("the picture could not be read: {e}"))?;
-        picture::shrink(&shot, WIDTH)
+        std::fs::read(file.path()).map_err(|e| format!("the picture could not be read: {e}"))
     }
 }
 

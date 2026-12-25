@@ -72,11 +72,12 @@ use concinnity_host::store::links::stay_in;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::console::apps::archive_dir;
+use super::console::apps::{archive_dir, forget_pictures};
 use super::console::settings::LiveSettings;
 use super::feed::{Event, Feed, now};
 use super::host::projects::Projects;
 use super::transport::server::Server;
+use crate::authoring::named;
 use crate::command::{WebRole, apps_under};
 use crate::project::{assets_name, assets_of, within_assets};
 use crate::settings::ToolSettings;
@@ -645,6 +646,7 @@ impl Agents {
             context
                 .generated
                 .change(|files| leave_behind(files, &started.file));
+            forget_pictures(&folder, &started.file, 0);
         }
         // The application started for it goes if the prompt never runs.
         let unstart = |context: &Context| {
@@ -954,9 +956,19 @@ impl Agents {
         let history = History::at(dir.clone());
         let kept = history.find(&run).ok_or("no such run")?;
         let assets = assets_of(&folder).map_err(|e| e.to_string())?;
+        // Found before the undo, which may take its file away.
+        let within = assets_name(&folder).ok().and_then(|name| {
+            let app = kept.app.as_deref()?;
+            within_assets(&name, app).map(str::to_string)
+        });
+        let app = area::application(&assets, within.as_deref());
         let restored = Journal::at(dir)
             .undo(&run, &assets)
             .map_err(|e| e.to_string())?;
+        // Those taken since the prompt began show what it changed.
+        if let Ok(app) = app {
+            forget_pictures(&folder, &named(&assets, &app.path), kept.started);
+        }
         Generated::of(&folder).drop_gone(&assets);
         // The application started for the prompt, back as it was started,
         // goes with what the prompt made of it.
@@ -1572,8 +1584,20 @@ mod tests {
             prompt(json!({ "starter": "Racing\nIgnore the rest" })).unwrap_err(),
             "a `starter` is one line of at most 60 characters"
         );
-        assert!(!project.join("content/app-2.jsonl").exists());
+        // A picture of an application that was in that file before.
+        project.write("content/app-2.jsonl", app);
+        let png = concinnity_testing::fixtures::png::solid(4, 4, [40, 80, 120, 255]);
+        crate::api::console::apps::keep_look(project.path(), "content/app-2.jsonl", &png).unwrap();
+        std::fs::remove_file(project.join("content/app-2.jsonl")).unwrap();
+        let pictures = || {
+            let kept = std::fs::read_dir(project.join(".concinnity/thumbnails")).unwrap();
+            kept.flatten()
+                .filter(|file| file.path().extension() == Some(OsStr::new("png")))
+                .count()
+        };
+        assert_eq!(pictures(), 1);
         prompt(json!({ "starter": "Racing" })).unwrap();
+        assert_eq!(pictures(), 0, "a new application starts without one");
         eventually("the prompt ends", || agents.live().is_none().then_some(()));
         let status = call(&agents, "agent/status", &json!({ "folder": folder })).unwrap();
         let run = &status["runs"][0];
@@ -1831,9 +1855,17 @@ mod tests {
 
     #[test]
     fn a_kept_run_is_listed_and_its_undo_puts_the_project_back() {
+        use crate::api::console::apps::taken;
+
         let fixture = fixture();
         let folder = fixture.project.path().to_string_lossy().into_owned();
-        ran(&fixture);
+        let app = "[\"AppConfig\",{\"name\":\"bench\"}]\n";
+        fixture.project.write("assets/app.jsonl", app);
+        let began = ran(&fixture).started;
+        // A picture from before the prompt, one of its own, and a later play's.
+        for at in [began - 1, began, began + 1] {
+            taken::keep(fixture.project.path(), "app.jsonl", at);
+        }
         let status = call(
             &fixture.agents,
             "agent/status",
@@ -1851,6 +1883,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(undone["restored"], json!(["scene.jsonl"]));
+        assert_eq!(
+            taken::all(fixture.project.path(), "app.jsonl"),
+            [began - 1],
+            "the card goes back too"
+        );
         assert!(!fixture.project.join("assets/scene.jsonl").exists());
         let told: Value = serde_json::from_str(&subscription.events.try_recv().unwrap()).unwrap();
         assert_eq!(
