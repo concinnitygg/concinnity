@@ -183,6 +183,24 @@ impl FrameDevice for MtlContext {
                 .lod_view(focal_px(render_h as f32, params.fov_y_radians))
         });
 
+        // Update the BVH ahead of the plan, so every pass agrees with it on
+        // whether this frame traces. Skipped while the world is hidden; a topology
+        // change stays owed. A failed rebuild keeps last frame's BVH.
+        if !params.world_hidden {
+            let rt_started = std::time::Instant::now();
+            self.rt_dynamic_update(
+                super::raytrace::RtFrame {
+                    id: acquired.frame_id,
+                    ring_slot,
+                },
+                &skinned_joint_bufs,
+            );
+            self.state.spans.set(FrameSpans {
+                rt_accel_us: concinnity_host::clock::micros_since(rt_started),
+                ..self.state.spans.get()
+            });
+        }
+
         // Line pipeline: built on the first frame that publishes lines, so the
         // plan's graph gate sees it live this same frame.
         self.ensure_line_pipeline(!params.lines.is_empty());
@@ -247,8 +265,8 @@ impl FrameDevice for MtlContext {
                 AcquiredFrame {
                     frame_slot,
                     drawable,
-                    frame_id,
                     ring_slot,
+                    ..
                 },
             pass_timing_slot,
             cmd_buf,
@@ -268,12 +286,10 @@ impl FrameDevice for MtlContext {
             bindless_tex_args,
         } = self.build_scene_buffers(SceneBufferArgs {
             ring_slot,
-            frame_id,
             cam_pos,
             elapsed,
             world_hidden,
             records: plan.records,
-            skinned_joint_bufs: &skinned_joint_bufs,
             texture_signature,
         })?;
 

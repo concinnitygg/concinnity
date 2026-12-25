@@ -42,15 +42,13 @@ pub(super) struct PresentFrame {
 
 // The per-frame inputs the scene buffer builds read.
 #[derive(Clone, Copy)]
-pub(super) struct SceneBufferArgs<'a> {
+pub(super) struct SceneBufferArgs {
     pub(super) ring_slot: usize,
-    pub(super) frame_id: u64,
     pub(super) cam_pos: [f32; 3],
     pub(super) elapsed: f32,
     pub(super) world_hidden: bool,
     // The cull records the plan packs this frame, and their history mode.
     pub(super) records: Option<HistoryMode>,
-    pub(super) skinned_joint_bufs: &'a [Retained<ProtocolObject<dyn MTLBuffer>>],
     // This frame's `bindless_texture_signature`.
     pub(super) texture_signature: u64,
 }
@@ -420,19 +418,17 @@ impl MtlContext {
     }
 
     // The per-frame GPU buffers the world's passes consume, plus the probe
-    // capture and acceleration-structure refresh that ride the same gate.
+    // capture that rides the same gate.
     pub(super) fn build_scene_buffers(
         &mut self,
-        args: SceneBufferArgs<'_>,
+        args: SceneBufferArgs,
     ) -> error::RenderResult<SceneBuffers> {
         let SceneBufferArgs {
             ring_slot,
-            frame_id,
             cam_pos,
             elapsed,
             world_hidden,
             records,
-            skinned_joint_bufs,
             texture_signature,
         } = args;
         // A hidden world feeds Main an empty scene, so it runs as a bare clear
@@ -494,20 +490,6 @@ impl MtlContext {
             self.advance_probe_capture(&crate::metal::probe::ProbeFrame {
                 elapsed,
                 tex_args: bindless_tex_args.as_ref(),
-            });
-            // Keep the acceleration structure current before any pass reads it.
-            // A failed rebuild keeps last frame's BVH.
-            let rt_started = std::time::Instant::now();
-            self.rt_dynamic_update(
-                crate::metal::raytrace::RtFrame {
-                    id: frame_id,
-                    ring_slot,
-                },
-                skinned_joint_bufs,
-            );
-            self.state.spans.set(FrameSpans {
-                rt_accel_us: concinnity_host::clock::micros_since(rt_started),
-                ..self.state.spans.get()
             });
 
             (

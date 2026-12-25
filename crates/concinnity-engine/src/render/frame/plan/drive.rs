@@ -45,7 +45,9 @@ pub trait FrameDevice {
     fn reset_history(&mut self);
 
     /// Wait for the frame's slot and acquire its target, or `None` to skip a
-    /// frame nothing can be drawn into.
+    /// frame nothing can be drawn into. The acceleration structure is updated
+    /// here too: the plan decides from it whether the frame traces, so it must
+    /// not come or go once the frame is planned.
     ///
     /// # Errors
     ///
