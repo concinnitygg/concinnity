@@ -27,7 +27,10 @@ use std::sync::{Mutex, OnceLock};
 mod outputs;
 mod saves;
 
-pub(crate) use outputs::{clear_build_apart, tree_building_apart, tree_kept_in};
+pub(crate) use outputs::{
+    REBUILT, RECORD, clear_build_apart, kept_as, projects_in, recorded, tree_building_apart,
+    tree_kept_in,
+};
 pub use outputs::{tree_apart, tree_for};
 pub(crate) use saves::{kept as saves_kept, tree_running};
 

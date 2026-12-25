@@ -18,7 +18,7 @@ use super::run::State;
 const KEEP: usize = 100;
 
 const RUNS: &str = "runs.json";
-const FOLDER: &str = "folder";
+pub(super) const FOLDER: &str = "folder";
 
 /// Where the runs of the project at `folder` are kept under `store`: a folder
 /// named for its path, which holds the path for a person to read.
@@ -45,6 +45,11 @@ pub(super) struct History {
 impl History {
     pub(super) fn at(dir: PathBuf) -> Self {
         Self { dir }
+    }
+
+    /// The project folder the runs were kept for, as it was last written.
+    pub(super) fn folder(&self) -> Option<String> {
+        fs::read_to_string(self.dir.join(FOLDER)).ok()
     }
 
     /// Every run kept, oldest first. One kept while it ran reads as cut

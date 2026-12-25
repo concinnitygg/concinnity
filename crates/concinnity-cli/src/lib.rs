@@ -41,6 +41,7 @@ mod release_files;
 mod run;
 mod settings;
 mod status;
+mod storage;
 mod update;
 mod vendor;
 

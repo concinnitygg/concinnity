@@ -40,6 +40,7 @@ mod files;
 mod generated;
 mod history;
 mod journal;
+pub(in crate::api) mod kept;
 mod left;
 mod locate;
 mod look;
@@ -842,6 +843,7 @@ impl Agents {
             model: picked.model,
             effort: picked.effort,
             workers: usize::from(settings.agent_workers),
+            undo_keep_days: settings.undo_keep_days,
             worker_system: brief::system(
                 &crate::command::web_skill(WebRole::Worker),
                 &decisions,
@@ -1681,6 +1683,107 @@ mod tests {
         run.close(2, true);
         History::at(dir).save(&run.view(), &folder).unwrap();
         run.view()
+    }
+
+    // The run of `ran` ended long ago, so its undo is older than the settings
+    // keep. What was asked stays for the next prompt to read.
+    #[test]
+    fn an_old_prompt_stays_but_can_no_longer_be_undone() {
+        let fixture = fixture();
+        ran(&fixture);
+        let folder = canonical(fixture.project.path());
+        let dir = project_dir(fixture.store.path(), &folder);
+        let (journal, history) = (Journal::at(dir.clone()), History::at(dir));
+        // No days keeps it, as does a time it ended after.
+        kept::clear_old(&journal, &history, 0, now());
+        kept::clear_old(&journal, &history, 30, 3);
+        assert!(journal.has("7"));
+        let kept = fixture.agents.kept();
+        assert_eq!((kept.len(), kept[0].prompts, kept[0].undoable), (1, 1, 1));
+        assert_eq!(kept[0].folder.as_deref(), folder.to_str());
+
+        fixture.agents.clear_old_undo();
+        assert!(!journal.has("7"));
+        let asked = json!({ "folder": fixture.project.path().to_string_lossy() });
+        let status = call(&fixture.agents, "agent/status", &asked).unwrap();
+        assert_eq!(status["runs"][0]["prompt"], "add");
+        assert_eq!(status["runs"][0]["undoable"], false);
+        let kept = fixture.agents.kept();
+        assert_eq!((kept[0].prompts, kept[0].undoable), (1, 0));
+        // What the project's files are now is still kept, for the next undo.
+        assert!(fixture.project.join("assets/scene.jsonl").exists());
+    }
+
+    // A prompt a server stopped under never ended, and ages from its start.
+    #[test]
+    fn a_prompt_that_was_cut_short_ages_out_too() {
+        let fixture = fixture();
+        ran(&fixture);
+        let folder = canonical(fixture.project.path());
+        let dir = project_dir(fixture.store.path(), &folder);
+        let cut = Prompt::new("7".into(), folder.to_string_lossy().into(), "add".into(), 1);
+        History::at(dir.clone()).save(&cut.view(), &folder).unwrap();
+        fixture.agents.clear_old_undo();
+        assert!(!Journal::at(dir).has("7"));
+    }
+
+    #[test]
+    fn a_prompt_still_to_be_put_back_keeps_its_projects_undo() {
+        let fixture = fixture();
+        ran(&fixture);
+        let folder = canonical(fixture.project.path());
+        let dir = project_dir(fixture.store.path(), &folder);
+        let journal = Journal::at(dir);
+        let assets = assets_of(&folder).unwrap();
+        let (before, folders) = journal.noted(&assets, &Scope::of(&assets)).unwrap();
+        journal
+            .open(&journal::Open {
+                task: "8.1".into(),
+                title: String::new(),
+                since: 1,
+                before,
+                folders,
+                claim: Claim::default(),
+                wrote: Vec::new(),
+                made: Vec::new(),
+            })
+            .unwrap();
+        fixture.agents.clear_old_undo();
+        assert!(journal.has("7"));
+        let name = fixture.agents.kept()[0].name.clone();
+        let refused = fixture.agents.clear_undo(&name).unwrap_err();
+        assert!(refused.contains("cut short"), "{refused}");
+        assert!(journal.has("7"));
+        // A record that does not read holds it as a prompt to put back does.
+        std::fs::remove_dir_all(journal_dir(&fixture).join("open")).unwrap();
+        std::fs::write(journal_dir(&fixture).join("undo/9.json"), "[{").unwrap();
+        fixture.agents.clear_old_undo();
+        let refused = fixture.agents.clear_undo(&name).unwrap_err();
+        assert!(refused.contains("does not read"), "{refused}");
+        assert!(journal.has("7"));
+    }
+
+    fn journal_dir(fixture: &Fixture) -> PathBuf {
+        project_dir(fixture.store.path(), &canonical(fixture.project.path()))
+    }
+
+    #[test]
+    fn a_projects_undo_is_cleared_by_the_name_it_is_listed_under() {
+        let fixture = fixture();
+        ran(&fixture);
+        let folder = canonical(fixture.project.path());
+        let dir = project_dir(fixture.store.path(), &folder);
+        let name = fixture.agents.kept()[0].name.clone();
+        for other in ["", "..", ".", "nothing", "../x"] {
+            assert!(fixture.agents.clear_undo(other).is_err(), "{other}");
+            assert!(fixture.agents.forget_project(other).is_err(), "{other}");
+        }
+        fixture.agents.clear_undo(&name).unwrap();
+        assert!(!Journal::at(dir.clone()).has("7"));
+        assert_eq!(History::at(dir.clone()).runs().len(), 1);
+        fixture.agents.forget_project(&name).unwrap();
+        assert!(!dir.exists());
+        assert!(fixture.agents.kept().is_empty());
     }
 
     // What agents use and how many run is the person's say alone.

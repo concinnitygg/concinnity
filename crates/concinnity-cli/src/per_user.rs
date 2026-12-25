@@ -130,7 +130,7 @@ fn link(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 // Remove the file, link or folder at `path`, if one is there.
-fn remove(path: &Path) -> io::Result<()> {
+pub(crate) fn remove(path: &Path) -> io::Result<()> {
     let removed = match path.symlink_metadata() {
         Ok(found) if found.file_type().is_dir() => std::fs::remove_dir_all(path),
         Ok(_) => std::fs::remove_file(path),

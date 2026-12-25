@@ -7,12 +7,14 @@
 //!   host      the machine: its OS, CPU, memory and GPU
 //!   dialog    the system's folder dialog, which adds the folder picked
 //!   refuse    what a folder the page adds is refused for
+//!   storage   what the tool keeps on the disk, and clearing parts of it
 
 pub(in crate::api) mod apps;
 mod dialog;
 mod host;
 mod refuse;
 pub(in crate::api) mod settings;
+mod storage;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -50,6 +52,8 @@ pub(in crate::api) struct Console {
     exports: Exports,
     // The person's home folder, canonical, which is not added as a project.
     home: Option<PathBuf>,
+    // The tool's own folder, whose use of the disk the page shows.
+    tools: Option<PathBuf>,
     pick: Picker,
     // Why the folder the server started in is no place to keep apps, found
     // when first asked for.
@@ -78,6 +82,8 @@ impl Console {
             agents,
             exports,
             home: std::env::home_dir().and_then(|home| home.canonicalize().ok()),
+            // Where it really is, as a folder that is a link is not measured.
+            tools: crate::per_user::dir().map(|dir| dir.canonicalize().unwrap_or(dir)),
             pick: Box::new(move || dialog.pick()),
             unfit: OnceLock::new(),
             adding: Mutex::new(()),
@@ -282,6 +288,8 @@ impl Methods for Console {
             "apps/archived" => apps::archived(&self.projects, params),
             "apps/restore" => apps::restore(&self.projects, &self.agents, params),
             "apps/capture" => apps::capture(&self.projects, self.agents.sessions(), params),
+            "storage/usage" => storage::usage(self.tools.as_deref(), &self.agents),
+            "storage/clear" => storage::clear(self.tools.as_deref(), &self.agents, params),
             "upload/clashes" => super::upload::clashes(&self.projects, params),
             "upload/extensions" => Ok(json!(crate::authoring::EXTENSIONS)),
             _ => {

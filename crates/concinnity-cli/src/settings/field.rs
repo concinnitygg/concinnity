@@ -15,6 +15,8 @@ pub(crate) enum FieldKind {
     Port,
     /// A whole number from 1 to `most`.
     Count { most: u8 },
+    /// A whole number of days, from none.
+    Days,
     /// The most of something an app or a prompt may have, a whole number from
     /// 1, or unset for no limit.
     Limit { unit: &'static str },
@@ -56,16 +58,19 @@ pub(crate) enum Tab {
     Export,
     /// The third-party tools the server installs.
     Tools,
+    /// What the tool keeps on this machine's disk.
+    Storage,
 }
 
 impl Tab {
     /// Every tab, in order.
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::General,
         Self::Agent,
         Self::Apps,
         Self::Export,
         Self::Tools,
+        Self::Storage,
     ];
 
     /// The tab's name, as the page and the docs title it.
@@ -76,6 +81,7 @@ impl Tab {
             Self::Apps => "Running apps",
             Self::Export => "Export",
             Self::Tools => "Tools",
+            Self::Storage => "Storage",
         }
     }
 }

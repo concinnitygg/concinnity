@@ -26,6 +26,7 @@ use super::claim::{Ask, Claim, Granted, permitted};
 use super::generated::Generated;
 use super::history::History;
 use super::journal::{Journal, Open, Recorded, Snapshot, TaskRecord, UndoError};
+use super::kept;
 use super::left::Left;
 use super::plan::{self, Plan, Task};
 use super::process::{Agent, Output};
@@ -127,6 +128,9 @@ pub(super) struct Context {
     pub(super) effort: Option<String>,
     /// How many workers may run at once.
     pub(super) workers: usize,
+    /// How many days a prompt that has ended can still be undone, zero for
+    /// as long as it is kept.
+    pub(super) undo_keep_days: u16,
     /// The coordinator's instructions, written as each one starts so they
     /// show the project as it is then, and a worker's.
     pub(super) coordinator_system: Box<dyn Fn() -> String + Send>,
@@ -1650,6 +1654,12 @@ impl Drive<'_> {
         if let Err(e) = self.keep(&self.last) {
             tracing::warn!("the prompt could not be kept: {e}");
         }
+        kept::clear_old(
+            &self.context.journal,
+            &self.context.history,
+            self.context.undo_keep_days,
+            now(),
+        );
         self.last
     }
 }
@@ -2355,6 +2365,7 @@ done
                 model: None,
                 effort: None,
                 workers: self.workers,
+                undo_keep_days: 0,
                 coordinator_system: Box::new(String::new),
                 worker_system: "WORKER".to_string(),
                 journal: Journal::at(self.store.join("journal")),

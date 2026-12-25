@@ -74,7 +74,9 @@ fn described(field: &Field) -> String {
 fn shape(kind: FieldKind) -> Value {
     match kind {
         FieldKind::Flag | FieldKind::Switch => json!({ "type": "boolean" }),
-        FieldKind::Port => json!({ "type": "integer", "minimum": 0, "maximum": u16::MAX }),
+        FieldKind::Port | FieldKind::Days => {
+            json!({ "type": "integer", "minimum": 0, "maximum": u16::MAX })
+        }
         FieldKind::Count { most } => json!({ "type": "integer", "minimum": 1, "maximum": most }),
         FieldKind::Limit { .. } => {
             json!({ "type": "integer", "minimum": 1, "maximum": u32::MAX })
